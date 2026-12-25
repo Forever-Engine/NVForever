@@ -1402,8 +1402,8 @@ impl Choice {
 pub fn indoors(streamer: Option<&crate::world::Streamer>, sky: Option<&SkyState>) -> bool {
     let streamer_vanilla_interior = streamer.is_some_and(|s| {
         s.interior.is_some_and(|id| {
-            !(nvf_play::codemods::host_api::phase3b::CODEMOD_INTERIOR_CELL_FORM_BASE
-                ..nvf_play::codemods::host_api::phase3b::CODEMOD_INTERIOR_CELL_FORM_END)
+            !(nvf_codemods::codemods::host_api::phase3b::CODEMOD_INTERIOR_CELL_FORM_BASE
+                ..nvf_codemods::codemods::host_api::phase3b::CODEMOD_INTERIOR_CELL_FORM_END)
                 .contains(&id)
         })
     });

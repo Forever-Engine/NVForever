@@ -881,11 +881,7 @@ fn grab_cursor(
     mut wanted_before: Local<Option<(bool, bool)>>,
     switches: Option<Res<crate::script_switches::ScriptSwitches>>,
     pad_pointer: Option<Res<crate::pad::pointer::PadPointer>>,
-    (glance, phase3f, phase3g): (
-        Option<Res<crate::pipboy::glance::Glance>>,
-        Option<Res<crate::codemod_p3f::Phase3fBridge>>,
-        Option<Res<crate::codemod_p3g::Phase3gBridge>>,
-    ),
+    (glance, modals): (Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::codemod_hooks::CodemodModalHooks>>),
     #[cfg(target_os = "ios")] mut ios_capture: ResMut<IosMouseCapture>,
 ) {
     let Ok((window, mut cursor)) = windows.single_mut() else { return };
@@ -893,8 +889,7 @@ fn grab_cursor(
     // the view does not turn with the mouse then, the walk goes on.
     let glanced = glance.is_some_and(|g| g.open());
     // A modal API 0.3 `ui-menus` panel or the Code Mod DevTools panel unlocks the cursor cleanly.
-    let codemod_modal = phase3f.is_some_and(|b| b.has_modal_open())
-        || phase3g.is_some_and(|b| b.is_devtools_open());
+    let codemod_modal = modals.is_some_and(|b| b.any_open());
     // A script's HUD cursor (ToggleHUDCursor, `crate::script_switches`): the pointer shows
     // over the world, free.
     let hud_cursor = switches.is_some_and(|s| s.hud_cursor) && *state.get() == PlayState::Playing;
@@ -969,9 +964,8 @@ type MovementContext<'w> = (
 
 type MoveGateContext<'w> = (
     Option<Res<'w, ViewDriven>>,
-    Option<Res<'w, crate::codemod_p2b::CameraLayerState>>,
-    Option<Res<'w, crate::codemod_p3f::Phase3fBridge>>,
-    Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
+    Option<Res<'w, crate::codemod_hooks::CameraLayerState>>,
+    Option<Res<'w, crate::codemod_hooks::CodemodModalHooks>>,
 );
 
 /// The movement controls: Forward, Back, Slide Left and Right; running unless Run is held
@@ -983,7 +977,7 @@ pub fn read_input(
     mut control: ResMut<PlayerControl>,
     mut intent: ResMut<MoveIntent>,
     mut seat: ResMut<crate::furniture::PlayerSeat>,
-    (driven, cam_layers, phase3f, phase3g): MoveGateContext<'_>,
+    (driven, cam_layers, modals): MoveGateContext<'_>,
     (held_sneak, touch_switch, touch_move, tweaks): MovementContext<'_>,
 ) {
     // All early-return paths publish neutral Jump, including a loading/arm cover.
@@ -994,8 +988,7 @@ pub fn read_input(
     }
     if driven.is_some_and(|d| d.0)
         || cam_layers.as_deref().is_some_and(|c| c.locks_player_movement())
-        || phase3f.as_deref().is_some_and(|b| b.has_modal_open())
-        || phase3g.as_deref().is_some_and(|b| b.is_devtools_open())
+        || modals.as_deref().is_some_and(|b| b.any_open())
     {
         // An animation has the view: the player stays where it plays it.
         control.auto_move = false;
@@ -1190,15 +1183,14 @@ type LookHolds<'w> = (
     Option<Res<'w, crate::free_cam::FreeCam>>,
     Option<Res<'w, crate::photo_mode::PhotoMode>>,
     Option<Res<'w, crate::live_tool::LiveTool>>,
-    Option<Res<'w, crate::codemod_p3f::Phase3fBridge>>,
-    Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
+    Option<Res<'w, crate::codemod_hooks::CodemodModalHooks>>,
 );
 /// The seat, landings, code-mod movement hooks and code-mod root motion (Code Mods 0.4).
 type StepHooks<'w> = (
     ResMut<'w, crate::furniture::PlayerSeat>,
     MessageWriter<'w, crate::rumble::Landed>,
-    Option<ResMut<'w, crate::codemod_p2b::Phase2bEventQueue>>,
-    Option<Res<'w, crate::codemod_p4a::RootMotionOverride>>,
+    Option<ResMut<'w, crate::codemod_hooks::Phase2bEventQueue>>,
+    Option<Res<'w, crate::codemod_hooks::RootMotionOverride>>,
 );
 
 /// The step's blocks, collision switch and inertia, and what VATS holds (#8919).
@@ -1410,7 +1402,7 @@ type LookClocks<'w, 's> = (crate::pad::ActionPads<'w, 's>, Res<'w, Time>, Option
 /// [documented: GECK wiki DisablePlayerControls, LookingFlag], the input's turn still told
 /// to GetCameraMovement ([`LookTurn`], #8451).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn mouse_look(
+pub fn mouse_look(
     motion: Res<AccumulatedMouseMotion>,
     (pads, time, vats, real): LookClocks<'_, '_>,
     state: Res<State<PlayState>>,
@@ -1425,7 +1417,7 @@ pub(crate) fn mouse_look(
     mut player: ResMut<Player>,
     mut seat: ResMut<crate::furniture::PlayerSeat>,
     driven: Option<Res<ViewDriven>>,
-    (free_cam, photo, live_tool, phase3f, phase3g): LookHolds<'_>,
+    (free_cam, photo, live_tool, modals): LookHolds<'_>,
     kill_cam: Option<Res<crate::kill_cam::KillCam>>,
     assist: Option<Res<crate::aim_assist::AimAssistState>>,
     (talk, switches, mut mouse_guard, gyro, platform, touch_switch, controller_aim, ads): LookContext<'_, '_>,
@@ -1477,8 +1469,7 @@ pub(crate) fn mouse_look(
         || control.wheel
         || kill_cam.is_some_and(|k| k.active())
         || switches.as_deref().is_some_and(|s| s.hud_cursor)
-        || phase3f.as_deref().is_some_and(|b| b.has_modal_open())
-        || phase3g.as_deref().is_some_and(|b| b.is_devtools_open())
+        || modals.as_deref().is_some_and(|b| b.any_open())
     {
         return;
     }
@@ -1621,7 +1612,7 @@ pub(crate) fn mouse_look(
 /// the window backend applies capture asynchronously [design, #2254; grab_cursor and
 /// Bevy bevy_winit::system::changed_cursor_options]. This is a guard, not a measured artifact.
 #[derive(Default)]
-pub(crate) struct DialogueMouseGuard {
+pub struct DialogueMouseGuard {
     active: bool,
     settling: u8,
 }
@@ -2017,11 +2008,11 @@ fn move_player_with_tracking(
     world: &mut fnv_phys::PhysWorld,
     character: &mut fnv_phys::Character,
     input: CharacterInput,
-    hooks: Option<&crate::codemod_p2b::Phase2bEventQueue>,
+    hooks: Option<&crate::codemod_hooks::Phase2bEventQueue>,
 ) -> fnv_phys::CharacterStep {
     let wants = hooks.is_some_and(|q| {
-        q.wants(crate::codemod_p2b::Phase2bHook::MovementTick)
-            || q.wants(crate::codemod_p2b::Phase2bHook::Footstep)
+        q.wants(crate::codemod_hooks::Phase2bHook::MovementTick)
+            || q.wants(crate::codemod_hooks::Phase2bHook::Footstep)
     });
     character.set_track_ground_info(wants);
     world.move_character(character, input)
@@ -2646,7 +2637,7 @@ fn move_npcs(
     walking: Vec<([f32; 2], [Option<f32>; 2])>,
     mut falls: Option<&mut crate::falls::Falls>,
     fell: &mut MessageWriter<crate::falls::Fell>,
-    mut p2b_hooks: Option<&mut crate::codemod_p2b::Phase2bEventQueue>,
+    mut p2b_hooks: Option<&mut crate::codemod_hooks::Phase2bEventQueue>,
     dt: f32,
     jump_events: &mut jump_event::JumpEvents,
 ) {
@@ -2766,18 +2757,18 @@ fn step_npcs_alone(
 }
 
 fn record_p2b_step(
-    p2b: Option<&mut crate::codemod_p2b::Phase2bEventQueue>,
+    p2b: Option<&mut crate::codemod_hooks::Phase2bEventQueue>,
     actor: FormId,
     dt: f32,
     c: &fnv_phys::Character,
     step: &fnv_phys::CharacterStep,
 ) {
     let Some(q) = p2b else { return };
-    if step.jump_started && q.wants(crate::codemod_p2b::Phase2bHook::Jump) {
-        q.push(crate::codemod_p2b::Phase2bEvent::Jump { actor, feet: step.feet });
+    if step.jump_started && q.wants(crate::codemod_hooks::Phase2bHook::Jump) {
+        q.push(crate::codemod_hooks::Phase2bEvent::Jump { actor, feet: step.feet });
     }
-    if q.wants(crate::codemod_p2b::Phase2bHook::MovementTick) {
-        q.push(crate::codemod_p2b::Phase2bEvent::MovementTick {
+    if q.wants(crate::codemod_hooks::Phase2bHook::MovementTick) {
+        q.push(crate::codemod_hooks::Phase2bEvent::MovementTick {
             actor,
             dt,
             feet: step.feet,
@@ -2935,7 +2926,7 @@ mod tests {
 
     #[test]
     fn player_ground_tracking_follows_live_subscriptions_on_move() {
-        use crate::codemod_p2b::{Phase2bEventQueue, Phase2bHook};
+        use crate::codemod_hooks::{Phase2bEventQueue, Phase2bHook};
         let mut world = fnv_phys::PhysWorld::new(fnv_phys::PhysParams::default());
         let mut player = world.add_character(0, fnv_phys::CharacterParams::default(), [0.0, 0.0, 1.0]);
         let mut hooks = Phase2bEventQueue::default();

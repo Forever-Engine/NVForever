@@ -581,7 +581,7 @@ pub(crate) fn track(
 
 /// Put the zoom on the camera. After `crate::aim_zoom::zoom`, the other writer of a frame,
 /// which goes by [`DialogueZoom::underlying`]; a write of its own here is read as the base.
-pub(crate) fn apply(
+pub fn apply(
     script: Option<Res<ScriptState>>,
     kill_cam: Option<Res<crate::kill_cam::KillCam>>,
     mut zoom: ResMut<DialogueZoom>,

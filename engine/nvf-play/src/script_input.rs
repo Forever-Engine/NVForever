@@ -27,7 +27,7 @@ impl Plugin for ScriptInputPlugin {
         app.init_resource::<ScriptBlocked>()
             .init_resource::<MenuPadButtons>()
             .add_message::<MouseWheel>()
-            .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemods::FrameBegin).before(crate::pipboy::TouchPointerSet))
+            .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemod_hooks::FrameBegin).before(crate::pipboy::TouchPointerSet))
             // [design, #2200] Scripts see consumed switching presses as absent too.
             .add_systems(PreUpdate, script_input.in_set(ScriptInputSet).after(crate::pad::device::automatic).after(crate::pad::update_stick_buttons))
             .add_systems(PreUpdate, publish_virtual_controls.run_if(resource_exists::<Bindings>).after(script_input).before(crate::pipboy::TouchPointerSet).after(crate::pad::PlatformInputSystems::Remember).before(bevy::ui::UiSystems::Focus))

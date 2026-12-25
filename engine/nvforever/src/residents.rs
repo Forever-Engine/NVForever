@@ -1994,7 +1994,7 @@ impl Residents {
     /// Apply pending Code Mods 0.2 Phase 2C `ai-patrols` directives into `fnv_ai::Ai`.
     pub fn apply_codemod_ai(
         &mut self,
-        sets: Vec<(u32, u64, nvf_play::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec)>,
+        sets: Vec<(u32, u64, nvf_codemods::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec)>,
         clears: Vec<u32>,
     ) {
         for actor in clears {
@@ -5340,7 +5340,7 @@ type Moves<'w, 's> = (
     ResMut<'w, crate::door_fade::DoorFades>,
     MessageWriter<'w, nvf_play::world_sounds::DoorPassed>,
     Option<ResMut<'w, crate::attack_anims::AttackTravel>>,
-    Option<Res<'w, nvf_play::codemod_p4a::RootMotionOverride>>,
+    Option<Res<'w, nvf_codemods::codemod_p4a::RootMotionOverride>>,
     Option<MessageReader<'w, 's, nvf_play::combat::Knockback>>,
     Option<MessageReader<'w, 's, nvf_play::Travel>>,
     Option<ResMut<'w, nvf_play::loading::Loading>>,

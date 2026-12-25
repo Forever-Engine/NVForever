@@ -17,7 +17,7 @@
 //! (#7551: before, every form was drawn as that orb).
 
 use bevy::prelude::*;
-use nvf_play::codemod_p2a::fnv_codemod;
+use nvf_codemods::codemod_p2a::fnv_codemod;
 use fnv_codemod::modifiers::OwnerScope;
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 use fnv_codemod::phase2a::Rgb;
@@ -26,9 +26,9 @@ use fnv_codemod::phase2b1::{
     MAX_PROJECTILES_PER_MOD,
 };
 use fnv_codemod::ScopeEvent;
-use nvf_play::codemod_p2a::Phase2aBridge;
-use nvf_play::codemod_p2b::actors_in_radius;
-use nvf_play::codemod_p2b1::{CodemodProjectileImpact, Phase2b1Bridge};
+use nvf_codemods::codemod_p2a::Phase2aBridge;
+use nvf_codemods::codemod_p2b::actors_in_radius;
+use nvf_codemods::codemod_p2b1::{CodemodProjectileImpact, Phase2b1Bridge};
 use nvf_assets::model::ModelCtx;
 use nvf_play::combat::Combat;
 use fnv_sim::FormId;

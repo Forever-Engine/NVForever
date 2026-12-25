@@ -25,8 +25,8 @@ use nvf_assets::actor::{ActorCtx, ActorParts, PreparedSkeleton, bind_clip};
 use nvf_assets::anim_play::{BlendPlayer, BoundClip, Clip, ScriptLayer};
 use nvf_assets::bone_overrides::BoneOverrideSystems;
 use nvf_assets::model::{ModelCtx, PreparedModel};
-use nvf_play::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
-use nvf_play::codemod_p2b::{Phase2bEventQueue, Phase2bHook};
+use nvf_codemods::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
+use nvf_codemods::codemod_p2b::{Phase2bEventQueue, Phase2bHook};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -802,23 +802,23 @@ pub fn observe_weather_tick(
 /// Maps `(OwnerScope, HandleToken)` from `Phase2bBridge` to `CodemodAnimState` handles.
 #[derive(Resource, Default)]
 pub struct CodemodAnimBridgeMap {
-    anims: BTreeMap<(nvf_play::codemod_p2a::fnv_codemod::modifiers::OwnerScope, nvf_play::codemod_p2a::fnv_codemod::owned_handles::HandleToken), u64>,
-    props: BTreeMap<(nvf_play::codemod_p2a::fnv_codemod::modifiers::OwnerScope, nvf_play::codemod_p2a::fnv_codemod::owned_handles::HandleToken), u64>,
+    anims: BTreeMap<(nvf_codemods::codemod_p2a::fnv_codemod::modifiers::OwnerScope, nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::HandleToken), u64>,
+    props: BTreeMap<(nvf_codemods::codemod_p2a::fnv_codemod::modifiers::OwnerScope, nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::HandleToken), u64>,
 }
 
 /// Drain `Phase2bBridge::drain_anim()` into `CodemodAnimState` and report finished
 /// non-looping animation handles back to the host for quota reclamation.
 pub fn sync_phase2b_anim_bridge(
-    bridge: Option<Res<nvf_play::codemod_p2b::Phase2bBridge>>,
+    bridge: Option<Res<nvf_codemods::codemod_p2b::Phase2bBridge>>,
     mut state: ResMut<CodemodAnimState>,
     mut map: ResMut<CodemodAnimBridgeMap>,
 ) {
     let Some(bridge) = bridge else {
         return;
     };
-    use nvf_play::codemod_p2a::fnv_codemod::owned_handles::HandleKind;
-    use nvf_play::codemod_p2a::fnv_codemod::phase2b::{Phase2bAction, Phase2bCommand};
-    use nvf_play::codemod_p2a::fnv_codemod::ScopeEvent;
+    use nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::HandleKind;
+    use nvf_codemods::codemod_p2a::fnv_codemod::phase2b::{Phase2bAction, Phase2bCommand};
+    use nvf_codemods::codemod_p2a::fnv_codemod::ScopeEvent;
 
     for action in bridge.drain_anim() {
         match action {
@@ -833,7 +833,7 @@ pub fn sync_phase2b_anim_bridge(
                     speed,
                     loop_anim,
                 } => {
-                    let okey = nvf_play::codemod_p2b::owner_scope_key(&owner);
+                    let okey = nvf_codemods::codemod_p2b::owner_scope_key(&owner);
                     if let Ok(h) = state.play_anim(PlayAnimRequest {
                         owner: okey,
                         target_ref: FormId(target),
@@ -854,7 +854,7 @@ pub fn sync_phase2b_anim_bridge(
                     blend_out,
                 } => {
                     if let Some(h) = map.anims.remove(&(owner.clone(), token)) {
-                        let okey = nvf_play::codemod_p2b::owner_scope_key(&owner);
+                        let okey = nvf_codemods::codemod_p2b::owner_scope_key(&owner);
                         state.stop_anim(&okey, h, blend_out);
                     }
                 }
@@ -867,7 +867,7 @@ pub fn sync_phase2b_anim_bridge(
                     mesh_asset,
                     local_transform,
                 } => {
-                    let okey = nvf_play::codemod_p2b::owner_scope_key(&owner);
+                    let okey = nvf_codemods::codemod_p2b::owner_scope_key(&owner);
                     let raw_q = Quat::from_array(local_transform.rotation);
                     let rotation = if raw_q.length_squared() > 1e-12 {
                         raw_q.normalize()
@@ -897,7 +897,7 @@ pub fn sync_phase2b_anim_bridge(
             },
             Phase2bAction::Scope(event) => match event {
                 ScopeEvent::HandlesReleased { owner, released } => {
-                    let okey = nvf_play::codemod_p2b::owner_scope_key(&owner);
+                    let okey = nvf_codemods::codemod_p2b::owner_scope_key(&owner);
                     for (token, res) in released {
                         match res.kind {
                             HandleKind::Animation => {
@@ -915,7 +915,7 @@ pub fn sync_phase2b_anim_bridge(
                     }
                 }
                 ScopeEvent::OwnerRetired { owner, .. } => {
-                    let okey = nvf_play::codemod_p2b::owner_scope_key(&owner);
+                    let okey = nvf_codemods::codemod_p2b::owner_scope_key(&owner);
                     map.anims.retain(|(o, _), _| o != &owner);
                     map.props.retain(|(o, _), _| o != &owner);
                     state.retire_owner(&okey);
@@ -1551,17 +1551,17 @@ pub(crate) mod tests {
 
     #[test]
     fn failed_play_anim_and_attach_prop_report_finished_handles() {
-        use nvf_play::codemod_p2a::fnv_codemod::modifiers::{
+        use nvf_codemods::codemod_p2a::fnv_codemod::modifiers::{
             InstanceGeneration, OwnerScope, SessionEpoch, TierKind,
         };
-        use nvf_play::codemod_p2a::fnv_codemod::owned_handles::HandleToken;
-        use nvf_play::codemod_p2a::fnv_codemod::phase2a::MeshTransform;
-        use nvf_play::codemod_p2a::fnv_codemod::phase2b::{
+        use nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::HandleToken;
+        use nvf_codemods::codemod_p2a::fnv_codemod::phase2a::MeshTransform;
+        use nvf_codemods::codemod_p2a::fnv_codemod::phase2b::{
             Phase2bAction, Phase2bCommand, Phase2bHost,
         };
 
         let mut app = App::new();
-        app.init_resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+        app.init_resource::<nvf_codemods::codemod_p2b::Phase2bBridge>()
             .init_resource::<CodemodAnimState>()
             .init_resource::<CodemodAnimBridgeMap>()
             .add_systems(Update, sync_phase2b_anim_bridge);
@@ -1575,7 +1575,7 @@ pub(crate) mod tests {
         let tok_anim = HandleToken::new(11).unwrap();
         let tok_prop = HandleToken::new(12).unwrap();
         {
-            let bridge = app.world().resource::<nvf_play::codemod_p2b::Phase2bBridge>();
+            let bridge = app.world().resource::<nvf_codemods::codemod_p2b::Phase2bBridge>();
             // Invalid empty asset path -> `play_anim` returns Err -> must report finished handle.
             bridge.apply_action(Phase2bAction::Command(Phase2bCommand::PlayAnim {
                 owner: owner.clone(),
@@ -1606,7 +1606,7 @@ pub(crate) mod tests {
         app.update();
         let finished = app
             .world()
-            .resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+            .resource::<nvf_codemods::codemod_p2b::Phase2bBridge>()
             .drain_finished_handles();
         assert_eq!(
             finished,
@@ -1617,19 +1617,19 @@ pub(crate) mod tests {
 
     #[test]
     fn stop_anim_before_handles_released_preserves_blend_out() {
-        use nvf_play::codemod_p2a::fnv_codemod::modifiers::{
+        use nvf_codemods::codemod_p2a::fnv_codemod::modifiers::{
             InstanceGeneration, OwnerScope, SessionEpoch, TierKind,
         };
-        use nvf_play::codemod_p2a::fnv_codemod::owned_handles::{
+        use nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::{
             HandleKind, HandleToken, OwnedResource,
         };
-        use nvf_play::codemod_p2a::fnv_codemod::phase2b::{
+        use nvf_codemods::codemod_p2a::fnv_codemod::phase2b::{
             Phase2bAction, Phase2bCommand, Phase2bHost,
         };
-        use nvf_play::codemod_p2a::fnv_codemod::ScopeEvent;
+        use nvf_codemods::codemod_p2a::fnv_codemod::ScopeEvent;
 
         let mut app = App::new();
-        app.init_resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+        app.init_resource::<nvf_codemods::codemod_p2b::Phase2bBridge>()
             .init_resource::<CodemodAnimState>()
             .init_resource::<CodemodAnimBridgeMap>()
             .add_systems(Update, sync_phase2b_anim_bridge);
@@ -1643,7 +1643,7 @@ pub(crate) mod tests {
         let tok = HandleToken::new(77).unwrap();
 
         app.world()
-            .resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+            .resource::<nvf_codemods::codemod_p2b::Phase2bBridge>()
             .apply_action(Phase2bAction::Command(Phase2bCommand::PlayAnim {
                 owner: owner.clone(),
                 token: tok,
@@ -1660,7 +1660,7 @@ pub(crate) mod tests {
 
         // Drain StopAnim(blend_out=0.5) followed immediately by HandlesReleased in the same tick.
         {
-            let bridge = app.world().resource::<nvf_play::codemod_p2b::Phase2bBridge>();
+            let bridge = app.world().resource::<nvf_codemods::codemod_p2b::Phase2bBridge>();
             bridge.apply_action(Phase2bAction::Command(Phase2bCommand::StopAnim {
                 owner: owner.clone(),
                 token: tok,

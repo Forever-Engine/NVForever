@@ -1703,8 +1703,8 @@ impl MenuModel {
         self.refresh(world)
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_empty(mode: Mode) -> MenuModel {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_empty(mode: Mode) -> MenuModel {
         Self::empty(mode, String::new())
     }
 

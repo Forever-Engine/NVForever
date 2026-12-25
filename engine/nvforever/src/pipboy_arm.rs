@@ -630,7 +630,7 @@ pub(crate) fn show_screen(
     mut materials: ResMut<Assets<NifMaterial>>,
     mut swapped: Local<Swapped>,
     worn: Option<ResMut<MenusWorn>>,
-    (fx, bridge): (Option<Res<crate::codemod_render_fx::CodemodRenderFxState>>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
+    (fx, bridge): (Option<Res<crate::codemod_render_fx::CodemodRenderFxState>>, Option<Res<nvf_codemods::codemod_p3c::Phase3cBridge>>),
     (projected, claim): (Option<Res<crate::ui_project::BoundSurfaces>>, Option<Res<ModelScreenClaim>>),
 ) {
     let Some(screen) = screen else { return };
@@ -1170,7 +1170,7 @@ fn face_eye(
 
 #[allow(clippy::too_many_arguments)]
 fn follow_pointer(
-    (pip, app): (Res<PipBoy>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
+    (pip, app): (Res<PipBoy>, Option<Res<nvf_codemods::codemod_p3c::Phase3cBridge>>),
     glance: Option<Res<nvf_play::pipboy::glance::Glance>>,
     screen: Option<ResMut<PipBoyScreen>>,
     cams: Query<(Entity, &Camera, &GlobalTransform, &bevy::camera::RenderTarget), With<PlayerCamera>>,

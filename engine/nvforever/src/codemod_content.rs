@@ -2,8 +2,8 @@
 //! world objects & layered `.glb` model swaps, plus `ai-patrols` directive sync).
 
 use bevy::prelude::*;
-use nvf_play::codemod_p2a::Phase2aBridge;
-use nvf_play::codemod_p2c::{FormModelSwap, ModelVisualEntry, Phase2cBridge};
+use nvf_codemods::codemod_p2a::Phase2aBridge;
+use nvf_codemods::codemod_p2c::{FormModelSwap, ModelVisualEntry, Phase2cBridge};
 use nvf_play::sim::SimState;
 use nvf_play::{space, RefVisual};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,10 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Convert a Phase 2C `AiOrderSpec` into `fnv_ai::CodemodDirective`.
 pub fn to_ai_directive(
     token: u64,
-    order: &nvf_play::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec,
+    order: &nvf_codemods::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec,
 ) -> fnv_ai::CodemodDirective {
     use fnv_ai::{CodemodDirective, CodemodDirectiveKind, CodemodMoveSpeed};
-    use nvf_play::codemod_p2a::fnv_codemod::phase2c::{AiOrderSpec, MoveSpeed};
+    use nvf_codemods::codemod_p2a::fnv_codemod::phase2c::{AiOrderSpec, MoveSpeed};
     let map_speed = |s: MoveSpeed| match s {
         MoveSpeed::Walk => CodemodMoveSpeed::Walk,
         MoveSpeed::Jog => CodemodMoveSpeed::Jog,

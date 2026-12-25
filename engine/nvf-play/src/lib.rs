@@ -53,28 +53,8 @@ pub mod remote_shot;
 pub mod compass;
 pub mod compass_strip;
 pub mod clipboard;
-pub mod codemod_p2a;
-pub mod codemods;
-pub mod codemod_p2b;
-pub mod codemod_p2b1;
-pub mod codemod_p2c;
-pub mod codemod_p2c1;
-pub mod codemod_p2d;
+pub mod codemod_hooks;
 mod vehicle_prompt;
-pub mod codemod_p3a;
-pub mod codemod_p3_1_assets;
-pub mod codemod_p3b;
-pub mod codemod_p3c;
-pub mod codemod_p3e;
-pub mod codemod_p3f;
-pub mod codemod_p3g;
-pub mod codemod_p3h;
-pub mod codemod_audio_live;
-pub mod codemod_p4a;
-pub mod codemod_p4b;
-pub mod codemod_p4c_bridge;
-pub mod codemod_p4c_procedural;
-pub mod codemod_p4c_world;
 pub mod console;
 pub mod soft_keyboard;
 pub mod editor;
@@ -378,7 +358,7 @@ impl ScriptStep {
     /// Puts this step in [`PlaySet::Scripts`]: done by each plugin that adds a system to
     /// it, so the system stays in the set in apps built without `script::ScriptPlugin`
     /// (tests), which chains the steps.
-    pub(crate) fn configure(self, app: &mut App) {
+    pub fn configure(self, app: &mut App) {
         app.configure_sets(Update, self.in_set(PlaySet::Scripts));
     }
 }
@@ -595,7 +575,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(furniture::register)
             .configure_sets(Update, (PlaySet::Input, PlaySet::Physics, PlaySet::Activation, PlaySet::Scripts, PlaySet::Ui, PlaySet::Sync).chain())
             .add_plugins((sim::SimPlugin, phys::PhysPlugin, player::PlayerPlugin, activate::ActivatePlugin, menu::MenuPlugin, dropped::DroppedPlugin, moved::MovedPlugin, pause::PausePlugin, wait::WaitPlugin, flashlight::FlashlightPlugin))
-            .add_plugins((script::ScriptPlugin, codemod_p2a::CodemodPhase2aPlugin, codemod_audio_live::CodemodAudioLivePlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin))
+            .add_plugins((script::ScriptPlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin))
             .add_plugins((radio::RadioPlugin, voice::VoicePlugin, holotape::HolotapePlugin, loading::LoadingPlugin, dialogue_look::DialogueLookPlugin, hud::HudPlugin, compass::CompassPlugin))
             .add_plugins(coop_voice::CoopVoicePlugin)
             .add_plugins((world_sounds::WorldSoundsPlugin, effect_sounds::EffectSoundsPlugin, reticle::ReticlePlugin, quick_loot::QuickLootPlugin, xp_meter::XpMeterPlugin, radiation::RadiationPlugin, borders::BordersPlugin))
@@ -677,14 +657,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(hardcore::HardcorePlugin)
             .add_plugins((ui_colour::UiColourPlugin, language::LanguagePlugin))
             .add_plugins((casino_hud::CasinoHudPlugin, flourish::FlourishPlugin, poker_tables::PokerTablesPlugin))
-            .add_plugins(codemod_p2b::CodemodPhase2bPlugin)
-            .add_plugins(codemod_p2b1::CodemodPhase2b1Plugin)
-            .add_plugins(codemod_p2c::Phase2cPlugin)
-            .add_plugins(codemod_p2c1::CodemodPhase2c1Plugin)
-            .add_plugins(codemod_p2d::CodemodPhase2dPlugin)
-            .add_plugins(vehicle_prompt::VehiclePromptPlugin)
-            .add_plugins(codemod_p4b::CodemodPhase4bPlugin)
-            .add_plugins(codemod_p4c_bridge::CodemodPhase4cBridgePlugin);
+            .add_plugins(vehicle_prompt::VehiclePromptPlugin);
         test_aid::setup(app);
         stress::setup(app);
         if benchmark {

@@ -491,7 +491,7 @@ fn player_keys(
     (mut out, mut path_sounds): (MessageWriter<PlaySound>, MessageWriter<PlaySoundPath>),
     mut footsteps: MessageWriter<PlayerFootstep>,
     mut seen: Local<Vec<(Playing, f32)>>,
-    mut p2b_hooks: Option<ResMut<nvf_play::codemod_p2b::Phase2bEventQueue>>,
+    mut p2b_hooks: Option<ResMut<nvf_codemods::codemod_p2b::Phase2bEventQueue>>,
 ) {
     let (Some(sfx), Some(body), Some(player)) = (sfx, body, player) else { return };
     let s = &mut *s;
@@ -532,10 +532,10 @@ fn player_keys(
             if !stepped.insert(side) {
                 continue;
             }
-            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(nvf_play::codemod_p2b::Phase2bHook::Footstep)) {
+            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(nvf_codemods::codemod_p2b::Phase2bHook::Footstep)) {
                 let gait = clip_gait(&clip.text_keys, &clip.name);
                 let surface_material = phys.as_deref().and_then(|p| p.player.as_ref()).and_then(|c| c.ground_info().surface_material);
-                q.push(nvf_play::codemod_p2b::Phase2bEvent::Footstep {
+                q.push(nvf_codemods::codemod_p2b::Phase2bEvent::Footstep {
                     actor: FormId::PLAYER_REF,
                     feet: player.feet,
                     left: side == Side::Left,
@@ -731,7 +731,7 @@ fn actor_keys(
     (mut out, mut by_actors, mut path_sounds): (MessageWriter<PlaySound>, MessageWriter<ActorSound>, MessageWriter<PlaySoundPath>),
     (mut loops, mut moved): (MessageWriter<SoundSource>, Local<HashMap<Entity, Vec3>>),
     mut seen: Local<Vec<(Playing, f32)>>,
-    mut p2b_hooks: Option<ResMut<nvf_play::codemod_p2b::Phase2bEventQueue>>,
+    mut p2b_hooks: Option<ResMut<nvf_codemods::codemod_p2b::Phase2bEventQueue>>,
 ) {
     let (Some(sfx), Some(player)) = (sfx, player) else { return };
     let s = &mut *s;
@@ -745,7 +745,7 @@ fn actor_keys(
     moved.clear();
     let wants_footstep_hook = p2b_hooks
         .as_deref()
-        .is_some_and(|q| q.wants(nvf_play::codemod_p2b::Phase2bHook::Footstep));
+        .is_some_and(|q| q.wants(nvf_codemods::codemod_p2b::Phase2bHook::Footstep));
     for (e, bp, gt, rig, lo) in &actors {
         if crate::world::in_staged_place(&staged, e) {
             continue;
@@ -770,7 +770,7 @@ fn actor_keys(
                                     .as_deref()
                                     .and_then(|p| p.npcs.get(&r.reference))
                                     .and_then(|n| n.ch.ground_info().surface_material);
-                                q.push(nvf_play::codemod_p2b::Phase2bEvent::Footstep {
+                                q.push(nvf_codemods::codemod_p2b::Phase2bEvent::Footstep {
                                     actor: FormId(r.reference),
                                     feet: feet.to_array(),
                                     left: side == Side::Left,
@@ -849,13 +849,13 @@ fn actor_keys(
                 if !stepped.insert(side) {
                     continue;
                 }
-                if let (Some(r), Some(q)) = (reference, p2b_hooks.as_deref_mut().filter(|q| q.wants(nvf_play::codemod_p2b::Phase2bHook::Footstep))) {
+                if let (Some(r), Some(q)) = (reference, p2b_hooks.as_deref_mut().filter(|q| q.wants(nvf_codemods::codemod_p2b::Phase2bHook::Footstep))) {
                     let gait = clip_gait(&clip.text_keys, &clip.name);
                     let surface_material = phys
                         .as_deref()
                         .and_then(|p| p.npcs.get(&r))
                         .and_then(|n| n.ch.ground_info().surface_material);
-                    q.push(nvf_play::codemod_p2b::Phase2bEvent::Footstep {
+                    q.push(nvf_codemods::codemod_p2b::Phase2bEvent::Footstep {
                         actor: FormId(r),
                         feet: feet.to_array(),
                         left: side == Side::Left,

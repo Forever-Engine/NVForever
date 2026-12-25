@@ -1,7 +1,7 @@
 //! Player-owned registration limits [design, #7469]. An absent mod host stays absent.
 use super::*;
-use nvf_play::codemod_p2a::fnv_codemod::phase3c::{ShaderBudget, ShaderLimit};
-use nvf_play::codemod_p3c::Phase3cBridge;
+use nvf_codemods::codemod_p2a::fnv_codemod::phase3c::{ShaderBudget, ShaderLimit};
+use nvf_codemods::codemod_p3c::Phase3cBridge;
 
 #[derive(Resource, Default)]
 struct PlayerBudget(ShaderBudget);
@@ -60,7 +60,7 @@ pub(super) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nvf_play::codemod_p2a::fnv_codemod::phase3c::Phase3cHost;
+    use nvf_codemods::codemod_p2a::fnv_codemod::phase3c::Phase3cHost;
     use nvf_play::settings::{apply_stored, pick, Settings, SettingsFile};
     #[test]
     fn shader_controls_round_trip_without_granting_or_changing_asset_presets() {

@@ -253,6 +253,10 @@ dir = "engine/nvf-assets"
 baseline = ["auto-fly", "pbr-authored-field", "placed-smoke-scroll"]
 
 [[crate]]
+dir = "engine/nvf-codemods"
+baseline = ["codemod-hello", "codemod-hello-script", "codemod-motion-lean"]
+
+[[crate]]
 dir = "engine/nvf-coop"
 baseline = ["coop-online-local-duo-browse"]
 

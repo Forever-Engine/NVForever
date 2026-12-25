@@ -698,7 +698,7 @@ fn apply(
     time: AidTime,
     mut stats: ResMut<LockpickStats>,
     mut rng: Local<Option<ChaCha8Rng>>,
-    (mut sounds, mut opened, mut p2b_hooks): (MessageWriter<UiSound>, MessageWriter<LockOpened>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
+    (mut sounds, mut opened, mut p2b_hooks): (MessageWriter<UiSound>, MessageWriter<LockOpened>, Option<ResMut<crate::codemod_hooks::Phase2bEventQueue>>),
 ) {
     let now = time.elapsed_secs();
     for &cmd in input.read() {
@@ -757,8 +757,8 @@ fn apply(
                         if !s.practice {
                             let owner = with_world(rt, &mut sim, |rt| rules::opened(&mut rt.game, reference, level, false));
                             crime_hook(&mut opened, reference, owner, true);
-                            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
-                                q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner, forced: true, success: true, pin_broke: false });
+                            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::Lockpick)) {
+                                q.push(crate::codemod_hooks::Phase2bEvent::Lockpick { reference, owner, forced: true, success: true, pin_broke: false });
                             }
                         }
                         s.status = Some(tr("Lock forced open").into());
@@ -770,8 +770,8 @@ fn apply(
                         stats.pins_broken += 1;
                         let lock = (!s.practice).then_some(reference);
                         with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game, lock));
-                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
-                            q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
+                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::Lockpick)) {
+                            q.push(crate::codemod_hooks::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
                         }
                         info!("lockpick: Force Lock ({chance:.0}%, roll {roll:.1}): failed, the pin broke and the lock holds ({} left, tweak)", g.pins);
                         s.status = Some(if g.pins > 0 { tr("The bobby pin broke").into() } else { tr("You have no bobby pins left").into() });
@@ -785,8 +785,8 @@ fn apply(
                         stats.broken += 1;
                         if !s.practice {
                             with_world(rt, &mut sim, |rt| rules::broke(&mut rt.game, reference));
-                            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
-                                q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
+                            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::Lockpick)) {
+                                q.push(crate::codemod_hooks::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
                             }
                         }
                         info!("lockpick: Force Lock ({chance:.0}%, roll {roll:.1}): {reference} broken for good, the pin with it ({} left)", g.pins);
@@ -822,7 +822,7 @@ fn step(
     mut sim: ResMut<SimState>,
     mut script: Option<ResMut<ScriptState>>,
     mut stats: ResMut<LockpickStats>,
-    (mut sounds, mut opened, mut p2b_hooks): (MessageWriter<UiSound>, MessageWriter<LockOpened>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
+    (mut sounds, mut opened, mut p2b_hooks): (MessageWriter<UiSound>, MessageWriter<LockOpened>, Option<ResMut<crate::codemod_hooks::Phase2bEventQueue>>),
 ) {
     let Some(s) = screen.0.as_mut() else { return };
     let now = time.elapsed_secs();
@@ -926,8 +926,8 @@ fn step(
                     let owner = with_world(rt, &mut sim, |rt| rules::opened(&mut rt.game, reference, level, true));
                     info!("lockpick: the lock turned all the way: {reference} picked open ({} lock, {:.0} XP)", level.name(), rt.game.player.xp - xp_before);
                     crime_hook(&mut opened, reference, owner, false);
-                    if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
-                        q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner, forced: false, success: true, pin_broke: false });
+                    if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::Lockpick)) {
+                        q.push(crate::codemod_hooks::Phase2bEvent::Lockpick { reference, owner, forced: false, success: true, pin_broke: false });
                     }
                 }
                 if strained {

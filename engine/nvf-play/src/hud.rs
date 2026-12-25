@@ -948,7 +948,7 @@ impl HudHidden {
 /// itself.
 #[allow(clippy::type_complexity)]
 fn hide_parts(
-    (hidden, fx): (Res<HudHidden>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (hidden, fx): (Res<HudHidden>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
     mut ap_meter: Query<&mut Visibility, (With<ApMeter>, Without<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut ammo: Query<&mut Visibility, (With<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut hp: Query<(&mut Visibility, Has<CompassPiece>), (With<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,

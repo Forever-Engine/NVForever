@@ -1962,7 +1962,7 @@ fn pick_file(sfx: &mut Sfx, vfs: &fnv_vfs::Vfs, file: &str) -> Option<String> {
 
 /// A SOUN for one playing of it: its record, name and file.
 #[derive(Clone)]
-pub(crate) struct Resolved {
+pub struct Resolved {
     pub s: Sound,
     pub name: String,
     pub path: String,
@@ -1970,7 +1970,7 @@ pub(crate) struct Resolved {
 
 /// The record, name and file of a SOUN for this playing of it; a sound without a file
 /// is counted and reported once.
-pub(crate) fn resolve(sfx: &mut Sfx, vfs: &fnv_vfs::Vfs, sound: FormId) -> Option<Resolved> {
+pub fn resolve(sfx: &mut Sfx, vfs: &fnv_vfs::Vfs, sound: FormId) -> Option<Resolved> {
     let s = sfx.forms.sounds.get(&sound).cloned()?;
     let name = s.edid.clone().unwrap_or_else(|| sound.to_string());
     if let Some(path) = sfx.path_files.get(&sound) {

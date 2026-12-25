@@ -10,7 +10,7 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use nvf_play::codemod_p2a::fnv_codemod;
+use nvf_codemods::codemod_p2a::fnv_codemod;
 use fnv_codemod::modifiers::OwnerScope;
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 use fnv_codemod::phase2b1::{
@@ -18,8 +18,8 @@ use fnv_codemod::phase2b1::{
     RadialMenuSpec, Rgba, TextAlign,
 };
 use fnv_codemod::ScopeEvent;
-use nvf_play::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
-use nvf_play::codemod_p2b1::{CameraProjectionSnapshot, Phase2b1Bridge};
+use nvf_codemods::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
+use nvf_codemods::codemod_p2b1::{CameraProjectionSnapshot, Phase2b1Bridge};
 use nvf_play::hud::HudView;
 use std::collections::BTreeMap;
 

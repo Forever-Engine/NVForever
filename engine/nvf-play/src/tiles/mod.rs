@@ -83,7 +83,7 @@ use fnv_ui::Value;
 use nvf_assets::GameData;
 
 #[derive(SystemParam)]
-pub(crate) struct MenuFiles<'w, 's> {
+pub struct MenuFiles<'w, 's> {
     data: Option<Res<'w, GameData>>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     paused: Option<Res<'w, crate::pause::Paused>>,
@@ -146,16 +146,14 @@ impl MenuFiles<'_, '_> {
         }
     }
 
-    pub(crate) fn load(&self, game: &mut fnv_game::Game<'_>, world: &fnv_sim::World<'_>, code_mods: Option<&crate::codemods::Launch>) {
+    pub(crate) fn load(&self, game: &mut fnv_game::Game<'_>, world: &fnv_sim::World<'_>, code_mods: Option<&crate::codemod_hooks::CodemodLaunchHooks>) {
         self.sync_window_and_cursor(game);
         let Some(data) = self.data.as_ref() else { return };
         let files = UiFiles::new(data.vfs.clone(), world);
         let paths = files.menu_paths();
-        let xml = code_mods.map_or_else(Vec::new, crate::codemods::Launch::xml);
-        let source: Box<dyn fnv_ui::Source + Send + Sync> = if xml.is_empty() {
-            Box::new(files)
-        } else {
-            Box::new(crate::codemods::MenuSource::new(files, xml))
+        let source: Box<dyn fnv_ui::Source + Send + Sync> = match code_mods {
+            Some(cm) => cm.0.menu_source(Box::new(files)),
+            None => Box::new(files),
         };
         let report = ui_loading::load(game, source, paths);
         self.write(game);

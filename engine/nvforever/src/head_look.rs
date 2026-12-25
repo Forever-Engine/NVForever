@@ -554,8 +554,8 @@ pub(crate) fn track(
     mut stats: ResMut<HeadLookStats>,
     mut people: Local<Vec<Person>>,
     mut seen: Local<Vec<Seen>>,
-    bridge: Option<Res<nvf_play::codemod_p4a::Phase4aBridge>>,
-    mut frame: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
+    bridge: Option<Res<nvf_codemods::codemod_p4a::Phase4aBridge>>,
+    mut frame: Option<ResMut<nvf_codemods::codemod_p4a::MotionFrame>>,
     speech: Option<Res<crate::speech_look::SpeechLooks>>,
 ) {
     let t0 = std::time::Instant::now();

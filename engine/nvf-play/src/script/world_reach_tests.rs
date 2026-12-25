@@ -73,10 +73,10 @@ fn the_shared_entry_lends_the_ray_caster_and_the_spatial_queries_with_the_world(
     let (mut phys, place) = walled();
     let rt = script.rt.as_mut().unwrap();
     let (ray, spatial) = with_script_world(rt, &mut sim, WorldReach::new(Some(&mut phys), Some(place)), |_| {
-        (fnv_game::ray::has_caster(), crate::codemod_p2b::live_phase2b_queries_lent())
+        (fnv_game::ray::has_caster(), crate::codemod_hooks::live_phase2b_queries_lent())
     });
     assert!(ray && spatial);
-    assert!(!fnv_game::ray::has_caster() && !crate::codemod_p2b::live_phase2b_queries_lent(), "both are taken back");
+    assert!(!fnv_game::ray::has_caster() && !crate::codemod_hooks::live_phase2b_queries_lent(), "both are taken back");
     // Without a physics world only the world is lent, as before.
     assert!(!with_script_world(rt, &mut sim, None, |_| fnv_game::ray::has_caster()));
 }

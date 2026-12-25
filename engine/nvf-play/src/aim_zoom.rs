@@ -252,7 +252,7 @@ impl Plugin for AimZoomPlugin {
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn zoom(
+pub fn zoom(
     time: Res<Time<Real>>,
     state: Res<State<PlayState>>,
     control: Res<PlayerControl>,
@@ -267,7 +267,7 @@ pub(crate) fn zoom(
     inertia: Option<Res<crate::inertia::MovementInertia>>,
     mut cams: Query<&mut Projection, With<PlayerCamera>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    (consumed, fx): (Option<Res<crate::codemod_p2b::ControlConsumeState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (consumed, fx): (Option<Res<crate::codemod_hooks::ControlConsumeState>>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
     scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
 ) {
     let Ok(mut proj) = cams.single_mut() else { return };
