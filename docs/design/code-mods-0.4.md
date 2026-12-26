@@ -598,15 +598,15 @@ row on) it keeps the prompt and the press, so the two never show at once.
   set-ragdoll`, which refuses the player (`PhysState::codemod_set_ragdoll`).
 - **API** (`game.write`): `knock-down(actor, shove) -> bool` and `set-held-down(actor,
   held)`. Both are what the engine's contest calls: `Game::knock_down` (an explosion's
-  knockdown, so every rule of `can_knock_down` holds, god mode's tweak included) and
-  `RefExtra::unconscious` (what SetUnconscious sets). They reach the live game: async
+  knockdown, so every rule of `can_knock_down` holds, god mode's tweak included) and a
+  hold that reads as SetUnconscious's flag does (`RefExtra::set_unconscious`). They reach the live game: async
   host functions, like 0.1's `actors`.
 - **Ended with the mod:** the registry bridge keeps who holds whom
   (`Phase2cCommand::SetHeldDown`, at most 32 a mod) and sets it on its next sync
   (`Game::set_codemod_hold`), so a call that traps holds no one and a mod ends only its
-  own hold. When the last holder lets go or is retired the actor is as it was before the
-  hold. A save made meanwhile holds what was before too: the player would otherwise lie
-  for good in a save loaded without the mod.
+  own hold. The hold is a flag of its own (`RefExtra::codemod_held`), not written to
+  saves, beside `RefExtra::unconscious`: the drinking contest, a co-op host's state or a
+  resurrection change that one meanwhile, and nothing has to be put back at the end.
 - **Not here:** seating an actor on a given chair (arm wrestling) and created references
   under a key every co-op machine agrees on (both contests in co-op).
 

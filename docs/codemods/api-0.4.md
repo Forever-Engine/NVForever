@@ -397,7 +397,9 @@ with no mod at all. A mod can do two things around it.
   Luck), `tags` (three different skills by actor value code, not Big Guns),
   `trait-editor-id` (one trait's perk by Editor ID, or none; a perk that is no trait is
   left out). `Current character` is taken.
-- At most 8 a session; the same name again replaces the first; they go with the mod.
+- At most 8 a session, all mods together; the same name again replaces the first; they go
+  with the mod. A ninth is not taken: the call still answers as if it were, and the log
+  says so.
 - What a premade starts with and where is the engine's and follows the game's own
   opening: level 1, the kit a new character leaves Doc Mitchell's house with for its
   tags, outside that house with the opening done.
@@ -412,9 +414,13 @@ with no mod at all. A mod can do two things around it.
   gets up by itself.
 - `set-held-down(actor, held)`: hold a lying actor down, as the game's SetUnconscious
   does, or let it get up. It takes effect within a frame. Held, it stays down until you
-  call it with false, or your mod unloads, or a game script calls SetUnconscious on it;
-  then it is as it was before, unless another mod holds it too. No save keeps the hold:
-  after a load, hold it again. A mod holds at most 32 actors.
+  call it with false or your mod unloads, unless another mod holds it too. The game's own
+  SetUnconscious is kept apart: it neither ends your hold nor is undone by it, and the
+  actor lies while either says so. No save keeps the hold: after a load, hold it again. A
+  mod holds at most 32 actors; one more is not held, the call still answers as if it were,
+  and the log says so.
+- In co-op these calls act on this game only. On a guest, `knock-down` on one of the
+  host's NPCs answers true, but the host's state gets it up again a few frames later.
 - Luau: `nvf.actor_control_v04.knock_down(0x14, { x = 0, y = -120, z = 60 })`,
   `nvf.actor_control_v04.set_held_down(0x14, true)`.
 

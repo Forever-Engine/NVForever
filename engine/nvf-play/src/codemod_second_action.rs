@@ -10,8 +10,9 @@
 //! As for Activate, nothing is sent while a script (or a seamless door's crossing) has
 //! the player's movement off, but the press is still taken.
 //!
-//! With no mod claiming anything, [`press`] reads one empty list a frame and the prompt
-//! and Ready Item are as without this module.
+//! The press is the mod's only while the prompt on the screen shows its word
+//! ([`ShownSecond`]). With no mod claiming anything, that is never, and the prompt and
+//! Ready Item are as without this module.
 //!
 //! Log: `second action: <mod> on 0x…`, or `second action: 0x… not sent: …`.
 
@@ -26,6 +27,11 @@ use bevy::prelude::*;
 /// The control of a second action (owner, 2026-12-23: Ready Item only).
 pub const SECOND: Control = Control::ReadyItem;
 
+/// The reference whose prompt shows a mod's second action now; `None` while no prompt does
+/// (hidden, or another's in its place). `crate::reticle` writes it as it draws.
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
+pub struct ShownSecond(pub Option<u32>);
+
 /// Ready Item on the reference a mod claimed a second action on goes to that mod.
 #[allow(clippy::too_many_arguments)]
 fn press(
@@ -33,6 +39,7 @@ fn press(
     state: Res<State<PlayState>>,
     p2c: Option<Res<Phase2cBridge>>,
     target: Option<Res<Target>>,
+    shown: Res<ShownSecond>,
     mut took: ResMut<crate::campfire::SecondAction>,
     mut sim: ResMut<SimState>,
     script: Option<ResMut<ScriptState>>,
@@ -44,12 +51,12 @@ fn press(
     }
     let Some(aimed) = target.as_ref().and_then(|t| t.0.as_ref()) else { return };
     let id = aimed.form_id;
-    let Some(claim) = p2c.as_deref().and_then(|b| b.second_action_for(id)) else { return };
-    // Where no prompt shows it (a hostile actor, an object with no action), Ready Item
-    // is the weapon's as ever.
-    if !aimed.prompted() || crate::reticle::Prompt::of(aimed, &sim).action.is_empty() {
+    // Where the crosshair does not show it (`crate::reticle` says what it drew last),
+    // Ready Item is the weapon's as ever.
+    if shown.0 != Some(id) {
         return;
     }
+    let Some(claim) = p2c.as_deref().and_then(|b| b.second_action_for(id)) else { return };
     took.took = true;
     if locks.is_some_and(|l| l.movement) {
         let by = crate::seamless::fade::lock_holder(crossing.as_deref(), idle_hold.as_deref(), crate::control::group::MOVEMENT);
@@ -59,7 +66,7 @@ fn press(
     let Some(mut script) = script else { return };
     let Some(rt) = script.rt.as_mut() else { return };
     info!("second action: {} on 0x{id:08X}", claim.mod_id);
-    crate::codemods::dispatch_second_action(rt, &mut sim, &claim.mod_id, id);
+    crate::codemods::dispatch_second_action(rt, &mut sim, &claim.mod_id, claim.target);
 }
 
 pub struct SecondActionPlugin;
@@ -68,6 +75,6 @@ impl Plugin for SecondActionPlugin {
     fn build(&self, app: &mut App) {
         // After the campfire's own press (it clears and sets `SecondAction` first),
         // before the controls read whether the press was taken.
-        app.add_systems(Update, press.after(crate::campfire::light).before(crate::control::read_controls));
+        app.init_resource::<ShownSecond>().add_systems(Update, press.after(crate::campfire::light).before(crate::control::read_controls));
     }
 }

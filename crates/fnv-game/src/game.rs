@@ -532,6 +532,11 @@ pub struct RefExtra {
     pub woken_until: Option<f64>,
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub unconscious: bool,
+    /// A code mod holds it down ([`Game::set_codemod_hold`]), apart from `unconscious` so
+    /// that neither ends or keeps the other. Read both with [`RefExtra::set_unconscious`].
+    /// In no save.
+    #[serde(skip)]
+    pub codemod_held: bool,
     /// Its own OnLoad block set `unconscious` (SetUnconscious 1), until it is cleared: an
     /// actor whose package is a Sleep on furniture beside it then lies on that furniture
     /// (`fnv_ai`, docs/spec-notes/unconscious.md §5.2 rule 6a, #9541).
@@ -2508,9 +2513,6 @@ pub struct Game<'a> {
     /// `AGGRESSION` and `CONFIDENCE`), folded over live vanilla state at read time
     /// so saved state and later vanilla writes remain intact [design].
     pub codemod_av_layers: BTreeMap<(FormId, u16), Vec<crate::code_mod::AvLayer>>,
-    /// The actors code mods hold down ([`Game::set_codemod_hold`]) and whether each was
-    /// unconscious before. Not part of a save: [`Game::snapshot`] writes what was.
-    pub(crate) codemod_holds: BTreeMap<FormId, bool>,
     /// The script extender's strings and arrays by id (fnv_script::vm::ExtStore;
     /// docs/spec-notes/ext-values.md), saved with the game (`GameSnapshot::ext`).
     pub ext: fnv_script::vm::ExtStore,
@@ -4830,7 +4832,6 @@ impl<'a> Game<'a> {
             codemod_companion_deaths: BTreeSet::new(),
             code_mod_runtime: None,
             code_mods_may_attach: false,
-            codemod_holds: BTreeMap::new(),
             codemod_av_temporary: BTreeMap::new(),
             codemod_av_layers: BTreeMap::new(),
             ext: Default::default(),
@@ -12415,7 +12416,7 @@ impl<'a> Game<'a> {
                     InstKey::Ref { reference } | InstKey::Item { holder: reference, .. } => !self.world.is_transient_reference(reference),
                     _ => true,
                 }).map(|(k, v)| (*k, v.clone())).collect(),
-            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(&id, e)| (id, self.extra_without_codemod_hold(id, e))).collect(),
+            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(&id, e)| (id, RefExtra { codemod_held: false, ..e.clone() })).collect(),
             player: self.player.clone(),
             form_lists: self.form_lists.clone(),
             loaded_cells: self.loaded_cells.clone(),

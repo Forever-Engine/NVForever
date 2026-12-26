@@ -4843,7 +4843,7 @@ impl Core {
             let extra = game.extra.get(&r.actor);
             let fallen = extra.is_some_and(|e| e.fallen());
             r.wants = agent.using.filter(|_| agent.activity == Activity::There && !self.scripted.contains_key(&r.actor.0) && !fallen).map(|f| f.0);
-            r.seat = seat_out_cold(r.seat, r.wants, extra.is_some_and(|e| e.unconscious));
+            r.seat = seat_out_cold(r.seat, r.wants, extra.is_some_and(|e| e.set_unconscious()));
             if agent.restarts != r.restarts {
                 r.restarts = agent.restarts;
                 r.restart = true;

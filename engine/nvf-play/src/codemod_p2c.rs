@@ -575,6 +575,8 @@ impl Phase2cState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModSecondAction {
     pub mod_id: String,
+    /// The reference by the id the mod claimed it with.
+    pub target: u32,
     /// The second action's word.
     pub word: String,
     /// What the prompt calls the object's own action meanwhile; `None`: as it is.
@@ -596,12 +598,15 @@ impl Phase2cBridge {
         if st.second_actions.is_empty() {
             return None;
         }
+        // A reference a mod spawned has the id the mod was given beside the world's.
+        let alias = st.world_to_bridge.get(&form_id).copied();
         st.second_actions
             .iter()
-            .filter(|(_, _, claim)| claim.target == form_id)
+            .filter(|(_, _, claim)| claim.target == form_id || Some(claim.target) == alias)
             .max_by_key(|(owner, ordinal, _)| (*ordinal, owner.mod_id.to_string()))
             .map(|(owner, _, claim)| ModSecondAction {
                 mod_id: owner.mod_id.to_string(),
+                target: claim.target,
                 word: claim.word.clone(),
                 activate_word: claim.activate_word.clone(),
             })
@@ -1719,10 +1724,13 @@ pub(crate) fn sync_phase2c_world(
             _ => {}
         }
         if let Some(rt) = script.rt.as_mut() {
-            // Who mods hold down (#7405): the game keeps what each was before.
+            // Who mods hold down (#7405): those let go first, then those held, each time,
+            // as a respawn or a load can drop an actor's state and the hold with it.
             for actor in std::mem::take(&mut st.held_changed) {
-                let held = st.held_down.iter().any(|(_, a)| *a == actor);
-                rt.game.set_codemod_hold(FormId(actor), held);
+                rt.game.set_codemod_hold(FormId(actor), false);
+            }
+            for (_, actor) in &st.held_down {
+                rt.game.set_codemod_hold(FormId(*actor), true);
             }
             // Split screen's premade characters reach the game when they change, and a
             // game made anew takes the ones registered (#9735).
@@ -3321,6 +3329,11 @@ mod tests {
         let got = bridge.second_action_for(0x501).unwrap();
         assert_eq!((got.mod_id.as_str(), got.word.as_str(), got.activate_word.as_deref()), ("mod-a", "Light fire", Some("Craft")));
         assert_eq!(bridge.second_action_for(0x502), None, "another reference has none");
+        // One a mod spawned: the crosshair has the world's id, the mod the bridge's.
+        bridge.state.lock().unwrap().world_to_bridge.insert(0xFF00_0801, 0xFF80_0001);
+        claim(&last, 1, Some((0xFF80_0001, "Kick over", None)));
+        let got = bridge.second_action_for(0xFF00_0801).unwrap();
+        assert_eq!((got.mod_id.as_str(), got.target), ("mod-b", 0xFF80_0001), "told by the id it claimed");
         claim(&last, 1, Some((0x501, "Kick over", None)));
         assert_eq!(bridge.second_action_for(0x501).unwrap().mod_id, "mod-b", "the later mod's");
         // A mod's new claim replaces its old one.
@@ -3404,7 +3417,7 @@ mod tests {
         let held = |world: &mut World| -> bool {
             world.run_system_once(sync_phase2c_world).unwrap();
             let script = world.resource::<crate::script::ScriptState>();
-            script.rt.as_ref().unwrap().game.extra.get(&player).is_some_and(|e| e.unconscious)
+            script.rt.as_ref().unwrap().game.is_out_cold(player)
         };
         hold(&a, true);
         hold(&b, true);
@@ -3414,6 +3427,8 @@ mod tests {
         hold(&b, true);
         retire(&a);
         assert!(held(&mut world), "another mod still holds it");
+        world.resource_mut::<crate::script::ScriptState>().rt.as_mut().unwrap().game.extra.remove(&player);
+        assert!(held(&mut world), "the actor's state was dropped: held again");
         retire(&b);
         assert!(!held(&mut world), "its last holder is gone: let go");
         for n in 0..fnv_codemod::phase2c::MAX_HELD_DOWN_PER_MOD as u32 {

@@ -7450,6 +7450,25 @@ mod tests {
         g.knockout(FormId(r)).is_some_and(|k| k.lying())
     }
 
+    /// #7405: the host's knock-down reaches the guest before the guest's own mod holds that
+    /// NPC. Once the host's is up and the mod lets go, the guest's copy is up too.
+    #[test]
+    fn a_mods_hold_on_a_guest_does_not_bring_the_hosts_knock_down_back() {
+        let mut g = bare_game();
+        let at = [5954.0, 6523.0, 13980.0];
+        let mut t = NpcTrack::default();
+        t.heard(0.0, ede_state(at, npc_flag::KNOCKED));
+        let mut npcs = HashMap::from([(EDE, t)]);
+        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), true)]);
+        g.set_codemod_hold(FormId(EDE), true);
+        npcs.get_mut(&EDE).unwrap().heard(0.1, ede_state(at, 0));
+        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), false)]);
+        g.finish_getting_up(FormId(EDE));
+        assert!(g.is_out_cold(FormId(EDE)), "the guest's mod still holds it");
+        g.set_codemod_hold(FormId(EDE), false);
+        assert!(!g.is_out_cold(FormId(EDE)), "and lets it go for good");
+    }
+
     /// #6094: a guest's shot knocks the host's ED-E down on the host, so it lies on the
     /// guest's screen too; once the host's ED-E is up again, the guest's gets up, also
     /// when the guest no longer remembers having knocked it down (the host's states

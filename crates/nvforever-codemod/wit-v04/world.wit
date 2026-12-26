@@ -1240,9 +1240,9 @@ interface split-premades-v04 {
         trait-editor-id: option<string>,
     }
 
-    // Offer `spec` to player 2 of a split-screen game. At most 8 a session; a
-    // second one of the same name replaces the first, and one named as one of the
-    // engine's four stands in its place. They go with their mod.
+    // Offer `spec` to player 2 of a split-screen game. At most 8 a session, one more
+    // is only logged; a second one of the same name replaces the first, and one named
+    // as one of the engine's four stands in its place. They go with their mod.
     register-premade: func(spec: premade-def) -> result<_, error>;
 }
 
@@ -1259,8 +1259,8 @@ interface actor-control-v04 {
     knock-down: func(actor: ref-id, shove: vec3) -> result<bool, error>;
 
     // Hold a lying actor down (true), as the game's SetUnconscious does, or let it get
-    // up (false), as it was before, unless another mod holds it. A hold ends with its
-    // mod and is in no save; at most 32 a mod.
+    // up (false), unless another mod or the game's own SetUnconscious holds it. A hold
+    // ends with its mod and is in no save; at most 32 a mod, one more is only logged.
     set-held-down: func(actor: ref-id, held: bool) -> result<_, error>;
 }
 
