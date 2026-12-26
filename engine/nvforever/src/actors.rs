@@ -848,6 +848,9 @@ pub fn spawn_body(
         // What it wears and holds follows its inventory (`outfits.rs`).
         crate::outfits::Dressed::new(world, &a, &part_index, &spawned),
     ));
+    if world.actors.races.get(&a.race).is_some_and(|r| r.child) {
+        commands.entity(spawned.root).insert(crate::furniture::ChildSize(a.height as f32));
+    }
     for e in &spawned.drawn {
         commands.entity(*e).insert(RefVisual(reference));
     }

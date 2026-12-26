@@ -208,6 +208,24 @@ What this shows:
 4. Getting off plays in the frame of step 2 again, the root following the clip's `Bip01`
    track; when it ends the root turns by the difference from the standing turn.
 
+**A child is raised** (`child_lift`). An adult's root keeps the entry point's height
+throughout; a child's goes up during the clip, as the clip lowers the body, and stays up
+once settled [observed: a boy of 0.8 and an adult on bedding 0x00172FFE, both starting at z
+5007.93: the adult ends there, the boy at 5018.98; job
+p90b_adult_on_the_forecasters_bedding_10014, #10014]. x and y are not scaled [observed there].
+
+- `lift = (1 − height) × (H0 − h)`: `h` is the pelvis's height above the root in the clip at
+  full size, `H0` that height at the clip's start [hypothesis: fitted to that one clip and
+  height, largest error 0.26 units over 80 samples; not fitted to it but close: Pete, 0.85,
+  on couch 0x0010ABB2, 4.3 by the rule, 4.1 to 4.5 measured, p70b_pete_on_the_couch_8727].
+- We read `h` from `Bip01 NonAccum`'s z. While the loop plays, the getting-on clip's last
+  height stays; the getting-off clip lowers the child the same way [design: neither the loop's
+  own movement nor getting off was measured].
+- Children only (the race's Child flag). Whether an adult whose height is not 1 is moved by
+  the same rule was not measured, so those stay level [design].
+- The Forecaster himself lies 0.8 higher and 5.8 further along y than that boy; the reason is
+  not known [observed there].
+
 Checked on `chair01` from the left and the front, unturned and turned: the seat frame
 lands within 2.5 units of the model's origin facing its +Y, and the actor ends within 1.5
 units of the entry point with its back to the chair (`fnv_actor::furniture` tests). Seen
