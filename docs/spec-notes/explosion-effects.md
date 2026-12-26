@@ -273,7 +273,10 @@ Log: `shot fx: explosion <name> turned (x, y, z) deg as the reference it was pla
 - What takes the scale: the meshes and the clip's movement (the holder's scale), and the
   particle systems, the model's own and its add-on nodes': where they start, their speed
   and gravity (as for any scaled emitter, particles.md §7.7), and for these effects also
-  their radius and the push and reach of their bombs [hypothesis: all of it scales alike].
+  their radius, the push and reach of their bombs and the distance they fade out over
+  towards a surface behind them (nif.md §6 "Soft intersections", held to the same longest
+  fade) [hypothesis: all of it scales alike]. Effects of one model at different sizes each
+  have a particle system of their own, as a system has one material.
   The number of particles stays the same, so a larger blast covers more of the screen for
   the same count.
 - A stump's or gore effect (dismemberment.md §5) is an explosion too and follows the rule,

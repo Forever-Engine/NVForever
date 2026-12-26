@@ -574,7 +574,8 @@ pub struct Rotation {
 /// `NiPSysGravityModifier`: a pull along an axis (force type 0) or towards a point.
 #[derive(Debug, Clone)]
 pub struct Gravity {
-    /// The gravity object's axis in the file's frame (unit), and its place.
+    /// The gravity object's axis in the file's frame (unit), taken in the world's axes
+    /// however the effect is turned (particles.md §2), and its place.
     pub direction: Vec3,
     pub origin: Vec3,
     pub strength: f32,
@@ -610,6 +611,7 @@ impl Gravity {
 /// `NiPSysDragModifier`: the share of the velocity along `axis` lost per step.
 #[derive(Debug, Clone)]
 pub struct Drag {
+    /// The drag object's axis in the file's frame (unit): it turns with the effect.
     pub axis: Vec3,
     pub percentage: f32,
     /// The drag object's place in the file, and how far from it the drag acts in full
@@ -863,6 +865,17 @@ impl ParticleSystemDef {
                 active.by_sequence.push((index, keys(track)));
             }
         }
+    }
+
+    /// The distance its particles fade out over towards the surface behind them, in an
+    /// effect drawn `size` times its file's size: by the width they are drawn at, held to
+    /// the same bounds ([`particle_soft_distance`]; #10168).
+    pub fn soft_at(&self, size: f32) -> f32 {
+        // A keyed radius as it starts, or the field's own if that is larger.
+        let v = self.emitter.values(0.0);
+        // In the system node's units, as drawn (`system_scale`).
+        let k = self.system_scale * size;
+        particle_soft_distance(&EmitterValues { radius: v.radius.max(self.emitter.radius) * k, radius_variation: v.radius_variation.abs().max(self.emitter.radius_variation.abs()) * k, ..v })
     }
 
     /// How the file's places have moved at the emitter's time `t` (identity without a
@@ -1853,13 +1866,8 @@ impl ModelCtx<'_> {
             // body drew at a few percent and no hit on an actor showed its spray
             // (#1074; nif.md §6 "Soft intersections of particles").
             if material.extension.soft.x > 0.0 {
-                // A keyed radius as it starts, or the field's own if that is larger.
-                let v = def.emitter.values(0.0);
-                // In the system node's units, as drawn (`system_scale`).
-                let k = def.system_scale;
-                let v = EmitterValues { radius: v.radius.max(def.emitter.radius) * k, radius_variation: v.radius_variation.abs().max(def.emitter.radius_variation.abs()) * k, ..v };
-                material.extension.soft.x = particle_soft_distance(&v);
-                def.soft = material.extension.soft.x;
+                def.soft = def.soft_at(1.0);
+                material.extension.soft.x = def.soft;
             }
             def.material = self.materials.add(material);
             if has_emitter && def.max > 0 {

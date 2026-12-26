@@ -117,7 +117,7 @@ fn an_explosion_is_scaled_by_its_blast_radius() {
         play(app, stump);
         let world = app.world_mut();
         let drawn: Vec<f32> = world.query_filtered::<(&Transform, &ChildOf), With<Flash>>().iter(world).filter(|(_, p)| p.parent() == root).map(|(t, _)| t.scale.x).collect();
-        let sizes: Vec<f32> = world.query::<&crate::particles::ModelEmitter>().iter(world).map(|e| e.size).collect();
+        let sizes: Vec<f32> = world.query::<&crate::particles::ModelEmitter>().iter(world).map(|e| e.effect).collect();
         let places: Vec<f32> = emitters(app, root).iter().map(|(_, _, at)| (at.matrix3.x_axis.length() * 100.0).round() / 100.0).collect();
         app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(60));
         app.world_mut().run_system_once(age_flashes).unwrap();
