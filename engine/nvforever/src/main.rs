@@ -96,6 +96,7 @@ mod anim_paths;
 mod actor_feet;
 mod tumble;
 mod menu_view;
+mod cover_audit;
 mod turret_aim;
 mod actor_jumps;
 mod actor_materials;
@@ -108,6 +109,7 @@ mod attack_anims;
 mod authored_pose;
 mod cell_buffer;
 mod cell_resets;
+mod change_ticks;
 mod cloud_noise;
 mod cloud_ground_carve;
 mod cloud_shadows;
@@ -314,6 +316,7 @@ mod script_look;
 mod script_sequences;
 mod ripples;
 mod settings;
+mod gun_hold;
 mod iron_sights;
 mod head_bob;
 mod view_sway;
@@ -1231,8 +1234,8 @@ struct Args {
     /// page.
     #[arg(long, requires = "play", conflicts_with = "no_weapon_sway")]
     weapon_sway: bool,
-    /// Keep the first-person arms and weapon still while turning and moving: no sway or
-    /// bob (view_sway.rs); a switch of the settings page.
+    /// Weapon Inertia off: the first-person arms and weapon do not lag, dip or breathe; they
+    /// only bob with the footsteps (view_sway.rs); a switch of the settings page.
     #[arg(long, requires = "play")]
     no_weapon_sway: bool,
     /// Camera Motion: in first person the view bobs with each step, breathes and jolts when
@@ -1942,6 +1945,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     }
     // The run log and crash reports in NVForever's home (crash.rs).
     crash::install(args.data(), args.handoff.is_some());
+    // Lines logged from here until the log plugin is up go to the run log too (#9425).
+    let early_log = crash::early_log();
     let pre_window_start = std::time::Instant::now();
     let mut pre_window = start_times::PreWindowTimes::default();
     reports::decide(developer_data, args.handoff.is_some(), args.data());
@@ -2675,15 +2680,14 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // views' environment map, the reflection cube or the sky's image-based light, so there it
     // is on only where the mount has an authored set with an `_orm`, a reader of the cube
     // (reflection_sky.rs `run_switch`, the predicate its `decide` asks too; #5131).
-    // The mount's set index is then built here, before the log is set up, so its line is
-    // logged at the start in its place.
+    // The mount's set index is then built here, before the log plugin is up; its line
+    // reaches the run log in its place through `crash::early_log` (#9425).
     // The row is a list since #6035 (Off, Sky and room, Scene: graphics-enhanced.md §8.9);
     // every rule below that asks for it on takes Sky and room and Scene alike.
     let reflection_choice = settings::reflections_after_ini(graphics.reflections(), start_given.as_ref());
     let reflections = reflection_choice != graphics::Reflections::Off;
-    let mut index_line = None;
     let reflection_run = reflection_sky::run_switch(reflections, authored, physical_pbr, || {
-        index_line = Some(game.pbr_index().summary());
+        game.pbr_index();
         nvf_assets::authored::mount_has_reflecting_sets(&game)
     });
     nvf_assets::reflection_cube::set_enabled(reflection_run);
@@ -2695,9 +2699,6 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let ssr_cube = ssr_row && reflection_run && nvf_assets::authored::mount_has_reflecting_sets(&game);
     surface_buffer::reflect::set_run(ssr_row, ssr_cube);
     app.add_systems(Startup, move || info!("{}", surface_buffer::reflect::start_line(ssr_row, ssr_cube)));
-    if let Some(line) = index_line {
-        app.add_systems(Startup, move || info!("{line}"));
-    }
     // Under Physical lighting the line says which of the two has the environment map: the cube
     // only once the reflection gate goes in (lights.rs logs it; environment_light.rs logs the
     // sky's light when it reaches a camera).
@@ -2880,6 +2881,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         && door_prewarm_enabled(cfg!(apple_metal), std::env::var("NVF_DOOR_PREWARM").ok().as_deref());
     pre_window.total = pre_window_start.elapsed().as_secs_f64();
     eprintln!("{}", pre_window.line());
+    // The log plugin takes over from here (crash::early_log).
+    drop(early_log);
     app.add_plugins(default_plugins)
     .insert_resource(pre_window)
     .add_plugins((window_icon::WindowIconPlugin, window_mode::WindowModePlugin, keep_awake::KeepAwakePlugin, hdr::HdrPlugin, photo_lights::PhotoLightsPlugin))
@@ -3047,6 +3050,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             codemod_hud::publish_camera_projection,
         )
             .after(bevy::transform::TransformSystems::Propagate)
+            // Its new particles get their place's layer in the same frame.
+            .before(place_layers::tag)
             .run_if(nvf_play::codemods::host_active),
     )
     .add_systems(Update, sky::tell_grade_sources.after(sky::update_sky))
@@ -3365,6 +3370,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(texture_streaming::TextureStreamingPlugin { read_ini: play_settings, benchmark: benchmarking });
             // The span profile (NVF_PLAY_TEST_PROFILE; nothing without it; profile.rs).
             app.add_plugins(profile::ProfilePlugin);
+            // One line per change-tick check, not one per idle system (change_ticks.rs).
+            app.add_plugins(change_ticks::ChangeTicksPlugin);
             app.add_plugins(frame_telemetry::FrameTelemetryPlugin(args.data().to_path_buf()));
             app.insert_resource(death_cam::DeathCam::with_imod(death_imod)).add_plugins(death_cam::DeathCamPlugin);
             // The player knocked down (player_knockdown.rs).
@@ -3396,6 +3403,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(tumble::TumblePlugin);
             // The main menu draws no 3D behind its slideshow (menu_view.rs, #4918).
             app.add_plugins(menu_view::MenuViewPlugin);
+            // The black from New Game until the opening hides the world: its interface
+            // pipelines warmed and its frames counted (cover_audit.rs, #8457).
+            app.add_plugins(cover_audit::CoverAuditPlugin);
             // Alerted actors draw their weapons and look at what alerted them (alert.rs).
             app.add_plugins(alert::AlertPlugin);
             // Fighters look angry (combat_face.rs; lips.rs draws the face).
