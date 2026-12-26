@@ -1909,18 +1909,58 @@ struct Generated {
     body: Vec<u8>,
 }
 
-/// Writes `saves` into `dir` (each over its own last session's file) and nothing else:
+/// Writes `saves` into `dir` (each over its own last session's file), takes away those of
+/// the last session that are not among them ([`remove_stale`]), and touches nothing else:
 /// player 2's own saves in `dir` stay where they are. Errors if a stem is not a name a
 /// save may be written under, or does not carry [`GENERATED_PREFIX`].
 fn write_generated(dir: &Path, saves: &[Generated]) -> Result<(), NotStarted> {
+    if let Some(g) = saves.iter().find(|g| !g.stem.starts_with(GENERATED_PREFIX)) {
+        return Err(format!("{}: not a reserved name", g.stem).into());
+    }
+    remove_stale(dir, saves);
+    let mut list = String::new();
     for g in saves {
-        if !g.stem.starts_with(GENERATED_PREFIX) {
-            return Err(format!("{}: not a reserved name", g.stem).into());
-        }
         let to = fnv_save::path_of(dir, &g.stem)?;
         fnv_save::write(&to, &g.header, &g.shot, &g.body, false)?;
+        if let Ok(bytes) = std::fs::read(&to) {
+            list.push_str(&format!("{:016x} {}\n", fingerprint(&bytes), g.stem));
+        }
+    }
+    if let Err(e) = std::fs::write(dir.join(GENERATED_LIST), list) {
+        warn!("split: the list of player 2's generated saves was not written: {e}");
     }
     Ok(())
+}
+
+/// The list of the saves [`write_generated`] wrote last, beside them: a line each, the
+/// file's [`fingerprint`] and its stem.
+const GENERATED_LIST: &str = "generated.txt";
+
+/// FNV-1a, 64 bits: enough to tell a file this wrote from one saved over it since.
+fn fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01B3))
+}
+
+/// Removes the saves of premades this session does not offer (their mod is gone, or
+/// renamed one), so player 2's list no longer shows them. Only a file the list names and
+/// that is still as it was written goes: one a player saved under such a name, or over a
+/// generated one, stays.
+fn remove_stale(dir: &Path, saves: &[Generated]) {
+    let Ok(list) = std::fs::read_to_string(dir.join(GENERATED_LIST)) else { return };
+    for (print, stem) in list.lines().filter_map(|l| l.split_once(' ')) {
+        if !stem.starts_with(GENERATED_PREFIX) || saves.iter().any(|g| g.stem.eq_ignore_ascii_case(stem)) {
+            continue;
+        }
+        let Ok(path) = fnv_save::path_of(dir, stem) else { continue };
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        if u64::from_str_radix(print, 16) != Ok(fingerprint(&bytes)) {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => info!("split: removed {stem}: no premade of that name is offered now"),
+            Err(e) => warn!("split: {stem} was not removed: {e}"),
+        }
+    }
 }
 
 /// Player 2's generated saves, in `<p2 home>\saves`: one per premade (`Premade - <Name>`:
@@ -3515,6 +3555,30 @@ four
         assert_eq!(body_of(&dir, &premade_stem("Ranger")), b"two", "a fresh template");
         assert_eq!(body_of(&dir, &continue_stem()), b"two");
         assert!(!dir.join("old-saves").exists() && !dir.parent().unwrap().join("old-saves").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A premade no longer offered goes from player 2's list; a save a player made under
+    /// such a name, or over a generated one, stays.
+    #[test]
+    fn a_premade_no_longer_offered_loses_its_generated_save() {
+        let dir = std::env::temp_dir().join(format!("nvf-p2-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let there = |n: &str| fnv_save::path_of(&dir, &premade_stem(n)).unwrap().exists();
+        let own = |n: &str| {
+            let g = generated(&premade_stem(n), "Mine", "mine");
+            fnv_save::write(&fnv_save::path_of(&dir, &g.stem).unwrap(), &g.header, &g.shot, &g.body, false).unwrap();
+        };
+        let with = |names: &[&str]| {
+            let all: Vec<Generated> = names.iter().map(|n| generated(&premade_stem(n), n, "x")).collect();
+            write_generated(&dir, &all).unwrap();
+        };
+        with(&["Ranger", "Medic", "Cook"]);
+        own("Typed");
+        own("Cook");
+        with(&["Ranger"]);
+        assert!(there("Ranger") && !there("Medic"), "the mod's premade is gone");
+        assert!(there("Typed") && there("Cook"), "player 2's own saves stay");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
