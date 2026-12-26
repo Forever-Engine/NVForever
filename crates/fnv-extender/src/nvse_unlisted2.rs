@@ -249,7 +249,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let Some(a) = subject else { return Some(Err("GetAnimPathBySequenceType: no actor".into())) };
             let t = args.first().and_then(|v| if let XVal::Num(n) = v { Some(*n) } else { None }).unwrap_or(0.0);
             let clip = if t == 0.0 {
-                g.playing_sequences(a).into_iter().next()
+                let body = g.anim_state(a).and_then(|s| s.clip.clone());
+                body.or_else(|| g.playing_sequences(a).into_iter().find(|p| g.weapon_clip_at(a, g.senses.first_person, p).is_none()))
             } else {
                 g.anim_state(a).and_then(|s| s.weapon_clip.as_ref()).filter(|_| t == crate::nvse_knvse::WEAPON_SEQUENCE as f64).map(|c| c.path.to_string())
             };

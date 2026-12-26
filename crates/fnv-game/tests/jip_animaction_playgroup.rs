@@ -478,6 +478,14 @@ fn getters_read_the_weapon_clip_playing() {
     rows(&[("IsAnimPlaying BlockIdle", 1.0), ("IsAnimPlayingEx 1 3", 1.0)], &mut g, &mut ask, "a block held");
     g.set_anim_state(a, AnimState { jump: Some("JumpLoopForward"), ..state(None, None) });
     rows(&[("IsAnimPlayingEx 2 5", 1.0), ("IsAnimPlaying JumpLoopForward", 1.0)], &mut g, &mut ask, "a jump");
+    // A draw clip under a name of its own, and a weapon clip with no body clip told.
+    g.set_anim_state(a, state(Some(AnimAction::Equip), Some((r"characters\_male\mydraw.kf", "", 0.1))));
+    rows(&[("IsAnimPlaying Equip", 1.0), ("IsAnimPlayingAlt \"Equip\"", 1.0), ("GetSequenceAnimGroup 4", 24.0)], &mut g, &mut ask, "a draw");
+    g.set_anim_state(a, AnimState { group: None, clip: None, ..state(None, Some((r"characters\_male\1hpreloada.kf", "ReloadA", 1.0))) });
+    rows(&[("IsAnimPlaying ReloadA", 1.0), ("IsAnimPlayingEx 4", 1.0)], &mut g, &mut ask, "a reload alone");
+    let by_type = |g: &mut Game<'_>, t: u32| q(g, &format!("SetFunctionValue (Sv_Length (TestActorA.GetAnimPathBySequenceType {t}))"));
+    assert_eq!(by_type(&mut g, 0), XVal::Num(0.0), "the body's slot stays empty");
+    assert!(matches!(by_type(&mut g, 4), XVal::Num(n) if n > 0.0));
     g.set_anim_state(a, state(None, None));
     rows(&[("IsAnimPlayingEx 2 5", 0.0), ("IsAnimPlaying AttackRightIS", 0.0), ("IsAnimPlayingEx 3", 0.0), ("GetSequenceAnimGroup 4", -1.0)], &mut g, &mut ask, "standing");
 }

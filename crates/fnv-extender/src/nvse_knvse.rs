@@ -310,7 +310,7 @@ fn attributes(g: &mut Game, a: Option<FormId>, path: &str) -> XVal {
         if s.clip.as_deref().is_some_and(|c| same(c, path)) {
             s.group.map(str::to_string)
         } else {
-            s.weapon_clip.as_ref().filter(|c| same(&c.path, path)).map(|c| c.group.to_string())
+            s.weapon_clip.as_ref().filter(|c| same(&c.path, path)).and_then(|_| s.weapon_group()).map(str::to_string)
         }
     });
     let group = group.unwrap_or_default();

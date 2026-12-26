@@ -461,7 +461,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             let want = text(args, 0);
             let st = g.senses.anim.get(&a);
             let body = st.filter(|s| s.group.is_some_and(|gr| gr.eq_ignore_ascii_case(&want))).and_then(|s| s.clip.clone());
-            let weapon = st.and_then(|s| s.weapon_clip.as_ref()).filter(|c| c.group.eq_ignore_ascii_case(&want)).map(|c| c.path.to_string());
+            let weapon = st.filter(|s| s.weapon_group().is_some_and(|w| w.eq_ignore_ascii_case(&want))).and_then(|s| s.weapon_clip.as_ref()).map(|c| c.path.to_string());
             let v = body.into_iter().chain(weapon).map(XVal::Str).collect();
             list(g, v)
         }

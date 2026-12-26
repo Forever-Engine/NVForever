@@ -747,7 +747,10 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                     let clip = st.weapon_group().and_then(attack_type);
                     (sub == 0 && flags == 0 && attacking) || clip.is_some_and(|(is, has)| (sub == 0 || sub == is) && has & flags == flags)
                 }
-                (4, _) => st.action.is_some_and(|x| matches!(x, AnimAction::Reload | AnimAction::ReloadOpen)),
+                (4, _) => {
+                    st.action.is_some_and(|x| matches!(x, AnimAction::Reload | AnimAction::ReloadOpen))
+                        || st.weapon_group().is_some_and(|g| g.get(..6).is_some_and(|r| r.eq_ignore_ascii_case("reload")))
+                }
                 // Weapon jam [documented: the same page].
                 (5, _) => st.action == Some(AnimAction::Jam) || st.weapon_group().is_some_and(|g| g.get(..3).is_some_and(|j| j.eq_ignore_ascii_case("jam"))),
                 _ => false,

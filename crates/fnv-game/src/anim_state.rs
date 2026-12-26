@@ -222,7 +222,8 @@ pub struct AnimState {
 pub struct WeaponClip {
     /// Its file, a path under meshes, as [`AnimState::clip`].
     pub path: Arc<str>,
-    /// Its group's name (`fnv_actor::player_clips::weapon_group`), else its sequence's.
+    /// Its group's name (`fnv_actor::player_clips::weapon_group`), empty when neither its
+    /// sequence nor its file names one.
     pub group: Arc<str>,
     /// Its time now, on its own keys, seconds.
     pub time: f32,
@@ -232,7 +233,7 @@ impl AnimState {
     /// The group of the weapon's animation: the clip playing, else what the action says
     /// (drawing, putting away, holding a block, whose clips the engine does not tell).
     pub fn weapon_group(&self) -> Option<&str> {
-        self.weapon_clip.as_ref().map(|c| &*c.group).or_else(|| match self.action? {
+        self.weapon_clip.as_ref().map(|c| &*c.group).filter(|g| !g.is_empty()).or_else(|| match self.action? {
             AnimAction::Equip => Some("Equip"),
             AnimAction::Unequip => Some("Unequip"),
             AnimAction::Block => Some("BlockIdle"),

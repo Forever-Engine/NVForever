@@ -2386,10 +2386,15 @@ impl PlayerBody {
     pub fn weapon_clip(&self, first_person: bool) -> Option<(fnv_game::anim_state::WeaponClip, &Arc<Clip>)> {
         let b = self.body.as_ref()?;
         let rig = if first_person { b.first.as_ref().unwrap_or(&b.third) } else { &b.third };
+        // By the seconds each has run: a layer's time goes at its own rate.
+        let ran = |l: &nvf_assets::anim_blend::Layer| l.time / (l.rate * l.clip.frequency).max(0.01);
         let layer = rig.animator.layers.iter().filter(|l| matches!(l.tag, TAG_ATTACK | TAG_RELOAD | TAG_EQUIP) && !l.finished() && !l.is_leaving())
-            .min_by(|a, b| a.time.total_cmp(&b.time))?;
+            .min_by(|a, b| ran(a).total_cmp(&ran(b)))?;
         let info = rig.clips.values().flatten().find(|c| Arc::ptr_eq(&c.clip, &layer.clip))?;
-        let group = weapon_group(&info.clip.name, &info.path).unwrap_or(&info.clip.name);
+        // A draw or holster clip under a name of its own is told by the action
+        // (`AnimState::weapon_group`).
+        let equip = Some(&*info.clip.name).filter(|n| ["Equip", "Unequip", "Holster"].iter().any(|e| e.eq_ignore_ascii_case(n)));
+        let group = weapon_group(&info.clip.name, &info.path).or(equip).unwrap_or("");
         let told = fnv_game::anim_state::WeaponClip { path: crate::anim_state::strip_meshes(&info.path).into(), group: group.into(), time: info.clip.start + layer.time };
         Some((told, &info.clip))
     }

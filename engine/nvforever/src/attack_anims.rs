@@ -403,7 +403,7 @@ impl Attack {
     /// The clip as the animation getters read it.
     pub fn told(&self) -> WeaponClip {
         let clip = &self.clip.clip;
-        let group = self.play.as_ref().map_or_else(|| Arc::from(clip.name.as_str()), |(_, g)| g.clone());
+        let group = self.play.as_ref().map_or_else(|| Arc::from(""), |(_, g)| g.clone());
         WeaponClip { path: self.path.clone(), group, time: clip.start + self.t }
     }
 
