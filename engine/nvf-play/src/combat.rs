@@ -5273,6 +5273,13 @@ pub(crate) fn fire(
                 anim.attacks += 1;
                 c.last_shot = c.time;
                 stats.shots += 1;
+                // Queue an AnimGroupOverride refresh for the player so conditions on
+                // the loaded ammo (GetCurrentAmmoRounds) re-evaluate for the next clip
+                // pick rather than up to 15 frames later (#10006). The refresh is
+                // consumed by apply_anim_overrides.
+                if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                    rt.game.other.unlisted.queue_anim_refresh(FormId::PLAYER_REF);
+                }
                 if rounds > 0 && !god {
                     if let Some(a) = c.ammo {
                         let _ = sim.world.remove_item(FormId::PLAYER_REF, a, rounds as i32);
@@ -5622,6 +5629,12 @@ pub(crate) fn fire(
             Event::Reloaded { taken } => {
                 stats.reloads += 1;
                 c.fresh_reload = true;
+                // Queue an AnimGroupOverride refresh for the player so conditions on
+                // the loaded ammo re-evaluate immediately rather than up to 15 frames
+                // later (#10006). The refresh is consumed by apply_anim_overrides.
+                if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                    rt.game.other.unlisted.queue_anim_refresh(FormId::PLAYER_REF);
+                }
                 info!("combat: reloaded {taken}, magazine {}", cycle.magazine);
             }
             Event::DryFire => {
