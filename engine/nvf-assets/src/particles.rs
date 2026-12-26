@@ -523,6 +523,11 @@ pub struct SimpleColor {
     pub color2_end: f32,
     pub color3_start: f32,
     pub colors: [[f32; 4]; 3],
+    /// The alpha, fades and all, counts twice: a blended system that tests alpha as well
+    /// (NiAlphaProperty bit 9) [hypothesis, from the original's frames of swamp gas, an
+    /// ashtray's smoke and a missile's fire, which have the test, and of a chimney's and a
+    /// missile launcher's smoke, which do not; docs/spec-notes/particles.md §2, #10052].
+    pub alpha_twice: bool,
 }
 
 impl SimpleColor {
@@ -549,6 +554,9 @@ impl SimpleColor {
         }
         if self.fade_out < 1.0 && t > self.fade_out {
             c[3] *= ((1.0 - t) / (1.0 - self.fade_out)).clamp(0.0, 1.0);
+        }
+        if self.alpha_twice {
+            c[3] *= c[3].clamp(0.0, 1.0);
         }
         c
     }
@@ -1389,11 +1397,11 @@ fn take_linear_colors(material: &mut NifMaterial) {
 }
 
 /// Mark a blended system's material with how deep its squares lie on one another, so that
-/// the shader scales their colour for that stack, not for a single sheet
-/// (`crate::nif_material::stack_power`, #10052).
+/// the shader blends them as a stack of that depth, not as a single sheet
+/// (`crate::nif_material::stacked_blend`, #10052).
 fn blend_as_stack(material: &mut NifMaterial, deep: f32) {
     if material.base.alpha_mode == AlphaMode::Blend {
-        material.extension.emissive_rule.z = -crate::nif_material::stack_power(deep);
+        material.extension.emissive_rule.z = -deep.max(1.0);
     }
 }
 
@@ -1826,6 +1834,7 @@ impl ModelCtx<'_> {
                                 color2_end: f("color2_end_percent"),
                                 color3_start: f("color2_start_percent"),
                                 colors: std::array::from_fn(|k| [c[k * 4], c[k * 4 + 1], c[k * 4 + 2], c[k * 4 + 3]]),
+                                alpha_twice: material.base.alpha_mode == AlphaMode::Blend && props.tests_alpha(),
                             });
                         }
                     }
@@ -1983,12 +1992,12 @@ mod tests {
 
     #[test]
     fn only_blended_systems_are_marked_as_stacks() {
-        for (mode, mark) in [(AlphaMode::Blend, -0.5), (AlphaMode::Add, 0.0), (AlphaMode::Mask(0.5), 0.0)] {
+        for (mode, mark) in [(AlphaMode::Blend, -3.0), (AlphaMode::Add, 0.0), (AlphaMode::Mask(0.5), 0.0)] {
             let mut material = NifMaterial::default();
             material.base.alpha_mode = mode;
             crate::nif_spawn::unlit_vertex_colors(&mut material);
             take_linear_colors(&mut material);
-            blend_as_stack(&mut material, 1.0);
+            blend_as_stack(&mut material, 3.0);
             assert_eq!(material.extension.emissive_rule.z, mark, "{mode:?}");
         }
     }
@@ -2011,7 +2020,6 @@ mod tests {
         assert!((2.0..5.0).contains(&column), "{column}");
         let wide = system(20.0, 0.0, 1000.0);
         assert!((1.0..1.1).contains(&wide), "{wide}");
-        assert!(crate::nif_material::stack_power(wide) > 0.45);
         // The same at every load, and no broken value gets out of it.
         assert_eq!(column, system(20.0, 200.0, 0.0));
         for d in [system(f32::NAN, 1.0, 1.0), system(f32::INFINITY, f32::NAN, 1.0), system(20.0, 1.0, f32::NAN)] {
@@ -2267,7 +2275,7 @@ mod tests {
 
     #[test]
     fn simple_colour_over_a_life() {
-        let c = SimpleColor { fade_in: 0.1, fade_out: 0.8, color1_end: 0.2, color2_start: 0.4, color2_end: 0.6, color3_start: 1.0, colors: [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]] };
+        let c = SimpleColor { fade_in: 0.1, fade_out: 0.8, color1_end: 0.2, color2_start: 0.4, color2_end: 0.6, color3_start: 1.0, colors: [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]], alpha_twice: false };
         let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-5);
         assert_eq!(c.at(0.15), [1.0, 0.0, 0.0, 1.0]);
         assert!(near(c.at(0.3), [0.5, 0.5, 0.0, 1.0]), "{:?}", c.at(0.3));
@@ -2280,6 +2288,13 @@ mod tests {
         let dust = SimpleColor { fade_in: 0.0, fade_out: 1.0, color1_end: 0.0, color2_start: 0.0, color2_end: 0.0, color3_start: 0.0, ..c };
         assert_eq!(dust.at(0.0), [0.0, 1.0, 0.0, 1.0]);
         assert_eq!(dust.at(0.7), [0.0, 1.0, 0.0, 1.0]);
+        // Counted twice, the alpha is squared, its fades with it, and the colour stays.
+        let thin = |alpha_twice: bool| SimpleColor { colors: [[0.5, 0.5, 0.5, 0.4]; 3], alpha_twice, ..dust.clone() };
+        assert!(near(thin(false).at(0.5), [0.5, 0.5, 0.5, 0.4]));
+        assert!(near(thin(true).at(0.5), [0.5, 0.5, 0.5, 0.16]));
+        let fading = SimpleColor { fade_in: 0.2, ..thin(true) };
+        assert!(near(fading.at(0.1), [0.5, 0.5, 0.5, 0.04]));
+        assert_eq!(SimpleColor { alpha_twice: true, ..dust.clone() }.at(0.5)[3], 1.0);
     }
 
     /// A unit square in the xy plane, two triangles, normals up.

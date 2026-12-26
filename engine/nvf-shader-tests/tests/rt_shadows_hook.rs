@@ -315,14 +315,15 @@ fn faithful_keeps_its_composed_text() {
     // and for #8996, whose `DIRECTIONAL_LIGHT_FLAGS_NVF_FAR_FADE_BIT` in vendored `mesh_view_types.wesl` and last-cascade fade in `shadows.wesl` change the composed text,
     // and for #9699, whose only change to the composed text is `nif_material.wesl`'s vertex colours: an additive shape's
     // are made linear by the power 2.2 (`emissive_rule.z` 2),
-    // and for #10052, whose only change to the composed text is `nif_material.wesl`'s `stacked_colour_scale` and its choice
-    // for a particle system's blended squares (`emissive_rule.z` below 0)), with the four sets of definitions
+    // and for #10052, whose only change to the composed text is `nif_material.wesl`'s `stacked_blend`, a particle
+    // system's blended squares (`emissive_rule.z` below 0) kept from the single sheet's factor, and that factor in a view
+    // without the copy of the frame), with the four sets of definitions
     // below. Sorting removes cache traversal order. Every mismatch is said at once, with the
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0xd3ce_6854_5cf1_c839u64), (true, false, 0xf322_f78b_e288_f2b5),
-        (false, true, 0xc369_58ed_f4a2_99b7), (true, true, 0x90af_984e_40ab_d7cf),
+        (false, false, 0xcb7e_3553_ad4e_4187u64), (true, false, 0x1382_e5fb_7d00_62f7),
+        (false, true, 0xf971_6803_4b4d_7bd5), (true, true, 0xb35e_a7bc_e47f_9a01),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }

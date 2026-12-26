@@ -240,6 +240,12 @@ impl Props {
         self.refraction.unwrap_or(0.0)
     }
 
+    /// Whether the shape tests alpha (NiAlphaProperty flags bit 9) [documented: nif.xml
+    /// AlphaFlags].
+    pub(crate) fn tests_alpha(&self) -> bool {
+        self.alpha.is_some_and(|(flags, _)| flags & 0x200 != 0)
+    }
+
     /// The stored material alpha (1 when none).
     pub(crate) fn alpha_part(&self) -> f32 {
         self.material_alpha.unwrap_or(1.0)

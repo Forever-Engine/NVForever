@@ -965,7 +965,8 @@ pub struct NifSurface {
     /// to that value on the soft path (0: no hold); z 1: the vertex colours are display
     /// values, made linear per fragment (`nif_spawn::unlit_vertex_colors`), z 2 the same of an
     /// additive shape, by the power [`add_display`] takes back (#9699), z below 0 a
-    /// blended particle system, its colours linear already, by [`stack_power`] negated; w 1 marks a lit
+    /// blended particle system, its colours linear already, with how
+    /// deep its squares lie negated ([`stacked_blend`], #10052); w 1 marks a lit
     /// material shaded from an authored set (`crate::authored::AUTHORED_MARK`, #2981), 0
     /// otherwise.
     /// Zero keeps the default [hypothesis, nif.md §6 "Unlit shapes that are pictures, and
@@ -2004,22 +2005,26 @@ pub fn blend_colour_scale(a: f32) -> f32 {
     a.clamp(0.0, 1.0).sqrt()
 }
 
-/// The power of alpha a particle system's colour is scaled by, for squares lying `deep` on
-/// one another: 0.5, [`blend_colour_scale`], for a lone one, towards none for a deep stack
-/// [hypothesis, fitted: docs/spec-notes/nif.md §6 "Alpha blend of unlit shapes"].
+/// A particle system's square of linear colour `colour` and alpha `a`, one of `deep` that
+/// lie on one another, over the opaque frame `behind`: the colour and the alpha that
+/// Bevy's linear blend (colour × alpha + frame × (1 − alpha)) draws it with
+/// (`NifSurface::emissive_rule` z, the depth negated, set by `crate::particles`; CPU mirror
+/// of nif_material.wesl) [design, #10052: docs/spec-notes/nif.md §6 "Alpha blend of unlit
+/// shapes"].
 ///
-/// A display-value blend of many layers of one colour comes to that colour. With √alpha on
-/// each, it comes to colour × √alpha: a pistol hit's 22 squares of dirt dust at alpha 0.1
-/// drew at a third of their linear colour, a dark cloud (#10052).
-pub fn stack_power(deep: f32) -> f32 {
-    0.5 / deep.max(1.0).powf(0.8)
-}
-
-/// [`blend_colour_scale`] for a particle system, by its [`stack_power`]
-/// (`NifSurface::emissive_rule` z, negated, set by `crate::particles`; CPU mirror of
-/// nif_material.wesl).
-pub fn stacked_colour_scale(a: f32, stack: f32) -> f32 {
-    a.clamp(0.0, 1.0).powf(stack)
+/// The game's display-value blend of `deep` squares of one colour comes to colour × (1 −
+/// (1 − alpha)^deep) + behind × (1 − alpha)^deep. Drawn with these two, `deep` squares in
+/// linear light come to exactly that when the three channels lose the same share of the
+/// frame, whatever the colour and the frame behind.
+pub fn stacked_blend(colour: Vec3, a: f32, behind: Vec3, deep: f32) -> Vec4 {
+    let finite = |v: Vec3| Vec3::from_array(v.to_array().map(|x| if x.is_finite() { x.max(0.0) } else { 0.0 }));
+    let (b, c) = (finite(behind), finite(colour));
+    let kept = (1.0 - a.clamp(0.0, 1.0)).powf(deep);
+    let (shown, own) = (b.powf(1.0 / MULTIPLY_GAMMA), c.powf(1.0 / MULTIPLY_GAMMA));
+    let whole = (shown * kept + own * (1.0 - kept)).powf(MULTIPLY_GAMMA);
+    let left = |i: usize| if (shown[i] - own[i]).abs() > 0.01 { (whole[i] - c[i]) / (b[i] - c[i]) } else { kept };
+    let k = ((left(0) + left(1) + left(2)) / 3.0).clamp(0.0, 0.9999);
+    ((whole - b * k).max(Vec3::ZERO) / (1.0 - k)).extend(1.0 - k.powf(1.0 / deep))
 }
 
 pub struct NifMaterialPlugin;
@@ -3461,45 +3466,51 @@ mod tests {
     }
 
     #[test]
-    fn stacked_particles_keep_their_colour() {
-        let display = |v: f32| v.powf(1.0 / MULTIPLY_GAMMA);
-        let linear = |v: f32| v.powf(MULTIPLY_GAMMA);
-        let stack = |layers: usize, colour: f32, a: f32, behind: f32, power: f32| {
-            display((0..layers).fold(linear(behind), |b, _| linear(colour) * stacked_colour_scale(a, power) * a + b * (1.0 - a)))
+    fn stacked_particles_blend_as_in_display_values() {
+        let (display, linear) = (|v: Vec3| v.powf(1.0 / MULTIPLY_GAMMA), |v: Vec3| v.powf(MULTIPLY_GAMMA));
+        let stack = |layers: i32, deep: f32, colour: Vec3, a: f32, behind: Vec3| {
+            let s = stacked_blend(linear(colour), a, linear(behind), deep);
+            display((0..layers).fold(linear(behind), |f, _| s.truncate() * s.w + f * (1.0 - s.w)))
         };
-        // Root mean square error against the display-value blend, over the grid of
-        // nif.md §6 (colours 0.15 to 0.85, alphas 0.02 to 0.6, any frame behind).
-        let error = |layers: usize, power: f32| {
-            let (mut sum, mut n) = (0.0f32, 0.0f32);
+        let game = |layers: i32, colour: Vec3, a: f32, behind: Vec3| behind + (colour - behind) * (1.0 - (1.0 - a).powi(layers));
+        // The largest and the mean square error in a channel, over greys and tinted colours.
+        let error = |layers: i32, deep: f32| {
+            let (mut most, mut sum, mut n) = (0.0f32, 0.0f32, 0.0f32);
             for c in 0..8 {
                 for b in 0..=10 {
                     for a in [0.02, 0.05, 0.1, 0.2, 0.3, 0.45, 0.6] {
-                        let (colour, behind) = (0.15 + 0.1 * c as f32, 0.1 * b as f32);
-                        let through = (1.0f32 - a).powi(layers as i32);
-                        let game = colour * (1.0 - through) + behind * through;
-                        sum += (stack(layers, colour, a, behind, power) - game).powi(2);
-                        n += 1.0;
+                        let (colour, behind) = (Vec3::splat(0.15 + 0.1 * c as f32), Vec3::splat(0.1 * b as f32));
+                        let off = (stack(layers, deep, colour, a, behind) - game(layers, colour, a, behind)).x.abs();
+                        (most, sum, n) = (most.max(off), sum + off * off, n + 1.0);
                     }
                 }
             }
-            (sum / n).sqrt()
+            (most, (sum / n).sqrt())
         };
-        for layers in [1, 2, 3, 4, 6, 8, 16, 32] {
-            let own = error(layers, stack_power(layers as f32));
-            let best = (0..=70).map(|p| error(layers, p as f32 * 0.01)).fold(f32::MAX, f32::min);
-            assert!(own < best + 0.002, "{layers} layers: {own}, the best power {best}");
+        for layers in [1, 2, 4, 8, 16, 32] {
+            // At its own depth the stack is the game's blend; with the depth wrong by a factor
+            // of two it stays near it.
+            let (most, _) = error(layers, layers as f32);
+            assert!(most < 0.012, "{layers} layers: {most}");
+            for wrong in [0.5, 2.0] {
+                let (_, rms) = error(layers, (layers as f32 * wrong).max(1.0));
+                assert!(rms < 0.025, "{layers} layers taken for {wrong} times as many: {rms}");
+            }
         }
-        // A deep stack comes to its own colour, not to a fraction of it.
-        assert!(stack(40, 0.25, 0.1, 0.4, stack_power(40.0)) > 0.22);
-        assert!(stack(40, 0.25, 0.1, 0.4, stack_power(1.0)) < 0.16);
-        // A lone square keeps the single sheet's rule; no alpha and a whole one are unchanged.
-        for a in [0.0, 0.05, 0.5, 1.0] {
-            assert!((stacked_colour_scale(a, stack_power(1.0)) - blend_colour_scale(a)).abs() < 1e-6);
+        // Tinted, over a tinted frame: near in every channel.
+        let (colour, behind) = (Vec3::new(0.4, 0.35, 0.15), Vec3::new(0.1, 0.12, 0.2));
+        assert!((stack(6, 6.0, colour, 0.1, behind) - game(6, colour, 0.1, behind)).abs().max_element() < 0.02);
+        // No alpha leaves the frame, a whole one is the colour, and no broken value gets out.
+        assert!((stack(8, 8.0, colour, 0.0, behind) - behind).abs().max_element() < 1e-3);
+        assert!((stack(1, 8.0, colour, 1.0, behind) - colour).abs().max_element() < 1e-3);
+        for s in [stacked_blend(Vec3::NAN, 0.3, Vec3::ONE, 4.0), stacked_blend(Vec3::ONE, 0.3, Vec3::INFINITY, 4.0), stacked_blend(Vec3::splat(40.0), 0.3, Vec3::ZERO, 60.0)] {
+            assert!(s.is_finite() && s.min_element() >= 0.0 && s.w <= 1.0, "{s}");
         }
-        assert_eq!(stacked_colour_scale(1.0, 0.1), 1.0);
         let shader = include_str!("nif_material.wesl");
-        assert!(shader.contains("return pow(saturate(a), stack);"));
-        assert_eq!(shader.matches("stacked_colour_scale(out.color.a, -surface.emissive_rule.z), surface.emissive_rule.z < 0.0)").count(), 2);
+        assert!(shader.contains("let whole = pow(shown * kept + own * (1.0 - kept), vec3(2.2));"));
+        assert!(shader.contains("out.color = stacked_blend(out.color.rgb, out.color.a, stack_behind, -surface.emissive_rule.z);"));
+        // The single sheet's factor stays off a system's squares in both lighting orders.
+        assert_eq!(shader.matches("!= 0u && surface.emissive_rule.z >= 0.0 {").count(), 2);
     }
 
     #[test]

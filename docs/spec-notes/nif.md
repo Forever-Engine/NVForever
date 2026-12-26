@@ -922,22 +922,28 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   (#10052). In display values a stack of n layers of one colour comes to colour × (1 − (1 −
   alpha)^n) + what is behind × (1 − alpha)^n, so a deep stack comes to the colour itself;
   with √alpha on every layer it comes to colour × √alpha, about a third of the linear
-  colour at alpha 0.1. The power that comes nearest the display-value blend (the grid
-  above) falls with the number of layers: 1.5 for one, 1.28 for 2, 1.16 for 4, 1.10 for 8,
-  1.06 for 16, 1.02 for 32. So a blended system's colour is scaled by alpha^(0.5 / n^0.8),
-  within 0.002 of the best error at each of these (`nif_material::stack_power`,
-  `stacked_colour_scale`; the power is `NifSurface::emissive_rule` z, negated)
-  [hypothesis, fitted]. A lone square keeps √alpha, as a single sheet (mist, smoke wisps)
-  does; additive systems are not touched.
+  colour at alpha 0.1. No factor on the colour alone mends it: in linear light the share of
+  the frame that a layer hides, as seen, also depends on how bright the layer is (a cover
+  of 0.25 reads as 0.20 for display 20 of 255 and as 0.57 for display 100, over a textured
+  ground of display 60).
 
-  n is estimated once, as the file is read (`ParticleSystemDef::squares_deep`) [design]:
-  48 particles of evenly spread ages start and move by the file's emitter, gravity and
-  drag, and the share of each square that the others cover, seen from the side, is taken
-  times the number alive (the rate over a life, at most what the system holds). The log says
-  it: "blended squares about 24.2 deep" (the pistol's dirt dust), 5.5 a missile's fire, 2.9
-  an ashtray's smoke, 1.0 thrown debris. Open: the swamp gas (`fxswampgas01.nif`, 6.1) and
-  the chimney smoke (`fxlightsmoke.nif`, 5.0) draw much brighter than with √alpha, and no
-  frame of the original was compared yet (observer check 10052-thin-smoke-brightness).
+  So a square of a blended system reads the opaque frame behind it, as an additive shape
+  does, and takes the colour and the alpha with which n such squares in linear light come
+  to what the display-value blend of n squares comes to (`nif_material.wesl`
+  `stacked_blend`, CPU mirror `nif_material::stacked_blend`) [design; no fitted number].
+  Root mean square error against the display-value blend, over the grid above: none for
+  greys with n right, 0.02 or less with n wrong by a factor of two; √alpha comes to 0.22 for
+  32 layers at alpha 0.1. The frame read holds opaque surfaces only, so other smoke or
+  water behind the system is not in it. Additive systems and single sheets (mist, smoke
+  wisps) are not touched.
+
+  n is estimated once, as the file is read (`ParticleSystemDef::squares_deep`; its negative
+  is `NifSurface::emissive_rule` z) [design]: 48 particles of evenly spread ages start and
+  move by the file's emitter, gravity and drag, and the share of each square that the
+  others cover, seen from the side, is taken times the number alive (the rate over a life,
+  at most what the system holds). The log says it: "blended squares about 24.2 deep" (the
+  pistol's dirt dust), 1.0 thrown debris. How much the smoke hides:
+  particles.md §2 "Alpha counted twice".
 - **Alpha blend of lit glass** (#5910, player report: the Prospector Saloon's drinking
   glasses and a "broken pane" read milky). The glasses on the bar are `DrinkingGlass02`
   (`clutter\junk\drinkingglass01.nif`, e.g. 0x00107CBF) [observed: `fnvtool world refs`]:
