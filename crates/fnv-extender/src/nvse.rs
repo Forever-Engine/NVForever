@@ -17,6 +17,10 @@ pub(crate) use fnv_game::ext_state::nvse::next_revision;
 #[path = "weapon_model_stamp_tests.rs"]
 mod weapon_model_stamp_tests;
 
+#[cfg(test)]
+#[path = "item_icon_sync_tests.rs"]
+mod item_icon_sync_tests;
+
 /// A number a script hands a record setter, made fit for the field it goes to: `None`
 /// for NaN or infinity (nothing is set), else clamped to `lo..=hi`, the field's range
 /// [hypothesis: the game keeps its record fields in range; NVForever never stores a value
@@ -727,7 +731,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
     };
     // Setters: `Set… value [form]` (SetBaseItemValue: `form value`) change the field the
     // matching getter reads, for the session [documented: their pages; hypothesis: not
-    // saved, and only the getters see the change, not combat or the menus].
+    // saved]. The weapon stats among them reach combat and the menus (`weapon_stats` in fnv-game).
     if let Some(rest) = name.strip_prefix("set") {
         let get = format!("get{rest}");
         let (value, form_at) = if name == "setbaseitemvalue" { (args.get(1), 0) } else { (args.first(), 1) };
