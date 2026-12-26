@@ -56,6 +56,14 @@ the bullet and note the ruling in the spec it links to.
   knew it to be, and goes on firing at one in its plain view that it does not detect (a
   Stealth Boy, the dark; #9213). What the original does with such a hit is observer check
   9215-fighter-that-turns-its-back ([alert](design/alert.md) §2).
+- **Should a cloaked foe who does not sneak start and hold a fight (#10085)?** Ours: being
+  detected under a cloak starts no fight, and a foe that keeps quiet is lost 10 s after its
+  last shot (#9149, #9881, #9213; from player reports and captures with a Stealth Boy).
+  [observed: #9907, det_11 and det_12] In 48 of 48 later trials (Chameleon 75, set on the
+  player or an NPC by script) a hostile attacked such a target, and the cloak alone ended no
+  fight within 28 s; only with sneaking did it hide them. The two sets of captures
+  contradict each other, and why is not known; both sides are on the issue. Until you rule,
+  nothing changes ([detection](design/detection.md) §9).
 - **Automatic device switching (#2200).** [design, #2200] Switch the saved two-device
   choice on fresh use, default ON with a Controls/INI opt-out; ignore only the switching
   press edge, preserve all releases, and require the old device idle at frame start with
@@ -429,6 +437,15 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
+- **A package's end idle that ends in a held pose plays out before the next walk (#9506): an
+  exception to your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as
+  it has somewhere to go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end
+  idles of 15 s or less only: one whose clip ends in a held pose plays to it and holds it up
+  to 15 s [design]. Combat, a hit, a talk, a script's move or Disable still end it. Without
+  it, Dad stands up again before he dies. **Waiting, not built:** that the end idle of any
+  Must Complete package plays through once [documented: GECK wiki]. It reaches many more
+  NPCs and Dad does not need it, so it waits for observer check
+  9506-package-end-idle-walk ([idles §15.1](spec-notes/idles.md)).
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
@@ -1151,7 +1168,8 @@ the bullet and note the ruling in the spec it links to.
   the blend on (#9542), and they lose it as well unless they set the key. (3) The key: it is the
   ray-traced rows' `rt-ignore-known-crash`, so on a Radeon 780M it admits both.
   (4) Surface weather (#8632), left out of the shaders under the same rule: its loss was seen on
-  an RX 9070 XT alone, so the rule could name that card only.
+  an RX 9070 XT alone, so the rule could name that card only. (5) Subsurface scattering in a
+  multisampled view (#9948), the same: seen on that card alone.
   [graphics-enhanced](design/graphics-enhanced.md) §3.14 "The known-crash rule".
 
 - **Quick Loot on a scripted body: its OnActivate block runs at the first take, once per
