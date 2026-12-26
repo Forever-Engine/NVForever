@@ -599,6 +599,19 @@ and f32-overflow guards, removal, re-entry, lens isolation, missing runtime and 
 restore.
 No native, GPU or full installed-mod acceptance follows from CPU controls.
 
+[design] Cloned `IMAD` records (`TempCloneForm` / `Game::clones`):
+`Game::unclone_checked` provides a shared bounded, cycle-detecting ancestry resolver
+(returning `None` on cyclic clone maps). `ApplyImageSpaceModifier` validates
+`Game::unclone_checked(form)` against `data.image_modifiers` (rejecting both non-`IMAD`
+clones and cyclic ancestry). `Game::image_modifier_trait_override` and
+`Game::image_modifier_timing` require acyclic clone ancestry via `unclone_checked`,
+walking clone parents so live `SetImageSpaceModTrait` edits on a clone (or its base)
+apply without mutating the base record, and overlaying live trait `0` (duration) and
+trait `64` (animatable) onto `data.image_modifiers[base]` for `Game::update_image_modifiers`
+timed expiry (`OnRemoveIMOD`) and `nvforever::imagespace::ScreenModifiers` (active,
+forced, and one-shot playback, `modifier_sounds` with runtime EditorID labels,
+`black_text`, `hidden_text`, and `lens_held`).
+
 ## Wave 6D-10 Live Clean-Room ImageSpace Modifier Lifecycle & Trait Baselines
 
 - **`ApplyImageSpaceModifier` / `RemoveImageSpaceModifier` / `IsImageSpaceActive` / `GetActiveIMODs`:** applying `rIm1` (`054E13`) twice plus `rIm2` (`1736A8`) once yields `ar_Size (GetActiveIMODs) == 3` (`dup(a1=1,a2=1,sz=3)`); a single `RemoveImageSpaceModifier rIm1` removes all instances of `rIm1` at once while leaving `rIm2` active (`rem1(a1=0,a2=1,sz=1)`); removing `rIm2` clears the active list (`end(a1=0,sz=-1)`); applying a non-`IMAD` (`Stimpak`) in helper `nvseprobe_s_w6d10_22_badimad.gek` aborted before completion (`badSt=1`) [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, read-only console probe `w6d10_22_imod_apply_duplicate_remove_and_is_active` (`tools/capture/nvse/catalogs/wave6d10_world_weather_water_map.json`): `PROBE|w6d10_22_imod_apply_duplicate_remove_and_is_active|pre=0|dup(a1=1,a2=1,sz=3)|rem1(a1=0,a2=1,sz=1)|end(a1=0,sz=-1)|badSt=1`; zero DLL, PDB, or third-party source consulted].

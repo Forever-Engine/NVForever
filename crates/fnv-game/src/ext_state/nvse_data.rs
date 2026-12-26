@@ -18,13 +18,24 @@ pub fn next_revision() -> u64 {
 }
 
 impl Game<'_> {
-    /// The original a clone was made from, through clones of clones; the form itself
-    /// otherwise.
-    pub fn unclone(&self, mut f: FormId) -> FormId {
+    /// The original a clone was made from, through clones of clones; `None` if `self.clones`
+    /// contains a cycle [design].
+    pub fn unclone_checked(&self, mut f: FormId) -> Option<FormId> {
+        let mut steps = 0usize;
         while let Some(&o) = self.clones.get(&f) {
+            steps += 1;
+            if o == f || steps > self.clones.len() {
+                return None;
+            }
             f = o;
         }
-        f
+        Some(f)
+    }
+
+    /// The original a clone was made from, through clones of clones; the form itself
+    /// otherwise (falling back to `f` if a malformed clone cycle is present) [design].
+    pub fn unclone(&self, f: FormId) -> FormId {
+        self.unclone_checked(f).unwrap_or(f)
     }
 
     pub fn clones(&self) -> &std::collections::HashMap<FormId, FormId> {
