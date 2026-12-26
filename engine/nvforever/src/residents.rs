@@ -1830,6 +1830,23 @@ struct Trip {
     /// all its frames, and in the slowest of them, and those frames (logged when it is over).
     ms: [f64; 2],
     frames: u32,
+    /// Who took longest to look at, and the milliseconds: one actor's path search can take
+    /// more than a frame's budget, and the line that ends the arrival names it.
+    longest: Option<(String, f64)>,
+}
+
+impl Trip {
+    /// `label` took `ms` to look at ([`Trip::longest`]).
+    fn took(&mut self, label: &str, ms: f64) {
+        if self.longest.as_ref().is_none_or(|l| l.1 < ms) {
+            self.longest = Some((label.to_string(), ms));
+        }
+    }
+
+    /// The end of the line of an arrival that is over: who took longest.
+    fn longest_text(&self) -> String {
+        self.longest.as_ref().map_or_else(String::new, |(who, ms)| format!("; the longest for one: {who}, {ms:.1} ms"))
+    }
 }
 
 /// When the place drawn ahead behind a seamless door gets its arrival
@@ -1851,7 +1868,7 @@ impl StagedArrival {
             return None;
         }
         self.dest = render.dest;
-        self.trip = render.dest.map(|_| Trip { travelled: true, before: before(), seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0 });
+        self.trip = render.dest.map(|_| Trip { travelled: true, before: before(), seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None });
         render.dest
     }
 
@@ -3432,7 +3449,7 @@ impl Core {
         let before = recently_loaded(&self.loaded_at, self.clock_hours);
         info!("ai [{}] trip behind a loading screen: {} residents in the loaded area in the last {RECENTLY_LOADED_HOURS} game hour(s) stay where they are", self.clock_text, before.len());
         self.arrivals[2] += before.len();
-        self.trip = Some(Trip { travelled, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0 });
+        self.trip = Some(Trip { travelled, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None });
     }
 
     /// While a trip is under way: the residents near the player (in the loaded area, the
@@ -3523,8 +3540,8 @@ impl Core {
         (trip.ms, trip.frames) = ([trip.ms[0] + ms, trip.ms[1].max(ms)], trip.frames + 1);
         if trip.settled >= TRIP_SETTLE_FRAMES {
             info!(
-                "ai [{}] staging over: {} residents put at their package's place, {} seated at once, in {:.1} ms over {} frames (slowest {:.1} ms)",
-                self.clock_text, trip.put[0], trip.put[1], trip.ms[0], trip.frames, trip.ms[1]
+                "ai [{}] staging over: {} residents put at their package's place, {} seated at once, in {:.1} ms over {} frames (slowest {:.1} ms{})",
+                self.clock_text, trip.put[0], trip.put[1], trip.ms[0], trip.frames, trip.ms[1], trip.longest_text()
             );
         } else {
             self.staged_arrival.trip = Some(trip);
@@ -3537,7 +3554,7 @@ impl Core {
     fn begin_guest_arrival(&mut self, player: u8, area: fnv_ai::LoadedArea, others: Vec<fnv_ai::LoadedArea>) {
         let before = recently_loaded(&self.loaded_at, self.clock_hours);
         self.guest_arrivals.retain(|a| a.player != player);
-        self.guest_arrivals.push(GuestArrival { player, area, others, trip: Trip { travelled: true, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0 } });
+        self.guest_arrivals.push(GuestArrival { player, area, others, trip: Trip { travelled: true, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None } });
     }
 
     /// A guest's arrival away from the host gets what the host's own does ([`Core::arrive`]):
@@ -3568,8 +3585,8 @@ impl Core {
             (a.trip.ms, a.trip.frames) = ([a.trip.ms[0] + ms, a.trip.ms[1].max(ms)], a.trip.frames + 1);
             if a.trip.settled >= TRIP_SETTLE_FRAMES {
                 info!(
-                    "ai [{}] player {}'s arrival over: {} residents put at their package's place, {} seated at once, in {:.1} ms over {} frames (slowest {:.1} ms)",
-                    self.clock_text, a.player + 1, a.trip.put[0], a.trip.put[1], a.trip.ms[0], a.trip.frames, a.trip.ms[1]
+                    "ai [{}] player {}'s arrival over: {} residents put at their package's place, {} seated at once, in {:.1} ms over {} frames (slowest {:.1} ms{})",
+                    self.clock_text, a.player + 1, a.trip.put[0], a.trip.put[1], a.trip.ms[0], a.trip.frames, a.trip.ms[1], a.trip.longest_text()
                 );
             } else {
                 self.guest_arrivals.push(a);
@@ -3616,7 +3633,9 @@ impl Core {
                 continue;
             }
             worked = true;
+            let began = std::time::Instant::now();
             let arrival = self.ai.arrive_unseen(game, &nav.graph, r.actor, near, lands);
+            trip.took(&r.label, began.elapsed().as_secs_f64() * 1e3);
             r.present = game.present(r.actor);
             let Some(arr) = arrival else {
                 // Already at its place and on its furniture (the low process had it
