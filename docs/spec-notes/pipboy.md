@@ -1313,7 +1313,8 @@ page's:
 | Cancel | `Back` inside a folder; ignored outside one (the button is hidden and does not close the Pip-Boy, #3915) [design] |
 | Equip, Drop (a script's click: not shown) | `One`, `Drop` |
 | Repair, Mod | `RepairInput::Open`, `ModInput::Open` |
-| The bar's arrows, page areas, marker | The list's view, no command of the model's |
+| The bar's arrows, page areas, marker | The list's view, no command of the model's. A press beside the marker at its height, within the bar's width, holds the marker too, in every list drawn from its tiles: its picture is a narrow strip in the middle of the bar. While it is held the pointer chooses no row (`list::press_beside_marker`) [design, #10129] |
+| An item gone or changed (used, sold, bought, repaired) | The selection stays on the same item if it is there under another condition or owner, else goes to the next row that was after it, else to the nearest before it (`menu::model::selection_after`) [design, #10129] |
 
 The keys and the wheel stay `items::keys`', `repair::keys`', `item_mod::keys`' and `pipboy::keys`'
 (`HAND_BUILT_KEYS`): a file's binding acts for a script's tap, not for a physical press, and never
