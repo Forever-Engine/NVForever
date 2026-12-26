@@ -216,8 +216,10 @@ p90b_adult_on_the_forecasters_bedding_10014, #10014]. x and y are not scaled [ob
 
 - `lift = (1 − height) × (H0 − h)`: `h` is the pelvis's height above the root in the clip at
   full size, `H0` that height at the clip's start [hypothesis: fitted to that one clip and
-  height, largest error 0.26 units over 80 samples; not fitted to it but close: Pete, 0.85,
-  on couch 0x0010ABB2, 4.3 by the rule, 4.1 to 4.5 measured, p70b_pete_on_the_couch_8727].
+  height, largest error 0.26 units over 80 samples; not fitted to it but right: with the
+  lowering an adult showed on couch 0x0010ABB2, Pete, 0.85, comes to z 4.99 there; measured
+  4.87 to 5.20, p70b_pete_on_the_couch_8727]. A child of 0.8 on that couch comes to 6.41 by
+  the rule; not observed, no child sat down in two runs (#8727).
 - We read `h` from `Bip01 NonAccum`'s z. While the loop plays, the getting-on clip's last
   height stays; the getting-off clip lowers the child the same way [design: neither the loop's
   own movement nor getting off was measured].
