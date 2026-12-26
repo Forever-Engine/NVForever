@@ -167,7 +167,16 @@ type Stem = rodio::Decoder<Cursor<Arc<[u8]>>>;
 /// (nvf_assets::guard); one of a rate or channels the mixer cannot take is not opened
 /// (crate::sfx::format_ok).
 fn open(bytes: &Arc<[u8]>) -> Option<Stem> {
-    nvf_assets::guard::guarded(|| Ok(rodio::Decoder::builder().with_byte_len(bytes.len() as u64).with_seekable(true).with_data(Cursor::new(bytes.clone())).build().ok()))
+    open_decoder(bytes, true)
+}
+
+fn open_decoder(bytes: &Arc<[u8]>, seekable: bool) -> Option<Stem> {
+    // with_byte_len enables seeking, so set the probe's choice last.
+    nvf_assets::guard::guarded(|| Ok(rodio::Decoder::builder()
+        .with_byte_len(bytes.len() as u64)
+        .with_seekable(seekable)
+        .with_data(Cursor::new(bytes.clone()))
+        .build().ok()))
         .ok()
         .flatten()
         .filter(|d| crate::sfx::format_ok(d.channels().get(), d.sample_rate().get()).is_ok())
@@ -612,7 +621,9 @@ impl Radio {
         let secs = match fnv_voice::sound_info(&bytes) {
             Ok(i) => i.seconds,
             Err(_) => {
-                let d = open(&bytes)?;
+                // A non-seekable MP3 probe keeps a tagged frame count but skips
+                // Symphonia's extrapolation from the opening frames (#10087).
+                let d = open_decoder(&bytes, !mp3_path(path))?;
                 radio_file_seconds(path, d.total_duration(), || {
                     let (ch, rate) = (d.channels().get() as f64, d.sample_rate().get() as f64);
                     d.count() as f64 / (ch * rate)
@@ -624,11 +635,14 @@ impl Radio {
     }
 }
 
-/// Prefer an MP3's reported duration to decoding the whole song on the frame that
-/// lays out the broadcast [design, #10087, docs/spec-notes/radio.md §6]. Keep the
-/// sample count for other formats and when the decoder has no usable duration.
+fn mp3_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mp3"))
+}
+
+/// Use the MP3 length probe's nonzero duration, else count samples
+/// [design, #10087, docs/spec-notes/radio.md §6].
 fn radio_file_seconds(path: &str, duration: Option<Duration>, count_seconds: impl FnOnce() -> f64) -> f64 {
-    if path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mp3")) {
+    if mp3_path(path) {
         if let Some(d) = duration.filter(|d| !d.is_zero()) {
             return d.as_secs_f64();
         }
@@ -1863,6 +1877,66 @@ mod tests {
         assert_eq!(radio_file_seconds("song.mp3", None, || 2.0), 2.0);
         assert_eq!(radio_file_seconds("song.mp3", Some(Duration::ZERO), || 3.0), 3.0);
         assert_eq!(radio_file_seconds("song.mp3.wav", known, || 4.0), 4.0);
+    }
+
+    // MPEG-1 Layer III, mono, 48 kHz, no padding. The two frame sizes are
+    // 32 and 128 kbit/s. Zero side information and data give silence (radio.md §6).
+    fn silent_mp3_frame(low: bool) -> Vec<u8> {
+        let mut frame = vec![0; if low { 96 } else { 384 }];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, if low { 0x14 } else { 0x94 }, 0xc0]);
+        frame
+    }
+
+    fn check_mp3_length(bytes: Vec<u8>, tagged: bool) {
+        let expected = 40.0 * 1152.0 / 48_000.0;
+        let bytes: Arc<[u8]> = bytes.into();
+        let probe = open_decoder(&bytes, false).unwrap();
+        assert_eq!(probe.total_duration().is_some(), tagged);
+        // Exercise the file lookup and cache, not just the duration selector.
+        let folder = tempfile::tempdir().unwrap();
+        let path = "sample.Mp3";
+        std::fs::write(folder.path().join(path), bytes.as_ref()).unwrap();
+        let vfs = fnv_vfs::Vfs::open(folder.path(), &[]).unwrap();
+        let mut radio = Radio::default();
+        let seconds = radio.length(&vfs, path).unwrap();
+        assert!((seconds - expected).abs() < 1.0 / 48_000.0, "{seconds}");
+        assert_eq!(radio.lengths.get(path), Some(&seconds));
+    }
+
+    #[test]
+    fn mp3_length_without_a_tag_handles_constant_and_changing_bitrates() {
+        for (first, last) in [(false, false), (true, false), (false, true)] {
+            let mut bytes = silent_mp3_frame(first).repeat(20);
+            bytes.extend(silent_mp3_frame(last).repeat(20));
+            check_mp3_length(bytes, false);
+        }
+    }
+
+    #[test]
+    fn mp3_length_keeps_explicit_frame_counts() {
+        let audio = silent_mp3_frame(false).repeat(40);
+        for tag in [b"Xing", b"Info", b"VBRI"] {
+            let mut frame = silent_mp3_frame(false);
+            if tag == b"VBRI" {
+                frame[36..40].copy_from_slice(tag);
+                frame[40..42].copy_from_slice(&1u16.to_be_bytes());
+                let size = (frame.len() + audio.len()) as u32;
+                frame[46..50].copy_from_slice(&size.to_be_bytes());
+                frame[50..54].copy_from_slice(&40u32.to_be_bytes());
+            } else {
+                // Four-byte header, 17 bytes of side information, then count flag and count.
+                frame[21..25].copy_from_slice(tag);
+                frame[25..29].copy_from_slice(&1u32.to_be_bytes());
+                frame[29..33].copy_from_slice(&40u32.to_be_bytes());
+            }
+            frame.extend_from_slice(&audio);
+            check_mp3_length(frame, true);
+        }
+        // A Xing tag with no frame-count flag gives no duration shortcut.
+        let mut no_count = silent_mp3_frame(false);
+        no_count[21..25].copy_from_slice(b"Xing");
+        no_count.extend_from_slice(&audio);
+        check_mp3_length(no_count, false);
     }
 
     /// The stations received once go with the save and come back with it.
