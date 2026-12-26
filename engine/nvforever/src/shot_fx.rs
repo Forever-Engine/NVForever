@@ -47,7 +47,8 @@
 //!   EXPL's light (LIGH) fading out over [`EXPLOSION_LIGHT_SECS`] [design: the LIGH's
 //!   time is -1, no duration of its own]. The model stands upright when the EXPL has
 //!   "Always Uses World Orientation", else its +z along the normal of the ground under
-//!   the blast ([`explosion_rotation`]) [documented: the xEdit flag name; hypothesis:
+//!   the blast ([`explosion_rotation`]), and is as big as its blast ([`blast_scale`])
+//!   [documented: the xEdit flag name; hypothesis: the size,
 //!   that the other orientation is the surface's, the audit's reading, and that the
 //!   ground below stands for the surface hit]. One a script placed at a turned reference
 //!   has that reference's rotation instead [hypothesis: explosion-effects.md §10]. The dirt thrown up is the impact of the EXPL's
@@ -847,6 +848,18 @@ fn impacts(
     }
 }
 
+/// How many times its file's size an explosion's model is drawn: its record's blast radius
+/// (`radius`) over the distance of the model's `BlastRadiusNode` from its origin (`node`;
+/// `nvf_assets::model::blast_radius_node`) [hypothesis, #10168: explosion-effects.md §11].
+/// A model without the node and a record without a radius stay as they are, and so does a
+/// node within a unit of the origin, which measures nothing [design].
+fn blast_scale(radius: f32, node: Option<f32>) -> f32 {
+    match node {
+        Some(at) if at >= 1.0 && radius > 0.0 && (radius / at).is_finite() => radius / at,
+        _ => 1.0,
+    }
+}
+
 /// How long an explosion's model whose clip is `length` seconds (0: none) stays.
 fn explosion_secs(length: f32) -> f32 {
     if length > 0.0 { length } else { EXPLOSION_SECS }
@@ -917,13 +930,23 @@ fn explosions(
         let (holder, length) = match model.and_then(|m| load(&mut models, &mut fx, "explosion", m).map(|pm| (m, pm))) {
             Some((m, pm)) => {
                 let path = fnv_actor::resolve::mesh_path(m);
+                // A water surface thrown up is our own choice of model, not the record's.
+                let stats = combat.forms.explosions.get(&b.explosion).filter(|_| b.look == ExplosionLook::Own);
+                let scale = stats.map_or(1.0, |s| blast_scale(s.radius, nvf_assets::model::blast_radius_node(&pm.nodes)));
+                let place = place.with_scale(Vec3::splat(scale));
+                if scale != 1.0 && fx.reported.insert(format!("{path} as {}", b.explosion)) {
+                    let name = stats.and_then(|s| s.edid.as_deref()).unwrap_or("?");
+                    info!("shot fx: explosion {name} drawn at {scale:.2} times the size of {path}, by its blast radius");
+                }
                 if let Some((bone, at)) = b.stump.and_then(|s| Some((s, bones.get(s).ok()?))) {
                     let (h, length) = spawn_effect(&mut commands, &mut fx, world_root, &without_addons(&pm), place, m, false);
-                    bleed_from(&mut commands, bone, at, root_place, &pm, &path, place, explosion_secs(length));
+                    let emitter = bleed_from(&mut commands, bone, at, root_place, &pm, &path, place, explosion_secs(length));
+                    crate::particles::size_emitters(&mut commands, emitter, scale);
                     (h, length)
                 } else {
                     let (h, length) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, m, false);
                     commands.entity(h).insert(crate::particles::ModelEmitter::new(path));
+                    crate::particles::size_emitters(&mut commands, h, scale);
                     (h, length)
                 }
             }
@@ -1084,6 +1107,17 @@ mod tests {
             last = s;
         }
         assert_eq!(flash_light_share(0.05, 0.0), 0.0);
+    }
+
+    /// #10168, made-up numbers: the record's radius over the node's distance; no node, no
+    /// radius or a node at the origin leaves the model as it is.
+    #[test]
+    fn an_explosion_is_drawn_at_the_size_of_its_blast() {
+        assert_eq!(blast_scale(300.0, Some(100.0)), 3.0);
+        assert_eq!(blast_scale(50.0, Some(100.0)), 0.5);
+        for (radius, node) in [(300.0, None), (0.0, Some(100.0)), (-5.0, Some(100.0)), (300.0, Some(0.0)), (f32::NAN, Some(100.0)), (f32::INFINITY, Some(100.0)), (300.0, Some(f32::NAN))] {
+            assert_eq!(blast_scale(radius, node), 1.0, "{radius} {node:?}");
+        }
     }
 
     /// #10059: turned as the reference a script placed it at, clockwise seen from above as a

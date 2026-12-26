@@ -334,6 +334,14 @@ pub fn attach_light(nodes: &[ModelNode]) -> Option<Affine3A> {
     Some(t)
 }
 
+/// How far an explosion model's `BlastRadiusNode` stands from the model's origin, with the
+/// nodes above it: the blast radius the model was made for [hypothesis, #10168:
+/// docs/spec-notes/explosion-effects.md §11]. `None`: no such node.
+pub fn blast_radius_node(nodes: &[ModelNode]) -> Option<f32> {
+    let i = nodes.iter().position(|n| n.name.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("BlastRadiusNode")))?;
+    Some(node_from_root(nodes, Some(i)).translation.length())
+}
+
 /// The nodes of a file below its roots, parents before children, and each one's index
 /// by block.
 pub fn model_nodes(objects: &[SceneObject]) -> (Vec<ModelNode>, HashMap<usize, usize>) {
@@ -3210,6 +3218,15 @@ mod tests {
         for m in [Some(0), Some(6), Some(7), Some(10), Some(-1), None] {
             assert!(!is_dynamic_motion(m), "{m:?}");
         }
+    }
+
+    /// #10168, a made-up model: the node's distance with the nodes above it, in any direction.
+    #[test]
+    fn the_blast_radius_node_is_measured_from_the_origin() {
+        let node = |name: &str, parent, at: Vec3| ModelNode { name: Some(name.into()), parent, local: Affine3A::from_translation(at), billboard: None, addon: None, damage_stages: None };
+        let nodes = [node("Smoke", None, Vec3::Z * 9.0), node("Edge", None, Vec3::X * 30.0), node("blastradiusnode", Some(1), Vec3::NEG_Y * 40.0)];
+        assert_eq!(blast_radius_node(&nodes), Some(50.0));
+        assert_eq!(blast_radius_node(&nodes[..2]), None);
     }
 
     #[test]

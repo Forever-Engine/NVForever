@@ -123,16 +123,38 @@ pub struct AddonEmitter {
     age: f32,
     /// The placed reference it belongs to (the exit count of placed emitters).
     placed: Option<u32>,
+    /// As [`ModelEmitter::size`].
+    size: f32,
+}
+
+/// Every emitter at and below `holder`, a model just spawned `size` times its file's size,
+/// gives birth to particles that much bigger, pushed that much further by its bombs (#10168).
+/// The holder's own scale already sizes where they start, their speed and their gravity
+/// (particles.md §7.7).
+pub(crate) fn size_emitters(commands: &mut Commands, holder: Entity, size: f32) {
+    commands.queue(move |world: &mut World| {
+        let mut below = vec![holder];
+        while let Some(e) = below.pop() {
+            let Ok(mut e) = world.get_entity_mut(e) else { continue };
+            if let Some(mut m) = e.get_mut::<ModelEmitter>() {
+                m.size *= size;
+            }
+            if let Some(mut a) = e.get_mut::<AddonEmitter>() {
+                a.size *= size;
+            }
+            below.extend(e.get::<Children>().into_iter().flatten().copied());
+        }
+    });
 }
 
 impl AddonEmitter {
     pub fn new(index: i32) -> AddonEmitter {
-        AddonEmitter { index, age: 0.0, placed: None }
+        AddonEmitter { index, age: 0.0, placed: None, size: 1.0 }
     }
 
     /// An add-on node of placed reference `r` (a barrel's fire, a vehicle's smoke).
     pub fn placed(index: i32, r: u32) -> AddonEmitter {
-        AddonEmitter { index, age: 0.0, placed: Some(r) }
+        AddonEmitter { index, age: 0.0, placed: Some(r), size: 1.0 }
     }
 }
 
@@ -341,6 +363,8 @@ struct Particle {
     /// The scale of its speed and gravity when it was born: the reference's
     /// ([`frame_scale`]) times the system node's (particles.md §7.7).
     scale: f32,
+    /// Its emitter's own factor ([`ModelEmitter::size`]): how much further its bombs push.
+    size: f32,
     /// Its emitter's time when it was born: the emitter's time now is this plus `age`
     /// (for modifiers switched on and off on the emitter's time).
     born_at: f32,
@@ -1082,7 +1106,7 @@ fn emit(
                 p.placed_seen.insert(r);
             }
             if part_seen(part) && !hidden(em.age, v) && !staged(e) {
-                sources.push((e, Key { source: Source::Addon(em.index), instance: None }, em.age, em.placed, None, None, (1.0, false), None, None));
+                sources.push((e, Key { source: Source::Addon(em.index), instance: None }, em.age, em.placed, None, None, (em.size.max(0.0), false), None, None));
             }
             em.age += dt;
         }
@@ -1163,6 +1187,9 @@ fn emit(
                 live.carry_to(node);
             }
         }
+        // An effect drawn larger than its file ([`size_emitters`]) sizes its bombs too; a
+        // grass-fire flame's growth and a placed reference's scale do not.
+        let own_size = if *scale_radius_with_holder { 1.0 } else { *size };
         let size = *size * holder;
         let mut counts = vec![0u64; systems.len()];
         // Each system's first particle born this frame: its name, the file's radius and
@@ -1271,6 +1298,7 @@ fn emit(
                     pos: start,
                     vel: axis * dir * speed,
                     scale: spray,
+                    size: own_size,
                     born_at: t,
                     sequence: sequence.map(|s| s.index),
                     age: 0.0,
@@ -1360,7 +1388,7 @@ fn simulate(time: Res<Time>, mut p: ResMut<Particles>) {
                 q.vel += pull * g.strength_at(at) * fall * q.scale * dt;
             }
             for b in d.bombs.iter().filter(|b| b.active.on_in(seq, at, period, loops)) {
-                q.vel += b.push(&q.frame, q.pos) * dt;
+                q.vel += b.push_at(&q.frame, q.pos, q.size) * dt;
             }
             for drag in d.drag.iter().filter(|g| g.active.on_in(seq, at, period, loops)) {
                 // The share of the speed along the axis kept after `dt`.
@@ -1770,6 +1798,37 @@ mod tests {
         }
     }
 
+    /// #10168: an effect drawn four times its file's size is that much bigger in all of it:
+    /// its particles at birth, where they start and how fast they go; made-up numbers.
+    #[test]
+    fn a_sized_effect_gives_birth_to_bigger_particles() {
+        let born = |size: f32| {
+            let mut s = Scene::emitting(None, Quat::IDENTITY);
+            let emitter = s.world.query_filtered::<Entity, With<ModelEmitter>>().single(&s.world).unwrap();
+            *s.world.get_mut::<Transform>(emitter).unwrap() = Transform::from_translation(AHEAD).with_scale(Vec3::splat(size));
+            let addon = s.world.spawn((AddonEmitter::new(7), ChildOf(emitter))).id();
+            size_emitters(&mut s.world.commands(), emitter, size);
+            s.world.flush();
+            assert_eq!(s.world.get::<AddonEmitter>(addon).unwrap().size, size, "its add-on nodes too");
+            // The add-on's effect has no record here: only the model's own systems emit.
+            s.world.despawn(addon);
+            {
+                let mut p = s.world.resource_mut::<Particles>();
+                let live = p.systems.values_mut().flatten().flatten().next().unwrap();
+                live.def.emitter.radius_variation = 0.0;
+            }
+            s.frame(0.05);
+            let live = s.live();
+            let q = &live.particles[0];
+            (live.particles.len(), q.radius, q.scale, q.size)
+        };
+        let (n, radius, scale, size) = born(1.0);
+        assert_eq!((scale, size), (1.0, 1.0));
+        let big = born(4.0);
+        assert_eq!(big.0, n, "no more of them");
+        assert!((big.1 - 4.0 * radius).abs() < 1e-3 && (big.2 - 4.0).abs() < 1e-3 && big.3 == 4.0, "{big:?}");
+    }
+
     /// Only the models listed take a placed reference's scale on the radius (#5841); every
     /// other placed model keeps the fountain rule (#1547), and so do held models.
     #[test]
@@ -1822,6 +1881,7 @@ mod tests {
             pos,
             vel: Vec3::ZERO,
             scale: 1.0,
+            size: 1.0,
             born_at: 0.0,
             sequence: None,
             age: 0.25,

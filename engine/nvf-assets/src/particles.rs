@@ -337,6 +337,13 @@ impl Bomb {
     /// the world) [hypothesis: `delta_v` per second away from the object, the line along
     /// its axis or the plane across it, scaled down with the distance by the decay type].
     pub fn push(&self, frame: &Affine3A, pos: Vec3) -> Vec3 {
+        self.push_at(frame, pos, 1.0)
+    }
+
+    /// [`Self::push`] in an effect drawn `size` times its file's size: as hard at `size`
+    /// times the distance, and `size` times as far.
+    pub fn push_at(&self, frame: &Affine3A, pos: Vec3, size: f32) -> Vec3 {
+        let size = if size > 0.0 { size } else { 1.0 };
         let axis = frame.transform_vector3(self.axis).normalize_or(Vec3::Z);
         let off = pos - frame.transform_point3(self.origin);
         let away = match self.symmetry {
@@ -344,13 +351,13 @@ impl Bomb {
             2 => axis * off.dot(axis),
             _ => off,
         };
-        let d = away.length();
+        let d = away.length() / size;
         let k = match self.decay_type {
             1 if self.decay > 0.0 => (1.0 - d / self.decay).max(0.0),
             2 if self.decay > 0.0 => (-d / self.decay).exp(),
             _ => 1.0,
         };
-        away.normalize_or_zero() * self.delta_v * k
+        away.normalize_or_zero() * self.delta_v * k * size
     }
 }
 
@@ -2208,6 +2215,8 @@ mod tests {
         let b = Bomb { origin: Vec3::ZERO, axis: Vec3::Z, delta_v: 1000.0, decay: 100.0, decay_type: 1, symmetry: 0, active: ModifierActive::default() };
         assert!((b.push(&I, Vec3::new(25.0, 0.0, 0.0)) - Vec3::new(750.0, 0.0, 0.0)).length() < 1e-3);
         assert_eq!(b.push(&I, Vec3::new(0.0, 200.0, 0.0)), Vec3::ZERO);
+        // In an effect at 4 times its size: 4 times the push at 4 times the distance (#10168).
+        assert!((b.push_at(&I, Vec3::new(100.0, 0.0, 0.0), 4.0) - Vec3::new(3000.0, 0.0, 0.0)).length() < 1e-2);
         // Cylindrical: away from the axis, not along it.
         let c = Bomb { symmetry: 1, ..b.clone() };
         let p = c.push(&I, Vec3::new(0.0, 50.0, 40.0));
