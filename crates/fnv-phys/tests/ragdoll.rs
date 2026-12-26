@@ -687,6 +687,10 @@ fn a_severed_part_is_raised_without_the_corpse() {
     }
     let before = nodes(&w, 0x10);
     assert!(before[3].translation[2] < -190.0, "the leg falls under the ground: {:?}", before[3].translation);
+    for up in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -5.0, 0.0] {
+        assert_eq!(w.raise_ragdoll_bodies(0x10, &[3, 4], up), 0, "{up}");
+    }
+    assert!(nodes(&w, 0x10).iter().zip(&before).all(|(a, b)| a.translation == b.translation), "left where they were");
     assert_eq!(w.raise_ragdoll_bodies(0x10, &[3, 4], 230.0), 2);
     let after = nodes(&w, 0x10);
     for (i, (a, b)) in after.iter().zip(&before).enumerate() {

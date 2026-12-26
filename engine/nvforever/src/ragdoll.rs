@@ -377,7 +377,7 @@ impl Ragdolls {
         for (b, &n) in bones.iter().enumerate() {
             body_of[n] = Some(b);
         }
-        Some(Corpse { data: rag, bones, body_of, live: false, velocity: [0.0; 3], settled: false, lifts: 0, part_lifts: 0, laid_out: false, ragdolled: false, calm: 0.0, since: Vec::new(), window: 0.0, past: calm::Past::default(), awake: 0.0, woken: Woken::Fresh, settle: None, hits: 0, settle_contacts: None, fell_here: false, capped: 0.0, place: None })
+        Some(Corpse { data: rag, bones, body_of, live: false, velocity: [0.0; 3], settled: false, measured: false, lifts: 0, part_lifts: 0, laid_out: false, ragdolled: false, calm: 0.0, since: Vec::new(), window: 0.0, past: calm::Past::default(), awake: 0.0, woken: Woken::Fresh, settle: None, hits: 0, settle_contacts: None, fell_here: false, capped: 0.0, place: None })
     }
 }
 
@@ -424,6 +424,8 @@ pub struct Corpse {
     pub velocity: [f32; 3],
     /// The bones hold the pose the ragdoll went to sleep in.
     settled: bool,
+    /// Lying asleep, each of its bones was measured against the ground, their cells all loaded.
+    measured: bool,
     lifts: u8,
     /// How often severed parts of it that fell through the ground were put back over it
     /// ([`raise_severed`]), at most [`MAX_LIFTS`] times.
@@ -1044,7 +1046,7 @@ pub(crate) fn move_bodies(residents: Option<ResMut<crate::residents::Residents>>
         ragdolls.just_moved.insert(id);
         for (rig, mut c) in &mut corpses {
             if rig_of(rig).reference == id {
-                (c.live, c.settled, c.lifts, c.place) = (false, false, 0, None);
+                (c.live, c.settled, c.lifts, c.part_lifts, c.place) = (false, false, 0, 0, None);
             }
         }
         info!("ragdoll: actor {id:08X}: a script moved it: its body goes to ({:.0}, {:.0}, {:.0})", to[0], to[1], to[2]);
@@ -1139,8 +1141,14 @@ pub(crate) fn pose(
         // Each bone against the terrain at its own x, y: down a slope the ground lies lower
         // than under the first bone, and a severed head can roll far down it (#9270). A floor
         // under the bone (`PhysState::supported_below`) is no reason to leave it: a corpse
-        // that did fall can lie on the buried part of a rock or a foundation.
-        let under = under_terrain(nodes.iter().enumerate().filter_map(|(i, b)| b.map(|b| (i, b.translation))), |x, y| phys.terrain_z(x, y), FELL_THROUGH);
+        // that did fall can lie on the buried part of a rock or a foundation. One at rest was
+        // measured as it came to rest, or once the cells its bones lie in had loaded, and is
+        // again when it moves.
+        let asleep = phys.world.ragdoll_asleep(id);
+        let rests = asleep && c.settled && c.measured;
+        c.measured = rests || asleep && nodes.iter().flatten().all(|b| phys.ready_at(b.translation));
+        let bones = nodes.iter().enumerate().filter(|_| !rests).filter_map(|(i, b)| b.map(|b| (i, b.translation)));
+        let under = under_terrain(bones, |x, y| phys.terrain_z(x, y), FELL_THROUGH);
         let apart = if under.is_empty() { Vec::new() } else { cut_parts(&c.data, &phys.world.ragdoll_cut(id)) };
         let fallen = fallen_parts(&under, &apart);
         if let Some(trunk) = fallen.iter().find(|f| f.part == 0) {
@@ -1790,7 +1798,12 @@ pub(crate) mod tests {
         run_start(&mut world);
         world.resource_mut::<PhysState>().world.set_ragdoll_at_rest(KILLED);
         world.resource_mut::<Ragdolls>().moved.push((KILLED, to));
+        // What was lifted where it lay does not count there.
+        let mut c = world.get_mut::<Corpse>(e).unwrap();
+        (c.lifts, c.part_lifts) = (MAX_LIFTS, MAX_LIFTS);
         world.run_system_once(move_bodies).unwrap();
+        let c = world.get::<Corpse>(e).unwrap();
+        assert_eq!((c.lifts, c.part_lifts), (0, 0));
         run_start(&mut world);
         assert!(!world.get::<Corpse>(e).unwrap().live, "not before it is known whether it is drawn there");
         // Hidden at the new place (one not drawn): not built, its pose kept.
@@ -2029,6 +2042,47 @@ pub(crate) mod tests {
         assert_eq!(world.resource::<Ragdolls>().lifted, 1);
         assert!((drawn_z(&world, e, 0) - (800.0 + LIFT_ABOVE)).abs() < 0.1, "{}", drawn_z(&world, e, 0));
         assert!((drawn_z(&world, e, 1) - 608.0).abs() < 0.1, "{}", drawn_z(&world, e, 1));
+    }
+
+    #[test]
+    fn a_corpse_at_rest_is_looked_at_once_and_again_when_it_moves() {
+        // At rest under its ground since before `pose` saw it so: lifted.
+        let trunk = [2000.0, 2000.0, 640.0];
+        let at_rest = || {
+            let (mut world, e) = on_a_slope(trunk, [1500.0, 2000.0, 608.0], true);
+            assert!(world.resource_mut::<PhysState>().world.set_ragdoll_at_rest(KILLED));
+            (world, e)
+        };
+        let (mut world, e) = at_rest();
+        run_pose(&mut world);
+        assert_eq!(world.get::<Corpse>(e).unwrap().lifts, 1);
+        // Measured at rest before: its ground is not asked for again, until a hit moves it.
+        let (mut world, e) = at_rest();
+        let mut c = world.get_mut::<Corpse>(e).unwrap();
+        (c.settled, c.measured) = (true, true);
+        run_pose(&mut world);
+        assert_eq!((world.get::<Corpse>(e).unwrap().live, world.get::<Corpse>(e).unwrap().lifts), (true, 0));
+        assert!(world.resource_mut::<PhysState>().world.push_ragdoll(KILLED, trunk, [0.0, 0.0, 10.0]));
+        run_pose(&mut world);
+        assert_eq!(world.get::<Corpse>(e).unwrap().lifts, 1);
+    }
+
+    #[test]
+    fn a_corpse_at_rest_over_a_cell_not_loaded_is_measured_when_it_is() {
+        // Its trunk lies on its ground (20 there), its head deep in the cell west of it.
+        let (mut world, e) = on_a_slope([50.0, 2000.0, 28.0], [-450.0, 2000.0, -300.0], false);
+        assert!(world.resource_mut::<PhysState>().world.set_ragdoll_at_rest(KILLED));
+        for _ in 0..2 {
+            run_pose(&mut world);
+            let c = world.get::<Corpse>(e).unwrap();
+            assert_eq!((c.live, c.settled, c.measured, c.lifts), (true, true, false, 0));
+        }
+        let mut phys = world.resource_mut::<PhysState>();
+        let west = phys.cell_at([-450.0, 2000.0, 0.0]);
+        let flat = [0.0; fnv_world::land::SIDE * fnv_world::land::SIDE];
+        phys.cells.insert(west, nvf_play::phys::LoadedCell { surface: Some(fnv_world::land_surface::Surface::stored(&flat)), ..Default::default() });
+        run_pose(&mut world);
+        assert_eq!(world.get::<Corpse>(e).unwrap().lifts, 1);
     }
 
     #[test]

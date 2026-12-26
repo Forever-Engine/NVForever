@@ -1280,8 +1280,12 @@ impl PhysWorld {
     /// Raise the bodies `bodies` (by index) of actor `form_id`'s ragdoll by `up` game units,
     /// as a placement (a teleport, as [`PhysWorld::lift_ref`]'s), and stop them: a severed
     /// part put back over the ground it fell through, the rest of the corpse left where it
-    /// is (#9270). Returns how many moved (0 without a ragdoll, or one held at rest).
+    /// is (#9270). Returns how many moved (0 without a ragdoll, for one held at rest, and for an
+    /// `up` that is no height to raise by: a NaN would spread through the physics).
     pub fn raise_ragdoll_bodies(&mut self, form_id: u32, bodies: &[usize], up: f32) -> usize {
+        if !up.is_finite() || up <= 0.0 {
+            return 0;
+        }
         let Some(r) = self.ragdolls.get(&form_id).filter(|r| !r.at_rest) else { return 0 };
         let handles: Vec<RigidBodyHandle> = bodies.iter().filter_map(|&i| r.bodies.get(i).copied().flatten()).collect();
         let by = vec3([0.0, 0.0, up]) * self.k;

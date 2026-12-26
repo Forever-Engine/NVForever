@@ -499,6 +499,8 @@ the most any one body needs to be 20 over what stands there (`fallen_parts`, `ri
   no lift of it is counted and its time limit runs on: a part that still falls after that is
   left alone, and the limit holds it with the rest. Not while the player holds the corpse.
 - A severed part under the ground of a corpse at rest stays there.
+- A corpse at rest is measured once, in the pose it came to rest in or was put back in, when the
+  cells all its bodies lie in are loaded; and again when something moves it.
 - What stands on the terrain is the ground for every body, also one over the terrain but
   under that surface: the pose a corpse is put back in may be one stuck in a road deck
   (#6651), and it comes out on top.
@@ -547,6 +549,8 @@ Tests: fnv-phys `a_severed_part_is_told_from_the_trunk`,
 `a_falling_pose_high_over_the_ground_is_set_down_onto_it`,
 `a_head_or_limb_down_the_slope_does_not_lift_the_corpse`,
 `a_trunk_under_its_own_ground_is_lifted_and_its_severed_head_left`,
+`a_corpse_at_rest_is_looked_at_once_and_again_when_it_moves`,
+`a_corpse_at_rest_over_a_cell_not_loaded_is_measured_when_it_is`,
 `a_corpse_put_back_where_it_lay_stuck_in_a_deck_comes_out_on_top`,
 `a_severed_head_that_keeps_falling_is_given_up_and_the_corpse_comes_to_rest`,
 `a_severed_head_is_not_raised_while_the_corpse_is_held_or_at_rest`.
