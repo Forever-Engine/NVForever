@@ -572,6 +572,11 @@ impl Game<'_> {
         }
     }
 
+    /// Whether `ench`, or the enchantment it is a `TempCloneForm` copy of, is of type `kind`.
+    pub(crate) fn enchants(&self, ench: FormId, kind: u32) -> bool {
+        self.data.enchantment_types.get(&self.unclone(ench)) == Some(&kind)
+    }
+
     /// Session `SetObjectEffect` override for `form` (or its already-uncloned `orig`),
     /// avoiding heap allocation when `field_overrides` is empty and skipping a duplicate
     /// lookup when `form` is not a clone.
@@ -650,7 +655,7 @@ impl Game<'_> {
             Some(b"WEAP" | b"EXPL") => ENCHANTMENT_WEAPON,
             _ => return false,
         };
-        if !effect.is_none_or(|e| self.data.enchantment_types.get(&e) == Some(&want)) {
+        if !effect.is_none_or(|e| self.enchants(e, want)) {
             return false;
         }
         let previous = self.object_effect(form);
@@ -686,7 +691,7 @@ impl Game<'_> {
                 Some(override_effect) => override_effect,
                 None => self.data.armor_enchantments.get(&orig).copied(),
             };
-            if let Some(ench) = ench.filter(|e| self.data.enchantment_types.get(e) == Some(&ENCHANTMENT_APPAREL) && self.data.effect_items.contains_key(e)) {
+            if let Some(ench) = ench.filter(|e| self.enchants(*e, ENCHANTMENT_APPAREL) && self.data.effect_items.contains_key(&self.unclone(*e))) {
                 out.push((item, ench));
             }
         }
@@ -700,7 +705,7 @@ impl Game<'_> {
     /// it lasts ([`crate::aid::ChangeKind::Modifier`]). An effect that restores or damages
     /// (once, or by the second) or runs a script is no constant change and is left out.
     pub fn apparel_bonuses(&self, item: FormId) -> Vec<ApparelBonus> {
-        let Some(ench) = self.object_effect(item).filter(|e| self.data.enchantment_types.get(e) == Some(&ENCHANTMENT_APPAREL)) else {
+        let Some(ench) = self.object_effect(item).filter(|e| self.enchants(*e, ENCHANTMENT_APPAREL)) else {
             return Vec::new();
         };
         self.applied_effects(ench)
@@ -863,7 +868,7 @@ impl Game<'_> {
                             Some(override_effect) => override_effect,
                             None => self.data.armor_enchantments.get(&orig).copied(),
                         };
-                        if let Some(ench) = ench.filter(|e| self.data.enchantment_types.get(e) == Some(&ENCHANTMENT_APPAREL) && self.data.effect_items.contains_key(e)) {
+                        if let Some(ench) = ench.filter(|e| self.enchants(*e, ENCHANTMENT_APPAREL) && self.data.effect_items.contains_key(&self.unclone(*e))) {
                             wanted_count += 1;
                             if !have_worn.contains(&(item, ench)) {
                                 mismatch = true;
@@ -968,13 +973,13 @@ impl Game<'_> {
             .effects
             .iter()
             .filter(|e| {
-                data.effect_items.get(&e.source).and_then(|l| l.get(e.index)).is_some_and(|i| !i.conditions.is_empty())
+                data.effect_items.get(&self.unclone(e.source)).and_then(|l| l.get(e.index)).is_some_and(|i| !i.conditions.is_empty())
                     || (!self.one111.lists.is_empty() && self.one111.lists.contains_key(&crate::ext_state::nvse_one111::ListKey::Two(e.source, e.index as i32)))
             })
             .map(|e| (e.id, e.target, e.source, e.index, e.caster, e.inactive))
             .collect();
         for (id, target, source, index, caster, inactive) in ids {
-            let Some(item) = data.effect_items.get(&source).and_then(|l| l.get(index)) else { continue };
+            let Some(item) = data.effect_items.get(&self.unclone(source)).and_then(|l| l.get(index)) else { continue };
             let label = format!("{} effect {index}", data.name(source));
             // A list a script changed (One111's SetConditionFormTwo…, `crate::nvse_one111`).
             let conds = self.condition_list(crate::ext_state::nvse_one111::ListKey::Two(source, index as i32), &item.conditions);

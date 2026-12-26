@@ -501,8 +501,9 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
                 .filter_map(|x| {
                     let (modifier, detrimental) = forms.effect(x.effect.0);
                     // Of an item whose effects a script changed, the value the game changes:
-                    // the record's entry may be another one (#9747).
-                    let code = match x.change.filter(|_| edited) {
+                    // the record's entry may be another one (#9747). A save keeps the effect
+                    // that started so, not the scripts' changes.
+                    let code = match x.change.filter(|_| edited || x.scripted) {
                         Some(c) => c.code,
                         None => forms.ench_code(e.source.0, x.index)?,
                     };

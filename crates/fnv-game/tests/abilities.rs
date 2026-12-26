@@ -1225,6 +1225,12 @@ fn changed_effects_apply_to_worn_items_and_spells_and_outlast_a_load() {
     assert_eq!((g2.effect_list(FormId(ENCH_GLASSES)).len(), g2.effect_list(FormId(ENCH_FOUR_EYES)).len()), (2, 1));
     assert!(!g2.effects_edited(FormId(clone)), "a clone's end with its game");
 
+    // A cloned enchantment put on an item works as the one it copies.
+    let mut g3 = game(&f);
+    q(&mut g3, "ref r\nlet r := TempCloneForm EnchHat\nSetNthEffectTraitNumeric r 0 0 4\nSetObjectEffect Hat r");
+    assert_eq!(g3.item_effect_text(P, FormId(HAT)), "Perception +4");
+    assert_eq!(worn_and_cast(&mut g3).0, 9.0);
+
     // Without the scripts' changes: the records'.
     let mut plain = game(&f);
     assert_eq!(worn_and_cast(&mut plain), (6.0, rads));

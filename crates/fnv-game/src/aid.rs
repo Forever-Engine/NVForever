@@ -841,7 +841,7 @@ impl Game<'_> {
     /// hold it (#9747).
     fn started_entry(&self, e: &ActiveEffect) -> Option<std::borrow::Cow<'_, EffectItem>> {
         use std::borrow::Cow;
-        let record = self.data.effect_items.get(&e.source).and_then(|items| items.get(e.index));
+        let record = self.data.effect_items.get(&self.unclone(e.source)).and_then(|items| items.get(e.index));
         if !e.scripted {
             return record.map(Cow::Borrowed);
         }

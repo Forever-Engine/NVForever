@@ -145,7 +145,7 @@ impl Game<'_> {
         let ench = (self.data.sig(self.unclone(item)) == Some(*b"ARMO"))
             .then(|| self.object_effect(item))
             .flatten()
-            .filter(|e| self.data.enchantment_types.get(e) == Some(&crate::abilities::ENCHANTMENT_APPAREL));
+            .filter(|e| self.enchants(*e, crate::abilities::ENCHANTMENT_APPAREL));
         ench.map(|e| changes_text(&self.magic_changes_for(actor, e))).unwrap_or_default()
     }
 }

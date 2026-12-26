@@ -474,6 +474,23 @@ fn a_spell_effect_shows_while_its_condition_holds() {
     assert_eq!(line.text, model::changes_text(&changes));
 }
 
+/// #9747: an effect that started from an entry a script had changed or added keeps its value
+/// on EFF after a load, when the scripts' changes are gone.
+#[test]
+fn a_scripted_effect_keeps_its_value_on_eff_after_a_load() {
+    let (mut forms, mut sim, mut script) = spells_game(5.0);
+    {
+        let g = &mut script.rt.as_mut().unwrap().game;
+        assert!(!g.effects_edited(FormId(RAD_POISONING)));
+        let e = g.effects.iter_mut().find(|e| e.source == FormId(RAD_POISONING) && !e.inactive && e.change.is_some()).unwrap();
+        (e.scripted, e.index) = (true, 9);
+        e.change.as_mut().unwrap().code = LUCK;
+    }
+    let snap = snapshot(&mut forms, &mut sim, Some(&mut script));
+    let line = snap.effects.iter().find(|l| l.name == "Radiation Poisoning").expect("still listed");
+    assert!(line.text.contains(&forms.short_name(LUCK)), "{}", line.text);
+}
+
 #[test]
 fn only_aid_items_and_spells_are_sources_of_their_own_lines() {
     assert!(listed_source(Some(*b"ALCH")));
