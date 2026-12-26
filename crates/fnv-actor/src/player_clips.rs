@@ -370,16 +370,29 @@ pub fn attack_clips(stance: Stance, prefix: &str, attack: &str, sights: bool) ->
 /// sequence names of the base game's attack, reload, jam and block clips are the groups'
 /// names, fnvtool nif anim].
 pub fn weapon_group<'a>(sequence: &'a str, path: &'a str) -> Option<&'a str> {
-    const FIRST: [&str; 6] = ["attack", "reload", "jam", "placemine", "block", "recoil"];
     let plain = |n: &'a str| n.split('_').next().unwrap_or(n);
-    let starts = |n: &str, w: &str| n.get(..w.len()).is_some_and(|h| h.eq_ignore_ascii_case(w));
-    if FIRST.iter().any(|w| starts(sequence, w)) {
+    if is_weapon_group(plain(sequence)) {
         return Some(plain(sequence));
     }
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-    let at = (0..stem.len()).filter(|&i| stem.is_char_boundary(i)).find(|&i| FIRST.iter().any(|w| starts(&stem[i..], w)))?;
-    Some(plain(&stem[at..]))
+    (0..stem.len()).filter(|&i| stem.is_char_boundary(i)).map(|i| plain(&stem[i..])).find(|n| is_weapon_group(n))
+}
+
+/// Whether `name` is spelt as a weapon's animation group [documented: GECK wiki
+/// AnimGroups]: a file name may have the same words elsewhere (`1hp_jammer_attackleft.kf`,
+/// `roadblock`).
+fn is_weapon_group(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let letter = |r: &str| r.len() == 1 && r.as_bytes()[0].is_ascii_lowercase();
+    let after = |w: &str| name.strip_prefix(w);
+    if let Some(r) = after("attack") {
+        return ["left", "right", "loop", "spin", "throw"].iter().any(|w| r.starts_with(w)) || r.starts_with(|c| ('3'..='9').contains(&c)) || r.ends_with("power");
+    }
+    after("reload").is_some_and(|r| letter(r.strip_suffix("start").unwrap_or(r)))
+        || after("jam").is_some_and(letter)
+        || after("placemine").is_some_and(|r| r.is_empty() || ["2", "is", "up", "down"].iter().any(|w| r.starts_with(w)))
+        || matches!(&*name, "blockidle" | "blockhit" | "recoil")
 }
 
 /// Reloading weapon `prefix` with WEAP reload animation `reload` (`ReloadA` →
@@ -637,6 +650,12 @@ mod tests {
         assert_eq!(g("MyShot", r"meshes\x\1hpAttackRight_fast.kf"), Some("AttackRight"));
         assert_eq!(g("", "h2hblockhit.kf"), Some("blockhit"));
         assert_eq!(g("Equip", "1hpequip.kf"), None);
+        // The same words elsewhere in the names.
+        assert_eq!(g("Roadblock", r"meshes\x\1hp_roadblock_reloada.kf"), Some("reloada"));
+        assert_eq!(g("", "1hp_jammer_attackleft.kf"), Some("attackleft"));
+        assert_eq!(g("Jammer Shot", "2hrattackrightis.kf"), Some("attackrightis"));
+        assert_eq!(g("PlaceMine2IS", ""), Some("PlaceMine2IS"));
+        assert_eq!(g("AttackCustom1Power", ""), Some("AttackCustom1Power"));
         assert_eq!(g("\u{e9}", "\u{e9}\u{e9}.kf"), None);
     }
 
