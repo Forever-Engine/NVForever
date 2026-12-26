@@ -3815,8 +3815,15 @@ fn arm_sway_turn(amp: f32, t: f32, period: f32) -> [f32; 2] {
 /// in hand, as the body reports it [documented: the value changes when the weapon is
 /// attached to the weapon node, catalogue notes of IsWeaponOut]. With the world in place:
 /// a change runs the draw and holster handlers, which read the weapon equipped (#10037).
-fn weapon_state(anim: Res<WeaponAnim>, mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>) {
+fn weapon_state(anim: Res<WeaponAnim>, control: Option<Res<PlayerControl>>, mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>) {
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        // A script's draw or holster the controls took and have dropped since (the player's
+        // own key, the weapon gone): the body will not follow it any more.
+        let hud = &mut rt.game.hud;
+        let taken = !hud.weapon_asks.iter().any(|a| a.0 == FormId::PLAYER_REF);
+        if taken && control.is_some_and(|c| hud.weapon_expect.get(&FormId::PLAYER_REF).is_some_and(|x| x.0 != c.weapon_out)) {
+            hud.weapon_expect.remove(&FormId::PLAYER_REF);
+        }
         with_world(rt, &mut sim, |rt| rt.game.set_weapon_out(FormId::PLAYER_REF, anim.ready));
     }
 }
