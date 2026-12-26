@@ -3811,6 +3811,8 @@ fn stand_ins(
             rt.game.coop_player_perks.remove(&r);
             rt.game.coop_player_vars.retain(|(_, p), _| *p != r);
             rt.game.coop_trigger_spent.retain(|(_, p)| *p != r);
+            // Who had detected it: it may come back under the same number, not seen yet.
+            rt.game.forget_guest_detection(r);
             rt.game.extra.remove(&r);
             info!("co-op: {r}, a player's actor, is gone");
         }
@@ -5762,7 +5764,9 @@ fn downed(
     // no other player up near enough to revive it.
     if let Some(d) = downed_players.as_deref_mut() {
         let me_down = rt.game.is_dead(FormId::PLAYER_REF);
-        let everyone = me_down && coop.peers.values().all(|p| p.down || p.lost);
+        // With no other player there is no co-op wipe: a host alone in its lobby does not
+        // go back to a shared save.
+        let everyone = nvf_play::coop_progress::everyone_down(me_down, coop.peers.values().map(|p| (p.down, p.lost)));
         let alone = me_down && coop.alone_down;
         if d.everyone != everyone || d.alone != alone {
             d.everyone = everyone;
