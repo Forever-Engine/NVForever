@@ -420,6 +420,7 @@ pub struct ActionPad<'a> {
     platform: Option<&'a PlatformInputGate>,
 }
 impl ActionPad<'_> {
+    pub(crate) fn entity(&self) -> Entity { self.entity }
     fn platform_blocked(&self, b: GamepadButton) -> bool { self.platform.is_some_and(|g| g.active || g.pads.get(&self.entity).is_some_and(|p| p.buttons.contains(&b))) }
     fn blocked(&self, b: GamepadButton) -> bool { self.platform_blocked(b) || self.filter.and_then(|f| f.buttons.get(&self.entity)).is_some_and(|v| v.contains(&b)) }
     pub fn pressed(&self, b: GamepadButton) -> bool { self.raw.pressed(b) && !self.blocked(b) }
