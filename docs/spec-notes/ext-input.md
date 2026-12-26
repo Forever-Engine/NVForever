@@ -195,9 +195,17 @@ read as Activate to a script whose Activate binding uses A.
 [design, #10087] Make an exception for an A press that starts on the World Map.
 Keep the menu's Enter. Hide that press from the script button mask and from the
 pad controls bound to it through the return to play, until release. A fresh press
-in play counts immediately. Keep the latch in the game's input system so a
-second split-screen game has its own state. Leave other tabs, other buttons,
-keyboard input and the trigger rule in §3b alone.
+in play counts immediately. Track each pad in this game separately. Forget its
+press on release, disconnect or a new press, and clear the list when leaving
+controller mode. A second game keeps its own list. A non-map A held by another
+pad must still reach the shared button mask. The normal menu rule in §3b still
+blocks Activate there. Leave other tabs, other buttons and keyboard input alone.
+
+[documented: `engine/nvf-play/src/pad/device.rs`, `ActionPads::iter`, and
+`script_input.rs`, `sync_pad_state`] A game can see several filtered pads.
+The button mask reports one bit per button across those pads. [design, #10087]
+Only add A to the map's hidden buttons if every A now down belongs to the map.
+Keep filtering on the map itself, since a script can poll the button there.
 
 ## 4. Session tests
 
