@@ -301,6 +301,7 @@ impl Game<'_> {
         let prev_action = prev.and_then(|p| p.action);
         let prev_group = prev.and_then(|p| p.group);
         let prev_jump = prev.and_then(|p| p.jump);
+        let new_here = prev.is_none();
         // A landing is one clip played once: turning while it plays starts no other.
         let lands = |j: Option<&str>| j.is_some_and(|j| j.starts_with("JumpLand"));
         if lands(prev_jump) && lands(s.jump) {
@@ -343,7 +344,8 @@ impl Game<'_> {
                 }
                 self.fire_anim_action(actor, action.code());
             }
-            self.play_group_began(actor, match next_action {
+            // Not one under way as the actor comes into view, as for the clips above.
+            self.play_group_began(actor, match next_action.filter(|_| !new_here) {
                 Some(AnimAction::Equip) => Some("Equip"),
                 Some(AnimAction::Unequip) => Some("Unequip"),
                 _ => None,
@@ -352,7 +354,9 @@ impl Game<'_> {
         if next_group != prev_group {
             self.play_group_began(actor, next_group);
         }
-        if next_jump != prev_jump {
+        // One jump, one event: turning in the air goes on in the same loop [design].
+        let turned = matches!((prev_jump, next_jump), (Some(a), Some(b)) if !lands(Some(a)) && !lands(Some(b)));
+        if next_jump != prev_jump && !turned && !new_here {
             self.play_group_began(actor, next_jump);
         }
     }
