@@ -4,7 +4,7 @@ Priority: P2
 Needs: the base game and a job script, unattended. Step 4 needs Tale of Two Wastelands and a save on Liberty Prime's march (MQ11).
 Spec: #9535; [navmesh.md §4c](../../spec-notes/navmesh.md); `crates/fnv-nav/src/obstacles.rs` (`fit_obstacles`)
 
-**Partly answered** (2026-12-26, capture p85a_obstacle_cut_9535) [observed]: steps 1 and 2, and of step 3 that it goes round a whole one; the results are in navmesh.md §4c. The original cuts less than the object bounds and less than a box round the collision, and walks towards a place on cut ground. Open: the wreck and the disabled one of step 3, and step 4.
+**Partly answered** (2026-12-26, captures p85a_obstacle_cut_9535 and p85b_obstacle_wreck_9535) [observed]: steps 1 and 2, and of step 3 the whole and the disabled one; the results are in navmesh.md §4c. The original cuts less than the object bounds and less than a box round the collision, and walks towards a place on cut ground. Open: the wreck of step 3 (the NPC walked straight past, but the last hit had moved it: log its position before and after), and step 4.
 
 NVForever now: an obstacle that comes and goes cuts the triangles under a box round its model's collision, never wider than its object bounds [design; a known difference, see above]. It cuts while it is enabled, destroyed or not. A package whose place lies on cut ground with no way to it is set aside.
 

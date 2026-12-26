@@ -518,11 +518,18 @@ place and heading, one or two walks each]:
   underneath from behind, stands 132 units short of the marker for about 2 s, goes out and
   comes in again; its Travel package had not ended after 16 s. Here a package whose place
   cannot be reached is set aside.
-- One placed by PlaceAtMe cuts without having been disabled first, and cuts the same after
-  Disable and Enable.
+- One placed by PlaceAtMe cuts without having been disabled first.
 
-Not known: whether a wreck still cuts, and how Liberty Prime passes the vertibirds of his
-march (observer check 9535-what-an-obstacle-cuts).
+**Whole it cuts, disabled it does not, enabled again it cuts the same** (issue #9535)
+[observed: the original, base game, 2026-12-26, capture p85b_obstacle_wreck_9535; the same
+vertibird and runway, one walk each, straight through its middle]: whole, the NPC went up
+to 301 units aside; disabled, 0; enabled again, the first path to within 1 unit. So it is
+here.
+
+Not known: whether a wreck still cuts. Past the one destroyed by script damage the NPC
+walked straight on, but the last hit had moved it, how far to the side was not logged: it
+may have lain clear of the line. Nor how Liberty Prime passes the vertibirds of his march
+(observer check 9535-what-an-obstacle-cuts).
 
 **Bounds wider than a cell cut nothing** (issue #2846) [engine choice: `MAX_SIDE`, 4,096
 units along the model's x or y, scaled]. Such bounds hold an animated activator's whole
