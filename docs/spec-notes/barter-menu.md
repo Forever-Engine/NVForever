@@ -195,9 +195,10 @@ screen's height):
   A bought item's OnAdd runs with the menu open, and what it gives and takes shows in the
   lists at once [observed: same job; within two frames of Accept the MISC was in neither
   inventory, the player had the key 0x00090B7E, and neither was in the player's list].
-- **Keys (`KEYM`)** are not listed on either side of the barter menu (#3432)
-  [hypothesis: issue #3432 reports that keys do not appear in barter in the original
-  engine; not yet captured with a parity probe. Excluded from both player and merchant
+- **Keys (`KEYM`)** are not listed on either side of the barter menu (#3432) [observed in
+  the original for a merchant's stock under Misc: job `p69d_key_in_stock_10010`, the key
+  0x00090B7E in Cliff Briscoe's container; hypothesis for the list of everything, which was
+  not scrolled that far, and for a key of some value (this one's is 0). Excluded from both player and merchant
   lists regardless of item value or Quest Item flag; keys remain listed in the Pip-Boy
   inventory (`Keyring` folder) and in container/pickpocket menus].
 - **What a script adds to a merchant's container** is offered though the container's cell

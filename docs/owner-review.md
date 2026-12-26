@@ -664,7 +664,8 @@ the bullet and note the ruling in the spec it links to.
 - **A script jumping the clock (#2353).** [design, #2353] A script's GameHour write of more
   than `SCRIPT_HOUR_JUMP` (1 game hour) is handled like the end of a wait: everyone chooses
   its package at once, residents out of sight are put at their new place, those in view
-  walk. The original's handling is unknown (observer check 132); a smaller threshold would
+  walk. The original does the same for actors out of sight [observed: p71a, #9141]; in view
+  is unknown (observer check 132), and so is its threshold; a smaller one would
   catch shorter jumps, a larger one fewer. ([packages §9](spec-notes/packages.md))
 - **Drinking from water holds nothing (#2349).** [design, #2349] Drinking from a sink or
   pump now plays the tree's drinking idle (first or third person), but the player keeps
