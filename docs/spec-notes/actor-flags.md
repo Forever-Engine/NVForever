@@ -127,12 +127,12 @@ Traits tab, so a templated NPC with "Use Traits" takes its template's [documente
 wiki Traits Tab - NPC, Category:NPC; `fnv_actor::resolve`, #7380]. An NPC is drawn at the
 reference's scale × its own height, which **replaces** the race's height for its sex
 (actors.md §3); 0 stands for the race's [observed: the pelvis of people standing on one
-floor, as a share of an adult man's: 0.85 for Pete (own height 0.85, race 0.8), 0.80 for two
-Boomer kids with no height of their own; jobs p70b_pete_on_the_couch_8727 and
+floor, as a share of an adult man's: 0.85 for Pete, who has a height of his own, and 0.80 for two
+Boomer kids who leave it to their race; jobs p70b_pete_on_the_couch_8727 and
 p90a_children_standing_and_on_the_couch_8727, #8727]. Before, we multiplied the two and drew
 Pete at 0.68. Of the NPCs whose race has another height than 1, he is the only one the rule
-changes, in the base game and in TTW 3.4: the other children have 0, and two of Fallout 3's
-have 0.8 of their own [observed: records]. Hit volumes and the
+changes, in the base game and in TTW 3.4: the others leave theirs to the race, or have
+the same as it [observed: records]. Hit volumes and the
 character capsule are not scaled by it.
 
 ## 6. Chance none on leveled actor lists (LVLN, LVLC)
