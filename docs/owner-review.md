@@ -1378,10 +1378,11 @@ Asked under #6538 Part 2 (your ruling of 2026-12-22, #9668).
     created lights and flames, so it has to be reworked with game data first.
   - *A mod's language files live under its `assets/lang/`* (#9754), so that no
     packaging tool had to change.
-  - *Perk ids between co-op players are still sent as numbers* (#6540): two players
-    with the same mods in the same order agree; with different mod sets a registered
-    perk may be dropped on the other side. Sending them by (mod id, key) changes the
-    co-op wire and is not done.
+  - *Registered perks are not told to the other co-op players* (#6540): the ids are
+    numbers each PC hands out by itself, so the same number can be another perk there.
+    A mod's perk counts for its own player, and the host's checks of a guest's perks do
+    not see it. Sending them by (mod id, key), with a co-op feature number of its own,
+    is a later change.
 - **New API areas the other rows need** (AGENTS.md: a new capability domain needs your
   word). The cursor's position and models from the game's files as light visuals and hand
   props (darts, pool, fillet, #9733); created references under a key that is the same on
