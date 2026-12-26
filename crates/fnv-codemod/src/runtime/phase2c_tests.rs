@@ -1029,7 +1029,7 @@ end
         h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
         let storage = h.snapshot()[id].storage.clone();
         let text = |k: &str| String::from_utf8(storage[k].clone()).unwrap();
-        let held_in_game = game.is_out_cold(fnv_sim::FormId::PLAYER_REF);
+        let held_in_game = game.extra.get(&fnv_sim::FormId::PLAYER_REF).is_some_and(|e| e.set_unconscious());
         (text("down"), text("held"), text("bad"), held_in_game, normalize_commands(&recording.actions()))
     };
     let (down, held, bad, in_game, commands) = run("knock-yes", r#""game.write", "save""#);
