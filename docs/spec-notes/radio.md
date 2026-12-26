@@ -282,14 +282,24 @@ conditions are run on.
   (Tabitha's `CreatureUniqueTabitha` for her Black Mountain lines; the station has no
   voice type), else the station's [observed: `fnvtool voice line`]; a line with neither lasts its
   fitted text length in silence. Length from the Ogg headers (voice.md §5).
-- MP3 length [design, #10087]. When the Ogg and WAV header reader cannot give a
-  length and the path ends in `.mp3` (ignoring case), use a nonzero duration from the
-  playback decoder if it has one. Otherwise count the decoded samples as before.
-  This keeps the same file selection and per-path cache. The reported duration can
-  be an estimate. Check the end of variable-bitrate tracks against the decoded length.
-  [documented: `crates/fnv-voice/src/length.rs`, `sound_info`, and
-  [Rodio 0.22.2](https://docs.rs/rodio/0.22.2/src/rodio/decoder/symphonia.rs.html#107-112),
-  which takes the duration from the time base and frame count when available.]
+- MP3 length [design, #10087]. After the Ogg and WAV header check, open a
+  `.mp3` (case insensitive) as non-seekable for the length check alone. Use a
+  nonzero duration from the decoder. Count decoded samples if it has none, or
+  for any other extension. This keeps playback seekable and leaves the path
+  cache and the choice of mono sidecar alone.
+  [documented: [Rodio 0.22.2](https://docs.rs/rodio/0.22.2/src/rodio/decoder/symphonia.rs.html#107-112)
+  uses the time base and frame count. The
+  [builder](https://docs.rs/rodio/0.22.2/src/rodio/decoder/builder.rs.html#192-195)
+  turns seeking on when given a byte length.
+  [Symphonia 0.5.5](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/demuxer.rs.html#108-156)
+  can read a frame count from Xing, Info or VBRI even without seeking.
+  Without a tag it [estimates from early frame sizes](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/demuxer.rs.html#560-610)
+  only on a seekable source. A variable bitrate can skew that estimate.]
+  [documented: the silent test frames use the MPEG-1 Layer III rates and sizes in
+  [header.rs](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/header.rs.html#110-219),
+  the sample and side information lengths in
+  [common.rs](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/common.rs.html#147-190)
+  and the tag fields in `demuxer.rs` above, `try_read_info_tag_inner` and `try_read_vbri_tag_inner`.]
 - Loudness [design]: the song SOUN's static attenuation (12.33 dB for the RNV songs
   looked at); DJ voice files at full level. By distance: the station's radio template,
   else the receiver's, else 150 / 1800 units (AMLRadio's), as `sfx::distance_gain`
