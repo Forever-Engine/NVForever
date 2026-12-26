@@ -1893,9 +1893,11 @@ mod tests {
         let probe = open_decoder(&bytes, false).unwrap();
         assert_eq!(probe.total_duration().is_some(), tagged);
         // Exercise the file lookup and cache, not just the duration selector.
+        // The Vfs leaves out loose files at the top of the data folder.
         let folder = tempfile::tempdir().unwrap();
-        let path = "sample.Mp3";
-        std::fs::write(folder.path().join(path), bytes.as_ref()).unwrap();
+        let path = "sound\\sample.Mp3";
+        std::fs::create_dir(folder.path().join("sound")).unwrap();
+        std::fs::write(folder.path().join("sound").join("sample.Mp3"), bytes.as_ref()).unwrap();
         let vfs = fnv_vfs::Vfs::open(folder.path(), &[]).unwrap();
         let mut radio = Radio::default();
         let seconds = radio.length(&vfs, path).unwrap();
