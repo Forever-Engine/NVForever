@@ -1,7 +1,7 @@
 [[scenario]]
 name = "ttw-prime-past-parked-vertibirds"
 source = "#9535: past the second vertibird on Liberty Prime's march he turned round and set out on 208,000 units: the third (0x0A088AF0) cut the ground of the marker he is to shoot it from, and the one at the bridge's end (0x0A079FD1) the lane to the fourth's marker, both by their rotor tips"
-note = "Needs Tale of Two Wastelands' Data folder in NVF_TTW_DATA. The march is taken up at stage 22: the first two vertibirds are shot down and burn some 110 s, until their last damage stage disables them (Disable from the console does nothing on them: they have an enable parent), and he is put short of the second one's marker. He is not named in --npc-packages. The third burns some 100 s before stage 23"
+note = "Needs Tale of Two Wastelands' Data folder in NVF_TTW_DATA. The march is taken up at stage 22: the first two vertibirds are shot down and burn some 110 s, until their last damage stage disables them (Disable from the console does nothing on them: they have an enable parent), and he is put short of the second one's marker. He is not named in --npc-packages. The two may go some 0.2 s apart, and asked in between he finds the long way for a moment, so turning round counts once he has set out for the third; a build where he never does fails on the order. The third burns some 100 s before stage 23"
 areas = ["ai", "navmesh", "packages"]
 paths = ["crates/fnv-nav/src/obstacles.rs", "crates/fnv-collide/src/nif.rs", "engine/nvforever/src/nav.rs"]
 requires = ["NVF_TTW_DATA"]
@@ -17,4 +17,4 @@ order = [[
 expect = [
   { re = 'nav: .* ([1-9]\d*) cut less than their bounds, by their collision', range = [1, 1000], label = "obstacles cut by what is solid of them" },
 ]
-forbid = [{ re = 'MQ11LDPrimeREF: goes a long way round', label = "he turns round" }]
+forbid = [{ re = 'MQ11LDPrimeREF: goes a long way round', after = 'MQ11LDPrimeREF: walks to \(50\d\d\d, ', label = "he turns round" }]
