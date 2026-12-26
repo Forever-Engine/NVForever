@@ -6090,6 +6090,7 @@ dependencies = [
  "fnv-script",
  "fnv-sim",
  "fnv-spt",
+ "fnv-ui",
  "fnv-util",
  "fnv-vfs",
  "fnv-voice",
