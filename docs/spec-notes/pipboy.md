@@ -1746,6 +1746,14 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     empty spot, whether it asks first) is [hypothesis] (docs/handoff/observer-checks.md
     #262). Log: `pipboy map: a click on the <world|local>
     map away from any marker: Place Marker`, then Place Marker's own lines.
+  - **A right click** (#10133) [design; hypothesis: a player reports the original's gesture
+    so]: the right button pressed and let go on a map's window under the same rules (6
+    units, no hint, no question box up) does what X does of the place under the highlight
+    box whatever stands there. On the World Map it so marks a place that has a map marker,
+    explored or not, where the left click asks to travel; it summons no companions, asks no
+    travel, and wins over Enter and a left click of the same frame. A right press moved
+    further does nothing (it pans no map). Log: `pipboy map: a right click on the
+    <world|local> map: Place Marker` (`data.rs::clicked_map`, `take_click`).
   - The words are game settings by name: `sSetMarkerQuestion` (no marker yet),
     `sMoveMarkerQuestion` (one placed), `sYes`, `sNo`, `sMoveMarker`, `sRemoveMarker`,
     `sLeaveMarker` [documented: the GECK wiki's Complete List of GameSettings names
