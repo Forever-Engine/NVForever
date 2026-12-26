@@ -107,7 +107,7 @@ impl NvseHudOwn for Game<'_> {
             } else if was && !out {
                 self.showoff_on_weapon_holster(a);
             }
-            self.extra.entry(a).or_default().weapon_out = out;
+            self.script_weapon_out(a, out);
             if ask {
                 self.hud.weapon_asks.push((a, out));
             }
@@ -239,7 +239,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             if g.extra.get(&who).is_some_and(|e| e.weapon_out) {
                 g.showoff_on_weapon_holster(who);
             }
-            g.extra.entry(who).or_default().weapon_out = false;
+            g.script_weapon_out(who, false);
             g.showoff.unholster_pending.remove(&who);
             g.hud.weapon_due.remove(&who);
             g.hud.weapon_asks.push((who, false));

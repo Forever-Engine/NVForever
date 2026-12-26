@@ -514,3 +514,73 @@ fn showoff_weapon_holster_runs_once_as_the_weapon_goes_away() {
     g.set_weapon_out(GUARD_REF, false);
     assert_eq!(aux_size(&mut g, "*h_self"), 3.0, "a dead actor holsters nothing");
 }
+
+/// A scripted draw or holster runs one handler while the body lags behind it, and
+/// IsWeaponOut does not flip back in between (#10037).
+#[test]
+fn a_scripted_draw_or_holster_runs_one_handler_while_the_body_lags() {
+    let f = fixture();
+    for who in [FormId::PLAYER_REF, GUARD_REF] {
+        let name = if who == GUARD_REF { "GuardRef" } else { "PlayerREF" };
+        let mut g = game(&f);
+        q(
+            &mut g,
+            "SetEventHandler \"ShowOff:OnWeaponHolster\" (Begin Function {ref rWeapon}\n PlayerREF.AuxVarSetFlt \"*ev\" 0 -1\n End)\n\
+             SetEventHandler \"ShowOff:OnWeaponUnholster\" (Begin Function {ref rWeapon}\n PlayerREF.AuxVarSetFlt \"*ev\" 1 -1\n End)",
+        );
+        g.set_weapon_out(who, false);
+        let mut seen = 0;
+        // The call, then 60 frames of a body that follows `lag` frames late, through `body`.
+        let mut run = |g: &mut Game<'_>, call: &str, body: &[(u32, bool)], events: &[f64], out: &[bool]| {
+            q(g, &format!("{name}.{call}"));
+            let mut reads: Vec<bool> = Vec::new();
+            for k in 0..60 {
+                let told = body.iter().rev().find(|b| b.0 <= k).unwrap().1;
+                g.set_weapon_out(who, told);
+                g.tick();
+                let now = num(g, &format!("{name}.IsWeaponOut")) != 0.0;
+                if reads.last() != Some(&now) {
+                    reads.push(now);
+                }
+            }
+            let size = aux_size(g, "*ev") as u32;
+            let ran: Vec<f64> = (seen..size).map(|k| aux_flt(g, "*ev", k)).collect();
+            seen = size;
+            assert_eq!(ran, events, "{name}.{call}: handlers");
+            assert_eq!(reads, out, "{name}.{call}: IsWeaponOut");
+        };
+        run(&mut g, "SetWeaponOut 1", &[(0, false), (40, true)], &[1.0], &[false, true]);
+        run(&mut g, "SetWeaponOut 0", &[(0, true), (30, false)], &[0.0], &[true, false]);
+        run(&mut g, "SetWeaponOut 1", &[(0, false), (5, true)], &[1.0], &[false, true]);
+        // Held drawn: it comes out again.
+        run(&mut g, "HolsterWeapon", &[(0, true), (2, false), (45, true)], &[0.0, 1.0], &[false, true]);
+        run(&mut g, "SetWeaponOut 0", &[(0, true), (1, false)], &[0.0], &[true, false]);
+        g.set_weapon_out(who, true);
+        // Not held: away for good.
+        let before = aux_size(&mut g, "*ev");
+        q(&mut g, &format!("{name}.HolsterWeapon"));
+        for k in 0..60 {
+            g.set_weapon_out(who, k < 20);
+            g.tick();
+            assert_eq!(num(&mut g, &format!("{name}.IsWeaponOut")), 0.0, "{name}: frame {k}");
+        }
+        assert_eq!(aux_size(&mut g, "*ev"), before + 1.0, "{name}: one holster");
+    }
+}
+
+/// A body that never follows a script's change is believed again after a while.
+#[test]
+fn a_body_that_cannot_follow_a_scripted_draw_is_believed_again() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.set_weapon_out(GUARD_REF, false);
+    q(&mut g, "GuardRef.SetWeaponOut 1");
+    let mut reads = Vec::new();
+    for _ in 0..1200 {
+        g.set_weapon_out(GUARD_REF, false);
+        g.tick();
+        reads.push(num(&mut g, "GuardRef.IsWeaponOut") != 0.0);
+    }
+    assert!(reads.contains(&true));
+    assert!(!reads[1199], "the body never drew it");
+}

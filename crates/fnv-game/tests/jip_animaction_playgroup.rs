@@ -359,6 +359,9 @@ fn playgroup_fires_for_jumps_landings_and_the_weapon() {
     }
     assert_eq!(seen(&g, "JumpLoopForward"), (1.0, 236.0), "held, it fires once");
     assert_eq!(seen(&g, "JumpLoop").0, 0.0, "the plain loop is another group");
+    g.set_anim_state(a, run(Some(jump_group(false, MoveDir::None)), None));
+    g.set_anim_state(a, run(Some(jump_group(false, MoveDir::Forward)), None));
+    assert_eq!((seen(&g, "JumpLoopForward").0, seen(&g, "JumpLoop").0), (1.0, 0.0), "turning in the air is the same jump");
     g.set_anim_state(a, run(Some(jump_group(true, MoveDir::Forward)), Some(AnimAction::WaitForSpecialIdle)));
     g.set_anim_state(a, run(Some(jump_group(true, MoveDir::Left)), Some(AnimAction::WaitForSpecialIdle)));
     assert_eq!(seen(&g, "JumpLandForward"), (1.0, 241.0));
