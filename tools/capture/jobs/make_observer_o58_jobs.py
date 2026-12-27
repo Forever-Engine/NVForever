@@ -19,6 +19,9 @@ Traps met here:
 - grass hides the foot of a small explosion: set them off in the air, against the sky;
 - three runs ended early, each at another kind of step (placing, equipping, disabling an actor):
   no step to avoid is known, so write a job so that what it read before the end still counts;
+- pictures fail for a whole run ("StretchBlt failed") when the game's memory is short: three runs
+  that loaded a big interior from an outdoor save had 7 MB as their largest free block. Going
+  through a small cell with `pcb` before and after the load, one place to a run, gave them;
 - the time that counts for a clip is GameHour (120 s to the hour at TimeScale 30), not frames.
 """
 
@@ -649,15 +652,15 @@ def generic_form_edges():
 
 def turned_globe():
     """#6068: the turned globe and a plain one from the same sides."""
-    s=S0+[c("tgm"),act("if IsThirdPerson","  TapControl 13","endif")]
+    FP=[act("if IsPC1stPerson == 0","  TapControl 13","endif"),fr(40)]
     def globe(l,ref,cell):
-        o=[c("coc "+cell),fr(600),POP,c("CloseAllMenus"),fr(60),c("tcl"),act("SetGameHour 12","TogglePipBoyLight 1")]
+        o=S0+[c("tgm"),c("coc MS14MrGutsyVoice"),fr(400),POP,c("pcb"),fr(60),c("coc "+cell),fr(600),POP,c("CloseAllMenus"),fr(60),c("pcb"),fr(120),c("tcl"),c("tm"),do("li",["SetGameHour 12","TogglePipBoyLight 1"]),fr(30)]+FP
         for d,(dx,dy,az) in {"south":(0,-75,0),"north":(0,75,180),"west":(-75,0,90),"east":(75,0,270),"top":(0,-14,0)}.items():
             z=-95 if d!="top" else -45
-            o+=[do("mv",[f"player.MoveTo rO {dx} {dy} {z}",f"player.SetAngle Z {az}",f"player.SetAngle X {5 if d!='top' else 80}"],[TT("rO",ref)]),fr(40),c("CloseAllMenus"),fr(20),q(f"at.{l}.{d}",fn([TT("rO",ref),"float fH = player.GetHeadingAngle rO","float fA = rO.GetAngle Z","int iT = IsThirdPerson","float fM = GetActiveMenuMode",'string_var sOut = sv_Construct "head %.1f globe %.1f third %.0f menu %.0f" fH fA iT fM',"SetFunctionValue sOut"])),shot(f"{l}.{d}")]
-        return o+[c("tcl")]
-    s+=globe("turned",0x103B28,"SSHQ01")+globe("plain",0x105C95,"GSDocMitchellHouse")
-    save("p89b_turned_globe_6068","The turned globe and a plain one from the same sides (#6068)",s)
+            o+=[do("mv",[f"player.MoveTo rO {dx} {dy} {z}",f"player.SetAngle Z {az}",f"player.SetAngle X {5 if d!='top' else 80}"],[TT("rO",ref)]),fr(40),c("CloseAllMenus"),fr(20),q(f"at.{l}.{d}",fn([TT("rO",ref),"float fH = player.GetHeadingAngle rO","float fA = rO.GetAngle Z","int iF = IsPC1stPerson","float fM = GetActiveMenuMode",'string_var sOut = sv_Construct "head %.1f globe %.1f first %.0f menu %.0f" fH fA iF fM',"SetFunctionValue sOut"])),shot(f"{l}.{d}")]
+        return o
+    save("p89c_plain_globe_6068","A plain globe from five sides (#6068)",globe("plain",0x105C95,"GSDocMitchellHouse"))
+    save("p89d_turned_globe_6068","The turned globe from five sides (#6068)",globe("turned",0x103B28,"SSHQ01"))
 
 
 def children_on_seats():
