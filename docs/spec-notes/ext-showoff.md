@@ -3,7 +3,7 @@
 Plain-language notes for `crates/fnv-extender/src/nvse_showoff.rs`. Sources: the GECK wiki
 pages of each function [documented] and the showoff1 probe set run in the original game on
 2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private). The pages of
-the ShowOff events themselves are not in the wiki dump, so their arguments come only from
+the ShowOff events themselves are not in the wiki dump, so the initial argument evidence comes from
 showoff1: each event had one handler taking no arguments and one taking two refs, and both
 ran.
 
@@ -559,3 +559,17 @@ RemoveAllItemsShowOff.
 - **Container transfers (`DuplicateAllItems`, `RemoveAllTypedItems`, `RemoveAllItemsShowOff`, `RemoveAllItems`, `ResetInventory`)** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_33_container_removeall_duplicateall_showoff_and_reset`: `PROBE|w6d9_33_container_removeall_duplicateall_showoff_and_reset|dup(s=4,d=4)|t0=4|t40(dG=0,sG=2)|so(r=1,dS=0,sS=6)|rmAll(s=0,d=4)|rst=0`]: confirms `RemoveAllTypedItems` with `typeCode=0` is a no-op (`t0=4`) while `40` transfers weapons (`t40(dG=0,sG=2)`), `RemoveAllItemsShowOff` returns `1` and transfers type `47` ingestibles (`so(r=1,dS=0,sS=6)`), `RemoveAllItems` empties the source, and `ResetInventory` resets the container.
 - **`GetItemCanHaveHealth` & `AddItem` vs `AddItemOwnership` vs `AddItemHealthPercent`** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_40_item_health_base_object_and_additemhealthpercent`: `PROBE|w6d9_40_item_health_base_object_and_additemhealthpercent|bh(80->120)|can(11000)|add(79.92,0.999)|own=80.00|hp50(40.00,0.50,80.0)->60=60.00|hp150=79.92`]: confirms `GetItemCanHaveHealth` returns `1` for WEAP/ARMO and `0` for ALCH/MISC/KEYM (`can(11000)`), `AddItem` adds at `99.9%` (`79.92` of `80`), `AddItemOwnership` adds at `100%` (`80.00`), `AddItemHealthPercent 0.5` adds at `40.00` (`0.50`), and `AddItemHealthPercent 1.5` caps at `79.92` (`99.9%`).
 - **`Get/SetRepairList` & `GetCalculatedItemValue` condition curve** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_42_repair_list_get_set_and_calc_item_value_cond`: `PROBE|w6d9_42_repair_list_get_set_and_calc_item_value_cond|rl(0=1,sw=1,bad=1,rst=1)|val(100=748,50=265,25=94,0=0,s1k0=0)`]: confirms `SetRepairList` swaps valid `FLST` lists and rejects non-`FLST` forms (`bad=1`), and confirms `GetCalculatedItemValue` follows `base * cond^1.5` (`748, 265, 94, 0` on 750-cap Weap10mmPistol).
+
+## ShowOff:OnPlayerJump
+
+[observed] 2026-12-27, Fallout: New Vegas 1.4.0.525 (`040020D0`), xNVSE 6.4.9,
+ShowOffNVSE 184, JohnnyGuitarNVSE 528, JIP LN NVSE 57.30 (`5730`), 10 official
+base masters, Goodsprings. Isolated staging copy, read-only `PrintToConsole`
+probe. No DLL, PDB or third-party source consulted.
+
+Both `SetEventHandler` and `SetEventHandlerAlt` returned 1. Each grounded
+`Player.Jump` fired once (count 1, then 2), with Player (`00000014`) as
+`GetSelfAlt` / `ThisAlt` and no arguments (extra ref and float parameters read
+zero). An airborne retry (`IsInAir == 1`), `rNpc.Jump` on a spawned actor
+(`0x104C7F`) and a 120-unit `Player.SetPos Z` lift followed by a fall and
+landing produced no additional calls.
