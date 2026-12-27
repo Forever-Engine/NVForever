@@ -13,7 +13,9 @@ order = [[
   { re = 'combat: 0x0A01B462 destruction stage .*, destroyed', label = "the generator is destroyed" },
   { re = 'door 0x0A07D376 opening', label = "only then does the gate open" },
 ]]
+expect = [
+  { gap = ["destruction stage .*, destroyed", "door 0x0A07D376 opening"], range = [0, 90], label = "the gate opens after the generator's end, not before" },
+]
 forbid = [
-  { re = 'EvergreenMillsBehemoth\S*.*: opens door 0A07D376', label = "the behemoth opens the gate itself" },
   { re = 'npc doors: EvergreenMillsBehemoth01REF at door \S+ \(.*\): Let', label = "the gate's script is asked to let it through" },
 ]

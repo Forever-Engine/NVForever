@@ -146,3 +146,42 @@ fn a_target_behind_a_closed_gate_stays_out_of_reach_until_it_opens() {
     fight(&mut s, &foes, true, 3.0);
     assert_eq!(found_again(&s), 1, "{:?}", s.events(R_SB_NOTHING));
 }
+
+/// #10153, the fence's power off first and the generator destroyed later: a creature that
+/// cannot open doors fights an enemy beyond its shut gate. The 2 s look finds no way while the
+/// trigger before the gate would not open it, and finds one as soon as it would: the chase
+/// takes the same rule as the packages do (docs/spec-notes/doors.md §5.5).
+#[test]
+fn a_caged_fighter_finds_its_way_once_the_trigger_would_open_the_gate() {
+    use fnv_game::game::event;
+    use fnv_script::vm::Value;
+    let source = "scn CageTrigger\nref who\nbegin OnTriggerEnter\nset who to GetActionRef\nif M3.GetDestroyed == 1\nif who == StatueRef\nM1.SetOpenState 1\nendif\nendif\nend\n";
+    let mut f = fixture_with_trigger_for_locked_m1(source);
+    f.refs.refs.get_mut(&FormId(M1)).unwrap().lock = None;
+    let def = f.data.actors.get_mut(&f.refs.refs[&ME].base).unwrap();
+    (def.sig, def.cant_open_doors) = (*b"CREA", true);
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.nav.set_in_place_doors(vec![fnv_nav::InPlaceDoor {
+        door: M1,
+        space: C,
+        position: [10650.0, 10500.0, 0.0],
+        rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        scale: 1.0,
+        bounds: ([-4.0, -600.0, 0.0], [4.0, 600.0, 200.0]),
+    }], |_| None);
+    s.ai.apply_door_locks(&mut s.game, &mut s.nav);
+    s.run(1.0);
+    let foes = [(FormId::PLAYER_REF, 5.0, [10900.0, 10450.0, 0.0])];
+    fight(&mut s, &foes, true, 20.0);
+    assert_eq!((marks(&s), found_again(&s)), (1, 0), "{:?}", s.events(R_SB_NOTHING));
+    assert!(s.feet(R_SB_NOTHING)[0] < 10650.0 && !s.game.world.get(FormId(M1)).unwrap().open);
+    // The generator is gone: the next look finds the way, and it comes up to the gate.
+    s.game.extra.entry(FormId(M3)).or_default().destroyed = true;
+    fight(&mut s, &foes, true, 3.0);
+    assert_eq!(found_again(&s), 1, "{:?}", s.events(R_SB_NOTHING));
+    assert!(s.feet(R_SB_NOTHING)[0] < 10650.0, "the trigger has not opened it yet");
+    // It walks into the trigger, which opens the gate.
+    s.game.ref_event(FormId(M2), event::ON_TRIGGER_ENTER, Some(Value::Ref(R_SB_NOTHING)), Some(ME));
+    fight(&mut s, &foes, true, 15.0);
+    assert!(dist(s.feet(R_SB_NOTHING), foes[0].2) < 150.0, "{:?} {:?}", s.feet(R_SB_NOTHING), s.events(R_SB_NOTHING));
+}

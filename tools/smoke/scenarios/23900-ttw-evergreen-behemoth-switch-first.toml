@@ -1,0 +1,22 @@
+[[scenario]]
+name = "ttw-evergreen-behemoth-switch-first"
+source = "#10153: the fence's power goes off first (its marker 0x0A01B464 disabled, as the switch by the gate does), the generator (0x0A01B462) is destroyed 15 s later: the Evergreen Mills behemoth, by then in a fight, finds its way out through the combat chase, not its package (docs/design/combat-ai.md section 24, docs/spec-notes/doors.md section 5.5)"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The power goes off at 30 s, the generator gets DamageObject at 45 s; the behemoth is out about 30 s later. It needs an enemy in its sight that it has a way to once the gate is open: a raider, or the player on the ground, not on a cliff it cannot climb. The player's place, some 1,500 units from the cage, was chosen without the game: move it if it is a bad one. Not run yet (written where no game data is)"
+areas = ["combat", "navigation", "ttw"]
+paths = ["crates/fnv-nav/src/doors.rs", "crates/fnv-ai/src/alert.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/npc_doors.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "30:call:0x0A01B464:Disable,45:call:0x0A01B462:DamageObject:5000" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "Wasteland", "--pos=-71900,-23600,14400", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all"]
+timeout = 900
+run_seconds = 90
+order = [[
+  { re = 'alert: EvergreenMillsBehemoth\S* \S+ → Combat', label = "with the power off it fights" },
+  { re = 'combat: 0x0A01B462 destruction stage .*, destroyed', label = "the generator is destroyed" },
+  { re = 'door 0x0A07D376 opening', label = "only then does the gate open" },
+]]
+expect = [
+  { gap = ["destruction stage .*, destroyed", "door 0x0A07D376 opening"], range = [0, 30], label = "it is let out within 30 s of the generator's end" },
+]
+forbid = [
+  { re = 'npc doors: EvergreenMillsBehemoth01REF at door \S+ \(.*\): Let', label = "the gate's script is asked to let it through" },
+]
