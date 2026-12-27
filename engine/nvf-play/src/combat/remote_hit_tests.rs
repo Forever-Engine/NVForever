@@ -588,9 +588,36 @@ fn a_blast_goes_on_to_another_guest_only_with_a_weapon_that_has_it() {
     };
     let gun = forwarded(GUN);
     assert_eq!((gun.more.blast, gun.more.hit_pos, gun.more.hit_dir), (None, None, None), "refused here, so not passed on as this host's word");
-    assert_eq!((gun.dealt, gun.weapon), (10.0, Some(GUN)), "its damage goes on");
+    assert_eq!((gun.dealt, gun.weapon), (10.0, None), "its damage goes on without the weapon");
     let grenade = forwarded(GRENADE);
-    assert_eq!((grenade.more.blast, grenade.more.hit_dir), (Some(BLAST), Some([1.0, 0.0, 0.0])));
+    assert_eq!((grenade.weapon, grenade.more.blast, grenade.more.hit_dir), (Some(GRENADE), Some(BLAST), Some([1.0, 0.0, 0.0])));
+}
+
+#[test]
+fn a_refused_launcher_blast_does_not_burn_the_receiving_player() {
+    with_god_mode_off("a_refused_launcher_blast_does_not_burn_the_receiving_player", |guest| {
+        let mut host = app();
+        host.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.insert(TARGET, String::new());
+        let install = |a: &mut App| {
+            let (mut forms, launcher, _, blast, _) = weapon_forms();
+            forms.weapons.get_mut(&launcher).unwrap().enchantment = Some(BURNING);
+            a.world_mut().resource_mut::<Combat>().forms = forms;
+            (launcher, blast)
+        };
+        let (launcher, blast) = install(&mut host);
+        install(guest);
+        let more = HitMore { ammo: Some(FormId(0x201)), blast: Some(blast), ..Default::default() };
+        let hit = RelayedHit { target: TARGET, weapon: Some(launcher), more, ..player_relay(10.0, -1) };
+        host.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+        host.update();
+        let (_, sent) = host.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+        assert_eq!((sent.more.blast, sent.more.ammo), (None, None));
+        land_player_relay(guest, RelayedHit { target: FormId::PLAYER_REF, ..sent });
+        assert_eq!(guest.world().resource::<CombatStats>().player_damage, 10.0);
+        assert_eq!(applied(guest), 0);
+        land_player_relay(guest, RelayedHit { weapon: Some(launcher), ..player_relay(10.0, -1) });
+        assert_eq!(applied(guest), 1, "a real direct hit still burns");
+    });
 }
 
 #[test]

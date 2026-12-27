@@ -1390,6 +1390,17 @@ pub struct SharedImpact {
 }
 
 impl CombatStats {
+    /// A blast pushes ragdolls directly, without an ActorPush. A firing guest remembers
+    /// those bodies so the host's word of a kill does not shove them again.
+    pub fn push_blast(&mut self, phys: &mut PhysState, at: V3, x: &ExplosionStats, own: bool, spared: &dyn Fn(u32) -> bool) -> usize {
+        if !own || self.relay.is_none() {
+            return phys.world.push_dynamic_but(at, x.radius, x.force, spared);
+        }
+        phys.world.push_dynamic_reporting(at, x.radius, x.force, spared, &mut |id| {
+            self.local_blast_shoves.insert(id);
+        })
+    }
+
     /// The impacts this game showed since the last take, for the other players' games.
     pub fn take_shared_impacts(&mut self) -> Vec<SharedImpact> {
         self.shared_impacts.as_mut().map(std::mem::take).unwrap_or_default()
@@ -1415,6 +1426,8 @@ pub struct CombatStats {
     /// looked (`crate::hud_target`: the enemy health bar counts the player's own hits, which
     /// are not applied here, so no [`ActorHit`] says so). Capped.
     pub relayed_on: Vec<FormId>,
+    /// Ragdolls shoved by this guest's own blasts since co-op last looked.
+    pub local_blast_shoves: std::collections::BTreeSet<u32>,
     /// A co-op guest's: the melee blow about to be relayed is a power attack, which the host
     /// takes with it (set at the blow, taken by the relay).
     pub relay_power: bool,
@@ -6476,10 +6489,13 @@ fn remote_hits(
         };
         let blast = combat.as_deref().and_then(|c| remote_blast(&c.forms, &hit, from_guest));
         let refused = from_guest && more.blast.is_some() && blast.is_none();
+        // A stand-in forwards a refused blast as ordinary damage. Naming the weapon
+        // would make the recipient apply its direct hit effect.
+        let refused_relay = refused && script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(hit.target));
         let mut info = HitInfo {
             // 0: nobody dealt it (the host's word for a trap's hit or an unowned blast).
             attacker: Some(by).filter(|b| b.0 != 0),
-            weapon: hit.weapon,
+            weapon: hit.weapon.filter(|_| !refused_relay),
             location: hit.location,
             critical: hit.critical,
             sneak_attack: more.sneak_attack,
@@ -9428,12 +9444,8 @@ fn fly(
         }
         // The player's tweak: things that can be taken stay where they lie [design: docs/design/tweaks.md].
         let keep_items = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.blasts_spare_items);
-        let pushed = if keep_items {
-            let takeable = |form: u32| sim.base_of(form).is_some_and(|b| sim.forms.item(b).is_some());
-            phys.world.push_dynamic_but(at, x.radius, x.force, &takeable)
-        } else {
-            phys.world.push_dynamic(at, x.radius, x.force)
-        };
+        let spared = |form: u32| keep_items && sim.base_of(form).is_some_and(|b| sim.forms.item(b).is_some());
+        let pushed = stats.push_blast(&mut phys, at, &x, own, &spared);
         c.marks.push(Mark::at(at, 0.6, MarkKind::Impact));
         info!(
             "combat: explosion {} at ({:.0}, {:.0}, {:.0}), {pushed} loose object(s) pushed{}",
