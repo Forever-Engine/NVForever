@@ -159,9 +159,9 @@ pub struct Ragdolls {
     templates: HashMap<String, Option<Arc<RagdollTemplate>>>,
     /// Bone poses (game space, in the ragdoll's body order) of corpses by reference.
     pub rest: HashMap<u32, Vec<Option<Iso>>>,
-    /// A guest's placements, until the body moves again. The host already
-    /// chose the ground under these poses [design].
-    pub(crate) from_host: HashSet<u32>,
+    /// A guest's placements, until the body moves again. The host already chose
+    /// the ground under these poses [design]. True if laid dead, after the killing blow.
+    pub(crate) from_host: HashMap<u32, bool>,
     /// The [`Self::rest`] poses taken from a ragdoll still falling (its body taken away,
     /// or the ground under it gone, before it came to rest): it goes on falling from
     /// there when it is drawn again, not laid at rest in that pose (bodies drawn again
@@ -805,7 +805,7 @@ fn start(
                 continue;
             }
         }
-        let from_host = stored.is_some() && ragdolls.from_host.contains(&rig.reference);
+        let from_host = stored.is_some() && ragdolls.from_host.contains_key(&rig.reference);
         let (nodes, dropped) = if falling && !from_host { set_down(&mut phys, rig.reference, nodes) } else { (nodes, false) };
         let (nodes, lifted) = if from_host { (nodes, false) } else { out_of_terrain(&mut phys, rig.reference, &c, nodes, stored.is_some() && !dropped) };
         let parts = body_parts(rig, &c, limbs);
@@ -1147,7 +1147,7 @@ pub(crate) fn pose(
             continue;
         };
         let Some(first) = nodes.iter().flatten().next().map(|b| b.translation) else { continue };
-        if ragdolls.from_host.contains(&id) && !phys.world.ragdoll_asleep(id) {
+        if ragdolls.from_host.contains_key(&id) && !phys.world.ragdoll_asleep(id) {
             ragdolls.from_host.remove(&id);
         }
         let rest = || nodes.iter().map(|b| b.as_ref().map(iso_of)).collect::<Vec<_>>();
@@ -1169,7 +1169,7 @@ pub(crate) fn pose(
         if !ragdolls.sank.contains(&id) && !phys.world.ragdoll_asleep(id) {
             note_sinking(&mut phys, &mut ragdolls, id, &c, &nodes, first);
         }
-        if let Some(t) = phys.terrain_z(first[0], first[1]).filter(|t| lowest < t - FELL_THROUGH && !ragdolls.from_host.contains(&id)) {
+        if let Some(t) = phys.terrain_z(first[0], first[1]).filter(|t| lowest < t - FELL_THROUGH && !ragdolls.from_host.contains_key(&id)) {
             warn!("ragdoll: actor {id:08X} fell through at ({:.0}, {:.0}, {lowest:.0}), terrain z {t:.0}: back above the ground", first[0], first[1]);
             // From where it last lay when that is known (its pose now may be torn), else
             // from its pose now; lifted so that its lowest bone is above the terrain.
@@ -1450,7 +1450,7 @@ pub(crate) fn pose(
         });
     }
     let Ragdolls { rest, from_host, .. } = &mut *ragdolls;
-    from_host.retain(|id| rest.contains_key(id));
+    from_host.retain(|id, _| rest.contains_key(id));
     ragdolls.shoved_at_rest.clear();
     ragdolls.shoved.clear();
 }
@@ -1572,7 +1572,7 @@ pub(crate) fn lie_still(ragdolls: Res<Ragdolls>, mut corpses: Query<(&ActorRig, 
         let pose = ragdolls.lies_at(rig.reference, c.bones.len()).filter(|_| c.lifts <= MAX_LIFTS);
         // Shown in its death pose before its resting pose was known (a save's engine part
         // comes in after the actors, a co-op host's body after the guest drew it).
-        if pose.is_some() && !c.live && (c.laid_out || (!c.ragdolled && ragdolls.from_host.contains(&rig.reference))) {
+        if pose.is_some() && !c.live && (c.laid_out || (!c.ragdolled && ragdolls.from_host.contains_key(&rig.reference))) {
             c.lies_as_it_lay();
             if let Some(mut d) = dying {
                 d.clip = None;
@@ -1803,7 +1803,7 @@ pub(crate) mod tests {
         phys
     }
 
-    fn run_start(world: &mut World) {
+    pub(crate) fn run_start(world: &mut World) {
         use bevy::ecs::system::RunSystemOnce;
         world.run_system_once(start).expect("start runs");
     }
@@ -2302,7 +2302,7 @@ pub(crate) mod tests {
     fn a_host_placement_survives_missing_support_and_the_original_hit() {
         let (mut world, e, pelvis) = drawn_again(true);
         all_around(&mut world);
-        world.resource_mut::<Ragdolls>().from_host.insert(KILLED);
+        world.resource_mut::<Ragdolls>().from_host.insert(KILLED, true);
         world.get_mut::<Corpse>(e).unwrap().velocity = [100.0; 3];
         let hit = || ActorPush { form_id: KILLED, point: lay().translation, dv: [0.0, 0.0, 200.0] };
         world.write_message(hit());

@@ -569,8 +569,8 @@ pub(super) fn kill_shoves(time: Res<Time>, mut coop: ResMut<Coop>, script: Optio
         dead && phys.as_deref().is_some_and(|p| p.world.ragdoll_nodes(r).is_some())
     };
     killed.retain(|&form_id, k| {
-        // The host's resting pose can beat the killing blow here.
-        if ragdolls.as_deref().is_some_and(|r| r.from_host.contains(&form_id)) {
+        // Only a pose laid after death already includes the killing blow.
+        if ragdolls.as_deref().and_then(|r| r.from_host.get(&form_id)) == Some(&true) {
             return false;
         }
         if !falls(form_id) {
@@ -1132,10 +1132,47 @@ mod tests {
         let killed = |at| Killed { at, location: 1, point: [0.0; 3], dv: [9.0, 0.0, 0.0] };
         coop.killed = [(7, killed(0.0)), (8, killed(-SHOVE_WAIT)), (9, killed(0.0))].into();
         app.init_resource::<crate::ragdoll::Ragdolls>();
-        app.world_mut().resource_mut::<crate::ragdoll::Ragdolls>().from_host.insert(9);
+        app.world_mut().resource_mut::<crate::ragdoll::Ragdolls>().from_host.insert(9, true);
         app.insert_resource(coop);
         app.update();
         assert!(app.world().resource::<Coop>().killed.keys().eq([&7]));
         assert!(app.world().resource::<Messages<ActorPush>>().is_empty());
+    }
+
+    #[test]
+    fn a_killing_blow_moves_a_body_laid_alive_but_not_one_laid_dead() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_play::{combat::ActorPush, phys::PhysState, script::ScriptState};
+        for laid_dead in [false, true] {
+            let mut world = World::new();
+            let mut coop = Coop::new(String::new());
+            let mut bodies = crate::ragdoll::Ragdolls::default();
+            let mut phys = crate::ragdoll::tests::fallen(7);
+            assert!(phys.world.set_ragdoll_at_rest(7));
+            let mut script = ScriptState::over_plugins(&[]);
+            let actor = script.rt.as_mut().unwrap().game.extra.entry(FormId(7)).or_default();
+            if laid_dead {
+                actor.dead = true;
+                bodies.from_host.insert(7, true);
+            } else {
+                coop.repl.lay_whole(&mut bodies, 7, vec![Some(fnv_collide::Iso::IDENTITY)], false);
+                assert_eq!(bodies.from_host.get(&7), Some(&false));
+                actor.dead = true;
+            }
+            coop.killed.insert(7, Killed { at: 0.0, location: 1, point: [0.0; 3], dv: [200.0, 0.0, 0.0] });
+            world.init_resource::<Time>();
+            world.init_resource::<Messages<ActorPush>>();
+            world.insert_resource(coop);
+            world.insert_resource(script);
+            world.insert_resource(phys);
+            world.insert_resource(bodies);
+            world.run_system_once(kill_shoves).unwrap();
+            assert!(world.resource::<Coop>().killed.is_empty());
+            crate::ragdoll::tests::run_start(&mut world);
+            let mut phys = world.resource_mut::<PhysState>();
+            phys.world.step();
+            assert_eq!(phys.world.is_ragdoll_at_rest(7), laid_dead);
+            assert_eq!(phys.world.ragdoll_nodes(7).unwrap()[0].unwrap().translation[0] > 0.0, !laid_dead);
+        }
     }
 }

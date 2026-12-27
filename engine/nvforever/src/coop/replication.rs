@@ -3074,11 +3074,12 @@ pub(super) fn corpses_in(
     standing: Query<&crate::limbs::ActorRig, Without<crate::locomotion::Dying>>,
     about: AboutBodies,
 ) {
-    if !coop.is_guest() {
-        // The co-op systems keep running after a lobby ends.
-        if !ragdolls.from_host.is_empty() {
-            ragdolls.from_host.clear();
-        }
+    // Leaving or restarting the stream clears laid_here before the next placement.
+    let guest = coop.is_guest();
+    if (!guest || coop.repl.laid_here.is_empty()) && !ragdolls.from_host.is_empty() {
+        ragdolls.from_host.clear();
+    }
+    if !guest {
         return;
     }
     let Coop { repl: r, npcs, .. } = &mut *coop;
@@ -3200,7 +3201,7 @@ pub(super) fn corpses_in(
             }
         }
         c.placed_by_host();
-        lay_down(&mut ragdolls, &mut r.laid_here, id, pose);
+        lay_down(&mut ragdolls, &mut r.laid_here, id, pose, dead(id));
     }
     // Not drawn here: drawn in that pose when it is. One that lay in sight and is gone since
     // may have been revived: its pose must not wait for its next death.
@@ -3210,7 +3211,7 @@ pub(super) fn corpses_in(
         if about.looted(id) || standing.iter().any(|rig| rig.reference == id) {
             r.rest_to_lay.insert(id, lay);
         } else if !lay.waits || dead(id) {
-            lay_down(&mut ragdolls, &mut r.laid_here, id, lay.pose);
+            lay_down(&mut ragdolls, &mut r.laid_here, id, lay.pose, dead(id));
         }
     }
 }
@@ -3250,7 +3251,7 @@ impl Repl {
 
     /// A guest's: the body `id` lies in `pose` from now on, or falls on from it (`awake`).
     pub fn lay_whole(&mut self, ragdolls: &mut crate::ragdoll::Ragdolls, id: u32, pose: Vec<Option<fnv_collide::Iso>>, awake: bool) {
-        lay_down(ragdolls, &mut self.laid_here, id, pose);
+        lay_down(ragdolls, &mut self.laid_here, id, pose, false);
         if awake {
             ragdolls.falling.insert(id);
         }
@@ -3258,11 +3259,11 @@ impl Repl {
 }
 
 /// Keep `pose` as the one body `id` is at rest in ([`corpses_in`]).
-fn lay_down(ragdolls: &mut crate::ragdoll::Ragdolls, laid: &mut HashSet<u32>, id: u32, pose: Vec<Option<fnv_collide::Iso>>) {
+fn lay_down(ragdolls: &mut crate::ragdoll::Ragdolls, laid: &mut HashSet<u32>, id: u32, pose: Vec<Option<fnv_collide::Iso>>, dead: bool) {
     laid.insert(id);
     // Even an identical pose can replace an interrupted fall or an authored
     // pose that was still due to settle.
-    ragdolls.from_host.insert(id);
+    ragdolls.from_host.insert(id, dead);
     ragdolls.falling.remove(&id);
     ragdolls.settle_from_stored.remove(&id);
     ragdolls.designed.remove(&id);
@@ -5228,9 +5229,10 @@ mod tests {
         bodies.falling.insert(BODY);
         bodies.settle_from_stored.insert(BODY);
         bodies.designed.insert(BODY);
-        lay_down(&mut bodies, &mut HashSet::new(), BODY, pose.clone());
+        lay_down(&mut bodies, &mut HashSet::new(), BODY, pose.clone(), true);
         assert_eq!(bodies.lies_at(BODY, 1), Some(pose.as_slice()));
-        assert!(bodies.from_host.contains(&BODY) && !bodies.designed.contains(&BODY));
+        assert_eq!(bodies.from_host.get(&BODY), Some(&true));
+        assert!(!bodies.designed.contains(&BODY));
     }
 
     /// A guest whose camera is at the world's origin and looks along -Z, and a body of `bones`
@@ -5327,8 +5329,10 @@ mod tests {
         tell_down(&mut w, true);
         w.resource_mut::<Coop>().npcs.get_mut(&BODY).unwrap().acts.lies.told(&rest, 1, 0.1);
         assert!(corpses_frame(&mut w, 0.1), "first sighting, already down");
+        assert_eq!(w.resource::<crate::ragdoll::Ragdolls>().from_host.get(&BODY), Some(&false));
         tell_down(&mut w, false);
         assert!(!corpses_frame(&mut w, 0.1), "up while undrawn");
+        assert!(!w.resource::<crate::ragdoll::Ragdolls>().from_host.contains_key(&BODY));
         tell_pose(&mut w, vec![Some(old)]);
         assert!(!corpses_frame(&mut w, 0.1), "the old pose came late");
         tell_down(&mut w, true);
@@ -5483,6 +5487,10 @@ mod tests {
         let frame = corpses_frame;
         let (mut w, _) = setup(false);
         assert!(frame(&mut w, 0.1), "drawn dead: at once, in view too");
+        assert_eq!(w.resource::<crate::ragdoll::Ragdolls>().from_host.get(&BODY), Some(&true));
+        w.resource_mut::<Coop>().repl.restart_rests();
+        frame(&mut w, 0.1);
+        assert!(!w.resource::<crate::ragdoll::Ragdolls>().from_host.contains_key(&BODY));
         let (mut w, body) = setup(true);
         assert!(!frame(&mut w, 0.1) && !frame(&mut w, 60.0), "in view: left as it fell");
         w.entity_mut(body).insert(GlobalTransform::from_xyz(0.0, 0.0, 300.0));
