@@ -926,7 +926,7 @@ replaces its previous bucket membership. Current presence and package checks
 still decide eligibility, and actors with active or dispelled effects still get
 the cleanup pass when they leave loaded cells.
 
-[observed: Nuclear Sunset A; Healing Systems.esp and PipBoyUITweaks loose `MouseDefaultMenu` read via the local plugin loader, exact mod versions and script FormIDs not recorded here]
+[hypothesis: Nuclear Sunset A; Healing Systems.esp and PipBoyUITweaks loose `MouseDefaultMenu` read via the local plugin loader, exact mod versions and script FormIDs not recorded here]
 Healing Systems.esp compares `GetNthEffectBase` with `UMON` and includes `0x0000014F` in
 its reference table (`SCRO`). PipBoyUITweaks also uses `UMON` in its loose
 `MouseDefaultMenu` function. [design] Resolve this name as the usage monitor magic

@@ -195,7 +195,7 @@ impl<'a> LoadOrderIndex<'a> {
 const BUILT_IN: [(&str, u32, [u8; 4]); 3] = [
     ("MapMarker", 0x0000_0010, *b"STAT"),
     ("BobbyPin", 0x0000_000A, *b"MISC"),
-    // [observed: Healing Systems.esp, UMON and SCRO 0x14F, aid-items.md §5.1]
+    // [hypothesis: Healing Systems.esp, UMON and SCRO 0x14F, aid-items.md §5.1]
     ("UMON", 0x0000_014F, *b"MGEF"),
 ];
 
