@@ -1785,11 +1785,11 @@ impl SkyState {
 
     /// The region whose list is followed: the overriding region here, unless none of its
     /// weathers is open now (each gated by a global that is 0), when the climate's list is
-    /// followed instead [design]. [observed: Desert Natural Weathers' `WeatherMegaton` in
-    /// the Forever-Sunset author's modlist, exact reader tool not recorded here] lists only
-    /// `MegatonFalloutDecay`, gated by `MegatonDestroyedWeatherChance` (0 until Megaton is
-    /// destroyed); followed regardless, nothing could be rolled and the weather the save
-    /// held stayed for good.
+    /// followed instead [design]. [hypothesis: Desert Natural Weathers' `WeatherMegaton` in
+    /// the Forever-Sunset author's modlist; exact mod version and reader tool not recorded
+    /// here] lists only `MegatonFalloutDecay`, gated by `MegatonDestroyedWeatherChance` (0
+    /// until Megaton is destroyed); followed regardless, nothing could be rolled and the
+    /// weather the save held stayed for good.
     fn followed_source(&self) -> Option<usize> {
         let i = self.source?;
         (!self.eligible_in(&self.regions[i].choices).is_empty()).then_some(i)
