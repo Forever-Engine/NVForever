@@ -68,12 +68,14 @@ pub const SPEND_WAIT: f32 = 5.0;
 /// second].
 pub const MOVES_EVERY: f32 = 0.6;
 /// Seconds between the sets of one batch of moves (a Take All of many kinds): under the
-/// host rule's 3 a second, so that none is dropped [design: the rule is burst 6, 3/s for
+/// host rule's 3 a second [design: the rule is burst 6, 3/s for
 /// every companion message of a guest; 2.5/s leaves room for a line or a command].
 pub const MOVES_GAP: f32 = 0.4;
 /// Seconds a guest waits for the menu to open after the list came before it gives up
 /// [design: the engine opens it within a frame or two once the wheel is closed].
 pub const MENU_WAIT: f32 = 5.0;
+/// [design] After close, a missing answer must not hold every pack shut.
+const REVERSE_WAIT: f32 = 10.0;
 
 /// What the host answers a request with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -486,6 +488,8 @@ struct InvSession {
     sent: f32,
     /// A set went out and more moves wait for their turn.
     backlog: bool,
+    /// When only reverse moves were left after close, without an answer since.
+    held_since: Option<f32>,
     /// Reliable actions arrive in order. An empty front set has already
     /// had its refusal applied and still awaits the list or error.
     awaiting: VecDeque<Vec<(u32, u16, bool)>>,
@@ -505,13 +509,14 @@ fn page_queued(tables: &Tables) -> bool {
     })
 }
 
-/// The next set of moves to send: the first [`MOVES_MAX`] of what the menu moved since
-/// `last` (what the host holds), and whether more wait.
+/// The next page of moves, skipping reversals before filling the page so
+/// that even a full page of held items cannot hide a sendable move.
 fn next_moves(
     last: &BTreeMap<FormId, i32>,
     cur: &BTreeMap<FormId, i32>,
+    awaiting: &VecDeque<Vec<(u32, u16, bool)>>,
 ) -> (Vec<(u32, u16, bool)>, bool) {
-    let mut split = false;
+    let mut more = false;
     let all: Vec<(u32, u16, bool)> = last
         .keys()
         .chain(cur.keys())
@@ -519,13 +524,21 @@ fn next_moves(
         .into_iter()
         .filter_map(|i| {
             let d = cur.get(i).copied().unwrap_or(0) - last.get(i).copied().unwrap_or(0);
-            split |= d.unsigned_abs() > u32::from(u16::MAX);
-            (d != 0).then(|| (i.0, d.unsigned_abs().min(u32::from(u16::MAX)) as u16, d < 0))
+            if d == 0 {
+                return None;
+            }
+            // A gift taken back too soon may leave nothing to refund.
+            if awaiting.iter().flatten().any(|&(item, _, take)| item == i.0 && take != (d < 0)) {
+                more = true;
+                return None;
+            }
+            more |= d.unsigned_abs() > u32::from(u16::MAX);
+            Some((i.0, d.unsigned_abs().min(u32::from(u16::MAX)) as u16, d < 0))
         })
         .collect();
     // A single large give can fill a wire count and still leave units
     // waiting. A closed menu must keep that tail just like a second page.
-    let more = split || all.len() > fnv_game::coop_companions::MOVES_MAX;
+    more |= all.len() > fnv_game::coop_companions::MOVES_MAX;
     (
         all.into_iter()
             .take(fnv_game::coop_companions::MOVES_MAX)
@@ -1024,7 +1037,28 @@ fn ready_requests(out: &mut Vec<Request>, draining: bool) -> Vec<Request> {
     ready
 }
 
-/// On leave or a new stream, undo only what never went to the host.
+/// An explicit refusal and an older host's unknown leader error undo the
+/// same moves. Keep both counts while a local page could still be cancelled.
+fn undo_refused(s: &mut InvSession, sim: &mut SimState, queued: bool, moves: &[(u32, u16, bool)]) {
+    if !s.drained || queued {
+        sent_mine(&mut s.last, moves);
+        sent_moves(&mut s.mine, moves);
+    }
+    for &(item, count, take) in moves {
+        let (item, n) = (FormId(item), i32::from(count));
+        if !s.drained || queued {
+            // A give already taken back before the refusal needs no second refund.
+            let (from, to) = if take { (FormId::PLAYER_REF, s.actor) } else { (s.actor, FormId::PLAYER_REF) };
+            let _ = sim.world.transfer(from, to, item, n);
+        } else if take {
+            let _ = sim.world.remove_item(FormId::PLAYER_REF, item, n);
+        } else {
+            let _ = sim.world.add_item(FormId::PLAYER_REF, item, n);
+        }
+    }
+}
+
+/// On leave, a new stream or a stalled reversal, undo only what never went to the host.
 /// A sent page may already have been applied even if its answer was lost.
 fn cancel_pack(mut session: Option<&mut InvSession>, sim: &mut SimState, tables: &mut Tables) {
     tables.actions_out.retain(|(_, kind, blob)| {
@@ -1171,9 +1205,18 @@ fn guest(
             }
             Msg::Answer { actor, answer, info } => {
                 if info == 0 && matches!(answer, Answer::Refused(_)) {
-                    // A failed reach check ends in an error instead of a list.
-                    if let Some(s) = st.inv.as_mut().filter(|s| s.actor.0 == actor && s.awaiting.front().is_some_and(Vec::is_empty)) {
-                        s.awaiting.pop_front();
+                    // An error can end a refusal instead of a list. Older hosts
+                    // sent only the error when they did not know the leader.
+                    if let Some(s) = st.inv.as_mut().filter(|s| {
+                        s.actor.0 == actor && s.awaiting.len() > usize::from(queued)
+                            && (s.awaiting[0].is_empty() || answer == Answer::Refused(Why::UnknownLeader))
+                    }) {
+                        let page = s.awaiting.pop_front().unwrap();
+                        s.held_since = None;
+                        if !page.is_empty() {
+                            undo_refused(s, sim, queued, &page);
+                            rt.game.gaps.jip3.refresh_items_list = true;
+                        }
                     } else if st.opening.is_some_and(|(a, _)| a.0 == actor) {
                         st.opening = None;
                     }
@@ -1210,7 +1253,11 @@ fn guest(
                     st.opening.take_if(|(a, _)| *a == actor).is_some() && !rt.game.is_dead(actor)
                 } else {
                     st.inv.as_mut().filter(|s| s.actor == actor).is_some_and(|s| {
-                        s.awaiting.len() > usize::from(queued) && answer_is_current(&mut s.awaiting) && !s.drained
+                        if s.awaiting.len() <= usize::from(queued) {
+                            return false;
+                        }
+                        s.held_since = None;
+                        answer_is_current(&mut s.awaiting) && !s.drained
                     })
                 };
                 if current {
@@ -1248,6 +1295,7 @@ fn guest(
                             at: now,
                             sent: now,
                             backlog: false,
+                            held_since: None,
                             awaiting: VecDeque::new(),
                             drained: false,
                         });
@@ -1260,38 +1308,22 @@ fn guest(
             // Moves the host did not do: the player's side goes back.
             Msg::InvRefused { actor, moves } => {
                 let Some(s) = st.inv.as_mut().filter(|s| s.actor.0 == actor) else { continue };
-                if queued && s.awaiting.len() == 1 {
-                    continue;
-                }
-                let Some(page) = s.awaiting.front_mut() else { continue };
-                if moves.is_empty() || !moves.iter().all(|m| page.contains(m))
+                if moves.is_empty()
                     || moves.iter().map(|m| m.0).collect::<BTreeSet<_>>().len() != moves.len()
                 {
                     continue;
                 }
-                page.clear();
+                // Replies are ordered. A matching later page means the
+                // earlier answers were lost. Never match the local outbox.
+                let sent = s.awaiting.len().saturating_sub(usize::from(queued));
+                let Some(index) = s.awaiting.iter().take(sent)
+                    .position(|page| moves.iter().all(|m| page.contains(m)))
+                else { continue };
+                s.awaiting.drain(..index);
+                s.awaiting[0].clear();
+                s.held_since = None;
                 let took = moves.iter().any(|m| m.2);
-                if !s.drained || queued {
-                    // The player's side goes back, so the host's knowledge of it does too.
-                    let undone: Vec<(u32, u16, bool)> =
-                        moves.iter().map(|&(i, n, t)| (i, n, !t)).collect();
-                    sent_mine(&mut s.mine, &undone);
-                    // A failed reach check also prevents the follow-up list.
-                    // Reverse the optimistic baseline and picture together.
-                    sent_moves(&mut s.last, &undone);
-                }
-                for (item, count, take) in moves {
-                    let (item, n) = (FormId(item), i32::from(count));
-                    if !s.drained || queued {
-                        // A give already taken back before the refusal needs no second refund.
-                        let (from, to) = if take { (FormId::PLAYER_REF, s.actor) } else { (s.actor, FormId::PLAYER_REF) };
-                        let _ = sim.world.transfer(from, to, item, n);
-                    } else if take {
-                        let _ = sim.world.remove_item(FormId::PLAYER_REF, item, n);
-                    } else {
-                        let _ = sim.world.add_item(FormId::PLAYER_REF, item, n);
-                    }
-                }
+                undo_refused(s, sim, queued, &moves);
                 rt.game.gaps.jip3.refresh_items_list = true;
                 let name = rt.game.data.name(FormId(actor));
                 say(
@@ -1336,14 +1368,7 @@ fn guest(
                     rt.game.gaps.jip3.refresh_items_list = true;
                 });
             }
-            let (mut moves, mut more) = next_moves(&s.last, &paired);
-            // If a gift is refused after it was taken back, there may be
-            // nothing left to refund. Keep the reverse local until we know.
-            moves.retain(|&(item, _, take)| {
-                let reverse = s.awaiting.iter().flatten().any(|&(i, _, t)| i == item && t != take);
-                more |= reverse;
-                !reverse
-            });
+            let (moves, more) = next_moves(&s.last, &paired, &s.awaiting);
             if !moves.is_empty() {
                 tables.send(
                     0,
@@ -1363,6 +1388,14 @@ fn guest(
             s.sent = now;
             // A menu that closed with moves waiting stays until the last set went out.
             s.drained = closed && !more;
+            if closed && more && !queued {
+                if now - *s.held_since.get_or_insert(now) >= REVERSE_WAIT {
+                    // Only reversals remain. Leave sent pages for a late refusal.
+                    cancel_pack(Some(s), sim, tables);
+                }
+            } else {
+                s.held_since = None;
+            }
         }
     }
     if st.inv.as_ref().is_some_and(|s| s.drained && s.awaiting.is_empty()) {
@@ -1417,13 +1450,17 @@ mod tests {
     const GIVE: FormId = FormId(0x903);
 
     fn pack() -> App {
+        pack_with(vec![(TAKE.0, 2)])
+    }
+
+    fn pack_with(items: Vec<(u32, u16)>) -> App {
         use crate::sim::test_world::{item_base, placed, sim};
         let mut state = sim(
-            vec![item_base(TAKE.0), item_base(GIVE.0)],
+            items.iter().map(|&(id, _)| item_base(id)).chain([item_base(GIVE.0)]).collect(),
             vec![placed(ACTOR.0, FormId::PLAYER_BASE.0)],
         );
         state.world.add_item(FormId::PLAYER_REF, GIVE, 3).unwrap();
-        let list = Msg::InvList { actor: ACTOR.0, open: true, items: vec![(TAKE.0, 2)] };
+        let list = Msg::InvList { actor: ACTOR.0, open: true, items };
         let mut app = App::new();
         app.init_resource::<Time<Real>>()
             .insert_resource(GuestSide { opening: Some((ACTOR, 0.0)), ..Default::default() })
@@ -1608,6 +1645,109 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_skips_a_missing_answer_but_never_matches_the_unsent_tail() {
+        let mut app = pack();
+        app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, TAKE, 1).unwrap();
+        advance(&mut app);
+        let first = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, first.encode())]);
+        app.world_mut().resource_mut::<Tables>().actions_out.clear();
+        exchange(&mut app);
+        advance(&mut app);
+        // The take alone matches the first page. The gift pins this refusal to the second.
+        let moves = vec![(TAKE.0, 1, true), (GIVE.0, 2, false)];
+        let second = Msg::InvMoves { actor: ACTOR.0, moves: moves.clone() };
+        assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, second.encode())]);
+        let refusal = Msg::InvRefused { actor: ACTOR.0, moves };
+        app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, refusal.encode()));
+        advance(&mut app);
+        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 2), (GIVE.0, 1)]));
+        app.world_mut().resource_mut::<Tables>().actions_out.clear();
+        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1)] };
+        app.world_mut().resource_mut::<Tables>().actions_in = vec![
+            (0, 1, game::COMPANION, refusal.encode()),
+            (0, 1, game::COMPANION, list.encode()),
+        ];
+        advance(&mut app);
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 3)]));
+        assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1)]));
+        assert!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().awaiting.is_empty());
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_leader_error_with_or_without_a_refusal_returns_one_sent_page() {
+        for explicit in [false, true] {
+            let mut app = close_with_queued_take();
+            let error = |info| Msg::Answer { actor: ACTOR.0, info, answer: Answer::Refused(Why::UnknownLeader) }.encode();
+            app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, error(7)));
+            advance(&mut app);
+            assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 2), (GIVE.0, 1)]));
+            if explicit {
+                let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
+                app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, refusal.encode()));
+            }
+            app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, error(0)));
+            advance(&mut app);
+            let state = app.world().resource::<SimState>();
+            assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 3)]));
+            assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1)]));
+            assert!(page_queued(app.world().resource::<Tables>()));
+            assert_eq!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().awaiting.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_full_page_of_held_reversals_leaves_other_items_free_to_send() {
+        let last = 0xa00 + fnv_game::coop_companions::MOVES_MAX as u32;
+        let mut app = pack_with((0xa00..=last).map(|id| (id, 1)).collect());
+        for id in 0xa00..last {
+            app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, FormId(id), 1).unwrap();
+        }
+        advance(&mut app);
+        assert!(page_queued(app.world().resource::<Tables>()));
+        app.world_mut().resource_mut::<Tables>().actions_out.clear();
+        for id in 0xa00..last {
+            app.world_mut().resource_mut::<SimState>().world.transfer(FormId::PLAYER_REF, ACTOR, FormId(id), 1).unwrap();
+        }
+        app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, FormId(last), 1).unwrap();
+        app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+        advance(&mut app);
+        let page = Msg::InvMoves { actor: ACTOR.0, moves: vec![(last, 1, true)] };
+        assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
+    }
+
+    #[test]
+    fn a_closed_pack_releases_a_stalled_reversal_and_still_takes_a_late_refusal() {
+        let mut app = sent_exchange();
+        app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, GIVE, 1).unwrap();
+        app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+        let other = FormId(0x904);
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_view.out
+            .push(Request::Inventory { actor: other });
+        advance(&mut app);
+        for _ in 0..9 {
+            advance(&mut app);
+        }
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF)[&GIVE], 2);
+        advance(&mut app);
+        let out = &app.world().resource::<Tables>().actions_out;
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].2, Msg::InvOpen { actor: other.0 }.encode());
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 1)]));
+        assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1), (GIVE.0, 2)]));
+        app.world_mut().resource_mut::<Tables>().actions_out.clear();
+        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
+        app.world_mut().resource_mut::<Tables>().actions_in = vec![(0, 1, game::COMPANION, refusal.encode()); 2];
+        advance(&mut app);
+        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 3)]));
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+    }
+
+    #[test]
     fn taking_back_a_gift_before_its_refusal_neither_sends_a_take_nor_refunds_twice() {
         let mut app = sent_exchange();
         app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, GIVE, 1).unwrap();
@@ -1708,7 +1848,7 @@ mod tests {
         let shown = with_unsent(&host, &last, &cur);
         assert_eq!(shown, vec![(FormId(1), 3), (FormId(2), 3), (FormId(9), 4)], "the picture goes on");
         // And what is sent next is still those moves, once: nothing duplicated, nothing lost.
-        let (moves, more) = next_moves(&host.iter().copied().collect(), &cur);
+        let (moves, more) = next_moves(&host.iter().copied().collect(), &cur, &VecDeque::new());
         assert!(!more);
         assert_eq!(moves, vec![(1, 2, true), (9, 4, false)]);
         // A list from the host that changed under it (the companion used an item) stands.
@@ -1720,11 +1860,11 @@ mod tests {
     fn closing_after_a_large_ammo_give_keeps_the_last_units() {
         let mut last = inv(&[]);
         let cur = inv(&[(1, 65_537)]);
-        let (first, more) = next_moves(&last, &cur);
+        let (first, more) = next_moves(&last, &cur, &VecDeque::new());
         assert!(more);
         assert_eq!(first, [(1, u16::MAX, false)]);
         sent_moves(&mut last, &first);
-        let (tail, more) = next_moves(&last, &cur);
+        let (tail, more) = next_moves(&last, &cur, &VecDeque::new());
         assert!(!more);
         assert_eq!(tail, [(1, 2, false)]);
         sent_moves(&mut last, &tail);
@@ -1740,7 +1880,7 @@ mod tests {
         let cur = inv(&[(3, 6)]);
         let paired = paired_picture(&last, &cur, &mine, &mine);
         assert_eq!(paired, last, "the picture goes back to the host's list");
-        let (moves, more) = next_moves(&last, &paired);
+        let (moves, more) = next_moves(&last, &paired, &VecDeque::new());
         assert!(moves.is_empty() && !more, "nothing is sent");
     }
 
@@ -1750,14 +1890,14 @@ mod tests {
         let mine = inv(&[(9, 4)]);
         // Taken: companion -6, player +6.
         let paired = paired_picture(&last, &inv(&[]), &mine, &inv(&[(3, 6), (9, 4)]));
-        assert_eq!(next_moves(&last, &paired).0, vec![(3, 6, true)]);
+        assert_eq!(next_moves(&last, &paired, &VecDeque::new()).0, vec![(3, 6, true)]);
         // Given: companion +4 of item 9, player -4.
         let paired = paired_picture(&last, &inv(&[(3, 6), (9, 4)]), &mine, &inv(&[]));
-        assert_eq!(next_moves(&last, &paired).0, vec![(9, 4, false)]);
+        assert_eq!(next_moves(&last, &paired, &VecDeque::new()).0, vec![(9, 4, false)]);
         // Companion -6 but the player gained only 2: a take of 2.
         let paired = paired_picture(&last, &inv(&[]), &mine, &inv(&[(3, 2), (9, 4)]));
         assert_eq!(paired, inv(&[(3, 4)]));
-        assert_eq!(next_moves(&last, &paired).0, vec![(3, 2, true)]);
+        assert_eq!(next_moves(&last, &paired, &VecDeque::new()).0, vec![(3, 2, true)]);
         // After a set went out, the player's side as the host knows it moves with it.
         let mut known = mine.clone();
         sent_mine(&mut known, &[(3, 2, true)]);
@@ -1771,10 +1911,10 @@ mod tests {
         let cur = BTreeMap::new();
         let mut last: BTreeMap<_, _> = (1..=fnv_game::coop_companions::MOVES_MAX as u32 + 1)
             .map(|i| (FormId(i), 1)).collect();
-        let (first, backlog) = next_moves(&last, &cur);
+        let (first, backlog) = next_moves(&last, &cur, &VecDeque::new());
         sent_moves(&mut last, &first);
         assert!(ready_requests(&mut out, backlog).is_empty());
-        let (tail, backlog) = next_moves(&last, &cur);
+        let (tail, backlog) = next_moves(&last, &cur, &VecDeque::new());
         sent_moves(&mut last, &tail);
         assert!(last.is_empty());
         assert_eq!(ready_requests(&mut out, backlog), [Request::Inventory { actor }]);
@@ -1831,7 +1971,7 @@ mod tests {
         let cur = BTreeMap::new();
         let (mut sent, mut at, mut times) = (0usize, 0.0f32, Vec::new());
         loop {
-            let (moves, more) = next_moves(&last, &cur);
+            let (moves, more) = next_moves(&last, &cur, &VecDeque::new());
             if moves.is_empty() {
                 break;
             }

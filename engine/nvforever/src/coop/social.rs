@@ -680,6 +680,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pump_holds_a_leaving_guests_page_even_with_room_on_the_live_link() {
+        use nvf_coop::net::{Link, Session};
+        use nvf_coop::seam::{SharedSecret, Transport};
+        use nvf_play::coop_companions::Msg as Companion;
+        use std::net::{Ipv4Addr, SocketAddr};
+        use std::sync::mpsc::{channel, Receiver, Sender};
+
+        // A guest needs a Welcome to reach the send loop. Carry it in memory.
+        struct End(SocketAddr, Sender<(Vec<u8>, SocketAddr)>, Receiver<(Vec<u8>, SocketAddr)>);
+        impl Transport for End {
+            fn send_to(&self, bytes: &[u8], _: SocketAddr) -> std::io::Result<usize> {
+                let _ = self.1.send((bytes.to_vec(), self.0));
+                Ok(bytes.len())
+            }
+            fn recv_from(&mut self, buf: &mut [u8]) -> std::io::Result<Option<(usize, SocketAddr)>> {
+                let Ok((bytes, from)) = self.2.try_recv() else { return Ok(None) };
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                Ok(Some((bytes.len(), from)))
+            }
+            fn local_addr(&self) -> std::io::Result<SocketAddr> { Ok(self.0) }
+        }
+        let (to_host, at_host) = channel();
+        let (to_guest, at_guest) = channel();
+        let addr = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let secret = || Box::new(SharedSecret::new(7).unwrap());
+        let mut host = Session::host_on(Box::new(End(addr(1), to_guest, at_host)), secret());
+        let mut guest = Session::join_on(Box::new(End(addr(2), to_host, at_guest)), secret(), &[addr(1)], 0, "", 9);
+        let now = Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.tick(now);
+        assert_eq!(guest.id(), Some(1));
+
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(Link::new(guest).unwrap());
+        coop.leaving = crate::coop::leave::Leaving::Exit { since: 0.0, asked: false };
+        let mut app = App::new();
+        app.insert_resource(coop).init_resource::<Tables>().add_systems(Update, pump);
+        let page = Companion::InvMoves { actor: 1, moves: vec![(2, 1, true)] }.encode();
+        app.world_mut().resource_mut::<Tables>().actions_out.push((0, game::COMPANION, page.clone()));
+        app.update();
+        let tables = app.world().resource::<Tables>();
+        assert!(tables.on && !tables.host && !tables.reset_companion_pack);
+        assert_eq!(tables.actions_out, [(0, game::COMPANION, page)]);
+        app.world_mut().resource_mut::<Coop>().leaving = crate::coop::leave::Leaving::No;
+        app.update();
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+    }
+
+    #[test]
     fn a_full_guest_stream_keeps_the_page_until_one_send_succeeds_or_the_guest_leaves() {
         use nvf_coop::rel::{Reliable, MAX_UNACKED};
         use nvf_play::coop_companions::Msg as Companion;

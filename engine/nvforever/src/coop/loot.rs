@@ -420,7 +420,7 @@ pub(super) fn counts(st: &State) -> (u64, u64) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -453,9 +453,9 @@ mod tests {
 
     const CELL: u32 = 0x0010_C000;
     const CAN: u32 = 0x0010_0001;
-    const NPC_BODY: u32 = 0x0010_0002;
+    pub(in crate::coop) const NPC_BODY: u32 = 0x0010_0002;
     const ANIMAL_BODY: u32 = 0x0010_0003;
-    const CAPS: u32 = 0x0000_000F;
+    pub(in crate::coop) const CAPS: u32 = 0x0000_000F;
     const STIMPAK: u32 = 0x0001_5169;
 
     fn base(id: u32, sig: &[u8; 4], data: BaseData) -> BaseForm {
@@ -479,7 +479,7 @@ mod tests {
 
     /// The host's world: a container, an NPC's body and an animal's body, each holding some
     /// caps and a stimpak.
-    fn host_world() -> nvf_play::sim::SimState {
+    pub(in crate::coop) fn host_world() -> nvf_play::sim::SimState {
         let mut forms = fnv_sim::forms::FormStore::default();
         for (id, sig, data) in [
             (FormId::PLAYER_BASE.0, b"NPC_", BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })),
