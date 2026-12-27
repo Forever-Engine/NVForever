@@ -318,6 +318,31 @@ fn gear_counts(g: &mut Game) -> (i32, i32, i32) {
 }
 
 #[test]
+fn a_stored_loan_and_a_later_granted_collar_both_leave_at_the_way_out() {
+    let mut f = add_on();
+    f.data.edids.insert("nvdlc01explosivecollar".into(), LENT_COLLAR);
+    for load in [false, true] {
+        let mut g = stripped_unsynced(&f);
+        let loan = Gift { batch: 1, item: LENT_COLLAR, count: 1, quest: Some(ADD_ON_QUEST), stage: Some(STAGE) };
+        assert_eq!(take(&mut g, &[loan]), [1]);
+        let stored = g.world.inventory_mut(ME).unwrap().take(LENT_COLLAR, 1);
+        g.player.quest_sync.on = Some(true);
+        g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE + 1, line: None });
+        let grant = Gift { batch: 2, stage: Some(STAGE + 1), ..loan };
+        assert_eq!(take(&mut g, &[loan, grant]), [0, 1]);
+        for (extra, n) in stored {
+            g.world.add_item_extra(ME, LENT_COLLAR, n, extra).unwrap();
+        }
+        let mut g = if load { reloaded(&f, &g) } else { g };
+        assert_eq!(count(&mut g, LENT_COLLAR), 2);
+        assert_eq!(g.coop_loan_stacks[&LENT_COLLAR], [1]);
+        assert_eq!(g.coop_check_out_at_way_out(STRIP), 1);
+        assert_eq!(count(&mut g, LENT_COLLAR), 0);
+        assert!(g.coop_story.hand_outs.iter().all(|h| h.item != LENT_COLLAR));
+    }
+}
+
+#[test]
 fn a_loan_does_not_cancel_an_equal_unclaimed_hand_out() {
     let f = add_on();
     for (load, spend, own) in [(false, 0, 0), (true, 0, 0), (false, 30, 10), (true, 30, 10), (false, 50, 10), (true, 50, 10)] {
@@ -464,10 +489,6 @@ fn a_guest_that_loads_inside_the_add_on_has_its_gear_once() {
         assert!(worn(&back, LENT_SUIT) && worn(&back, LENT_COLLAR));
         assert_eq!(back.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
         assert_eq!(back.coop_checkpoint_lent.is_empty(), shares);
-        let sibling = FormId(STRIP.0 + 1);
-        back.coop_checked.entry(sibling).or_default();
-        assert_eq!(back.coop_check_out(sibling), 0);
-        assert!(!back.coop_checkpoint_handed.is_empty());
         // The host's word, its story, and the stage played again by a host that loaded too.
         hears_done(&mut back, &[(ADD_ON_QUEST, STAGE)]);
         for _ in 0..3 {

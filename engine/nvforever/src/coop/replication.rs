@@ -1954,7 +1954,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                 if super::checkpoint::host_back_returns(r.held_typed.get(&container).copied(), indoors) {
                                     r.held_typed.remove(&container);
                                     let n = nvf_play::script::with_world(rt, sim, |rt| rt.game.coop_check_out_at_way_out(c));
-                                    info!("co-op: the checkpoint {c} gives this player's own back: {n} item(s)");
+                                    super::checkpoint::log_return(n, || info!("co-op: the checkpoint {c} gives this player's own back: {n} item(s)"));
                                 } else {
                                     info!("co-op: the checkpoint {c} gave the host's back: this player is still inside, its own come back at its own door out");
                                 }

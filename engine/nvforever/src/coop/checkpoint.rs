@@ -454,6 +454,13 @@ pub(super) fn nothing_held(keep: bool, weapon_holds: usize, held_typed: usize, h
     weapon_holds == 0 && held_typed == 0 && (keep || host_held == 0)
 }
 
+/// A checkout may close an empty hold or defer every stack until a later load.
+pub(super) fn log_return(n: i32, log: impl FnOnce()) {
+    if n > 0 {
+        log();
+    }
+}
+
 /// Wait for a reconnect to answer before deciding whether the old holds still apply.
 fn keep_checks(guest: bool, agreed: Option<bool>) -> bool {
     guest && agreed != Some(false)
@@ -493,20 +500,21 @@ pub(super) fn not_guest_back(handed_off: bool, join_pending: bool, was_in_hosts_
 /// ([`super::leave::guest_leaves`]) or the game plays on without the host. Dead Money's strip
 /// and the add-on's gear stay when shared progression carries that quest state into the
 /// player's own world (`fnv_game::Game::coop_strip_kept_on_leave`): its own story gives them
-/// back at the way out. `first`: the leave itself, which says so once; the frames after it
-/// ask again and say only what they give back.
-pub(super) fn check_out_on_leave(coop: &mut Coop, rt: &mut nvf_play::script::Runtime, sim: &mut nvf_play::sim::SimState, first: bool) {
+/// back at the way out.
+pub(super) fn check_out_on_leave(coop: &mut Coop, rt: &mut nvf_play::script::Runtime, sim: &mut nvf_play::sim::SimState) {
     coop.repl.held_typed.clear();
     coop.repl.host_held.clear();
     if rt.game.coop_checked.is_empty() && rt.game.coop_checkpoint_gear.is_empty() {
         return;
     }
     let (n, kept) = nvf_play::script::with_world(rt, sim, |rt| rt.game.coop_check_out_on_leave());
-    if !kept {
-        info!("co-op: this player leaves the host's game: every checkpoint gives its own back: {n} item(s)");
-    } else if first || n > 0 {
-        info!("co-op: this player leaves the host's game with Dead Money's quest state shared: the strip and the add-on's gear stay for its own way out; the weapon checks give their own back: {n} item(s)");
-    }
+    log_return(n, || {
+        if kept {
+            info!("co-op: this player leaves the host's game with Dead Money's quest state shared: the strip and the add-on's gear stay for its own way out; the weapon checks give their own back: {n} item(s)");
+        } else {
+            info!("co-op: this player leaves the host's game: every checkpoint gives its own back: {n} item(s)");
+        }
+    });
 }
 
 /// The container to give back now: `over` (`fnv_game::Game::coop_strip_over`) has said so for
@@ -560,7 +568,7 @@ pub(super) fn guest_checkout(
         let was_in_hosts_game = solo.as_deref().is_some_and(|s| s.0.is_some());
         match not_guest_back(coop.handed_off, join_pending, was_in_hosts_game) {
             NotGuestBack::Nothing => {}
-            NotGuestBack::All => check_out_on_leave(&mut coop, rt, &mut sim, false),
+            NotGuestBack::All => check_out_on_leave(&mut coop, rt, &mut sim),
             NotGuestBack::Weapons => {
                 coop.repl.held_typed.clear();
                 coop.repl.host_held.clear();
@@ -595,7 +603,7 @@ pub(super) fn guest_checkout(
     let over = host_at.and_then(|at| rt.game.coop_strip_over(at, run.all_heard(), |quest| run.heard(quest)));
     if let Some(container) = strip_over_for(&mut over_since, over, time.elapsed_secs()) {
         let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out_at_way_out(container));
-        info!("co-op: the host has no strip in force: the checkpoint {container} gives this player's own back: {n} item(s)");
+        log_return(n, || info!("co-op: the host has no strip in force: the checkpoint {container} gives this player's own back: {n} item(s)"));
     }
     let agreed = coop.link.as_ref().and_then(|link| link.guest_weapon_checks());
     rt.game.coop_skip_weapon_checks = agreed != Some(true);
@@ -611,7 +619,7 @@ pub(super) fn guest_checkout(
             // A downgrade is still a live guest session. Leave story strips and gear alone.
             for container in checked {
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out(FormId(container)));
-                info!("co-op: weapon checks ended: {} gives its own back: {n} item(s)", FormId(container));
+                log_return(n, || info!("co-op: weapon checks ended: {} gives its own back: {n} item(s)", FormId(container)));
             }
         }
         // Outdoors again after being in with a hand-over: the door out.
@@ -619,7 +627,7 @@ pub(super) fn guest_checkout(
             for container in out {
                 coop.repl.host_held.remove(&container);
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out(FormId(container)));
-                info!("co-op: this player is outdoors again: the checkpoint {} gives its own back: {n} item(s)", FormId(container));
+                log_return(n, || info!("co-op: this player is outdoors again: the checkpoint {} gives its own back: {n} item(s)", FormId(container)));
             }
         }
     }
@@ -687,6 +695,15 @@ pub(super) fn hand_over_notice(corner: Option<&mut nvf_play::corner_messages::Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_items_actually_returned_are_reported() {
+        let mut reported = Vec::new();
+        for n in [0, 3, 0] {
+            log_return(n, || reported.push(n));
+        }
+        assert_eq!(reported, [3]);
+    }
 
     const CASINO: Place = Place::Interior(0x10);
     const STREET: Place = Place::Exterior(0x20);
