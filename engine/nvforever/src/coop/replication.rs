@@ -175,6 +175,17 @@ impl Repl {
         }
     }
 
+    /// Local strip scripts can run after the party window. Only a guest with
+    /// its own hold will receive items. Casino returns still go to members only.
+    fn checkpoint_returns(&mut self, g: &mut fnv_game::Game, container: FormId, agreed: &[u8]) -> Vec<(u8, Effect)> {
+        if g.is_strip_container(container) {
+            for &id in agreed {
+                self.parties.told_of_return(container.0, id);
+            }
+        }
+        self.parties.give_back(container.0)
+    }
+
     /// A guest's digest goes on its next frame (the syncing screen's ask follows it on
     /// the same stream, so what its own save changed in its area is sent back first).
     pub(super) fn digest_now(&mut self) {
@@ -1151,14 +1162,6 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             info!("replication: the lobby settings go to the guests: {} row(s)", coop.lobby_rows.len());
             effects.push(Effect::Lobby { rows: coop.lobby_rows.clone() });
         }
-        // Dead Money's way out gives every guest its own back, not only the strip's party: a
-        // host that loaded a save since knows no party. One that holds nothing gets nothing.
-        let returned: Vec<FormId> = g.coop_checkpoints.iter().filter(|c| c.3).map(|c| c.0).collect();
-        for container in returned.into_iter().filter(|&c| g.coop_dead_money_strip() == Some(c)) {
-            for &id in coop.peers.keys().filter(|&&id| link.supports_peer(id, nvf_coop::net::WEAPON_CHECK_FEATURE)) {
-                r.parties.told_of_return(container.0, id);
-            }
-        }
         // The host's player at a checkpoint (a casino's weapon check): the guests with it hand
         // over their own, a guest coming in while the greeting plays too, and each gets its
         // own back when the container gives the host's back (`super::checkpoint`).
@@ -1184,7 +1187,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         let mut checkpoint: Vec<(u8, Effect)> = Vec::new();
         for (container, code, except, back) in std::mem::take(&mut g.coop_checkpoints) {
             if back {
-                checkpoint.extend(r.parties.give_back(container.0));
+                checkpoint.extend(r.checkpoint_returns(g, container, &known));
             } else if let Some(place) = super::checkpoint::party_place(code, host_place, r.host_was.map(|(p, _)| p)) {
                 let with: Vec<u8> = placed.iter().map(|&(id, _)| id).filter(|&id| shares(container.0, id)).collect();
                 checkpoint.extend(r.parties.check(now, place, container.0, code, except.map_or(0, |e| e.0), (&placed, &with)));
@@ -4290,6 +4293,98 @@ mod tests {
         let forms = Box::leak(Box::new(forms));
         let refs = Box::leak(Box::new(fnv_sim::RefTable::default()));
         nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) }
+    }
+
+    fn checkout_world(strip: bool) -> World {
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let rt = script.rt.as_mut().unwrap();
+        rt.game.coop_guest = true;
+        let mut sim = gun_world();
+        let locker = FormId(0x30);
+        if strip {
+            rt.game.strip_containers = Some([locker].into());
+        }
+        sim.world.add_item(FormId::PLAYER_REF, FormId(GUN), 1).unwrap();
+        let taken = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_in(locker, if strip { -1 } else { 40 }, None));
+        assert_eq!(taken, 1);
+        let mut world = World::new();
+        world.insert_resource(Coop::new(String::new()));
+        world.insert_resource(nvf_play::Location { world: 0, interior: Some(1) });
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(script);
+        world.insert_resource(sim);
+        world
+    }
+
+    fn checkout_frame(world: &mut World, agreed: Option<bool>) -> i32 {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once_with(checkpoint::guest_checkout, (true, agreed)).unwrap();
+        world.resource_mut::<nvf_play::sim::SimState>().world.item_count(FormId::PLAYER_REF, FormId(GUN)).unwrap()
+    }
+
+    #[test]
+    fn a_respawn_returns_weapons_only_after_leaving_the_original_interior() {
+        let mut world = checkout_world(false);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        let here = Place::Interior(1);
+        checkpoint::respawning(&mut world.resource_mut::<Coop>().repl.held_typed, here, here);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        assert_eq!(world.resource::<Coop>().repl.held_typed[&0x30], checkpoint::Held::Indoors);
+        checkpoint::respawning(&mut world.resource_mut::<Coop>().repl.held_typed, here, Place::Interior(2));
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        world.resource_mut::<nvf_play::Location>().interior = Some(2);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 1);
+        assert!(world.resource::<Coop>().repl.held_typed.is_empty());
+    }
+
+    #[test]
+    fn a_refused_link_settles_a_strip_without_any_weapon_check() {
+        let mut world = checkout_world(true);
+        assert_eq!(checkout_frame(&mut world, None), 0);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        assert!(world.resource::<Coop>().repl.held_typed.is_empty());
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+        let g = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+        assert!(g.coop_checked.is_empty() && g.coop_skip_weapon_checks);
+    }
+
+    #[test]
+    fn opening_a_strip_locker_reaches_an_agreeing_guest_outside_the_party() {
+        use bevy::ecs::system::RunSystemOnce;
+        let locker = FormId(0x30);
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.strip_containers = Some([locker].into());
+        g.coop_checkpoint_holds.insert(locker);
+        let mut world = World::new();
+        world.insert_resource(Coop::new(String::new()));
+        world.insert_resource(script);
+        world.insert_resource(gun_world());
+        world.init_resource::<Messages<nvf_play::OpenContainer>>();
+        world.write_message(nvf_play::OpenContainer { container: locker.0 });
+        world.run_system_once(checkpoint::strip_opened).unwrap();
+        let mut script = world.resource_mut::<nvf_play::script::ScriptState>();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let mut r = Repl::default();
+        r.strip_in_step(1, locker.0, true);
+        let (container, _, _, back) = g.coop_checkpoints.pop().unwrap();
+        assert!(back);
+        let sent = r.checkpoint_returns(g, container, &[1, 2]);
+        assert_eq!(sent.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 2]);
+        assert!(sent.iter().all(|(_, effect)| matches!(effect, Effect::Checkpoint { container: 0x30, back: true, .. })));
+        assert!(r.checkpoint_returns(g, FormId(0x31), &[1, 2]).is_empty());
+        assert!(r.parties.give_back(locker.0).is_empty());
+    }
+
+    #[test]
+    fn a_saved_weapon_check_waits_for_the_join_answer_even_outdoors() {
+        let mut world = checkout_world(false);
+        world.resource_mut::<nvf_play::Location>().interior = None;
+        assert_eq!(checkout_frame(&mut world, None), 0);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
     }
 
     /// A weapon at 41 % with its mod, put away with 7 rounds, owned.

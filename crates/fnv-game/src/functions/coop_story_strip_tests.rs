@@ -139,6 +139,8 @@ fn a_guest_is_stripped_once_whichever_of_its_script_and_the_hosts_word_comes_fir
             run(&mut g, STRIP);
         }
         assert_eq!((count(&mut g, ME, GEAR), count(&mut g, LOCKER, GEAR)), (0, 0), "held by its game, not in its copy of the host's container");
+        // This fixture has no compiled strip script. The named locker is still no casino.
+        assert!(g.coop_weapon_holds().is_empty());
         // What the story hands out next is not swept in by the strip coming again.
         g.world.add_item(ME, COLLAR, 1).unwrap();
         run(&mut g, STRIP);
@@ -168,6 +170,31 @@ fn a_guests_own_strip_is_not_given_back_a_second_time_by_its_save() {
     g.coop_story_to_undo().undo_on(&mut save);
     let held = save.sim.refs[&ME].inventory.as_ref().map_or(0, |i| i.count(GEAR));
     assert_eq!(held, 3);
+}
+
+#[test]
+fn a_closed_locker_cannot_wait_for_an_ended_quest() {
+    let mut f = fixture();
+    let q = FormId(0x955);
+    f.data.edids.insert("vms55".into(), q);
+    f.data.edids.insert("hvstripcontainer".into(), STASH);
+    for failed in [false, true] {
+        let mut g = game(&f);
+        g.player.claims.stages.entry(q).or_default().push(crate::coop_joint::ClaimedStage { stage: 1, line: None });
+        g.player.claims.order.push(q);
+        g.quest(q).failed = failed;
+        g.quest(q).completed = !failed;
+        assert_eq!(g.coop_check_in(STASH, -1, None), 3);
+        g.replay_claims();
+        g.world.set_enabled(STASH, true).unwrap();
+        assert_eq!(g.coop_check_out_on_solo_load(false), 0);
+        assert!(g.coop_checked.contains_key(&STASH));
+        g.world.set_enabled(STASH, false).unwrap();
+        assert!(!g.world.peek(STASH).is_some_and(|s| s.enabled()));
+        assert_eq!(g.coop_check_out_on_solo_load(false), 3);
+        assert_eq!(g.coop_check_out_on_solo_load(false), 0);
+        assert_eq!(count(&mut g, ME, GEAR), 3);
+    }
 }
 
 #[test]

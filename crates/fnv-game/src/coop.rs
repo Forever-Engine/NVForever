@@ -2228,6 +2228,11 @@ impl Game<'_> {
         }
         let except = except.map(|l| crate::functions::refs::list_members(self, l)).unwrap_or_default();
         // In the checkpoint even with nothing to hand over (`Game::coop_checkpoint_of`).
+        if is_typed_weapon_check(code) || code == -1 {
+            self.coop_nonweapon_only.remove(&container);
+        } else if !self.coop_checked.contains_key(&container) {
+            self.coop_nonweapon_only.insert(container);
+        }
         self.coop_checked.entry(container).or_default();
         let forms = self.world.forms;
         let stacks: Vec<(FormId, i32)> = self.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map(|i| i.iter().collect()).unwrap_or_default();
@@ -2356,7 +2361,9 @@ impl Game<'_> {
         let claimed = |stage: i32| claims.done.get(&quest).is_some_and(|d| d.contains(&stage)) || claims.stages.get(&quest).is_some_and(|v| v.iter().any(|c| c.stage == stage));
         let done = |stage: i32| claimed(stage) || self.quests.get(&quest).is_some_and(|st| st.stages_done.contains(&stage));
         let open = self.data.by_edid("HVStripContainer").and_then(|c| self.world.peek(c)).is_some_and(|s| s.enabled());
-        hidden_valley_strip_kept_on_solo_load(shared, done(1) || done(2), done(10), open)
+        // Replay skips ended quests, so a missing deal stage cannot open the locker later.
+        let ended = self.quests.get(&quest).is_some_and(|s| s.completed || s.failed);
+        hidden_valley_strip_kept_on_solo_load(shared, done(1) || done(2), done(10) || ended, open)
     }
 
     /// Whether `container` is one of the load order's whole-gear strip containers
@@ -2580,6 +2587,11 @@ impl Game<'_> {
             *totals.entry(item).or_default() += n;
         }
         for (item, total) in totals {
+            // Full recovery takes every recorded collar below. Only the scripted
+            // exit has a separate step to remove the granted one after a loan.
+            if !at_way_out && self.data.by_edid("NVDLC01ExplosiveCollar") == Some(item) {
+                continue;
+            }
             let debt: i32 = self.coop_loan_stacks.get(&item).into_iter().flatten().sum();
             // On leave the whole grant is taken back below. At the way out even
             // a grant with no loan needs its save undo limited to what remains.
@@ -2672,7 +2684,12 @@ impl Game<'_> {
             self.coop_checkpoint_lent.remove(item);
             self.coop_loan_stacks.remove(item);
         }
-        self.coop_checkpoint_handed.retain(|(_, quest, _)| quest.0 >> 24 != container.0 >> 24);
+        // Receipts are shared by plugin. A different locker can return first.
+        let plugin = container.0 >> 24;
+        if !self.coop_checkpoint_gear.keys().any(|c| c.0 >> 24 == plugin) {
+            self.coop_checkpoint_handed.retain(|(_, quest, _)| quest.0 >> 24 != plugin);
+        }
+        self.coop_nonweapon_only.remove(&container);
         let Some(held) = self.coop_checked.remove(&container) else { return 0 };
         self.coop_return_stacks(&held)
     }
@@ -2771,7 +2788,9 @@ pub fn strip_containers_of(data: &GameData) -> BTreeSet<FormId> {
     use fnv_script::ir::{Arg, Stmt};
     use fnv_script::unit::RefSlot;
     let remove_all = data.table.by_name("RemoveAllItems");
+    // The local bunker path also recognises this locker without a literal script target.
     let mut out = BTreeSet::new();
+    out.extend(data.by_edid("NVDLC01PlayerEquipmentContainerRef"));
     for c in &data.units {
         c.program.walk(&mut |s| {
             let Stmt::Call { call } = s else { return };

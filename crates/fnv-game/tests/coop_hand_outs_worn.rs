@@ -177,6 +177,23 @@ fn saved(g: &Game) -> GameSnapshot {
 }
 
 #[test]
+fn a_failed_inventory_add_does_not_mark_the_stage_as_received() {
+    let f = fixture();
+    let mut g = guest(&f);
+    let missing = Gift { batch: 1, item: FormId(0xB99), count: 1, quest: Some(Q), stage: Some(STAGE) };
+    assert!(g.take_coop_gift(&missing, &mut None).is_err());
+    g.coop_guest = false;
+    g.player.claims.stages.entry(Q).or_default().push(ClaimedStage { stage: STAGE, line: None });
+    g.player.claims.order.push(Q);
+    g.replay_claims();
+    assert_eq!((count(&mut g, SUIT), count(&mut g, COLLAR)), (0, 0));
+    for _ in 0..2 {
+        g.set_stage(Q, STAGE);
+        assert_eq!((count(&mut g, SUIT), count(&mut g, COLLAR)), (1, 1));
+    }
+}
+
+#[test]
 fn a_hand_out_the_same_stage_equips_is_worn_and_locked_on_the_guest_too() {
     let f = fixture();
     let (gifts, gear) = host_stage(&f);
@@ -316,6 +333,37 @@ fn hears_done(g: &mut Game, done: &[(FormId, i32)]) {
 /// What the guest carries of the suit, the collar and the cells.
 fn gear_counts(g: &mut Game) -> (i32, i32, i32) {
     (count(g, LENT_SUIT), count(g, LENT_COLLAR), count(g, LENT_CELLS))
+}
+
+#[test]
+fn a_stored_loan_and_a_later_granted_collar_both_leave_on_exit_or_full_recovery() {
+    let mut f = add_on();
+    f.data.edids.insert("nvdlc01explosivecollar".into(), LENT_COLLAR);
+    for (load, leave) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut g = stripped_unsynced(&f);
+        let loan = Gift { batch: 1, item: LENT_COLLAR, count: 1, quest: Some(ADD_ON_QUEST), stage: Some(STAGE) };
+        assert_eq!(take(&mut g, &[loan]), [1]);
+        let stored = g.world.inventory_mut(ME).unwrap().take(LENT_COLLAR, 1);
+        g.player.quest_sync.on = Some(true);
+        g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE + 1, line: None });
+        let grant = Gift { batch: 2, stage: Some(STAGE + 1), ..loan };
+        assert_eq!(take(&mut g, &[loan, grant]), [0, 1]);
+        for (extra, n) in stored {
+            g.world.add_item_extra(ME, LENT_COLLAR, n, extra).unwrap();
+        }
+        let mut g = if load { reloaded(&f, &g) } else { g };
+        assert_eq!(count(&mut g, LENT_COLLAR), 2);
+        assert_eq!(g.coop_loan_stacks[&LENT_COLLAR], [1]);
+        if leave {
+            assert_eq!(g.coop_check_out_on_leave(), (1, false));
+        } else {
+            assert_eq!(g.coop_check_out_at_way_out(STRIP), 1);
+        }
+        assert_eq!(g.coop_check_out_all(), 0);
+        assert_eq!(count(&mut g, LENT_SUIT), 1);
+        assert_eq!(count(&mut g, LENT_COLLAR), 0);
+        assert!(g.coop_story.hand_outs.iter().all(|h| h.item != LENT_COLLAR));
+    }
 }
 
 #[test]
@@ -465,6 +513,10 @@ fn a_guest_that_loads_inside_the_add_on_has_its_gear_once() {
         assert!(worn(&back, LENT_SUIT) && worn(&back, LENT_COLLAR));
         assert_eq!(back.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
         assert_eq!(back.coop_checkpoint_lent.is_empty(), shares);
+        // Returning a second locker in this plugin must not refill the spent cells.
+        let other = FormId(STRIP.0 + 1);
+        assert_eq!(back.coop_check_in(other, 40, None), 0);
+        assert_eq!(back.coop_check_out(other), 0);
         // The host's word, its story, and the stage played again by a host that loaded too.
         hears_done(&mut back, &[(ADD_ON_QUEST, STAGE)]);
         for _ in 0..3 {
