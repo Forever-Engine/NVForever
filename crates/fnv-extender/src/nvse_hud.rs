@@ -49,6 +49,11 @@ impl NvseHudGame for Game<'_> {
     fn notify_corner_message(&mut self, text: &str, icon: &str, seconds: f64) {
         self.showoff_corner_message(text, icon, seconds);
         self.itr_corner_message(text, icon, seconds);
+        if self.handled(crate::nvse_showoff::ON_SHOW_CORNER_MESSAGE) {
+            // [hypothesis] Use the displayed default when no icon was supplied.
+            let icon = if icon.is_empty() { r"Interface\Icons\Message Icons\glow_message_vaultboy_neutral.dds" } else { icon };
+            self.dispatch_event("ShowOff:OnShowCornerMessage", vec![XVal::Str(text.into()), XVal::Str(icon.into()), XVal::Str(String::new()), XVal::Num(seconds)], None);
+        }
     }
 }
 
@@ -126,8 +131,10 @@ impl NvseHudOwn for Game<'_> {
             let already_fired = self.showoff.unholster_pending.remove(&a).is_some();
             if !was && out && !already_fired {
                 self.showoff_on_weapon_unholster(a);
+            } else if was && !out {
+                self.showoff_on_weapon_holster(a);
             }
-            self.extra.entry(a).or_default().weapon_out = out;
+            self.script_weapon_out(a, out);
             if ask {
                 self.hud.weapon_asks.push((a, out));
             }
@@ -256,7 +263,10 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         // [documented: holsters a weapon that is out] IsWeaponOut reads 0 in the same frame
         // [observed: controls1]; an actor SetWeaponOut 1 holds drawn draws again.
         "holsterweapon" => {
-            g.extra.entry(who).or_default().weapon_out = false;
+            if g.extra.get(&who).is_some_and(|e| e.weapon_out) {
+                g.showoff_on_weapon_holster(who);
+            }
+            g.script_weapon_out(who, false);
             g.showoff.unholster_pending.remove(&who);
             g.hud.weapon_due.remove(&who);
             g.hud.weapon_asks.push((who, false));

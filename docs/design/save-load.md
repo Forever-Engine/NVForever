@@ -99,6 +99,7 @@ original lacks it); **Save?**: *yes* (must be saved), *have* (already in the sna
 | Pip-Boy radio on/station, NPC radios | `radio: Radios` (`pipboy`, `npc_radios`) | global type 10 holds a song path (§6.3) [hypothesis] | **yes: add** those two fields |
 | Placed radios switched on | `radios_switched` (`Radios::switched_receivers`) | not found | have (#8284). A save without it: the receivers whose OnLoad script switched them on (docs/spec-notes/radio.md §4) [design] |
 | Long-lived provocations | `provocations.grudges/forgiven` | not found | **yes: add** (cheap) |
+| Cells kept after the player leaves, who had OnLoad there | `kept` (`fnv_game::kept_cells`) | the cell buffer | drop: a load starts with nothing kept, so its cells run OnLoad (scripts.md §7.2.1) |
 | Package scan time | `package_scan_due` | none | rebuild (reset on load) |
 | Trespass warnings | `crimes.warnings/trespassing` | not found | drop |
 | Explosions' references (created, `EXPL` base) | `World::refs`, `deleted_created` | not found | drop: a blast that is over leaves nothing in a save, not even its FormID, and a load leaves out those an older save holds (#9550) [design: `World::snapshot`, `GameSnapshot::drop_explosions`] |
@@ -133,7 +134,7 @@ original lacks it); **Save?**: *yes* (must be saved), *have* (already in the sna
 | Active quest in the Pip-Boy | `pipboy/data.rs` `DataState.active_quest` | global type 1 quest ref [hypothesis] | **yes: add** |
 | Sitting / lying | `PlayerSeat`; NPCs' seats in `Furnishings`/`OnFurniture` (engine/nvforever/src/furniture.rs); the use scripts read in `RefExtra::furniture` | not found | rebuild: a load stands the player and every NPC up (furniture stays free): `Game::restore` clears each actor's saved furniture use (`Game::stand_everyone_up`), so GetSitting and its kin read 0 until the engine seats the body again and reports it (`furniture: … goes to` / `is on`) [design, #1573 for the player, #2797 for NPCs]. The original keeps the seat: Easy Pete saved seated reads GetSitting 3 at his saved spot from the first sample after the load [observed 2026-11-25, observer check 220]; ours differs |
 | Current sky weather and fade | `SkyState` (engine/nvforever) | global type 8: two weather refs (§5.1) | **yes: add** the current and previous weather; the fade restarts |
-| Corpse poses | `Ragdolls.rest` | REFR/ACHR moved data [hypothesis] | optional: the corpse's `RefState.pos` is enough at first |
+| Corpse poses | `Ragdolls.rest` | REFR/ACHR moved data [hypothesis] | **yes** (#10151, 2026-12-27): the engine's part `corpses`, for each dead actor its ragdoll's body poses and whether it was still falling (engine/nvforever/src/ragdoll/saved.rs); not poses the records have |
 | Music, radio playback position | `Music`, `Radio` | global type 10 [hypothesis] | drop: start a new track |
 | Menus, messages, dialogue screen, hacking/lockpick sessions, Wait menu, physics world, drawn items | Bevy resources | none | drop (see §5 on saving inside menus) |
 | Settings, key bindings, volumes | `Settings`, `Bindings` etc. | the INI files, not the save | **not in the save**: a separate preferences file (`NVForever.ini` in the home folder) |
@@ -502,7 +503,7 @@ shown with a controller); the key, the question and its place are NVForever's]. 
 `save-delete-console`.
 
 Not built: in-place loading
-without a new run (by design, see above), AI agent progress, corpse poses beyond their position, the sitting or
+without a new run (by design, see above), AI agent progress, the sitting or
 lying pose (the player and every NPC stand up, #1573, #2797), playback positions of music and radio.
 
 ### 6.1.1 Repairs on load (2026-12-05)

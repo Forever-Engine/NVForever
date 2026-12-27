@@ -482,9 +482,21 @@ limit at all. The battle scenario now holds it: at least 12 fresh corpses awake 
 
 **Memory.** The bone poses of a ragdoll at rest are remembered by reference. A ragdoll
 whose ground unloads, or whose actor is no longer drawn, leaves the world and is
-remembered the same way; put back later it is held in that pose. The memory lasts for the
-run (saves are not built yet). A corpse whose reference a script disables or deletes
+remembered the same way; put back later it is held in that pose. Saves keep it for
+the dead (the engine's part `corpses`, [save-load.md](../design/save-load.md)): the pose, and
+whether the body was still falling, which then goes on after the load. A corpse whose reference a script disables or deletes
 (ravens do) leaves the world and is forgotten.
+
+**Lying still on the return** (#10151, 2026-12-27) [design; which of the causes the reported
+jump had is a hypothesis]. A corpse with a resting pose is drawn in it from its first frame
+(`ragdoll::lie_still`), whether or not the physics there has loaded; before, it lay in its
+death pose or on its back till its ragdoll was put back, and jumped. A loaded save, which had
+no poses, ran every ragdoll again. A creature that settles from its record's pose (`XRGD`)
+does so once and then keeps the pose it came to rest in. Behind a seamless door drawn ahead
+the ragdoll waits until the player is through. These still move: a body taken away while it
+fell, one a script moves, one struck, blasted or grabbed, and one with nothing within 100
+units under any of its bodies (no terrain, collision or water; asked as it is put back, once
+the cells within that distance are loaded; not of a pose from the records, which may hang).
 
 **Guard.** A corpse more than 150 units under the terrain is put back 20 above it, at
 most three times. Each body is measured against the terrain at its own x, y, and the lift is
