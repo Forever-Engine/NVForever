@@ -713,6 +713,20 @@ fn a_severed_part_is_raised_without_the_corpse() {
     assert_eq!(w.raise_ragdoll_bodies(0x99, &[0], 230.0), 0);
 }
 
+/// A throw told after the fall moves the whole body, not one limb.
+#[test]
+fn a_fallen_ragdoll_is_thrown_whole() {
+    let mut w = ground();
+    let rag = figure();
+    let poses: Vec<Iso> = rag.bodies.iter().map(|b| at([0.0, 0.0, 400.0]).compose(&b.rest())).collect();
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    w.step();
+    assert!(!w.launch_ragdoll(0x99, [0.0; 3]));
+    assert!(w.launch_ragdoll(0x10, [-320.0, 0.0, 180.0]));
+    assert!((w.ragdoll_center_speed(0x10).unwrap() - 320.0_f32.hypot(180.0)).abs() < 0.01);
+    assert_eq!(w.cap_ragdoll_speed(0x10, 350.0, 1000.0), rag.bodies.len());
+}
+
 /// A ragdoll's bodies slowed to a speed limit, its spin too; one held at rest is left.
 #[test]
 fn a_ragdolls_speed_is_capped() {
