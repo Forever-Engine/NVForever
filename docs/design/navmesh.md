@@ -213,8 +213,12 @@ that the data place disabled. Whether such a walk should be refused is an open q
 vertibird 0x0A07FC3B cuts the direct way. With it standing the way is 41,335 units, or
 109,324 with water at 50 times land, against some 14,150 without it; the car wrecks
 0x0A089C6B, 0x0A07D475 and 0x0A07D473 are no obstacles
-[observed: fnvtool nav path, 2026-12-24]. [hypothesis] The rest of the reported 208,525
-units comes from his other limits or from other obstacles standing then. None of the notes here say what the original does with an actor
+[observed: fnvtool nav path, 2026-12-24]. But he does not set out while it stands: in a
+march of our own [observed: our game, 2026-12-26] its wreck was taken away, and stage 22
+came, before he turned back. The next vertibird, 0x0A088AF0, cut the ground of the marker
+he was to shoot it from by its rotor tips, so that package was set aside as out of reach
+and the later one, 208,390 units round, was taken. An obstacle now cuts by what is solid of
+it ([spec-notes/navmesh.md](../spec-notes/navmesh.md) §4c). None of the notes here say what the original does with an actor
 whose way is cut (docs/design/actor-behaviour.md, "No way there").
 
 [design, #5547: `PathParams::fallback`, `fnv_ai::Ai::set_nav_body`, engine
@@ -248,7 +252,11 @@ behavior remains observer check 214.
 - `Follower` advances past corners within 16 units (or once passed while close), uses a
   door from within 48 units of the leg's end (in front of the door, where the frame can
   keep a body from the exact point), and arrives within `goal_radius` (1 unit by default;
-  next to an actor target: two capsule radii more).
+  next to an actor target: two capsule radii more). A walk stops right on a widened goal
+  radius, and feet put down there are rounded to the coordinates' own values, 1/256 unit
+  apart from 32,768 units out; so the radius is taken with twice that spacing to spare
+  (0.001 at least). With 0.001 alone a walker 62,800 units out could stand a hair outside,
+  its next step too short to move it, and mark time (#10140) [design].
 - `Unstuck`, for actors moved by physics: when the path's remaining length has dropped by
   less than a fifth of the speed over a second, detour 70° left, then right, then 110°
   each way (0.6 s each); detours count as having helped only after half a second's walk
