@@ -1,12 +1,12 @@
 [[scenario]]
 name = "group-search"
 source = "#8021: an enemy that only notices the player calls nobody, as in the original (docs/spec-notes/combat-groups.md section 1). Until then this scene showed the camp alarmed and searching as one party (owner's list 2; docs/design/combat-ai.md section 12.5); two complete searches are now covered by lost-fighter-two-searches alone, and no scene covers sectors shared by a party"
-note = "the player sneaks 3,700 units south of Cook-Cook's camp and fires once at 20 s; Cook-Cook notices the player and searches, and his four Fiends are not called. One of them may go Alert for the shot it hears itself. Not run yet in this form (written where no game data is)"
+note = "the player sneaks 3,700 units south of Cook-Cook's camp and fires once at 20 s; Cook-Cook notices the player and searches, and his four Fiends are not called. One of them may go Alert for the shot it hears itself. The run ends at 38 s, while he has only noticed the player: in the run of 2026-12-27 he detected them at 42 s, 2,658 units away and in sight, and his alarm then is right by the measured rule"
 areas = ["alert", "combat-groups"]
 paths = ["crates/fnv-game/src/combat_group.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/detection.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "0.1:sneak,14:weapon,17:reload,19:aimnpc,20:fire" }
 args = ["--cell", "Goodsprings", "--pos=-43200,70800,7000", "--play", "--hour", "12", "--no-voice"]
-run_seconds = 85
+run_seconds = 38
 expect = [
   { re = 'alert: \S*CookCook\S* [0-9A-F]{8} Normal → Alert', label = "Cook-Cook goes Alert" },
 ]
