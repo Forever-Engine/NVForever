@@ -221,12 +221,47 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   [observed, `fnvtool world refs`, `fnvtool nif decode`, 2026-10-13]. The more common
   smoke wisps and ground smoke are meshes with scrolling textures (nif.md §6
   "Controllers outside sequences").
-- Open: the flamer's flame is a sparse run of puffs in ours. Its emitters exist only
-  while a flame projectile is drawn (640 units at 12,000 units/s, 0.05 s a shot), so
-  the systems get about a third of their birth rate. How long the game keeps a flame
-  projectile's node is not known.
+- The flamer's flame, a sparse run of puffs until 2026-12-27: §5.1.
 - Open: everything tagged hypothesis in §2 is a reading of field names checked only
   against how the effects look; none of it is compared with the game frame by frame.
+
+### 5.1 The flamer's flame (#10206, 2026-12-27)
+
+Measured in the original, from the side at 1,000 units; distances are along the flight from
+the muzzle [observed: `p120a_flame_single_shot_10206`, single shots at `sgtm 0.1`, times in
+game seconds; `p120b_flame_burst_10206`, bursts of ten at normal speed]:
+
+- New puffs appear within about 30 units of the muzzle until 0.31 s after a shot, none
+  farther out. The projectile's flight lasts 0.053 s (640 units at 12,000).
+- The foremost puff is at about 200 units after 0.07 s and 600 after 0.19 s. One shot's
+  light is brightest at 0.46 to 0.49 s and gone by about 0.85 s.
+- In a burst, light reaches 655 to 876 units (the picture ends there); 82 % of it lies
+  between 200 and 600 units, about 8 % beyond 600.
+- Strips: long level ribbons near the muzzle at normal speed (100 to 150 units, by eye),
+  8 to 20 units long at a tenth of the speed. So the trail is probably recorded in real
+  time [hypothesis]; ours is recorded in game time and is compared at normal speed only.
+
+**Where** [observed]: the flame's model stands where the shot left, so its systems (add-on 36
+and its own strips) give birth there. Until this date the model flew with the shot and strung
+the births along 640 units.
+
+**How long.** The controllers of all three emitters (`FirePuffs03`, `FirePuffs04`,
+`FireStrips01`) run from 0 to 1/3 s, with on/off keys on at 0 and off at 1/3 s; flags 72,
+whose cycle bits read as loop [observed: `fnvtool nif decode`]. A shot's flame plays one pass
+of them [hypothesis: supported by the 0.31 s measured, at the recording's spacing of pictures;
+the files' loop alone would go on]. It stands for the longest pass among its emitters, taken
+from the files, and each emitter stops after its own. The PROJ's Fade Duration is not it: about
+a hundredth of a second [observed: `fnvtool esm decode`, `FlameProjectile`,
+`FlameProjectileANT`]. A flame whose emitters nothing ends flies as before [design].
+
+**Shots closer together than a pass.** Both puff systems serve two emitters at most
+(`max_emitters`); the strips' ordinary `NiPSysEmitterCtlr` has no such limit [observed: the
+same]. A burst adds only about 1.4 times the light of one shot at its brightest [observed].
+Whether two at a time gives that in ours is open: our pictures are not measured yet.
+
+It stays put in the world while the shooter moves [hypothesis]; only a still shooter was
+measured. Hits, damage and sounds are combat's and unchanged. Code: `nvforever::shot_fx`
+(`flame_pass`), `nvforever::particles` (`emit_once`); smoke `flamer-flame-from-the-side`.
 
 ## 6. The rest of the weapon effect models [2026-10-20]
 
@@ -293,7 +328,8 @@ names [hypothesis] unless tagged otherwise.
   3,300 units/s three segments of 1/30 s make a flame about 330 units long, which fits
   a flamer's 640-unit reach.
 - The flame model is a projectile model: its own systems are emitted while the
-  projectile is drawn (`ModelEmitter` on projectiles, §3), as its add-on node 36 is.
+  model is drawn (`ModelEmitter` on projectiles, §3; for how long and where: §5.1), as its
+  add-on node 36 is.
 
 ### 6.3 Bomb modifier (`NiPSysBombModifier`, 8 models)
 

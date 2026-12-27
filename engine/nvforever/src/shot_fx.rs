@@ -23,6 +23,11 @@
 //!   is their forward axis]. A beam's model is stretched along y from the muzzle to its
 //!   end by the place of its `BeamEnd` node [hypothesis: the node's meaning, from its
 //!   name and its place at the far end of the beam's geometry].
+//! - **Flames.** A Flame PROJ's model stands where the shot left for one pass of its
+//!   emitters' controllers ([`flame_pass`]), throwing the fire from there, and does not
+//!   fly with the shot [observed: the original's puffs are born at the muzzle, for longer
+//!   than the flight lasts, p120a_flame_single_shot_10206; hypothesis: one pass a shot].
+//!   The shot itself (its hit, damage and sound) is combat's, unchanged.
 //! - **Billboards.** A `NiBillboardNode` of these models turns to the camera each
 //!   frame (`crate::world::face_camera`, with placed models' ones; the turn per mode in
 //!   docs/spec-notes/billboard-nodes.md).
@@ -88,8 +93,10 @@ use nvf_assets::anim_play::MaterialTarget;
 use nvf_assets::material_anim::RigMaterials;
 use nvf_assets::model::{Billboard, ModelCtx, PreparedModel};
 use nvf_assets::nif_material::NifMaterial;
+use nvf_assets::ParticleSystemDef;
 use nvf_play::combat::{CasingFx, Combat, ExplosionFx, ExplosionLook, ImpactFx, ShotFired, ShotVisual, ShotVisuals, WATER_SURFACE_EXPLOSION};
 use nvf_play::phys::PhysState;
+use fnv_combat::data::ProjectileStats;
 use fnv_sim::FormId;
 use nvf_play::sfx::{PlaySound, Sfx};
 use std::collections::{HashMap, HashSet};
@@ -147,10 +154,34 @@ pub fn casing_filter() -> Filter {
     Filter { no_actors: true, no_dynamic: true, exclude_layers: layers::object_ignores(), ..Default::default() }
 }
 
-/// A short-lived effect and how long it has left.
+/// A short-lived effect (a muzzle flash, a standing flame) and how long it has left.
 #[derive(Component)]
 struct Flash {
     left: f32,
+}
+
+/// How long a flame's model stands at the muzzle, seconds: the longest pass among the
+/// `systems` it and its add-on nodes emit ([`ParticleSystemDef::pass`]; module notes,
+/// "Flames"; particles.md §5.1). `None`: the model flies with the shot, as every other
+/// PROJ's does, a flame's whose emitters have no end too [design].
+fn flame_pass<'a>(p: &ProjectileStats, systems: impl Iterator<Item = &'a ParticleSystemDef>) -> Option<f32> {
+    systems.filter(|_| p.kind.as_deref() == Some("Flame")).filter_map(ParticleSystemDef::pass).reduce(f32::max)
+}
+
+/// [`flame_pass`] of PROJ `p` drawn as `pm`, from its model's file and its add-on nodes'.
+fn flame_secs(p: &ProjectileStats, pm: &PreparedModel, model: &str, sfx: Option<&Sfx>, models: &mut ModelCtx) -> Option<f32> {
+    if p.kind.as_deref() != Some("Flame") {
+        return None;
+    }
+    let addons = pm.nodes.iter().filter_map(|n| sfx?.forms.addons.get(&n.addon?)?.model.as_deref());
+    let paths: Vec<String> = std::iter::once(model).chain(addons).map(fnv_actor::resolve::mesh_path).collect();
+    let files: Vec<_> = paths.iter().filter_map(|path| models.particles(path)).collect();
+    flame_pass(p, files.iter().flat_map(|f| &f.systems))
+}
+
+/// Where the shot `v` left: its place drawn back along the way it has flown.
+fn left_from(v: &ShotVisual) -> Vec3 {
+    Vec3::from_array(v.pos) - Vec3::from_array(v.dir) * v.travelled
 }
 
 /// A muzzle flash's light: its full brightness and the flash's length, lit along
@@ -221,6 +252,8 @@ struct ShotFx {
     /// Weapons drawn on other actors whose flash and projectile models were loaded.
     actor_weapons_loaded: HashSet<fnv_sim::FormId>,
     projectiles: u32,
+    /// Of those, the flames that stood at the muzzle ([`flame_pass`]).
+    flames: u32,
     no_model: u32,
     casings: u32,
     casing_knocks: u32,
@@ -590,6 +623,7 @@ fn draw_flying(
     mut transforms: Query<&mut Transform>,
     fading: Query<&Fade>,
     mut materials: Query<&mut RigMaterials>,
+    sfx: Option<Res<Sfx>>,
 ) {
     let Ok(world_root) = root.single() else { return };
     let fx = &mut *fx;
@@ -635,7 +669,11 @@ fn draw_flying(
                         v.beam.map_or(String::new(), |l| format!(", a beam {l:.0} units long"))
                     );
                     let tail = pm.bounds.map_or(0.0, |(lo, _)| (-lo.y).max(0.0));
-                    let placed = place(end);
+                    let stands = p.and_then(|p| flame_secs(p, &pm, model.unwrap_or_default(), sfx.as_deref(), &mut models)).filter(|_| v.beam.is_none());
+                    let mut placed = place(end);
+                    if stands.is_some() {
+                        placed.translation = left_from(v);
+                    }
                     // Once a PROJ: the way its model points against the shot's (smoke
                     // `missile-shot-one-model`, #2470).
                     if fx.headed.insert(v.projectile) {
@@ -646,18 +684,29 @@ fn draw_flying(
                             fnv_actor::resolve::mesh_path(model.unwrap_or_default()),
                             long_axis(pm.bounds)
                         );
+                        if let Some(secs) = stands {
+                            info!("shot fx: projectile {} is a flame: it stands at the muzzle for one pass of its emitters, {secs:.3} s", p.and_then(|p| p.edid.as_deref()).unwrap_or("?"));
+                        }
                     }
                     let (e, _) = spawn_effect(&mut commands, fx, world_root, &pm, placed, model.unwrap_or_default(), v.beam.is_some());
                     // Its own particle systems too (the flamer's flame strips, the laser's
                     // sparks; particles.md §6.2).
-                    commands.entity(e).insert((out(tail), crate::particles::ModelEmitter::new(fnv_actor::resolve::mesh_path(model.unwrap_or_default()))));
-                    (e, end, tail)
+                    let seen = if stands.is_some() { Visibility::Inherited } else { out(tail) };
+                    commands.entity(e).insert((seen, crate::particles::ModelEmitter::new(fnv_actor::resolve::mesh_path(model.unwrap_or_default()))));
+                    // A flame goes when its own time is up, as a flash does.
+                    if let Some(left) = stands {
+                        commands.entity(e).insert(Flash { left });
+                        crate::particles::emit_once(&mut commands, e);
+                        fx.flames += 1;
+                    }
+                    (e, end, tail, stands.is_some())
                 });
                 match spawned {
                     Some(_) => fx.projectiles += 1,
                     None => fx.no_model += 1,
                 }
-                fx.flying.insert(v.id, spawned);
+                // A standing flame is no longer the shot's: neither moved nor taken with it.
+                fx.flying.insert(v.id, spawned.filter(|s| !s.3).map(|(e, end, tail, _)| (e, end, tail)));
             }
         }
     }
@@ -1059,6 +1108,9 @@ fn report(mut exit: MessageReader<AppExit>, fx: Res<ShotFx>) {
             "shot fx: {} muzzle flashes ({} with a light), {} projectile models drawn, {} projectiles without a model, {} shell casings, {} impact effects, {} explosions, {} casing knocks heard",
             fx.flashes, fx.lights, fx.projectiles, fx.no_model, fx.casings, fx.impacts, fx.explosions, fx.casing_knocks
         );
+        if fx.flames > 0 {
+            info!("shot fx: {} flames stood at the muzzle", fx.flames);
+        }
         info!("shot fx: {} effect models played their own animation, {} explosion screen effects", fx.animated, fx.screen_effects);
         if fx.explosions > 0 {
             info!("shot fx: {} explosions turned to the ground under them, {} upright", fx.explosions_aligned, fx.explosions - fx.explosions_aligned - fx.explosions_placed_turned);
@@ -1111,6 +1163,24 @@ mod tests {
             last = s;
         }
         assert_eq!(flash_light_share(0.05, 0.0), 0.0);
+    }
+
+    /// #10206, made-up numbers: a flame's model stands for the longest pass of its
+    /// emitters where the shot left; every other PROJ's flies.
+    #[test]
+    fn a_flames_model_stands_where_the_shot_left() {
+        let proj = |kind: &str| ProjectileStats { kind: Some(kind.into()), fade_duration: 9.0, ..Default::default() };
+        let system = |period: f32, active: Vec<(f32, bool)>| ParticleSystemDef { period, active, ..crate::particles::tests::test_def(None) };
+        let on_off = |end: f32| system(end, vec![(0.0, true), (end, false)]);
+        let systems = [on_off(0.7), on_off(1.1), system(5.0, Vec::new())];
+        assert_eq!(flame_pass(&proj("Flame"), systems.iter()), Some(1.1));
+        assert_eq!(flame_pass(&proj("Flame"), systems[2..].iter()), None, "nothing ends it");
+        assert_eq!(flame_pass(&proj("Flame"), [].iter()), None);
+        assert_eq!(flame_pass(&proj("Beam"), systems.iter()), None);
+        assert_eq!(flame_pass(&proj("Missile"), systems.iter()), None);
+        // First drawn a frame into its flight (a co-op copy caught up): still the muzzle.
+        let v = ShotVisual { id: 1, projectile: FormId(0x55), owner: FormId(0x100), pos: [10.0, 250.0, 5.0], dir: [0.0, 1.0, 0.0], beam: None, travelled: 200.0, strength: 1.0, shot: None };
+        assert!(left_from(&v).distance(Vec3::new(10.0, 50.0, 5.0)) < 1e-3);
     }
 
     /// #10168, made-up numbers: the record's radius over the node's distance; no node, no

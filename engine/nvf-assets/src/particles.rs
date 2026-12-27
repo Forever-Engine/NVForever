@@ -989,6 +989,19 @@ impl ParticleSystemDef {
         span_on(&self.active, self.period, self.loops, from, to)
     }
 
+    /// How long one pass of the emitter's controller lasts, seconds: its stop time (`None`:
+    /// no on/off keys or no stop time, so nothing ends it).
+    pub fn pass(&self) -> Option<f32> {
+        (!self.active.is_empty() && self.period.is_finite() && self.period > 0.0).then_some(self.period)
+    }
+
+    /// As [`Self::on_time`], over one pass of the controller, whatever its cycle: nothing
+    /// after [`Self::pass`] (a flamer's flame, particles.md §5.1).
+    pub fn on_time_once(&self, from: f32, to: f32) -> f32 {
+        let end = self.pass().unwrap_or(f32::INFINITY);
+        span_on(&self.active, self.period, false, from.min(end), to.min(end))
+    }
+
     /// The sequence of the model named `name` that drives this emitter, if any.
     pub fn sequence(&self, name: &str) -> Option<&SequenceEmission> {
         self.sequences.iter().find(|s| s.sequence.eq_ignore_ascii_case(name))
@@ -2401,6 +2414,21 @@ mod tests {
         assert!((d.on_time(0.0, 2.0) - 1.0).abs() < 1e-5);
         let always = ParticleSystemDef { active: Vec::new(), ..def() };
         assert!((always.on_time(3.0, 3.5) - 0.5).abs() < 1e-6);
+    }
+
+    /// #10206, made-up numbers: one pass of a looping controller, however long the frames;
+    /// without on/off keys nothing ends it.
+    #[test]
+    fn an_emitter_run_once_stops_after_its_pass() {
+        let d = ParticleSystemDef { active: vec![(0.0, true), (0.7, false)], period: 0.7, loops: true, ..def() };
+        assert_eq!(d.pass(), Some(0.7));
+        assert!((d.on_time_once(0.0, 5.0) - 0.7).abs() < 1e-5);
+        assert!((d.on_time_once(0.6, 0.8) - 0.1).abs() < 1e-5);
+        assert_eq!(d.on_time_once(0.8, 0.9), 0.0);
+        assert!(d.on_time(0.8, 0.9) > 0.05, "looping, it would go on");
+        let endless = ParticleSystemDef { active: Vec::new(), ..d };
+        assert_eq!(endless.pass(), None);
+        assert!((endless.on_time_once(3.0, 3.5) - 0.5).abs() < 1e-6);
     }
 
     #[test]
