@@ -86,8 +86,8 @@ What `GenericAddForm` does with index `-2`, `len` and past the end, on an empty 
 non-empty list; with it the negative indices of GenericDeleteForm and GenericReplaceForm
 (ext-console-generic.md).
 
-- Evidence: [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst, o45n_generic_form_7902]
-- Check: 7902-generic-form-index-edges
+- Evidence: [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst, o45n_generic_form_7902, p89a_generic_form_leveled_spells_7902]
+- Check: none
 - Code: crates/fnv-extender/src/nvse_lists.rs
 - Pinned: crates/fnv-game/tests/synthetic.rs generic_form_lists_validate_target_type_and_past_end_index 5c7e3d51789b74cd
 
@@ -100,9 +100,9 @@ non-empty list; with it the negative indices of GenericDeleteForm and GenericRep
 | 2026-11-24 | 272563445 | index `== len` on a non-empty list returns -1; `0` on an empty list inserts | [observed: w6t2p3_25_generic_form_real_flst: `add(0,-1,-1,n=1,past=-1)`] |
 | 2026-12-14 | #7902 | unchanged; registered and pinned | as above |
 | 2026-12-15 | #8270 | unchanged: confirmed | [observed: o45n_generic_form_7902, one run on fresh FormList copies of 0, 1 and 3 entries: every edge as the rule has it; a negative GenericDeleteForm (-1, -2, -3) took out the first entry] |
+| 2026-12-27 | observer batch o58 | unchanged: list code 7 takes the same edges | [observed: p89a_generic_form_leveled_spells_7902, one run on fresh copies of an actor base with 0, 1 and 3 leveled spells: every edge as the rule has it, and a negative GenericDeleteForm took out the first entry; code 5 refused the same leveled spells, which are not packages] |
 
-Open: whether other list codes (7, a base NPC's leveled spell list) take the same edges;
-part 3 of 7902-generic-form-index-edges.
+Not tried: the other list codes (5, 6 and the rest) with forms of their own type.
 
 ## is-in-chargen: JIP LN's IsInCharGen
 
