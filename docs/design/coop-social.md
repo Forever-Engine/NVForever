@@ -106,6 +106,14 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     drop range by the time it settles, keep it pending until the guest is
     back within reach. Picking it back up locally cancels an unsent drop.
     The host still checks the last state it accepted (#9773).
+  - [design] Disabling a drop transfers nothing. A guest asks for a pickup
+    only on deletion. An older resend cannot undo a pickup awaiting a decision.
+    A drop number occupied by a guest's own item stays local, even for the
+    same base. The guest skips that host drop and its later changes. A number
+    the host used for a previous drop can name a new one after a load. Retire
+    the old copy and its collision first. A repeated acknowledgement does not
+    count as a pickup. Local drops and placements skip numbers already
+    occupied by a host copy. No new messages are needed.
 
 ## One conversation per NPC (`nvf_play::coop_talk`)
 

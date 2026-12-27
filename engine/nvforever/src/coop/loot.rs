@@ -167,7 +167,7 @@ fn take_world_picks(r: &mut replication::Repl, sim: &mut nvf_play::sim::SimState
     for &k in picks {
         let rf = FormId(k);
         let Some((base, extra, count, player_drop)) = sim.world.peek(rf).map(|s| (s.base, s.extra, s.count, s.player_drop)) else { continue };
-        if player_drop || is_clone_alias(base) || sim.forms.item(base).is_none() || r.shared.contains_key(&k) || r.held.contains_key(&k) {
+        if player_drop || r.item_conflicts.contains(&k) || is_clone_alias(base) || sim.forms.item(base).is_none() || r.shared.contains_key(&k) || r.held.contains_key(&k) {
             continue;
         }
         r.loose += 1;
@@ -175,6 +175,7 @@ fn take_world_picks(r: &mut replication::Repl, sim: &mut nvf_play::sim::SimState
             r.held.insert(k, held);
         }
         info!("replication: this player took {} {k:#010X} from the world: asked of the host (shared loot)", sim.ref_name(None, k).as_deref().unwrap_or("?"));
+        r.awaiting_take.insert(k);
         ask.push(k);
     }
     ask

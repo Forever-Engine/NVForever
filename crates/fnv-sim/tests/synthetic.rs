@@ -3060,6 +3060,25 @@ fn builtin_default_gmsts_resolve_mutate_and_yield_to_esm_overrides() {
 }
 
 #[test]
+fn a_new_drop_and_a_placement_skip_numbers_already_in_use() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let first = FormId::FIRST_DYNAMIC;
+    let third = FormId(first.0 + 2);
+    for id_here in [first, third] {
+        w.place_as(id_here, id(PISTOL), None, [7.0; 3], [0.0; 3]).unwrap();
+    }
+    let holder = id(SAFE_REF);
+    w.add_item(holder, id(PISTOL), 1).unwrap();
+    assert_eq!(w.drop_item(holder, id(PISTOL), 1).unwrap(), [FormId(first.0 + 1)]);
+    assert_eq!(w.place(id(GUARD), None, [0.0; 3], [0.0; 3], 1).unwrap(), FormId(first.0 + 3));
+    for id_here in [first, third] {
+        let kept = w.peek(id_here).unwrap();
+        assert_eq!((kept.base, kept.pos), (id(PISTOL), [7.0; 3]));
+    }
+}
+
+#[test]
 fn the_host_shares_non_player_drops_without_linking_them_to_a_corpse() {
     let f = fixture();
     for host in [false, true] {
