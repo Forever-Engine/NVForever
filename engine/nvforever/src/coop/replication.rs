@@ -162,6 +162,12 @@ pub(super) fn solo_perf() -> bool {
 }
 
 impl Repl {
+    fn hear_stage(&mut self, reference: u32, stage: i16, fresh: bool) {
+        // A digest can resend this same stage before we have shown its debris.
+        let pending = self.destruction_in.entry(reference).or_insert((stage, false));
+        *pending = (stage, fresh || *pending == (stage, true));
+    }
+
     /// A guest's digest goes on its next frame (the syncing screen's ask follows it on
     /// the same stream, so what its own save changed in its area is sent back first).
     pub(super) fn digest_now(&mut self) {
@@ -683,27 +689,34 @@ fn stage_changes(shadow: &mut Shadow, stages: &BTreeMap<u32, i16>, fresh: &BTree
     changes
 }
 
-/// A guest: the host's destruction stages heard, taken into this game as far as their
-/// references are here (one the host made comes by its own `Exists`); the rest wait. A game
-/// that does not follow yet (this one just joined, or was loaded since) starts here
-/// ([`take_over_destruction`]). A number of this game's own created range is not the host's.
-fn follow_stages(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>) {
+/// Take over before reading any destroyed flags from the new host.
+fn start_destruction(sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>) {
     let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return };
     if !rt.game.coop_host_destruction {
         info!("co-op: destruction stages are the host's");
         take_over_destruction(rt, sim);
     }
+}
+
+/// Apply the stages after this frame's resets and creations, while debris is still fresh.
+fn follow_stages(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>) {
+    let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return };
     for (reference, (stage, fresh)) in std::mem::take(&mut r.destruction_in) {
         if reference >= GUEST_CREATED {
             warn!("replication: the host's destruction stage for {reference:#010X} is in this game's own numbers: dropped");
         } else if sim.base_of(reference).is_none() {
             // Late by the time it is here: its debris has flown.
-            r.destruction_in.insert(reference, (stage, false));
+            if r.destruction_in.len() < WAITING_STAGES {
+                r.destruction_in.insert(reference, (stage, false));
+            }
         } else if nvf_play::script::with_world(rt, sim, |rt| rt.game.follow_destruction_stage(FormId(reference), i32::from(stage), fresh)) {
             info!("replication: {reference:#010X} is at destruction stage {stage} as in the host's world{}", if fresh { "" } else { " (reached before)" });
         }
     }
 }
+
+/// [design] Bound retries for creations that never arrive, including during loading.
+const WAITING_STAGES: usize = 1024;
 
 /// This game's destructibles follow the host's from here on, starting from nothing damaged
 /// and nothing destroyed: the host tells all that is, in its world.
@@ -1679,7 +1692,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
     let shared_items = r.shared_items;
     // Drops and pickups a full stream refused go first, in order.
     r.loose_out.flush(|to, item| link.send_reliable(to, item));
-    follow_stages(r, sim, script.as_deref_mut());
+    start_destruction(sim, script.as_deref_mut());
     for e in std::mem::take(&mut r.inbox) {
         match e {
             // What its NPCs did, in its place among their poses.
@@ -1745,7 +1758,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                             r.poses_in.push((c.reference, bones.clone()));
                         }
                         if let Value::Destruction { stage, fresh } = c.value {
-                            r.destruction_in.insert(c.reference, (stage, fresh));
+                            r.hear_stage(c.reference, stage, fresh);
                         }
                         // The host's destroyed door or activator stays unusable here too.
                         if let (Value::Destroyed(on), Some(g)) = (&c.value, script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game)) {
@@ -1968,8 +1981,14 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             _ => {}
         }
     }
+    follow_stages(r, sim, script.as_deref_mut());
     r.early_acts.retain(|(_, at)| now - at < acts::WAIT);
     guest_drops(link, r, sim, phys, now);
+    if script.as_ref().is_none_or(|s| s.rt.is_none()) {
+        while r.destruction_in.len() > WAITING_STAGES {
+            r.destruction_in.pop_last();
+        }
+    }
     // The perks and traits of this game's character, for the host's scripts that run for
     // it (a perk trigger it walks into that asks `player.HasPerk`).
     if let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) {
@@ -5297,6 +5316,29 @@ mod tests {
         assert_eq!(receive_hit_companion(&mut roster, 0, true), Some(BTreeSet::new()), "all companions dismissed");
     }
 
+    #[test]
+    fn destruction_follows_this_inbox_after_the_last_reset() {
+        use bevy::ecs::system::RunSystemOnce;
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 7777));
+        let session = Session::join_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(Link::new(session).unwrap());
+        let stage = |reference| Change { reference, value: Value::Destruction { stage: 1, fresh: true } };
+        let heard = |changes: &[Change]| Event::Reliable { id: 0, item: repl::pack_changes(changes, ITEM).remove(0) };
+        coop.repl.inbox.push(heard(&[stage(7)]));
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        coop.repl.inbox.push(heard(&[stage(CRATE_REF), stage(8), Change { reference: CRATE_REF, value: Value::Destroyed(true) }]));
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(coop);
+        world.insert_resource(shared_world());
+        world.insert_resource(nvf_play::script::ScriptState::over_plugins(&[]));
+        world.run_system_once(|mut commands: Commands, mut coop: ResMut<Coop>, mut sim: ResMut<nvf_play::sim::SimState>, mut script: ResMut<nvf_play::script::ScriptState>| {
+            guest_side(&mut commands, &mut coop, &mut sim, Some(&mut script), None, (None, None, None), 1.0);
+            assert_eq!(coop.repl.destruction_in, BTreeMap::from([(8, (1, false))]));
+            assert!(script.rt.as_mut().unwrap().game.destroyed_refs().contains(&FormId(CRATE_REF)));
+        }).unwrap();
+    }
+
     /// The host's destroyed references reach a guest once, and every one of them reaches
     /// a guest that joins (an empty shadow); one made whole goes as not destroyed.
     #[test]
@@ -5349,6 +5391,18 @@ mod tests {
         assert!(stage_changes(&mut Shadow::default(), &BTreeMap::new(), &BTreeSet::new(), near).is_empty());
     }
 
+    #[test]
+    fn a_resend_keeps_debris_only_for_the_same_pending_stage() {
+        let mut r = Repl::default();
+        r.hear_stage(7, 2, true);
+        r.hear_stage(7, 2, false);
+        assert_eq!(r.destruction_in[&7], (2, true));
+        r.hear_stage(7, 3, false);
+        assert_eq!(r.destruction_in[&7], (3, false));
+        r.hear_stage(7, 3, true);
+        assert_eq!(r.destruction_in[&7], (3, true));
+    }
+
     /// #5574: a car made whole again just as the guest asks to be synced, or as a digest has
     /// it sent again, is still told as whole, near or not; so is the destroyed flag.
     #[test]
@@ -5371,6 +5425,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn missing_destruction_targets_have_bounded_retries() {
+        let mut sim = shared_world();
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let mut r = Repl::default();
+        for id in 1..=WAITING_STAGES as u32 + 1 {
+            r.destruction_in.insert(id, (1, true));
+        }
+        r.destruction_in.insert(CRATE_REF, (2, true));
+        follow_stages(&mut r, &mut sim, Some(&mut script));
+        assert_eq!(r.destruction_in.len(), WAITING_STAGES);
+        assert!(!r.destruction_in.contains_key(&CRATE_REF));
+        assert!(r.destruction_in.values().all(|&v| v == (1, false)));
+    }
+
     /// #5574: a guest that starts to follow, and one whose host loads an earlier save, holds
     /// nothing destroyed but what the host says from there on: a gas cloud its own game had
     /// burnt can be set alight again. The host never says it is whole (its new shadow holds
@@ -5388,11 +5457,12 @@ mod tests {
         let game = |s: &mut nvf_play::script::ScriptState| s.rt.as_mut().unwrap().game.destroyed_refs();
         // Destroyed in the guest's own save, before it joined.
         script.rt.as_mut().unwrap().game.follow_host_destroyed(CLOUD, true);
-        follow_stages(&mut r, &mut sim, Some(&mut script));
+        start_destruction(&mut sim, Some(&mut script));
         assert!(script.rt.as_ref().unwrap().game.coop_host_destruction);
         assert!(game(&mut script).is_empty());
         // Told by the host, it stays, until the host starts again from another save.
         script.rt.as_mut().unwrap().game.follow_host_destroyed(CLOUD, true);
+        start_destruction(&mut sim, Some(&mut script));
         follow_stages(&mut r, &mut sim, Some(&mut script));
         assert_eq!(game(&mut script), HashSet::from([CLOUD]));
         r.destruction_in.insert(CLOUD.0, (2, false));

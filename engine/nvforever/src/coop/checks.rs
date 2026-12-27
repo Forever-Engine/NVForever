@@ -236,10 +236,9 @@ fn near(g: &Guest, t: &Thing, reach: f32) -> bool {
 /// hand, `nvf_coop::world::check_hit`): the host reads the ammunition's effects from its
 /// own records, and never for a pair no game could fire.
 ///
-/// `s` is what the host's game knows of an object struck. A blast on an object is no shot
-/// of its weapon: it goes off away from the player (a thrown grenade, a charge), so the
-/// player's reach is the area-wide cap; the object is within the explosion's own radius of
-/// where the hit says it went off, and takes no more than the explosion deals. A gas cloud's
+/// A blast can go off away from the player after a weapon switch. For both actors
+/// and objects the host bounds the distance to the target by the area-wide cap,
+/// and the radius and damage by its own explosion record. A gas cloud's
 /// hit is on a thing with destruction stages (`nvf_coop::world::check_hit` has the rest).
 pub fn hit(w: &dyn HostWorld, g: &Guest, h: &HitView, s: &Struck) -> Verdict {
     let t = w.thing(h.target).ok_or(why::HIT_TARGET)?;
@@ -259,14 +258,18 @@ pub fn hit(w: &dyn HostWorld, g: &Guest, h: &HitView, s: &Struck) -> Verdict {
     if t.space != g.space {
         return Err(why::HIT_SPACE);
     }
-    if object && h.blast != 0 {
+    if h.blast != 0 {
         if dist(g.feet, t.pos) > HIT_RANGE_MAX + SLACK {
             return Err(why::HIT_RANGE);
         }
         // Neither a blast this world does not know nor one that does not say where it was.
         let (Some(b), Some(at)) = (s.blast, h.at) else { return Err(why::HIT_BLAST) };
-        if dist(at.point, t.pos) > b.radius.max(0.0) * RADIUS_BONUS + BLAST_TARGET_SIZE {
+        let allowance = if object { BLAST_TARGET_SIZE } else { HIT_POINT_REACH };
+        if dist(at.point, t.pos) > b.radius.max(0.0) * RADIUS_BONUS + allowance {
             return Err(why::HIT_BLAST);
+        }
+        if !object && h.ammo != 0 && w.weapon(h.weapon).is_some() && !w.fires(h.weapon, h.ammo) {
+            return Err(why::HIT_AMMO);
         }
         return if h.dealt > b.damage.max(0.0) * DAMAGE_BONUS { Err(why::HIT_DEALT) } else { Ok(()) };
     }
@@ -762,6 +765,21 @@ mod tests {
         // An actor hit as an object, a static as an actor.
         assert_eq!(hit(&w, &guest(), &HitView { location: HitView::OBJECT, ..shot(NPC, PISTOL, 30.0) }), Err(why::HIT_KIND));
         assert_eq!(hit(&w, &guest(), &shot(ROCK, PISTOL, 30.0)), Err(why::HIT_KIND));
+    }
+
+    #[test]
+    fn an_actor_hit_must_be_within_the_blast_it_claims() {
+        let w = world();
+        let s = Struck { blast: Some(BlastOf { damage: 2.0, radius: 40.0 }), ..Struck::default() };
+        let at = |x| Some(nvf_coop::net::HitAt { point: [x, 0.0, 0.0], dir: [1.0, 0.0, 0.0] });
+        let h = HitView { blast: 7, at: at(990.0), ..shot(NPC, PISTOL, 2.0) };
+        let check = |h| super::hit(&w, &guest(), &h, &s);
+        assert_eq!(check(h), Ok(()));
+        assert_eq!(hit(&w, &guest(), &h), Err(why::HIT_BLAST));
+        assert_eq!(check(HitView { at: None, ..h }), Err(why::HIT_BLAST));
+        assert_eq!(check(HitView { at: at(0.0), ..h }), Err(why::HIT_BLAST));
+        assert_eq!(check(HitView { dealt: 2.0 * DAMAGE_BONUS + 1.0, ..h }), Err(why::HIT_DEALT));
+        assert_eq!(check(HitView { ammo: CELL, ..h }), Err(why::HIT_AMMO));
     }
 
     /// #5574: a car is a static the physics may not move, and a blast reaches it from
