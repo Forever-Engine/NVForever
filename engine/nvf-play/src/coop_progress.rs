@@ -168,8 +168,6 @@ pub struct CoopProgress {
     /// The host: the story hold the corner line was shown for (the NPC, when the hold began), so one
     /// hold says it once ([`story_wait_notice`]).
     pub wait_told: Option<(FormId, u64)>,
-    /// A guest: the syncing screen is up (the world sync sets it); the question waits.
-    pub syncing: bool,
     /// The host: each guest's character and choice ([`Shared::JointChoice`]), by id.
     pub joint_peers: std::collections::BTreeMap<u8, (u64, bool)>,
     /// The host: the questlines each guest sits out ([`Shared::JointChoice`]), by id
@@ -960,8 +958,8 @@ fn gift_lines(host: &str, handed: &[(u32, String, i32)]) -> Vec<String> {
 pub const JOINT_ENV: &str = "NVF_COOP_JOINT";
 
 /// A guest's quest progression sync (docs/design/coop-quest-sync.md §1). The join
-/// question (coop-shared-progress.md §3.1), asked once the syncing screen is down
-/// ([`CoopProgress::joint_ask`]) and answered ([`CoopProgress::joint_answer`]), is kept
+/// question (coop-shared-progress.md §3.1), open once the host has let the guest in
+/// ([`CoopProgress::joint_ask`]; [`joint_box`] shows it once the syncing screen is down) and answered ([`CoopProgress::joint_answer`]), is kept
 /// with the character (`QuestSync::on`): a character that answered is not asked again, and
 /// the lobby's toggle ([`quest_sync_asks`]) changes it at any time. A host or a solo game
 /// forgets this run's answer.
@@ -1031,7 +1029,7 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
     }
     // The answer given before (the Lobby menu's "Share quest progress with the host") is
     // this character's answer to the question, so it is not asked again.
-    if !p.syncing && p.my_id.is_some() && rt.is_some() {
+    if p.my_id.is_some() && rt.is_some() {
         if let Some(on) = lobby.as_deref().filter(|l| l.is_set("quest-sync")).map(|l| l.own_on("quest-sync")) {
             info!("co-op: share quest progress: {} (the lobby settings)", if on { "yes" } else { "no" });
             p.joint_ask = false;
@@ -1039,7 +1037,7 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
             return;
         }
     }
-    if !p.joint_ask && !p.syncing && p.my_id.is_some() {
+    if !p.joint_ask && p.my_id.is_some() {
         info!("co-op: asking whether to share quest progress this session");
         p.joint_ask = true;
     }
@@ -1053,10 +1051,17 @@ const YES: usize = 1;
 /// Ask the guest the join question ([`CoopProgress::joint_ask`]) in a message box, which
 /// takes the keyboard, the mouse and the controller as every message box does
 /// (`crate::script_hud`): Not now, Yes or No. It opens only over the plain game, so behind
-/// no loading or syncing screen, over no menu, conversation or other box, and not while the
-/// player is down. Put off, it comes back at the next join [design:
+/// no loading or syncing screen, over no menu, conversation or other box, not under the lobby
+/// screen the guest joined from, and not while the player is down. Put off, it comes back at the next join [design:
 /// coop-quest-sync.md §1].
-fn joint_box(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, state: Option<Res<State<crate::PlayState>>>, downed: Option<Res<crate::coop_downed::DownedScreen>>) {
+fn joint_box(
+    mut p: ResMut<CoopProgress>,
+    script: Option<ResMut<ScriptState>>,
+    state: Option<Res<State<crate::PlayState>>>,
+    downed: Option<Res<crate::coop_downed::DownedScreen>>,
+    syncing: Option<Res<crate::coop_downed::SyncingScreen>>,
+    lobby: Option<Res<crate::lobby::LobbyScreen>>,
+) {
     if !p.joint_ask && p.joint_box.is_none() {
         return;
     }
@@ -1086,8 +1091,9 @@ fn joint_box(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, s
         p.joint_box = None;
         return;
     }
-    let plain = state.is_some_and(|s| *s.get() == crate::PlayState::Playing) && !rt.game.in_menu() && rt.game.boxes.is_empty() && !downed.is_some_and(|d| d.0.is_some());
-    if p.syncing || p.joint_put_off || p.joint_answer.is_some() || !plain {
+    let plain = state.is_some_and(|s| *s.get() == crate::PlayState::Playing) && !rt.game.in_menu() && rt.game.boxes.is_empty();
+    let covered = downed.is_some_and(|d| d.0.is_some()) || syncing.is_some_and(|s| s.0) || lobby.is_some_and(|l| l.is_open());
+    if covered || p.joint_put_off || p.joint_answer.is_some() || !plain {
         return;
     }
     let text = tr("Share quest progress with the host? If you do, the quests you do together also count in your own save. If you don't, you still get their rewards. You can change this at any time in the Co-op menu.");
@@ -1939,22 +1945,23 @@ mod tests {
         assert_eq!(reward_line("Host", None, 100, 0), "Host completed a quest: +100 XP");
     }
 
-    /// The join question waits for the syncing screen, takes the answer, and is asked
-    /// again after the guest has left (coop-shared-progress.md §3.1).
+    /// The join question is open once the host has let the guest in, takes the answer, and is
+    /// asked again after the guest has left (coop-shared-progress.md §3.1). Its box waits for
+    /// the syncing screen ([`joint_box`]).
     #[test]
-    fn a_guest_is_asked_once_synced_and_again_after_leaving() {
+    fn a_guest_is_asked_once_let_in_and_again_after_leaving() {
         if std::env::var(JOINT_ENV).is_ok() {
             return;
         }
         let mut app = App::new();
-        app.insert_resource(CoopProgress { role: Role::Guest, my_id: Some(1), syncing: true, ..default() }).add_systems(Update, joint_question);
+        app.insert_resource(CoopProgress { role: Role::Guest, my_id: None, ..default() }).add_systems(Update, joint_question);
         let p = |app: &App| -> (bool, Option<bool>) {
             let p = app.world().resource::<CoopProgress>();
             (p.joint_ask, p.joint_on)
         };
         app.update();
-        assert_eq!(p(&app), (false, None), "not while syncing");
-        app.world_mut().resource_mut::<CoopProgress>().syncing = false;
+        assert_eq!(p(&app), (false, None), "not before the host has let it in");
+        app.world_mut().resource_mut::<CoopProgress>().my_id = Some(1);
         app.update();
         assert_eq!(p(&app), (true, None));
         app.world_mut().resource_mut::<CoopProgress>().joint_answer = Some(false);
@@ -1976,7 +1983,9 @@ mod tests {
             script.rt.as_mut().unwrap().finish_answer();
         }
         let mut app = App::new();
-        app.insert_resource(CoopProgress { role: Role::Guest, my_id: Some(1), syncing: true, ..default() })
+        app.insert_resource(CoopProgress { role: Role::Guest, my_id: Some(1), ..default() })
+            .insert_resource(crate::coop_downed::SyncingScreen(true))
+            .init_resource::<crate::lobby::LobbyScreen>()
             .insert_resource(ScriptState::over_no_plugins())
             .insert_resource(State::new(crate::PlayState::Playing))
             .init_resource::<crate::coop_downed::DownedScreen>()
@@ -1989,6 +1998,10 @@ mod tests {
 
     fn progress(app: &mut App) -> Mut<'_, CoopProgress> {
         app.world_mut().resource_mut::<CoopProgress>()
+    }
+
+    fn synced(app: &mut App) {
+        app.insert_resource(crate::coop_downed::SyncingScreen(false));
     }
 
     fn box_up(app: &App) -> bool {
@@ -2013,11 +2026,15 @@ mod tests {
         app.update();
         assert!(!box_up(&app), "syncing");
         app.insert_resource(State::new(crate::PlayState::Menu));
-        progress(&mut app).syncing = false;
+        synced(&mut app);
         app.update();
         app.update();
         assert!(progress(&mut app).joint_ask && !box_up(&app), "a menu is open");
         app.insert_resource(State::new(crate::PlayState::Playing));
+        app.world_mut().resource_mut::<crate::lobby::LobbyScreen>().open(crate::lobby::Mode::Join);
+        app.update();
+        assert!(!box_up(&app), "the lobby screen it joined from is open");
+        app.insert_resource(crate::lobby::LobbyScreen::default());
         app.insert_resource(crate::coop_downed::DownedScreen(Some(crate::coop_downed::Downed::Waiting { seconds: 3 })));
         app.update();
         assert!(!box_up(&app), "down");
@@ -2041,7 +2058,7 @@ mod tests {
         }
         let asked = || {
             let mut app = asked_guest();
-            progress(&mut app).syncing = false;
+            synced(&mut app);
             app.update();
             assert!(box_up(&app));
             app
@@ -2080,7 +2097,7 @@ mod tests {
             return;
         }
         let mut app = asked_guest();
-        progress(&mut app).syncing = false;
+        synced(&mut app);
         app.update();
         press(&mut app, KeyCode::Enter);
         app.update();
@@ -2112,12 +2129,13 @@ mod tests {
         for yes in [true, false] {
             let mut app = asked_guest();
             app.update();
-            assert!(choices(&mut app).is_empty(), "not before this game is the host's world");
-            progress(&mut app).syncing = false;
-            app.update();
             let first = choices(&mut app);
             assert!(matches!(first[..], [(c, false)] if c != 0), "{first:?}");
             assert!(!app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.coop_joint_on, "nothing is claimed yet");
+            assert!(!box_up(&app), "the character is told while the syncing screen is up");
+            synced(&mut app);
+            app.update();
+            assert!(box_up(&app) && choices(&mut app).is_empty());
             press(&mut app, if yes { KeyCode::Digit2 } else { KeyCode::Digit3 });
             // The host lets one choice a second through.
             progress(&mut app).joint_sent_at = None;

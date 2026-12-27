@@ -20,8 +20,8 @@ filter, the choices sent to the host), `engine/nvf-play/src/lobby.rs` (the menus
   any time, also mid-session.
 - **The question [design, #10222]** is a message box like the game's own (Not now, Yes, No), so
   the keyboard, the mouse and the controller work it. It opens once the guest stands in the
-  host's world: the syncing screen is down, no menu, conversation or other box is up, and
-  the guest is not down. An answer is kept as the toggle's is. "Not now", which is framed when
+  host's world: the syncing screen is down, no menu, conversation or other box is up, the
+  lobby screen it joined from is closed, and the guest is not down. An answer is kept as the toggle's is. "Not now", which is framed when
   the box opens and is what a box closed from outside answers, decides nothing: the question
   is asked again at the next join. A load that restarts the guest's game is a new join.
   `NVF_COOP_JOINT` (test runs) answers without the box.
