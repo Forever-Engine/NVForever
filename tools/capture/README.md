@@ -855,10 +855,18 @@ Safety guards (per §10):
   and fails closed (exit `2`) if either path resolves outside `--profile-dir` or if the
   probe fails. On redirected hosts, run captures inside an isolated local account / VM
   or profile-virtualized launcher whose Known Folders resolve inside `--profile-dir`.
-- `run` allocates a unique `run-<utc>-<pid>` folder without deleting prior runs, verifies
+- `run` requires `--load-save <save>` (the capture plugin only starts jobs after a save
+  loads), validates that each job's `"name"` matches `<name>.steps.json`, tracks the
+  staging copy's own `FalloutNV.exe` via verified OS process handles (no PID-reuse race),
+  terminates via the verified handle on timeout, waits for confirmed exit before
+  restoring configs/removing `nvf_capture.dll` (preserving recovery backups without
+  destructive restoration if exit cannot be confirmed or process observation fails),
+  allocates a unique `run-<utc>-<pid>` folder without deleting prior runs, verifies
   byte-for-byte restoration of both config overrides and moved plugin/INI backups via
-  `SafeConfigBackup`, propagates nonzero game exit codes, and fails if no JSONL output
-  was produced.
+  `SafeConfigBackup`, propagates nonzero exit codes, and fails if no JSONL output was
+  produced.
+- `compare` preserves repeated probe keys as ordered value lists and fails (exit `2`)
+  when the original capture file contains zero records.
 
 ## Tests
 

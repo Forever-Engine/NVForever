@@ -29,9 +29,11 @@ from typing import Any
 STEPS_FORMAT = "fnv.capture.steps/1"
 AUTO_FORMAT = "fnv.capture.auto/1"
 DIFF_FORMAT = "fnv.capture.mod_diff/1"
+GAME_EXE = "FalloutNV.exe"
 STAGING_MARKER = ".nvf_staging_copy"
 PROBE_RE = re.compile(r"PROBE\|([^|]+)\|(.*)$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+JOB_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def _parse_console_entry(entry: str) -> tuple[float, str]:
@@ -105,21 +107,47 @@ def build_job_from_scenario(
     }
 
 
+def validate_job_file(path: Path) -> dict[str, Any]:
+    """Validate a `fnv.capture.steps/1` file and enforce `name == stem`."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        raise ValueError(f"{path}: failed to read capture job JSON: {err}") from err
+    if not isinstance(doc, dict) or doc.get("format") != STEPS_FORMAT:
+        raise ValueError(f"{path}: not a {STEPS_FORMAT} job")
+    name = doc.get("name")
+    if not isinstance(name, str) or not name or not JOB_NAME_RE.match(name):
+        raise ValueError(f"{path}: job name {name!r} must match [A-Za-z0-9_.-]+")
+    expected = f"{name}.steps.json"
+    if path.name != expected:
+        raise ValueError(
+            f"{path}: job name {name!r} does not match filename {path.name!r} "
+            f"(the capture plugin moves finished jobs by name, so the file must be named {expected})"
+        )
+    steps = doc.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise ValueError(f"{path}: capture job must contain a non-empty steps list")
+    return doc
+
+
 def build_auto_manifest(
     *,
-    load_save: str | None = None,
+    load_save: str,
     ttl_seconds: int = 600,
     menu_frames: int = 180,
     start_frames: int = 120,
     quit_frames: int = 30,
 ) -> dict[str, Any]:
     """Build a `fnv.capture.auto/1` automation manifest for `nvf_capture.dll`."""
-    menu_console = [f'load "{load_save}"'] if load_save else ["coc GSDocMitchellHouse"]
+    save = load_save.strip()
+    if not save:
+        raise ValueError("load_save must be non-empty (nvf_capture only starts jobs after a save loads)")
+    load_cmd = f'load "{save}"' if any(c.isspace() for c in save) else f"load {save}"
     return {
         "format": AUTO_FORMAT,
         "expires": int(time.time()) + ttl_seconds,
         "menu_frames": menu_frames,
-        "menu_console": menu_console,
+        "menu_console": [load_cmd],
         "start_frames": start_frames,
         "quit_frames": quit_frames,
         "quit_console": ["qqq"],
@@ -128,7 +156,7 @@ def build_auto_manifest(
 
 class SafeConfigBackup:
     """Context manager that backs up config files byte-for-byte, tracks mutations before
-    writing, verifies full restoration on exit, and surfaces any cleanup failure."""
+    writing, gates restoration on confirmed safe exit, and surfaces any cleanup failure."""
 
     def __init__(self, target_files: dict[str, Path], backup_dir: Path) -> None:
         self.target_files = target_files
@@ -136,6 +164,18 @@ class SafeConfigBackup:
         self.saved: dict[str, bytes | None] = {}
         self.staged: list[Path] = []
         self.moved: list[tuple[Path, Path, bytes]] = []
+        self.restore_allowed: bool = True
+        self.skip_restore_reason: str | None = None
+
+    def defer_restore(self, reason: str) -> None:
+        """Disable automatic destructive restoration until safe game exit is confirmed."""
+        self.restore_allowed = False
+        self.skip_restore_reason = reason
+
+    def allow_restore(self) -> None:
+        """Re-enable restoration after staging game exit has been confirmed."""
+        self.restore_allowed = True
+        self.skip_restore_reason = None
 
     def __enter__(self) -> "SafeConfigBackup":
         self.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -173,6 +213,16 @@ class SafeConfigBackup:
         dst.write_text(text, encoding="utf-8")
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if not self.restore_allowed:
+            reason = self.skip_restore_reason or "staging game exit was not confirmed"
+            msg = (
+                f"SafeConfigBackup skipped destructive restoration ({reason}); "
+                f"recovery backups preserved in {self.backup_dir}"
+            )
+            if exc is not None:
+                raise RuntimeError(msg) from exc
+            raise RuntimeError(msg)
+
         errors: list[str] = []
         for p in reversed(self.staged):
             if p.exists():
@@ -393,9 +443,336 @@ def _allocate_run_dir(out_dir: Path) -> Path:
     raise RuntimeError(f"could not allocate unique capture run directory under {out_dir}")
 
 
-def parse_probe_records(path: Path) -> dict[str, Any]:
-    """Parse either `fnv.capture.steps/1` JSONL output or `PROBE|<id>|<payload>` log lines."""
-    out: dict[str, Any] = {}
+class ProcessObservationError(RuntimeError):
+    """Raised when staging game process status cannot be reliably observed or controlled."""
+
+
+class StagingProcessHandle:
+    """Verified OS handle to a specific staging `FalloutNV.exe` instance (no PID-reuse race)."""
+
+    def __init__(self, pid: int, handle: int, kernel32: Any) -> None:
+        self.pid = pid
+        self._handle = handle
+        self._k32 = kernel32
+        self._closed = False
+
+    def is_alive(self) -> bool:
+        if self._closed:
+            return False
+        res = int(self._k32.WaitForSingleObject(self._handle, 0))
+        if res == 0:  # WAIT_OBJECT_0
+            return False
+        if res == 0x00000102:  # WAIT_TIMEOUT
+            return True
+        raise ProcessObservationError(f"WaitForSingleObject failed for PID {self.pid}: 0x{res & 0xFFFFFFFF:08X}")
+
+    def wait(self, timeout_s: float) -> bool:
+        """Wait up to `timeout_s` for exit; return True only on confirmed exit."""
+        if self._closed:
+            return True
+        ms = max(0, int(round(timeout_s * 1000.0)))
+        res = int(self._k32.WaitForSingleObject(self._handle, ms))
+        if res == 0:  # WAIT_OBJECT_0
+            return True
+        if res == 0x00000102:  # WAIT_TIMEOUT
+            return False
+        raise ProcessObservationError(f"WaitForSingleObject failed for PID {self.pid}: 0x{res & 0xFFFFFFFF:08X}")
+
+    def terminate(self) -> None:
+        """Terminate this verified handle via Win32 TerminateProcess (no PID-reuse race)."""
+        if self._closed:
+            return
+        ok = self._k32.TerminateProcess(self._handle, 1)
+        if not ok and self.is_alive():
+            import ctypes
+
+            err = ctypes.get_last_error()
+            raise ProcessObservationError(f"TerminateProcess failed for PID {self.pid}: winerr={err}")
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._k32.CloseHandle(self._handle)
+
+
+def _open_staging_game_handles(
+    game_dir: Path,
+    known_pids: set[int] | None = None,
+) -> list[StagingProcessHandle]:
+    """Open verified handles for running `FalloutNV.exe` instances from `game_dir`."""
+    if not _is_windows():
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    if not hasattr(ctypes, "WinDLL"):
+        raise ProcessObservationError("ctypes.WinDLL is unavailable on Windows")
+
+    th32cs_snapprocess = 0x00000002
+    process_terminate = 0x0001
+    process_query_limited = 0x1000
+    synchronize = 0x00100000
+    desired_access = process_query_limited | synchronize | process_terminate
+    error_no_more_files = 18
+    error_invalid_parameter = 87
+    invalid_handle = ctypes.c_void_p(-1).value
+
+    class _ProcessEntry32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_void_p),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
+    k32.Process32FirstW.restype = wintypes.BOOL
+    k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
+    k32.Process32NextW.restype = wintypes.BOOL
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    k32.TerminateProcess.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+
+    target_exe = (game_dir / GAME_EXE).resolve()
+    want_path = os.path.normcase(str(target_exe))
+    want_name = GAME_EXE.lower()
+    skip = known_pids or set()
+    snap = k32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
+    if not snap or snap == invalid_handle:
+        err = ctypes.get_last_error()
+        raise ProcessObservationError(f"CreateToolhelp32Snapshot failed: winerr={err}")
+
+    opened: list[StagingProcessHandle] = []
+    try:
+        pe = _ProcessEntry32W()
+        pe.dwSize = ctypes.sizeof(_ProcessEntry32W)
+        ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+        if not ok:
+            err = ctypes.get_last_error()
+            raise ProcessObservationError(f"Process32FirstW failed: winerr={err}")
+        while ok:
+            pid = int(pe.th32ProcessID)
+            if pe.szExeFile.lower() == want_name and pid not in skip:
+                handle = k32.OpenProcess(desired_access, False, pid)
+                if not handle:
+                    err = ctypes.get_last_error()
+                    if err != error_invalid_parameter:
+                        raise ProcessObservationError(f"OpenProcess failed for {GAME_EXE} PID {pid}: winerr={err}")
+                else:
+                    kept = False
+                    try:
+                        buf = ctypes.create_unicode_buffer(1024)
+                        size = wintypes.DWORD(len(buf))
+                        if not k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                            err = ctypes.get_last_error()
+                            exited = int(k32.WaitForSingleObject(handle, 0)) == 0
+                            if not exited:
+                                raise ProcessObservationError(
+                                    f"QueryFullProcessImageNameW failed for {GAME_EXE} PID {pid}: winerr={err}"
+                                )
+                        elif os.path.normcase(str(Path(buf.value).resolve())) == want_path:
+                            opened.append(StagingProcessHandle(pid, int(handle), k32))
+                            kept = True
+                    finally:
+                        if not kept:
+                            k32.CloseHandle(handle)
+            ok = k32.Process32NextW(snap, ctypes.byref(pe))
+            if not ok:
+                err = ctypes.get_last_error()
+                if err != error_no_more_files:
+                    raise ProcessObservationError(f"Process32NextW failed: winerr={err}")
+    except BaseException:
+        for h in opened:
+            h.close()
+        raise
+    finally:
+        k32.CloseHandle(snap)
+    return opened
+
+
+def _close_handles(handles: Any) -> None:
+    for h in handles:
+        try:
+            h.close()
+        except Exception:
+            pass
+
+
+def wait_for_staging_game(
+    proc: subprocess.Popen[Any],
+    game_dir: Path,
+    *,
+    direct_game: bool,
+    timeout: int,
+    startup_grace: float = 30.0,
+    kill_wait_s: float = 5.0,
+    poll_interval: float = 0.5,
+    clock: Any = None,
+    sleep: Any = None,
+) -> tuple[int, str | None, bool]:
+    """Wait until staging `FalloutNV.exe` exit is confirmed. Returns `(rc, err, confirmed_exit)`."""
+    clock_fn = time.monotonic if clock is None else clock
+    sleep_fn = time.sleep if sleep is None else sleep
+    start = clock_fn()
+    loader_done_at: float | None = None
+    seen_game = direct_game
+    tracked: dict[int, Any] = {}
+
+    try:
+        while True:
+            now = clock_fn()
+            elapsed = now - start
+            loader_rc = proc.poll()
+
+            # Check already-tracked verified handles first.
+            for pid in list(tracked.keys()):
+                if not tracked[pid].is_alive():
+                    tracked.pop(pid).close()
+
+            # Discover any newly spawned staging FalloutNV.exe instances.
+            for handle in _open_staging_game_handles(game_dir, known_pids=set(tracked.keys())):
+                tracked[handle.pid] = handle
+                seen_game = True
+
+            if direct_game:
+                if loader_rc is not None and not tracked:
+                    return int(loader_rc), None, True
+            else:
+                if loader_rc is not None and loader_done_at is None:
+                    loader_done_at = now
+                if seen_game and not tracked:
+                    if loader_rc is None:
+                        try:
+                            loader_rc = proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.terminate()
+                            try:
+                                loader_rc = proc.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                proc.kill()
+                                try:
+                                    loader_rc = proc.wait(timeout=5)
+                                except subprocess.TimeoutExpired:
+                                    return 1, "launcher/loader did not exit after staging game closed", False
+                    # Rescan after loader exit in case the loader spawned a replacement game instance.
+                    replacements = _open_staging_game_handles(game_dir, known_pids=set(tracked.keys()))
+                    if replacements:
+                        for handle in replacements:
+                            tracked[handle.pid] = handle
+                        continue
+                    return (int(loader_rc) if loader_rc else 0), None, True
+                if not seen_game and loader_done_at is not None and (now - loader_done_at) >= startup_grace:
+                    if loader_rc not in (None, 0):
+                        return (
+                            int(loader_rc),
+                            f"loader/launcher exited with code {loader_rc} and staging {GAME_EXE} did not start within {startup_grace:.0f}s",
+                            True,
+                        )
+                    return (
+                        1,
+                        f"staging {GAME_EXE} did not start within {startup_grace:.0f}s after loader exited",
+                        True,
+                    )
+
+            if elapsed >= timeout:
+                reported_rc = int(loader_rc) if loader_rc not in (None, 0) else 1
+                startup_incomplete = (
+                    not direct_game
+                    and not seen_game
+                    and (loader_done_at is None or (now - loader_done_at) < startup_grace)
+                )
+                term_errors: list[str] = []
+                for handle in list(tracked.values()):
+                    try:
+                        handle.terminate()
+                    except ProcessObservationError as err:
+                        term_errors.append(str(err))
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            term_errors.append("launcher/loader process did not exit after kill")
+                else:
+                    final_loader_rc = proc.poll()
+                    if final_loader_rc not in (None, 0):
+                        reported_rc = int(final_loader_rc)
+
+                still_alive = False
+                for pid in list(tracked.keys()):
+                    try:
+                        if tracked[pid].wait(kill_wait_s):
+                            tracked.pop(pid).close()
+                        else:
+                            still_alive = True
+                    except ProcessObservationError as err:
+                        term_errors.append(str(err))
+                        still_alive = True
+
+                if not still_alive and not term_errors and proc.poll() is None:
+                    still_alive = True
+
+                if not still_alive and not term_errors:
+                    try:
+                        stragglers = _open_staging_game_handles(game_dir)
+                        if stragglers:
+                            still_alive = True
+                            _close_handles(stragglers)
+                    except ProcessObservationError as err:
+                        term_errors.append(str(err))
+                        still_alive = True
+
+                if still_alive or term_errors or startup_incomplete:
+                    if term_errors:
+                        detail = "; ".join(term_errors)
+                    elif still_alive:
+                        detail = f"staging {GAME_EXE} remained alive after terminate"
+                    else:
+                        detail = f"startup observation window ({startup_grace:.0f}s) did not complete before timeout"
+                    return (
+                        reported_rc,
+                        f"timed out after {timeout}s and could not confirm {GAME_EXE} exited ({detail}); "
+                        "skipping config restore to avoid mutating files under a live process",
+                        False,
+                    )
+                return reported_rc, f"timed out after {timeout}s; confirmed staging {GAME_EXE} terminated and restored configs", True
+
+            sleep_fn(poll_interval)
+    except ProcessObservationError as err:
+        return 1, f"staging {GAME_EXE} observation failed ({err}); skipping config restore", False
+    finally:
+        _close_handles(tracked.values())
+        tracked.clear()
+
+
+def parse_probe_records(path: Path) -> dict[str, list[Any]]:
+    """Parse `fnv.capture.steps/1` JSONL or `PROBE|<id>|<payload>` lines, preserving repeated keys."""
+    out: dict[str, list[Any]] = {}
     text = ANSI_RE.sub("", path.read_text(encoding="utf-8", errors="replace"))
     for line in text.splitlines():
         s = line.strip()
@@ -408,13 +785,13 @@ def parse_probe_records(path: Path) -> dict[str, Any]:
                     key = ".".join(str(x) for x in (obj.get("label"), obj.get("field")) if x)
                     val = obj.get("value", obj.get("result", obj.get("output")))
                     if key:
-                        out[key] = val
+                        out.setdefault(key, []).append(val)
                         continue
             except json.JSONDecodeError:
                 pass
         m = PROBE_RE.search(s)
         if m:
-            out[m.group(1).strip()] = m.group(2).strip()
+            out.setdefault(m.group(1).strip(), []).append(m.group(2).strip())
     return out
 
 
@@ -443,31 +820,32 @@ def compare_probe_outputs(
     *,
     tolerance: float = 0.01,
 ) -> dict[str, Any]:
-    """Compare original-game captured records against NVForever candidate output."""
+    """Compare original-game captured records against NVForever output, preserving repeated keys."""
     orig = parse_probe_records(orig_path)
     cand = parse_probe_records(cand_path)
     rows: list[dict[str, Any]] = []
     matched = diverged = missing = 0
 
     for key in sorted(orig.keys()):
-        ov = orig[key]
+        orig_vals = orig[key]
         if key not in cand:
             missing += 1
-            rows.append({"id": key, "status": "MISSING", "orig": ov, "candidate": None})
+            rows.append({"id": key, "status": "MISSING", "orig": orig_vals, "candidate": []})
             continue
-        cv = cand[key]
-        if _values_match(ov, cv, tolerance):
+        cand_vals = cand[key]
+        if len(orig_vals) == len(cand_vals) and all(_values_match(o, c, tolerance) for o, c in zip(orig_vals, cand_vals)):
             matched += 1
-            rows.append({"id": key, "status": "MATCH", "orig": ov, "candidate": cv})
+            rows.append({"id": key, "status": "MATCH", "orig": orig_vals, "candidate": cand_vals})
         else:
             diverged += 1
-            rows.append({"id": key, "status": "DIVERGENCE", "orig": ov, "candidate": cv})
+            rows.append({"id": key, "status": "DIVERGENCE", "orig": orig_vals, "candidate": cand_vals})
 
     return {
         "format": DIFF_FORMAT,
         "tolerance": tolerance,
         "summary": {
             "total": len(orig),
+            "observations": sum(len(v) for v in orig.values()),
             "match": matched,
             "divergence": diverged,
             "missing": missing,
@@ -502,7 +880,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"ERROR: {iso_err}", file=sys.stderr)
         return 2
 
-    fnv_exe = game_dir / ("nvse_loader.exe" if args.use_nvse_loader else "FalloutNV.exe")
+    fnv_exe = game_dir / ("nvse_loader.exe" if args.use_nvse_loader else GAME_EXE)
     if not fnv_exe.is_file():
         print(f"ERROR: game executable not found: {fnv_exe}", file=sys.stderr)
         return 1
@@ -512,6 +890,23 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not args.job.is_file():
         print(f"ERROR: capture job JSON not found: {args.job}", file=sys.stderr)
         return 1
+    try:
+        validate_job_file(args.job)
+    except ValueError as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 2
+    if not args.load_save or not args.load_save.strip():
+        print("ERROR: --load-save is required because nvf_capture only starts jobs after a save loads", file=sys.stderr)
+        return 2
+    try:
+        existing_handles = _open_staging_game_handles(game_dir)
+    except ProcessObservationError as err:
+        print(f"ERROR: could not verify whether {GAME_EXE} is already running: {err}", file=sys.stderr)
+        return 2
+    if existing_handles:
+        _close_handles(existing_handles)
+        print(f"ERROR: {GAME_EXE} is already running from staging copy {game_dir}", file=sys.stderr)
+        return 2
 
     child_env, local_fnv, docs_fnv = build_isolated_child_env(profile_dir)
     try:
@@ -547,38 +942,50 @@ def cmd_run(args: argparse.Namespace) -> int:
         launch_cmd = [str(args.launcher), *list(args.launcher_arg or []), str(fnv_exe)]
     else:
         launch_cmd = [str(fnv_exe)]
+    direct_game = not args.use_nvse_loader and not args.launcher
 
     rc = 1
-    with SafeConfigBackup(targets, run_dir / "_config_backups") as bk:
-        if args.plugins_file and "plugins" in targets:
-            lines = [
-                ln.strip().lstrip("*")
-                for ln in args.plugins_file.read_text(encoding="utf-8-sig").splitlines()
-                if ln.strip() and not ln.strip().startswith("#")
-            ]
-            body = ("\r\n".join(lines) + "\r\n").encode("utf-8")
-            targets["plugins"].parent.mkdir(parents=True, exist_ok=True)
-            targets["plugins"].write_bytes(body)
-            targets["loadorder"].write_bytes(body)
+    wait_err: str | None = None
+    confirmed_exit = False
+    try:
+        with SafeConfigBackup(targets, run_dir / "_config_backups") as bk:
+            if args.plugins_file and "plugins" in targets:
+                lines = [
+                    ln.strip().lstrip("*")
+                    for ln in args.plugins_file.read_text(encoding="utf-8-sig").splitlines()
+                    if ln.strip() and not ln.strip().startswith("#")
+                ]
+                body = ("\r\n".join(lines) + "\r\n").encode("utf-8")
+                targets["plugins"].parent.mkdir(parents=True, exist_ok=True)
+                targets["plugins"].write_bytes(body)
+                targets["loadorder"].write_bytes(body)
 
-        if "prefs" in targets and bk.saved.get("prefs") is not None:
-            targets["prefs"].write_bytes(_patch_prefs_windowed(bk.saved["prefs"], args.width, args.height))
+            if "prefs" in targets and bk.saved.get("prefs") is not None:
+                targets["prefs"].write_bytes(_patch_prefs_windowed(bk.saved["prefs"], args.width, args.height))
 
-        plug_dir = game_dir / "Data" / "NVSE" / "Plugins"
-        bk.stage_copy(args.capture_dll, plug_dir / "nvf_capture.dll")
-        bk.stage_text(plug_dir / "nvf_capture.ini", f"dir={nvfcap_dir}\n")
+            plug_dir = game_dir / "Data" / "NVSE" / "Plugins"
+            bk.stage_copy(args.capture_dll, plug_dir / "nvf_capture.dll")
+            bk.stage_text(plug_dir / "nvf_capture.ini", f"dir={nvfcap_dir}\n")
 
-        proc = subprocess.Popen(launch_cmd, cwd=str(game_dir), env=child_env)
-        try:
-            rc = proc.wait(timeout=args.timeout)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            print(f"ERROR: timed out after {args.timeout}s; terminated and restored configs.", file=sys.stderr)
-            return 1
+            proc = subprocess.Popen(launch_cmd, cwd=str(game_dir), env=child_env)
+            bk.defer_restore("staging game exit has not been confirmed")
+            rc, wait_err, confirmed_exit = wait_for_staging_game(
+                proc,
+                game_dir,
+                direct_game=direct_game,
+                timeout=args.timeout,
+            )
+            if confirmed_exit:
+                bk.allow_restore()
+            elif wait_err:
+                bk.defer_restore(wait_err)
+    except RuntimeError as err:
+        print(f"ERROR: {err} (run dir: {run_dir})", file=sys.stderr)
+        return rc if rc != 0 else 1
+
+    if wait_err:
+        print(f"ERROR: {wait_err} (run dir: {run_dir})", file=sys.stderr)
+        return rc if rc != 0 else 1
 
     if rc != 0:
         print(f"ERROR: original game exited with non-zero code {rc} (run dir: {run_dir})", file=sys.stderr)
@@ -622,7 +1029,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--job", type=Path, required=True)
     p_run.add_argument("--out", type=Path, required=True, help="Strictly private directory outside git")
     p_run.add_argument("--plugins-file", type=Path, default=None)
-    p_run.add_argument("--load-save", default=None)
+    p_run.add_argument(
+        "--load-save",
+        required=True,
+        help="Save name loaded from main menu (nvf_capture only starts jobs after a save loads)",
+    )
     p_run.add_argument("--use-nvse-loader", action="store_true")
     p_run.add_argument("--width", type=int, default=1280)
     p_run.add_argument("--height", type=int, default=720)
@@ -648,6 +1059,10 @@ def main(argv: list[str] | None = None) -> int:
             scenario_id=args.scenario_id,
             screenshot_prefix=args.screenshot_prefix,
         )
+        if args.out.name.endswith(".steps.json"):
+            stem = args.out.name[: -len(".steps.json")]
+            if JOB_NAME_RE.match(stem):
+                job["name"] = stem
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8", newline="\n")
         print(f"Wrote {args.out}")
@@ -667,6 +1082,9 @@ def main(argv: list[str] | None = None) -> int:
             args.out.write_text(payload, encoding="utf-8", newline="\n")
         else:
             print(payload)
+        if diff["summary"]["total"] == 0:
+            print(f"ERROR: original probe file contained 0 records: {args.orig}", file=sys.stderr)
+            return 2
         return 0 if diff["summary"]["divergence"] == 0 and diff["summary"]["missing"] == 0 else 2
     return 2
 

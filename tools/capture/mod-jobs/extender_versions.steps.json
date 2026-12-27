@@ -1,6 +1,6 @@
 {
   "format": "fnv.capture.steps/1",
-  "name": "mod_extender_versions",
+  "name": "extender_versions",
   "title": "Original-game query-only extender plugin presence and version probes",
   "start": "Original Fallout: New Vegas 1.4.0.525 with xNVSE and installed extender plugins in GSDocMitchellHouse; query-only, no saves modified",
   "steps": [

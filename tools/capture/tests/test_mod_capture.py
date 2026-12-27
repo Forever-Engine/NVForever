@@ -23,9 +23,22 @@ class ModCaptureTests(unittest.TestCase):
         files = sorted(jobs_dir.glob("*.steps.json"))
         self.assertGreaterEqual(len(files), 2)
         for jf in files:
-            doc = json.loads(jf.read_text(encoding="utf-8"))
+            doc = mod_capture.validate_job_file(jf)
             self.assertEqual(doc["format"], mod_capture.STEPS_FORMAT)
+            self.assertEqual(f"{doc['name']}.steps.json", jf.name)
             self.assertTrue(doc["steps"])
+
+    def test_validate_job_file_rejects_name_filename_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "actual_stem.steps.json"
+            bad.write_text(
+                json.dumps({"format": mod_capture.STEPS_FORMAT, "name": "different_name", "steps": [{"frames": 10}]}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError) as ctx:
+                mod_capture.validate_job_file(bad)
+            self.assertIn("actual_stem.steps.json", str(ctx.exception))
+            self.assertIn("different_name.steps.json", str(ctx.exception))
 
     def test_build_job_from_synthetic_scenario_toml(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -53,20 +66,37 @@ class ModCaptureTests(unittest.TestCase):
             orig.write_text(
                 '{"label":"xnvse","field":"version","value":6}\n'
                 "PROBE|angles_e|0.00,-90.00\n"
-                "PROBE|missing_case|42\n",
+                "PROBE|missing_case|42\n"
+                "PROBE|repeat_key|1\n"
+                "PROBE|repeat_key|2\n",
                 encoding="utf-8",
             )
             cand.write_text(
                 "INFO PROBE|xnvse.version|6.005\n"
-                "INFO PROBE|angles_e|0.00,90.00\n",
+                "INFO PROBE|angles_e|0.00,90.00\n"
+                "INFO PROBE|repeat_key|9\n"
+                "INFO PROBE|repeat_key|2\n",
                 encoding="utf-8",
             )
             diff = mod_capture.compare_probe_outputs(orig, cand, tolerance=0.01)
-            self.assertEqual(diff["summary"], {"total": 3, "match": 1, "divergence": 1, "missing": 1})
-            by_id = {r["id"]: r["status"] for r in diff["rows"]}
-            self.assertEqual(by_id["xnvse.version"], "MATCH")
-            self.assertEqual(by_id["angles_e"], "DIVERGENCE")
-            self.assertEqual(by_id["missing_case"], "MISSING")
+            self.assertEqual(
+                diff["summary"],
+                {"total": 4, "observations": 5, "match": 1, "divergence": 2, "missing": 1},
+            )
+            by_id = {r["id"]: r for r in diff["rows"]}
+            self.assertEqual(by_id["xnvse.version"]["status"], "MATCH")
+            self.assertEqual(by_id["angles_e"]["status"], "DIVERGENCE")
+            self.assertEqual(by_id["missing_case"]["status"], "MISSING")
+            # Repeated key diverged on its earlier value even though the last value matched.
+            self.assertEqual(by_id["repeat_key"]["status"], "DIVERGENCE")
+            self.assertEqual(by_id["repeat_key"]["orig"], ["1", "2"])
+            self.assertEqual(by_id["repeat_key"]["candidate"], ["9", "2"])
+
+            # Empty original file must fail (never exit 0).
+            empty_orig = root / "empty.jsonl"
+            empty_orig.write_text("# no records here\n", encoding="utf-8")
+            rc_empty = mod_capture.main(["compare", "--orig", str(empty_orig), "--cand", str(cand)])
+            self.assertEqual(rc_empty, 2)
 
     def test_safe_config_backup_restores_byte_for_byte_even_on_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -159,6 +189,7 @@ class ModCaptureTests(unittest.TestCase):
                 "--profile-dir", str(root / "prof"),
                 "--capture-dll", str(orig),
                 "--job", str(orig),
+                "--load-save", "nvftest",
                 "--out", str(inside_run),
             ])
             self.assertEqual(rc_run, 2)
@@ -175,13 +206,16 @@ class ModCaptureTests(unittest.TestCase):
             dll = root / "nvf_capture.dll"
             dll.write_bytes(b"DLL")
             job = root / "job.steps.json"
-            job.write_text('{"format":"fnv.capture.steps/1","steps":[]}\n', encoding="utf-8")
+            job.write_text(
+                '{"format":"fnv.capture.steps/1","name":"job","steps":[{"frames":10}]}\n',
+                encoding="utf-8",
+            )
             out = root / "out"
 
             # 1. Missing .nvf_staging_copy marker is refused
             rc_no_marker = mod_capture.main([
                 "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
-                "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+                "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest", "--out", str(out),
             ])
             self.assertEqual(rc_no_marker, 2)
 
@@ -193,7 +227,7 @@ class ModCaptureTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(fake_local)}):
                 rc_real_prof = mod_capture.main([
                     "run", "--staging-game-dir", str(staging), "--profile-dir", str(real_fnv_prof),
-                    "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+                    "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest", "--out", str(out),
                 ])
                 self.assertEqual(rc_real_prof, 2)
 
@@ -207,6 +241,7 @@ class ModCaptureTests(unittest.TestCase):
             # and non-zero exit code is propagated (not masked as 0).
             captured_kwargs: dict[str, object] = {}
             fake_proc = mock.MagicMock()
+            fake_proc.poll.return_value = 7
             fake_proc.wait.return_value = 7
 
             def fake_popen(cmd: list[str], **kwargs: object) -> mock.MagicMock:
@@ -218,11 +253,13 @@ class ModCaptureTests(unittest.TestCase):
                 "LocalAppData": str((iso_prof / "AppData" / "Local").resolve()),
             }
             with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture, "_open_staging_game_handles", return_value=[]
+            ), mock.patch.object(
                 mod_capture.subprocess, "Popen", side_effect=fake_popen
             ):
                 rc_fail = mod_capture.main([
                     "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
-                    "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+                    "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest", "--out", str(out),
                 ])
             self.assertEqual(rc_fail, 7)
             self.assertTrue(sentinel.is_file(), "existing directory must never be deleted")
@@ -234,15 +271,339 @@ class ModCaptureTests(unittest.TestCase):
 
             # Exit 0 without JSONL capture output fails cleanly (never reports false success)
             fake_proc_ok = mock.MagicMock()
+            fake_proc_ok.poll.return_value = 0
             fake_proc_ok.wait.return_value = 0
             with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture, "_open_staging_game_handles", return_value=[]
+            ), mock.patch.object(
                 mod_capture.subprocess, "Popen", return_value=fake_proc_ok
             ):
                 rc_no_jsonl = mod_capture.main([
                     "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
-                    "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+                    "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest", "--out", str(out),
                 ])
             self.assertEqual(rc_no_jsonl, 1)
+
+    def test_handle_pinned_lifecycle_timeout_unconfirmed_exit_observation_error_and_nonzero_loader(self) -> None:
+        class FakeHandle:
+            def __init__(self, pid: int, alive_polls: list[bool], wait_result: bool = True) -> None:
+                self.pid = pid
+                self._alive = list(alive_polls)
+                self._wait_result = wait_result
+                self.terminated = False
+                self.closed = False
+
+            def is_alive(self) -> bool:
+                if self._alive:
+                    return self._alive.pop(0)
+                return False
+
+            def wait(self, _timeout_s: float) -> bool:
+                return self._wait_result
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def close(self) -> None:
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            staging = root / "staging_fnv"
+            staging.mkdir()
+            (staging / "nvse_loader.exe").write_bytes(b"LOADER")
+            (staging / "FalloutNV.exe").write_bytes(b"GAME")
+            (staging / mod_capture.STAGING_MARKER).write_text("staging\n", encoding="utf-8")
+            iso_prof = root / "iso_profile"
+            iso_prof.mkdir()
+            dll = root / "nvf_capture.dll"
+            dll.write_bytes(b"DLL")
+            job = root / "extender_versions.steps.json"
+            job.write_text(
+                '{"format":"fnv.capture.steps/1","name":"extender_versions","steps":[{"frames":5}]}\n',
+                encoding="utf-8",
+            )
+            out = root / "out"
+            iso_kf = {
+                "Documents": str((iso_prof / "Documents").resolve()),
+                "LocalAppData": str((iso_prof / "AppData" / "Local").resolve()),
+            }
+            staged_dll = staging / "Data" / "NVSE" / "Plugins" / "nvf_capture.dll"
+            dll_present_while_game_alive: list[bool] = []
+
+            # 1. Loader exits 0 immediately while verified handle (4242) stays alive for 2 polls, then exits.
+            h_game = FakeHandle(4242, [True, False])
+            open_calls = [0]
+
+            def fake_open_handles(_game_dir: Path, known_pids: set[int] | None = None) -> list[FakeHandle]:
+                open_calls[0] += 1
+                # Call 1 = preflight (none running); Call 2 = post-launch discovery returns h_game
+                if open_calls[0] == 2:
+                    dll_present_while_game_alive.append(staged_dll.is_file())
+                    return [h_game]
+                if known_pids and 4242 in known_pids:
+                    dll_present_while_game_alive.append(staged_dll.is_file())
+                return []
+
+            fake_loader = mock.MagicMock()
+            fake_loader.poll.return_value = 0
+            fake_loader.wait.return_value = 0
+
+            with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture, "_open_staging_game_handles", side_effect=fake_open_handles
+            ), mock.patch.object(
+                mod_capture.subprocess, "Popen", return_value=fake_loader
+            ), mock.patch.object(mod_capture.time, "sleep", return_value=None):
+                rc = mod_capture.main([
+                    "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
+                    "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest",
+                    "--use-nvse-loader", "--out", str(out),
+                ])
+            self.assertEqual(dll_present_while_game_alive, [True, True])
+            self.assertTrue(h_game.closed)
+            self.assertFalse(staged_dll.exists())
+            self.assertEqual(rc, 1)  # mocked game wrote no JSONL
+
+            # 2. Timeout where handle survives TerminateProcess -> confirmed_exit=False,
+            #    and SafeConfigBackup MUST preserve backups without restoring under live game!
+            h_stuck = FakeHandle(7777, [True, True, True], wait_result=False)
+            t = [0.0]
+
+            def fake_clock_fast() -> float:
+                t[0] += 6.0
+                return t[0]
+
+            open_seq_stuck = iter([[], [h_stuck], [], []])
+            with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture, "_open_staging_game_handles", side_effect=lambda _g, known_pids=None: next(open_seq_stuck, [])
+            ), mock.patch.object(
+                mod_capture.subprocess, "Popen", return_value=fake_loader
+            ), mock.patch.object(mod_capture.time, "monotonic", side_effect=fake_clock_fast), mock.patch.object(
+                mod_capture.time, "sleep", return_value=None
+            ):
+                rc_stuck = mod_capture.main([
+                    "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
+                    "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest",
+                    "--use-nvse-loader", "--timeout", "10", "--out", str(out),
+                ])
+            self.assertEqual(rc_stuck, 1)
+            self.assertTrue(h_stuck.terminated, "must terminate via verified handle")
+            self.assertTrue(h_stuck.closed)
+            self.assertTrue(staged_dll.is_file(), "must NOT unlink nvf_capture.dll while staging game exit is unconfirmed")
+            staged_dll.unlink()
+            (staging / "Data" / "NVSE" / "Plugins" / "nvf_capture.ini").unlink()
+
+            # 3. Failed process observation (ProcessObservationError) -> confirmed_exit=False,
+            #    NEVER treated as game exit and NEVER triggers destructive restore.
+            def fail_obs(_g: Path, known_pids: set[int] | None = None) -> list[FakeHandle]:
+                raise mod_capture.ProcessObservationError("CreateToolhelp32Snapshot failed: winerr=5")
+
+            with mock.patch.object(mod_capture, "_open_staging_game_handles", side_effect=fail_obs):
+                rc_obs, err_obs, conf_obs = mod_capture.wait_for_staging_game(
+                    fake_loader,
+                    staging,
+                    direct_game=False,
+                    timeout=10,
+                    clock=lambda: 0.0,
+                    sleep=lambda _: None,
+                )
+            self.assertEqual(rc_obs, 1)
+            self.assertFalse(conf_obs)
+            self.assertIn("observation failed", err_obs or "")
+
+            # Interrupted wait inside SafeConfigBackup must preserve files/backups without destructive restore.
+            prefs = root / "FalloutPrefs.ini"
+            prefs.write_bytes(b"bFull Screen=1\r\n")
+            with self.assertRaises(RuntimeError) as ctx_int:
+                with mod_capture.SafeConfigBackup({"prefs": prefs}, root / "bk_int") as bk:
+                    prefs.write_bytes(b"bFull Screen=0\r\n")
+                    bk.defer_restore("staging game exit has not been confirmed")
+                    raise KeyboardInterrupt("interrupted while game still running")
+            self.assertIn("skipped destructive restoration", str(ctx_int.exception))
+            self.assertEqual(prefs.read_bytes(), b"bFull Screen=0\r\n")
+            self.assertTrue((root / "bk_int" / "prefs_FalloutPrefs.ini").is_file())
+
+            # 4. Nonzero loader exit still waits bounded startup_grace window and preserves exit code.
+            fake_bad_loader = mock.MagicMock()
+            fake_bad_loader.poll.return_value = 5
+            t_grace = [0.0]
+
+            def clock_grace() -> float:
+                t_grace[0] += 10.0
+                return t_grace[0]
+
+            polls_seen = [0]
+
+            def count_polls(_g: Path, known_pids: set[int] | None = None) -> list[FakeHandle]:
+                polls_seen[0] += 1
+                return []
+
+            with mock.patch.object(mod_capture, "_open_staging_game_handles", side_effect=count_polls):
+                rc_nz, err_nz, conf_nz = mod_capture.wait_for_staging_game(
+                    fake_bad_loader,
+                    staging,
+                    direct_game=False,
+                    timeout=60,
+                    startup_grace=30.0,
+                    clock=clock_grace,
+                    sleep=lambda _: None,
+                )
+            self.assertEqual(rc_nz, 5)
+            self.assertTrue(conf_nz)
+            self.assertGreaterEqual(polls_seen[0], 4, "nonzero loader exit must observe full bounded spawn grace window")
+            self.assertIn("code 5", err_nz or "")
+
+            # 5. Overall timeout shorter than startup_grace with nonzero loader exit (code 7):
+            #    must preserve exit code 7 and return confirmed_exit=False!
+            fake_loader_7 = mock.MagicMock()
+            fake_loader_7.poll.return_value = 7
+            t_short = [0.0]
+
+            def clock_short() -> float:
+                t_short[0] += 1.0
+                return t_short[0]
+
+            with mock.patch.object(mod_capture, "_open_staging_game_handles", return_value=[]):
+                rc_short, err_short, conf_short = mod_capture.wait_for_staging_game(
+                    fake_loader_7,
+                    staging,
+                    direct_game=False,
+                    timeout=1,
+                    startup_grace=3.0,
+                    clock=clock_short,
+                    sleep=lambda _: None,
+                )
+            self.assertEqual(rc_short, 7)
+            self.assertFalse(conf_short)
+            self.assertIn("startup observation window", err_short or "")
+
+            # End-to-end cmd_run must also preserve nonzero loader exit code 7 (not overwrite
+            # with 1) when SafeConfigBackup defers restoration and keeps recovery backups intact.
+            docs_fnv = iso_prof / "Documents" / "My Games" / "FalloutNV"
+            docs_fnv.mkdir(parents=True, exist_ok=True)
+            (docs_fnv / "FalloutPrefs.ini").write_bytes(b"bFull Screen=1\r\niSize W=1920\r\niSize H=1080\r\n")
+            out_e2e = root / "out_e2e_rc7"
+            t_e2e = [0.0]
+
+            def clock_e2e() -> float:
+                t_e2e[0] += 1.0
+                return t_e2e[0]
+
+            with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture, "_open_staging_game_handles", return_value=[]
+            ), mock.patch.object(
+                mod_capture.subprocess, "Popen", return_value=fake_loader_7
+            ), mock.patch.object(mod_capture.time, "monotonic", side_effect=clock_e2e), mock.patch.object(
+                mod_capture.time, "sleep", return_value=None
+            ):
+                rc_e2e = mod_capture.main([
+                    "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
+                    "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest",
+                    "--use-nvse-loader", "--timeout", "1", "--out", str(out_e2e),
+                ])
+            self.assertEqual(rc_e2e, 7, "cmd_run must preserve nonzero loader exit code 7 on deferred restore")
+            self.assertTrue(staged_dll.is_file(), "staged DLL must remain untouched when exit is unconfirmed")
+            run_dirs = sorted(out_e2e.glob("run-*"))
+            self.assertEqual(len(run_dirs), 1)
+            self.assertTrue((run_dirs[0] / "_config_backups" / "prefs_FalloutPrefs.ini").is_file())
+            staged_dll.unlink()
+            (staging / "Data" / "NVSE" / "Plugins" / "nvf_capture.ini").unlink()
+
+            # 6. Replacement staging game spawned while waiting for loader to exit must be tracked!
+            h_first = FakeHandle(1001, [False])
+            h_repl = FakeHandle(2002, [True, False])
+            loader_polls = iter([None, None, 0, 0, 0])
+            fake_slow_loader = mock.MagicMock()
+            fake_slow_loader.poll.side_effect = lambda: next(loader_polls, 0)
+            fake_slow_loader.wait.return_value = 0
+
+            # Scan 1: discovers h_first; Scan 2: h_first exited, loader waited, post-loader rescan finds h_repl;
+            # Scan 3..: h_repl tracked until dead.
+            scan_seq = iter([[h_first], [], [h_repl], [], []])
+            with mock.patch.object(
+                mod_capture, "_open_staging_game_handles", side_effect=lambda _g, known_pids=None: next(scan_seq, [])
+            ):
+                rc_rep, err_rep, conf_rep = mod_capture.wait_for_staging_game(
+                    fake_slow_loader,
+                    staging,
+                    direct_game=False,
+                    timeout=30,
+                    clock=lambda: 0.0,
+                    sleep=lambda _: None,
+                )
+            self.assertEqual((rc_rep, err_rep, conf_rep), (0, None, True))
+            self.assertTrue(h_first.closed)
+            self.assertTrue(h_repl.closed)
+            self.assertEqual(h_repl._alive, [], "replacement handle must be polled until confirmed exit")
+
+    def test_open_staging_handles_checks_process32next_error_and_closes_on_keyboard_interrupt(self) -> None:
+        import ctypes
+
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "staging"
+            staging.mkdir()
+            target_exe = (staging / mod_capture.GAME_EXE).resolve()
+            closed_handles: list[int] = []
+            last_err = [0]
+
+            class FakeK32:
+                def __init__(self, fail_next_err: int = 18, interrupt_on_second: bool = False) -> None:
+                    self.fail_next_err = fail_next_err
+                    self.interrupt_on_second = interrupt_on_second
+                    self.step = 0
+                    self.CreateToolhelp32Snapshot = mock.MagicMock(return_value=900)
+                    self.Process32FirstW = mock.MagicMock(side_effect=self._first)
+                    self.Process32NextW = mock.MagicMock(side_effect=self._next)
+                    self.OpenProcess = mock.MagicMock(side_effect=[101, 102])
+                    self.QueryFullProcessImageNameW = mock.MagicMock(side_effect=self._query)
+                    self.WaitForSingleObject = mock.MagicMock(return_value=0x102)
+                    self.TerminateProcess = mock.MagicMock(return_value=1)
+                    self.CloseHandle = mock.MagicMock(side_effect=lambda h: closed_handles.append(int(h)))
+
+                def _first(self, _snap: object, pe_ref: object) -> int:
+                    pe = pe_ref._obj
+                    pe.th32ProcessID = 111
+                    pe.szExeFile = mod_capture.GAME_EXE
+                    return 1
+
+                def _next(self, _snap: object, pe_ref: object) -> int:
+                    self.step += 1
+                    if self.interrupt_on_second and self.step == 1:
+                        pe = pe_ref._obj
+                        pe.th32ProcessID = 222
+                        pe.szExeFile = mod_capture.GAME_EXE
+                        return 1
+                    last_err[0] = self.fail_next_err
+                    return 0
+
+                def _query(self, handle: int, _flags: int, buf: object, _size_ref: object) -> int:
+                    if self.interrupt_on_second and int(handle) == 102:
+                        raise KeyboardInterrupt("simulated interrupt during enumeration")
+                    buf.value = str(target_exe)
+                    return 1
+
+            # Case A: Process32NextW returns False with ERROR_ACCESS_DENIED (5) -> must raise ProcessObservationError
+            closed_handles.clear()
+            fk_err = FakeK32(fail_next_err=5)
+            with mock.patch.object(mod_capture, "_is_windows", return_value=True), mock.patch.object(
+                ctypes, "WinDLL", create=True, return_value=fk_err
+            ), mock.patch.object(ctypes, "get_last_error", create=True, side_effect=lambda: last_err[0]):
+                with self.assertRaises(mod_capture.ProcessObservationError) as ctx:
+                    mod_capture._open_staging_game_handles(staging)
+                self.assertIn("Process32NextW failed: winerr=5", str(ctx.exception))
+            self.assertIn(101, closed_handles, "accumulated handle must be closed on Process32NextW error")
+            self.assertIn(900, closed_handles, "snapshot handle must be closed")
+
+            # Case B: KeyboardInterrupt mid-verification must close BOTH current raw handle (102),
+            #         already-accumulated handle (101), and snapshot (900).
+            closed_handles.clear()
+            fk_int = FakeK32(fail_next_err=18, interrupt_on_second=True)
+            with mock.patch.object(mod_capture, "_is_windows", return_value=True), mock.patch.object(
+                ctypes, "WinDLL", create=True, return_value=fk_int
+            ), mock.patch.object(ctypes, "get_last_error", create=True, side_effect=lambda: last_err[0]):
+                with self.assertRaises(KeyboardInterrupt):
+                    mod_capture._open_staging_game_handles(staging)
+            self.assertEqual(sorted(closed_handles), [101, 102, 900])
 
     def test_windows_known_folder_redirection_fails_closed_before_launch(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -258,7 +619,10 @@ class ModCaptureTests(unittest.TestCase):
             dll = root / "nvf_capture.dll"
             dll.write_bytes(b"DLL")
             job = root / "job.steps.json"
-            job.write_text('{"format":"fnv.capture.steps/1","steps":[]}\n', encoding="utf-8")
+            job.write_text(
+                '{"format":"fnv.capture.steps/1","name":"job","steps":[{"frames":10}]}\n',
+                encoding="utf-8",
+            )
             plugins_txt = root / "plugins.txt"
             plugins_txt.write_text("FalloutNV.esm\n", encoding="utf-8")
             out = root / "out"
@@ -270,7 +634,7 @@ class ModCaptureTests(unittest.TestCase):
             child_env, _, _ = mod_capture.build_isolated_child_env(iso_prof)
             with mock.patch.object(mod_capture, "_is_windows", return_value=True), mock.patch.object(
                 mod_capture, "_probe_windows_known_folders", return_value=redirected_kf
-            ):
+            ), mock.patch.object(mod_capture, "_open_staging_game_handles", return_value=[]):
                 with self.assertRaises(RuntimeError) as ctx:
                     mod_capture.verify_isolated_known_folders(iso_prof, child_env)
                 self.assertIn("Documents", str(ctx.exception))
@@ -284,6 +648,7 @@ class ModCaptureTests(unittest.TestCase):
                         "--capture-dll", str(dll),
                         "--job", str(job),
                         "--plugins-file", str(plugins_txt),
+                        "--load-save", "nvftest",
                         "--out", str(out),
                     ])
                 self.assertEqual(rc, 2)
@@ -305,6 +670,13 @@ class ModCaptureTests(unittest.TestCase):
         p = mod_capture.build_parser()
         a_job = p.parse_args(["job", "--scenario", "s.toml", "--id", "mod1", "-o", "out.steps.json"])
         self.assertEqual((a_job.cmd, a_job.scenario_id), ("job", "mod1"))
+        # --load-save is required on run (capture plugin starts jobs only after a save loads).
+        with self.assertRaises(SystemExit) as missing_save:
+            p.parse_args([
+                "run", "--staging-game-dir", "stage", "--profile-dir", "prof",
+                "--capture-dll", "nvf_capture.dll", "--job", "j.steps.json", "--out", "out",
+            ])
+        self.assertEqual(missing_save.exception.code, 2)
         a_run = p.parse_args([
             "run", "--staging-game-dir", "stage", "--profile-dir", "prof",
             "--capture-dll", "nvf_capture.dll", "--job", "j.steps.json", "--out", "out",

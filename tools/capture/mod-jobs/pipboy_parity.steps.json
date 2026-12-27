@@ -1,6 +1,6 @@
 {
   "format": "fnv.capture.steps/1",
-  "name": "mod_pipboy_parity",
+  "name": "pipboy_parity",
   "title": "Original-game Pip-Boy STATS, ITEMS and DATA reference frame capture recipe",
   "start": "Original Fallout: New Vegas 1.4.0.525 with xNVSE, SUP NVSE and nvf_capture.dll on an unlocked desktop; outputs written privately outside the repository",
   "steps": [
