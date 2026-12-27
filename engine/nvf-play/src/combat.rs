@@ -7364,6 +7364,24 @@ fn aimed_blow<T>(real_time: bool, lands: bool, trace: impl FnOnce() -> Option<T>
     Some(if lands { vec![hit] } else { Vec::new() })
 }
 
+/// The one actor an ordinary melee swing strikes (#10187): the candidate whose
+/// direction from the eye is nearest the look direction, ties broken by distance.
+/// `swing_reaching` returns every actor in reach; the original struck one [observed:
+/// #10187]. A V.A.T.S. blow already landed on its one mark and does not come here.
+fn swing_strike_one(hits: &[(ActorId, WorldHit)], eye: V3, look: V3) -> Vec<(ActorId, WorldHit)> {
+    let mut best: Option<(f32, f32, (ActorId, WorldHit))> = None;
+    for h in hits {
+        let to = vec::sub(h.1.point, eye);
+        let len = vec::len(to);
+        let alignment = if len < 1e-3 { 1.0 } else { vec::dot(vec::scale(to, 1.0 / len), look).clamp(-1.0, 1.0) };
+        let worse = best.as_ref().is_none_or(|b| alignment > b.0 || (alignment == b.0 && -len > b.1));
+        if worse {
+            best = Some((alignment, -len, (h.0, h.1.clone())));
+        }
+    }
+    best.map(|b| vec![b.2]).unwrap_or_default()
+}
+
 /// Melee and unarmed attacks (see the module notes).
 #[allow(clippy::too_many_arguments)]
 fn melee(
@@ -7540,6 +7558,7 @@ fn melee(
             info!("combat: vats special attack: the blow's damage times {:.2}{}", s.dam_mult, s.effect.map_or_else(String::new, |e| format!(", effect {e}")));
         }
         let power_mult = power_mult * vats_special.map_or(1.0, |s| s.dam_mult);
+        let aimed;
         let hits = {
             // A blow's rays (VATS mode's straight one, the fan, the reach across the ground
             // and the look ahead for an impact) stop on the Transparent layer (#2340).
@@ -7566,6 +7585,7 @@ fn melee(
             if let Some(v) = vats.as_deref_mut().filter(|v| v.rt_weapon_matches(id)) {
                 v.rt_blow_out(straight.is_some());
             }
+            aimed = straight.is_some();
             if let Some(hits) = straight {
                 hits
             } else {
@@ -7586,6 +7606,17 @@ fn melee(
                 }
                 hits
             }
+        };
+        // An ordinary melee swing strikes one actor, not every candidate `swing_reaching`
+        // returns (#10187): the original's 18 standing lead-pipe attacks against two
+        // restrained actors produced one OnHit and one health loss each, and aiming
+        // between them selected one actor even after swapping sides [observed: #10187].
+        // The candidate whose direction from the eye is nearest the look direction wins,
+        // ties broken by distance; a V.A.T.S. blow already landed on its one mark.
+        let hits = if !aimed && hits.len() > 1 {
+            swing_strike_one(&hits, eye, player.look_dir())
+        } else {
+            hits
         };
         // A blow that lands wears the weapon, once however many it strikes (§17); the
         // blow itself is dealt at the condition the weapon had.
@@ -10007,6 +10038,32 @@ fn sound_edid(sfx: Option<&Sfx>, sound: FormId) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// #10187: an ordinary melee swing strikes one actor, the one nearest the look
+    /// direction, not every candidate `swing_reaching` returns. A centered swing picks
+    /// the actor straight ahead; an aimed swing picks the one it leans toward even when
+    /// the other is nearer.
+    #[test]
+    fn a_melee_swing_strikes_the_one_actor_it_aims_at() {
+        use super::{swing_strike_one, ActorId, WorldHit};
+        let eye = [0.0, 0.0, 60.0];
+        let hit = |actor: ActorId, point: [f32; 3]| (actor, WorldHit { point, normal: [0.0, 0.0, 1.0], distance: 1.0, actor: Some(actor), part: None, object: None, small_transparent: false, material: None });
+        let ahead = hit(1, [50.0, 0.0, 60.0]);
+        let off = hit(2, [40.0, 40.0, 60.0]);
+        // Centered: both in reach, the one straight ahead (alignment 1) wins over the
+        // diagonal one (alignment ~0.707), even though the diagonal is nearer.
+        let centered = swing_strike_one(&[off.clone(), ahead.clone()], eye, [1.0, 0.0, 0.0]);
+        assert_eq!(centered.len(), 1);
+        assert_eq!(centered[0].0, 1, "the actor straight ahead is struck");
+        // Aimed between them: leaning toward the diagonal one picks it.
+        let aimed = swing_strike_one(&[off.clone(), ahead.clone()], eye, vec::normalize([1.0, 1.0, 0.0]));
+        assert_eq!(aimed.len(), 1);
+        assert_eq!(aimed[0].0, 2, "the aimed actor is struck");
+        // A single candidate is returned as it is.
+        let one = swing_strike_one(&[ahead.clone()], eye, [1.0, 0.0, 0.0]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].0, 1);
+    }
+
     /// #10123: the Agility a weapon was equipped at holds until another is, or the same one
     /// again; one that cannot be read is 5 and is asked for again.
     #[test]
