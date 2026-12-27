@@ -578,22 +578,25 @@ RemoveAllItemsShowOff.
   function]: its pictures and texts copy the box's `x` and `y` inside a box with `locus` on,
   so on screen the box's place counts twice. That is the layout's rule, not an error.
 
-## Player statistics, skill books and the quest journal
+## 13. Player statistics, skill books and the quest journal
 
 [documented: GECK wiki event pages linked below, public behavior documentation
 only, no extender source or binaries consulted] Register with SetEventHandler or
 SetEventHandlerAlt.
 
 - [ShowOff:OnPCMiscStatChange](https://geckwiki.com/index.php?title=ShowOff%3AOnPCMiscStatChange)
+  `begin Function { int iStatCode, int iModVal, int iNewVal }`
   (1.50) runs on the player after a vanilla counter changes. Integer arguments
   are the stat code, signed change and new value, in order. Extra stats are separate.
   [design] Compare integer totals before and after, including discovered markers,
   so fractional progress only reports a change when the whole counter changes.
 - [ShowOff:OnReadBook](https://geckwiki.com/index.php?title=ShowOff%3AOnReadBook)
+  `begin Function { rBaseBook }`
   (1.60) runs on the player after reading and before the UI notice. Its sole
   argument is the base book. [design] Use the successful skill-book read in
   skill-books.md. Picking up a book or viewing BookMenu alone does not read it.
 - [ShowOff:OnQuestAdded](https://geckwiki.com/index.php?title=ShowOff%3AOnQuestAdded)
+  `begin Function { ref rQuest }`
   (1.50) supplies the quest when it first appears in the journal or the added
   notice appears. [design] No caller (None, 0). Use the journal rule in
   quest-messages.md section 5, a named quest with a displayed or completed

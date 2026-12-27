@@ -351,6 +351,8 @@ arguments are a faction and signed integer delta. The result cannot fall below z
 at -1 gained two ranks and read back 1, contrary to the wiki's no-effect claim.
 After AddToFaction at 0, adding three yielded 3. No extender implementation consulted.
 
+[design] A nonmember at -1 stays outside the faction for a zero or negative delta.
+
 [design] Add to the effective rank, including a negative rank, and cap at 127 to
 fit signed rank storage. Save the change on the actor reference like AddToFaction.
 The capture does not establish overflow behavior or propagation to shared bases.

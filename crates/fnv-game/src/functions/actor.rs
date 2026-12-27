@@ -1023,7 +1023,11 @@ fn mod_faction_rank(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> 
         return none();
     }
     let old = faction_rank(g, r, f);
-    let rank = old.saturating_add(delta).clamp(0, i32::from(i8::MAX));
+    let updated = old.saturating_add(delta);
+    if old < 0 && updated < 0 {
+        return none();
+    }
+    let rank = updated.clamp(0, i32::from(i8::MAX));
     if rank != old {
         g.extra.entry(r).or_default().factions.insert(f, rank as i8);
         forget_factions(g, r);

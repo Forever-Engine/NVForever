@@ -355,6 +355,17 @@ fn race_and_class_functions_answer_as_conditions() {
 }
 
 #[test]
+fn mod_faction_rank_nonpositive_delta_does_not_join() {
+    let f = fixture();
+    for delta in [0, -1] {
+        let mut g = game(&f);
+        run(&mut g, &format!("MemberBRef.ModFactionRank FirstFaction {delta}"));
+        assert_eq!(n(&mut g, "MemberBRef.GetFactionRank FirstFaction"), -1.0);
+        assert_eq!(n(&mut g, "MemberBRef.GetInFaction FirstFaction"), 0.0);
+    }
+}
+
+#[test]
 fn mod_faction_rank_uses_effective_signed_rank_and_persists_per_reference() {
     let f = fixture();
     let mut g = game(&f);
