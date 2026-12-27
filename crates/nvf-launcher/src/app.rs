@@ -10748,8 +10748,8 @@ mod tests {
         assert_eq!(bench_scenes_line(false), "The 8 New Vegas scenes.");
         assert!(!bench_scenes_line(false).contains("Tale of Two") && !bench_scenes_line(false).contains("TTW"));
         assert_eq!(bench_scenes_line(true), "The 8 New Vegas scenes, then the 3 Tale of Two Wastelands scenes: two runs, one after the other.");
-        let main = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/main.rs")).unwrap();
-        let size = main.split_once("\n    size: String,").and_then(|(before, _)| before.lines().last()).and_then(|l| l.split('"').nth(1)).unwrap();
+        let cli = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-cli/src/lib.rs")).unwrap().replace("\r\n", "\n");
+        let size = cli.split_once("\n    pub size: String,").and_then(|(before, _)| before.lines().last()).and_then(|l| l.split('"').nth(1)).unwrap();
         assert!(size.contains('x') && BENCH_FIXED.contains(&size.replace('x', "×")), "{size}");
         assert!(BENCH_TIME.contains("{n}"));
         // The Quality choice names the game's own row, where it is, and the files the engine reads.
