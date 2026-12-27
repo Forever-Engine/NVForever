@@ -1372,11 +1372,15 @@ mod tests {
         }
     }
 
+    /// A travel sent, its screen up.
+    fn trip() -> Trip {
+        Trip { travel: Travel { world: None, interior: None, feet: [0.0; 3], heading_deg: 0.0, pitch_deg: None }, sent: true, frames: 0, started: 0.0, ready: None, black: false, told: 0.0 }
+    }
+
     /// The screens that only take the player elsewhere, behind which the Pip-Boy radio plays
     /// on: a travel's, its wait for a press too; not the start's nor a cover's (#8039).
     #[test]
     fn only_a_travels_screen_moves_the_player() {
-        let trip = || Trip { travel: Travel { world: None, interior: None, feet: [0.0; 3], heading_deg: 0.0, pitch_deg: None }, sent: true, frames: 0, started: 0.0, ready: None, black: false, told: 0.0 };
         assert!(!Loading::default().moves_player(), "no screen");
         assert!(Loading { trip: Some(trip()), ..default() }.moves_player());
         assert!(Loading { waiting_click: true, clicked_after_travel: true, ..default() }.moves_player());
