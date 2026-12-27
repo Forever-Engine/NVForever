@@ -141,7 +141,7 @@ pub const MOBILE_SECTIONS: &[Section] = &[
 /// The rows the NVF Features tab may hold: only what the owner named there [design: owner
 /// 2026-11-15]. Adding a key needs the owner's word; a bigger gameplay change is offered to
 /// the owner for this tab, never moved here unasked (docs/design/settings-page.md).
-pub const NVF_FEATURES_KEYS: [&str; 32] = [
+pub const NVF_FEATURES_KEYS: [&str; 33] = [
     "advanced-movement",
     "movement-weight",
     "movement-inertia",
@@ -181,6 +181,7 @@ pub const NVF_FEATURES_KEYS: [&str; 32] = [
     "quick-loot-weight",
     "quick-loot-value",
     "quick-loot-value-per-weight",
+    "quick-loot-item-card",
 ];
 
 /// Every named row's tab and category, in the order the page shows them [design: the
@@ -397,7 +398,7 @@ pub const SECTIONS: &[Section] = &[
     section(NVF_FEATURES_TAB, Some("Visual Only"), &["weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement"]),
     section(NVF_FEATURES_TAB, Some("World Interaction"), &["grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition"]),
     // The Quick Loot menu (docs/design/quick-loot.md) [design, #2933].
-    section(NVF_FEATURES_TAB, Some("Quick Loot"), &["quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]),
+    section(NVF_FEATURES_TAB, Some("Quick Loot"), &["quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight", "quick-loot-item-card"]),
     // The Tweaks tab (#1892), placed ahead of it: Stewie's Tweaks' groups, each in its
     // categories (docs/design/settings-tweaks-layout.md) [design: owner 2026-11-15].
     // Tweaks > Gameplay.
@@ -1235,6 +1236,7 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("quick-loot-weight", "quick-loot", "Needs Quick Loot."),
     ("quick-loot-value", "quick-loot", "Needs Quick Loot."),
     ("quick-loot-value-per-weight", "quick-loot", "Needs Quick Loot."),
+    ("quick-loot-item-card", "quick-loot", "Needs Quick Loot."),
     // The door transition applies only with Seamless doors on (#8227).
     ("seamless-door-transition", "seamless-doors", "Needs Seamless doors."),
     ("aim-slowdown", "aim-assist", "Needs Aim Assist."),

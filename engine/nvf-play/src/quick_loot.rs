@@ -64,6 +64,7 @@ static ON: AtomicBool = AtomicBool::new(false);
 static WEIGHT: AtomicBool = AtomicBool::new(false);
 static VALUE: AtomicBool = AtomicBool::new(false);
 static PER_WEIGHT: AtomicBool = AtomicBool::new(false);
+static ITEM_CARD: AtomicBool = AtomicBool::new(false);
 /// The backing's darkness (the Background Opacity row, 0 to 1), the bits of an `f32`: 0.7 by
 /// default, the darkness chosen after the first build [design, #2933: third
 /// look].
@@ -197,6 +198,9 @@ pub struct Shown {
     /// The target's OnActivate block, which passes the activation on, has yet to run for
     /// this showing: the first take runs it ([`take_allowed`], #9700).
     block: bool,
+    /// Pip-Boy stats and effects for the currently selected row (populated when
+    /// `quick-loot-item-card` is enabled).
+    selected_info: Option<crate::pipboy::items::Info>,
 }
 
 impl Shown {
@@ -228,6 +232,58 @@ pub struct QuickLoot {
     closed_on: Option<u32>,
 }
 
+/// Pip-Boy-style details for the selected Quick Loot item (when `quick-loot-item-card` is on).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemDetails {
+    /// Compact stat pairs (`("DAM", "18")`, `("DPS", "45")`, `("STR", "3")`, `("", "20ga (2/30)")`).
+    pub stats: Vec<(String, String)>,
+    /// Condition 0..1 of a weapon or armour, drawn as a compact CND bar.
+    pub condition: Option<f32>,
+    /// Formatted effects text ("HP +66 (3x22s), H2O +10").
+    pub effects: Option<String>,
+    /// Omit the "EFFECTS" heading for ammo effects.
+    pub ammo_effects: bool,
+}
+
+impl ItemDetails {
+    /// Build compact Quick Loot item details from Pip-Boy `Info`. Returns `None` when the
+    /// item has no stats, condition, or effects worth showing.
+    pub fn from_info(info: &crate::pipboy::items::Info, columns: Columns) -> Option<ItemDetails> {
+        let mut stats = Vec::new();
+        if let Some((_, label, ref val)) = info.first {
+            stats.push((label.to_string(), val.clone()));
+        }
+        if let Some(ref dps) = info.dps {
+            stats.push((tr("DPS").to_string(), dps.clone()));
+        }
+        if let Some(str_req) = info.strength {
+            stats.push((tr("STR").to_string(), str_req.to_string()));
+        }
+        if let Some(ref beside) = info.beside {
+            if !beside.trim().is_empty() {
+                stats.push((String::new(), beside.clone()));
+            }
+        }
+        if !columns.weight && !columns.value && !columns.per_weight {
+            if let Some(ref w) = info.weight {
+                if !w.is_empty() && w != "--" {
+                    stats.push((tr(WG).to_string(), w.clone()));
+                }
+            }
+            if let Some(ref v) = info.value {
+                if !v.is_empty() && v != "--" {
+                    stats.push((tr(VAL).to_string(), v.clone()));
+                }
+            }
+        }
+        let effects = info.effects.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        if stats.is_empty() && info.condition.is_none() && effects.is_none() {
+            return None;
+        }
+        Some(ItemDetails { stats, condition: info.condition, effects, ammo_effects: info.ammo_effects })
+    }
+}
+
 /// The rows' words: what [`layout`] lays out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
@@ -241,6 +297,8 @@ pub struct Spec {
     /// The keys' lines ("E) Take").
     pub prompts: Vec<String>,
     pub crime: bool,
+    /// Pip-Boy stats and effects for the selected row, when `quick-loot-item-card` is on.
+    pub details: Option<ItemDetails>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -303,6 +361,7 @@ impl Spec {
             prompts.push(format!("{} {}", key(Control::ReadyItem), if steal { tr(STEAL_ALL) } else { crate::pipboy::labels::label("sTakeAll", tr(TAKE_ALL)) }));
         }
         prompts.push(format!("{} {}", key(Control::Rest), search_word()));
+        let details = s.selected_info.as_ref().and_then(|info| ItemDetails::from_info(info, columns));
         Spec {
             title: s.title.clone(),
             position: if rows.is_empty() { "0/0".into() } else { format!("{}/{}", sel + 1, rows.len()) },
@@ -312,6 +371,7 @@ impl Spec {
             columns,
             prompts,
             crime: steal,
+            details,
         }
     }
 }
@@ -675,6 +735,100 @@ pub fn layout_on(spec: &Spec, fonts: &Fonts, max_w: f32, px: f32) -> Laid {
     if spec.more_down {
         bars.push(more(y - GAP_Y / 2.0));
     }
+    if let Some(details) = &spec.details {
+        const STAT_LABEL_GAP: f32 = 8.0;
+        const STAT_PAIR_GAP: f32 = 24.0;
+        const CND_BAR_W: f32 = 64.0;
+        const CND_BAR_H: f32 = 12.0;
+        const MAX_EFFECT_LINES: usize = 4;
+
+        bars.push(Bar { rect: Rect::new(pad_x, y, w - pad_x, y + rule_h), ink: Ink::Dim });
+        y += rule_h + half_gap;
+
+        let mut cx = x0;
+        let mut any_on_line = false;
+        for (lbl, val) in &details.stats {
+            let lw = if lbl.is_empty() { 0.0 } else { width(Which::Head, lbl) + STAT_LABEL_GAP };
+            let vw = width(Which::Small, val);
+            let pw = lw + vw;
+            if any_on_line && cx + pw > x1 {
+                y += line_h;
+                cx = x0;
+                any_on_line = false;
+            }
+            if !any_on_line {
+                line(y);
+            }
+            if !lbl.is_empty() {
+                piece(lbl.clone(), Which::Head, cx, centred(&fonts.head, y), Ink::Head);
+                cx += lw;
+            }
+            let fit_val = crate::pause::fit_text(|t| width(Which::Small, t), val, (x1 - cx).max(0.0));
+            let fvw = width(Which::Small, &fit_val);
+            piece(fit_val, Which::Small, cx, centred(&fonts.small, y), Ink::Hud);
+            cx += fvw + STAT_PAIR_GAP;
+            any_on_line = true;
+        }
+        if let Some(cond) = details.condition {
+            let cnd_lbl = tr("CND");
+            let lw = width(Which::Head, cnd_lbl) + STAT_LABEL_GAP;
+            let pw = lw + CND_BAR_W;
+            if any_on_line && cx + pw > x1 {
+                y += line_h;
+                cx = x0;
+                any_on_line = false;
+            }
+            if !any_on_line {
+                line(y);
+            }
+            piece(cnd_lbl.to_string(), Which::Head, cx, centred(&fonts.head, y), Ink::Head);
+            let bx = on_pixel(cx + lw);
+            let by = on_pixel(y + (line_h - CND_BAR_H) / 2.0);
+            let bw = snap(CND_BAR_W.min((x1 - bx).max(8.0)));
+            let bh = snap(CND_BAR_H);
+            bars.push(Bar { rect: Rect::new(bx, by, bx + bw, by + bh), ink: Ink::Dim });
+            let fill = bw * cond.clamp(0.0, 1.0);
+            if fill > 0.5 {
+                bars.push(Bar { rect: Rect::new(bx, by, bx + fill, by + bh), ink: Ink::Hud });
+            }
+            any_on_line = true;
+        }
+        if any_on_line {
+            y += line_h;
+        }
+
+        if let Some(eff) = &details.effects {
+            let eff_head = (!details.ammo_effects).then(|| tr("EFFECTS"));
+            let head_w = eff_head.map_or(0.0, |h| width(Which::Head, h) + 12.0);
+            let inline = x1 - x0 - head_w >= 160.0;
+            let eff_x = if inline { x0 + head_w } else { x0 };
+            let eff_w = (x1 - eff_x).max(40.0);
+            if let Some(h) = eff_head {
+                line(y);
+                piece(h.to_string(), Which::Head, x0, centred(&fonts.head, y), Ink::Head);
+                if !inline {
+                    y += line_h;
+                }
+            }
+            let wrapped = face(fonts, Which::Small).font.lines(eff.trim(), Some(eff_w));
+            let truncated = wrapped.len() > MAX_EFFECT_LINES;
+            for (li, raw_line) in wrapped.into_iter().take(MAX_EFFECT_LINES).enumerate() {
+                if li > 0 || !inline || eff_head.is_none() {
+                    line(y);
+                }
+                let mut text = raw_line.text().to_string();
+                if truncated && li + 1 == MAX_EFFECT_LINES {
+                    text = crate::pause::fit_text(|t| width(Which::Small, &format!("{t}...")), &text, eff_w);
+                    text.push_str("...");
+                } else {
+                    text = crate::pause::fit_text(|t| width(Which::Small, t), &text, eff_w);
+                }
+                piece(text, Which::Small, eff_x, centred(&fonts.small, y), Ink::Hud);
+                y += line_h;
+            }
+        }
+        y += half_gap;
+    }
     let box_h = y + frame;
     // The frame: the backing, top and bottom lines with ticks down and up at their ends.
     let mut frame_bars = vec![
@@ -814,7 +968,7 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
     // Read with the world attached, as `wanted` was (`script::with_world`).
     let block = kind != Kind::Pocket && crate::script::with_world(rt, sim, |rt| on_activate_block(id, &rt.game));
     match opened {
-        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block }),
+        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block, selected_info: None }),
         Err(e) => {
             warn!("quick loot: 0x{:08X} {}: cannot be listed: {e}", t.form_id, t.name);
             None
@@ -860,6 +1014,30 @@ type Out<'w> = (
     MessageWriter<'w, RefChanged>,
     MessageWriter<'w, crate::ui_sounds::UiSound>,
 );
+
+type CardReads<'w, 's> = (
+    Option<Res<'w, crate::combat::Combat>>,
+    Option<Res<'w, crate::PlayWorld>>,
+    Local<'s, Option<crate::pipboy::stats::read::Forms>>,
+);
+
+fn update_selected_info(
+    s: &mut Shown,
+    combat: Option<&crate::combat::Combat>,
+    sim: &mut SimState,
+    forms: Option<&mut crate::pipboy::stats::read::Forms>,
+    script: Option<&mut crate::script::ScriptState>,
+) {
+    if !ITEM_CARD.load(Ordering::Relaxed) {
+        s.selected_info = None;
+        return;
+    }
+    let Some(row) = s.rows().get(s.selected()).cloned() else {
+        s.selected_info = None;
+        return;
+    };
+    s.selected_info = Some(crate::pipboy::items::info_of(&row, combat, sim, forms, script));
+}
 
 /// Whether a scripted HUD quick-loot mod is actively showing its own overlay [design].
 ///
@@ -912,9 +1090,13 @@ pub(crate) fn follow(
     mut ql: ResMut<QuickLoot>,
     mut sim: ResMut<SimState>,
     script: Option<ResMut<crate::script::ScriptState>>,
+    (combat, play, mut forms): CardReads,
     (wheel, vats, creator, driven, kill_cam, locks, hud_hidden): Overlays,
     (mut taken, mut stolen, mut changed, mut sounds): Out,
 ) {
+    if ITEM_CARD.load(Ordering::Relaxed) && forms.is_none() {
+        *forms = play.as_ref().map(|p| crate::pipboy::stats::read::Forms::new(p.lo, p.schema));
+    }
     let mut script = script;
     let rest_binding = input.bindings.get(Control::Rest);
     let rest_blocked = input.blocked.as_deref().is_some_and(|b| {
@@ -945,11 +1127,12 @@ pub(crate) fn follow(
     let same = matches!((t, ql.shown.as_ref()), (Some(t), Some(s)) if s.target == t.form_id && s.crime == t.crime && kind_of(&t.action, s.kind == Kind::Container) == Some(s.kind));
     if !same {
         let container = t.is_some_and(|t| sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)).is_some_and(|b| matches!(b.data, BaseData::Container(_))));
-        let opened = match (t, script.as_mut().and_then(|s| s.rt.as_mut())) {
+        let mut opened = match (t, script.as_mut().and_then(|s| s.rt.as_mut())) {
             (Some(t), Some(rt)) => crate::script::with_world(rt, &mut sim, |rt| wanted(t, container, &mut rt.game)).and_then(|kind| open(t, kind, &mut sim, rt)),
             _ => None,
         };
-        if let Some(s) = &opened {
+        if let Some(s) = opened.as_mut() {
+            update_selected_info(s, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
             info!("quick loot: shown on 0x{:08X} \"{}\" ({:?}{}, {} rows)", s.target, s.title, s.kind, if s.crime { ", theft" } else { "" }, s.rows().len());
         } else if let Some(s) = &ql.shown {
             info!("quick loot: hidden (was on 0x{:08X} \"{}\")", s.target, s.title);
@@ -967,12 +1150,14 @@ pub(crate) fn follow(
     if !same {
         return;
     }
+    let mut info_dirty = ITEM_CARD.load(Ordering::Relaxed) != s.selected_info.is_some() && !s.rows().is_empty();
     s.since_read += time.delta_secs();
     if s.since_read >= REREAD {
         s.since_read = 0.0;
         if let Err(e) = s.model.refresh(&mut sim.world) {
             warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
         }
+        info_dirty = true;
     }
     // The wheel moves the selection, up moving it up; with a controller the D-pad's up and
     // down (Hotkey 1, Hotkey 3) do (#5904).
@@ -982,9 +1167,14 @@ pub(crate) fn follow(
     if notches != 0.0 && !input.suppressed() {
         let steps = if notches > 0.0 { -1 } else { 1 };
         s.model.apply(&mut sim.world, Command::Scroll(steps));
+        info_dirty = true;
     } else if let Some(steps) = pad_step {
         s.model.apply(&mut sim.world, Command::Scroll(steps));
+        info_dirty = true;
         info!("quick loot: the controller moves the selection {} to row {}", if steps < 0 { "up" } else { "down" }, s.selected() + 1);
+    }
+    if info_dirty {
+        update_selected_info(s, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
     }
     let pressed = press(
         input.just_pressed(Control::Activate),
@@ -1050,6 +1240,7 @@ pub(crate) fn follow(
     if let Err(e) = s.model.refresh(&mut sim.world) {
         warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
     }
+    update_selected_info(s, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
 }
 
 /// Out of play (a menu, dialogue, a loading screen) the list goes; it is opened again on
@@ -1328,6 +1519,19 @@ impl Plugin for QuickLootPlugin {
                 slider: None,
             },
         );
+        add_setting(
+            app,
+            Setting {
+                key: "quick-loot-item-card",
+                group,
+                label: "Show item details",
+                note: "Quick Loot shows the selected item's Pip-Boy stats, condition and effects below the list.",
+                switches: "",
+                get: |_| ITEM_CARD.load(Ordering::Relaxed),
+                set: |_, on| ITEM_CARD.store(on, Ordering::Relaxed),
+                slider: None,
+            },
+        );
         app.init_resource::<QuickLoot>()
             .add_systems(OnExit(PlayState::Playing), leave_play)
             .add_systems(Update, draw.in_set(crate::PlaySet::Ui));
@@ -1439,7 +1643,33 @@ mod tests {
             prompts.push("R) Take All".into());
         }
         prompts.push("T) Search".into());
-        Spec { title: "Footlocker".into(), position: "3/8".into(), more_up: true, more_down: true, rows, columns, prompts, crime: false }
+        Spec { title: "Footlocker".into(), position: "3/8".into(), more_up: true, more_down: true, rows, columns, prompts, crime: false, details: None }
+    }
+
+    #[test]
+    fn item_details_card_lays_out_without_overlaps_for_weapon_and_aid() {
+        let weapon = ItemDetails {
+            stats: vec![("DAM".into(), "26".into()), ("DPS".into(), "52".into()), ("STR".into(), "3".into()), ("".into(), ".357 (6/10)".into())],
+            condition: Some(0.65),
+            effects: None,
+            ammo_effects: false,
+        };
+        let aid = ItemDetails {
+            stats: vec![("WT".into(), "0.15".into()), ("VAL".into(), "25".into())],
+            condition: None,
+            effects: Some("Restore Limb Condition, SLP +5 (1x5s), FOD +10 (1x10s), H2O +10 (2x5s), HP +66 (3x22s)".into()),
+            ammo_effects: false,
+        };
+        for (font, fonts) in both_fonts() {
+            for (kind, details) in [("weapon", weapon.clone()), ("aid", aid.clone())] {
+                for cols in [Columns::default(), ALL] {
+                    let s = Spec { details: Some(details.clone()), ..spec(cols, rows()) };
+                    let l = layout(&s, &fonts, room());
+                    let bad = overlaps(&l, &fonts);
+                    assert!(bad.is_empty(), "{font} {kind} {cols:?}: overlaps: {bad:?}");
+                }
+            }
+        }
     }
 
     fn rows() -> Vec<RowSpec> {

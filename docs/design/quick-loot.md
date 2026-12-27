@@ -135,7 +135,10 @@ Columns, each with its own row (all off by default, greyed while Quick Loot is o
 weight**, **Show value**, **Show value per weight**; a pocket always shows each item's
 **chance**. With no column the count stands right-aligned in a column of its own; with any,
 it goes beside the name, "Stimpak (2)", and the heads' line has **ITEM** over the names, where they start; the heads at 50% opacity [design, #2933]. The columns are as wide as their
-widest figure in the drawn font, 40 units apart, so they align in both fonts.
+widest figure in the drawn font, 40 units apart, so they align in both fonts. **Show item
+details** (`quick-loot-item-card`, off by default) adds a compact Pip-Boy stats and effects
+section below the rows for the selected item (`DAM`/`DPS`/`DT`, `CND` bar, `STR` requirement,
+ammo/armour class, and wrapped `EFFECTS`).
 
 Each drawing checks itself (`quick_loot::overlaps`: texts that meet, a text outside the list
 or off its row) and logs `quick loot: drawn "<name>" (… font Original|Sharp …): no overlaps`,
