@@ -1,8 +1,8 @@
 //! Source text → lines of tokens (docs/spec-notes/scripts.md §3.4, script-compiler.md §1).
 //!
 //! A line ends at a line break. Comments run from `;` outside double quotes to the end of
-//! the line. A line with no letter or digit left produces no statement and is dropped
-//! here, as are blank lines [observed: scripts.md §3.4].
+//! the line. Lines without letters or digits are dropped [observed: scripts.md §3.4],
+//! except possible closers retained until continuation handling.
 
 /// What a token is, as far as the lexer can tell without knowing names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,7 +206,7 @@ pub fn lines(src: &str, long: &mut Vec<usize>) -> Vec<Line> {
             long.push(n + 1);
         }
         let text = strip_comment(raw).trim();
-        if !text.chars().any(|c| c.is_alphanumeric()) {
+        if !text.starts_with(')') && !text.chars().any(|c| c.is_alphanumeric()) {
             continue;
         }
         let toks = tokens(text);
@@ -217,14 +217,11 @@ pub fn lines(src: &str, long: &mut Vec<usize>) -> Vec<Line> {
     out
 }
 
-/// A line whose parentheses are still open at its end takes the next lines that start
-/// with `||`, `&&`, `)` or `+` until they close. For `if`/`elseif` and `||` `&&` `)`
-/// [observed: NpcCombatChem.esp ships `If (( iConf == 4 && … )` with `|| ( iConf == 3 &&
-/// … )` and more on the lines below, and compiled bytes testing all of them in one
-/// condition, #2275]; for any line and `+` [observed: WordleHack.esm and wGames.esm ship
-/// `SetFunctionValue ($aUT["Year"] + "-"` continued by lines that start with `+`, with
-/// compiled bytes, 2026-12-13]; hypothesis: lines continue only so. Parentheses inside
-/// quotes do not count.
+/// [observed: NpcCombatChem.esp, #2275] An open condition can continue with
+/// a logical operator or closing parenthesis. [observed: WordleHack.esm and
+/// wGames.esm] A parenthesized sum can continue with a leading plus sign
+/// and close on a separate line. Ignore parentheses inside string literals.
+/// [hypothesis] Other leading tokens (`-`, `*`, a bare word) still do not join.
 pub fn join_open_conditions(lines: Vec<Line>) -> Vec<Line> {
     let depth = |t: &str| {
         let mut quoted = false;
@@ -255,6 +252,10 @@ pub fn join_open_conditions(lines: Vec<Line>) -> Vec<Line> {
                 open += depth(&l.text);
                 continue;
             }
+        }
+        // A punctuation-only closer matters only when it continues an expression.
+        if l.text.starts_with(')') && !l.text.chars().any(char::is_alphanumeric) {
+            continue;
         }
         let head = l.toks.first().map(|t| t.text.to_ascii_lowercase());
         condition = matches!(head.as_deref(), Some("if" | "elseif"));
@@ -401,6 +402,14 @@ pub fn xtokens(line: &str) -> Vec<XTok> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrelated_lines_do_not_continue_an_open_sum() {
+        for next in ["- 2", "* 2", "other"] {
+            let src = format!("SetFunctionValue (1\n{next}");
+            assert_eq!(join_open_conditions(lines(&src, &mut Vec::new())).len(), 2);
+        }
+    }
 
     fn texts(l: &str) -> Vec<String> {
         tokens(l).into_iter().map(|t| t.text).collect()
