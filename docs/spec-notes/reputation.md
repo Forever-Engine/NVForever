@@ -78,8 +78,13 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
   the second is worded for a woman. 0x0015B7C9 asks for the good level, 0x00134970 for a
   low bad one. So a woman they vilify gets 0x0013AC19, which asks for nothing but him, the
   first time they talk; a man gets 0x0015B7C7 [observed: `fnvtool dialogue talk`, smoke
-  `boxcars-vilified-man`, `boxcars-vilified-woman`]. The original reads the same records,
-  so it should do the same [hypothesis: asked of the observer].
+  `boxcars-vilified-man`, `boxcars-vilified-woman`]. The original
+  does the same: with infamy 30 and fame 0 a woman's first line from him is 0x0013AC19 and
+  a man's is the enemy greeting [observed: p119_boxcars_first_greeting_female_10154,
+  p119_boxcars_first_greeting_male_10154, one run each, the lines known by their
+  subtitles]. The man's run came second in one session, with Boxcars already talked to;
+  neither enemy line asks about that. That it was 0x0015B7C7 and not 0x0015B7C8, which
+  stands after it with the same conditions, is by their order [hypothesis].
 
 ## 3. What NVForever does
 
