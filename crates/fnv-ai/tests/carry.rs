@@ -43,6 +43,9 @@ mod first_place;
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
 
+#[path = "carry/unseen_doors.rs"]
+mod unseen_doors;
+
 // ---- plugin builders ---------------------------------------------------------------
 
 fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {

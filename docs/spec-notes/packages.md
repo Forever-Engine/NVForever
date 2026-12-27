@@ -1765,10 +1765,12 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   actor's first update of all, when it is out of the loaded area and stands where it was
   placed, puts it at its package's place by §8's rules, if neither end of the walk is in the
   loaded area (`fnv_ai::Ai::start_at_place`; log "starts at the place of ..., out of sight").
-  The way between may cross the loaded area: it is not walked, so a locked door on it does
-  not matter either [design]: Red (0x06025252) belongs behind one, and without this she
-  stayed in her clinic at work [observed in NVForever, TTW run on pull request 10104]. A walk
-  that is really walked finds locked doors closed as ever. The loaded area decides, not the
+  The way between may cross the loaded area: it is not walked, so a locked door on it that
+  opens in place does not matter, wherever it stands [design; that it does not matter out of
+  sight is observed, below]: Red (0x06025252) belongs behind one (0x0608C86A, in the station),
+  and without this she stayed in her clinic at work [observed in NVForever, TTW run on pull
+  request 10104]. A locked load door closes the way to an actor that neither has its key nor
+  owns it. The loaded area decides, not the
   process level, as an actor's first update comes before it is sorted into one. A walk that starts or ends in
   the loaded area, one of an actor that is somewhere else (a save made on its way, a script's
   MoveTo) and every later package are walked as before.
@@ -1780,7 +1782,32 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   within 0.7 s and those whose package is elsewhere were there in the same reading: Shorty
   and Red in the police station, Birch (0x0602A2C5) outside the Oasis gate, in another
   worldspace. None was read on the way.
-- **Open**: the first package without an hour jump (expected within the Low level's 120 s,
+- **Locked doors and an actor nobody sees** (issue #10201) [observed: base game, a Travel
+  package to a goal behind the door; load door 0x00158428 in runs p109b, p109c, p110b and
+  p113b, door 0x000CE892, which opens in place, in p114b and p115a; the whole table is on the
+  issue]:
+  - A door that **opens in place** does not keep out an actor when the player is away: he was
+    at his goal within a few frames, with no key and not owning the door, and the lock stayed
+    on. With the player in the room he walked up to the door and stopped in front of it.
+  - A **load door** keeps him out wherever the player is, and he does not walk up to it.
+  - He gets through either kind when his own base owns the door, and through the load door
+    with its key (the key was not tried on the other kind). Levels 50 and 255 were alike, and
+    a door somebody else owns is as one nobody owns. Owning one through a faction was not
+    tried: ours counts it, as before [hypothesis].
+  - An actor stopped at the door for 15 s with the player watching was at his goal about 17
+    to 20 s after the player was moved away (one case).
+- **What is built for them**: a locked door that opens in place closes no way while it stands
+  outside the loaded area, that of every co-op guest away from the host and the far side of a
+  seamless door loaded ahead (`fnv_ai::Ai::door_unseen`); its lock is not touched. The door's
+  place decides, not the actor's: one the player sees may set out for a place behind such a
+  door elsewhere, and is turned back at the door if a player is there by then [design]. An
+  actor such a door kept in chooses its package again as soon as the player has left the door
+  (`Ai::apply_doors_opened`). TTW's Mister Burke (0x06014F77) gets to Tenpenny Tower this way,
+  past 0x06067930 (smoke `ttw-burke-reaches-tenpenny`; both kinds of door in one scene of the
+  base game: `unseen-locked-doors`). Not as in the original: ours walks the way there in the
+  low process instead of being put at its end.
+- **Open**: fast travel, waiting, and the player leaving by a load door at locked doors; a
+  load door from indoors out; and the first package without an hour jump (expected within the Low level's 120 s,
   §9.1 [hypothesis]), and the player walking up to the town.
 
 ## 9. A script moving the clock (issue #2353)
@@ -2043,7 +2070,8 @@ so no triangle was searched; both places were on the navmesh [observed: the code
   aside and reported every hour. Putting a drawn actor somewhere needs its body moved
   as a MoveTo does; not built, pending check 145. Atticus, with No Low Level
   Processing, is only ever in that case.
-- The REPCONN ghouls: a way closed only by a locked door is still no way, so the walk
+- The REPCONN ghouls: a way closed by a locked load door is still no way (for an actor out
+  of sight too, as in the original: §8.1), so the walk
   that would take them into the intercom trigger never starts. Walking as far as the
   locked door would change what every actor behind a locked door does (54 actor-package
   pairs in FalloutNV.esm, `ai reach` "only through a locked door the actor has no key
@@ -2200,8 +2228,9 @@ decode / script decompile`, FalloutNV.esm; the game runs of smoke
   sets VMS01 `nightkinquest` to 3 (INFO 0x0008D1B3, 0x000CE19F) calls
   `HarlandREF.EvaluatePackage`, and `REPCONHarlandRocketWalkPackageDUPLICATE000` (VMS01
   variable 25 = 3) sends him to the rocket hatch through that door. Picked or opened with
-  the key, the door is unlocked and his walk is planned again; left locked, he stays;
-  whether or not the original lets him through is observer check
+  the key, the door is unlocked and his walk is planned again; left locked, he stays while
+  the player is there, and gets through once the player is away (§8.1, #10201). What the
+  original's Harland does is still observer check
   6806-harland-behind-the-storage-room-door.
 - **Boone**: 0x000E6A7C is a VDoor01 that opens in place (level 50, no key, no XTEL, no
   script names it), so the issue's guess about the linked teleport door's lock does not
