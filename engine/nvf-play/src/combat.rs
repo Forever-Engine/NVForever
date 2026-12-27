@@ -111,7 +111,7 @@
 //!   game shows are kept for the other players' games ([`CombatStats::shared_impacts`], only
 //!   in a co-op session, bounded), and those another game sent are shown and sounded here
 //!   with no shooter ([`RemoteImpact`], [`remote_impacts`]).
-//! - **The player's death**: at 0 health the player dies (`Game::hit`); every control
+//! - **The player's death**: with less than 1 health left the player dies (`Game::hit`); every control
 //!   is held from then on (`ScriptState::locks`) and the screen says so; the death
 //!   camera (`nvforever` `death_cam.rs`) drops the body, slows the clock and blurs the
 //!   picture; `save::death_recovery` asks the existing loader for the newest eligible save. God mode ([`god_mode`]:
@@ -7203,7 +7203,7 @@ pub fn set_god_mode(on: bool) {
 }
 
 /// Another actor hits the player (module notes): the player's health takes the damage
-/// through `Game::hit`, and at 0 the player dies.
+/// through `Game::hit`, and with less than 1 left the player dies.
 #[allow(clippy::too_many_arguments)]
 fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, info: HitInfo, stats: &mut CombatStats, hud: Option<&mut HudMessage>, effects: &[FormId], feedback: &mut HitFeedback, blast: &[LimbHit]) -> Option<HitResult> {
     let by = info.attacker.map_or("?".to_string(), |a| sim.ref_name(Some(&rt.game), a.0).map_or_else(|| a.to_string(), std::borrow::Cow::into_owned));
