@@ -437,15 +437,15 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
-- **A package's end idle that ends in a held pose plays out before the next walk (#9506): an
-  exception to your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as
-  it has somewhere to go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end
-  idles of 15 s or less only: one whose clip ends in a held pose plays to it and holds it up
-  to 15 s [design]. Combat, a hit, a talk, a script's move or Disable still end it. Without
-  it, Dad stands up again before he dies. **Waiting, not built:** that the end idle of any
-  Must Complete package plays through once [documented: GECK wiki]. It reaches many more
-  NPCs and Dad does not need it, so it waits for observer check
-  9506-package-end-idle-walk ([idles §15.1](spec-notes/idles.md)).
+- **A package's end idle can hold an NPC back from its next walk (#9506): two exceptions to
+  your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as it has
+  somewhere to go. (1) The end idle of a Must Complete package plays to its end first, as in
+  the original [observed: p87a_package_end_idle_then_walk_9506,
+  p87c_next_package_during_the_end_idle_9506]; few packages have both. (2) An end idle of 15 s
+  or less whose clip ends in a held pose plays to it and holds it up to 15 s [design], or Dad
+  at Project Purity stands up again before he dies. A package a script adds meanwhile cuts
+  both at once [observed: the same jobs]; combat, a hit, a talk, a script's move or Disable
+  end them too [design]. ([idles §15.1](spec-notes/idles.md))
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
