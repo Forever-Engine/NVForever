@@ -1138,6 +1138,15 @@ fn under(ui: &Ui, id: TileId, of: &[TileId]) -> bool {
     false
 }
 
+/// Whether `name` names one of the tiny solid-fill textures (`solid.dds`, `solid_black.dds`)
+/// that should fill their box when `zoom` is omitted even if a mod omits `<texatlas>` (for
+/// example, a cloned condition-meter bar copying `Interface\Shared\solid.dds` without
+/// copying `texatlas`) [design].
+fn is_solid_fill(name: &str) -> bool {
+    let base = name.trim().rsplit(['\\', '/']).next().unwrap_or("");
+    base.eq_ignore_ascii_case("solid.dds") || base.eq_ignore_ascii_case("solid_black.dds")
+}
+
 /// Whether a picture named `name` on a tile that is (`on_map_marker`) or is not a map marker
 /// is a co-op player's head to crop: only the maps' markers, as the file is also used by HUD
 /// messages and the reputation face.
@@ -1157,7 +1166,10 @@ fn piece_from_item(ui: &Ui, item: &layout::DrawItem, whole: bool, strip: bool, r
         Kind::Image(image) if !image.filename.trim().is_empty() => {
             let fit = match () {
                 _ if strip => Fit::Strip,
-                _ if whole => fit(tile),
+                _ if whole => match fit(tile) {
+                    Fit::Natural if is_solid_fill(&image.filename) => Fit::Stretch,
+                    other => other,
+                },
                 _ => Fit::Stretch,
             };
             let source = match image.texatlas.as_ref().map(|a| a.text().trim().to_string()).filter(|a| !a.is_empty()) {
@@ -3765,6 +3777,29 @@ mod tests {
         // box: one repeat covers it.
         let Placed::Repeat { width, height } = placed(Fit::Tiled(crate::tiles::vanilla::CONDITION_FILL_ZOOM), false, (128.0, 16.0)) else { panic!("tiled") };
         assert!((11.0 * height / 16.0 - 20.0).abs() < 1e-9 && width > 60.0);
+    }
+
+    #[test]
+    fn solid_fill_without_texatlas_or_zoom_stretches_to_its_box() {
+        let src = MemSource::default().with(
+            "m.xml",
+            r#"<menu name="M">
+                <image name="Bar"><filename>Interface\Shared\solid.dds</filename><width>120</width><height>20</height></image>
+                <image name="Bg"><filename>Interface\Shared\Background\solid_black.dds</filename><width>120</width><height>20</height></image>
+                <image name="Bracket"><filename>Interface\HUD\bracket.dds</filename><width>120</width><height>20</height></image>
+            </menu>"#,
+        );
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&src, "m.xml").unwrap();
+        ui.update();
+        let (drawn, _) = pieces(&ui, menu, &plain, Select::Whole { kept: &[], strip: None }, true);
+        let fit_of = |name: &str| match &drawn.iter().find(|p| ui.tile(p.tile).name == name).unwrap().look {
+            Look::Picture { fit, .. } => *fit,
+            other => panic!("expected picture for {name}, got {other:?}"),
+        };
+        assert_eq!(fit_of("Bar"), Fit::Stretch);
+        assert_eq!(fit_of("Bg"), Fit::Stretch);
+        assert_eq!(fit_of("Bracket"), Fit::Natural);
     }
 
     /// T12c: a tile with no `systemcolor` on it or above it takes system colour 1, the
