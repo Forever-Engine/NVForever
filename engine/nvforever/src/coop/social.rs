@@ -632,8 +632,6 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     };
     let chat_peers = agreed(chat, nvf_coop::net::CHAT_FEATURE);
     let listen_peers = agreed(listen, nvf_coop::net::LISTEN_FEATURE);
-    chat_peers.sort_unstable();
-    chat_peers.dedup();
     // The guests a Party-mode box's numbers go to (#8621, optional feature 8621).
     let mut box_vars_peers: Vec<u8> = if host { coop.peers.keys().copied().filter(|&id| link.supports_peer(id, nvf_coop::net::PARTY_BOX_VARS_FEATURE)).collect() } else { Vec::new() };
     box_vars_peers.sort_unstable();
