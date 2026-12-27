@@ -276,7 +276,12 @@ speed boost to close the distance, faster than their top speed). A follower more
 the length of its way) goes faster than its own pace, by up to half again (`CATCH_UP_BOOST`), rising
 evenly over the next 1024 units (`CATCH_UP_SPAN`) [our choice]. The boost is worked out
 again at every update while it walks, so it eases off as the gap closes; nearer, in
-step with a moving target, the pace is the target's (Follow, above). The engine
+step with a moving target, the pace is the target's (Follow, above). A person whose way
+leads through a door with more than about 1,400 units to go beyond its distance so comes out of the
+door at 516 units/s (1.5 × 344), a child too (#9312; whether the original does this for
+people is observer check 9312-child-follower-far-behind). Log: the speed ends the `runs after`
+line, and `first second drawn after its way through a load door` (with `(a child)`) gives
+the clips and speeds it was drawn with. The engine
 plays the run clip faster to match (up to its 2.5 rate limit), so the feet do not slide.
 
 ### 5.2 Getting there
@@ -313,7 +318,11 @@ plays the run clip faster to match (up to its 2.5 rate limit), so the feet do no
   to an actor (it waits where it stands meanwhile) and a Find package's walk after one
   [design: the same rule on the sibling walks]; a target that is not an actor keeps the
   set-aside. All three give up and set the package aside after three minutes of
-  failures in a row (§5.1, `FOLLOW_NO_WAY_GIVE_UP`).
+  failures in a row (§5.1, `FOLLOW_NO_WAY_GIVE_UP`). An Escort package is never set aside
+  for it: the actor goes as far as there is a way, stands there and looks again within 16
+  seconds (`Ai::escort_no_way`, #10114; packages.md §3.1). A creature that cannot open
+  doors, a search that ran out of its budget and an actor off the navmesh itself still
+  have it set aside.
 - **Arrival** is reported to the game (`package_goal_met`), which lets a Must Complete
   or Must Reach Location package be replaced and runs the end script. It is reported for
   every type that goes somewhere, not only Travel [hypothesis]. A patrol reports it at
