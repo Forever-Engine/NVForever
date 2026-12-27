@@ -76,8 +76,11 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   blend to the second by "color 2 start", the second until "color 2 end", a blend to
   the third by "color 3 start" [documented: the four percentages' names in nif.xml;
   the schema calls them `color1_end_percent`, `color1_start_percent`,
-  `color2_end_percent`, `color2_start_percent`, in file order]. Alpha also rises from 0
-  over `fade_in_percent` and falls to 0 from `fade_out_percent` to the end. When
+  `color2_end_percent`, `color2_start_percent`, in file order]. The alpha follows none
+  of those four: it is the second colour's all through, rising from 0 over
+  `fade_in_percent` and falling to 0 from `fade_out_percent` to the end (the two fades'
+  names [documented: nif.xml]; the rest [observed], "Which times the alpha follows"
+  below). When
   "color 3 start" is not after "color 2 end" the second colour stays: the dirt dust has
   all four at 0 and only its second colour is not blank.
 - **Rotation.** A starting angle and a turning speed, each ± its variation, the speed
@@ -131,6 +134,40 @@ for models placed in cells (§5: fires, steam, smoke). Code:
 
   Open: the chimney's smoke hides too little, and the launcher's puff is fainter and
   shorter than the original's.
+- **Which times the alpha follows** (#10200). The simple colour modifier names three
+  colours, each with an alpha, four times for the colours and two for the fades
+  [documented: nif.xml]. Until #10200 the alpha went from colour to colour at the colours'
+  times, with the fades on top; the third colour's alpha is 0 in most systems, so a particle
+  was gone as soon as that colour was reached. The original gives the alpha no part in the
+  colours' times: it is the second colour's from birth, with only the fades on top. Two
+  effects show it, neither with an alpha test ("Alpha counted twice" plays no part):
+  - *Thrown dynamite's smoke* [observed: p108a/b/c_dynamite_trail_10052, three passes of a lit
+    stick by night, the light its trail adds, the growth of the puffs taken out
+    [hypothesis: linear]]. Its three alphas differ and its fade starts late, which tells the
+    readings apart. Alpha beside that at 1 s of 3.3 s:
+
+    | age | 0.35 s | 0.57 s | 1.55 s | 2.0 s | 2.25 s | 2.55 s | 2.82 s | 3.08 s |
+    |---|---|---|---|---|---|---|---|---|
+    | original | 0.81-0.91 | 0.95-0.98 | 1.02-1.03 | 0.98-1.03 | 0.81-0.87 | 0.56-0.58 | 0.28-0.34 | 0.11-0.12 |
+    | second colour's, fades on top | 1 | 1 | 1 | 1 | 0.81 | 0.59 | 0.39 | 0.19 |
+
+    By the colours' times it would start at twice the strength and be gone at 2.0 s; with the
+    first colour's alpha to begin with and the second's from there, it would start at twice
+    the strength too. Open: the first 0.4 s are weaker than this, and the end of the fade is
+    a little thinner.
+  - *A frag grenade's smoke* [observed: p108d_frag_smoke_fade_10052, three blasts]: darkest
+    part 63-66 % below the sky at 0.2 s, 65-70 % at 1 s, 48-54 % at 2 s, gone between 3.0 and
+    3.5 s. NVForever had lost it after about a quarter of a second.
+
+  A flame thrower's fire comes up over its first third in the original, faint and blue at first
+  [observed: p108e_flame_start_pilot, one burst]. That does not speak against the reading: the
+  first colour of its puffs is a dark blue. NVForever's flame from the same view adds about
+  half the original's light before the change and a little more after it; its shape differs
+  for other reasons. Reach, counted over the base game's mesh archive:
+  the mean alpha over a life changes by more than 0.05 in 576 systems of 143 models, and
+  grows in all but two; explosions and debris first, also fires, splashes, thrown weapons'
+  and energy weapons' impacts. Ordinary muzzle flashes and blood do not change. What would
+  refute it: a system whose first or third colour's alpha shows in the original.
 - **How many particles a shot gives** (#10052), open. A pistol shot into dirt gives birth
   here to 22 squares of dust and 52 flecks: the emitters' rates over the impact record's
   effect duration, which is how long the effect's model stays [design]. That dust hides
