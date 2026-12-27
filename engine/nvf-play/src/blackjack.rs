@@ -1001,7 +1001,8 @@ fn follow(
         // Exit pressed in a hand: told now so nobody deals this seat in again; the hand
         // is played out before the menu closes [design].
         s.leave_told = true;
-        if !s.betting() && tables.as_deref().is_some_and(|t| !t.host) {
+        // The host's own menu also follows the table's tells until this seat is paid.
+        if !s.betting() {
             net.ask(Intent::Leave);
         } else {
             net.leave();
@@ -1778,6 +1779,50 @@ mod tests {
         assert_eq!(r.s().table.rounds, 2, "both hands were played here");
         assert_eq!(r.s().table.phase, Phase::Playing);
         assert_eq!(r.chips() as u32 + r.s().table.staked(), r.s().chips + r.s().table.staked(), "the carried chips are what the menu counts");
+    }
+
+    #[test]
+    fn the_host_getting_up_in_a_hand_stays_for_settlement_while_the_guest_plays_on() {
+        let mut r = Rig::new(500);
+        // Use the real pump for the host's own menu, including its local delivery of tells.
+        r.app.init_resource::<Time<Real>>().add_systems(Update, crate::coop_tables::blackjack::pump.before(follow));
+        r.s().coop = Some(Coop::new(T, 0));
+        {
+            let mut tables = r.app.world_mut().resource_mut::<Tables>();
+            tables.me = Some(0);
+            tables.host = true;
+        }
+        r.app.update();
+        let send = |app: &mut App, i: Intent| {
+            app.world_mut().resource_mut::<Tables>().actions_in.push((2, T, crate::coop_tables::game::BLACKJACK, i.encode()));
+        };
+        send(&mut r.app, Intent::Arrive { casino: 7, min: 5, max: 100, chips: 300 });
+        r.app.update();
+        {
+            let mut net = r.app.world_mut().resource_mut::<BlackjackNet>();
+            net.host.stack(T, &cards("10h 9c 7s 9d 8c 8h 3d"));
+            net.ask(Intent::Deal { chips: 500 });
+        }
+        r.app.update();
+        assert_eq!(r.chips(), 495);
+        r.app.world_mut().write_message(BlackjackInput::Exit);
+        r.app.update();
+        r.app.update();
+        r.app.update();
+        assert!(r.s().table.waiting);
+        assert_eq!(r.app.world().resource::<BlackjackNet>().at, Some(T));
+        send(&mut r.app, Intent::Act { action: Action::Stay, chips: 295 });
+        r.app.update();
+        assert_eq!(r.chips(), 505, "19 beats 18");
+        let net = r.app.world().resource::<BlackjackNet>();
+        assert!(net.at.is_none());
+        let table = net.host.table(T).unwrap();
+        assert!(table.seat_of(0).is_none());
+        assert_eq!(table.seat_of(2).unwrap().chips, 295);
+        r.wait(20);
+        r.app.update();
+        assert!(r.s().leaving.is_some());
+        assert_eq!(r.chips(), 505);
     }
 
     #[test]

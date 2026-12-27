@@ -25,6 +25,8 @@ The first game on this layer is blackjack (rules: `blackjack.md`); the others ar
   hand it is in is not stopped: the menu stays until its hand is settled (as the single
   table's Exit does); a player that is *gone* (link lost, left the session) has its hands
   stood by the host, and the seat goes with the hand [design].
+- The host getting up from a live hand also waits for its own settlement. Its menu
+  follows the same final view as a guest's before it detaches [design].
 - **One game.** The host decides every card; every viewer sees the same dealer, the same
   cards and the same result. **Each player's chips are its own**: a game takes its own
   player's bet and pays its own player's hands [design].
