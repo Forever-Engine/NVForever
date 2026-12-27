@@ -1895,6 +1895,53 @@ fn a_place_under_the_land_the_game_chose_is_no_fall() {
     assert_eq!(fall_check(&mut p, 0.1), FallRule::Ground(t));
 }
 
+/// #9615: a save made while a script has the player under the land leaves them there when
+/// it is loaded, with the seconds in the air they had; one made on the land says nothing.
+#[test]
+fn a_save_made_under_the_land_loads_there() {
+    use crate::player::{fall_check, place_as_saved, FallRule, PUT_THERE_AIR, PUT_THERE_HOOK};
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let world_with = |feet: [f32; 3]| {
+        let mut p = state(false);
+        p.load(&ctx, PhysCell::Exterior(0, 0));
+        p.arrive_player(feet);
+        let at = p.player.as_ref().unwrap().feet;
+        p.put_by_game(at);
+        fall_check(&mut p, 20.0);
+        let mut w = bevy::prelude::World::new();
+        w.insert_resource(p);
+        w
+    };
+    let [x, y, _] = centre(0, 0);
+    assert_eq!((PUT_THERE_HOOK.save)(&world_with([x, y, 5000.0])), None, "over the land");
+    let deep = [x, y, -30_000.0];
+    let saved = (PUT_THERE_HOOK.save)(&world_with(deep)).expect("under it");
+
+    // The new run: its physics is fresh, and the save's part comes back.
+    let mut w = bevy::prelude::World::new();
+    let mut p = state(false);
+    p.load(&ctx, PhysCell::Exterior(0, 0));
+    w.insert_resource(p);
+    (PUT_THERE_HOOK.load)(&mut w, &saved);
+    let mut p = w.resource_mut::<PhysState>();
+    let kept = p.put_there;
+    assert!(place_as_saved(&mut p, deep, 120.0).is_none());
+    assert_eq!(p.player.as_ref().unwrap().feet, deep, "not on the land over it");
+    p.put_by_game(deep);
+    p.put_there = kept;
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR - 20.0), FallRule::Stay);
+    assert!(matches!(fall_check(&mut p, 0.5), FallRule::Ground(_)), "the time goes on from the save's");
+
+    // A value no save of ours has is left alone.
+    let mut w = bevy::prelude::World::new();
+    w.insert_resource(state(false));
+    for bad in [serde_json::json!("x"), serde_json::json!(-1.0), serde_json::json!(1e9)] {
+        (PUT_THERE_HOOK.load)(&mut w, &bad);
+        assert!(w.resource::<PhysState>().put_there.is_none());
+    }
+}
+
 /// The panic of #6655, as it happened: an index past the end of a node array of 32767
 /// entries (`len 32767, index 32769`, parry's BVH refit while a cell was prepared).
 fn bvh_overflow() -> ! {

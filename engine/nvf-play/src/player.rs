@@ -43,7 +43,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use fnv_phys::{CharacterInput, CharacterStep, Owner, Stroke};
+use fnv_phys::{CharacterInput, CharacterStep, Owner, RayHit, Stroke};
 use fnv_sim::FormId;
 use fnv_world::cell_of;
 use std::collections::BTreeSet;
@@ -586,6 +586,7 @@ impl Plugin for PlayerPlugin {
                     .after(crate::phys::PhysSystems),
             )
             .add_systems(Update, crate::control::place_camera.in_set(PlaySet::Physics).after(log_status));
+        crate::save::add_save_hook(app, PUT_THERE_HOOK);
         app.init_resource::<crate::inertia::MovementInertia>().add_systems(Update, (crate::inertia::follow_weapon.after(PlaySet::Sync).after(crate::combat::draw_marks), crate::inertia::log_switches));
         // Sprint's shared state and the bindings kept on its switch.
         app.add_plugins(crate::stance::StancePlugin);
@@ -1667,7 +1668,7 @@ const STICK_LOOK_RADIANS: f32 = 0.001;
 /// from far above (a start under the terrain). Indoors with nothing below, the start moves to the nearest door arrival into
 /// the cell ([`safe`]). With the `NVF_PLAY_TEST_NEAR` aid, a standing spot next to its
 /// reference replaces the start.
-fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut near: ResMut<NearAid>, sim: Res<SimState>) {
+fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut near: ResMut<NearAid>, sim: Res<SimState>, save: Option<Res<crate::save::PendingEngine>>) {
     if phys.player.is_some() || !phys.ready_around(player.feet) {
         return;
     }
@@ -1702,8 +1703,10 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
         }
     }
     let start = player.feet;
-    let mut hit = phys.place_player(start, player.eye_height, 100_000.0);
-    if hit.is_none() {
+    // The save's own word when its engine part waits yet, else what its hook put back.
+    let meant = save.and_then(|s| s.0.extra.get(PUT_THERE_HOOK.key).and_then(PutThere::read)).or(phys.put_there);
+    let mut hit = if meant.is_some() { place_as_saved(&mut phys, start, player.eye_height) } else { phys.place_player(start, player.eye_height, 100_000.0) };
+    if hit.is_none() && meant.is_none() {
         if let Space::Interior(cell) = phys.space {
             if let Some((spot, feet)) = rescue(&mut phys, &sim, cell, start, "the start has nothing under it") {
                 (player.feet, player.heading) = (feet, spot.heading);
@@ -1733,6 +1736,9 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
     player.feet = feet;
     player.placed = Some(feet);
     phys.put_by_game(feet);
+    if meant.is_some() {
+        phys.put_there = meant;
+    }
     info!(
         "player placed: feet ({:.0}, {:.0}, {:.1}), ground {}, terrain z {}",
         feet[0],
@@ -1984,6 +1990,34 @@ pub(crate) struct PutThere {
     air: f32,
     /// The log has said that they are left there.
     told: bool,
+}
+
+impl PutThere {
+    /// A save's value of [`PUT_THERE_HOOK`]: the seconds in the air so far.
+    fn read(v: &serde_json::Value) -> Option<PutThere> {
+        let air = v.as_f64().map(|a| a as f32).filter(|a| (0.0..=PUT_THERE_AIR).contains(a))?;
+        Some(PutThere { air, told: false })
+    }
+}
+
+/// A save made while the game has the player under the land says so (#9615), so the load
+/// leaves them there too instead of putting them on the land over it. A co-op guest's save
+/// is its own game's (`crate::save`), and has none of a place the host's script chose.
+pub(crate) const PUT_THERE_HOOK: crate::save::SaveHook = crate::save::SaveHook {
+    key: "player_put_there",
+    save: |w| w.get_resource::<PhysState>()?.put_there.filter(|p| p.told).map(|p| p.air.into()),
+    load: |w, v| {
+        if let (Some(put), Some(mut phys)) = (PutThere::read(v), w.get_resource_mut::<PhysState>()) {
+            phys.put_there = Some(put);
+        }
+    },
+    remap: None,
+};
+
+/// The start of a save made where the game had put the player under the land: on the floor
+/// at their feet, or in the air where they were.
+pub(crate) fn place_as_saved(phys: &mut PhysState, start: [f32; 3], eye_height: f32) -> Option<RayHit> {
+    phys.place_player(start, eye_height, 200.0)
 }
 
 /// The fall-through rule for the player this frame, `dt` seconds after the last. A player
