@@ -425,7 +425,7 @@ fn dispatch(mut state: ResMut<TouchBarter>, options: Res<Options>, mut active: R
             if amount.is_some_and(|amount| m.quantity.is_none_or(|q| q.amount != amount)) { changed(m); return; }
             if cmd == Command::AmountOk && !RowToken::at(m, expected.side, expected.row)
                 .is_some_and(|row| available(&mut sim.world, m, row, m.quantity.unwrap().amount)) {
-                m.quantity = None; let _ = m.refresh(&mut sim.world); changed(m); return;
+                m.quantity = None; let _ = refresh_dispatched(m, &mut sim, admission.script.as_deref_mut()); changed(m); return;
             }
             let Some(row) = RowToken::at(m, expected.side, expected.row) else { return; };
             let token = guards.arm(pending.id, frame, pending.identity, state.revision,

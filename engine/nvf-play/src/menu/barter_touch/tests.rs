@@ -267,9 +267,12 @@ fn actual_touch_barter_accept_settles_through_the_price_hook() {
     assert_eq!(offered(&app), 2);
     tap(&mut app, Target::Accept);
     // The dispatch re-read through the hook matched the held quote: the tap was not
-    // refused with "Trade changed" (the bug #9718 fixed); the trade settled.
+    // refused with "Trade changed" (the bug #9718 fixed); the trade settled at the
+    // doubled price. Selling 2 GOODS: 18 caps at the rules' price, 36 with the hook.
     assert!(!model(&app).status.as_deref().is_some_and(|s| s.starts_with("Trade changed")),
         "not refused: {}", model(&app).status.as_deref().unwrap_or(""));
+    assert_eq!((count(&mut app, PLAYER, GOODS), count(&mut app, stock, GOODS)), (6, 10));
+    assert_eq!((count(&mut app, PLAYER, CAPS), count(&mut app, stock, CAPS)), (1036, 964));
 }
 
 #[test]
