@@ -3076,26 +3076,12 @@ fn a_new_drop_and_a_placement_skip_numbers_already_in_use() {
         let kept = w.peek(id_here).unwrap();
         assert_eq!((kept.base, kept.pos), (id(PISTOL), [7.0; 3]));
     }
-}
-
-#[test]
-fn the_host_shares_non_player_drops_without_linking_them_to_a_corpse() {
-    let f = fixture();
-    for host in [false, true] {
-        let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
-        w.share_inventory_drops = host;
-        let actor = w.place(id(GUARD), None, [0.0; 3], [0.0; 3], 1).unwrap();
-        let weapon = w.drop_equipped(actor, id(LONG_GUN)).unwrap()[0];
-        let holder = id(SAFE_REF);
-        w.add_item(holder, id(PISTOL), 2).unwrap();
-        let stack = w.drop_item(holder, id(PISTOL), 1).unwrap()[0];
-        let fresh = w.drop_item_fresh(holder, id(PISTOL), 1).unwrap()[0];
-        for r in [weapon, stack, fresh] {
-            let s = w.peek(r).unwrap();
-            assert_eq!(s.player_drop, host);
-            assert_eq!(s.dropped_by, None);
-        }
-    }
+    let retired = FormId(first.0 + 4);
+    w.place_as(retired, id(PISTOL), None, [0.0; 3], [0.0; 3]).unwrap();
+    w.set_deleted(retired, true).unwrap();
+    assert!(w.retire_deleted(retired));
+    assert_eq!(w.place(id(GUARD), None, [0.0; 3], [0.0; 3], 1).unwrap(), FormId(first.0 + 5));
+    assert_eq!(w.deleted_base(retired), Some(id(PISTOL)));
 }
 
 /// An actor's death drop is the host's to make in co-op: it is marked as one every player

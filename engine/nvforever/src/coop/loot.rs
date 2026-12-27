@@ -783,8 +783,14 @@ mod tests {
         sim.world.activate(FormId::PLAYER_REF, FormId(PLAYER_DROP)).unwrap();
         assert_eq!(sim.world.item_count(FormId::PLAYER_REF, FormId(CAPS)).unwrap_or(0), 4);
         let mut r = replication::Repl::default();
+        let saved = sim.world.place(FormId(CAPS), None, [0.0; 3], [0.0; 3], 1).unwrap();
+        sim.world.set_deleted(saved, true).unwrap();
+        r.item_conflicts.insert(saved.0);
+        assert!(take_world_picks(&mut r, &mut sim, &[saved.0], 1.0).is_empty());
+        assert!(r.held.is_empty() && r.awaiting_take.is_empty());
         let asked = take_world_picks(&mut r, &mut sim, &[WORLD_CAPS, PLAYER_DROP], 2.0);
         assert_eq!(asked, vec![WORLD_CAPS], "only the placed world item, not the player drop");
+        assert!(r.awaiting_take.contains(&WORLD_CAPS));
         assert!(r.held.contains_key(&WORLD_CAPS));
         assert_eq!(sim.world.item_count(FormId::PLAYER_REF, FormId(CAPS)).unwrap_or(0), 1, "picked world units held out of pockets");
         // Re-running with the same reference already held is a no-op.

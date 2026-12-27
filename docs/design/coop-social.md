@@ -90,10 +90,6 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     oldest deals first. The owner checks a sale as the host's rule does (groups add up, in
     bounds, mods in the weapon's slots, a known owner) before the units leave, so a sale
     the host would drop is refused, not half done.
-  - [design] The host shares loose inventory drops from NPCs and containers,
-    including scripted drops, disarms and broken weapons. Only death drops
-    also appear beside a body in its loot menu. Guests submit their own
-    player's drops only. Ordinary placed loot still follows the lobby setting.
   - A player's pickup of another's dropped item is the host's to decide: the game's own
     pickup puts it in the guest's inventory, the guest takes it out again and holds it, and
     the host's answer (`Loose::Granted` to the one that was first, `Loose::Refused` to any
@@ -102,18 +98,20 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     a refusal for nothing held takes exactly the units it names, none if there are none; a
     pickup in the frame the host's word that it took the item arrives is asked of the host
     like any other. Negotiated games require feature 7761 revision 1 (see coop-net-core.md).
-  - [design] If a guest has already left a drop's space or walked out of
-    drop range by the time it settles, keep it pending until the guest is
-    back within reach. Picking it back up locally cancels an unsent drop.
-    The host still checks the last state it accepted (#9773).
   - [design] Disabling a drop transfers nothing. A guest asks for a pickup
-    only on deletion. An older resend cannot undo a pickup awaiting a decision.
-    A drop number occupied by a guest's own item stays local, even for the
-    same base. The guest skips that host drop and its later changes. A number
-    the host used for a previous drop can name a new one after a load. Retire
-    the old copy and its collision first. A repeated acknowledgement does not
-    count as a pickup. Local drops and placements skip numbers already
-    occupied by a host copy. No new messages are needed.
+    on deletion, even if it took its own drop back before the host named it.
+    Older item and enable messages cannot restore the drop while the guest
+    waits. A timeout returns the held units. The guest still waits for an
+    answer or a stream restart before showing the drop again. A repeated
+    answer has no effect until another request uses that number.
+  - [design] A guest sends new drops from its saved counter or the start of
+    the guest range, whichever is higher. Local drops and placements skip
+    occupied numbers. A saved item keeps its number even if a host drop has
+    the same base. The guest skips that host drop unless the host identifies
+    it as the guest's own sent drop. In that case the guest keeps the sent
+    copy under its local number and uses the host's number on the wire.
+    After a load the host can reuse a previous drop's number. A replacement
+    retires the known host copy and its collision. No new messages are needed.
 
 ## One conversation per NPC (`nvf_play::coop_talk`)
 
