@@ -532,6 +532,11 @@ pub struct RefExtra {
     pub woken_until: Option<f64>,
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub unconscious: bool,
+    /// A code mod holds it down ([`Game::set_codemod_hold`]), apart from `unconscious` so
+    /// that neither ends or keeps the other. Read both with [`RefExtra::set_unconscious`].
+    /// In no save.
+    #[serde(skip)]
+    pub codemod_held: bool,
     /// Its own OnLoad block set `unconscious` (SetUnconscious 1), until it is cleared: an
     /// actor whose package is a Sleep on furniture beside it then lies on that furniture
     /// (`fnv_ai`, docs/spec-notes/unconscious.md §5.2 rule 6a, #9541).
@@ -1066,6 +1071,10 @@ pub struct ActiveEffect {
     /// value change and no script running (aid-items.md §13).
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub inactive: bool,
+    /// It started from an entry a script had changed or added, not from the record's: its
+    /// magnitude, duration and base effect are its own (aid-items.md §13 item 10).
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub scripted: bool,
     #[serde(skip)]
     pub aid_state: AidEffectState,
 }
@@ -2794,6 +2803,10 @@ pub struct Game<'a> {
     /// The settings row "Light campfires" (`crate::campfire`): while it is off,
     /// [`Game::light_campfire`] does nothing. Off by default; the engine sets it.
     pub light_campfires: bool,
+    /// The premade characters code mods registered for split screen, beside the engine's
+    /// four (`crate::split_premade::offered`, Code Mods 0.4 `split-premades-v04`). Not
+    /// part of a save: the mods register them again each session.
+    pub split_premades: Vec<crate::split_premade::Premade>,
     /// What scripts asked of the engine's combat (`crate::combat::CombatRequest`), for
     /// the engine to take.
     pub combat_requests: Vec<crate::combat::CombatRequest>,
@@ -3021,8 +3034,9 @@ pub struct Game<'a> {
     /// A co-op host's: the weapon each other player's actor has in hand, as its player last
     /// told it (none: bare hands). Its inventory in this world does not hold it. Not saved.
     pub coop_weapons: BTreeMap<FormId, FormId>,
-    /// A co-op host's: the player a perk-trigger script run is on behalf of, while it runs
-    /// (another player's actor that walked into a perk trigger): the script's `player` is
+    /// A co-op host's: the player a trigger's script run is on behalf of, while it runs
+    /// (another player's actor that walked into a perk trigger or a trigger that only sets
+    /// the world up, [`Game::coop_shared_trigger`]): the script's `player` is
     /// that player for `HasPerk`, and what it shows or plays for "the player" goes to that
     /// player alone ([`Game::coop_notices`]). Not set for random encounters.
     pub coop_acting: Option<FormId>,
@@ -3148,6 +3162,9 @@ pub struct Game<'a> {
     pub(crate) coop_encounters: std::sync::OnceLock<BTreeSet<FormId>>,
     /// The load order's perk-gated player triggers, found once ([`Game::coop_perk_triggers`]).
     pub(crate) coop_perk_triggers: std::sync::OnceLock<BTreeSet<FormId>>,
+    /// The load order's placed triggers every player sets off, found once
+    /// ([`Game::coop_shared_triggers`]).
+    pub(crate) coop_shared_triggers: std::sync::OnceLock<BTreeSet<FormId>>,
     /// A co-op host's connected guests with their characters and join choice
     /// (`crate::coop_joint`), by actor. Not saved: the link refills it.
     pub coop_joint_guests: BTreeMap<FormId, crate::coop_joint::JointGuest>,
@@ -3294,6 +3311,14 @@ pub struct Game<'a> {
     /// ([`crate::coop::StoryReads`]), so a counter it keeps on another reference advances.
     /// Another script's write leaves the host's value in place. Not saved.
     pub(crate) guest_wrote: BTreeSet<(FormId, FormId, u16)>,
+    /// A co-op guest's: the reference whose OnActivate this game's own player is running by
+    /// hand now, whose script reads the host's value of its own variables
+    /// ([`Game::guest_hand_value`]). Not saved.
+    pub(crate) guest_hand_run: Option<FormId>,
+    /// A co-op guest's: the (reference, variable) pairs a placed reference's script wrote on
+    /// itself here, with what the host's value was then: the guest's own value is read
+    /// while the host's is still that ([`Game::guest_hand_value`]). Not saved.
+    pub(crate) guest_wrote_own: BTreeMap<(FormId, u16), Value>,
     /// A co-op guest's: the (quest, variable) pairs its own quest weapon wrote, which are this
     /// player's own from then on (`crate::coop_quest_tools`). Not saved.
     pub(crate) guest_tool_wrote: BTreeSet<(FormId, u16)>,
@@ -4588,6 +4613,9 @@ pub struct Session {
     /// intentional typed/raw load-reset policy in `combat-style-session.md`),
     /// transient clones, array values, and dynamic `0xFF` ref values].
     base_field_overrides: Vec<((FormId, String), fnv_script::vm::XVal)>,
+    /// The effect list edits of the loaded plugins' magic items (`SetNthEffectTraitNumeric`,
+    /// `SetNthEffectBase`, `AddNewEffect`, `RemoveNthEffect`).
+    effect_edits: crate::ext_state::nvse_jip14::EffectEdits,
     /// Loaded plugin base-form `ACBS/flags` overrides (`OtherState::acbs_flags`),
     /// kept synchronized with `base_field_overrides["ACBS/flags"]`.
     acbs_flags: std::collections::HashMap<FormId, u32>,
@@ -4964,6 +4992,7 @@ impl<'a> Game<'a> {
             difficulty_request: None,
             tweaks,
             light_campfires: false,
+            split_premades: Vec::new(),
             combat_requests: Vec::new(),
             fire_waiting: Vec::new(),
             pending_scripted_kills: Vec::new(),
@@ -5071,6 +5100,7 @@ impl<'a> Game<'a> {
             guest_lines: std::sync::OnceLock::new(),
             coop_encounters: std::sync::OnceLock::new(),
             coop_perk_triggers: std::sync::OnceLock::new(),
+            coop_shared_triggers: std::sync::OnceLock::new(),
             coop_story_wait: None,
             script_talks: Vec::new(),
             story_speakers: None,
@@ -5113,6 +5143,8 @@ impl<'a> Game<'a> {
             coop_host_objectives: BTreeMap::new(),
             coop_host_story: crate::coop::HostStory::default(),
             guest_wrote: BTreeSet::new(),
+            guest_hand_run: None,
+            guest_wrote_own: BTreeMap::new(),
             guest_tool_wrote: BTreeSet::new(),
             reads_host: false,
             supply_since: 0.0,
@@ -5614,7 +5646,6 @@ impl<'a> Game<'a> {
                     tracing::info!("quest: {q} stage {stage} completes it; its Next Quest {next} becomes the active quest");
                     self.ui.active_quest = Some(next);
                     self.ui.active_quest_count += 1;
-                    self.refresh_current_objective();
                 }
             }
             if e.flags & STAGE_FAIL != 0 && was_completed {
@@ -5701,6 +5732,7 @@ impl<'a> Game<'a> {
         if will_complete {
             (crate::ext_calls::EXTENDER.showoff_on_complete_objective)(self, q, index);
         }
+        let first_touch = !self.quests.get(&q).is_some_and(|s| s.objectives.contains_key(&index));
         let o = self.quest(q).objectives.entry(index).or_default();
         let (d0, c0) = (o.displayed, o.completed);
         if let Some(d) = displayed {
@@ -5713,6 +5745,10 @@ impl<'a> Game<'a> {
             o.completed = c;
         }
         let (d1, c1) = (o.displayed, o.completed);
+        if first_touch {
+            // the objective first touched most recently [hypothesis: #9930]
+            self.other.last_current_objective = index;
+        }
         if displayed.is_some() && d0 != d1 {
             self.emit(EventKind::ObjectiveDisplayed { quest: q, index, on: d1 });
         }
@@ -5724,16 +5760,14 @@ impl<'a> Game<'a> {
             let silent = !d1 || self.quest(q).completed;
             self.emit(EventKind::ObjectiveCompleted { quest: q, index, on: c1, silent });
         }
-        self.refresh_current_objective();
         true
     }
 
-    /// Update `other.last_current_objective` from the active quest's open displayed
-    /// objective whenever quest or objective state changes, retaining the last value
-    /// when no open objective remains [observed: 2026-11-25, FNV 1.4.0.525 + JIP LN
-    /// 57.30, w6d9p2_05_getcurrentobjective_details; hypothesis: lowest-index tie-break
-    /// when multiple objectives are displayed, since `w6d9p2_05` displayed `30` then `10`
-    /// where `10` is both lowest and most-recently-displayed].
+    /// Sets `other.last_current_objective` from the active quest's open displayed objective
+    /// with the lowest index, for state that is set up rather than played (an imported save,
+    /// a test's `Given`) [hypothesis: nothing was captured for it]. Played changes do not use
+    /// it: `GetCurrentObjective` answers the objective touched first most recently (the match
+    /// arm in `fnv-extender`'s `nvse_other.rs`).
     pub fn refresh_current_objective(&mut self) {
         if let Some(q) = self.ui.active_quest {
             if let Some((&i, _)) = self.quest_state(q).objectives.iter().find(|(_, o)| o.displayed && !o.completed) {
@@ -7541,7 +7575,7 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), ..session }
+        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -7577,6 +7611,7 @@ impl<'a> Game<'a> {
         self.other.acbs_flags = s.acbs_flags;
         self.actor_flags_gen += 1;
         self.other.power_armor = s.power_armor;
+        self.put_effect_edits(s.effect_edits);
         for ((form, key), val) in s.base_field_overrides {
             match (key.as_str(), &val) {
                 ("ACBS/flags", fnv_script::vm::XVal::Num(x)) if x.is_finite() => {
@@ -7978,25 +8013,31 @@ impl<'a> Game<'a> {
         // A guest stepping into a perk trigger (`Game::coop_perk_trigger`) runs
         // `OnTriggerEnter player` / `OnTrigger player` on that player's behalf: its
         // `HasPerk` and what it shows or plays for the player are that player's
-        // ([`Game::coop_acting`]).
+        // ([`Game::coop_acting`]). So does one stepping into or out of a trigger that only
+        // sets the world up (`Game::coop_shared_trigger`, #6200). In both the action
+        // reference stays the guest's own actor: a script that hurts or moves whoever
+        // walked in must not do it to the host's player.
         let trigger_event = matches!(event, crate::game::event::ON_TRIGGER_ENTER | crate::game::event::ON_TRIGGER);
         let perk_trigger = trigger_event && self.coop_perk_trigger(r);
+        let shared_trigger = (trigger_event || event == crate::game::event::ON_TRIGGER_LEAVE) && self.coop_shared_trigger(r);
+        let for_guest = perk_trigger || shared_trigger;
         let mut acting = None;
         // In Party mode a guest's hit or kill counts as the player's on any world actor.
-        if self.coop_encounter(r) || perk_trigger || self.party_hit_counts(event) {
+        if self.coop_encounter(r) || for_guest || self.party_hit_counts(event) {
             if let Some(Value::Ref(a)) = subject {
                 if self.is_coop_actor(FormId(a)) {
-                    if perk_trigger {
+                    if for_guest {
                         acting = Some(FormId(a));
                     }
                     subject = Some(Value::Ref(FormId::PLAYER_REF.0));
                 }
             }
             if let Some(a) = action_ref.filter(|a| self.is_coop_actor(*a)) {
-                if perk_trigger {
+                if for_guest {
                     acting = acting.or(Some(a));
+                } else {
+                    action_ref = Some(FormId::PLAYER_REF);
                 }
-                action_ref = Some(FormId::PLAYER_REF);
             }
         }
         if event == event::ON_LOAD {
@@ -8126,7 +8167,7 @@ impl<'a> Game<'a> {
         if !has_block && self.handlers.is_empty() {
             return false;
         }
-        let effects: Vec<FormId> = items.iter().filter_map(|i| self.data.effect_items.get(i)).flatten().map(|e| e.effect).collect();
+        let effects: Vec<FormId> = items.iter().flat_map(|i| self.effect_list(*i).iter().map(|e| e.effect).collect::<Vec<_>>()).collect();
         let mut ran = false;
         for e in effects {
             ran |= self.ref_event(target, event::ON_MAGIC_EFFECT_HIT, Some(Value::Ref(e.0)), caster);
@@ -9780,7 +9821,7 @@ impl<'a> Game<'a> {
     /// A line `speaker` says to `target` that is only heard and read: its result scripts
     /// have run already (`Game::run_info`), so none runs again. The co-op host says a
     /// guest's companion line this way for the guest to hear (`crate::coop_companions`).
-    pub(crate) fn say_line_heard(&mut self, speaker: FormId, target: Option<FormId>, topic: FormId, info: FormId) {
+    pub(crate) fn say_line_heard(&mut self, speaker: FormId, target: Option<FormId>, topic: FormId, info: FormId, through: Option<FormId>) {
         if self.dialogue_view().info(&info).is_none() {
             return;
         }
@@ -9788,7 +9829,7 @@ impl<'a> Game<'a> {
         self.mark_said(speaker, info, false);
         let seconds = self.line_seconds(speaker, info);
         self.emit(EventKind::LineStarted { speaker, target, topic, info, seconds });
-        self.speech.push(Speech { speaker, target, topic, info, remaining: seconds, say_to: true, greeting: false, farewell: false, conversation: None, earlier_topics: Vec::new(), hello: false, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: true, remote: false, leads_on: false, through: None });
+        self.speech.push(Speech { speaker, target, topic, info, remaining: seconds, say_to: true, greeting: false, farewell: false, conversation: None, earlier_topics: Vec::new(), hello: false, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: true, remote: false, leads_on: false, through });
     }
 
     fn run_speech_result(&mut self, unit: UnitId, speaker: FormId, quest: Option<FormId>, conversation_line: Option<[FormId; 3]>) {
@@ -10760,7 +10801,12 @@ impl<'a> Game<'a> {
                 // The block runs inside the activation [observed: a variable the door's
                 // OnActivate set was read on the next line of the script that called
                 // `Activate player 1`, `L5.quest.ref_activation`].
+                // A co-op guest's own use of it: the script finds its reference as the
+                // host's world has it ([`Game::guest_hand_value`]).
+                let by_guest = self.coop_guest && mode == ActMode::Hand && actor == FormId::PLAYER_REF;
+                let outer = std::mem::replace(&mut self.guest_hand_run, by_guest.then_some(target));
                 let ran = self.ref_event(target, event::ON_ACTIVATE, Some(Value::Ref(actor.0)), Some(actor));
+                self.guest_hand_run = outer;
                 // A control panel's door opens from its GameMode block, which a guest's game
                 // does not run for a world reference (`crate::coop_services`).
                 if mode == ActMode::Hand && actor == FormId::PLAYER_REF {
@@ -11286,6 +11332,13 @@ impl<'a> Game<'a> {
         // form does not fire xNVSE OnAdd; OnDrop is sent by Drop with the dropped reference.
         if ev == event::ON_ADD {
             (crate::ext_calls::EXTENDER.showoff_on_add)(self, holder, item, world_ref);
+            // xNVSE's own OnAdd: a pickup from the world only, with the item's reference
+            // and the container [observed: `w6d1_09_on_drop_and_xnvse_on_add`,
+            // ext-events.md; design: no calling reference, as OnActorEquip has none].
+            if let Some(r) = world_ref {
+                use fnv_script::vm::XVal;
+                self.dispatch_event("OnAdd", vec![XVal::Ref(r.0), XVal::Ref(holder.0)], None);
+            }
         }
         if ev == event::ON_UNEQUIP {
             use fnv_script::vm::XVal;
@@ -11633,6 +11686,9 @@ impl<'a> Game<'a> {
                 usage,
                 worn: mods.worn,
                 inactive: !pass,
+                scripted: data.effect_items.get(&self.unclone(source)).and_then(|own| own.get(index)).is_none_or(|own| {
+                    (own.effect, own.magnitude, own.duration) != (e.effect, e.magnitude, e.duration)
+                }),
                 aid_state: proof,
             });
             self.emit(EventKind::EffectStarted { id, target, source, effect: e.effect });
@@ -12419,7 +12475,7 @@ impl<'a> Game<'a> {
                     InstKey::Ref { reference } | InstKey::Item { holder: reference, .. } => !self.world.is_transient_reference(reference),
                     _ => true,
                 }).map(|(k, v)| (*k, v.clone())).collect(),
-            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(&id, e)| (id, e.clone())).collect(),
+            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(&id, e)| (id, RefExtra { codemod_held: false, ..e.clone() })).collect(),
             player: self.player.clone(),
             form_lists: self.form_lists.clone(),
             loaded_cells: self.loaded_cells.clone(),
@@ -13341,7 +13397,10 @@ impl Host for Exec<'_, '_> {
                 // A quest's own variable in a supply a guest asks of the host's quest
                 // (`crate::coop_quest_tools`).
                 Locals::Instance(k @ InstKey::Quest { quest }) if self.game.reads_host => self.game.host_quest_var(Some(*k), *quest, index).unwrap_or_else(|| self.game.var(*k, index)),
-                Locals::Instance(k) => self.game.var(*k, index),
+                Locals::Instance(k) => match self.game.guest_hand_value(k, index) {
+                    Some(v) => v,
+                    None => self.game.var(*k, index),
+                },
             }),
             (Some(r), VarSlot::Local { index, .. }) => {
                 let (key, script) = self.remote(r)?;
@@ -13365,6 +13424,12 @@ impl Host for Exec<'_, '_> {
                     };
                     if let Some(v) = on.and_then(|on| self.game.host_story(Some(*own))?.vars.get(&(on, index))) {
                         return Ok(*v);
+                    }
+                    // Its own variable, named through its own reference.
+                    if key == *own {
+                        if let Some(v) = self.game.guest_hand_value(own, index) {
+                            return Ok(v);
+                        }
                     }
                 }
                 Ok(self.game.var(key, index))
@@ -13410,6 +13475,7 @@ impl Host for Exec<'_, '_> {
                     let k = *k;
                     let script = self.game.instances.get(&k).and_then(|i| i.script);
                     let compiled = self.unit;
+                    self.game.guest_writes_own(&k, index);
                     self.game.store(k, script, index, value, compiled.shared_key(), short(letter));
                     if self.game.cfg.trace_locals {
                         let value = self.game.var(k, index);
@@ -13421,6 +13487,9 @@ impl Host for Exec<'_, '_> {
             (Some(r), VarSlot::Local { index, letter }) => {
                 let (key, script) = self.remote(r)?;
                 let compiled = self.unit;
+                if matches!(&self.locals, Locals::Instance(own) if *own == key) {
+                    self.game.guest_writes_own(&key, index);
+                }
                 self.game.store(key, Some(script), index, value, compiled.shared_key(), short(letter));
                 // A guest's script's own write to a reference's variable is read back by
                 // that script, not the host's.
@@ -14045,6 +14114,7 @@ mod effect_lookup_tests {
             usage: 0.0,
             worn: None,
             inactive: false,
+            scripted: false,
             aid_state: Default::default(),
         }
     }

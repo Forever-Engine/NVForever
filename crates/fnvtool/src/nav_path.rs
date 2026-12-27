@@ -178,7 +178,7 @@ impl<'a> Nav<'a> {
     /// of the plugins loaded.
     fn fit_obstacles(&mut self, w: &crate::WorldArgs) -> anyhow::Result<()> {
         if let Some(m) = Meshes::open_for(&w.lo.data_dir, &w.schema, None, &w.lo.resolved()?)? {
-            self.graph.fit_obstacles_to_models(self.lo, self.schema, |path| fnv_collide::nif::still_bounds(&m.vfs.read(path)?.ok()?, &m.schema));
+            self.graph.fit_obstacles_to_models(self.lo, self.schema, |path| fnv_collide::nif::still_parts(&m.vfs.read(path)?.ok()?, &m.schema));
         }
         Ok(())
     }
@@ -367,6 +367,7 @@ pub fn obstacles_cmd(lo: &LoadOrder, schema: &Schema, only: Option<&str>, w: &cr
                 "enabled_at_start": c.enabled,
                 "triangles": c.tris.len(),
                 "triangles_by_bounds": by_bounds.get(&o.reference),
+                "triangles_closed_to_large_only": c.overhead.len(),
                 "cover": (c.cover * 1000.0).round() / 1000.0,
                 "ever_cuts": c.ever_cuts(),
                 "cuts_at_start": c.cuts_now(),
