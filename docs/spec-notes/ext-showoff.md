@@ -578,16 +578,43 @@ RemoveAllItemsShowOff.
   function]: its pictures and texts copy the box's `x` and `y` inside a box with `locus` on,
   so on screen the box's place counts twice. That is the layout's rule, not an error.
 
-## ShowOff:OnPlayerJump
+## 13. ShowOff:OnPlayerJump
 
 [observed] 2026-12-27, Fallout: New Vegas 1.4.0.525 (`040020D0`), xNVSE 6.4.9,
 ShowOffNVSE 184, JohnnyGuitarNVSE 528, JIP LN NVSE 57.30 (`5730`), 10 official
-base masters, Goodsprings. Isolated staging copy, read-only `PrintToConsole`
+base masters, Goodsprings. Isolated staging copy, console-only `PrintToConsole`
 probe. No DLL, PDB or third-party source consulted.
 
 Both `SetEventHandler` and `SetEventHandlerAlt` returned 1. Each grounded
 `Player.Jump` fired once (count 1, then 2), with Player (`00000014`) as
-`GetSelfAlt` / `ThisAlt` and no arguments (extra ref and float parameters read
+`GetSelfAlt` and no arguments (extra ref and float parameters read
 zero). An airborne retry (`IsInAir == 1`), `rNpc.Jump` on a spawned actor
 (`0x104C7F`) and a 120-unit `Player.SetPos Z` lift followed by a fall and
 landing produced no additional calls.
+
+Probe `jump_final` in `tools/capture/nvse/catalogs/issue10261_showoff_player_jump.json`.
+For the recorded run, stage this probe alone in an isolated copy. Set the loop
+interval to 1, center on Goodsprings and wait 60 ticks after enabling controls.
+Inside the loop's `wt > 0` branch, call the compiled `nvseprobe_jump_sample.gek`
+when `*np_ph == 2` before decrementing the wait counter. Console output:
+
+```text
+PROBE|jump_ready|r0=1 r1r=1 r1n=1 r2=1 rold=1 air=0 z=8283.41
+PROBE|after_jump1|air=0 z=8283.41 c0=0 c1r=0 c1n=0 c2=0 cold=0
+PROBE|jump_h0|c=1 self=00000014 isP=1 inAir=0 z=8283.43
+PROBE|jump_h1ref|c=1 self=00000014 isP=1 a1=00000000 a1IsP=0
+PROBE|jump_h1num|c=1 self=00000014 a1=0
+PROBE|jump_h2|c=1 self=00000014 a1=00000000 a2=00000000
+PROBE|jump_old|c=1 self=00000014 isP=1
+PROBE|jump_midair|air=1 z=8304.86 maxZ=8301.26 c0=1 c1r=1 c1n=1 c2=1 cold=1
+PROBE|after_midair_jump|air=1 c0=1
+PROBE|after_land|air=0 z=8288.54 c0=1
+PROBE|after_npc_jump|c0=1
+PROBE|after_fall|air=0 z=8284.34 c0=1
+PROBE|jump_h0|c=2 self=00000014 isP=1 inAir=0 z=8284.34
+PROBE|jump_h1ref|c=2 self=00000014 isP=1 a1=00000000 a1IsP=0
+PROBE|jump_h1num|c=2 self=00000014 a1=0
+PROBE|jump_h2|c=2 self=00000014 a1=00000000 a2=00000000
+PROBE|jump_old|c=2 self=00000014 isP=1
+PROBE|jump_final|air=1 maxZ=8301.26 z=8323.64 c0=2 c1r=2 c1n=2 c2=2 cold=2
+```
