@@ -437,6 +437,15 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
+- **A package's end idle that ends in a held pose plays out before the next walk (#9506): an
+  exception to your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as
+  it has somewhere to go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end
+  idles of 15 s or less only: one whose clip ends in a held pose plays to it and holds it up
+  to 15 s [design]. Combat, a hit, a talk, a script's move or Disable still end it. Without
+  it, Dad stands up again before he dies. **Waiting, not built:** that the end idle of any
+  Must Complete package plays through once [documented: GECK wiki]. It reaches many more
+  NPCs and Dad does not need it, so it waits for observer check
+  9506-package-end-idle-walk ([idles §15.1](spec-notes/idles.md)).
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
@@ -1159,7 +1168,8 @@ the bullet and note the ruling in the spec it links to.
   the blend on (#9542), and they lose it as well unless they set the key. (3) The key: it is the
   ray-traced rows' `rt-ignore-known-crash`, so on a Radeon 780M it admits both.
   (4) Surface weather (#8632), left out of the shaders under the same rule: its loss was seen on
-  an RX 9070 XT alone, so the rule could name that card only.
+  an RX 9070 XT alone, so the rule could name that card only. (5) Subsurface scattering in a
+  multisampled view (#9948), the same: seen on that card alone.
   [graphics-enhanced](design/graphics-enhanced.md) §3.14 "The known-crash rule".
 
 - **Quick Loot on a scripted body: its OnActivate block runs at the first take, once per
@@ -1175,15 +1185,16 @@ the bullet and note the ruling in the spec it links to.
 
 - **An actor whose direct way is cut walks any distance round (#9535).** [design, #9535] In
   Tale of Two Wastelands a quest actor set out on 208,000 units for a place 10,800 away.
-  What cuts his direct way is a vertibird that comes and goes, 0x0A07FC3B [observed: fnvtool nav path, 2026-12-24]. Nothing refuses such a walk today;
-  the log now names what cuts the direct way. *Rule otherwise
+  That case is settled: the walk was the wrong one, taken because parked vertibirds cut the
+  ground of the right one by their rotor tips; they now cut by a box round what is solid
+  ([navmesh.md §4c](spec-notes/navmesh.md)). Nothing refuses a walk like it today;
+  the log names what cuts the direct way. *Rule otherwise
   on:* where an obstacle that comes and goes, or a closed door, cuts a direct way at most a
   quarter as long, the actor goes up to it and waits there until it opens, then goes on. Its
   effect on ordinary travel: none where nothing of that kind is on the direct way, so long
   walks round mountains, rivers and walls stay; but an actor would then wait for ever at an
-  obstacle no script ever takes away, where today it arrives late. Not known: whether a
-  script takes this vertibird away while he would wait. Recommended: check that before
-  ruling. [navmesh](design/navmesh.md) §3.
+  obstacle no script ever takes away, where today it arrives late. Recommended: leave it as
+  it is until another case turns up. [navmesh](design/navmesh.md) §3.
 
 - **A quest target on another map: its marker stands at the door out (#9772).** [design,
   #9772] With a Mojave quest looked at from Zion, the original's World Map puts the marker
