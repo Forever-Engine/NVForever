@@ -941,6 +941,43 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   changed; every other lit alpha blend, glass and not glass alone, since #5910 (next
   entry). Open: no frame
   was measured against the game's yet.
+
+  **A particle system's squares lie on one another**, and √alpha was fitted for one sheet
+  (#10052). In display values a stack of n layers of one colour comes to colour × (1 − (1 −
+  alpha)^n) + what is behind × (1 − alpha)^n, so a deep stack comes to the colour itself;
+  with √alpha on every layer it comes to colour × √alpha, about a third of the linear
+  colour at alpha 0.1. No factor on the colour alone mends it: in linear light the share of
+  the frame that a layer hides, as seen, also depends on how bright the layer is (a cover
+  of 0.25 reads as 0.20 for display 20 of 255 and as 0.57 for display 100, over a textured
+  ground of display 60).
+
+  So a square of a blended system reads the opaque frame behind it, as an additive shape
+  does, and takes the colour and the alpha with which n such squares in linear light come
+  to what the display-value blend of n squares comes to (`nif_material.wesl`
+  `stacked_blend`, CPU mirror `nif_material::stacked_blend`) [design; no fitted number].
+  Root mean square error against the display-value blend, over the grid above: none for
+  greys with n right, 0.02 or less with n wrong by a factor of two; √alpha comes to 0.22 for
+  32 layers at alpha 0.1. Squares beyond the depth at which less than one display step
+  (1/255) of the frame is left are not counted: with n far too high (REPCONN's rocket smoke
+  was taken for about 700 deep, the emitter's own movement not being in the estimate) that
+  share was lost in 32-bit floats and the smoke drew as solid lumps. With it, 4 layers
+  taken for 400 come within 0.04 (root mean square). The frame read holds opaque surfaces only, so other smoke or
+  water behind the system is not in it. Additive systems and single sheets (mist, smoke
+  wisps) are not touched.
+
+  n is estimated once, as the file is read (`ParticleSystemDef::squares_deep`; its negative
+  is `NifSurface::emissive_rule` z) [design]: 48 particles of evenly spread ages start and
+  move by the file's emitter, gravity and drag, and the share of each square that the
+  others cover, seen from the side, is taken times the number alive (the births of the
+  life in which the emitter gives the most, by its on/off and rate keys, at most what the
+  system holds). Each starts where the sequence that drives the emitter had moved it when
+  the particle was born, so a rocket's smoke is as deep as it lies along the rocket's way.
+  What moves the whole model is not in it (a missile's trail: the limit above holds
+  there), and a system has one depth for all its squares: `repbay.nif`'s `PCloud02` is
+  about 630 deep, as its rocket smokes on for 10 s where it is parked out of sight. The log
+  says it per file: the middle system's depth, the deepest and its name. How much the
+  smoke hides:
+  particles.md §2 "Alpha counted twice".
 - **Alpha blend of lit glass** (#5910, player report: the Prospector Saloon's drinking
   glasses and a "broken pane" read milky). The glasses on the bar are `DrinkingGlass02`
   (`clutter\junk\drinkingglass01.nif`, e.g. 0x00107CBF) [observed: `fnvtool world refs`]:
