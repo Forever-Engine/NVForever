@@ -326,6 +326,9 @@ pub enum AiEvent {
     /// Pushed aside and left alone again, the actor goes back to its package's place,
     /// `away` units from where it stands (a [`AiEvent::Trip`] follows).
     PushedBack { package: FormId, away: f32 },
+    /// At the open ground nearest its package's place, `away` units from it: an obstacle
+    /// closes the place in. The package has not arrived ([`Ai::plan`], #9535).
+    StopsShort { package: FormId, away: f32 },
     /// A walk was planned.
     Trip { package: FormId, to: [f32; 3], space: Space, length: f32, doors: Vec<FormId>, running: bool, patrol_point: Option<FormId> },
     /// The way just planned is a long way round (`length` units for `straight` in a
@@ -878,6 +881,9 @@ pub struct Agent {
     pub sandbox: Option<Sandbox>,
     /// Waiting at a patrol point until this `Game::time`.
     pub(crate) wait_until: Option<f64>,
+    /// The Travel package whose place obstacles close in, and that place: it goes to open ground
+    /// near it, or stands there ([`Ai::plan`], #9535).
+    pub(crate) short_of: Option<(FormId, Place)>,
     /// Its Dialogue package's progress.
     pub talk: Option<Talking>,
     /// When it was last pushed aside (`Game::time`), until it has gone back or need not.
@@ -1801,6 +1807,10 @@ impl Ai {
         // (`ObstacleCut::ever_cuts`).
         if changed.iter().any(|r| nav.obstacles.get(r).is_some_and(|o| !o.enabled && o.ever_cuts())) {
             blocked.extend(game.unblock_packages());
+            // One stopped short of a place obstacles closed in, or on its way there, goes
+            // on when it can reach the place itself (#9535).
+            let short: Vec<(FormId, Place, Place)> = self.agents.iter().filter_map(|(id, a)| a.short_of.filter(|s| a.package == Some(s.0)).map(|s| (*id, Place { space: a.walker.space, pos: a.walker.feet }, s.1))).collect();
+            blocked.extend(short.into_iter().filter(|&(id, from, to)| !nav.on_cut_ground(to) && nav.can_reach(from, to, &self.path_params(game, id))).map(|s| s.0));
             blocked.sort();
             blocked.dedup();
         }
@@ -1952,7 +1962,7 @@ impl Ai {
         }
         walker.pace = self.paces.get(&actor).copied().unwrap_or(1.0);
         let was_in_combat = game.awareness.state(actor).in_combat();
-        self.agents.insert(actor, Agent { first_low: false, unstarted: true, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, escort_no_way: None, reach_fails: None, was_in_combat, face_to: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
+        self.agents.insert(actor, Agent { first_low: false, unstarted: true, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, short_of: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, escort_no_way: None, reach_fails: None, was_in_combat, face_to: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
         Ok(())
     }
 
@@ -4596,9 +4606,12 @@ impl Ai {
         let params = self.path_params(game, actor);
         let speed = self.pace(game, actor, running);
         let own = Ai::walk_pace_of(game, actor, running, speed);
+        let arrive = self.cfg.arrive;
+        let travels = game.package_def(&package).is_some_and(|d| d.ty == PackageType::Travel);
         let a = self.agents.get_mut(&actor).expect("listed");
         (a.walker.speed, a.walk_pace) = (speed, own);
         let from = Place { space: a.walker.space, pos: a.walker.feet };
+        a.short_of = None;
         let way = |a: &mut Agent, to: Place| a.walker.go_to(nav, to, &params).map(|path| (path.legs.iter().filter_map(|l| l.door.map(|d| FormId(d.door))).collect::<Vec<_>>(), path.length, fnv_nav::detour::is_detour(path, from, to)));
         let mut planned = way(a, to).map(|(doors, length, round)| (doors, length, to, round));
         // [design, #7226] A place inside the bounds of a door that opens in place and is
@@ -4618,6 +4631,32 @@ impl Ai {
                     break;
                 }
             }
+        }
+        // A Travel package's own place that obstacles close in: it goes to the nearest open ground
+        // round them that it can reach, as the original's actors walk towards such a place
+        // and stop short of it [observed: docs/spec-notes/navmesh.md §4c; design: where,
+        // #9535]. Outside the package's radius that is no arrival ([`Ai::arrived`]). The
+        // other types, not observed, keep what they had: a UseWeapon fires only once there.
+        let own_place = match &a.goal {
+            Some(Goal::Near { place, radius, .. }) if travels && *place == to && patrol_point.is_none() && a.errand.is_none() && a.talk.is_none() => Some(radius.max(arrive)),
+            _ => None,
+        };
+        if let Some(reach) = own_place {
+            let mut end = None;
+            if matches!(planned, Err(PathError::Unreachable { .. })) {
+                for stand in nav.open_ground_round(to) {
+                    if let Ok((doors, length, round)) = way(a, stand) {
+                        planned = Ok((doors, length, stand, round));
+                        end = Some(stand.pos);
+                        break;
+                    }
+                }
+            } else if planned.is_ok() && nav.on_cut_ground(to) {
+                // Under the obstacle itself: the path was led to the open ground beside it.
+                end = nav.nearest(to.space, to.pos, fnv_nav::path::SNAP_RADIUS).map(|n| n.1);
+            }
+            let there = |p: [f32; 3]| hdist(p, to.pos) <= reach && (p[2] - to.pos[2]).abs() <= 256.0;
+            a.short_of = end.filter(|&p| !there(p)).map(|_| (package, to));
         }
         match planned {
             Ok((doors, length, end, round)) => {
@@ -5174,6 +5213,16 @@ impl Ai {
             a.face_to = game.world.placed.get(actor).map(|p| p.rot[2]);
             return;
         };
+        // As near as it gets to a place obstacles close in: it stands there, its package
+        // not done, until the way opens ([`Ai::apply_obstacles`]) or it has another
+        // [observed: the original's Travel had not ended 16 s after it first stopped short,
+        // docs/spec-notes/navmesh.md §4c; design: that it stands, #9535].
+        if let Some((_, place)) = a.short_of.filter(|s| s.0 == package) {
+            a.activity = Activity::There;
+            let away = hdist(a.walker.feet, place.pos);
+            self.log(game, actor, AiEvent::StopsShort { package, away });
+            return;
+        }
         let (seconds, travelled) = (game.time - a.trip_started, a.walker.travelled - a.trip_from);
         // The end of a sandbox's own walk: the behaviour it chose begins.
         if let Some(choice) = a.sandbox.as_mut().and_then(|s| s.pending.take()) {
@@ -5860,6 +5909,7 @@ mod tests {
                 held_seat: None,
                 sandbox: None,
                 wait_until: None,
+                short_of: None,
                 talk: None,
                 pushed_at: None,
                 chat: None,
@@ -5928,6 +5978,7 @@ mod tests {
                 held_seat: None,
                 sandbox: None,
                 wait_until: None,
+                short_of: None,
                 talk: None,
                 pushed_at: None,
                 chat: None,
@@ -5987,6 +6038,7 @@ mod tests {
                 held_seat: None,
                 sandbox: None,
                 wait_until: None,
+                short_of: None,
                 talk: None,
                 pushed_at: None,
                 chat: None,
