@@ -315,6 +315,26 @@ behavior remains observer check 214.
   one skip cost 7.4 s per 160 units otherwise (Boone just past his room's door, smoke
   follower-boone, 2026-10-17: 16.7 s to reach the player, against 9.5 s with the walker
   fallback before the skip).
+- **On top of what covers the navmesh** (`PhysState::add_npc`, `on_what_covers`) [design,
+  #10131]. The navmesh can run flat through a pile: in NellisTunnel it lies 70 units under a
+  rubble pile's top and 40 over the floor [observed: `fnvtool nav near`, FalloutNV.esm;
+  NVForever's log, 2026-12-27]. An actor moved while undrawn has the navmesh's height, and
+  its body, made when it is drawn, was put on the floor under the pile and shut in. It is
+  now put on top, as one that walks there is, when the floor lies more than a step below
+  its place, the top is at most 96 units over the place, the pile reaches into the body on
+  the floor and there is room on top. So a lower storey, the space under a table and a place
+  with nothing over it are as before.
+- **Out of what it stands inside** (`way_out`, nvforever `residents.rs`) [design, #10131].
+  The places on along the path are no help to an actor inside something solid whose walk is
+  short or leads on through the same thing: all are refused for room, its walk ends where
+  it stands, and the next one starts there again. So when all are refused and the actor's
+  own body has no room where it is, with the landscape or collision that nothing animates
+  reaching into it (`PhysState::npc_inside_solid`; not another actor, not a wall it stands
+  against), it is put at the nearest place beside it: on rings 20 units apart out to 160,
+  on the navmesh at its level, with room for the body, no more than half as far again over
+  the navmesh as straight (so not behind a wall), and with a way on to where it was going,
+  which it then takes. With no such place it is left as above. Log: `actor … stuck at …
+  inside something solid: put beside it at …`.
 - **Round an open leaf** (nvforever `residents/leaf_round.rs`) [design, #9287]. The navmesh
   does not know where a door's leaf stands once open. A resident that finds itself stuck
   (the stuck rule's first detour, a second in) with an open door's leaf within 64 units of

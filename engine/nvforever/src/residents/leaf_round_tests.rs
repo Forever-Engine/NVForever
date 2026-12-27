@@ -368,3 +368,67 @@ fn a_line_passes_a_box_at_its_distance() {
     assert_eq!(to_box(p(5.0, 130.0), p(5.0, 130.0), b), 30.0);
     assert_eq!(corners_off(b, 5.0), [[-5.0, -5.0], [15.0, -5.0], [15.0, 105.0], [-5.0, 105.0]]);
 }
+
+/// A trash pile's body (made up): solid, higher than a step and than what an actor is stood
+/// on top of when it gets its character.
+const PILE: Box3 = ([0.0, 0.0, 60.0], [50.0, 50.0, 60.0]);
+
+/// An actor in the middle of `solid`, on its way to `to` over the flat navmesh.
+fn sunk(solid: &[Box3], to: [f32; 3]) -> Yard {
+    let from = [0.0, 0.0, 0.0];
+    let mut y = yard(solid, None, &[from, to], None);
+    y.walker.trip = Some(fnv_nav::follow::Trip { to: fnv_nav::Place { space: SPACE, pos: to }, params: Default::default(), replans: 0, waived: false });
+    y
+}
+
+/// The feet of the body, or of the walker without one.
+fn feet(y: &Yard) -> [f32; 3] {
+    y.phys.npcs.get(&NPC.0).map_or(y.walker.feet, |b| b.ch.feet)
+}
+
+/// Whether a body has room at `at`.
+fn room(y: &mut Yard, at: [f32; 3]) -> bool {
+    y.phys.remove_npc(NPC.0);
+    assert!(y.phys.add_npc(NPC.0, [500.0, 500.0, 0.0]));
+    y.phys.npc_spot(NPC.0, at).is_ok()
+}
+
+/// #10131: an actor that starts inside a static pile, its walk so short that every place on
+/// along its path is in the pile too, gets out beside it.
+#[test]
+fn an_actor_that_starts_inside_a_pile_gets_out() {
+    let mut y = sunk(&[PILE], [45.0, 0.0, 0.0]);
+    y.walk(30.0);
+    let at = feet(&y);
+    assert!(at[0].abs().max(at[1].abs()) > 50.0, "still in the pile: {at:?}");
+    assert!(room(&mut y, at), "{at:?}");
+}
+
+/// With no free place anywhere around, it is left where it is.
+#[test]
+fn an_actor_with_no_free_place_around_it_is_left_alone() {
+    let mut y = sunk(&[([0.0, 0.0, 60.0], [400.0, 400.0, 60.0])], [45.0, 0.0, 0.0]);
+    y.walk(30.0);
+    let at = feet(&y);
+    assert!(at[0].hypot(at[1]) < 60.0, "moved: {at:?}");
+}
+
+/// Not through the wall the pile lies against: the only room within reach is behind it, a
+/// long way round over the navmesh.
+#[test]
+fn an_actor_in_a_pile_is_not_put_through_a_wall() {
+    let mut y = sunk(&[([-120.0, 0.0, 60.0], [170.0, 400.0, 60.0])], [45.0, 0.0, 0.0]);
+    // The navmesh ends at the wall (x 50) for 1,000 units and goes on behind it.
+    let quad = |a: [f32; 2], b: [f32; 2]| [[a[0], a[1], 0.0], [b[0], a[1], 0.0], [b[0], b[1], 0.0], [a[0], b[1], 0.0]];
+    let mesh = |id: u32, a, b| NavMeshRecord {
+        form_id: id,
+        vertices: quad(a, b).to_vec(),
+        triangles: vec![Triangle { v: [0, 1, 2], edges: [-1, -1, 1], flags: 0, cover: 0 }, Triangle { v: [0, 2, 3], edges: [0, -1, -1], flags: 0, cover: 0 }],
+        ..Default::default()
+    };
+    let (inside, behind) = (mesh(0x831, [-290.0, -400.0], [50.0, 400.0]), mesh(0x832, [54.0, -400.0], [800.0, 400.0]));
+    y.nav = NavGraph::assemble(&[(&inside, Some(CELL), Some(SPACE)), (&behind, Some(CELL), Some(SPACE))]);
+    y.walk(30.0);
+    let at = feet(&y);
+    assert!(at[0] < 50.0, "through the wall: {at:?}");
+}
