@@ -256,6 +256,9 @@ pub fn classify_sound_edid(edid: &str, is_2d: bool, is_loop: bool) -> Option<&'s
         if e.contains("dist") {
             return Some("gunshot_distant");
         }
+        if e.contains("missile") {
+            return None;
+        }
         if e.contains("sil") || e.contains("sup") {
             return Some("gunshot_suppressed");
         }
@@ -387,6 +390,7 @@ mod tests {
 
     #[test]
     fn classifies_vanilla_jsrs_mntl_and_explosion_edids() {
+        assert_eq!(classify_sound_edid("WPNMissileLauncherFire3D", false, false), None);
         assert_eq!(classify_sound_edid("WPN9mmFire3D", false, false), Some("gunshot_pistol"));
         assert_eq!(classify_sound_edid("JSRS2wpn10mmPistolFire3DDIST", false, false), Some("gunshot_distant"));
         assert_eq!(classify_sound_edid("JSRS2wpn10mmsilFire3D", false, false), Some("gunshot_suppressed"));

@@ -1189,8 +1189,10 @@ fn apply_sound_overrides(game: &fnv_game::Game, id: FormId, sound: &mut fnv_comb
             _ => {}
         }
     }
-    if let Some(pf) = game.sound_falloff_for_edid(id, sound.edid.as_deref(), sound.has("2D"), sound.has("Loop")) {
-        if !pf.preserve_max_distance {
+    if let Some(mut pf) = game.sound_falloff_for_edid(id, sound.edid.as_deref(), sound.has("2D"), sound.has("Loop")) {
+        if pf.preserve_max_distance {
+            pf.max_distance = sound.max_distance;
+        } else {
             sound.min_distance = pf.ref_distance;
             if pf.max_distance > 0.0 {
                 sound.max_distance = pf.max_distance;
@@ -1283,6 +1285,7 @@ fn sync_script_sounds(game: &fnv_game::Game, sounds: &mut HashMap<FormId, fnv_co
             if game.clones().contains_key(&id) || overridden_authored.contains(&id) {
                 continue;
             }
+            let entry = state.originals.get(&id).unwrap_or(entry);
             if let Some(class) = fnv_util::sound_falloff::classify_sound_edid(
                 entry.edid.as_deref().unwrap_or(""),
                 entry.has("2D"),
@@ -1332,8 +1335,8 @@ fn sync_script_sounds(game: &fnv_game::Game, sounds: &mut HashMap<FormId, fnv_co
         let Some(mut cloned) = state.originals.get(&origin).or_else(|| sounds.get(&origin)).cloned() else {
             continue;
         };
-        cloned.edid = None;
         apply_sound_overrides(game, clone_id, &mut cloned);
+        cloned.edid = None;
         if let Some(v) = game.traits.sources.get(&clone_id) {
             if state.seen_sources.get(&clone_id) != Some(v) {
                 if v.trim().is_empty() {

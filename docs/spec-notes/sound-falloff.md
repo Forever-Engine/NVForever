@@ -8,6 +8,8 @@ during playback in `engine/nvf-play/src/sfx.rs`.
 
 When no code mod registers an override, `Sound::physical_falloff` is `None`,
 `delayed` remains empty, and vanilla playback behaviour is unchanged.
+[design] The nine falloff calls require both `game.write` and `audio.control`. One instance owns the model until it clears all overrides or is purged. Class names are limited to 128 bytes and the model accepts at most 256 classes.
+
 
 ## 1. Unit Scale and Reference Geometry
 
@@ -70,7 +72,8 @@ ground-reflection comb filtering.
 - `[design]` Only placed, non-UI, non-looping, non-2D one-shots (`gain >= 0.001`) with
   `delay >= 0.005` s (5 ms, ~1.7 m) enter `Sfx::delayed`.
 - `[design]` `Sfx::delayed` is capped at `MAX_DELAYED_ONE_SHOTS = 128` in-flight
-  entries; when full, the oldest entry is evicted (`remove(0)`).
+  entries. A full queue refuses the incoming shot through the normal decision path.
+  Flight pauses in menus and queued shots are cancelled on world or cell changes.
 - `[design]` Gain, panning, and sneak `sound_cover` are evaluated when the wavefront
   arrives in `start_delayed`, not at emission.
 - `[design]` `StopSound` cancels matching script sounds still in `Sfx::delayed` in both

@@ -544,9 +544,23 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
 pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, String>> {
     use fnv_util::sound_falloff::PhysicalFalloff;
 
+    if name.starts_with("nvf") && args.iter().any(|arg| matches!(arg, XVal::Num(n) if !(*n as f32).is_finite())) {
+        return Some(Err("sound parameters must fit a finite f32".into()));
+    }
+    if name.starts_with("nvfsetsoundclassfalloff") {
+        if let Some(XVal::Str(class)) = args.first() {
+            let key = class.trim();
+            if key.is_empty() || key.len() > 128 {
+                return Some(Err("sound class must be 1 to 128 bytes".into()));
+            }
+            if g.traits.falloff_classes.len() >= 256 && !g.traits.falloff_classes.contains_key(&key.to_ascii_lowercase()) {
+                return Some(Err("sound class limit reached".into()));
+            }
+        }
+    }
     let zero = XVal::Num(0.0);
     match name {
-        "getsoundtraitnumeric" | "setsoundtraitnumeric" => return call(g, name, args),
+        "getsoundtraitnumeric" | "setsoundtraitnumeric" => call(g, name, args),
         "nvfsetsoundfalloff" => {
             let Some(sound) = form(args, 0) else {
                 return Some(Err("sound FormID is required".into()));

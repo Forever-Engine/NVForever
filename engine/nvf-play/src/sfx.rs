@@ -1449,6 +1449,7 @@ pub struct Sfx {
     pending: Vec<Replacement>,
     /// One-shots delayed in transit by physical speed-of-sound propagation.
     delayed: Vec<DelayedOneShot>,
+    transit_paused: Option<Instant>,
     /// The start number of the next one-shot ([`OneShot`]), so the oldest is known.
     next_voice: u64,
     pub most_voices: usize,
@@ -1536,6 +1537,7 @@ impl Sfx {
             same: HashMap::new(),
             pending: Vec::new(),
             delayed: Vec::new(),
+            transit_paused: None,
             next_voice: 0,
             most_voices: 0,
             most_same: 0,
@@ -2830,9 +2832,34 @@ struct DelayedOneShot {
 /// Cap on simultaneously in-flight speed-of-sound delayed one-shots.
 const MAX_DELAYED_ONE_SHOTS: usize = 128;
 
+/// Flight time stops in menus. A wave cannot cross a world or cell change.
+fn sync_transit(
+    sfx: Option<ResMut<Sfx>>,
+    sim: Option<Res<crate::sim::SimState>>,
+    paused: Option<Res<crate::pause::Paused>>,
+    state: Option<Res<State<crate::PlayState>>>,
+    mut scene: Local<Option<(u64, Option<FormId>)>>,
+) {
+    let Some(mut sfx) = sfx else { return };
+    let current = sim.map(|sim| (sim.world.instance_id(), sim.world.peek(FormId::PLAYER_REF).and_then(|p| p.cell)));
+    let mode = state.as_ref().map(|s| *s.get());
+    if *scene != current || mode == Some(crate::PlayState::Loading) {
+        sfx.cancel_delayed(|_| true);
+        *scene = current;
+    }
+    let now = Instant::now();
+    if paused.is_some_and(|p| p.0) || mode.is_some_and(|m| m != crate::PlayState::Playing) {
+        sfx.transit_paused.get_or_insert(now);
+    } else if let Some(start) = sfx.transit_paused.take() {
+        for shot in &mut sfx.delayed {
+            shot.play_at += now.duration_since(start);
+        }
+    }
+}
+
 /// Start any speed-of-sound delayed one-shots whose wavefront has reached the listener.
 fn start_delayed(out: &mut Out, sfx: &mut Sfx, heard: &mut Vec<(u32, Option<f32>)>) {
-    if sfx.delayed.is_empty() {
+    if sfx.transit_paused.is_some() || sfx.delayed.is_empty() {
         return;
     }
     let now = Instant::now();
@@ -2978,10 +3005,11 @@ fn one_shot_ready_inner(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Hand
             let delay = pf.delay_secs(d);
             if delay >= 0.005 {
                 if sfx.delayed.len() >= MAX_DELAYED_ONE_SHOTS {
-                    sfx.delayed.remove(0);
+                    // Refuse the newcomer through the normal decision/accounting path.
+                    return (seconds, Begun::Refused);
                 }
                 sfx.delayed.push(DelayedOneShot {
-                    play_at: Instant::now() + Duration::from_secs_f32(delay),
+                    play_at: sfx.transit_paused.unwrap_or_else(Instant::now) + Duration::from_secs_f32(delay),
                     sound,
                     r: r.clone(),
                     handle,
@@ -3277,7 +3305,7 @@ impl Plugin for SfxPlugin {
             .add_systems(Startup, init)
             .configure_sets(Update, SfxSet.after(crate::PlaySet::Sync))
             .configure_sets(Update, (SfxStep::Prepare, SfxStep::Ambient, SfxStep::Play).chain().in_set(SfxSet))
-            .add_systems(Update, (listener_submerged, prepare).chain().in_set(SfxStep::Prepare))
+            .add_systems(Update, (listener_submerged, sync_transit, prepare).chain().in_set(SfxStep::Prepare))
             .init_resource::<LoopScale>()
             .add_systems(Update, (play, pan_sounds, script_fades, loop_scales).chain().in_set(SfxStep::Play))
             .add_systems(Last, (release_files, report));

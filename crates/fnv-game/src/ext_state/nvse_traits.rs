@@ -35,6 +35,8 @@ pub struct TraitState {
     /// Class-based physical falloff rules (e.g. `gunshot_rifle`, `explosion_grenade`)
     /// applied to matching authored `SOUN` records without a direct override.
     pub falloff_classes: HashMap<String, fnv_util::sound_falloff::PhysicalFalloff>,
+    /// One instance owns the global acoustic model until clear or unload.
+    pub falloff_owner: Option<u64>,
     /// Monotonic revision bumped whenever `falloffs` or `falloff_classes` changes.
     pub falloff_revision: u64,
 }
@@ -52,6 +54,7 @@ impl Default for TraitState {
             sound_revision: 0,
             falloffs: HashMap::new(),
             falloff_classes: HashMap::new(),
+            falloff_owner: None,
             falloff_revision: 0,
         }
     }
