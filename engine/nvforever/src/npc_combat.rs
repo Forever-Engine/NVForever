@@ -1918,17 +1918,28 @@ pub(crate) fn gun_reach_of(c: &Combat, id: FormId, ws: &WeaponStats, range_mult:
     GunReach { flame, ..gun_reach(ws.max_range, range_mult, projectile.map_or(0.0, |p| p.range), blast) }
 }
 
-/// Whether gravity bends the round weapon `id` fires with its default ammo (a Securitron's
-/// grenades, "An NPC's lobbed shot", combat-rules.md §5; not a hitscan shot, a beam or a
-/// flame): `fnv_combat::body_weapon::Arm::lobs`.
+/// Whether weapon `id` lobs the round its default ammo fires (a Securitron's grenades; not a
+/// missile that only sinks a little, a hitscan shot, a beam or a flame):
+/// `fnv_combat::body_weapon::Arm::lobs`.
 pub(crate) fn lobs(c: &Combat, id: FormId) -> bool {
     let projectile = c.forms.chain(id, None).and_then(|ch| ch.projectile).and_then(|p| c.forms.projectiles.get(&p));
-    projectile.is_some_and(bends)
+    projectile.is_some_and(lobbed)
 }
 
-/// Whether gravity bends this projectile's flight ([`lobs`]).
-fn bends(p: &fnv_combat::data::ProjectileStats) -> bool {
-    p.fall() > 0.0 && !p.has("Hitscan") && matches!(p.kind.as_deref(), Some("Missile" | "Lobber"))
+/// The gravity factor from which a Missile's flight counts as lobbed ([`lobbed`]) [design:
+/// the Mk I launcher's round is above it and the Mk II's missile below, observed: `fnvtool esm
+/// decode`; where between the two the line runs is a hypothesis].
+const LOB_GRAVITY: f32 = 1.0;
+
+/// Whether this projectile is lobbed ([`lobs`]): a Lobber, or a Missile that falls at least as
+/// fast as the world's gravity has things fall.
+fn lobbed(p: &fnv_combat::data::ProjectileStats) -> bool {
+    !p.has("Hitscan")
+        && match p.kind.as_deref() {
+            Some("Lobber") => true,
+            Some("Missile") => p.gravity >= LOB_GRAVITY,
+            _ => false,
+        }
 }
 
 /// An attacker's (stop, close in again beyond) distances: a gun's by its [`GunReach`],
@@ -4900,17 +4911,20 @@ mod tests {
         assert_eq!(embedded_node_index(&names, "ProjectileNode_HeadLaser"), None);
     }
 
-    /// #7143: a grenade launcher's round and a thrown one lob; a missile without gravity, a
-    /// bullet, a beam and a flame do not.
+    /// #7143: a grenade launcher's round and a thrown one lob; a missile that sinks slower than
+    /// the world's gravity, or not at all, a bullet, a beam and a flame do not. Made-up factors.
     #[test]
-    fn a_round_that_gravity_bends_is_lobbed() {
+    fn a_round_that_falls_as_fast_as_the_world_does_is_lobbed() {
         let round = |kind: &str, gravity: f32, flags: &[&str]| fnv_combat::data::ProjectileStats { kind: Some(kind.into()), gravity, flags: flags.iter().map(|f| f.to_string()).collect(), ..Default::default() };
-        assert!(bends(&round("Missile", 1.5, &[])));
-        assert!(bends(&round("Lobber", 0.0, &[])));
-        assert!(!bends(&round("Missile", 0.0, &[])));
-        assert!(!bends(&round("Missile", 1.0, &["Hitscan"])));
-        assert!(!bends(&round("Beam", 1.0, &[])));
-        assert!(!bends(&round("Flame", 1.0, &[])));
+        for (gravity, lobs) in [(0.0, false), (0.4, false), (0.9, false), (1.0, true), (1.6, true)] {
+            assert_eq!(lobbed(&round("Missile", gravity, &[])), lobs, "a missile of {gravity}");
+        }
+        for gravity in [0.0, 0.4, 1.6] {
+            assert!(lobbed(&round("Lobber", gravity, &[])), "a lobber of {gravity}");
+        }
+        assert!(!lobbed(&round("Missile", 1.6, &["Hitscan"])));
+        assert!(!lobbed(&round("Beam", 1.6, &[])));
+        assert!(!lobbed(&round("Flame", 1.6, &[])));
     }
 
     /// #7143: made-up guns; the rule itself is tested in `fnv_combat::body_weapon`.

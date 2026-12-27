@@ -2460,11 +2460,12 @@ bloatfly and protectron folders also keep stance clips there.
   weapons' stances (`npc_combat::embedded_gun`) chooses by the same rule instead of taking
   its first gun.
 - **A gun that lobs its rounds gives way to one that shoots straight** (#7143,
-  `body_weapon::Arm::lobs`: gravity bends its projectile, the test of "An NPC's lobbed shot"):
+  `body_weapon::Arm::lobs`: a Lobber, or a Missile that falls at least as fast as the world's
+  gravity has things fall [design]):
   it is chosen only for a target no straight-shooting gun suits, put away as soon as one does,
   and takes no turns with it. So a Securitron Mk I launches grenades from beyond its submachine
   gun's reach and then keeps to that gun, as the original's did [observed: observer check
-  7143-securitron-mk1-grenade-launcher]; missiles, which fly straight, still take turns with a
+  7143-securitron-mk1-grenade-launcher]; missiles, which sink slower than that, still take turns with a
   second gun. That the lobbed flight is what the original goes by is a [hypothesis]. How
   this stands against the securitrons watched in the original, and the row it misses:
   spec-notes/creature-weapon-list.md §5.

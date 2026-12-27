@@ -30,8 +30,11 @@
 //!   grenades at 1,286 and 1,094 units on its way in, changed to its submachine gun at
 //!   about 1,024 and kept to it, and from 200 and 800 units never launched one; the Mk II's
 //!   missiles and laser, and a sentry bot's missiles and gun, did mix (observer checks
-//!   7143-securitron-mk1-grenade-launcher and 221); that the lobbed flight is what tells
-//!   them apart is a hypothesis: no page we have says].
+//!   7143-securitron-mk1-grenade-launcher and 221)]. Gravity pulls on the Mk II's missile
+//!   too, but less than on things in the world, and on the Mk I's grenade more [observed:
+//!   `fnvtool esm decode`], so a missile counts as lobbed only from the world's own gravity
+//!   on [design]. That the lobbed flight is what tells the two apart, and that the line runs
+//!   there, are hypotheses: no page we have says.
 //! - The arm in use is kept while the target stays within its band widened by
 //!   [`KEEP_SLACK`], so a target on the edge does not make it switch back and forth.
 //! - A creature's own attack goes before the gun in use once the target is within the
@@ -70,8 +73,8 @@ pub struct Arm {
     pub blast: f32,
     /// Damage per second ([`damage_per_second`]), to rank guns that both suit.
     pub dps: f32,
-    /// Its round is lobbed: gravity bends its flight (a grenade launcher's). It gives way
-    /// to a gun that shoots straight (module notes).
+    /// Its round is lobbed: it falls as fast as things in the world do (a grenade
+    /// launcher's). It gives way to a gun that shoots straight (module notes).
     pub lobs: bool,
     pub usable: bool,
 }

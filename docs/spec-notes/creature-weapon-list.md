@@ -110,11 +110,16 @@ X-8 cyberdogs do not bark with the sonic weapon. Observer check
 - of the guns that suit, the most damage per second; the gun in use is kept 15 % past its
   band; guns take turns by the magazine [design; the turns are a hypothesis from observer
   check 221].
-- a gun that **lobs** its rounds (gravity bends its projectile: a Missile or a Lobber with
-  gravity, not hitscan; combat-rules.md §5, "An NPC's lobbed shot") gives way to one that
+- a gun that **lobs** its rounds (its projectile, not hitscan, is a Lobber, or a Missile
+  whose gravity factor is 1 or more, so that it falls at least as fast as things in the
+  world) gives way to one that
   shoots straight: it is for a target none of those suits, is put away as soon as one does, and
   takes no turns with it [observed for the Securitron Mk I, below; that the lobbed flight
-  decides it is a hypothesis: the ranges do not, see the table].
+  decides it is a hypothesis: the ranges do not, see the table]. The line at 1 is [design]: it
+  lies between the only two rounds compared, the Mk I launcher's (above 1) and the Mk II's
+  missile (below 1, but not 0) [observed: `fnvtool esm decode`]; where it runs between them is
+  a hypothesis. With any gravity at all counting as lobbed, the Mk II never fired its missiles
+  [observed: NVForever, smoke `securitron-mk2-missile-turns`, 2026-12-27].
 
 That the original chooses by these ranges at all is a [hypothesis]: no page we have says
 how it picks between embedded weapons. A creature whose skeleton has its weapons' stances
@@ -131,7 +136,7 @@ table, their values are not copied here. No row has been run in NVForever yet.
 |---|---|---|
 | Mk I template (its style leaves the ranges as they are) | SMG at 200 and 800; launcher at 1,094 and 1,286; changed to the SMG at about 1,024 and kept to it | fits: the SMG's Max Range is under about 1,094 [observed: the records], and within it the launcher gives way. **By the ranges alone it did not fit**: the launcher's Min Range and blast are both well below 800 [observed: the records], so it suits there too, would have taken the SMG's turn, and closing in would have stayed in use after the SMG suited |
 | Strip securitron (mults 0.2 and 1.2) | SMG at 200, 800, and at 1,005-1,318 when placed at 2,000; the launcher equipped for part of the 800 and 2,000 runs, never fired | **missed in part**: 1.2 carries the SMG further out, but beyond that the launcher suits and would fire while it closes in |
-| Mk II template | laser at every distance; missiles at 748-782 and 1,051, none at 200 | fits as turns: the missile's Min Range or blast lies between 200 and about 750 [observed: the records]. Its missile must fly straight for that (PROJ gravity 0), which was not decoded [hypothesis] |
+| Mk II template | laser at every distance; missiles at 748-782 and 1,051, none at 200 | fits as turns: the missile's Min Range or blast lies between 200 and about 750 [observed: the records]. Its missile sinks slower than the world's gravity [observed: the PROJ], so it is not lobbed and keeps its turns |
 
 **The Min Range multiplier is left out of the choice** [design]. The page names both
 multipliers. With 0.2 the Strip's launcher would suit from a fifth of its Min Range, and
@@ -142,5 +147,4 @@ the original does not fire.
 Accepted as built (owner decision 2026-12-22, #9631): the Max Range multiplier only.
 
 To settle the rows: the three creatures at 200, 800 and 2,000 units in NVForever (smokes
-`securitron-mk1-launcher-from-afar` and `securitron-mk2-missile-turns` for two of them), and the
-gravity of the Mk II missile's PROJ (WEAP 0x0010BA90).
+`securitron-mk1-launcher-from-afar` and `securitron-mk2-missile-turns` for two of them).
