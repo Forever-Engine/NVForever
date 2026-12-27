@@ -106,6 +106,13 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   unlit vertex colours off (`nvf_assets::particles` `take_linear_colors`). Since #2435 both
   ran, and the dirt dust's 0.27 drew as 0.06: a black cloud at noon [observed].
 
+- **An impact's duration does not decide how much dust it raises** [observed:
+  p84a_sword_impact_dust_10052]. The sword's and the 10mm pistol's dirt impacts name one model,
+  and the sword's lasts about a quarter as long. The pistol fired with either, three shots each
+  in slow motion, raised as many flecks (7 to 18 and 8 to 11 darkened squares at 0.11 s) and the
+  last were gone at 0.23 to 0.29 s. Four times the pistol's duration brought no later flecks.
+  Four swings of a melee weapon at the ground raised nothing; walls and objects were not tried.
+
 ## 3. Engine
 
 - `ModelNode::addon` carries a `BSValueNode`'s value; the shot effects

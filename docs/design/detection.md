@@ -530,7 +530,9 @@ Known differences, nothing changed:
   in 7 of 48. A cloak alone ended no fight within 28 s; with sneaking, 11 of 12 ended after
   about 19 to 25 s. The Stealth Boy captures above say the opposite (no fight began, one under
   way ended in 1 to 2 s), and the rules of #9149, #9881 and #9213 rest on those and on player
-  reports. They stay until the owner decides (#10085).
+  reports. They stay until the owner decides (#10085). The repeat of 2026-12-27 agrees with the
+  first set: a real enemy at 500 units fought a standing, cloaked player in 30 of 30 trials, and
+  no cloak ended a fight within 25 s (actor-behaviour.md, "A cloaked hostile") [observed].
 
 ## 10. Light and noise gauges (owner request 2026-10-24)
 
