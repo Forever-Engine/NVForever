@@ -8004,10 +8004,10 @@ mod tests {
         let mut t = NpcTrack::default();
         t.heard(0.0, ede_state(at, npc_flag::KNOCKED));
         let mut npcs = HashMap::from([(EDE, t)]);
-        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), true)]);
+        assert_eq!(follow_knockdowns(&mut g, &npcs, &HashSet::new()), vec![(FormId(EDE), true)]);
         g.set_codemod_hold(FormId(EDE), true);
         npcs.get_mut(&EDE).unwrap().heard(0.1, ede_state(at, 0));
-        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), false)]);
+        assert_eq!(follow_knockdowns(&mut g, &npcs, &HashSet::new()), vec![(FormId(EDE), false)]);
         g.finish_getting_up(FormId(EDE));
         assert!(g.is_out_cold(FormId(EDE)), "the guest's mod still holds it");
         g.set_codemod_hold(FormId(EDE), false);
