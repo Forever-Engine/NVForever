@@ -85,6 +85,13 @@
 //!   culled and shown again, while a scope is up [design: an intended change, issue
 //!   #1417 review]. Without the world camera (none spawned) nothing is built, shown or
 //!   hidden.
+//! - **Cut to what the texture shows** (#9463): a square near the main camera
+//!   ([`near_enough_to_cut`]) is only as large as the part of its texture that is not
+//!   clear, a border kept round it (`nvf_assets::texture::AlphaMap::square_part`), so the
+//!   corners that draw nothing are not shaded either; same plane, same texels in the same
+//!   places [design: as the leaf cards, tree.rs]. Ribbons, camera overlays, held models
+//!   whose clip moves their material and shapes that add their colour whatever its alpha
+//!   stay whole. Test aid `NVF_PLAY_TEST_PARTICLE_SQUARES=whole`.
 //! - Not built: turbulence, spawn-on-death; a mesh emitter's meshes stay where the file
 //!   puts them; gravity strength keys from the first sequence only.
 
@@ -527,7 +534,8 @@ impl ParticleGeometry {
         trim(&mut self.indices);
     }
 
-    fn rebuild(&mut self, d: &ParticleSystemDef, particles: &[Particle], right: Vec3, up: Vec3, back: Vec3) {
+    /// `eye`: the camera's place for the squares' cut ([`near_enough_to_cut`]); none: whole.
+    fn rebuild(&mut self, d: &ParticleSystemDef, particles: &[Particle], [right, up, back]: [Vec3; 3], eye: Option<Vec3>) {
         self.clear();
         let n = particles.len();
         self.positions.reserve(n * 4);
@@ -572,11 +580,23 @@ impl ParticleGeometry {
             let half = q.radius * d.scale(q.age, q.life);
             let (s, c) = q.angle.sin_cos();
             let (x, y) = ((right * c + up * s) * half, (up * c - right * s) * half);
-            for corner in [-x - y, x - y, x + y, -x + y] {
-                self.positions.push((q.pos + corner).to_array());
-            }
             let [u, w, v, h] = d.subtextures.get(q.tex).copied().unwrap_or([0.0, 1.0, 0.0, 1.0]);
-            self.uvs.extend([[u, v + h], [u + w, v + h], [u + w, v], [u, v]]);
+            match d.kept.get(q.tex).filter(|_| eye.is_some_and(|eye| near_enough_to_cut(q.pos.distance_squared(eye), half))) {
+                // Only the part its texture shows anything in: the same plane, the same
+                // texels at the same places.
+                Some(&[s0, s1, t0, t1]) => {
+                    for (s, t) in [(s0, t0), (s1, t0), (s1, t1), (s0, t1)] {
+                        self.positions.push((q.pos + x * (2.0 * s - 1.0) + y * (2.0 * t - 1.0)).to_array());
+                        self.uvs.push([u + w * s, v + h * (1.0 - t)]);
+                    }
+                }
+                None => {
+                    for corner in [-x - y, x - y, x + y, -x + y] {
+                        self.positions.push((q.pos + corner).to_array());
+                    }
+                    self.uvs.extend([[u, v + h], [u + w, v + h], [u + w, v], [u, v]]);
+                }
+            }
             let tint = d.tint(t);
             let e = d.emitter.color;
             self.colors.extend([display_colour([tint[0] * e[0], tint[1] * e[1], tint[2] * e[2], tint[3] * e[3] * keyed_alpha(d, q)]); 4]);
@@ -619,6 +639,53 @@ impl ParticleGeometry {
     }
 }
 
+/// A square is cut to what its texture shows from this half size on, as a share of its
+/// distance from the camera [design, #9463]: at the game's field of view a square there is
+/// about 65 pixels across in a picture 400 pixels high, 130 in one of 800, wide enough that
+/// the border kept around the visible part (`texture::SQUARE_PAD`) holds all that filtering
+/// spreads into it. A smaller one is drawn whole, as before; it covers little.
+const CUT_FROM: f32 = 1.0 / 8.0;
+
+/// Whether a square of half size `half`, the root of `distance_squared` from the camera, is
+/// cut ([`CUT_FROM`]).
+fn near_enough_to_cut(distance_squared: f32, half: f32) -> bool {
+    half * half >= distance_squared * CUT_FROM * CUT_FROM
+}
+
+/// How much of the picture `positions`, squares of four corners each, cover through
+/// `clip_from_game`, each square counted for itself: 1 is one layer over the whole picture.
+/// What the blended pass has to shade for them, but for what stands before them (`profile
+/// particle cover:`).
+fn screens_covered(positions: &[[f32; 3]], clip_from_game: &Mat4) -> f64 {
+    // Inside: left, right, bottom, top and (depth reversed) the near plane.
+    let sides = [Vec4::new(1.0, 0.0, 0.0, 1.0), Vec4::new(-1.0, 0.0, 0.0, 1.0), Vec4::new(0.0, 1.0, 0.0, 1.0), Vec4::new(0.0, -1.0, 0.0, 1.0), Vec4::new(0.0, 0.0, -1.0, 1.0)];
+    let mut sum = 0.0;
+    for square in positions.as_chunks::<4>().0 {
+        let mut shape: Vec<Vec4> = square.iter().map(|p| *clip_from_game * Vec3::from_array(*p).extend(1.0)).collect();
+        for side in sides {
+            let mut cut = Vec::with_capacity(shape.len() + 1);
+            for (i, &a) in shape.iter().enumerate() {
+                let b = shape[(i + 1) % shape.len()];
+                let (da, db) = (a.dot(side), b.dot(side));
+                if da >= 0.0 {
+                    cut.push(a);
+                }
+                if (da >= 0.0) != (db >= 0.0) {
+                    cut.push(a.lerp(b, da / (da - db)));
+                }
+            }
+            shape = cut;
+        }
+        let at = |i: usize| (shape[i % shape.len()].truncate() / shape[i % shape.len()].w).as_dvec3();
+        // The picture is 2 by 2: twice its area is 8.
+        let twice: f64 = (0..shape.len()).map(|i| at(i).x * at(i + 1).y - at(i + 1).x * at(i).y).sum();
+        if twice.is_finite() {
+            sum += twice.abs() / 8.0;
+        }
+    }
+    sum
+}
+
 /// Swap `scratch` with the mesh's `attribute` when `values` finds a vector of its type
 /// there; otherwise insert it (taking its storage) and return false.
 fn swap_attribute<T>(mesh: &mut Mesh, attribute: MeshVertexAttribute, scratch: &mut Vec<T>, values: fn(&mut VertexAttributeValues) -> Option<&mut Vec<T>>) -> bool
@@ -659,6 +726,8 @@ pub struct Particles {
     /// The main camera's right, up and backward in game space taken this frame by
     /// [`take_basis`] for [`draw`] (module notes, "When"); `None`: nothing is drawn.
     basis: Option<[Vec3; 3]>,
+    /// The main camera's place in game space, taken with `basis`.
+    eye: Option<Vec3>,
 }
 
 impl Particles {
@@ -701,6 +770,7 @@ impl Default for Particles {
             born: 0,
             most_alive: 0,
             basis: None,
+            eye: None,
         }
     }
 }
@@ -1008,6 +1078,8 @@ fn systems_of<'a>(
                     }
                     if let Some(idle) = idle {
                         def.bind_idle(&idle.clip);
+                        // Its clip may move the texture over the squares.
+                        def.kept = Arc::default();
                     }
                     Live { def, particles: Vec::new(), geometry: ParticleGeometry::default(), mesh, entity, served: 0, owed: 0.0, camera_local, sort_at: None, place: None }
                 })
@@ -1497,9 +1569,12 @@ fn take_basis(
     camera: Query<&Transform, WorldCamera>,
     root: Query<&Transform, With<WorldRoot>>,
 ) {
-    p.basis = match (camera.single(), root.single()) {
-        (Ok(cam), Ok(root)) => Some(camera_basis(cam.rotation, &root.compute_affine().inverse())),
-        _ => None,
+    (p.basis, p.eye) = match (camera.single(), root.single()) {
+        (Ok(cam), Ok(root)) => {
+            let to_game = root.compute_affine().inverse();
+            (Some(camera_basis(cam.rotation, &to_game)), Some(to_game.transform_point3(cam.translation)))
+        }
+        _ => (None, None),
     };
 }
 
@@ -1511,11 +1586,13 @@ fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut visibility: Query<&mut Visibility>,
     views: ParticleViews,
+    camera: Query<(&Camera, &GlobalTransform), WorldCamera>,
     mut counts: Option<ResMut<crate::profile::ParticleCull>>,
 ) {
     // Taken: a frame whose `take_basis` did not run draws no world systems, as before;
     // camera-local overlay systems use the camera's local game-space basis directly.
     let world_basis = p.basis.take();
+    let world_eye = p.eye.take();
     let frame = views.frame();
     if let Some(c) = counts.as_deref_mut() {
         c.views(frame.count());
@@ -1546,11 +1623,19 @@ fn draw(
         }
         let Some(mut mesh) = meshes.get_mut(&live.mesh) else { continue };
         let before = counts.is_some().then(|| (std::time::Instant::now(), live.geometry.capacity_bytes()));
-        live.geometry.rebuild(&live.def, &live.particles, right, up, back);
+        // A camera's own overlay is always whole: its squares are not at a world distance.
+        let eye = world_eye.filter(|_| !live.camera_local);
+        live.geometry.rebuild(&live.def, &live.particles, [right, up, back], eye);
         if let (Some(c), Some((t, cap))) = (counts.as_deref_mut(), before) {
             // Reused buffers: only their growth allocates (#7556).
             let grew = live.geometry.capacity_bytes().saturating_sub(cap);
             c.built(crate::profile::ParticleKind::Regular, live.geometry.squares(), grew, t.elapsed().as_secs_f64(), 0);
+            if let (Ok((cam, view)), Ok((placed, _)), None) = (camera.single(), views.placed.get(live.entity), live.def.strip) {
+                let clip = cam.clip_from_view() * view.to_matrix().inverse() * placed.to_matrix();
+                let mut whole = ParticleGeometry::default();
+                whole.rebuild(&live.def, &live.particles, [right, up, back], None);
+                c.covered(screens_covered(&live.geometry.positions, &clip), screens_covered(&whole.positions, &clip));
+            }
         }
         let matched = live.geometry.swap_into_mesh(&mut mesh);
         mesh.final_aabb = sort_bounds(live.sort_at);
@@ -1769,6 +1854,7 @@ mod tests {
             colliders: Vec::new(),
             strip,
             subtextures: vec![[0.25, 0.5, 0.125, 0.75]],
+            kept: Arc::default(),
             mover: None,
             alpha_keys: None,
             soft: 0.0,
@@ -2058,12 +2144,12 @@ mod tests {
         let particles = vec![test_particle(Vec3::new(1.0, 2.0, 3.0), Vec::new()), test_particle(Vec3::new(-2.0, 1.0, 0.0), Vec::new())];
         let (right, up, back) = (Vec3::X, Vec3::Z, Vec3::Y);
         let mut actual = ParticleGeometry::default();
-        actual.rebuild(&d, &particles, right, up, back);
+        actual.rebuild(&d, &particles, [right, up, back], None);
         assert_geometry_eq(&actual, &reference_geometry(&d, &particles, right, up, back));
         let capacities = (actual.positions.capacity(), actual.normals.capacity(), actual.uvs.capacity(), actual.colors.capacity(), actual.indices.capacity());
 
         let smaller = &particles[..1];
-        actual.rebuild(&d, smaller, right, up, back);
+        actual.rebuild(&d, smaller, [right, up, back], None);
         assert_geometry_eq(&actual, &reference_geometry(&d, smaller, right, up, back));
         assert!(actual.positions.capacity() >= capacities.0 && actual.normals.capacity() >= capacities.1 && actual.uvs.capacity() >= capacities.2 && actual.colors.capacity() >= capacities.3 && actual.indices.capacity() >= capacities.4);
     }
@@ -2074,16 +2160,16 @@ mod tests {
         let (right, up, back) = (Vec3::X, Vec3::Z, Vec3::Y);
         let mut actual = ParticleGeometry::default();
 
-        actual.rebuild(&d, &[], right, up, back);
+        actual.rebuild(&d, &[], [right, up, back], None);
         assert_geometry_eq(&actual, &reference_geometry(&d, &[], right, up, back));
 
         let one_point = [test_particle(Vec3::new(1.0, 0.0, 0.0), Vec::new())];
-        actual.rebuild(&d, &one_point, right, up, back);
+        actual.rebuild(&d, &one_point, [right, up, back], None);
         assert_geometry_eq(&actual, &reference_geometry(&d, &one_point, right, up, back));
         assert!(actual.positions.is_empty() && actual.indices.is_empty());
 
         let trail = [test_particle(Vec3::new(1.0, 0.0, 0.0), vec![Vec3::ZERO])];
-        actual.rebuild(&d, &trail, right, up, back);
+        actual.rebuild(&d, &trail, [right, up, back], None);
         assert_geometry_eq(&actual, &reference_geometry(&d, &trail, right, up, back));
         assert_eq!((actual.positions.len(), actual.indices.len()), (4, 6));
     }
@@ -2131,7 +2217,7 @@ mod tests {
 
     impl ParticleGeometry {
         fn rebuild_and_swap(&mut self, d: &ParticleSystemDef, particles: &[Particle], right: Vec3, up: Vec3, back: Vec3, mesh: &mut Mesh) -> bool {
-            self.rebuild(d, particles, right, up, back);
+            self.rebuild(d, particles, [right, up, back], None);
             self.swap_into_mesh(mesh)
         }
     }
@@ -2146,7 +2232,7 @@ mod tests {
         let mut b = test_particle(Vec3::ZERO, Vec::new());
         b.angle = 0.0;
         let mut g = ParticleGeometry::default();
-        g.rebuild(&d, &[a, b], Vec3::X, Vec3::Z, Vec3::Y);
+        g.rebuild(&d, &[a, b], [Vec3::X, Vec3::Z, Vec3::Y], None);
         assert_eq!(&g.positions[..4], &[[-1.0, 2.0, 1.0], [3.0, 2.0, 1.0], [3.0, 2.0, 5.0], [-1.0, 2.0, 5.0]]);
         assert_eq!(&g.positions[4..], &[[-2.0, 0.0, -2.0], [2.0, 0.0, -2.0], [2.0, 0.0, 2.0], [-2.0, 0.0, 2.0]]);
         assert_eq!(&g.uvs[..4], &[[0.25, 0.875], [0.75, 0.875], [0.75, 0.125], [0.25, 0.125]]);
@@ -2161,7 +2247,7 @@ mod tests {
     fn ribbon_geometry_by_hand() {
         let d = test_def(Some(Strip { max_points: 4, step: 0.1 }));
         let mut g = ParticleGeometry::default();
-        g.rebuild(&d, &[test_particle(Vec3::X, vec![Vec3::ZERO])], Vec3::X, Vec3::Z, Vec3::Y);
+        g.rebuild(&d, &[test_particle(Vec3::X, vec![Vec3::ZERO])], [Vec3::X, Vec3::Z, Vec3::Y], None);
         assert_eq!(g.positions, [[0.0, 0.0, -2.0], [0.0, 0.0, 2.0], [1.0, 0.0, -2.0], [1.0, 0.0, 2.0]]);
         assert_eq!(g.uvs, [[0.25, 0.875], [0.75, 0.875], [0.25, 0.125], [0.75, 0.125]]);
         assert_eq!(g.indices, [0, 1, 3, 0, 3, 2]);
@@ -2211,6 +2297,99 @@ mod tests {
         assert!(positions.capacity() <= 32);
     }
 
+    /// A square near the camera is cut to what its texture shows (#9463): in the square's own
+    /// plane, each corner with the texel it had; one farther off, or without a camera's
+    /// place, is whole to the bit.
+    #[test]
+    fn a_near_square_is_cut_to_what_its_texture_shows() {
+        let d = ParticleSystemDef { kept: vec![[0.25, 0.75, 0.125, 1.0]].into(), ..test_def(None) };
+        let axes = [Vec3::X, Vec3::Z, Vec3::Y];
+        let mut q = test_particle(Vec3::ZERO, Vec::new());
+        let built = |q: &Particle, eye: Option<Vec3>| {
+            let mut g = ParticleGeometry::default();
+            g.rebuild(&d, std::slice::from_ref(q), axes, eye);
+            g
+        };
+        q.angle = 0.0;
+        // Radius 2: near from 16 units on; its texture rectangle is u 0.25..0.75, v 0.125..0.875.
+        let near = built(&q, Some(Vec3::new(0.0, -15.9, 0.0)));
+        assert_eq!(near.positions, [[-1.0, 0.0, -1.5], [1.0, 0.0, -1.5], [1.0, 0.0, 2.0], [-1.0, 0.0, 2.0]]);
+        assert_eq!(near.uvs, [[0.375, 0.78125], [0.625, 0.78125], [0.625, 0.125], [0.375, 0.125]]);
+        assert_eq!(near.indices, [0, 1, 2, 0, 2, 3]);
+        q.angle = 0.7;
+        let whole = built(&q, None);
+        let far = built(&q, Some(Vec3::new(0.0, -16.1, 0.0)));
+        assert_eq!((&far.positions, &far.uvs), (&whole.positions, &whole.uvs));
+        // Turned: a cut corner shows the texel the whole square has at that place.
+        let near = built(&q, Some(Vec3::new(0.0, -10.0, 0.0)));
+        let at = |k: usize| Vec3::from_array(whole.positions[k]);
+        let (s_axis, t_axis) = ((at(1) - at(0)) / 16.0, (at(3) - at(0)) / 16.0);
+        for (p, uv) in near.positions.iter().zip(&near.uvs) {
+            let from = Vec3::from_array(*p) - at(0);
+            let (s, t) = (from.dot(s_axis), from.dot(t_axis));
+            assert!((uv[0] - (0.25 + 0.5 * s)).abs() < 1e-5 && (uv[1] - (0.875 - 0.75 * t)).abs() < 1e-5, "{s} {t} {uv:?}");
+        }
+        assert_eq!(near.colors, whole.colors);
+    }
+
+    /// Clip from world of a camera at `at`, near plane 5 units out.
+    fn view_through(fov: f32, aspect_ratio: f32, at: Transform) -> Mat4 {
+        let lens = Projection::Perspective(PerspectiveProjection { fov, aspect_ratio, near: 5.0, ..default() });
+        lens.get_clip_from_view() * at.to_matrix().inverse()
+    }
+
+    /// The share of the picture a square covers, by hand: the middle, half of it past an
+    /// edge, nothing behind the camera, all of it when it stands round the view.
+    #[test]
+    fn squares_cover_the_picture_by_their_projected_area() {
+        // 90 degrees both ways, looking along -z: at 10 units the picture is 20 by 20.
+        let clip = view_through(std::f32::consts::FRAC_PI_2, 1.0, Transform::IDENTITY);
+        let square = |c: Vec3, half: f32| [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[x, y]: [f32; 2]| [c.x + x * half, c.y + y * half, c.z]);
+        let covered = |c: Vec3, half: f32| screens_covered(&square(c, half), &clip);
+        let is = |a: f64, b: f64| assert!((a - b).abs() < 1e-5, "{a} for {b}");
+        is(covered(Vec3::new(0.0, 0.0, -10.0), 5.0), 0.25);
+        is(covered(Vec3::new(10.0, 0.0, -10.0), 5.0), 0.125);
+        is(covered(Vec3::new(0.0, 0.0, 10.0), 5.0), 0.0);
+        is(covered(Vec3::new(0.0, 0.0, -10.0), 500.0), 1.0);
+        is(screens_covered(&[square(Vec3::new(0.0, 0.0, -10.0), 5.0), square(Vec3::new(0.0, 0.0, -20.0), 5.0)].concat(), &clip), 0.25 + 0.0625);
+    }
+
+    /// The layers a made-up dust devil (19 soft puffs, 165 units in half size, in a column 60
+    /// across and 300 high) lays over the picture from a few distances, whole and cut: what
+    /// #9463 is about, that it is the near one that costs. The puff's visible part is made
+    /// up too, seven tenths of its texture each way.
+    #[test]
+    fn a_near_dust_devil_covers_the_picture_many_times() {
+        let d = ParticleSystemDef { kept: vec![[0.15, 0.85, 0.15, 0.85]].into(), subtextures: Vec::new(), ..test_def(None) };
+        let mut rng = SplitMix(9463);
+        let puffs: Vec<Particle> = (0..19)
+            .map(|_| {
+                let mut q = test_particle(Vec3::new(spread(&mut rng) * 30.0, spread(&mut rng) * 30.0, spread(&mut rng) * 150.0), Vec::new());
+                (q.radius, q.angle) = (165.0, rng.next_f32() * std::f32::consts::TAU);
+                q
+            })
+            .collect();
+        let clip = |eye: Vec3| view_through(50f32.to_radians(), 1.6, Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Z));
+        let layers: Vec<[f64; 2]> = [2000.0f32, 800.0, 300.0, 150.0]
+            .into_iter()
+            .map(|away| {
+                let eye = Vec3::new(0.0, -away, 0.0);
+                [Some(eye), None].map(|cut| {
+                    let mut g = ParticleGeometry::default();
+                    g.rebuild(&d, &puffs, [Vec3::X, Vec3::Z, -Vec3::Y], cut);
+                    screens_covered(&g.positions, &clip(eye))
+                })
+            })
+            .collect();
+        println!("layers (cut, whole) at 2000, 800, 300, 150 units: {layers:.2?}");
+        // Far off, small and as it was; near, many layers, and fewer of them cut.
+        assert!(layers[0][0] == layers[0][1] && layers[0][1] < 1.0, "{layers:?}");
+        assert!(layers[3][1] > 8.0 * layers[0][1], "{layers:?}");
+        for [cut, whole] in &layers[1..] {
+            assert!(cut < &(0.95 * whole), "{layers:?}");
+        }
+    }
+
     // --- Built only where a camera may see it (issue #1417) ---
 
     /// The game's 75° view with Bevy's reverse-z projection, near plane 5 units out.
@@ -2244,7 +2423,7 @@ mod tests {
                 let rot = Quat::from_euler(EulerRot::YXZ, k as f32 * 0.61, (k as f32 * 0.37).sin() * 1.5, k as f32 * 0.11);
                 let [right, up, back] = camera_basis(rot, &to_game);
                 let mut g = ParticleGeometry::default();
-                g.rebuild(&d, &particles, right, up, back);
+                g.rebuild(&d, &particles, [right, up, back], None);
                 assert!(!g.positions.is_empty());
                 for p in &g.positions {
                     let p = Vec3::from_array(*p);

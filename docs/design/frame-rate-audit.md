@@ -1800,3 +1800,55 @@ alternated runs a side]:
 - RTX 4080 SUPER (VM, Vulkan, default rows, 75 s medians): `main_transparent_pass_3d` moves
   0.08 → 0.07 ms at 1920×1080 and 0.11 → 0.10 ms at 3840×2160 on the Strip, and 0.11 → 0.10 ms in
   Goodsprings; `main_opaque_pass_3d` unchanged.
+
+## 16. Dust close to the camera (#9463, 2026-12-27)
+
+A player's Radeon 610M fell from 25 to 14 frames a second near blowing dust or a moving
+shrub [observed: the report's words; no breakdown of the frame at that moment]. The report
+suspected the processor, from one reading of the frame rate counter (processor 100 %, graphics
+11 %), which is the counter's first and may be of the loading. What the code says:
+
+- **The processor's part does not depend on how near the dust is.** A dust devil
+  (`fxdustwhirlwind01.nif`, particles.md §6.8) is at most 219 squares: 876 vertices of 48
+  bytes and 1,314 indices, some 47 KB written a frame, the same at any distance it is in view at.
+- **The pixels do.** Its 19 wisps are 330 units across. Nineteen made-up puffs of that size, a
+  camera of 50° by 8:5 and a texture whose visible part is seven tenths of it each way (made
+  up too) give, in layers over the whole picture [particles.rs
+  `a_near_dust_devil_covers_the_picture_many_times`]:
+
+  | Distance | 2,000 | 800 | 300 | 150 |
+  |---|---|---|---|---|
+  | Whole squares | 0.37 | 2.31 | 11.13 | 17.54 |
+  | Cut squares | 0.37 | 1.13 | 6.00 | 12.23 |
+
+- **With FSR 3.1 each of them is shaded twice**: once in the picture and once for FSR's masks
+  (`fsr.rs` `particle_layer`), by the same pipelines.
+- **A swaying shrub** changes no mesh, shadow schedule or draw list: tree.wesl moves it from
+  the clock. Its cost near the camera is its leaf cards' overdraw, cut and sorted in §10.
+  While the weather's wind changes, though, `tree.rs` `wind` writes every tree material at
+  each thousandth of the wind's strength, wherever the trees are; not changed here.
+
+[hypothesis] So what the two have in common is the pixels they cover, on a GPU with little
+to spare. Only a run on such a GPU shows it.
+
+**What was changed** [design]: a particle's square is cut to the part of its texture that is not
+clear (`AlphaMap::square_part`), as leaf cards are. Those fragments drew nothing already
+(§15), but each was still run up to its drop: the texture, the soft fade's depth read and
+derivatives. The picture stays as it is, at every setting:
+
+- only for materials that do nothing at alpha 0 (alpha blend, multiply, light added by its alpha);
+- "clear" is alpha exactly 0, with a border of a sixteenth of the square kept round the rest for
+  what filtering spreads; a unit test reads averaged-down levels outside the cut and finds 0;
+- only squares about 65 pixels across or more in a picture 400 pixels high; smaller ones are
+  the same to the bit. The distance is the main camera's: in the water's mirror a cut square
+  can be smaller, and lose at most the faint rim of its coarser levels.
+
+How much a texture gives depends on the texture: one that is visible to its edges gives
+nothing. The log says it for each system (`particles: … squares cut to <n> % of their area
+near the camera`), and `NVF_PLAY_TEST_PROFILE` counts the layers as drawn and uncut (`profile
+particle cover:`). Test aid `NVF_PLAY_TEST_PARTICLE_SQUARES=whole`; smoke
+`dust-whirlwind-cover`. **Frame times: not measured yet.**
+
+**Left** [design proposals]: the layers themselves. Fewer or smaller puffs near the camera
+change the look, so they belong behind the Low preset or Adaptive quality; half-resolution
+drawing is #8537.

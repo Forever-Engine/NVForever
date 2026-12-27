@@ -247,6 +247,9 @@ pub struct WorkerTextures {
     opaques: Mutex<HashMap<String, bool>>,
     /// Whether a texture has a solid texel, by resolved path ([`Self::solid_texels`]).
     solids: Mutex<HashMap<String, SolidTexels>>,
+    /// The visible part of each part of a texture that particles show, by resolved path and
+    /// parts ([`Self::square_parts`]).
+    squares: Mutex<HashMap<String, Arc<[[f32; 4]]>>>,
     /// Authored material sets' scalar files and warnings (`crate::authored::find`), shared
     /// by the main thread and the workers.
     pub(crate) authored: crate::authored::Memo,
@@ -2667,7 +2670,51 @@ impl AlphaMap {
     }
 }
 
+/// The clear border a particle's square keeps around what its texture shows, as a share of
+/// the square's side ([`AlphaMap::square_part`]) [design, #9463]. It holds what filtering
+/// spreads into it at the texture level a square is drawn at while it is at least about 64
+/// pixels across (nvforever `particles.rs` `CUT_FROM`): a pixel there reads levels whose
+/// texels are at most two pixels, a 32nd of the side, and such a texel's light reaches one
+/// and a half of its own size past the texels it was made from.
+pub const SQUARE_PAD: f32 = 1.0 / 16.0;
+
+impl AlphaMap {
+    /// The part of a particle's square that can draw anything: `part` is what the square
+    /// shows of the texture (u, width, v, height), and the answer `[s0, s1, t0, t1]` in the
+    /// square's own coordinates, s from its left edge, t from its bottom one, each 0..1. All
+    /// outside it has alpha 0 and stays [`SQUARE_PAD`] away from any texel that has not, the
+    /// texels just past the part's own edges (which filtering reads too) included. The whole
+    /// square where there is nothing to leave out, or nothing in it at all.
+    pub fn square_part(&self, [u, w, v, h]: [f32; 4]) -> [f32; 4] {
+        const WHOLE: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+        if ![u, w, v, h].iter().all(|x| x.is_finite() && x.abs() <= 2.0) {
+            return WHOLE;
+        }
+        // Looked at over a rectangle wider by the pad on each side, so a texel just outside
+        // the part keeps the edge it lies at.
+        let (e, wide) = (SQUARE_PAD, 1.0 + 2.0 * SQUARE_PAD);
+        let (left, right) = (u - w * e, u + w * (1.0 + e));
+        let (top, bottom) = (v - h * e, v + h * (1.0 + e));
+        let Some(k) = self.kept_part([left, bottom], [right, bottom], [left, top], 0, 0.5) else { return WHOLE };
+        let own = |x: f32| x * wide - e;
+        [(own(k[0]) - e).max(0.0), (own(k[1]) + e).min(1.0), (own(k[2]) - e).max(0.0), (own(k[3]) + e).min(1.0)]
+    }
+}
+
 impl WorkerTextures {
+    /// [`AlphaMap::square_part`] for each of `parts` (u, width, v, height) of the texture at
+    /// a NIF texture path; none when no part of it can be left out, for a file that is
+    /// missing and for a layout without alpha. Read once per file and parts and remembered,
+    /// as [`Self::alpha_is_mask`].
+    pub fn square_parts(&self, raw_path: &str, data: &GameData, parts: &[[f32; 4]]) -> Arc<[[f32; 4]]> {
+        let path = resolved_path(raw_path, |p| data.vfs.exists(p));
+        remembered(&self.squares, format!("{path}|{parts:?}"), |_| {
+            let Some(map) = data.read(&path).and_then(|bytes| alpha_map(&bytes)) else { return Arc::default() };
+            let kept: Vec<[f32; 4]> = parts.iter().map(|p| map.square_part(*p)).collect();
+            if kept.iter().all(|k| *k == [0.0, 1.0, 0.0, 1.0]) { Arc::default() } else { kept.into() }
+        })
+    }
+
     /// Whether the texture at a NIF texture path has a cut-out mask in its alpha
     /// ([`AlphaShares::is_mask`]). Each file is read and its alpha counted once, then
     /// remembered by resolved path for the main thread and the workers alike: many shapes
@@ -2697,12 +2744,12 @@ impl WorkerTextures {
 
 /// `compute`'s answer for `key`, worked out the first time only. The map is not held while
 /// it is worked out, so two threads asking at once may both compute it, to the same answer.
-fn remembered<T: Copy>(known: &Mutex<HashMap<String, T>>, key: String, compute: impl FnOnce(&str) -> T) -> T {
-    if let Some(&answer) = known.lock().expect("alpha masks").get(&key) {
-        return answer;
+fn remembered<T: Clone>(known: &Mutex<HashMap<String, T>>, key: String, compute: impl FnOnce(&str) -> T) -> T {
+    if let Some(answer) = known.lock().expect("alpha masks").get(&key) {
+        return answer.clone();
     }
     let answer = compute(&key);
-    known.lock().expect("alpha masks").insert(key, answer);
+    known.lock().expect("alpha masks").insert(key, answer.clone());
     answer
 }
 
@@ -2827,6 +2874,71 @@ mod tests {
         assert!(workers.loading.lock().unwrap().len() <= 256);
     }
 
+
+    /// A made-up puff: alpha falling from the middle to 0 at `radius` (of 1, half the side).
+    fn puff(side: usize, radius: f32) -> super::AlphaMap {
+        let at = |i: usize| (i as f32 + 0.5) / side as f32 * 2.0 - 1.0;
+        let alpha = (0..side * side).map(|i| (255.0 * (1.0 - at(i % side).hypot(at(i / side)) / radius).clamp(0.0, 1.0)).ceil() as u8).collect();
+        super::AlphaMap { width: side, height: side, alpha }
+    }
+
+    #[test]
+    fn a_particle_square_keeps_what_its_texture_shows() {
+        const WHOLE: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+        // Half as wide as the texture: the middle half, half a texel and the pad.
+        let [s0, s1, t0, t1] = puff(64, 0.5).square_part(WHOLE);
+        assert!((s0 - (0.25 - 0.5 / 64.0 - super::SQUARE_PAD)).abs() < 1e-5 && (s1 - (1.0 - s0)).abs() < 1e-5, "{s0} {s1}");
+        assert!((t0 - s0).abs() < 1e-5 && (t1 - s1).abs() < 1e-5);
+        // Nothing to leave out, and nothing there.
+        assert_eq!(puff(64, 2.0).square_part(WHOLE), WHOLE);
+        assert_eq!(puff(64, 0.0).square_part(WHOLE), WHOLE);
+        // t runs up the square, v down the texture; the part is the texture's lower right
+        // quarter, a texel at its upper left corner alone.
+        let mut map = super::AlphaMap { width: 64, height: 64, alpha: vec![0; 64 * 64] };
+        map.alpha[32 * 64 + 32] = 1;
+        let k = map.square_part([0.5, 0.5, 0.5, 0.5]);
+        assert!(k[0] == 0.0 && k[1] < 0.2 && k[2] > 0.8 && k[3] == 1.0, "{k:?}");
+        // A texel just past the part's edge keeps that edge, all along it.
+        map.alpha[32 * 64 + 32] = 0;
+        map.alpha[48 * 64 + 31] = 1;
+        let k = map.square_part([0.5, 0.5, 0.5, 0.5]);
+        assert!(k[0] == 0.0 && k[1] < 0.2 && k[2] < 0.5 && k[3] > 0.5, "{k:?}");
+        assert_eq!(map.square_part([f32::NAN, 1.0, 0.0, 1.0]), WHOLE);
+    }
+
+    /// What is left out of a square draws nothing at any level a square 64 pixels across or
+    /// more is read at: levels averaged down from the file's own, read between texels.
+    #[test]
+    fn what_a_particle_square_leaves_out_is_clear_at_the_levels_it_is_read_at() {
+        for (side, radius) in [(8, 0.3), (64, 0.45), (128, 0.7), (256, 0.2)] {
+            let map = puff(side, radius);
+            let [s0, s1, t0, t1] = map.square_part([0.0, 1.0, 0.0, 1.0]);
+            assert!(s1 - s0 < 1.0, "{side} {radius}: cut");
+            let (mut n, mut level): (usize, Vec<f32>) = (side, map.alpha.iter().map(|&a| f32::from(a)).collect());
+            loop {
+                let read = |s: f32, t: f32| {
+                    let (x, y) = (s * n as f32 - 0.5, (1.0 - t) * n as f32 - 0.5);
+                    let texel = |x: f32, y: f32| level[(y as i64).rem_euclid(n as i64) as usize * n + (x as i64).rem_euclid(n as i64) as usize];
+                    let (fx, fy) = (x - x.floor(), y - y.floor());
+                    let row = |y: f32| texel(x.floor(), y) * (1.0 - fx) + texel(x.floor() + 1.0, y) * fx;
+                    row(y.floor()) * (1.0 - fy) + row(y.floor() + 1.0) * fy
+                };
+                for i in 0..200 * 200 {
+                    let (s, t) = (((i % 200) as f32 + 0.5) / 200.0, ((i / 200) as f32 + 0.5) / 200.0);
+                    if s < s0 || s > s1 || t < t0 || t > t1 {
+                        assert_eq!(read(s, t), 0.0, "{side} {radius}: level {n} across at {s} {t}");
+                    }
+                }
+                // The coarsest one a pixel a 64th of the side reads: texels of two pixels.
+                if n <= 32 {
+                    break;
+                }
+                let m = n / 2;
+                level = (0..m * m).map(|i| [0, 1, n, n + 1].iter().map(|o| level[i / m * 2 * n + i % m * 2 + o]).sum::<f32>() / 4.0).collect();
+                n = m;
+            }
+        }
+    }
 
     #[test]
     fn the_kept_part_of_a_cell_holds_its_visible_texels_and_the_pad() {

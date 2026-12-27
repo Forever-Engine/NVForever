@@ -740,6 +740,9 @@ pub struct ParticleSystemDef {
     pub strip: Option<Strip>,
     /// Parts of the texture a particle can show: (u, width, v, height).
     pub subtextures: Vec<[f32; 4]>,
+    /// The part of a square that can draw anything, for each of `subtextures` (one for the
+    /// whole texture without any): `texture::AlphaMap::square_part`. Empty: the whole square.
+    pub kept: Arc<[[f32; 4]]>,
     /// A node above the emitter that a sequence of the file moves (a dust devil's mover
     /// on its path): the emitter, its meshes and the file's bombs move with it.
     pub mover: Option<Mover>,
@@ -1445,6 +1448,30 @@ fn take_linear_colors(material: &mut NifMaterial) {
     material.extension.emissive_rule.z = 0.0;
 }
 
+/// Whether a fragment of `material` at texture alpha 0 leaves the frame exactly as it is:
+/// the alpha blend, the multiply and the added light that is weighted by its alpha
+/// (nif_material.wesl `blended_draws_nothing`, #6502). Not a ONE / ONE shape, which adds its
+/// colour whatever its alpha, nor a refracting one; nor a texture moved over the square, whose
+/// clear part moves with it.
+fn clear_draws_nothing(material: &NifMaterial) -> bool {
+    matches!(material.base.alpha_mode, AlphaMode::Blend | AlphaMode::Add | AlphaMode::Multiply)
+        && material.base.base_color_texture.is_some()
+        && material.base.uv_transform == bevy::math::Affine2::IDENTITY
+        && material.extension.add_whole <= 0.5
+        && !material.extension.refract
+}
+
+/// The mean share of a square the parts of it keep.
+fn kept_area(kept: &[[f32; 4]]) -> f32 {
+    kept.iter().map(|[s0, s1, t0, t1]| (s1 - s0) * (t1 - t0)).sum::<f32>() / kept.len().max(1) as f32
+}
+
+/// The test aid `NVF_PLAY_TEST_PARTICLE_SQUARES=whole`: every square is drawn whole, to
+/// compare with.
+fn whole_squares() -> bool {
+    std::env::var("NVF_PLAY_TEST_PARTICLE_SQUARES").is_ok_and(|v| v == "whole")
+}
+
 /// Mark a blended system's material with how deep its squares lie on one another, so that
 /// the shader blends them as a stack of that depth, not as a single sheet
 /// (`crate::nif_material::stacked_blend`, #10052).
@@ -1734,6 +1761,7 @@ impl ModelCtx<'_> {
                     .and_then(|d| d.floats("subtexture_offsets"))
                     .map(|f| f.as_chunks::<4>().0.to_vec())
                     .unwrap_or_default(),
+                kept: Arc::default(),
                 mover: None,
                 alpha_keys,
                 soft: 0.0,
@@ -2093,6 +2121,18 @@ impl ModelCtx<'_> {
                     depths.push((deep, def.name.clone()));
                 }
             }
+            // [design, #9463] The clear border of its texture is left out of its squares
+            // near the camera, as of the leaf cards' (nvforever tree.rs).
+            if def.strip.is_none() && clear_draws_nothing(&material) && !whole_squares() {
+                if let Some(texture) = props.textures.first().filter(|t| !t.is_empty()) {
+                    let whole = [[0.0, 1.0, 0.0, 1.0]];
+                    let parts = if def.subtextures.is_empty() { &whole[..] } else { &def.subtextures[..] };
+                    def.kept = self.textures.workers.square_parts(texture, &self.data, parts);
+                    if !def.kept.is_empty() {
+                        info!("particles: {path} {}: squares cut to {:.0} % of their area near the camera", def.name, 100.0 * kept_area(&def.kept));
+                    }
+                }
+            }
             def.material = self.materials.add(material);
             if has_emitter && def.max > 0 {
                 out.systems.push(def);
@@ -2186,6 +2226,30 @@ mod tests {
         assert!((shown(shader(mesh, &material)) - 0.25).abs() < 1e-3);
         unlit_vertex_colors(&mut material);
         assert!(shown(shader(mesh, &material)) < 0.07);
+    }
+
+    /// Which materials' squares may lose the clear border of their texture (#9463).
+    #[test]
+    fn only_shapes_weighted_by_their_alpha_lose_their_clear_border() {
+        let made = |mode| {
+            let mut m = NifMaterial::default();
+            m.base.alpha_mode = mode;
+            m.base.base_color_texture = Some(Handle::default());
+            m
+        };
+        for (mode, may) in [(AlphaMode::Blend, true), (AlphaMode::Add, true), (AlphaMode::Multiply, true), (AlphaMode::Premultiplied, false), (AlphaMode::Opaque, false), (AlphaMode::Mask(0.5), false)] {
+            assert_eq!(clear_draws_nothing(&made(mode)), may, "{mode:?}");
+        }
+        let but = |change: fn(&mut NifMaterial)| {
+            let mut m = made(AlphaMode::Add);
+            change(&mut m);
+            clear_draws_nothing(&m)
+        };
+        assert!(!but(|m| m.extension.add_whole = 1.0), "adds its colour whatever its alpha");
+        assert!(!but(|m| m.extension.refract = true), "bends the frame behind it");
+        assert!(!but(|m| m.base.base_color_texture = None));
+        assert!(!but(|m| m.base.uv_transform = bevy::math::Affine2::from_translation(Vec2::X * 0.5)), "its texture moved over it");
+        assert!((kept_area(&[[0.0, 0.5, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]]) - 0.75).abs() < 1e-6);
     }
 
     #[test]
@@ -2319,6 +2383,7 @@ mod tests {
             colliders: Vec::new(),
             strip: None,
             subtextures: Vec::new(),
+            kept: Arc::default(),
             mover: None,
             alpha_keys: None,
             soft: 0.0,
