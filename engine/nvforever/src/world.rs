@@ -3342,6 +3342,8 @@ pub enum SpawnMode {
     /// As the loaded cells draw it: rigs for what moves, stored poses, emitters, the mesh
     /// terrain blend's census, the error marker for a model that did not load.
     Full,
+    /// A live replacement keeps the old model instead of adding an error marker.
+    Refresh,
     /// Drawn only, for the full-detail ring (full_detail.rs, #2701): the static model's
     /// shapes baked as the file stores them (billboard nodes still turn, damage stages
     /// still follow the game), a moveable static's idle sequence playing, every entity
@@ -3398,7 +3400,7 @@ pub fn spawn_model(
     // With the base's alternate textures on the shapes they name (texture-swaps.md §4).
     let Some(model) = models.model_swapped(&path, false, &base.world_alt_textures) else {
         stats.refs_no_model += 1;
-        if !scenery && spawn_error_marker(commands, parent, r, rt, models) {
+        if mode == SpawnMode::Full && spawn_error_marker(commands, parent, r, rt, models) {
             stats.refs_error_marker += 1;
             // Once per model: a broken mod can place hundreds of one missing model.
             static TOLD: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
@@ -3445,7 +3447,11 @@ pub fn spawn_model(
         true => &base.sig == b"MSTT" && rig.idle.is_some() && idle.is_some() && !rig.shapes.is_empty(),
         false => (rig.idle.is_some() && idle.is_some()) || role.is_some() || scripted || jointed || wreck,
     };
-    if let Some(rig) = model.rig.as_ref().filter(rigged) {
+    let rig = model.rig.as_ref().filter(rigged);
+    if mode == SpawnMode::Refresh && rig.map_or_else(|| model.shapes.is_empty(), |r| r.shapes.is_empty()) {
+        return false;
+    }
+    if let Some(rig) = rig {
         // Animated (Idle sequence): its own node hierarchy per reference.
         // "Random Anim Start" bases start their idle at a phase spread by reference
         // (fnv_actor::anims::random_anim_start; animation.md §8).

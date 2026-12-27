@@ -459,6 +459,34 @@ fn clocks_add_up_frames_of_changing_length() {
 }
 
 #[test]
+fn update3d_uses_the_calling_reference_and_coalesces_the_shared_queue() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "PlayerREF.Update3D");
+    assert!(g.take_rebuild_3d().is_empty());
+    q(&mut g, "TestBoxRef.Update3D\nTestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    q(&mut g, "TestBoxRef2.QueueRef3D\nTestBoxRef2.Update3D\nTestBoxRef.DeferRefUpdate3D 1");
+    g.tick();
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF2), FormId(BOX_REF)]);
+    g.tick();
+    assert!(g.take_rebuild_3d().is_empty());
+}
+
+#[test]
+fn update3d_preserves_model_overrides_and_skips_disabled_references() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "Test\Other.nif""#);
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(Some(r"Test\Other.nif")));
+    assert_eq!(g.ref_model(FormId(BOX_REF2)), None);
+    q(&mut g, "TestBoxRef.Disable\nTestBoxRef.Update3D");
+    assert!(g.take_rebuild_3d().is_empty());
+}
+
+#[test]
 fn vheyes_moon_stamps_and_queued_command() {
     files();
     let f = fixture();

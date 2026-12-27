@@ -2495,6 +2495,20 @@ impl Residents {
         self.core.list.iter().filter(|r| r.present && !r.spawned && !r.failed).filter_map(at).collect()
     }
 
+    /// Keep driving the current body until its replacement is built. A stale
+    /// request must not take a different body after a door handoff.
+    pub(crate) fn refresh_body(&mut self, actor: u32, old: Entity, build: impl FnOnce(u32, bool, f32) -> Option<Entity>) -> Option<bool> {
+        let r = self.core.list.iter_mut().find(|r| r.actor.0 == actor)?;
+        if r.root != Some(old) {
+            return Some(false);
+        }
+        let Some(new) = build(r.base, r.creature, r.scale) else { return Some(false) };
+        r.root = Some(new);
+        r.last_drawn = None;
+        r.seat = Seat::None;
+        Some(true)
+    }
+
     /// Draw `actor` anew (a resurrected corpse, `resurrect.rs`): its body is taken away and
     /// [`drive`] spawns a fresh one where its walker stands. Whether it is a resident.
     pub fn redraw(&mut self, commands: &mut Commands, actor: u32) -> bool {
@@ -6176,6 +6190,47 @@ mod start_clock_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn update3d_resident_rebuilds_once_with_its_equipped_weapon() {
+        use super::{Clock, Residents};
+        use crate::outfits::tests::{empty_world_data, game, spawn_fixture, OTHER};
+        use crate::weapons::HeldWeapon;
+        use bevy::prelude::{Entity, PreUpdate, Update};
+        use nvf_play::script::ScriptState;
+        use nvf_play::script_draw::{collect_refreshes, ModelRefresh};
+        let (mut app, old, _files) = spawn_fixture(false);
+        let w = app.world_mut();
+        let (held, weapon) = w.query::<(Entity, &HeldWeapon)>().single(w).map(|(e, h)| (e, h.weapon)).unwrap();
+        let id = FormId(w.get::<crate::limbs::ActorRig>(old).unwrap().reference);
+        let sim = w.resource::<nvf_play::sim::SimState>();
+        let mut g = game(fnv_sim::World::new(sim.forms, sim.refs, Default::default()));
+        assert_eq!(g.world.place(OTHER, None, [0.0; 3], [0.0; 3], 1).unwrap(), id);
+        g.run_query("Begin Function {}\nUpdate3D\nUpdate3D\nEnd", fnv_game::game::RunCtx { self_ref: Some(id), ..Default::default() }).unwrap();
+        assert_eq!(g.vheyes.rebuild, [id]);
+        g.appearance_changes.push(fnv_game::appearance::AppearanceChange { actor: id, reset: false });
+        let mut script = ScriptState::over_plugins(&[]);
+        script.rt.as_mut().unwrap().game = g;
+        let world = empty_world_data();
+        let mut residents = Residents::build(&world, &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
+        residents.core.add_resident(id, OTHER.0, false, 1.0, [0.0; 3], "fixture".into(), false);
+        residents.core.list[0].root = Some(old);
+        residents.core.list[0].spawned = true;
+        assert_eq!(residents.refresh_body(id.0, old, |_, _, _| None), Some(false));
+        assert_eq!(residents.core.list[0].root, Some(old));
+        app.insert_resource(world).insert_resource(script).insert_resource(residents)
+            .init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes)
+            .add_systems(Update, crate::appearance::show_changes);
+        app.update();
+        let w = app.world_mut();
+        let new = w.resource::<Residents>().core.list[0].root.unwrap();
+        assert_ne!(new, old);
+        assert!(w.get_entity(old).is_err() && w.get_entity(held).is_err());
+        assert_eq!(w.query::<&HeldWeapon>().single(w).unwrap().weapon, weapon);
+        assert_eq!(w.query::<&crate::limbs::ActorRig>().iter(w).count(), 1);
+        app.update();
+        assert_eq!(app.world().resource::<Residents>().core.list[0].root, Some(new));
+    }
+
     #[test]
     fn a_guest_holds_its_actors_even_before_the_first_host_pose() {
         assert!(super::follows_host(true, false));

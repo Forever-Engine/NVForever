@@ -86,9 +86,11 @@ fn swap_models(
     cells: Query<&Transform, With<CellEntity>>,
     (ring_cells, mut ring): (Query<(&Transform, &crate::full_detail::RingCell)>, Option<ResMut<crate::full_detail::FullDetailRing>>),
     seamless: Option<Res<nvf_play::seamless::SeamlessSettings>>,
+    mut refresh: Option<ResMut<nvf_play::script_draw::ModelRefresh>>,
 ) {
     *wait -= time.delta_secs();
-    if *wait > 0.0 {
+    let requests = refresh.as_ref().into_iter().flat_map(|b| b.ids()).collect::<std::collections::BTreeSet<_>>();
+    if *wait > 0.0 && requests.is_empty() {
         return;
     }
     *wait = LOOK_EVERY;
@@ -100,17 +102,16 @@ fn swap_models(
             want.insert(r.0, m.clone());
         }
     }
-    let changed: Vec<u32> = want
+    let mut changed: std::collections::BTreeSet<u32> = want
         .keys()
         .chain(streamer.model_overrides.keys())
         .copied()
         .filter(|r| want.get(r) != streamer.model_overrides.get(r))
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
         .collect();
     if !changed.is_empty() {
         streamer.model_overrides = want.clone();
     }
+    changed.extend(&requests);
     let ajar_doors = crate::doors::ajar_drawn(seamless.as_deref());
     for &r in &changed {
         // The full-detail ring's copies are redrawn below, once their model is prepared.
@@ -120,12 +121,16 @@ fn swap_models(
         // Its entities directly under a cell (a static model's shapes, a rig's root).
         let mine: Vec<(Entity, Entity)> = drawn.iter().filter(|(_, v, c)| v.0 == r && cells.contains(c.parent())).map(|(e, _, c)| (e, c.parent())).collect();
         let Some(&(_, cell_e)) = mine.first() else { continue };
-        let (Ok(cell), Some(p)) = (cells.get(cell_e), world.index.placement(world.lo, world.schema, r)) else { continue };
+        let (Ok(cell), Some(mut p)) = (cells.get(cell_e), world.index.placement(world.lo, world.schema, r)) else { continue };
         let Some(base) = p.base.and_then(|b| base_object(world.lo, world.schema, b)) else { continue };
-        for (e, _) in &mine {
-            commands.entity(*e).try_despawn();
+        if matches!(&base.sig, b"NPC_" | b"CREA") {
+            continue;
         }
-        let base = match want.get(&r) {
+        if let Some(state) = game.world.peek(fnv_sim::FormId(r)) {
+            p.position = state.pos;
+            p.rotation = state.rot;
+        }
+        let base = match want.get(&r).map(String::as_str).or_else(|| refresh.as_ref()?.path(r)) {
             Some(m) => {
                 info!("destroyed: {r:08X} drawn with {m} (model damage stage {})", game.model_damage_stage(fnv_sim::FormId(r)));
                 base_object_with_model(base, m)
@@ -137,7 +142,16 @@ fn swap_models(
         };
         let rt = Affine3A::from_translation(-cell.translation) * ref_affine(&p);
         let Streamer { hide, stats, .. } = &mut *streamer;
-        spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, hide, stats, crate::world::SpawnMode::Full, ajar_doors);
+        if spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, hide, stats, crate::world::SpawnMode::Refresh, ajar_doors) {
+            for (e, parent) in mine {
+                if parent == cell_e {
+                    commands.entity(e).try_despawn();
+                }
+            }
+            if let Some(batch) = refresh.as_deref_mut().filter(|b| b.requested(r)) {
+                batch.replaced.insert(r);
+            }
+        }
     }
     // The ring's copies (full_detail.rs, #2701): drawn only, never preparing a model on this
     // thread. A reference whose new model is not prepared stays pending (asked of the worker
@@ -148,7 +162,9 @@ fn swap_models(
     for r in std::mem::take(&mut ring.pending_swaps) {
         let Some(p) = world.index.placement(world.lo, world.schema, r) else { continue };
         let Some(base) = p.base.and_then(|b| base_object(world.lo, world.schema, b)) else { continue };
-        let base = match streamer.model_overrides.get(&r) {
+        // A ring swap may span frames. Resolve a live MODL again after preparation.
+        let base = match streamer.model_overrides.get(&r).map(String::as_str)
+            .or_else(|| nvf_play::script_draw::edited_model(game, fnv_sim::FormId(r))) {
             Some(m) => base_object_with_model(base, m),
             None => base,
         };
