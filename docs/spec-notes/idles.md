@@ -155,9 +155,11 @@ below 30).
   [design: the owner's choice].
 
   **Left as it was**: the player's getting up after a knockdown (`GetUpFaceUp`,
-  `GetUpFaceDown`), which starts from the ragdoll's pose: its clip runs from the first moment
-  and its `Blend:N` gives the fade in only. An NPC gets up on a clip of its movement set, no
-  idle here. Observer check `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
+  `GetUpFaceDown`), which starts from the ragdoll's pose: its clip runs from the first moment,
+  with no time for the fades around it, so it is about 0.2 s shorter than the original's.
+  [design] During the rise this clip has no fade-in over the standing pose (unconscious.md
+  §5.4). An NPC gets up on a clip of its movement set, no idle here. Observer check
+  `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
 - **End**: `IsIdlePlaying` holds to the end of the fade-out [observed: as above], unless the
   idle is stopped. One stopped before its clip's end fades out over its `BlendOut:N`, or
   0.2 s without one, whatever its `Blend:N`: the original's actor walks within about 0.1 s

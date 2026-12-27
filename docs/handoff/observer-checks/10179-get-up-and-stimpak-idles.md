@@ -10,4 +10,4 @@ An idle played by `PlayIdle` on a standing actor holds its first pose while it f
 
 **Still open:** when an NPC can attack again after it got up.
 
-NVForever now: the clip runs from the first moment and fades in over the ragdoll's pose, and the actor is up when the clip ends, about 0.2 s before the original's.
+NVForever now: the player's clip runs from the first moment, laid where the ragdoll lay with no fade-in (unconscious.md §5.4), and the actor is up when the clip ends, about 0.2 s before the original's.
