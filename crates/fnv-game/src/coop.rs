@@ -1148,6 +1148,7 @@ impl crate::game::GameSnapshot {
         // quest state, `Game::coop_strip_kept_on_solo_load`, else gives them back; a real
         // leave from a host's game asks the same rule before its save: `Game::coop_check_out_on_leave`).
         self.coop_checked = now.coop_checked.clone();
+        self.coop_pending_returns = now.coop_pending_returns.clone();
         self.coop_checkpoint_gear = now.coop_checkpoint_gear.clone();
         self.coop_checkpoint_lent = now.coop_checkpoint_lent.clone();
         self.coop_loan_stacks = now.coop_loan_stacks.clone();
@@ -2667,18 +2668,33 @@ impl Game<'_> {
             self.coop_checkpoint_lent.remove(item);
             self.coop_loan_stacks.remove(item);
         }
-        // A different locker in the same add-on must not make a paid stage payable again.
-        if !self.coop_checkpoint_gear.keys().any(|other| other.0 >> 24 == container.0 >> 24) {
-            self.coop_checkpoint_handed.retain(|(_, quest, _)| quest.0 >> 24 != container.0 >> 24);
-        }
+        self.coop_checkpoint_handed.retain(|(_, quest, _)| quest.0 >> 24 != container.0 >> 24);
         let Some(held) = self.coop_checked.remove(&container) else { return 0 };
+        self.coop_return_stacks(&held)
+    }
+
+    pub(crate) fn coop_restore_checkpoints(&mut self, save: &crate::game::GameSnapshot) {
+        self.coop_return_stacks(&save.coop_pending_returns);
+        for (&container, stacks) in &save.coop_checked {
+            // Older saves kept rejected stacks in the locker. An empty check still
+            // counts, and a story strip can have gear due even with no usable items.
+            if !stacks.is_empty() && stacks.iter().all(|&(item, n, _)| n <= 0 || self.world.resolve_item(item).is_none())
+                && !save.coop_checkpoint_gear.contains_key(&container) && !self.is_strip_container(container)
+            {
+                self.coop_pending_returns.extend_from_slice(stacks);
+            } else {
+                self.coop_checked.insert(container, stacks.clone());
+            }
+        }
+    }
+
+    fn coop_return_stacks(&mut self, stacks: &[(FormId, i32, fnv_sim::inventory::Extra)]) -> i32 {
         let mut gave = 0;
-        for (item, c, extra) in held {
-            if self.world.add_item_extra(me, item, c, extra).is_ok() {
+        for &(item, c, extra) in stacks {
+            if self.world.add_item_extra(FormId::PLAYER_REF, item, c, extra).is_ok() {
                 gave += c;
             } else {
-                // Keep only rejected stacks for the next checkout, including across a save.
-                self.coop_checked.entry(container).or_default().push((item, c, extra));
+                self.coop_pending_returns.push((item, c, extra));
             }
         }
         gave

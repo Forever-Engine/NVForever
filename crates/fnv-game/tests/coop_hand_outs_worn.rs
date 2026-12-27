@@ -465,10 +465,6 @@ fn a_guest_that_loads_inside_the_add_on_has_its_gear_once() {
         assert!(worn(&back, LENT_SUIT) && worn(&back, LENT_COLLAR));
         assert_eq!(back.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
         assert_eq!(back.coop_checkpoint_lent.is_empty(), shares);
-        let sibling = FormId(STRIP.0 + 1);
-        back.coop_checked.entry(sibling).or_default();
-        assert_eq!(back.coop_check_out(sibling), 0);
-        assert!(!back.coop_checkpoint_handed.is_empty());
         // The host's word, its story, and the stage played again by a host that loaded too.
         hears_done(&mut back, &[(ADD_ON_QUEST, STAGE)]);
         for _ in 0..3 {

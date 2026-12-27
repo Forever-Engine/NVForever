@@ -10,12 +10,13 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   `weapon_checks_of` and `Game::coop_check_in` in crates/fnv-game/src/coop.rs].
 - Each guest gets its own weapons back on going outdoors after being inside. The
   host leaving does not arm a guest still inside [design].
-- [design] A return clears only the stacks the inventory accepts. A rejected stack
-  stays in the saved hold with its extra data for the next checkout. Quest items
+- [design] Checkout closes the hold even if the inventory rejects a stack. Save
+  rejected stacks with their extra data separately and retry once on load.
+  They cannot block a fresh check. Log returns only when items move. Quest items
   stay with the guest at check-in. Typed deposits skip whole-gear strip containers.
 - [design] At the way out, remove a lent collar once. Limit the save's undo of
   unclaimed grants to what remains before personal stacks return, even without
-  a loan. Returning a different locker must not repeat a paid stage.
+  a loan.
 - A guest coming into a place with a weapon check on its own hands over at the door on the
   host's verdict: the host hears the guest's place change and decides from where its own player
   is or is travelling to [design].

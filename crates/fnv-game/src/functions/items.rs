@@ -602,7 +602,9 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
 fn own_checkpoint_back(g: &mut Game, from: FormId, to: Option<FormId>) {
     if to == Some(FormId::PLAYER_REF) && !g.coop_guest && g.coop_checked.contains_key(&from) {
         let n = g.coop_check_out(from);
-        tracing::info!("co-op: the checkpoint {from} gives this player's own back at its way out: {n} item(s)");
+        if n > 0 {
+            tracing::info!("co-op: the checkpoint {from} gives this player's own back at its way out: {n} item(s)");
+        }
     }
 }
 
@@ -880,9 +882,13 @@ mod add_item_to_leveled_list_tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_with_chip(ITEM_B)
+    }
+
+    fn fixture_with_chip(chip: u32) -> Fixture {
         let misc = [
             record(b"MISC", 0, ITEM_A, &[sub(b"EDID", z("OwnedCap"))]),
-            record(b"MISC", 0, ITEM_B, &[sub(b"EDID", z("OwnedChip"))]),
+            record(b"MISC", 0, chip, &[sub(b"EDID", z("OwnedChip"))]),
         ]
         .concat();
         let lvlo = [1u16.to_le_bytes().to_vec(), vec![0; 2], ITEM_A.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), vec![0; 2]].concat();
@@ -938,10 +944,49 @@ mod add_item_to_leveled_list_tests {
         let missing = (FormId(0x999), 2, fnv_sim::inventory::Extra { owner: Some(me), ..Default::default() });
         g.coop_checked.get_mut(&locker).unwrap().push(missing);
         assert_eq!(g.coop_check_out(locker), 3);
-        assert_eq!(g.snapshot().coop_checked[&locker], [missing]);
+        assert_eq!(g.snapshot().coop_pending_returns, [missing]);
+        assert!(!g.coop_checked.contains_key(&locker));
+        assert!(g.coop_weapon_holds().is_empty());
         assert_eq!(g.coop_check_out(locker), 0);
         assert_eq!(g.world.item_count(me, item).unwrap(), 3);
-        assert_eq!(g.coop_checked[&locker], [missing]);
+        assert_eq!(g.coop_check_in(locker, 31, None), 3);
+        assert_eq!(g.coop_weapon_holds(), [locker]);
+        assert_eq!(g.coop_check_out_all(), 3);
+        assert_eq!(g.coop_pending_returns, [missing]);
+    }
+
+    #[test]
+    fn a_rejected_return_waits_for_a_load_with_the_form_and_comes_back_once() {
+        let f = fixture();
+        let (me, locker, item) = (FormId::PLAYER_REF, FormId(0x915), FormId(0x999));
+        let extra = fnv_sim::inventory::Extra { owner: Some(me), ..Default::default() };
+        let mut g = game(&f);
+        g.coop_checked.insert(locker, vec![(item, 2, extra)]);
+        let legacy = g.snapshot();
+        assert_eq!(g.coop_check_out_on_leave(), (0, false));
+        assert!(g.coop_checkpoint_gear.is_empty());
+        assert!(g.coop_checked.is_empty() && g.coop_weapon_holds().is_empty());
+        let save = game(&f).snapshot().with_character_of(&g.snapshot());
+        let bytes = crate::snapshot_serde::snapshot_to_vec(&save).unwrap();
+        let save = crate::snapshot_serde::snapshot_from_slice(&bytes).unwrap();
+        for s in [legacy, save] {
+            let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
+            let mut back = Game::restore(&f.data, world, g.cfg, &s).unwrap();
+            assert!(back.coop_checked.is_empty() && back.coop_weapon_holds().is_empty());
+            assert_eq!(back.coop_pending_returns, [(item, 2, extra)]);
+            // An actual check with nothing to surrender still blocks a duplicate.
+            assert_eq!(back.coop_check_in(locker, 31, None), 0);
+            assert!(back.coop_checked[&locker].is_empty());
+            let s = back.snapshot();
+            let restored = fixture_with_chip(item.0);
+            let world = World::restore(&restored.forms, &restored.refs, &s.sim).unwrap();
+            let mut back = Game::restore(&restored.data, world, g.cfg, &s).unwrap();
+            assert!(back.coop_pending_returns.is_empty() && back.coop_checked[&locker].is_empty());
+            assert_eq!(back.coop_check_out_all(), 0);
+            assert_eq!(back.world.item_count(me, item).unwrap(), 2);
+            assert!(back.world.inventory_mut(me).unwrap().groups().any(|group| group == (item, extra, 2)));
+            assert!(back.snapshot().coop_pending_returns.is_empty());
+        }
     }
 
     #[test]
