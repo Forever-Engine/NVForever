@@ -153,9 +153,9 @@ pub struct OnRoot {
     local: Transform,
     /// Its first drawn shape's origin below that root, for the log.
     shape: Vec3,
-    /// The shape's height last frame, until it has come to rest and is logged.
-    height: Option<f32>,
-    logged: bool,
+    /// The shape's height last frame and for how many it has not changed, until logged.
+    height: f32,
+    still: u32,
     label: String,
 }
 
@@ -181,6 +181,9 @@ fn without_height(node: &Transform, local: &Transform) -> Transform {
     Transform { translation: local.translation + down, ..*local }
 }
 
+/// Frames an object's height must not change before it is logged: past the idle's fade.
+const STILL_FRAMES: u32 = 30;
+
 /// Keep the objects of the accumulation root at their own height ([`OnRoot`]), by the pose
 /// the node has this frame: after everything that poses it.
 pub fn keep_height(mut objects: Query<(&ChildOf, &mut Transform, &mut OnRoot)>, nodes: Query<&Transform, Without<OnRoot>>) {
@@ -190,14 +193,13 @@ pub fn keep_height(mut objects: Query<(&ChildOf, &mut Transform, &mut OnRoot)>, 
         if *transform != want {
             *transform = want;
         }
-        if !on.logged {
+        if on.still < STILL_FRAMES {
             let height = node.transform_point(want.transform_point(on.shape)).z;
-            // At rest: the idle's fade is over and its turn is whole.
-            if on.height.is_some_and(|h| (h - height).abs() < 0.001) {
+            on.still = if (height - on.height).abs() < 0.01 { on.still + 1 } else { 0 };
+            on.height = height;
+            if on.still == STILL_FRAMES {
                 info!("anim object: {} lies {height:.1} above the root (the clip lifts the body {:.1})", on.label, node.translation.z);
-                on.logged = true;
             }
-            on.height = Some(height);
         }
     }
 }
@@ -229,7 +231,7 @@ fn attach_model(
     let local = Transform::from_matrix(Mat4::from(local));
     let (root, _, nodes, all_entities) = part.spawn_indexed(commands, parent, local, model, 0.0, Some(drawn_clip));
     if b != asked {
-        commands.entity(root).insert(OnRoot { local, shape: shape_origin(part), height: None, logged: false, label: format!("{:08X}'s {model}", rig.reference) });
+        commands.entity(root).insert(OnRoot { local, shape: shape_origin(part), height: f32::NAN, still: 0, label: format!("{:08X}'s {model}", rig.reference) });
     }
     match layer {
         AttachLayer::World => {}
