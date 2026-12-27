@@ -208,11 +208,11 @@ const TONE_INPUT_SHADER: Handle<Shader> = uuid_handle!("3c8f1e5a-7b2d-4a96-9e04-
 /// nvforever's surface buffer passes.
 const SURFACE_BUFFER_SHADER: Handle<Shader> = uuid_handle!("476baed9-be27-40f6-8b96-74f27c0dccf2");
 
-/// What a named texture that did not load is drawn as where white would shine (#9218): one
-/// texel, black and clear. As a glow map it lets nothing glow; as an effect shape's own
-/// texture it leaves a blended, additive or cut-out shape undrawn and an opaque one black
-/// ([hypothesis: what the original draws is not measured], docs/spec-notes/nif.md §6 "Missing
-/// textures"). Bound rather than baked into the colours, so that a clip, a script or a fade
+/// What an effect shape's own texture that is named and did not load is drawn as (#9218): one
+/// texel, black and clear. It leaves a blended, additive or cut-out shape undrawn and an
+/// opaque one black ([hypothesis: what the original draws is not measured],
+/// docs/spec-notes/nif.md §6 "Missing textures"). Never a glow map: the original glows
+/// without one [observed]. Bound rather than baked into the colours, so that a clip, a script or a fade
 /// that writes the material's colours cannot light the shape again.
 pub const BLANK_TEXTURE: Handle<Image> = uuid_handle!("8d2f6b1e-4c7a-4e93-a5d0-92187c3be6f4");
 

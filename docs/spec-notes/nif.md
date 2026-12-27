@@ -576,21 +576,27 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   archive or folder. [observed: player report R-8XV32ZCA] a mod's `ashpile01.nif` names
   four that did not load (the pile's diffuse, normal and glow map, and the smoke's own
   texture), and the pile was a flat glowing patch under a white puff.
-  What the original draws is **not measured**: observer check
-  [9218-missing-textures](../handoff/observer-checks/9218-missing-textures.md). Ours
-  [hypothesis: all of it]:
-  - a glow map (slot 2) that is named and missing lets nothing glow. Without a map the
-    emissive colour would light the whole surface, which is right only for a shape that
-    names none. The same for the glow map an actor's clip lights, for the round light a
-    glowing model gives (`model_glow.rs`) and for the bounce light;
-  - an effect shape (BSShaderNoLightingProperty, particles too) whose own texture is named
-    and missing is drawn with a black, clear one: blended, additive and cut-out shapes are
-    not seen, an opaque one is black. White, as before, is kept where the shape names no
-    texture, multiplies the picture (white leaves it as it is) or refracts;
-  - a lit shape whose diffuse is missing stays white under the scene's light, as before
+  - **A glow map** (slot 2) that is named and missing: the whole surface glows by its
+    emissive colour [observed: the original, `p94b_missing_glow_map_9218`,
+    `p94a_missing_glow_map_9218`, 2026-12-27]. In a black room the heated Cosmic Knife
+    (`NVDLC01WeapSpaceAgeKnifeHeated`), whose glow map is in no archive, glows all over, in
+    the hand and lying in the world, with its surface texture's pattern still showing. The
+    missing map seems to count as plain white [hypothesis: the cause]. Ours does the same.
+    So a pile like the reported one glows in the original too, as far as its material has
+    an emissive colour.
+  - **An effect shape's own texture** (BSShaderNoLightingProperty, particles too) that is
+    named and missing: ours draws it with a black, clear one, so blended, additive and
+    cut-out shapes are not seen and an opaque one is black. Nobody has measured what the
+    original does [hypothesis]; the glow map above, which counts as white, may speak
+    against it. White is kept where the shape names no texture, multiplies the picture
+    (white leaves it as it is) or refracts. An effect that is not drawn casts no light
+    either (`model_glow.rs`, the bounce light).
+  - **A lit shape's diffuse** that is missing: white under the scene's light [hypothesis]
     (distant terrain has its own fallback colour, world.md §7).
+  - Open: observer check
+    [9218-missing-textures](../handoff/observer-checks/9218-missing-textures.md).
 
-  Each such texture is logged once: `missing texture (#9218): …`.
+  Each effect texture that is missing is logged once: `missing texture (#9218): …`.
 - **Unlit shapes that are pictures, and cut-out signs** (2026-11-06, #1540).
   [observed: the original and NVForever compared at matching 1280×720
   views, private jobs `ov_strip_n`, `ov_strip_d`, `ui_talk_house`]: House's screen and

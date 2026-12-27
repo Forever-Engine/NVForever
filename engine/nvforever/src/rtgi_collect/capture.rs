@@ -402,7 +402,7 @@ fn positive_emission(m: &NifMaterial) -> bool {
     let b = &m.base;
     let alpha = b.base_color.alpha();
     let e = [b.emissive.red, b.emissive.green, b.emissive.blue];
-    if textures_of(m).contains(&Some(&BLANK_TEXTURE)) {
+    if own_blank(m) {
         return false;
     }
     alpha.is_finite() && alpha > 0.0 && e.iter().all(|v| v.is_finite() && *v >= 0.0) && e.iter().any(|v| *v > 0.0)
@@ -413,17 +413,22 @@ fn translucent_material(m: &NifMaterial) -> Option<Material> {
     (source_over_material(m) && positive_emission(m)).then(|| material_numbers(m))
 }
 
-/// A material's own texture and its glow map.
-fn textures_of(m: &NifMaterial) -> [Option<&Handle<Image>>; 2] {
-    [m.base.base_color_texture.as_ref(), m.base.emissive_texture.as_ref()]
+/// Whether an effect shape's own texture is the stand-in for a missing one (#9218).
+fn own_blank(m: &NifMaterial) -> bool {
+    m.base.base_color_texture.as_ref() == Some(&BLANK_TEXTURE)
 }
 
-/// A material's numbers, without its textures. The stand-in for a missing one (#9218) comes
-/// from no file, so it is no texture of the scene: what it leaves is put in the numbers, a
-/// clear black surface for the shape's own and no emission for its glow map.
+/// A material's own texture, but for the stand-in for a missing one, which no file holds.
+fn own_texture(m: &NifMaterial) -> Option<&Handle<Image>> {
+    m.base.base_color_texture.as_ref().filter(|h| **h != BLANK_TEXTURE)
+}
+
+/// A material's numbers, without its textures. The stand-in for an effect shape's missing
+/// one (#9218) comes from no file, so it is no texture of the scene: what it leaves, a clear
+/// black surface that emits nothing, is put in the numbers.
 fn material_numbers(m: &NifMaterial) -> Material {
     let (b, x) = (&m.base, &m.extension);
-    let [own_blank, glow_blank] = textures_of(m).map(|t| t == Some(&BLANK_TEXTURE));
+    let blank = own_blank(m);
     let cutoff = match b.alpha_mode {
         AlphaMode::Mask(c) => c.max(x.alpha_cut),
         _ => x.alpha_cut,
@@ -435,9 +440,9 @@ fn material_numbers(m: &NifMaterial) -> Material {
     };
     let (c, uv) = (b.base_color.to_linear(), b.uv_transform);
     Material {
-        base: if own_blank { [0.0; 4] } else { [c.red, c.green, c.blue, c.alpha] },
+        base: if blank { [0.0; 4] } else { [c.red, c.green, c.blue, c.alpha] },
         texture: None,
-        emission: if own_blank || glow_blank { [0.0; 3] } else { [b.emissive.red, b.emissive.green, b.emissive.blue] },
+        emission: if blank { [0.0; 3] } else { [b.emissive.red, b.emissive.green, b.emissive.blue] },
         glow: None,
         cutoff,
         cull,
@@ -728,7 +733,7 @@ impl Capture<'_, '_> {
             let visible = shown.get() && (room_hidden || layers.is_none_or(|l| l.intersects(&world)));
             let active = visible && scale > 0.0 && positive_emission(m);
             kept.insert((!active, entity.to_bits()), TranslucentWatch { entity, reference, scale, active, clip: up.clip, mesh: mesh.0.id(), transform: rows(place),
-                material: material_numbers(m), images: textures_of(m).map(|t| t.filter(|h| **h != BLANK_TEXTURE).map(Handle::id)) });
+                material: material_numbers(m), images: [own_texture(m).map(Handle::id), m.base.emissive_texture.as_ref().map(Handle::id)] });
             if kept.len() > MAX_WATCHED_BLENDS {
                 if let Some((_, row)) = kept.pop_last().filter(|(_, row)| row.active) {
                     static_sources.push(row);
@@ -942,9 +947,8 @@ impl Capture<'_, '_> {
                         index
                     })
                 };
-                let [texture, glow] = textures_of(m).map(|t| t.filter(|h| **h != BLANK_TEXTURE));
-                numbers.texture = texture.map(&mut image_index);
-                numbers.glow = glow.map(image_index);
+                numbers.texture = own_texture(m).map(&mut image_index);
+                numbers.glow = m.base.emissive_texture.as_ref().map(image_index);
                 out.materials.push(numbers);
                 next
             });
@@ -1018,17 +1022,14 @@ mod material_tests {
         }
     }
 
-    /// #9218: the stand-in for a missing texture is no file the scene could read, so it leaves
-    /// a black, dark surface in the numbers instead of a lost (white, or refused) texture.
+    /// #9218: the stand-in for an effect shape's missing texture is no file the scene could
+    /// read, so it leaves a black, dark surface in the numbers instead of a lost (white, or
+    /// refused) texture.
     #[test]
-    fn a_missing_texture_emits_nothing() {
+    fn a_missing_effect_texture_emits_nothing() {
         let mut drawn = NifMaterial { base: StandardMaterial::default(), extension: default() };
         drawn.base.emissive = LinearRgba::rgb(0.25, 2.0, 0.75);
-        drawn.base.emissive_texture = Some(BLANK_TEXTURE);
-        let glow = material(&drawn).unwrap();
-        assert!(!glow.emits(), "a missing glow map");
-        assert_eq!(glow.base, [1.0; 4], "the surface itself is kept");
-        drawn.base.emissive_texture = None;
+        assert!(material(&drawn).unwrap().emits(), "a lit shape without a glow map");
         drawn.base.unlit = true;
         drawn.base.base_color_texture = Some(BLANK_TEXTURE);
         let own = material(&drawn).unwrap();

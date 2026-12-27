@@ -1871,14 +1871,11 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     // exposure (Bevy's default emissive_exposure_weight 0).
     let emissive = shape_emissive(props, alpha_mode);
     let bind_glow = emissive.is_some() || props.animated_emissive;
-    // A glow map that is named and does not load lets nothing glow (#9218): without a map the
-    // whole surface would emit in full.
-    let glow = props.glow.as_deref().filter(|t| bind_glow && !t.is_empty()).map(|t| {
-        textures.texture(t, true).unwrap_or_else(|| {
-            note_missing("glow map, its shape does not glow", t);
-            crate::nif_material::BLANK_TEXTURE
-        })
-    });
+    // A glow map that is named and does not load counts as none: the whole surface emits
+    // [observed: the original, p94b_missing_glow_map_9218; nif.md §6 "Missing textures"].
+    let glow = props.glow.as_deref()
+        .filter(|_| bind_glow)
+        .and_then(|t| textures.texture(t, true));
     let base = base.or_else(|| {
         let t = missing.as_deref().filter(|_| blank_when_missing(props, alpha_mode))?;
         note_missing("effect shape's own, not drawn as white", t);
@@ -2728,24 +2725,17 @@ mod tests {
         assert!(!m.base.double_sided && m.base.cull_mode.is_some());
     }
 
-    /// #9218, a made-up pile: a lit shape with a white emissive colour whose glow map does not
-    /// load glows nowhere, whatever a clip writes later; one that names no glow map, or emits
-    /// nothing, is as before.
+    /// #9218, a made-up lamp: a lit shape whose glow map does not load still glows over its
+    /// whole surface, by its emissive colour, as one that names no glow map does; the
+    /// original does so [observed: p94b_missing_glow_map_9218].
     #[test]
-    fn a_missing_glow_map_does_not_glow_in_full() {
-        use crate::nif_material::BLANK_TEXTURE;
-        let build = |p: &Props| shape_material_with(p, &mut crate::texture::bc5_tests::triangle(), &mut NoTextures, Tangents::Generate);
-        let pile = Props { textures: vec!["dust.dds".into(), String::new(), "dust_g.dds".into()], glow: Some("dust_g.dds".into()), emissive: Some([1.0; 3]), ..Default::default() };
-        let (m, missing) = build(&pile);
-        assert_eq!(m.base.emissive_texture, Some(BLANK_TEXTURE));
-        assert_ne!(m.base.emissive, LinearRgba::BLACK, "the light is kept and masked by the blank map");
-        assert_eq!((m.base.base_color_texture, missing.as_deref()), (None, Some("dust.dds")), "a lit shape keeps its surface under the scene's light");
-        assert_eq!(build(&Props { glow: None, ..pile.clone() }).0.base.emissive_texture, None);
-        assert_eq!(build(&Props { emissive: None, ..pile.clone() }).0.base.emissive_texture, None);
-        assert_eq!(build(&Props { emissive: None, animated_emissive: true, ..pile }).0.base.emissive_texture, Some(BLANK_TEXTURE));
-        let loads = Props { glow: Some("dust_g.dds".into()), emissive: Some([1.0; 3]), ..Default::default() };
-        let (m, _) = shape_material_with(&loads, &mut crate::texture::bc5_tests::triangle(), &mut AllTextures, Tangents::Generate);
-        assert!(m.base.emissive_texture.is_some_and(|t| t != BLANK_TEXTURE), "one that loads is drawn");
+    fn a_missing_glow_map_still_glows_all_over() {
+        let build = |p: &Props| shape_material_with(p, &mut crate::texture::bc5_tests::triangle(), &mut NoTextures, Tangents::Generate).0;
+        let lamp = Props { textures: vec!["lamp.dds".into(), String::new(), "lamp_g.dds".into()], glow: Some("lamp_g.dds".into()), emissive: Some([1.0, 0.5, 0.25]), ..Default::default() };
+        let (m, none) = (build(&lamp), build(&Props { glow: None, ..lamp.clone() }));
+        assert_eq!(m.base.emissive_texture, None, "nothing masks the glow");
+        assert!(m.base.emissive.red > 0.0 && m.base.emissive == none.base.emissive, "{:?}", m.base.emissive);
+        assert_eq!(build(&Props { emissive: None, animated_emissive: true, ..lamp }).base.emissive_texture, None, "one a clip lights too");
     }
 
     /// #9218, a made-up smoke puff: an effect shape whose own texture does not load is not
