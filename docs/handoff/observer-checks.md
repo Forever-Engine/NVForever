@@ -3729,7 +3729,7 @@ already talking takes over at once, same topic or another; nothing is queued or 
      (press and release within 6 units) away from any marker does what X does (the same
      question box, or under the No Place Marker Popup tweak an answer at once), of the place
      under the highlight box; a click with a World Map marker under the box asks to travel;
-     a right click does nothing. On the World Map at 1280x720, click once an
+     a right click does what X does even on a marker (#10133, a player's report). On the World Map at 1280x720, click once an
      empty spot well away from any marker, once a spot about 20 px from one (inside the
      highlight box's reach), and once with the right button; repeat on the Local Map, once
      on a door icon. Screenshot each result: whether a box asks (and its words) or the

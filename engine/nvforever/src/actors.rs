@@ -828,9 +828,9 @@ pub fn spawn_body(
     let uses_span = info_span!("actor::part_uses").entered();
     let (part_index, uses): (Vec<usize>, Vec<PartUse>) = part_uses(&a, world, ctx, stats).into_iter().unzip();
     drop(uses_span);
-    // The race's height scales the actor [hypothesis, actors.md §3], times its own (NAM6,
-    // docs/spec-notes/actor-flags.md §5) [hypothesis].
-    let rt = rt * Affine3A::from_scale(Vec3::splat((a.race_height * a.height) as f32));
+    // Its own height (NAM6) scales the actor, else its race's [observed:
+    // docs/spec-notes/actor-flags.md §5, #8727].
+    let rt = rt * Affine3A::from_scale(Vec3::splat(a.height as f32));
     let spawned = info_span!("actor::spawn_entities").in_scope(|| spawn_actor(commands, parent, Transform::from_matrix(Mat4::from(rt)), &skel, &uses));
     crate::codemod_visual::worn_model_extras(commands, &spawned, reference, &uses, |i| {
         let part = &a.parts[part_index[i]];
@@ -849,6 +849,9 @@ pub fn spawn_body(
         // What it wears and holds follows its inventory (`outfits.rs`).
         crate::outfits::Dressed::new(world, &a, &part_index, &spawned),
     ));
+    if world.actors.races.get(&a.race).is_some_and(|r| r.child) {
+        commands.entity(spawned.root).insert(crate::furniture::ChildSize(a.height as f32));
+    }
     for e in &spawned.drawn {
         commands.entity(*e).insert(RefVisual(reference));
     }

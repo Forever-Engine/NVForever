@@ -597,7 +597,8 @@ the Pip-Boy light's glow is not drawn (§1.2); dismemberment caps — shapes non
 of whose partitions sets part flag bit 0 ("editor visible", nif.xml BSPartFlag) — are
 hidden [hypothesis: an intact actor shows none]. Pose: the skeleton's bind pose, frozen
 (default), or the idle clip on the skeleton's bones (§7).
-The race's height scales the actor [hypothesis]. Texture overrides: the race part ICONs,
+The race's height scales the actor, unless the NPC has its own (actor-flags.md §5)
+[observed there]. Texture overrides: the race part ICONs,
 the EYES texture and the HAIR texture replace the model's diffuse; a skin shape also
 takes the normal map beside its new diffuse (§3.1, "Normal maps"). Hair colour: texture ×
 2 × HCLR in gamma space [hypothesis: a plain multiply leaves Sunny Smiles' hair dark
