@@ -1146,10 +1146,25 @@ NPC's own list took over, or added a second Travel package. Each case twice, ali
 
 That idle has leg tracks, but of a lower priority than the walk's (`WaveHello.kf` 13, the walk
 30) [observed: FalloutNV.esm IDLE 0x00089448 and the clips, `fnvtool nif decode`]: by §15 it
-does not pose the legs, and the NPC stood for it all the same. It lasted some 3.4 s, where
-ours, one pass of a 2.03 s clip with no extra loops in its record, lasts 2.2 s; one more
-pass of its loop would explain it [hypothesis; observer check
-`docs/handoff/observer-checks/9506-end-idle-length.md`].
+does not pose the legs, and the NPC stood for it all the same.
+
+**How long the idle lasts** there, in game seconds, three trials each, read from the first
+`IsIdlePlaying` to the first without it (it can have begun up to 0.08 s earlier) [observed:
+p98a_end_idle_length_wave_9506, p98b_end_idle_length_point_9506,
+p98c_end_idle_length_rest_9506, p98d_end_idle_length_rest_9506]:
+
+| case | wave, IDLE 0x00089448 (clip 2.03 s) | pointing, IDLE 0x0005DB32 (clip 1.67 s, no loop) |
+|---|---|---|
+| the package left alone | 3.35, 3.42, 3.33 | 2.73, 2.67, 2.73 |
+| taken off 0.7 s into the idle | 3.35, 3.39, 3.33 | 2.66, 2.67, 2.67 |
+| taken off 2.5 s into the idle | 3.34, 3.39, 3.33 | not run |
+| `PlayIdle`, no package | 3.47, 3.41, 3.41 | 2.73, 2.73, 2.73 |
+
+A waiting package does not change the length, and the actor stands for all of it: its own
+package comes in at the end of the idle, and it walks within about 0.07 s. Both idles outlast
+their clips, by about 1.4 and 1.0 s; the clip and twice its fade-in (0.67 and 0.50 s) would
+give 3.37 and 2.67 s [hypothesis]. Ours last 2.2 and 1.9 s. As `PlayIdle` shows the same, this
+is no matter of end idles: #10179.
 
 **The rules here:**
 
