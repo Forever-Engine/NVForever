@@ -1893,12 +1893,11 @@ minimap: window at …"). Open: that this is the fault in report R-JF4JSXE5 is a
 tile's visibility and move it off-screen for a rendering path that depends on
 `Depth Resolve`. The third-party XML interaction is unverified in the original game.
 
-[observed: installed Realtime Pip-Boy Map, Script Runner input
-`ln_RealtimePipBoyMap.txt` lines 30–37, inspected as text on 2026-12-27,
-package version unknown] The startup check treats a missing Modern Minimap
-dependency separately. Its Depth Resolve warning covers installed versions
-below 131 and excludes the absent result (-1). This is a file observation.
-Original-game rendering remains unverified.
+[observed: Realtime Pip-Boy Map v1.4.2 (<https://www.nexusmods.com/newvegas/mods/92277>),
+Script Runner input `ln_RealtimePipBoyMap.txt` lines 30–37, inspected as text on
+2026-12-27] The startup check treats a missing Modern Minimap dependency separately.
+Its Depth Resolve warning covers installed versions below 131 and excludes the absent
+result (-1). This is a file observation; original-game rendering remains unverified.
 
 [design] Apply enabled UIO injections in normal order and run matching Script
 Runner files on each applicable load. The former workaround disabled one
