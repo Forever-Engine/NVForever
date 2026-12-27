@@ -1162,9 +1162,12 @@ p98c_end_idle_length_rest_9506, p98d_end_idle_length_rest_9506]:
 
 A waiting package does not change the length, and the actor stands for all of it: its own
 package comes in at the end of the idle, and it walks within about 0.07 s. Both idles outlast
-their clips, by about 1.4 and 1.0 s; the clip and twice its fade-in (0.67 and 0.50 s) would
-give 3.37 and 2.67 s [hypothesis]. Ours last 2.2 and 1.9 s. As `PlayIdle` shows the same, this
-is no matter of end idles: #10179.
+their clips: an idle lasts its clip, its fade-in and its fade-out together (3.37 and 2.67 s for
+these two, whose one key, `Blend: 20` and `blend: 15`, gives both fades [observed: the clips,
+`fnvtool nif decode`]), as three more idles by `PlayIdle` show [observed:
+p98e_idle_length_and_fades_9506, p98f_idle_length_and_fades_9506]. Of the five only
+`VCG01DocWhoaThere` has two different fades and tells this from twice the one or the other.
+Ours last 2.2 and 1.9 s. As it holds for every idle measured, it is built in #10179, not here.
 
 **The rules here:**
 
