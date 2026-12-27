@@ -822,10 +822,12 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
     }
 }
 
-/// A take from a container or a body is the player's activation of it, without the menu:
-/// the extender's OnActivate and ShowOff:OnPreActivate run as for E's full menu, so a mod that
-/// plays a loot animation on them (B42 Loot) hears each take [design, #9036;
-/// `fnv_game::Game::quick_loot_activation`]. `false`: a pre-activation handler vetoed it.
+/// A take from a container or a body notifies the extender's `OnActivate` handlers without
+/// firing `ShowOff:OnPreActivate` [design, #9036; `fnv_game::Game::quick_loot_activation`]:
+/// `ShowOff:OnPreActivate` is the container-opening hook (mods like B42 Interact veto it to
+/// play an open animation and then call `Activate` to open the full `ContainerMenu`), which
+/// belongs on `T`'s full-menu path, while item-take mods listen to `ShowOff:OnAdd`.
+/// `false`: activation on the target is refused.
 /// A pocket's take sends none, as E's pickpocket menu sends none (`activate::activate` opens
 /// it before any script runs).
 ///

@@ -10858,15 +10858,18 @@ impl<'a> Game<'a> {
         self.activation_goes_on(actor, target) && self.pre_activation_allows(actor, target) && self.activation_goes_on(actor, target)
     }
 
-    /// A Quick Loot take from `target` (a container, a body or an ash pile) is the player's
-    /// activation of it without the menu [design, #9036]: the events the full menu's E sends
-    /// first ([`Game::activation_begins`]: the extender's OnActivate, then
-    /// `ShowOff:OnPreActivate`) are sent for each take, so a mod that plays a loot animation
-    /// on them (B42 Loot, [hypothesis] which of the two it uses) hears it. Whether the take
-    /// goes on: `false` when a pre-activation handler vetoed it, as it would have kept the
-    /// menu shut. The menu's own events (MenuMode 1008, OnMenuOpen) are not sent.
+    /// A Quick Loot take from `target` (a container, a body or an ash pile) notifies the
+    /// extender's `OnActivate` handlers without firing `ShowOff:OnPreActivate` [design,
+    /// #9036]. `ShowOff:OnPreActivate` is the cancellable container-opening hook used by
+    /// interaction-animation mods (e.g. B42 Interact) to veto opening a container, play an
+    /// opening animation, and then call `Activate` to open the full `ContainerMenu`; firing
+    /// it on a Quick Loot take causes those mods to cancel the take and open the full menu
+    /// instead. Item-take mods (e.g. B42 Loot) listen to `ShowOff:OnAdd`, which the take's
+    /// inventory transfer already fires; pressing `T` for the full menu still runs
+    /// `ShowOff:OnPreActivate`. Returns `false` if activation is refused on `target`.
     pub fn quick_loot_activation(&mut self, target: FormId) -> bool {
-        self.activation_begins(FormId::PLAYER_REF, target)
+        self.activation_heard(FormId::PLAYER_REF, target);
+        self.activation_goes_on(FormId::PLAYER_REF, target)
     }
 
     /// Shared dispatch for ShowOff cancellable pre-events (`ShowOff:OnPreActivate`,
