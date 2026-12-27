@@ -20,7 +20,7 @@ existing clean-room synthetic regression coverage and gaps backfilled in
 | ySI folder counts & yUI data-gated version (`140`) | yUI, ySI, JAM, Pip-Boy UI Tweaks | `crates/fnv-game/tests/yui_plugin_version.rs`, `ui_ysi_duplicate_row_tests.rs`, `ysi_categories_tests.rs` | Covered |
 | Stewie modular INIs & `StewVal` whitespace guard | lStewieAl's Tweaks 9.70–9.75 | `crates/fnv-game/tests/stewie_modular_inis.rs`, `small_libs/stewie_get_value_whitespace.rs` | Covered |
 | `MoonlightNVSE.ini` / `CloudUpgrade.ini` | MoonlightNVSE, Cloud Upgrade NVSE | `engine/nvforever/src/sky_ini.rs` (9 unit tests) | Covered |
-| `BetterFlashlightNVSE.ini` + Tweaks precedence | Better Flashlight NVSE | `engine/nvforever/src/flashlight_ini.rs` (6 unit tests) + `mod_overlap.rs` | Covered (+ overlap entry added) |
+| `BetterFlashlightNVSE.ini` + Tweaks precedence | Better Flashlight NVSE | `engine/nvforever/src/flashlight_ini.rs` (6 unit tests) | Covered |
 | `BetterCaravan.ini` | Better Caravan | `crates/fnv-game/src/caravan.rs` (23 unit tests) | Covered |
 | `ManOnFireNVSE.ini` | Man On Fire NVSE | `crates/fnv-game/tests/man_on_fire.rs` | Covered |
 | `HighResLocalMaps.ini` | High Resolution Local Maps | `engine/nvf-play/src/pipboy/data/outline.rs` + `synthetic.rs` | Covered |
@@ -31,4 +31,3 @@ existing clean-room synthetic regression coverage and gaps backfilled in
 | Sound Extender rules | Sound Extender | `engine/nvf-play/src/combat/weapon_sound_bridge_tests.rs` | Covered |
 | ppNVSE / Plugins+ Devkit loader | ppNVSE | `crates/fnv-game/tests/pp.rs`, `pp_devkit_data.rs` | Covered |
 | Shared lambda capture in stateless runs | Iron Sights Aligned, UDF mods | `crates/fnv-game/tests/delayed_calls.rs` | Covered |
-| Offline mod DLL & overlap classification | Launcher Mods page (#6923, #8682) | `crates/nvf-settings-layout/src/mod_runtime.rs` + `mod_overlap.rs` + `nvf-launcher/src/app/compat.rs` | **Added** (+ `jip::PLUGINS` ratchet test) |
