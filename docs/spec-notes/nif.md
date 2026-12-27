@@ -587,8 +587,10 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     the window cover of `dlc05spacewindowcover01.nif` and the rays of Dead Money's
     fireworks]. An additive one, the laser detonator's (`p94b_missing_glow_map_9218`),
     agrees, matched to its shape by place and colour only;
-  - **a particle system's texture**: ours is white too [hypothesis: as the effect shapes];
-    observer check [9218-missing-textures](../handoff/observer-checks/9218-missing-textures.md);
+  - **a particle system's texture**: ours is white too [hypothesis: as the effect shapes; a
+    run on the Dead Money fireworks, `p96b_missing_particle_texture_9218`, could not settle
+    it]; observer check
+    [9218-missing-textures](../handoff/observer-checks/9218-missing-textures.md);
   - **a lit shape's diffuse**: ours is white under the scene's light [hypothesis: as the
     others] (distant terrain has its own fallback colour, world.md §7).
   A pile whose textures are all missing is therefore a white, glowing patch in the original
