@@ -80,6 +80,16 @@ this section).
     projectile-impact event, while the shot's reference is still there (its damage readable
     with `GetProjectileRefDamage`) [hypothesis: JIP's before ShowOff's]. The impacted
     reference is `0` for the terrain or anything not placed.
+- **`ShowOff:OnProjectileCreate`** and **`ShowOff:OnProjectileDestroy`** [documented: GECK
+  wiki, their pages, ShowOff 1.50]: run when a projectile is created and when it is about
+  to be destroyed. The calling reference is the projectile; the arguments are its source
+  actor and its source weapon (base form). Filters: `0::` the projectile's type, `1::` (or
+  `"first"::`) the owner. Flushed on load.
+  - NVForever runs the first from `Game::projectile_fired`, for each projectile of a shot,
+    after `ShowOff:OnFireWeapon` [hypothesis: the order], and the second from
+    `Game::projectile_gone` and `retire_deleted_projectile` while the shot's getters still
+    read (#10037). The page says a projectile made with `PlaceAtMe` runs the first too,
+    with no owner; NVForever runs neither for one [gap left].
 - **`ShowOff:OnPreProjectileExplode`** [documented: GECK wiki
   ShowOff:OnPreProjectileExplode, ShowOff 1.70]: runs when a projectile is about to
   explode. The calling reference is the projectile; the arguments are its owner and
@@ -480,7 +490,14 @@ RemoveAllItemsShowOff.
   action, `set_weapon_out` / `hud_tick` still dispatches PRE-update while `IsWeaponOut`
   reads `0` [design]. Save restore writes `extra` directly without firing a spurious
   unholster event [design].
-- [design] All three events short-circuit on `Game::handled(...)` before allocating
+- **`ShowOff:OnWeaponHolster`** [documented: GECK wiki,
+  [ShowOff:OnWeaponHolster](https://geckwiki.com/index.php?title=ShowOff%3AOnWeaponHolster),
+  ShowOff 1.80]: runs whenever a weapon is holstered; the calling reference is the actor
+  and the single argument the weapon. NVForever runs it as IsWeaponOut goes from 1 to 0
+  (`Game::set_weapon_out`, `hud_tick` for `SetWeaponOut 0`, `HolsterWeapon`), which is
+  when the put-away begins on a drawn body, with IsWeaponOut still 1 inside [hypothesis:
+  from the unholster event's timing], and not for a dead actor [design] (#10037).
+- [design] All these events short-circuit on `Game::handled(...)` before allocating
   argument vectors or resolving weapon forms, leaving unmodded vanilla gameplay
   unchanged with zero allocations. No ShowOff NVSE DLL, PDB, or C++ source code was
   consulted.
@@ -545,18 +562,18 @@ RemoveAllItemsShowOff.
 
 ## 12. `ShowOff:OnShowCornerMessage`
 
-- **`ShowOff:OnShowCornerMessage`** [observed: two mods' scripts in the Forever-Sunset
+- **`ShowOff:OnShowCornerMessage`** [hypothesis: two mods' scripts in the Forever-Sunset
   author's Nuclear Sunset list register it with `SetEventHandlerAlt`, 2026-12-13; exact
-  files and tool not recorded here; we have not read a page for it, and no capture of the
-  original was made]: a handler gets, in this order, the message's text, its
-  icon path, its sound path and its seconds [observed: the parameters Smooth Notifications'
-  handler declares].
+  mod versions, files, and reader tool not recorded here; we have not read a page for it,
+  and no capture of the original was made]: a handler gets, in this order, the message's
+  text, its icon path, its sound path and its seconds [hypothesis: the parameters Smooth
+  Notifications' handler declares].
 - Sent for every corner message, NVForever's own too (challenges, "Game saved"), inside the
   queueing call (§7). A message without an icon gives the default one's
   path, the sound path is empty [hypothesis, both].
 - Such a mod draws the messages itself and moves the original's `HUDMainMenu/Messages` off the
-  screen once, when the game loads [observed: the same script], so its `x` and `y` are written
+  screen once, when the game loads [hypothesis: the same script], so its `x` and `y` are written
   only when their values change (`ui_hud::write`), as `Info`'s and `ReticleCenter`'s.
-- The mod moves its box half a row for each new message [observed: the same mod's shift
+- The mod moves its box half a row for each new message [hypothesis: the same mod's shift
   function]: its pictures and texts copy the box's `x` and `y` inside a box with `locus` on,
   so on screen the box's place counts twice. That is the layout's rule, not an error.
