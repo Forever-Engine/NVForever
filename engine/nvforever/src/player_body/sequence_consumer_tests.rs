@@ -167,7 +167,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         clips,
         clip_info_by_path: HashMap::new(),
         variants: HashMap::new(),
-        overrides: Arc::default(),
+        overrides: Arc::default(), script: RigScript::default(),
         active_clip: None,
         pipboy_clip: None,
         head: None,
