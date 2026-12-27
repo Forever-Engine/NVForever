@@ -4833,6 +4833,19 @@ fn canonical_save_event_name(name: &str) -> String {
 }
 
 impl<'a> Game<'a> {
+    pub(crate) fn dynamic_plugin_version(&self, name: &str) -> Option<f64> {
+        // Report `"yUI"` at `140.0` (matching yUI v1.4d [observed: probe
+        // `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
+        // (`yUI=140`) and `docs/spec-notes/ysi-filename.md`; zero yUI/ySI DLL, PDB, or
+        // third-party source consulted]) ONLY when yUI/ySI files (`NVSE\Plugins\yUI.ini`,
+        // `menus\ySI\ySI.ini`, or `menus\ySI\ySI.xml`) are installed in Data, keeping
+        // unmodded vanilla installs at absent (`0` / `-1`) [design].
+        if name.eq_ignore_ascii_case("yUI") && self.yui_installed() {
+            return Some(140.0);
+        }
+        None
+    }
+
     pub fn new(data: &'a GameData, mut world: World<'a>, cfg: GameConfig) -> Game<'a> {
         // GetTimePlayed counts from the first game the process makes (`nvse_jg5`).
         (crate::ext_calls::EXTENDER.mark_launch)();
@@ -13673,16 +13686,7 @@ impl Host for Exec<'_, '_> {
     }
 
     fn dynamic_plugin_version(&self, name: &str) -> Option<f64> {
-        // Report `"yUI"` at `140.0` (matching yUI v1.4d [observed: probe
-        // `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
-        // (`yUI=140`) and `docs/spec-notes/ysi-filename.md`; zero yUI/ySI DLL, PDB, or
-        // third-party source consulted]) ONLY when yUI/ySI files (`NVSE\Plugins\yUI.ini`,
-        // `menus\ySI\ySI.ini`, or `menus\ySI\ySI.xml`) are installed in Data, keeping
-        // unmodded vanilla installs at absent (`0` / `-1`) [design].
-        if name.eq_ignore_ascii_case("yUI") && self.game.yui_installed() {
-            return Some(140.0);
-        }
-        None
+        self.game.dynamic_plugin_version(name)
     }
 
     fn box_callback(&mut self, func: fnv_script::vm::XVal) {
