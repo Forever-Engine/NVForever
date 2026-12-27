@@ -1210,7 +1210,11 @@ pub(crate) fn pose(
         if ragdolls.shoved.contains(&id) && (roused || !c.settled) {
             c.hits += 1;
         }
-        c.awake += awake_dt;
+        // Put back at rest and not roused: no time of its own passes, however long the frame.
+        c.put_back &= phys.world.ragdoll_asleep(id);
+        if !c.put_back {
+            c.awake += awake_dt;
+        }
         c.window += dt;
         if c.since.len() != now.len() {
             (c.since, c.window) = (now, 0.0);
@@ -2028,6 +2032,34 @@ pub(crate) mod tests {
         assert!(world.resource::<PhysState>().world.is_ragdoll_at_rest(KILLED));
         let r = world.resource::<Ragdolls>();
         assert_eq!((r.started, r.restored), (0, 1), "put back at rest, not run again");
+    }
+
+    /// The first frame of a cell that comes in can be a long one: a corpse put back at rest
+    /// has had no physics time for it. One roused counts from there.
+    #[test]
+    fn a_long_first_frame_gives_a_corpse_at_rest_no_physics_time() {
+        let long = std::time::Duration::from_millis(400);
+        for falling in [false, true] {
+            let (mut world, e, pelvis) = drawn_again(true);
+            if falling {
+                world.resource_mut::<Ragdolls>().falling.insert(KILLED);
+            }
+            frame(&mut world);
+            assert!(world.get::<Corpse>(e).unwrap().live);
+            world.resource_mut::<Time>().advance_by(long);
+            world.resource_mut::<Time<Virtual>>().advance_by(long);
+            for _ in 0..24 {
+                world.resource_mut::<PhysState>().world.step();
+            }
+            frame(&mut world);
+            let awake = world.get::<Corpse>(e).unwrap().awake;
+            if falling {
+                assert!(awake > 0.3, "{awake}: it moved all that time");
+            } else {
+                assert_eq!(awake, 0.0);
+                lies(&world, pelvis, "after the long frame");
+            }
+        }
     }
 
     /// Drawn in a cell whose physics is not loaded yet, it lies there too, and does not move
