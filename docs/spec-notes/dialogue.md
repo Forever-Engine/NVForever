@@ -711,7 +711,16 @@ A speaker **can say** a line when:
     (GREETING, Hit, Death, Dog's kitchen barks), so they pick as before. Only the two
     script functions do this: combat barks, package and patrol topics keep the check,
     so an actor with no Hit line does not say Mobius's. Calls whose speaker is the
-    script's own reference (no reference before the dot) were not surveyed.
+    script's own reference (no reference before the dot) were not surveyed;
+  - **Say's Actor argument** names an actor base the caller speaks as: this check, the
+    conditions on the speaker (GetIsID, faction, voice type) and the voice are that base's,
+    while the sound, the result scripts and the SayToDone blocks stay the caller's
+    (`Game::say_by_script_as`, `Speech::speaks_as`) [hypothesis, #10224: Tale of Two
+    Wastelands' hallucination scripts, SCPT 0A0107AF and 0A0107B0 to 0A0107B3, have an
+    activator say lines naming DLC04MisterBurke, one of which (INFO 0A01072C) tests GetIsID
+    on him, observed; observer check 10224-say-as-another-actor]. The caller's own base, as
+    Old World Blues' calls pass, changes nothing; an actor with no line of the topic leaves
+    the call as it is without the argument [design].
 - the line's quest is running **and the quest's own conditions pass**
   [owner statement 2026-10-10: "every actor has the line as long as the quest is active
   and the conditions are met on both the topic and the quest itself"; not yet captured;

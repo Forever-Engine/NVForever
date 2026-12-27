@@ -5710,6 +5710,7 @@ fn lines_in(lines: &[net::LineView], ago: f32, me: Option<u8>) -> Vec<fnv_game::
             remote: true,
             leads_on: false,
             through: None,
+            speaks_as: None,
         })
         .collect()
 }

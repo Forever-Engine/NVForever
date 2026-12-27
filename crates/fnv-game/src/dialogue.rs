@@ -993,8 +993,10 @@ impl<'a> Game<'a> {
         // A response's SOUN substitutes for recorded dialogue. Otherwise mirror
         // playback's own-then-fixed-speaker lookup, including the voice override.
         let voice_path = self.voice.as_ref().filter(|_| line.sound.is_none()).and_then(|voice| {
-            let placed = crate::functions::base_of(self, speaker);
-            let base = self.speaker_voice_base(speaker);
+            let (placed, base) = match self.speech.iter().find(|s| s.speaker == speaker && s.info == info) {
+                Some(s) => self.speech_bases(s),
+                None => (crate::functions::base_of(self, speaker), self.speaker_voice_base(speaker)),
+            };
             let own = match self.voice_override(base) {
                 Some(vt) => voice.response_path_in_voice(info, response, vt),
                 None => voice.response_path(info, response, base),
@@ -2068,6 +2070,7 @@ impl<'a> Game<'a> {
             response: line.response,
             force_subtitles: false,
             two_d: false,
+            speaks_as: None,
             end_ran: def.has(info_flag::RUN_IMMEDIATELY),
             remote: false,
             leads_on: false,

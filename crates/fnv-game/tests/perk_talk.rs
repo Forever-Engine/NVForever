@@ -60,6 +60,9 @@ const T_SAY: u32 = 0x930;
 const L_SAY_BENNY: u32 = 0x931;
 const L_SAY_OWN: u32 = 0x932;
 const T_OWN: u32 = 0x933;
+const T_AS: u32 = 0x934;
+const L_AS_BENNY: u32 = 0x935;
+const L_AS_OWN: u32 = 0x936;
 const G_BEGIN: u32 = 0x940;
 const G_END: u32 = 0x941;
 const T_DAD: u32 = 0x950;
@@ -255,6 +258,12 @@ fn plugin_bytes() -> Vec<u8> {
         record_talking_through(G_END),
     );
     let own_lines = topic_line(L_SAY_OWN, "Feedback, static and a long electric hum.", vec![ctda(EQ, 1.0, GET_IS_ID, SPEAKER)]);
+    // A topic whose lines tell who says them by GetIsID: Benny's first, then the loudspeaker's (#10224).
+    let as_lines = [
+        topic_line(L_AS_BENNY, "The lamps are lit upstairs.", vec![ctda(EQ, 1.0, GET_IS_ID, BENNY)]),
+        topic_line(L_AS_OWN, "A tone, then nothing.", vec![ctda(EQ, 1.0, GET_IS_ID, SPEAKER)]),
+    ]
+    .concat();
     let glob = |id: u32, edid: &str| record(b"GLOB", 0, id, &[sub(b"EDID", z(edid)), sub(b"FNAM", vec![b'f']), sub(b"FLTV", (-1f32).to_le_bytes().to_vec())]);
     let globs = [glob(G_BEGIN, "ThroughAtBegin"), glob(G_END, "ThroughAtEnd")].concat();
     let dial = [
@@ -262,6 +271,8 @@ fn plugin_bytes() -> Vec<u8> {
         group(T_SAY.to_le_bytes(), 7, &say_lines),
         record(b"DIAL", 0, T_OWN, &[sub(b"EDID", z("SpeakerOwn")), sub(b"FULL", z("SpeakerOwn")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![0, 0])]),
         group(T_OWN.to_le_bytes(), 7, &own_lines),
+        record(b"DIAL", 0, T_AS, &[sub(b"EDID", z("SpeakerAsAnother")), sub(b"FULL", z("SpeakerAsAnother")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![0, 0])]),
+        group(T_AS.to_le_bytes(), 7, &as_lines),
         record(b"DIAL", 0, T_INTERCOM, &[sub(b"EDID", z("IntercomExchange")), sub(b"FULL", z("IntercomExchange")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![1, 0])]),
         group(T_INTERCOM.to_le_bytes(), 7, &intercom_lines),
         record(b"DIAL", 0, T_DAD, &[sub(b"EDID", z("IntercomConv")), sub(b"FULL", z("IntercomConv")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![1, 0])]),
@@ -1069,4 +1080,59 @@ fn the_runner_stays_in_a_trigger_for_frames() {
     assert_eq!(inside["value"], 30.0);
     let steps = t["steps"].as_array().unwrap();
     assert!(steps[0].get("error").is_none() && steps[2]["error"].as_str().is_some_and(|e| e.contains("inside")), "{steps:?}");
+}
+
+/// #10224: Say's Actor argument has the caller speak as another actor: the line's
+/// conditions are tested on the actor base it names, and the line lasts as long as that
+/// actor's voice file, while the caller stays the speaker, where it is heard and where
+/// SayToDone runs. Without the argument, with the caller's own base, or with an actor that
+/// has no line, the caller says its own line as before.
+#[test]
+fn say_speaks_as_the_actor_its_argument_names() {
+    const OP_SAY: u16 = 0x1033;
+    const BENNYS_FILE: f64 = 7.25;
+    struct Sounds;
+    impl fnv_game::voice::VoiceLengths for Sounds {
+        fn response_seconds(&self, info: FormId, _: usize, speaker_base: Option<FormId>) -> Option<f64> {
+            (info == FormId(L_AS_BENNY) && speaker_base == Some(FormId(BENNY))).then_some(BENNYS_FILE)
+        }
+    }
+    let form = |id: u32| ArgValue::Value(Value::Ref(id));
+    let num = |x: f64| ArgValue::Value(Value::Num(x));
+    let speaker = FormId(SPEAKER_REF);
+    let f = fixture();
+    let said = |args: &[ArgValue]| {
+        let mut g = game(&f);
+        g.voice = Some(std::sync::Arc::new(Sounds));
+        call(&mut g, speaker, OP_SAY, args);
+        no_errors(&g);
+        let s = g.speech.last().cloned().expect("a line is said");
+        assert_eq!((s.speaker, s.place(), s.through), (speaker, speaker, None), "the caller says it, where it is");
+        (g, s)
+    };
+    // Named by his base, as the scripts do, or by his reference.
+    for actor in [BENNY, BENNY_REF] {
+        let (mut g, s) = said(&[form(T_AS), num(1.0), form(actor), num(1.0)]);
+        assert_eq!((s.info, s.speaks_as), (FormId(L_AS_BENNY), Some(FormId(BENNY))));
+        assert_eq!(s.remaining, BENNYS_FILE, "as long as his voice file");
+        assert_eq!(g.speech_bases(&s), (Some(FormId(BENNY)), Some(FormId(BENNY))));
+        assert!(s.force_subtitles && s.two_d, "the other arguments still count");
+        // Only while the line is chosen and timed: the caller is itself again.
+        assert_eq!(call(&mut g, speaker, 0x1048, &[form(SPEAKER)]), 1.0);
+        assert_eq!(call(&mut g, speaker, 0x1048, &[form(BENNY)]), 0.0);
+        // Said again while it plays, it goes on.
+        call(&mut g, speaker, OP_SAY, &[form(T_AS), num(1.0), form(actor)]);
+        assert_eq!(g.speech.len(), 1);
+        let done = |g: &Game| g.events.iter().filter(|e| matches!(&e.kind, EventKind::BlockRun { block, on: Some(r), .. } if block == "SayToDone" && *r == speaker)).count();
+        let before = done(&g);
+        for _ in 0..((BENNYS_FILE * 60.0) as usize + 5) {
+            g.tick();
+        }
+        assert!(g.speech.is_empty(), "the line ends");
+        assert_eq!(done(&g), before + 1, "and the caller's SayToDone runs");
+    }
+    for args in [vec![form(T_AS)], vec![form(T_AS), num(1.0), form(SPEAKER)], vec![form(T_AS), num(1.0), form(CHRIS)]] {
+        let (_, s) = said(&args);
+        assert_eq!((s.info, s.speaks_as), (FormId(L_AS_OWN), None), "{args:?}");
+    }
 }

@@ -999,6 +999,10 @@ pub fn health_and_whole(g: &mut Game, actor: FormId) -> Result<(f64, f64), Strin
 /// conditions (IsWeaponSkillType, IsInList) on the weapon itself, not on a reference
 /// (docs/spec-notes/perk-entry-points.md §3) [hypothesis].
 pub fn base_of(g: &Game, r: FormId) -> Option<FormId> {
+    // A reference Say has speak as another actor, while its line is chosen (#10224).
+    if let Some((_, base)) = g.speaking_as.filter(|(who, _)| *who == r) {
+        return Some(base);
+    }
     if let Some((_, item)) = g.temp_item(r) {
         return Some(item);
     }

@@ -2193,6 +2193,11 @@ pub struct Speech {
     /// line ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<FormId>,
+    /// The actor base Say's Actor argument named, when it is not the speaker's own
+    /// ([`Game::say_by_script_as`], #10224): the line is in its voice, heard where the
+    /// speaker is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaks_as: Option<FormId>,
 }
 
 /// Who a line said to someone ([`Speech::target`]) turns to whom ([`Game::facings`]).
@@ -3586,6 +3591,10 @@ pub struct Game<'a> {
     /// the activator (IsActorTalkingThroughActivator, `crate::talking_activators`). Not
     /// saved.
     pub talking_through: Option<(FormId, FormId)>,
+    /// While a line Say has a reference speak as another actor is chosen and timed
+    /// ([`Game::say_by_script_as`]): the reference and that actor's base, which stands for
+    /// the reference's own (`functions::base_of`). Not saved.
+    pub(crate) speaking_as: Option<(FormId, FormId)>,
     /// A farewell's end result script is running ([`Speech::farewell`], `Game::end_line`).
     /// Not saved: a save never lands inside a script.
     pub(crate) farewell_ending: bool,
@@ -4408,7 +4417,7 @@ pub(crate) const LAMBDA_SNAPSHOT_FORMAT: &str = "fnv.game.state/2-lambda-handles
 /// `fnv_save::remap_json_with`: in a save's JSON such a tuple looks like a list of form
 /// IDs, and the remap must not shorten it when a plugin is gone (#1981). Every such
 /// field is listed, saved or not (`tests/save_pairs.rs` reads the sources for them).
-pub const SAVE_PAIR_FIELDS: [&str; 14] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu", "greeted_in"];
+pub const SAVE_PAIR_FIELDS: [&str; 15] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "speaking_as", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu", "greeted_in"];
 
 /// What the default action of the player's own activation did
 /// ([`Game::default_activation_by_hand`]).
@@ -5221,6 +5230,7 @@ impl<'a> Game<'a> {
             said_day: BTreeMap::new(),
             dialogue: None,
             talking_through: None,
+            speaking_as: None,
             farewell_ending: false,
             line_after_menu: None,
             line_beginning: false,
@@ -9636,6 +9646,22 @@ impl<'a> Game<'a> {
     /// takes over, as o30 saw ([`Game::say_line`]). NVForever's talking state ends with
     /// the line, not about 4.9 s after it as o30 measured in the original.
     pub fn say_by_script(&mut self, speaker: FormId, target: Option<FormId>, topic: FormId, say_to: bool) -> Option<FormId> {
+        self.say_by_script_as(speaker, None, target, topic, say_to)
+    }
+
+    /// [`Game::say_by_script`] with the actor base Say's Actor argument names: the line is
+    /// chosen as that actor's, its conditions on the speaker and the fixed-speaker check
+    /// tested on the named base in place of the speaker's own, and said in its voice
+    /// ([`Speech::speaks_as`]) where the speaker is, which stays the speaker for all else:
+    /// its place, its result scripts and SayToDone blocks [hypothesis, #10224: Tale of Two
+    /// Wastelands' hallucination scripts (SCPT 0A0107AF and 0A0107B0 to 0A0107B3) have an
+    /// activator say lines naming DLC04MisterBurke, and a line of theirs tests GetIsID on
+    /// him, observed; observer check 10224-say-as-another-actor]. The base itself speaks:
+    /// what a script did to a placed reference of it (its factions, its death) is not
+    /// looked up [design]. The speaker's own base, which Old World Blues' calls name,
+    /// changes nothing. When the named actor has no line of the topic the speaker's own
+    /// are tried as without the argument [design].
+    pub fn say_by_script_as(&mut self, speaker: FormId, named: Option<FormId>, target: Option<FormId>, topic: FormId, say_to: bool) -> Option<FormId> {
         // [hypothesis, #4976, docs/spec-notes/dialogue.md §5.1] The conversation
         // already plays the line that its result script asks the same actor to say. The
         // SayTo still ends: its SayToDone blocks run in the next frame, as for a SayTo that
@@ -9663,6 +9689,14 @@ impl<'a> Game<'a> {
         // A line said through a talking activator is the activator's here ([`Game::say`]).
         if let Some(s) = self.speech.iter().find(|s| s.place() == speaker && s.topic == topic && s.said_by_script()) {
             return Some(s.info);
+        }
+        if let Some(base) = named.filter(|&b| crate::functions::base_of(self, talker.0) != Some(b)) {
+            let listener = target.or(Some(FormId::PLAYER_REF));
+            if let Some(info) = self.with_voice_of(speaker, Some(base), |g| g.choose_said_line(speaker, listener, topic, true)) {
+                let kind = if say_to { LineKind::SayTo } else { LineKind::Say };
+                self.say_line_as(speaker, target, topic, info, kind, None, Some(base));
+                return Some(info);
+            }
         }
         self.say_with(speaker, talker, target, topic, say_to, true)
     }
@@ -9788,6 +9822,13 @@ impl<'a> Game<'a> {
     /// [`Game::say_line`] for a line `speaker` says through the talking activator
     /// `through` ([`Speech::through`], [`Game::say`]), marked before its begin script runs.
     pub(crate) fn say_line_through(&mut self, speaker: FormId, target: Option<FormId>, topic: FormId, info: FormId, kind: LineKind, through: Option<FormId>) {
+        self.say_line_as(speaker, target, topic, info, kind, through, None)
+    }
+
+    /// [`Game::say_line_through`] for a line in the voice of the actor base `speaks_as`
+    /// ([`Speech::speaks_as`]).
+    #[allow(clippy::too_many_arguments)]
+    fn say_line_as(&mut self, speaker: FormId, target: Option<FormId>, topic: FormId, info: FormId, kind: LineKind, through: Option<FormId>, speaks_as: Option<FormId>) {
         let dv = self.dialogue_view();
         let Some(def) = dv.info(&info) else { return };
         self.cut_line(speaker);
@@ -9810,10 +9851,10 @@ impl<'a> Game<'a> {
             LineKind::Conversation(n) => Some(n),
             _ => None,
         };
-        let seconds = match (conversation, def.response_order().first()) {
-            (Some(_), Some(&r)) => self.response_seconds(speaker, info, r),
-            _ => self.line_seconds(speaker, info),
-        };
+        let seconds = self.with_voice_of(speaker, speaks_as, |g| match (conversation, def.response_order().first()) {
+            (Some(_), Some(&r)) => g.response_seconds(speaker, info, r),
+            _ => g.line_seconds(speaker, info),
+        });
         self.emit(EventKind::LineStarted { speaker, target, topic, info, seconds });
         // JohnnyGuitar's general subtitle handlers: (speaker, the first response's text,
         // topic) [hypothesis: the arguments; the page gives none] (`crate::nvse_jg8`).
@@ -9828,7 +9869,7 @@ impl<'a> Game<'a> {
         // line of a conversation between actors keeps its end for when it is over
         // ([`end_waits_for_line`], dialogue.md section 3.6 [hypothesis], #3407).
         let immediate = def.has(crate::data::info_flag::RUN_IMMEDIATELY) && !end_waits_for_line(def, conversation.is_some());
-        self.speech.push(Speech { speaker, target, topic, info, remaining: seconds, say_to, greeting, farewell: false, conversation, earlier_topics: Vec::new(), hello, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: immediate, remote: false, leads_on: false, through });
+        self.speech.push(Speech { speaker, target, topic, info, remaining: seconds, say_to, greeting, farewell: false, conversation, earlier_topics: Vec::new(), hello, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: immediate, remote: false, leads_on: false, through, speaks_as });
         if let Some(&first) = def.response_order().first() {
             self.start_spoken_response(speaker, target, Some(topic), info, first);
         }
@@ -9853,7 +9894,17 @@ impl<'a> Game<'a> {
         self.mark_said(speaker, info, false);
         let seconds = self.line_seconds(speaker, info);
         self.emit(EventKind::LineStarted { speaker, target, topic, info, seconds });
-        self.speech.push(Speech { speaker, target, topic, info, remaining: seconds, say_to: true, greeting: false, farewell: false, conversation: None, earlier_topics: Vec::new(), hello: false, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: true, remote: false, leads_on: false, through });
+        self.speech.push(Speech { speaker, target, topic, info, remaining: seconds, say_to: true, greeting: false, farewell: false, conversation: None, earlier_topics: Vec::new(), hello: false, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: true, remote: false, leads_on: false, through, speaks_as: None });
+    }
+
+    /// `f` with the actor base `speaks_as` standing for the base of `speaker`
+    /// ([`Speech::speaks_as`]); as it is without one.
+    fn with_voice_of<T>(&mut self, speaker: FormId, speaks_as: Option<FormId>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(base) = speaks_as else { return f(self) };
+        let outer = self.speaking_as.replace((speaker, base));
+        let out = f(self);
+        self.speaking_as = outer;
+        out
     }
 
     fn run_speech_result(&mut self, unit: UnitId, speaker: FormId, quest: Option<FormId>, conversation_line: Option<[FormId; 3]>) {
@@ -9936,7 +9987,8 @@ impl<'a> Game<'a> {
             if order.len() < 2 {
                 continue;
             }
-            let lengths = self.response_lengths(s.speaker, s.info);
+            let (placed, voice) = self.speech_bases(s);
+            let lengths = self.response_lengths_voiced(placed, voice, s.info);
             let total: f64 = lengths.iter().sum();
             let mut end = 0.0;
             let at = order.iter().position(|&r| {

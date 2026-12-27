@@ -991,7 +991,8 @@ nobody (Say).
   to enable head tracking during conversation. Enter 0 to disable" [documented: GECK
   wiki StartConversation]. What it does when left out is not written.
 - **Say** has no listener (topic, subtitles, an actor, 2D, voice) [documented: GECK wiki
-  Say].
+  Say]. The actor is who the caller speaks as, not a listener (`Game::say_by_script_as`,
+  #10224) [hypothesis].
 - The dialogue lines themselves carry no look setting: INFO's Speaker (ANAM) only limits
   who may say the line, SNAM/LNAM are the speaker's and listener's idles
   (docs/spec-notes/dialogue.md §2).
