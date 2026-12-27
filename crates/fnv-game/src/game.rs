@@ -8669,13 +8669,15 @@ impl<'a> Game<'a> {
 
     /// `cells` are loaded again: the scripts of the references in them start their clocks
     /// again, so the first run after it counts the time since the cell loaded, not the time
-    /// it was away [hypothesis, #10226, as a quest's clock starts again with StartQuest
-    /// ([`Game::start_quest`], observed): VLucky38DemoPortScript (SCPT 00175D8D) sets its
+    /// it was away [observed so far: capture p123c_seconds_passed_after_a_load_10226,
+    /// incomplete: one frame after 60 s away, OnLoad run again, and after 20 s away, no
+    /// OnLoad; #10226], as a quest's clock starts again with StartQuest
+    /// ([`Game::start_quest`]) [observed]. VLucky38DemoPortScript (SCPT 00175D8D) sets its
     /// timer to 0 in OnLoad and moves the player at 2 s and starts Yes Man's greeting at 6 s
-    /// by it, observed, and the time since the last visit took it past both at once; observer
-    /// check 10226-seconds-passed-after-a-cell-load]. A cell whose references get no OnLoad when
-    /// it loads again counts too: nothing in it ran meanwhile. A script that never ran keeps
-    /// its first run's 0.
+    /// by it [observed], and the time since the last visit took it past both at once. After
+    /// PurgeCellBuffers: observer check 10226-seconds-passed-after-a-cell-load. A cell whose
+    /// references get no OnLoad when it loads again counts too: nothing in it ran meanwhile.
+    /// A script that never ran keeps its first run's 0.
     fn restart_clocks_in(&mut self, cells: &[FormId]) {
         let back: Vec<InstKey> = self
             .instances

@@ -767,11 +767,14 @@ in the 5C captures (layer5-captures.md §5) unless tagged:
   call, which made the walk-through's 85 → 90 countdown expire at once; that rule is
   gone. **A cell that loads again** starts the clocks of its references' scripts again
   (`Game::restart_clocks_in`): the first run counts the time since the load, not the time the
-  reference was away, whether or not its OnLoad runs [hypothesis, #10226, as StartQuest does
-  for a quest's script, observed: layer5-captures.md §5.4; the Lucky 38 penthouse scene's
-  script (SCPT 00175D8D) sets its timer to 0 in OnLoad and adds GetSecondsPassed in GameMode,
-  observed, and the time since the last visit took it past all its steps at once; observer check
-  10226-seconds-passed-after-a-cell-load]. A reference moved or enabled into cells already
+  reference was away, whether or not its OnLoad runs [observed so far: capture
+  p123c_seconds_passed_after_a_load_10226, incomplete: 0.015-0.016 s, one frame, after 60 s
+  away, when OnLoad ran again, and after 20 s away, when it did not; #10226], as StartQuest
+  does for a quest's script [observed: layer5-captures.md §5.4]. After PurgeCellBuffers the
+  original is not read yet (observer check 10226-seconds-passed-after-a-cell-load). The
+  Lucky 38 penthouse scene needs it: its script (SCPT 00175D8D) sets its timer to 0 in OnLoad
+  and adds GetSecondsPassed in GameMode [observed], and the time since the last visit took it
+  past all its steps at once. A reference moved or enabled into cells already
   loaded, and a trigger nobody stood in for a while, still count the time since they last ran.
   **A trigger's OnTrigger** is its per-frame run when the script has no GameMode
   block (`Game::trigger_frame`); it runs once for each actor inside, and only the

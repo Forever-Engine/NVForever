@@ -7,7 +7,7 @@ Spec: #10226, [scripts.md](../../spec-notes/scripts.md) §5, GetSecondsPassed
 
 NVForever starts the script clock of a cell's references again when the cell loads: the first
 GameMode run counts the time since the load, a frame or so, not the time the player was away
-[hypothesis, as StartQuest does for a quest, observed].
+[observed in part, see the end].
 
 1. The activator's script writes `GetSecondsPassed` of its first five GameMode runs after each
    load to variables, and counts its OnLoad runs.
@@ -18,3 +18,8 @@ GameMode run counts the time since the load, a frame or so, not the time the pla
 4. The same with `coc` in place of the door, and once more after loading a save made outside.
 
 Report the five values and the OnLoad count of each visit, first visit included.
+
+**Partial answer** (capture p123c_seconds_passed_after_a_load_10226, 2026-12, incomplete)
+[observed]: the first `GetSecondsPassed` after coming back was one frame (0.015-0.016 s) after
+60 s away, when OnLoad ran again, and after 20 s away, when it did not. Still open: the same
+after PurgeCellBuffers, and after loading a save made outside.
