@@ -1130,62 +1130,88 @@ original lets a package's end idle that *does* pose the legs play on through the
 was asked for in is open: observer check
 [8288-package-end-idle-in-combat](../handoff/observer-checks/8288-package-end-idle-in-combat.md).
 
-### 15.1 A package's end idle plays out before the next package's walk (#9506)
+### 15.1 A package's end idle and the next package (#9506)
 
-**The case** [observed: player report R-NXC7T555's log, Tale of Two Wastelands]: at
-Project Purity Dad's death package ends with `LooseDadsDeath` (8.00 s, loop 7.67 to
-7.97 s, its legs held). The end script makes the package invalid, so his next package
-takes over and walks him back to his mark: under §15 he broke out of his death 0.57 s in,
-stood, and fell from standing when the timer killed him some 14.65 s after the idle began.
+What the next package is decides (`engine/nvforever/src/end_idles.rs`).
 
-**The rule** (`engine/nvforever/src/end_idles.rs`): a package's **end** idle that poses the
-legs and is at most 15 s long [design] is not broken out of to walk when its clip **ends in
-a pose**: its loop is at most 0.5 s long, closes within 0.1 s of the clip's end and comes
-after a lead-in (`IdleKeys::ends_in_pose`) [design]. It plays to that pose, whatever its
-record's loop count, and holds it for up to 15 s [design], from when the next package takes
-over or wants to walk; then the actor gets up and goes. Only the walk waits, the next
-package is chosen at once as before (#7376 part 5).
+**In the original** [observed: p87a_package_end_idle_then_walk_9506,
+p87c_next_package_during_the_end_idle_9506], a stock Travel package with an end idle given to
+an NPC by script; some 0.7 s into the idle a script either took that package off, so that the
+NPC's own list took over, or added a second Travel package. Each case twice, alike:
 
-So at most 30 s, and nobody is held for good. Every other idle keeps §15's rule: one a
-script, a line or a package's begin or change asks for, an end idle that repeats a movement,
-a longer one, and one that ends in no pose (a Sandbox never ends, so it has none,
-packages.md).
+| next package | Must Complete set | cleared |
+|---|---|---|
+| one of the NPC's own list | it stands till the idle has ended, with no current package, then walks | it walks at once; the idle still reads as playing |
+| one a script added | the idle stops and it walks, within about 0.1 s | the same |
 
-**Not built:** the end idle of a **Must Complete** package. "On End idle will finish playing
-before starting the next package" [documented: GECK wiki, Category:Packages], but ours is
-still broken out of to walk unless it ends in a pose [design: it reaches many more actors
-than the case above].
+That idle has leg tracks, but of a lower priority than the walk's (`WaveHello.kf` 13, the walk
+30) [observed: FalloutNV.esm IDLE 0x00089448 and the clips, `fnvtool nif decode`]: by §15 it
+does not pose the legs, and the NPC stood for it all the same.
 
-**What the original does** [observed: p87a_package_end_idle_then_walk_9506,
-p87c_next_package_during_the_end_idle_9506, two trials each, one Travel package and one idle]:
+**How long the idle lasts** there, in game seconds, three trials each, read from the first
+`IsIdlePlaying` to the first without it (it can have begun up to 0.08 s earlier) [observed:
+p98a_end_idle_length_wave_9506, p98b_end_idle_length_point_9506,
+p98c_end_idle_length_rest_9506, p98d_end_idle_length_rest_9506]:
 
-- **The next package is the actor's own** (the one with the end idle was removed 0.7 s into it).
-  Must Complete set: the actor stands, with no current package, until the idle has ended 2.7 s
-  later, and only then sets off. Must Complete cleared: it walks at once, while the idle still
-  reads as playing.
-- **The next package is one a script adds**: the idle is cut within a reading (0.1 s) and the
-  actor sets off, with Must Complete set or cleared.
-- Not known: whether that idle poses the legs, and what a package that ends by its schedule or
-  its conditions does.
-- **Dad's scene**, staged by script on TTW, one run [observed: p87b_dads_death_scene_9506]: he
-  walked to his mark, the end idle began, and he stayed in that place. His next package became
-  current 13 s in, during the hold, and did not move him before the script's timer ran out at
-  15 s. The kill did not kill him in that staging, so how the body ends is not seen.
+| case | wave, IDLE 0x00089448 (clip 2.03 s) | pointing, IDLE 0x0005DB32 (clip 1.67 s, no loop) |
+|---|---|---|
+| the package left alone | 3.35, 3.42, 3.33 | 2.73, 2.67, 2.73 |
+| taken off 0.7 s into the idle | 3.35, 3.39, 3.33 | 2.66, 2.67, 2.67 |
+| taken off 2.5 s into the idle | 3.34, 3.39, 3.33 | not run |
+| `PlayIdle`, no package | 3.47, 3.41, 3.41 | 2.73, 2.73, 2.73 |
 
-**What lets it go early** [design]: combat (alerted, fighting, searching), a hit, a
+A waiting package does not change the length, and the actor stands for all of it: its own
+package comes in at the end of the idle, and it walks within about 0.07 s. Both idles outlast
+their clips: an idle lasts its clip, its fade-in and its fade-out together (3.37 and 2.67 s for
+these two, whose one key, `Blend: 20` and `blend: 15`, gives both fades [observed: the clips,
+`fnvtool nif decode`]), as three more idles by `PlayIdle` show [observed:
+p98e_idle_length_and_fades_9506, p98f_idle_length_and_fades_9506]. Of the five only
+`VCG01DocWhoaThere` has two different fades and tells this from twice the one or the other.
+Ours last 2.2 and 1.9 s. As it holds for every idle measured, it is built in #10179, not here.
+
+**The rules here:**
+
+1. **A Must Complete package's end idle plays to its end** before a package of the actor's own
+   list walks it off, whether or not it poses the legs; one that loops ends with the pass
+   under way [observed, as above; that loop: design]. The wiki says so too: "On End idle will
+   finish playing before starting the next package" [documented: GECK wiki,
+   Category:Packages]. Only the walk waits: the next package is chosen at once (#7376 part 5),
+   where the original has none until the idle is over.
+2. **A package a script adds while an end idle plays stops it at once**, with the flag or
+   without [observed, as above]. Not measured, and [hypothesis]: that this holds for a package
+   that does not walk; and that one already there as the idle begins (the ended package's end
+   script added it) does not stop it: §15's rule applies then, or rule 3.
+3. **An end idle whose clip ends in a held pose** plays to it whatever its package's flags, and
+   holds it for up to 15 s, from when the next package takes over or wants to walk; then the
+   actor gets up and goes [design]. Such a clip poses the legs, is at most 15 s long [design],
+   and its loop is at most 0.5 s long, closes within 0.1 s of the clip's end and comes after a
+   lead-in (`IdleKeys::ends_in_pose`) [design]. Rule 2 cuts it too.
+4. **Every other end idle keeps §15's rule** [design: owner 2026-10-31]: posing the legs, it
+   is broken out of to walk; else the actor walks and it plays on, as the original's did.
+
+**Rule 3's case** is Dad at Project Purity (Tale of Two Wastelands). His death package, which
+is not Must Complete, ends with `LooseDadsDeath` (8.00 s, loop 7.67 to 7.97 s); its end script
+makes the package invalid, and his next one walks him back to his mark. Under §15 he broke out
+0.57 s in, stood, and fell from standing when the timer killed him some 14.65 s after the idle
+began [observed: player report R-NXC7T555's log]. In the original he stayed where he was from
+the start of the idle to the end of the timer, 15 s; his own next package became current only
+13 s after the idle began, and did not move him in the 2 s left [observed:
+p87b_dads_death_scene_9506, one run, staged by script]. That he lies on the floor was not
+seen [hypothesis]. What keeps him there without the flag is not known.
+
+**What lets rules 1 and 3 go early** [design]: combat (alerted, fighting, searching), a hit, a
 conversation with the player or another actor (a line the actor says by itself does not),
 a script's move (or a door used after the player), and Disable. §15's rule is then its rule
 too. `StopIdle` and another idle asked for end it as they end any idle.
 
-**Killed in it** by a script (no hit), the actor's ragdoll starts from the pose it is in
-(`deaths.rs`). Any other scripted kill is shown as before: the death pose, or the body
+**Killed in rule 3's idle** by a script (no hit), the actor's ragdoll starts from the pose it
+is in (`deaths.rs`). Any other scripted kill is shown as before: the death pose, or the body
 turned on its back, which would stand a lying body upright.
 
-[hypothesis] that he dies on the floor in the original (that he stays put until the kill is
-observed, above): observer
-check `docs/handoff/observer-checks/9506-package-end-idle-walk.md`.
+Still open: observer check `docs/handoff/observer-checks/9506-package-end-idle-walk.md`.
 
-**Log**: `..., its legs held, played out to its last pose`; let go early,
+**Log**: `..., played out: its package must complete`, or `..., its legs held, played out to
+its last pose`; let go early,
 `idle hold: <name> (<ref>) does not play its package's end idle out: <why>`.
 
 ## 16. Activating: the drinking idles (issue #2349, 2026-11-14)
