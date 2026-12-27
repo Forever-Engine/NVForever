@@ -1,4 +1,4 @@
-"""Writes the capture jobs of observer batch o58 (2026-12-26 and 27, ISSUE).
+"""Writes the capture jobs of observer batch o58 (2026-12-26 and 27, #10174).
 
     python tools/capture/jobs/make_observer_o58_jobs.py OUT_FOLDER
 
