@@ -17,7 +17,6 @@
 //! It only reads the AI and game state; it never moves the actor or changes its package.
 
 use super::Core;
-use bevy::prelude::*;
 use fnv_ai::Activity;
 use fnv_game::game::Game;
 use fnv_game::package::PackageType;

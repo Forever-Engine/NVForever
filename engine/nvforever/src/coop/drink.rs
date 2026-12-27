@@ -11,7 +11,6 @@
 //! known before any answer to it can come back.
 
 use super::social::Open;
-use bevy::prelude::*;
 use nvf_coop::action::GameRule;
 use nvf_coop::guard::{Ctx, Reason, Verdict};
 use nvf_play::coop_tables::{game, Tables};
