@@ -224,9 +224,25 @@ impl Shown {
     }
 }
 
+/// Pip-Boy details for a loose 3D world item under the crosshair (`Action::Take`),
+/// shown beside the crosshair prompt when `quick-loot-item-card` is on [design].
+#[derive(Debug, Clone)]
+pub struct WorldCard {
+    pub target: u32,
+    pub crime: bool,
+    pub title: String,
+    pub details: ItemDetails,
+}
+
 #[derive(Resource, Default)]
 pub struct QuickLoot {
     pub shown: Option<Shown>,
+    /// Standalone item details card for a loose physical item under the crosshair.
+    pub world_card: Option<WorldCard>,
+    /// Last `(target, crime)` checked for `world_card`, so items with no details (e.g.
+    /// plain junk whose WG/VAL are already on the crosshair prompt) are not recomputed
+    /// every frame.
+    world_card_checked: Option<(u32, bool)>,
     /// The target a caught pickpocketing closed the list on: not shown on it again until
     /// the crosshair leaves it.
     closed_on: Option<u32>,
@@ -299,6 +315,9 @@ pub struct Spec {
     pub crime: bool,
     /// Pip-Boy stats and effects for the selected row, when `quick-loot-item-card` is on.
     pub details: Option<ItemDetails>,
+    /// Standalone details card for a loose 3D world item (no header, rows, or key prompts,
+    /// since the crosshair prompt already displays the item name, WG/VAL, and E) Take).
+    pub card_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -372,6 +391,22 @@ impl Spec {
             prompts,
             crime: steal,
             details,
+            card_only: false,
+        }
+    }
+
+    pub fn of_world_card(w: &WorldCard) -> Spec {
+        Spec {
+            title: w.title.clone(),
+            position: String::new(),
+            more_up: false,
+            more_down: false,
+            rows: Vec::new(),
+            columns: Columns::default(),
+            prompts: Vec::new(),
+            crime: w.crime,
+            details: Some(w.details.clone()),
+            card_only: true,
         }
     }
 }
@@ -607,6 +642,145 @@ pub fn layout_on(spec: &Spec, fonts: &Fonts, max_w: f32, px: f32) -> Laid {
     let (frame, gap_y, half_gap, line_h, row_h, row_gap, rule_h, tick) = (snap(FRAME), snap(GAP_Y), snap(GAP_Y / 2.0), snap(LINE), snap(ROW_H), snap(ROW_GAP), snap(RULE), snap(TICK));
     let pad_x = frame + gap_y;
     let width = |w: Which, s: &str| ink_width(face(fonts, w), s);
+    const STAT_LABEL_GAP: f32 = 8.0;
+    const STAT_PAIR_GAP: f32 = 24.0;
+    const CND_BAR_W: f32 = 64.0;
+    const CND_BAR_H: f32 = 12.0;
+    const MAX_EFFECT_LINES: usize = 4;
+
+    if spec.card_only {
+        let Some(details) = &spec.details else {
+            return Laid { size: Vec2::ZERO, box_h: 0.0, pieces: Vec::new(), bars: Vec::new(), bands: Vec::new(), rule: -rule_h, lines: Vec::new() };
+        };
+        let x0 = pad_x + CELL;
+        let mut stats_w = 0.0f32;
+        for (lbl, val) in &details.stats {
+            if stats_w > 0.0 {
+                stats_w += STAT_PAIR_GAP;
+            }
+            if !lbl.is_empty() {
+                stats_w += width(Which::Head, lbl) + STAT_LABEL_GAP;
+            }
+            stats_w += width(Which::Small, val);
+        }
+        if details.condition.is_some() {
+            if stats_w > 0.0 {
+                stats_w += STAT_PAIR_GAP;
+            }
+            stats_w += width(Which::Head, tr("CND")) + STAT_LABEL_GAP + CND_BAR_W;
+        }
+        let eff_w = details.effects.as_deref().map_or(0.0, |eff| {
+            let head_w = if !details.ammo_effects { width(Which::Head, tr("EFFECTS")) + 12.0 } else { 0.0 };
+            head_w + width(Which::Small, eff.trim())
+        });
+        let wanted = 2.0 * x0 + stats_w.max(eff_w).max(160.0);
+        let cap_w = max_w.min(420.0).max(2.0 * x0 + 120.0);
+        let w = wide(wanted.min(cap_w));
+        let x1 = w - x0;
+        let mut pieces = Vec::new();
+        let mut bars = Vec::new();
+        let mut lines = Vec::new();
+        let mut piece = |text: String, which: Which, x: f32, base: f32, ink: Ink| {
+            let width = width(which, &text);
+            pieces.push(Piece { text, which, x, base, width, ink });
+        };
+        let mut line = |top: f32| lines.push(Rect::new(0.0, top, w, top + LINE));
+        let mut y = frame + half_gap;
+        let mut cx = x0;
+        let mut any_on_line = false;
+        for (lbl, val) in &details.stats {
+            let lw = if lbl.is_empty() { 0.0 } else { width(Which::Head, lbl) + STAT_LABEL_GAP };
+            let vw = width(Which::Small, val);
+            let pw = lw + vw;
+            if any_on_line && cx + pw > x1 {
+                y += line_h;
+                cx = x0;
+                any_on_line = false;
+            }
+            if !any_on_line {
+                line(y);
+            }
+            if !lbl.is_empty() {
+                piece(lbl.clone(), Which::Head, cx, centred(&fonts.head, y), Ink::Head);
+                cx += lw;
+            }
+            let fit_val = crate::pause::fit_text(|t| width(Which::Small, t), val, (x1 - cx).max(0.0));
+            let fvw = width(Which::Small, &fit_val);
+            piece(fit_val, Which::Small, cx, centred(&fonts.small, y), Ink::Hud);
+            cx += fvw + STAT_PAIR_GAP;
+            any_on_line = true;
+        }
+        if let Some(cond) = details.condition {
+            let cnd_lbl = tr("CND");
+            let lw = width(Which::Head, cnd_lbl) + STAT_LABEL_GAP;
+            let pw = lw + CND_BAR_W;
+            if any_on_line && cx + pw > x1 {
+                y += line_h;
+                cx = x0;
+                any_on_line = false;
+            }
+            if !any_on_line {
+                line(y);
+            }
+            piece(cnd_lbl.to_string(), Which::Head, cx, centred(&fonts.head, y), Ink::Head);
+            let bx = on_pixel(cx + lw);
+            let by = on_pixel(y + (line_h - CND_BAR_H) / 2.0);
+            let bw = snap(CND_BAR_W.min((x1 - bx).max(8.0)));
+            let bh = snap(CND_BAR_H);
+            bars.push(Bar { rect: Rect::new(bx, by, bx + bw, by + bh), ink: Ink::Dim });
+            let fill = bw * cond.clamp(0.0, 1.0);
+            if fill > 0.5 {
+                bars.push(Bar { rect: Rect::new(bx, by, bx + fill, by + bh), ink: Ink::Hud });
+            }
+            any_on_line = true;
+        }
+        if any_on_line {
+            y += line_h;
+        }
+        if let Some(eff) = &details.effects {
+            let eff_head = (!details.ammo_effects).then(|| tr("EFFECTS"));
+            let head_w = eff_head.map_or(0.0, |h| width(Which::Head, h) + 12.0);
+            let inline = x1 - x0 - head_w >= 160.0;
+            let eff_x = if inline { x0 + head_w } else { x0 };
+            let eff_w = (x1 - eff_x).max(40.0);
+            if let Some(h) = eff_head {
+                line(y);
+                piece(h.to_string(), Which::Head, x0, centred(&fonts.head, y), Ink::Head);
+                if !inline {
+                    y += line_h;
+                }
+            }
+            let wrapped = face(fonts, Which::Small).font.lines(eff.trim(), Some(eff_w));
+            let truncated = wrapped.len() > MAX_EFFECT_LINES;
+            for (li, raw_line) in wrapped.into_iter().take(MAX_EFFECT_LINES).enumerate() {
+                if li > 0 || !inline || eff_head.is_none() {
+                    line(y);
+                }
+                let mut text = raw_line.text().to_string();
+                if truncated && li + 1 == MAX_EFFECT_LINES {
+                    text = crate::pause::fit_text(|t| width(Which::Small, &format!("{t}...")), &text, eff_w);
+                    text.push_str("...");
+                } else {
+                    text = crate::pause::fit_text(|t| width(Which::Small, t), &text, eff_w);
+                }
+                piece(text, Which::Small, eff_x, centred(&fonts.small, y), Ink::Hud);
+                y += line_h;
+            }
+        }
+        y += half_gap;
+        let box_h = y + frame;
+        let mut frame_bars = vec![
+            Bar { rect: Rect::new(0.0, 0.0, w, box_h), ink: Ink::Backing },
+            Bar { rect: Rect::new(0.0, 0.0, w, frame), ink: Ink::Frame },
+            Bar { rect: Rect::new(0.0, box_h - frame, w, box_h), ink: Ink::Frame },
+        ];
+        for (x, y0) in [(0.0, 0.0), (w - frame, 0.0), (0.0, box_h - tick), (w - frame, box_h - tick)] {
+            frame_bars.push(Bar { rect: Rect::new(x, y0, x + frame, y0 + tick), ink: Ink::Frame });
+        }
+        frame_bars.extend(bars);
+        return Laid { size: Vec2::new(w, box_h), box_h, pieces, bars: frame_bars, bands: Vec::new(), rule: -rule_h, lines };
+    }
+
     let c = spec.columns;
     let counted = !c.any();
     // Each row's words: the name (with its count where columns show), the count, the columns.
@@ -1021,6 +1195,37 @@ type CardReads<'w, 's> = (
     Local<'s, Option<crate::pipboy::stats::read::Forms>>,
 );
 
+fn world_item_row(world: &fnv_sim::World<'_>, ref_id: FormId, name: &str) -> Option<Row> {
+    let s = world.peek(ref_id)?;
+    let it = world.forms.item(s.base);
+    let kind = it.as_ref().map(|i| i.kind);
+    let at = matches!(kind, Some(fnv_sim::forms::ItemKind::Weapon | fnv_sim::forms::ItemKind::Armor)).then(|| s.extra.condition_or_whole());
+    Some(Row {
+        item: s.base,
+        at,
+        name: name.to_string(),
+        count: s.count.max(1),
+        weight: it.as_ref().and_then(|i| i.weight),
+        value: it.as_ref().and_then(|i| i.worth()),
+        kind,
+        equipped: false,
+        quest: world.is_quest_item(s.base),
+        condition: at,
+        icon: world.item_icon(s.base),
+        price: None,
+        bartered: false,
+        loaded: false,
+        dim: false,
+        mods: s.extra.mods,
+        mods_value: world.forms.mods_value(s.base, s.extra.mods),
+        folder: None,
+        reference: Some(ref_id),
+        live: false,
+        source: None,
+        ysi: None,
+    })
+}
+
 fn update_selected_info(
     s: &mut Shown,
     combat: Option<&crate::combat::Combat>,
@@ -1144,6 +1349,24 @@ pub(crate) fn follow(
     if !shown_now {
         FULL.store(false, Ordering::Relaxed);
     }
+    if shown_now || !ITEM_CARD.load(Ordering::Relaxed) {
+        ql.world_card = None;
+        ql.world_card_checked = None;
+    } else if let Some(t) = t.filter(|t| matches!(t.action, Action::Take { .. })) {
+        let key = (t.form_id, t.crime);
+        if ql.world_card_checked != Some(key) {
+            let details = world_item_row(&sim.world, FormId(t.form_id), &t.name).and_then(|row| {
+                let info = crate::pipboy::items::info_of(&row, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
+                // Crosshair prompt already shows WG and VAL for loose world items.
+                ItemDetails::from_info(&info, Columns { weight: true, value: true, per_weight: false, chance: false })
+            });
+            ql.world_card = details.map(|details| WorldCard { target: t.form_id, crime: t.crime, title: t.name.clone(), details });
+            ql.world_card_checked = Some(key);
+        }
+    } else {
+        ql.world_card = None;
+        ql.world_card_checked = None;
+    }
     let Some(s) = ql.shown.as_mut() else { return };
     // The frame a list opens, its keys are not read: the systems that read them before
     // `PlaySet::Activation` (Ready Item, the wheel) saw no list and may have used them.
@@ -1247,6 +1470,8 @@ pub(crate) fn follow(
 /// the target when play comes back, so what the full menu changed is read.
 fn leave_play(mut ql: ResMut<QuickLoot>) {
     ql.shown = None;
+    ql.world_card = None;
+    ql.world_card_checked = None;
     HOLDS.store(false, Ordering::Relaxed);
 }
 
@@ -1339,9 +1564,12 @@ fn draw(
     let size = scale();
     let units = crate::interface::units_at(size);
     let playing = *state.get() == PlayState::Playing;
-    let shown = ql.shown.as_ref().filter(|_| playing && !hidden.is_some_and(|h| h.on));
+    let visible = playing && !hidden.is_some_and(|h| h.on);
+    let shown = ql.shown.as_ref().filter(|_| visible);
+    let world_card = ql.world_card.as_ref().filter(|_| visible && shown.is_none());
+    let any_shown = shown.is_some() || world_card.is_some();
     if kit.raster.is_none() {
-        if shown.is_none() {
+        if !any_shown {
             return;
         }
         kit.raster = Some(Faces::load(data.as_deref(), &mut images, bc_supported(formats.as_deref())));
@@ -1353,11 +1581,16 @@ fn draw(
         return;
     }
     let Ok(mut vis) = root.single_mut() else { return };
-    let want = if shown.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    let want = if any_shown { Visibility::Inherited } else { Visibility::Hidden };
     if *vis != want {
         *vis = want;
     }
-    let Some(s) = shown else {
+    let key = |c: Control| bindings.as_deref().map_or_else(|| "?)".into(), |b| b.prompt(c));
+    let Some(spec) = (if let Some(s) = shown {
+        Some(Spec::of(s, Columns::chosen(s.kind == Kind::Pocket), key))
+    } else {
+        world_card.map(Spec::of_world_card)
+    }) else {
         *drawn = None;
         return;
     };
@@ -1366,8 +1599,6 @@ fn draw(
     // The frame in vector only while the row says Sharp (`crate::vector_menu::on`): the
     // letters follow the language too, as upstream's, the frame upstream's plain bars.
     let vector_frame = crate::vector_menu::on();
-    let key = |c: Control| bindings.as_deref().map_or_else(|| "?)".into(), |b| b.prompt(c));
-    let spec = Spec::of(s, Columns::chosen(s.kind == Kind::Pocket), key);
     // The room from the list's left to the HUD's right edge, in the list's units at `size`
     // (the HUD's are `ui_scale` of the view's).
     let aspect = window.single().map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
@@ -1525,7 +1756,7 @@ impl Plugin for QuickLootPlugin {
                 key: "quick-loot-item-card",
                 group,
                 label: "Show item details",
-                note: "Quick Loot shows the selected item's Pip-Boy stats, condition and effects below the list.",
+                note: "Quick Loot shows the selected item's Pip-Boy stats, condition and effects below the list, and beside the crosshair for loose world items.",
                 switches: "",
                 get: |_| ITEM_CARD.load(Ordering::Relaxed),
                 set: |_, on| ITEM_CARD.store(on, Ordering::Relaxed),
@@ -1643,7 +1874,7 @@ mod tests {
             prompts.push("R) Take All".into());
         }
         prompts.push("T) Search".into());
-        Spec { title: "Footlocker".into(), position: "3/8".into(), more_up: true, more_down: true, rows, columns, prompts, crime: false, details: None }
+        Spec { title: "Footlocker".into(), position: "3/8".into(), more_up: true, more_down: true, rows, columns, prompts, crime: false, details: None, card_only: false }
     }
 
     #[test]
@@ -1668,6 +1899,11 @@ mod tests {
                     let bad = overlaps(&l, &fonts);
                     assert!(bad.is_empty(), "{font} {kind} {cols:?}: overlaps: {bad:?}");
                 }
+                let card = Spec::of_world_card(&WorldCard { target: 0x1234, crime: false, title: "Item".into(), details: details.clone() });
+                let l = layout(&card, &fonts, room());
+                let bad = overlaps(&l, &fonts);
+                assert!(bad.is_empty(), "{font} {kind} world card: overlaps: {bad:?}");
+                assert!(l.box_h > 0.0 && l.size.x > 0.0);
             }
         }
     }

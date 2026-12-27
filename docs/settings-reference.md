@@ -3194,7 +3194,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `quick-loot-item-card`: Show item details
 
-- On the page: Quick Loot shows the selected item's Pip-Boy stats, condition and effects below the list.
+- On the page: Quick Loot shows the selected item's Pip-Boy stats, condition and effects below the list, and beside the crosshair for loose world items.
 - Greyed while Quick Loot is off. Off by default.
 - Registered in `engine/nvf-play/src/quick_loot.rs`
 

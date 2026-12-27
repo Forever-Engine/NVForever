@@ -138,7 +138,8 @@ it goes beside the name, "Stimpak (2)", and the heads' line has **ITEM** over th
 widest figure in the drawn font, 40 units apart, so they align in both fonts. **Show item
 details** (`quick-loot-item-card`, off by default) adds a compact Pip-Boy stats and effects
 section below the rows for the selected item (`DAM`/`DPS`/`DT`, `CND` bar, `STR` requirement,
-ammo/armour class, and wrapped `EFFECTS`).
+ammo/armour class, and wrapped `EFFECTS`), and shows the same card beside the crosshair prompt
+when aiming at a loose 3D world item with stats, condition or effects.
 
 Each drawing checks itself (`quick_loot::overlaps`: texts that meet, a text outside the list
 or off its row) and logs `quick loot: drawn "<name>" (… font Original|Sharp …): no overlaps`,
