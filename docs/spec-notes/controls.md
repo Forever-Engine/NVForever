@@ -203,14 +203,6 @@ measured there.
 
 ## 5. Controls turned off by scripts
 
-**The Pip-Boy light follows the Pip-Boy control group, not the Pip-Boy** [observed:
-p86a_pipboy_light_without_a_pipboy_8950, p86b_pipboy_light_without_a_pipboy_8950]. With the group
-free, holding the Pip-Boy key switches the light on and off with the Pip-Boy worn, taken off or
-not in the inventory at all, and so does `TogglePipBoyLight`; taking the Pip-Boy off leaves a lit
-light on. With the group locked (`DisablePlayerControls`) the held key does nothing in all three
-cases. Not tried: a script's switch while locked, the key on a light that is already on while
-locked, and the start of a new game itself (#8950).
-
 Scripts take groups of controls away from the player and give them back:
 `DisablePlayerControls`, `EnablePlayerControls`, and `GetPlayerControlsDisabled` to ask.
 The state is the script runtime's (`fnv_game::functions::player`,
@@ -305,7 +297,7 @@ written to the script trace as a `controls` line.
 | Group | While it is off | Tag |
 |---|---|---|
 | movement | Forward, Back, the slides, Jump and Auto Move do nothing; Activate does nothing; the crosshair and the player's health line are hidden | [documented]; Jump and Auto Move [hypothesis] |
-| Pip-Boy | Menu Mode does not open the inventory | [documented] |
+| Pip-Boy | Menu Mode does not open the inventory, and held it does not switch the Pip-Boy light on | [documented]; the light [observed: p86a_pipboy_light_without_a_pipboy_8950, p86b_pipboy_light_without_a_pipboy_8950] |
 | fighting | Ready Item and Use do not draw; a drawn weapon is put away (the holster clip plays); no firing, aiming, blocking, reloading or Ammo Swap | [documented]; aiming and blocking [hypothesis] |
 | POV | Toggle POV does nothing; third person and the circling camera go back to first person | [documented]; the circling camera [hypothesis] |
 | looking | the mouse does not turn the view (nor circle the camera) | [documented] |
@@ -323,6 +315,13 @@ written to the script trace as a `controls` line.
   view stays in first person, the player stays standing [hypothesis].
 - With movement off, a movement key does not get the player up from furniture
   [hypothesis].
+- **The Pip-Boy light follows this lock, not the Pip-Boy** (#8950). In the original the held
+  key switched the light on and off with the Pip-Boy worn, taken off, or not carried at all,
+  as long as the Pip-Boy group was free; with the group off it did nothing in all three
+  cases. Taking the Pip-Boy off left a lit light on [observed:
+  p86a_pipboy_light_without_a_pipboy_8950, p86b_pipboy_light_without_a_pipboy_8950]. Not
+  measured with the group off: switching off a light that is on, and a script's
+  `TogglePipBoyLight`; both still work here [hypothesis].
 - Not held: the pause menu (Esc), conversations and menus that scripts or actors open,
   what scripts do to the player (`MoveTo`, a script's `Activate`).
 - `--new-game`: every group is held from the first frame until the opening's first

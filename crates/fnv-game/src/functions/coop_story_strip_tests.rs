@@ -125,6 +125,11 @@ fn putting_everything_into_another_container_takes_no_guests_gear() {
         run(&mut g, line);
         assert_eq!(count(&mut g, STASH, GEAR), 3, "{line}");
         assert!(g.coop_checkpoints.is_empty(), "{line}");
+        let mut g = guest(&f);
+        g.strip_containers = Some([STASH].into());
+        run(&mut g, line);
+        assert_eq!((count(&mut g, ME, GEAR), count(&mut g, STASH, GEAR)), (3, 0));
+        assert!(g.coop_checked.is_empty());
     }
 }
 
@@ -168,6 +173,20 @@ fn a_guests_own_strip_is_not_given_back_a_second_time_by_its_save() {
     g.coop_story_to_undo().undo_on(&mut save);
     let held = save.sim.refs[&ME].inventory.as_ref().map_or(0, |i| i.count(GEAR));
     assert_eq!(held, 3);
+}
+
+#[test]
+fn a_lent_collar_comes_off_only_once_at_the_way_out() {
+    let f = fixture();
+    let mut g = guest(&f);
+    assert_eq!(g.coop_check_in(LOCKER, -1, None), 3);
+    g.world.add_item(ME, COLLAR, 2).unwrap();
+    g.coop_checkpoint_gear.insert(LOCKER, vec![(COLLAR, 1)]);
+    g.coop_checkpoint_lent.insert(COLLAR);
+    g.coop_loan_stacks.insert(COLLAR, vec![1]);
+    assert_eq!(g.coop_check_out_at_way_out(LOCKER), 3);
+    assert_eq!(g.coop_check_out_at_way_out(LOCKER), 0);
+    assert_eq!(count(&mut g, ME, COLLAR), 1);
 }
 
 #[test]
