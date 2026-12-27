@@ -371,7 +371,8 @@ identical to main's `fnvtool`.
 Input audit (2026-10-09, `claude/l4-play-closeout`; reading the code against the
 original's control map, plus the coordinator's first hands-on run with real OS input on
 main 9be35d7). The original's bindings [observed: the owner's `FalloutPrefs.ini`
-[Controls], read-only; each value's second byte is a DirectInput scan code]: Forward W,
+[Controls], read-only; each value's second byte is a DirectInput scan code; the owner's
+decision, 2026-12-27, #9668: these defaults stay]: Forward W,
 Back S, Slide Left A, Slide Right D, Activate E, Crouch/Sneak left Ctrl, Run left Shift,
 Always Run Caps Lock, Auto Move Q, Jump Space, Menu Mode (Pip-Boy) Tab, Ready Item R,
 Grab Z, Toggle POV F, VATS V, Rest T, QuickSave F5, QuickLoad F9, Use left mouse, Block
