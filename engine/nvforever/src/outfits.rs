@@ -742,6 +742,10 @@ pub(crate) mod tests {
     }
 
     fn model_nif(shape: Option<&str>) -> Vec<u8> {
+        weapon_fixture_nif(shape, false, false)
+    }
+
+    fn weapon_fixture_nif(shape: Option<&str>, hidden_root: bool, hidden_leaf: bool) -> Vec<u8> {
         let mut node = av_object(0);
         let Some(shape) = shape else {
             words(&mut node, &[1, 1, 0]); // one child, effects
@@ -751,6 +755,8 @@ pub(crate) mod tests {
         };
         words(&mut node, &[1, 1, 0]); // one child, effects
         let mut mesh = av_object(1);
+        node[12] |= u8::from(hidden_root);
+        mesh[12] |= u8::from(hidden_leaf);
         words(&mut mesh, &[2, u32::MAX, 0, u32::MAX]); // data, skin, materials, active
         mesh.push(0); // material needs update
         let mut data = vec![];
@@ -893,6 +899,25 @@ pub(crate) mod tests {
         let (held, shape) = w.query::<(&HeldWeapon, &nvf_assets::actor::ShapeName)>().single(w).unwrap();
         assert_eq!((held.reference, held.weapon, shape.0.as_str()), (id.0, WEAPON, "modded"));
         (app, actor, dir)
+    }
+
+    #[test]
+    fn hidden_weapon_shape_and_parent_survive_draw_cycle_reset() {
+        for (root, leaf) in [(false, true), (true, false), (false, false)] {
+            let (mut app, actor, _files) = spawn_fixture_with(false, equipped(), |dir| {
+                std::fs::write(dir.join("meshes/modded.nif"), weapon_fixture_nif(Some("modded"), root, leaf)).unwrap();
+            }, |_| {});
+            let w = app.world_mut();
+            let held = w.query_filtered::<Entity, With<HeldWeapon>>().single(w).unwrap();
+            let check = |app: &App| assert_eq!(app.world().get::<Visibility>(held) == Some(&Visibility::Hidden), root || leaf);
+            check(&app);
+            app.add_systems(Update, crate::weapons::reparent);
+            for stage in [fnv_actor::weapon::Stage::Drawn, fnv_actor::weapon::Stage::Holstered] {
+                app.world_mut().get_mut::<WeaponHold>(actor).unwrap().anim.stage = stage;
+                app.update();
+                check(&app);
+            }
+        }
     }
 
     #[test]
@@ -1895,6 +1920,34 @@ pub(crate) mod tests {
             owned
         };
         let initial = check(&mut app, &[], 2);
+        app.insert_resource(ScriptState::over_plugins(&[]));
+        crate::nif_mirror::install_test_mirror(&mut app);
+        let call = |app: &mut App, command: &str, args: &[XVal]| {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            fnv_extender::nvse::call(&mut script.rt.as_mut().unwrap().game, &RunCtx::default(), command, Some(id), args).unwrap().unwrap()
+        };
+        call(&mut app, "getchildblocks", &[XVal::Str(String::new())]);
+        app.update();
+        let w = app.world_mut();
+        let mesh = w.query_filtered::<(Entity, &Name), With<Mesh3d>>().iter(w).find(|(_, n)| n.as_str() == "armour").unwrap().0;
+        for (name, still_hidden) in [("HiddenOuter", true), ("HiddenInner", false)] {
+            let args = [XVal::Str(name.into()), XVal::Num(0.0), XVal::Num(0.0)];
+            assert_eq!(call(&mut app, "getnifblockflag", &args[..2]), XVal::Num(1.0));
+            call(&mut app, "setnifblockflag", &args);
+            app.update();
+            let w = app.world();
+            let mut e = mesh;
+            let mut hidden = false;
+            while let Some(parent) = w.get::<ChildOf>(e) {
+                e = parent.parent();
+                hidden |= w.get::<Visibility>(e) == Some(&Visibility::Hidden);
+            }
+            assert_eq!(hidden, still_hidden);
+            // The mirror queues the ECS edit after reading this frame's tree.
+            // The next publication reflects the applied flag.
+            app.update();
+            assert_eq!(call(&mut app, "getnifblockflag", &args[..2]), XVal::Num(0.0));
+        }
         let mut script = ScriptState::over_plugins(&[]);
         assert_eq!(
             script.rt.as_mut().unwrap().game.run_query(

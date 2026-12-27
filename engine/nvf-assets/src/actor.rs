@@ -147,6 +147,8 @@ static NEXT_PART_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 /// identity alongside its optional display name [design].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HiddenAncestor {
+    /// Position in the named rigid chain, excluding folded unnamed nodes.
+    pub rigid_depth: Option<usize>,
     pub block: usize,
     pub name: Option<String>,
 }
@@ -1208,6 +1210,7 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
         let mut marker = is_marker(o.block);
         let initial_hidden = hidden_flag(o.block);
         let mut hidden_ancestors = Vec::new();
+        let mut named_count = 0;
         let mut cur = o.parent;
         let mut depth = 0;
         while let Some(p) = cur {
@@ -1218,7 +1221,11 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
             }
             marker |= is_marker(p);
             if hidden_flag(p) {
-                hidden_ancestors.push(HiddenAncestor { block: p, name: po.name.clone() });
+                let rigid_depth = po.name.as_ref().filter(|n| !n.is_empty()).map(|_| named_count);
+                hidden_ancestors.push(HiddenAncestor { block: p, name: po.name.clone(), rigid_depth });
+            }
+            if po.name.as_ref().is_some_and(|n| !n.is_empty()) {
+                named_count += 1;
             }
             cur = po.parent;
             depth += 1;
@@ -1227,6 +1234,10 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
             }
         }
         hidden_ancestors.reverse();
+        // Convert leaf-first offsets to root-first chain depths. Names can repeat.
+        for anc in &mut hidden_ancestors {
+            anc.rigid_depth = anc.rigid_depth.map(|below| named_count - 1 - below);
+        }
         if marker {
             continue;
         }
@@ -1651,7 +1662,7 @@ pub struct SpawnedActor {
     /// name, entity and local transform, for the actor's clips to drive
     /// (`BlendPlayer::add_part_node`).
     pub part_nodes: Vec<(String, Entity, Transform)>,
-    /// Hidden-ancestor `NiNode` wrapper entities spawned for each part `(part_index, entity)`
+    /// Hidden-ancestor `NiNode` entities (rigid nodes or wrappers) spawned for each part `(part_index, entity)`
     /// so equipment removal/reload despawns owned wrappers alongside drawn shapes [design].
     pub hidden_wrappers: Vec<(usize, Entity)>,
     /// Top-level named rigid part root entities spawned directly under a skeleton bone
@@ -1976,6 +1987,8 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
     // The part nodes spawned so far ([`creature_rigid_chain`]), by part and the way down
     // to them, so that a part's shapes under one node share it.
     let mut chains: HashMap<(usize, Vec<Option<String>>), Entity> = HashMap::new();
+    // Include the parent and hidden source block so equal names cannot merge flags.
+    let mut rigid_nodes = HashMap::new();
     // Identity hidden-ancestor `NiNode` wrappers keyed by `(part_index, parent_entity,
     // source_block)` so sibling shapes under the same hidden NIF block share one entity
     // while duplicate-named and unnamed sibling nodes stay distinct [design].
@@ -2016,8 +2029,12 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
             // same mesh at the same place under the same bones.
             let layer = u.layers.get(i).cloned().flatten();
             for (layer_index, material) in std::iter::once(material).chain(layer).enumerate() {
-                let mut wrap_hidden = |commands: &mut Commands, mut base: Entity| -> Entity {
+                let rigid = s.skin.is_none() && rigid_frame.is_some();
+                let mut wrap_hidden = |commands: &mut Commands, mut base: Entity, wrappers: &mut Vec<(usize, Entity)>| -> Entity {
                     for anc in &s.hidden_ancestors {
+                        if rigid && anc.rigid_depth.is_some() {
+                            continue;
+                        }
                         base = *hidden_wrappers.entry((pi, base, anc.block)).or_insert_with(|| {
                             let mut ec = commands.spawn((
                                 Transform::IDENTITY,
@@ -2030,7 +2047,7 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                                 ec.insert(Name::new(name.clone()));
                             }
                             let id = ec.id();
-                            out.hidden_wrappers.push((pi, id));
+                            wrappers.push((pi, id));
                             id
                         });
                     }
@@ -2038,7 +2055,7 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                 };
                 let e = match (&s.skin, joints.clone()) {
                     (Some((binds, _)), Some(joints)) => {
-                        let parent = wrap_hidden(commands, nodes[0]);
+                        let parent = wrap_hidden(commands, nodes[0], &mut out.hidden_wrappers);
                         let e = commands
                             .spawn((
                                 Mesh3d(mesh.clone()),
@@ -2053,7 +2070,7 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                     }
                     (Some((_, names)), None) => {
                         // Bones missing from the skeleton: draw the bind pose at the root.
-                        let parent = wrap_hidden(commands, nodes[0]);
+                        let parent = wrap_hidden(commands, nodes[0], &mut out.hidden_wrappers);
                         let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), Transform::from_matrix(Mat4::from(s.transform)))).id();
                         commands.entity(parent).add_child(e);
                         skin_in_place(commands, e, names.len());
@@ -2081,15 +2098,20 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                             Some(b) => {
                                 let (chain, local) = rigid_part_chain(&u.part, rigid_frame.unwrap(), s);
                                 let mut at = nodes[b];
-                                let mut path: Vec<Option<String>> = Vec::with_capacity(chain.len());
                                 for (depth, (name, t)) in chain.into_iter().enumerate() {
-                                    path.push(name.clone());
-                                    at = *chains.entry((pi, path.clone())).or_insert_with(|| {
+                                    let hidden = s.hidden_ancestors.iter().find(|a| a.rigid_depth == Some(depth));
+                                    let key = (pi, at, name.clone(), hidden.map(|a| a.block));
+                                    at = *rigid_nodes.entry(key).or_insert_with(|| {
                                         let local = Transform::from_matrix(Mat4::from(t));
                                         let e = match name {
                                             Some(n) => commands.spawn((Name::new(n), local, Visibility::Inherited, ChildOf(at))).id(),
                                             None => commands.spawn((local, Visibility::Inherited, ChildOf(at))).id(),
                                         };
+                                        if let Some(anc) = hidden {
+                                            let group = NifHiddenGroup { actor_root: out.root, part_instance, block: anc.block };
+                                            commands.entity(e).insert((crate::NifHidden, Visibility::Hidden, group));
+                                            out.hidden_wrappers.push((pi, e));
+                                        }
                                         if depth == 0 {
                                             out.rigid_roots.push((pi, e));
                                         }
@@ -2100,7 +2122,7 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                             }
                             None => (nodes[0], s.transform),
                         };
-                        let parent = wrap_hidden(commands, at);
+                        let parent = wrap_hidden(commands, at, &mut out.hidden_wrappers);
                         let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), Transform::from_matrix(Mat4::from(local)))).id();
                         commands.entity(parent).add_child(e);
                         e
@@ -3006,24 +3028,24 @@ mod tests {
         visible_shape.name = Some("Frame:0".into());
         let mut ancestor_hidden_a = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         ancestor_hidden_a.name = Some("HiddenChildA:0".into());
-        ancestor_hidden_a.hidden_ancestors = vec![HiddenAncestor { block: 10, name: Some("HiddenGroup".into()) }];
+        ancestor_hidden_a.hidden_ancestors = vec![HiddenAncestor { block: 10, rigid_depth: None, name: Some("HiddenGroup".into()) }];
         let mut ancestor_hidden_b = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         ancestor_hidden_b.name = Some("HiddenChildB:0".into());
-        ancestor_hidden_b.hidden_ancestors = vec![HiddenAncestor { block: 10, name: Some("HiddenGroup".into()) }];
+        ancestor_hidden_b.hidden_ancestors = vec![HiddenAncestor { block: 10, rigid_depth: None, name: Some("HiddenGroup".into()) }];
         // Duplicate-named sibling (distinct NIF block 20, same name "HiddenGroup") must NOT collapse onto block 10.
         let mut dup_named_sibling = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         dup_named_sibling.name = Some("DupNamedChild:0".into());
-        dup_named_sibling.hidden_ancestors = vec![HiddenAncestor { block: 20, name: Some("HiddenGroup".into()) }];
+        dup_named_sibling.hidden_ancestors = vec![HiddenAncestor { block: 20, rigid_depth: None, name: Some("HiddenGroup".into()) }];
         // Two unnamed hidden siblings (blocks 30 and 31) + nested hidden ancestor (30 -> 32).
         let mut unnamed_a = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         unnamed_a.name = Some("UnnamedChildA:0".into());
         unnamed_a.hidden_ancestors = vec![
-            HiddenAncestor { block: 30, name: None },
-            HiddenAncestor { block: 32, name: Some("NestedInner".into()) },
+            HiddenAncestor { block: 30, rigid_depth: None, name: None },
+            HiddenAncestor { block: 32, rigid_depth: None, name: Some("NestedInner".into()) },
         ];
         let mut unnamed_b = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         unnamed_b.name = Some("UnnamedChildB:0".into());
-        unnamed_b.hidden_ancestors = vec![HiddenAncestor { block: 31, name: None }];
+        unnamed_b.hidden_ancestors = vec![HiddenAncestor { block: 31, rigid_depth: None, name: None }];
         assert!(hidden_shape.is_initially_hidden());
         assert!(ancestor_hidden_a.is_initially_hidden());
         assert!(!visible_shape.is_initially_hidden());
@@ -3109,7 +3131,7 @@ mod tests {
         // so unrelated newly equipped parts with the same NIF block number never collide.
         let mut second_shape = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         second_shape.name = Some("SecondPartChild:0".into());
-        second_shape.hidden_ancestors = vec![HiddenAncestor { block: 10, name: Some("HiddenGroup".into()) }];
+        second_shape.hidden_ancestors = vec![HiddenAncestor { block: 10, rigid_depth: None, name: Some("HiddenGroup".into()) }];
         let second_part = PartUse {
             shaped: Vec::new(),
             part: Arc::new(PreparedPart { shapes: vec![second_shape], ..Default::default() }),

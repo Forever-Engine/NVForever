@@ -2163,6 +2163,11 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   / `ChildFlags` edits synchronize visibility across all replicas of one source block
   spanning distinct bone attachment bases without ever colliding across incremental outfit
   rebuilds.
+- [design] Named rigid ancestors own their hidden bit and group directly on the
+  transform chain so flag edits by name reach the node hiding the descendants.
+  Only ancestors absent from that chain need wrappers. When a severed part
+  falls without a ragdoll, omit meshes hidden by their own visibility or by
+  a live ancestor, including wrappers whose flags scripts can edit.
 
 ## 7. Coverage status
 

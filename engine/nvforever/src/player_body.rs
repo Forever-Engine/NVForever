@@ -10947,7 +10947,7 @@ mod tests {
                 nvf_assets::actor::Partition { body_part: 3, cap: false, indices: vec![0, 1, 2] },
             ],
         );
-        hidden_part.hidden_ancestors = vec![nvf_assets::actor::HiddenAncestor { block: 9, name: Some("HiddenNode".into()) }];
+        hidden_part.hidden_ancestors = vec![nvf_assets::actor::HiddenAncestor { block: 9, rigid_depth: None, name: Some("HiddenNode".into()) }];
 
         // Shape 1: visible weight-only arm shape (no partitions, weighted to Bip01 L Forearm).
         let (m1, b1) = make_tri("Bip01 L Forearm");
