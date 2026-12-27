@@ -2125,6 +2125,101 @@ fn settle_for_use(ranged: Option<&mut RangedAttack>) {
     }
 }
 
+#[inline(never)]
+fn react_to_blocks(
+    f: &mut Fighters, g: &fnv_game::Game, blocked_blows: &[BlockedBlow], clock: f32,
+    weapons: &HashMap<u32, FormId>, anims: &mut MessageWriter<PlayAttack>,
+) {
+    // Blocked blows: the attacker recoils, the blocker plays its block hit (§14.3).
+    for b in blocked_blows {
+        if let Some(x) = f.fighters.get_mut(&b.attacker.0) {
+            x.recoil_until = clock + stance::RECOIL_SECONDS;
+            x.blows.clear();
+            x.swing = None;
+            f.stats.recoils += 1;
+            __nvf_fast_log_info!("npc combat: {} recoils: its blow was blocked by {}", tactics::who(g, b.attacker), tactics::who(g, b.blocker));
+            anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
+        }
+        // A co-op guest's stand-in blocks, too (`Fighters::puppets`): it plays its block hit.
+        let stand_in = f.puppets.contains_key(&b.blocker.0);
+        if f.fighters.contains_key(&b.blocker.0) || stand_in {
+            if !stand_in {
+                f.stats.blocked += 1;
+                let n = f.block_hits.entry(b.blocker.0).or_insert(0);
+                *n = n.wrapping_add(1);
+            }
+            anims.write(PlayAttack { actor: b.blocker.0, weapon: weapons.get(&b.blocker.0).copied(), melee: true, sights: false, kind: Move::BlockHit, power: None, swing: None });
+        }
+    }
+}
+
+#[inline(never)]
+fn flank_group(f: &Fighters, g: &fnv_game::Game, me: FormId, target: FormId) -> Vec<u32> {
+    let id = me.0;
+    // The gunmen of its group on this target (flank places), it among them.
+    let mut v: Vec<u32> = f
+        .fighters
+        .iter()
+        .filter(|(k, x)| **k != id && x.target == target && matches!(x.arm, Arm::Gun(_)) && g.comrades(me, FormId(**k)) && !g.awareness.tactics.flights.contains_key(&FormId(**k)))
+        .map(|(k, _)| *k)
+        .collect();
+    v.push(id);
+    v.sort();
+    v
+}
+
+#[inline(never)]
+fn guard_candidates(f: &Fighters, g: &fnv_game::Game, me: FormId, places: &HashMap<u32, (V3, V3, f32)>) -> Vec<(u32, V3)> {
+    let id = me.0;
+    // Gunmen of its group with it in a fight, where they are (a melee person may
+    // guard one, §14.4).
+    f.fighters
+        .iter()
+        .filter(|(k, x)| **k != id && matches!(x.arm, Arm::Gun(_)) && g.comrades(me, FormId(**k)) && !g.awareness.tactics.flights.contains_key(&FormId(**k)))
+        .filter_map(|(k, _)| places.get(k).map(|p| (*k, p.0)))
+        .collect()
+}
+
+#[inline(never)]
+fn gun_ranges(c: &Combat, arm: &Arm, style: Option<&fnv_game::data::CombatStyleDef>) -> (Option<GunReach>, f32) {
+    // How near it wants to be.
+    // The style's Ranged Weapon Max Range Mult scales the weapon's range, not that of
+    // a weapon flagged Range - Fixed (docs/spec-notes/weapon-data-fields.md §2).
+    let fixed = matches!(arm, Arm::Gun(w) if c.forms.weapons.get(w).is_some_and(|ws| ws.has_flag("Range - Fixed")));
+    let range_mult = style.filter(|_| !fixed).map_or(1.0, |s| if s.range_mult.1 > 0.0 { s.range_mult.1 } else { 1.0 });
+    let gun = match arm {
+        Arm::Gun(w) => c.forms.weapons.get(w).map(|ws| gun_reach_of(c, *w, ws, range_mult)),
+        _ => None,
+    };
+    // Its Min Range times the style's Ranged Weapon Min Range Mult, for a short-reach
+    // gun's step back (`combat_tactics::back_off_band`, #2351).
+    let min_mult = style.filter(|_| !fixed).map_or(1.0, |s| if s.range_mult.0 > 0.0 { s.range_mult.0 } else { 1.0 });
+    let min_range = match arm {
+        Arm::Gun(w) => c.forms.weapons.get(w).map_or(0.0, |ws| ws.min_range.max(0.0) * min_mult),
+        _ => 0.0,
+    };
+    (gun, min_range)
+}
+
+#[inline(never)]
+fn blast_bystander(
+    g: &mut fnv_game::Game, style: Option<&fnv_game::data::CombatStyleDef>,
+    places: &HashMap<u32, (V3, V3, f32)>, me: FormId, target: FormId, tchest: V3, blast: f32,
+) -> Option<FormId> {
+    if blast > 0.0 {
+        let spares = style.is_none_or(|s| g.spares_spectators(me, s));
+        let ignores_group = style.is_some_and(|s| s.ignore_damaging_group);
+        places
+            .iter()
+            .filter(|(k, _)| **k != me.0 && **k != target.0)
+            .filter(|(_, p)| vec::len(vec::sub([p.0[0], p.0[1], p.0[2] + (p.1[2] - p.0[2]) * CHEST], tchest)) < blast)
+            .map(|(k, _)| FormId(*k))
+            .find(|k| !g.would_attack(me, *k) && if g.comrades(me, *k) { !ignores_group } else { spares })
+    } else {
+        None
+    }
+}
+
 /// One frame of every fight (module notes).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fight(
@@ -2250,27 +2345,7 @@ pub(crate) fn fight(
         // the clock there for crimes that expired (#2467).
         rt.game.begin_faction_frame();
         let g = &mut rt.game;
-        // Blocked blows: the attacker recoils, the blocker plays its block hit (§14.3).
-        for b in &blocked_blows {
-            if let Some(x) = f.fighters.get_mut(&b.attacker.0) {
-                x.recoil_until = clock + stance::RECOIL_SECONDS;
-                x.blows.clear();
-                x.swing = None;
-                f.stats.recoils += 1;
-                __nvf_fast_log_info!("npc combat: {} recoils: its blow was blocked by {}", tactics::who(g, b.attacker), tactics::who(g, b.blocker));
-                anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
-            }
-            // A co-op guest's stand-in blocks, too (`Fighters::puppets`): it plays its block hit.
-            let stand_in = f.puppets.contains_key(&b.blocker.0);
-            if f.fighters.contains_key(&b.blocker.0) || stand_in {
-                if !stand_in {
-                    f.stats.blocked += 1;
-                    let n = f.block_hits.entry(b.blocker.0).or_insert(0);
-                    *n = n.wrapping_add(1);
-                }
-                anims.write(PlayAttack { actor: b.blocker.0, weapon: weapons.get(&b.blocker.0).copied(), melee: true, sights: false, kind: Move::BlockHit, power: None, swing: None });
-            }
-        }
+        react_to_blocks(f, g, &blocked_blows, clock, &weapons, &mut anims);
         // No use is taken over until the fight says so again this frame.
         g.weapon_uses_untaken();
         for (_, rig, global, _, hold, _, _, flinch, idle, loco) in &actors {
@@ -2418,18 +2493,7 @@ pub(crate) fn fight(
             battle.side_of(g, id);
             battle.side_of(g, target.0);
             battle.fought(clock);
-            // The gunmen of its group on this target (flank places), it among them.
-            let mates: Vec<u32> = {
-                let mut v: Vec<u32> = f
-                    .fighters
-                    .iter()
-                    .filter(|(k, x)| **k != id && x.target == target && matches!(x.arm, Arm::Gun(_)) && g.comrades(me, FormId(**k)) && !g.awareness.tactics.flights.contains_key(&FormId(**k)))
-                    .map(|(k, _)| *k)
-                    .collect();
-                v.push(id);
-                v.sort();
-                v
-            };
+            let mates = flank_group(f, g, me, target);
             // Its opponent: blows begun, in a blow, blocking, recoiling, and when its blow on
             // the way lands (seconds).
             let (opp_blows, opp_attacking, opp_blocking, opp_recoiling, opp_hit_in) = if target == FormId::PLAYER_REF {
@@ -2440,14 +2504,8 @@ pub(crate) fn fight(
                     (t.blows_begun, !t.blows.is_empty(), t.block.is_some(), recoils(t.recoil_until, opp_staggers, clock), t.blows.iter().map(|b| b.0).fold(f32::MAX, f32::min).min(1.0))
                 })
             };
-            // Gunmen of its group with it in a fight, where they are (a melee person may
-            // guard one, §14.4).
-            let gun_friends: Vec<(u32, V3)> = if person && matches!(arm, Arm::Melee(_)) {
-                f.fighters
-                    .iter()
-                    .filter(|(k, x)| **k != id && matches!(x.arm, Arm::Gun(_)) && g.comrades(me, FormId(**k)) && !g.awareness.tactics.flights.contains_key(&FormId(**k)))
-                    .filter_map(|(k, _)| places.get(k).map(|p| (*k, p.0)))
-                    .collect()
+            let gun_friends = if person && matches!(arm, Arm::Melee(_)) {
+                guard_candidates(f, g, me, &places)
             } else {
                 Vec::new()
             };
@@ -2685,22 +2743,7 @@ pub(crate) fn fight(
                     }
                 }
             }
-            // How near it wants to be.
-            // The style's Ranged Weapon Max Range Mult scales the weapon's range, not that of
-            // a weapon flagged Range - Fixed (docs/spec-notes/weapon-data-fields.md §2).
-            let fixed = matches!(&arm, Arm::Gun(w) if c.forms.weapons.get(w).is_some_and(|ws| ws.has_flag("Range - Fixed")));
-            let range_mult = style.filter(|_| !fixed).map_or(1.0, |s| if s.range_mult.1 > 0.0 { s.range_mult.1 } else { 1.0 });
-            let gun = match &arm {
-                Arm::Gun(w) => c.forms.weapons.get(w).map(|ws| gun_reach_of(c, *w, ws, range_mult)),
-                _ => None,
-            };
-            // Its Min Range times the style's Ranged Weapon Min Range Mult, for a short-reach
-            // gun's step back (`combat_tactics::back_off_band`, #2351).
-            let min_mult = style.filter(|_| !fixed).map_or(1.0, |s| if s.range_mult.0 > 0.0 { s.range_mult.0 } else { 1.0 });
-            let min_range = match &arm {
-                Arm::Gun(w) => c.forms.weapons.get(w).map_or(0.0, |ws| ws.min_range.max(0.0) * min_mult),
-                _ => 0.0,
-            };
+            let (gun, min_range) = gun_ranges(c, &arm, style);
             let reach = reach_of(c, &arm, scale);
             let gap = gap(id, target.0, feet, tfeet);
             let radii = radii(id, target.0);
@@ -2798,18 +2841,7 @@ pub(crate) fn fight(
             let mut hold_fire = fleeing || range_hold.is_some();
             // Its blast would catch a comrade or a bystander (§17.6).
             let blast = gun.map_or(0.0, |r| r.blast);
-            let caught = if blast > 0.0 {
-                let spares = style.is_none_or(|s| g.spares_spectators(me, s));
-                let ignores_group = style.is_some_and(|s| s.ignore_damaging_group);
-                places
-                    .iter()
-                    .filter(|(k, _)| **k != id && **k != target.0)
-                    .filter(|(_, p)| vec::len(vec::sub([p.0[0], p.0[1], p.0[2] + (p.1[2] - p.0[2]) * CHEST], tchest)) < blast)
-                    .map(|(k, _)| FormId(*k))
-                    .find(|k| !g.would_attack(me, *k) && if g.comrades(me, *k) { !ignores_group } else { spares })
-            } else {
-                None
-            };
+            let caught = blast_bystander(g, style, &places, me, target, tchest, blast);
             if caught.map(|k| k.0) != fighter.blast_held {
                 fighter.blast_held = caught.map(|k| k.0);
                 if let Some(k) = caught {

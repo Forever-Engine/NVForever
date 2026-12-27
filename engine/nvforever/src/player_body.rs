@@ -547,7 +547,7 @@ const ARMS_SHADE_NEAR: f32 = 64.0;
 pub(crate) fn near_shade_casters(
     mut shade: Query<(&mut bevy::camera::visibility::CascadesVisibleEntities, &GlobalTransform), With<ArmsShade>>,
     views: Query<&GlobalTransform, With<Camera>>,
-    casters: Query<(&bevy::camera::primitives::Aabb, &GlobalTransform, Has<crate::terrain::LandMesh>, Has<crate::grass::GrassChunk>)>,
+    casters: ShadeCasters,
 ) {
     for (mut visible, light) in &mut shade {
         // A directional light shines along its forward axis.
@@ -556,12 +556,22 @@ pub(crate) fn near_shade_casters(
             let Ok(eye) = views.get(*view) else { continue };
             let eye = eye.translation();
             for cascade in cascades.iter_mut() {
-                cascade.entities.retain(|e| match casters.get(*e) {
-                    Ok((aabb, at, land, grass)) => !land && !grass && near_line(aabb, at, eye, to_sun),
-                    Err(_) => true,
-                });
+                cascade.entities.retain(|e| keep_shade_caster(&casters, *e, eye, to_sun));
             }
         }
+    }
+}
+
+type ShadeCasters<'w, 's> = Query<'w, 's, (
+    &'static bevy::camera::primitives::Aabb, &'static GlobalTransform,
+    Has<crate::terrain::LandMesh>, Has<crate::grass::GrassChunk>,
+)>;
+
+#[inline(never)]
+fn keep_shade_caster(casters: &ShadeCasters, entity: Entity, eye: Vec3, to_sun: Vec3) -> bool {
+    match casters.get(entity) {
+        Ok((aabb, at, land, grass)) => !land && !grass && near_line(aabb, at, eye, to_sun),
+        Err(_) => true,
     }
 }
 
@@ -1356,6 +1366,7 @@ struct SightsLine {
     replaced_aim: bool,
 }
 
+type SightNodes<'w, 's> = Query<'w, 's, (Option<&'static Name>, Option<&'static Children>)>;
 type ScriptEditedQuery<'w, 's> = Query<'w, 's, (), Or<(With<crate::nif_mirror::InsertedNode>, With<crate::nif_mirror::ScriptTransformedNode>)>>;
 type SightingChangedQuery<'w, 's> = Query<'w, 's, (), Or<(Changed<Name>, Added<crate::nif_mirror::InsertedNode>, Added<crate::nif_attachments::AttachedNode>)>>;
 
@@ -1394,7 +1405,7 @@ fn live_weapon_node_local(
 /// `names` priority order, matching `nvf_assets::model::node_path`) [design].
 fn find_under_weapon(
     weapon_root: Entity,
-    nodes: &Query<(Option<&Name>, Option<&Children>)>,
+    nodes: &SightNodes,
     names: &[&str],
 ) -> Option<Entity> {
     let mut best: Option<(usize, Entity)> = None;
@@ -1622,7 +1633,7 @@ impl Rig {
     /// `RenameNifBlock`), clearing both the cached entity and its stale static path when
     /// renamed away or despawned [design].
     #[cfg(test)]
-    fn refresh_sighting_entity(&mut self, nodes: &Query<(Option<&Name>, Option<&Children>)>) {
+    fn refresh_sighting_entity(&mut self, nodes: &SightNodes) {
         self.refresh_sighting_entity_gated(nodes, true);
     }
 
@@ -1630,7 +1641,7 @@ impl Rig {
     /// currently-`None` sighting slot when `rescan_missing` is true (an ECS `Name`,
     /// `InsertedNode`, or `AttachedNode` change occurred), so steady frames on weapons
     /// lacking `##SightingNode2` or any sighting node perform zero DFS walks [design].
-    fn refresh_sighting_entity_gated(&mut self, nodes: &Query<(Option<&Name>, Option<&Children>)>, rescan_missing: bool) {
+    fn refresh_sighting_entity_gated(&mut self, nodes: &SightNodes, rescan_missing: bool) {
         let Some(weapon_root) = self.weapon_node.and_then(|i| self.animator.nodes.get(i).copied()) else {
             self.sighting = None;
             self.sighting_entity = None;
@@ -3218,6 +3229,20 @@ struct BodyRebuildState {
     last_pipboy_resets: u64,
 }
 
+#[inline(never)]
+fn spawn_weapon_mesh(
+    commands: &mut Commands, materials: &mut Assets<NifMaterial>, view: View,
+    mesh: &Handle<Mesh>, material: &Handle<NifMaterial>, place: Transform, visibility: Visibility,
+) -> Entity {
+    match view {
+        View::Third => commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), place, visibility)).id(),
+        View::First => {
+            let material = arms_material(materials, material);
+            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), place, visibility, RenderLayers::layer(ARMS_LAYER))).id()
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ensure_body(
     mut commands: Commands,
@@ -3487,13 +3512,7 @@ fn ensure_body(
                     // The shadow on the world is the third-person body's, weapon
                     // included: the arms rig's weapon casts none there, and takes none
                     // from that body.
-                    let e = match rig.view {
-                        View::Third => commands.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(s.material.clone()), place, visibility)).id(),
-                        View::First => {
-                            let material = arms_material(&mut models.materials, &s.material);
-                            commands.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(material), place, visibility, RenderLayers::layer(ARMS_LAYER))).id()
-                        }
-                    };
+                    let e = spawn_weapon_mesh(&mut commands, &mut models.materials, rig.view, &s.mesh, &s.material, place, visibility);
                     commands.entity(parent).add_child(e);
                     // Named, so the clips can drive its glow (`##Bulbs:0` in `1hpaim.kf`;
                     // actor_materials.rs).
@@ -4716,6 +4735,7 @@ fn crouch_under_idle(a: &mut Animator, crouch: Option<&Arc<Clip>>, special: &Idl
 /// would do by itself [hypothesis: the clips of the opening share track priorities with
 /// the standing idle, so both cannot play; idles.md §4]. Sneaking, the crouch stays
 /// under it ([`crouch_under_idle`]).
+#[inline(never)]
 fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &mut ActorCtx, (transforms, parents, script_edited): (&mut Query<&mut Transform>, &Query<&ChildOf>, &ScriptEditedQuery)) -> Option<(Vec3, Option<IdleView>)> {
     let Posed { root, look_pitch, special, sequences, sequence_dt, pipboy_dt, pipboy, glance, pipboy_seek, check, sway, sights, motion } = posed;
     let motion = motion.filter(|_| rig.view == View::Third);
@@ -6503,7 +6523,7 @@ fn drive_body(
         (Option<Res<nvf_play::aim_zoom::AimZoom>>, Option<Res<nvf_play::combat::Combat>>, Option<Res<ScriptState>>, Option<ResMut<nvf_play::aim_zoom::TrueSights>>, Option<Res<nvf_play::aim_zoom::Scope>>, (Option<Res<crate::scope_view::ScopeCompositeTargets>>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>), Option<ResMut<nvf_play::aim_zoom::Scope3d>>, Option<Res<nvf_play::aim_zoom::LensSway>>),
         (Res<crate::weapon_lower::Ahead>, ResMut<nvf_play::player::Lunge>, Option<Res<nvf_play::console::ShowFirstPerson>>, Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::inertia::MovementInertia>>, Option<ResMut<PlayerBlows>>, Option<Res<nvf_play::photo_mode::PhotoMode>>),
     ),
-    (mut driven, parents, sighting_nodes, sighting_changed, mut toddler, script_nodes, script_edited, location, free_turn, (posed_by_mod, root_by_mod)): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Query<(Option<&Name>, Option<&Children>)>, SightingChangedQuery, Option<ResMut<nvf_play::player::PlayerToddler>>, ScriptNodes, ScriptEditedQuery, Option<Res<nvf_play::Location>>, Option<Res<nvf_play::control::FreeTurn>>, (Option<Res<nvf_play::codemod_p4a::PlayerPosedByMod>>, Option<Res<nvf_play::codemod_p4a::RootMotionOverride>>)),
+    (mut driven, parents, sighting_nodes, sighting_changed, mut toddler, script_nodes, script_edited, location, free_turn, (posed_by_mod, root_by_mod)): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, SightNodes, SightingChangedQuery, Option<ResMut<nvf_play::player::PlayerToddler>>, ScriptNodes, ScriptEditedQuery, Option<Res<nvf_play::Location>>, Option<Res<nvf_play::control::FreeTurn>>, (Option<Res<nvf_play::codemod_p4a::PlayerPosedByMod>>, Option<Res<nvf_play::codemod_p4a::RootMotionOverride>>)),
 ) {
     let state = &mut *state;
     // Third-person body motion's main switch, said at the start and when it changes.
@@ -10199,7 +10219,7 @@ mod tests {
         let (ent1, ent2_init, pt1) = world
             .run_system_once(
                 |mut pb: ResMut<PlayerBody>,
-                 nodes: Query<(Option<&Name>, Option<&Children>)>,
+                 nodes: SightNodes,
                  parents: Query<&ChildOf>,
                  transforms: Query<&mut Transform>,
                  edited: ScriptEditedQuery| {
@@ -10221,7 +10241,7 @@ mod tests {
         let (ent_alt, pt_alt) = world
             .run_system_once(
                 |mut pb: ResMut<PlayerBody>,
-                 nodes: Query<(Option<&Name>, Option<&Children>)>,
+                 nodes: SightNodes,
                  parents: Query<&ChildOf>,
                  transforms: Query<&mut Transform>,
                  edited: ScriptEditedQuery| {
@@ -10242,7 +10262,7 @@ mod tests {
         let (cleared1, cleared2, pt_none) = world
             .run_system_once(
                 |mut pb: ResMut<PlayerBody>,
-                 nodes: Query<(Option<&Name>, Option<&Children>)>,
+                 nodes: SightNodes,
                  parents: Query<&ChildOf>,
                  transforms: Query<&mut Transform>,
                  edited: ScriptEditedQuery| {
@@ -10298,7 +10318,7 @@ mod tests {
         let (static_after_swap, ent_after_swap, pt_swap) = world
             .run_system_once(
                 |mut pb: ResMut<PlayerBody>,
-                 nodes: Query<(Option<&Name>, Option<&Children>)>,
+                 nodes: SightNodes,
                  parents: Query<&ChildOf>,
                  transforms: Query<&mut Transform>,
                  edited: ScriptEditedQuery| {
@@ -10321,7 +10341,7 @@ mod tests {
         let (has_s1, ent1, has_s2, ent2, pt_gone) = world
             .run_system_once(
                 |mut pb: ResMut<PlayerBody>,
-                 nodes: Query<(Option<&Name>, Option<&Children>)>,
+                 nodes: SightNodes,
                  parents: Query<&ChildOf>,
                  transforms: Query<&mut Transform>,
                  edited: ScriptEditedQuery| {
@@ -10348,7 +10368,7 @@ mod tests {
         world.entity_mut(alt_sight).insert(Name::new("##SightingNode"));
         let (gated_ent, rescanned_ent) = world
             .run_system_once(
-                |mut pb: ResMut<PlayerBody>, nodes: Query<(Option<&Name>, Option<&Children>)>| {
+                |mut pb: ResMut<PlayerBody>, nodes: SightNodes| {
                     let rig = pb.body.as_mut().unwrap().first.as_mut().unwrap();
                     rig.refresh_sighting_entity_gated(&nodes, false);
                     let gated = rig.sighting_entity;
@@ -10421,7 +10441,7 @@ mod tests {
         world.entity_mut(old_sight).insert(Name::new("OldIS"));
         world.entity_mut(alt_sight).insert(Name::new("##SightingNode"));
         let (static_after_swap, entity_after_swap, clips_after_swap) = world
-            .run_system_once(|mut pb: ResMut<PlayerBody>, nodes: Query<(Option<&Name>, Option<&Children>)>| {
+            .run_system_once(|mut pb: ResMut<PlayerBody>, nodes: SightNodes| {
                 let rig = pb.body.as_mut().unwrap().first.as_mut().unwrap();
                 rig.refresh_sighting_entity_gated(&nodes, true);
                 (rig.sighting.is_some(), rig.sighting_entity, rig.sights_clips(true))
@@ -10434,7 +10454,7 @@ mod tests {
         // 3. Weapon without any sighting node (e.g. unmodded Laser Rifle): sights_clips stays false.
         world.entity_mut(alt_sight).insert(Name::new("NewIS"));
         let (entity_none, clips_none) = world
-            .run_system_once(|mut pb: ResMut<PlayerBody>, nodes: Query<(Option<&Name>, Option<&Children>)>| {
+            .run_system_once(|mut pb: ResMut<PlayerBody>, nodes: SightNodes| {
                 let rig = pb.body.as_mut().unwrap().first.as_mut().unwrap();
                 rig.refresh_sighting_entity_gated(&nodes, true);
                 (rig.sighting_entity, rig.sights_clips(true))
@@ -10447,7 +10467,7 @@ mod tests {
         //    sights_clips becomes true once discovered on the dirty rescan.
         world.entity_mut(alt_sight).insert(Name::new("##SightingNode"));
         let (entity_gained, clips_gained) = world
-            .run_system_once(|mut pb: ResMut<PlayerBody>, nodes: Query<(Option<&Name>, Option<&Children>)>| {
+            .run_system_once(|mut pb: ResMut<PlayerBody>, nodes: SightNodes| {
                 let rig = pb.body.as_mut().unwrap().first.as_mut().unwrap();
                 rig.refresh_sighting_entity_gated(&nodes, true);
                 (rig.sighting_entity, rig.sights_clips(true))

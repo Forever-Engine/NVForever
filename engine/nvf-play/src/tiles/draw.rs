@@ -1767,6 +1767,24 @@ fn painted_extent(extent: f64, scale: f32) -> f64 {
     }
 }
 
+// Keep child bundles and the single-image child builder concrete across both paint paths.
+#[inline(never)]
+fn spawn_node<'a>(parent: &'a mut ChildSpawnerCommands, node: Node) -> bevy::ecs::system::EntityCommands<'a> {
+    parent.spawn((node, Pickable::IGNORE))
+}
+
+#[inline(never)]
+fn spawn_image(parent: &mut ChildSpawnerCommands, node: Node, image: ImageNode) -> Entity {
+    parent.spawn((node, image, Ink::Drawn, Pickable::IGNORE)).id()
+}
+
+#[inline(never)]
+fn spawn_image_in(parent: &mut ChildSpawnerCommands, outer: Node, node: Node, image: ImageNode) -> Entity {
+    spawn_node(parent, outer).with_children(|children| {
+        spawn_image(children, node, image);
+    }).id()
+}
+
 fn spawn_unturned(p: &mut ChildSpawnerCommands, piece: &Piece, ctx: &Ctx<'_>, picture: Option<SizedPicture>, baked: Option<Baked>, strip: Option<StripWindow>, model: Option<model::Prepared>) -> Option<Entity> {
     let r = piece.rect;
     let (dx, dy) = piece.clip.map_or((0.0, 0.0), |c| (c.left, c.top));
@@ -1790,42 +1808,33 @@ fn spawn_unturned(p: &mut ChildSpawnerCommands, piece: &Piece, ctx: &Ctx<'_>, pi
             let picture = |image_mode| ImageNode { color: colour, rect, image_mode, ..ImageNode::new(image.clone()) };
             if head {
                 // Over the whole box: the template's crop offset and zoom are the marker icons'.
-                return Some(p.spawn((node, picture(NodeImageMode::Stretch), Ink::Drawn, Pickable::IGNORE)).id());
+                return Some(spawn_image(p, node, picture(NodeImageMode::Stretch)));
             }
             let mut cut = node.clone();
             cut.overflow = Overflow::clip();
             Some(match placed(*fit, rect.is_some(), (f64::from(size.x), f64::from(size.y))) {
-                Placed::Fill => p.spawn((node, picture(NodeImageMode::Stretch), Ink::Drawn, Pickable::IGNORE)).id(),
+                Placed::Fill => spawn_image(p, node, picture(NodeImageMode::Stretch)),
                 Placed::Repeat { width, .. } => match baked {
                     // One image of the repeats, stretched [design: `crate::repeat`].
-                    Some((strip, w, h)) => p
-                        .spawn((cut, Pickable::IGNORE))
-                        .with_children(|c| {
-                            c.spawn((at(0.0, 0.0, w, h), ImageNode { color: colour, image_mode: NodeImageMode::Stretch, ..ImageNode::new(strip) }, Ink::Drawn, Pickable::IGNORE));
-                        })
-                        .id(),
+                    Some((strip, w, h)) => spawn_image_in(p, cut, at(0.0, 0.0, w, h),
+                        ImageNode { color: colour, image_mode: NodeImageMode::Stretch, ..ImageNode::new(strip) }),
                     // Without the picture's texels or for a box too large to bake: Bevy's
                     // tiles, one texel `width / size.x` units, `ctx.scale` logical pixels a
                     // unit.
                     None => {
                         let per_texel = if size.x > 0.0 { f(width) / size.x } else { 1.0 };
                         let mode = NodeImageMode::Tiled { tile_x: true, tile_y: true, stretch_value: ctx.scale * per_texel };
-                        p.spawn((node, picture(mode), Ink::Drawn, Pickable::IGNORE)).id()
+                        spawn_image(p, node, picture(mode))
                     }
                 },
                 Placed::At { width, height } => {
                     let (cx, cy) = piece_crop(piece);
-                    p.spawn((cut, Pickable::IGNORE))
-                        .with_children(|c| {
-                            c.spawn((at(f(-cx), f(-cy), f(width), f(height)), picture(NodeImageMode::Stretch), Ink::Drawn, Pickable::IGNORE));
-                        })
-                        .id()
+                    spawn_image_in(p, cut, at(f(-cx), f(-cy), f(width), f(height)), picture(NodeImageMode::Stretch))
                 }
                 // One image of the window's strip, its right end faded as the original's
                 // (`crate::compass_strip`, T12e); without the strip's texels the doubled
                 // strip moved by the heading, unfaded.
-                Placed::Strip => p
-                    .spawn((cut, Pickable::IGNORE))
+                Placed::Strip => spawn_node(p, cut)
                     .with_children(|c| match strip {
                         Some(window) => {
                             let size = window.size();
@@ -1835,7 +1844,7 @@ fn spawn_unturned(p: &mut ChildSpawnerCommands, piece: &Piece, ctx: &Ctx<'_>, pi
                         None => {
                             c.spawn((TileStrip(StripNode::Moving), at(strip_left(ctx.heading), 0.0, 2.0 * STRIP.x, STRIP.y), Pickable::IGNORE)).with_children(|s| {
                                 for i in 0..2 {
-                                    s.spawn((at(i as f32 * STRIP.x, 0.0, STRIP.x, STRIP.y), picture(NodeImageMode::Stretch), Ink::Drawn, Pickable::IGNORE));
+                                    spawn_image(s, at(i as f32 * STRIP.x, 0.0, STRIP.x, STRIP.y), picture(NodeImageMode::Stretch));
                                 }
                             });
                         }
@@ -1850,8 +1859,7 @@ fn spawn_unturned(p: &mut ChildSpawnerCommands, piece: &Piece, ctx: &Ctx<'_>, pi
                 return None;
             }
             let face = ctx.fonts.text_face(*font, ctx.sharp)?;
-            let id = p
-                .spawn((node, Pickable::IGNORE))
+            let id = spawn_node(p, node)
                 .with_children(|t| {
                     let _units = interface::units_at(interface::unit_scale() * factor);
                     let wrap=wrap.map(|w|w/f64::from(factor));
@@ -2138,7 +2146,7 @@ fn fill_vector(s: &mut ChildSpawnerCommands, piece: &Piece, v: &Vectored, images
             let mut wrapper = at(f(c.left), f(c.top), f(c.width), f(c.height));
             wrapper.overflow = Overflow::clip();
             let mut outer = None;
-            let id = s.spawn((wrapper, Pickable::IGNORE)).with_children(|w| outer = Some(spawn_vector(w, piece, v, images))).id();
+            let id = spawn_node(s, wrapper).with_children(|w| outer = Some(spawn_vector(w, piece, v, images))).id();
             (Some(id), outer)
         }
         None => (None, Some(spawn_vector(s, piece, v, images))),
@@ -2164,8 +2172,7 @@ fn spawn_vector(p: &mut ChildSpawnerCommands, piece: &Piece, v: &Vectored, image
         }
         Vectored::Drawing(d, offset, least) => {
             let shade = crate::vector_menu::shade_at_least(least.unwrap_or(0.0));
-            return p
-                .spawn((outer, Pickable::IGNORE))
+            return spawn_node(p, outer)
                 .with_children(|c| {
                     let lines = crate::vector_menu::spawn_shaded(c, d, offset.x, offset.y, colour, shade, images);
                     c.commands().entity(lines).insert(Ink::Drawn);
@@ -2180,11 +2187,8 @@ fn spawn_vector(p: &mut ChildSpawnerCommands, piece: &Piece, v: &Vectored, image
         picture.width = Val::Px(v.px.x as f32 / v.pixel_ratio);
         picture.height = Val::Px(v.px.y as f32 / v.pixel_ratio);
     }
-    p.spawn((outer, Pickable::IGNORE))
-        .with_children(|c| {
-            c.spawn((picture, ImageNode { color: colour, image_mode: NodeImageMode::Stretch, ..ImageNode::new(v.image.clone()) }, Ink::Drawn, Pickable::IGNORE));
-        })
-        .id()
+    spawn_image_in(p, outer, picture,
+        ImageNode { color: colour, image_mode: NodeImageMode::Stretch, ..ImageNode::new(v.image.clone()) })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3072,7 +3076,7 @@ fn fill(s: &mut ChildSpawnerCommands, piece: &Piece, ctx: &Ctx<'_>, picture: Opt
             let mut wrapper = at(f(c.left), f(c.top), f(c.width), f(c.height));
             wrapper.overflow = Overflow::clip();
             let mut outer = None;
-            let id = s.spawn((wrapper, Pickable::IGNORE)).with_children(|w| outer = spawn_piece(w, piece, ctx, picture, baked, strip, model)).id();
+            let id = spawn_node(s, wrapper).with_children(|w| outer = spawn_piece(w, piece, ctx, picture, baked, strip, model)).id();
             // A turned piece's wrapper unrounded with it ([`UNROUNDED`]); others as before.
             if piece.turn.is_some() {
                 s.commands().entity(id).insert(UNROUNDED);
