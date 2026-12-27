@@ -386,6 +386,17 @@ fn feet(y: &Yard) -> [f32; 3] {
     y.phys.npcs.get(&NPC.0).map_or(y.walker.feet, |b| b.ch.feet)
 }
 
+/// The same pile as a shell of triangles, open below, as the game's models are.
+fn shell(y: &mut Yard) {
+    let ring = |z: f32| [[-50.0, -50.0, z], [50.0, -50.0, z], [50.0, 50.0, z], [-50.0, 50.0, z]];
+    let mut t = vec![[4, 5, 6], [4, 6, 7]];
+    for i in 0..4u32 {
+        let j = (i + 1) % 4;
+        t.extend([[i, j, 4 + j], [i, 4 + j, 4 + i]]);
+    }
+    assert!(y.phys.world.add_static_trimesh(0x950, &[ring(0.0), ring(120.0)].concat(), &t));
+}
+
 /// Whether a body has room at `at`.
 fn room(y: &mut Yard, at: [f32; 3]) -> bool {
     y.phys.remove_npc(NPC.0);
@@ -397,11 +408,17 @@ fn room(y: &mut Yard, at: [f32; 3]) -> bool {
 /// along its path is in the pile too, gets out beside it.
 #[test]
 fn an_actor_that_starts_inside_a_pile_gets_out() {
-    let mut y = sunk(&[PILE], [45.0, 0.0, 0.0]);
-    y.walk(30.0);
-    let at = feet(&y);
-    assert!(at[0].abs().max(at[1].abs()) > 50.0, "still in the pile: {at:?}");
-    assert!(room(&mut y, at), "{at:?}");
+    for solid in [true, false] {
+        let mut y = sunk(if solid { &[PILE] } else { &[] }, [45.0, 0.0, 0.0]);
+        if !solid {
+            shell(&mut y);
+        }
+        y.walk(30.0);
+        let at = feet(&y);
+        assert!(at[0].abs().max(at[1].abs()) > 50.0, "still in the pile ({solid}): {at:?}");
+        assert!(at[2] < 10.0, "on the ground beside it ({solid}): {at:?}");
+        assert!(room(&mut y, at), "({solid}): {at:?}");
+    }
 }
 
 /// With no free place anywhere around, it is left where it is.

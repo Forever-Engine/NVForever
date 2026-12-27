@@ -329,13 +329,19 @@ fn way_out(phys: &mut PhysState, nav: &NavGraph, walker: &Walker, id: u32, feet:
         return None;
     }
     let here = |pos| fnv_nav::Place { space: walker.space, pos };
+    // The navmesh's height where it stands: its body may be as far under that as a new body
+    // is put (`PhysState::add_npc`), farther than the navmesh is looked for elsewhere.
+    let from = match nav.locate(walker.space, feet, nvf_play::phys::NPC_SNAP_DOWN) {
+        Some(t) => [feet[0], feet[1], nav.height_on(t, feet[0], feet[1])],
+        None => feet,
+    };
     let rings = (SKIP_AHEAD / WAY_OUT_RING) as usize;
     for (ring, turn) in (1..=rings).flat_map(|r| (0..WAY_OUT_DIRECTIONS).map(move |t| (r, t))) {
         let (r, a) = (ring as f32 * WAY_OUT_RING, turn as f32 * std::f32::consts::TAU / WAY_OUT_DIRECTIONS as f32);
         let (x, y) = (feet[0] + r * a.cos(), feet[1] + r * a.sin());
-        let Some(t) = nav.locate(walker.space, [x, y, feet[2]], fnv_nav::path::LEVEL_GAP) else { continue };
+        let Some(t) = nav.locate(walker.space, [x, y, from[2]], fnv_nav::path::LEVEL_GAP) else { continue };
         let Ok(spot) = phys.npc_spot(id, [x, y, nav.height_on(t, x, y)]) else { continue };
-        let near = nav.find_path(here(feet), here(spot), &trip.params).is_ok_and(|p| p.start_snap + p.length + p.goal_snap <= WAY_OUT_ROUND * r + WAY_OUT_RING);
+        let near = nav.find_path(here(from), here(spot), &trip.params).is_ok_and(|p| p.start_snap + p.length + p.goal_snap <= WAY_OUT_ROUND * r + WAY_OUT_RING);
         if !near {
             continue;
         }

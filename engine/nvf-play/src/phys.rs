@@ -2868,14 +2868,15 @@ impl PhysState {
         })
     }
 
-    /// Whether actor `id`'s body stands inside something solid that does not move: no room
-    /// for it where its feet are ([`PhysState::npc_spot`]), and the landscape or a
+    /// Whether actor `id`'s body stands inside something solid that does not move: no place
+    /// for it where its feet are ([`PhysState::npc_spot`]: no room, or, deep in a solid
+    /// body, no ground met), and the landscape or a
     /// reference's collision that nothing animates reaches into it there. Another actor or
     /// the player in the way is not that, and nor is standing right against a wall. False
     /// with no character. Changes nothing.
     pub fn npc_inside_solid(&mut self, id: u32) -> bool {
         let Some(feet) = self.npcs.get(&id).map(|b| b.ch.feet) else { return false };
-        if self.npc_spot(id, feet) != Err(NpcSpotRefused::NoRoom) {
+        if matches!(self.npc_spot(id, feet), Ok(_) | Err(NpcSpotRefused::NotLoaded)) {
             return false;
         }
         let owners = self.world.queries().character_overlap(&self.npcs[&id].ch, feet);
