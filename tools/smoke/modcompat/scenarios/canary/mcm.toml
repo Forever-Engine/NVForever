@@ -14,4 +14,4 @@ run_seconds = 22
 cold_reload = true
 keys = ["6.0:escape:0.15", "9.0:escape:0.15", "13.0:f5:0.15"]
 forbid = ["MCM's window did not open"]
-notes = "Verifies MCM registration, first-visit Pause -> Mods rendering, and cold reload."
+notes = "Boot and cold save/reload canary for The Mod Configuration Menu loading without compile or runtime errors (no Pause-menu UI assertions yet)."

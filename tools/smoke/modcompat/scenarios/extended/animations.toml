@@ -42,6 +42,7 @@ cold_reload = true
 
 [[scenario]]
 id = "compatability_skeleton_bnb_bodyextender_faff_nvg"
+required_files = ["meshes/characters/_male/skeleton.nif"]
 name = "Compatability Skeleton - BnB BodyExtender FAFF NVG"
 tier = "extended"
 category = "Animation"
@@ -67,6 +68,7 @@ cold_reload = true
 
 [[scenario]]
 id = "hit_crafting_animations"
+required_files = ["meshes/AnimGroupOverride/*/*.kf"]
 name = "Hit - Crafting Animations 1.0"
 tier = "extended"
 category = "Animations & Visuals"
@@ -92,6 +94,7 @@ cold_reload = true
 
 [[scenario]]
 id = "weapon_animation_replacer_war"
+required_files = ["meshes/characters/_1stperson/*.kf"]
 name = "Weapon Animation Replacer WAR (The Commando 1.1b)"
 tier = "extended"
 category = "Animations & Visuals"
@@ -104,6 +107,7 @@ cold_reload = true
 
 [[scenario]]
 id = "weapon_animation_replacers_fomod"
+required_files = ["meshes/characters/_1stperson/*.kf"]
 name = "Weapon Animation Replacers FOMOD"
 tier = "extended"
 category = "Animation"

@@ -13,4 +13,4 @@ run_seconds = 20
 cold_reload = true
 console = ["4:printc \"CANARY_JIP=%g\" (GetPluginVersion \"JIP NVSE Plugin\")"]
 expect = ["CANARY_JIP=57\\.3"]
-notes = "Verifies JIP LN registration, Script Runner ordering, and cold reload."
+notes = "Checks GetPluginVersion JIP NVSE Plugin reports 57.3 via console plus boot and cold save/reload without errors."

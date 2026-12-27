@@ -1,6 +1,7 @@
 """Cross-platform declarative execution engine, verdict judge, and catalog exporter."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -8,12 +9,14 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from .resolver import LocalConfig, ResolvedMod, build_folder_index, resolve_mod, stage_isolated_data
-from .schema import ModScenario, ModlistSpec, check_clean_text
+from .schema import ModScenario, ModlistSpec, _is_version_only_probe, check_clean_text
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 TRACING_LINE_RE = re.compile(
@@ -65,6 +68,35 @@ def kill_process_tree(pid: int) -> None:
                 pass
 
 
+@contextlib.contextmanager
+def acquire_smoke_slot(repo: Path, *, use_locks: bool = True) -> Iterator[None]:
+    """Acquire a shared machine smoke slot via `tools/smoke/smoke/slots.py` before launching."""
+    if not use_locks:
+        yield
+        return
+    smoke_root = str(Path(__file__).resolve().parent.parent)
+    if smoke_root not in sys.path:
+        sys.path.insert(0, smoke_root)
+    from smoke import slots as smoke_slots
+    from smoke.runner import default_lock_paths
+
+    paths = default_lock_paths(repo)
+    if not paths:
+        yield
+        return
+    pool = smoke_slots.Slots(paths[-1], paths[:-1], count=smoke_slots.default_count(), want=1)
+    slot = None
+    try:
+        slot = pool.acquire()
+        yield
+    finally:
+        try:
+            if slot is not None:
+                pool.release(slot)
+        finally:
+            pool.finish()
+
+
 def run_with_timeout(
     cmd: list[str],
     *,
@@ -72,25 +104,27 @@ def run_with_timeout(
     env: dict[str, str],
     log_path: Path,
     timeout_s: int,
+    use_smoke_slot: bool = False,
 ) -> tuple[int | None, float, bool]:
-    t0 = time.monotonic()
-    kwargs: dict[str, Any] = {}
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        kwargs["start_new_session"] = True
-    with log_path.open("wb") as lf:
-        proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=lf, stderr=subprocess.STDOUT, **kwargs)
-        try:
-            rc = proc.wait(timeout=timeout_s)
-            return rc, round(time.monotonic() - t0, 2), False
-        except subprocess.TimeoutExpired:
-            kill_process_tree(proc.pid)
+    with acquire_smoke_slot(cwd, use_locks=use_smoke_slot):
+        t0 = time.monotonic()
+        kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
+        with log_path.open("wb") as lf:
+            proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=lf, stderr=subprocess.STDOUT, **kwargs)
             try:
-                proc.wait(timeout=10)
-            except Exception:
-                pass
-            return None, round(time.monotonic() - t0, 2), True
+                rc = proc.wait(timeout=timeout_s)
+                return rc, round(time.monotonic() - t0, 2), False
+            except subprocess.TimeoutExpired:
+                kill_process_tree(proc.pid)
+                try:
+                    proc.wait(timeout=10)
+                except Exception:
+                    pass
+                return None, round(time.monotonic() - t0, 2), True
 
 
 def parse_logs_and_modlogs(log_paths: list[Path], modlog_jsons: list[Path]) -> dict[str, Any]:
@@ -429,7 +463,9 @@ def run_live_scenario(
         cmd_live.append(f"--pos={sc.pos}")
     cmd_live.extend(["--plugins", *plugins, *sc.extra_args])
 
-    rc_live, el_live, to_live = run_with_timeout(cmd_live, cwd=repo, env=live_env, log_path=live_log, timeout_s=timeout_s)
+    rc_live, el_live, to_live = run_with_timeout(
+        cmd_live, cwd=repo, env=live_env, log_path=live_log, timeout_s=timeout_s, use_smoke_slot=True
+    )
     total_elapsed = el_live
     logs = [live_log]
     modlogs: list[Path] = []
@@ -467,7 +503,9 @@ def run_live_scenario(
                 *sc.extra_args,
             ]
             rem = max(30, timeout_s - int(total_elapsed))
-            rc_cold, el_cold, to_cold = run_with_timeout(cmd_cold, cwd=repo, env=cold_env, log_path=cold_log, timeout_s=rem)
+            rc_cold, el_cold, to_cold = run_with_timeout(
+                cmd_cold, cwd=repo, env=cold_env, log_path=cold_log, timeout_s=rem, use_smoke_slot=True
+            )
             total_elapsed = round(total_elapsed + el_cold, 2)
             logs.append(cold_log)
             timed_out = to_cold
@@ -551,10 +589,13 @@ def export_sanitized_catalog(
             status = "out_of_scope"
         elif res is not None:
             if res["verdict"] == "PASS":
-                if res.get("check_depth") == "static":
+                depth = res.get("check_depth")
+                if depth == "static":
                     status = "verified_static" if int(res.get("plugins_checked", 0)) > 0 else "untested"
-                else:
+                elif depth == "save_reload" and sc.verifies_feature and bool(sc.expect) and not _is_version_only_probe(sc):
                     status = "verified_live"
+                else:
+                    status = "loads_only"
             elif res["verdict"] == "INAPPLICABLE":
                 status = "untested"
             elif res["verdict"] == "SKIPPED":

@@ -12,4 +12,4 @@ required_plugins = ["Faster Pip-Boy Animation.esp"]
 required_files = ["meshes/characters/_1stperson/pipboy.kf"]
 run_seconds = 22
 cold_reload = true
-notes = "Verifies PipBoy::timing reads loaded pipboy.kf duration before and after cold load."
+notes = "Boot and cold save/reload canary for Faster Pip-Boy Animation loading without errors (no animation-duration assertions yet)."

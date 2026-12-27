@@ -11,6 +11,7 @@ Never writes into the game's `Data` folder or any installed mod folder.
 """
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import shutil
@@ -30,6 +31,10 @@ VANILLA_PREFIXES = (
     "oldworldblues",
     "lonesomeroad",
     "gunrunnersarsenal",
+    "classicpack",
+    "mercenarypack",
+    "tribalpack",
+    "caravanpack",
 )
 VANILLA_ESMS = (
     "FalloutNV.esm",
@@ -38,6 +43,10 @@ VANILLA_ESMS = (
     "OldWorldBlues.esm",
     "LonesomeRoad.esm",
     "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
 )
 META_MODID_RE = re.compile(r"(?im)^\s*modid\s*=\s*(\d+)\s*$")
 
@@ -148,28 +157,52 @@ def build_folder_index(mod_roots: list[Path]) -> FolderIndex:
     return idx
 
 
+def _match_glob_parts(cur: Path, parts: list[str]) -> bool:
+    if not parts:
+        return cur.is_file()
+    head, tail = parts[0], parts[1:]
+    if head == "**":
+        if _match_glob_parts(cur, tail):
+            return True
+        if not cur.is_dir():
+            return False
+        try:
+            children = list(cur.iterdir())
+        except OSError:
+            return False
+        return any(child.is_dir() and _match_glob_parts(child, parts) for child in children)
+    if not cur.is_dir():
+        return False
+    has_wild = any(ch in head for ch in ("*", "?", "["))
+    if not has_wild:
+        direct = cur / head
+        if direct.exists() or direct.is_symlink():
+            return _match_glob_parts(direct, tail)
+        try:
+            hit = next((p for p in cur.iterdir() if p.name.lower() == head.lower()), None)
+        except OSError:
+            return False
+        return hit is not None and _match_glob_parts(hit, tail)
+    try:
+        entries = list(cur.iterdir())
+    except OSError:
+        return False
+    pat_l = head.lower()
+    for p in entries:
+        if fnmatch.fnmatchcase(p.name.lower(), pat_l):
+            if _match_glob_parts(p, tail):
+                return True
+    return False
+
+
 def _has_required_file(folder: Path, rel_path: str) -> bool:
     croot = _content_root(folder)
     parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
     if parts and parts[0].lower() == "data":
         parts = parts[1:]
-    cur = croot
-    for part in parts:
-        if not cur.is_dir():
-            return False
-        direct = cur / part
-        if direct.exists() or direct.is_symlink():
-            cur = direct
-            continue
-        # Case-insensitive fallback for Linux filesystems
-        try:
-            hit = next((p for p in cur.iterdir() if p.name.lower() == part.lower()), None)
-        except OSError:
-            hit = None
-        if hit is None:
-            return False
-        cur = hit
-    return cur.exists() or cur.is_symlink()
+    if not parts:
+        return False
+    return _match_glob_parts(croot, parts)
 
 
 @dataclass(frozen=True)
@@ -183,6 +216,8 @@ class ResolvedMod:
 
 def _meets_requirements(folder: Path, scenario: ModScenario) -> bool:
     """Verify every declared required plugin and Data-relative file exists in `folder`."""
+    if scenario.tier in ("canary", "extended") and not scenario.required_plugins and not scenario.required_files:
+        return False
     for req_plug in scenario.required_plugins:
         if not _has_required_file(folder, req_plug):
             return False
@@ -190,6 +225,37 @@ def _meets_requirements(folder: Path, scenario: ModScenario) -> bool:
         if not _has_required_file(folder, req_file):
             return False
     return True
+
+
+SHARED_VANILLA_MARKERS = frozenset(
+    {
+        "menus/dialog/dialog_menu.xml",
+        "menus/main/hud_main_menu.xml",
+        "menus/book_menu.xml",
+        "meshes/characters/_male/skeleton.nif",
+        "meshes/characters/_1stperson/pipboy.kf",
+    }
+)
+
+
+def _has_unique_literal_file_marker(scenario: ModScenario) -> bool:
+    """Return True only when `required_files` names a non-wildcard, mod-specific file."""
+    for rf in scenario.required_files:
+        clean = rf.replace("\\", "/").strip("/")
+        if clean.lower().startswith("data/"):
+            clean = clean[5:]
+        if any(ch in clean for ch in ("*", "?", "[")):
+            continue
+        if clean.lower() in SHARED_VANILLA_MARKERS:
+            continue
+        return True
+    return False
+
+
+def _folder_matches_scenario_identity(folder: Path, scenario: ModScenario) -> bool:
+    """True when `folder.name` normalized key matches `scenario.id` or `scenario.name`."""
+    fslug = _norm_key(folder.name)
+    return fslug == _norm_key(scenario.id) or fslug == _norm_key(scenario.name)
 
 
 def resolve_mod(scenario: ModScenario, cfg: LocalConfig, index: FolderIndex) -> ResolvedMod | None:
@@ -208,9 +274,12 @@ def resolve_mod(scenario: ModScenario, cfg: LocalConfig, index: FolderIndex) -> 
             # An explicit override that fails declared requirements must not silently fall back
             # or pass as a false positive.
             return None
-    elif scenario.id in index.by_slug and _meets_requirements(index.by_slug[scenario.id], scenario):
-        chosen = index.by_slug[scenario.id]
+    elif _norm_key(scenario.id) in index.by_slug and _meets_requirements(index.by_slug[_norm_key(scenario.id)], scenario):
+        chosen = index.by_slug[_norm_key(scenario.id)]
         reason = "slug"
+    elif _norm_key(scenario.name) in index.by_slug and _meets_requirements(index.by_slug[_norm_key(scenario.name)], scenario):
+        chosen = index.by_slug[_norm_key(scenario.name)]
+        reason = "name_slug"
     elif scenario.nexus_id is not None and scenario.nexus_id in index.by_nexus_id:
         for cand in index.by_nexus_id[scenario.nexus_id]:
             if _meets_requirements(cand, scenario):
@@ -227,7 +296,10 @@ def resolve_mod(scenario: ModScenario, cfg: LocalConfig, index: FolderIndex) -> 
             if chosen is not None:
                 break
     if chosen is None and scenario.required_files:
+        unique_literal = _has_unique_literal_file_marker(scenario)
         for folder in index.all_folders:
+            if not unique_literal and not _folder_matches_scenario_identity(folder, scenario):
+                continue
             if _meets_requirements(folder, scenario):
                 chosen = folder
                 reason = "required_files"

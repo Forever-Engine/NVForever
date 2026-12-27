@@ -13,4 +13,4 @@ run_seconds = 20
 cold_reload = true
 console = ["4:printc \"CANARY_YUI=%g\" (GetPluginVersion \"yUI\")"]
 expect = ["CANARY_YUI=140"]
-notes = "Verifies data-gated yUI v140 version reporting and custom tile injection."
+notes = "Checks GetPluginVersion yUI reports 140 via console plus boot and cold save/reload without errors."

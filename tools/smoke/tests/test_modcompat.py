@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -74,11 +75,16 @@ class ModCompatSuiteTests(unittest.TestCase):
             # 4. Explicit override
             m_ov = root / "explicit_override_dir"
             m_ov.mkdir()
+            (m_ov / "Override.esp").write_bytes(b"TES4")
 
-            cfg = LocalConfig(mod_roots=[mods], overrides={"ov_mod": m_ov})
+            cfg = LocalConfig(mod_roots=[mods], overrides={"ov_mod": m_ov, "empty_reqs": m_ov})
             idx = build_folder_index(cfg.mod_roots)
 
-            r1 = resolve_mod(ModScenario(id="opt_mod", name="Optics", nexus_id=81641), cfg, idx)
+            r1 = resolve_mod(
+                ModScenario(id="opt_mod", name="Optics", nexus_id=81641, required_plugins=("OpticsTest.esp",)),
+                cfg,
+                idx,
+            )
             self.assertIsNotNone(r1)
             assert r1 is not None
             self.assertEqual(r1.folder, m_meta)
@@ -100,9 +106,13 @@ class ModCompatSuiteTests(unittest.TestCase):
             assert r3 is not None
             self.assertEqual(r3.folder, m_sr)
 
-            r4 = resolve_mod(ModScenario(id="ov_mod", name="Ov"), cfg, idx)
+            r4 = resolve_mod(ModScenario(id="ov_mod", name="Ov", required_plugins=("Override.esp",)), cfg, idx)
             self.assertIsNotNone(r4)
             assert r4 is not None
+            self.assertIsNone(
+                resolve_mod(ModScenario(id="empty_reqs", name="No Reqs"), cfg, idx),
+                "actionable scenario without required_plugins/required_files must never match",
+            )
             assert r4.matched_by == "override"
 
             # Negative controls: override or slug folder missing declared requirements MUST be rejected
@@ -268,6 +278,208 @@ class ModCompatSuiteTests(unittest.TestCase):
             export_sanitized_catalog(scenarios[:5], modlists[:1], None, repo=SMOKE_DIR.parent.parent, out_dir=out / "cat")
             self.assertTrue((out / "cat" / "compat-index.json").is_file())
             self.assertTrue((out / "cat" / "SHA256SUMS.txt").is_file())
+
+            # live_boot, assertion-less save_reload, AND plugin-version/presence-only probes
+            # (verifies_feature=False) must ALL export as loads_only, never verified_live.
+            sc_boot = ModScenario(id="m_boot", name="Boot Only", required_plugins=("Boot.esp",))
+            sc_ver = ModScenario(id="m_ver", name="Version Query", required_plugins=("Ver.esp",), expect=("CANARY_VER=1",))
+            sc_feat = ModScenario(
+                id="m_feat", name="Gameplay Feature", required_plugins=("Feat.esp",),
+                expect=("FEATURE_OK=1",), verifies_feature=True,
+            )
+            report = {
+                "nvf_commit": "deadbeef",
+                "results": [
+                    {"id": "m_boot", "verdict": "PASS", "check_depth": "live_boot"},
+                    {"id": "m_ver", "verdict": "PASS", "check_depth": "save_reload"},
+                    {"id": "m_feat", "verdict": "PASS", "check_depth": "save_reload"},
+                ],
+            }
+            cat = export_sanitized_catalog([sc_boot, sc_ver, sc_feat], [], report, repo=SMOKE_DIR.parent.parent, out_dir=out / "cat2")
+            by_id = {m["id"]: m["status"] for m in cat["mods"]}
+            self.assertEqual(by_id["m_boot"], "loads_only")
+            self.assertEqual(by_id["m_ver"], "loads_only")
+            self.assertEqual(by_id["m_feat"], "verified_live")
+
+    def test_preorder_pack_masters_in_vanilla_prefixes_and_smoke_slot_hook(self) -> None:
+        from modcompat.resolver import VANILLA_ESMS, VANILLA_PREFIXES
+        from modcompat.runner import acquire_smoke_slot, run_with_timeout
+
+        for pack_prefix, pack_esm in [
+            ("classicpack", "ClassicPack.esm"),
+            ("mercenarypack", "MercenaryPack.esm"),
+            ("tribalpack", "TribalPack.esm"),
+            ("caravanpack", "CaravanPack.esm"),
+        ]:
+            self.assertIn(pack_prefix, VANILLA_PREFIXES)
+            self.assertIn(pack_esm, VANILLA_ESMS)
+
+        # Verify run_with_timeout acquires and releases a smoke slot when use_smoke_slot=True.
+        events: list[str] = []
+
+        class FakeSlots:
+            def __init__(self, *_a: object, **_kw: object) -> None:
+                events.append("init")
+
+            def acquire(self) -> str:
+                events.append("acquire")
+                return "slot-1"
+
+            def release(self, slot: str) -> None:
+                events.append(f"release:{slot}")
+
+            def finish(self) -> None:
+                events.append("finish")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            log_path = td_path / "cmd.log"
+            with mock.patch("smoke.slots.Slots", FakeSlots), mock.patch(
+                "smoke.runner.default_lock_paths", return_value=[td_path / "smoke.lock"]
+            ):
+                rc, _, timed_out = run_with_timeout(
+                    [sys.executable, "-c", "print('ok')"],
+                    cwd=SMOKE_DIR.parent.parent,
+                    env=dict(os.environ),
+                    log_path=log_path,
+                    timeout_s=15,
+                    use_smoke_slot=True,
+                )
+            self.assertEqual((rc, timed_out), (0, False))
+            self.assertEqual(events, ["init", "acquire", "release:slot-1", "finish"])
+
+            # TimeoutError inside pool.acquire() must STILL call pool.finish() (never leak queue ticket)
+            # and must NOT call pool.release().
+            timeout_events: list[str] = []
+
+            class TimeoutSlots:
+                def __init__(self, *_a: object, **_kw: object) -> None:
+                    timeout_events.append("init")
+
+                def acquire(self) -> str:
+                    timeout_events.append("acquire_timeout")
+                    raise TimeoutError("all smoke slots busy")
+
+                def release(self, _slot: str) -> None:
+                    timeout_events.append("release")
+
+                def finish(self) -> None:
+                    timeout_events.append("finish")
+
+            with mock.patch("smoke.slots.Slots", TimeoutSlots), mock.patch(
+                "smoke.runner.default_lock_paths", return_value=[td_path / "smoke.lock"]
+            ):
+                with self.assertRaises(TimeoutError):
+                    with acquire_smoke_slot(SMOKE_DIR.parent.parent, use_locks=True):
+                        pass
+            self.assertEqual(timeout_events, ["init", "acquire_timeout", "finish"])
+
+    def test_verify_suite_rejects_requirementless_generic_dir_and_dead_globs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "extended").mkdir(parents=True)
+            (root / "extended" / "bad.toml").write_text(
+                '[[scenario]]\n'
+                'id = "no_reqs"\n'
+                'name = "No Reqs"\n'
+                'tier = "extended"\n'
+                'paths = ["crates/does_not_exist_anywhere.rs", "engine/nvf-play/src/nonexistent_glob_*"]\n'
+                '\n'
+                '[[scenario]]\n'
+                'id = "generic_dir"\n'
+                'name = "Generic Dir"\n'
+                'tier = "extended"\n'
+                'required_files = ["menus"]\n',
+                encoding="utf-8",
+            )
+            _, _, errs = verify_suite(root, repo_root=SMOKE_DIR.parent.parent)
+            self.assertTrue(any("required_plugins or required_files" in e for e in errs))
+            self.assertTrue(any("does_not_exist_anywhere.rs" in e for e in errs))
+            self.assertTrue(any("nonexistent_glob_*" in e for e in errs))
+            self.assertTrue(any("must name a specific file" in e for e in errs))
+
+            # Unrelated folder with an empty menus/ directory must NOT match a file-specific scenario.
+            mods = root / "mods"
+            unrelated = mods / "mtui"
+            (unrelated / "menus").mkdir(parents=True)
+            # Unrelated folders with arbitrary .xml / .kf files must NOT match wildcard scenarios.
+            other_xml = mods / "Totally Unrelated HUD Mod"
+            (other_xml / "menus" / "prefabs").mkdir(parents=True)
+            (other_xml / "menus" / "prefabs" / "Unrelated.xml").write_text("<xml/>\n", encoding="utf-8")
+            other_kf = mods / "Totally Unrelated Anim Mod"
+            (other_kf / "meshes" / "characters" / "_1stperson").mkdir(parents=True)
+            (other_kf / "meshes" / "characters" / "_1stperson" / "unrelated.kf").write_bytes(b"KF")
+            (other_kf / "meshes" / "AnimGroupOverride" / "OtherPack").mkdir(parents=True)
+            (other_kf / "meshes" / "AnimGroupOverride" / "OtherPack" / "unrelated.kf").write_bytes(b"KF")
+
+            cfg = LocalConfig(mod_roots=[mods])
+            idx = build_folder_index(cfg.mod_roots)
+            sc_mtui = ModScenario(id="mtui", name="MTUI", required_files=("menus/dialog/dialog_menu.xml",))
+            sc_dip = ModScenario(id="dynamic_interaction_prompts", name="Dynamic Interaction Prompts", required_files=("menus/prefabs/*.xml",))
+            sc_war = ModScenario(id="weapon_animation_replacer_war", name="Weapon Animation Replacer WAR", required_files=("meshes/characters/_1stperson/*.kf",))
+            sc_knvse = ModScenario(id="knvse_weapon_anim_packs", name="kNVSE Weapon Animation Overhauls", required_files=("meshes/AnimGroupOverride/**/*.kf",))
+            self.assertIsNone(resolve_mod(sc_mtui, cfg, idx))
+            self.assertIsNone(resolve_mod(sc_dip, cfg, idx))
+            self.assertIsNone(resolve_mod(sc_war, cfg, idx))
+            self.assertIsNone(resolve_mod(sc_knvse, cfg, idx))
+
+            # Non-boolean verifies_feature = "false" must raise SchemaError, and
+            # verifies_feature = true on a version/presence-only probe must fail verify_suite.
+            from modcompat.schema import SchemaError
+
+            bad_bool_root = root / "bad_bool"
+            (bad_bool_root / "extended").mkdir(parents=True)
+            (bad_bool_root / "extended" / "bad_bool.toml").write_text(
+                '[[scenario]]\n'
+                'id = "str_bool"\n'
+                'name = "String Bool"\n'
+                'tier = "extended"\n'
+                'required_plugins = ["Foo.esp"]\n'
+                'verifies_feature = "false"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(SchemaError):
+                verify_suite(bad_bool_root, repo_root=SMOKE_DIR.parent.parent)
+
+            ver_feat_root = root / "ver_feat"
+            (ver_feat_root / "extended").mkdir(parents=True)
+            (ver_feat_root / "extended" / "ver_feat.toml").write_text(
+                '[[scenario]]\n'
+                'id = "ver_only_feat"\n'
+                'name = "Version Only Feature"\n'
+                'tier = "extended"\n'
+                'required_plugins = ["Foo.esp"]\n'
+                'console = ["4:printc \\"CANARY_JIP=%g\\" (GetPluginVersion \\"JIP NVSE Plugin\\")"]\n'
+                'expect = ["CANARY_JIP=57"]\n'
+                'verifies_feature = true\n',
+                encoding="utf-8",
+            )
+            _, _, errs_vf = verify_suite(ver_feat_root, repo_root=SMOKE_DIR.parent.parent)
+            self.assertTrue(any("plugin-presence/version-only" in e for e in errs_vf))
+
+            # Direct export-catalog CLI bypasses verify_suite; version-only verifies_feature=true
+            # must STILL export as loads_only (never verified_live).
+            from modcompat.cli import main as cli_main
+
+            run_json = root / "direct_run.json"
+            run_json.write_text(
+                json.dumps({
+                    "nvf_commit": "deadbeef",
+                    "results": [{"id": "ver_only_feat", "verdict": "PASS", "check_depth": "save_reload"}],
+                }),
+                encoding="utf-8",
+            )
+            cat_out = root / "direct_cat"
+            rc_exp = cli_main([
+                "--scenarios", str(ver_feat_root),
+                "export-catalog",
+                "--run", str(run_json),
+                "--out", str(cat_out),
+            ])
+            self.assertEqual(rc_exp, 0)
+            exported = json.loads((cat_out / "compat-index.json").read_text(encoding="utf-8"))
+            exported_by_id = {m["id"]: m["status"] for m in exported["mods"]}
+            self.assertEqual(exported_by_id["ver_only_feat"], "loads_only")
 
 
 if __name__ == "__main__":

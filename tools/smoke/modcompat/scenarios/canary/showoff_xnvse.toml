@@ -13,4 +13,4 @@ run_seconds = 20
 cold_reload = true
 console = ["4:printc \"CANARY_SO=%g\" (GetPluginVersion \"ShowOffNVSE Plugin\")"]
 expect = ["CANARY_SO=184"]
-notes = "Verifies ShowOff xNVSE registration, AuxTimers, and pre-activation hooks."
+notes = "Checks GetPluginVersion ShowOffNVSE Plugin reports 184 via console plus boot and cold save/reload without errors."

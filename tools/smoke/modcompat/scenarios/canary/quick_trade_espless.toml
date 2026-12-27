@@ -10,4 +10,4 @@ paths = ["crates/fnv-extender/src/nvse_showoff*.rs", "crates/fnv-game/src/script
 required_files = ["nvse/plugins/scripts/ln_QuickTrade.txt"]
 run_seconds = 25
 cold_reload = true
-notes = "Verifies Quick Trade ESPless pre-activation barter hook and cold reload."
+notes = "Boot and cold save/reload canary for Quick Trade ESPless loading without compile or runtime errors (no barter-hook input assertions yet)."

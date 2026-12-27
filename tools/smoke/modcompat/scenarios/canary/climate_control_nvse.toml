@@ -13,4 +13,4 @@ run_seconds = 20
 cold_reload = true
 console = ["4:printc \"CANARY_CC=%g\" (IsPluginInstalled \"ClimateControl\")"]
 expect = ["CANARY_CC=1"]
-notes = "Verifies Climate Control NVSE plugin registration, GetOutgoingWeather, and interior weather holds."
+notes = "Checks IsPluginInstalled ClimateControl returns 1 via console plus boot and cold save/reload without errors."

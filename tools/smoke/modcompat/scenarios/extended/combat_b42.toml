@@ -142,6 +142,7 @@ cold_reload = true
 
 [[scenario]]
 id = "b42_interact"
+required_files = ["NVSE/Plugins/scripts/*B42Interact*.txt"]
 name = "B42 Interact - Animated Items and Interactions"
 tier = "extended"
 category = "combat_anim"
@@ -372,6 +373,7 @@ cold_reload = true
 
 [[scenario]]
 id = "knvse_weapon_anim_packs"
+required_files = ["meshes/AnimGroupOverride/**/*.kf"]
 name = "kNVSE Weapon Animation Overhauls (Hit's Anims / Clean Animations / NVAO / Another Millenia)"
 tier = "extended"
 category = "combat_anim"

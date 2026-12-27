@@ -56,6 +56,7 @@ cold_reload = true
 
 [[scenario]]
 id = "faster_pip_boy_animation"
+required_files = ["meshes/characters/_1stperson/pipboy.kf"]
 name = "Faster Pip-Boy Animation (3x)"
 tier = "extended"
 category = "Modpack Staple (Wave 1+2)"

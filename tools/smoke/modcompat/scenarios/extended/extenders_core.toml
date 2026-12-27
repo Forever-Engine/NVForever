@@ -3,6 +3,7 @@
 
 [[scenario]]
 id = "anh_nvse"
+required_files = ["NVSE/Plugins/anhnvse.dll"]
 name = "AnhNVSE"
 tier = "extended"
 category = "extender"
@@ -16,6 +17,7 @@ cold_reload = true
 
 [[scenario]]
 id = "base_object_swapper"
+required_files = ["NVSE/Plugins/BaseObjectSwapper.dll"]
 name = "Base Object Swapper (BOS)"
 tier = "extended"
 category = "extender"
@@ -29,6 +31,7 @@ cold_reload = true
 
 [[scenario]]
 id = "console_autocomplete"
+required_files = ["NVSE/Plugins/ConsoleAutocomplete.dll"]
 name = "Console Autocomplete"
 tier = "extended"
 category = "extender"
@@ -42,6 +45,7 @@ cold_reload = true
 
 [[scenario]]
 id = "hnvse"
+required_files = ["NVSE/Plugins/hnvse.dll"]
 name = "hNVSE"
 tier = "extended"
 category = "extender"
@@ -55,6 +59,7 @@ cold_reload = true
 
 [[scenario]]
 id = "improved_console"
+required_files = ["NVSE/Plugins/ImprovedConsole.dll"]
 name = "Improved Console (NVSE)"
 tier = "extended"
 category = "extender"
@@ -82,6 +87,7 @@ cold_reload = true
 
 [[scenario]]
 id = "sound_extender"
+required_files = ["NVSE/Plugins/SoundExtender.dll"]
 name = "Sound Extender"
 tier = "extended"
 category = "extender"
@@ -95,6 +101,7 @@ cold_reload = true
 
 [[scenario]]
 id = "sup_nvse"
+required_files = ["NVSE/Plugins/supNVSE.dll"]
 name = "SUP NVSE Plugin"
 tier = "extended"
 category = "extender"

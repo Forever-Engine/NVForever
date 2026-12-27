@@ -11,4 +11,4 @@ paths = ["engine/nvf-play/src/quick_loot.rs", "engine/nvf-play/src/tiles/**", "c
 required_plugins = ["JustAssortedMods.esp"]
 run_seconds = 25
 cold_reload = true
-notes = "Verifies Just Assorted Mods sprint, quick loot, bullet time, dynamic crosshair, and cold reload."
+notes = "Boot and cold save/reload canary for Just Assorted Mods loading without compile or runtime errors (no sprint/quick-loot/crosshair assertions yet)."

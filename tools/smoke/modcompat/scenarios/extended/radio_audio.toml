@@ -16,6 +16,7 @@ cold_reload = true
 
 [[scenario]]
 id = "bullet_snap"
+required_files = ["NVSE/Plugins/BulletSnapConfig/BulletSnap.ini"]
 name = "Bullet Snap"
 tier = "extended"
 category = "audio_world"
@@ -69,6 +70,7 @@ cold_reload = true
 
 [[scenario]]
 id = "longer_dialogue"
+required_files = ["sound/voice/**/*.ogg"]
 name = "Christine Longer Dialogue 1.0"
 tier = "extended"
 category = "Radio & Audio"

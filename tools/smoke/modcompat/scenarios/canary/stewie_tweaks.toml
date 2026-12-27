@@ -13,4 +13,4 @@ run_seconds = 20
 cold_reload = true
 console = ["4:printc \"CANARY_STEWIE=%g\" (GetPluginVersion \"lStewieAl's Tweaks\")"]
 expect = ["CANARY_STEWIE=975"]
-notes = "Verifies Stewie Tweaks version gate, modular INIs, and player NVForever.ini precedence."
+notes = "Checks GetPluginVersion lStewieAl's Tweaks reports 975 via console plus boot and cold save/reload without errors."

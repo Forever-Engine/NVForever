@@ -12,4 +12,4 @@ required_plugins = ["JIP Companions Command & Control.esp"]
 required_files = ["Config/ccc_avatars.ini", "Config/ccc_prefs.ini"]
 run_seconds = 25
 cold_reload = true
-notes = "Verifies JIP CCC HUD portrait injection, companion commands, and cold-load re-injection."
+notes = "Boot and cold save/reload canary for JIP CCC loading without compile or runtime errors (no HUD portrait or companion-command assertions yet)."

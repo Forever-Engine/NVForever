@@ -11,4 +11,4 @@ paths = ["engine/nvf-play/src/combat/**", "engine/nvforever/src/player_body/**",
 required_plugins = ["B42Quickthrow.esp"]
 run_seconds = 25
 cold_reload = true
-notes = "Verifies B42 Quickthrow grenade throw, cycling, detonation, and cold reload."
+notes = "Boot and cold save/reload canary for B42 Quickthrow loading without compile or runtime errors (no grenade-input assertions yet)."

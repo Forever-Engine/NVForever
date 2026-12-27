@@ -11,4 +11,4 @@ paths = ["engine/nvforever/src/flashlight_ini.rs", "engine/nvforever/src/flashli
 required_files = ["config/BetterFlashlightNVSE.ini"]
 run_seconds = 22
 cold_reload = true
-notes = "Verifies BetterFlashlightNVSE.ini parsing, Pip-Boy spotlight toggle, and Tweaks precedence."
+notes = "Boot and cold save/reload canary for Better Flashlight NVSE INI loading without errors (no spotlight toggle assertions yet)."

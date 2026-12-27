@@ -11,4 +11,4 @@ paths = ["engine/nvf-play/src/pipboy/data/**", "engine/nvf-play/src/tiles/**"]
 required_files = ["nvse/plugins/ModernMinimap.ini"]
 run_seconds = 22
 cold_reload = true
-notes = "Verifies Modern Minimap interior/exterior rendering and square-clipped HUD projection."
+notes = "Boot and cold save/reload canary for Modern Minimap loading without compile or runtime errors (no HUD projection assertions yet)."

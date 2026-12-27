@@ -3,6 +3,7 @@
 
 [[scenario]]
 id = "book_menu_restored"
+required_files = ["menus/book_menu.xml"]
 name = "BookMenuRestored"
 tier = "extended"
 category = "ui_hud"
@@ -29,6 +30,7 @@ cold_reload = true
 
 [[scenario]]
 id = "clean_companion_wheel"
+required_files = ["textures/interface/companion_wheel/*.dds"]
 name = "Clean Companion Wheel 512x512 1.0"
 tier = "extended"
 category = "HUD & UI"
@@ -41,6 +43,7 @@ cold_reload = true
 
 [[scenario]]
 id = "clean_pipboy_2022"
+required_files = ["textures/interface/pipboy/*.dds"]
 name = "Clean Pip-Boy 2022 1.1"
 tier = "extended"
 category = "HUD & UI"
@@ -53,6 +56,7 @@ cold_reload = true
 
 [[scenario]]
 id = "clean_vanilla_hud"
+required_files = ["textures/interface/hud/*.dds"]
 name = "Clean Vanilla HUD 1.01"
 tier = "extended"
 category = "HUD & UI"
@@ -65,6 +69,7 @@ cold_reload = true
 
 [[scenario]]
 id = "consistent_pipboy_icons"
+required_files = ["textures/interface/icons/**/*.dds"]
 name = "Consistent Pip-Boy Icons (CPI)"
 tier = "extended"
 category = "ui_hud"
@@ -106,6 +111,7 @@ cold_reload = true
 
 [[scenario]]
 id = "dynamic_interaction_prompts"
+required_files = ["menus/prefabs/*.xml"]
 name = "Dynamic Interaction Prompts & Item Cards"
 tier = "extended"
 category = "ui_hud"
@@ -158,6 +164,7 @@ cold_reload = true
 
 [[scenario]]
 id = "high_res_local_maps"
+required_files = ["NVSE/Plugins/HighResLocalMaps.ini"]
 name = "High Resolution Local Maps"
 tier = "extended"
 category = "ui_hud"
@@ -225,6 +232,7 @@ cold_reload = true
 
 [[scenario]]
 id = "menu_inventory_search"
+required_files = ["NVSE/Plugins/MenuSearch.dll"]
 name = "Menu Search / Personal Inventory Search"
 tier = "extended"
 category = "ui_hud"
@@ -251,6 +259,7 @@ cold_reload = true
 
 [[scenario]]
 id = "mtui"
+required_files = ["menus/dialog/dialog_menu.xml"]
 name = "MTUI"
 tier = "extended"
 category = "HUD & UI"
@@ -289,6 +298,7 @@ cold_reload = true
 
 [[scenario]]
 id = "pipboy_ui_tweaks"
+required_files = ["NVSE/Plugins/scripts/*PipBoy*.txt"]
 name = "Pip-Boy UI Tweaks"
 tier = "extended"
 category = "ui_hud"
@@ -355,6 +365,7 @@ cold_reload = true
 
 [[scenario]]
 id = "unified_hud_project_uhud"
+required_files = ["menus/main/hud_main_menu.xml"]
 name = "Unified HUD Project - uHUD"
 tier = "extended"
 category = "User Interfaces"

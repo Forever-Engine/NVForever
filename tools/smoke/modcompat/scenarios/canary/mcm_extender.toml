@@ -11,4 +11,4 @@ paths = ["crates/fnv-game/src/mcm_json.rs", "crates/fnv-game/src/script_runner.r
 required_files = ["nvse/plugins/MCMExtender.dll"]
 run_seconds = 22
 cold_reload = true
-notes = "Verifies Data/MCM/*.json pages and gx_ exit flush."
+notes = "Boot and cold save/reload canary for MCM Extender loading without compile or runtime errors (no JSON menu or gx_ flush assertions yet)."

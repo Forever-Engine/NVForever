@@ -9,7 +9,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -20,7 +20,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -42,7 +42,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -65,7 +65,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -82,6 +82,7 @@ notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
 id = "container_respawns_warning"
+required_files = ["NVSE/Plugins/scripts/*Respawn*.txt"]
 name = "Container Respawns Warning"
 tier = "extended"
 category = "engine_fix"
@@ -89,7 +90,7 @@ mod_type = "espless_scriptrunner"
 source_url = "https://www.nexusmods.com/newvegas/mods/87091"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 run_seconds = 25
 cold_reload = true
 
@@ -101,7 +102,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -125,7 +126,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -136,7 +137,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -148,7 +149,7 @@ mod_type = "shader_out_of_scope"
 source_url = "https://reshade.me/"
 modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
 
 [[scenario]]
@@ -159,7 +160,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -170,7 +171,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -181,7 +182,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -192,7 +193,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -203,7 +204,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -225,7 +226,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -236,7 +237,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -247,7 +248,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "tbot_wsg", "uranium_fever", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -269,7 +270,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -280,7 +281,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -303,7 +304,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -315,7 +316,7 @@ mod_type = "shader_out_of_scope"
 source_url = "https://discord.gg/QgN7235"
 modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
 
 [[scenario]]
@@ -326,7 +327,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -337,7 +338,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["mojave_express_salvo", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -348,7 +349,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "vnv"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -370,7 +371,7 @@ category = "engine_fix"
 mod_type = "esp_esm"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 required_plugins = ["SwimmingCreaturesFix.esp"]
 run_seconds = 25
 cold_reload = true
@@ -417,7 +418,7 @@ category = "engine_fix"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["engine"]
-paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+paths = []
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -428,7 +429,7 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
 
 [[scenario]]
@@ -439,5 +440,5 @@ category = "visual_shader"
 mod_type = "native_engine_fix"
 modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
 areas = ["render", "lighting"]
-paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+paths = ["engine/nvforever/src/**", "engine/nvf-play/src/**"]
 notes = "Superseded natively by 64-bit NVForever; no external DLL needed"

@@ -13,4 +13,4 @@ run_seconds = 20
 cold_reload = true
 console = ["4:printc \"CANARY_JG=%g\" (GetPluginVersion \"JohnnyGuitarNVSE\")"]
 expect = ["CANARY_JG=528"]
-notes = "Verifies JohnnyGuitar NVSE registration and ExtraMiscStat save persistence."
+notes = "Checks GetPluginVersion JohnnyGuitarNVSE reports 528 via console plus boot and cold save/reload without errors."

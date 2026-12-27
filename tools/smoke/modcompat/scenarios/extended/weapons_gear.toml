@@ -279,6 +279,7 @@ cold_reload = true
 
 [[scenario]]
 id = "ihwt_improved_heavy_weapons_textures"
+required_files = ["textures/weapons/**/*.dds"]
 name = "IHWT - Improved Heavy Weapons Textures"
 tier = "extended"
 category = "Weapons"

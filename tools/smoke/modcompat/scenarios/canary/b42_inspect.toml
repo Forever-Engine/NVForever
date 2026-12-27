@@ -12,4 +12,4 @@ required_plugins = ["B42Inspect.esp"]
 required_files = ["Config/B42Inspect/Blacklist.ini", "Config/B42Inspect/opr.ini"]
 run_seconds = 25
 cold_reload = true
-notes = "Verifies B42 Inspect 1P animation playback, look freedom, and aim cancellation."
+notes = "Boot and cold save/reload canary for B42 Inspect loading without compile or runtime errors (no feature-level animation assertions yet)."

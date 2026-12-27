@@ -13,4 +13,4 @@ run_seconds = 20
 cold_reload = true
 console = ["4:printc \"CANARY_UIO=%g\" (IsPluginInstalled \"UI Organizer Plugin\")"]
 expect = ["CANARY_UIO=1"]
-notes = "Verifies UIO public list injection, template patching, and plugin check."
+notes = "Checks IsPluginInstalled UI Organizer Plugin returns 1 via console plus boot and cold save/reload without errors."

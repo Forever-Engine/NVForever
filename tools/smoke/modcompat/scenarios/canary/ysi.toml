@@ -11,4 +11,4 @@ paths = ["crates/fnv-game/src/ysi*.rs", "engine/nvf-play/src/pipboy/**"]
 required_files = ["menus/ySI/ySI.xml"]
 run_seconds = 22
 cold_reload = true
-notes = "Verifies ySI category folders, icon rendering, and single-entry folder counts."
+notes = "Boot and cold save/reload canary for ySI loading without compile or runtime errors (no icon or category-count assertions yet)."

@@ -12,4 +12,4 @@ required_plugins = ["B42Inertia.esp"]
 required_files = ["nvse/plugins/scripts/ln_B42Inertia.txt"]
 run_seconds = 22
 cold_reload = true
-notes = "Verifies B42 Weapon Inertia ScriptRunner startup and viewmodel lag."
+notes = "Boot and cold save/reload canary for B42 Weapon Inertia loading without compile or runtime errors (no feature-level input assertions yet)."

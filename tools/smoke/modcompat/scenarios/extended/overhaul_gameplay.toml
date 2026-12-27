@@ -17,6 +17,7 @@ notes = "Tracked with known partial compatibility gaps"
 
 [[scenario]]
 id = "better_caravan"
+required_files = ["NVSE/Plugins/BetterCaravan.ini"]
 name = "Better Caravan"
 tier = "extended"
 category = "gameplay"
@@ -258,6 +259,7 @@ cold_reload = true
 
 [[scenario]]
 id = "man_on_fire"
+required_files = ["NVSE/Plugins/ManOnFireNVSE.ini"]
 name = "Man On Fire NVSE"
 tier = "extended"
 category = "gameplay"
