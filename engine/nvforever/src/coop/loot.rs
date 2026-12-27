@@ -112,11 +112,6 @@ pub(super) fn is_on(lobby: Option<&LobbySettings>) -> bool {
 /// The lobby row (`nvf_play::lobby_settings`).
 pub(super) const KEY: &str = "shared-loot";
 
-/// A living companion uses InvList and InvMoves. Its body can still be looted.
-fn companion_menu(game: &fnv_game::Game<'_>, mode: Mode) -> bool {
-    matches!(mode, Mode::Container(r) if game.coop_view.led.contains_key(&r) && !game.is_dead(r))
-}
-
 /// Every frame, after replication: the host decides what the guests asked, a guest follows
 /// the host and asks for what its player did (module notes). `picked` is what this game's
 /// player picked up this frame ([`nvf_play::RefChanged`]).
@@ -143,12 +138,6 @@ pub(super) fn tick(
         return;
     };
     let Some(mut sim) = sim else { return };
-    if on && !link.is_host() {
-        let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-        if active.as_deref().and_then(|a| a.0.as_ref()).zip(game).is_some_and(|(m, g)| companion_menu(g, m.mode)) {
-            active = None;
-        }
-    }
     let inbox = std::mem::take(&mut coop.repl.loot_in);
     if link.is_host() {
         let guests: Vec<(u8, Place, [f32; 3])> = coop.peers.iter().filter(|(_, p)| !p.lost).filter_map(|(&id, p)| p.samples.back().map(|(_, s)| (id, s.place, s.feet))).collect();
@@ -362,12 +351,16 @@ fn guest_tick(link: &Link, st: &mut State, sim: &mut nvf_play::sim::SimState, mu
         apply_fixes(st, sim, active.as_deref_mut(), &revert);
     }
     // Which container's menu is open.
-    let current = active.as_deref().and_then(|a| a.0.as_ref()).and_then(|m| match m.mode {
-        Mode::Container(rf) if m.steal.is_none() => Some(rf.0),
-        _ => None,
-    });
+    let current = active.as_deref().and_then(|a| a.0.as_ref()).and_then(shared_container);
     for l in guest_reads(st, sim, current) {
         send(link, None, &l);
+    }
+}
+
+fn shared_container(m: &nvf_play::menu::model::MenuModel) -> Option<u32> {
+    match m.mode {
+        Mode::Container(rf) if m.steal.is_none() && !m.companion_pack => Some(rf.0),
+        _ => None,
     }
 }
 
@@ -447,14 +440,13 @@ mod tests {
 
     #[test]
     fn a_living_companions_menu_is_left_to_the_companion_exchange() {
-        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
-        let game = &mut script.rt.as_mut().unwrap().game;
-        let actor = FormId(NPC_BODY);
-        game.coop_view.led.insert(actor, 0);
-        assert!(companion_menu(game, Mode::Container(actor)));
-        assert!(!companion_menu(game, Mode::Container(FormId(CAN))));
-        game.extra.entry(actor).or_default().dead = true;
-        assert!(!companion_menu(game, Mode::Container(actor)));
+        let mut sim = host_world();
+        let mut st = State::default();
+        let mut menu = nvf_play::menu::model::MenuModel::open_container(&mut sim.world, FormId(NPC_BODY)).unwrap();
+        menu.companion_pack = true;
+        assert!(guest_reads(&mut st, &mut sim, shared_container(&menu)).is_empty());
+        menu.companion_pack = false;
+        assert_eq!(guest_reads(&mut st, &mut sim, shared_container(&menu)), [Loot::Open { reference: NPC_BODY }]);
     }
 
     use fnv_sim::forms::{ActorBase, BaseData, BaseForm, Container, Item, ItemKind};
@@ -490,6 +482,7 @@ mod tests {
     fn host_world() -> nvf_play::sim::SimState {
         let mut forms = fnv_sim::forms::FormStore::default();
         for (id, sig, data) in [
+            (FormId::PLAYER_BASE.0, b"NPC_", BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })),
             (CAPS, b"MISC", item()),
             (STIMPAK, b"ALCH", item()),
             (0x0020_0001, b"CONT", BaseData::Container(Container { respawns: false, entries: Vec::new() })),
