@@ -588,7 +588,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     // The host's own drinking contest messages, noted for its checks before they go.
     super::drink::note_own(&tables);
     for (table, g, blob) in std::mem::take(&mut tables.actions_out) {
-        if !host && tables.reset_companion_pack && g == game::COMPANION {
+        if !host && g == game::COMPANION && (tables.reset_companion_pack || !matches!(coop.leaving, super::leave::Leaving::No)) {
             // Leave unsent moves for the guest to undo before it forgets the old pack.
             tables.actions_out.push((table, g, blob));
             continue;
@@ -604,18 +604,12 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         if g == game::CHAT && !chat {
             continue;
         }
-        let Some(item) = (Action { game: g, from, table, blob }).encode() else {
-            warn!("co-op actions: an action of game {g} is too long to send");
-            continue;
-        };
         // Older guests also act on companion replies addressed to somebody else.
         let to = action_target(host, g, table);
         if host && g == game::CHAT && !to.is_some_and(|target| link.supports_peer(target, nvf_coop::net::CHAT_FEATURE)) {
             continue;
         }
-        if !link.send_reliable(to, item) {
-            warn!("co-op actions: the stream refused an action of game {g} (full)");
-        }
+        send_action(&mut tables, Action { game: g, from, table, blob }, |item| link.send_reliable(to, item));
     }
     for (id, item) in inbox {
         let Some(a) = Action::decode(&item) else { continue };
@@ -648,6 +642,25 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     }
 }
 
+fn send_action(tables: &mut Tables, action: Action, send: impl FnOnce(Vec<u8>) -> bool) {
+    use nvf_play::coop_companions::Msg as Companion;
+    let g = action.game;
+    let Some(item) = action.encode() else {
+        warn!("co-op actions: an action of game {g} is too long to send");
+        return;
+    };
+    if send(item) {
+        return;
+    }
+    // A guest has just one stream. False means nothing was numbered.
+    // A host broadcast can already have reached some of its recipients.
+    if !tables.host && g == game::COMPANION && matches!(Companion::decode(&action.blob), Some(Companion::InvMoves { .. })) {
+        tables.actions_out.push((action.table, g, action.blob));
+    } else {
+        warn!("co-op actions: the stream refused an action of game {g} (full)");
+    }
+}
+
 fn action_target(host: bool, game: u8, table: u32) -> Option<u8> {
     if host && matches!(game, game::PARTY | game::CHAT | game::COMPANION) {
         u8::try_from(table).ok()
@@ -665,6 +678,31 @@ fn relays_to_guests(a: &Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_guest_stream_keeps_the_page_until_one_send_succeeds_or_the_guest_leaves() {
+        use nvf_coop::rel::{Reliable, MAX_UNACKED};
+        use nvf_play::coop_companions::Msg as Companion;
+        let mut stream = Reliable::new();
+        for _ in 0..MAX_UNACKED {
+            assert!(stream.push(vec![1]));
+        }
+        let mut tables = Tables::default();
+        let blob = Companion::InvMoves { actor: 1, moves: vec![(2, 1, true), (3, 2, false)] }.encode();
+        let page = Action { game: game::COMPANION, from: ANYONE, table: 0, blob: blob.clone() };
+        send_action(&mut tables, page.clone(), |item| stream.push(item));
+        assert_eq!(tables.actions_out, [(0, game::COMPANION, blob.clone())]);
+        let (table, kind, queued) = tables.actions_out.pop().unwrap();
+        stream.acked(MAX_UNACKED as u32);
+        send_action(&mut tables, Action { table, game: kind, from: ANYONE, blob: queued }, |item| stream.push(item));
+        assert_eq!(stream.pending(), 1);
+        assert!(tables.actions_out.is_empty());
+
+        send_action(&mut tables, page, |_| false);
+        disconnected(&mut tables);
+        assert_eq!(tables.actions_out, [(0, game::COMPANION, blob)]);
+        assert!(tables.reset_companion_pack);
+    }
 
     #[test]
     fn leaving_keeps_only_unsent_pack_moves_for_rollback() {

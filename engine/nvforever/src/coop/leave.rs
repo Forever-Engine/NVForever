@@ -194,6 +194,7 @@ pub(super) fn guest_leaves(
     solo: Option<Res<nvf_play::save::SoloBase>>,
     (loading, mut loads, mut exit): (Option<Res<nvf_play::loading::Loading>>, ResMut<Messages<nvf_play::save::LoadRequest>>, MessageWriter<AppExit>),
     (menu, script): (Option<Res<nvf_play::main_menu::MainMenu>>, Option<Res<nvf_play::script::ScriptState>>),
+    pack: Option<ResMut<nvf_play::coop_companions::GuestSide>>,
 ) {
     let now = real.elapsed_secs_f64();
     let quit = to_menu.read().last().is_some();
@@ -238,6 +239,12 @@ pub(super) fn guest_leaves(
         return;
     }
     if !*asked {
+        // Leaving saves this character before stopping the link. Settle its
+        // pack first, then give the save itself its usual wait.
+        if pack.is_some_and(|mut p| p.wait_for_pack(late)) {
+            return;
+        }
+        *since = now;
         *asked = true;
         // The save is not held up by a menu, a conversation or a script (module notes).
         commands.insert_resource(nvf_play::save::LeaveSave);

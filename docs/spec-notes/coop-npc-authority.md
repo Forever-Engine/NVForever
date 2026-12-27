@@ -13,10 +13,16 @@ gains and losses, splitting large counts across messages. The exchange carries
 only an item and a count. Leave stacks with damage, modifications or other
 unit details with their owner. Wearing an item ends when it moves.
 
-[design] A refusal undoes that set's refused moves once, including after
-close. A new host stream or a departure cancels unsent menu moves. A new
-opening needs a fresh list. The existing messages cannot settle moves already
-sent if the link ends before their answers arrive.
+[design] Keep a page the guest's reliable queue could not take. Retry it
+before sending another page or opening a pack. Never retry an accepted page
+on a timer. Each reply settles one page in order, even after a stall or menu
+close. Wait for a move's answer before sending its reverse. A refusal undoes
+only the refused moves. A dead actor no longer accepts pack requests.
+
+[design] A new host stream or a departure cancels unsent moves. Before the
+guest's leave save, allow sent pages time to get their answers within the
+leave wait. The existing messages cannot settle a sent move if its answer
+never arrives.
 
 ## Residents
 

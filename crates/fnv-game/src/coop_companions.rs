@@ -949,11 +949,20 @@ impl Game<'_> {
 
     // -- the companion's inventory, a guest's menu on the host's items --
 
+    fn coop_pack_check(&self, leader: CharacterId, actor: FormId) -> Result<(), Refusal> {
+        self.coop_leads_within_reach(leader, actor)?;
+        // A delayed wheel request must not trade with a body.
+        if self.is_dead(actor) {
+            return Err(Refusal::OutOfReach);
+        }
+        Ok(())
+    }
+
     /// The items of the companion `actor` that `leader` may see and move now (item, count),
     /// at most [`INVENTORY_MAX`], sorted. The host's world holds them; the guest's menu
     /// shows this list.
     pub fn coop_inventory_list(&mut self, leader: CharacterId, actor: FormId) -> Result<Vec<(FormId, i32)>, Refusal> {
-        self.coop_leads_within_reach(leader, actor)?;
+        self.coop_pack_check(leader, actor)?;
         let mut items: Vec<(FormId, i32)> = self
             .world
             .inventory_mut(actor)
@@ -970,7 +979,7 @@ impl Game<'_> {
     /// holds (a take), an item the game knows (a give: the guest's game took it from its own
     /// items). Returns the moves the host did not do, for the guest to put back.
     pub fn coop_inventory_moves(&mut self, leader: CharacterId, actor: FormId, moves: &[(FormId, u16, bool)]) -> Result<Vec<(FormId, u16, bool)>, Refusal> {
-        self.coop_leads_within_reach(leader, actor)?;
+        self.coop_pack_check(leader, actor)?;
         let held: BTreeMap<FormId, i32> = moves
             .iter()
             .map(|m| m.0)
@@ -1385,6 +1394,8 @@ mod tests {
         assert!(count_only_item(&inv, item));
         inv.add_extra(item, 1, Extra { mods: 1, ..Default::default() });
         assert!(!count_only_item(&inv, item));
+        inv.add_extra(FormId(2), 1, Extra { owner: Some(FormId(3)), ..Default::default() });
+        assert!(!count_only_item(&inv, FormId(2)));
         assert_eq!(judge_moves(BTreeMap::from([(item, i32::MAX)]), &[(item, 1, false)]), [false]);
     }
 
