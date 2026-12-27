@@ -483,11 +483,11 @@ pub(super) fn lies_in(mut coop: ResMut<Coop>, mut ragdolls: ResMut<Ragdolls>, mu
                     let spots = nodes.iter().flatten().map(|b| b.translation).chain(pose.iter().flatten().map(|i| i.translation)).chain([stands]);
                     about.seen(&about.views.frame(), spots.map(Vec3::from_array))
                 };
-                if fall.may_move(body.fell_here, seen, about.looted(r), now) {
-                    let awake = !phys.world.ragdoll_asleep(r);
+                if fall.may_move(body.fell_here || repl.was_laid(r), seen, about.looted(r), now) {
+                    let awake = !lie.at_rest && !phys.world.ragdoll_asleep(r);
                     info!("co-op: {r:08X} lies {:.0} units from where it does on the host: put there {}", own.at.distance(Vec3::from_array(lie.pelvis.at)), if fall.unseen.is_some() { "out of sight" } else { "as it comes into view" });
                     phys.world.set_ragdoll_aside(r);
-                    body.live = false;
+                    body.placed_by_host();
                     repl.lay_whole(&mut ragdolls, r, pose, awake);
                     fall.own.clear();
                     fall.laid = true;

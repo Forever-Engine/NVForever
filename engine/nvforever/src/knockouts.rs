@@ -191,9 +191,9 @@ pub(crate) fn left_up(rig: &ActorRig, globals: &Query<&GlobalTransform>) -> Opti
     left_side_up(&points)
 }
 
-/// A second fall during a guest's roll takes the bones back from the get-up.
+/// A second fall takes the bones back even if this get-up needed no roll.
 fn restart_fall(ko: &KnockedOut, guest: bool) -> bool {
-    guest && matches!(ko.phase, Phase::Align { turn_over: true, .. } | Phase::Rising { roll: Some(_), .. })
+    guest && !matches!(ko.phase, Phase::Down)
 }
 
 /// Only a guest's NPC can have a side frozen by follow_falls. The host and solo
@@ -347,6 +347,7 @@ fn show_knockouts(
                 // However it lay: its next fall does not start in this pose.
                 ragdolls.rest.remove(&r.0);
                 ragdolls.falling.remove(&r.0);
+                ragdolls.from_host.remove(&r.0);
                 let side = getup_side(&rt.game, id, ko.face_up);
                 let clip: Option<Arc<_>> = lo.and_then(|lo| lo.set.getup[side].clone().or_else(|| lo.set.getup[1 - side].clone()));
                 shows.got_up += 1;
@@ -762,12 +763,15 @@ mod side_tests {
     use super::*;
 
     #[test]
-    fn another_knockdown_interrupts_a_guests_roll() {
+    fn another_knockdown_interrupts_a_guests_getup_with_or_without_a_roll() {
         let mut ko = KnockedOut { stood: Transform::IDENTITY, face_up: None, left_up: None, phase: Phase::Down };
         assert!(!restart_fall(&ko, true));
         ko.phase = Phase::Align { lay: (Vec3::ZERO, Vec3::X), clip: crate::ragdoll::tests::clip(), until: 2.0, turn_over: true };
         assert!(restart_fall(&ko, true));
         ko.phase = Phase::Rising { until: 2.0, at: Vec3::ZERO, heading: 0.0, lift: 0.0, length: 2.0, roll: Some((Entity::PLACEHOLDER, Quat::IDENTITY)) };
+        assert!(restart_fall(&ko, true));
+        assert!(!restart_fall(&ko, false));
+        ko.phase = Phase::Rising { until: 2.0, at: Vec3::ZERO, heading: 0.0, lift: 0.0, length: 2.0, roll: None };
         assert!(restart_fall(&ko, true));
         assert!(!restart_fall(&ko, false));
     }

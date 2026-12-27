@@ -109,7 +109,10 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   put down until the host's body moves: the host is not told of a carried body, so each game
   has it in its own place then. A piece shot off on the guest stays where it lies, and a body
   in other pieces than the host's stays as it fell. One drawn dead, or drawn alive for less
-  than a second, is put in the host's pose at once.
+  than a second, can take the host's pose as soon as nobody is looting it.
+- [design] The host's rest already includes the fall and its blow. The guest puts it back
+  asleep without lifting or dropping it to fit local ground. A later hit, grab or scripted
+  move can move it again. A new destination starts its own half second out of view.
 - A death with no blow on the body (a script's, a poison's, a blast's) is told nothing more
   of. A blast strikes no one part of the body, and this engine does not throw somebody the
   blast itself kills, on the host either, so the body drops where it stood in both games. An

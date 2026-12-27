@@ -151,6 +151,7 @@ mod distant_lights;
 mod knockouts;
 mod coop;
 mod emote_play;
+mod end_idles;
 mod puppet_pipboy;
 mod puppet_use;
 mod mate_heads;
@@ -2007,7 +2008,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let mut opened = if stock_benchmark {
         world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &[], n))
     } else if mo2.is_some() {
-        world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &mods, n))
+        let found = fnv_install::plugins::PluginRoots::new(args.data(), &mods);
+        world::open_plugins(&args.plugins, |n| found.path(n))
     } else {
         let layered = fnv_install::plugins::layered_plugin_files(&launcher_layers, mods_dir.is_dir().then_some(mods_dir.as_path()));
         let link_into = mods_dir.is_dir().then_some(mods_dir.as_path());
@@ -2530,7 +2532,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         Some(nav::NavState::without_graph())
     } else {
         let t0 = std::time::Instant::now();
-        let built = match nav::NavState::build(&world, &trips, args.npc_speed, args.npc_ledges, args.show_navmesh, args.follow_npc && (!trips.is_empty() || residents.is_some())) {
+        let built = match nav::NavState::build(&world, Some(&game), &trips, args.npc_speed, args.npc_ledges, args.show_navmesh, args.follow_npc && (!trips.is_empty() || residents.is_some())) {
             Ok(n) => Some(n),
             Err(e) => return fail(e),
         };
