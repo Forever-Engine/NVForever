@@ -83,7 +83,7 @@ const OUT_SECONDS: f32 = 0.4;
 const MARGIN: f32 = 1.15;
 /// How far in front of the placed glass the picture is drawn, game units [design].
 const LIFT: f32 = 0.08;
-/// The canvas's width over the part of it the glass's width shows [design].
+/// How much larger the glass is than the canvas fitted in it, at least, each way [design].
 const PAD: f32 = 1.12;
 /// How far round the glass a player may stand and still have the view go to it: the cosine
 /// of the angle from straight in front. Further round, or behind, the way there would lead
