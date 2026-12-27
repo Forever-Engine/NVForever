@@ -3720,12 +3720,14 @@ pub struct Game<'a> {
     /// The malformed expressions already traced as `MalformedExpression` (by address).
     /// Not part of the saved state.
     malformed_said: std::collections::HashSet<usize>,
-    /// Which unit's calls of an unimplemented function were traced (the unit by its key,
+    /// The calls of `unhandled` by opcode and calling unit, so that a report can say which
+    /// script calls an opcode nothing names (#9938, `crate::script_misses`); a pair is
+    /// traced as `Unhandled` when it is first counted (the unit by its key,
     /// shared with the unit: an `Arc<str>` orders as its text does, and checking a call
     /// against the set copies no text, where a `String` key was one copy per call of such
     /// a function, every frame [observed: 2026-12-12, the script profiler, 244-plugin load
     /// order: scripts average 2.1 ms a frame]).
-    unhandled_seen: BTreeSet<(u16, std::sync::Arc<str>)>,
+    pub unhandled_by: BTreeMap<(u16, std::sync::Arc<str>), u64>,
     arg_unread_seen: BTreeSet<(u16, std::sync::Arc<str>, usize)>,
     stubs_seen: BTreeSet<(u16, std::sync::Arc<str>, String)>,
     pub rng: ChaCha8Rng,
@@ -4833,6 +4835,19 @@ fn canonical_save_event_name(name: &str) -> String {
 }
 
 impl<'a> Game<'a> {
+    pub(crate) fn dynamic_plugin_version(&self, name: &str) -> Option<f64> {
+        // Report `"yUI"` at `140.0` (matching yUI v1.4d [observed: probe
+        // `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
+        // (`yUI=140`) and `docs/spec-notes/ysi-filename.md`; zero yUI/ySI DLL, PDB, or
+        // third-party source consulted]) ONLY when yUI/ySI files (`NVSE\Plugins\yUI.ini`,
+        // `menus\ySI\ySI.ini`, or `menus\ySI\ySI.xml`) are installed in Data, keeping
+        // unmodded vanilla installs at absent (`0` / `-1`) [design].
+        if name.eq_ignore_ascii_case("yUI") && self.yui_installed() {
+            return Some(140.0);
+        }
+        None
+    }
+
     pub fn new(data: &'a GameData, mut world: World<'a>, cfg: GameConfig) -> Game<'a> {
         // GetTimePlayed counts from the first game the process makes (`nvse_jg5`).
         (crate::ext_calls::EXTENDER.mark_launch)();
@@ -5259,7 +5274,7 @@ impl<'a> Game<'a> {
             not_built: BTreeMap::new(),
             malformed_said: Default::default(),
             coverage: None,
-            unhandled_seen: BTreeSet::new(),
+            unhandled_by: BTreeMap::new(),
             arg_unread_seen: BTreeSet::new(),
             stubs_seen: BTreeSet::new(),
             rng: ChaCha8Rng::seed_from_u64(cfg.seed ^ 0x5C21_7000),
@@ -12315,7 +12330,9 @@ impl<'a> Game<'a> {
             }
             None => {
                 *self.unhandled.entry(ctx.opcode).or_default() += 1;
-                if self.unhandled_seen.insert((ctx.opcode, std::sync::Arc::clone(&ctx.unit))) {
+                let calls = self.unhandled_by.entry((ctx.opcode, std::sync::Arc::clone(&ctx.unit))).or_default();
+                *calls += 1;
+                if *calls == 1 {
                     let n = name();
                     tracing::debug!(opcode = ctx.opcode, name = %n, unit = %ctx.unit, "unhandled script function");
                     self.emit(EventKind::Unhandled { opcode: format!("0x{:04X}", ctx.opcode), name: n, unit: ctx.unit.to_string() });
@@ -12361,7 +12378,7 @@ impl<'a> Game<'a> {
     ///
     /// A script calls a stub every frame; the function's name is copied only for a trace
     /// line that is new, and the unit's key goes into the seen-set shared, not copied
-    /// (the note on `unhandled_seen`). The signature text is still built per call, as
+    /// (the note on `unhandled_by`). The signature text is still built per call, as
     /// the seen-set is keyed by it.
     pub fn stub_note(&mut self, ctx: &Ctx, args: &[ArgValue]) {
         let data = self.data;
@@ -13673,16 +13690,7 @@ impl Host for Exec<'_, '_> {
     }
 
     fn dynamic_plugin_version(&self, name: &str) -> Option<f64> {
-        // Report `"yUI"` at `140.0` (matching yUI v1.4d [observed: probe
-        // `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
-        // (`yUI=140`) and `docs/spec-notes/ysi-filename.md`; zero yUI/ySI DLL, PDB, or
-        // third-party source consulted]) ONLY when yUI/ySI files (`NVSE\Plugins\yUI.ini`,
-        // `menus\ySI\ySI.ini`, or `menus\ySI\ySI.xml`) are installed in Data, keeping
-        // unmodded vanilla installs at absent (`0` / `-1`) [design].
-        if name.eq_ignore_ascii_case("yUI") && self.game.yui_installed() {
-            return Some(140.0);
-        }
-        None
+        self.game.dynamic_plugin_version(name)
     }
 
     fn box_callback(&mut self, func: fnv_script::vm::XVal) {
