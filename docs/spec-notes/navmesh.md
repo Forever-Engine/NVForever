@@ -527,15 +527,16 @@ past it by Travel packages; one vertibird, one place and heading, one or two wal
 
 **A place an obstacle closes in is walked towards** (issue #9535) [observed: above; design:
 where it stops, `NavGraph::open_ground_round`, `Ai::plan`]. When there is no way to a
-package's own place, the actor goes to the open ground nearest it that it can reach. That
-ground is looked for from the place outwards over the navmesh's own joins, the cut
-triangles included, to 512 units: ground behind a wall, or on another floor, is not taken.
-Inside the package's radius it has arrived as usual. Outside, it stands there with its
-package not done (`AiEvent::StopsShort`). When an obstacle goes and the place itself can be
-reached, it goes on there, whether it stands or is still on its way. Patrol points, places
-to wait for a talk, the walks of Find, Escort and Use Item At packages are set aside as
-before. **Known difference:** the original's NPC goes out and comes in again; here it
-stands.
+package's own place, the actor goes to the open ground nearest it that it can reach; when
+the place is on the cut ground itself, its path ends at the nearest open ground as before,
+but that is no longer an arrival. The ground of the first case is looked for from the place
+outwards over the navmesh's own joins, the cut triangles included, to 512 units: ground
+behind a wall, or on another floor, is not taken. Inside the package's radius it has arrived
+as usual. Outside, it stands there with its package not done (`AiEvent::StopsShort`). When
+an obstacle goes and the place itself can be reached, it goes on there, whether it stands or
+is still on its way. Patrol points, places to wait for a talk, the walks of Find, Escort and
+Use Item At packages are set aside as before. **Known difference:** the original's NPC goes
+out and comes in again; here it stands.
 
 **Whole it cuts, disabled it does not, enabled again it cuts the same** (issue #9535)
 [observed: the original, base game, 2026-12-26, capture p85b_obstacle_wreck_9535; the same

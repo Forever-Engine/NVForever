@@ -94,15 +94,18 @@ fn an_obstacle_overhead_turns_only_a_large_creature_round() {
 fn an_actor_stops_short_of_a_place_an_obstacle_closes_in_and_goes_on_when_it_opens() {
     let f = fixture();
     let actor = FormId(R_RUN);
-    for standing in [true, false] {
+    // On open ground closed in, or under the obstacle itself; stopped, or still going.
+    for (under, standing) in [(false, true), (false, false), (true, true), (true, false)] {
         let mut s = sim(&f, &[R_RUN]);
         // Two walls across the corner of cell A that MarkA (350, 350) stands in: the
         // corner square stays open ground, joined to nothing.
         s.nav.set_obstacles(vec![Obstacle { reference: M3, space: A, position: [250.0, 250.0, 0.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0, bounds: ([-45.0, -45.0, 0.0], [150.0, 150.0, 90.0]), initially_enabled: false }], |_| false);
-        s.nav.fit_obstacles(Some, |_| Some(vec![([-45.0, -45.0, 0.0], [45.0, 150.0, 90.0]), ([-45.0, -45.0, 0.0], [150.0, 45.0, 90.0])]));
+        s.nav.fit_obstacles(Some, |_| (!under).then(|| vec![([-45.0, -45.0, 0.0], [45.0, 150.0, 90.0]), ([-45.0, -45.0, 0.0], [150.0, 45.0, 90.0])]));
         s.ai.apply_obstacles(&mut s.game, &mut s.nav).expect("it cuts");
         let place = [350.0, 350.0, 0.0];
-        assert!(s.nav.find_path(Place { space: A, pos: START }, Place { space: A, pos: place }, &PathParams::default()).is_err());
+        let to = Place { space: A, pos: place };
+        assert_eq!(s.nav.on_cut_ground(to), under);
+        assert_eq!(s.nav.find_path(Place { space: A, pos: START }, to, &PathParams::default()).is_ok(), under);
         s.run(if standing { 20.0 } else { 0.5 });
         let events = s.events(R_RUN);
         assert!(events.iter().any(|e| matches!(e, AiEvent::Trip { .. })), "{events:?}");

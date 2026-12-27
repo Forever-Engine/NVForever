@@ -100,6 +100,7 @@ fn a_place_an_obstacle_closes_in_has_open_ground_round_it() {
     let away = (round[0].pos[0] - 450.0).hypot(round[0].pos[1] - 450.0);
     assert!((240.0..=300.0).contains(&away), "{round:?}");
     assert!(g.find_path(from, round[0], &p).is_ok());
+    assert!(!g.on_cut_ground(to) && g.on_cut_ground(Place { space: W, pos: [250.0, 450.0, 0.0] }));
     g.sync_obstacles([(BLOCK, false)]);
     assert!(g.open_ground_round(to).is_empty(), "the obstacle is gone");
 }

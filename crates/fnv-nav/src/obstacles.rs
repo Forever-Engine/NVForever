@@ -418,6 +418,29 @@ impl NavGraph {
         self.cut.iter().filter(|&&c| c > 0).count()
     }
 
+    /// Whether a cutting obstacle covers triangle `t`.
+    fn is_cut(&self, t: u32) -> bool {
+        self.cut.get(t as usize).is_some_and(|&c| c > 0)
+    }
+
+    /// Whether triangle `t` is part of the navmesh now, cut or not.
+    fn is_there(&self, t: u32) -> bool {
+        !self.tris[t as usize].has(tri_flags::DELETED) && self.meshes[self.tris[t as usize].mesh as usize].enabled
+    }
+
+    /// The triangle `at` stands on, cut ones included.
+    fn ground_under(&self, at: Place) -> Option<u32> {
+        let [x, y, z] = at.pos;
+        let height = |t: u32| (self.height_on(t, x, y) - z).abs();
+        self.triangles_near(at.space, x, y, 1.0).into_iter().filter(|&t| self.is_there(t) && self.contains_xy(t, x, y) && height(t) <= 64.0).min_by(|&a, &b| height(a).total_cmp(&height(b)))
+    }
+
+    /// Whether `at` stands on ground an obstacle cuts: a path to it ends beside the
+    /// obstacle, not at it ([`crate::path::Path::goal_snap`]).
+    pub fn on_cut_ground(&self, at: Place) -> bool {
+        self.cut_triangles() > 0 && self.ground_under(at).is_some_and(|t| self.is_cut(t))
+    }
+
     /// Where an actor sent to `to` may stop instead when obstacles close the way: the
     /// nearest open ground round them, one place for each walkable area, nearest first
     /// [observed: the original's actors walk towards a place on cut ground and stop short
@@ -427,12 +450,10 @@ impl NavGraph {
     /// own joins, cut triangles included, to [`SNAP_RADIUS`]: ground behind a wall, which
     /// no such join leads to, is not offered. Empty when no obstacle parts `to` from it.
     pub fn open_ground_round(&self, to: Place) -> Vec<Place> {
-        let is_cut = |t: u32| self.cut.get(t as usize).is_some_and(|&c| c > 0);
-        let there = |t: u32| !self.tris[t as usize].has(tri_flags::DELETED) && self.meshes[self.tris[t as usize].mesh as usize].enabled;
-        let [x, y, z] = to.pos;
-        let height = |t: u32| (self.height_on(t, x, y) - z).abs();
-        let under = self.triangles_near(to.space, x, y, 1.0).into_iter().filter(|&t| there(t) && self.contains_xy(t, x, y) && height(t) <= 64.0).min_by(|&a, &b| height(a).total_cmp(&height(b)));
-        let Some(start) = under.or_else(|| self.nearest(to.space, to.pos, SNAP_RADIUS).map(|n| n.0)) else { return Vec::new() };
+        let is_cut = |t: u32| self.is_cut(t);
+        let there = |t: u32| self.is_there(t);
+        let [x, y, _] = to.pos;
+        let Some(start) = self.ground_under(to).or_else(|| self.nearest(to.space, to.pos, SNAP_RADIUS).map(|n| n.0)) else { return Vec::new() };
         let own = (!is_cut(start)).then(|| self.area[start as usize]);
         let mut best: HashMap<u32, (f32, [f32; 3])> = HashMap::new();
         let mut seen = std::collections::HashSet::from([start]);

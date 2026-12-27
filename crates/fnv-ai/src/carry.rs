@@ -1772,7 +1772,7 @@ impl Ai {
             // One stopped short of a place obstacles closed in, or on its way there, goes
             // on when it can reach the place itself (#9535).
             let short: Vec<(FormId, Place, Place)> = self.agents.iter().filter_map(|(id, a)| a.short_of.filter(|s| a.package == Some(s.0)).map(|s| (*id, Place { space: a.walker.space, pos: a.walker.feet }, s.1))).collect();
-            blocked.extend(short.into_iter().filter(|&(id, from, to)| nav.can_reach(from, to, &self.path_params(game, id))).map(|s| s.0));
+            blocked.extend(short.into_iter().filter(|&(id, from, to)| !nav.on_cut_ground(to) && nav.can_reach(from, to, &self.path_params(game, id))).map(|s| s.0));
             blocked.sort();
             blocked.dedup();
         }
@@ -4474,15 +4474,22 @@ impl Ai {
             Some(Goal::Near { place, radius, .. }) if *place == to && patrol_point.is_none() && a.errand.is_none() && a.talk.is_none() => Some(radius.max(arrive)),
             _ => None,
         };
-        if let (Err(PathError::Unreachable { .. }), Some(reach)) = (&planned, own_place) {
-            for stand in nav.open_ground_round(to) {
-                if let Ok((doors, length, round)) = way(a, stand) {
-                    planned = Ok((doors, length, stand, round));
-                    let there = hdist(stand.pos, to.pos) <= reach && (stand.pos[2] - to.pos[2]).abs() <= 256.0;
-                    a.short_of = (!there).then_some((package, to));
-                    break;
+        if let Some(reach) = own_place {
+            let mut end = None;
+            if matches!(planned, Err(PathError::Unreachable { .. })) {
+                for stand in nav.open_ground_round(to) {
+                    if let Ok((doors, length, round)) = way(a, stand) {
+                        planned = Ok((doors, length, stand, round));
+                        end = Some(stand.pos);
+                        break;
+                    }
                 }
+            } else if planned.is_ok() && nav.on_cut_ground(to) {
+                // Under the obstacle itself: the path was led to the open ground beside it.
+                end = nav.nearest(to.space, to.pos, fnv_nav::path::SNAP_RADIUS).map(|n| n.1);
             }
+            let there = |p: [f32; 3]| hdist(p, to.pos) <= reach && (p[2] - to.pos[2]).abs() <= 256.0;
+            a.short_of = end.filter(|&p| !there(p)).map(|_| (package, to));
         }
         match planned {
             Ok((doors, length, end, round)) => {
