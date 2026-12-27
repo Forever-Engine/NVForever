@@ -6,7 +6,7 @@ Spec: #9535; [navmesh.md §4c](../../spec-notes/navmesh.md); `crates/fnv-nav/src
 
 **Partly answered** (2026-12-26, captures p85a_obstacle_cut_9535 and p85b_obstacle_wreck_9535) [observed]: steps 1 and 2, and of step 3 the whole and the disabled one; the results are in navmesh.md §4c. The original cuts less than the object bounds and less than a box round the collision, and walks towards a place on cut ground. Open: the wreck of step 3 (the NPC walked straight past, but the last hit had moved it: log its position before and after), and step 4.
 
-NVForever now: an obstacle that comes and goes cuts the triangles under each solid part of its model with less than 128 units of room under it, never wider than its object bounds [design; for this vertibird its hull, 218 units to each side, which fits the 250 to 300 units people keep]. It cuts while it is enabled, destroyed or not. A package whose place lies on cut ground with no way to it is set aside.
+NVForever now: an obstacle that comes and goes cuts the triangles under each solid part of its model with less than 128 units of room under it, never wider than its object bounds [design; for this vertibird its hull, 218 units to each side, which fits the 250 to 300 units people keep]. It cuts while it is enabled, destroyed or not. A Travel package whose own place an obstacle closes in brings the actor to the nearest open ground within 512 units, where it stands with the package not done until the way opens [design].
 
 In the original, with the vertibird base 0x000AC3AE of FalloutNV.esm (Obstacle flag; bounds 626 units to each side, collision to 408; four destruction stages), placed on open, flat navmesh:
 

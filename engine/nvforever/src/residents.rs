@@ -4647,6 +4647,7 @@ impl Core {
                     e.event,
                     AiEvent::Trip { .. }
                         | AiEvent::Detour { .. }
+                        | AiEvent::StopsShort { .. }
                         | AiEvent::Unreachable { .. }
                         | AiEvent::PutThere { .. }
                         | AiEvent::StartedThere { .. }
@@ -5054,6 +5055,7 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             away.map(|a| format!("{a:.0} units away, ")).unwrap_or_else(|| "in another cell, ".into()),
             doors.len()
         ),
+        AiEvent::StopsShort { package, away } => format!("stops {away:.0} units short of its place ({}): an obstacle closes it in", n(package)),
         AiEvent::Detour { package, straight, length, direct } => format!("goes a long way round ({}): {length:.0} units for {straight:.0} in a straight line; {}", n(package), direct_way(direct.as_ref())),
         AiEvent::RoundTrip { door, target } => format!("went through load door {door} and came straight back while {} stayed here: leaves it out until {} leaves", n(target), n(target)),
         AiEvent::CaughtUp { target, away, stop_at, .. } => format!("has caught up with {}: {away:.0} units away, stops within {stop_at:.0}", n(target)),
