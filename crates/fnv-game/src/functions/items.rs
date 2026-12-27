@@ -4,7 +4,7 @@
 use super::{none, yes, Args, Ctx};
 use crate::game::{event, menus, Game, InstKey};
 use crate::trace::EventKind;
-use fnv_script::vm::Value;
+use fnv_script::vm::{Value, XVal};
 use fnv_sim::forms::ItemKind;
 use fnv_sim::inventory::Extra;
 use fnv_sim::world::EquipLock;
@@ -30,6 +30,74 @@ fn items(g: &Game, item: FormId) -> Vec<FormId> {
 /// AddItemHealthPercent MessageHiddenFlag, RemoveAllItems hideMessages].
 fn hide_flag(a: &Args, i: usize) -> bool {
     a.num_or(i, 0.0) != 0.0
+}
+
+pub(crate) fn handles_source(name: &str) -> bool {
+    name.eq_ignore_ascii_case("DuplicateAllItems")
+}
+
+// Catalogue-unnumbered. FunctionTable::ext_name also maps the measured command
+// (schemas/script/command_opcodes.json) to this same named handler.
+pub(crate) fn call_source(
+    g: &mut Game,
+    ctx: &Ctx,
+    receiver: Option<Value>,
+    name: &str,
+    values: &[XVal],
+) -> Option<Result<XVal, String>> {
+    if !handles_source(name) {
+        return None;
+    }
+    Some((|| {
+        let from = match receiver {
+            Some(value) => value.as_form().map(FormId).ok_or("invalid calling reference")?,
+            None => ctx.self_ref.ok_or("DuplicateAllItems requires a calling reference")?,
+        };
+        let [XVal::Ref(to)] = values else {
+            return Err("DuplicateAllItems expects one target reference".into());
+        };
+        duplicate_all_items(g, from, FormId(*to))?;
+        Ok(XVal::Num(0.0))
+    })())
+}
+
+/// Copy all items to the one named target [documented: GECK wiki DuplicateAllItems].
+/// FNV 1.4.0.525 retained both inventories (docs/spec-notes/ext-showoff.md,
+/// w6d9_33_container_removeall_duplicateall_showoff_and_reset). That probe measures
+/// counts only. Preserve ownership and condition, include quest and non-playable
+/// items, clear worn state and run OnAdd once per base as for RemoveAllItems
+/// [hypothesis]. Keep the existing item identity and save representation [design]:
+/// scripted base cloning and the wiki's FO3 reload bug are not established for FNV.
+pub(super) fn duplicate_all_items(g: &mut Game, from: FormId, to: FormId) -> Result<(), String> {
+    g.settle_actor_sources();
+    // Snapshot before any writes, including when both references are the same.
+    // A planted explosive is reserved for its pending blast (Extra::live) [design].
+    let source = g.world.inventory_mut(from).map_err(|e| e.to_string())?;
+    let stacks: Vec<_> = source.free_iter().collect();
+    let groups: Vec<_> = source.groups().filter(|(_, extra, _)| !extra.live).collect();
+    let target = g.world.inventory_mut(to).map_err(|e| e.to_string())?;
+    for &(item, count) in &stacks {
+        target.count(item).checked_add(count).ok_or("DuplicateAllItems count overflow")?;
+    }
+    if stacks.is_empty() {
+        return Ok(());
+    }
+    if stacks.iter().any(|&(item, _)| g.world.resolve_item(item).is_none()) {
+        return Err("DuplicateAllItems encountered an unresolved item".into());
+    }
+    for (item, mut extra, count) in groups {
+        extra.equipped = false;
+        g.world.add_item_extra(to, item, count, extra).map_err(|e| e.to_string())?;
+    }
+    // Let even a reentrant handler see the complete copy.
+    for &(item, count) in &stacks {
+        g.emit(EventKind::ItemAdded { to, item, count, silent: false });
+    }
+    for (item, _) in stacks {
+        g.item_event(to, item, event::ON_ADD, Some(Value::Ref(to.0)));
+    }
+    mark_item_menu_refresh(g);
+    Ok(())
 }
 
 /// `Container.AddItem item count [silent]`: leveled lists resolve as in Layer 4; OnAdd

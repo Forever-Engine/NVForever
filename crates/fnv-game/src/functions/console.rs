@@ -162,6 +162,7 @@ pub fn registry() -> &'static [(&'static str, ConsoleImpl)] {
         ("PersistentRefCount", persistent_ref_count),
         ("TestRaceSexTerimnal", test_race_sex_terminal),
         ("ClearScreenBlood", clear_screen_blood),
+        ("DuplicateAllItems", duplicate_all_items),
         ("SetDefaultOpen", set_default_open),
         ("ModScale", mod_scale),
         ("SkipAnim", skip_anim),
@@ -1049,6 +1050,14 @@ pub fn has_expression_operator(line: &str) -> bool {
         if c == '"' { quoted = !quoted; }
         !quoted && "+-*/%()<>=&|".contains(c)
     })
+}
+
+fn duplicate_all_items(g: &mut Game, ctx: &ConsoleCtx, args: &[String]) -> Result<Vec<String>, String> {
+    let from = ctx.on.ok_or("DuplicateAllItems requires a calling reference")?;
+    let [target] = args else { return Err("DuplicateAllItems expects one target reference".into()) };
+    let to = form(g, target)?;
+    super::items::duplicate_all_items(g, from, to)?;
+    Ok(Vec::new())
 }
 
 /// `ref.SetDefaultOpen defaultOpen`: set the calling reference's default open state
