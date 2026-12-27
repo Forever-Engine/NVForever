@@ -42,8 +42,8 @@ An actor value is a base value and three pools added to it [documented: ActorVal
   and `.fos` AV2 imports), while `RestoreActorValue` and negative aid/need deltas drain
   `av_damage` first and only reduce a non-zero `base` toward `0` once `av_damage` is
   empty so older pre-fix saves still drain cleanly [design].
-- `DamageActorValue` on Health at 0 or less kills, or knocks out an essential actor
-  [hypothesis: unconscious.md §2.2].
+- `DamageActorValue` that leaves less than 1 Health kills [observed: p73b, p73c, #10011],
+  or knocks out an essential actor [hypothesis: unconscious.md §2.2].
 - NVForever keeps the base override, the permanent modifier, the temporary modifier and
   the damage. Active effects (aid items, spells cast or added) feed the temporary pool and
   the damage as aid-items.md §3 says; worn enchantments do not yet (the Pip-Boy adds them
