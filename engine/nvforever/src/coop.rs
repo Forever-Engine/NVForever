@@ -184,6 +184,7 @@ mod areas;
 mod arm;
 mod drink;
 pub(crate) mod checks;
+mod codemod_revive;
 mod codemod_sync;
 mod far_combat;
 mod sneak;
@@ -200,6 +201,7 @@ mod stealth;
 mod story;
 mod syncing;
 mod tables;
+mod casino_tables;
 mod matches;
 pub(crate) mod voice;
 mod traps;
@@ -634,6 +636,8 @@ pub(crate) struct Coop {
     story: story::Shared,
     /// Code Mods 0.3 Pillar 1 (`coop-net`) sync state (`codemod_sync`).
     codemod: codemod_sync::CodemodSync,
+    /// What a revive tells the code mods (`codemod_revive`).
+    revive_news: codemod_revive::ReviveNews,
 }
 
 impl Coop {
@@ -753,6 +757,7 @@ impl Coop {
             progress: Default::default(),
             story: Default::default(),
             codemod: Default::default(),
+            revive_news: Default::default(),
         }
     }
 }
@@ -783,6 +788,10 @@ impl Coop {
 /// opened by [`lobby`] earlier in the frame runs the systems after it in that same frame.
 fn coop_runs(coop: Res<Coop>) -> bool {
     coop.runs()
+}
+
+fn add_story_offer(app: &mut App) {
+    app.add_systems(Update, scene::story_offer.after(downed).run_if(coop_runs));
 }
 
 impl Plugin for CoopPlugin {
@@ -906,6 +915,7 @@ impl Plugin for CoopPlugin {
             // Like send_uses, consume pickup notices outside a lobby too, so the first
             // shared frame cannot claim an item picked up in single player.
             .add_systems(Update, loot::tick.after(replication::replicate).before(follow_looks))
+            .add_systems(Update, late_throws.after(follow_npcs).run_if(coop_runs))
             .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
             .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
             .add_systems(Update, ((acts::reactions_out, acts::kills_out).before(replication::replicate).after(share_npcs), (acts::own_shoves, acts::kill_shoves).chain().after(replication::replicate), acts::reactions_in.after(replication::replicate), acts::remote_limps.after(take_events)).run_if(coop_runs))
@@ -934,7 +944,8 @@ impl Plugin for CoopPlugin {
             // `progress` always: it empties `nvf_play::coop_progress`'s outbox and keeps its
             // role current, in single player too. `codemod_sync::pump` always: it dispatches
             // the code mods' local events in single player too.
-            .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), codemod_sync::pump).chain().after(take_events));
+            .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), codemod_sync::pump, codemod_revive::pump).chain().after(take_events));
+        add_story_offer(app);
         error_dialog::add(app);
     }
 }
@@ -1265,6 +1276,9 @@ impl Coop {
                 info!("co-op: {host} is loading a save: waiting for the host's new run");
                 self.host_lost = true;
                 self.host_restarting = true;
+                // The old run's destination cannot be used in the new world.
+                self.scene.clear_story();
+                self.repl.summon = None;
                 Some(trf("{host} is loading a save: waiting for their game", &[("host", &host)]))
             }
             Event::HostLost => {
@@ -1560,6 +1574,8 @@ impl Coop {
     }
 
     fn stop_joining(&mut self) {
+        self.scene.clear_story();
+        self.repl.summon = None;
         self.joined_code = None;
         self.going_back = None;
         self.carried = None;
@@ -2790,6 +2806,30 @@ fn relayed_hit(h: &HitView) -> RelayedHit {
     }
 }
 
+/// Who hit a guest's player, as the host tells it: a player by its puppet's reference
+/// (the host's own is [`PUPPET_REF`], a guest's stand-in, `player`, that + its id; as
+/// [`lines_out`] names them), for a player's number in this world is another's, or
+/// nobody's, in a guest's. Anyone else by its reference, 0 for nobody.
+fn attacker_out(by: Option<FormId>, player: impl Fn(FormId) -> Option<u8>) -> u32 {
+    match by {
+        None => 0,
+        Some(FormId::PLAYER_REF) => PUPPET_REF,
+        Some(r) => player(r).map_or(r.0, |id| PUPPET_REF + id as u32),
+    }
+}
+
+/// The host's hit on this player (`me`), to apply here: `by` as [`attacker_out`] told it,
+/// with this player's own puppet reference for itself. A host from before it names its own
+/// player `PLAYER_REF`, and never this one so.
+fn hit_on_me(by: u32, hit: &HitView, me: Option<u8>) -> RemoteHit {
+    let by = match FormId(by) {
+        FormId::PLAYER_REF => FormId(PUPPET_REF),
+        r if me.is_some_and(|m| r.0 == PUPPET_REF + m as u32) => FormId::PLAYER_REF,
+        r => r,
+    };
+    RemoteHit { from_guest: false, by, hit: RelayedHit { target: FormId::PLAYER_REF, ..relayed_hit(hit) } }
+}
+
 /// A guest's hit as the host applies it: the limb takes no more than `cap` (the guest's
 /// number is taken only so far; `checks::limb_cap`). Condition points are not a share of
 /// the damage.
@@ -2885,6 +2925,14 @@ pub(super) fn note_bad(coop: &mut Coop) {
     }
 }
 
+fn forget_throw(id: u8, host: bool, social: &mut nvf_play::coop_social::Social, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
+    use nvf_play::{coop_social::wire::Msg, coop_tables::game};
+    let old = |from, kind, blob: &[u8]| from == id && kind == game::SOCIAL && matches!(Msg::decode(blob), Some(Msg::Thrown { .. }));
+    social.throws.remove(&id);
+    tables.actions_in.retain(|a| !old(a.0, a.2, &a.3));
+    inbox.retain(|(from, item)| !nvf_coop::action::Action::decode(item).is_some_and(|a| old(if host { *from } else { a.from }, a.game, &a.blob)));
+}
+
 /// What the link heard: who joined, left, came back; the others' states and looks; the
 /// host's world for a guest, and a guest's acts in it for the host, checked first.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -2900,6 +2948,7 @@ fn take_events(
     (mut opened, mut locked_out): (MessageReader<LockOpened>, MessageReader<nvf_play::terminal::TerminalLockedOut>),
     (solo, mut knock, creator, player): (Option<Res<nvf_play::save::SoloBase>>, Option<ResMut<crate::player_knockdown::PlayerKnockdown>>, Option<Res<nvf_play::creator::CreatorData>>, Option<Res<Player>>),
     loc: Option<Res<Location>>,
+    (mut social, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
 ) {
     let now = time.elapsed_secs();
     let coop = &mut *coop;
@@ -2931,6 +2980,11 @@ fn take_events(
     let mut notes = Vec::new();
     let mut refusal: Option<nvf_coop::join_error::JoinError> = None;
     for e in link.events() {
+        if let Event::Left(id) | Event::Restarted { id } = &e {
+            if let (Some(s), Some(t)) = (social.as_deref_mut(), tables.as_deref_mut()) {
+                forget_throw(*id, is_host, s, t, &mut coop.actions_in);
+            }
+        }
         if let Some(id) = guest_started_over(&e, is_host) {
             forget_player(&coop.social_open, id);
         }
@@ -3182,9 +3236,9 @@ fn take_events(
             }
             // One of the host's actors hit this player there.
             Event::Hit { by, hit, .. } => {
-                let h = relayed_hit(&hit);
-                info!("co-op: {} hit this player for {:.1} in the host's world", if by == 0 { "something".to_string() } else { FormId(by).to_string() }, h.dealt);
-                remote_hits.write(RemoteHit { from_guest: false, by: FormId(by), hit: RelayedHit { target: FormId::PLAYER_REF, ..h } });
+                let h = hit_on_me(by, &hit, coop.link.as_ref().and_then(|l| l.id()));
+                info!("co-op: {} hit this player for {:.1} in the host's world", if by == 0 { "something".to_string() } else { h.by.to_string() }, h.hit.dealt);
+                remote_hits.write(h);
             }
             // A guest's revive of another guest, on the host: checked against the
             // target's actor here (down, the reviver at its body), then passed on to it.
@@ -3251,6 +3305,8 @@ fn take_events(
                     coop.downed_at = None;
                     let name = label(by, &coop.peers.get(&by).map_or(String::new(), |p| p.name.clone()));
                     coop.revived_by = Some(name.clone());
+                    // The code mods hear of it (`codemod_revive`, #9740).
+                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase2c::CoopReviveEvent::Revived { by_peer: u32::from(by) });
                     notes.push(trf("{name} revived you", &[("name", &name)]));
                 }
             }
@@ -3266,8 +3322,13 @@ fn take_events(
                 } else if me == Some(by) {
                     match sim.as_deref_mut() {
                         Some(sim) => {
+                            let item = coop.reviving.waiting_item(target);
                             if let Some(n) = coop.reviving.answered(&mut sim.world, target, answer) {
                                 notes.push(n);
+                                // It took: the code mods hear what was used (#9740).
+                                if let Some(item) = item.filter(|_| answer == net::revive_answer::UP) {
+                                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase2c::CoopReviveEvent::ReviveGiven { target_peer: u32::from(target), item: item.0 });
+                                }
                             }
                         }
                         None => info!("co-op: player {}'s answer to this player's revive came with no world to use the item from", target + 1),
@@ -3372,6 +3433,7 @@ fn take_events(
                 }
             }
             Event::Scene(v) => coop.scene.heard = Some((v, now)),
+            Event::StoryWait(waiting) => coop.scene.waiting = waiting.map(|w| (w, now)),
             // What the host's actors know of this guest (`sneak`).
             Event::Sneak(v) => coop.sneak.heard = Some((v, now)),
             Event::Clock(c) => {
@@ -3623,7 +3685,7 @@ fn draw(
         }
         let reference = p.reference(id);
         let base = PLAYER_BASE;
-        let who = Who { reference, base, creature: false, scale: 1.0, strafe: true, air: newest.has(flag::AIR), jumped: false, at_once: false };
+        let who = Who { reference, base, creature: false, scale: 1.0, strafe: true, air: newest.has(flag::AIR), jumped: false, at_once: false, lying: false };
         let sim_world = sim.as_deref().map(|s| &s.world);
         if moving != p.was_moving {
             p.was_moving = moving;
@@ -3772,6 +3834,8 @@ fn stand_ins(
             rt.game.coop_player_perks.remove(&r);
             rt.game.coop_player_vars.retain(|(_, p), _| *p != r);
             rt.game.coop_trigger_spent.retain(|(_, p)| *p != r);
+            // Who had detected it: it may come back under the same number, not seen yet.
+            rt.game.forget_guest_detection(r);
             rt.game.extra.remove(&r);
             info!("co-op: {r}, a player's actor, is gone");
         }
@@ -3820,7 +3884,8 @@ fn stand_ins(
                 continue;
             }
             info!("co-op: {} hit player {} for {:.1}", by.map_or("something".to_string(), |b| b.to_string()), id + 1, h.dealt);
-            link.send_hit_to(id, by.map_or(0, |b| b.0), hit_view(&h));
+            let attacker = attacker_out(by, |r| coop.peers.iter().find(|(_, p)| p.actor == Some(r)).map(|(&id, _)| id));
+            link.send_hit_to(id, attacker, hit_view(&h));
         }
     }
     let Some(loc) = loc.filter(|_| !at_main_menu(main_menu.as_deref())) else { return };
@@ -3885,7 +3950,7 @@ fn stand_ins(
             s.rot = [0.0, 0.0, yaw];
             s.cell = own_cell.or(cell);
         }
-        let (live, hittable) = stand_in_presence(place == here || own_cell.is_some(), p.lost, newest.has(flag::DOWN), newest.loading());
+        let (live, hittable, sneaking) = stand_in_flags(newest, place == here || own_cell.is_some(), p.lost);
         let was = sim.world.is_enabled(r).unwrap_or(true);
         let _ = sim.world.set_enabled(r, live);
         // Enabled again (back in touch, or back in this world): a body of it spawned while it
@@ -3906,7 +3971,7 @@ fn stand_ins(
         }
         let x = rt.game.extra.entry(r).or_default();
         x.ai_off = true;
-        x.force_sneak = newest.has(flag::SNEAKING);
+        x.force_sneak = sneaking;
         // What it wears, for its own disguises (`fnv_game::coop_standing`).
         let worn: Vec<FormId> = newest.worn().iter().map(|&w| FormId(w)).collect();
         if rt.game.coop_standing.worn.get(&r) != Some(&worn) {
@@ -3959,6 +4024,22 @@ fn stand_in_presence(in_world: bool, lost: bool, down: bool, loading: bool) -> (
     (live, live && !down)
 }
 
+/// Derive stance from the same presence decision that enables the stand-in.
+fn stand_in_flags(state: PlayerState, in_world: bool, lost: bool) -> (bool, bool, bool) {
+    let (live, hittable) = stand_in_presence(in_world, lost, state.has(flag::DOWN), state.loading());
+    (live, hittable, live && state.has(flag::SNEAKING))
+}
+
+/// The stance to send for a guest-led companion without a body drawn on the host.
+fn undrawn_companion_sneak_flag(game: Option<&fnv_game::game::Game<'_>>, reference: u32) -> u8 {
+    let actor = FormId(reference);
+    if game.is_some_and(|g| g.coop_led(actor) && g.sneaks(actor)) {
+        npc_flag::SNEAKING
+    } else {
+        0
+    }
+}
+
 /// A host's NPCs as it draws them, for the guests (module notes).
 #[allow(clippy::type_complexity)]
 fn share_npcs(
@@ -3974,6 +4055,7 @@ fn share_npcs(
     let Some(link) = coop.link.as_ref().filter(|l| l.is_host()) else {
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             rt.game.party.undrawn.clear();
+            rt.game.take_throws(false);
         }
         attacks.clear();
         coop.npc_begun.clear();
@@ -4005,6 +4087,7 @@ fn share_npcs(
         coop.repl.host_vitals.clear();
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             rt.game.party.undrawn.clear();
+            rt.game.take_throws(false);
         }
         return;
     }
@@ -4012,6 +4095,16 @@ fn share_npcs(
     // it is first posed, `act`): a guest's own stand-in, sent as an NPC, stood frozen where
     // it was first drawn.
     let players: HashSet<u32> = coop.peers.values().filter_map(|p| p.actor).map(|r| r.0).collect();
+    // Whom a knockdown threw, and how: each guest's copy falls by itself. A player's body is
+    // its own game's.
+    if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        for (r, v) in rt.game.take_throws(true) {
+            if !players.contains(&r.0) {
+                let act = coop.npc_attacks.entry(r.0).or_default().thrown(r.0, v);
+                coop.repl.npc_acts.push(act);
+            }
+        }
+    }
     // The residents the host's AI moves, drawn or not, worked out once for all below.
     let began = std::time::Instant::now();
     let mut simulated = match (residents.as_deref(), world.as_deref()) {
@@ -4190,14 +4283,15 @@ fn share_npcs(
     }
     // Where the host's AI has residents without a visual pose, including in newly
     // loaded cells before their bodies have spawned.
+    let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     {
         let drawn: HashSet<u32> = npcs.iter().map(|n| n.reference).collect();
         let undrawn = simulated.into_iter().filter(|u| !drawn.contains(&u.0));
-        let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
         for (r, base, space, feet, heading, walking) in undrawn {
             let dead = game.is_some_and(|g| g.is_dead(FormId(r)));
             let level = actor_world.as_deref().map_or(fnv_sim::zones::LevelAt::plain(0), |w| w.level(r));
             let mut flags = if walking { npc_flag::MOVING } else { 0 };
+            flags |= undrawn_companion_sneak_flag(game, r);
             flags |= if dead { npc_flag::DEAD } else { 0 };
             flags |= if knocked(r) { npc_flag::KNOCKED } else { 0 };
             flags |= if fighters.weapon(r).is_some() && fighters.pitch(r).is_some() { npc_flag::AIMING } else { 0 };
@@ -4254,16 +4348,17 @@ fn share_npcs(
     if let Some(res) = residents.as_deref() {
         for (&r, _) in coop.sent_npcs.iter().filter(|(r, _)| !sending.contains(r)) {
             let Some((space, feet, heading)) = res.walker_of(r) else { continue };
-            let dead = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(FormId(r)));
+            let dead = game.is_some_and(|g| g.is_dead(FormId(r)));
             let level = actor_world.as_deref().map_or(fnv_sim::zones::LevelAt::plain(0), |w| w.level(r));
             // Its furniture as its AI has it, as for the undrawn above.
             let furniture = res.furniture_of(r).filter(|_| !dead);
+            let flags = if dead { npc_flag::DEAD } else if furniture.is_some() { npc_flag::SEATED } else { 0 };
             npcs.push(NpcState {
                 reference: r,
                 feet,
                 heading,
                 pitch: 0.0,
-                flags: if dead { npc_flag::DEAD } else if furniture.is_some() { npc_flag::SEATED } else { 0 },
+                flags: flags | undrawn_companion_sneak_flag(game, r),
                 weapon: 0,
                 attacks: coop.npc_attacks.get(&r).map_or(0, |n| n.attacks as u8),
                 blocks: 0,
@@ -4551,7 +4646,8 @@ fn follow_npcs(
     }
     if let Some(sim) = sim.as_deref_mut() {
         let after = settled.map_or(f32::MIN, |since| since + HOST_SETTLE);
-        for r in place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled, after, now) {
+        let has_walker = |id| residents.as_deref().is_some_and(|res| res.walker_of(id).is_some());
+        for r in place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled, after, now, has_walker) {
             coop.hidden.remove(&r);
             coop.unheard.remove(&r.0);
         }
@@ -4804,12 +4900,38 @@ fn follow_npcs(
     }
     // Knockdowns: lying here while the host's lies, getting up when the host's does
     // ([`follow_knockdowns`]).
-    for (id, down) in follow_knockdowns(g, &coop.npcs) {
+    let knocked = follow_knockdowns(g, &coop.npcs);
+    acts::throw_fallen(g, &mut coop.npcs, &knocked, now);
+    for (id, down) in knocked {
         if down {
             info!("co-op: {} is knocked down in the host's world: down here too", g.data.name(id));
         } else {
             info!("co-op: {} is up in the host's world: gets up here too", g.data.name(id));
         }
+    }
+}
+
+/// The host's knockdowns whose throw reached this guest after its copy began to fall
+/// ([`acts::throw_lying`]). Apart from [`follow_npcs`], which gives the others theirs.
+fn late_throws(time: Res<Time>, mut coop: ResMut<Coop>, mut script: Option<ResMut<nvf_play::script::ScriptState>>, mut phys: Option<ResMut<nvf_play::phys::PhysState>>, mut corpses: Query<(&RefVisual, &mut crate::ragdoll::Corpse)>) {
+    if !coop.npcs.values().any(|t| t.acts.throw_waits()) {
+        return;
+    }
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    let thrown = acts::throw_lying(&mut rt.game, &mut coop.npcs, time.elapsed_secs(), |r, v| {
+        let Some((_, mut body)) = corpses.iter_mut().find(|(b, _)| b.0 == r) else { return false };
+        match v {
+            None => true,
+            Some(v) if body.live => phys.as_deref_mut().is_some_and(|p| p.world.launch_ragdoll(r, v)),
+            Some(v) => {
+                body.velocity = v;
+                true
+            }
+        }
+    });
+    for (id, v, whole) in thrown {
+        let how = if whole { "thrown" } else { "pushed again" };
+        info!("knockout: {:08X} {how} at ({:.0}, {:.0}, {:.0}) units/s (told after the fall)", id.0, v[0], v[1], v[2]);
     }
 }
 
@@ -5230,7 +5352,15 @@ fn feet_placed(feet: [f32; 3]) -> bool {
 /// there are forgotten only after [`NPC_FORGET`]). Actors the host's scripts made (`FF`
 /// references) are this game's own numbers here: left alone. One dead in this game but
 /// alive in the host's stands up again (`Game::resurrect`). Returns those it enabled.
-fn place_like_host<'a>(world: &mut fnv_sim::World<'a>, g: &mut fnv_game::Game<'a>, npcs: &HashMap<u32, NpcTrack>, host_disabled: &HashSet<u32>, after: f32, now: f32) -> Vec<FormId> {
+fn place_like_host<'a>(
+    world: &mut fnv_sim::World<'a>,
+    g: &mut fnv_game::Game<'a>,
+    npcs: &HashMap<u32, NpcTrack>,
+    host_disabled: &HashSet<u32>,
+    after: f32,
+    now: f32,
+    has_walker: impl Fn(u32) -> bool,
+) -> Vec<FormId> {
     let mut enabled = Vec::new();
     let Some(cell) = world.peek(FormId::PLAYER_REF).and_then(|s| s.cell) else { return enabled };
     let player_space = world.placed.world_of(cell);
@@ -5285,8 +5415,8 @@ fn place_like_host<'a>(world: &mut fnv_sim::World<'a>, g: &mut fnv_game::Game<'a
         // the street and taken in again 120 times a second while the guest stood outside
         // [observed: buckallobill, in game, FNV 1.4.0.525].
         let my_space = player_space.map_or(cell.0, |w| w.0);
-        let target = if s.space == 0 || s.space == my_space {
-            world.placed.exterior_cell_at(cell, s.feet).unwrap_or(cell)
+        let host_cell = if s.space == 0 || s.space == my_space {
+            world.placed.exterior_cell_at(cell, s.feet)
         } else if world.placed.world_grid.contains_key(&FormId(s.space)) {
             if enable {
                 let _ = world.set_enabled(id, true);
@@ -5295,10 +5425,16 @@ fn place_like_host<'a>(world: &mut fnv_sim::World<'a>, g: &mut fnv_game::Game<'a
             }
             continue;
         } else {
-            FormId(s.space)
+            Some(FormId(s.space))
         };
-        // Elsewhere: another interior, or another worldspace, than where it belongs.
-        let elsewhere = st_cell.is_none_or(|c| c != target && ((s.space != 0 && s.space != my_space) || player_space.is_none() || world.placed.world_of(c) != player_space));
+        let target = host_cell.unwrap_or(cell);
+        // [design] Within this worldspace, bring in only actors without a walker and
+        // only at a mapped, loaded destination. A walker's delayed pose can still put
+        // it back outside the loaded cells for several frames after the crossing.
+        let from_afar = |c: FormId| {
+            !g.loaded_cells.contains(&c) && host_cell.is_some_and(|to| g.loaded_cells.contains(&to)) && !has_walker(r)
+        };
+        let elsewhere = st_cell.is_none_or(|c| c != target && ((s.space != 0 && s.space != my_space) || player_space.is_none() || world.placed.world_of(c) != player_space || from_afar(c)));
         if elsewhere {
             let to = target;
             if let Ok(st) = world.get(id) {
@@ -5643,6 +5779,9 @@ fn downed(
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
     (target, mut screen, kit, mut downed_players): (Res<nvf_play::activate::Target>, ResMut<nvf_play::coop_downed::DownedScreen>, Option<Res<nvf_play::coop_mates::ReviveKit>>, Option<ResMut<nvf_play::coop_downed::DownedPlayers>>),
     lobby: Option<Res<nvf_play::lobby_settings::LobbySettings>>,
+    mut social: Option<ResMut<nvf_play::coop_social::Social>>,
+    mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
+    mut corpses: Query<&mut crate::ragdoll::Corpse>,
 ) {
     let coop = &mut *coop;
     let in_coop = coop.link.is_some();
@@ -5682,6 +5821,17 @@ fn downed(
     // The host's lobby row counts for every player (a guest reads the host's value).
     let wait = lobby.as_deref().map_or(RESPAWN_AFTER, |l| l.number("respawn-wait") as f32);
     downed_body(coop, &mut rt.game, sim, &player, &loc, &input, (&target, kit.as_deref().unwrap_or(&no_kit)), &mut corner, &mut travel, &mut hits, &mut shown, (now, wait));
+    if let Some(social) = social.as_deref_mut().filter(|s| !s.throws.is_empty()) {
+        throw_peers(&coop.peers, &mut rt.game, &mut social.throws, now, |root, r, v| {
+            let Some(e) = root else { return false };
+            let Ok(mut body) = corpses.get_mut(e) else { return false };
+            if !body.live {
+                body.velocity = v;
+                return true;
+            }
+            phys.as_deref_mut().is_some_and(|p| p.world.launch_ragdoll(r, v))
+        });
+    }
     if screen.0 != shown {
         screen.0 = shown;
     }
@@ -5690,13 +5840,38 @@ fn downed(
     // no other player up near enough to revive it.
     if let Some(d) = downed_players.as_deref_mut() {
         let me_down = rt.game.is_dead(FormId::PLAYER_REF);
-        let everyone = me_down && coop.peers.values().all(|p| p.down || p.lost);
+        // With no other player there is no co-op wipe: a host alone in its lobby does not
+        // go back to a shared save.
+        let everyone = nvf_play::coop_progress::everyone_down(me_down, coop.peers.values().map(|p| (p.down, p.lost)));
         let alone = me_down && coop.alone_down;
         if d.everyone != everyone || d.alone != alone {
             d.everyone = everyone;
             d.alone = alone;
         }
     }
+}
+
+/// Throw the bodies of the players thrown in their own games (a duel's loser,
+/// `coop_social::Social::throws`) with the velocity told, once they lie here. The throw and
+/// the lying state (`flag::LYING`) travel apart and come in either order: a throw waits for
+/// the fall and never causes one, and `fallen` (its root, reference and velocity) throws a
+/// body that fell already; before that the knockdown's shove does, as an NPC's. A throw for
+/// a player down, being revived or getting up is dropped.
+fn throw_peers(peers: &BTreeMap<u8, Peer>, g: &mut fnv_game::Game, throws: &mut BTreeMap<u8, (f32, [f32; 3])>, now: f32, mut fallen: impl FnMut(Option<Entity>, u32, [f32; 3]) -> bool) {
+    throws.retain(|id, (_, v)| {
+        let Some(p) = peers.get(id) else { return false };
+        if p.down || p.rising.is_some() || p.lost || (!p.knocked && now < p.getup_until) {
+            return false;
+        }
+        let r = p.reference(*id);
+        let Some(k) = g.extra.get_mut(&FormId(r)).and_then(|e| e.knocked_out.as_mut()).filter(|k| p.knocked && k.lying()) else { return true };
+        let late = fallen(p.root, r, *v);
+        if !late {
+            k.shove = Some(*v);
+        }
+        info!("co-op: {} is thrown at ({:.0}, {:.0}, {:.0}) units/s here too{}", label(*id, &p.name), v[0], v[1], v[2], if late { ", its body fallen already" } else { "" });
+        false
+    });
 }
 
 /// Whether the Activate press respawns a downed player now: not on the frame they went down
@@ -6370,6 +6545,33 @@ mod tests {
     }
 
     #[test]
+    fn story_offer_skips_solo_but_cleans_up_after_a_lobby() {
+        use nvf_play::coop_social::Social;
+        let mut app = App::new();
+        app.insert_resource(Coop::new(String::new())).init_resource::<Time>().init_resource::<Social>();
+        add_story_offer(&mut app);
+        // A pending input makes it observable whether the system ran.
+        app.world_mut().resource_mut::<Social>().story_accepted = true;
+        app.update();
+        assert_eq!(app.world().resource::<Social>().story_accepted, !replication::solo_perf());
+        app.world_mut().resource_mut::<Coop>().session_seen = true;
+        app.world_mut().resource_mut::<Social>().story = Some(String::new());
+        app.update();
+        assert!(app.world().resource::<Social>().story.is_none());
+        assert!(!app.world().resource::<Social>().story_accepted);
+    }
+
+    #[test]
+    fn leaving_drops_a_wait_and_a_summon_before_another_join() {
+        let mut guest = Coop::new(String::new());
+        guest.scene.waiting = Some(((7, vec![1]), 0.0));
+        guest.repl.summon = Some((7, 0, [0.0; 3], 0.0));
+        guest.stop_joining();
+        assert!(guest.scene.waiting.is_none());
+        assert!(guest.repl.summon.is_none());
+    }
+
+    #[test]
     fn solo_plugin_leaves_coop_idle_until_a_lobby_is_requested() {
         let mut app = App::new();
         app.add_plugins(CoopPlugin(Config { host: None, join: None, name: "Solo".into() }));
@@ -6432,7 +6634,10 @@ mod tests {
         let mut g = Coop::new("Guest".into());
         g.peers.entry(0).or_default().name = "Courier".into();
         g.host_place = Some((Place::Exterior(0x3C), 5.0));
+        g.scene.waiting = Some(((7, vec![1]), 0.0));
+        g.repl.summon = Some((7, 0, [0.0; 3], 0.0));
         let told = g.host_event(&Event::HostRestarting).expect("a note");
+        assert!(g.scene.waiting.is_none() && g.repl.summon.is_none());
         assert!(told.contains("Courier") && told.contains("loading a save"), "{told}");
         assert!(g.host_lost && g.host_restarting && !g.ended);
         assert_eq!(g.host_event(&Event::HostLost), None, "said once");
@@ -7398,6 +7603,25 @@ mod tests {
         g.knockout(FormId(r)).is_some_and(|k| k.lying())
     }
 
+    /// #7405: the host's knock-down reaches the guest before the guest's own mod holds that
+    /// NPC. Once the host's is up and the mod lets go, the guest's copy is up too.
+    #[test]
+    fn a_mods_hold_on_a_guest_does_not_bring_the_hosts_knock_down_back() {
+        let mut g = bare_game();
+        let at = [5954.0, 6523.0, 13980.0];
+        let mut t = NpcTrack::default();
+        t.heard(0.0, ede_state(at, npc_flag::KNOCKED));
+        let mut npcs = HashMap::from([(EDE, t)]);
+        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), true)]);
+        g.set_codemod_hold(FormId(EDE), true);
+        npcs.get_mut(&EDE).unwrap().heard(0.1, ede_state(at, 0));
+        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), false)]);
+        g.finish_getting_up(FormId(EDE));
+        assert!(g.is_out_cold(FormId(EDE)), "the guest's mod still holds it");
+        g.set_codemod_hold(FormId(EDE), false);
+        assert!(!g.is_out_cold(FormId(EDE)), "and lets it go for good");
+    }
+
     /// #6094: a guest's shot knocks the host's ED-E down on the host, so it lies on the
     /// guest's screen too; once the host's ED-E is up again, the guest's gets up, also
     /// when the guest no longer remembers having knocked it down (the host's states
@@ -7441,6 +7665,62 @@ mod tests {
         assert!(follow_knockdowns(&mut g, &npcs).is_empty());
     }
 
+    #[test]
+    fn a_new_occupant_does_not_inherit_a_duel_throw() {
+        use nvf_play::{coop_social::wire::Msg, coop_tables::game};
+        let mut social = nvf_play::coop_social::Social::default();
+        let mut tables = nvf_play::coop_tables::Tables::default();
+        let mut inbox = Vec::new();
+        for id in [1, 2] {
+            social.throws.insert(id, (0.0, [10.0; 3]));
+            let blob = Msg::Thrown { nonce: 7, velocity: [10; 3] }.encode();
+            tables.actions_in.push((id, 0, game::SOCIAL, blob.clone()));
+            let a = nvf_coop::action::Action { game: game::SOCIAL, from: id, table: 0, blob };
+            inbox.push((0, a.encode().unwrap()));
+        }
+        forget_throw(1, false, &mut social, &mut tables, &mut inbox);
+        assert_eq!(social.throws.keys().copied().collect::<Vec<_>>(), vec![2]);
+        assert_eq!(tables.actions_in.len(), 1);
+        assert_eq!(tables.actions_in[0].0, 2);
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(nvf_coop::action::Action::decode(&inbox[0].1).unwrap().from, 2);
+    }
+
+    /// A duel's loser is thrown in the others' games with the velocity its own told,
+    /// whichever of the throw and the lying state comes first; the throw alone knocks
+    /// nobody down, and one told once it gets up is dropped (#5983).
+    #[test]
+    fn a_players_throw_reaches_its_body_here_once_it_lies() {
+        const V: [f32; 3] = [-226.0, 226.0, 180.0];
+        let told = || BTreeMap::from([(1u8, (0.0, V))]);
+        let mut g = bare_game();
+        let mut peers = BTreeMap::from([(1u8, Peer::default())]);
+        let r = FormId(peers[&1].reference(1));
+        let mut throws = told();
+        throw_peers(&peers, &mut g, &mut throws, 1.0, |_, _, _| panic!("not lying"));
+        assert!(throws.len() == 1 && g.knockout(r).is_none(), "it waits for the fall");
+        let lie = |g: &mut fnv_game::Game| g.extra.entry(r).or_default().knocked_out = Some(fnv_game::unconscious::KnockOut { cause: fnv_game::unconscious::Cause::KnockedDown, at: 0.0, facing_up: None, left_up: None, held: false, rising: None, pushed: false, shove: None });
+        lie(&mut g);
+        peers.get_mut(&1).unwrap().knocked = true;
+        throw_peers(&peers, &mut g, &mut throws, 1.0, |_, _, _| false);
+        assert!(throws.is_empty());
+        assert_eq!(g.take_shove(r), Some(V), "the fall takes it");
+        // Told after its body fell: that body is thrown, and no second shove waits.
+        let (mut throws, mut seen) = (told(), None);
+        throw_peers(&peers, &mut g, &mut throws, 1.0, |_, id, v| {
+            seen = Some((id, v));
+            true
+        });
+        assert_eq!((seen, g.take_shove(r), throws.len()), (Some((r.0, V)), None, 0));
+        // Getting up already.
+        let p = peers.get_mut(&1).unwrap();
+        p.knocked = false;
+        p.getup_until = 5.0;
+        let mut throws = told();
+        throw_peers(&peers, &mut g, &mut throws, 1.0, |_, _, _| panic!("getting up"));
+        assert!(throws.is_empty());
+    }
+
     /// Lying here however it came to (a knock-down this game started itself, with no
     /// state of the host's saying so): up on the host, it gets up here [design: a guest's
     /// copy of the host's NPC follows the host's knock-down, #6094]. A dead one is left
@@ -7465,6 +7745,120 @@ mod tests {
         npcs.insert(EDE, t);
         assert!(follow_knockdowns(&mut g, &npcs).is_empty());
         assert!(lying(&g, EDE));
+    }
+
+    const THROW: [f32; 3] = [272.0, 42.0, 75.0];
+
+    /// The guest's copies: ED-E, with the host's state `flags` heard at `now`, and the
+    /// host's `count`th throw of it told at `now` too when there is one.
+    fn hear(npcs: &mut HashMap<u32, NpcTrack>, now: f32, flags: u8, count: Option<u16>) {
+        let t = npcs.entry(EDE).or_default();
+        t.heard(now, ede_state([0.0, 0.0, 100.0], flags));
+        if let Some(count) = count {
+            t.acts.told(&nvf_coop::acts::Act { who: nvf_coop::acts::Who::Npc(EDE), count, what: nvf_coop::acts::thrown(THROW) }, now);
+        }
+    }
+
+    /// One frame of the guest's knock-downs and throws. Returned: the bodies thrown whole.
+    fn throws_frame(g: &mut fnv_game::Game, npcs: &mut HashMap<u32, NpcTrack>, now: f32, has_body: bool) -> Vec<[f32; 3]> {
+        let knocked = follow_knockdowns(g, npcs);
+        acts::throw_fallen(g, npcs, &knocked, now);
+        let mut whole = Vec::new();
+        acts::throw_lying(g, npcs, now, |r, v| {
+            assert_eq!(r, EDE);
+            whole.extend(v.filter(|_| has_body));
+            has_body
+        });
+        whole
+    }
+
+    /// A blast throws an NPC on the host: the guest's copy falls with the same velocity,
+    /// once, whichever comes first, the throw or the lying state. Before, it fell where it
+    /// stood and slid to the host's place as it got up.
+    #[test]
+    fn a_host_npcs_throw_reaches_its_copy_in_either_order() {
+        let id = FormId(EDE);
+        // Told first: it waits for the state and knocks nobody down; then the fall has it.
+        let (mut g, mut npcs) = (bare_game(), HashMap::new());
+        hear(&mut npcs, 0.0, 0, Some(1));
+        assert!(throws_frame(&mut g, &mut npcs, 0.0, false).is_empty() && g.knockout(id).is_none());
+        hear(&mut npcs, 0.1, npc_flag::KNOCKED, None);
+        assert!(throws_frame(&mut g, &mut npcs, 0.1, false).is_empty());
+        assert_eq!(g.take_shove(id), Some(THROW));
+        assert!(throws_frame(&mut g, &mut npcs, 0.2, true).is_empty() && g.take_shove(id).is_none(), "once");
+        // Told after the fall: it waits for the body, which is thrown whole.
+        let (mut g, mut npcs) = (bare_game(), HashMap::new());
+        hear(&mut npcs, 0.0, npc_flag::KNOCKED, None);
+        throws_frame(&mut g, &mut npcs, 0.0, false);
+        assert_eq!(g.take_shove(id), None, "a lost throw: it falls where it stands");
+        hear(&mut npcs, 0.1, npc_flag::KNOCKED, Some(1));
+        assert!(throws_frame(&mut g, &mut npcs, 0.1, false).is_empty());
+        assert_eq!(throws_frame(&mut g, &mut npcs, 0.2, true), vec![THROW]);
+        assert!(throws_frame(&mut g, &mut npcs, 0.3, true).is_empty() && g.take_shove(id).is_none(), "once");
+    }
+
+    /// Pushed again while it lies: as on the host, a shove on the body that lies.
+    #[test]
+    fn a_host_npc_pushed_again_while_it_lies_is_pushed_here_again() {
+        let id = FormId(EDE);
+        let (mut g, mut npcs) = (bare_game(), HashMap::new());
+        hear(&mut npcs, 0.0, npc_flag::KNOCKED, Some(1));
+        throws_frame(&mut g, &mut npcs, 0.0, false);
+        assert_eq!(g.take_shove(id), Some(THROW));
+        hear(&mut npcs, 0.5, npc_flag::KNOCKED, Some(2));
+        assert!(throws_frame(&mut g, &mut npcs, 0.5, true).is_empty());
+        assert_eq!(g.take_shove(id), Some(THROW));
+        // One that fell without a throw (out of fatigue), pushed much later.
+        let (mut g, mut npcs) = (bare_game(), HashMap::new());
+        hear(&mut npcs, 0.0, npc_flag::KNOCKED, None);
+        throws_frame(&mut g, &mut npcs, 0.0, false);
+        g.time += 5.0;
+        hear(&mut npcs, 5.0, npc_flag::KNOCKED, Some(1));
+        assert!(throws_frame(&mut g, &mut npcs, 5.0, true).is_empty());
+        assert_eq!(g.take_shove(id), Some(THROW));
+    }
+
+    /// A throw is not for the dead, nor for one getting up or standing: it lapses, and the
+    /// next knock-down is not thrown by it. An NPC this game does not have is left alone.
+    #[test]
+    fn a_throw_without_a_lying_copy_lapses() {
+        let id = FormId(EDE);
+        let (mut g, mut npcs) = (bare_game(), HashMap::new());
+        hear(&mut npcs, 0.0, npc_flag::DEAD, Some(1));
+        assert!(throws_frame(&mut g, &mut npcs, 0.0, true).is_empty());
+        assert!(!npcs[&EDE].acts.throw_waits() && g.knockout(id).is_none());
+        // Getting up.
+        let (mut g, mut npcs) = (bare_game(), HashMap::new());
+        hear(&mut npcs, 0.0, npc_flag::KNOCKED, None);
+        throws_frame(&mut g, &mut npcs, 0.0, false);
+        hear(&mut npcs, 2.0, 0, Some(1));
+        assert!(throws_frame(&mut g, &mut npcs, 2.0, true).is_empty());
+        assert!(!lying(&g, EDE) && g.take_shove(id).is_none());
+        assert!(throws_frame(&mut g, &mut npcs, 2.0 + acts::WAIT, true).is_empty() && !npcs[&EDE].acts.throw_waits());
+        hear(&mut npcs, 3.5, npc_flag::KNOCKED, None);
+        assert!(throws_frame(&mut g, &mut npcs, 3.5, true).is_empty() && lying(&g, EDE));
+        assert_eq!(g.take_shove(id), None);
+        // Nobody by that reference here.
+        acts::throw_fallen(&mut g, &mut HashMap::new(), &[(id, true), (id, false)], 0.0);
+        assert!(acts::throw_lying(&mut g, &mut HashMap::new(), 0.0, |_, _| panic!("no such copy")).is_empty());
+    }
+
+    /// A throw still waiting for its body when the host's NPC gets up is of the fall that is
+    /// over: the next one, a moment later, does not have it.
+    #[test]
+    fn a_throw_left_from_the_fall_before_is_not_the_next_ones() {
+        let (mut g, mut npcs) = (bare_game(), HashMap::new());
+        hear(&mut npcs, 0.0, npc_flag::KNOCKED, None);
+        throws_frame(&mut g, &mut npcs, 0.0, false);
+        hear(&mut npcs, 2.0, npc_flag::KNOCKED, Some(1));
+        throws_frame(&mut g, &mut npcs, 2.0, false);
+        assert!(npcs[&EDE].acts.throw_waits(), "no body here yet");
+        hear(&mut npcs, 2.2, 0, None);
+        throws_frame(&mut g, &mut npcs, 2.2, false);
+        assert!(!npcs[&EDE].acts.throw_waits());
+        hear(&mut npcs, 2.4, npc_flag::KNOCKED, None);
+        assert!(throws_frame(&mut g, &mut npcs, 2.4, true).is_empty() && lying(&g, EDE));
+        assert_eq!(g.take_shove(FormId(EDE)), None);
     }
 
     /// A hovering robot's height reaches the guest as the host draws it: the host sends
@@ -7667,6 +8061,34 @@ mod tests {
         // Into another space: no blend across.
         let door = track((0.0, 0.0, 7), (0.1, 10.0, 8));
         assert_eq!(door.pose(0.05, NPC_JUMP_SPEED).unwrap().0[0], 0.0);
+    }
+
+    /// Who hit a guest's player, from the host's world to the guest's: the host's player
+    /// and another guest are their puppets there, the guest's own stand-in is the guest
+    /// itself, an NPC (a companion too) keeps its reference, and nobody stays nobody.
+    #[test]
+    fn a_guest_is_told_which_player_hit_it() {
+        let (first, second, npc) = (FormId(0xFF00_0000), FormId(0xFF00_0001), FormId(0x0010_4C1D));
+        // The host's stand-ins of guests 1 and 2.
+        let player = |r: FormId| if r == first { Some(1) } else { (r == second).then_some(2) };
+        let hit = hit_view(&RelayedHit { target: first, dealt: 12.0, weapon: None, location: -1, critical: false, power: false, limb: None, more: HitMore::default() });
+        let told = |by: Option<FormId>, me: u8| hit_on_me(attacker_out(by, player), &hit, Some(me));
+        assert_eq!(told(Some(FormId::PLAYER_REF), 1).by, FormId(PUPPET_REF), "the host's player, not this one");
+        assert_eq!(told(Some(second), 1).by, FormId(PUPPET_REF + 2), "another guest");
+        assert_eq!(told(Some(first), 2).by, FormId(PUPPET_REF + 1), "and the other way round");
+        assert_eq!(told(Some(first), 1).by, FormId::PLAYER_REF, "its own blast");
+        assert_eq!(told(Some(npc), 1).by, npc);
+        assert_eq!(told(None, 1).by, FormId(0));
+        let h = told(Some(npc), 1);
+        assert_eq!((h.from_guest, h.hit.target, h.hit.dealt), (false, FormId::PLAYER_REF, 12.0));
+    }
+
+    /// A host from before [`attacker_out`] names its player by its own number, which is
+    /// this player's here: still the host's player.
+    #[test]
+    fn an_older_hosts_player_is_not_taken_for_this_one() {
+        let hit = hit_view(&RelayedHit { target: FormId(0xFF00_0000), dealt: 12.0, weapon: None, location: -1, critical: false, power: false, limb: None, more: HitMore::default() });
+        assert_eq!(hit_on_me(FormId::PLAYER_REF.0, &hit, Some(1)).by, FormId(PUPPET_REF));
     }
 
     /// The host's lines reach a guest as the host says them: its player is the host's
@@ -7886,7 +8308,7 @@ mod tests {
         t.samples.push_back((10.0, net::NpcState { feet: [0.0; 3], ..sample(UNPLACED, 0) }));
         npcs.insert(UNPLACED, t);
         let host_disabled = HashSet::from([GONE]);
-        let enabled = place_like_host(&mut world, &mut g, &npcs, &host_disabled, 5.0, 10.2);
+        let enabled = place_like_host(&mut world, &mut g, &npcs, &host_disabled, 5.0, 10.2, |_| false);
         assert_eq!(enabled, vec![FormId(ALIVE)]);
         assert!(world.is_enabled(FormId(ALIVE)).unwrap() && !g.is_dead(FormId(ALIVE)), "alive and drawn as in the host's world");
         assert!(!world.is_enabled(FormId(KILLED)).unwrap() && g.is_dead(FormId(KILLED)), "dead on the host: left to the deaths");
@@ -7896,12 +8318,98 @@ mod tests {
         assert_eq!(world.peek(FormId(ALIVE)).map(|s| s.pos), Some([10.0, 20.0, 30.0]), "stands up at the host's feet");
     }
 
+    /// A guest places an NPC from an unloaded cell at the position the host sent and
+    /// reports the move once. A walker already following the host needs no such move.
+    #[test]
+    fn an_npc_from_an_unloaded_cell_of_this_worldspace_is_brought_here() {
+        const WORLD: u32 = 0x0010_A000;
+        const HERE: u32 = 0x0010_C000;
+        const NEXT: u32 = 0x0010_C001;
+        const FAR: u32 = 0x0010_C002;
+        const BEYOND: u32 = 0x0010_C003;
+        const MOVED: u32 = 0x0010_4C80;
+        const NEAR: u32 = 0x0010_4C81;
+        const AWAY: u32 = 0x0010_4C82;
+        const UNMAPPED: u32 = 0x0010_4C83;
+        let mut table = fnv_sim::RefTable::default();
+        for (cell, grid) in [(HERE, (0, 0)), (NEXT, (1, 0)), (FAR, (20, 0)), (BEYOND, (30, 0))] {
+            table.cell_world.insert(FormId(cell), FormId(WORLD));
+            table.world_grid.entry(FormId(WORLD)).or_default().insert(grid, FormId(cell));
+        }
+        for (id, cell) in [(FormId::PLAYER_REF.0, HERE), (MOVED, FAR), (NEAR, NEXT), (AWAY, FAR), (UNMAPPED, FAR)] {
+            let mut p = placed(id, false);
+            p.sig = *b"ACHR";
+            p.cell = Some(FormId(cell));
+            table.refs.insert(p.id, p);
+        }
+        let forms = fnv_sim::FormStore::default();
+        let data = test_game_data(&table);
+        let mut world = fnv_sim::World::new(&forms, &table, Default::default());
+        let _ = world.get(FormId::PLAYER_REF).unwrap();
+        let mut g = fnv_extender::new_game(&data, fnv_sim::World::new(&forms, &table, Default::default()), Default::default());
+        g.loaded_cells.extend([FormId(HERE), FormId(NEXT)]);
+        let mut npcs: HashMap<u32, NpcTrack> = HashMap::new();
+        let sample = |r, x| net::NpcState { reference: r, space: WORLD, ..ede_state([x, 20.0, 30.0], 0) };
+        npcs.entry(MOVED).or_default().heard(10.0, sample(MOVED, 20.5 * 4096.0));
+        for (r, x) in [(MOVED, 100.0), (NEAR, 200.0), (AWAY, 30.5 * 4096.0), (UNMAPPED, 31.5 * 4096.0)] {
+            npcs.entry(r).or_default().heard(10.1, sample(r, x));
+        }
+
+        place_like_host(&mut world, &mut g, &npcs, &HashSet::new(), 5.0, 10.1, |_| false);
+        assert_eq!(world.peek(FormId(MOVED)).map(|s| (s.cell, s.pos)), Some((Some(FormId(HERE)), [100.0, 20.0, 30.0])), "in the host's place");
+        assert_eq!(world.peek(FormId(NEAR)).unwrap().cell, Some(FormId(NEXT)), "already in a loaded cell");
+        assert_eq!(world.peek(FormId(AWAY)).unwrap().cell, Some(FormId(FAR)), "destination unloaded");
+        assert_eq!(world.peek(FormId(UNMAPPED)).unwrap().cell, Some(FormId(FAR)), "a missing square is not the player's cell");
+        assert_eq!(g.take_teleported().into_iter().collect::<Vec<_>>(), vec![FormId(MOVED)], "that one alone, for the AI to take in");
+
+        place_like_host(&mut world, &mut g, &npcs, &HashSet::new(), 5.0, 10.11, |_| false);
+        assert!(g.take_teleported().is_empty(), "once");
+
+        // Core::follow writes the delayed pose back before the next frame.
+        let (feet, heading, _) = npcs[&MOVED].pose(10.11 - NPC_DELAY, NPC_JUMP_SPEED).unwrap();
+        let cell = table.exterior_cell_at(FormId(HERE), feet);
+        assert_eq!(cell, Some(FormId(FAR)));
+        in_world(&mut g, &mut world, |g| g.set_actor_place(FormId(MOVED), cell, feet, heading)).unwrap();
+        place_like_host(&mut world, &mut g, &npcs, &HashSet::new(), 5.0, 10.12, |r| r == MOVED);
+        assert_eq!(world.peek(FormId(MOVED)).unwrap().cell, cell, "leave the walker on its delayed track");
+        assert!(g.take_teleported().is_empty(), "no second teleport while the pose catches up");
+    }
+
     fn test_game_data(table: &fnv_sim::RefTable) -> fnv_game::GameData {
         let empty = crate::outfits::tests::empty_world_data();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
         let json = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let functions = fnv_script::FunctionTable::load(&path).unwrap();
         fnv_game::GameData::build(empty.lo, empty.schema, functions, &json, table)
+    }
+
+    #[test]
+    fn a_stand_in_out_of_this_world_does_not_keep_its_old_sneak_stance() {
+        let sneaks = |state, in_world, lost| stand_in_flags(state, in_world, lost).2;
+        let mut state = PlayerState::at(Place::Interior(1), [0.0; 3], 0.0);
+        state.flags = flag::SNEAKING;
+        assert!(sneaks(state, true, false));
+        assert!(!sneaks(state, true, true), "lost");
+        assert!(!sneaks(state, false, false), "somewhere this world has no place for");
+
+        state.more |= net::more_flag::LOADING;
+        assert!(!sneaks(state, true, false), "loading");
+        state.more &= !net::more_flag::LOADING;
+        assert!(sneaks(state, true, false));
+        state.flags = 0;
+        assert!(!sneaks(state, true, false));
+    }
+
+    #[test]
+    fn an_undrawn_guest_companion_keeps_its_sneak_flag() {
+        let mut scripts = nvf_play::script::ScriptState::over_plugins(&[]);
+        let game = &mut scripts.rt.as_mut().unwrap().game;
+        let companion = FormId(0x100);
+        game.coop_party.claim(companion, 7).unwrap();
+        game.extra.entry(companion).or_default().force_sneak = true;
+        assert_eq!(undrawn_companion_sneak_flag(Some(game), companion.0), npc_flag::SNEAKING);
+        game.extra.entry(companion).or_default().force_sneak = false;
+        assert_eq!(undrawn_companion_sneak_flag(Some(game), companion.0), 0);
     }
 
     /// A creature killed on the host gets its death item in the real simulation world,
@@ -8016,7 +8524,7 @@ mod tests {
         t.samples.push_back((10.0, net::NpcState { reference: ALIVE, feet: [10.0, 20.0, 30.0], heading: 0.0, pitch: 0.0, flags: 0, weapon: 0, attacks: 0, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 0 }));
         npcs.insert(ALIVE, t);
 
-        place_like_host(&mut world, &mut g, &npcs, &HashSet::new(), 5.0, 10.2);
+        place_like_host(&mut world, &mut g, &npcs, &HashSet::new(), 5.0, 10.2, |_| false);
         assert!(!g.is_dead(FormId(ALIVE)));
         assert_eq!(world.item_count(FormId(ALIVE), FormId(ITEM)).unwrap(), 1, "revive restocks the real body");
         assert!(g.world.peek(FormId(ALIVE)).is_none(), "stand-in stays untouched");

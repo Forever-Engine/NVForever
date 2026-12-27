@@ -336,13 +336,19 @@ impl GameRule for Party {
                 Some(forms) if !forms.actor(actor) && actor >> 24 != 0xFF => Verdict::Drop(Reason::Rule("party: not a placed actor")),
                 _ => Verdict::Accept,
             },
-            Some(Msg::Activate { reference, .. }) => {
+            Some(Msg::Activate { reference, .. } | Msg::Terminal { reference, .. }) => {
                 if reference == 0 {
                     Verdict::Drop(Reason::Bounds)
                 } else {
                     Verdict::Accept
                 }
             }
+            // Whether a guest's weapon makes this explosion, and where, is the host's game's to
+            // check (`Game::explode_for_guest`).
+            Some(Msg::Blast { explosion, .. }) => match ctx.forms {
+                Some(forms) if !forms.explosion(explosion) => Verdict::Drop(Reason::Rule("party: not an explosion")),
+                _ => Verdict::Accept,
+            },
             Some(Msg::Items { .. } | Msg::Stats { .. } | Msg::Pick { .. } | Msg::Leave { .. } | Msg::Button { .. }) => Verdict::Accept,
             Some(Msg::Reply { .. } | Msg::MenuReply { .. } | Msg::Traits { .. }) => Verdict::Drop(Reason::HostOnly),
             None => Verdict::Drop(Reason::Rule("party: unreadable")),
@@ -474,6 +480,8 @@ pub(super) fn host_rules(open: Open) -> Actions {
     );
     // The shared blackjack table's asks (`super::tables`).
     super::tables::register(&mut a);
+    // The shared roulette, slots and poker tables' asks (`super::casino_tables`).
+    super::casino_tables::register(&mut a);
     // [design: a request is a few messages (its character, its items, then the ask), a guest
     // asks at most one each `fnv_game::coop_party::MIN_GAP` (0.35 s), and a big inventory is
     // up to eight items messages: burst 40 / 24 per sec leaves room for normal inventories
@@ -521,8 +529,14 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     };
     chat_peers.sort_unstable();
     chat_peers.dedup();
+    // The guests a Party-mode box's numbers go to (#8621, optional feature 8621).
+    let mut box_vars_peers: Vec<u8> = if host { coop.peers.keys().copied().filter(|&id| link.supports_peer(id, nvf_coop::net::PARTY_BOX_VARS_FEATURE)).collect() } else { Vec::new() };
+    box_vars_peers.sort_unstable();
     if tables.on != on || tables.me != me || tables.host != host || tables.names != names || tables.chat != chat || tables.chat_peers != chat_peers {
         (tables.on, tables.me, tables.host, tables.names, tables.chat, tables.chat_peers) = (on, me, host, names, chat, chat_peers);
+    }
+    if tables.box_vars_peers != box_vars_peers {
+        tables.box_vars_peers = box_vars_peers;
     }
     // The guests' actors in this world, for the host's party-mode reach checks.
     let actors: std::collections::HashMap<u8, u32> = if host { coop.peers.iter().filter_map(|(&id, p)| Some((id, p.actor?.0))).collect() } else { Default::default() };
@@ -1285,6 +1299,13 @@ mod tests {
         assert_eq!(check(&acts, 1, game::PARTY, 0, zero_ref, now), Verdict::Drop(Reason::Bounds));
         assert_eq!(check(&acts, 1, game::PARTY, 0, button, now), Verdict::Accept);
         assert_eq!(check(&acts, 1, game::PARTY, 0, reply, now), Verdict::Drop(Reason::HostOnly));
+        // A terminal's pick names its terminal; a quest weapon's blast is somewhere (#10012).
+        let pick = |reference| Msg::Terminal { seq: 4, reference, base: 7, item: 1 }.encode();
+        assert_eq!(check(&acts, 1, game::PARTY, 0, pick(9), now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::PARTY, 0, pick(0), now), Verdict::Drop(Reason::Bounds));
+        let blast = |x| Msg::Blast { explosion: 5, at: [x, 0.0, 0.0] }.encode();
+        assert_eq!(check(&acts, 1, game::PARTY, 0, blast(1.0), now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::PARTY, 0, blast(f32::NAN), now), Verdict::Drop(Reason::Rule("party: unreadable")));
         // A guest cannot give itself karma, perks or reputation: the report is the host's to send (#8660).
         let traits = Msg::Traits { karma: 500.0, perks: vec![(1, 1)], reps: vec![(2, 0.0, 9.0)], source: None }.encode();
         assert_eq!(check(&acts, 1, game::PARTY, 0, traits, now), Verdict::Drop(Reason::HostOnly));

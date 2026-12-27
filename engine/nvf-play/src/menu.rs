@@ -71,6 +71,7 @@ pub(crate) mod look;
 pub mod model;
 mod test_aid;
 
+use crate::sim::RefNames as _;
 use fnv_extender::traits::*;
 use crate::sim::SimState;
 use crate::{space, ItemUsed, Location, OpenContainer, PlaySet, PlayState, PlayerCamera, RefChanged};
@@ -573,6 +574,11 @@ pub(crate) fn open_menus(
                     let held = m.trade.as_ref().map_or(&[][..], |t| &t.withheld[..]);
                     let list: Vec<String> = held.iter().map(|(i, c)| format!("{} ({c})", model::display_name(&sim.world, *i))).collect();
                     info!("barter: {merchant} holds back {} item(s) outside its services: {}", held.len(), if list.is_empty() { "none".into() } else { list.join(", ") });
+                }
+                let unlisted = m.unlisted_stock(&mut sim.world);
+                if !unlisted.is_empty() {
+                    let list: Vec<String> = unlisted.iter().map(|i| model::display_name(&sim.world, *i)).collect();
+                    info!("barter: {merchant} has {} key(s) in stock, which barter never lists: {}", list.len(), list.join(", "));
                 }
                 // Its own items lying loose in its cell, offered too (`model::owned_loose`, #3350).
                 let loose = model::owned_loose(&sim.world, merchant);

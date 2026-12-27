@@ -241,7 +241,13 @@ Off, everything above and the guest's limits are as they were.
    chosen button (`Button`, `T_BUTTON = 7`), which the host passes straight to the object's
    `GameMode` block under `party_swap`. Declared as required wire feature `8122` revision `1`
    in `engine/nvf-coop/features/party-guest-menu.wire`, so builds that differ on it do not
-   join [design].
+   join [design]. The numbers `ShowMessage` gave for the box's text (`MenuThen::Shown::vars`,
+   at most 9, each as its 64 bits, a number that is not finite sent as 0) go only to a guest
+   that negotiated optional feature `8621` (`engine/nvf-coop/features/party-box-vars.wire`),
+   in a box of its own kind (`MENU_SHOWN_VARS = 3`); the guest's game formats the message's
+   text with them. Another guest gets the box as revision 1 sends it and shows the text's raw
+   `%` codes, e.g. in a trap's refusal, whose text takes the skill needed as a number, as before
+   #8621 [design].
 2. **Items are the guest's.** For one request the host's game seats the guest's items in the
    player's place: a condition on the player's items is asked of what that guest carries, a script's
    RemoveItem and AddItem change the guest's items, and the change goes back to the guest in the
@@ -273,6 +279,46 @@ Off, everything above and the guest's limits are as they were.
 4. **Quest sync is not required.** The host's world advances whoever moves a quest; what a guest's
    own save keeps of it follows that guest's Quest sync choice, as today (a guest with it off talks
    to anyone and moves the host's quests, and its own save takes none of the stages).
+
+**Quest panels and terminals** [design, #10012] (`fnv_game::coop_party_menu`). With Party mode on:
+
+- An object whose OnActivate block changes a story quest (a Set of its variable, SetStage,
+  StartQuest, an objective) runs on the host as the message-box objects above do, the using guest in
+  the player's place: its corner message or box goes to that guest, the items it takes are that
+  guest's. HELIOS One's Reflector Control Panel (REFR `0x000E07DF`) is one of about 20 kinds in
+  FalloutNV.esm [observed]. Doors, and objects whose block does what only the user's own game can
+  (Activate, a conversation, the controls, a menu on the screen), stay the guest's own.
+- A terminal's list is asked of the host's quests, and is asked again twice a second while it is
+  open. A picked item whose result script changes a story quest is run by the host (`Terminal`,
+  `T_TERMINAL = 9`), which checks the reach, that the terminal has that menu and that it lists the
+  item; the guest's screen shows the item's text, note and sub menu.
+
+Off, both are as they were: a guest's use changes only its own game.
+
+Before, the panel ran in the guest's game on the guest's quests: it said that the console is
+unresponsive while the host's satellites were configured [observed: two games on one build].
+
+**Quest weapons and what a quest supplies** [design, #10012] (`fnv_game::coop_quest_tools`), Party
+mode or not, found in the scripts and never by name; in FalloutNV.esm Euclid's C-Finder is the only
+one of each [observed]:
+
+- A weapon whose OnFire block starts a quest: that quest and the objects its scripts place run in the
+  game of the player who fired, reading the other story quests as the host has them. The explosion
+  goes off in the host's world (`Blast`, `T_BLAST = 10`: only one such a weapon makes, near the guest,
+  at most one every 2 s), so it hits the host's world's actors. With the host's player in another
+  space the host sends it back and the guest sees it alone: it hurts nobody.
+- A quest whose GameMode gives the player an item once the player has none: each guest asks that of
+  its own items and the host's quest variables, and the host's supply is no longer handed out to
+  everyone. **One charge a day, and none while one is held, is the original's own rule** [observed:
+  SCPT `0x000E282C`, single player too]: the day of a strike is each player's own.
+
+Known limits of the strike [observed: two games on one build]: it has no attacker, as any explosion a
+script places, so it hurts the host's player whatever Friendly fire is set to; and it does not hurt the
+guest who called it, who stands in its range in single player at their own risk.
+
+Both parts' messages are the required wire feature 10012
+(`engine/nvf-coop/features/guest-quest-tools.wire`). Not covered: weapons whose OnFire block itself
+changes the world or a quest (the detonators, SCPT `0x0014F50C` and `0x00130042`).
 
 **Where the player is, in a guest's talk** [design, #8918]: a line's condition on the player's
 place (GetInCell, GetInSameCell, GetDistance, GetInWorldspace, IsInInterior, GetInZone, with the

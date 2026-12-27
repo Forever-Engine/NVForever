@@ -44,7 +44,9 @@
 //! simulation and the status line says so [documented: GECK wiki Category:Items, the
 //! player cannot drop one]. Storing one in a container is allowed [hypothesis: the page
 //! does not mention containers]. They cannot be sold [documented: the same page], so the
-//! barter menu does not list them [hypothesis: hidden rather than refused]. Keys
+//! barter menu does not list the player's [hypothesis: hidden rather than refused]; a
+//! merchant's are offered like its other goods [hypothesis, #10010: the shipped data
+//! stocks one for sale; observed for its owned loose items, #3350]. Keys
 //! (`ItemKind::Key`, `KEYM`) are also excluded from both sides of the barter menu (#3432)
 //! [hypothesis: issue #3432 reports that keys do not appear in barter in the original
 //! engine], while remaining listed in the inventory (`Keyring` folder) and in containers.
@@ -351,6 +353,38 @@ pub fn plain_error(world: &World<'_>, e: &SimError) -> String {
         SimError::Deleted(item) => format!("Cannot reach {}: it is gone", name(item)),
         other => format!("Cannot: {other}"),
     }
+}
+
+/// What a row is, to find it again in a list read anew: its units, whether they are the
+/// other side's put up in a trade, its folder, and whether they are live.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RowId {
+    units: Units,
+    bartered: bool,
+    folder: Option<FolderRow>,
+    live: bool,
+}
+
+impl RowId {
+    fn of(r: &Row) -> RowId {
+        RowId { units: r.units(), bartered: r.bartered, folder: r.folder, live: r.live }
+    }
+}
+
+/// Where the selection goes when its row (`selected` in the list as it was, `before`) is not in
+/// the list read anew (`rows`) (#10129): onto the same item under another row, one the old list
+/// did not have (repaired, modded, bought: its condition, mods or trade mark changed), its units
+/// the same first; else the stack is gone and the next row that was after it and still is there
+/// takes it, else the nearest before it. By what the rows are, not by their place: a use or a
+/// trade may add and take other rows above it, and a list is sorted again after it is read
+/// (`MenuModel::apply_ysi_options`), so the same place could be any other item.
+fn selection_after(before: &[RowId], selected: usize, rows: &[Row]) -> Option<usize> {
+    let was = before.get(selected)?;
+    let new = |r: &Row| r.folder.is_none() && r.item == was.units.0 && !before.contains(&RowId::of(r));
+    let at = |id: &RowId| rows.iter().position(|r| RowId::of(r) == *id);
+    (was.folder.is_none().then(|| rows.iter().position(|r| r.units() == was.units && new(r)).or_else(|| rows.iter().position(new))).flatten())
+        .or_else(|| before[selected + 1..].iter().find_map(at))
+        .or_else(|| before[..selected].iter().rev().find_map(at))
 }
 
 /// What tells a row's units apart: the item, the condition's bits (a condition is never
@@ -1043,6 +1077,8 @@ pub struct MenuModel {
     pub focus: Side,
     /// Selected row per column, indexed by `Side as usize`.
     pub selected: [usize; 2],
+    /// The categories and the folder the lists were last read for ([`Self::refresh`]).
+    read_for: ([Category; 2], Option<Folder>),
     /// First visible row per column.
     pub scroll: [usize; 2],
     /// The selection was last moved by the pointer coming onto a row: the lists stay
@@ -1634,6 +1670,14 @@ impl MenuModel {
         self.refresh(world)
     }
 
+    /// What the merchant's stock holds that no barter list shows, whatever the merchant
+    /// sells: its keys ([`MenuModel::refresh_trade`]). For the log (#10010).
+    pub fn unlisted_stock(&self, world: &mut World<'_>) -> Vec<FormId> {
+        let Some(l) = self.trade.as_ref().and_then(|t| listing(world, t.stock).ok()) else { return Vec::new() };
+        let key = |r: &Row| r.kind == Some(ItemKind::Key) || world.resolve_item(r.item).is_some_and(|i| i.kind == ItemKind::Key);
+        l.rows.iter().filter(|r| key(r)).map(|r| r.item).collect()
+    }
+
     /// Limit the merchant's rows to what it sells, and list the trade again.
     pub fn set_sells(&mut self, world: &mut World<'_>, sells: Sells) -> Result<(), SimError> {
         if let Some(t) = self.trade.as_mut() {
@@ -1698,6 +1742,7 @@ impl MenuModel {
             search: Default::default(),
             focus: Side::Player,
             selected: [0; 2],
+            read_for: ([Category::All; 2], None),
             scroll: [0; 2],
             pointer_pick: false,
             navigated: 0,
@@ -1789,9 +1834,12 @@ impl MenuModel {
     }
 
     /// Re-read the inventories from the simulation, keeping each column's selection on
-    /// the same row when it is still there (else on the same position).
+    /// the same item when it is still there, else on the row after it ([`selection_after`]);
+    /// in another category or folder than before, else on the same position.
     pub fn refresh(&mut self, world: &mut World<'_>) -> Result<(), SimError> {
-        let keep = [Side::Container, Side::Player].map(|s| self.selected_row(s).map(|r| (r.units(), r.bartered, r.folder, r.live)));
+        let keep = [Side::Container, Side::Player].map(|s| self.selected_row(s).map(RowId::of));
+        let same_list = std::mem::replace(&mut self.read_for, (self.category, self.folder)) == (self.category, self.folder);
+        let before = [Side::Container, Side::Player].map(|s| if same_list { self.lists[s as usize].rows.iter().map(RowId::of).collect() } else { Vec::new() });
         let search_keep = [Side::Container, Side::Player].map(|s| self.search.capture(self, s));
         if self.trade.is_some() {
             self.refresh_trade(world)?;
@@ -1883,8 +1931,9 @@ impl MenuModel {
             let rows = &self.lists[i].rows;
             let at = match search_keep[i] {
                 Some(key) => key.find(rows),
-                None => keep[i].and_then(|k| rows.iter().position(|r| (r.units(), r.bartered, r.folder, r.live) == k)),
-            };
+                None => keep[i].and_then(|k| rows.iter().position(|r| RowId::of(r) == k)),
+            }
+            .or_else(|| selection_after(&before[i], self.selected[i], rows));
             self.selected[i] = at.unwrap_or(self.selected[i]).min(rows.len().saturating_sub(1));
             self.ensure_visible(side);
         }
@@ -2252,14 +2301,15 @@ impl MenuModel {
             own[i] = l
                 .rows
                 .into_iter()
-                // Caps, quest items, keys (`ItemKind::Key`, #3432), and live explosives
+                // Caps, the player's quest items, keys (`ItemKind::Key`, #3432), and live explosives
                 // (`Row::live`, #1640) are not for trade; items hidden by
                 // `HideItemBarterEx` (`t.is_hidden`) stay off the requested side(s).
                 .filter(|r| {
                     r.item != t.caps
-                        // A merchant's owned loose item is offered though it is a quest
-                        // item (observer check 256: Blake's two books, `owned_loose`).
-                        && (!r.quest || r.reference.is_some())
+                        // The player cannot sell a quest item; a merchant offers its own,
+                        // from its stock (#10010) as from what lies loose (observer check
+                        // 256: Blake's two books, `owned_loose`).
+                        && !(side == Side::Player && r.quest)
                         && !r.live
                         && r.kind != Some(ItemKind::Key)
                         && world.resolve_item(r.item).is_none_or(|i| i.kind != ItemKind::Key)
