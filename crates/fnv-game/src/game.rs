@@ -9674,18 +9674,16 @@ impl<'a> Game<'a> {
 
     /// [`Game::say_by_script`] with the actor base Say's Actor argument names. It counts for
     /// a speaker that is no actor: an NPC or a creature says what it says without it, in its
-    /// own voice [observed: capture p123b_say_as_another_actor_10224 and its second round,
-    /// two people with a line each]. For a talking activator the line is that actor's
-    /// [observed: capture p134_say_from_a_talking_activator_10224, a line only the named one
-    /// has: said, its result script run at once, 2 of 2; with nobody named neither, 2 of 2],
-    /// and so for a plain activator [hypothesis: Tale of Two Wastelands' hallucination
-    /// scripts (SCPT 0A0107AF and 0A0107B0 to 0A0107B3) name DLC04MisterBurke on one, and a
-    /// line of theirs tests GetIsID on him, observed; observer check
-    /// 10224-say-as-another-actor]: its conditions on the speaker and the fixed-speaker
-    /// check are tested on the named base in place of the speaker's own, and it is said in
-    /// that actor's voice ([`Speech::speaks_as`]) where the speaker is, which stays the
-    /// speaker for all else: its place, its result scripts and SayToDone blocks
-    /// [hypothesis, #10224]. The base itself speaks:
+    /// own voice, or nothing if it has no line [observed: capture
+    /// p123b_say_as_another_actor_10224 and its second round]. For an activator, a talking
+    /// one or a plain one, the line is that actor's, and its result script runs at once
+    /// [observed: captures p134_say_from_a_talking_activator_10224 and
+    /// p135_say_from_two_kinds_of_activator_10224, a line only the named one has]: its
+    /// conditions on the speaker and the fixed-speaker check are tested on the named base in
+    /// place of the speaker's own. It is said in that actor's voice ([`Speech::speaks_as`])
+    /// where the speaker is, which stays the speaker for all else: its place, its result
+    /// scripts and SayToDone blocks [hypothesis, #10224: observer check
+    /// 10224-say-as-another-actor]. The base itself speaks:
     /// what a script did to a placed reference of it (its factions, its death) is not
     /// looked up [design]. The speaker's own base, which Old World Blues' calls name,
     /// changes nothing. When the named actor has no line of the topic the speaker's own

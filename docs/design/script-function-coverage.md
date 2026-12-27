@@ -624,7 +624,7 @@ Calls / cond.: the catalogue's script calls and condition uses over the ten mast
 | RewardKarma | 0x1204 | 163 / 0 | match | - | - |  |
 | RewardXP | 0x1177 | 1303 / 0 | match | - | - | Levelling by experience exists now (experience.rs, levelup.rs); the audit's gap is closed. |
 | Rotate | 0x1004 | 4 / 0 | match | - | - |  |
-| Say | 0x1033 | 623 / 0 | match | - | - | ForceSubtitles shows the subtitle out of hearing; is2D heard flat anywhere [hypothesis]; Actor: an activator speaks as that actor base, an actor ignores it (#10224) [observed; a plain activator: hypothesis]; isVoice not read (undocumented, never passed). |
+| Say | 0x1033 | 623 / 0 | match | - | - | ForceSubtitles shows the subtitle out of hearing; is2D heard flat anywhere [hypothesis]; Actor: an activator speaks as that actor base, an actor ignores it (#10224) [observed]; isVoice not read (undocumented, never passed). |
 | SayTo | 0x1034 | 994 / 0 | match | - | - |  |
 | ScriptEffectElapsedSeconds | 0x10BA | 20 / 0 | match | - | - |  |
 | SendAssaultAlarm | 0x105F | 93 / 0 | match | - | - |  |
