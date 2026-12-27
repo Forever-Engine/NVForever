@@ -285,7 +285,7 @@ jobs:
         run: bash .github/scripts/linux-libs.sh
       # At the engine job's priority and limit, for the same reasons (its comments above).
       - name: Game library tests
-        run: cargo test --release --locked -p nvforever --lib --features nvf-assets/test-support,nvf-play/test-support --timings
+        run: cargo test --release --locked -p nvforever --lib --timings
         working-directory: engine
         shell: nice -n 10 bash -e {0}
         timeout-minutes: 55

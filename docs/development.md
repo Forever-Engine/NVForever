@@ -59,7 +59,7 @@ cargo test --workspace --release --locked
 cargo clippy --workspace --all-targets --release --locked -- -D warnings
 (cd engine && cargo test --release --locked)
 (cd engine && cargo test --release --locked -p gilrs --lib)
-(cd engine && cargo test --release --locked -p nvforever --lib --features nvf-assets/test-support,nvf-play/test-support)
+(cd engine && cargo test --release --locked -p nvforever --lib)
 (cd engine && cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support)
 (cd engine && cargo clippy --release --locked --all-targets -- -D warnings)
 cargo deny check licenses advisories bans sources
@@ -347,6 +347,8 @@ engine/         Bevy workspace (its own):
                 the pause clock, loading), below nvf-play and off wasmtime
   nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts (zero wasmtime/fnv-codemod)
   nvf-codemods  Code Mods Wasm/Luau bridges sitting above nvf-play (#9334)
+  nvf-shader-types  shared GPU uniform types
+  nvf-tool-kit      shared egui widgets for live tools
 schemas/fnv/    record layouts as data (fnv.schema/1)
 schemas/nif/    NIF block layouts as data (fnv.nif.schema/1)
 schemas/script/ script function catalogue as data

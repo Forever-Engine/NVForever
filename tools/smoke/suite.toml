@@ -123,7 +123,7 @@ cwd = "engine"
 [[check]]
 name = "engine game library tests"
 paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
-cmd = ["cargo", "test", "--release", "--locked", "-p", "nvforever", "--lib", "--features", "nvf-assets/test-support,nvf-play/test-support"]
+cmd = ["cargo", "test", "--release", "--locked", "-p", "nvforever", "--lib"]
 cwd = "engine"
 
 # nvf-play's library unit tests, left out of the plain `cargo test` above too (`test = false`,

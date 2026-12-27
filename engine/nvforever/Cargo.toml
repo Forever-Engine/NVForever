@@ -11,7 +11,7 @@ autobins = false
 path = "src/main.rs"
 crate-type = ["rlib"]
 # The library's own unit tests (about 3,900) are left out of a plain `cargo test` in engine/
-# and run as a check of their own, `cargo test --release --locked -p nvforever --lib --features nvf-assets/test-support,nvf-play/test-support`, which
+# and run as a check of their own, `cargo test --release --locked -p nvforever --lib`, which
 # CI gives a parallel job (#6725): compiling this crate a second time with its tests was the
 # longest part of the engine job, beside `nvf-play`'s, and the two no longer share a runner.
 # An explicit `--lib`, and `--all-targets` (clippy), still select them.
@@ -43,6 +43,7 @@ fnv-spt.workspace = true
 fnv-font.workspace = true
 nvf-play.workspace = true
 nvf-codemods.workspace = true
+nvf-tool-kit.workspace = true
 # Split screen asks which controllers connected with no mapping (split.rs, #6303); the
 # vendored gilrs bevy_gilrs already builds (engine/vendor/README.md). Apache-2.0/MIT.
 gilrs = "0.11"
