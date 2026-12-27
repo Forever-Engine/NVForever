@@ -66,10 +66,20 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   points. For [observed]: the sparks' gravity object is turned so the axis points down
   (strength 360); the flame's is named `Wind…` and points up (900: fire rises); the
   smoke trail's drifts sideways and up (9). `force_type` 1 pulls towards the object.
+  The direction does not turn with the effect: the flame's fire rises whichever way the
+  flamer points, and turned with it the same pull would drive the fire along or down
+  [hypothesis]. Open: a sideways pull in an effect turned about the vertical, and what
+  `world_aligned` changes (nif-engine-gap-audit.md, row 23).
 - **Drag.** The share `percentage` of the speed along `drag_axis` is lost 30 times a
   second (`DRAG_STEPS_PER_SECOND`). The rate is fitted, not read: the flame is thrown
   at 2,700 units/s with 0.14 on each axis, and at 30 steps a second it travels about
   600 units, near its projectile's range of 640.
+  The axis is the drag object's in the file and turns with the effect (rotation only, not
+  its scale) [hypothesis: as the bombs' axes and the colliders' do; #10168]. Until
+  2026-12-26 it was taken in the world's axes, which only an effect standing turned shows:
+  Megaton's cloud, turned with its marker, braked along its width instead of its thin side
+  and hardly spread, while the original's grows for 45 s [observed: #10168]. The flame's
+  three equal drags brake the same whichever way it points.
 - **Grow and fade.** Size goes from `base_scale` to 1 times the radius over
   `grow_time`, and back to `base_scale` over `fade_time` before death.
 - **Simple colour.** Three colours over the life: the first until "color 1 end", a
@@ -105,6 +115,48 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   Converted once, as the mesh is built: the material leaves the shader's own conversion of
   unlit vertex colours off (`nvf_assets::particles` `take_linear_colors`). Since #2435 both
   ran, and the dirt dust's 0.27 drew as 0.06: a black cloud at noon [observed].
+- **Blended squares in a stack** (#10052). That second conversion had hidden another fault:
+  the colour factor of blended unlit shapes was fitted for a single sheet and darkens a
+  stack of thin squares. Each square of a blended system now takes the colour and alpha with
+  which the stack comes to what a blend in display values gives (nif.md §6 "Alpha blend of
+  unlit shapes").
+- **Alpha counted twice** (#10052) [hypothesis]. A blended system that tests alpha as well
+  (`NiAlphaProperty` bit 9) has the simple colour modifier's alpha, fades included,
+  squared (`SimpleColor::alpha_twice`); one without the test has it once. From five effects:
+  the swamp gas, an ashtray's smoke and a missile's fire have the test and come near the
+  original's frames only when squared; a chimney's and a missile launcher's smoke have
+  none, and squared they come out too faint or vanish. No other field compared (emissive
+  colour, material alpha, shader flags) separates the two groups. Why the test should do
+  this is not known. The share of the ground hidden at the thickest place (median) and how
+  much brighter the smoke makes the picture there (display values, lowest and highest of
+  the frames), the original [observed: p67a_thin_smoke_10052] beside NVForever:
+
+  | view | original | NVForever |
+  |---|---|---|
+  | swamp gas, 12:00 | 25 %, 13-23 | 28 %, 16-37 |
+  | swamp gas from above, 12:00 | 28 %, 11-27 | 32 %, 14-26 |
+  | swamp gas, 23:00 | 20 %, 7-12 | 24 %, 5-20 |
+  | ashtray, close | 6 %, 2-4 | 9 %, 4-6 |
+  | chimney from above, 12:00 | 46 %, 74-95 | 36 %, 58-83 |
+
+  Open: the chimney's smoke hides too little, and the launcher's puff is fainter and
+  shorter than the original's.
+- **How many particles a shot gives** (#10052), open. A pistol shot into dirt gives birth
+  here to 22 squares of dust and 52 flecks: the emitters' rates over the impact record's
+  effect duration, which is how long the effect's model stays [design]. That dust hides
+  about 95 % of what is behind it where all the squares overlap; the original's hides about
+  30 %, with 2 or 3 flecks [observed, one shot]. In the original the amount does not follow
+  that duration: the same model from a record with about a quarter of it gives as many flecks,
+  gone as soon, and four times the duration gives no longer puff [observed:
+  p84a_sword_impact_dust_10052, the records set on a bullet's impact]. What ends the births
+  is not known: observer check 10052-particles-per-shot.
+
+- **An impact's duration does not decide how much dust it raises** [observed:
+  p84a_sword_impact_dust_10052]. The sword's and the 10mm pistol's dirt impacts name one model,
+  and the sword's lasts about a quarter as long. The pistol fired with either, three shots each
+  in slow motion, raised as many flecks (7 to 18 and 8 to 11 darkened squares at 0.11 s) and the
+  last were gone at 0.23 to 0.29 s. Four times the pistol's duration brought no later flecks.
+  Four swings of a melee weapon at the ground raised nothing; walls and objects were not tried.
 
 ## 3. Engine
 

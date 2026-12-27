@@ -1589,6 +1589,13 @@ fn load_only(g: &mut Game, cell: u32) {
     g.set_loaded([FormId(cell)].into_iter().collect());
 }
 
+/// As [`load_only`], the cell no longer kept from an earlier visit: read again, its
+/// references run OnLoad (#10169; a kept one's do not, `kept_cells.rs`).
+fn read_again(g: &mut Game, cell: u32) {
+    g.run_source("PurgeCellBuffers", Default::default()).unwrap();
+    load_only(g, cell);
+}
+
 /// #9615: a script's move of the player is kept with its unit and function for the engine's
 /// log; a move of another reference is not.
 #[test]
@@ -1639,7 +1646,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     assert_eq!(on_loads(&g, npc), 2.0, "no second load while the cell stays loaded");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, npc), 2.0, "the authored cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, npc), 3.0, "once on destination reload");
 
     let saved: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
@@ -1653,7 +1660,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(3.0));
     assert_eq!(on_loads(&restored, npc), 3.0);
-    load_only(&mut restored, OTHER_CELL);
+    read_again(&mut restored, OTHER_CELL);
     assert_eq!(on_loads(&restored, npc), 4.0);
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(4.0));
@@ -1719,11 +1726,11 @@ fn a_moved_reference_runs_on_load_with_its_new_cell() {
     assert_eq!(on_loads(&g, act), 1.0, "moving into a loaded cell is no cell load");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 1.0, "its old cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, act), 2.0, "its new cell loads with it, once");
     // Moved back, it goes by its first cell again.
     g.run_source("TestActivatorREF.MoveTo TestPatrolPointREF", Default::default()).unwrap();
-    load_only(&mut g, CELL);
+    read_again(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 3.0);
 }
 
@@ -1760,7 +1767,7 @@ fn a_created_reference_runs_on_load_when_its_cell_loads_later() {
     assert_eq!(on_loads(&g, made), 1.0);
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, made), 1.0);
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, made), 2.0);
 }
 
@@ -1811,7 +1818,7 @@ fn on_load_handlers_hear_a_moved_reference_once_with_its_new_cell() {
     load_only(&mut g, CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 10.0, "the trigger stayed; the activator left");
     g.world.set_global(FormId(GLOBAL), 0.0).unwrap();
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 101.0, "the activator and the unscripted reference, once each");
     assert_eq!(on_loads(&g, FormId(ACT_REF)), 1.0);
 }
@@ -2679,25 +2686,100 @@ fn saving_functions_ask_the_engine() {
     assert_eq!((g.ui.autosaves, g.ui.system_saves, g.ui.force_saves), (2, 2, 2));
 }
 
-/// #10011: an actor left with a fraction of a point still lives, so the next hit is the
-/// kill and not one on a corpse; the log's health says so.
+/// #10011: an actor a hit leaves with less than 1 point of Health is dead of that hit and
+/// keeps the fraction; with 1 point it lives. The kill is credited once: the next hit is
+/// one on a corpse.
 #[test]
-fn a_fraction_of_health_left_is_alive_and_the_log_shows_it() {
+fn a_hit_that_leaves_less_than_a_point_of_health_kills() {
     use fnv_game::combat::{health_text, HitInfo};
+    let f = fixture();
+    let npc = FormId(NPC_REF);
+    let by_player = HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() };
+    let new = || {
+        let mut g = game(&f);
+        g.new_game();
+        assert_eq!(g.max_health(npc), 55.0);
+        g
+    };
+    for (damage, left, dead) in [(54.0, 1.0, false), (54.01, 0.99, true), (54.875, 0.125, true), (55.0, 0.0, true), (53.5, 1.5, false)] {
+        let mut g = new();
+        let r = g.hit(npc, damage, by_player);
+        assert!((r.health - left).abs() < 1e-9 && r.died == dead && g.is_dead(npc) == dead, "{damage}: {r:?}");
+        assert_eq!((r.xp, g.player.xp), if dead { (20.0, 20.0) } else { (0.0, 0.0) }, "{damage}");
+        assert_eq!(r.overkill, 0.0, "no more than it had");
+        if dead {
+            let killing = g.extra[&npc].killing_hit;
+            let kills = g.player.dead_count.clone();
+            let again = g.hit(npc, 20.0, by_player);
+            assert!(again.corpse && !again.died && again.dealt == 0.0 && again.xp == 0.0, "{again:?}");
+            assert_eq!((g.player.xp, again.health), (20.0, r.health), "credited once, the fraction kept");
+            assert_eq!((g.extra[&npc].killing_hit, &g.player.dead_count), (killing, &kills));
+        }
+    }
+    // Ten hits that add up to 54, whatever the sum's last digits: 1 left, alive.
+    let mut g = new();
+    for _ in 0..10 {
+        assert!(!g.hit(npc, 5.4, by_player).died);
+    }
+    assert!((g.hit(npc, 0.0, by_player).health - 1.0).abs() < 1e-6 && !g.is_dead(npc));
+    // A fall or a blast: nobody to credit.
+    let mut g = new();
+    let r = g.hit(npc, 54.5, HitInfo { location: -1, ..HitInfo::default() });
+    assert!(r.died && r.xp == 0.0 && g.extra[&npc].killer.is_none());
+    // An effect over time: its caster's kill, once.
+    let mut g = new();
+    g.effect_health_damage(npc, 54.0, Some(FormId::PLAYER_REF));
+    assert!(!g.is_dead(npc));
+    g.effect_health_damage(npc, 0.25, Some(FormId::PLAYER_REF));
+    assert!(g.is_dead(npc) && g.extra[&npc].killer == Some(FormId::PLAYER_REF));
+    g.effect_health_damage(npc, 1.0, Some(FormId::PLAYER_REF));
+    assert_eq!((g.player.xp, fnv_game::functions::actor_value(&mut g, npc, 16)), (20.0, Ok(0.75)));
+    // An essential actor is knocked out with 1 left instead, by a hit and by an effect.
+    for effect in [false, true] {
+        let mut g = new();
+        g.extra.entry(npc).or_default().essential = Some(true);
+        if effect {
+            g.effect_health_damage(npc, 54.5, Some(FormId::PLAYER_REF));
+        } else {
+            assert!(g.hit(npc, 54.5, by_player).knocked_out);
+        }
+        assert!(!g.is_dead(npc) && g.knockout(npc).is_some());
+        assert_eq!(fnv_game::functions::actor_value(&mut g, npc, 16), Ok(1.0));
+    }
+    // The player goes by the same limit.
+    let mut g = new();
+    let p = FormId::PLAYER_REF;
+    let health = fnv_game::functions::actor_value(&mut g, p, 16).unwrap();
+    assert!(!g.hit(p, health - 1.0, HitInfo::default()).died);
+    assert!(g.hit(p, 0.5, HitInfo::default()).died && g.is_dead(p));
+    let texts = [0.125, 0.001, 0.0, 1.0, 24.6].map(health_text);
+    assert_eq!(texts, ["0.12", "0.01", "0", "1", "25"]);
+}
+
+/// #10011: a save from before the rule can hold an actor alive with a fraction of a point.
+/// It loads alive and nobody is credited; neither time nor an effect that does nothing
+/// kills it, the next damage does, as one kill.
+#[test]
+fn an_actor_saved_alive_with_a_fraction_of_health_loads_alive() {
+    use fnv_game::combat::HitInfo;
     let f = fixture();
     let mut g = game(&f);
     g.new_game();
     let npc = FormId(NPC_REF);
-    let by_player = HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() };
-    let r = g.hit(npc, 54.875, by_player);
-    assert!(!r.died && !g.is_dead(npc) && r.health == 0.125, "{r:?}");
-    assert_eq!(health_text(r.health), "0.12");
-    let r = g.hit(npc, 20.0, by_player);
-    assert!(r.died && !r.corpse && r.dealt == 0.125, "{r:?}");
-    assert_eq!(health_text(r.health), "0");
-    let r = g.hit(npc, 20.0, by_player);
-    assert!(r.corpse && r.dealt == 0.0, "a corpse takes nothing: {r:?}");
-    assert_eq!((health_text(0.001).as_str(), health_text(1.0).as_str(), health_text(24.6).as_str()), ("0.01", "1", "25"));
+    // As such a save has it: the damage stands, nobody judged it.
+    fnv_game::functions::add_actor_value_damage(&mut g, npc, 16, 54.5);
+    let s = g.snapshot();
+    let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
+    let mut g = fnv_extender::restore(&f.data, world, g.cfg, &s).unwrap();
+    for _ in 0..5 {
+        g.tick();
+    }
+    g.effect_health_damage(npc, 0.0, Some(FormId::PLAYER_REF));
+    assert!(!g.is_dead(npc) && g.player.xp == 0.0 && g.player.dead_count.is_empty());
+    assert_eq!(fnv_game::functions::actor_value(&mut g, npc, 16), Ok(0.5));
+    let r = g.hit(npc, 0.25, HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() });
+    assert!(r.died && r.health == 0.25);
+    assert!(g.hit(npc, 5.0, HitInfo::default()).corpse);
 }
 
 #[test]
@@ -5724,7 +5806,7 @@ fn generic_form_lists_and_animation_lists_change_for_the_session() {
 }
 
 // Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
-// contested-rule: generic-add-form-index [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst] [hypothesis: which entry a negative GenericDeleteForm takes out]
+// contested-rule: generic-add-form-index [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst, o45n_generic_form_7902, p89a_generic_form_leveled_spells_7902]
 #[test]
 fn generic_form_lists_validate_target_type_and_past_end_index() {
     // [observed: 2026-11-23, GSDocMitchellHouse (0x00103DF9), Fallout: New Vegas

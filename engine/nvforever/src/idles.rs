@@ -22,6 +22,7 @@
 //! - **Ends.** A one-shot idle ends at the end of its clip. An idle that loops for ever
 //!   is replaced by the next idle asked for, and leaves its loop when the package (or
 //!   marker) that asked for it is no longer the actor's.
+//!   A package's end idle may play out before its actor walks on (`end_idles.rs`, #9506).
 //! - The rules are told what each actor plays (`Game::set_idle_playing`), which is what
 //!   `IsIdlePlaying` answers.
 //! - The slot also plays the animation groups scripts ask of actors (`PlayGroup`,
@@ -127,6 +128,7 @@
 //! drawn by `anim_objects.rs`.
 
 use fnv_extender::traits::*;
+use crate::end_idles::{cut_by_script, Befell, PlaysOut, POSE_HOLD_SECONDS};
 use crate::limbs::ActorRig;
 use crate::locomotion::Locomotion;
 use crate::residents::Residents;
@@ -221,6 +223,13 @@ pub struct Playing<C> {
     fresh: bool,
     /// Holds its actor in place until it ends ([`holds_in_place`]).
     pub holds: bool,
+    /// Its legs win over its actor's walk ([`holds_in_place`]).
+    poses_legs: bool,
+    /// A package's end idle that plays out though its actor has somewhere to go
+    /// (`end_idles.rs`); `None` once something let it go.
+    pub plays_out: Option<PlaysOut>,
+    /// Its actor's package as it began (`end_idles::cut_by_script`).
+    began_in: Option<FormId>,
     /// Whether a weapon action interrupts this first-person inspection.
     inspect: bool,
     /// A first-person gameplay overlay keeps the player's look when its camera track ends.
@@ -286,7 +295,7 @@ impl<C> IdleSlot<C> {
             self.prev = Some(old);
         }
         self.serial = self.serial.wrapping_add(1);
-        self.cur = Some(Playing { idle, group: None, source, owner, clip, play, serial: self.serial, fresh: true, holds: false, inspect: false, gameplay_overlay: false, seated: false, file });
+        self.cur = Some(Playing { idle, group: None, source, owner, clip, play, serial: self.serial, fresh: true, holds: false, poses_legs: false, plays_out: None, began_in: None, inspect: false, gameplay_overlay: false, seated: false, file });
         true
     }
 
@@ -321,6 +330,12 @@ impl<C> IdleSlot<C> {
     /// The idle playing (not one that has ended and fades out).
     pub fn playing(&self) -> Option<&Playing<C>> {
         self.cur.as_ref().filter(|c| !c.play.ended())
+    }
+
+    /// The idle that lasts, its fade-out included (`IdlePlay::lasts`): what the rules are
+    /// told plays (`IsIdlePlaying`, #10179).
+    fn lasting(&self) -> Option<&Playing<C>> {
+        self.cur.as_ref().filter(|c| c.play.lasts())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -364,9 +379,14 @@ impl<C> IdleSlot<C> {
         if let Some(c) = self.cur.as_mut() {
             c.fresh = false;
         }
-        if let Some(c) = self.cur.as_mut().filter(|c| c.source.of_package() && c.play.endless()) {
+        if let Some(c) = self.cur.as_mut().filter(|c| c.source.of_package() && !c.play.ended()) {
             if owner_now(c.source) != c.owner {
-                c.play.leave_loop();
+                if c.plays_out == Some(PlaysOut::ToPose) {
+                    // The pose it ends in is held for a while, not left (#9506).
+                    c.play.hold_last_pose(POSE_HOLD_SECONDS);
+                } else if c.play.endless() {
+                    c.play.leave_loop();
+                }
             }
         }
     }
@@ -381,6 +401,12 @@ impl ActorIdle {
     /// fight's aim and attacks too.
     pub fn over_pose(&self) -> bool {
         self.0.shown().any(|(p, w)| w > 0.0 && p.source == IdleSource::Stimpak)
+    }
+
+    /// Whether a package's end idle that plays to a held pose shows (`end_idles.rs`): killed
+    /// in it, the body falls from that pose (`deaths.rs`).
+    pub fn plays_out(&self) -> bool {
+        self.0.cur.as_ref().is_some_and(|c| c.plays_out == Some(PlaysOut::ToPose) && c.play.weight() > 0.0)
     }
 
     /// The idles as blend layers ([`IDLE_LAYER`] and the next).
@@ -405,6 +431,10 @@ pub struct IdleHolds {
     /// Written here: those of `held` whose idle carries the body away from the reference
     /// ([`carries_body`]).
     pub carried_off: HashSet<u32>,
+    /// Written by `residents.rs`: the actors a script (or a door, following the player) put
+    /// somewhere else since its last update. A package's end idle is not played out there
+    /// (`end_idles.rs`).
+    pub moved: HashSet<u32>,
 }
 
 /// How far (units, across the ground) an idle's `Bip01 NonAccum` must take the body from
@@ -964,14 +994,28 @@ fn load(ctx: &mut ActorCtx, game: &Game, actor: FormId, pov: Option<IdlePov>, id
     let def = game.idle_def(idle).ok_or("not an idle animation")?;
     let path = clip_path_for(game, actor, pov, idle, |p| ctx.models.data.vfs.exists(p)).ok_or("it names no file")?;
     let clip = ctx.clip(&path).ok_or_else(|| format!("{path} does not load"))?;
-    let keys = IdleKeys::read(clip.start, clip.stop, &clip.text_keys);
+    let whole = lasts_its_fades(game, actor, idle, source);
+    let read = if whole { IdleKeys::of_record } else { IdleKeys::read };
+    let keys = read(clip.start, clip.stop, &clip.text_keys);
     let passes = match def.loops(|n| rng.below(n)) {
         _ if source == IdleSource::Standing => None,
         Loops::Forever => None,
         Loops::Times(n) => Some(n),
     };
     let play = effect_play(&clip, keys, passes, holds_effects(source));
-    Ok((clip, play, path))
+    // Cut off, it fades as it did before `Blend:N` gave the fade-out too.
+    let cut = IdleKeys::read(clip.start, clip.stop, &clip.text_keys).blend_out;
+    Ok((clip, if whole { play.after_fade_in(cut) } else { play }, path))
+}
+
+/// Whether an idle lasts its fade-in, its clip and its fade-out (idles.md §3, #10179). Not
+/// an NPC's stimpak, whose heal comes at a share of its clip, nor the player's getting up
+/// after a knockdown, which starts from the ragdoll's pose: they change how a fight plays
+/// and were not measured, so they keep their timing (observer check
+/// 10179-get-up-and-stimpak-idles).
+fn lasts_its_fades(game: &Game, actor: FormId, idle: FormId, source: IdleSource) -> bool {
+    let gets_up = || actor == FormId::PLAYER_REF && crate::player_knockdown::GETUP_IDLES.iter().any(|n| game.data.by_edid(n) == Some(idle));
+    source != IdleSource::Stimpak && !gets_up()
 }
 
 /// [design, #2685] CLAMP effect tracks keep their final values until replacement.
@@ -1093,6 +1137,9 @@ fn stops_when_out_cold(source: IdleSource) -> bool {
 
 /// What [`drive`] reads and writes of a drawn actor.
 type Drawn = (Entity, &'static RefVisual, &'static ActorRig, Option<&'static mut ActorIdle>, Option<&'static Locomotion>, Option<&'static WeaponHold>);
+
+/// Who lies fallen, [`drive`]'s own state, and the hits (absent in tests without combat).
+type FallenAndHit<'w, 's> = (Query<'w, 's, (), crate::furniture::Fallen>, Local<'s, DriveScratch>, Option<Res<'w, Messages<nvf_play::combat::ActorHit>>>);
 
 /// The player's controls, and the arm-wrestling table (whose chairs have no fidgets).
 type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_play::armwrestle::ArmTable>>);
@@ -1277,7 +1324,7 @@ fn cancel_inspect(
     let Some(action) = player_idles.interrupt_inspect(&control) else { return };
     info!("idle: first-person inspection interrupted by {action}");
     if let Some(game) = game {
-        let idle = player_idles.first.playing().or(player_idles.third.playing()).map(|p| p.idle);
+        let idle = player_idles.first.lasting().or(player_idles.third.lasting()).map(|p| p.idle);
         game.set_idle_playing(FormId::PLAYER_REF, idle.map(FormId));
         if let Some(idle) = idle {
             st.told.insert(FormId::PLAYER_REF.0, idle);
@@ -1305,8 +1352,8 @@ pub fn drive(
     held: Query<&HeldWeapon>,
     mut holds: ResMut<IdleHolds>,
     kill_cam: Option<Res<nvf_play::kill_cam::KillCam>>,
-    // One parameter for two: a system takes at most 16.
-    (fallen, mut scratch): (Query<(), crate::furniture::Fallen>, Local<DriveScratch>),
+    // One parameter for three: a system takes at most 16.
+    (fallen, mut scratch, hits): FallenAndHit,
 ) {
     let dt = time.delta_secs().min(0.1);
     let st = &mut *st;
@@ -1379,12 +1426,15 @@ pub fn drive(
     for h in &held {
         game.set_held_weapon(FormId(h.reference), Some(h.weapon));
     }
-    for (_, v, _, _, _, hold) in &actors {
-        if let Some(h) = hold {
-            // GetAnimAction's drawing and putting away: `anim_state.rs`.
-            game.set_weapon_out(FormId(v.0), h.anim.stage == Stage::Drawn);
+    // With the world in place: a change runs the draw and holster handlers (#10037).
+    with_world(game, &mut |game| {
+        for (_, v, _, _, _, hold) in &actors {
+            if let Some(h) = hold {
+                // GetAnimAction's drawing and putting away: `anim_state.rs`.
+                game.set_weapon_out(FormId(v.0), h.anim.stage == Stage::Drawn);
+            }
         }
-    }
+    });
     // Who is in a conversation, and their part in it (talking gestures).
     let talk_parts = game.talk_parts();
     // Scripts' StopIdle and ForceStopIdle (`fnv_extender::nvse_plugins`).
@@ -1426,6 +1476,13 @@ pub fn drive(
         })
         .collect();
     drop_furniture_fidget_waits(&mut st.waiting, &furniture_off);
+    // Who was hit since the last frame, and which of those playing a package's end idle
+    // out are disabled now: both let it go (`end_idles.rs`).
+    let hit_now: HashSet<u32> = hits.as_deref().map(|h| scratch.hits.read(h).map(|h| h.form_id).collect()).unwrap_or_default();
+    let mut disabled: HashSet<u32> = actors.iter().filter(|(_, _, _, idle, ..)| idle.is_some_and(|i| i.0.cur.as_ref().is_some_and(|c| c.plays_out.is_some()))).map(|(_, v, ..)| v.0).collect();
+    if !disabled.is_empty() {
+        with_world(game, &mut |g| disabled.retain(|a| !g.world.is_enabled(FormId(*a)).unwrap_or(true)));
+    }
     for (e, v, _, idle, lo, _) in &mut actors {
         let Some(mut idle) = idle else { continue };
         for &(_, package) in package_stops.iter().filter(|(a, _)| a.0 == v.0) {
@@ -1495,11 +1552,52 @@ pub fn drive(
         }) {
             c.play.stop();
         }
+        // A package a script adds while an end idle plays cuts it (`end_idles.rs`).
+        if let Some(c) = idle.0.cur.as_mut().filter(|c| c.source == IdleSource::PackageEnd && !c.play.ended()) {
+            let (now, script) = game.extra.get(&FormId(v.0)).map_or((None, None), |x| (x.current_package, x.script_package));
+            if cut_by_script(c.began_in, now, script) {
+                info!("idle hold: {} ({:08X}) does not play its package's end idle out: a script gave it another package", game.data.name(FormId(v.0)), v.0);
+                c.plays_out = None;
+                c.play.stop();
+            }
+        }
+        // A package's end idle that plays out is let go when something befalls its actor
+        // (`end_idles.rs`, #9506): the rule below is then its rule too.
+        if let Some(c) = idle.0.cur.as_mut().filter(|c| c.plays_out.is_some()) {
+            let befell = Befell {
+                disabled: disabled.contains(&v.0),
+                moved: holds.moved.contains(&v.0),
+                fights: game.awareness.state(FormId(v.0)).in_combat(),
+                // The killing hit is no reason to get up: the body falls from the pose.
+                hit: hit_now.contains(&v.0) && !game.is_dead(FormId(v.0)),
+                talks: talking,
+            };
+            if let Some(why) = befell.lets_go() {
+                info!("idle hold: {} ({:08X}) does not play its package's end idle out: {why}", game.data.name(FormId(v.0)), v.0);
+                (c.plays_out, c.holds) = (None, c.poses_legs);
+                c.play.let_go();
+                if befell.disabled {
+                    c.play.stop();
+                }
+            }
+        }
         // An idle that poses its actor's legs ends when the actor has somewhere to go
         // (`residents.rs`), or goes into combat (alerted, fighting or searching): it
-        // breaks out of it [design: owner 2026-10-31, idles.md §15].
+        // breaks out of it [design: owner 2026-10-31, idles.md §15]. A package's end idle
+        // that plays out does so first: to its end, or to its last pose, held for a while
+        // (`end_idles.rs`). One that loops for ever has left its loop by now
+        // (`IdleSlot::check_owner`), unless its own package still walks the actor.
         if let Some(c) = idle.0.cur.as_mut().filter(|c| c.holds && !c.play.ended()) {
-            let why = if holds.breaking.contains(&v.0) {
+            let walks = holds.breaking.contains(&v.0);
+            if walks && c.plays_out == Some(PlaysOut::ToPose) {
+                c.play.hold_last_pose(POSE_HOLD_SECONDS);
+            }
+            let plays_out = match c.plays_out {
+                Some(PlaysOut::ToPose) => true,
+                Some(PlaysOut::ToEnd) => !c.play.endless(),
+                None => false,
+            };
+            let why = if walks && !plays_out {
                 Some("to walk")
             } else if game.awareness.state(FormId(v.0)).in_combat() {
                 Some("for combat")
@@ -1968,7 +2066,7 @@ pub fn drive(
         let drawn: HashMap<u32, Entity> = actors.iter().map(|(e, v, ..)| (v.0, e)).collect();
         let mut held_up: HashSet<u32> = HashSet::new();
         for (request, since) in requests {
-            let IdleRequest { actor, idle, source, pov } = request;
+            let IdleRequest { actor, idle, source, pov, package } = request;
             // Counted once, when asked for (not again after waiting for its clip).
             if since.is_none() {
                 if !matches!(source, IdleSource::Fidget | IdleSource::HolsteredFidget | IdleSource::FurnitureFidget | IdleSource::CombatIdle | IdleSource::CalmIdle | IdleSource::Gesture | IdleSource::Cower | IdleSource::Stimpak) {
@@ -2084,7 +2182,18 @@ pub fn drive(
                 continue;
             }
             let section = game.idle_def(idle).map_or(0, |d| d.section);
-            let holds = holds_in_place(source, section, &clip, lo.and_then(walk_clip));
+            let poses_legs = holds_in_place(source, section, &clip, lo.and_then(walk_clip));
+            // The next package may be a script's already: then no Must Complete holds the
+            // actor (`end_idles::cut_by_script`).
+            let (began_in, script_package) = game.extra.get(&actor).map_or((None, None), |x| (x.current_package, x.script_package));
+            let script_next = began_in.is_some() && began_in == script_package && began_in != package;
+            let must_complete = !script_next && package.and_then(|p| game.package_def(&p)).is_some_and(|d| d.flags & fnv_game::package::flags::MUST_COMPLETE != 0);
+            let plays_out = PlaysOut::of(source, &play, poses_legs, must_complete);
+            // Standing till its end, it stands though the idle leaves its legs alone.
+            let holds = poses_legs || plays_out.is_some();
+            // Its own package, not the one its actor may be in by now: the pose is held from
+            // the moment that one takes over (`IdleSlot::check_owner`).
+            let owner = if plays_out.is_some() { package } else { owner };
             let bound = bind_clip(&rig.skel, clip);
             // A stimpak plays on the upper body only (`npc_stimpaks.rs`).
             let bound = if source == IdleSource::Stimpak { crate::npc_stimpaks::upper_body(bound, &rig.skel.names) } else { bound };
@@ -2099,7 +2208,7 @@ pub fn drive(
                 Some(mut s) => {
                     let started = s.0.start_file(idle.0, source, owner, bound, play, file);
                     if let Some(c) = s.0.cur.as_mut() {
-                        c.holds = holds;
+                        (c.holds, c.poses_legs, c.plays_out, c.began_in) = (holds, poses_legs, plays_out, began_in);
                         if started {
                             c.seated = seated;
                         }
@@ -2110,7 +2219,7 @@ pub fn drive(
                     let mut s = ActorIdle::default();
                     s.0.start_file(idle.0, source, owner, bound, play, file);
                     if let Some(c) = s.0.cur.as_mut() {
-                        c.holds = holds;
+                        (c.holds, c.poses_legs, c.plays_out, c.began_in) = (holds, poses_legs, plays_out, began_in);
                         c.seated = seated;
                     }
                     commands.entity(e).insert(s);
@@ -2134,7 +2243,12 @@ pub fn drive(
             match source {
                 IdleSource::PackageIdles | IdleSource::MarkerIdles | IdleSource::Gesture => debug!("idle: {name} plays {what} ({source:?})"),
                 _ if !started => info!("idle: {name} plays {what} again: not started over ({source:?})"),
-                _ => info!("idle: {name} plays {what} ({source:?}){}", if holds { ", its legs held" } else { "" }),
+                _ => info!("idle: {name} plays {what} ({source:?}){}", match (holds, plays_out) {
+                    (_, Some(PlaysOut::ToPose)) => ", its legs held, played out to its last pose",
+                    (_, Some(PlaysOut::ToEnd)) => ", played out: its package must complete",
+                    (true, None) => ", its legs held",
+                    (false, None) => "",
+                }),
             }
         }
     }
@@ -2142,7 +2256,7 @@ pub fn drive(
     // Advance, and tell the rules what plays.
     // Built in the scratch's maps, then swapped with last frame's in `st` and `holds`.
     // The old ones come back to be cleared next frame.
-    let DriveScratch { now, holding, carried_off } = &mut *scratch;
+    let DriveScratch { now, holding, carried_off, .. } = &mut *scratch;
     now.clear();
     holding.clear();
     carried_off.clear();
@@ -2153,7 +2267,19 @@ pub fn drive(
             Some((target, scale)) if v.0 == target => dt * scale,
             _ => dt,
         };
+        // A script's idle (`PlayIdle`) logs its clip's start and its end (#10179).
+        let of_script = |i: &ActorIdle| i.0.cur.as_ref().filter(|c| c.source == IdleSource::Script && c.group.is_none()).map(|c| (c.serial, c.idle, c.play.begun(), c.play.lasts()));
+        let before = of_script(&idle);
         idle.0.advance(actor_dt);
+        if let Some((serial, played, begun, true)) = before {
+            let after = of_script(&idle).filter(|a| a.0 == serial);
+            if !begun && after.is_some_and(|a| a.2) {
+                info!("idle: {} begins the clip of {}: faded in", game.data.name(FormId(v.0)), game.data.name(FormId(played)));
+            }
+            if !after.is_some_and(|a| a.3) {
+                info!("idle: {} is done with {}", game.data.name(FormId(v.0)), game.data.name(FormId(played)));
+            }
+        }
         // Held while it shows, its fade-out too (one gone is no longer `cur`).
         if let Some(p) = idle.0.cur.as_ref().filter(|p| p.holds) {
             holding.insert(v.0);
@@ -2161,7 +2287,7 @@ pub fn drive(
                 carried_off.insert(v.0);
             }
         }
-        match idle.0.playing() {
+        match idle.0.lasting() {
             // A script's animation group is not an idle.
             Some(p) if p.group.is_some() => {}
             Some(p) => {
@@ -2175,7 +2301,7 @@ pub fn drive(
     }
     pi.first.advance(dt);
     pi.third.advance(body_dt);
-    if let Some(p) = pi.first.playing().or(pi.third.playing()) {
+    if let Some(p) = pi.first.lasting().or(pi.third.lasting()) {
         now.insert(player_ref, p.idle);
     }
     for (actor, idle) in now.iter() {
@@ -2205,6 +2331,8 @@ pub struct DriveScratch {
     now: HashMap<u32, u32>,
     holding: HashSet<u32>,
     carried_off: HashSet<u32>,
+    /// The hits read so far (what lets a package's end idle go, `end_idles.rs`).
+    hits: bevy::ecs::message::MessageCursor<nvf_play::combat::ActorHit>,
 }
 
 /// Whether `actor` flees from a fight (`GetCurrentAIProcedure` 16).
@@ -2763,7 +2891,7 @@ mod tests {
         // Waiting for their clips: the taken-over actor's fidget goes, its script idle and
         // another actor's fidget stay.
         let now = std::time::Instant::now();
-        let req = |actor: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(actor), idle: FormId(idle), source, pov: None }, now);
+        let req = |actor: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(actor), idle: FormId(idle), source, pov: None, package: None }, now);
         let mut waiting = vec![req(7, 5, IdleSource::HolsteredFidget), req(7, 6, IdleSource::Script), req(8, 5, IdleSource::HolsteredFidget)];
         drop_holstered_waits(&mut waiting, &HashSet::from([7]));
         let left: Vec<(u32, IdleSource)> = waiting.iter().map(|(r, _)| (r.actor.0, r.source)).collect();
@@ -2801,6 +2929,7 @@ mod tests {
         use fnv_sim::{FormStore, RefTable, SimConfig, World};
 
         const IDLE: u32 = 0xA01;
+        const GETUP: u32 = 0xA02;
         const P_PLAIN: u32 = 0xB01;
         const P_COLLECTION: u32 = 0xB02;
         const P_QUIET: u32 = 0xB03;
@@ -2847,6 +2976,7 @@ mod tests {
                 IDLE,
                 &[sub(b"EDID", b"TestCollectionIdle\0".to_vec()), sub(b"MODL", b"Characters\\_Male\\IdleAnims\\Test.kf\0".to_vec()), sub(b"ANAM", vec![0; 8]), sub(b"DATA", vec![7, 0, 0, 0, 0, 0, 0, 0])],
             );
+            let idle = [idle, record(b"IDLE", GETUP, &[sub(b"EDID", b"GetUpFaceUp\0".to_vec()), sub(b"MODL", b"Characters\\_Male\\IdleAnims\\TestUp.kf\0".to_vec()), sub(b"ANAM", vec![0; 8]), sub(b"DATA", vec![7, 0, 0, 0, 0, 0, 0, 0])])].concat();
             let packs = [pack(P_PLAIN, "TestPlain", 0, false), pack(P_COLLECTION, "TestCollection", 0, true), pack(P_QUIET, "TestQuiet", fnv_game::package::flags::NO_IDLE_ANIMS, false)].concat();
             let npcs = [record(b"NPC_", 0x7, &[sub(b"EDID", b"Player\0".to_vec())]), record(b"NPC_", NPC, &[sub(b"EDID", b"TestSmoker\0".to_vec())])].concat();
             let actor = record(b"ACHR", ACTOR, &[sub(b"NAME", NPC.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
@@ -2877,11 +3007,24 @@ mod tests {
         fn step(g: &Game) -> (bool, bool) {
             let mut slot: IdleSlot<u8> = IdleSlot::default();
             slot.start(5, IdleSource::HolsteredFidget, None, 5, play(8.4, 0.3, Some(4)));
-            let mut waiting = vec![(IdleRequest { actor: FormId(ACTOR), idle: FormId(6), source: IdleSource::HolsteredFidget, pov: None }, std::time::Instant::now())];
+            let mut waiting = vec![(IdleRequest { actor: FormId(ACTOR), idle: FormId(6), source: IdleSource::HolsteredFidget, pov: None, package: None }, std::time::Instant::now())];
             let off: HashSet<u32> = holstered_off(g, ACTOR, false, false, None, None).then_some(ACTOR).into_iter().collect();
             drop_holstered_waits(&mut waiting, &off);
             end_holstered(&mut slot, off.contains(&ACTOR));
             (slot.playing().is_none(), waiting.is_empty())
+        }
+
+        /// Every idle record's idle lasts its fades (#10179) but the two left as they were.
+        #[test]
+        fn a_stimpak_and_the_players_getting_up_keep_their_timing() {
+            let g = game();
+            let (npc, player) = (FormId(ACTOR), FormId::PLAYER_REF);
+            for source in [IdleSource::Script, IdleSource::PackageEnd, IdleSource::Speaker, IdleSource::HolsteredFidget] {
+                assert!(lasts_its_fades(&g, npc, FormId(IDLE), source) && lasts_its_fades(&g, player, FormId(IDLE), source), "{source:?}");
+            }
+            assert!(!lasts_its_fades(&g, npc, FormId(IDLE), IdleSource::Stimpak));
+            assert!(!lasts_its_fades(&g, player, FormId(GETUP), IdleSource::Script));
+            assert!(lasts_its_fades(&g, npc, FormId(GETUP), IdleSource::Script), "another actor's is a script's PlayIdle");
         }
 
         #[test]
@@ -3324,6 +3467,7 @@ mod tests {
         let mut p = playing_inspect();
         let mut control = PlayerControl { weapon_out: true, ..Default::default() };
         let locks = nvf_play::control::ControlLocks { fighting: true, ..Default::default() };
+        use nvf_play::control::ApplyLocks as _;
         locks.apply(&mut nvf_play::player::MoveIntent::default(), &mut control);
         assert!(!control.weapon_out);
         assert!(!control.holstered_by_input);
@@ -3778,7 +3922,7 @@ mod tests {
         // A fidget asked the frame before, still waiting for its clip, is dropped for
         // the talking actor only; its script idle and another actor's fidget stay.
         let now = std::time::Instant::now();
-        let req = |actor: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(actor), idle: FormId(idle), source, pov: None }, now);
+        let req = |actor: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(actor), idle: FormId(idle), source, pov: None, package: None }, now);
         let mut waiting = vec![req(7, 5, IdleSource::FurnitureFidget), req(7, 6, IdleSource::Script), req(8, 5, IdleSource::FurnitureFidget)];
         assert!(gesture_held_by(None, waiting.iter().any(|(r, _)| r.actor.0 == 7)));
         drop_furniture_fidget_waits(&mut waiting, &HashSet::from([7]));
@@ -3836,7 +3980,7 @@ mod tests {
 
         // Queued gesture requests for stale actors are dropped while Script requests and other actors stay.
         let now = std::time::Instant::now();
-        let req = |a: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(a), idle: FormId(idle), source, pov: None }, now);
+        let req = |a: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(a), idle: FormId(idle), source, pov: None, package: None }, now);
         let mut waiting = vec![
             req(actor, 10, IdleSource::Gesture),
             req(actor, 11, IdleSource::Script),
@@ -3850,7 +3994,7 @@ mod tests {
     #[test]
     fn waiting_script_idles_publish_only_script_waits_and_clear_when_empty() {
         let t = std::time::Instant::now();
-        let req = |a: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(a), idle: FormId(idle), source, pov: None }, t);
+        let req = |a: u32, idle: u32, source: IdleSource| (IdleRequest { actor: FormId(a), idle: FormId(idle), source, pov: None, package: None }, t);
         let waiting = vec![
             req(FormId::PLAYER_REF.0, 0xFF00_0001, IdleSource::Script),
             req(0x2002, 0x0000_0100, IdleSource::Fidget),
