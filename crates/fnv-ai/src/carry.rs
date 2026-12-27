@@ -3827,6 +3827,8 @@ impl Ai {
         if sent || !own || (at.space == place.space && away <= FURNITURE_REACH) {
             return false;
         }
+        // A bed is walked to at its entry marker, round the frame ([`Ai::bedside`]).
+        let place = Some(f).filter(|f| is_bed(game, *f)).and_then(|f| self.bed_marker(game, nav, actor, f, place)).unwrap_or(place);
         let params = self.path_params(game, actor);
         let way = nav.find_path(at, place, &params).ok().filter(|p| p.goal_snap <= FURNITURE_REACH).map(|p| p.length);
         self.log(game, actor, AiEvent::FurnitureFar { furniture: f, away, way });
@@ -4274,23 +4276,31 @@ impl Ai {
         if def.ty != PackageType::Sleep || a.seat.is_some() || named != Some(bed) || !is_bed(game, bed) || radius > self.cfg.arrive || self.within(feet, bed_at, radius) {
             return goal;
         }
+        self.bed_marker(game, nav, actor, bed, bed_at).map_or(goal, |place| Goal::Near { place, radius, reference: Some(bed) })
+    }
+
+    /// The entry marker of the bed `bed` (its origin at `bed_at`) that `actor` has the
+    /// shortest way to, chosen as [`Ai::bedside`] says; none known or in reach: `None`.
+    fn bed_marker(&self, game: &mut Game, nav: &NavGraph, actor: FormId, bed: FormId, bed_at: Place) -> Option<Place> {
+        let a = &self.agents[&actor];
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
         let mut entries = self.furniture.free_entries(game, bed, &self.at_bed(game, actor, bed, bed_at));
         if entries.is_empty() {
             entries = self.furniture.free_entries(game, bed, &[]);
         }
         if entries.is_empty() {
-            return goal;
+            return None;
         }
         let params = self.path_params(game, actor);
-        let nearest = entries
+        entries
             .into_iter()
             .filter_map(|pos| {
                 let place = Place { space: bed_at.space, pos };
                 let path = nav.find_path(feet, place, &params).ok().filter(|p| p.goal_snap <= goal::SEAT_REACH)?;
                 Some((path.goal_snap > self.cfg.arrive, path.length + path.goal_snap, place))
             })
-            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        nearest.map_or(goal, |(_, _, place)| Goal::Near { place, radius, reference: Some(bed) })
+            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+            .map(|(_, _, place)| place)
     }
 
     /// Where the others who have the bed `bed` (its origin at `bed_at`) get into it from:
