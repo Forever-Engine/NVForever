@@ -3574,10 +3574,16 @@ pub(crate) fn fight(
             // Off its feet in a code mod's physical rig (`codemod_rig.rs`): no attack
             // until it stands again (code-mods-0.4-animation.md §6.5) [design].
             let rig_stunned = motion.as_deref().is_some_and(|m| m.stunned.contains(&id));
+            // Its body still turned aside by the unarmed step it drew its gun in: the shot
+            // waits the part of a second until the gun's own step has faded in (#10252)
+            // [design: what the original does with its legs during a draw is not measured;
+            // observer check 10252-side-step-while-drawing].
+            let turned_aside = person && matches!(arm, Arm::Gun(_)) && hold.zip(loco).is_some_and(|(h, l)| l.unarmed_side_step_shows(&h.stance.moves));
             let ready = sees
                 && !in_water_hold
                 && !rig_stunned
                 && facing
+                && !turned_aside
                 && !hold_fire
                 && staggering.is_none()
                 && !g.using_stimpak(me)
