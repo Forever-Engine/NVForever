@@ -372,6 +372,8 @@ to the player.
   trigger stands (it need not lie on the way); triggers of other cells; blocks that open
   the door for anyone without naming the actor; quest stages and other scripts that
   unlock a door.
+- A creature flagged "Can't Open Doors" at a shut door without a lock: the same rule, and
+  `<door>.Activate` counts as opening it there (packages.md §7.1, #10153) [design].
 - Code: `fnv_game::Game::trigger_opens_door_for`, `npc_door_kept_shut`
   (`crates/fnv-game/src/npc_doors.rs`), `fnv_ai` `path_params` and `ask_door`
   (`crates/fnv-ai/src/carry.rs`). Tests (synthetic data): `crates/fnv-ai/tests/carry.rs`

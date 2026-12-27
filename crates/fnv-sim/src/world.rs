@@ -2896,6 +2896,12 @@ impl<'a> World<'a> {
             .unwrap_or_else(|| self.placed.get(id).is_some_and(|p| p.open_by_default))
     }
 
+    /// The references whose default open state a script has set to open
+    /// ([`World::set_default_open`]).
+    pub fn set_open_by_default(&self) -> impl Iterator<Item = FormId> + '_ {
+        self.default_open.iter().filter(|(_, open)| **open).map(|(id, _)| *id)
+    }
+
     /// Validated default-open query (`GetDefaultOpen`, `0x10D7`): checks that `id` is a live
     /// reference without materializing an untouched placement.
     pub fn check_default_open(&self, id: FormId) -> Result<bool, SimError> {

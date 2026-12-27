@@ -1434,11 +1434,23 @@ listed record data the engine ignored. What each piece means, and what is built:
 - The wiki says no more than the name. What it means for a path [hypothesis]: such a
   creature goes through no teleport door (load doors): its paths stay in its own space,
   and a place only a load door leads to is unreachable to it, as behind a locked door it
-  has no key for. Doors that open in place (hinged doors and gates without XTEL) are left
-  as they were: the owner saw a Novac pack brahmin (flag set) expected to follow its
-  merchant through the chain-link gate by the motel (smoke `novac-brahmin-gate`), so
-  whether such a creature waits at a shut hinged door, goes round it, or passes one
-  someone else opened is open; not built.
+  has no key for.
+- Doors that open in place (hinged doors and gates without XTEL) [design, #10153; observer
+  check 10153-flagged-creature-at-a-shut-gate]: such a creature never opens a shut one,
+  locked or not, and a shut one is no way for its paths. One that stands open (as placed,
+  or opened by a script, the player or another actor) it passes: a Novac pack brahmin
+  (flag set) follows its merchant through the chain-link gate by the motel (smoke
+  `novac-brahmin-gate`). A package set aside because of a shut gate comes back when the
+  gate opens.
+  - The case [observed: two player reports' logs and `fnvtool`, issue #10153]: TTW's
+    `EvergreenMillsBehemoth` has the flag, and in our game opened the gate of its own cage
+    half a second after it was loaded. The gate's OnActivate block refuses only the player,
+    so the script does not hold the creature back; the flag has to.
+  - Its way out in the data leads through that shut gate: a Travel package goes to a marker
+    outside, and a trigger before the gate opens it when the behemoth walks in. So a shut
+    gate that a trigger's OnTriggerEnter block opens for the creature by name (doors.md
+    §5.5; here also by `<door>.Activate` while it has no lock on) is open to its planning. It
+    walks up to the gate, and is turned back if the trigger did not open it [design].
 - The flag is read from the definition supplying the creature's base data (ACBS
   template flag "Base Data") [hypothesis: the wiki's list of flags Base Data leaves out
   does not name it].

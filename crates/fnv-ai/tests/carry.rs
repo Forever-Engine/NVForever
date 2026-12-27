@@ -45,6 +45,8 @@ mod door_swing_goal;
 
 #[path = "carry/turn_from_unreachable.rs"]
 mod turn_from_unreachable;
+#[path = "carry/shut_gate_creature.rs"]
+mod shut_gate_creature;
 
 // ---- plugin builders ---------------------------------------------------------------
 

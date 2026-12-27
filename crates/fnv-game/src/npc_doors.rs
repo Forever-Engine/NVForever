@@ -432,7 +432,8 @@ impl AdmitRead<'_, '_> {
 
     /// Whether a statement unlocks `door` or sets it open: `<door>.Unlock`, or
     /// `<door>.SetOpenState <a number that is not 0>` (an open door bars no way, locked
-    /// or not: docs/spec-notes/navmesh.md).
+    /// or not: docs/spec-notes/navmesh.md), or activates it while it has no lock on
+    /// [design, #10153].
     fn opens(&self, call: &fnv_script::ir::Call, door: FormId) -> bool {
         use fnv_script::ir::Arg;
         if call.on.and_then(|r| self.form(r)) != Some(door) {
@@ -445,6 +446,7 @@ impl AdmitRead<'_, '_> {
                 Some(Arg::Float(f)) => *f != 0.0,
                 _ => false,
             },
+            ACTIVATE => !self.game.world.own_lock(door).is_some_and(|l| l.locked),
             _ => false,
         }
     }
@@ -633,8 +635,8 @@ fn calls_in<'p>(body: &'p [fnv_script::ir::Stmt], out: &mut Vec<&'p fnv_script::
 }
 
 impl Game<'_> {
-    /// The placed scripted references whose OnTriggerEnter blocks hold an `Unlock` or a
-    /// `SetOpenState` called on a form their script names, by that form: read once from
+    /// The placed scripted references whose OnTriggerEnter blocks hold an `Unlock`, a
+    /// `SetOpenState` or an `Activate` called on a form their script names, by that form: read once from
     /// the load order's scripts ([`crate::data::GameData::scripted_by_cell`]), whatever
     /// the conditions. [`Game::trigger_opens_door_for`] reads the conditions.
     fn door_openers(&self) -> &std::collections::HashMap<FormId, Vec<FormId>> {
@@ -652,7 +654,7 @@ impl Game<'_> {
                     }
                     let mut targets: Vec<FormId> = calls
                         .iter()
-                        .filter(|c| matches!(c.opcode, UNLOCK | SET_OPEN_STATE))
+                        .filter(|c| matches!(c.opcode, UNLOCK | SET_OPEN_STATE | ACTIVATE))
                         .filter_map(|c| match unit.unit.slot(c.on?)? {
                             RefSlot::Form(f) => Some(FormId(f)),
                             _ => None,
@@ -694,13 +696,30 @@ impl Game<'_> {
         })
     }
 
+    /// The shut doors a trigger would open for `actor` by name
+    /// ([`Game::trigger_opens_door_for`]) and that are not closed to it for now: open to the
+    /// planning of a creature that opens no doors itself, so that it walks into the trigger
+    /// [design, #10153: the behemoth of TTW's Evergreen Mills, whose Travel package leads
+    /// out of a cage that a trigger before the gate opens for it].
+    /// `among`: the doors to look at, of those some trigger opens
+    /// ([`Game::some_trigger_opens`]).
+    pub fn doors_triggers_open_for(&self, actor: FormId, among: &[u32]) -> Vec<u32> {
+        let refused = self.refused_doors(actor);
+        among.iter().copied().filter(|&d| !refused.contains(&d) && self.trigger_opens_door_for(actor, FormId(d))).collect()
+    }
+
+    /// Whether any placed trigger's script opens `door`, whatever its conditions.
+    pub fn some_trigger_opens(&self, door: FormId) -> bool {
+        self.door_openers().contains_key(&door)
+    }
+
     /// `actor` came to `door`, which its way was planned through on a trigger's promise
     /// ([`Game::trigger_opens_door_for`]), and found it still locked: the door is closed
     /// to its paths for [`REFUSED_SECONDS`], as a door whose block refused it [design,
     /// #8291: without this it would plan through the door again at once and stand
     /// asking it every step].
     pub fn npc_door_kept_shut(&mut self, actor: FormId, door: FormId) {
-        tracing::info!("npc doors: {} at door {door}: still locked, no trigger opened it", self.data.name(actor));
+        tracing::info!("npc doors: {} at door {door}: still shut, no trigger opened it", self.data.name(actor));
         self.door_gates.insert((actor, door), Gate { answer: DoorAnswer::Refused, until: self.time + REFUSED_SECONDS });
     }
 }
