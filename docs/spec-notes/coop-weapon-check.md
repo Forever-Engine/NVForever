@@ -5,16 +5,18 @@ each guest gets of it. No list of checks is kept here: they are found in the loa
 order's scripts at run time (`fnv_game::coop::weapon_checks_of`), by the call that puts the
 player's items of a form type into a container (`RemoveAllTypedItems`).
 
-- A check hands over the items of one or more form types; its calls of one type are
-  alternatives (a list picked by the player's Sneak) and calls of different types all apply
-  [hypothesis: read from the scripts' calls in the load order; no play check of a multi-type
-  gate has been made].
+- [design] Only weapon type 40 starts a party or a door check. A local script can
+  deposit several types. A typed call cannot put a guest's items in a known
+  whole-gear strip container, which is outside the casino return path.
 - Dead Money's bunker trap strips the whole gear with `RemoveAllItems`; that is not a weapon
   check: it makes no party and no hand-over for guests [hypothesis: the same reading of the
   scripts; the strip filter has no test against the data yet].
 - A guest's own weapons are kept in the checkpoint container and given back when that guest
   itself is outdoors again, as the original game does for its player; the host leaving does not
   arm a guest still inside. A player that is no guest any more gets everything back [design].
+- [design] A return clears only the stacks the inventory accepts. A rejected stack
+  stays in the saved hold with its extra data for the next checkout. Quest items
+  stay with the guest at check-in.
 - A guest coming into a place with a weapon check on its own hands over at the door on the
   host's verdict: the host hears the guest's place change and decides from where its own player
   is or is travelling to [design].
@@ -32,7 +34,8 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   (INFO 0x001602F6) when the player has weapons it would keep [observed: FalloutNV.esm SCPT
   calls, INFO results and conditions, read from the records].
 - A guest has no dialogue to choose with, so it gets one check per container: the script with
-  the most exception lists, the first among equals [design].
+  the most exception lists, the first among equals [design]. A second party
+  deposit cannot override the first list while the guest still has that hold.
 - A guest behind a loading screen is in no place for these checks, and a party hand-over that
   reaches a guest already outdoors takes nothing [design].
 - A check or give-back a guest's full stream refuses goes again before any later one to that

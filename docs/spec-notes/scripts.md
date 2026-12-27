@@ -188,7 +188,9 @@ the unknown opcode 0x127C) decodes with values only [observed]. The functions an
   of Project Nevada 2.5's and Unofficial Patch NVSE Plus 1.7.3's compiled scripts beside
   their source, each name with one code in every unit that has it]; 167 PipBoy, 178
   PipBoyChild [documented: xEdit wbDefinitionsCommon.pas wbAttackAnimationEnum], matching
-  `schemas/fnv/gameplay.json`'s `AttackAnimation`).
+  `schemas/fnv/gameplay.json`'s `AttackAnimation`; 229 JumpLand, 236–239 JumpLoopForward,
+  Backward, Left and Right, 241–244 JumpLandForward, Backward, Left and Right
+  [documented: https://geckwiki.com/index.php?title=AnimGroups]).
 - **enum, form type**: GetIsObjectType's parameter, stored as an animation group is
   (xEdit's `ptFormType`). 27 Container [observed: Project Nevada - Core.esm 2.5,
   `obj.GetIsObjectType Container` compiled to `B1 11 04 00 01 00 1B 00`; no shipped unit
@@ -1041,8 +1043,8 @@ adds to the damage; RestoreActorValue takes it off, never below zero, so a value
 never restored past its permanent value [documented: the pages of those functions;
 observed: Contreras' supplies (three blocks of `RestoreActorValue <limb> 100`) left a
 head condition damaged by 40 at 100, `L5.quest.effect_start`, layer5-captures.md §9.3 b].
-DamageActorValue that leaves Health at 0 or less kills, or knocks out an essential actor
-[hypothesis: unconscious.md §2.2, whose one sighting in the original is not isolated].
+DamageActorValue that leaves less than 1 Health kills [observed: p73b, p73c, #10011], or
+knocks out an essential actor [hypothesis: unconscious.md §2.2].
 GetBaseActorValue reads the base and GetPermanentActorValue the base plus the permanent
 modifier [documented]. The override, the modifier and the damage are per reference in
 `RefExtra` (`actor_values`, `av_permanent`, `av_damage`); the permanent value of

@@ -416,19 +416,15 @@ pub(super) fn door_verdict(here: Option<u32>, cell: u32, held: bool) -> Verdict 
     }
 }
 
-/// Whether the host's hand-over for a container the game holds from its own entry
-/// (`guest_door`) is skipped: its own Sneak list stands. A container held from the host's
-/// earlier part (another type) is not: each part of a check applies.
-pub(super) fn skip_host_part(held: bool, from_host: bool) -> bool {
-    held && !from_host
+/// Only weapons arrive from the host (`accept_part`). Once checked, the first
+/// exception list stands, including a door verdict waiting for this frame.
+pub(super) fn skip_host_part(held: bool, pending_door: bool) -> bool {
+    held || pending_door
 }
 
-/// Whether a frame of [`guest_checkout`] has nothing to look at: no weapon hold in the game,
-/// nothing kept of the holds (`held_typed`), and, for a game that is no guest, no verdict of
-/// the host's kept (`host_held`, which such a game drops). A player that is no guest (a host,
-/// or a solo game) with nothing held does nothing and says nothing, frame after frame.
-pub(super) fn nothing_held(guest: bool, weapon_holds: usize, held_typed: usize, host_held: usize) -> bool {
-    weapon_holds == 0 && held_typed == 0 && (guest || host_held == 0)
+/// A frame with no weapon hold or door bookkeeping has nothing to return.
+pub(super) fn nothing_held(weapon_holds: usize, held_typed: usize) -> bool {
+    weapon_holds == 0 && held_typed == 0
 }
 
 /// Wait for a reconnect to answer before deciding whether the old holds still apply.
@@ -447,12 +443,11 @@ pub(super) fn guest_checkout(mut coop: ResMut<Coop>, loc: Option<Res<Location>>,
     rt.game.coop_skip_weapon_checks = is_guest && agreed != Some(true);
     // Only weapon holds: Dead Money's strip containers give their own back (their story's).
     let checked: Vec<u32> = rt.game.coop_weapon_holds().into_iter().map(|c| c.0).collect();
-    if nothing_held(keep, checked.len(), coop.repl.held_typed.len(), coop.repl.host_held.len()) {
+    if nothing_held(checked.len(), coop.repl.held_typed.len()) {
         return;
     }
     match back_due(&mut coop.repl.held_typed, keep, &checked, loc.interior.is_some()) {
         Back::All => {
-            coop.repl.host_held.clear();
             if !checked.is_empty() {
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out_all());
                 info!("co-op: weapon checks ended: every weapon checkpoint gives its own back: {n} item(s)");
@@ -461,7 +456,6 @@ pub(super) fn guest_checkout(mut coop: ResMut<Coop>, loc: Option<Res<Location>>,
         // Outdoors again after being in with a hand-over: the door out.
         Back::Doors(out) => {
             for container in out {
-                coop.repl.host_held.remove(&container);
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out(FormId(container)));
                 info!("co-op: this player is outdoors again: the checkpoint {} gives its own back: {n} item(s)", FormId(container));
             }
@@ -607,17 +601,10 @@ mod tests {
 
     #[test]
     fn a_player_that_is_no_guest_with_nothing_held_has_nothing_to_do_each_frame() {
-        // A host or solo game: no weapon hold, nothing kept: quiet (no log line per frame).
-        assert!(nothing_held(false, 0, 0, 0));
         // Dead Money's strip alone is no weapon hold (the caller counts weapon holds only).
-        assert!(nothing_held(false, 0, 0, 0));
-        // A verdict of the host's still kept by a game that is no guest: dropped once.
-        assert!(!nothing_held(false, 0, 0, 1));
-        assert!(!nothing_held(false, 0, 1, 0));
-        assert!(!nothing_held(false, 1, 0, 0));
-        // A guest keeps its own bookkeeping across frames: its host verdicts alone are no work.
-        assert!(nothing_held(true, 0, 0, 3));
-        assert!(!nothing_held(true, 1, 0, 0));
+        assert!(nothing_held(0, 0));
+        assert!(!nothing_held(0, 1));
+        assert!(!nothing_held(1, 0));
     }
 
     #[test]
@@ -965,9 +952,12 @@ mod tests {
     }
 
     #[test]
-    fn each_part_of_the_hosts_check_applies_only_its_own_entry_is_skipped() {
-        assert!(skip_host_part(true, false), "this game's own entry took them");
-        assert!(!skip_host_part(true, true), "the host's first part: the second applies too");
+    fn a_repeated_weapon_deposit_cannot_override_the_first_exception_list() {
+        assert!(accept_part(Some(0x10), 0x10, 40, false));
+        assert!(!accept_part(Some(0x10), 0x10, 47, false));
         assert!(!skip_host_part(false, false));
+        assert!(skip_host_part(true, false), "already held, even from the host");
+        assert!(skip_host_part(false, true), "door verdict pending");
+        assert!(skip_host_part(true, true));
     }
 }

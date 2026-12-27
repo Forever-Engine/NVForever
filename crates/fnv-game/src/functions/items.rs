@@ -509,7 +509,7 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
     let except_list = a.opt_form(4);
     if g.coop_guest {
         if let Some(container) = to.filter(|_| from == FormId::PLAYER_REF && code != 0) {
-            if g.coop_skip_weapon_checks {
+            if g.coop_skip_weapon_checks || (code == -1 && g.is_strip_container(container)) {
                 return none();
             }
             g.coop_check_in(container, code, except_list);
@@ -849,6 +849,30 @@ mod add_item_to_leveled_list_tests {
 
     fn game(f: &Fixture) -> Game<'_> {
         Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    }
+
+    #[test]
+    fn checkout_keeps_only_rejected_stacks_and_never_takes_quest_items() {
+        let f = fixture();
+        let mut g = game(&f);
+        let (me, locker, item, quest) = (FormId::PLAYER_REF, FormId(0x915), FormId(ITEM_A), FormId(ITEM_B));
+        g.coop_guest = true;
+        g.world.add_item(me, item, 3).unwrap();
+        g.world.add_item(me, quest, 1).unwrap();
+        g.world.set_quest_object(quest, true);
+        let strip = FormId(0x916);
+        g.strip_containers = Some([strip].into());
+        assert_eq!(g.coop_check_in(strip, 31, None), 0);
+        assert!(!g.coop_checked.contains_key(&strip));
+        assert_eq!(g.coop_check_in(locker, 31, None), 3);
+        assert_eq!(g.world.item_count(me, quest).unwrap(), 1);
+        let missing = (FormId(0x999), 2, fnv_sim::inventory::Extra { owner: Some(me), ..Default::default() });
+        g.coop_checked.get_mut(&locker).unwrap().push(missing);
+        assert_eq!(g.coop_check_out(locker), 3);
+        assert_eq!(g.snapshot().coop_checked[&locker], [missing]);
+        assert_eq!(g.coop_check_out(locker), 0);
+        assert_eq!(g.world.item_count(me, item).unwrap(), 3);
+        assert_eq!(g.coop_checked[&locker], [missing]);
     }
 
     #[test]

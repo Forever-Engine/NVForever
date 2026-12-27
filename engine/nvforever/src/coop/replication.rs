@@ -308,9 +308,6 @@ pub(super) struct Repl {
     /// ([`super::checkpoint::guest_checkout`]), or with the host's give-back when it has not
     /// been in since ([`super::checkpoint::host_back_returns`]).
     pub(super) held_typed: std::collections::BTreeMap<u32, super::checkpoint::Held>,
-    /// A guest's: the containers whose hand-over came from the host's check (so a later part
-    /// of the same check, another type, applies too).
-    pub(super) host_held: std::collections::BTreeSet<u32>,
     /// The host's: body parts gone here, for the guests ([`dismember_out`]); a guest's:
     /// those the host sent, to take off here ([`dismember_in`]).
     dismembered: Vec<Effect>,
@@ -1937,7 +1934,6 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                             if back {
                                 // The host's party is over; what this player still has inside is its
                                 // own to fetch at its own door out (`checkpoint::guest_checkout`).
-                                r.host_held.remove(&container);
                                 if super::checkpoint::host_back_returns(r.held_typed.get(&container).copied(), indoors) {
                                     r.held_typed.remove(&container);
                                     let n = nvf_play::script::with_world(rt, sim, |rt| rt.game.coop_check_out(c));
@@ -1951,9 +1947,8 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                 // An earlier verdict can still be waiting for guest_door this frame.
                                 let pending_door = fnv_game::coop::is_typed_weapon_check(code)
                                     && loc.and_then(|l| l.interior).is_some_and(|cell| r.door_verdicts.contains(&(container, cell)));
-                                let had = pending_door || super::checkpoint::skip_host_part(rt.game.coop_checked.contains_key(&c), r.host_held.contains(&container));
+                                let had = super::checkpoint::skip_host_part(rt.game.coop_checked.contains_key(&c), pending_door);
                                 if code > 0 && !had {
-                                    r.host_held.insert(container);
                                     r.held_typed.entry(container).or_insert(super::checkpoint::Held::Fresh);
                                 }
                                 let n = if had { 0 } else { nvf_play::script::with_world(rt, sim, |rt| rt.game.coop_check_in(c, code, (except != 0).then_some(FormId(except)))) };
