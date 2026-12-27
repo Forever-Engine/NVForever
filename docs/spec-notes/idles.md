@@ -152,7 +152,9 @@ below 30).
   apply; an NPC gets up on a clip of its movement set, no idle here. Observer check
   `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
 - **End**: `IsIdlePlaying` holds to the end of the fade-out [observed: as above], unless the
-  idle is stopped. The next idle may start as soon as the clip has ended, and fades in over
+  idle is stopped. One stopped before its clip's end fades out over its `BlendOut:N`, or
+  0.2 s without one, whatever its `Blend:N`: the original's actor walks within about 0.1 s
+  of its idle being cut (§15.1) [design]. The next idle may start as soon as the clip has ended, and fades in over
   the last pose, so two idles in a row cross-fade (the sit-up into sitting on the bed)
   [design].
 - **Asked again** [hypothesis: owner report 2026-10-18, the game hands the mirror over

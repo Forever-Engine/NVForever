@@ -1003,7 +1003,9 @@ fn load(ctx: &mut ActorCtx, game: &Game, actor: FormId, pov: Option<IdlePov>, id
         Loops::Times(n) => Some(n),
     };
     let play = effect_play(&clip, keys, passes, holds_effects(source));
-    Ok((clip, if whole { play.after_fade_in() } else { play }, path))
+    // Cut off, it fades as it did before `Blend:N` gave the fade-out too.
+    let cut = IdleKeys::read(clip.start, clip.stop, &clip.text_keys).blend_out;
+    Ok((clip, if whole { play.after_fade_in(cut) } else { play }, path))
 }
 
 /// Whether an idle lasts its fade-in, its clip and its fade-out (idles.md §3, #10179). Not

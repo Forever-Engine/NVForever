@@ -128,20 +128,28 @@ pub struct IdlePlay {
     stopped: bool,
     /// Lasts its fades and its clip ([`IdlePlay::after_fade_in`]).
     whole: bool,
+    /// Its fade-out when it is stopped, if not its own.
+    cut: Option<f32>,
 }
 
 impl IdlePlay {
     /// Start an idle that plays its loop `passes` times (`None`: until
     /// [`IdlePlay::leave_loop`] or [`IdlePlay::stop`]).
     pub fn new(keys: IdleKeys, passes: Option<u32>) -> IdlePlay {
-        IdlePlay { keys, t: 0.0, age: 0.0, passes: passes.map(|n| n.max(1)), out: None, hold: 0.0, clamp: false, stopped: false, whole: false }
+        IdlePlay { keys, t: 0.0, age: 0.0, passes: passes.map(|n| n.max(1)), out: None, hold: 0.0, clamp: false, stopped: false, whole: false, cut: None }
     }
 
     /// An idle record's: it holds its clip's first pose while it fades in, then plays the
     /// clip, then holds the last pose while it fades out, so it lasts all three [observed:
     /// p99a_idle_pose_during_fades_10179, p99b_idle_pose_during_fades_10179: `PlayIdle` on
     /// a standing actor; hypothesis: the same for every other use of a record].
-    pub fn after_fade_in(mut self) -> Self {
+    ///
+    /// Stopped before its clip's end it fades out over `cut` seconds instead: the original
+    /// lets an actor walk within about 0.1 s of cutting its idle [observed:
+    /// p87c_next_package_during_the_end_idle_9506], so a long fade-out of the clip's is not
+    /// for that.
+    pub fn after_fade_in(mut self, cut: f32) -> Self {
+        self.cut = Some(cut);
         (self.t, self.whole) = (-self.keys.blend_in, true);
         self
     }
@@ -235,7 +243,10 @@ impl IdlePlay {
 
     /// End now: the idle fades out from where it is.
     pub fn stop(&mut self) {
-        self.out.get_or_insert(0.0);
+        if self.out.is_none() {
+            self.out = Some(0.0);
+            self.keys.blend_out = self.cut.unwrap_or(self.keys.blend_out);
+        }
         self.stopped = true;
     }
 
@@ -318,7 +329,7 @@ mod tests {
     /// An idle record's clip plays between its fades: 0.5 + 2 + 0.25 s.
     #[test]
     fn a_records_idle_lasts_its_clip_and_both_fades() {
-        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in();
+        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
         p.advance(0.25);
         assert_eq!((p.time(), p.weight(), p.begun()), (0.0, 0.5, false), "the first pose, half faded in");
         p.advance(0.25);
@@ -332,13 +343,15 @@ mod tests {
         p.advance(0.125);
         assert!(p.gone() && !p.lasts());
         // Every pass of a loop is played too; stopped, it lasts no longer.
-        let mut p = IdlePlay::new(IdleKeys { blend_in: 0.5, ..LOOPED }, Some(2)).after_fade_in();
+        let mut p = IdlePlay::new(IdleKeys { blend_in: 0.5, ..LOOPED }, Some(2)).after_fade_in(0.1);
         let ended = run(&mut p, 60.0).unwrap();
         assert!((ended - 10.5).abs() < 0.02, "{ended}");
-        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in();
+        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
         p.advance(1.0);
         p.stop();
         assert!(!p.lasts() && !p.gone());
+        p.advance(0.1);
+        assert!(p.gone(), "cut off, it is gone sooner than its own fade-out takes");
         // One not played by this rule lasts to its clip's end.
         let mut p = IdlePlay::new(PLAIN, Some(1));
         run(&mut p, 9.0);
@@ -349,14 +362,14 @@ mod tests {
     #[test]
     fn asked_again_as_it_ends_it_holds_its_pose() {
         for at in [2.2, 2.6] {
-            let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in();
+            let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
             run(&mut p, at);
             p.again();
             run(&mut p, 1.5);
             assert_eq!((p.time(), p.weight(), p.ended()), (2.0, 1.0, false), "asked at {at} s");
             assert!(run(&mut p, 3.0).is_some(), "and not for good");
         }
-        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in();
+        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
         p.advance(1.5);
         p.again();
         assert!((run(&mut p, 9.0).unwrap() - 1.0).abs() < 0.02, "in its middle it plays on");
