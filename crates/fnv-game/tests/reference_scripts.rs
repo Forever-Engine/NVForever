@@ -186,7 +186,8 @@ fn a_script_that_wakes_its_actor_every_frame_leaves_it_dead() {
 
 /// #10226: the penthouse scene's timer, set to 0 in OnLoad, took all the time since the
 /// player's last visit in its first frame, so every step of the scene came at once. A
-/// timer nothing sets back does not count the time away either, as nothing ran there.
+/// timer nothing sets back does not count the time away either, as nothing ran there; nor
+/// does the scene's on a return to a cell still in memory, where OnLoad does not run (#10169).
 #[test]
 fn the_first_frame_after_a_cell_loads_again_does_not_count_the_time_away() {
     let f = fixture();
@@ -200,18 +201,22 @@ fn the_first_frame_after_a_cell_loads_again_does_not_count_the_time_away() {
     let (first, before) = (seconds(&g, TIMER_REF), seconds(&g, STOPWATCH_REF));
     let frame = g.cfg.frame_seconds;
     assert!((first - 120.0 * frame).abs() < 0.5 * frame && (before - first).abs() < 1e-9, "the first visit: {first} and {before} s");
-    for visit in 2..4 {
+    for (visit, read_again) in [(2, true), (3, false), (4, true)] {
         let before = seconds(&g, STOPWATCH_REF);
+        let left_at = if read_again { 0.0 } else { seconds(&g, TIMER_REF) };
         g.set_loaded([ELSEWHERE].into());
+        if read_again {
+            g.run_source("PurgeCellBuffers", Default::default()).unwrap();
+        }
         run(&mut g, 3000);
         assert_eq!(seconds(&g, STOPWATCH_REF), before, "it does not run while away");
         g.set_loaded([ROOM].into());
         g.tick();
-        let (scene, running) = (seconds(&g, TIMER_REF), seconds(&g, STOPWATCH_REF) - before);
+        let (scene, running) = (seconds(&g, TIMER_REF) - left_at, seconds(&g, STOPWATCH_REF) - before);
         assert!((0.0..=2.0 * frame).contains(&scene), "visit {visit}: the scene's timer is at {scene} s in its first frame");
         assert!((0.0..=2.0 * frame).contains(&running), "visit {visit}: {running} s counted for the time away");
         run(&mut g, 120);
-        let scene = seconds(&g, TIMER_REF);
+        let scene = seconds(&g, TIMER_REF) - left_at;
         assert!((scene - 120.0 * frame).abs() <= 2.0 * frame, "visit {visit}: {scene} s after 120 frames");
     }
 }
