@@ -480,3 +480,93 @@ fn engine_save_writer_omits_non_finite_vehicle_pose_and_reader_recovers_corrupt_
     assert!(read_for_load(&bad_base_path, &plugins).is_err());
     assert!(read_for_load(&bad_base_path, &reordered).is_err());
 }
+
+#[test]
+fn no_launch_hooks_preserve_saved_codemods_and_warn_on_load_page() {
+    let dir = tempfile::tempdir().unwrap();
+    // Mirror the real game setup when no code mod is installed or --no-codemods is set:
+    // CodemodsPlugin is installed, while no `Launch` resource exists.
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, crate::CodemodsPlugin));
+    assert!(!app.world().contains_resource::<crate::codemods::Launch>());
+    let hooks = app
+        .world()
+        .get_resource::<nvf_play::codemod_hooks::CodemodLaunchHooks>()
+        .expect("CodemodsPlugin must install no-launch hooks when Launch is absent")
+        .clone();
+    assert!(!hooks.0.has_launch());
+    assert_eq!(hooks.0.package_rows(), 0);
+    assert!(hooks.0.settings_rows().is_empty());
+
+    // Build a save containing inactive code-mod storage and header metadata.
+    let seed_world = play_world(dir.path());
+    let mut header = SaveHeader::new(SaveKind::Manual);
+    header.codemods = vec![("unloaded".into(), "2.1.0".into())];
+    let game = &seed_world.resource::<ScriptState>().rt.as_ref().unwrap().game;
+    let mut body = SaveBody::new(game.snapshot(), EngineSnapshot::new());
+    body.codemods.insert("unloaded".into(), inactive_record());
+    let first_path = dir.path().join("with-codemod.nvfsave");
+    fnv_save::write(
+        &first_path,
+        &header,
+        &[],
+        &fnv_game::snapshot_serde::save_body_to_vec(&body).unwrap(),
+        false,
+    )
+    .unwrap();
+
+    // 1. Title-screen load page (`pause.rs:6919`/`7449`) must warn about missing code mods
+    //    even with no `Launch` installed.
+    let title_warnings = hooks.0.load_menu_warnings(None, &header);
+    assert!(
+        title_warnings.iter().any(|w| w.contains("unloaded")),
+        "expected missing code-mod warning on title load page without Launch, got: {title_warnings:?}"
+    );
+
+    // 2. Loading through `CodemodLaunchHooks::start_session` (`script.rs:3648` path) must keep
+    //    parked records and header versions alive so re-saving (`save.rs:935`) writes them back.
+    let (loaded_header, loaded_body, _) = read_for_load(&first_path, &[]).unwrap();
+    let nvf_play::script::PendingGame(snap, path, saved) = PendingLoad {
+        path: first_path.clone(),
+        body: loaded_body,
+        code_mod_versions: loaded_header.codemods.clone(),
+        order: None,
+    }
+    .into_pending_game();
+
+    let mut world = play_world(dir.path());
+    world.resource_scope(|world, mut sim: Mut<SimState>| {
+        let mut script = world.resource_mut::<ScriptState>();
+        let rt = script.rt.as_mut().unwrap();
+        rt.restore_save(&mut sim, *snap).unwrap();
+        nvf_play::script::with_world(rt, &mut sim, |rt| {
+            rt.codemods = hooks.0.start_session(saved, &mut rt.game);
+            nvf_play::script::run_restored_hooks_for_test(rt, path);
+        });
+    });
+    assert!(
+        world.resource::<ScriptState>().rt.as_ref().unwrap().codemods.is_some(),
+        "saved code-mod records must park a session when Launch is absent"
+    );
+
+    // In-game load page must also warn while the parked session has no active host.
+    let ingame_warnings = hooks
+        .0
+        .load_menu_warnings(Some(world.resource::<ScriptState>()), &loaded_header);
+    assert!(
+        ingame_warnings.iter().any(|w| w.contains("unloaded")),
+        "expected missing code-mod warning in-game without Launch, got: {ingame_warnings:?}"
+    );
+
+    // Re-saving must preserve both the parked storage record and the header's code-mod list.
+    let second_path = write_now(&mut world, "resaved-no-launch", &[]);
+    let (resaved_header, resaved_body, _) = read_for_load(&second_path, &[]).unwrap();
+    assert_eq!(resaved_header.codemods, vec![("unloaded".into(), "2.1.0".into())]);
+    assert_eq!(resaved_body.codemods.get("unloaded"), Some(&inactive_record()));
+
+    // 3. Negative control: starting with no Launch and no saved code mods stays `None`.
+    let mut clean_world = play_world(dir.path());
+    let mut clean_script = clean_world.resource_mut::<ScriptState>();
+    let rt = clean_script.rt.as_mut().unwrap();
+    assert!(hooks.0.start_session(Saved::default(), &mut rt.game).is_none());
+}

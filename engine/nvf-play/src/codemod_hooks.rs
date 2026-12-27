@@ -663,6 +663,11 @@ pub enum CodemodSettingsRowKind {
 }
 
 pub trait LaunchHooks: Send + Sync {
+    /// Whether a live discovered `Launch` is installed (false under `--no-codemods` or when no
+    /// code-mod launch was created, while save-preservation and load-warning hooks stay active).
+    fn has_launch(&self) -> bool {
+        true
+    }
     fn start_session(
         &self,
         saved: SavedCodemods,

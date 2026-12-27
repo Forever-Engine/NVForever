@@ -805,28 +805,35 @@ impl CombatVatsAudioHooks for CombatHooksImpl {
 }
 
 // ---------------------------------------------------------------------------
-// LaunchHooks Impl (backed by shared RwLock<Launch> kept in sync with Res<Launch>)
+// LaunchHooks Impl (backed by shared RwLock<Option<Launch>> kept in sync with Res<Launch>)
 // ---------------------------------------------------------------------------
 
 struct LaunchHooksImpl {
-    launch: Arc<RwLock<Launch>>,
+    launch: Arc<RwLock<Option<Launch>>>,
 }
 
 impl LaunchHooks for LaunchHooksImpl {
+    fn has_launch(&self) -> bool {
+        self.launch.read().unwrap().is_some()
+    }
+
     fn start_session(
         &self,
         saved: SavedCodemods,
         game: &mut fnv_game::Game<'_>,
     ) -> Option<Box<dyn CodemodSession>> {
-        let launch = self.launch.read().unwrap();
-        if let Some(b2c) = launch.phase2c_bridge() {
+        let guard = self.launch.read().unwrap();
+        if let Some(b2c) = guard.as_ref().and_then(|l| l.phase2c_bridge()) {
             b2c.reset_for_new_session(game.world.instance_id());
         }
-        Session::start(Some(&*launch), saved, game).map(|s| s as Box<dyn CodemodSession>)
+        Session::start(guard.as_ref(), saved, game).map(|s| s as Box<dyn CodemodSession>)
     }
 
     fn restore_bridges_from_save(&self, saved: &SavedCodemods) {
-        let launch = self.launch.read().unwrap();
+        let guard = self.launch.read().unwrap();
+        let Some(launch) = guard.as_ref() else {
+            return;
+        };
         if let Some(b2c1) = launch.phase2c1_bridge() {
             let active_mods = launch.enabled_mod_ids();
             b2c1.import_world_section(saved.codemod_world_v1.clone(), &active_mods);
@@ -840,9 +847,12 @@ impl LaunchHooks for LaunchHooksImpl {
         &self,
         rf_section: &fnv_save::RuntimeFormsSection,
     ) -> (BTreeMap<u32, u32>, BTreeSet<u32>) {
-        let launch = self.launch.read().unwrap();
-        let active_mods = launch.enabled_mod_ids();
-        if let Some(b2c) = launch.phase2c_bridge() {
+        let guard = self.launch.read().unwrap();
+        let active_mods = guard
+            .as_ref()
+            .map(|l| l.enabled_mod_ids())
+            .unwrap_or_default();
+        if let Some(b2c) = guard.as_ref().and_then(|l| l.phase2c_bridge()) {
             b2c.plan_runtime_forms_restore(rf_section, &active_mods)
         } else {
             let ts = rf_section
@@ -859,7 +869,10 @@ impl LaunchHooks for LaunchHooksImpl {
         &self,
         base: Box<dyn fnv_ui::Source + Send + Sync>,
     ) -> Box<dyn fnv_ui::Source + Send + Sync> {
-        let launch = self.launch.read().unwrap();
+        let guard = self.launch.read().unwrap();
+        let Some(launch) = guard.as_ref() else {
+            return base;
+        };
         let xml = launch.xml();
         if xml.is_empty() {
             base
@@ -873,12 +886,15 @@ impl LaunchHooks for LaunchHooksImpl {
         script: Option<&ScriptState>,
         header: &fnv_save::SaveHeader,
     ) -> Vec<String> {
-        let launch = self.launch.read().unwrap();
-        codemods::load_menu_warnings(script, Some(&*launch), header)
+        let guard = self.launch.read().unwrap();
+        codemods::load_menu_warnings(script, guard.as_ref(), header)
     }
 
     fn package_rows(&self) -> usize {
-        let launch = self.launch.read().unwrap();
+        let guard = self.launch.read().unwrap();
+        let Some(launch) = guard.as_ref() else {
+            return 0;
+        };
         launch
             .packages()
             .map(|(id, _)| {
@@ -893,7 +909,10 @@ impl LaunchHooks for LaunchHooksImpl {
 
     fn settings_rows(&self) -> Vec<CodemodSettingsRowView> {
         use fnv_util::words::tr;
-        let launch = self.launch.read().unwrap();
+        let guard = self.launch.read().unwrap();
+        let Some(launch) = guard.as_ref() else {
+            return Vec::new();
+        };
         let mut rows = Vec::new();
         for (id, package) in launch.packages() {
             let enabled = launch.enabled(id);
@@ -968,7 +987,10 @@ impl LaunchHooks for LaunchHooksImpl {
     }
 
     fn permissions_for(&self, id: &str) -> String {
-        let launch = self.launch.read().unwrap();
+        let guard = self.launch.read().unwrap();
+        let Some(launch) = guard.as_ref() else {
+            return String::new();
+        };
         let out = launch
             .packages()
             .find(|(name, _)| *name == id)
@@ -977,12 +999,16 @@ impl LaunchHooks for LaunchHooksImpl {
     }
 
     fn network_approval_info(&self, id: &str) -> Option<(String, String)> {
-        let launch = self.launch.read().unwrap();
+        let guard = self.launch.read().unwrap();
+        let launch = guard.as_ref()?;
         Some((launch.network_hosts_display(id)?, launch.network_approval_signature(id)?))
     }
 
     fn configurable_codemods(&self) -> Vec<(String, String)> {
-        let launch = self.launch.read().unwrap();
+        let guard = self.launch.read().unwrap();
+        let Some(launch) = guard.as_ref() else {
+            return Vec::new();
+        };
         launch
             .packages()
             .filter(|(id, _)| launch.can_configure(id) && launch.schema(id).is_some_and(|s| !s.keys.is_empty()))
@@ -991,39 +1017,61 @@ impl LaunchHooks for LaunchHooksImpl {
     }
 
     fn can_configure(&self, id: &str) -> bool {
-        self.launch.read().unwrap().can_configure(id)
+        self.launch
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|launch| launch.can_configure(id))
     }
 
     fn schema_view(&self, id: &str) -> Option<ConfigSchemaView> {
-        self.launch.read().unwrap().schema(id).map(to_schema_view)
+        self.launch
+            .read()
+            .unwrap()
+            .as_ref()
+            .and_then(|launch| launch.schema(id))
+            .map(to_schema_view)
     }
 
     fn configurable_value(&self, id: &str, key: &str, setting: &ConfigKeyView) -> String {
         let native = from_config_key_view(setting);
-        self.launch.read().unwrap().configurable_value(id, key, &native)
+        self.launch
+            .read()
+            .unwrap()
+            .as_ref()
+            .map_or_else(String::new, |launch| launch.configurable_value(id, key, &native))
     }
 
     fn set_enabled_in_world(&self, world: &mut World, id: &str, approved: Option<&str>) -> (std::io::Result<()>, bool) {
-        let result = world.resource_mut::<Launch>().set_enabled(id, approved);
+        let Some(mut launch) = world.get_resource_mut::<Launch>() else {
+            return (Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no code mod launch")), false);
+        };
+        let result = launch.set_enabled(id, approved);
         let applied = result.is_ok() && codemods::sync_live_session(world);
         if let Some(l) = world.get_resource::<Launch>() {
-            *self.launch.write().unwrap() = l.clone();
+            *self.launch.write().unwrap() = Some(l.clone());
         }
         (result, applied)
     }
 
     fn change_config_in_world(&self, world: &mut World, id: &str, key: &str, value: &str) -> std::io::Result<()> {
+        if !world.contains_resource::<Launch>() {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no code mod launch"));
+        }
         let res = codemods::change_config(world, id, key, value);
         if let Some(l) = world.get_resource::<Launch>() {
-            *self.launch.write().unwrap() = l.clone();
+            *self.launch.write().unwrap() = Some(l.clone());
         }
         res
     }
 
     fn set_network_approved_in_world(&self, world: &mut World, id: &str, sig: Option<&str>) -> std::io::Result<()> {
-        let res = world.resource_mut::<Launch>().set_network_approved(id, sig);
+        let Some(mut launch) = world.get_resource_mut::<Launch>() else {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no code mod launch"));
+        };
+        let res = launch.set_network_approved(id, sig);
         if let Some(l) = world.get_resource::<Launch>() {
-            *self.launch.write().unwrap() = l.clone();
+            *self.launch.write().unwrap() = Some(l.clone());
         }
         res
     }
@@ -1031,7 +1079,7 @@ impl LaunchHooks for LaunchHooksImpl {
 
 /// Insert `Launch` AND its `CodemodLaunchHooks` mirror into `app`.
 pub fn install_launch(app: &mut App, launch: Launch) {
-    let mirror = Arc::new(RwLock::new(launch.clone()));
+    let mirror = Arc::new(RwLock::new(Some(launch.clone())));
     app.insert_resource(launch);
     app.insert_resource(CodemodLaunchHooks(Arc::new(LaunchHooksImpl { launch: mirror })));
 }
@@ -1064,6 +1112,13 @@ impl Plugin for CodemodsPlugin {
         register_live_phase2b_scope(live_phase2b_scope);
         codemods::schedule_frame_begin(app);
         app.init_resource::<CodemodModalHooks>();
+        // Keep no-launch hooks installed even when no code mod is active or --no-codemods is set,
+        // so loading a save preserves parked code-mod records/versions and the load page warns.
+        if !app.world().contains_resource::<CodemodLaunchHooks>() {
+            app.insert_resource(CodemodLaunchHooks(Arc::new(LaunchHooksImpl {
+                launch: Arc::new(RwLock::new(None)),
+            })));
+        }
         app.add_plugins((
             crate::codemod_p2a::CodemodPhase2aPlugin,
             crate::codemod_audio_live::CodemodAudioLivePlugin,
@@ -1152,8 +1207,11 @@ fn sync_bridge_hooks(
         })));
     }
     if let Some(l) = launch.as_ref() {
-        if has_launch.is_none() || l.is_changed() {
-            let mirror = Arc::new(RwLock::new((**l).clone()));
+        if has_launch.is_none()
+            || l.is_changed()
+            || !has_launch.as_ref().is_some_and(|h| h.0.has_launch())
+        {
+            let mirror = Arc::new(RwLock::new(Some((**l).clone())));
             commands.insert_resource(CodemodLaunchHooks(Arc::new(LaunchHooksImpl { launch: mirror })));
         }
     }

@@ -87,7 +87,12 @@ fn no_codemods_wins_over_a_dev_folder_before_discovery() {
         panic!("the opt-out must not open the home")
     });
     compose_play(&mut app);
-    assert!(!app.world().contains_resource::<CodemodLaunchHooks>());
+    assert!(
+        app.world().contains_resource::<CodemodLaunchHooks>(),
+        "no-launch hooks stay installed to preserve parked save data and show load warnings"
+    );
+    assert!(!app.world().resource::<CodemodLaunchHooks>().0.has_launch());
+    assert_eq!(app.world().resource::<CodemodLaunchHooks>().0.package_rows(), 0);
     assert!(!app.world().resource::<CodemodModalHooks>().has_modal_open());
     assert!(!app
         .world()
