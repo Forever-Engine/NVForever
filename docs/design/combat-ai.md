@@ -2159,7 +2159,10 @@ that review was not built, so an outfitted NPC kept its empty hands until a Comb
 made `style_weapon` arm it; in the gunfight she stood with her fists drawn [hypothesis:
 alerted but not in Combat]. Now AddItem on any actor but the player runs
 `fnv_sim::World::review_equipment` (the outfitting's own choice of best weapon and
-armour; OnEquip/OnUnequip run; log `equipment review: … equips …`). Smoke
+armour; OnEquip/OnUnequip run; log `equipment review: … equips …`). AddItemHealthPercent
+runs the same review (#10225: Tale of Two Wastelands' ferry package takes Nadine's outfit
+and gives her another with it, observed: script; whether the original reviews after this
+function too is [hypothesis], the wiki says it of AddItem only). Smoke
 `trudy-gunfight-armed`. Open: stage 70 run from outside (`stage:VMS16:70`) moved her out
 of the saloon by MoveTo and she was never drawn outside in that run (not chased).
 

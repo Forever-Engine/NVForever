@@ -85,8 +85,8 @@ fn mark_item_menu_refresh(g: &mut Game) {
 }
 
 /// An actor given something by AddItem equips the best armour and weapon it has
-/// (`fnv_sim::World::review_equipment`) [documented: GECK wiki AddItem notes]: OnEquip and
-/// OnUnequip run for what changed (owner's playtest list 7 item 12: Trudy is given a
+/// (`fnv_sim::World::review_equipment`) [documented: GECK wiki AddItem notes], and by
+/// AddItemHealthPercent too [hypothesis, #10225]: OnEquip and OnUnequip run for what changed (owner's playtest list 7 item 12: Trudy is given a
 /// shotgun by VMS16 stage 70 and fought unarmed).
 pub fn review_equipment(g: &mut Game, actor: FormId) {
     review_equipment_for(g, actor, "given an item");
@@ -594,7 +594,10 @@ pub fn remove_all(g: &mut Game, from: FormId, how: &RemoveAll) -> Result<(), Str
 /// leveled list resolves as AddItem, its items at the given condition rather than the
 /// list's own (`World::add_item_at_condition`). A `count` of `0` adds nothing and is a
 /// silent no-op [hypothesis: matching RemoveItem count 0, #1113]; negative counts still
-/// fail with `BadCount`.
+/// fail with `BadCount`. An actor given an item so reviews what it wears as after AddItem
+/// ([`review_equipment`]) [hypothesis: the wiki writes the review for AddItem only; Tale of
+/// Two Wastelands' DLC04NadineToCathDoor package takes Nadine's outfit and gives another
+/// with this function, and no script equips it, observed; #10225].
 pub fn add_item_health_percent(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     // Muted while co-op replays claimed stages, as [`add_item`] is: given live already
     // (`crate::coop_joint`) [design].
@@ -619,6 +622,7 @@ fn add_item_health_percent_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Valu
             g.emit(EventKind::ItemAdded { to, item: i, count: n, silent });
             g.item_event(to, i, event::ON_ADD, Some(Value::Ref(to.0)));
         }
+        review_equipment(g, to);
         mark_item_menu_refresh(g);
         return none();
     }
@@ -626,6 +630,7 @@ fn add_item_health_percent_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Valu
     g.world.add_item_extra(to, item, count, extra).map_err(|e| e.to_string())?;
     g.emit(EventKind::ItemAdded { to, item, count, silent: hide_flag(a, 3) });
     g.item_event(to, item, event::ON_ADD, Some(Value::Ref(to.0)));
+    review_equipment(g, to);
     mark_item_menu_refresh(g);
     none()
 }

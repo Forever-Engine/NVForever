@@ -39,6 +39,7 @@ const CONTAINER_BASE: u32 = 0x821;
 const CONTAINER_REF: FormId = FormId(0x302);
 const NPC_LIST: u32 = 0x822;
 const LEVELED_NPC_REF: FormId = FormId(0x303);
+const ARMOR_LIST: u32 = 0x823;
 
 const SLOT_UPPER_BODY: u32 = 1 << 2; // 4
 const SLOT_HAT: u32 = 1 << 10; // 1024
@@ -144,6 +145,8 @@ fn plugin_bytes() -> Vec<u8> {
     );
     let lvlo = [1u32.to_le_bytes(), NPC_BASE.to_le_bytes(), 1u32.to_le_bytes()].concat();
     let npc_list = record(b"LVLN", 0, NPC_LIST, &[sub(b"LVLO", lvlo)]);
+    let armor_entry = [1u32.to_le_bytes(), ARMOR_C.to_le_bytes(), 1u32.to_le_bytes()].concat();
+    let armor_list = record(b"LVLI", 0, ARMOR_LIST, &[sub(b"EDID", z("TestArmorList")), sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0]), sub(b"LVLO", armor_entry)]);
     let refs = [
         placed_npc(NPC_REF, NPC_BASE, "TestOutfitNpcRef"),
         placed_npc(LEVELED_NPC_REF, NPC_LIST, "TestLeveledNpcRef"),
@@ -159,6 +162,7 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"FLST", &lists),
         top(b"NPC_", &npcs),
         top(b"LVLN", &npc_list),
+        top(b"LVLI", &armor_list),
         top(b"CONT", &container),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cells))),
     ]
@@ -451,6 +455,28 @@ fn npc_add_item_reviews_an_existing_outfit_and_skips_broken_armor() {
     assert_eq!(num(&mut g, "TestOutfitNpcRef.GetItemCount TestArmorC"), 1.0);
     assert_eq!(num(&mut g, "TestOutfitNpcRef.GetEquipped TestArmorC"), 0.0);
     assert_eq!(num(&mut g, "TestOutfitNpcRef.GetEquipped TestArmorB"), 1.0);
+}
+
+/// #10225: an NPC whose outfit a script takes away puts on what AddItemHealthPercent gives
+/// it, as with AddItem: an item given by itself, and one that comes out of a leveled list.
+#[test]
+fn an_npc_puts_on_what_add_item_health_percent_gives_it() {
+    for (gift, worn) in [("TestArmorC", "TestArmorC"), ("TestArmorList", "TestArmorC"), ("TestArmorB", "TestArmorB")] {
+        let f = fixture();
+        let mut g = game(&f);
+        g.cfg.strict = true;
+        g.world.remove_item(NPC_REF, FormId(ARMOR_B), 1).unwrap();
+        g.set_loaded([FormId(CELL_UNVISITED)].into());
+        assert_eq!(num(&mut g, "TestOutfitNpcRef.GetEquipped TestArmorA"), 1.0, "{gift}: dressed at first");
+        q(&mut g, &format!("TestOutfitNpcRef.RemoveItem TestArmorA 1\nTestOutfitNpcRef.AddItemHealthPercent {gift} 1 0.7"));
+        assert_eq!(num(&mut g, &format!("TestOutfitNpcRef.GetItemCount {worn}")), 1.0, "{gift}: given");
+        assert_eq!(num(&mut g, &format!("TestOutfitNpcRef.GetEquipped {worn}")), 1.0, "{gift}: put on");
+    }
+    // The player and a container wear nothing they are given.
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "player.AddItemHealthPercent TestArmorA 1 0.7\nTestContainerRef.AddItemHealthPercent TestArmorA 1 0.7");
+    assert_eq!(num(&mut g, "player.GetEquipped TestArmorA"), 0.0);
 }
 
 #[test]
