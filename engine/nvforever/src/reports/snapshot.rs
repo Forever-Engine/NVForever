@@ -208,7 +208,7 @@ pub fn keep(mut v: Value) {
 /// One reputation of the snapshot. The game keeps infamy first, then fame
 /// (`PlayerState::reputation`); up to 0.10.2 the two were written under each other's name
 /// (#10154).
-fn reputation(faction: String, name: String, [infamy, fame]: [f64; 2]) -> Value {
+fn reputation(faction: String, name: Option<String>, [infamy, fame]: [f64; 2]) -> Value {
     json!({ "faction": faction, "name": name, "fame": fame, "infamy": infamy })
 }
 
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn infamy_and_fame_go_under_their_own_names() {
-        let v = reputation("00000001".into(), "Made up".into(), [30.0, 5.0]);
+        let v = reputation("00000001".into(), Some("Made up".into()), [30.0, 5.0]);
         assert_eq!((v["infamy"].as_f64(), v["fame"].as_f64()), (Some(30.0), Some(5.0)));
     }
 
