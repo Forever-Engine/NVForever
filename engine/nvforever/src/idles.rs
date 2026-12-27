@@ -128,7 +128,7 @@
 //! drawn by `anim_objects.rs`.
 
 use fnv_extender::traits::*;
-use crate::end_idles::{plays_to_pose, Befell, POSE_HOLD_SECONDS};
+use crate::end_idles::{cut_by_script, Befell, PlaysOut, POSE_HOLD_SECONDS};
 use crate::limbs::ActorRig;
 use crate::locomotion::Locomotion;
 use crate::residents::Residents;
@@ -223,9 +223,13 @@ pub struct Playing<C> {
     fresh: bool,
     /// Holds its actor in place until it ends ([`holds_in_place`]).
     pub holds: bool,
-    /// A package's end idle that plays out to its last pose though its actor has somewhere
-    /// to go (`end_idles.rs`); not once something let it go.
-    pub plays_out: bool,
+    /// Its legs win over its actor's walk ([`holds_in_place`]).
+    poses_legs: bool,
+    /// A package's end idle that plays out though its actor has somewhere to go
+    /// (`end_idles.rs`); `None` once something let it go.
+    pub plays_out: Option<PlaysOut>,
+    /// Its actor's package as it began (`end_idles::cut_by_script`).
+    began_in: Option<FormId>,
     /// Whether a weapon action interrupts this first-person inspection.
     inspect: bool,
     /// A first-person gameplay overlay keeps the player's look when its camera track ends.
@@ -291,7 +295,7 @@ impl<C> IdleSlot<C> {
             self.prev = Some(old);
         }
         self.serial = self.serial.wrapping_add(1);
-        self.cur = Some(Playing { idle, group: None, source, owner, clip, play, serial: self.serial, fresh: true, holds: false, plays_out: false, inspect: false, gameplay_overlay: false, seated: false, file });
+        self.cur = Some(Playing { idle, group: None, source, owner, clip, play, serial: self.serial, fresh: true, holds: false, poses_legs: false, plays_out: None, began_in: None, inspect: false, gameplay_overlay: false, seated: false, file });
         true
     }
 
@@ -371,7 +375,7 @@ impl<C> IdleSlot<C> {
         }
         if let Some(c) = self.cur.as_mut().filter(|c| c.source.of_package() && !c.play.ended()) {
             if owner_now(c.source) != c.owner {
-                if c.plays_out {
+                if c.plays_out == Some(PlaysOut::ToPose) {
                     // The pose it ends in is held for a while, not left (#9506).
                     c.play.hold_last_pose(POSE_HOLD_SECONDS);
                 } else if c.play.endless() {
@@ -393,10 +397,10 @@ impl ActorIdle {
         self.0.shown().any(|(p, w)| w > 0.0 && p.source == IdleSource::Stimpak)
     }
 
-    /// Whether a package's end idle that plays out shows (`end_idles.rs`): killed in it, the
-    /// body falls from that pose (`deaths.rs`).
+    /// Whether a package's end idle that plays to a held pose shows (`end_idles.rs`): killed
+    /// in it, the body falls from that pose (`deaths.rs`).
     pub fn plays_out(&self) -> bool {
-        self.0.cur.as_ref().is_some_and(|c| c.plays_out && c.play.weight() > 0.0)
+        self.0.cur.as_ref().is_some_and(|c| c.plays_out == Some(PlaysOut::ToPose) && c.play.weight() > 0.0)
     }
 
     /// The idles as blend layers ([`IDLE_LAYER`] and the next).
@@ -1455,7 +1459,7 @@ pub fn drive(
     // Who was hit since the last frame, and which of those playing a package's end idle
     // out are disabled now: both let it go (`end_idles.rs`).
     let hit_now: HashSet<u32> = hits.as_deref().map(|h| scratch.hits.read(h).map(|h| h.form_id).collect()).unwrap_or_default();
-    let mut disabled: HashSet<u32> = actors.iter().filter(|(_, _, _, idle, ..)| idle.is_some_and(|i| i.0.cur.as_ref().is_some_and(|c| c.plays_out))).map(|(_, v, ..)| v.0).collect();
+    let mut disabled: HashSet<u32> = actors.iter().filter(|(_, _, _, idle, ..)| idle.is_some_and(|i| i.0.cur.as_ref().is_some_and(|c| c.plays_out.is_some()))).map(|(_, v, ..)| v.0).collect();
     if !disabled.is_empty() {
         with_world(game, &mut |g| disabled.retain(|a| !g.world.is_enabled(FormId(*a)).unwrap_or(true)));
     }
@@ -1528,9 +1532,18 @@ pub fn drive(
         }) {
             c.play.stop();
         }
+        // A package a script adds while an end idle plays cuts it (`end_idles.rs`).
+        if let Some(c) = idle.0.cur.as_mut().filter(|c| c.source == IdleSource::PackageEnd && !c.play.ended()) {
+            let (now, script) = game.extra.get(&FormId(v.0)).map_or((None, None), |x| (x.current_package, x.script_package));
+            if cut_by_script(c.began_in, now, script) {
+                info!("idle hold: {} ({:08X}) does not play its package's end idle out: a script gave it another package", game.data.name(FormId(v.0)), v.0);
+                c.plays_out = None;
+                c.play.stop();
+            }
+        }
         // A package's end idle that plays out is let go when something befalls its actor
         // (`end_idles.rs`, #9506): the rule below is then its rule too.
-        if let Some(c) = idle.0.cur.as_mut().filter(|c| c.plays_out) {
+        if let Some(c) = idle.0.cur.as_mut().filter(|c| c.plays_out.is_some()) {
             let befell = Befell {
                 disabled: disabled.contains(&v.0),
                 moved: holds.moved.contains(&v.0),
@@ -1541,7 +1554,7 @@ pub fn drive(
             };
             if let Some(why) = befell.lets_go() {
                 info!("idle hold: {} ({:08X}) does not play its package's end idle out: {why}", game.data.name(FormId(v.0)), v.0);
-                c.plays_out = false;
+                (c.plays_out, c.holds) = (None, c.poses_legs);
                 c.play.let_go();
                 if befell.disabled {
                     c.play.stop();
@@ -1551,14 +1564,20 @@ pub fn drive(
         // An idle that poses its actor's legs ends when the actor has somewhere to go
         // (`residents.rs`), or goes into combat (alerted, fighting or searching): it
         // breaks out of it [design: owner 2026-10-31, idles.md §15]. A package's end idle
-        // that plays out to its last pose does so first and holds it for a while
-        // (`end_idles.rs`).
+        // that plays out does so first: to its end, or to its last pose, held for a while
+        // (`end_idles.rs`). One that loops for ever has left its loop by now
+        // (`IdleSlot::check_owner`), unless its own package still walks the actor.
         if let Some(c) = idle.0.cur.as_mut().filter(|c| c.holds && !c.play.ended()) {
             let walks = holds.breaking.contains(&v.0);
-            if walks && c.plays_out {
+            if walks && c.plays_out == Some(PlaysOut::ToPose) {
                 c.play.hold_last_pose(POSE_HOLD_SECONDS);
             }
-            let why = if walks && !c.plays_out {
+            let plays_out = match c.plays_out {
+                Some(PlaysOut::ToPose) => true,
+                Some(PlaysOut::ToEnd) => !c.play.endless(),
+                None => false,
+            };
+            let why = if walks && !plays_out {
                 Some("to walk")
             } else if game.awareness.state(FormId(v.0)).in_combat() {
                 Some("for combat")
@@ -2143,11 +2162,18 @@ pub fn drive(
                 continue;
             }
             let section = game.idle_def(idle).map_or(0, |d| d.section);
-            let holds = holds_in_place(source, section, &clip, lo.and_then(walk_clip));
-            let plays_out = holds && plays_to_pose(source, &play);
+            let poses_legs = holds_in_place(source, section, &clip, lo.and_then(walk_clip));
+            // The next package may be a script's already: then no Must Complete holds the
+            // actor (`end_idles::cut_by_script`).
+            let (began_in, script_package) = game.extra.get(&actor).map_or((None, None), |x| (x.current_package, x.script_package));
+            let script_next = began_in.is_some() && began_in == script_package && began_in != package;
+            let must_complete = !script_next && package.and_then(|p| game.package_def(&p)).is_some_and(|d| d.flags & fnv_game::package::flags::MUST_COMPLETE != 0);
+            let plays_out = PlaysOut::of(source, &play, poses_legs, must_complete);
+            // Standing till its end, it stands though the idle leaves its legs alone.
+            let holds = poses_legs || plays_out.is_some();
             // Its own package, not the one its actor may be in by now: the pose is held from
             // the moment that one takes over (`IdleSlot::check_owner`).
-            let owner = if plays_out { package } else { owner };
+            let owner = if plays_out.is_some() { package } else { owner };
             let bound = bind_clip(&rig.skel, clip);
             // A stimpak plays on the upper body only (`npc_stimpaks.rs`).
             let bound = if source == IdleSource::Stimpak { crate::npc_stimpaks::upper_body(bound, &rig.skel.names) } else { bound };
@@ -2162,7 +2188,7 @@ pub fn drive(
                 Some(mut s) => {
                     let started = s.0.start_file(idle.0, source, owner, bound, play, file);
                     if let Some(c) = s.0.cur.as_mut() {
-                        (c.holds, c.plays_out) = (holds, plays_out);
+                        (c.holds, c.poses_legs, c.plays_out, c.began_in) = (holds, poses_legs, plays_out, began_in);
                         if started {
                             c.seated = seated;
                         }
@@ -2173,7 +2199,7 @@ pub fn drive(
                     let mut s = ActorIdle::default();
                     s.0.start_file(idle.0, source, owner, bound, play, file);
                     if let Some(c) = s.0.cur.as_mut() {
-                        (c.holds, c.plays_out) = (holds, plays_out);
+                        (c.holds, c.poses_legs, c.plays_out, c.began_in) = (holds, poses_legs, plays_out, began_in);
                         c.seated = seated;
                     }
                     commands.entity(e).insert(s);
@@ -2198,9 +2224,10 @@ pub fn drive(
                 IdleSource::PackageIdles | IdleSource::MarkerIdles | IdleSource::Gesture => debug!("idle: {name} plays {what} ({source:?})"),
                 _ if !started => info!("idle: {name} plays {what} again: not started over ({source:?})"),
                 _ => info!("idle: {name} plays {what} ({source:?}){}", match (holds, plays_out) {
-                    (_, true) => ", its legs held, played out to its last pose",
-                    (true, false) => ", its legs held",
-                    (false, false) => "",
+                    (_, Some(PlaysOut::ToPose)) => ", its legs held, played out to its last pose",
+                    (_, Some(PlaysOut::ToEnd)) => ", played out: its package must complete",
+                    (true, None) => ", its legs held",
+                    (false, None) => "",
                 }),
             }
         }
