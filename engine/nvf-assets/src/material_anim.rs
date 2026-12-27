@@ -293,11 +293,15 @@ impl RigMaterials {
     /// original's go dark [observed: owner 2026-10-30, #1079; activators.md §3]. The
     /// additive notes and bubbles vanish with it.
     pub fn apply(&mut self, tracks: &[MaterialTrack], t: f32, clock: f32, dark: bool, drawing: &mut RigMaterialDrawing) {
-        self.apply_layers(&[(tracks, t, clock)], dark, drawing);
+        self.apply_layers(&[(tracks, t, clock)], dark, false, drawing);
     }
 
-    /// [`Self::apply`] for clips laid one over another ([`sample_layers`]).
-    pub fn apply_layers(&mut self, layers: &[(&[MaterialTrack], f32, f32)], dark: bool, drawing: &mut RigMaterialDrawing) {
+    /// [`Self::apply`] for clips laid one over another ([`sample_layers`]). `skip_hidden`
+    /// leaves a slot whose shape is hidden from every view (`ViewVisibility`, #5879) as it
+    /// is; only [`animate_rig_materials`] passes it, because it runs every frame and poses
+    /// the slot again when seen. A one-shot [`Self::apply`] always poses, so a receiver
+    /// switched while unseen has its new look when it comes into view.
+    pub fn apply_layers(&mut self, layers: &[(&[MaterialTrack], f32, f32)], dark: bool, skip_hidden: bool, drawing: &mut RigMaterialDrawing) {
         let values = sample_layers(&self.slots, layers, dark);
         let fade = self.fade.clamp(0.0, 1.0);
         let all = || layers.iter().flat_map(|(tracks, ..)| tracks.iter());
@@ -314,7 +318,7 @@ impl RigMaterials {
             // An off-screen shape keeps its material until it is seen again (#5879); a
             // newly spawned shape (its `ViewVisibility` just added, still at its default
             // hidden) is posed once so its first visible frame is not stale.
-            if seen.as_ref().is_some_and(|v| !v.get() && !v.is_added()) {
+            if skip_hidden && seen.as_ref().is_some_and(|v| !v.get() && !v.is_added()) {
                 continue;
             }
             let source = plain_material(&current.0, override_);
@@ -464,7 +468,7 @@ pub fn animate_rig_materials(mut rigs: Query<AnimatedRig>, mut drawing: RigMater
         if let Some((o, at)) = over.and_then(|o| Some((o, o.at?))) {
             layers.push((o.tracks.as_slice(), at, at - o.start));
         }
-        rig.apply_layers(&layers, dark, &mut drawing);
+        rig.apply_layers(&layers, dark, true, &mut drawing);
     }
 }
 
@@ -798,6 +802,70 @@ mod tests {
         *app.world_mut().get_mut::<ViewVisibility>(shape).unwrap() = ViewVisibility::VISIBLE;
         app.update();
         assert!((offset(&app) + 1.0).abs() < 1e-5, "back: current time, {}", offset(&app));
+    }
+
+    #[derive(Resource, Default)]
+    struct PoseOnce(bool);
+
+    /// #5879 review: a one-shot `apply` (a receiver switched while out of view) poses even
+    /// a hidden shape, so its new look is there when it comes into view; the animation
+    /// pass's hidden-slot skip does not drop it.
+    #[test]
+    fn a_pose_applied_once_while_hidden_is_there_when_seen() {
+        let mut app = App::new();
+        app.init_resource::<Assets<NifMaterial>>()
+            .init_resource::<PoseOnce>()
+            .add_systems(
+                Update,
+                (
+                    bind_rig_materials,
+                    |mut once: ResMut<PoseOnce>, mut rigs: Query<&mut RigMaterials>, mut drawing: RigMaterialDrawing| {
+                        if !once.0 {
+                            return;
+                        }
+                        once.0 = false;
+                        let track = MaterialTrack {
+                            shape: "SyntheticGlow".into(),
+                            target: MaterialTarget::UvOffset(0),
+                            values: Arc::new(ValueTrack::Float(Channel::Static(Some([0.75])))),
+                            cycle: None,
+                            priority: 0,
+                        };
+                        for mut rig in &mut rigs {
+                            rig.apply(std::slice::from_ref(&track), 0.0, 0.0, false, &mut drawing);
+                        }
+                    },
+                    animate_rig_materials,
+                )
+                    .chain(),
+            );
+        let shared = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(NifMaterial::default());
+        let shape = app.world_mut().spawn((MeshMaterial3d(shared.clone()), ViewVisibility::VISIBLE)).id();
+        let rig = app
+            .world_mut()
+            .spawn(RigMaterials {
+                slots: vec![MaterialSlot::new("SyntheticGlow".into(), shape, shared.clone(), [0.0; 3], 1.0, 1.0)],
+                idle: Arc::new(Vec::new()),
+                dark: false,
+                fade: 1.0,
+            })
+            .id();
+        let offset = |app: &App| {
+            let handle = &app.world().get::<RigMaterials>(rig).unwrap().slots[0].handle;
+            app.world().resource::<Assets<NifMaterial>>().get(handle).unwrap().base.uv_transform.translation.x
+        };
+        // Seen first, so its `ViewVisibility` is not just added when the switch comes.
+        app.update();
+        assert_eq!(offset(&app), 0.0);
+        // Switched while out of view: `apply` poses it all the same.
+        *app.world_mut().get_mut::<ViewVisibility>(shape).unwrap() = ViewVisibility::HIDDEN;
+        app.world_mut().resource_mut::<PoseOnce>().0 = true;
+        app.update();
+        assert!((offset(&app) + 0.75).abs() < 1e-5, "posed while hidden, {}", offset(&app));
+        // Back in view: the look that `apply` put there is still there.
+        *app.world_mut().get_mut::<ViewVisibility>(shape).unwrap() = ViewVisibility::VISIBLE;
+        app.update();
+        assert!((offset(&app) + 0.75).abs() < 1e-5, "there when seen, {}", offset(&app));
     }
 
     #[test]
