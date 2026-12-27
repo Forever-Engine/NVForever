@@ -295,9 +295,18 @@ the damage or the push.
   distance from the model's origin, as if the model was made at the size of its blast.
 - **Rule**: an explosion's model is drawn at its record's radius over the distance of its
   `BlastRadiusNode` from the model's origin (the nodes above it included).
-  - That the node's distance is what the radius is divided by [hypothesis]: a pair of one
-    model has the same node, so its ratio does not show it. For it: the models whose radius
-    equals the distance (above), and Megaton's factor of 11.4 beside the widths measured.
+  - That the node's distance is what the radius is divided by [observed: the original,
+    `p95b_explosion_size_in_the_air_10168` and `p121a_mini_nuke_size_10168`, beside
+    NVForever from the same place, view, hour and weather, 2026-12-27]. Two models, set
+    off 3,000 units away; widths in pixels of a 1,280-wide picture, by eye, about ±15:
+
+    | Explosion, moment | Original | At the file's size | By the rule |
+    |---|---|---|---|
+    | `MissileExplosion`, fireball at 0.3 s | 315, 336, 399 | about 130 | about 320 |
+    | `FatManNukeExplosion`, ring of dust at 1.0 s | about 740 | about 300 | about 720 |
+    | `FatManNukeExplosion`, fireball at 2 s | 297, 281, 280 | about 110 | about 250 |
+
+    Open: the mini nuke's fireball is still about a tenth narrower than the original's.
   - A model without the node, and a record with radius 0, stay at the file's size
     [hypothesis]. A node within one unit of the origin counts as none [design]. In code the
     rule is one function, `shot_fx::blast_scale`.

@@ -335,8 +335,9 @@ pub fn attach_light(nodes: &[ModelNode]) -> Option<Affine3A> {
 }
 
 /// How far an explosion model's `BlastRadiusNode` stands from the model's origin, with the
-/// nodes above it: the blast radius the model was made for [hypothesis, #10168:
-/// docs/spec-notes/explosion-effects.md §11]. `None`: no such node.
+/// nodes above it: the blast radius the model was made for [observed: the
+/// original's sizes, p95b_explosion_size_in_the_air_10168 and p121a_mini_nuke_size_10168;
+/// #10168, docs/spec-notes/explosion-effects.md §11]. `None`: no such node.
 pub fn blast_radius_node(nodes: &[ModelNode]) -> Option<f32> {
     let i = nodes.iter().position(|n| n.name.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("BlastRadiusNode")))?;
     Some(node_from_root(nodes, Some(i)).translation.length())

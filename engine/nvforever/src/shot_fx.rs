@@ -851,9 +851,10 @@ fn impacts(
 
 /// How many times its file's size an explosion's model is drawn: its record's blast radius
 /// (`radius`) over the distance of the model's `BlastRadiusNode` from its origin (`node`;
-/// `nvf_assets::model::blast_radius_node`). That the size goes with the radius [observed:
-/// the original, p95b_explosion_size_in_the_air_10168, two models at two radii each]; that
-/// the node's distance is the divisor [hypothesis] (#10168, explosion-effects.md §11).
+/// `nvf_assets::model::blast_radius_node`) [observed: the original,
+/// p95b_explosion_size_in_the_air_10168, two models at two radii each, and
+/// p121a_mini_nuke_size_10168; drawn so, a missile's and a mini nuke's blast are near the
+/// widths seen there, 2026-12-27; #10168, explosion-effects.md §11].
 /// A model without the node and a record without a radius stay as they are, and so does a
 /// node within a unit of the origin, which measures nothing [design].
 fn blast_scale(radius: f32, node: Option<f32>) -> f32 {
