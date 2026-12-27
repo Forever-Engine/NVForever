@@ -105,6 +105,14 @@ each skill and S.P.E.C.I.A.L. value once, finite, 0 to 255; an `Open` is under t
 own id. A guest's `Listeners` (game `PARTY`, §1) has the same bounds on its values and is
 checked with its other party requests (`Party`). Tests in the same file.
 
+### Controls and voting
+
+[design] While listening, chat takes input first. A shortcut bound to active
+push-to-talk stays with voice. Other keys can still vote while talking.
+Listeners stay in play and use the regular choice buttons even with touch
+enabled. While a speaker has listeners, the tile menu yields to the menu
+that draws voters. The native touch menu uses the same voter pictures.
+
 ### Each player's switch
 
 "Listen to Conversations" (`listen`, on by default) is each player's own, a row of the Lobby menu's Social tab

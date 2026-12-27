@@ -50,6 +50,8 @@ pub(super) struct Open(Arc<Mutex<OpenInner>>, Arc<AtomicBool>, Arc<AtomicU32>);
 struct OpenInner {
     sessions: VecDeque<(u16, u8, u8)>,
     invited_at: BTreeMap<u8, Instant>,
+    /// The last actor reported by each guest, cleared when its slot changes hands.
+    talking: BTreeMap<u8, u32>,
     /// The trade buys let through, (session nonce, buyer, deal), the newest
     /// [`DEALS_KEPT`]: a deal passes once.
     deals: VecDeque<(u16, u8, u32)>,
@@ -120,6 +122,7 @@ impl Open {
         o.sessions.retain(|e| e.1 != id && e.2 != id);
         o.deals.retain(|d| d.1 != id);
         o.invited_at.remove(&id);
+        o.talking.remove(&id);
     }
 
     /// `a` and `b` are the two players of the session `nonce`.
@@ -298,45 +301,22 @@ impl GameRule for Ping {
 /// The actor a guest talks to: table 0, one reference (0: none), a placed actor the host
 /// knows. Not measured against the guest: the host's rule sees the actor's place in the
 /// plugins, not where it is now (a companion or a scheduled NPC is far from it) [design].
-struct Talk(Talking);
-
-/// The actor each guest last told the host it talks to, for the conversation's messages
-/// ([`Listen`]); the host's own talk is not in it (the guard does not see it).
-#[derive(Clone, Default)]
-pub(super) struct Talking(Arc<Mutex<BTreeMap<u8, u32>>>);
-
-impl Talking {
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<u8, u32>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn set(&self, player: u8, actor: u32) {
-        if actor == 0 {
-            self.lock().remove(&player);
-        } else {
-            self.lock().insert(player, actor);
-        }
-    }
-
-    fn actor(&self, player: u8) -> Option<u32> {
-        self.lock().get(&player).copied()
-    }
-}
+struct Talk(Open);
 
 impl GameRule for Talk {
     fn check(&self, ctx: &Ctx, from: u8, table: u32, blob: &[u8]) -> Verdict {
         let mut r = R(blob);
         let (0, Some(actor), true) = (table, r.u32(), r.done()) else { return Verdict::Drop(Reason::Rule("talk: not one reference")) };
         if actor == 0 {
-            self.0.set(from, 0);
+            self.0.lock().talking.remove(&from);
             return Verdict::Accept; // the talk is over
         }
         let Some(forms) = ctx.forms else {
-            self.0.set(from, actor);
+            self.0.lock().talking.insert(from, actor);
             return Verdict::Accept;
         };
         if forms.actor(actor) {
-            self.0.set(from, actor);
+            self.0.lock().talking.insert(from, actor);
             return Verdict::Accept;
         }
         // A reference made at run time (0xFF...) is in no plugin: the host's table cannot
@@ -468,6 +448,21 @@ impl GameRule for Companions {
     }
 }
 
+/// A guest's audio message: its Pip-Boy station or the stations it hears, table 0, within
+/// the layout's bounds. The clock and the stations' lines are the host's to say.
+struct Audio;
+
+const _: () = assert!(game::AUDIO == action::AUDIO);
+
+impl GameRule for Audio {
+    fn check(&self, _: &Ctx, _: u8, table: u32, blob: &[u8]) -> Verdict {
+        if table != 0 || !nvf_play::coop_audio::guest_may_send(blob) {
+            return Verdict::Drop(Reason::Rule("audio: not a guest's station message"));
+        }
+        Verdict::Accept
+    }
+}
+
 /// A guest's skip of the host's scene (`nvf_play::coop_skip`): only a press, and only to
 /// the host (table 0); the offers, skips and ends are the host's alone.
 struct Skip;
@@ -498,7 +493,7 @@ fn lent_in_bounds(values: &[(u16, f32)]) -> bool {
 ///   choices, not both, and votes by players and for choices the view lists;
 /// - a vote names both its topic and its line, or neither (taken back);
 /// - a join's values are [`lent_in_bounds`].
-struct Listen(Talking);
+struct Listen(Open);
 
 impl GameRule for Listen {
     fn check(&self, _: &Ctx, from: u8, table: u32, blob: &[u8]) -> Verdict {
@@ -521,7 +516,7 @@ impl GameRule for Listen {
         let in_bounds = match &m {
             ListenMsg::Join { values } => lent_in_bounds(values),
             ListenMsg::View(v) => {
-                self.0.actor(from) == Some(v.actor)
+                self.0.lock().talking.get(&from) == Some(&v.actor)
                     && (v.line.is_none() || v.choices.is_empty())
                     && v.choices.iter().all(|c| c.topic != 0 && c.info != 0 && c.flags & !0xF == 0)
                     && v.votes.iter().all(|&(who, at)| a_player(u32::from(who)) && usize::from(at) < v.choices.len())
@@ -546,14 +541,13 @@ pub(super) fn host_rules(open: Open) -> Actions {
     // [design: a ping a second is plenty; a few at once to place one and clear it.]
     a.register(game::PING, Rate { burst: 4.0, per_sec: 1.0 }, Box::new(Ping));
     // [design: told on a change and again every few seconds.]
-    let talking = Talking::default();
     a.register(
         game::TALK,
         Rate {
             burst: 4.0,
             per_sec: 2.0,
         },
-        Box::new(Talk(talking.clone())),
+        Box::new(Talk(open.clone())),
     );
     // [design: a hire or a command now and then; a few at once to give several.]
     a.register(
@@ -577,18 +571,21 @@ pub(super) fn host_rules(open: Open) -> Actions {
     a.register(game::SKIP, Rate { burst: 4.0, per_sec: 1.0 }, Box::new(Skip));
     // The co-op matches' asks (`super::matches`).
     super::matches::register(&mut a);
+    // [design: the guest's own Pip-Boy station on a change and every few seconds, its heard
+    // stations every few seconds; the clock and the lines are the host's only.]
+    a.register(game::AUDIO, Rate { burst: 8.0, per_sec: 2.0 }, Box::new(Audio));
     // [design: a drinking contest's steering goes 12 times a second; answers, a leave and the rest are a
     // few a minute.]
     a.register(game::DRINK, Rate { burst: 30.0, per_sec: 20.0 }, Box::new(super::drink::Drink::new(open.clone())));
     // [design: the count of taps goes every 0.08 s while tapping and again every few seconds; a
     // seat, a leave and a call for the opponent are a few a minute.]
-    a.register(game::ARMWRESTLE, Rate { burst: 20.0, per_sec: 14.0 }, Box::new(super::arm::ArmWrestle::new(open)));
+    a.register(game::ARMWRESTLE, Rate { burst: 20.0, per_sec: 14.0 }, Box::new(super::arm::ArmWrestle::new(open.clone())));
     // [design: a message is one part, or up to 45 for the longest; the host's game keeps the
     // message budget (`nvf_play::coop_chat::SPAM_BURST`), this bounds the parts.]
     a.register(game::CHAT, Rate { burst: 48.0, per_sec: 24.0 }, Box::new(ChatPart));
     // [design: a listener's join once a second and its votes; a speaker's view twice a
     // second and when the list, the line or a vote changes.]
-    a.register(game::LISTEN, Rate { burst: 12.0, per_sec: 6.0 }, Box::new(Listen(talking)));
+    a.register(game::LISTEN, Rate { burst: 12.0, per_sec: 6.0 }, Box::new(Listen(open)));
     a
 }
 
@@ -618,6 +615,10 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     let host = link.is_host();
     let names = coop.peers.iter().map(|(&id, p)| (id, label(id, &p.name))).chain(me.map(|id| (id, coop.name.clone()))).collect();
     let on = me.is_some();
+    let radio_sync = on && link.radio_sync();
+    if tables.radio_sync != radio_sync {
+        tables.radio_sync = radio_sync;
+    }
     let chat = on && link.supports_peer(0, nvf_coop::net::CHAT_FEATURE);
     let listen = on && link.supports_peer(0, nvf_coop::net::LISTEN_FEATURE);
     // The host: itself and the guests that agreed to a feature it has.
@@ -705,7 +706,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
             // Admitted by the guard already; to the other guests, the sender stamped.
             let a = action::relay(id, a);
             // A guest's party-mode request and chat parts are the host's alone to take.
-            if let Some(item) = a.encode().filter(|_| a.game != game::PARTY && a.game != game::CHAT) {
+            if let Some(item) = a.encode().filter(|_| relays_to_guests(&a)) {
                 for &guest in coop.peers.keys().filter(|&&g| g != id && g != 0 && feature.is_none_or(|f| link.supports_peer(g, f))) {
                     if !link.send_reliable(Some(guest), item.clone()) {
                         warn!("co-op actions: player {}'s stream refused a relayed action (full)", guest + 1);
@@ -724,9 +725,28 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     }
 }
 
+/// Whether the host passes a guest's action on to the other guests: not a party-mode request or
+/// a chat part (the host's alone), nor a guest's heard-stations list (only the host reads it).
+fn relays_to_guests(a: &Action) -> bool {
+    a.game != game::PARTY && a.game != game::CHAT && !(a.game == game::AUDIO && nvf_play::coop_audio::is_heard(&a.blob))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_keeps_a_guests_heard_list_from_the_other_guests() {
+        let act = |blob: Vec<u8>| Action { game: game::AUDIO, from: 1, table: 0, blob };
+        // Message::Heard: tag 2, a count, then the references (little endian).
+        let heard = vec![2, 2, 0, 0x10, 0, 0, 0, 0x20, 0, 0, 0];
+        assert!(!relays_to_guests(&act(heard)), "the Heard list stays with the host");
+        // Message::PipBoy: tag 3, the station.
+        let pipboy = vec![3, 7, 0, 0, 0];
+        assert!(relays_to_guests(&act(pipboy)), "a Pip-Boy station goes to the others");
+        assert!(!relays_to_guests(&Action { game: game::PARTY, from: 1, table: 0, blob: vec![1] }));
+        assert!(!relays_to_guests(&Action { game: game::CHAT, from: 1, table: 0, blob: vec![1] }));
+    }
 
     /// Plain units: no condition, no mods.
     const P: Units = Units { at: None, mods: 0 };
@@ -996,6 +1016,17 @@ mod tests {
             assert_eq!(ok(make(nonce, 0x100, 21_476, PRICE_MAX, deal())), refused, "just over it");
             assert_eq!(ok(make(nonce, 0x9999, 3, 40, deal())), refused, "not an item");
         }
+    }
+
+    #[test]
+    fn the_host_has_a_rule_for_a_guests_audio_messages() {
+        let acts = host_rules(Open::default());
+        let now = Instant::now();
+        let no = Verdict::Drop(Reason::Rule("audio: not a guest's station message"));
+        // The game byte is registered (an unregistered one is dropped as of no known game), and
+        // the rule refuses a blob that is not one of a guest's own messages.
+        assert_eq!(check(&acts, 1, game::AUDIO, 0, vec![0xEE; 3], now), no);
+        assert_eq!(check(&acts, 1, game::AUDIO, 5, vec![], now), no, "only table 0");
     }
 
     #[test]
@@ -1304,7 +1335,8 @@ mod tests {
     #[test]
     fn a_conversations_messages_are_read_and_bounded() {
         use nvf_play::coop_listen::{RemoteChoice, View, MOST_CHOICES, MOST_TAG};
-        let acts = host_rules(Open::default());
+        let open = Open::default();
+        let acts = host_rules(open.clone());
         let now = Instant::now();
         // Each a second on from the last: this is the rule's test, not the rate's.
         let n = std::cell::Cell::new(0u64);
@@ -1379,6 +1411,9 @@ mod tests {
         assert!(ListenMsg::decode(&wire).is_some(), "a tag one too long reads");
         assert_eq!(send(2, game::LISTEN, 2, wire), bounds, "a longer tag than a game sends");
 
+        open.forget(2);
+        assert_eq!(listen(2, 2, &view(actor)), bounds, "a new occupant has not announced a talk");
+        assert_eq!(send(2, game::TALK, 0, actor.to_le_bytes().to_vec()), Verdict::Accept);
         // A talk over: the views stop being taken.
         assert_eq!(send(2, game::TALK, 0, 0u32.to_le_bytes().to_vec()), Verdict::Accept);
         assert_eq!(listen(2, 2, &view(actor)), bounds, "a view after the talk");

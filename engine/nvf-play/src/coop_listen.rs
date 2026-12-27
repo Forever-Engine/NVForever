@@ -552,7 +552,7 @@ impl Plugin for CoopListenPlugin {
             .add_systems(Update, input.in_set(PlaySet::Input).after(crate::weapon_wheel::WheelRead).after(crate::flashlight::menu_key).before(crate::control::read_controls))
             .add_systems(Update, hold.in_set(crate::player::MoveStep::SocialHold).after(crate::coop_social::hold).after(crate::control::enforce_locks))
             .add_systems(Update, (speak, listen).chain().in_set(PlaySet::Ui).after(crate::coop_talk::share))
-            .add_systems(Update, show.in_set(PlaySet::Ui).after(crate::dialogue::draw).before(crate::dialogue_menu::DrawMenu))
+            .add_systems(Update, show.in_set(PlaySet::Ui).after(listen).after(crate::dialogue::draw).before(crate::dialogue_menu::DrawMenu))
             .add_systems(Update, place_camera.in_set(PlaySet::Physics).after(crate::control::place_camera).after(crate::free_cam::fly))
             .add_systems(Update, listen_aid.in_set(PlaySet::Ui).before(speak))
             .add_systems(
@@ -596,7 +596,7 @@ fn my_values(rt: &mut crate::script::Runtime, sim: &mut SimState) -> Vec<(u16, f
 }
 
 /// The speaker's side: listeners come, vote and go; the boost; the view sent.
-fn speak(real: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut script: ResMut<ScriptState>, mut st: ResMut<Listen>, lobby: Option<Res<LobbySettings>>) {
+fn speak(real: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut script: ResMut<ScriptState>, mut sim: ResMut<SimState>, mut st: ResMut<Listen>, lobby: Option<Res<LobbySettings>>) {
     let now = real.elapsed_secs();
     let st = &mut *st;
     if let Some(l) = lobby.as_deref() {
@@ -611,8 +611,14 @@ fn speak(real: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut script: 
         st.no_link = false;
         st.without_sent = None;
         st.open_sent = None;
+        st.refresh_due = false;
         if let Some(rt) = script.rt.as_mut().filter(|rt| !rt.game.coop_listen_boost.is_empty()) {
             rt.game.coop_listen_boost.clear();
+            // A local conversation can outlive its session. Remove the
+            // borrowed skills from choices that are already on screen.
+            if rt.game.party.guest.is_none() {
+                crate::script::with_world(rt, &mut sim, |rt| rt.game.refresh_listen_choices());
+            }
         }
         return;
     };
@@ -711,11 +717,13 @@ fn speak(real: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut script: 
     // The host was busy or did not answer (`fnv_game::Game::party_refresh_reply`): again.
     st.refresh_due |= std::mem::take(&mut g.party.refresh_again);
     if st.refresh_due {
-        let asked = g.refresh_listen_choices();
-        st.refresh_due = !asked && g.party.guest.is_some();
+        // A rebuilt list checks inventory and placement too. Use the same live
+        // world as the original choices, not the script runtime's empty stand-in.
+        let asked = crate::script::with_world(rt, &mut sim, |rt| rt.game.refresh_listen_choices());
+        st.refresh_due = !asked && rt.game.party.guest.is_some();
         if asked {
             // A guest's talk in Party mode: the host builds it again (`crate::coop_party`).
-            let by = if g.party.guest.is_some() { "asked of the host" } else { "built" };
+            let by = if rt.game.party.guest.is_some() { "asked of the host" } else { "built" };
             info!("co-op listen: the choices offered are {by} again with the listeners' skills");
         }
     }
@@ -725,6 +733,7 @@ fn speak(real: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut script: 
     }
     // The conversation as it stands after the choices were built again above: the first
     // view a new listener gets already has the boosted list (not the one before it).
+    let g = &rt.game;
     let Some(c) = g.dialogue.as_ref() else { return };
     st.start_list(c.actor.0, c.lines);
     let view = view_of(g, c, &st.votes);
@@ -841,6 +850,16 @@ fn listen(
     LISTENING.store(true, Ordering::Relaxed);
 }
 
+pub(crate) fn push_to_talk(voice: Option<&crate::coop_voice::VoiceChat>) -> bool {
+    voice.is_some_and(|v| v.enabled && v.mode == crate::coop_voice::talk::TalkMode::PushToTalk)
+}
+
+pub(crate) fn voice_pad(input: &ControlInput, p: crate::pad::PadInput) -> bool {
+    let ptt = Control::VoicePushToTalk;
+    input.bindings.pad(ptt) == Some(p)
+        || matches!(input.bindings.pad_binding(ptt), Some(crate::pad::binding::PadBinding::Combo { modifier, .. }) if p == crate::pad::PadInput::Button(modifier))
+}
+
 /// Menu Mode leaves; Up and Down move the cursor; Enter, Space, E, a click or a number
 /// votes. The game's own controls stay off meanwhile (as under the weapon wheel).
 #[allow(clippy::too_many_arguments)]
@@ -853,11 +872,14 @@ fn input(
     mut tables: Option<ResMut<Tables>>,
     mut control: ResMut<crate::control::PlayerControl>,
     mut menu_key: Option<ResMut<crate::flashlight::MenuKeyHold>>,
+    voice: Option<Res<crate::coop_voice::VoiceChat>>,
 ) {
     let Some(l) = st.listening.as_mut() else { return };
     control.wheel = true;
     (control.trigger, control.aiming) = (false, false);
-    if *state.get() != PlayState::Playing {
+    // Chat takes KeyboardCapture before Update. This also covers the raw
+    // shortcuts, pointer and scroll wheel that do not go through ControlInput.
+    if *state.get() != PlayState::Playing || input.suppressed() {
         return;
     }
     let Some(tables) = tables.as_deref_mut() else { return };
@@ -880,13 +902,20 @@ fn input(
     }
     let len = offered.len();
     use KeyCode::*;
-    let keys = &input.keys;
+    // The voice resolver owns a rebound shortcut, even before a hold or
+    // combo resolves. Independent buttons still work while speaking.
+    let voice = push_to_talk(voice.as_deref());
+    let binding = input.bindings.get(Control::VoicePushToTalk);
+    let key = |k| (!voice || binding.key != Some(k)) && input.keys.just_pressed(k);
+    let reserved = |p| voice && voice_pad(&input, p);
     let wheel = scroll.delta.y;
     // Listening stays in Playing, where the menu does not supply arrow keys.
     let sticks = input.stick_buttons();
-    let step = |button, dir| input.controller() && !input.suppressed() && (input.pads.iter().any(|p| p.just_pressed(button)) || sticks.is_some_and(|s| s.just_pressed(dir)));
-    let up = keys.just_pressed(ArrowUp) || keys.just_pressed(KeyW) || wheel > 0.0 || step(GamepadButton::DPadUp, crate::pad::StickDir::Up);
-    let down = keys.just_pressed(ArrowDown) || keys.just_pressed(KeyS) || wheel < 0.0 || step(GamepadButton::DPadDown, crate::pad::StickDir::Down);
+    let step = |button, dir| input.controller()
+        && ((!reserved(crate::pad::PadInput::Button(button)) && input.pads.iter().any(|p| p.just_pressed(button)))
+            || (!reserved(crate::pad::PadInput::Stick(dir)) && sticks.is_some_and(|s| s.just_pressed(dir))));
+    let up = key(ArrowUp) || key(KeyW) || wheel > 0.0 || step(GamepadButton::DPadUp, crate::pad::StickDir::Up);
+    let down = key(ArrowDown) || key(KeyS) || wheel < 0.0 || step(GamepadButton::DPadDown, crate::pad::StickDir::Down);
     if up {
         l.cursor = l.cursor.saturating_sub(1);
     }
@@ -899,16 +928,17 @@ fn input(
             continue;
         }
         match p {
+            crate::ui_pointer::PointerState::Pressed if voice && binding.mouse == Some(MouseButton::Left) => {}
             crate::ui_pointer::PointerState::Pressed => pick = Some(b.0),
             crate::ui_pointer::PointerState::Hovered => l.cursor = b.0.min(len - 1),
             crate::ui_pointer::PointerState::None => {}
         }
     }
     let digits = [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
-    if let Some(i) = (0..9).find(|&i| keys.just_pressed(digits[i])) {
+    if let Some(i) = (0..9).find(|&i| key(digits[i])) {
         pick = Some(i);
     }
-    if keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter) || keys.just_pressed(Space) || input.just_pressed(Control::Activate) {
+    if key(Enter) || key(NumpadEnter) || key(Space) || input.just_pressed(Control::Activate) {
         pick = Some(l.cursor);
     }
     let Some(i) = pick.filter(|&i| i < len) else { return };
@@ -1279,8 +1309,7 @@ mod tests {
         RemoteChoice { topic, info, flags: flag::SHORT | flag::GOODBYE, tag: tag.into() }
     }
 
-    #[test]
-    fn a_listener_can_move_the_cursor_with_the_pad_while_playing() {
+    fn listening_app() -> App {
         let view = View { choices: vec![choice(1, 2, ""), choice(3, 4, "")], ..Default::default() };
         let listening = Listening { speaker: 0, since: 0.0, view: Some(view), heard: 0.0, cursor: 0, vote: None, joined: 0.0 };
         let mut app = App::new();
@@ -1294,6 +1323,37 @@ mod tests {
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<crate::pad::StickButtons>()
             .add_systems(Update, (crate::pad::update_stick_buttons, input).chain());
+        app
+    }
+
+    #[test]
+    fn chat_capture_and_a_rebound_voice_key_do_not_vote() {
+        use crate::bindings::{Bindings, Input, KeyboardCapture};
+        let mut app = listening_app();
+        app.insert_resource(KeyboardCapture(true));
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit2);
+        app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta.y = -1.0;
+        app.update();
+        assert_eq!(app.world().resource::<Listen>().listening.as_ref().unwrap().cursor, 0);
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+
+        app.insert_resource(KeyboardCapture(false));
+        app.insert_resource(crate::coop_voice::VoiceChat { enabled: true, ..default() });
+        app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta.y = 0.0;
+        app.world_mut().resource_mut::<Bindings>().rebind(Control::VoicePushToTalk, Input::Key(KeyCode::Digit2));
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset(KeyCode::Digit2);
+        keys.press(KeyCode::Digit2);
+        app.update();
+        assert!(app.world().resource::<Tables>().actions_out.is_empty());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        assert_eq!(app.world().resource::<Listen>().listening.as_ref().unwrap().vote, Some((1, 2)));
+    }
+
+    #[test]
+    fn a_listener_can_move_the_cursor_with_the_pad_while_playing() {
+        let mut app = listening_app();
         app.world_mut().resource_mut::<crate::bindings::Bindings>().device = crate::bindings::InputDevice::Controller;
         let mut pad = Gamepad::default();
         pad.digital_mut().press(GamepadButton::DPadDown);

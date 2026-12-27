@@ -201,6 +201,49 @@ impl Compiled {
         self.program.blocks.iter().filter(|b| b.event == crate::game::event::GAME_MODE).any(|b| rec(&b.body, &hit))
     }
 
+    /// Whether a GameMode block of the script finishes the reference's use by activating the
+    /// reference itself for the player: a call of `Activate` on no named reference, with
+    /// the player as the activator or none (the reference's own action reference
+    /// [documented: GECK wiki Activate], which outside OnActivate is whoever activated it last
+    /// [hypothesis: `crate::functions::refs::activate`]), and an omitted or literal zero flag
+    /// [documented: GECK wiki Activate]. A talking activator whose OnActivate shows a message
+    /// talks this way once the message is closed [observed: `fnvtool script decompile`,
+    /// OldWorldBlues.esm SCPT 0x0100F075]. No for a script that reads a box's button
+    /// (GetButtonPressed), whose blocks do more than open the talk. Read from the program,
+    /// never from a name (`crate::coop_services`).
+    pub fn game_mode_activates_itself(&self) -> bool {
+        use fnv_script::ir::{Arg, Stmt};
+        use fnv_script::unit::RefSlot;
+        use crate::coop_services::ACTIVATE;
+        let mut calls = std::collections::BTreeMap::new();
+        crate::intro::calls(&self.program, &mut calls);
+        if calls.contains_key(&crate::coop_party_menu::GET_BUTTON_PRESSED) {
+            return false;
+        }
+        let player = fnv_sim::FormId::PLAYER_REF.0;
+        let mut found = false;
+        let mut debits = false;
+        self.program.walk_event(crate::game::event::GAME_MODE, &mut |st| {
+            if let Stmt::Call { call } = st {
+                // The local grant runs every frame block, including unrelated branches.
+                // Drop, RemoveItem, RemoveAllItems and RemoveAllTypedItems can spend guest gear.
+                debits |= matches!(call.opcode, 0x1052 | 0x1057 | 0x10AD | 0x1249)
+                    && call.on.is_some_and(|r| match self.unit.slot(r) {
+                        Some(RefSlot::Form(id)) => id == player,
+                        // [design] A local can hold the player when the frame runs.
+                        _ => true,
+                    });
+                let by_player = match call.args.as_slice() {
+                    [] => true,
+                    [Arg::Ref(r)] | [Arg::Ref(r), Arg::Int(0) | Arg::Float(0.0)] => self.unit.slot(*r) == Some(RefSlot::Form(player)),
+                    _ => false,
+                };
+                found |= call.opcode == ACTIVATE && call.on.is_none() && by_player;
+            }
+        });
+        found && !debits
+    }
+
     /// Declared type of a local variable.
     pub fn var_type(&self, index: u16) -> Option<&VarType> {
         self.unit.var(index as u32).map(|v| &v.ty)
@@ -1121,6 +1164,8 @@ struct GameDataRuntimeOverlay {
     /// Every definition [`Self::perks`] has held: a perk registered again with the same
     /// values (each game session) takes its entry here and nothing new is kept.
     perk_pool: Vec<&'static PerkDef>,
+    /// The registered perks offered only in a co-op game ([`GameData::perk_coop_only`]).
+    coop_only_perks: std::collections::HashSet<FormId>,
 }
 
 pub struct GameData {
@@ -1423,6 +1468,8 @@ pub struct GameData {
     attached_models: OnceLock<Vec<String>>,
     /// [`GameData::divided_faction`]'s factions, found the first time it is asked.
     divided_factions: OnceLock<HashSet<FormId>>,
+    /// [`GameData::talking_actor_calls`], found the first time it is asked.
+    talking_actor_calls: OnceLock<crate::talking_activators::TalkingActorCalls>,
 }
 
 /// An idle animation (IDLE) as far as playing it goes: the file it names and how often
@@ -2413,6 +2460,7 @@ impl GameData {
             story_reads: OnceLock::new(),
             quest_tools: OnceLock::new(),
             divided_factions: OnceLock::new(),
+            talking_actor_calls: OnceLock::new(),
             camera_path_tree: OnceLock::new(),
             attached_models: OnceLock::new(),
         };
@@ -2865,6 +2913,12 @@ impl GameData {
         self.story_reads.get_or_init(|| crate::coop::story_reads(self))
     }
 
+    /// The actors the scripts' `SetTalkingActivatorActor` calls name
+    /// (`Game::scripted_talking_actor`): found once, the first time it is asked.
+    pub(crate) fn talking_actor_calls(&self) -> &crate::talking_activators::TalkingActorCalls {
+        self.talking_actor_calls.get_or_init(|| crate::talking_activators::talking_actor_calls(self))
+    }
+
     /// The quest weapons' procedures and the quests' supplies (`crate::coop_quest_tools`):
     /// found once, the first time it is asked.
     pub fn quest_tools(&self) -> &crate::coop_quest_tools::QuestTools {
@@ -3152,6 +3206,25 @@ impl GameData {
         ids
     }
 
+    /// Whether a registered perk is offered only in a co-op game (Code Mods 0.4
+    /// `define-perk-v04`, `coop-only`): out of a session the level-up list and the perk
+    /// lists leave it out, so a single player game lists what the original does.
+    pub fn perk_coop_only(&self, id: FormId) -> bool {
+        self.has_runtime_overlay.load(std::sync::atomic::Ordering::Relaxed) && self.runtime_overlay.read().is_ok_and(|ov| ov.coop_only_perks.contains(&id))
+    }
+
+    /// Mark a registered perk as offered only in a co-op game, or not
+    /// ([`Self::perk_coop_only`]). [`Self::remove_runtime_form_meta`] clears the mark.
+    pub fn set_runtime_perk_coop_only(&self, id: FormId, coop_only: bool) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            if coop_only {
+                ov.coop_only_perks.insert(id);
+            } else {
+                ov.coop_only_perks.remove(&id);
+            }
+        }
+    }
+
     /// Register (or replace) a code mod's perk, so the engine treats it as any PERK:
     /// the level-up list, the Pip-Boy, the perk functions. The form's signature, Editor
     /// ID and name go through [`Self::upsert_runtime_form_meta`];
@@ -3243,6 +3316,7 @@ impl GameData {
             ov.actors.remove(&id);
             ov.template_base.remove(&id);
             ov.perks.remove(&id);
+            ov.coop_only_perks.remove(&id);
             ov.edids.retain(|_, v| *v != id);
             let active = !ov.sigs.is_empty()
                 || !ov.actors.is_empty()

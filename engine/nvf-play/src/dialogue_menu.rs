@@ -756,7 +756,29 @@ fn image(p: Option<&Picture>, color: Color) -> Option<ImageNode> {
 }
 
 /// The heads voters show, loaded once each.
-type Heads = std::collections::HashMap<String, Option<Picture>>;
+pub(crate) type Heads = std::collections::HashMap<String, Option<Picture>>;
+
+#[derive(Default)]
+pub(crate) struct VotePictures {
+    pictures: Option<Pictures>,
+    heads: Heads,
+}
+
+impl VotePictures {
+    pub(crate) fn load(&mut self, view: &MenuView, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) -> &Heads {
+        for v in view.choices.iter().flat_map(|c| &c.votes) {
+            if !self.heads.contains_key(&v.head) {
+                let p = self.pictures.get_or_insert_with(|| Pictures::load(data));
+                let picture = p.picture(&v.head, data, images, bc);
+                if picture.is_none() {
+                    warn!("dialogue menu: no picture for the head {}", v.head);
+                }
+                self.heads.insert(v.head.clone(), picture);
+            }
+        }
+        &self.heads
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, heads: &Heads, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, images: &mut Assets<Image>) {
@@ -979,14 +1001,15 @@ fn draw(
     roots: Query<Entity, With<MenuRoot>>,
     mut frames: Query<(&Frame, &mut Visibility)>,
     mut kit: Local<crate::interface::Kept<Kit>>,
-    (mut pictures, mut heads): (Local<Option<Pictures>>, Local<Heads>),
+    mut voters: Local<VotePictures>,
     mut shown: Local<Option<MenuKey>>,
     creator: Option<Res<crate::creator::CreatorMenu>>,
     tiles: Option<Res<crate::tiles::dialog_menu::DialogTiles>>,
     mut buttons: Query<&mut ChoiceButton>,
     (hint, glyphs, touch): (Res<GoodbyeHint>, Res<crate::pad::PadGlyphs>, Res<crate::dialogue_touch::TouchDialogue>),
 ) {
-    if touch.enabled {
+    // Touch presenters require Dialogue. A listener stays in Playing.
+    if touch.enabled && !crate::coop_listen::holds_input() {
         for e in &roots { commands.entity(e).despawn(); }
         *shown = None;
         return;
@@ -1027,18 +1050,8 @@ fn draw(
                 (Some(false), was) if was != Some(false) => info!("dialogue menu: {} hidden by the Goodbye hint setting", goodbye_hint()),
                 _ => {}
             }
-            // The voters' heads (co-op), each picture loaded once.
-            for v in view.choices.iter().flat_map(|c| &c.votes) {
-                if !heads.contains_key(&v.head) {
-                    let p = pictures.get_or_insert_with(|| Pictures::load(data.as_deref()));
-                    let picture = p.picture(&v.head, data.as_deref(), &mut images, bc_supported(formats.as_deref()));
-                    if picture.is_none() {
-                        warn!("dialogue menu: no picture for the head {}", v.head);
-                    }
-                    heads.insert(v.head.clone(), picture);
-                }
-            }
-            spawn_menu(&mut commands, view, &l, kit, &heads, selected, menu.list.as_ref(), &glyphs, &mut images);
+            let heads = voters.load(view, data.as_deref(), &mut images, bc_supported(formats.as_deref()));
+            spawn_menu(&mut commands, view, &l, kit, heads, selected, menu.list.as_ref(), &glyphs, &mut images);
         }
         *shown = key;
         return;

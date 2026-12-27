@@ -878,8 +878,9 @@ pub(crate) fn input(
     touch: Option<ResMut<crate::dialogue_touch::TouchFrame>>,
     classic: Option<ResMut<crate::dialogue_touch::classic_state::State>>,
     classic_menus: crate::dialogue_touch::classic_state::Menus,
+    (listen, voice): (Option<Res<crate::coop_listen::Listen>>, Option<Res<crate::coop_voice::VoiceChat>>),
 ) {
-    let keys = keys.snapshot();
+    let mut keys = keys.snapshot();
     use KeyCode::*;
     // Taken whatever happens below: what a view asked is for this frame only.
     let mut asked = std::mem::take(&mut *view_input);
@@ -1055,6 +1056,36 @@ pub(crate) fn input(
 
     // The player.
     if act.is_none() && *state.get() == PlayState::Dialogue {
+        // The speaker must be able to discuss a vote without choosing a row.
+        // Filter the local snapshot only. Voice still sees the physical input.
+        let mut voice_click = false;
+        if listen.is_some_and(|l| l.listeners().next().is_some()) && crate::coop_listen::push_to_talk(voice.as_deref()) {
+            use crate::pad::{PadInput, StickDir};
+            let binding = controls.bindings.get(Control::VoicePushToTalk);
+            if let Some(k) = binding.key.filter(|&k| keys.just_pressed(k) && (!controls.controller() || controls.keys.physical_just_pressed(k))) {
+                keys.to_mut().reset(k);
+            }
+            if controls.controller() {
+                // The menu turns pad buttons into key presses before dialogue runs.
+                let reserved = |p| crate::coop_listen::voice_pad(&controls, p);
+                for (button, key) in [(GamepadButton::South, Enter), (GamepadButton::East, Tab), (GamepadButton::DPadUp, ArrowUp), (GamepadButton::DPadDown, ArrowDown)] {
+                    if keys.just_pressed(key) && reserved(PadInput::Button(button)) && controls.pads.iter().any(|p| p.pressed(button)) {
+                        keys.to_mut().reset(key);
+                    }
+                }
+                for (dir, key) in [(StickDir::Up, ArrowUp), (StickDir::Down, ArrowDown)] {
+                    if keys.just_pressed(key) && reserved(PadInput::Stick(dir)) && controls.stick_buttons().is_some_and(|s| s.pressed(dir)) {
+                        keys.to_mut().reset(key);
+                    }
+                }
+            }
+            voice_click = binding.mouse == Some(MouseButton::Left) && controls.mouse.just_pressed(MouseButton::Left);
+            if voice_click {
+                asked.pick = None;
+                asked.skip = false;
+                asked.leave = false;
+            }
+        }
         let shift = keys.any_pressed([ShiftLeft, ShiftRight]);
         // On a controller pad A is Enter here (`crate::pad::menu_keys`, as it goes down); an
         // Activate on that button is not read again (#7322).
@@ -1072,7 +1103,7 @@ pub(crate) fn input(
         } else if speaking.is_some() {
             // The player's tweak: spoken lines are not cut short by the player [design: docs/design/tweaks.md].
             let no_skip = rt.game.tweaks.no_skip_dialogue;
-            if !no_skip && (confirm || controls.mouse.just_pressed(MouseButton::Left) || asked.skip) {
+            if !no_skip && (confirm || (!voice_click && controls.mouse.just_pressed(MouseButton::Left)) || asked.skip) {
                 act = Some((Act::Skip, if asked.skip { "tile click" } else { "key or click" }));
             }
         } else if choosing {
@@ -1085,7 +1116,7 @@ pub(crate) fn input(
             let wheel = if camera_holds { 0.0 } else { scroll.delta.y };
             // The hand-built buttons ask as the tiles do, for the list they were spawned or last
             // brought up to date for.
-            for (i, b) in clicks.iter().filter(|(_, b)| !touch_active && b.1 == list_now) {
+            for (i, b) in clicks.iter().filter(|(_, b)| !touch_active && !voice_click && b.1 == list_now) {
                 match i {
                     PointerState::Pressed => asked.pick = Some(b.0),
                     PointerState::Hovered => asked.hover = Some(b.0),
