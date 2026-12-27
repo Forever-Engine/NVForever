@@ -534,9 +534,9 @@ outwards over the navmesh's own joins, the cut triangles included, to 512 units:
 behind a wall, or on another floor, is not taken. Inside the package's radius it has arrived
 as usual. Outside, it stands there with its package not done (`AiEvent::StopsShort`). When
 an obstacle goes and the place itself can be reached, it goes on there, whether it stands or
-is still on its way. Patrol points, places to wait for a talk, the walks of Find, Escort and
-Use Item At packages are set aside as before. **Known difference:** the original's NPC goes
-out and comes in again; here it stands.
+is still on its way. Patrol points, places to wait for a talk, the walks of Find, Use Item
+At and Escort packages keep the rules they had. **Known difference:** the original's NPC
+goes out and comes in again; here it stands.
 
 **Whole it cuts, disabled it does not, enabled again it cuts the same** (issue #9535)
 [observed: the original, base game, 2026-12-26, capture p85b_obstacle_wreck_9535; the same

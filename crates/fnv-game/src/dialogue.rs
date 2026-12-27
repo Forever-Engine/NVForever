@@ -484,9 +484,11 @@ impl<'a> Game<'a> {
     ///    ([`GameData::lines_tried`]), are taken with the lines of higher-priority quests first
     ///    [documented: Quest Data Tab: priority decides whose dialogue wins, higher
     ///    wins; owner statement 2026-10-10].
-    /// 2. Lines of quests of the same priority, and lines of one quest, keep their
+    /// 2. Between quests of the same priority, the lines of the quest listed first in the
+    ///    topic's own quest list go first ([`GameData::topic_quest_order`]) [observed:
+    ///    observer check 248, dialogue.md §7 item A]. Lines of one quest keep their
     ///    stored order, top to bottom as the editor lists them ([`GameData::topics`]:
-    ///    the file order of the plugin that first defines each line), and the first
+    ///    the file order of the plugin that first defines each line). The first
     ///    line the speaker can say ([`Game::can_say`]) is the one
     ///    [owner statement 2026-10-10, from GECK use; not yet captured; observed for
     ///    SayTo: Doc Mitchell's VCG01Intro lines, layer5-captures.md §10.3].
@@ -785,7 +787,7 @@ impl<'a> Game<'a> {
         if through.is_none() && self.is_out_cold(actor) {
             // Knocked down for a moment (unconscious.md §5): no conversation, but not
             // told as unconscious [design].
-            if self.knockout(actor).is_some_and(|k| k.cause.knockdown()) && !self.extra.get(&actor).is_some_and(|e| e.unconscious) {
+            if self.knockout(actor).is_some_and(|k| k.cause.knockdown()) && !self.extra.get(&actor).is_some_and(|e| e.set_unconscious()) {
                 return Err(format!("{} is knocked down", data.name(actor)));
             }
             if !forced {
