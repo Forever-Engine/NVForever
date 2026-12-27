@@ -123,11 +123,11 @@ for models placed in cells (§5: fires, steam, smoke). Code:
 
   | view | original | NVForever |
   |---|---|---|
-  | swamp gas, 12:00 | 25 %, 13-23 | 26 %, 12-30 |
-  | swamp gas from above, 12:00 | 28 %, 11-27 | 31 %, 13-21 |
-  | swamp gas, 23:00 | 20 %, 7-12 | 27 %, 6-21 |
+  | swamp gas, 12:00 | 25 %, 13-23 | 28 %, 16-37 |
+  | swamp gas from above, 12:00 | 28 %, 11-27 | 32 %, 14-26 |
+  | swamp gas, 23:00 | 20 %, 7-12 | 24 %, 5-20 |
   | ashtray, close | 6 %, 2-4 | 9 %, 4-6 |
-  | chimney from above, 12:00 | 46 %, 74-95 | 36 %, 59-83 |
+  | chimney from above, 12:00 | 46 %, 74-95 | 36 %, 58-83 |
 
   Open: the chimney's smoke hides too little, and the launcher's puff is fainter and
   shorter than the original's.

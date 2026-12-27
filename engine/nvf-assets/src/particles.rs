@@ -2137,13 +2137,13 @@ mod tests {
             d.sequences = vec![emission];
             d.squares_deep(&|name, t| {
                 assert_eq!(name, "Forward");
-                Affine3A::from_translation(Vec3::X * travel * t)
+                Affine3A::from_translation(Vec3::Z * travel * t)
             })
         };
         let moment = open(&[(0.0, false), (3.0, true), (3.2, false)], 0.0, 0.0);
         assert!((moment - 4.0).abs() < 0.05, "{moment}");
-        // One that travels lays them along its way: over a life at 200 units a second as
-        // far apart as thrown at that speed, and far fewer than from a spot.
+        // One that rises lays them along its way: at 200 units a second as far apart as
+        // thrown up at that speed, and far fewer on one another than from a spot.
         let (still, trail) = (open(&[(0.0, true)], 0.0, 0.0), open(&[(0.0, true)], 0.0, 200.0));
         assert!((still - 20.0).abs() < 1e-2 && (2.0..5.0).contains(&trail), "{still} {trail}");
         // The same at every load, and no broken value gets out of it.
