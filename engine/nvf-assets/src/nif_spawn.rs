@@ -2659,6 +2659,7 @@ mod tests {
         let source = Props { unlit: true, ..Props::default() };
         for (props, expected) in [
             (source.clone(), true),
+            (Props { material_block: Some(1), ..source.clone() }, false),
             (Props { material_alpha: Some(1.0), ..source.clone() }, false),
             (Props { alpha: Some((0, 0)), ..source.clone() }, false),
             (Props { alpha: Some((1 | (6 << 1), 0)), ..source }, false),

@@ -2623,8 +2623,11 @@ still need runtime checks after this review revision.
 - [design] In `nvforever::player_body` (`pipboy_arms_material`),
   `nvf_assets::nif_material` (`FIRST_PERSON_DEPTH_CUT`), and
   `nvf_assets::nif_material.wesl`, non-refracting `AlphaMode::Blend` and `AlphaMode::Add`
-  shapes belonging to the first-person Pip-Boy biped slot (`1 << 6`) or
-  `PipBoyPart::Glow(_)` — excluding `PipBoyPart::Screen` and `PipBoyPart::Glare`, which
+  shapes qualify only if a first-person rig has an unbacked `PipBoyPart::Screen`
+  (see below), even if the screen and floating panels are separate parts.
+  A material-backed CRT alone keeps the original depth and alpha cut on soft
+  button glows and other blends. On a transmitting rig, shapes in the Pip-Boy
+  biped slot (`1 << 6`), `PipBoyPart::Glow(_)` and bound glow siblings — excluding `PipBoyPart::Screen` and `PipBoyPart::Glare`, which
   are handled separately — enable squeezed first-person `depth_write = true`
   with `alpha_cut = alpha_cut.max(BLEND_DEPTH_CUT)` (`0.05`). On forward first-person
   depth-writing pipelines (`FIRST_PERSON_DEPTH_CUT`), `AlphaMode::Add` defers the

@@ -597,11 +597,18 @@ pub(crate) fn arms_material(materials: &mut Assets<NifMaterial>, m: &Handle<NifM
     materials.add(copy)
 }
 
-/// First-person Pip-Boy blended/additive shapes (button glows, floating bezels/panels,
-/// excluding glare and screen) write their squeezed first-person depth above
-/// `BLEND_DEPTH_CUT` so Pip-Boy screen blur (`imagespace.rs`, reading main depth) keeps
-/// floating 3D Pip-Boy parts sharp instead of blurring them with the distant background
-/// [design].
+fn transmitting_screen(part: Option<crate::pipboy_arm::PipBoyPart>, unbacked: bool) -> bool {
+    unbacked && part == Some(crate::pipboy_arm::PipBoyPart::Screen)
+}
+
+fn sharp_pipboy_blend(transmitting: bool, part: Option<crate::pipboy_arm::PipBoyPart>, pipboy_slot: bool, glow_layer: bool) -> bool {
+    use crate::pipboy_arm::PipBoyPart;
+    transmitting && !matches!(part, Some(PipBoyPart::Glare | PipBoyPart::Screen))
+        && (pipboy_slot || glow_layer || matches!(part, Some(PipBoyPart::Glow(_))))
+}
+
+/// On transmitting rigs, keep floating parts sharp in the background blur. A depth
+/// cut on a backed display would punch a hard circle through a soft glow [design].
 pub(crate) fn pipboy_arms_material(materials: &mut Assets<NifMaterial>, m: &Handle<NifMaterial>, sharp_blend: bool) -> Handle<NifMaterial> {
     let Some(mut copy) = materials.get(m).cloned() else { return m.clone() };
     copy.extension.shade_light = true;
@@ -4275,9 +4282,11 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
     let mut glow_layers = std::collections::HashMap::new();
     if view == View::First {
         // The arms take no shadow from the unseen body they are in the middle of.
-        // Blended/additive first-person Pip-Boy shapes (glows, floating panels, excluding
-        // glare/screen) also write squeezed depth above BLEND_DEPTH_CUT so Pip-Boy screen
-        // blur keeps them sharp against the distant background [design].
+        // The screen and floating panels can be separate parts. Glow siblings,
+        // however, share a parent within one model.
+        let any_transmitting_display = uses.iter().flat_map(|u| u.part.shapes.iter()).any(|s| {
+            transmitting_screen(s.name.as_deref().and_then(crate::pipboy_arm::part), s.unbacked_display())
+        });
         const PIPBOY_BIPED_SLOT: u32 = 1 << 6;
         for (idx, u) in uses.iter_mut().enumerate() {
             let is_pipboy_armor = biped_part_slots(&world.actors, &a.parts[part_index[idx]]) & PIPBOY_BIPED_SLOT != 0;
@@ -4297,11 +4306,11 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
             u.materials = (u.part.shapes.iter().enumerate())
                 .map(|(i, s)| {
                     let pip_part = s.name.as_deref().and_then(crate::pipboy_arm::part);
-                    let sharp_blend = !matches!(pip_part, Some(crate::pipboy_arm::PipBoyPart::Glare | crate::pipboy_arm::PipBoyPart::Screen))
-                        && (is_pipboy_armor || glow_layers.contains_key(&(idx, i)) || matches!(pip_part, Some(crate::pipboy_arm::PipBoyPart::Glow(_))));
+                    let glow_layer = glow_layers.contains_key(&(idx, i));
+                    let sharp_blend = sharp_pipboy_blend(any_transmitting_display, pip_part, is_pipboy_armor, glow_layer);
                     let source = u.materials.get(i).unwrap_or(&s.material);
                     let handle = pipboy_arms_material(&mut ctx.models.materials, source, sharp_blend);
-                    if glow_layers.contains_key(&(idx, i)) {
+                    if glow_layer {
                         if let Some(mut layer) = ctx.models.materials.get_mut(&handle) {
                             nvf_assets::nif_material::keep_display_glow(&mut layer);
                         }
@@ -10818,6 +10827,40 @@ mod tests {
             (pos_live - expected_live_sight).length() < 1e-5,
             "live sight position must reflect ScriptTransformedNode parent ({expected_live_sight:?}), got {pos_live:?}"
         );
+    }
+
+    #[test]
+    fn pipboy_blend_depth_requires_a_transmitting_screen() {
+        use crate::pipboy_arm::{part, PipBoyPart};
+        let mut materials = Assets::<NifMaterial>::default();
+        for has_material in [true, false] {
+            let transmitting = transmitting_screen(part("PipBoyScreen:0"), !has_material);
+            assert_eq!(transmitting, !has_material);
+            for (role, slot, sibling, eligible) in [
+                (part("ItemsGlow:0"), false, false, true),
+                (None, true, false, true),
+                (None, false, true, true),
+                (None, false, false, false),
+                (Some(PipBoyPart::Glare), true, false, false),
+                (Some(PipBoyPart::Screen), true, false, false),
+            ] {
+                let sharp = sharp_pipboy_blend(transmitting, role, slot, sibling);
+                assert_eq!(sharp, !has_material && eligible);
+                for mode in [AlphaMode::Blend, AlphaMode::Add] {
+                    let mut source = NifMaterial::default();
+                    source.base.alpha_mode = mode;
+                    source.extension.depth_write = false;
+                    source.extension.alpha_cut = 0.01;
+                    let src = materials.add(source);
+                    let copy = pipboy_arms_material(&mut materials, &src, sharp);
+                    let ext = &materials.get(&copy).unwrap().extension;
+                    assert_eq!(ext.depth_write, sharp);
+                    assert_eq!(ext.alpha_cut, if sharp { nvf_assets::nif_spawn::BLEND_DEPTH_CUT } else { 0.01 });
+                }
+            }
+        }
+        assert!(!transmitting_screen(None, true));
+        assert!(!transmitting_screen(part("ItemsGlow:0"), true));
     }
 
     #[test]
