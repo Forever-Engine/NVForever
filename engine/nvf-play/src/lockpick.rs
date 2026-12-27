@@ -381,7 +381,7 @@ impl Plugin for LockpickPlugin {
         #[cfg(target_os = "android")]
         app.add_systems(
             Update,
-            (run_aid, open, (touch::input, keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            system_batch!(run_aid, open, (touch::input, keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),
@@ -390,7 +390,7 @@ impl Plugin for LockpickPlugin {
         #[cfg(not(target_os = "android"))]
         app.add_systems(
             Update,
-            (run_aid, open, (keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            system_batch!(run_aid, open, (keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),

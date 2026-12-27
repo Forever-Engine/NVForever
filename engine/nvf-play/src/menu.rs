@@ -255,7 +255,7 @@ impl Plugin for MenuPlugin {
             .add_message::<OpenBarter>()
             .add_systems(
                 Update,
-                (
+                system_batch!(
                     f9_opens_nearest_container.run_if(in_state(PlayState::Playing)),
                     test_aid::run,
                     test_aid::run_drops,

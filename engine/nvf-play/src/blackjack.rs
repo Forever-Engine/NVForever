@@ -463,7 +463,7 @@ impl Plugin for BlackjackPlugin {
             .add_message::<BlackjackInput>()
             .add_systems(
                 Update,
-                (crate::coop_tables::blackjack::pump, run_aid, scripts_open, open, (keys, buttons, auto_play, follow, apply, step).chain().run_if(in_state(PlayState::Menu)), screen::draw, screen::fade)
+                system_batch!(crate::coop_tables::blackjack::pump, run_aid, scripts_open, open, (keys, buttons, auto_play, follow, apply, step).chain().run_if(in_state(PlayState::Menu)), screen::draw, screen::fade)
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),

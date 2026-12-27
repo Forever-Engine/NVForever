@@ -838,13 +838,13 @@ impl Plugin for PipBoyPlugin {
             .add_systems(Update, hotkey_panel::controller.after(PlaySet::Physics).before(crate::tiles::inventory_menu::feed).before(PlaySet::Activation))
             .add_systems(
                 Update,
-                (
+                system_batch!(
                     (apply_use, follow_menu.after(crate::menu::MenuSystems), gesture::drive, follow_frame).chain(),
                     reset_manager,
-                    close_keys.run_if(|pip: Res<PipBoy>| pip.opening()).run_if(takes_keys),
+                    close_keys.run_if(pipboy_opening).run_if(takes_keys),
                     (keys, apply_input).chain().run_if(pipboy_open).run_if(takes_keys),
-                    repair::keys.run_if(takes_keys).run_if(|hold: Res<hotkey_panel::HotkeyHold>| hold.controller.is_none()),
-                    item_mod::keys.run_if(takes_keys).run_if(|hold: Res<hotkey_panel::HotkeyHold>| hold.controller.is_none()),
+                    repair::keys.run_if(takes_keys).run_if(no_controller_hold),
+                    item_mod::keys.run_if(takes_keys).run_if(no_controller_hold),
                     hotkey_panel::track,
                     items::keys.run_if(takes_keys),
                     (report_menu, advance, sync_pipboy_mode).chain(),
@@ -891,6 +891,14 @@ impl Plugin for PipBoyPlugin {
             },
         );
     }
+}
+
+fn no_controller_hold(hold: Res<hotkey_panel::HotkeyHold>) -> bool {
+    hold.controller.is_none()
+}
+
+fn pipboy_opening(pip: Res<PipBoy>) -> bool {
+    pip.opening()
 }
 
 /// Whether the Pip-Boy's menus take input.
@@ -1984,7 +1992,7 @@ mod tests {
                 .add_message::<crate::menu::MenuInput>()
                 .insert_resource(PipBoy { phase: Phase::Raising, warming: Some(warming(false, true)), ..default() })
                 .insert_resource(crate::pad::MenuKeys::with_back(back))
-                .add_systems(Update, close_keys.run_if(|pip: Res<PipBoy>| pip.opening()).run_if(takes_keys));
+                .add_systems(Update, close_keys.run_if(pipboy_opening).run_if(takes_keys));
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
             app.update();
             let messages: Vec<_> = app.world_mut().resource_mut::<Messages<crate::menu::MenuInput>>().drain().collect();

@@ -27,6 +27,20 @@ pub use nvf_base::{__nvf_fast_log_info, __nvf_fast_log_warn, __nvf_fast_log_debu
 #[macro_use(__nvf_fast_log_info, __nvf_fast_log_warn, __nvf_fast_log_debug, __nvf_fast_log_error)]
 extern crate nvf_base;
 
+// Mirror Bevy's tuple conversion with a flat list of concrete configs. Keeping
+// the original group boundaries lets chain() handle parallel children and
+// deferred commands, and keeps each collective run condition on its group.
+macro_rules! system_batch {
+    ($($system:expr),+ $(,)?) => {{
+        use ::bevy::ecs::{schedule::{IntoScheduleConfigs, ScheduleConfigs}, system::ScheduleSystem};
+        ScheduleConfigs::<ScheduleSystem>::Configs {
+            configs: vec![$(IntoScheduleConfigs::into_configs($system)),+],
+            collective_conditions: Vec::new(),
+            metadata: Default::default(),
+        }
+    }};
+}
+
 pub mod after_combat;
 pub mod armwrestle;
 pub mod armwrestle_coop;
