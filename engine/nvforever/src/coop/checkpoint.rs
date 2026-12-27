@@ -429,6 +429,13 @@ pub(super) fn nothing_held(guest: bool, weapon_holds: usize, held_typed: usize, 
     weapon_holds == 0 && held_typed == 0 && (guest || host_held == 0)
 }
 
+/// A checkout may close an empty hold or defer every stack until a later load.
+pub(super) fn log_return(n: i32, log: impl FnOnce()) {
+    if n > 0 {
+        log();
+    }
+}
+
 /// Wait for a reconnect to answer before deciding whether the old holds still apply.
 fn keep_checks(guest: bool, agreed: Option<bool>) -> bool {
     guest && agreed != Some(false)
@@ -453,7 +460,7 @@ pub(super) fn guest_checkout(mut coop: ResMut<Coop>, loc: Option<Res<Location>>,
             coop.repl.host_held.clear();
             if !checked.is_empty() {
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out_all());
-                info!("co-op: weapon checks ended: every weapon checkpoint gives its own back: {n} item(s)");
+                log_return(n, || info!("co-op: weapon checks ended: every weapon checkpoint gives its own back: {n} item(s)"));
             }
         }
         // Outdoors again after being in with a hand-over: the door out.
@@ -461,7 +468,7 @@ pub(super) fn guest_checkout(mut coop: ResMut<Coop>, loc: Option<Res<Location>>,
             for container in out {
                 coop.repl.host_held.remove(&container);
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out(FormId(container)));
-                info!("co-op: this player is outdoors again: the checkpoint {} gives its own back: {n} item(s)", FormId(container));
+                log_return(n, || info!("co-op: this player is outdoors again: the checkpoint {} gives its own back: {n} item(s)", FormId(container)));
             }
         }
     }
@@ -529,6 +536,15 @@ pub(super) fn hand_over_notice(corner: Option<&mut nvf_play::corner_messages::Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_items_actually_returned_are_reported() {
+        let mut reported = Vec::new();
+        for n in [0, 3, 0] {
+            log_return(n, || reported.push(n));
+        }
+        assert_eq!(reported, [3]);
+    }
 
     const CASINO: Place = Place::Interior(0x10);
     const STREET: Place = Place::Exterior(0x20);

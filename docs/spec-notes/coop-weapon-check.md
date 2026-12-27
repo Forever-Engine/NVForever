@@ -14,8 +14,9 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
 - A guest's own weapons are kept in the checkpoint container and given back when that guest
   itself is outdoors again, as the original game does for its player; the host leaving does not
   arm a guest still inside. A player that is no guest any more gets everything back [design].
-- [design] A return clears only the stacks the inventory accepts. A rejected stack
-  stays in the saved hold with its extra data for the next checkout. Quest items
+- [design] Checkout closes the hold even if the inventory rejects a stack. Save
+  rejected stacks with their extra data separately and retry once on load.
+  They cannot block a fresh check. Log returns only when items move. Quest items
   stay with the guest at check-in.
 - A guest coming into a place with a weapon check on its own hands over at the door on the
   host's verdict: the host hears the guest's place change and decides from where its own player
