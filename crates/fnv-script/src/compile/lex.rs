@@ -403,6 +403,14 @@ pub fn xtokens(line: &str) -> Vec<XTok> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn unrelated_lines_do_not_continue_an_open_sum() {
+        for next in ["- 2", "* 2", "other"] {
+            let src = format!("SetFunctionValue (1\n{next}");
+            assert_eq!(join_open_conditions(lines(&src, &mut Vec::new())).len(), 2);
+        }
+    }
+
     fn texts(l: &str) -> Vec<String> {
         tokens(l).into_iter().map(|t| t.text).collect()
     }
