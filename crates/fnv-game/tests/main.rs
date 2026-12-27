@@ -167,6 +167,7 @@ mod radiation;
 mod radio_data;
 mod radio_saves;
 mod itr_radio_track;
+mod reference_scripts;
 mod remove_script_package_flee;
 mod respawn;
 mod save_extender_sections;

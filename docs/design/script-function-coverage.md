@@ -685,7 +685,7 @@ Calls / cond.: the catalogue's script calls and condition uses over the ten mast
 | SetStage | 0x1039 | 2449 / 0 | match | - | - |  |
 | SetTagSkills | 0x121A | 3 / 0 | match | - | - | addedPoints is the menu's count in all; showInitialTaggedSkills 0 hides the tags before [documented]. |
 | SetTalkingActivatorActor | 0x1171 | 31 / 0 | match | - | - |  |
-| SetUnconscious | 0x10F1 | 199 / 0 | open | knockdowns and knock-outs | - | AI off; holds a lying actor down until cleared; alone lays nobody down (unconscious.md §5.1). |
+| SetUnconscious | 0x10F1 | 199 / 0 | open | knockdowns and knock-outs | - | AI off; holds a lying actor down until cleared; alone lays nobody down (unconscious.md §5.1); 1 brings a dead actor back, 0 does not (#10223). |
 | SetVatsTarget | 0x11EB | 10 / 0 | no-system | VATS | - | Stub. |
 | SetWeaponHealthPerc | 0x11F5 | 1 / 0 | match | - | - |  |
 | SetWeather | 0x1104 | 14 / 0 | match | - | - |  |
