@@ -43,13 +43,16 @@
 //! [`TOP_CLEAR`] under the top [engine choice: a triangle near the top is on the object,
 //! not under it] (docs/spec-notes/navmesh.md §7).
 //!
-//! Seen from above, those bounds are drawn in to what is solid of the model
-//! ([`NavGraph::fit_obstacles`]) [documented: GECK wiki Activator, Flags: the flag "only
+//! Of those triangles only the ones under a solid part of the model stay cut, each part
+//! by its own bounds, and only where a person has no room under it ([`HEADROOM`],
+//! [`NavGraph::fit_obstacles`]) [documented: GECK wiki Activator, Flags: the flag "only
 //! works with NIFs that have the correct collision layer set"; hypothesis: so the cut is
-//! the collision's, not the drawn object's]: the parked vertibird of Fallout 3's MQ11
-//! (0x000AC3AE) is bounded by its rotor tips, 626 units to each side, its collision ends
-//! at 408 [observed: fnvtool nif decode, 2026-12-26], and by its bounds
-//! `MQ11PartyBusEndBridgeREF` cut the lane past it that Liberty Prime takes (#9535).
+//! the collision's, not the drawn object's, and part by part]: the parked vertibird of
+//! Fallout 3's MQ11 (0x000AC3AE) is bounded by its rotor tips, 626 units to each side; its
+//! wings are solid to 408, from 157 units up; its hull, on the ground, to 218 [observed:
+//! fnvtool collide objects, 2026-12-27]. In the original people pass it at 250 to 300
+//! [observed: p85a_obstacle_cut_9535]. By its bounds `MQ11PartyBusEndBridgeREF` cut the
+//! lane past it that Liberty Prime takes (#9535).
 //!
 //! An obstacle whose placed bounds are wider than an exterior cell ([`MAX_SIDE`]) cuts
 //! nothing [engine choice; observed 2026-11-17: of the 197 come-and-go obstacles of
@@ -98,6 +101,11 @@ const COVER_GRID: usize = 4;
 /// triangles, `crate::doors`].
 const BELOW: f32 = 64.0;
 
+/// A solid part of an obstacle whose underside is at least this far above a triangle does
+/// not cut it: people walk under it [documented: a person is 128 units tall, GECK Layout,
+/// docs/spec-notes/physics.md; hypothesis: that the original leaves such ground open].
+pub const HEADROOM: f32 = 128.0;
+
 /// An obstacle reference as placed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Obstacle {
@@ -134,6 +142,22 @@ impl Obstacle {
         }
         let s = self.shape();
         box_overlaps(s.footprint(), s.z_range(), t, BELOW, TOP_CLEAR)
+    }
+
+    /// Whether the obstacle's solid part `part` (bounds in the model's frame) stands on
+    /// triangle `t`, one of those the obstacle cuts: over it seen from above, with less
+    /// than [`HEADROOM`] under it. A part ends where the object bounds do, seen from
+    /// above. How far up the obstacle cuts is the whole's to say ([`Obstacle::cuts`]).
+    fn part_cuts(&self, part: &Bounds, t: [[f32; 3]; 3]) -> bool {
+        let mut b = *part;
+        for k in 0..2 {
+            (b.0[k], b.1[k]) = (b.0[k].max(self.bounds.0[k]), b.1[k].min(self.bounds.1[k]));
+            if b.1[k] < b.0[k] {
+                return false;
+            }
+        }
+        let s = InPlaceDoor { bounds: b, ..self.shape() };
+        box_overlaps(s.footprint(), (s.z_range().0, f32::INFINITY), t, HEADROOM, 0.0)
     }
 
     /// The share of a [`COVER_GRID`]-square grid of points over the middle of its
@@ -190,9 +214,10 @@ pub struct ObstacleCut {
 impl ObstacleCut {
     /// Whether the navmesh was made without it, so it cuts while enabled: Initially
     /// Disabled, or not with the navmesh under its footprint's middle
-    /// ([`COVERED`]) in triangles not much larger than it ([`MAX_SPREAD`]).
+    /// ([`COVERED`]) in triangles not much larger than it ([`MAX_SPREAD`]). Never when no
+    /// triangle lies under what is solid of it ([`NavGraph::fit_obstacles`]).
     pub fn ever_cuts(&self) -> bool {
-        !self.placed_enabled || (self.cover >= COVERED && self.spread <= MAX_SPREAD)
+        !self.tris.is_empty() && (!self.placed_enabled || (self.cover >= COVERED && self.spread <= MAX_SPREAD))
     }
 
     /// Whether it cuts its triangles now: enabled, and absent when the navmesh was made.
@@ -306,30 +331,24 @@ impl NavGraph {
     }
 
     /// Cut by what is solid of each obstacle instead of its whole bounds (module notes,
-    /// #9535): `solid` gives the bounds of a base's collision in the model's frame, `None`
-    /// to keep the object bounds. Only x and y are narrowed, never widened; heights stay
-    /// the object bounds'. Whether an obstacle ever cuts is still judged by its object
-    /// bounds ([`ObstacleCut::ever_cuts`]), and only those that do are asked about, each
-    /// base once. Returns how many obstacles cut fewer triangles.
-    pub fn fit_obstacles(&mut self, base_of: impl Fn(u32) -> Option<u32>, solid: impl Fn(u32) -> Option<Bounds> + Sync) -> usize {
+    /// #9535): `solid` gives the bounds of each solid part of a base in the model's frame,
+    /// `None` to keep the object bounds. A triangle stays cut where a part stands on it
+    /// ([`Obstacle::part_cuts`]); none is cut anew. The cover and spread by which an
+    /// obstacle ever cuts stay those of its object bounds ([`ObstacleCut::ever_cuts`]), and
+    /// only those that do are asked about, each base once. Returns how many obstacles cut
+    /// fewer triangles.
+    pub fn fit_obstacles(&mut self, base_of: impl Fn(u32) -> Option<u32>, solid: impl Fn(u32) -> Option<Vec<Bounds>> + Sync) -> usize {
         use rayon::prelude::*;
         let mut on_base: Vec<(u32, u32)> = self.obstacles.iter().filter(|(_, c)| c.ever_cuts()).filter_map(|(&r, _)| Some((base_of(r)?, r))).collect();
         on_base.sort_unstable();
         let mut bases: Vec<u32> = on_base.iter().map(|b| b.0).collect();
         bases.dedup();
-        let found: HashMap<u32, Bounds> = bases.into_par_iter().filter_map(|b| Some((b, solid(b)?))).collect();
+        let found: HashMap<u32, Vec<Bounds>> = bases.into_par_iter().filter_map(|b| Some((b, solid(b)?))).collect();
         let mut fitted = 0;
         for (base, r) in on_base {
-            let (Some(&(lo, hi)), Some(placed)) = (found.get(&base), self.obstacles_placed.get(&r)) else { continue };
-            let mut o = placed.clone();
-            for k in 0..2 {
-                let (a, b) = (o.bounds.0[k].max(lo[k]), o.bounds.1[k].min(hi[k]));
-                if b > a {
-                    (o.bounds.0[k], o.bounds.1[k]) = (a, b);
-                }
-            }
+            let (Some(parts), Some(o)) = (found.get(&base), self.obstacles_placed.get(&r)) else { continue };
             let before = &self.obstacles[&r].tris;
-            let tris: Vec<u32> = before.iter().copied().filter(|&t| o.cuts(self.corners(t))).collect();
+            let tris: Vec<u32> = before.iter().copied().filter(|&t| parts.iter().any(|p| o.part_cuts(p, self.corners(t)))).collect();
             if tris.len() < before.len() {
                 self.obstacles.get_mut(&r).expect("listed").tris = tris;
                 fitted += 1;
@@ -342,9 +361,9 @@ impl NavGraph {
         fitted
     }
 
-    /// [`NavGraph::fit_obstacles`] for a load order: `read` gives the solid bounds of the
-    /// model at an archive path (`fnv_collide::nif::still_bounds`).
-    pub fn fit_obstacles_to_models(&mut self, lo: &LoadOrder, schema: &Schema, read: impl Fn(&str) -> Option<Bounds> + Sync) -> usize {
+    /// [`NavGraph::fit_obstacles`] for a load order: `read` gives the bounds of the
+    /// solid parts of the model at an archive path (`fnv_collide::nif::still_parts`).
+    pub fn fit_obstacles_to_models(&mut self, lo: &LoadOrder, schema: &Schema, read: impl Fn(&str) -> Option<Vec<Bounds>> + Sync) -> usize {
         self.fit_obstacles(
             |r| fnv_world::placed::placement(lo, schema, r)?.base,
             |base| read(&fnv_world::placed::base_object(lo, schema, base)?.world_model_path()?),

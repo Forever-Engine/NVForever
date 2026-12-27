@@ -178,7 +178,7 @@ impl<'a> Nav<'a> {
     /// of the plugins loaded.
     fn fit_obstacles(&mut self, w: &crate::WorldArgs) -> anyhow::Result<()> {
         if let Some(m) = Meshes::open_for(&w.lo.data_dir, &w.schema, None, &w.lo.resolved()?)? {
-            self.graph.fit_obstacles_to_models(self.lo, self.schema, |path| fnv_collide::nif::still_bounds(&m.vfs.read(path)?.ok()?, &m.schema));
+            self.graph.fit_obstacles_to_models(self.lo, self.schema, |path| fnv_collide::nif::still_parts(&m.vfs.read(path)?.ok()?, &m.schema));
         }
         Ok(())
     }
