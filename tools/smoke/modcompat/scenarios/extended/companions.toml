@@ -1,0 +1,172 @@
+# Declarative extended mod scenarios: companions (13 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "a_better_cass"
+name = "A Better Cass"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/41687"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["A Better Cass.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "baby_deathclaw_commander_for_new_vegas"
+name = "Baby Deathclaw Commander for New Vegas"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/37388"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["NVBabyDeathclawCommander.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "delilah_mojave_md"
+name = "Delilah - Mojave MD 1.7"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/50641"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["delilah.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "dlc_followers_aio"
+name = "DLC Followers - All-In-One 1.1.1"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/74426"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["DLC Followers All-In-One.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "improved_sunny_smiles_companion"
+name = "Improved Sunny Smiles Companion 1.4"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/47329"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["SunnyCompanion.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "jip_companions_command_and_control"
+name = "JIP Companions Command and Control 2.60"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/50468"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["JIP Companions Command & Control.esp"]
+required_files = ["Config/ccc_avatars.ini", "Config/ccc_prefs.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "niner"
+name = "Niner 1.4.0"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/48002"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["Niner.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "russell"
+name = "Russell 1.17"
+tier = "extended"
+category = "Companions & Quests"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/50107"
+areas = ["companions", "ai", "quests"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/**"]
+required_plugins = ["Russell.esp", "SomeguySeries.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "sunny_smiles_companion"
+name = "Sunny Smiles Companion 2.6"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/37281"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["SunnyCompanion.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "ulysses_companion_mod"
+name = "Ulysses Companion Mod 1.31"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/48600"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["CCO - Ulysses Companion.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "unlimited_companions"
+name = "Unlimited Companions 1.01"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34870"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["UnlimitedCompanions.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "unlimited_companions_updated"
+name = "Unlimited Companions Updated"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/44924"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["UnlimitedCompanions SCRIPT FIX.esp", "UnlimitedCompanions.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "willow_a_better_companion_experience"
+name = "Willow - A Better Companion Experience 1.10"
+tier = "extended"
+category = "Companions"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/41779"
+areas = ["companions", "ai", "dialogue"]
+paths = ["crates/fnv-ai/**", "crates/fnv-game/src/dialogue.rs"]
+required_plugins = ["NVWillow.esp"]
+run_seconds = 25
+cold_reload = true

@@ -1,0 +1,16 @@
+[[scenario]]
+id = "stewie_tweaks"
+name = "lStewieAl's Tweaks and Engine Fixes"
+tier = "canary"
+category = "engine_fix"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/66347"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["tweaks", "settings", "ini"]
+paths = ["crates/fnv-game/src/stewie_inis.rs", "crates/fnv-game/src/tweaks.rs", "crates/nvf-settings-layout/**"]
+required_files = ["nvse/plugins/nvse_stewie_tweaks.ini"]
+run_seconds = 20
+cold_reload = true
+console = ["4:printc \"CANARY_STEWIE=%g\" (GetPluginVersion \"lStewieAl's Tweaks\")"]
+expect = ["CANARY_STEWIE=975"]
+notes = "Verifies Stewie Tweaks version gate, modular INIs, and player NVForever.ini precedence."

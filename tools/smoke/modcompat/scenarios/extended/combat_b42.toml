@@ -1,0 +1,437 @@
+# Declarative extended mod scenarios: combat_b42 (32 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "360_movement"
+name = "360 Movement"
+tier = "extended"
+category = "combat_anim"
+mod_type = "anim_knvse"
+source_url = "https://www.nexusmods.com/newvegas/mods/71940"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["360Movement.esp"]
+required_files = ["Config/360Movement.ini", "config/360Movement.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "animated_ingestibles"
+name = "Animated Ingestibles"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/70139"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["Animated Ingestibles.esp"]
+required_files = ["Config/zebumper/AnimatedIngestiblesPaths.ini", "Config/zebumper/AnimatedIngestiblesTechnical.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "animated_location_discovery"
+name = "Animated Location Discovery 1.8"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/94822"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/ln_ALD_Main.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "animated_moments"
+name = "Animated Moments 1.3.3"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/92752"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/Plugins/Scripts/gr_AnimatedMoments.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_bows"
+name = "B42 Bows 1.12b"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/79786"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["B42Bows.esp"]
+required_files = ["NVSE/Plugins/scripts/gr_B42BowsLVLI.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_descriptions"
+name = "B42 Descriptions (aka Pip-Info)"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/68049"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["B42Descriptions.esp"]
+required_files = ["Config/B42Descriptions/Anchorage/0.ini", "Config/B42Descriptions/Anchorage/1.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_dropmag"
+name = "B42 Dropmag and One in the Chamber"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/75461"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["B42Dropmag.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_dynamic_pipboy"
+name = "B42 Dynamic Pip-Boy 1.1"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/90847"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/ln_DynaBoy.txt", "NVSE/plugins/scripts/ln_DynaBoyVerCheck.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_firemode"
+name = "B42 FireMode"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/82941"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["B42FireMode.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_inject"
+name = "B42 Inject - Animated Item Use"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/80437"
+modpacks = ["begin_again", "mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["B42Inject.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_interact"
+name = "B42 Interact - Animated Items and Interactions"
+tier = "extended"
+category = "combat_anim"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/83096"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_leaning"
+name = "B42 True Leaning"
+tier = "extended"
+category = "combat_anim"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/81872"
+modpacks = ["begin_again", "mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/ln_B42Leaning.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_loot_animated_physical_item_pickup_espless"
+name = "B42 Loot 0.16b (ESPless)"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/82369"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/ln_B42Loot.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_melee_bash"
+name = "B42 Melee Bash"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/68055"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["B42Bash.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_notify_corner_messages_overhaul_espless"
+name = "B42 Notify 0.2b"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/80085"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/gl_B42Notify.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_recoil"
+name = "B42 Recoil / Immersive Recoil"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/61973"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["ImmersiveRecoil.esp", "B42Recoil.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_true_leaning"
+name = "B42 True Leaning 0.20b"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/81872"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/ln_B42Leaning.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "b42_wristwatch"
+name = "B42 Wristwatch"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/67890"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["B42Wristwatch.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "bleed_ttw"
+name = "BLEED 1.9"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/61141"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "crafting_and_repair_animations"
+name = "Crafting and Repair Animations 1.7"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/92599"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/gl_AWR_Main.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "diagonal_movement"
+name = "Diagonal Movement"
+tier = "extended"
+category = "combat_anim"
+mod_type = "anim_knvse"
+source_url = "https://www.nexusmods.com/newvegas/mods/64333"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["Diagonal movement.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "enhanced_animations_pipboy"
+name = "Enhanced Animations - Pip-Boy 1.21"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/96088"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_files = ["NVSE/plugins/scripts/gr_EAPipboy.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fps_lean"
+name = "FPS Lean"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/75148"
+modpacks = ["mojave_express_salvo", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["FPSLean.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "immersive_recoil"
+name = "Immersive Recoil 2.4.1"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/61973"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["ImmersiveRecoil.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "iron_sights_aligned"
+name = "Iron Sights Aligned"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/81933"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["IronSightsAligned.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "iscontrol"
+name = "ISControl Enabler and Ironsights Adjuster"
+tier = "extended"
+category = "combat_anim"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/75417"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["ISControl.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "jip_selective_fire"
+name = "JIP Selective-Fire 1.21"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/49478"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["JIP Selective-Fire.esm"]
+required_files = ["Config/sf_prefs.ini", "config/sf_prefs.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "knvse_weapon_anim_packs"
+name = "kNVSE Weapon Animation Overhauls (Hit's Anims / Clean Animations / NVAO / Another Millenia)"
+tier = "extended"
+category = "combat_anim"
+mod_type = "anim_knvse"
+source_url = "https://www.nexusmods.com/newvegas/mods/73856"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "live_dismemberment"
+name = "Live Dismemberment 1.7.1"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/67147"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["LiveDismember.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "realistic_headshots"
+name = "Realistic Headshots 1.4"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35037"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["realistic headshots.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "realistic_weapons_damages_new_vegas"
+name = "Realistic Weapons Damages - New Vegas 1.4"
+tier = "extended"
+category = "Combat & B42 Suite"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35335"
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["RWD-NV v1.4 [No Limbs Explosions].esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "titans_of_the_new_west"
+name = "Titans of The New West 2.0 (TOTNW)"
+tier = "extended"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/78688"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+required_plugins = ["Titans of The New West.esp"]
+run_seconds = 25
+cold_reload = true

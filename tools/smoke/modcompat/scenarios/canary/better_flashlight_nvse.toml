@@ -1,0 +1,14 @@
+[[scenario]]
+id = "better_flashlight_nvse"
+name = "Better Flashlight NVSE"
+tier = "canary"
+category = "visual_shader"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/85271"
+modpacks = ["uranium_fever", "wild_card"]
+areas = ["lighting", "ini"]
+paths = ["engine/nvforever/src/flashlight_ini.rs", "engine/nvforever/src/flashlight.rs", "crates/nvf-settings-layout/src/mod_overlap.rs"]
+required_files = ["config/BetterFlashlightNVSE.ini"]
+run_seconds = 22
+cold_reload = true
+notes = "Verifies BetterFlashlightNVSE.ini parsing, Pip-Boy spotlight toggle, and Tweaks precedence."

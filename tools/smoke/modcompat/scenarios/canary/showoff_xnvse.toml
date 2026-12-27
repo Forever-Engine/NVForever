@@ -1,0 +1,16 @@
+[[scenario]]
+id = "showoff_xnvse"
+name = "ShowOff xNVSE Plugin"
+tier = "canary"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/72541"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["scripts", "extender", "save"]
+paths = ["crates/fnv-extender/src/nvse_showoff*.rs", "crates/fnv-game/src/ext_state/nvse_jip2.rs"]
+required_files = ["nvse/plugins/showoff_nvse.dll"]
+run_seconds = 20
+cold_reload = true
+console = ["4:printc \"CANARY_SO=%g\" (GetPluginVersion \"ShowOffNVSE Plugin\")"]
+expect = ["CANARY_SO=184"]
+notes = "Verifies ShowOff xNVSE registration, AuxTimers, and pre-activation hooks."

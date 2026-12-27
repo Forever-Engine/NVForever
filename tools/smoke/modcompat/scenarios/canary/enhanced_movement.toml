@@ -1,0 +1,14 @@
+[[scenario]]
+id = "enhanced_movement"
+name = "Enhanced Movement"
+tier = "canary"
+category = "gameplay"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/85459"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["movement", "animation", "camera"]
+paths = ["engine/nvf-play/src/movement*", "engine/nvforever/src/player_body/**", "crates/fnv-actor/**"]
+required_plugins = ["EnhancedMovement.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Verifies Enhanced Movement sprint weapon swaps, diagonal/360 locomotion, and cold reload."

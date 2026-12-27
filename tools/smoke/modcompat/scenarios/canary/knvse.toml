@@ -1,0 +1,16 @@
+[[scenario]]
+id = "knvse"
+name = "kNVSE Animation Plugin"
+tier = "canary"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/71336"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["animation", "extender"]
+paths = ["crates/fnv-game/src/knvse_ini.rs", "engine/nvforever/src/player_body/**", "engine/nvf-play/src/anim*"]
+required_files = ["nvse/plugins/kNVSE.dll"]
+run_seconds = 20
+cold_reload = true
+console = ["4:printc \"CANARY_KNVSE=%g\" (GetPluginVersion \"kNVSE\")"]
+expect = ["CANARY_KNVSE=37"]
+notes = "Verifies kNVSE AnimGroupOverride binding and persistence across cold load."

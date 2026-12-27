@@ -1,0 +1,14 @@
+[[scenario]]
+id = "b42_optics"
+name = "B42 Optics - ESPless"
+tier = "canary"
+category = "combat_anim"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/81641"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["camera", "render", "weapons", "extender"]
+paths = ["engine/nvforever/src/player_body/**", "engine/nvf-play/src/scope*", "crates/fnv-game/src/ext_state/nvse_jippp.rs"]
+required_files = ["nvse/plugins/scripts/ln_B42Optics.txt"]
+run_seconds = 25
+cold_reload = true
+notes = "Boot and cold save/reload canary for B42 Optics ESPless ScriptRunner script loading without compile or runtime errors."

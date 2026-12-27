@@ -1,0 +1,21 @@
+# Copy this file to `mods.local.toml` (gitignored) and fill in your local paths.
+# Never commit `mods.local.toml` or any files derived from copyrighted game/mod assets.
+
+[paths]
+vanilla_data = "/path/to/Fallout New Vegas/Data"
+mod_roots = [
+  "/path/to/MO2/mods",
+  "/path/to/mods/unpacked",
+]
+# Optional private directory containing `<mod_id>/<shot>.png` reference frames for --check-images.
+# ref_images_dir = "/path/to/private-mod-ref-pngs"
+# Optional binary paths (can also be supplied via --exe / --fnvtool or NVF_EXE / NVF_FNVTOOL).
+# exe = "/path/to/nvforever"
+# fnvtool = "/path/to/fnvtool"
+
+[mo2_profiles]
+# begin_again = "/path/to/MO2/profiles/Begin Again"
+
+[overrides]
+# Explicit folder overrides for a specific scenario id if auto-resolution is ambiguous.
+# b42_optics = "/path/to/MO2/mods/B42 Optics"

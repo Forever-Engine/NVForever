@@ -1,0 +1,176 @@
+# Public flagship Fallout: New Vegas / TTW modlists tracked by the declarative suite.
+# Private personal modlists stay strictly out of upstream.
+
+[[modlist]]
+id = "vnv"
+name = "Viva New Vegas (VNV)"
+game = "FNV"
+url = "https://vivanewvegas.moddinglinked.com/"
+role = "#1 FNV vanilla-plus guide & Wabbajack"
+mod_ids = [
+  "xnvse", "jip_ln_nvse", "johnnyguitar_nvse", "showoff_xnvse",
+  "knvse", "improved_console", "console_paste", "yup_upnvsep",
+  "4gb_patcher", "nvhr", "nvtf", "mod_limit_fix",
+  "onetweak", "crash_logger", "actorcause_save_bloat_fix", "engine_optimizations",
+  "fast_weapon_lag_fix", "combat_lag_fix", "vats_lag_fix", "swimming_creatures_fix",
+  "stewie_tweaks", "container_respawns_warning", "uio", "mcm",
+  "vanilla_ui_plus", "jip_improved_recipe_menu", "high_res_screens", "high_res_local_maps",
+  "menu_inventory_search", "jam", "jsawyer_lonestar", "faster_pipboy_animation",
+  "iscontrol", "iron_sights_aligned", "smooth_true_iron_sights", "climate_control_nvse",
+  "moonlight_nvse", "improved_lighting_shaders", "fog_culling", "viewmodel_shake_fix",
+  "viewmodel_shading_fix", "pipboy_shading_fix", "muzzle_flash_light_fix", "alpha_fixes",
+  "external_emittance_fix", "dof_fix", "lod_fixes_flicker", "dnweathers_alt",
+]
+
+[[modlist]]
+id = "tbot_wsg"
+name = "The Best of Times + Wasteland Survival Guide (WSG)"
+game = "TTW"
+url = "https://wastelandsurvival.guide/"
+role = "#1 TTW installation & expansion guide"
+mod_ids = [
+  "xnvse", "jip_ln_nvse", "johnnyguitar_nvse", "showoff_xnvse",
+  "knvse", "sup_nvse", "hnvse", "base_object_swapper",
+  "improved_console", "console_paste", "ttw_nvse", "ttw_core_esm",
+  "yup_upnvsep", "4gb_patcher", "nvhr", "nvtf",
+  "mod_limit_fix", "crash_logger", "actorcause_save_bloat_fix", "engine_optimizations",
+  "fast_weapon_lag_fix", "combat_lag_fix", "vats_lag_fix", "minor_32bit_engine_microfixes",
+  "swimming_creatures_fix", "stewie_tweaks", "container_respawns_warning", "uio",
+  "mcm", "mcm_extender", "vanilla_ui_plus", "mapmo",
+  "yui", "ysi", "jip_improved_recipe_menu", "high_res_screens",
+  "high_res_local_maps", "consistent_pipboy_icons", "menu_inventory_search", "jam",
+  "jip_ccc", "better_caravan", "jsawyer_lonestar", "fpge",
+  "faster_pipboy_animation", "enhanced_movement", "jip_real_time_settler_or_economy", "iscontrol",
+  "iron_sights_aligned", "smooth_true_iron_sights", "diagonal_movement", "b42_inertia",
+  "b42_optics", "b42_quickthrow", "b42_melee_bash", "b42_recoil",
+  "b42_descriptions", "titans_of_the_new_west", "knvse_weapon_anim_packs", "climate_control_nvse",
+  "moonlight_nvse", "cloud_upgrade_nvse", "improved_lighting_shaders", "depth_resolve",
+  "fog_culling", "viewmodel_shake_fix", "viewmodel_shading_fix", "pipboy_shading_fix",
+  "muzzle_flash_light_fix", "alpha_fixes", "external_emittance_fix", "dof_fix",
+  "lod_fixes_flicker", "high_res_bloom_water_reflections", "dnweathers_alt",
+]
+
+[[modlist]]
+id = "begin_again"
+name = "Begin Again"
+game = "TTW"
+url = "https://www.nexusmods.com/newvegas/mods/79547"
+role = "#1 TTW Wabbajack modlist (modernized vanilla+)"
+mod_ids = [
+  "xnvse", "jip_ln_nvse", "johnnyguitar_nvse", "showoff_xnvse",
+  "knvse", "sup_nvse", "base_object_swapper", "improved_console",
+  "console_paste", "ttw_nvse", "ttw_core_esm", "yup_upnvsep",
+  "4gb_patcher", "nvhr", "nvtf", "mod_limit_fix",
+  "crash_logger", "actorcause_save_bloat_fix", "engine_optimizations", "fast_weapon_lag_fix",
+  "combat_lag_fix", "vats_lag_fix", "minor_32bit_engine_microfixes", "swimming_creatures_fix",
+  "stewie_tweaks", "container_respawns_warning", "uio", "mcm",
+  "mcm_extender", "vanilla_ui_plus", "mapmo", "yui",
+  "ysi", "jip_improved_recipe_menu", "high_res_screens", "high_res_local_maps",
+  "consistent_pipboy_icons", "menu_inventory_search", "jam", "jip_ccc",
+  "better_caravan", "jsawyer_lonestar", "fpge", "faster_pipboy_animation",
+  "enhanced_movement", "jip_real_time_settler_or_economy", "iscontrol", "iron_sights_aligned",
+  "smooth_true_iron_sights", "diagonal_movement", "b42_inertia", "b42_inspect",
+  "b42_optics", "b42_leaning", "b42_quickthrow", "b42_inject",
+  "b42_melee_bash", "b42_recoil", "b42_descriptions", "titans_of_the_new_west",
+  "knvse_weapon_anim_packs", "climate_control_nvse", "moonlight_nvse", "cloud_upgrade_nvse",
+  "improved_lighting_shaders", "depth_resolve", "fog_culling", "viewmodel_shake_fix",
+  "viewmodel_shading_fix", "pipboy_shading_fix", "muzzle_flash_light_fix", "alpha_fixes",
+  "external_emittance_fix", "dof_fix", "lod_fixes_flicker", "high_res_bloom_water_reflections",
+  "dnweathers_alt",
+]
+
+[[modlist]]
+id = "wild_card"
+name = "Wild Card"
+game = "FNV"
+url = "https://www.nexusmods.com/newvegas/mods/85177"
+role = "Flagship large FNV Wabbajack modlist (1,400+ mods)"
+mod_ids = [
+  "xnvse", "jip_ln_nvse", "johnnyguitar_nvse", "showoff_xnvse",
+  "knvse", "sup_nvse", "anh_nvse", "pp_nvse",
+  "base_object_swapper", "sound_extender", "improved_console", "console_paste",
+  "console_autocomplete", "yup_upnvsep", "4gb_patcher", "nvhr",
+  "nvtf", "mod_limit_fix", "onetweak", "crash_logger",
+  "actorcause_save_bloat_fix", "engine_optimizations", "fast_weapon_lag_fix", "combat_lag_fix",
+  "vats_lag_fix", "minor_32bit_engine_microfixes", "stewie_tweaks", "container_respawns_warning",
+  "uio", "mcm", "mcm_extender", "vanilla_ui_plus",
+  "darnified_ui", "mapmo", "yui", "ysi",
+  "modern_minimap", "book_menu_restored", "pipboy_ui_tweaks", "jip_improved_recipe_menu",
+  "high_res_screens", "high_res_local_maps", "consistent_pipboy_icons", "menu_inventory_search",
+  "dynamic_interaction_prompts", "jam", "jip_ccc", "better_caravan",
+  "man_on_fire", "fpge", "faster_pipboy_animation", "enhanced_movement",
+  "jip_real_time_settler_or_economy", "iscontrol", "iron_sights_aligned", "smooth_true_iron_sights",
+  "diagonal_movement", "360_movement", "fps_lean", "b42_inertia",
+  "b42_inspect", "b42_optics", "b42_leaning", "b42_quickthrow",
+  "b42_inject", "b42_dropmag", "b42_melee_bash", "b42_recoil",
+  "b42_firemode", "b42_interact", "b42_descriptions", "titans_of_the_new_west",
+  "knvse_weapon_anim_packs", "climate_control_nvse", "moonlight_nvse", "cloud_upgrade_nvse",
+  "better_flashlight_nvse", "improved_lighting_shaders", "depth_resolve", "fog_culling",
+  "viewmodel_shake_fix", "viewmodel_shading_fix", "muzzle_flash_light_fix", "alpha_fixes",
+  "external_emittance_fix", "dof_fix", "lod_fixes_flicker", "high_res_bloom_water_reflections",
+  "nvr_shader_loader", "enb_reshade_dxvk", "bullet_snap", "dnweathers_alt",
+]
+
+[[modlist]]
+id = "mojave_express_salvo"
+name = "Mojave Express Guide / Salamand3r Visual Guide (SALVO)"
+game = "FNV"
+url = "https://www.mojaveexpressguide.com/"
+role = "Popular modern FNV overhaul + SALVO visual renewal"
+mod_ids = [
+  "xnvse", "jip_ln_nvse", "johnnyguitar_nvse", "showoff_xnvse",
+  "knvse", "sup_nvse", "anh_nvse", "base_object_swapper",
+  "sound_extender", "improved_console", "console_paste", "yup_upnvsep",
+  "4gb_patcher", "nvhr", "nvtf", "mod_limit_fix",
+  "onetweak", "crash_logger", "actorcause_save_bloat_fix", "engine_optimizations",
+  "fast_weapon_lag_fix", "combat_lag_fix", "vats_lag_fix", "swimming_creatures_fix",
+  "stewie_tweaks", "container_respawns_warning", "uio", "mcm",
+  "mcm_extender", "vanilla_ui_plus", "darnified_ui", "mapmo",
+  "yui", "ysi", "pipboy_ui_tweaks", "jip_improved_recipe_menu",
+  "high_res_screens", "high_res_local_maps", "consistent_pipboy_icons", "menu_inventory_search",
+  "dynamic_interaction_prompts", "jam", "jip_ccc", "jsawyer_lonestar",
+  "fpge", "faster_pipboy_animation", "enhanced_movement", "jip_real_time_settler_or_economy",
+  "iscontrol", "iron_sights_aligned", "smooth_true_iron_sights", "diagonal_movement",
+  "360_movement", "fps_lean", "b42_inertia", "b42_inspect",
+  "b42_optics", "b42_leaning", "b42_quickthrow", "b42_inject",
+  "b42_dropmag", "b42_melee_bash", "b42_recoil", "b42_firemode",
+  "b42_interact", "b42_descriptions", "titans_of_the_new_west", "knvse_weapon_anim_packs",
+  "climate_control_nvse", "moonlight_nvse", "cloud_upgrade_nvse", "improved_lighting_shaders",
+  "depth_resolve", "fog_culling", "viewmodel_shake_fix", "viewmodel_shading_fix",
+  "pipboy_shading_fix", "muzzle_flash_light_fix", "alpha_fixes", "external_emittance_fix",
+  "dof_fix", "lod_fixes_flicker", "high_res_bloom_water_reflections", "nvr_shader_loader",
+  "enb_reshade_dxvk", "dnweathers_alt",
+]
+
+[[modlist]]
+id = "uranium_fever"
+name = "Uranium Fever"
+game = "TTW"
+url = "https://uraniumfever.net/"
+role = "Flagship large hardcore TTW Wabbajack modlist (1,400-1,500+ mods)"
+mod_ids = [
+  "xnvse", "jip_ln_nvse", "johnnyguitar_nvse", "showoff_xnvse",
+  "knvse", "sup_nvse", "anh_nvse", "pp_nvse",
+  "hnvse", "base_object_swapper", "sound_extender", "improved_console",
+  "console_paste", "console_autocomplete", "ttw_nvse", "ttw_core_esm",
+  "yup_upnvsep", "4gb_patcher", "nvhr", "nvtf",
+  "mod_limit_fix", "onetweak", "crash_logger", "actorcause_save_bloat_fix",
+  "engine_optimizations", "fast_weapon_lag_fix", "combat_lag_fix", "vats_lag_fix",
+  "minor_32bit_engine_microfixes", "swimming_creatures_fix", "stewie_tweaks", "container_respawns_warning",
+  "uio", "mcm", "mcm_extender", "vanilla_ui_plus",
+  "mapmo", "yui", "ysi", "modern_minimap",
+  "book_menu_restored", "pipboy_ui_tweaks", "jip_improved_recipe_menu", "high_res_screens",
+  "high_res_local_maps", "consistent_pipboy_icons", "menu_inventory_search", "dynamic_interaction_prompts",
+  "jam", "jip_ccc", "better_caravan", "man_on_fire",
+  "jsawyer_lonestar", "fpge", "enhanced_movement", "jip_real_time_settler_or_economy",
+  "iscontrol", "iron_sights_aligned", "smooth_true_iron_sights", "diagonal_movement",
+  "360_movement", "b42_inertia", "b42_inspect", "b42_optics",
+  "b42_leaning", "b42_quickthrow", "b42_inject", "b42_dropmag",
+  "b42_melee_bash", "b42_recoil", "b42_firemode", "b42_interact",
+  "b42_descriptions", "titans_of_the_new_west", "knvse_weapon_anim_packs", "climate_control_nvse",
+  "moonlight_nvse", "cloud_upgrade_nvse", "better_flashlight_nvse", "improved_lighting_shaders",
+  "depth_resolve", "fog_culling", "viewmodel_shake_fix", "viewmodel_shading_fix",
+  "muzzle_flash_light_fix", "alpha_fixes", "external_emittance_fix", "dof_fix",
+  "lod_fixes_flicker", "high_res_bloom_water_reflections", "nvr_shader_loader", "enb_reshade_dxvk",
+  "bullet_snap", "dnweathers_alt",
+]

@@ -1,0 +1,14 @@
+[[scenario]]
+id = "jam"
+name = "Just Assorted Mods (JAM)"
+tier = "canary"
+category = "gameplay"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/66666"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["hud", "movement", "combat", "ui"]
+paths = ["engine/nvf-play/src/quick_loot.rs", "engine/nvf-play/src/tiles/**", "crates/fnv-extender/**"]
+required_plugins = ["JustAssortedMods.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Verifies Just Assorted Mods sprint, quick loot, bullet time, dynamic crosshair, and cold reload."

@@ -1,0 +1,15 @@
+[[scenario]]
+id = "b42_inspect"
+name = "B42 Inspect (aka Weapon Inspection)"
+tier = "canary"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/71624"
+modpacks = ["begin_again", "mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["animation", "camera", "weapons"]
+paths = ["engine/nvforever/src/player_body/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["B42Inspect.esp"]
+required_files = ["Config/B42Inspect/Blacklist.ini", "Config/B42Inspect/opr.ini"]
+run_seconds = 25
+cold_reload = true
+notes = "Verifies B42 Inspect 1P animation playback, look freedom, and aim cancellation."

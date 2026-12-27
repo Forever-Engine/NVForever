@@ -1,0 +1,16 @@
+[[scenario]]
+id = "xnvse"
+name = "xNVSE (New Vegas Script Extender)"
+tier = "canary"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://github.com/xNVSE/NVSE/releases"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-script/**", "crates/fnv-extender/**", "crates/fnv-game/src/game.rs"]
+required_files = ["nvse/plugins"]
+run_seconds = 14
+cold_reload = false
+console = ["4:printc \"CANARY_XNVSE=%g\" (GetNVSEVersion)"]
+expect = ["CANARY_XNVSE=6"]
+notes = "Verifies xNVSE 6.4.9 version queries, arrays, and UDF execution."

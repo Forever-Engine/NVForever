@@ -1,0 +1,15 @@
+[[scenario]]
+id = "vanilla_ui_plus"
+name = "Vanilla UI Plus (VUI+)"
+tier = "canary"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.moddb.com/mods/vanilla-ui-plus"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["ui", "menus", "pipboy"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**", "engine/nvf-play/src/pipboy/**"]
+required_plugins = ["Vanilla UI Plus.esp"]
+required_files = ["menus/main/hud_main_menu.xml"]
+run_seconds = 22
+cold_reload = true
+notes = "Verifies VUI+ Pip-Boy, ContainerMenu, and BarterMenu tiled layouts."

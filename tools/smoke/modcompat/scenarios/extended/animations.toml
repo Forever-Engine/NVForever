@@ -1,0 +1,115 @@
+# Declarative extended mod scenarios: animations (9 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "1st_person_weapon_animation_overhaul"
+name = "1st Person Weapon Animation Overhaul"
+tier = "extended"
+category = "Animation"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/61501"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+required_plugins = ["Reload Sounds.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "anniversary_anim_pack"
+name = "Anniversary Anim Pack 2.1"
+tier = "extended"
+category = "Animations & Visuals"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/70158"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+required_files = ["Config/B42Optics/Guns/NVDLC03WeapSniperRifleUniqueChristine.ini", "Config/B42Optics/Guns/NVDLC05WeapNVAntiMaterielRifleCustom.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "asurah_reanimation_pack"
+name = "Asurah Reanimation Pack 0.2.3.2"
+tier = "extended"
+category = "Animations & Visuals"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/64339"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+required_plugins = ["Asurah_reanimation.esp", "Asurah_Reanimation_Handgrips.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "compatability_skeleton_bnb_bodyextender_faff_nvg"
+name = "Compatability Skeleton - BnB BodyExtender FAFF NVG"
+tier = "extended"
+category = "Animation"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/45229"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fnv_clean_animations"
+name = "FNV Clean Animations"
+tier = "extended"
+category = "Animation"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/70599"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+required_plugins = ["rockbiter_AnimationSounds.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "hit_crafting_animations"
+name = "Hit - Crafting Animations 1.0"
+tier = "extended"
+category = "Animations & Visuals"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/95249"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "reactive_ragdolls"
+name = "Reactive Ragdolls 1.8"
+tier = "extended"
+category = "Animations & Visuals"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/81591"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+required_files = ["Config/Ragdolls/RagdollReactionSettings.ini", "Config/Ragdolls/RagdollSettings.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "weapon_animation_replacer_war"
+name = "Weapon Animation Replacer WAR (The Commando 1.1b)"
+tier = "extended"
+category = "Animations & Visuals"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/38527"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "weapon_animation_replacers_fomod"
+name = "Weapon Animation Replacers FOMOD"
+tier = "extended"
+category = "Animation"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/43240"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-nif/**"]
+run_seconds = 25
+cold_reload = true

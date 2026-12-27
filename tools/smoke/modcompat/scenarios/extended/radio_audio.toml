@@ -1,0 +1,121 @@
+# Declarative extended mod scenarios: radio_audio (9 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "atmos_ambience_overhaul"
+name = "ATMOS Ambience Overhaul 1.8"
+tier = "extended"
+category = "Radio & Audio"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/85939"
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+required_plugins = ["ATMOS Ambient Overhaul.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "bullet_snap"
+name = "Bullet Snap"
+tier = "extended"
+category = "audio_world"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/79764"
+modpacks = ["uranium_fever", "wild_card"]
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "conelrad_640_1240_civil_defense_radio"
+name = "CONELRAD 640-1240 1.4"
+tier = "extended"
+category = "Radio & Audio"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35061"
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+required_plugins = ["Conelrad 640-1240.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "dnweathers_alt"
+name = "Desert Natural Weathers (DNWeathers) & Atmospheric Lighting Tweaks (ALT)"
+tier = "extended"
+category = "audio_world"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/75437"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+required_plugins = ["DNWeathers.esp", "Atmospheric Lighting Tweaks.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "imperium_radio"
+name = "Imperium Radio 1.3"
+tier = "extended"
+category = "Radio & Audio"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/85830"
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+required_plugins = ["LegionRadio.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "longer_dialogue"
+name = "Christine Longer Dialogue 1.0"
+tier = "extended"
+category = "Radio & Audio"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/87708"
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "mj_12_satellite_radio"
+name = "MJ 12 - Satellite Radio 1.0"
+tier = "extended"
+category = "Radio & Audio"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/98966"
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+required_plugins = ["MJ-12 Satellite Radio.esp"]
+required_files = ["Config/NowPlaying/satr.ini", "config/NowPlaying/satr.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "mojave_music_radio_extended"
+name = "Mojave Music Radio Extended 1.0"
+tier = "extended"
+category = "Radio & Audio"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/98967"
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+required_plugins = ["Mojave Music Radio.esp"]
+required_files = ["Config/NowPlaying/mmre.ini", "config/NowPlaying/mmre.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "radio_classical_redux"
+name = "Radio Classical REDUX DX 2.55"
+tier = "extended"
+category = "Radio & Audio"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/82490"
+areas = ["audio"]
+paths = ["crates/fnv-voice/**", "engine/nvf-play/src/audio*"]
+required_plugins = ["AC_RadioClassicalREDUX.esp"]
+run_seconds = 25
+cold_reload = true

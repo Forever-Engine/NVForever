@@ -1,0 +1,14 @@
+[[scenario]]
+id = "mcm_extender"
+name = "MCM Extender"
+tier = "canary"
+category = "ui_hud"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/86492"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["ui", "menus", "mcm"]
+paths = ["crates/fnv-game/src/mcm_json.rs", "crates/fnv-game/src/script_runner.rs", "engine/nvf-play/src/tiles/**"]
+required_files = ["nvse/plugins/MCMExtender.dll"]
+run_seconds = 22
+cold_reload = true
+notes = "Verifies Data/MCM/*.json pages and gx_ exit flush."

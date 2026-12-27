@@ -1,0 +1,14 @@
+[[scenario]]
+id = "b42_quickthrow"
+name = "B42 Quickthrow"
+tier = "canary"
+category = "combat_anim"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/66686"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["combat", "animation", "physics"]
+paths = ["engine/nvf-play/src/combat/**", "engine/nvforever/src/player_body/**", "crates/fnv-phys/**"]
+required_plugins = ["B42Quickthrow.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Verifies B42 Quickthrow grenade throw, cycling, detonation, and cold reload."

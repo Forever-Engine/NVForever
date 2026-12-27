@@ -15,6 +15,7 @@
 *.nif
 *.dds
 lab.local.json
+mods.local.toml
 baseline.json
 *.bundle
 *.kf

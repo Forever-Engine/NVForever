@@ -1,0 +1,149 @@
+# Declarative extended mod scenarios: misc_general (11 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "a_better_veronica"
+name = "A Better Veronica"
+tier = "extended"
+category = "Character & Appearance"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/41617"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["A Better Veronica.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "casm_with_mcm"
+name = "CASM with MCM 1.8"
+tier = "extended"
+category = "Utilities"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/45652"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["CASM with MCM.esp", "The Mod Configuration Menu.esp"]
+required_files = ["Config/MCM.ini", "config/MCM.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fallout_character_overhaul"
+name = "Fallout Character Overhaul 3.0"
+tier = "extended"
+category = "Character & Appearance"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/54460"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["FCO - NPC Changes.esp", "FCOMaster.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fallout_nv_cheat_terminal_redux"
+name = "Fallout NV Cheat Terminal Redux 2.1.3"
+tier = "extended"
+category = "Utilities"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/49152"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["FalloutNVCheatTerminal.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "faster_pip_boy_animation"
+name = "Faster Pip-Boy Animation (3x)"
+tier = "extended"
+category = "Modpack Staple (Wave 1+2)"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/67761"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "hair_patcher_two"
+name = "Hair Patcher Two"
+tier = "extended"
+category = "Character & Appearance (Native)"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/68016"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["HairPatcher.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "keywords"
+name = "KEYWORDS"
+tier = "extended"
+category = "General"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/83088"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_files = ["NVSE/plugins/scripts/gr_0KEYWORDS.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_drivables"
+name = "New Vegas Drivables (T202)"
+tier = "extended"
+category = "Physics & Vehicles"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/100007"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["New Vegas Drivables.esm"]
+required_files = ["Config/B42Recoil/Blacklist/DrvVertibirdDoorGun.ini", "Config/B42Recoil/Blacklist/DrvVertibirdDoorLauncher.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "perk_per_level_level_cap_at_100"
+name = "Perk per Level - Level Cap at 100"
+tier = "extended"
+category = "Cheats and God Items"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/43055"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["Level100PerkPerLevel.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "radical_skateboarding"
+name = "radical! Skateboarding (T205)"
+tier = "extended"
+category = "Physics & Vehicles"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/99854"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["Radical.esp"]
+required_files = ["NVSE/Plugins/Radical.ini", "NVSE/Plugins/RadicalGrind.ini"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "xre_cars_v0_86"
+name = "XRE - CARS v0.86"
+tier = "extended"
+category = "Physics & Vehicles"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/49042"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_plugins = ["XRE - CARS!.esm", "XRE - CARS!.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"

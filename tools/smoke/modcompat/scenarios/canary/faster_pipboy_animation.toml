@@ -1,0 +1,15 @@
+[[scenario]]
+id = "faster_pipboy_animation"
+name = "Faster Pip-Boy Animation / Pip-Boy Speed"
+tier = "canary"
+category = "gameplay"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/67761"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "vnv", "wild_card"]
+areas = ["pipboy", "animation"]
+paths = ["engine/nvforever/src/player_body/**", "engine/nvf-play/src/pipboy/**"]
+required_plugins = ["Faster Pip-Boy Animation.esp"]
+required_files = ["meshes/characters/_1stperson/pipboy.kf"]
+run_seconds = 22
+cold_reload = true
+notes = "Verifies PipBoy::timing reads loaded pipboy.kf duration before and after cold load."

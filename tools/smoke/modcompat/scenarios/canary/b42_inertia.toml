@@ -1,0 +1,15 @@
+[[scenario]]
+id = "b42_inertia"
+name = "B42 Weapon Inertia"
+tier = "canary"
+category = "combat_anim"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/64335"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["animation", "camera", "weapons"]
+paths = ["engine/nvforever/src/player_body/**", "crates/fnv-game/src/script_runner.rs"]
+required_plugins = ["B42Inertia.esp"]
+required_files = ["nvse/plugins/scripts/ln_B42Inertia.txt"]
+run_seconds = 22
+cold_reload = true
+notes = "Verifies B42 Weapon Inertia ScriptRunner startup and viewmodel lag."

@@ -1,0 +1,17 @@
+[[scenario]]
+id = "mcm"
+name = "The Mod Configuration Menu (MCM) + MCM Bugfix 2"
+tier = "canary"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.nexusmods.com/newvegas/mods/42507"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["ui", "menus", "mcm"]
+paths = ["crates/fnv-ui/**", "crates/fnv-game/src/mcm_json.rs", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["The Mod Configuration Menu.esp"]
+required_files = ["Config/MCM.ini", "config/MCM.ini"]
+run_seconds = 22
+cold_reload = true
+keys = ["6.0:escape:0.15", "9.0:escape:0.15", "13.0:f5:0.15"]
+forbid = ["MCM's window did not open"]
+notes = "Verifies MCM registration, first-visit Pause -> Mods rendering, and cold reload."

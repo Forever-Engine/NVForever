@@ -1,0 +1,13 @@
+[[scenario]]
+id = "quick_trade_espless"
+name = "Quick Trade ESPless 2.6"
+tier = "canary"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/83128"
+areas = ["dialogue", "barter", "extender"]
+paths = ["crates/fnv-extender/src/nvse_showoff*.rs", "crates/fnv-game/src/script_runner.rs", "engine/nvf-play/src/tiles/**"]
+required_files = ["nvse/plugins/scripts/ln_QuickTrade.txt"]
+run_seconds = 25
+cold_reload = true
+notes = "Verifies Quick Trade ESPless pre-activation barter hook and cold reload."

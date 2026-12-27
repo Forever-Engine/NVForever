@@ -1,0 +1,16 @@
+[[scenario]]
+id = "yui"
+name = "yUI - User Ynterface"
+tier = "canary"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.nexusmods.com/newvegas/mods/74357"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["ui", "menus", "pipboy"]
+paths = ["crates/fnv-game/src/yui_ini.rs", "crates/fnv-game/src/game.rs", "engine/nvf-play/src/tiles/**"]
+required_files = ["nvse/plugins/yUI.ini"]
+run_seconds = 20
+cold_reload = true
+console = ["4:printc \"CANARY_YUI=%g\" (GetPluginVersion \"yUI\")"]
+expect = ["CANARY_YUI=140"]
+notes = "Verifies data-gated yUI v140 version reporting and custom tile injection."

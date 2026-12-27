@@ -1,0 +1,443 @@
+# Declarative extended mod scenarios: native_and_scope (39 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "4gb_patcher"
+name = "FNV 4GB Patcher"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "actorcause_save_bloat_fix"
+name = "ActorCause Save Bloat Fix"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "afterschool_special"
+name = "Afterschool Special"
+tier = "out_of_scope"
+category = "Quests and Adventures"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/43757"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "alpha_fixes"
+name = "Fallout Alpha Rendering Tweaks (Alpha Fixes / FART)"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "caliberx"
+name = "CaliberX"
+tier = "out_of_scope"
+category = "Ammo"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/39981"
+areas = ["weapons", "combat"]
+paths = ["crates/fnv-combat/**"]
+required_plugins = ["Caliber.esm"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "combat_lag_fix"
+name = "Combat Lag Fix (NVSE)"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "console_paste"
+name = "Console Paste Support"
+tier = "native_builtin"
+category = "extender"
+mod_type = "native_engine_fix"
+source_url = "https://www.nexusmods.com/newvegas/mods/65906"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "container_respawns_warning"
+name = "Container Respawns Warning"
+tier = "extended"
+category = "engine_fix"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/87091"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "crash_logger"
+name = "Yvile's Crash Logger"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "cyberjam"
+name = "CyberJAM"
+tier = "out_of_scope"
+category = "Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/74655"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["CyberJAM.esp"]
+required_files = ["NVSE/plugins/scripts/gl_CyberJAM.txt", "NVSE/plugins/scripts/gn_CyberJAM.txt"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "depth_resolve"
+name = "Depth Resolve"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "dof_fix"
+name = "Depth of Field Fix"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "enb_reshade_dxvk"
+name = "ENBSeries / ReShade / DXVK"
+tier = "out_of_scope"
+category = "visual_shader"
+mod_type = "shader_out_of_scope"
+source_url = "https://reshade.me/"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "engine_optimizations"
+name = "Engine Optimizations"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "external_emittance_fix"
+name = "External Emittance Fix"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "fast_weapon_lag_fix"
+name = "Fast Weapon Lag Fix"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "fog_culling"
+name = "Fog-Based Object Culling"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "high_res_bloom_water_reflections"
+name = "High Resolution Bloom / Water Depth / Dynamic Reflections"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "high_res_screens"
+name = "High Resolution Screens (HDPipboy)"
+tier = "native_builtin"
+category = "ui_hud"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "improved_lighting_shaders"
+name = "Improved Lighting Shaders (ILS)"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "lod_fixes_flicker"
+name = "LOD Fixes & LOD Flicker Fix"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "minor_32bit_engine_microfixes"
+name = "Minor 32-Bit Engine Micro-Patches (zlibUpdate, SlowMotionPhysicsFix, AudioRegionFix, MainMenuMusicVolumeFix, PreferredPathingCombatFix, CellOffsetGenerator, UltrawideFix)"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "mobile_truck_base"
+name = "Mobile Truck Base"
+tier = "out_of_scope"
+category = "Player Homes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/50978"
+areas = ["world"]
+paths = ["crates/fnv-world/**", "crates/fnv-sim/**"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "mod_limit_fix"
+name = "FNV Mod Limit Fix (MLF)"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "muzzle_flash_light_fix"
+name = "Muzzle Flash Light Fix"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "new_vegas_enhanced_camera"
+name = "New Vegas - Enhanced Camera"
+tier = "native_builtin"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/55334"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_files = ["NVSE/Plugins/NVSE_EnhancedCamera.ini"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "nvhr"
+name = "New Vegas Heap Replacer (NVHR)"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "nvr_shader_loader"
+name = "New Vegas Reloaded (NVR) & Fallout Shader Loader"
+tier = "out_of_scope"
+category = "visual_shader"
+mod_type = "shader_out_of_scope"
+source_url = "https://discord.gg/QgN7235"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "nvtf"
+name = "New Vegas Tick Fix (NVTF)"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "onetweak"
+name = "OneTweak (Borderless Window / Alt-Tab Fix)"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["mojave_express_salvo", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "pipboy_shading_fix"
+name = "Pip-Boy Shading Fix"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "vnv"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "smooth_true_iron_sights"
+name = "Smooth True Iron Sights Camera"
+tier = "native_builtin"
+category = "combat_anim"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["combat", "animation"]
+paths = ["crates/fnv-combat/**", "engine/nvforever/src/player_body/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "swimming_creatures_fix"
+name = "Swimming Creatures Fix"
+tier = "extended"
+category = "engine_fix"
+mod_type = "esp_esm"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+required_plugins = ["SwimmingCreaturesFix.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_n_v_interiors_project"
+name = "The N.V. Interiors Project"
+tier = "out_of_scope"
+category = "Buildings"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/43534"
+areas = ["world"]
+paths = ["crates/fnv-world/**", "crates/fnv-sim/**"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "ttw_nvse_plugin"
+name = "TTW NVSE Plugin"
+tier = "native_builtin"
+category = "General"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/77415"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+required_files = ["NVSE/plugins/TTW.ini"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "ultimate_edition_esm_fixes"
+name = "Ultimate Edition ESM Fixes"
+tier = "out_of_scope"
+category = "Bug Fixes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/77170"
+areas = ["gameplay"]
+paths = ["crates/fnv-game/**"]
+notes = "Out of scope for native NVForever runtime (32-bit injector or unsupported dependency)"
+
+[[scenario]]
+id = "vats_lag_fix"
+name = "VATS Lag Fix"
+tier = "native_builtin"
+category = "engine_fix"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["engine"]
+paths = ["crates/nvf-settings-layout/src/mod_runtime.rs"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "viewmodel_shading_fix"
+name = "Viewmodel Shading Fix"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"
+
+[[scenario]]
+id = "viewmodel_shake_fix"
+name = "Viewmodel Shake Fix"
+tier = "native_builtin"
+category = "visual_shader"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+notes = "Superseded natively by 64-bit NVForever; no external DLL needed"

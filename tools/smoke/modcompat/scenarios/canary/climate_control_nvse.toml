@@ -1,0 +1,16 @@
+[[scenario]]
+id = "climate_control_nvse"
+name = "Climate Control NVSE"
+tier = "canary"
+category = "visual_shader"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/77205"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["weather", "sky", "extender"]
+paths = ["crates/fnv-game/src/weather/**", "engine/nvforever/src/sky*"]
+required_files = ["nvse/plugins/ClimateControl.dll"]
+run_seconds = 20
+cold_reload = true
+console = ["4:printc \"CANARY_CC=%g\" (IsPluginInstalled \"ClimateControl\")"]
+expect = ["CANARY_CC=1"]
+notes = "Verifies Climate Control NVSE plugin registration, GetOutgoingWeather, and interior weather holds."

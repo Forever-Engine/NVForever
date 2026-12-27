@@ -1,0 +1,366 @@
+# Declarative extended mod scenarios: hud_ui (28 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "book_menu_restored"
+name = "BookMenuRestored"
+tier = "extended"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.nexusmods.com/newvegas/mods/75137"
+modpacks = ["uranium_fever", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "centered_3rd_person_camera"
+name = "Centered 3rd Person Camera v5"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34744"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["Centered 3rd Person Camera - Unraised.esp", "Centered 3rd Person Camera.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "clean_companion_wheel"
+name = "Clean Companion Wheel 512x512 1.0"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/70486"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "clean_pipboy_2022"
+name = "Clean Pip-Boy 2022 1.1"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/75414"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "clean_vanilla_hud"
+name = "Clean Vanilla HUD 1.01"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/70001"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "consistent_pipboy_icons"
+name = "Consistent Pip-Boy Icons (CPI)"
+tier = "extended"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.nexusmods.com/newvegas/mods/65046"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "darnified_ui"
+name = "DarNified UI FNV"
+tier = "extended"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.moddb.com/mods/darnified-ui-fnv"
+modpacks = ["mojave_express_salvo", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["DarNifiedUINV.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "dialogue_history"
+name = "Dialogue History 2.5.1"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/93405"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_files = ["NVSE/Plugins/Scripts/gr_DialogueHistory.txt", "NVSE/Plugins/Scripts/ln_DialogueHistory.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "dynamic_interaction_prompts"
+name = "Dynamic Interaction Prompts & Item Cards"
+tier = "extended"
+category = "ui_hud"
+mod_type = "esp_esm"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "faster_pipboy_light_espless"
+name = "Faster Pip-Boy Light ESPless 0.3"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/93842"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_files = ["NVSE/plugins/Tweaks/GameSettings/FPBL.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fov_slider"
+name = "FOV Slider 2.9"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/55085"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["FOVSlider.esp"]
+required_files = ["Config/FOVSlider.ini", "config/FOVSlider.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "helmet_overlay"
+name = "Helmet Overlay 1.10"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/67870"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["Helmet Overlay.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "high_res_local_maps"
+name = "High Resolution Local Maps"
+tier = "extended"
+category = "ui_hud"
+mod_type = "native_engine_fix"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "jip_improved_recipe_menu"
+name = "JIP Improved Recipe Menu"
+tier = "extended"
+category = "ui_hud"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/59638"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["JIP Improved Recipe Menu.esp"]
+required_files = ["NVSE/plugins/scripts/gr_jipimprovedmenu.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "jip_improved_recipe_menu_espless"
+name = "JIP Improved Recipe Menu 1.2 (ESPless)"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/75920"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_files = ["NVSE/plugins/scripts/gr_jipimprovedmenu.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "loot_menu_for_fnv"
+name = "Loot Menu for FNV 1.16"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/61723"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["LootMenu.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "mapmo"
+name = "Main And Pause Menus Overhaul (MAPMO)"
+tier = "extended"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.nexusmods.com/newvegas/mods/74365"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["Main And Pause Menus Overhaul.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "menu_inventory_search"
+name = "Menu Search / Personal Inventory Search"
+tier = "extended"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.nexusmods.com/newvegas/mods/81743"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "modern_help_menu"
+name = "Modern Help Menu 1.0.6"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/94135"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_files = ["NVSE/Plugins/Scripts/gr_ModernHelpMenu.txt", "NVSE/Plugins/Scripts/ln_ModernHelpMenu.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "mtui"
+name = "MTUI"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34902"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "one_hud_ohud"
+name = "One HUD - oHUD 1.3.1"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/44757"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["oHUD.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "pipboy_holo_panel_espless"
+name = "Pipboy Holo Panel 1.36 (ESPless)"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/86483"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_files = ["NVSE/plugins/scripts/gr_zpipboypanelmini.txt", "NVSE/plugins/scripts/gr_zpipboypanelminiglove.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "pipboy_ui_tweaks"
+name = "Pip-Boy UI Tweaks"
+tier = "extended"
+category = "ui_hud"
+mod_type = "espless_scriptrunner"
+source_url = "https://www.nexusmods.com/newvegas/mods/81953"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "quick_trade"
+name = "Quick Trade 1.4"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/40635"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["Quick Trade.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "realtime_pipboy_map"
+name = "Realtime Pip-Boy Map 1.4.2"
+tier = "extended"
+category = "HUD & UI"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/92277"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_files = ["NVSE/Plugins/Scripts/ln_RealtimePipBoyMap.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "shiloh_ds_colored_map_and_icons"
+name = "Shiloh DS - Colored Map and Icons"
+tier = "extended"
+category = "User Interfaces"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35619"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["ShilohDS-Color Maps and Icons.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_weapon_mod_menu"
+name = "The Weapon Mod Menu"
+tier = "extended"
+category = "User Interfaces"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/44515"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+required_plugins = ["The Weapon Mod Menu.esp"]
+required_files = ["Config/Weapon Mod Menu.ini", "config/Weapon Mod Menu.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "unified_hud_project_uhud"
+name = "Unified HUD Project - uHUD"
+tier = "extended"
+category = "User Interfaces"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/38961"
+areas = ["ui", "hud", "menus"]
+paths = ["crates/fnv-ui/**", "engine/nvf-play/src/tiles/**"]
+run_seconds = 25
+cold_reload = true

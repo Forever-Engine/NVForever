@@ -1,0 +1,14 @@
+[[scenario]]
+id = "modern_minimap"
+name = "Modern Minimap"
+tier = "canary"
+category = "ui_hud"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/83747"
+modpacks = ["uranium_fever", "wild_card"]
+areas = ["hud", "map", "ui"]
+paths = ["engine/nvf-play/src/pipboy/data/**", "engine/nvf-play/src/tiles/**"]
+required_files = ["nvse/plugins/ModernMinimap.ini"]
+run_seconds = 22
+cold_reload = true
+notes = "Verifies Modern Minimap interior/exterior rendering and square-clipped HUD projection."

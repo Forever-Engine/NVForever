@@ -1,0 +1,452 @@
+# Declarative extended mod scenarios: overhaul_gameplay (34 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "alternative_repairing"
+name = "Alternative Repairing"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/52510"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Alternative Repairing.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "better_caravan"
+name = "Better Caravan"
+tier = "extended"
+category = "gameplay"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/81002"
+modpacks = ["begin_again", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "bottle_that_water"
+name = "Bottle That Water"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34840"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["LFox Bottle That Water.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "cage_continue_after_games_ending"
+name = "CAGE - Continue After Games Ending 1.9.3.2"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/42428"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["CAGE 1.9.3.2.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "companions_infinite_ammo"
+name = "Companions Infinite Ammo"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/37602"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["CompanionInfAmmo.esm", "CompanionInfAmmoOptional.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "delay_dlc_redux"
+name = "Delay DLC Redux 2.4.0"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/75851"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["DelayDLCRedux.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "dust_survival_simulator"
+name = "DUST Survival Simulator 2.0"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/57927"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["DustSurvivalSimulator.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "dynavision_3_total_visual_enhancement"
+name = "DYNAVISION 3 - Total Visual Enhancement"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/51577"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["DYNAVISION 3.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "easy_unlocking_easy_hacking_guaranteed_pick_pock"
+name = "Easy Unlocking - Easy Hacking - Guaranteed Pick Pocket"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34829"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Easy Unlocking and Easy Hacking and Guaranteed Pick Pocket.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "essential_dlc_enhancements_merged"
+name = "Essential DLC Enhancements Merged 1.5.4"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/73803"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["DLC Enhancements.esp"]
+required_files = ["Config/DLC Enhancements.ini", "config/DLC Enhancements.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fook_new_vegas"
+name = "FOOK - New Vegas 1.14"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34684"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["FOOK - New Vegas DLCs.esm", "FOOK - New Vegas DLCs.esp", "FOOK - New Vegas.esm", "FOOK - New Vegas.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "fpge"
+name = "Functional Post Game Ending (FPGE)"
+tier = "extended"
+category = "gameplay"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/66726"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Functional Post Game Ending.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "harder_new_vegas_strip_access"
+name = "Harder New Vegas Strip Access 2.1.2"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/71643"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Harder New Vegas Strip Access.esm"]
+required_files = ["Config/Harder New Vegas Strip Access.ini", "config/Harder New Vegas Strip Access.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "im_not_done_crafting"
+name = "I'm Not Done Crafting 1.0"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/86826"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_files = ["NVSE/Plugins/Scripts/gl_SD_CraftingRedraw.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "iws_increased_wasteland_spawns"
+name = "IWS-Increased Wasteland Spawns"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/38623"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["IWS-Core-Civilians.esp", "IWS-Core-Guards.esp", "IWS-Core-Patrols.esp", "IWS-Core.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "jip_real_time_settler_or_economy"
+name = "Economy Overhaul / Casino Rewards Fix"
+tier = "extended"
+category = "gameplay"
+mod_type = "esp_esm"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Economy Overhaul.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "jsawyer_lonestar"
+name = "JSawyer Ultimate / Lone Star / SawyerBatty"
+tier = "extended"
+category = "gameplay"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/87935"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv"]
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["JSawyer Ultimate.esp"]
+required_files = ["Config/JSawyer Ultimate.ini", "config/JSawyer Ultimate.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "jsawyer_ultimate_edition"
+name = "JSawyer Ultimate Edition 5.6.3"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/61592"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["JSawyer Ultimate.esp"]
+required_files = ["Config/JSawyer Ultimate.ini", "config/JSawyer Ultimate.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "karma_perks"
+name = "Karma Perks 1.22"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/54056"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Karma Perks.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "man_on_fire"
+name = "Man On Fire NVSE"
+tier = "extended"
+category = "gameplay"
+mod_type = "esp_esm"
+modpacks = ["uranium_fever", "wild_card"]
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "more_perks_reimagined"
+name = "More Perks Reimagined 3.2.1"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/76584"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["More Perks v3.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "nvec_new_vegas_enhanced_content"
+name = "NVEC - New Vegas Enhanced Content"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/44204"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["NVEC Complete.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "perk_every_level"
+name = "Perk Every Level"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34707"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["PerkEveryLevel.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "platinum_perks"
+name = "Platinum Perks 2.1.0"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/78537"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Platinum Perks.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "project_nevada"
+name = "Project Nevada 2.5"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/40040"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Project Nevada - Core.esm", "Project Nevada - Cyberware.esp", "Project Nevada - Equipment.esm", "Project Nevada - Rebalance.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "project_nevada_extra_options"
+name = "Project Nevada - Extra Options"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/47285"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Project Nevada - All DLC.esp", "Project Nevada - Core.esm", "Project Nevada - Cyberware Additions.esp", "Project Nevada - Cyberware.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "quest_xp_overhaul"
+name = "Quest XP Overhaul 1.0"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/94842"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_files = ["NVSE/plugins/scripts/gr_qxo.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "real_recoil"
+name = "Real Recoil"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/62153"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Real Recoil.esp"]
+required_files = ["Config/Real Recoil.ini", "config/Real Recoil.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "robco_certified_new_vegas"
+name = "RobCo Certified - New Vegas 1.26"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/43331"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Companion Core.esm", "RobCo Certified Friendly Hit Fixer.esp", "RobCo Certified.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "roleplayers_alternative_start_fallout_new_vegas"
+name = "Roleplayers Alternative Start Fallout New Vegas 1.5"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/45739"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Alternative Start.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "snowglobe_perks"
+name = "Snowglobe Perks 1.4"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/38548"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["SnowGlobePerks.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "sprint_mod"
+name = "Sprint Mod 1.4"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34943"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["Sprint Mod.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "two_perks_per_level_perk_every_level_more_perks"
+name = "Two Perks Per Level - Perk Every Level - More Perks"
+tier = "extended"
+category = "Overhaul & Gameplay"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/39088"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["XFO - 4bb - Perks - Two per level.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "warzones_now_with_adjustable_spawns"
+name = "WARZONES - now with ADJUSTABLE SPAWNS"
+tier = "extended"
+category = "Gameplay Effects and Changes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/40980"
+areas = ["gameplay", "scripts"]
+paths = ["crates/fnv-game/**", "crates/fnv-sim/**"]
+required_plugins = ["WARZONES - Misanthropy Pure.esm"]
+run_seconds = 25
+cold_reload = true

@@ -1,0 +1,14 @@
+[[scenario]]
+id = "ysi"
+name = "ySI - Sorting Ycons"
+tier = "canary"
+category = "ui_hud"
+mod_type = "ui_xml"
+source_url = "https://www.nexusmods.com/newvegas/mods/74358"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["ui", "pipboy"]
+paths = ["crates/fnv-game/src/ysi*.rs", "engine/nvf-play/src/pipboy/**"]
+required_files = ["menus/ySI/ySI.xml"]
+run_seconds = 22
+cold_reload = true
+notes = "Verifies ySI category folders, icon rendering, and single-entry folder counts."

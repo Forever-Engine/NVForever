@@ -1,0 +1,149 @@
+# Declarative extended mod scenarios: extenders_core (11 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "anh_nvse"
+name = "AnhNVSE"
+tier = "extended"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/74074"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "base_object_swapper"
+name = "Base Object Swapper (BOS)"
+tier = "extended"
+category = "extender"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/81652"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "console_autocomplete"
+name = "Console Autocomplete"
+tier = "extended"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/82098"
+modpacks = ["uranium_fever", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "hnvse"
+name = "hNVSE"
+tier = "extended"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/83750"
+modpacks = ["tbot_wsg", "uranium_fever"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "improved_console"
+name = "Improved Console (NVSE)"
+tier = "extended"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/70801"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "pp_nvse"
+name = "ppNVSE (VanillaPluginsPlus)"
+tier = "extended"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/81080"
+modpacks = ["uranium_fever", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+required_files = ["NVSE/Plugins/Scripts/gr_t200_ppnvse_smoke.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "sound_extender"
+name = "Sound Extender"
+tier = "extended"
+category = "extender"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/86262"
+modpacks = ["mojave_express_salvo", "uranium_fever", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "sup_nvse"
+name = "SUP NVSE Plugin"
+tier = "extended"
+category = "extender"
+mod_type = "extender_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/73160"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-extender/**", "crates/fnv-game/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "ttw_core_esm"
+name = "Tale of Two Wastelands Core (FO3 + FNV Merged)"
+tier = "extended"
+category = "ttw_core"
+mod_type = "esp_esm"
+source_url = "https://taleoftwowastelands.com/"
+modpacks = ["begin_again", "tbot_wsg", "uranium_fever"]
+areas = ["scripts", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-esm/**"]
+required_plugins = ["TaleOfTwoWastelands.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "ttw_nvse"
+name = "TTW NVSE Plugin"
+tier = "extended"
+category = "ttw_core"
+mod_type = "extender_dll"
+source_url = "https://taleoftwowastelands.com/"
+modpacks = ["begin_again", "tbot_wsg", "uranium_fever"]
+areas = ["scripts", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-esm/**"]
+required_files = ["NVSE/plugins/TTW.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "yup_upnvsep"
+name = "YUP / YUPTTW & Unofficial Patch NVSE Plus"
+tier = "extended"
+category = "ttw_core"
+mod_type = "esp_esm"
+source_url = "https://www.nexusmods.com/newvegas/mods/51664"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["scripts", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-esm/**"]
+required_plugins = ["All DLC.esm", "Unofficial Patch NVSE Plus.esp"]
+run_seconds = 25
+cold_reload = true

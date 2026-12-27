@@ -1,0 +1,197 @@
+# Declarative extended mod scenarios: visuals_lighting (15 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "clarity_an_orange_tint_remover"
+name = "Clarity - An Orange Tint Remover"
+tier = "extended"
+category = "Visuals and Graphics"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/62481"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["Clarity - Vanilla Nights.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "cloud_upgrade_nvse"
+name = "Cloud Upgrade NVSE"
+tier = "extended"
+category = "visual_shader"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/79612"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "eve_essential_visual_enhancements"
+name = "EVE - Essential Visual Enhancements 1.19"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/42666"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["EVE FNV - ALL DLC.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fellout_nv"
+name = "Fellout NV 1.4.1"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/34888"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["Fellout.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "flashlight_nvse"
+name = "Flashlight NVSE 1.22"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/39968"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["FlashlightNVSE.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fnv_project_reality_mki"
+name = "FNV Project Reality MkI v5.1HDR"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/42180"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["ProjectRealityMkIv5HDR.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fnv_realistic_wasteland_lighting"
+name = "FNV Realistic Wasteland Lighting 5.542"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/52037"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["FNV Realistic Wasteland Lighting - All DLC.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "impact"
+name = "IMPACT - The Basement Dweller 2.0"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/57113"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["IMPACT.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "interior_lighting_overhaul"
+name = "Interior Lighting Overhaul 6.9"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35794"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["Interior Lighting Overhaul - Core.esm", "Interior Lighting Overhaul - L38PS.esm", "Interior Lighting Overhaul - Ultimate Edition.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "inviting_vaults"
+name = "Inviting Vaults 3.0"
+tier = "extended"
+category = "Visuals & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/80872"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "moonlight_nvse"
+name = "MoonlightNVSE"
+tier = "extended"
+category = "visual_shader"
+mod_type = "ini_only_dll"
+source_url = "https://www.nexusmods.com/newvegas/mods/77683"
+modpacks = ["begin_again", "mojave_express_salvo", "tbot_wsg", "uranium_fever", "vnv", "wild_card"]
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "nevada_skies_weather_effects"
+name = "Nevada Skies - Weather Effects 2281 Rework"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35998"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["NevadaSkies.esp"]
+required_files = ["Config/NevadaSkies/Advanced.ini", "Config/NevadaSkies/Cell.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "simple_interior_lighting_enhancement"
+name = "Simple Interior Lighting Enhancement 2.0.1"
+tier = "extended"
+category = "Visuals & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/71390"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_files = ["NVSE/plugins/scripts/gr_SILE.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "strip_cinematic_lighting_overhaul"
+name = "Strip Cinematic Lighting Overhaul 2.1"
+tier = "extended"
+category = "Visuals & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/86501"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["StripCinematicLighting.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "wasteland_flora_overhaul"
+name = "Wasteland Flora Overhaul 3.85"
+tier = "extended"
+category = "Graphics & Lighting"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/39856"
+areas = ["render", "lighting"]
+paths = ["engine/nvforever/src/**", "engine/nvf-render/**"]
+required_plugins = ["Vurt's WFO.esm", "WFO-OtherModsCloseLODFix.esp"]
+run_seconds = 25
+cold_reload = true

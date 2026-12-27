@@ -1,0 +1,618 @@
+# Declarative extended mod scenarios: quests_world (47 mods)
+# Clean-room recipes only; no game or mod files are stored in this repository.
+
+[[scenario]]
+id = "a_world_of_pain"
+name = "A World Of Pain 6.94"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/38719"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["AWorldOfPain(Preview).esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "autumn_leaves"
+name = "Autumn Leaves"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/50146"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["AutumnLeaves.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "beyond_boulder_dome"
+name = "Beyond Boulder Dome 1.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/46907"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["domecity.esm"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "deimos"
+name = "Deimos"
+tier = "extended"
+category = "Quests and Adventures"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/43411"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["D.E.I.M.O.S..esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "dry_wells_legion_expansion"
+name = "Dry Wells - Legion Expansion 1.2"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/88180"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["DryWellsReloaded.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "factions_reloaded_legion"
+name = "Factions Reloaded Legion 2.9"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/51983"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Factions Reloaded Legion.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "fallout_new_california"
+name = "Fallout - New California"
+tier = "extended"
+category = "Quests and Adventures"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/45138"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NewCalifornia Courier Stash Control.esp", "NewCalifornia DLC Control.esp", "NewCalifornia.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "for_the_enclave"
+name = "For the Enclave 4.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/39531"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["enclavebunker.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "freeside_nightlife_expansion"
+name = "Freeside - Nightlife Expansion 1.1"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/90914"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Freeside Nightlife Expansion 1.1.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "legion_arena_expanded"
+name = "Legion Arena Expanded 1.2"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/86481"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["LegionArenaExpanded.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "lucky_38_suite_reloaded_v4"
+name = "Lucky 38 Suite Reloaded v4.8"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/55540"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Lucky38Suite_Reloaded.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "mojave_raiders"
+name = "Mojave Raiders 1.2.8"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/64660"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Mojave Raiders.esm", "Mojave Raiders.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "mojave_wildlife"
+name = "Mojave Wildlife 2.1.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/64638"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Mojave Wildlife.esm"]
+required_files = ["Config/Mojave Wildlife.ini", "config/Mojave Wildlife.ini"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "moremojave"
+name = "MoreMojave 5.4"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/69809"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["MoreMojave.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_bounties_i"
+name = "New Vegas Bounties I 1.55"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/37310"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NewVegasBounties.esp", "SomeguySeries.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_bounties_ii"
+name = "New Vegas Bounties II 1.46"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/41184"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NewVegasBountiesII.esp", "SomeguySeries.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_bounties_iii"
+name = "New Vegas Bounties III .954"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/55744"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NewVegasBountiesIII.esp", "SomeguySeries.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_killer"
+name = "New Vegas Killer 1.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/56408"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NewVegasKiller.esp", "SomeguySeries.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_restoration_nvr"
+name = "New Vegas Restoration - NVR V10-5 BETA"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35100"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NVR-V10-5.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_uncut_freeside_open"
+name = "New Vegas Uncut - Freeside Open 0.7"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/46355"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["FreesideOpen.esm", "FreesideOpenPatch.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "new_vegas_uncut_outside_bets"
+name = "New Vegas Uncut - Outside Bets 1.4"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/46648"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["outsidebets.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "nova_arizona"
+name = "Nova Arizona - Legion Lands Expansion 0.27"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/85915"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NovaArizona.esm"]
+required_files = ["NVSE/Plugins/Scripts/ln_NovaArizona.txt"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "populated_casinos"
+name = "Populated Casinos 0.96"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/35369"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["populatedcasino.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "revitalized_mojave_outpost"
+name = "Revitalized Mojave Outpost 1.1"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/82713"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Revitalized Mojave Outpost.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "rts_real_time_settler"
+name = "RTS - Real Time Settler"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/36922"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Brahmin Bess.esm"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "run_the_lucky_38"
+name = "Run The Lucky 38 v3.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/40531"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Run the Lucky 38.esm", "The Lucky 38 Empire.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "save_cass_updated"
+name = "Save Cass Updated 2.4"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/87381"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["SaveCass.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "saxxons_quest_collection"
+name = "Saxxons Quest Collection 0.85"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/52197"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["SaxxonsQuestPack.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "simple_open_freeside"
+name = "Simple Open Freeside"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/73128"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Simple Open Freeside.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "simple_open_strip"
+name = "Simple Open Strip 2.1"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/73127"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Simple Open Strip.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "southern_mojave_camp_searchlight"
+name = "Southern Mojave Expanded - Camp Searchlight 1.3"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/96348"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["SouthernMojaveExpanded-Searchlight.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "southern_mojave_nelson"
+name = "Southern Mojave Expanded - Nelson 1.2.6"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/94292"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["SouthernMojaveExpanded_Nelson.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "southern_mojave_nipton"
+name = "Southern Mojave Expanded - Nipton 1.6.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/94232"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["SouthernMojaveExpanded.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "southern_mojave_quarry_junction"
+name = "Southern Mojave Expanded - Quarry Junction 1.1"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/93123"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["QuarryJunctionCleared.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "southern_mojave_ranger_station_charlie"
+name = "Southern Mojave Expanded - Ranger Station Charlie 1.1"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/96986"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["SouthernMojaveExpanded_Charlie.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_couriers_cache"
+name = "The Couriers Cache 1.2"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/49531"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["CourierCacheWSE.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_great_mojave_interior_overhaul"
+name = "The Great Mojave Interior Overhaul 1.10.2"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/70165"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["TGMIO.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_inheritance"
+name = "The Inheritance 1.29"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/49012"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["SomeguySeries.esm", "TheInheritance.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_living_desert_travelers_patrols_consequences"
+name = "The Living Desert 2.7.3"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/64623"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["TLD_Travelers.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_new_bison_steve_hotel_and_lucky_casino"
+name = "The New Bison Steve Hotel and Lucky Casino 1.07"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/40433"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["The New Bison Steve Hotel.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_someguy_series"
+name = "The Someguy Series 2.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/48925"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NewVegasBounties.esp", "SomeguySeries.esm"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "the_strip_open"
+name = "The Strip Open 1.4"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/38056"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["NVStripOpen.esm", "StripOpenMain.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "tops_casino_restored"
+name = "Tops Casino Restored 1.0"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/73412"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["topsrestored.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "uncut_wasteland"
+name = "Uncut Wasteland plus NPCs 0.91b"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/56625"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Uncut Wasteland.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "underground_hideout_new_vegas_v4_4"
+name = "Underground Hideout New Vegas V4-4"
+tier = "extended"
+category = "Player Homes"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/37884"
+areas = ["world"]
+paths = ["crates/fnv-world/**", "crates/fnv-sim/**"]
+required_plugins = ["UHNV-Dead Money.esp", "UHNV-Honest Hearts.esp", "UHNV-Lonesome Road.esp", "UHNV-OWB.esp"]
+run_seconds = 25
+cold_reload = true
+notes = "Tracked with known partial compatibility gaps"
+
+[[scenario]]
+id = "underwater_home"
+name = "Underwater Home 4.2.02"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/36121"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["UWHNV-Addon-DLC.esp", "UWHNV-Addon-FollowerHome.esp", "UWHNV-Addon-GRA.esp", "UWHNV-Addon-NoCompanionsRoom.esp"]
+run_seconds = 25
+cold_reload = true
+
+[[scenario]]
+id = "wasteland_defense"
+name = "Wasteland Defense 1.8"
+tier = "extended"
+category = "Quests & World"
+mod_type = "isolated_mod"
+source_url = "https://www.nexusmods.com/newvegas/mods/38049"
+areas = ["quests", "world"]
+paths = ["crates/fnv-game/**", "crates/fnv-world/**"]
+required_plugins = ["Wasteland Defense.esp"]
+run_seconds = 25
+cold_reload = true
