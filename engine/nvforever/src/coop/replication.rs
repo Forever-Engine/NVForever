@@ -162,6 +162,28 @@ impl Repl {
         self.parties.forget(id);
         self.doors.forget(id);
         self.pending_checks.forget(id);
+        self.strips_told.remove(&id);
+    }
+
+    /// The host's: guest `id` follows the strip at `container` as this world has it
+    /// ([`super::checkpoint::strips_in_step`]).
+    pub(super) fn strip_in_step(&mut self, id: u8, container: u32, stripped: bool) {
+        if stripped {
+            self.parties.told_of_return(container, id);
+        } else {
+            self.pending_checks.push(id, Effect::Checkpoint { cell: 0, container, code: -1, except: 0, back: true });
+        }
+    }
+
+    /// Local strip scripts can run after the party window. Only a guest with
+    /// its own hold will receive items. Casino returns still go to members only.
+    fn checkpoint_returns(&mut self, g: &mut fnv_game::Game, container: FormId, agreed: &[u8]) -> Vec<(u8, Effect)> {
+        if g.is_strip_container(container) {
+            for &id in agreed {
+                self.parties.told_of_return(container.0, id);
+            }
+        }
+        self.parties.give_back(container.0)
     }
 
     /// A guest's digest goes on its next frame (the syncing screen's ask follows it on
@@ -293,6 +315,9 @@ pub(super) struct Repl {
     parties: super::checkpoint::Parties,
     /// The host's: the checks' effects a guest's full stream refused, to go again.
     pending_checks: super::checkpoint::PendingChecks,
+    /// The host's: the guests whose strips were put in step with this world
+    /// ([`super::checkpoint::strips_in_step`]).
+    pub(super) strips_told: BTreeSet<u8>,
     /// The host's: where each guest was last heard, for the door's verdict when one comes into
     /// a place with a weapon check ([`super::checkpoint::Doors`]).
     doors: super::checkpoint::Doors,
@@ -845,7 +870,7 @@ pub(super) fn replicate(
     loc: Option<Res<Location>>,
     player: Option<Res<Player>>,
     (grab, mut phys, mut repose, mut changed): (Option<Res<nvf_play::grab::GrabState>>, Option<ResMut<nvf_play::phys::PhysState>>, MessageWriter<nvf_play::RefRepose>, MessageWriter<nvf_play::RefChanged>),
-    (solo, nav, loading): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<crate::nav::NavState>>, Option<Res<nvf_play::loading::Loading>>),
+    (solo, nav, loading, progress): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<crate::nav::NavState>>, Option<Res<nvf_play::loading::Loading>>, Option<Res<nvf_play::coop_progress::CoopProgress>>),
     mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>,
 ) {
     let started = Instant::now();
@@ -880,11 +905,14 @@ pub(super) fn replicate(
     // the host's to every guest.
     send_carry(coop, &sim.world, grab.as_deref(), phys.as_deref(), now);
     let moved = if host {
+        // The guests that share quest progress with the host (Hidden Valley's strip takes only
+        // them), each with the questlines it sits out.
+        let sharing: Vec<(u8, fnv_game::coop_questlines::Mask)> = progress.as_deref().map(|p| p.joint_peers.iter().filter(|(_, (_, on))| *on).map(|(&id, _)| (id, p.joint_sat_out.get(&id).copied().unwrap_or(0))).collect()).unwrap_or_default();
         // Where the host's own player is, and where its travel takes it while its loading
         // screen is up (its state says the place it left meanwhile): for the doors' verdicts.
         let host_at = loc.as_deref().map(super::place_of);
         let going = loading.as_deref().and_then(|l| l.going()).zip(loc.as_deref()).map(|(t, at)| super::place_of(&t.destination(*at)));
-        host_side(coop, sim, script.as_deref_mut(), (actor_world.as_deref(), nav.as_deref().map(|n| n.graph.as_ref())), phys.as_deref(), (host_at, going), now)
+        host_side(coop, sim, script.as_deref_mut(), (actor_world.as_deref(), nav.as_deref().map(|n| n.graph.as_ref())), (phys.as_deref(), &sharing), (host_at, going), now)
     } else if solo.is_none() {
         // Not before this game is kept as the guest's own (`nvf_play::save::SoloBase`,
         // coop.rs module notes): what the host's stream changes here (an NPC dressed as the
@@ -985,7 +1013,7 @@ fn send_carry(coop: &mut Coop, world: &fnv_sim::World, grab: Option<&nvf_play::g
 }
 
 /// The host's side; the references a guest's carry moved (their collision follows).
-fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Option<&mut nvf_play::script::ScriptState>, (aw, nav): (Option<&ActorWorld>, Option<&fnv_nav::NavGraph>), phys: Option<&nvf_play::phys::PhysState>, (host_at, going): (Option<Place>, Option<Place>), now: f32) -> Vec<u32> {
+fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Option<&mut nvf_play::script::ScriptState>, (aw, nav): (Option<&ActorWorld>, Option<&fnv_nav::NavGraph>), (phys, sharing): (Option<&nvf_play::phys::PhysState>, &[(u8, fnv_game::coop_questlines::Mask)]), (host_at, going): (Option<Place>, Option<Place>), now: f32) -> Vec<u32> {
     let mut moved = Vec::new();
     let Some(link) = coop.link.as_ref() else { return moved };
     let r = &mut coop.repl;
@@ -1003,6 +1031,10 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     }
     let settled = settled_guests(&guests, &r.summoned, &r.summon_arrived, now);
     let game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
+    let known = super::checkpoint::agreeing_guests(&coop.peers, |id| link.supports_peer(id, nvf_coop::net::WEAPON_CHECK_FEATURE));
+    r.parties.prune(now, &known);
+    r.pending_checks.prune(&known);
+    r.strips_told.retain(|id| known.contains(id));
     if guests.is_empty() {
         sim.world.set_tracking(false);
         r.dirty.clear();
@@ -1022,8 +1054,6 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             super::checkpoint::keep_backs(&mut g.coop_checkpoints);
             g.coop_notices.clear();
         }
-        let known: Vec<u8> = coop.peers.keys().copied().collect();
-        r.parties.prune(now, &known);
         return moved;
     }
     sim.world.set_tracking(true);
@@ -1138,19 +1168,29 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             let c = s.cell?;
             sim.world.placed.world_of(c).is_none().then_some(Place::Interior(c.0))
         });
-        let known: Vec<u8> = coop.peers.keys().copied().filter(|&id| link.supports_peer(id, nvf_coop::net::WEAPON_CHECK_FEATURE)).collect();
         let joining: Vec<u8> = known.iter().copied().filter(|id| coop.peers[id].samples.back().is_some_and(|(_, s)| s.more & nvf_coop::net::more_flag::JOINING != 0)).collect();
         let placed: Vec<(u8, Place)> = known.iter().filter_map(|&id| super::checkpoint::placed_guest(id, &coop.peers[&id])).collect();
-        r.parties.prune(now, &known);
+        // A guest that sits out the strip's questline plays its own story there.
+        let strip_lines = if sharing.iter().any(|(_, out)| *out != 0) { g.coop_strip_lines() } else { Vec::new() };
+        // Dead Money's strip takes every guest there: one that shares nothing is lent the gear.
+        let dead_money = g.coop_dead_money_strip().map(|c| c.0);
+        let shares = |container: u32, id: u8| {
+            if dead_money == Some(container) {
+                return true;
+            }
+            let lines = strip_lines.iter().find(|(c, _)| c.0 == container).map_or(0, |(_, lines)| *lines);
+            sharing.iter().any(|&(peer, out)| peer == id && out & lines == 0)
+        };
         let mut checkpoint: Vec<(u8, Effect)> = Vec::new();
         for (container, code, except, back) in std::mem::take(&mut g.coop_checkpoints) {
             if back {
-                checkpoint.extend(r.parties.give_back(container.0));
-            } else if let Some(place) = host_place {
-                checkpoint.extend(r.parties.check(now, place, container.0, code, except.map_or(0, |e| e.0), &placed));
+                checkpoint.extend(r.checkpoint_returns(g, container, &known));
+            } else if let Some(place) = super::checkpoint::party_place(code, host_place, r.host_was.map(|(p, _)| p)) {
+                let with: Vec<u8> = placed.iter().map(|&(id, _)| id).filter(|&id| shares(container.0, id)).collect();
+                checkpoint.extend(r.parties.check(now, place, container.0, code, except.map_or(0, |e| e.0), (&placed, &with)));
             }
         }
-        checkpoint.extend(r.parties.late(now, &placed));
+        checkpoint.extend(r.parties.late(now, &placed, shares));
         // A guest heard coming into a place with a weapon check: the host says whether it hands
         // over at the door. With the host's player elsewhere it does; where the host's player
         // is, the host's choice carries: its greeting still playing takes the guest with the
@@ -1187,7 +1227,12 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             }
         }
         for (id, e) in checkpoint {
-            info!("replication: the host's weapon check reaches player {}: {}", id + 1, if matches!(e, Effect::Checkpoint { back: true, .. }) { "its own come back" } else { "it hands over its own" });
+            let what = match e {
+                Effect::Checkpoint { code: -1, back: false, .. } => "strip",
+                Effect::Checkpoint { back: true, .. } => "checkpoint",
+                _ => "weapon check",
+            };
+            info!("replication: the host's {what} reaches player {}: {}", id + 1, if matches!(e, Effect::Checkpoint { back: true, .. }) { "its own come back" } else { "it hands over its own" });
             r.pending_checks.push(id, e);
         }
         let mut sent = 0;
@@ -1284,6 +1329,8 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         match e {
             Event::RelReset { id } => {
                 r.rules_sent = None;
+                // A give-back on its way in the old stream is lost: its strips are looked at again.
+                r.strips_told.remove(&id);
                 r.hit_companions_sent = None;
                 r.games_sent = None;
                 r.loot.stream_restarted(id);
@@ -1936,11 +1983,13 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                 // own to fetch at its own door out (`checkpoint::guest_checkout`).
                                 if super::checkpoint::host_back_returns(r.held_typed.get(&container).copied(), indoors) {
                                     r.held_typed.remove(&container);
-                                    let n = nvf_play::script::with_world(rt, sim, |rt| rt.game.coop_check_out(c));
+                                    let n = nvf_play::script::with_world(rt, sim, |rt| rt.game.coop_check_out_at_way_out(c));
                                     super::checkpoint::log_return(n, || info!("co-op: the checkpoint {c} gives this player's own back: {n} item(s)"));
                                 } else {
                                     info!("co-op: the checkpoint {c} gave the host's back: this player is still inside, its own come back at its own door out");
                                 }
+                            } else if fnv_game::coop::is_whole_gear_strip(code) && !rt.game.coop_accepts_strip(c) {
+                                continue;
                             } else {
                                 // Already handed over at the door on the host's verdict (`checkpoint::guest_door`): its
                                 // own Sneak list stands, not the host's.
@@ -1953,7 +2002,9 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                 }
                                 let n = if had { 0 } else { nvf_play::script::with_world(rt, sim, |rt| rt.game.coop_check_in(c, code, (except != 0).then_some(FormId(except)))) };
                                 info!("co-op: the checkpoint {c} takes this player's own (type {code}): {n} item(s)");
-                                super::checkpoint::hand_over_notice(corner.as_deref_mut(), n);
+                                if fnv_game::coop::is_typed_weapon_check(code) {
+                                    super::checkpoint::hand_over_notice(corner.as_deref_mut(), n);
+                                }
                             }
                         }
                     }
@@ -3545,6 +3596,28 @@ mod tests {
         assert!(gone_health(&shadow, &drawn).is_empty(), "once");
     }
 
+    /// A host's load can put it before a strip its guests still hold gear from: that gear comes
+    /// back at once, and with the host still stripped it comes back with the host's.
+    #[test]
+    fn a_guests_held_strip_follows_the_world_the_host_loaded() {
+        let sent = |r: &mut Repl| {
+            let mut out = Vec::new();
+            r.pending_checks.flush(|id, e| {
+                out.push((id, e.clone()));
+                true
+            });
+            out
+        };
+        let back = Effect::Checkpoint { cell: 0, container: 0x30, code: -1, except: 0, back: true };
+        let mut before = Repl::default();
+        before.strip_in_step(1, 0x30, false);
+        assert_eq!(sent(&mut before), [(1, back.clone())]);
+        let mut after = Repl::default();
+        after.strip_in_step(1, 0x30, true);
+        assert!(sent(&mut after).is_empty(), "still stripped: with the host's");
+        assert_eq!(after.parties.give_back(0x30), [(1, back)]);
+    }
+
     /// After a Sync wipes the shadow, an actor that came back healed is told so: the guest
     /// still holds its old hurt Health.
     #[test]
@@ -4212,6 +4285,98 @@ mod tests {
         let forms = Box::leak(Box::new(forms));
         let refs = Box::leak(Box::new(fnv_sim::RefTable::default()));
         nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) }
+    }
+
+    fn checkout_world(strip: bool) -> World {
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let rt = script.rt.as_mut().unwrap();
+        rt.game.coop_guest = true;
+        let mut sim = gun_world();
+        let locker = FormId(0x30);
+        if strip {
+            rt.game.strip_containers = Some([locker].into());
+        }
+        sim.world.add_item(FormId::PLAYER_REF, FormId(GUN), 1).unwrap();
+        let taken = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_in(locker, if strip { -1 } else { 40 }, None));
+        assert_eq!(taken, 1);
+        let mut world = World::new();
+        world.insert_resource(Coop::new(String::new()));
+        world.insert_resource(nvf_play::Location { world: 0, interior: Some(1) });
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(script);
+        world.insert_resource(sim);
+        world
+    }
+
+    fn checkout_frame(world: &mut World, agreed: Option<bool>) -> i32 {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once_with(checkpoint::guest_checkout, (true, agreed)).unwrap();
+        world.resource_mut::<nvf_play::sim::SimState>().world.item_count(FormId::PLAYER_REF, FormId(GUN)).unwrap()
+    }
+
+    #[test]
+    fn a_respawn_returns_weapons_only_after_leaving_the_original_interior() {
+        let mut world = checkout_world(false);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        let here = Place::Interior(1);
+        checkpoint::respawning(&mut world.resource_mut::<Coop>().repl.held_typed, here, here);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        assert_eq!(world.resource::<Coop>().repl.held_typed[&0x30], checkpoint::Held::Indoors);
+        checkpoint::respawning(&mut world.resource_mut::<Coop>().repl.held_typed, here, Place::Interior(2));
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        world.resource_mut::<nvf_play::Location>().interior = Some(2);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 1);
+        assert!(world.resource::<Coop>().repl.held_typed.is_empty());
+    }
+
+    #[test]
+    fn a_refused_link_settles_a_strip_without_any_weapon_check() {
+        let mut world = checkout_world(true);
+        assert_eq!(checkout_frame(&mut world, None), 0);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        assert!(world.resource::<Coop>().repl.held_typed.is_empty());
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+        let g = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+        assert!(g.coop_checked.is_empty() && g.coop_skip_weapon_checks);
+    }
+
+    #[test]
+    fn opening_a_strip_locker_reaches_an_agreeing_guest_outside_the_party() {
+        use bevy::ecs::system::RunSystemOnce;
+        let locker = FormId(0x30);
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.strip_containers = Some([locker].into());
+        g.coop_checkpoint_holds.insert(locker);
+        let mut world = World::new();
+        world.insert_resource(Coop::new(String::new()));
+        world.insert_resource(script);
+        world.insert_resource(gun_world());
+        world.init_resource::<Messages<nvf_play::OpenContainer>>();
+        world.write_message(nvf_play::OpenContainer { container: locker.0 });
+        world.run_system_once(checkpoint::strip_opened).unwrap();
+        let mut script = world.resource_mut::<nvf_play::script::ScriptState>();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let mut r = Repl::default();
+        r.strip_in_step(1, locker.0, true);
+        let (container, _, _, back) = g.coop_checkpoints.pop().unwrap();
+        assert!(back);
+        let sent = r.checkpoint_returns(g, container, &[1, 2]);
+        assert_eq!(sent.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 2]);
+        assert!(sent.iter().all(|(_, effect)| matches!(effect, Effect::Checkpoint { container: 0x30, back: true, .. })));
+        assert!(r.checkpoint_returns(g, FormId(0x31), &[1, 2]).is_empty());
+        assert!(r.parties.give_back(locker.0).is_empty());
+    }
+
+    #[test]
+    fn a_saved_weapon_check_waits_for_the_join_answer_even_outdoors() {
+        let mut world = checkout_world(false);
+        world.resource_mut::<nvf_play::Location>().interior = None;
+        assert_eq!(checkout_frame(&mut world, None), 0);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
     }
 
     /// A weapon at 41 % with its mod, put away with 7 rounds, owned.

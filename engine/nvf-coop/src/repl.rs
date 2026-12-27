@@ -970,7 +970,8 @@ pub enum Effect {
     AnimReset { on: u32 },
     /// A checkpoint took the host's player's items of form type `code` (40: weapons) into
     /// `container`, all but those in form list `except` (0: none) (a Strip casino's
-    /// weapon check). Only guests that agreed to checks take part. `back` ends the party.
+    /// weapon check) or all gear (-1). Only agreeing guests take part. The party's
+    /// interior is sent on deposits, zero on returns. Only weapons require a cell match.
     Checkpoint { cell: u32, container: u32, code: i32, except: u32, back: bool },
     /// The host's verdict at a door: this guest was heard coming into interior `cell`, whose
     /// weapon check keeps its takings in `container`, while the host's player was not there nor
@@ -1870,7 +1871,7 @@ mod tests {
             Effect::Anim { on: 0xFF00_0001, group: 0x2A, flag: 0, settled: true },
             Effect::AnimReset { on: 0x0010_4C16 },
             Effect::Checkpoint { cell: 0x10, container: 0x0012_795C, code: 40, except: 0x0012_9876, back: false },
-            Effect::Checkpoint { cell: 0x10, container: 0x0012_795C, code: -1, except: 0, back: true },
+            Effect::Checkpoint { cell: 0, container: 0x0012_795C, code: -1, except: 0, back: true },
             Effect::DoorCheck { container: 0x0012_7D84, cell: 0x0010_D2D4 },
             Effect::Dismember { actor: 0x0008_D74C, data: 0x0001_3F0B, part: 1, location: 1, exploded: true, point: [26574.0, -33489.0, 7043.0], dir: [0.0, -1.0, 0.0] },
             Effect::Sync { serial: 7, done: false },
