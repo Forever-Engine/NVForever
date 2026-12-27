@@ -2782,8 +2782,8 @@ impl Session {
             // it to an item the host has discarded (#10015). A fresh handshake clears
             // the agreement, and a new Rel epoch resets the stream independently.
             // [design] A delayed answer from before reassignment may even name
-            // another slot. Only a new handshake may change a settled agreement.
-            Msg::Welcome { .. } if id.is_some() && self.host_agreement.is_some() => return,
+            // another slot. Keep the agreement during profile verification too.
+            Msg::Welcome { .. } if (id.is_some() || self.pending_welcome.is_some()) && self.host_agreement.is_some() => return,
             Msg::Welcome { agreed, .. } => self.host_agreement = Some(agreed.clone()),
             Msg::Full { .. } | Msg::Kicked { .. } => {}
             Msg::Bye { id: 0 } if *restarting => {}
@@ -2820,9 +2820,6 @@ impl Session {
             if (was_restarting || *host_lost || *id != Some(*given)) && self.verify_host_profile && agreed.has(features::JOIN_DIAG) {
                 // The old slot may now belong to another guest. Do not send its state or
                 // report HostBack while the new host's profile can still be rejected.
-                if self.pending_welcome.as_ref().is_some_and(|p| p.given == *given) {
-                    return;
-                }
                 let same_slot = id.take() == Some(*given);
                 self.pending_welcome = Some(PendingWelcome { given: *given, same_slot, requested: now, assembler: None });
                 self.hear_anew();

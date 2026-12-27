@@ -402,6 +402,8 @@ fn a_reassigned_slot_waits_for_the_profile_before_host_back_or_state() {
     assert!(g.take_events().is_empty());
     g.tick(now);
     offer_slot(&mut g, 2, now);
+    // The old slot's answer arrives while the new one still awaits its profile.
+    offer_slot(&mut g, 1, now);
     let seq = g.seq;
     g.tick(now);
     assert_eq!(g.id(), None);
