@@ -2868,24 +2868,6 @@ impl PhysState {
         })
     }
 
-    /// Whether actor `id`'s body stands inside something solid that does not move: no room
-    /// for it where its feet are ([`PhysState::npc_spot`]), and the landscape or a
-    /// reference's collision that nothing animates reaches into it there. Another actor or
-    /// the player in the way is not that, and nor is standing right against a wall. False
-    /// with no character. Changes nothing.
-    pub fn npc_inside_solid(&mut self, id: u32) -> bool {
-        let Some(feet) = self.npcs.get(&id).map(|b| b.ch.feet) else { return false };
-        if self.npc_spot(id, feet) != Err(NpcSpotRefused::NoRoom) {
-            return false;
-        }
-        let owners = self.world.queries().character_overlap(&self.npcs[&id].ch, feet);
-        owners.into_iter().any(|o| match o {
-            fnv_phys::world::Owner::Terrain { .. } => true,
-            fnv_phys::world::Owner::Ref { form_id, object, .. } => !self.world.ref_object_keyframed(form_id, object),
-            _ => false,
-        })
-    }
-
     /// Whether actor `id`'s body as drawn has room at `at`, a place on the navmesh
     /// (issue #9290; physics.md §6.8.2) [design]. False only when it is drawn larger than
     /// its character ([`npc_params`]: taller, or with a wider BBX, taken as at most

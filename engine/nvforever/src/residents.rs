@@ -305,53 +305,6 @@ fn skip_spot(phys: &mut PhysState, nav: &NavGraph, f: &fnv_nav::Follower, id: u3
     Err(refused)
 }
 
-/// The rings searched for a place beside the solid thing an actor stands inside: every
-/// [`WAY_OUT_RING`] out to [`SKIP_AHEAD`], in [`WAY_OUT_DIRECTIONS`] directions, game units
-/// [design, #10131: about a body's radius apart, as far as a stuck actor is moved on along
-/// its path].
-const WAY_OUT_RING: f32 = 20.0;
-const WAY_OUT_DIRECTIONS: usize = 16;
-
-/// The way over the navmesh to that place is at most this many times the straight line,
-/// and [`WAY_OUT_RING`] more [design: not the far side of a wall, which the navmesh goes
-/// round].
-const WAY_OUT_ROUND: f32 = 1.5;
-
-/// The nearest place beside what actor `id` stands inside, and the path of `walker`'s trip
-/// from there: on the navmesh at the actor's level, with room for its body, near its feet
-/// over the navmesh too, and with a way on to where it was going. `None` for an actor not
-/// inside anything solid ([`PhysState::npc_inside_solid`]) and when there is no such
-/// place. The places ahead on its path ([`skip_spot`]) do not help an actor whose walk is
-/// short or leads on through the same thing (#10131). Changes nothing.
-fn way_out(phys: &mut PhysState, nav: &NavGraph, walker: &Walker, id: u32, feet: [f32; 3]) -> Option<([f32; 3], fnv_nav::Path)> {
-    let trip = walker.trip.as_ref()?;
-    if !phys.npc_inside_solid(id) {
-        return None;
-    }
-    let here = |pos| fnv_nav::Place { space: walker.space, pos };
-    // The navmesh's height where it stands: its body may be as far under that as a new body
-    // is put (`PhysState::add_npc`), farther than the navmesh is looked for elsewhere.
-    let from = match nav.locate(walker.space, feet, nvf_play::phys::NPC_SNAP_DOWN) {
-        Some(t) => [feet[0], feet[1], nav.height_on(t, feet[0], feet[1])],
-        None => feet,
-    };
-    let rings = (SKIP_AHEAD / WAY_OUT_RING) as usize;
-    for (ring, turn) in (1..=rings).flat_map(|r| (0..WAY_OUT_DIRECTIONS).map(move |t| (r, t))) {
-        let (r, a) = (ring as f32 * WAY_OUT_RING, turn as f32 * std::f32::consts::TAU / WAY_OUT_DIRECTIONS as f32);
-        let (x, y) = (feet[0] + r * a.cos(), feet[1] + r * a.sin());
-        let Some(t) = nav.locate(walker.space, [x, y, from[2]], fnv_nav::path::LEVEL_GAP) else { continue };
-        let Ok(spot) = phys.npc_spot(id, [x, y, nav.height_on(t, x, y)]) else { continue };
-        let near = nav.find_path(here(from), here(spot), &trip.params).is_ok_and(|p| p.start_snap + p.length + p.goal_snap <= WAY_OUT_ROUND * r + WAY_OUT_RING);
-        if !near {
-            continue;
-        }
-        if let Ok(on) = nav.find_path(here(spot), trip.to, &trip.params) {
-            return Some((spot, on));
-        }
-    }
-    None
-}
-
 /// Around the places on a stuck actor's path that had no room for its body: each is
 /// avoided within this radius, game units [design: a navmesh triangle's centre a little
 /// over a stride off the path still counts, so a wide triangle under a low roof (the floor
@@ -1083,26 +1036,6 @@ impl Mover for PhysMover<'_> {
                     // Nowhere to put it: it stays as it is, body, feet and place on the
                     // path, and tries again after a second, for a while.
                     Err(why) => {
-                        // Standing inside something solid: out beside it, not only on
-                        // along the path.
-                        if let Some((to, path)) = way_out(phys, nav, walker, id, feet) {
-                            info!(
-                                "actor {id:08X} stuck at ({:.0}, {:.0}, {:.0}) inside something solid: put beside it at ({:.0}, {:.0}, {:.0})",
-                                feet[0], feet[1], feet[2], to[0], to[1], to[2]
-                            );
-                            self.stats[2] += 1;
-                            self.refusals.forget(id);
-                            let mut on = fnv_nav::Follower::new(path);
-                            on.goal_radius = f.goal_radius;
-                            walker.travelled += (to[0] - feet[0]).hypot(to[1] - feet[1]);
-                            walker.feet = to;
-                            walker.turning = false;
-                            walker.tri = fnv_nav::graph::NONE;
-                            walker.follower = Some(on);
-                            phys.place_npc(id, to);
-                            self.unstuck.insert(id, unstuck(walker.moving_speed()));
-                            return Some(WalkEvent::Moved);
-                        }
                         let rounds = self.refusals.note(id, self.now);
                         if rounds == 1 {
                             info!(
