@@ -64,6 +64,9 @@ struct Names;
 
 impl Env for Names {
     fn form(&self, editor_id: &str) -> Option<FormInfo> {
+        if editor_id.eq_ignore_ascii_case("TGear") {
+            return Some(FormInfo { form: 0x350, sig: *b"MISC" });
+        }
         NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(editor_id)).map(|(_, f)| FormInfo { form: *f, sig: *b"REFR" })
     }
     fn info(&self, form: u32) -> Option<FormInfo> {
@@ -142,6 +145,7 @@ fn plugin(table: &FunctionTable, panel: &str) -> Vec<u8> {
     let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &placed));
     [
         tes4(),
+        top(b"MISC", &record(b"MISC", 0, 0x350, &[sub(b"EDID", z("TGear"))])),
         top(b"NPC_", &[record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]), base(b"NPC_", GIVER, "TGiver", GIVER_SCRIPT)].concat()),
         top(b"SCPT", &scpt),
         top(b"ACTI", &[base(b"ACTI", TWIN, "TTwin", PANEL_SCRIPT), base(b"ACTI", SWITCH, "TSwitch", SWITCH_SCRIPT), base(b"ACTI", READER, "TReader", READER_SCRIPT)].concat()),
@@ -374,6 +378,17 @@ fn a_delayed_talk_does_not_authorize_a_world_inventory_wipe() {
     assert_eq!(use_it(&f, &mut g, PANEL_REF, PANEL_SCRIPT), 1.0);
     assert!(!g.guest_own_refs.contains_key(&FormId(PANEL_REF)));
     assert!(fixture().data.script(FormId(PANEL_SCRIPT)).unwrap().game_mode_activates_itself());
+}
+
+#[test]
+fn a_panel_that_drops_player_gear_gets_no_local_run() {
+    let src = PANEL_SRC.replace("begin GameMode", "begin GameMode\n  player.Drop TGear 1");
+    let f = with_panel(&src);
+    let mut g = game(&f, true);
+    g.world_logic_off = true;
+    g.coop_host_story = hosts(&f, &[(PANEL_REF, PANEL_SCRIPT, "unlocked", 1.0)]);
+    assert_eq!(use_it(&f, &mut g, PANEL_REF, PANEL_SCRIPT), 1.0);
+    assert!(!g.guest_own_refs.contains_key(&FormId(PANEL_REF)));
 }
 
 #[test]

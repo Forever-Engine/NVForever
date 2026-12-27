@@ -226,8 +226,8 @@ impl Compiled {
         self.program.walk_event(crate::game::event::GAME_MODE, &mut |st| {
             if let Stmt::Call { call } = st {
                 // The local grant runs every frame block, including unrelated branches.
-                // RemoveItem, RemoveAllItems and RemoveAllTypedItems can spend guest gear.
-                debits |= matches!(call.opcode, 0x1052 | 0x10AD | 0x1249)
+                // Drop, RemoveItem, RemoveAllItems and RemoveAllTypedItems can spend guest gear.
+                debits |= matches!(call.opcode, 0x1052 | 0x1057 | 0x10AD | 0x1249)
                     && call.on.is_some_and(|r| match self.unit.slot(r) {
                         Some(RefSlot::Form(id)) => id == player,
                         // [design] A local can hold the player when the frame runs.
