@@ -159,6 +159,20 @@ pub struct Triggers {
     /// OnTriggerLeave runs so far (test aid, the counterpart of [`Triggers::entered`]).
     #[cfg(test)]
     left: u64,
+    /// Buffers reused by [`update`] each frame (taken out of this struct while it runs).
+    scratch: TriggerScratch,
+}
+
+/// Buffers [`update`] fills each frame, kept between frames so the trigger search does
+/// not allocate its candidate, shape and actor lists again.
+#[derive(Default)]
+struct TriggerScratch {
+    candidates: Vec<FormId>,
+    hit_candidates: Vec<FormId>,
+    shapes: Vec<(FormId, TriggerShape)>,
+    ids: BTreeSet<FormId>,
+    here: Vec<FormId>,
+    who: Vec<(FormId, Capsule)>,
 }
 
 /// Cached Projectile Zone (`XTRI 23`) lookup state for a scripted non-actor reference (#3662).
@@ -333,29 +347,32 @@ pub fn model_shapes(objects: &[fnv_collide::CollisionObject], pos: [f32; 3], rot
         .collect()
 }
 
-/// The actors that can fire triggers now, with their capsules: the player (its physics
-/// capsule, `player`) and the present, living NPCs and creatures of the loaded cells.
-fn actors(rt: &mut Runtime, phys: &PhysState, player: Capsule) -> Vec<(FormId, Capsule)> {
+/// Fill `scratch.who` with the actors that can fire triggers now and their capsules: the
+/// player (its physics capsule, `player`) and the present, living NPCs and creatures of
+/// the loaded cells, then the other players' actors of a co-op host
+/// ([`coop_players_into`]).
+fn actors_into(rt: &mut Runtime, phys: &PhysState, player: Capsule, scratch: &mut TriggerScratch) {
+    scratch.who.clear();
+    scratch.ids.clear();
+    scratch.here.clear();
     let placed = rt.game.world.placed;
-    let mut ids: BTreeSet<FormId> = BTreeSet::new();
     for c in &rt.game.loaded_cells {
         let list = rt.triggers.actors_by_cell.entry(*c).or_insert_with(|| {
             placed.by_cell.get(c).map_or_else(Vec::new, |v| v.iter().copied().filter(|r| placed.get(*r).is_some_and(|p| is_actor(&p.sig))).collect())
         });
-        ids.extend(list.iter().copied());
+        scratch.ids.extend(list.iter().copied());
     }
     let g = &rt.game;
     // Actors standing in these cells now who were placed elsewhere: walked in, or moved in
     // by a script, whether or not they have a script of their own (`Game::moved` lists only
     // those that do: #9861).
-    let mut here = Vec::new();
     for &c in &g.loaded_cells {
-        g.world.changed_in_cell(c, &mut here);
+        g.world.changed_in_cell(c, &mut scratch.here);
     }
-    ids.extend(here.into_iter().filter(|r| placed.get(*r).is_some_and(|p| is_actor(&p.sig))));
+    scratch.ids.extend(scratch.here.iter().copied().filter(|r| placed.get(*r).is_some_and(|p| is_actor(&p.sig))));
     let npc = CharacterParams::default();
-    let mut out = vec![(FormId::PLAYER_REF, player)];
-    for r in ids {
+    scratch.who.push((FormId::PLAYER_REF, player));
+    for &r in &scratch.ids {
         if !g.present(r) || g.extra.get(&r).is_some_and(|e| e.dead) || !g.cell_of(r).is_some_and(|c| g.loaded_cells.contains(&c)) {
             continue;
         }
@@ -364,10 +381,9 @@ fn actors(rt: &mut Runtime, phys: &PhysState, player: Capsule) -> Vec<(FormId, C
         // position. Sized by its scale now, SetScale's included (#1091).
         let feet = phys.npcs.get(&r.0).map(|b| b.ch.feet).unwrap_or_else(|| g.world.peek(r).map_or(p.pos, |s| s.pos));
         let k = (fnv_game::functions::scale_of(g, r) as f32).max(0.0);
-        out.push((r, Capsule { feet, radius: npc.radius * k, height: npc.height * k }));
+        scratch.who.push((r, Capsule { feet, radius: npc.radius * k, height: npc.height * k }));
     }
-    out.extend(coop_players(rt));
-    out
+    coop_players_into(rt, &mut scratch.who);
 }
 
 /// Whether another player's actor can walk into a trigger now: present, living and in the
@@ -398,21 +414,19 @@ fn kept_by_stand_ins(g: &fnv_game::Game, before: &BTreeSet<(FormId, FormId)>) ->
     before.iter().copied().filter(|&(t, a)| g.is_coop_actor(a) && !stand_in_counts(g, a) && g.present(t) && same_space(g, t, a)).collect()
 }
 
-/// The other players' actors of a co-op host's world with their capsules, those that count
-/// ([`stand_in_counts`]). They set off only the triggers `fnv_game::Game::trigger_admits`
-/// lets them.
-fn coop_players(rt: &Runtime) -> Vec<(FormId, Capsule)> {
+/// Push the other players' actors of a co-op host's world with their capsules, those that
+/// count ([`stand_in_counts`]). They set off only the triggers
+/// `fnv_game::Game::trigger_admits` lets them.
+fn coop_players_into(rt: &Runtime, out: &mut Vec<(FormId, Capsule)>) {
     let g = &rt.game;
     let npc = CharacterParams::default();
-    g.coop_actors
-        .keys()
-        .copied()
-        .filter(|&r| stand_in_counts(g, r))
-        .filter_map(|r| {
-            let feet = g.world.peek(r)?.pos;
-            Some((r, Capsule { feet, radius: npc.radius, height: npc.height }))
-        })
-        .collect()
+    for &r in g.coop_actors.keys() {
+        if !stand_in_counts(g, r) {
+            continue;
+        }
+        let Some(p) = g.world.peek(r) else { continue };
+        out.push((r, Capsule { feet: p.pos, radius: npc.radius, height: npc.height }));
+    }
 }
 
 /// Decode a reference's Projectile Zone primitive (`XPRM` with `XTRI == PROJECTILE_ZONE`
@@ -584,28 +598,30 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
     rt.game.player.live_capsule = player.map(|c| [c.radius, c.height]);
     let guest = rt.triggers.held_for_guest(rt.game.coop_guest, joining);
     let data = rt.game.data;
-    let mut candidates: Vec<FormId> = Vec::new();
-    let mut hit_candidates: Vec<FormId> = Vec::new();
+    let mut scratch = std::mem::take(&mut rt.triggers.scratch);
+    scratch.candidates.clear();
+    scratch.hit_candidates.clear();
+    scratch.shapes.clear();
+    scratch.who.clear();
     for c in &rt.game.loaded_cells {
         for &r in data.scripted_by_cell.get(c).map_or(&[][..], |v| v.as_slice()) {
             let Some(placed) = rt.game.world.placed.get(r) else { continue };
             let Some(script) = data.script_of_base(placed.base) else { continue };
             let has = *rt.triggers.has_blocks.entry(script).or_insert_with(|| data.script(script).is_some_and(|u| TRIGGER_BLOCKS.iter().any(|&b| u.has_block(b))));
             if has {
-                candidates.push(r);
+                scratch.candidates.push(r);
             }
             // Only non-actor references (`REFR`) can carry `XPRM` primitives; skip
             // `ACHR`/`ACRE` up front so moving scripted actors are never probed (#3662).
             if !is_actor(&placed.sig) {
                 let has_hit = *rt.triggers.has_hit_blocks.entry(script).or_insert_with(|| data.script(script).is_some_and(|u| HIT_BLOCKS.iter().any(|&b| u.has_block(b))));
                 if has_hit {
-                    hit_candidates.push(r);
+                    scratch.hit_candidates.push(r);
                 }
             }
         }
     }
-    let mut shapes = Vec::new();
-    for r in candidates {
+    for &r in &scratch.candidates {
         if !rt.game.present(r) {
             continue;
         }
@@ -661,10 +677,10 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
                 }
             }
         }
-        shapes.extend(rt.triggers.shapes[&r].2.iter().map(|s| (r, *s)));
+        scratch.shapes.extend(rt.triggers.shapes[&r].2.iter().map(|s| (r, *s)));
     }
     rt.triggers.prune_unloaded_projectile_zones(&rt.game);
-    for r in hit_candidates {
+    for &r in &scratch.hit_candidates {
         if !rt.game.present(r) {
             continue;
         }
@@ -696,15 +712,22 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
             }
         }
     }
-    let Some(player) = player else { return };
+    let Some(player) = player else {
+        rt.triggers.scratch = scratch;
+        return;
+    };
     let mut now = BTreeSet::new();
-    if !shapes.is_empty() {
+    if !scratch.shapes.is_empty() {
         // A co-op guest's game: only its own player, in the traps' volumes (above).
-        let who = if guest { vec![(FormId::PLAYER_REF, player)] } else { actors(rt, phys, player) };
-        for (a, cap) in who {
-            for (t, s) in &shapes {
-                if s.touches(&cap) && rt.game.trigger_admits(*t, a, rt.triggers.from_model.contains(t)) && (!rt.game.is_coop_actor(a) || same_space(&rt.game, *t, a)) {
-                    now.insert((*t, a));
+        if guest {
+            scratch.who.push((FormId::PLAYER_REF, player));
+        } else {
+            actors_into(rt, phys, player, &mut scratch);
+        }
+        for &(a, cap) in &scratch.who {
+            for &(t, s) in &scratch.shapes {
+                if s.touches(&cap) && rt.game.trigger_admits(t, a, rt.triggers.from_model.contains(&t)) && (!rt.game.is_coop_actor(a) || same_space(&rt.game, t, a)) {
+                    now.insert((t, a));
                 }
             }
         }
@@ -853,6 +876,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
             );
         }
     }
+    rt.triggers.scratch = scratch;
 }
 
 /// The (trigger, actor) pairs inside, kept with the save (module notes, #7353).
@@ -1350,8 +1374,9 @@ mod tests {
                     if disabled {
                         rt.game.world.set_enabled(NO_SCRIPT_REF, false).unwrap();
                     }
-                    let listed = actors(rt, &phys, far);
-                    assert_eq!(listed.iter().filter(|(a, _)| *a == NPC_REF).count(), 1, "placed there and with a state there: once");
+                    let mut scratch = TriggerScratch::default();
+                    actors_into(rt, &phys, far, &mut scratch);
+                    assert_eq!(scratch.who.iter().filter(|(a, _)| *a == NPC_REF).count(), 1, "placed there and with a state there: once");
                 });
                 let before = rt.triggers.entered;
                 for _ in 0..3 {
@@ -1364,14 +1389,18 @@ mod tests {
 
         /// A co-op guest's stand-in counts for a trigger only while living: a downed one
         /// (`extra.dead`) lying inside a perk trigger does not set it off on the host, as
-        /// `actors` skips any dead actor.
+        /// `actors_into` skips any dead actor.
         #[test]
         fn a_downed_coop_stand_in_does_not_set_off_triggers() {
             let (mut state, mut sim, _play, _phys) = build_harness();
             let rt = state.rt.as_mut().unwrap();
             with_world(rt, &mut sim, |rt| {
                 rt.game.coop_actors.insert(NPC_REF, "Guest".into());
-                let ids = |rt: &Runtime| coop_players(rt).into_iter().map(|(r, _)| r).collect::<Vec<_>>();
+                let ids = |rt: &Runtime| {
+                    let mut scratch = TriggerScratch::default();
+                    coop_players_into(rt, &mut scratch.who);
+                    scratch.who.into_iter().map(|(r, _)| r).collect::<Vec<_>>()
+                };
                 assert_eq!(ids(rt), vec![NPC_REF], "a living stand-in in a loaded cell counts");
                 rt.game.extra.entry(NPC_REF).or_default().dead = true;
                 assert!(ids(rt).is_empty(), "a downed stand-in does not");
