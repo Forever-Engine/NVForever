@@ -5,11 +5,17 @@ each guest gets of it. No form numbers are listed here: the checks are found in 
 order's scripts at run time (`fnv_game::coop::weapon_checks_of`), by the call that puts the
 player's items of a form type into a container (`RemoveAllTypedItems`).
 
-- Only type 40 starts a party. A guest's local script can check several types.
+- Only type 40 starts a weapon party. A guest's local script can check several types.
   Without agreement this build skips these hand-overs [observed: `is_typed_weapon_check`,
   `weapon_checks_of` and `Game::coop_check_in` in crates/fnv-game/src/coop.rs].
 - Each guest gets its own weapons back on going outdoors after being inside. The
   host leaving does not arm a guest still inside [design].
+- [design] A respawn to a different place ends existing weapon checks once the
+  guest leaves the original interior. A same-place revive keeps them. Two interiors
+  of one venue count as different places. Story lockers stay separate.
+- [design] A local weapon deposit skips a previous weapon check, even an empty
+  one. Other types can go first in a local check. Restored holds have no type
+  history and count as checked until checkout.
 - [design] Checkout closes the hold even if the inventory rejects a stack. Save
   rejected stacks with their extra data separately and retry once on load.
   They cannot block a fresh check. Log returns only when items move. Quest items
@@ -28,7 +34,7 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   comes in later, the host's player still inside and disarmed, hands over at the door on the
   host's verdict. With the host's player inside and not checked (not asked yet, or it has its
   own back), a guest coming in keeps its own until the host answers [design].
-- A guest behind a loading screen is in no place for these checks, and a party hand-over that
+- A guest behind a loading screen is in no place for these checks, and a party weapon check that
   reaches a guest already outdoors takes nothing [design].
 - A check or give-back a guest's full stream refuses goes again before any later one to that
   guest; a guest that left or started its game again is checked anew [design].
@@ -44,6 +50,14 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   separate strip stays under its story's rules [design].
 
 ## Whole-inventory strips and saves
+
+- [design] The named bunker locker is a strip even if a changed script hides
+  its destination from the scan. Returning another locker in that plugin
+  preserves the receipts for gear still held, so spent ammunition stays spent.
+- [design] Full recovery removes both a loaned collar and a later granted
+  collar before returning personal items. The scripted exit settles them separately.
+- [design] Only a successful live reward marks a stage as received. The marker
+  covers the entire stage, so a disconnect between items can still cost a later item.
 
 - [observed: DeadMoney.esm SCPT 0x0100C59E, FalloutNV.esm SCPT 0x0015E57A and INFO 0x000E2849,
   fnvtool script decompile, 2026-12-24] Dead Money's bunker and Hidden Valley use
@@ -122,8 +136,9 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   Ramos's locked door, remains independent of 5189. This build also skips local strip
   transfers and leaves the host's locker contents alone. An older guest still runs
   its own local scripts under its own rules.
-- [design] An accepted link without checks returns only weapon holds. Existing story
-  holds survive that decision. A handoff or unanswered carried join forces no return.
+- [design] A confirmed refusal settles holds as on leave, including story gear
+  even without a casino hold. The shared Dead Money exception below still applies.
+  A handoff or unanswered carried join forces no return.
   A failed join uses the solo rule after claim replay.
 - [design, owner 2026-12-09] On a real leave, before autosave, return every hold except
   Dead Money's own strip when the character claimed NVDLC01MQ01 stage 5 and has not

@@ -572,6 +572,9 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
             if code == -1 && (g.coop_skip_weapon_checks || g.is_strip_container(container)) {
                 return none();
             }
+            if crate::coop::is_typed_weapon_check(code) && g.coop_checked.contains_key(&container) && !g.coop_nonweapon_only.contains(&container) {
+                return none();
+            }
             g.coop_check_in(container, code, except_list);
             return none();
         }
@@ -885,6 +888,50 @@ mod add_item_to_leveled_list_tests {
     const ITEM_B: u32 = 0x802;
     const LIST_ID: u32 = 0x810;
 
+    #[test]
+    fn a_local_weapon_check_cannot_take_more_after_a_party_check() {
+        use fnv_script::vm::ArgValue;
+        let f = fixture();
+        let mut g = game(&f);
+        g.coop_guest = true;
+        let me = FormId::PLAYER_REF;
+        let locker = FormId(0x915);
+        let weapon = FormId(0x916);
+        let exempt = FormId(0x917);
+        g.form_lists.insert(exempt, vec![weapon]);
+        g.world.add_item(me, weapon, 1).unwrap();
+        assert_eq!(g.coop_check_in(locker, 40, Some(exempt)), 0);
+        assert!(g.coop_checked[&locker].is_empty());
+        let ctx = Ctx { unit: "test".into(), opcode: 0, on: Some(me), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+        let num = |v| ArgValue::Value(Value::Num(v));
+        let args = [ArgValue::Value(Value::Ref(locker.0)), num(0.0), num(1.0), num(40.0)];
+        remove_all_typed_items(&mut g, &ctx, &Args(&args)).unwrap();
+        assert_eq!(g.world.item_count(me, weapon).unwrap(), 1);
+        assert_eq!(g.coop_check_out(locker), 0);
+        // A different type can lead the next local check without blocking weapons.
+        g.world.add_item(me, FormId(ITEM_A), 2).unwrap();
+        let misc = [ArgValue::Value(Value::Ref(locker.0)), num(0.0), num(1.0), num(31.0)];
+        remove_all_typed_items(&mut g, &ctx, &Args(&misc)).unwrap();
+        remove_all_typed_items(&mut g, &ctx, &Args(&args)).unwrap();
+        assert_eq!(g.world.item_count(me, weapon).unwrap(), 0);
+        assert_eq!(g.coop_check_out(locker), 3);
+    }
+
+    #[test]
+    fn no_type_on_a_link_without_weapon_checks_keeps_everything() {
+        use fnv_script::vm::ArgValue;
+        let f = fixture();
+        let mut g = game(&f);
+        g.coop_guest = true;
+        g.coop_skip_weapon_checks = true;
+        let ctx = Ctx { unit: "test".into(), opcode: 0, on: Some(FormId::PLAYER_REF), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+        let args = [ArgValue::Value(Value::Ref(0x915))];
+        g.world.add_item(FormId::PLAYER_REF, FormId(ITEM_A), 3).unwrap();
+        remove_all_typed_items(&mut g, &ctx, &Args(&args)).unwrap();
+        assert!(g.coop_checked.is_empty());
+        assert_eq!(g.world.item_count(FormId::PLAYER_REF, FormId(ITEM_A)).unwrap(), 3);
+    }
+
     struct Fixture {
         data: GameData,
         forms: FormStore,
@@ -904,7 +951,8 @@ mod add_item_to_leveled_list_tests {
         let lvlo = [1u16.to_le_bytes().to_vec(), vec![0; 2], ITEM_A.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), vec![0; 2]].concat();
         let lvli = record(b"LVLI", 0, LIST_ID, &[sub(b"EDID", z("OwnedLootList")), sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0]), sub(b"LVLO", lvlo)]);
         let player = record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))]);
-        let bytes = [tes4(), top(b"NPC_", &player), top(b"MISC", &misc), top(b"LVLI", &lvli)].concat();
+        let weapon = record(b"WEAP", 0, 0x916, &[sub(b"EDID", z("TestWeapon")), sub(b"DATA", vec![0; 15])]);
+        let bytes = [tes4(), top(b"NPC_", &player), top(b"MISC", &misc), top(b"LVLI", &lvli), top(b"WEAP", &weapon)].concat();
         let plugins = [Plugin::parse(&bytes, "OwnedLvli.esm".into()).unwrap()];
         let lo = LoadOrder::new(&plugins).unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");

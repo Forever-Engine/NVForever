@@ -565,7 +565,7 @@ fn a_dead_money_claim_cannot_keep_a_hidden_valley_strip() {
 }
 
 #[test]
-fn losing_weapon_checks_returns_only_the_casino_hold_until_the_guest_leaves() {
+fn refusal_returns_the_casino_and_unshared_bunker_holds_together() {
     let Some(dir) = data_dir() else { return };
     let l = load(&dir);
     let mut g = game(&l);
@@ -581,13 +581,10 @@ fn losing_weapon_checks_returns_only_the_casino_hold_until_the_guest_leaves() {
     g.coop_checkpoint_gear.entry(DM_CHECKPOINT).or_default().push((collar, 1));
     g.coop_skip_weapon_checks = true;
     assert_eq!(held(&mut g, pistol), 0);
-    for c in g.coop_weapon_holds() {
-        g.coop_check_out(c);
-    }
-    assert_eq!(held(&mut g, pistol), 1);
+    assert_eq!(g.coop_weapon_holds(), [casino]);
     assert_eq!(held(&mut g, collar), 1);
     assert_eq!(g.coop_dead_money_hold(), Some(DM_CHECKPOINT));
-    g.coop_check_out_on_leave();
+    assert_eq!(g.coop_check_out_on_leave(), (2, false));
     assert_eq!(held(&mut g, pistol), 2);
     assert_eq!(held(&mut g, collar), 0);
     assert_eq!(g.coop_check_out_all(), 0);

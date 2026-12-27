@@ -893,7 +893,7 @@ impl Plugin for CoopPlugin {
                         games::sync_lobby_settings,
                         // A guest's weapon holds and casino door checks (`checkpoint`): they
                         // settle on their own when the link goes, so they run always too.
-                        checkpoint::guest_checkout,
+                        checkpoint::agreement.pipe(checkpoint::guest_checkout),
                         checkpoint::guest_door,
                     )
                         .chain(),
@@ -6124,6 +6124,7 @@ fn downed_body(
         if respawn_taken(just_downed, pressed) {
             g.resurrect(FormId::PLAYER_REF, false);
             if let Some((name, q)) = target {
+                checkpoint::respawning(&mut coop.repl.held_typed, here, q.place);
                 let (world, interior) = match q.place {
                     Place::Interior(c) => (None, Some(c)),
                     Place::Exterior(w) => (Some(w), None),

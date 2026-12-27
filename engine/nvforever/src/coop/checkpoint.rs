@@ -105,6 +105,17 @@ pub(super) enum Held {
     Indoors,
     /// Handed over outdoors, not in since: the host's give-back returns it.
     Outdoors,
+    /// A respawn was requested. Wait until travel actually leaves this interior.
+    Respawning(u32),
+}
+
+pub(super) fn respawning(held: &mut BTreeMap<u32, Held>, here: Place, target: Place) {
+    let Place::Interior(from) = here else { return };
+    if target != here {
+        for state in held.values_mut() {
+            *state = Held::Respawning(from);
+        }
+    }
 }
 
 /// [design] Whole-gear deposits are negotiated alongside typed checks.
@@ -263,7 +274,7 @@ pub(super) fn adopt(held: &mut BTreeMap<u32, Held>, checked: &[u32]) {
 pub(super) fn host_back_returns(held: Option<Held>, indoors: bool) -> bool {
     match held {
         None => true,
-        Some(Held::Indoors) => false,
+        Some(Held::Indoors | Held::Respawning(_)) => false,
         Some(Held::Fresh | Held::Outdoors) => !indoors,
     }
 }
@@ -271,7 +282,7 @@ pub(super) fn host_back_returns(held: Option<Held>, indoors: bool) -> bool {
 /// What comes back to this player this frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Back {
-    /// Weapon checks ended. Return every weapon hold, even indoors.
+    /// Checks ended. Settle all holds under the leave rule.
     All,
     /// A guest: the containers whose door out this is.
     Doors(Vec<u32>),
@@ -449,9 +460,9 @@ pub(super) fn skip_host_part(held: bool, from_host: bool) -> bool {
     held && !from_host
 }
 
-/// Without weapon holds or door tracking, only a stale host verdict needs clearing.
-pub(super) fn nothing_held(keep: bool, weapon_holds: usize, held_typed: usize, host_held: usize) -> bool {
-    weapon_holds == 0 && held_typed == 0 && (keep || host_held == 0)
+/// Refusal must settle story holds even when the weapon list is empty.
+pub(super) fn nothing_held(keep: bool, weapon_holds: usize, held_typed: usize) -> bool {
+    keep && weapon_holds == 0 && held_typed == 0
 }
 
 /// A checkout may close an empty hold or defer every stack until a later load.
@@ -538,6 +549,11 @@ fn strip_stays(kept: &mut bool, held: bool, rule: bool) -> bool {
     *kept
 }
 
+/// Sample the link once. No reply yet is distinct from a refused feature.
+pub(super) fn agreement(coop: Res<Coop>) -> (bool, Option<bool>) {
+    (coop.is_guest(), coop.link.as_ref().and_then(|link| link.guest_weapon_checks()))
+}
+
 /// A guest: the weapons its game handed over at a casino's container come back at the door
 /// out, when its game is outdoors again after being in (a member who leaves before the host
 /// does); all of them when this player left a host's game ([`not_guest_back`]).
@@ -545,16 +561,16 @@ fn strip_stays(kept: &mut bool, held: bool, rule: bool) -> bool {
 /// ([`nvf_play::save::PendingEngine`]): the strip rule reads the claimed stages that load
 /// replays.
 pub(super) fn guest_checkout(
+    In((is_guest, agreed)): In<(bool, Option<bool>)>,
     mut coop: ResMut<Coop>,
     loc: Option<Res<Location>>,
     mut script: Option<ResMut<ScriptState>>,
     sim: Option<ResMut<nvf_play::sim::SimState>>,
-    (solo, loading): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<nvf_play::save::PendingEngine>>),
-    time: Res<Time>,
+    (solo, loading, time): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<nvf_play::save::PendingEngine>>, Res<Time>),
     (mut over_since, mut strip_kept): (Local<Option<f32>>, Local<bool>),
 ) {
     let (Some(loc), Some(rt), Some(mut sim)) = (loc, script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
-    if !coop.is_guest() {
+    if !is_guest {
         rt.game.coop_skip_weapon_checks = false;
         // A load still being put back: its claimed stages are not replayed into this world
         // yet (`nvf_play::save::replay_claims`, run as the engine part lands), so a guest's
@@ -597,7 +613,12 @@ pub(super) fn guest_checkout(
     *strip_kept = false;
     // Dead Money's strip the host's way out can no longer return (module notes). Only in the
     // host's world, the load over and the host heard.
-    let in_hosts_game = solo.as_deref().is_some_and(|s| s.0.is_some()) && loading.is_none() && !coop.host_lost;
+    rt.game.coop_skip_weapon_checks = agreed != Some(true);
+    if loading.is_some() || coop.handed_off || agreed.is_none() {
+        *over_since = None;
+        return;
+    }
+    let in_hosts_game = agreed == Some(true) && solo.as_deref().is_some_and(|s| s.0.is_some()) && !coop.host_lost;
     let host_at = coop.host_place.filter(|_| in_hosts_game).map(|(Place::Interior(at) | Place::Exterior(at), _)| FormId(at));
     let run = &coop.story.host_run;
     let over = host_at.and_then(|at| rt.game.coop_strip_over(at, run.all_heard(), |quest| run.heard(quest)));
@@ -605,29 +626,27 @@ pub(super) fn guest_checkout(
         let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out_at_way_out(container));
         log_return(n, || info!("co-op: the host has no strip in force: the checkpoint {container} gives this player's own back: {n} item(s)"));
     }
-    let agreed = coop.link.as_ref().and_then(|link| link.guest_weapon_checks());
-    rt.game.coop_skip_weapon_checks = agreed != Some(true);
     let keep = keep_checks(true, agreed);
     // Only weapon holds: Dead Money's strip containers give their own back (their story's).
     let checked: Vec<u32> = rt.game.coop_weapon_holds().into_iter().map(|c| c.0).collect();
-    if nothing_held(keep, checked.len(), coop.repl.held_typed.len(), coop.repl.host_held.len()) {
+    if nothing_held(keep, checked.len(), coop.repl.held_typed.len()) {
         return;
     }
     match back_due(&mut coop.repl.held_typed, keep, &checked, loc.interior.is_some()) {
-        Back::All => {
-            coop.repl.host_held.clear();
-            // A downgrade is still a live guest session. Leave story strips and gear alone.
-            for container in checked {
-                let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out(FormId(container)));
-                log_return(n, || info!("co-op: weapon checks ended: {} gives its own back: {n} item(s)", FormId(container)));
-            }
-        }
-        // Outdoors again after being in with a hand-over: the door out.
-        Back::Doors(out) => {
+        Back::All => check_out_on_leave(&mut coop, rt, &mut sim),
+        Back::Doors(mut out) => {
+            // A cross-interior respawn bypasses the usual outdoor frame.
+            coop.repl.held_typed.retain(|&id, state| {
+                if matches!(*state, Held::Respawning(from) if loc.interior != Some(from)) {
+                    out.push(id);
+                    return false;
+                }
+                true
+            });
             for container in out {
                 coop.repl.host_held.remove(&container);
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out(FormId(container)));
-                log_return(n, || info!("co-op: this player is outdoors again: the checkpoint {} gives its own back: {n} item(s)", FormId(container)));
+                log_return(n, || info!("co-op: this player left the checkpoint: {} gives its own back: {n} item(s)", FormId(container)));
             }
         }
     }
@@ -833,18 +852,11 @@ mod tests {
     }
 
     #[test]
-    fn a_player_that_is_no_guest_with_nothing_held_has_nothing_to_do_each_frame() {
-        // A host or solo game: no weapon hold, nothing kept: quiet (no log line per frame).
-        assert!(nothing_held(false, 0, 0, 0));
-        // Dead Money's strip alone is no weapon hold (the caller counts weapon holds only).
-        assert!(nothing_held(false, 0, 0, 0));
-        // A verdict of the host's still kept by a game that is no guest: dropped once.
-        assert!(!nothing_held(false, 0, 0, 1));
-        assert!(!nothing_held(false, 0, 1, 0));
-        assert!(!nothing_held(false, 1, 0, 0));
-        // A guest keeps its own bookkeeping across frames: its host verdicts alone are no work.
-        assert!(nothing_held(true, 0, 0, 3));
-        assert!(!nothing_held(true, 1, 0, 0));
+    fn refusal_checks_for_a_story_hold_even_without_weapons() {
+        assert!(!nothing_held(false, 0, 0));
+        assert!(nothing_held(true, 0, 0));
+        assert!(!nothing_held(true, 1, 0));
+        assert!(!nothing_held(true, 0, 1));
     }
 
     #[test]
