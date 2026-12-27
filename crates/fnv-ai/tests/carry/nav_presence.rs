@@ -87,6 +87,41 @@ fn an_obstacle_overhead_turns_only_a_large_creature_round() {
     }
 }
 
+/// #9535: a package's place that an obstacle closes in: the actor goes to the open ground
+/// nearest it and stands there, its package not done; when the obstacle goes, standing or
+/// still on the way, it goes on to the place itself.
+#[test]
+fn an_actor_stops_short_of_a_place_an_obstacle_closes_in_and_goes_on_when_it_opens() {
+    let f = fixture();
+    let actor = FormId(R_RUN);
+    for standing in [true, false] {
+        let mut s = sim(&f, &[R_RUN]);
+        // Two walls across the corner of cell A that MarkA (350, 350) stands in: the
+        // corner square stays open ground, joined to nothing.
+        s.nav.set_obstacles(vec![Obstacle { reference: M3, space: A, position: [250.0, 250.0, 0.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0, bounds: ([-45.0, -45.0, 0.0], [150.0, 150.0, 90.0]), initially_enabled: false }], |_| false);
+        s.nav.fit_obstacles(Some, |_| Some(vec![([-45.0, -45.0, 0.0], [45.0, 150.0, 90.0]), ([-45.0, -45.0, 0.0], [150.0, 45.0, 90.0])]));
+        s.ai.apply_obstacles(&mut s.game, &mut s.nav).expect("it cuts");
+        let place = [350.0, 350.0, 0.0];
+        assert!(s.nav.find_path(Place { space: A, pos: START }, Place { space: A, pos: place }, &PathParams::default()).is_err());
+        s.run(if standing { 20.0 } else { 0.5 });
+        let events = s.events(R_RUN);
+        assert!(events.iter().any(|e| matches!(e, AiEvent::Trip { .. })), "{events:?}");
+        assert!(!events.iter().any(|e| matches!(e, AiEvent::Unreachable { .. } | AiEvent::Arrived { .. })), "{events:?}");
+        let stops = events.iter().filter(|e| matches!(e, AiEvent::StopsShort { .. })).count();
+        assert_eq!(stops, usize::from(standing), "{events:?}");
+        if standing {
+            assert!((100.0..=160.0).contains(&dist(s.feet(R_RUN), place)), "{:?}", s.feet(R_RUN));
+        }
+        s.game.world.set_enabled(FormId(M3), false).unwrap();
+        let (_, again) = s.ai.apply_obstacles(&mut s.game, &mut s.nav).expect("changed");
+        assert!(again.contains(&actor));
+        s.run(20.0);
+        let events = s.events(R_RUN);
+        assert_eq!(events.iter().filter(|e| matches!(e, AiEvent::Arrived { .. })).count(), 1, "{events:?}");
+        assert!(dist(s.feet(R_RUN), place) < 5.0, "{:?}", s.feet(R_RUN));
+    }
+}
+
 #[test]
 fn a_deep_enable_parent_updates_door_presence_locks_and_obstacles() {
     const FIRST: u32 = 0xC000;
