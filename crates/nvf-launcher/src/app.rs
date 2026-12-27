@@ -14,6 +14,7 @@ use crate::theme;
 use crate::tools::{self, Tool};
 use crate::update::{self, Msg, Phase};
 
+mod compat;
 mod mods_warning;
 mod parts;
 mod pictures;
@@ -340,6 +341,31 @@ pub struct App {
     folder_counts: HashMap<String, usize>,
     /// Loose files and plugins in each mod, relative to its Data folder when it has one.
     folder_files: HashMap<String, Vec<String>>,
+    /// Top-level file and folder names in each mod folder, from the last folder scan.
+    folder_top_level: HashMap<String, Vec<String>>,
+    /// Cached `modlist::folder_kind` warning per mod folder (computed once per scan).
+    folder_warnings: HashMap<String, &'static str>,
+    /// Cached offline compatibility assessment per mod row (`mod_runtime::assess_mod_with_catalog`).
+    mod_compat: HashMap<String, nvf_settings_layout::mod_runtime::ModAssessment>,
+    /// Cached active feature overlaps for the current load order + settings (`mod_overlap`).
+    cached_overlaps: Vec<nvf_settings_layout::mod_overlap::Found>,
+    /// Optional local `compat-index.json` catalog loaded from disk (if present).
+    compat_catalog: compat::CompatCatalog,
+    /// Fingerprint for [`Self::mod_compat`], [`Self::cached_overlaps`] and [`Self::origins`].
+    compat_key: Option<u64>,
+    /// Optional per-plugin script scan results from `fnvtool ext connections` (lowercase key).
+    script_scan_results: HashMap<String, nvf_settings_layout::mod_runtime::ScriptScanRow>,
+    /// Input fingerprint (`scan_print`, active profile, mod rows, active plugins) that
+    /// [`Self::script_scan_results`] belongs to; any mismatch invalidates stale verdicts.
+    script_scan_key: Option<u64>,
+    /// Input fingerprint captured when the in-flight script scan started.
+    script_scan_pending_key: Option<u64>,
+    /// Running on-demand `fnvtool ext connections` job off the UI thread.
+    script_scan_rx: Option<Receiver<Result<HashMap<String, nvf_settings_layout::mod_runtime::ScriptScanRow>, String>>>,
+    /// Plugin count and start time of the active script scan, for the live progress bar.
+    script_scan_info: Option<(usize, std::time::Instant)>,
+    /// Running background mod folder scan (initial load or Refresh) with live progress.
+    mod_scan: Option<ModScanJob>,
     /// What each mod folder holds: data, game-root or both (`modlist::folder_type`), or
     /// `linked` when the folder in `mods` is a link to where it really sits.
     folder_types: HashMap<String, &'static str>,
@@ -355,6 +381,8 @@ pub struct App {
     mod_col_plugins: bool,
     /// Loose-file clashes. A lower ticked mod wins.
     clashes: HashMap<String, Vec<Clash>>,
+    /// Cached `(wins, loses, won_files, lost_files)` summary per mod folder (computed once per clash pass).
+    clash_counts: HashMap<String, (usize, usize, usize, usize)>,
     /// The find box on the load order.
     plugin_find: String,
     /// The find box on the mod list.
@@ -693,14 +721,32 @@ const MODS_SPLIT_MAX: f32 = 0.8;
 const LOG_LINES: usize = 500;
 /// The Overwrite tab lists at most this many files; the header counts them all.
 const OVERWRITE_LINES: usize = 500;
+/// Background folder scan launched on Mods page entry or Refresh so the UI never freezes.
+struct ModScanJob {
+    rx: Receiver<scan::Scan>,
+    progress: Arc<scan::ScanProgress>,
+    show_summary: bool,
+    started: std::time::Instant,
+}
+
 /// What the mod list's filter shows, in `mod_filter`'s order.
-const MOD_FILTERS: &[&str] = &["All", "On", "Off", "Conflicts", "Has plugin"];
+const MOD_FILTERS: &[&str] = &[
+    "All",
+    "On",
+    "Off",
+    "Conflicts",
+    "Has plugin",
+    "Compat issues",
+    "Verified",
+    "Built-in / Emulated",
+];
 /// The mod table's columns, in points. The name column takes the room that is left.
 const MOD_COL_GRIP: f32 = 14.0;
 const MOD_COL_BOX: f32 = 18.0;
 const MOD_COL_TYPE: f32 = 96.0;
 const MOD_COL_TAGS: f32 = 88.0;
 const MOD_COL_CONFLICTS: f32 = 124.0;
+const MOD_COL_COMPAT: f32 = 104.0;
 const MOD_COL_PRIORITY: f32 = 48.0;
 const MOD_COL_PLUGINS: f32 = 52.0;
 const MOD_COL_GAP: f32 = 6.0;
@@ -894,15 +940,28 @@ impl PluginSort {
     }
 }
 
-/// Plugins left loose at the top of the mods folder, outside every mod folder, lower case: the
-/// files `plugins::layered_plugin_files` takes from `mods_top`.
-fn loose_plugins(mods: &Path) -> HashSet<String> {
-    let Ok(rd) = std::fs::read_dir(mods) else { return HashSet::new() };
+/// Plugins left loose at the top of the mods folder, outside every mod folder, with their
+/// lower-case name and on-disk path: the files `plugins::layered_plugin_files` takes from
+/// `mods_top`.
+fn loose_plugin_files(mods: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(mods) else { return Vec::new() };
     rd.flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file())
-        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).filter(|n| plugins::is_plugin(n)).map(str::to_ascii_lowercase))
+        .filter_map(|p| {
+            let lower = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| plugins::is_plugin(n))
+                .map(str::to_ascii_lowercase)?;
+            Some((lower, p))
+        })
         .collect()
+}
+
+#[cfg(test)]
+fn loose_plugins(mods: &Path) -> HashSet<String> {
+    loose_plugin_files(mods).into_iter().map(|(k, _)| k).collect()
 }
 
 /// Where each plugin under the mods folder is read from on a start through the launcher, from
@@ -1075,6 +1134,18 @@ impl App {
             plugin_sort: PluginSort::Load,
             folder_counts: HashMap::new(),
             folder_files: HashMap::new(),
+            folder_top_level: HashMap::new(),
+            folder_warnings: HashMap::new(),
+            mod_compat: HashMap::new(),
+            cached_overlaps: Vec::new(),
+            compat_catalog: compat::CompatCatalog::default(),
+            compat_key: None,
+            script_scan_results: HashMap::new(),
+            script_scan_key: None,
+            script_scan_pending_key: None,
+            script_scan_rx: None,
+            script_scan_info: None,
+            mod_scan: None,
             folder_types: HashMap::new(),
             mod_notes: HashMap::new(),
             mod_sources: HashMap::new(),
@@ -1082,6 +1153,7 @@ impl App {
             mod_col_priority: false,
             mod_col_plugins: false,
             clashes: HashMap::new(),
+            clash_counts: HashMap::new(),
             plugin_find: String::new(),
             mod_find: String::new(),
             picked_plugin: None,
@@ -2083,7 +2155,9 @@ impl eframe::App for App {
         self.poll_news();
         self.poll_keeps(ctx);
         self.poll_install(ctx);
+        self.poll_mod_scan(ctx);
         self.auto_refresh(ctx);
+        self.poll_script_scan(ctx);
         #[cfg(windows)]
         self.poll_ffx();
         let running = self.running();
@@ -4155,12 +4229,40 @@ impl App {
         self.edits.get(key).or_else(|| self.stored.get(key)).cloned()
     }
 
-    /// The enabled plugins that overlap one of NVForever's own features while it is on
-    /// (nvf_settings_layout `mod_overlap`, #8682), from the plugin list and the values on the
-    /// Settings page now ([`Self::row_on`]).
+    /// The enabled plugins and enabled mod Data files that overlap one of NVForever's own
+    /// features while it is on (nvf_settings_layout `mod_overlap`, #8682), from the plugin
+    /// list, enabled mod folders, and the values on the Settings page now ([`Self::row_on`]).
     fn mod_overlaps(&self) -> Vec<nvf_settings_layout::mod_overlap::Found> {
-        let Some(list) = &self.mods else { return Vec::new() };
-        nvf_settings_layout::mod_overlap::find(list.entries.iter().filter(|e| e.active).map(|e| e.name.as_str()), |key| self.row_on(key))
+        let active_plugins: Vec<&str> = self
+            .mods
+            .as_ref()
+            .map(|list| list.entries.iter().filter(|e| e.active).map(|e| e.name.as_str()).collect())
+            .unwrap_or_default();
+        let active_files: Vec<&str> = self
+            .mod_rows
+            .iter()
+            .filter(|r| !r.separator && r.on)
+            .filter_map(|r| self.folder_files.get(&r.name))
+            .flat_map(|files| files.iter().map(String::as_str))
+            .collect();
+        nvf_settings_layout::mod_overlap::find_with_files(active_plugins, active_files, |key| self.row_overlap_on(key))
+    }
+
+    /// Whether settings row `key` is actively overriding/overlapping a mod: switches use
+    /// [`Self::row_on`], while lists/sliders count only when moved off their default value
+    /// (matching `docs/spec-notes/better-flashlight-ini.md`).
+    fn row_overlap_on(&self, key: &str) -> bool {
+        let Some(row) = self.rows.iter().find(|r| r.key == key) else {
+            return self.row_on(key);
+        };
+        match row.kind.as_ref() {
+            None | Some(menu::Kind::Switch) => self.row_on(key),
+            Some(_) => match (self.current(key), row.default.as_deref()) {
+                (Some(cur), Some(def)) => cur.trim() != def.trim(),
+                (Some(_), None) => true,
+                (None, _) => false,
+            },
+        }
     }
 
     /// The lines under row `key` for the overlaps found on it (`overlaps`: [`Self::mod_overlaps`]).
@@ -4262,19 +4364,7 @@ impl App {
         self.mods_dirty = false;
         self.mod_drag = None;
         let Some(home) = self.home.clone() else { return };
-        if let Some(game) = self.game() {
-            match plugins::sync(&home, &game) {
-                Ok(synced) => {
-                    self.mods_present = synced.present.into_iter().map(|s| s.to_ascii_lowercase()).collect();
-                }
-                Err(e) => {
-                    self.message = Some((e.to_string(), true));
-                    self.mods_present.clear();
-                }
-            }
-        } else {
-            self.mods_present.clear();
-        }
+        self.compat_catalog = compat::CompatCatalog::load_optional(Some(&home.root));
         self.mods = std::fs::read_to_string(home.plugins_file()).ok().map(|t| plugins::PluginList::parse(&t));
         self.mod_rows = load_mod_rows(&home);
         let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
@@ -4288,11 +4378,78 @@ impl App {
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
-        self.refresh_plugin_notes();
-        self.drop_gone_plugins();
-        self.keep_data_plugins();
-        self.drop_inactive_mod_plugins();
         self.saved_lists = self.lists_text();
+        // Run the recursive mod-folder scan on a background thread with a live progress bar so
+        // large modlists (300–1,800+ mods) open immediately without freezing the UI thread.
+        self.start_mod_scan(false);
+    }
+
+    fn start_mod_scan(&mut self, show_summary: bool) {
+        let Some(home) = self.home.clone() else { return };
+        // Cancel any pending background auto-refresh scan so we never duplicate disk walks.
+        self.auto_scan = None;
+        self.auto_wanted = false;
+        let names = self.scan_names();
+        let rows = self.mod_rows.clone();
+        let game = self.game();
+        let progress = Arc::new(scan::ScanProgress::default());
+        progress.total.store(names.len(), Ordering::Relaxed);
+        progress.set_phase("Listing mod folders…");
+        let prog_bg = Arc::clone(&progress);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let result = scan::scan_with_progress_and_rows(&home, game.as_ref(), &names, Some(&rows), true, Some(&prog_bg));
+            let _ = tx.send(result);
+        });
+        self.mod_scan = Some(ModScanJob {
+            rx,
+            progress,
+            show_summary,
+            started: std::time::Instant::now(),
+        });
+    }
+
+    fn poll_mod_scan(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.mod_scan else {
+            return;
+        };
+        match job.rx.try_recv() {
+            Ok(mut scanned) => {
+                let show_summary = job.show_summary;
+                self.mod_scan = None;
+                let present = scanned.present.take();
+                let before = self.mod_rows.len();
+                let profile_gone = if show_summary { self.refresh_profile_list() } else { None };
+                if !scanned.unread {
+                    if let Some(home) = self.home.clone() {
+                        let first = !home.root.join("mod-order.txt").is_file();
+                        scan::add_found_rows(&mut self.mod_rows, &scanned.found, first);
+                    }
+                    self.apply_scan(scanned);
+                    self.adopt_present(present);
+                    self.keep_data_plugins();
+                    self.drop_inactive_mod_plugins();
+                    if !show_summary {
+                        self.saved_lists = self.lists_text();
+                    }
+                }
+                if show_summary {
+                    let new = self.mod_rows.len().saturating_sub(before);
+                    let mut said = format!("Mod list refreshed: {new} new, {} missing.", self.mod_missing.len());
+                    if let Some(name) = profile_gone {
+                        said = format!("Profile {name} is gone, so no profile is open. The lists are still on the page. {said}");
+                    }
+                    self.message = Some((said, false));
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.mod_scan = None;
+                self.message = Some(("Mod folder scan stopped unexpectedly.".into(), true));
+            }
+        }
     }
 
     /// The `mod-order.txt` lines (`listed`) left out of the mod list as not a mod
@@ -4455,6 +4612,242 @@ impl App {
     fn recompute_clashes(&mut self) {
         let rows: Vec<(String, bool)> = self.mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
         self.clashes = clash_notes(&rows, &self.folder_files);
+        self.clash_counts = self
+            .clashes
+            .iter()
+            .map(|(name, notes)| (name.clone(), conflict_counts(notes)))
+            .collect();
+        self.recompute_compat();
+    }
+
+    /// Recomputes offline compatibility assessments, cached feature overlaps, and plugin
+    /// origins for every mod row from its scanned files and any cached `fnvtool` scan results.
+    fn recompute_compat(&mut self) {
+        self.invalidate_stale_script_scan();
+        self.compat_key = Some(self.compat_fingerprint());
+        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
+        self.cached_overlaps = self.mod_overlaps();
+        self.mod_compat.clear();
+        for row in &self.mod_rows {
+            if row.separator {
+                continue;
+            }
+            let files = self.folder_files.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let top = self.folder_top_level.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let plugs = self.row_plugins.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let assessment = compat::assess_row(
+                compat::RowInputs {
+                    folder_name: &row.name,
+                    row_on: row.on,
+                    files,
+                    top_level: top,
+                    mod_plugins: plugs,
+                },
+                &self.cached_overlaps,
+                &self.script_scan_results,
+                &self.compat_catalog,
+            );
+            self.mod_compat.insert(row.name.clone(), assessment);
+        }
+    }
+
+    /// Fingerprint of every input that affects `fnvtool ext connections` script scan results
+    /// (folder scan print including plugin sizes/mtimes, active profile, mod row enable/order,
+    /// and active plugin load order).
+    fn script_scan_fingerprint(&self) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.scan_print.hash(&mut h);
+        self.profile_pick.hash(&mut h);
+        for row in &self.mod_rows {
+            row.name.hash(&mut h);
+            (row.on, row.separator).hash(&mut h);
+        }
+        if let Some(list) = &self.mods {
+            for e in &list.entries {
+                if e.active {
+                    e.name.to_ascii_lowercase().hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+
+    fn invalidate_stale_script_scan(&mut self) {
+        if !self.script_scan_results.is_empty() && self.script_scan_key != Some(self.script_scan_fingerprint()) {
+            self.script_scan_results.clear();
+            self.script_scan_key = None;
+        }
+    }
+
+    fn compat_fingerprint(&self) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.notes_gen.hash(&mut h);
+        self.scan_print.hash(&mut h);
+        self.profile_pick.hash(&mut h);
+        self.script_scan_key.hash(&mut h);
+        self.script_scan_results.len().hash(&mut h);
+        for row in &self.mod_rows {
+            row.name.hash(&mut h);
+            (row.on, row.separator).hash(&mut h);
+        }
+        if let Some(list) = &self.mods {
+            for e in &list.entries {
+                e.name.hash(&mut h);
+                e.active.hash(&mut h);
+            }
+        }
+        for ov in nvf_settings_layout::mod_overlap::OVERLAPS {
+            for &key in ov.rows {
+                self.row_overlap_on(key).hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
+    fn ensure_compat_fresh(&mut self) {
+        self.invalidate_stale_script_scan();
+        if self.compat_key != Some(self.compat_fingerprint()) {
+            self.recompute_compat();
+        }
+    }
+
+    /// Launches an on-demand `fnvtool ext connections` check over active plugins on a background
+    /// thread (including plugin-source discovery via `master_sources` off the UI thread) so the
+    /// UI never stalls and `nvf-launcher` stays decoupled from `fnv-game`.
+    fn start_script_scan(&mut self, ctx: &egui::Context) {
+        if self.script_scan_rx.is_some() {
+            return;
+        }
+        let Some(game) = self.game() else {
+            self.message = Some(("Set your Fallout: New Vegas folder first before checking scripts.".into(), true));
+            return;
+        };
+        let Some(fnvtool) = compat::find_fnvtool(self.exe.as_deref()) else {
+            self.message = Some(("fnvtool was not found beside the launcher or game binary.".into(), true));
+            return;
+        };
+        let Some(schema_fnv) = compat::find_fnv_schema(&fnvtool, self.exe.as_deref()) else {
+            self.message = Some(("schemas/fnv was not found beside fnvtool.".into(), true));
+            return;
+        };
+        let active_names: Vec<String> = self
+            .mods
+            .as_ref()
+            .map(|list| list.entries.iter().filter(|e| e.active).map(|e| e.name.clone()).collect())
+            .unwrap_or_default();
+        if active_names.is_empty() {
+            self.message = Some(("No active plugins found to check.".into(), true));
+            return;
+        }
+        let mods_dir = self.home.as_ref().map(|h| h.mods());
+        let mod_rows = self.mod_rows.clone();
+        let data_plugins = self.data_plugins.clone();
+        let data_dir = game.data.clone();
+        let count = active_names.len();
+        let fp = self.script_scan_fingerprint();
+        let (tx, rx) = channel();
+        let repaint = ctx.clone();
+        self.script_scan_rx = Some(rx);
+        self.script_scan_pending_key = Some(fp);
+        self.script_scan_info = Some((count, std::time::Instant::now()));
+        self.message = Some((format!("Checking scripts across {count} active plugin(s) via fnvtool…"), false));
+        std::thread::spawn(move || {
+            let sources = master_sources(mods_dir.as_deref(), &mod_rows, &data_plugins);
+            let active_paths: Vec<PathBuf> = active_names
+                .iter()
+                .filter_map(|name| sources.get(&name.to_ascii_lowercase()).cloned())
+                .collect();
+            let res = compat::run_script_scan(&fnvtool, &schema_fnv, &data_dir, &active_paths);
+            let _ = tx.send(res);
+            repaint.request_repaint();
+        });
+    }
+
+    fn poll_script_scan(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.script_scan_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(results)) => {
+                self.script_scan_rx = None;
+                self.script_scan_info = None;
+                let expected = self.script_scan_pending_key.take();
+                let current = self.script_scan_fingerprint();
+                if expected != Some(current) {
+                    self.script_scan_results.clear();
+                    self.script_scan_key = None;
+                    self.recompute_compat();
+                    self.message = Some(("Script check discarded because the profile, load order, or mod files changed during the scan.".into(), false));
+                    return;
+                }
+                let checked = results.len();
+                let blockers: usize = results.values().filter(|r| r.blocker_count() > 0).count();
+                let stubs: usize = results.values().filter(|r| r.blocker_count() == 0 && r.stub_calls > 0).count();
+                self.script_scan_results = results;
+                self.script_scan_key = Some(current);
+                self.recompute_compat();
+                self.message = Some((
+                    format!("Script check finished ({checked} plugin(s): {blockers} with missing/compile issues, {stubs} with stub calls)."),
+                    blockers > 0,
+                ));
+            }
+            Ok(Err(err)) => {
+                self.script_scan_rx = None;
+                self.script_scan_info = None;
+                self.script_scan_pending_key = None;
+                self.message = Some((err, true));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.script_scan_rx = None;
+                self.script_scan_info = None;
+                self.script_scan_pending_key = None;
+                self.message = Some(("Script check stopped unexpectedly.".into(), true));
+            }
+        }
+    }
+
+    /// Shows a live progress bar, count and current status whenever mod folders or scripts
+    /// are being scanned off the UI thread.
+    fn mod_scan_progress_row(&self, ui: &mut egui::Ui) {
+        if let Some(job) = &self.mod_scan {
+            let (done, total, phase, current) = job.progress.snapshot();
+            let elapsed = job.started.elapsed().as_secs_f32();
+            ui.horizontal(|ui| {
+                let status = if total > 0 {
+                    format!("{phase} {done} / {total} ({elapsed:.1}s)")
+                } else {
+                    format!("{phase} ({elapsed:.1}s)")
+                };
+                ui.label(RichText::new(status).small().strong().color(theme::p().accent_text));
+                if !current.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(current).small().color(theme::p().weak)).truncate());
+                }
+            });
+            let bar = if total > 0 {
+                let frac = (done.min(total) as f32) / (total as f32);
+                egui::ProgressBar::new(frac).text(format!("{done} / {total} mods"))
+            } else {
+                egui::ProgressBar::new(0.0).animate(true).text("Scanning…")
+            };
+            ui.add(bar.desired_width(ui.available_width()));
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        }
+        if let Some((count, started)) = self.script_scan_info {
+            let elapsed = started.elapsed().as_secs_f32();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Checking scripts across {count} active plugin(s) via fnvtool… ({elapsed:.1}s)"))
+                        .small()
+                        .strong()
+                        .color(theme::p().accent_text),
+                );
+            });
+            ui.add(egui::ProgressBar::new(0.0).animate(true).text(format!("Running fnvtool ext connections on {count} plugins…")).desired_width(ui.available_width()));
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
+        }
     }
 
     /// What the plugin files of the check come from: the folder scan and the mod folders'
@@ -4504,6 +4897,11 @@ impl App {
     }
 
     fn ensure_master_checks(&mut self) {
+        // While the initial/refresh background scan is running, masters are being read off the
+        // UI thread; skip synchronous folder walks & ESM header reads so the UI never freezes.
+        if self.mod_scan.is_some() {
+            return;
+        }
         let key = self.master_fingerprint();
         if self.master_key == Some(key) {
             return;
@@ -4599,12 +4997,12 @@ impl App {
     }
 
     fn mods_page_body(&mut self, ui: &mut egui::Ui) {
-        // From the last folder scan and the rows as they are now: no file is read here.
-        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
         if ui.is_enabled() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.find_focus = true;
         }
         self.mods_toolbar(ui);
+        self.ensure_compat_fresh();
+        self.mod_scan_progress_row(ui);
         self.install_warn_row(ui);
         self.mod_overlap_row(ui);
         self.root_ask_row(ui);
@@ -4666,6 +5064,15 @@ impl App {
                     }
                 })
                 .on_hover_text("More");
+                let scanning_scripts = self.script_scan_rx.is_some();
+                let scan_label = if scanning_scripts { "Checking scripts…" } else { "Check scripts" };
+                if ui
+                    .add_enabled(!scanning_scripts && !running, theme::button(theme::Kind::Regular, scan_label))
+                    .on_hover_text("Runs fnvtool ext connections offline across active plugins to find compile fallbacks, missing functions and stub calls per mod.")
+                    .clicked()
+                {
+                    self.start_script_scan(ui.ctx());
+                }
                 if ui.add(theme::button(theme::Kind::Regular, "Refresh")).on_hover_text("Picks up new mod folders (they start off), their plugins and the profiles. The order is left as it is.").clicked() {
                     self.rescan_mods();
                 }
@@ -5704,7 +6111,7 @@ impl App {
 
     /// The room the mod table's fixed columns take, the name column aside.
     fn mod_fixed_width(&self) -> f32 {
-        let mut w = MOD_COL_TYPE + MOD_COL_TAGS + MOD_COL_CONFLICTS + 3.0 * MOD_COL_GAP;
+        let mut w = MOD_COL_TYPE + MOD_COL_TAGS + MOD_COL_CONFLICTS + MOD_COL_COMPAT + 4.0 * MOD_COL_GAP;
         if self.mod_col_priority {
             w += MOD_COL_PRIORITY + MOD_COL_GAP;
         }
@@ -5733,11 +6140,15 @@ impl App {
             mod_cell(ui, MOD_COL_TAGS, |ui| {
                 ui.label(RichText::new("Tags").small().color(theme::p().accent_text));
             });
+            mod_cell(ui, MOD_COL_CONFLICTS, |ui| {
+                ui.label(RichText::new("Conflicts").small().color(theme::p().accent_text));
+            });
             // The columns menu sits inside the last fixed cell, so the header is no wider
             // than a row: a wider header widens the scroll area and every row after it.
             let last = !self.mod_col_priority && !self.mod_col_plugins;
-            mod_cell(ui, MOD_COL_CONFLICTS, |ui| {
-                ui.label(RichText::new("Conflicts").small().color(theme::p().accent_text));
+            mod_cell(ui, MOD_COL_COMPAT, |ui| {
+                ui.label(RichText::new("Compat").small().color(theme::p().accent_text))
+                    .on_hover_text("Offline compatibility check: flags unsupported native DLLs, active feature overlaps, superseded 32-bit fixes, emulated extenders and fnvtool script check findings.");
                 if last {
                     self.mod_columns_menu(ui);
                 }
@@ -5801,7 +6212,7 @@ impl App {
         let mod_find = self.mod_find.trim().to_ascii_lowercase();
         // The mod the picked plugin's origin names (the Origin column), on or off.
         let marked = self.picked_plugin.clone().and_then(|key| {
-            let in_data = self.game().is_some_and(|g| g.data_file(&key).is_some());
+            let in_data = self.data_plugins.contains_key(&key);
             match self.plugin_origin(&key, in_data) {
                 Some(Origin::Mod(name) | Origin::Off(name)) => Some(name),
                 _ => None,
@@ -5836,10 +6247,10 @@ impl App {
                 let stroke = if dragged || shown || selected { Stroke::new(1.0, if (shown || selected) && !dragged { theme::p().gold } else { theme::p().gold_dim }) } else { Stroke::NONE };
                 let mut box_changed = false;
                 let mut fold_toggle = false;
-                let warning = crate::modlist::folder_kind(self.folder_files.get(&name).map(Vec::as_slice).unwrap_or(&[]));
+                let warning = self.folder_warnings.get(&name).copied().unwrap_or("");
                 let kind = self.folder_types.get(&name).copied().unwrap_or("");
                 let count = self.folder_counts.get(&name).copied().unwrap_or(0);
-                let (wins, loses, won_files, lost_files) = self.clashes.get(&name).map(|notes| conflict_counts(notes)).unwrap_or((0, 0, 0, 0));
+                let (wins, loses, won_files, lost_files) = self.clash_counts.get(&name).copied().unwrap_or((0, 0, 0, 0));
                 let source = self.mod_sources.get(&name).cloned();
                 let tags = self.mod_tags.get(&name.to_ascii_lowercase()).map(|tags| tags.join(", "));
                 let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("mod-folder", i)).sense(Sense::click_and_drag()), |ui| {
@@ -5913,6 +6324,28 @@ impl App {
                                         let colour = if loses > 0 { theme::p().loser } else { theme::p().winner };
                                         ui.add(egui::Label::new(RichText::new(format!("wins {wins} · loses {loses}")).small().color(colour)).truncate())
                                             .on_hover_text(format!("{wins} other mods whose copy of a shared file is skipped for this one, {loses} whose copy is used instead of it. {won_files} files won, {lost_files} lost. The paths are in the Conflicts tab."));
+                                    }
+                                });
+                                mod_cell(ui, MOD_COL_COMPAT, |ui| {
+                                    if let Some(comp) = self.mod_compat.get(&name).filter(|c| !c.badge.is_empty()) {
+                                        use nvf_settings_layout::mod_runtime::CompatStatus;
+                                        let colour = match comp.status {
+                                            CompatStatus::UnsupportedDll | CompatStatus::ScriptIssues => theme::p().bad,
+                                            CompatStatus::SomeIssues | CompatStatus::Overlaps => theme::p().loser,
+                                            CompatStatus::BuiltIn => theme::p().gold,
+                                            CompatStatus::Emulated | CompatStatus::Verified => theme::p().good,
+                                            CompatStatus::Untested => theme::p().weak,
+                                        };
+                                        ui.add(egui::Label::new(RichText::new(&comp.badge).small().color(colour)).truncate())
+                                            .on_hover_ui(|ui| {
+                                                ui.label(RichText::new(&comp.summary).strong());
+                                                if !comp.details.is_empty() {
+                                                    ui.add_space(4.0);
+                                                    for line in &comp.details {
+                                                        ui.label(RichText::new(line).small().color(theme::p().weak));
+                                                    }
+                                                }
+                                            });
                                     }
                                 });
                                 if self.mod_col_priority {
@@ -6041,11 +6474,8 @@ impl App {
                 }
             });
         }
-        let in_data: HashSet<String> = {
-            let names: Vec<String> = self.mods.as_ref().map(|l| l.entries.iter().map(|e| e.name.clone()).collect()).unwrap_or_default();
-            self.game().map(|g| names.into_iter().filter(|name| g.data_file(name).is_some()).map(|name| name.to_ascii_lowercase()).collect()).unwrap_or_default()
-        };
-        // Each entry's origin, in load order; the view order, which a sort changes and nothing else.
+        // Each entry's origin, in load order; uses cached `data_plugins` from scan (0 disk
+        // syscalls per frame!).
         let origins_now: Vec<Option<Origin>> = self
             .mods
             .as_ref()
@@ -6054,7 +6484,7 @@ impl App {
                     .iter()
                     .map(|e| {
                         let key = e.name.to_ascii_lowercase();
-                        let here = in_data.contains(&key);
+                        let here = self.data_plugins.contains_key(&key);
                         self.plugin_origin(&key, here)
                     })
                     .collect()
@@ -8387,36 +8817,16 @@ impl App {
         let _ = crate::modlist::append_log(&home.logs().join("mods.log"), &format!("{stamp} {line}"));
     }
 
-    /// Picks up new mod folders, their plugins and the profile list, keeping the order of what
-    /// is already listed and unsaved drags.
+    /// Picks up new mod folders, their plugins and the profile list off the UI thread with a
+    /// live progress bar, keeping the order of what is already listed and unsaved drags.
     fn rescan_mods(&mut self) {
-        let Some(home) = self.home.clone() else { return };
-        let before = self.mod_rows.len();
-        let profile_gone = self.refresh_profile_list();
-        self.merge_found_mods(&home);
-        let new = self.mod_rows.len() - before;
-        self.adopt_listed_plugins(&home);
-        let mut said = format!("Mod list refreshed: {new} new, {} missing.", self.mod_missing.len());
-        if let Some(name) = profile_gone {
-            said = format!("Profile {name} is gone, so no profile is open. The lists are still on the page. {said}");
+        if self.mod_scan.is_some() {
+            return;
         }
-        self.message = Some((said, false));
-    }
-
-    /// Gives every plugin the mods now hold a line, and drops the lines of plugins whose files
-    /// are gone (not those of a missing mod).
-    fn adopt_listed_plugins(&mut self, home: &EngineHome) {
-        let present: Vec<String> = match self.game() {
-            Some(game) => match plugins::sync(home, &game) {
-                Ok(synced) => synced.present,
-                Err(e) => {
-                    self.message = Some((e.to_string(), true));
-                    return;
-                }
-            },
-            None => return,
-        };
-        self.adopt_present(Some(present));
+        if let Some(home) = &self.home {
+            self.compat_catalog = compat::CompatCatalog::load_optional(Some(&home.root));
+        }
+        self.start_mod_scan(true);
     }
 
     /// Reads the profile folders again. Returns the open profile's name when its folder went
@@ -8458,7 +8868,10 @@ impl App {
             let kind = self.folder_types.get(&row.name).copied().unwrap_or("");
             let note = self.mod_notes.get(&row.name).map(String::as_str).unwrap_or("");
             let tagged = self.mod_tags.get(&row.name.to_ascii_lowercase()).is_some_and(|tags| tags.iter().any(|tag| tag.to_ascii_lowercase().contains(find)));
-            let hit = row.name.to_ascii_lowercase().contains(find) || kind.contains(find) || note.to_ascii_lowercase().contains(find) || tagged;
+            let compat_hit = self.mod_compat.get(&row.name).is_some_and(|c| {
+                c.badge.to_ascii_lowercase().contains(find) || c.summary.to_ascii_lowercase().contains(find)
+            });
+            let hit = row.name.to_ascii_lowercase().contains(find) || kind.contains(find) || note.to_ascii_lowercase().contains(find) || tagged || compat_hit;
             if !hit {
                 return false;
             }
@@ -8468,6 +8881,25 @@ impl App {
             2 => !row.on,
             3 => self.clashes.contains_key(&row.name),
             4 => self.folder_counts.get(&row.name).copied().unwrap_or(0) > 0,
+            5 => self.mod_compat.get(&row.name).is_some_and(|c| {
+                matches!(
+                    c.status,
+                    nvf_settings_layout::mod_runtime::CompatStatus::UnsupportedDll
+                        | nvf_settings_layout::mod_runtime::CompatStatus::ScriptIssues
+                        | nvf_settings_layout::mod_runtime::CompatStatus::SomeIssues
+                        | nvf_settings_layout::mod_runtime::CompatStatus::Overlaps
+                )
+            }),
+            6 => self.mod_compat.get(&row.name).is_some_and(|c| {
+                matches!(c.status, nvf_settings_layout::mod_runtime::CompatStatus::Verified)
+            }),
+            7 => self.mod_compat.get(&row.name).is_some_and(|c| {
+                matches!(
+                    c.status,
+                    nvf_settings_layout::mod_runtime::CompatStatus::BuiltIn
+                        | nvf_settings_layout::mod_runtime::CompatStatus::Emulated
+                )
+            }),
             _ => true,
         }
     }
@@ -8543,15 +8975,14 @@ impl App {
         });
     }
 
-    /// Above the lists: each enabled plugin that does what an NVForever feature that is on does
-    /// (#8682). A warning only: nothing is turned off.
+    /// Above the lists: each enabled plugin or data file that does what an NVForever feature
+    /// that is on does (#8682), read from [`Self::cached_overlaps`] (zero per-frame scans).
     fn mod_overlap_row(&mut self, ui: &mut egui::Ui) {
-        let found = self.mod_overlaps();
-        if found.is_empty() {
+        if self.cached_overlaps.is_empty() {
             return;
         }
         let tip = "A mod for the original that does what one of NVForever's own features does. Both stay on; keeping only one avoids the two showing or acting at once. Report another on NVForever's GitHub (Issues, \"Mod overlaps a built-in feature\").";
-        for f in &found {
+        for f in &self.cached_overlaps {
             ui.add(egui::Label::new(RichText::new(f.line()).small().color(theme::p().bad)).wrap()).on_hover_text(tip);
         }
     }

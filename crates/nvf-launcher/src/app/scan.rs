@@ -2,26 +2,70 @@
 //! launcher window gets focus back (#8196). The scan reads files and changes nothing; the page
 //! takes its result on the UI thread, so the list on screen stays until the new one is ready.
 
-use super::{data_plugin_files, loose_plugins, mod_file_keys, top_level_names, App, ModRow, Page};
+use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, master_sources, mod_file_keys, top_level_names, App, Clash, ModRow, Page};
 use crate::mod_select::ModSelection;
 use fnv_install::{guard_write, plugins, write_whole, EngineHome, GameInstall};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// Live progress reported by [`scan_with_progress`] while scanning mod folders off the UI thread.
+#[derive(Default)]
+pub(crate) struct ScanProgress {
+    pub done: AtomicUsize,
+    pub total: AtomicUsize,
+    pub phase: Mutex<String>,
+    pub current: Mutex<String>,
+}
+
+impl ScanProgress {
+    pub(crate) fn set_phase(&self, text: &str) {
+        if let Ok(mut p) = self.phase.lock() {
+            p.clear();
+            p.push_str(text);
+        }
+    }
+
+    pub(crate) fn set_current(&self, text: &str) {
+        if let Ok(mut c) = self.current.lock() {
+            c.clear();
+            c.push_str(text);
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> (usize, usize, String, String) {
+        let done = self.done.load(Ordering::Relaxed);
+        let total = self.total.load(Ordering::Relaxed);
+        let phase = self.phase.lock().map(|g| g.clone()).unwrap_or_default();
+        let current = self.current.lock().map(|g| g.clone()).unwrap_or_default();
+        (done, total, phase, current)
+    }
+}
 
 /// How long a failed auto-refresh scan waits before it is tried again.
 const AUTO_RETRY_PAUSE: Duration = Duration::from_secs(1);
 
+/// Consistent on-disk identity stamp `(len, mtime)` for plugin files across mod folders, loose
+/// plugins, and the game's `Data` folder so same-name or same-size replacements invalidate scans.
+fn file_stamp(path: &std::path::Path) -> (u64, Option<std::time::SystemTime>) {
+    std::fs::metadata(path).map_or((0, None), |m| (m.len(), m.modified().ok()))
+}
+
 /// What one mod folder holds.
 pub(crate) struct Folder {
     pub files: Vec<String>,
+    pub top_level: Vec<String>,
     pub kind: &'static str,
     pub note: String,
     pub source: Option<String>,
     /// The plugins in the folder, as the game's lookup lists them.
     pub plugins: Vec<String>,
 }
+
+pub(crate) type ClashSummary = (HashMap<String, Vec<Clash>>, HashMap<String, (usize, usize, usize, usize)>);
 
 #[derive(Default)]
 pub(crate) struct Scan {
@@ -39,6 +83,10 @@ pub(crate) struct Scan {
     pub data_plugins: HashMap<String, PathBuf>,
     /// Every plugin in the mods folder or `Data`. Only a full scan reads it.
     pub present: Option<Vec<String>>,
+    /// Precomputed active plugin files & TES4 masters (populated off-thread when rows are given).
+    pub precomputed_masters: Option<(HashSet<String>, HashMap<String, plugins::Masters>)>,
+    /// Precomputed loose-file clashes & per-mod counts (populated off-thread when rows are given).
+    pub precomputed_clashes: Option<ClashSummary>,
     /// A fingerprint of what the files say, to tell a scan that found nothing new.
     pub print: u64,
 }
@@ -52,9 +100,36 @@ impl Scan {
 /// Reads the folders `names` (rows' names), and with `full` also looks for folders the rows do
 /// not name and for the plugins everywhere.
 pub(crate) fn scan(home: &EngineHome, game: Option<&GameInstall>, names: &[String], full: bool) -> Scan {
+    scan_with_progress(home, game, names, full, None)
+}
+
+/// Same as [`scan`], reporting live folder progress to `progress` so large mod lists never
+/// freeze the UI thread. When `rows` is supplied, also reads TES4 masters and computes
+/// loose-file clashes on the same background thread so the UI thread does zero disk I/O.
+pub(crate) fn scan_with_progress(
+    home: &EngineHome,
+    game: Option<&GameInstall>,
+    names: &[String],
+    full: bool,
+    progress: Option<&ScanProgress>,
+) -> Scan {
+    scan_with_progress_and_rows(home, game, names, None, full, progress)
+}
+
+pub(crate) fn scan_with_progress_and_rows(
+    home: &EngineHome,
+    game: Option<&GameInstall>,
+    names: &[String],
+    rows: Option<&[ModRow]>,
+    full: bool,
+    progress: Option<&ScanProgress>,
+) -> Scan {
     let mods = home.mods();
     let mut out = Scan::default();
     let mut all: Vec<String> = names.to_vec();
+    if let Some(p) = progress {
+        p.set_phase("Listing mod folders…");
+    }
     if full {
         match crate::modlist::mod_folders(&mods) {
             None => {
@@ -75,7 +150,13 @@ pub(crate) fn scan(home: &EngineHome, game: Option<&GameInstall>, names: &[Strin
             }
         }
     }
-    out.loose = loose_plugins(&mods);
+    if let Some(p) = progress {
+        p.total.store(all.len(), Ordering::Relaxed);
+        p.done.store(0, Ordering::Relaxed);
+        p.set_phase("Scanning mod folders…");
+    }
+    let loose_files = loose_plugin_files(&mods);
+    out.loose = loose_files.iter().map(|(k, _)| k.clone()).collect();
     let recorded = crate::modlist::read_mod_plugins(&std::fs::read_to_string(home.root.join(crate::modlist::MOD_PLUGINS)).unwrap_or_default());
     // Per folder, then added up: the order of the rows is not what the print is about.
     let mut print = 0u64;
@@ -84,39 +165,111 @@ pub(crate) fn scan(home: &EngineHome, game: Option<&GameInstall>, names: &[Strin
         part(&mut h);
         print = print.wrapping_add(h.finish());
     };
-    for name in all {
+    let mut seen_present: BTreeSet<String> = BTreeSet::new();
+    for (idx, name) in all.into_iter().enumerate() {
+        if let Some(p) = progress {
+            p.set_current(&name);
+        }
         let folder = mods.join(&name);
         let key = name.to_ascii_lowercase();
         if std::fs::read_dir(&folder).is_err() {
             let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
             add(&|h| (&key, &kept).hash(h));
             out.gone.insert(key, kept);
+            if let Some(p) = progress {
+                p.done.store(idx + 1, Ordering::Relaxed);
+            }
             continue;
         }
         let files = mod_file_keys(&folder);
-        let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level_names(&folder)) };
+        let top_level = top_level_names(&folder);
+        let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level) };
         let note = std::fs::read_to_string(home.root.join("mod-meta").join(&name).join("note.txt")).unwrap_or_default();
         let source = source_line(home, &name);
         let found = plugins::plugins_in_tree(&folder);
         // Name and stamp together, sorted by name: the order the folder was read in must
         // not change the print. A plugin replaced in place keeps its name: its size and
         // time say so.
-        let mut stamped: Vec<(String, (u64, Option<std::time::SystemTime>))> = found.iter().map(|(n, p)| (n.clone(), std::fs::metadata(p).map_or((0, None), |m| (m.len(), m.modified().ok())))).collect();
+        let mut stamped: Vec<(String, (u64, Option<std::time::SystemTime>))> = found.iter().map(|(n, p)| (n.clone(), file_stamp(p))).collect();
         stamped.sort();
         let (listed, stamps): (Vec<String>, Vec<(u64, Option<std::time::SystemTime>)>) = stamped.into_iter().unzip();
-        add(&|h| (&name, &files, kind, &note, &source, &listed, &stamps).hash(h));
-        out.folders.insert(name, Folder { files, kind, note, source, plugins: listed });
+        for plug in &listed {
+            seen_present.insert(plug.clone());
+        }
+        add(&|h| (&name, &files, &top_level, kind, &note, &source, &listed, &stamps).hash(h));
+        out.folders.insert(name, Folder { files, top_level, kind, note, source, plugins: listed });
+        if let Some(p) = progress {
+            p.done.store(idx + 1, Ordering::Relaxed);
+        }
     }
-    let mut loose: Vec<&String> = out.loose.iter().collect();
+    if let Some(p) = progress {
+        p.set_phase("Checking game Data plugins…");
+        p.set_current("");
+    }
+    let mut loose: Vec<(&String, (u64, Option<std::time::SystemTime>))> = loose_files.iter().map(|(k, p)| (k, file_stamp(p))).collect();
     loose.sort();
     add(&|h| loose.hash(h));
     out.data_plugins = game.map(|g| data_plugin_files(&g.data)).unwrap_or_default();
-    let mut data: Vec<(&String, u64)> = out.data_plugins.iter().map(|(k, p)| (k, std::fs::metadata(p).map_or(0, |m| m.len()))).collect();
+    let mut data: Vec<(&String, (u64, Option<std::time::SystemTime>))> = out.data_plugins.iter().map(|(k, p)| (k, file_stamp(p))).collect();
     data.sort();
     add(&|h| data.hash(h));
     out.print = print;
     if full {
-        out.present = game.and_then(|g| plugins::present_plugins(g, &mods).ok());
+        // Compute present plugins from what we already scanned + Data (avoids walking 300+
+        // mod folders a second time via `plugins::present_plugins`).
+        let mut present: Vec<String> = seen_present.into_iter().collect();
+        for loose_plug in &out.loose {
+            if !present.iter().any(|p| p.eq_ignore_ascii_case(loose_plug)) {
+                present.push(loose_plug.clone());
+            }
+        }
+        for path in out.data_plugins.values() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if !present.iter().any(|p| p.eq_ignore_ascii_case(name)) {
+                    present.push(name.to_string());
+                }
+            }
+        }
+        present.sort_by_key(|p| p.to_ascii_lowercase());
+        out.present = Some(present);
+    }
+    if let Some(mod_rows) = rows {
+        // Compute TES4 plugin masters off the UI thread so opening the Mods tab never blocks
+        // on 255+ binary plugin header reads.
+        let sources = master_sources(Some(&mods), mod_rows, &out.data_plugins);
+        if let Some(p) = progress {
+            p.total.store(sources.len(), Ordering::Relaxed);
+            p.done.store(0, Ordering::Relaxed);
+            p.set_phase("Reading plugin masters…");
+        }
+        let plugin_files: HashSet<String> = sources.keys().cloned().collect();
+        let mut plugin_masters: HashMap<String, plugins::Masters> = HashMap::with_capacity(sources.len());
+        for (idx, (key, path)) in sources.into_iter().enumerate() {
+            if let Some(p) = progress {
+                p.set_current(&key);
+            }
+            plugin_masters.insert(key, plugins::read_masters(&path));
+            if let Some(p) = progress {
+                p.done.store(idx + 1, Ordering::Relaxed);
+            }
+        }
+        out.precomputed_masters = Some((plugin_files, plugin_masters));
+
+        // Compute loose-file clashes off the UI thread too.
+        if let Some(p) = progress {
+            p.set_phase("Checking loose-file conflicts…");
+            p.set_current("");
+        }
+        let row_flags: Vec<(String, bool)> = mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
+        let mut files_by_row: HashMap<String, Vec<String>> = HashMap::with_capacity(mod_rows.len());
+        for row in mod_rows.iter().filter(|r| !r.separator) {
+            if let Some((_, f)) = out.folders.iter().find(|(k, _)| k.eq_ignore_ascii_case(&row.name)) {
+                files_by_row.insert(row.name.clone(), f.files.clone());
+            }
+        }
+        let clashes = clash_notes(&row_flags, &files_by_row);
+        let counts: HashMap<String, (usize, usize, usize, usize)> = clashes.iter().map(|(name, notes)| (name.clone(), conflict_counts(notes))).collect();
+        out.precomputed_clashes = Some((clashes, counts));
     }
     out
 }
@@ -175,6 +328,8 @@ impl App {
         self.plugin_home.clear();
         self.folder_counts.clear();
         self.folder_files.clear();
+        self.folder_top_level.clear();
+        self.folder_warnings.clear();
         self.folder_types.clear();
         self.mod_notes.clear();
         self.mod_sources.clear();
@@ -219,7 +374,9 @@ impl App {
                 self.mod_sources.insert(row.name.clone(), source);
             }
             self.row_plugins.insert(row.name.clone(), f.plugins.iter().map(|n| n.to_ascii_lowercase()).collect());
+            self.folder_warnings.insert(row.name.clone(), crate::modlist::folder_kind(&f.files));
             self.folder_files.insert(row.name.clone(), f.files);
+            self.folder_top_level.insert(row.name.clone(), f.top_level);
             for name in &f.plugins {
                 let key = name.to_ascii_lowercase();
                 self.plugin_home.insert(key.clone(), row.name.clone());
@@ -238,7 +395,19 @@ impl App {
         self.master_cache.clear();
         self.notes_gen = self.notes_gen.wrapping_add(1);
         self.scan_print = s.print;
-        self.recompute_clashes();
+        if let Some((files, masters)) = s.precomputed_masters {
+            self.plugin_files = files;
+            self.plugin_masters = masters;
+            self.master_files_key = Some(self.master_files_fingerprint());
+            self.master_key = None;
+        }
+        if let Some((clashes, counts)) = s.precomputed_clashes {
+            self.clashes = clashes;
+            self.clash_counts = counts;
+            self.recompute_compat();
+        } else {
+            self.recompute_clashes();
+        }
     }
 
     /// Gives every plugin in `present` a line, and drops the lines of plugins whose files are
@@ -294,7 +463,7 @@ impl App {
         if self.page != Page::Mods {
             self.auto_wanted = false;
         }
-        if self.auto_refresh_blocked() {
+        if self.auto_refresh_blocked() || self.mod_scan.is_some() {
             return;
         }
         if let Some(rx) = &self.auto_scan {
@@ -463,6 +632,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn set_mtime(path: &std::path::Path, secs_since_epoch: u64) {
+        let t = std::time::UNIX_EPOCH + Duration::from_secs(secs_since_epoch);
+        std::fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(t).unwrap();
+    }
+
     #[test]
     fn the_fingerprint_ignores_row_order_and_sees_a_plugin_replaced_in_place() {
         let (home, root) = home("order");
@@ -471,12 +645,64 @@ mod tests {
         }
         let plugin = home.mods().join("A").join("A.esp");
         std::fs::write(&plugin, b"TES4").unwrap();
+        set_mtime(&plugin, 1_700_000_000);
         let ab = vec!["A".to_string(), "B".to_string()];
         let ba = vec!["B".to_string(), "A".to_string()];
         let first = scan(&home, None, &ab, true).print;
         assert_eq!(first, scan(&home, None, &ba, true).print, "a drag changes no file");
+        // Same-name, same-size mod-folder plugin replacement with a newer mtime.
+        std::fs::write(&plugin, b"TES5").unwrap();
+        set_mtime(&plugin, 1_700_000_060);
+        let second = scan(&home, None, &ab, true).print;
+        assert_ne!(first, second, "mod-folder plugin: same name + same size, new mtime");
+        // Different size replacement.
         std::fs::write(&plugin, b"TES4 and more").unwrap();
-        assert_ne!(first, scan(&home, None, &ab, true).print, "same name, new size");
+        assert_ne!(second, scan(&home, None, &ab, true).print, "mod-folder plugin: same name, new size");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_fingerprint_sees_loose_and_data_plugins_replaced_in_place() {
+        let (home, root) = home("loose-data");
+        let game_root = root.join("game");
+        std::fs::create_dir_all(game_root.join("Data")).unwrap();
+        let base_esm = game_root.join("Data").join("FalloutNV.esm");
+        let data_esp = game_root.join("Data").join("DataMod.esp");
+        let loose_esp = home.mods().join("LooseMod.esp");
+        std::fs::write(&base_esm, b"TES4").unwrap();
+        std::fs::write(&data_esp, b"TES4").unwrap();
+        std::fs::write(&loose_esp, b"TES4").unwrap();
+        set_mtime(&base_esm, 1_700_000_000);
+        set_mtime(&data_esp, 1_700_000_000);
+        set_mtime(&loose_esp, 1_700_000_000);
+        let game = GameInstall::open(&game_root).unwrap();
+
+        let p0 = scan(&home, Some(&game), &[], true).print;
+
+        // Replace loose plugin with different size -> fingerprint changes.
+        std::fs::write(&loose_esp, b"TES4_LONGER").unwrap();
+        set_mtime(&loose_esp, 1_700_000_000);
+        let p1 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p0, p1, "loose plugin replacement with different size must change scan_print");
+
+        // Replace loose plugin with same size and bumped mtime -> fingerprint changes.
+        std::fs::write(&loose_esp, b"TES5_LONGER").unwrap();
+        set_mtime(&loose_esp, 1_700_000_060);
+        let p2 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p1, p2, "loose plugin same-size replacement with new mtime must change scan_print");
+
+        // Replace Data plugin with same size and bumped mtime -> fingerprint changes.
+        std::fs::write(&data_esp, b"TES5").unwrap();
+        set_mtime(&data_esp, 1_700_000_060);
+        let p3 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p2, p3, "Data plugin same-size replacement with new mtime must change scan_print");
+
+        // Replace Data plugin with different size -> fingerprint changes.
+        std::fs::write(&data_esp, b"TES4_BIGGER").unwrap();
+        set_mtime(&data_esp, 1_700_000_060);
+        let p4 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p3, p4, "Data plugin different-size replacement must change scan_print");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 

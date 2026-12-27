@@ -42,6 +42,12 @@ come from MO2; its code does not. Only this page changes.
   - Tags: the mod's own labels, kept in a launcher-side file that follows a
     renamed mod.
   - Conflicts: how many other mods this one wins and loses files against.
+  - Compat: offline compatibility classification (`nvf_settings_layout::mod_runtime` and
+    `mod_overlap`, `docs/spec-notes/mod-compat-runtime.md`): flags unknown native `.dll`
+    files and unsupported graphics injectors on Day 0, active NVForever feature overlaps,
+    superseded 32-bit/D3D9 engine fixes (`Built-in`), emulated extenders (`Emulated`), and
+    optional on-demand `fnvtool ext connections` script check findings via **Check scripts**
+    in the toolbar. Informational only: never disables or reorders mods.
 
   Priority and plugin count are optional columns. Priority counts from 0 at the top (as MO2
   numbers it [hypothesis: to confirm on a running MO2]); a higher number sits lower and wins. A locked mod or a mod with a problem gets
