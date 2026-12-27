@@ -2513,14 +2513,16 @@ impl Residents {
 }
 
 /// A resident went through a load door: the body it leaves at the door is let go (its
-/// `RefVisual` and `ActorRig` taken, so nothing takes it for the resident's any more) and
+/// `RefVisual` and `ActorRig` taken, so nothing takes it for the resident's any more; its
+/// drawn parts carry a `RefVisual` of their own, by which the crosshair went on naming the
+/// resident while the body faded, #10267) and
 /// fades out (`door_fade.rs` despawns it); the resident is drawn anew at the far side
 /// (`nav::show_actor`, which takes the new body as its root). The body faded, if one was
 /// drawn and known.
 fn hand_off_body(commands: &mut Commands, (spawned, root): (&mut bool, &mut Option<Entity>), now: f32) -> Option<Entity> {
     let faded = root.take().filter(|_| *spawned);
     if let Some(e) = faded {
-        commands.entity(e).remove::<(RefVisual, crate::limbs::ActorRig)>().insert(crate::door_fade::DoorFade { since: now, out: true });
+        commands.entity(e).remove_recursive::<Children, RefVisual>().remove::<crate::limbs::ActorRig>().insert(crate::door_fade::DoorFade { since: now, out: true });
     }
     *spawned = false;
     faded
@@ -7030,6 +7032,13 @@ pub(crate) mod tests {
             (app, world_root, files)
         }
 
+        /// How many entities under `body` name `BOYD` by a `RefVisual` of their own.
+        pub(super) fn marked_parts(app: &mut App, body: Entity) -> usize {
+            let w = app.world_mut();
+            let under: Vec<Entity> = w.query::<&Children>().query(w).iter_descendants(body).collect();
+            under.into_iter().filter(|&e| w.get::<RefVisual>(e).is_some_and(|v| v.0 == BOYD)).count()
+        }
+
         /// The bodies of `BOYD` (`ActorRig`) and those of them its `RefVisual` marks
         /// under the world root (the root scan's candidates).
         pub(super) fn bodies(app: &mut App, world_root: Entity) -> (Vec<Entity>, Vec<Entity>) {
@@ -7048,10 +7057,11 @@ pub(crate) mod tests {
     #[test]
     fn a_resident_handed_through_a_load_door_keeps_one_body() {
         use bevy::prelude::{Transform, Vec3};
-        use bodies::{app, bodies, frame};
+        use bodies::{app, bodies, frame, marked_parts};
         let (mut app, world_root, _files) = app();
         let state = frame(&mut app, world_root, (false, None), false, [470.0, 1499.0, 18672.0]);
         let (true, Some(first)) = state else { panic!("not drawn: {state:?}") };
+        assert!(marked_parts(&mut app, first) > 0, "its drawn parts name it too");
         let state = frame(&mut app, world_root, state, false, [471.0, 1490.0, 18672.0]);
         assert_eq!(state, (true, Some(first)), "drawn and placed by the same body");
         assert_eq!(bodies(&mut app, world_root), (vec![first], vec![first]));
@@ -7063,6 +7073,9 @@ pub(crate) mod tests {
         let w = app.world();
         assert!(w.get::<crate::door_fade::DoorFade>(first).is_some_and(|f| f.out), "the body left at the door fades out");
         assert!(w.get::<nvf_play::RefVisual>(first).is_none());
+        // Nor by its parts, whose boxes the crosshair picks by (#10267).
+        assert_eq!(marked_parts(&mut app, first), 0, "nothing of the fading body is the resident's");
+        assert!(marked_parts(&mut app, second) > 0, "the new body's parts are");
         // `door_fade.rs` despawns the faded body; the new one goes on being driven.
         app.world_mut().despawn(first);
         let state = frame(&mut app, world_root, state, false, [466.0, 1370.0, 18672.0]);

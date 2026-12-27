@@ -1254,17 +1254,24 @@ fn recipe_request_count(script: Option<&crate::script::ScriptState>) -> usize {
 fn log_refused_activation(target: &Targeted, script: Option<&mut crate::script::ScriptState>, sim: &mut SimState, recipes_before: usize) {
     let recipe_queued = recipe_request_count(script.as_deref()) > recipes_before;
     let id = FormId(target.form_id);
-    let (destroyed, intercepted) = script.and_then(|s| s.rt.as_mut()).map_or((false, false), |rt| {
+    let (left, destroyed, intercepted) = script.and_then(|s| s.rt.as_mut()).map_or((false, false, false), |rt| {
         crate::script::with_world(rt, sim, |rt| {
             let game = &rt.game;
+            // Said already, with why (`Runtime::out_of_hand`).
+            if game.left_the_player(id) {
+                return (true, false, false);
+            }
             let destroyed = game.activation_refused(id);
             // For a reference with an OnActivate block, the other refusal is a
             // pre-activation veto. The callback may replay Activate on a later frame.
             let intercepted = !destroyed && !game.parent_activate_only(id)
                 && game.ref_script(id).and_then(|s| game.data.script(s)).is_some_and(|u| u.has_block(fnv_game::game::event::ON_ACTIVATE));
-            (destroyed, intercepted)
+            (false, destroyed, intercepted)
         })
     });
+    if left {
+        return;
+    }
     if destroyed {
         info!("activate 0x{:08X} {}: destroyed or prevented, it cannot be activated", target.form_id, target.name);
         if recipe_queued {

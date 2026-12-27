@@ -756,6 +756,11 @@ All of it is in `GameSnapshot`.
   actor says when spoken to; StartConversation: a named topic replaces the greeting].
   An actor with no such line cannot be talked to [hypothesis]; nor a dead, disabled or
   deleted one. One conversation at a time [hypothesis].
+  Nor, by the player's own hand, one that is known to be in another space than the
+  player: it went through a load door since it was the target [design, #10267:
+  `Game::left_the_player`]. Nothing is activated then, so its OnActivate block does not
+  run and a co-op guest asks its host nothing. A script's `Activate` or StartConversation
+  goes by its own rules.
 - **A greeting with the Goodbye flag starts no conversation.** When the line picked from
   GREETING carries the flag, the actor says it at the player and that is all: no
   dialogue menu, no pause, nothing to choose or to leave, and the player is not held
