@@ -1601,6 +1601,10 @@ impl Coop {
     /// The other players are gone from this game: every body of theirs is taken away on
     /// the next frame, and their aims with them ([`draw`]).
     fn forget_peers(&mut self) {
+        self.vacant_seats.clear();
+        self.new_runs.clear();
+        self.restarts.clear();
+        self.told_again.clear();
         for (id, p) in std::mem::take(&mut self.peers) {
             self.strays.extend(p.references(id));
         }
@@ -6122,6 +6126,18 @@ fn state_line(id: u8, s: &PlayerState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_guest_in_a_new_lobby_replaces_nobody() {
+        let mut coop = Coop::new(String::new());
+        seat_replaced(&mut coop.vacant_seats, &Event::Left(2));
+        coop.new_runs.push(2);
+        coop.restarts.insert(2, 1);
+        coop.told_again.push(1);
+        coop.forget_peers();
+        assert!(!seat_replaced(&mut coop.vacant_seats, &Event::Joined { id: 2, name: String::new() }));
+        assert!(coop.new_runs.is_empty() && coop.restarts.is_empty() && coop.told_again.is_empty());
+    }
 
     #[test]
     fn a_reused_slot_ends_its_old_match_once() {

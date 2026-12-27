@@ -656,8 +656,7 @@ fn guest_stake(p: &mut Pool, b: &crate::coop_tables::StakeView, owner: u8, me: u
         st.keep(|x| p.players.contains(&x) && tables.as_deref().is_none_or(|t| t.names.contains_key(&x)));
         // What an earlier game here ended as is not this one's end.
         if let Some(t) = tables {
-            t.ended.remove(&owner);
-            t.host_again = false;
+            t.joined_stake(owner);
         }
         p.stake = v;
         p.status = if v > 0 { trf("Stake agreed: {v} caps each.", &[("v", &v)]) } else { tr("No stake: the game is for nothing.").into() };

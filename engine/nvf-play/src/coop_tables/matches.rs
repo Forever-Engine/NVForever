@@ -117,6 +117,14 @@ impl Tables {
         self.seen.remove(&from);
     }
 
+    /// A joined player has agreed to a new stake. Keep the run counter for
+    /// duplicate notices, but the old match's end no longer applies.
+    pub(crate) fn joined_stake(&mut self, owner: u8) {
+        self.ended.remove(&owner);
+        self.new_run.retain(|&p| p != owner);
+        self.host_again = false;
+    }
+
     /// Whether `player` was counted as gone without a word ([`Tables::dropped`]), once.
     pub fn take_dropped(&mut self, player: u8) -> bool {
         let was = self.dropped.contains(&player);
@@ -1041,7 +1049,8 @@ mod tests {
         assert_eq!(joined_end(app.world().resource::<Tables>(), 1, 7, false), Some(End::Back));
         // The new run plays at its board, and this guest's stream starts again: the host says
         // the old restart once more.
-        app.world_mut().resource_mut::<Tables>().new_run.clear();
+        app.world_mut().resource_mut::<Tables>().joined_stake(1);
+        assert_eq!(joined_end(app.world().resource::<Tables>(), 1, 7, false), None);
         hear(&mut app, 1, 7, staked(None));
         hear(&mut app, 1, game::EVERYONE, vec![1]);
         app.update();

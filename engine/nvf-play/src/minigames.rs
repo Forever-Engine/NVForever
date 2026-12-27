@@ -739,8 +739,7 @@ fn guest_bets(d: &mut Darts, b: &crate::coop_tables::StakeView, owner: u8, me: u
         st.keep(|p| d.players.contains(&p) && tables.as_deref().is_none_or(|t| t.names.contains_key(&p)));
         // What an earlier match here ended as is not this one's end.
         if let Some(t) = tables {
-            t.ended.remove(&owner);
-            t.host_again = false;
+            t.joined_stake(owner);
         }
         d.status = if v > 0 { trf("Stake agreed: {v} caps each.", &[("v", &v)]) } else { tr("No stake: the match is for nothing.").into() };
         info!("darts: stake agreed: {v} caps each; the player has {} caps", caps(rt, sim));
