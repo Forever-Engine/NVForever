@@ -185,13 +185,26 @@ screen's height):
   Accept is refused when the player has too few caps [hypothesis; the wording is ours:
   "You don't have enough caps."]. A sale beyond the merchant's caps goes through at the
   caps it holds, and the figure shows that amount [observed 2026-11-06: section 9].
-- **Quest items** cannot be sold [documented: GECK wiki Category:Items]; they are not
-  listed [hypothesis].
-- **Keys (`KEYM`)** are not listed on either side of the barter menu (#3432)
-  [hypothesis: issue #3432 reports that keys do not appear in barter in the original
-  engine; not yet captured with a parity probe. Excluded from both player and merchant
+- **Quest items** cannot be sold [documented: GECK wiki Category:Items]; the player's are
+  not listed [observed in the original: job `p69c_quest_item_bought_10010`, a MISC with
+  the Quest Item flag beside an ordinary ashtray that was listed]. A merchant's are listed
+  and bought like its other goods, by name under Misc and in the list of everything
+  [observed in the original: jobs `p69a` to `p69c`, #10010: `VNovacSouvenirKeyMisc`
+  0x00090B7F, a MISC with the Quest Item flag whose OnAdd turns it into a key, in Cliff
+  Briscoe's merchant container; at a price above the item's own value]. Nothing moves until Accept.
+  A bought item's OnAdd runs with the menu open, and what it gives and takes shows in the
+  lists at once [observed: same job; within two frames of Accept the MISC was in neither
+  inventory, the player had the key 0x00090B7E, and neither was in the player's list].
+- **Keys (`KEYM`)** are not listed on either side of the barter menu (#3432) [observed in
+  the original for a merchant's stock under Misc: job `p69d_key_in_stock_10010`, the key
+  0x00090B7E in Cliff Briscoe's container; hypothesis for the list of everything, which was
+  not scrolled that far, and for a key of some value (this one is worthless). Excluded from both player and merchant
   lists regardless of item value or Quest Item flag; keys remain listed in the Pip-Boy
   inventory (`Keyring` folder) and in container/pickpocket menus].
+- **What a script adds to a merchant's container** is offered though the container's cell
+  was never loaded: it joins the base's own stock (`vendor_added_stock_tests.rs`, #10010).
+  Keys in a merchant's stock are logged as barter opens (`MenuModel::unlisted_stock`)
+  [design].
 - **Restocking** on two days of the week [documented: "Merchant Restocking"] is the
   simulation's (`fnv-sim` merchant restock days), not the menu's.
 - **The menu's code** for `MenuMode` is 1053 [hypothesis: the GECK wiki's list as
@@ -305,7 +318,8 @@ screen's height):
   Cliff's shop; player report, #9764]. The end script of a Run Immediately line runs as
   the line begins, so its trade waits as well; no trade opens when the merchant has died or
   another menu is up by then [design]. The original's order is observer check
-  9764-barter-from-a-begin-script.
+  9764-barter-from-a-begin-script. A companion's inventory opens the same way
+  (OpenTeammateContainer; docs/design/followers.md §5, #10060).
 
 Not built: the BarterExit lines merchants say when the menu closes (GECK wiki Service Tab),
 the blur, the mods tile, the "Calculate Buy Price" perk entry point, repair at merchants. The
