@@ -766,13 +766,42 @@ impl Mover {
     /// How the file's places move at the emitter's time `clock`: the node's place at that
     /// time over its place at rest.
     pub fn moved(&self, clock: f32) -> Affine3A {
-        let t = self.cycle.time(clock);
-        let (rt, rr, rs) = self.rest;
-        let translation = self.track.translation.sample(t).map(Vec3::from_array).filter(|v| v.is_finite()).unwrap_or(rt);
-        let rotation = self.track.rotation_at(t).map(|q| Quat::from_xyzw(q[1], q[2], q[3], q[0])).filter(|q| q.is_finite()).unwrap_or(rr);
-        let scale = self.track.scale.sample(t).map(|[v]| v).filter(|v| v.is_finite() && *v > -1e30).unwrap_or(rs);
-        self.parent * Affine3A::from_scale_rotation_translation(Vec3::splat(scale), rotation, translation) * self.to_node
+        self.parent * keyed_place(&self.track, self.rest, self.cycle.time(clock)) * self.to_node
     }
+}
+
+/// A node's own transform as `track` keys it at time `t` of its sequence; `rest` where it
+/// leaves a part unkeyed.
+fn keyed_place(track: &TransformTrack, (rt, rr, rs): (Vec3, Quat, f32), t: f32) -> Affine3A {
+    let translation = track.translation.sample(t).map(Vec3::from_array).filter(|v| v.is_finite()).unwrap_or(rt);
+    let rotation = track.rotation_at(t).map(|q| Quat::from_xyzw(q[1], q[2], q[3], q[0])).filter(|q| q.is_finite()).unwrap_or(rr);
+    let scale = track.scale.sample(t).map(|[v]| v).filter(|v| v.is_finite() && *v > -1e30).unwrap_or(rs);
+    Affine3A::from_scale_rotation_translation(Vec3::splat(scale), rotation, translation)
+}
+
+/// How sequence `seq` has moved block `anchor` at its time `t`, by every node it keys from
+/// there up to the root's children: the block's place then over its place at rest.
+fn moved_by(seq: &fnv_nif::anim::Sequence, by_block: &HashMap<usize, &SceneObject>, anchor: i32, t: f32) -> Affine3A {
+    let (mut then, mut rest) = (Affine3A::IDENTITY, Affine3A::IDENTITY);
+    let mut at = usize::try_from(anchor).ok().and_then(|b| by_block.get(&b)).copied();
+    let mut depth = 0;
+    while let Some(o) = at.filter(|o| o.parent.is_some() && depth <= 256) {
+        let own = affine(&o.transform);
+        let track = o.name.as_deref().and_then(|name| {
+            seq.tracks.iter().find_map(|tr| match &tr.data {
+                TrackData::Transform(t) if tr.node_name.as_deref() == Some(name) => Some(t),
+                _ => None,
+            })
+        });
+        let now = track.map_or(own, |track| {
+            let (s, r, p) = own.to_scale_rotation_translation();
+            keyed_place(track, (p, r, s.x), t)
+        });
+        (then, rest) = (now * then, own * rest);
+        at = o.parent.and_then(|p| by_block.get(&p)).copied();
+        depth += 1;
+    }
+    then * rest.inverse()
 }
 
 /// The nearest node at or above block `anchor` that a sequence of the file moves (the
@@ -1413,21 +1442,86 @@ pub const DRAG_STEPS_PER_SECOND: f32 = 30.0;
 /// Particles tried by [`ParticleSystemDef::squares_deep`], and the steps each is moved in.
 const DEPTH_SAMPLES: usize = 48;
 const DEPTH_STEPS: usize = 12;
+/// The parts a life is cut into to count its births.
+const BIRTH_STEPS: usize = 32;
+
+/// The births of the `life` seconds in which an emitter gives the most: how many, and when
+/// each of `DEPTH_SAMPLES` evenly picked ones of them came, the last first. `rate` at a time,
+/// `on` the seconds it is on between two, `keys` its on/off keys, `period` its length.
+fn most_births(rate: &dyn Fn(f32) -> f32, on: &dyn Fn(f32, f32) -> f32, keys: &[(f32, bool)], period: f32, life: f32) -> (f32, Vec<f32>) {
+    let count = |end: f32| -> [f32; BIRTH_STEPS] {
+        let at = |i: usize| (end - life * (1.0 - i as f32 / BIRTH_STEPS as f32)).max(0.0);
+        std::array::from_fn(|i| on(at(i), at(i + 1)) * rate((at(i) + at(i + 1)) * 0.5))
+    };
+    // A full life after any time is as good a place to look as the time itself: the births
+    // around a key fall into one of the two.
+    let period = if period.is_finite() { period.max(0.0) } else { 0.0 };
+    let times = keys.iter().map(|k| k.0).take(32).chain((0..=16).map(|i| period * i as f32 / 16.0));
+    let (mut most, mut best, mut last) = (0.0, [0.0; BIRTH_STEPS], life);
+    for end in times.flat_map(|t| [t, t + life]).filter(|t| t.is_finite() && *t > 0.0) {
+        let births = count(end);
+        let all: f32 = births.iter().sum();
+        if all > most {
+            (most, best, last) = (all, births, end);
+        }
+    }
+    if !most.is_finite() || most <= 0.0 {
+        return (0.0, Vec::new());
+    }
+    let when = (0..DEPTH_SAMPLES)
+        .map(|i| {
+            let mut left = most * (i as f32 + 0.5) / DEPTH_SAMPLES as f32;
+            for (k, n) in best.iter().enumerate().rev() {
+                if left <= *n && *n > 0.0 {
+                    return (last - life * (1.0 - (k as f32 + 1.0 - left / n) / BIRTH_STEPS as f32)).max(0.0);
+                }
+                left -= n;
+            }
+            (last - life).max(0.0)
+        })
+        .collect();
+    (most, when)
+}
 
 impl ParticleSystemDef {
     /// How many of its squares lie on one another where one of them is drawn, on average,
-    /// once it has emitted for a whole life: 1 for squares that keep apart [design, #10052:
-    /// an estimate at load, seen from the side]. [`DEPTH_SAMPLES`] particles of evenly spread
-    /// ages start and move as `nvforever::particles` has them, without bombs and colliders;
-    /// a faded one counts by its alpha, and the emitter by its strongest rate.
-    pub fn squares_deep(&self) -> f32 {
+    /// at the end of the life in which it emits the most: 1 for squares that keep apart
+    /// [design, #10052: an estimate at load, seen from the side]. By the sequence of the
+    /// file that stacks them deepest, else by its own controller. `travel` says how a
+    /// sequence has moved the emitter at a time of it (a rocket lays its smoke along its
+    /// way); what moves the whole model (a projectile, an actor) is not in it.
+    pub fn squares_deep(&self, travel: &dyn Fn(&str, f32) -> Affine3A) -> f32 {
+        let life = self.emitter.values(0.0).life.max(0.02);
+        let driven = self
+            .sequences
+            .iter()
+            .map(|s| {
+                let (births, when) = most_births(&|t| s.rate_at(t), &|a, b| s.on_time(a, b), &s.active, s.period, life);
+                // On the sequence's own time: around again, or held at its end.
+                let own = |t: f32| if s.period <= 0.0 { t } else if s.loops { t % s.period } else { t.min(s.period) };
+                self.stacked(births, &when, &|t| travel(&s.sequence, own(t)))
+            })
+            .fold(0.0, f32::max);
+        if driven > 0.0 {
+            return driven;
+        }
+        let (births, when) = most_births(&|t| self.rate_at(t), &|a, b| self.on_time(a, b), &self.active, self.period, life);
+        self.stacked(births, &when, &|t| self.moved(t)).max(1.0)
+    }
+
+    /// [`ParticleSystemDef::squares_deep`] for `births` in one life, picked ones of them at
+    /// the times `when`; 0 without any. [`DEPTH_SAMPLES`] particles of evenly spread ages
+    /// start where the emitter was (`moved`) and move as `nvforever::particles` has them,
+    /// without bombs and colliders; a faded one counts by its alpha.
+    fn stacked(&self, births: f32, when: &[f32], moved: &dyn Fn(f32) -> Affine3A) -> f32 {
         let m = &self.emitter;
         let v = m.values(0.0);
-        let keyed = |k: &Option<FloatKeys>| k.as_ref().map_or(0.0, |k| (0..=32).filter_map(|i| k.at(self.period.max(1.0) * i as f32 / 32.0)).fold(0.0, f32::max));
-        let rate = self.sequences.iter().map(|s| s.rate.max(keyed(&s.rate_keys))).fold(self.rate.max(keyed(&self.rate_keys)), f32::max);
         let life = v.life.max(0.02);
-        let alive = (rate * life).min(self.max as f32);
-        if alive.is_nan() || alive <= 1.0 {
+        let alive = births.min(self.max as f32);
+        if when.is_empty() || alive.is_nan() || alive <= 0.0 {
+            return 0.0;
+        }
+        if alive <= 1.0 {
             return 1.0;
         }
         // A fixed seed: every load comes to the same.
@@ -1437,27 +1531,29 @@ impl ParticleSystemDef {
             (seed >> 8) as f32 / (1 << 24) as f32
         };
         let wide = |r: f32| r * 2.0 - 1.0;
-        let turn = Quat::from_mat3a(&m.frame.matrix3);
         // Its place, half its side and its alpha.
         let mut squares: Vec<(Vec3, f32, f32)> = Vec::with_capacity(DEPTH_SAMPLES);
-        for i in 0..DEPTH_SAMPLES {
+        for (i, &born) in when.iter().enumerate() {
             let share = (i as f32 + 0.5) / DEPTH_SAMPLES as f32;
+            let moved = moved(born);
             let (start, axis) = match &m.mesh {
                 Some(me) if !me.meshes.is_empty() => {
                     let mesh = &me.meshes[i % me.meshes.len()];
                     let Some((at, normal)) = mesh.pick(me.from, &mut rand) else { continue };
+                    let frame = moved * mesh.frame;
                     let along = match me.velocity {
-                        InitialVelocity::Normals => mesh.frame.transform_vector3(normal),
+                        InitialVelocity::Normals => frame.transform_vector3(normal),
                         InitialVelocity::Random => Vec3::new(wide(rand()), wide(rand()), wide(rand())),
-                        InitialVelocity::Direction(a) => mesh.frame.transform_vector3(a),
+                        InitialVelocity::Direction(a) => frame.transform_vector3(a),
                     };
-                    (mesh.frame.transform_point3(at), Quat::from_rotation_arc(Vec3::Z, along.normalize_or(Vec3::Z)))
+                    (frame.transform_point3(at), Quat::from_rotation_arc(Vec3::Z, along.normalize_or(Vec3::Z)))
                 }
                 _ => {
                     let at = Vec3::new(wide(rand()), wide(rand()), wide(rand()));
                     // A round one's radius is its `size.x`, a box's whole width.
                     let size = if m.round { Vec3::new(m.size.x, m.size.x, m.size.z * 0.5) } else { m.size * 0.5 };
-                    (m.frame.transform_point3(at * size), turn)
+                    let frame = moved * m.frame;
+                    (frame.transform_point3(at * size), frame.to_scale_rotation_translation().1)
                 }
             };
             let decl = v.declination + v.declination_variation * wide(rand());
@@ -1551,6 +1647,8 @@ impl ModelCtx<'_> {
         };
         let type_of = |r: i32| usize::try_from(r).ok().and_then(|i| file.blocks.get(i)).map(|b| b.type_name.as_str());
         let mut out = PreparedParticles::default();
+        // How deep the squares of its blended systems lie, for the log.
+        let mut depths: Vec<(f32, String)> = Vec::new();
         for (i, b) in file.blocks.iter().enumerate() {
             // A strip system is a particle system by its fields (particles.md §6.2).
             let strips = b.type_name == "BSStripParticleSystem";
@@ -1973,14 +2071,21 @@ impl ModelCtx<'_> {
                 def.soft = material.extension.soft.x;
             }
             if material.base.alpha_mode == AlphaMode::Blend {
-                let deep = def.squares_deep();
+                let deep = def.squares_deep(&|name, t| seqs.iter().find(|q| q.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name))).map_or(Affine3A::IDENTITY, |q| moved_by(q, &by_block, anchor, t)));
                 blend_as_stack(&mut material, deep);
-                info!("particles: {path} {}: blended squares about {deep:.1} deep", def.name);
+                debug!("particles: {path} {}: blended squares about {deep:.1} deep", def.name);
+                if has_emitter && def.max > 0 {
+                    depths.push((deep, def.name.clone()));
+                }
             }
             def.material = self.materials.add(material);
             if has_emitter && def.max > 0 {
                 out.systems.push(def);
             }
+        }
+        depths.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((most, name)) = depths.last() {
+            info!("particles: {path}: blended squares {:.1} deep in the middle one of {} systems, at most {most:.1} ({name})", depths[depths.len() / 2].0, depths.len());
         }
         Ok(out)
     }
@@ -2007,12 +2112,15 @@ mod tests {
         let system = |rate: f32, speed: f32, size: f32| {
             let mut d = def();
             (d.max, d.rate, d.emitter.life, d.grow_time, d.fade_time) = (100, rate, 1.0, 0.0, 0.0);
+            // On all the time, not by the fixture's keys.
+            d.active = Vec::new();
             (d.emitter.speed, d.emitter.size, d.emitter.radius) = (speed, Vec3::splat(size), 10.0);
-            d.squares_deep()
+            d.squares_deep(&|_, _| Affine3A::IDENTITY)
         };
         // One square at a time lies on none; twenty in one place all lie on one another.
         assert_eq!(system(1.0, 0.0, 0.0), 1.0);
-        assert!((system(20.0, 0.0, 0.0) - 20.0).abs() < 1e-3);
+        let one_place = system(20.0, 0.0, 0.0);
+        assert!((one_place - 20.0).abs() < 1e-3, "{one_place}");
         // Never more than the system holds.
         assert!((system(1e9, 0.0, 0.0) - 100.0).abs() < 1e-2);
         // Thrown up a column 10 squares long, or spread over a wide box, few do.
@@ -2020,6 +2128,24 @@ mod tests {
         assert!((2.0..5.0).contains(&column), "{column}");
         let wide = system(20.0, 0.0, 1000.0);
         assert!((1.0..1.1).contains(&wide), "{wide}");
+        // An emitter open for a moment only gives what it gives then: 4 of 20.
+        let open = |keys: &[(f32, bool)], speed: f32, travel: f32| {
+            let mut d = def();
+            (d.max, d.rate, d.emitter.life, d.grow_time, d.fade_time) = (100, 20.0, 1.0, 0.0, 0.0);
+            (d.emitter.speed, d.emitter.size, d.emitter.radius) = (speed, Vec3::ZERO, 10.0);
+            let emission = SequenceEmission { sequence: "Forward".into(), index: 0, rate: 20.0, rate_keys: None, active: keys.to_vec(), period: 8.0, loops: false, keyed: Vec::new() };
+            d.sequences = vec![emission];
+            d.squares_deep(&|name, t| {
+                assert_eq!(name, "Forward");
+                Affine3A::from_translation(Vec3::X * travel * t)
+            })
+        };
+        let moment = open(&[(0.0, false), (3.0, true), (3.2, false)], 0.0, 0.0);
+        assert!((moment - 4.0).abs() < 0.05, "{moment}");
+        // One that travels lays them along its way: over a life at 200 units a second as
+        // far apart as thrown at that speed, and far fewer than from a spot.
+        let (still, trail) = (open(&[(0.0, true)], 0.0, 0.0), open(&[(0.0, true)], 0.0, 200.0));
+        assert!((still - 20.0).abs() < 1e-2 && (2.0..5.0).contains(&trail), "{still} {trail}");
         // The same at every load, and no broken value gets out of it.
         assert_eq!(column, system(20.0, 200.0, 0.0));
         for d in [system(f32::NAN, 1.0, 1.0), system(f32::INFINITY, f32::NAN, 1.0), system(20.0, 1.0, f32::NAN)] {

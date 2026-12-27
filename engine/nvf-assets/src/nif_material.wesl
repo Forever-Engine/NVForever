@@ -509,18 +509,24 @@ fn blend_colour_scale(a: f32) -> f32 {
 // another, over the opaque frame `behind` (NifSurface::emissive_rule.z below 0, the depth
 // negated; CPU mirror and the reasons: nif_material.rs `stacked_blend`, #10052). The colour
 // and the alpha that make Bevy's linear blend of `deep` such squares come to what the same
-// blend of display values comes to.
-fn stacked_blend(colour: vec3<f32>, a: f32, behind: vec3<f32>, deep: f32) -> vec4<f32> {
+// blend of display values comes to. Squares beyond the depth at which less than 1/255 of
+// the frame is left are not counted (STACK_FRAME_LEFT: a deeper stack's share is lost in
+// 32-bit floats).
+fn stacked_blend(colour: vec3<f32>, a: f32, behind: vec3<f32>, estimate: f32) -> vec4<f32> {
     let b = max(select(vec3(0.0), behind, finite3(behind)), vec3(0.0));
     let c = max(select(vec3(0.0), colour, finite3(colour)), vec3(0.0));
-    let kept = pow(1.0 - saturate(a), deep);
+    let each = 1.0 - saturate(a);
+    let deep = max(min(estimate, log(1.0 / 255.0) / log(clamp(each, 1e-6, 0.999999))), 1.0);
+    let kept = pow(each, deep);
     let shown = pow(b, vec3(1.0 / 2.2));
     let own = pow(c, vec3(1.0 / 2.2));
     let whole = pow(shown * kept + own * (1.0 - kept), vec3(2.2));
     // What is left of the difference between the frame and the colour, by channel; where the
     // two are near one another, the slope there, which is `kept`.
-    let apart = b - c;
-    let left = select(vec3(kept), (whole - c) / select(vec3(1.0), apart, abs(shown - own) > vec3(0.01)), abs(shown - own) > vec3(0.01));
+    // Through the same powers as `whole`, so that their rounding cancels.
+    let c2 = pow(own, vec3(2.2));
+    let apart = pow(shown, vec3(2.2)) - c2;
+    let left = select(vec3(kept), (whole - c2) / select(vec3(1.0), apart, abs(shown - own) > vec3(0.01)), abs(shown - own) > vec3(0.01));
     let k = clamp(dot(left, vec3(1.0 / 3.0)), 0.0, 0.9999);
     return vec4(max(whole - b * k, vec3(0.0)) / (1.0 - k), 1.0 - pow(k, 1.0 / deep));
 }

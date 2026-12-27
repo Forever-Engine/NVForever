@@ -2005,6 +2005,10 @@ pub fn blend_colour_scale(a: f32) -> f32 {
     a.clamp(0.0, 1.0).sqrt()
 }
 
+/// The share of the frame behind a stack of squares below which nothing of it shows: one
+/// step of an 8-bit display ([`stacked_blend`]; nif_material.wesl has the same number).
+pub const STACK_FRAME_LEFT: f32 = 1.0 / 255.0;
+
 /// A particle system's square of linear colour `colour` and alpha `a`, one of `deep` that
 /// lie on one another, over the opaque frame `behind`: the colour and the alpha that
 /// Bevy's linear blend (colour × alpha + frame × (1 − alpha)) draws it with
@@ -2016,13 +2020,22 @@ pub fn blend_colour_scale(a: f32) -> f32 {
 /// (1 − alpha)^deep) + behind × (1 − alpha)^deep. Drawn with these two, `deep` squares in
 /// linear light come to exactly that when the three channels lose the same share of the
 /// frame, whatever the colour and the frame behind.
+///
+/// Squares beyond the depth at which less than one display step of the frame is left
+/// ([`STACK_FRAME_LEFT`]) show nothing more and are not counted: the share left of a deeper
+/// stack is lost in 32-bit floats, and its squares came out all of one alpha, or solid
+/// (REPCONN's rocket smoke, taken for about 700 deep).
 pub fn stacked_blend(colour: Vec3, a: f32, behind: Vec3, deep: f32) -> Vec4 {
     let finite = |v: Vec3| Vec3::from_array(v.to_array().map(|x| if x.is_finite() { x.max(0.0) } else { 0.0 }));
     let (b, c) = (finite(behind), finite(colour));
-    let kept = (1.0 - a.clamp(0.0, 1.0)).powf(deep);
+    let each = 1.0 - a.clamp(0.0, 1.0);
+    let deep = deep.min(STACK_FRAME_LEFT.ln() / each.clamp(1e-6, 0.999_999).ln()).max(1.0);
+    let kept = each.powf(deep);
     let (shown, own) = (b.powf(1.0 / MULTIPLY_GAMMA), c.powf(1.0 / MULTIPLY_GAMMA));
     let whole = (shown * kept + own * (1.0 - kept)).powf(MULTIPLY_GAMMA);
-    let left = |i: usize| if (shown[i] - own[i]).abs() > 0.01 { (whole[i] - c[i]) / (b[i] - c[i]) } else { kept };
+    // Through the same powers as `whole`, so that their rounding cancels.
+    let (b2, c2) = (shown.powf(MULTIPLY_GAMMA), own.powf(MULTIPLY_GAMMA));
+    let left = |i: usize| if (shown[i] - own[i]).abs() > 0.01 { (whole[i] - c2[i]) / (b2[i] - c2[i]) } else { kept };
     let k = ((left(0) + left(1) + left(2)) / 3.0).clamp(0.0, 0.9999);
     ((whole - b * k).max(Vec3::ZERO) / (1.0 - k)).extend(1.0 - k.powf(1.0 / deep))
 }
@@ -3495,6 +3508,16 @@ mod tests {
             for wrong in [0.5, 2.0] {
                 let (_, rms) = error(layers, (layers as f32 * wrong).max(1.0));
                 assert!(rms < 0.025, "{layers} layers taken for {wrong} times as many: {rms}");
+            }
+        }
+        // Taken for far deeper than they are (an emitter that moves on), the squares still
+        // blend by their own alpha: neither solid nor gone.
+        let (light, dark, frame) = (Vec3::splat(0.75), Vec3::splat(0.05), Vec3::splat(0.45));
+        for a in [0.05, 0.2, 0.5, 0.9] {
+            assert!((stack(3, 700.0, light, a, frame) - game(3, light, a, frame)).x.abs() < 0.03, "{a}");
+            for colour in [light, dark] {
+                let s = stacked_blend(linear(colour), a, linear(frame), 700.0);
+                assert!(s.w > 0.85 * a && s.w <= 1.0 - (1.0 - a).powf(MULTIPLY_GAMMA) + 1e-3, "{a}: {s}");
             }
         }
         // Tinted, over a tinted frame: near in every channel.
