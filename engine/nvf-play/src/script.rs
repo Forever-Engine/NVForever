@@ -1266,6 +1266,19 @@ impl Runtime {
             .collect()
     }
 
+    /// The corner lines the events from index `from` on would show.
+    #[cfg(test)]
+    pub(crate) fn lines_since(&self, from: usize, sim: &SimState, index: &WorldIndex) -> Vec<String> {
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        script_events::effects(&self.game.events[from..], &BTreeSet::new(), &ctx)
+            .into_iter()
+            .filter_map(|e| match e {
+                ScriptEffect::Notify(n) => Some(n.text),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Put a save's game state in place of the new game's (`crate::save`): the
     /// simulation's world and the game's own state. The random numbers start from a
     /// fresh position unless `NVF_PLAY_TEST_SAVE_SAME_ROLLS=1` (docs/design/save-load.md
@@ -2435,7 +2448,11 @@ impl EffectCtx for PlayCtx<'_> {
     }
 
     fn activation_effects(&self, a: &Activation, target: FormId) -> Vec<Effect> {
-        outcome::effects(a, target.0, &self.display(target), self.index, |id| self.display(id))
+        let mut effects = outcome::effects(a, target.0, &self.display(target), self.index, |id| self.display(id));
+        if outcome::did_something(self.game, &self.sim.world, a, target) {
+            outcome::not_nothing(&mut effects);
+        }
+        effects
     }
 
     fn is_furniture(&self, r: FormId) -> bool {

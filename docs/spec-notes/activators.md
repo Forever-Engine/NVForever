@@ -193,6 +193,15 @@ groups FalloutNV.esm's scripts play on which objects.
   the vault door control pod `CG04Vault101ControlPodScript` activates its linked
   `VaultGearDoor` (Open 25 s), whose script runs the default activation for anyone but
   the player]. Log: `activator: <ref> opens|closes (its Open|Close sequence)`.
+- **"Nothing happens"** (issue #10266) [design]: the corner line that follows an
+  activation without a script is NVForever's own. It is shown only when the activation did
+  nothing at all: not when it set off an activate child that is there (traps.md §2; the
+  child may go off a moment later), not for a radio receiver (switched on or off), not when
+  the drawn model has the Open or Close sequence just asked for, and not when the
+  activator has an activation sound (VNAM) and the player's hand plays it. A script's
+  activation goes by the same rule but for the sound, which only the hand plays. Whether
+  the original shows any such line is not known. (`activate::outcome::did_something`; a
+  drink shows none either, §9.)
 - **Enabled at run time** (issue #9139) [design]: a reference that starts disabled and
   is enabled by a script (`nvf_play::script_draw`) gets the same rig as one drawn from
   the start, by the same rule (`script_draw::rig_role`, nvforever `placed_rigs.rs`): an

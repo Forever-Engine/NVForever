@@ -1297,9 +1297,10 @@ pub(crate) fn activate(
     mut travel: MessageWriter<TravelRequest>,
     mut open: MessageWriter<OpenContainer>,
     mut changed: MessageWriter<RefChanged>,
-    (mut sit, mut sounds, mut terminals, mut lockpicks): (
+    (mut sit, mut sounds, world_sounds, mut terminals, mut lockpicks): (
         MessageWriter<crate::furniture::UseFurniture>,
         MessageWriter<crate::world_sounds::Activated>,
+        Option<Res<crate::world_sounds::WorldSounds>>,
         MessageWriter<crate::terminal::OpenTerminal>,
         MessageWriter<crate::lockpick::OpenLockpick>,
     ),
@@ -1759,6 +1760,11 @@ pub(crate) fn activate(
         }
     };
     info!("activate 0x{:08X} {} ({}): {:?}", t.form_id, t.name, t.action.label(), a);
+    // "Nothing happens" only when nothing did: no drink, nothing set off, no sequence of its
+    // own and no sound (`outcome::did_something`, #10266).
+    let did_something = t.action == Action::Drink
+        || world_sounds.as_deref().is_some_and(|ws| ws.activation_sounds(&sim, t.form_id))
+        || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| outcome::did_something(&rt.game, &sim.world, &a, FormId(t.form_id)));
     // Quick Use: a weapon taken goes in hand, an aid item is used, apparel but armour goes
     // on, as its hotkey would (`crate::hotkeys::use_slot`) [design: docs/design/tweaks.md].
     if let (true, Outcome::PickedUp { item, .. }) = (quick, &a.outcome) {
@@ -1807,8 +1813,8 @@ pub(crate) fn activate(
     }
     let name_of = |id: FormId| sim.name(id).map_or_else(|| id.to_string(), std::borrow::Cow::into_owned);
     let mut effects = outcome::effects(&a, t.form_id, &t.name, play.index, name_of);
-    if t.action == Action::Drink {
-        outcome::drank(&mut effects);
+    if did_something {
+        outcome::not_nothing(&mut effects);
     }
     // Deferred through a seamless door: the crossing moves the player, so no travel and
     // no loading screen, and the pose stays as it was until then.
