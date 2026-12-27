@@ -102,13 +102,50 @@ below 30).
 - **Loop stretch** [hypothesis]: a looping idle plays to its `EndLoop` key and goes back
   to its `StartLoop` key; without the keys the whole clip repeats. On its last pass it
   plays on to the end of the clip.
-- **Fades** [hypothesis]: `Blend:N` and `BlendIn:N` give the fade in and `BlendOut:N` the
-  fade out, N in frames at 30 a second (as for movement clips, animation.md §9.3); the
+- **Fades**: `Blend:N` gives the fade in and the fade out, `BlendIn:N` and `BlendOut:N` one
+  each, N in frames at 30 a second (as for movement clips, animation.md §9.3) [observed: the
+  lengths below; hypothesis: `BlendOut:N` wins over `Blend:N` where a clip has both]; the
   time a key sits at means nothing (the Bedsit clip's `BlendOut` key comes before its
-  loop). Without a key: 0.2 s [design].
-- **End** [design]: a one-shot idle ends at the end of its clip, holds its last pose
-  and fades out over its fade-out time; an idle that starts meanwhile fades in over it,
-  so two idles in a row cross-fade (the sit-up into sitting on the bed).
+  loop). Without a key: 0.2 s, as the two clips below without one last [hypothesis: a
+  default for all].
+- **Length: the fade-in, the clip, the fade-out, one after the other** (#10179). The actor
+  holds the clip's first pose while the idle fades in, the clip then plays whole, and its last
+  pose is held while the idle fades out. By `PlayIdle` on a standing actor, in game seconds
+  from the first `IsIdlePlaying` to the first without it, three trials each; readings run up
+  to 0.08 s over [observed: p98b_end_idle_length_point_9506,
+  p98d_end_idle_length_rest_9506, p98e_idle_length_and_fades_9506,
+  p98f_idle_length_and_fades_9506, p99c_idle_length_no_blend_key_10179,
+  p99d_idle_length_blendout_only_10179]:
+
+  | idle | clip | fades in / out | sum | measured |
+  |---|---|---|---|---|
+  | `LooseWaveHello` | 2.03 | 0.67 / 0.67 | 3.37 | 3.47, 3.41, 3.41 |
+  | `LoosePointingAllert` | 1.67 | 0.50 / 0.50 | 2.67 | 2.73, 2.73, 2.73 |
+  | `MS12GreatJobKid` | 5.20 | 0.07 / 0.07 | 5.33 | 5.40, 5.40, 5.41 |
+  | `LoosettnpcANGRHandsFreeTalkA` | 5.67 | 1.00 / 1.00 | 7.67 | 7.71, 7.73, 7.73 |
+  | `VCG01DocWhoaThere` | 11.50 | 0.33 / 0.67 | 12.50 | 12.56, 12.58, 12.54 |
+  | `VCG01DocGiveMirror` | 3.00 | no key | 3.40 | 3.47, 3.47, 3.47 |
+  | `LooseVCG01PlayerSitup` | 5.40 | no key / 0.33 | 5.93 | 5.98, 6.01, 5.94 |
+
+  The poses, both elbows' angles against the clip's keys [observed:
+  p99a_idle_pose_during_fades_10179, p99b_idle_pose_during_fades_10179]:
+  `LoosettnpcANGRHandsFreeTalkA`'s clip starts 0.99 to 1.02 s after the idle and matches
+  within 0.4°, and the way back to the stand begins at about 6.7 s; `VCG01DocWhoaThere`'s
+  starts at 0.33 to 0.34 s, so the fade-in alone sets the delay. Only that clip has two
+  different fades. The fade-in is close to linear. The fade-out runs ahead of a line in the
+  one trial read (0.67 s long: 16 % back after 0.1 s, 60 % after 0.3, 83 % after 0.45); ours
+  is linear [design]. Text keys (sounds, attach and detach) sit in the clip's time, so they
+  come later by the fade-in [hypothesis].
+
+  Not measured, and the same rule here [hypothesis]: a package's idles' pose (their length
+  is measured, §15.1), an idle with a loop played more than once, one that follows another,
+  one on a moving or seated actor, and the player's. Clips that are not played from an IDLE
+  record (script animation groups, emotes, the slot machine's and the arm wrestler's, a
+  co-op player's Pip-Boy) keep their timing.
+- **End**: `IsIdlePlaying` holds to the end of the fade-out [observed: as above], unless the
+  idle is stopped. The next idle may start as soon as the clip has ended, and fades in over
+  the last pose, so two idles in a row cross-fade (the sit-up into sitting on the bed)
+  [design].
 - **Asked again** [hypothesis: owner report 2026-10-18, the game hands the mirror over
   once]: the opening asks Doc Mitchell for `VCG01DocGiveMirror` twice, by stage 30's
   `PlayIdle` and 3 s later (the stage's `fQuestTimer`, then stage 35's `SayTo`) as the
@@ -117,7 +154,8 @@ below 30).
   comes while the first holds its last pose and fades out; started over, Doc handed the
   mirror over a second time. Ours: an idle asked by a script or a dialogue line while
   the same idle still shows is not started over: one under way plays on, one that ended
-  shows in full again and holds its last pose for another clip's length
+  or is within 0.4 s of its clip's end (the mirror's clip ends 3.2 s in since #10179)
+  [design] shows in full again and holds its last pose for another clip's length
   (`IdlePlay::again`; log `idle: … plays … again: not started over`). Collections,
   fidgets and gestures that pick the same idle again still play it again [design].
 - Not read: the `Sound:` keys and every other text key.

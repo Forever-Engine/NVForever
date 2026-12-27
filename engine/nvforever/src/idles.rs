@@ -328,6 +328,12 @@ impl<C> IdleSlot<C> {
         self.cur.as_ref().filter(|c| !c.play.ended())
     }
 
+    /// The idle that lasts, its fade-out included (`IdlePlay::lasts`): what the rules are
+    /// told plays (`IsIdlePlaying`, #10179).
+    fn lasting(&self) -> Option<&Playing<C>> {
+        self.cur.as_ref().filter(|c| c.play.lasts())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.cur.is_none() && self.prev.is_none()
     }
@@ -984,13 +990,13 @@ fn load(ctx: &mut ActorCtx, game: &Game, actor: FormId, pov: Option<IdlePov>, id
     let def = game.idle_def(idle).ok_or("not an idle animation")?;
     let path = clip_path_for(game, actor, pov, idle, |p| ctx.models.data.vfs.exists(p)).ok_or("it names no file")?;
     let clip = ctx.clip(&path).ok_or_else(|| format!("{path} does not load"))?;
-    let keys = IdleKeys::read(clip.start, clip.stop, &clip.text_keys);
+    let keys = IdleKeys::of_record(clip.start, clip.stop, &clip.text_keys);
     let passes = match def.loops(|n| rng.below(n)) {
         _ if source == IdleSource::Standing => None,
         Loops::Forever => None,
         Loops::Times(n) => Some(n),
     };
-    let play = effect_play(&clip, keys, passes, holds_effects(source));
+    let play = effect_play(&clip, keys, passes, holds_effects(source)).after_fade_in();
     Ok((clip, play, path))
 }
 
@@ -1300,7 +1306,7 @@ fn cancel_inspect(
     let Some(action) = player_idles.interrupt_inspect(&control) else { return };
     info!("idle: first-person inspection interrupted by {action}");
     if let Some(game) = game {
-        let idle = player_idles.first.playing().or(player_idles.third.playing()).map(|p| p.idle);
+        let idle = player_idles.first.lasting().or(player_idles.third.lasting()).map(|p| p.idle);
         game.set_idle_playing(FormId::PLAYER_REF, idle.map(FormId));
         if let Some(idle) = idle {
             st.told.insert(FormId::PLAYER_REF.0, idle);
@@ -2217,7 +2223,19 @@ pub fn drive(
             Some((target, scale)) if v.0 == target => dt * scale,
             _ => dt,
         };
+        // A script's idle (`PlayIdle`) logs its clip's start and its end (#10179).
+        let of_script = |i: &ActorIdle| i.0.cur.as_ref().filter(|c| c.source == IdleSource::Script && c.group.is_none()).map(|c| (c.serial, c.idle, c.play.begun(), c.play.lasts()));
+        let before = of_script(&idle);
         idle.0.advance(actor_dt);
+        if let Some((serial, played, begun, true)) = before {
+            let after = of_script(&idle).filter(|a| a.0 == serial);
+            if !begun && after.is_some_and(|a| a.2) {
+                info!("idle: {} begins the clip of {}: faded in", game.data.name(FormId(v.0)), game.data.name(FormId(played)));
+            }
+            if !after.is_some_and(|a| a.3) {
+                info!("idle: {} is done with {}", game.data.name(FormId(v.0)), game.data.name(FormId(played)));
+            }
+        }
         // Held while it shows, its fade-out too (one gone is no longer `cur`).
         if let Some(p) = idle.0.cur.as_ref().filter(|p| p.holds) {
             holding.insert(v.0);
@@ -2225,7 +2243,7 @@ pub fn drive(
                 carried_off.insert(v.0);
             }
         }
-        match idle.0.playing() {
+        match idle.0.lasting() {
             // A script's animation group is not an idle.
             Some(p) if p.group.is_some() => {}
             Some(p) => {
@@ -2239,7 +2257,7 @@ pub fn drive(
     }
     pi.first.advance(dt);
     pi.third.advance(body_dt);
-    if let Some(p) = pi.first.playing().or(pi.third.playing()) {
+    if let Some(p) = pi.first.lasting().or(pi.third.lasting()) {
         now.insert(player_ref, p.idle);
     }
     for (actor, idle) in now.iter() {
