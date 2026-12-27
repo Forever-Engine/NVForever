@@ -1349,7 +1349,7 @@ impl Game<'_> {
         let out = |r| self.extra.get(&r).is_some_and(|e| e.out_cold());
         let restrained = |r| self.extra.get(&r).is_some_and(|e| e.restrained);
         // A knocked-down player stays a target (unconscious.md §5.4) [design].
-        let player_down = other == FormId::PLAYER_REF && self.extra.get(&other).is_some_and(|e| e.knocked_out.is_some() && !e.unconscious && !e.restrained);
+        let player_down = other == FormId::PLAYER_REF && self.extra.get(&other).is_some_and(|e| e.knocked_out.is_some() && !e.set_unconscious() && !e.restrained);
         if self.is_dead(actor) || out(actor) || restrained(actor) || (out(other) && !player_down) {
             return Some(Hostile::No);
         }
@@ -2660,7 +2660,7 @@ impl Game<'_> {
             || self.is_dead(target)
             || self.is_fixture(actor)
             || self.combat_disabled(actor)
-            || self.extra.get(&actor).is_some_and(|e| e.restrained || e.unconscious)
+            || self.extra.get(&actor).is_some_and(|e| e.restrained || e.set_unconscious())
         {
             return CombatStart::Refused;
         }

@@ -184,6 +184,7 @@ mod areas;
 mod arm;
 mod drink;
 pub(crate) mod checks;
+mod codemod_revive;
 mod codemod_sync;
 mod far_combat;
 mod sneak;
@@ -635,6 +636,8 @@ pub(crate) struct Coop {
     story: story::Shared,
     /// Code Mods 0.3 Pillar 1 (`coop-net`) sync state (`codemod_sync`).
     codemod: codemod_sync::CodemodSync,
+    /// What a revive tells the code mods (`codemod_revive`).
+    revive_news: codemod_revive::ReviveNews,
 }
 
 impl Coop {
@@ -754,6 +757,7 @@ impl Coop {
             progress: Default::default(),
             story: Default::default(),
             codemod: Default::default(),
+            revive_news: Default::default(),
         }
     }
 }
@@ -940,7 +944,7 @@ impl Plugin for CoopPlugin {
             // `progress` always: it empties `nvf_play::coop_progress`'s outbox and keeps its
             // role current, in single player too. `codemod_sync::pump` always: it dispatches
             // the code mods' local events in single player too.
-            .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), codemod_sync::pump).chain().after(take_events));
+            .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), codemod_sync::pump, codemod_revive::pump).chain().after(take_events));
         add_story_offer(app);
         error_dialog::add(app);
     }
@@ -3263,6 +3267,8 @@ fn take_events(
                     coop.downed_at = None;
                     let name = label(by, &coop.peers.get(&by).map_or(String::new(), |p| p.name.clone()));
                     coop.revived_by = Some(name.clone());
+                    // The code mods hear of it (`codemod_revive`, #9740).
+                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase2c::CoopReviveEvent::Revived { by_peer: u32::from(by) });
                     notes.push(trf("{name} revived you", &[("name", &name)]));
                 }
             }
@@ -3278,8 +3284,13 @@ fn take_events(
                 } else if me == Some(by) {
                     match sim.as_deref_mut() {
                         Some(sim) => {
+                            let item = coop.reviving.waiting_item(target);
                             if let Some(n) = coop.reviving.answered(&mut sim.world, target, answer) {
                                 notes.push(n);
+                                // It took: the code mods hear what was used (#9740).
+                                if let Some(item) = item.filter(|_| answer == net::revive_answer::UP) {
+                                    coop.revive_news.queued.push(nvf_play::codemods::host_api::phase2c::CoopReviveEvent::ReviveGiven { target_peer: u32::from(target), item: item.0 });
+                                }
                             }
                         }
                         None => info!("co-op: player {}'s answer to this player's revive came with no world to use the item from", target + 1),
@@ -7514,6 +7525,25 @@ mod tests {
 
     fn lying(g: &fnv_game::Game, r: u32) -> bool {
         g.knockout(FormId(r)).is_some_and(|k| k.lying())
+    }
+
+    /// #7405: the host's knock-down reaches the guest before the guest's own mod holds that
+    /// NPC. Once the host's is up and the mod lets go, the guest's copy is up too.
+    #[test]
+    fn a_mods_hold_on_a_guest_does_not_bring_the_hosts_knock_down_back() {
+        let mut g = bare_game();
+        let at = [5954.0, 6523.0, 13980.0];
+        let mut t = NpcTrack::default();
+        t.heard(0.0, ede_state(at, npc_flag::KNOCKED));
+        let mut npcs = HashMap::from([(EDE, t)]);
+        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), true)]);
+        g.set_codemod_hold(FormId(EDE), true);
+        npcs.get_mut(&EDE).unwrap().heard(0.1, ede_state(at, 0));
+        assert_eq!(follow_knockdowns(&mut g, &npcs), vec![(FormId(EDE), false)]);
+        g.finish_getting_up(FormId(EDE));
+        assert!(g.is_out_cold(FormId(EDE)), "the guest's mod still holds it");
+        g.set_codemod_hold(FormId(EDE), false);
+        assert!(!g.is_out_cold(FormId(EDE)), "and lets it go for good");
     }
 
     /// #6094: a guest's shot knocks the host's ED-E down on the host, so it lies on the
