@@ -324,7 +324,7 @@ pub(super) fn game_allows(game:Option<&fnv_game::Game<'_>>,creator:Option<&crate
 }
 #[derive(SystemParam)]
 struct Admission<'w,'s> {
-    live: LiveAdmission<'w,'s>, script: Option<Res<'w,crate::script::ScriptState>>,
+    live: LiveAdmission<'w,'s>, script: Option<ResMut<'w,crate::script::ScriptState>>,
 }
 impl Admission<'_,'_> {
     fn allows(&self, frame:Frame, id:u64)->bool { self.live.allows(frame,id) }
@@ -385,8 +385,7 @@ fn refresh_dispatched(m: &mut MenuModel, sim: &mut crate::sim::SimState, mut scr
 }
 
 fn dispatch(mut state: ResMut<TouchBarter>, options: Res<Options>, mut active: ResMut<ActiveMenu>,
-    mut sim: ResMut<crate::sim::SimState>, admission: Admission, mut guards: ResMut<commit::Guards>, mut out: MessageWriter<MenuInput>,
-    mut script: Option<ResMut<crate::script::ScriptState>>) {
+    mut sim: ResMut<crate::sim::SimState>, mut admission: Admission, mut guards: ResMut<commit::Guards>, mut out: MessageWriter<MenuInput>) {
     let Some(pending) = state.pending.take() else { return };
     let Some(frame) = state.frame.filter(|_| options.enabled && state.visible()) else { return };
     let Some(m) = active.0.as_mut().filter(|m| session(m) == Some(pending.identity.session)) else { return };
@@ -398,7 +397,7 @@ fn dispatch(mut state: ResMut<TouchBarter>, options: Res<Options>, mut active: R
     let stage = matches!(&pending.action, Action::Stage(..));
     match pending.action {
         Action::Select(t) | Action::Stage(t, _) => {
-            if m.quantity.is_some() || refresh_dispatched(m, &mut sim, script.as_deref_mut()).is_err() || !t.same(m)
+            if m.quantity.is_some() || refresh_dispatched(m, &mut sim, admission.script.as_deref_mut()).is_err() || !t.same(m)
                 || (stage && !available(&mut sim.world, m, t, if all { t.count } else { 1 })) { changed(m); return; }
             out.write(MenuInput(Command::Expect(t.guard(m, stage))));
             let token = guards.arm(pending.id, frame, pending.identity, state.revision,
@@ -406,7 +405,7 @@ fn dispatch(mut state: ResMut<TouchBarter>, options: Res<Options>, mut active: R
             out.write(MenuInput(Command::CommitBarter(token)));
         }
         Action::Accept(quote) => {
-            if m.quantity.is_some() || refresh_dispatched(m, &mut sim, script.as_deref_mut()).is_err() || Quote::of(m).as_ref() != Some(&quote) { changed(m); return; }
+            if m.quantity.is_some() || refresh_dispatched(m, &mut sim, admission.script.as_deref_mut()).is_err() || Quote::of(m).as_ref() != Some(&quote) { changed(m); return; }
             let token = guards.arm(pending.id, frame, pending.identity, state.revision, commit::Expected::Accept(quote));
             out.write(MenuInput(Command::CommitBarter(token)));
         }
