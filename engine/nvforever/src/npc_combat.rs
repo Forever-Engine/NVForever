@@ -3834,6 +3834,10 @@ pub(crate) fn fight(
                                     fighter.opened_fire = true;
                                     let node = embedded.and(ws.embedded_node.as_deref()).map_or(String::new(), |n| format!(", shooting from its embedded weapon's node {n}"));
                                     info!("npc combat: {me_name} opens fire on {target_name} from {shot_distance:.0} units (reach {:.0}){node}", gun.and_then(|r| r.reach).unwrap_or(f32::INFINITY));
+                                    // What its body does in the frame of its first shot (#10252).
+                                    if let (Some(l), true) = (loco, person) {
+                                        info!("npc combat: {me_name} first shot: facing {:.1}° off {target_name}, {}, {}", off.to_degrees(), hold.map_or("no weapon model".to_string(), |h| format!("weapon {:?} for {:.2} s", h.anim.stage, h.anim.time)), l.pose_news());
+                                    }
                                 }
                                 let first = f.stats.from_muzzle + f.stats.from_eyes == 0 || fighter.firing_for <= dt;
                                 match muzzle {

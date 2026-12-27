@@ -747,6 +747,15 @@ impl Locomotion {
         Some((&a.moves.prefix, mv, path.clone()))
     }
 
+    /// The movement clips showing now, their shares, and whether the drawn weapon's moves
+    /// play (for the log).
+    pub fn pose_news(&self) -> String {
+        let clip = |set: &ClipSet, m: Move| set.clips.get(&m).map_or("no clip".to_string(), |c| c.path.rsplit('\\').next().unwrap_or(&c.path).to_string());
+        let w = self.blend.weight();
+        let old = self.blend.prev.map_or(String::new(), |p| format!(" over {} at {:.2}", clip(self.prev_set.as_ref().unwrap_or(&self.set), p.mv), 1.0 - w));
+        format!("legs {} at {w:.2}{old}, {}", clip(&self.set, self.blend.cur.mv), if self.armed_on { "armed" } else { "unarmed" })
+    }
+
     /// Change to another set (crouching, standing up, a limp starting or ending), fading
     /// from the old set's pose as the player's body does between its stances: the move
     /// goes on in the new set (a walk at the old walk's footfall phase), or the new set's
