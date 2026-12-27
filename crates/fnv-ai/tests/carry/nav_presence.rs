@@ -125,6 +125,21 @@ fn an_actor_stops_short_of_a_place_an_obstacle_closes_in_and_goes_on_when_it_ope
     }
 }
 
+/// #9535: only a Travel package stops short. A UseWeapon's place under an obstacle is
+/// reached beside it, as before: it fires from there.
+#[test]
+fn a_shooter_whose_place_is_under_an_obstacle_arrives_beside_it() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SHOOTER]);
+    s.nav.set_obstacles(vec![Obstacle { reference: M3, space: A, position: [250.0, 250.0, 0.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0, bounds: ([-45.0, -45.0, 0.0], [150.0, 150.0, 90.0]), initially_enabled: false }], |_| false);
+    s.ai.apply_obstacles(&mut s.game, &mut s.nav).expect("it cuts");
+    assert!(s.nav.on_cut_ground(Place { space: A, pos: [350.0, 350.0, 0.0] }));
+    s.run(20.0);
+    let events = s.events(R_SHOOTER);
+    assert!(events.iter().any(|e| matches!(e, AiEvent::Arrived { .. })), "{events:?}");
+    assert!(!events.iter().any(|e| matches!(e, AiEvent::StopsShort { .. })), "{events:?}");
+}
+
 #[test]
 fn a_deep_enable_parent_updates_door_presence_locks_and_obstacles() {
     const FIRST: u32 = 0xC000;

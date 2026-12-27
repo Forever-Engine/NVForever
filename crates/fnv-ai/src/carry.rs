@@ -860,7 +860,7 @@ pub struct Agent {
     pub sandbox: Option<Sandbox>,
     /// Waiting at a patrol point until this `Game::time`.
     pub(crate) wait_until: Option<f64>,
-    /// The package whose place obstacles close in, and that place: it goes to open ground
+    /// The Travel package whose place obstacles close in, and that place: it goes to open ground
     /// near it, or stands there ([`Ai::plan`], #9535).
     pub(crate) short_of: Option<(FormId, Place)>,
     /// Its Dialogue package's progress.
@@ -4448,6 +4448,7 @@ impl Ai {
         let speed = self.pace(game, actor, running);
         let own = Ai::walk_pace_of(game, actor, running, speed);
         let arrive = self.cfg.arrive;
+        let travels = game.package_def(&package).is_some_and(|d| d.ty == PackageType::Travel);
         let a = self.agents.get_mut(&actor).expect("listed");
         (a.walker.speed, a.walk_pace) = (speed, own);
         let from = Place { space: a.walker.space, pos: a.walker.feet };
@@ -4472,12 +4473,13 @@ impl Ai {
                 }
             }
         }
-        // A package's own place that obstacles close in: it goes to the nearest open ground
+        // A Travel package's own place that obstacles close in: it goes to the nearest open ground
         // round them that it can reach, as the original's actors walk towards such a place
         // and stop short of it [observed: docs/spec-notes/navmesh.md §4c; design: where,
-        // #9535]. Outside the package's radius that is no arrival ([`Ai::arrived`]).
+        // #9535]. Outside the package's radius that is no arrival ([`Ai::arrived`]). The
+        // other types, not observed, keep what they had: a UseWeapon fires only once there.
         let own_place = match &a.goal {
-            Some(Goal::Near { place, radius, .. }) if *place == to && patrol_point.is_none() && a.errand.is_none() && a.talk.is_none() => Some(radius.max(arrive)),
+            Some(Goal::Near { place, radius, .. }) if travels && *place == to && patrol_point.is_none() && a.errand.is_none() && a.talk.is_none() => Some(radius.max(arrive)),
             _ => None,
         };
         if let Some(reach) = own_place {
