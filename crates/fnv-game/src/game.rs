@@ -3061,6 +3061,9 @@ pub struct Game<'a> {
     pub coop_guest: bool,
     /// This guest's host did not agree to casino weapon checks. Local dialogue must skip them too.
     pub coop_skip_weapon_checks: bool,
+    /// Local multi-type checks that have yet to reach weapons. Restored holds
+    /// lack type history, so they keep the original check's protection.
+    pub(crate) coop_nonweapon_only: BTreeSet<FormId>,
     pub coop_no_friendly_fire: bool,
     /// The host's roster, for hit presentation on a guest.
     pub coop_hit_companions: std::collections::BTreeSet<FormId>,
@@ -5080,6 +5083,7 @@ impl<'a> Game<'a> {
             guest_quest_pass: false,
             coop_guest: false,
             coop_skip_weapon_checks: false,
+            coop_nonweapon_only: BTreeSet::new(),
             coop_no_friendly_fire: false,
             coop_hit_companions: Default::default(),
             coop_disarms: BTreeSet::new(),

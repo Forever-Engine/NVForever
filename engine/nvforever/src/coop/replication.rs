@@ -4222,6 +4222,58 @@ mod tests {
         nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) }
     }
 
+    fn checkout_world(strip: bool) -> World {
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let rt = script.rt.as_mut().unwrap();
+        rt.game.coop_guest = true;
+        let mut sim = gun_world();
+        let locker = FormId(0x30);
+        if strip {
+            rt.game.strip_containers = Some([locker].into());
+        }
+        sim.world.add_item(FormId::PLAYER_REF, FormId(GUN), 1).unwrap();
+        let taken = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_in(locker, if strip { -1 } else { 40 }, None));
+        assert_eq!(taken, 1);
+        let mut world = World::new();
+        world.insert_resource(Coop::new(String::new()));
+        world.insert_resource(nvf_play::Location { world: 0, interior: Some(1) });
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(script);
+        world.insert_resource(sim);
+        world
+    }
+
+    fn checkout_frame(world: &mut World, agreed: Option<bool>) -> i32 {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once_with(checkpoint::guest_checkout, (true, agreed)).unwrap();
+        world.resource_mut::<nvf_play::sim::SimState>().world.item_count(FormId::PLAYER_REF, FormId(GUN)).unwrap()
+    }
+
+    #[test]
+    fn a_respawn_returns_weapons_only_after_leaving_the_original_interior() {
+        let mut world = checkout_world(false);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        let here = Place::Interior(1);
+        checkpoint::respawning(&mut world.resource_mut::<Coop>().repl.held_typed, here, here);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        assert_eq!(world.resource::<Coop>().repl.held_typed[&0x30], checkpoint::Held::Indoors);
+        checkpoint::respawning(&mut world.resource_mut::<Coop>().repl.held_typed, here, Place::Interior(2));
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        world.resource_mut::<nvf_play::Location>().interior = Some(2);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 1);
+        assert!(world.resource::<Coop>().repl.held_typed.is_empty());
+    }
+
+    #[test]
+    fn a_saved_weapon_check_waits_for_the_join_answer_even_outdoors() {
+        let mut world = checkout_world(false);
+        world.resource_mut::<nvf_play::Location>().interior = None;
+        assert_eq!(checkout_frame(&mut world, None), 0);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+        assert_eq!(checkout_frame(&mut world, Some(false)), 1);
+    }
+
     /// A weapon at 41 % with its mod, put away with 7 rounds, owned.
     fn worn_gun() -> fnv_sim::inventory::Extra {
         fnv_sim::inventory::Extra { condition: Some(0.41), mods: 1, magazine: Some(7), owner: Some(FormId(0x13BA3)), ..Default::default() }

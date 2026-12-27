@@ -2128,6 +2128,11 @@ impl Game<'_> {
         }
         let except = except.map(|l| crate::functions::refs::list_members(self, l)).unwrap_or_default();
         // In the checkpoint even with nothing to hand over (`Game::coop_checkpoint_of`).
+        if is_typed_weapon_check(code) || code == -1 {
+            self.coop_nonweapon_only.remove(&container);
+        } else if !self.coop_checked.contains_key(&container) {
+            self.coop_nonweapon_only.insert(container);
+        }
         self.coop_checked.entry(container).or_default();
         let forms = self.world.forms;
         let stacks: Vec<(FormId, i32)> = self.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map(|i| i.iter().collect()).unwrap_or_default();
@@ -2189,6 +2194,7 @@ impl Game<'_> {
                 tracing::info!("co-op: {} is this player's now: the checkpoint {container} gives its items back", self.data.name(item));
             }
         }
+        self.coop_nonweapon_only.remove(&container);
         let Some(held) = self.coop_checked.remove(&container) else { return 0 };
         self.coop_return_stacks(&held)
     }

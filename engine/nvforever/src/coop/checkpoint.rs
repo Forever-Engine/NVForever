@@ -89,6 +89,17 @@ pub(super) enum Held {
     Indoors,
     /// Handed over outdoors, not in since: the host's give-back returns it.
     Outdoors,
+    /// A respawn was requested. Wait until travel actually leaves this interior.
+    Respawning(u32),
+}
+
+pub(super) fn respawning(held: &mut BTreeMap<u32, Held>, here: Place, target: Place) {
+    let Place::Interior(from) = here else { return };
+    if target != here {
+        for state in held.values_mut() {
+            *state = Held::Respawning(from);
+        }
+    }
 }
 
 /// Accept only the deposits this host could send. Returns use the all-types code.
@@ -235,7 +246,7 @@ pub(super) fn adopt(held: &mut BTreeMap<u32, Held>, checked: &[u32]) {
 pub(super) fn host_back_returns(held: Option<Held>, indoors: bool) -> bool {
     match held {
         None => true,
-        Some(Held::Indoors) => false,
+        Some(Held::Indoors | Held::Respawning(_)) => false,
         Some(Held::Fresh | Held::Outdoors) => !indoors,
     }
 }
@@ -441,15 +452,21 @@ fn keep_checks(guest: bool, agreed: Option<bool>) -> bool {
     guest && agreed != Some(false)
 }
 
+/// Sample the link once. No reply yet is distinct from a refused feature.
+pub(super) fn agreement(coop: Res<Coop>) -> (bool, Option<bool>) {
+    (coop.is_guest(), coop.link.as_ref().and_then(|link| link.guest_weapon_checks()))
+}
+
 /// A guest: the weapons its game handed over at a casino's container come back at the door
 /// out, when its game is outdoors again after being in (a member who leaves before the host
 /// does). All come back when the player leaves or joins a host without checks.
-pub(super) fn guest_checkout(mut coop: ResMut<Coop>, loc: Option<Res<Location>>, mut script: Option<ResMut<ScriptState>>, sim: Option<ResMut<nvf_play::sim::SimState>>) {
+pub(super) fn guest_checkout(In((is_guest, agreed)): In<(bool, Option<bool>)>, mut coop: ResMut<Coop>, loc: Option<Res<Location>>, mut script: Option<ResMut<ScriptState>>, sim: Option<ResMut<nvf_play::sim::SimState>>) {
     let (Some(loc), Some(rt), Some(mut sim)) = (loc, script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
-    let is_guest = coop.is_guest();
-    let agreed = coop.link.as_ref().and_then(|link| link.guest_weapon_checks());
     let keep = keep_checks(is_guest, agreed);
     rt.game.coop_skip_weapon_checks = is_guest && agreed != Some(true);
+    if is_guest && agreed.is_none() {
+        return;
+    }
     // Only weapon holds: Dead Money's strip containers give their own back (their story's).
     let checked: Vec<u32> = rt.game.coop_weapon_holds().into_iter().map(|c| c.0).collect();
     if nothing_held(keep, checked.len(), coop.repl.held_typed.len(), coop.repl.host_held.len()) {
@@ -463,12 +480,19 @@ pub(super) fn guest_checkout(mut coop: ResMut<Coop>, loc: Option<Res<Location>>,
                 log_return(n, || info!("co-op: weapon checks ended: every weapon checkpoint gives its own back: {n} item(s)"));
             }
         }
-        // Outdoors again after being in with a hand-over: the door out.
-        Back::Doors(out) => {
+        Back::Doors(mut out) => {
+            // A cross-interior respawn bypasses the usual outdoor frame.
+            coop.repl.held_typed.retain(|&id, state| {
+                if matches!(*state, Held::Respawning(from) if loc.interior != Some(from)) {
+                    out.push(id);
+                    return false;
+                }
+                true
+            });
             for container in out {
                 coop.repl.host_held.remove(&container);
                 let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out(FormId(container)));
-                log_return(n, || info!("co-op: this player is outdoors again: the checkpoint {} gives its own back: {n} item(s)", FormId(container)));
+                log_return(n, || info!("co-op: this player left the checkpoint: {} gives its own back: {n} item(s)", FormId(container)));
             }
         }
     }

@@ -8,12 +8,17 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
 - [design] Only weapon type 40 starts a party or a door check. A local script can
   deposit several types. A typed call cannot put a guest's items in a known
   whole-gear strip container, which is outside the casino return path.
-- Dead Money's bunker trap strips the whole gear with `RemoveAllItems`; that is not a weapon
-  check: it makes no party and no hand-over for guests [hypothesis: the same reading of the
-  scripts; the strip filter has no test against the data yet].
+- [design] This revision skips guest transfers to and from known whole-gear
+  lockers. Ordinary containers still use the normal transfer.
 - A guest's own weapons are kept in the checkpoint container and given back when that guest
   itself is outdoors again, as the original game does for its player; the host leaving does not
   arm a guest still inside. A player that is no guest any more gets everything back [design].
+- [design] A respawn to a different place ends existing weapon checks once the
+  guest leaves the original interior. A same-place revive keeps them. Two interiors
+  of one venue count as different places. Story lockers stay separate.
+- [design] A local weapon deposit skips a previous weapon check, even an empty
+  one. Other types can go first in a local check. Restored holds have no type
+  history and count as checked until checkout.
 - [design] Checkout closes the hold even if the inventory rejects a stack. Save
   rejected stacks with their extra data separately and retry once on load.
   They cannot block a fresh check. Log returns only when items move. Quest items
@@ -33,7 +38,7 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   reaches a guest already outdoors takes nothing [design].
 - A check or give-back a guest's full stream refuses goes again before any later one to that
   guest; a guest that left or started its game again is checked anew [design].
-- Single player is unchanged: this runs only with the co-op effects set (the host in a session).
+- [design] Ordinary solo transfers still run. A former guest can recover personal holds and pending returns.
 - Weapon checks are optional per host–guest link (feature 5189 revision 1,
   `engine/nvf-coop/features/casino-weapon-check.wire`, [negotiation](../design/coop-net-core.md)).
   Only an agreeing guest joins the party, receives hand-overs and returns (`Effect::Checkpoint`,
@@ -41,5 +46,5 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   The host never relays that bit. Both ends ignore unselected checks [design].
 - A missing or different optional revision permits play together. The host skips that guest.
   This build also skips the guest's own scripted weapon hand-over on such a link. A reconnect
-  waits for the answer before releasing earlier weapon holds, even indoors. Dead Money's
-  separate strip stays under its story's rules [design].
+  waits for the answer before releasing earlier weapon holds, even indoors. A guest on this build
+  skips known story lockers regardless of negotiation [design].
