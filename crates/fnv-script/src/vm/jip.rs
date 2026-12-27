@@ -173,9 +173,9 @@ use PluginSupport::{PresentUnversioned, Versioned};
 ///   registered name `"UI Organizer Plugin"`; observed: 2026-12-27, Fallout: New Vegas
 ///   1.4.0.525 (040020D0) + xNVSE 6.4.9 + UIO - User Interface Organizer v2.30 (Nexus
 ///   57174), 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated
-///   staging copy, `nvse.log` (`UI Organizer Plugin; version 230; infoVersion 1`) and
-///   read-only `PrintToConsole` probe (`IsPluginInstalled "UI Organizer Plugin" == 1`,
-///   `GetPluginVersion "UI Organizer Plugin" == 230`); zero DLL or source consulted].
+///   staging copy, probe `w4c_b4_10_optional_dll_versions` in
+///   `tools/capture/nvse/catalogs/wave4c_extenders.json`
+///   (`GetPluginVersion "UI Organizer Plugin"` returned `230`); zero DLL or source consulted].
 ///   UIO has no script functions of its own; the engine reads `uio\supported.txt` and
 ///   `uio\public\*.txt` directly (`menu-xml.md`).
 /// - Improved Console (`"Improved Console"`) at `3.0` [documented: ext-version.md §2a
@@ -228,7 +228,8 @@ pub const PLUGINS: &[(&str, &[&str], PluginSupport)] = &[
     ("Extensions for NVSE", &[], PresentUnversioned),
     // UIO v2.30 (Nexus 57174) [observed: 2026-12-27, FNV 1.4.0.525 (040020D0) +
     // xNVSE 6.4.9 + UIO v2.30, 10 official base masters, `GSDocMitchellHouse`,
-    // `nvse.log` + `PrintToConsole` probe: `UI Organizer Plugin` version `230`;
+    // probe `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
+    // (`GetPluginVersion "UI Organizer Plugin"` returned `230`);
     // zero DLL or source consulted].
     ("UI Organizer Plugin", &["ui_organizer", "uio"], Versioned(230.0)),
     ("ClimateControl", &[], PresentUnversioned),

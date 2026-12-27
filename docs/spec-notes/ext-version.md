@@ -211,12 +211,9 @@ low.
     Plugin"`; observed: 2026-12-27, Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE
     6.4.9 + UIO - User Interface Organizer v2.30
     (https://www.nexusmods.com/newvegas/mods/57174), 10 official base masters,
-    `GSDocMitchellHouse` (`0x00103DF9`), isolated staging copy, `nvse.log` (`UI Organizer
-    Plugin; version 230; infoVersion 1`) and read-only `PrintToConsole` probe
-    (`IsPluginInstalled "UI Organizer Plugin" == 1`, `GetPluginVersion "UI Organizer
-    Plugin" == 230`, `"UI Organizer"` and `"ui_organizer"` return `0` / `-1`,
-    `IsPluginInstalled "UIO" == 0`, `IsDLLLoaded "ui_organizer" == 1`,
-    `IsDLLLoaded "ui_organizer.dll" == 0`); zero DLL
+    `GSDocMitchellHouse` (`0x00103DF9`), isolated staging copy, probe
+    `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
+    (`GetPluginVersion "UI Organizer Plugin"` returned `230`); zero DLL
     or source consulted]. UIO has no script functions; the engine reads `uio\supported.txt`
     and `uio\public\*.txt` directly (`menu-xml.md`), which is what mods asking for UIO
     230 need.
