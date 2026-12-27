@@ -105,7 +105,7 @@ them.
 | LStewieAl's Tweaks | `"lStewieAl's Tweaks"` |  |
 | Manual Reload | `"Manual Reload"` |  |
 | MCM | `"MCM Extensions"` |  |
-| FNV Mod Limit Fix | `"MLF"` | [design] reported as installed to scripts (maintainer approval 2026-12-22, #9402; ported from Forever-Sunset 20e8b04ef), as NVForever has no plugin limit itself |
+| FNV Mod Limit Fix | `"MLF"` | [design] reported as installed to scripts (maintainer approval 2026-12-22, #9402; ported from Forever-Sunset 20e8b04ef), as NVForever has no limit on files open at once |
 | MoonlightNVSE | `"MoonlightNVSE"` |  |
 | NVAC - New Vegas Anti Crash | `"NVAC - New Vegas Anti Crash"` |  |
 | New Vegas - Enhanced Camera | `"EnhancedCamera"` |  |
