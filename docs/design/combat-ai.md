@@ -884,12 +884,12 @@ are rated by the damage they do, the Fists weapon's with the actor's Unarmed Dam
 [observed: capture job p53G, 2026-12-24, #9892, 3 of 3 trials, as with a pistol,
 combat-groups.md §1; not rating such a player: design]; a foe whose damage is not known is left
 out, and with no other the comrades are called [design]. An actor that
-**noticed** a hostile (Normal → Alert) alarms them too [design: the owner's "alerting
-their friends when they sense an enemy presence"]. Who hears it: the actors measured in
+only **noticed** a hostile (Normal → Alert) alarms nobody [observed: 21 trials,
+combat-groups.md §1, #8021]; until then it did, for the owner's "alerting their friends when
+they sense an enemy presence". Who hears it: the actors measured in
 that round (drawn, near the player) and the other actors of the loaded cells, within
 `Game::alarm_reach` of the sender: 3,000 units outdoors, 1,500 indoors [observed: where the
-original's comrades joined a fight, 2026-12-24, #8021; design: the same for one that only
-notices]; 9,216 units until #8021 (combat-groups.md §1), that are
+original's comrades joined a fight, 2026-12-24, #8021]; 9,216 units until #8021 (combat-groups.md §1), that are
 its own kind (§12.4) or an ally or friend whose Assistance helps it; never against their
 own ally or friend. Its own kind that never starts a fight and helps nobody (Aggression
 Unaggressive, Assistance Helps Nobody) does not hear it: it fights only for itself
@@ -900,7 +900,7 @@ it (docs/spec-notes/combat-groups.md). An alarmed actor gets an alarm at the foe
 and holds a grudge (`Assist`) when its records would not attack the foe; it goes Alert,
 searches, and fights when it detects the foe. An alarm passed on by an ally is not passed
 on again. This is in addition to §10.3 (an ally that sees a fight joins it). Log:
-`combat group: A alarms B about C (noticed it | started fighting)`, `… sends no alarm …`.
+`combat group: A alarms B about C (started fighting)`, `… sends no alarm …`.
 
 **What the original does when the first fighter dies** [observed: capture jobs
 `p52d_sneak_group_9443` and `p52j_sneak_group_late_9443`, 2026-12-24, save nvfairport, #9443].
@@ -1293,7 +1293,7 @@ Smoke scenarios (`tools/smoke/scenarios/`), observed on this branch 2026-10-12:
 - `battle-ncr-fiends`, `combat-cover`, `allies-alerted` (one run): six NCR troopers put
   1,900 units south of Cook-Cook's camp, the player unseen. The troopers notice the camp
   and alarm each other (`combat group: LvlNCRTrooper 0x0015CE0A alarms LvlNCRTrooperGun …
-  (noticed it)`), Cook-Cook alarms his four Fiends when he starts fighting, the Fiends
+  (noticed it)`; since #8021 only one that fights does), Cook-Cook alarms his four Fiends when he starts fighting, the Fiends
   attack the troopers on sight as neutrals (§12.4). One run: `battle summary: 2 sides, 11
   actors; FiendsFactionNV (5): 3 standing, 2 dead, 61 hits, 6 kills; NCRFactionNV (6): 0
   standing, 6 dead, 33 hits, 2 kills; … 2 cover taken; 60 flank posts …; 9 alarms, 9 not
@@ -1306,7 +1306,8 @@ Smoke scenarios (`tools/smoke/scenarios/`), observed on this branch 2026-10-12:
 - `group-search`: the player sneaks 3,700 units south of the camp and fires once;
   Cook-Cook notices the player and alarms the four Fiends, which go Alert (`saw an ally
   fight the player`), search each in their own sector and log `has searched its share for
-  the player (1 of 2 complete searches)` (four lines in one run).
+  the player (1 of 2 complete searches)` (four lines in one run). Since #8021 one that only
+  notices calls nobody: the scene now shows that Cook-Cook alarms none of them.
 
 ### 12.10 The gap table, updated
 

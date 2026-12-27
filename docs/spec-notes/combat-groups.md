@@ -78,15 +78,36 @@ town's side.
     is not ruled out; `p53A` and `p53B` had 16 and more in a row with no such change.
   - Behind the wagon, with outfit and pistol, both joined in one trial (1.4 and 1.6 s) and
     neither in the other (21 s): as uneven as in §5.
+- **An enemy that only notices the player calls nobody** (#8021) [observed: capture jobs
+  `p116a_notice_calls_out_8021_0` and `_1`, `p116b_notice_calls_in_8021_0` and `_1`,
+  `p116c_helios_stasis_8021`, posted on #8021 on 2026-12-27; two Powder Gangers (0x0016BA69),
+  the first facing the sneaking player from 1,900 units outdoors or 900 indoors
+  (`HooverDamIntPowerPlant01`), the helper behind it, turned away]:
+
+  | | It only notices the player, 25 s | It detects the player, the next 10 s |
+  |---|---|---|
+  | outdoors | none joined in 9 trials, the helper at 510 to 6,000 units | joined at 290 to 2,280 units (6 trials), not at 2,990 to 6,250 (6) |
+  | indoors | none joined in 12 trials, at 500 to 3,300 units | joined at 530 to 1,270 units (4 trials), not at 1,770 to 3,550 (8) |
+
+  - Noticed: a detection value from -20 to 0, `GetPCDetectionState` 1. The second column
+    shows that the same helpers do come. Its near ones may have seen or heard the player
+    themselves, and it only brackets the reach: between 2,280 and 2,990 units outdoors,
+    between 1,270 and 1,770 indoors, which fits the tables above.
+  - `IsInCombat` reads 1 for the one that only notices, with the player as its combat target,
+    so in the original it does not tell who calls.
+  - HELIOS One, the player standing at (-2987, -648): 0x0009A260 noticed them in 24 of 25
+    readings and never detected them. It brought in none of the four robots at their
+    stations 490 to 1,240 units from the player.
 - **NVForever** (#8021): an alarm reaches **3,000 units outdoors** (also where the sender's
   cell is not known) and **1,500 units in an interior**, from the actor that sends it
   (`Game::alarm_reach`, `ALARM_REACH_EXTERIOR`, `ALARM_REACH_INTERIOR`) [observed: the tables
   above; design: one sharp distance each. The original is not sure from 3,200 to 3,600 units,
   where ours never calls, and one comrade at about 1,000 units indoors did not join in 20 s,
   where ours does].
-  - An actor that only **notices** a hostile (Normal → Alert) calls as far as one that starts
-    fighting [design: whether the original's calls at all then was not measured; observer
-    check 8021-does-noticing-call-others].
+  - An actor that only **notices** a hostile (Normal → Alert) calls nobody [observed: the
+    table above], nor does one made Alert by a noise or a hit [design: not tried]. Only one
+    that starts Combat calls, which here is one that detects its foe or was put in a fight.
+    Until then it called over the same distances [design].
   - A receiver that detects the foe itself goes to Combat and sends its own alarm, so a fight
     still spreads group by group as its members see the player.
   - Before #8021 both reached 9,216 units (the farthest observed pair rounded up to a quarter
