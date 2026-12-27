@@ -465,7 +465,8 @@ pub fn crossed_projectile_zones(vols: &[(FormId, TriggerShape)], from: [f32; 3],
 /// drums carried there and dropped did not set it off].
 ///
 /// An object that came into a volume and out of it again since the last look is one of
-/// them for this frame ([`fnv_phys::trap_zones`], #10030). One already lying in a volume
+/// them for this frame ([`fnv_phys::trap_zones`], #10030). One whose model's body is on
+/// collision layer 10 sets off none ([`fnv_phys::trap_zones::layer_sets_off_traps`]). One already lying in a volume
 /// when the trap or the object came into the world is not, until it has been out of it
 /// ([`Lying`]).
 pub fn objects_on_traps(t: &mut Triggers, game: &fnv_game::Game, phys: &mut PhysState) -> Vec<(FormId, FormId)> {
@@ -500,13 +501,13 @@ pub fn objects_on_traps(t: &mut Triggers, game: &fnv_game::Game, phys: &mut Phys
     }
     let filter = fnv_phys::world::Filter { no_actors: true, only_dynamic: true, ..Default::default() };
     let q = phys.world.queries();
+    let found: Vec<(u32, fnv_phys::world::Owner)> =
+        zones.iter().flat_map(|(trap, shape, at)| q.overlap(shape, at, &filter).unwrap_or_default().into_iter().map(|o| (*trap, o))).collect();
     let mut on = BTreeSet::new();
-    for (trap, shape, at) in &zones {
-        for o in q.overlap(shape, at, &filter).unwrap_or_default() {
-            if let fnv_phys::world::Owner::Ref { form_id, .. } = o {
-                if form_id != *trap {
-                    on.insert((FormId(*trap), FormId(form_id)));
-                }
+    for (trap, o) in found {
+        if let fnv_phys::world::Owner::Ref { form_id, object, .. } = o {
+            if form_id != trap && phys.world.sets_off_traps(form_id, object) {
+                on.insert((FormId(trap), FormId(form_id)));
             }
         }
     }
@@ -1399,10 +1400,12 @@ mod tests {
 
         /// #10030: a small item thrown through a trap's volume between two frames, so that
         /// neither finds it inside, enters the trap and leaves it a frame later, once; the
-        /// same volume as a placed primitive (a story trigger) sees nothing.
+        /// same volume as a placed primitive (a story trigger) sees nothing, nor does the trap
+        /// see an item whose model is on layer 10, lying in it or thrown through it.
         #[test]
         fn a_fast_item_through_a_traps_volume_enters_and_leaves_it() {
-            for trap in [true, false] {
+            for (trap, layer) in [(true, 4), (true, 5), (true, 10), (false, 4)] {
+                let seen = trap && layer != 10;
                 let (mut state, mut sim, play, mut phys) = build_harness();
                 let rt = state.rt.as_mut().unwrap();
                 assert_eq!(frame(rt, &mut sim, &play, &phys), (0, 0), "the volumes are built");
@@ -1425,7 +1428,7 @@ mod tests {
                     node_transform: fnv_collide::Iso::IDENTITY,
                     body_transform: fnv_collide::Iso::IDENTITY,
                     motion: fnv_collide::Motion::Dynamic,
-                    layer: 4,
+                    layer,
                     mass: 1.0,
                     friction: 0.5,
                     restitution: 0.0,
@@ -1435,18 +1438,22 @@ mod tests {
                     wind: false,
                 };
                 let at = fnv_phys::RefPose { form_id: PLAIN_REFR.0, position: [TRIG_AT[0] - 70.0, TRIG_AT[1], TRIG_AT[2]], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 };
-                phys.world.add_ref(&at, &[item]);
+                phys.world.add_ref(&at, std::slice::from_ref(&item));
                 assert_eq!(look(rt, &mut phys), (0, 0), "beside it");
                 phys.world.set_ref_velocity_vec(PLAIN_REFR.0, [1500.0, 0.0, 0.0]);
                 for _ in 0..6 {
                     phys.world.step();
                 }
                 assert!(phys.world.ref_center(PLAIN_REFR.0).unwrap()[0] > TRIG_AT[0] + 55.0, "past it on the next frame");
-                assert_eq!(look(rt, &mut phys), if trap { (1, 0) } else { (0, 0) }, "trap: {trap}");
+                assert_eq!(look(rt, &mut phys), if seen { (1, 0) } else { (0, 0) }, "trap: {trap}, layer {layer}");
                 phys.world.step();
-                assert_eq!(look(rt, &mut phys), if trap { (0, 1) } else { (0, 0) });
+                assert_eq!(look(rt, &mut phys), if seen { (0, 1) } else { (0, 0) });
                 phys.world.step();
                 assert_eq!(look(rt, &mut phys), (0, 0));
+                // Put into the volume, still there at the look.
+                phys.world.add_ref(&fnv_phys::RefPose { position: TRIG_AT, ..at }, &[item]);
+                phys.world.not_arrived(PLAIN_REFR.0);
+                assert_eq!(look(rt, &mut phys), if seen { (1, 0) } else { (0, 0) }, "inside it, trap: {trap}, layer {layer}");
             }
         }
 

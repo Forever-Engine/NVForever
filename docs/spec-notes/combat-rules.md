@@ -809,7 +809,7 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   - Child races and Invulnerable creatures take nothing.
   - Essential actors (base flag or `SetActorRefEssential`) fall unconscious at 1 health
     instead of dying [design]; they get up again (docs/spec-notes/unconscious.md).
-  - At 0 health the actor dies as with `KillActor`: dead flag, killer, GetDeadCount,
+  - With less than 1 Health left (unconscious.md §2.2, #10011) the actor dies as with `KillActor`: dead flag, killer, GetDeadCount,
     OnDeath. `KillActor` now uses the same `Game::kill`.
 - **Kill XP** [documented: Experience Settings]. The target's level picks the class
   (the first `iXPLevelKill…` threshold at or above it), which gives the reward. There is
