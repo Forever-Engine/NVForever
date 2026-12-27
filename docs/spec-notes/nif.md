@@ -572,6 +572,30 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   `pbr_input_from_standard_material` fills the emissive light in only for lit materials
   [observed: bevy_pbr 0.19 `pbr_fragment.wgsl`], so an unlit shape's stayed black. The
   shader now reads the material's emissive light for unlit shapes itself.
+- **Missing textures** (2026-12-27, #9218). A mod's model can name a texture that is in no
+  archive or folder. [observed: player report R-8XV32ZCA] a mod's `ashpile01.nif` names
+  four that did not load (the pile's diffuse, normal and glow map, and the smoke's own
+  texture), and the pile was a flat glowing patch under a white puff. For what has been
+  measured, the original shows a missing texture as white with full alpha, and the
+  material's own colour, alpha and blending still apply; ours does the same:
+  - **a glow map** (slot 2): the whole surface glows by its emissive colour [observed: the
+    original, `p94b_missing_glow_map_9218`, `p94a_missing_glow_map_9218`]. The heated Cosmic
+    Knife (`NVDLC01WeapSpaceAgeKnifeHeated`), whose glow map is in no archive, glows all
+    over in a black room, its surface texture's pattern still showing;
+  - **an effect shape's own texture** (BSShaderNoLightingProperty): a solid patch with hard
+    edges [observed: the original, `p96a_missing_effect_texture_9218`, two blended shapes:
+    the window cover of `dlc05spacewindowcover01.nif` and the rays of Dead Money's
+    fireworks]. An additive one, the laser detonator's (`p94b_missing_glow_map_9218`),
+    agrees, matched to its shape by place and colour only;
+  - **a particle system's texture**: ours is white too [hypothesis: as the effect shapes; a
+    run on the Dead Money fireworks, `p96b_missing_particle_texture_9218`, could not settle
+    it]; observer check
+    [9218-missing-textures](../handoff/observer-checks/9218-missing-textures.md);
+  - **a lit shape's diffuse**: ours is white under the scene's light [hypothesis: as the
+    others] (distant terrain has its own fallback colour, world.md §7).
+  A pile whose textures are all missing is therefore a white, glowing patch in the original
+  too, as far as its material has an emissive colour [hypothesis: from the rules above, not
+  seen]. What helps such a player is finding the textures.
 - **Unlit shapes that are pictures, and cut-out signs** (2026-11-06, #1540).
   [observed: the original and NVForever compared at matching 1280×720
   views, private jobs `ov_strip_n`, `ov_strip_d`, `ui_talk_house`]: House's screen and

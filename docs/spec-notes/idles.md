@@ -1146,7 +1146,9 @@ NPC's own list took over, or added a second Travel package. Each case twice, ali
 
 That idle has leg tracks, but of a lower priority than the walk's (`WaveHello.kf` 13, the walk
 30) [observed: FalloutNV.esm IDLE 0x00089448 and the clips, `fnvtool nif decode`]: by §15 it
-does not pose the legs, and the NPC stood for it all the same.
+does not pose the legs, and the NPC stood for it all the same. It lasted some 3.4 s, where
+ours, one pass of a 2.03 s clip with no extra loops in its record, lasts 2.2 s; why was not
+looked into.
 
 **The rules here:**
 
