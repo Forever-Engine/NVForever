@@ -1819,8 +1819,9 @@ super sledge struck every 2.24 s in the median, 1.64 to 6.81, over three fights 
 [observed: campaign `creature_blows`, 2026-12-24, combat-rules.md §10.2]; the smoke
 scenario's mutant is the same base. An earlier single fight of 8 blows with a sledgehammer
 gave 1.87 s [observed: campaign `o38_melee_pace`, 2026-12-11, observer check
-6083-melee-attack-pace]; the 1.9 s of the ruling is that one. Whether the weapon or the
-short run makes the difference is not known. The original's long pauses, and the mole rat's
+6083-melee-attack-pace]; the 1.9 s of the ruling is that one. **Ruled by the owner on
+2026-12-27: the pace stays as built, 2.2 to 2.4 s, as the longer measurement.** Whether the
+weapon or the short run makes the difference is not known. The original's long pauses, and the mole rat's
 and the gecko's slow pace, are not reproduced: what sets them was not found.
 
 Log: `npc combat: … recovers from its blows for … s after its swing's last … s`, the swing line's `…; N s
