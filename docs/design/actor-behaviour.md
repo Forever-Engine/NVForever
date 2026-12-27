@@ -74,7 +74,9 @@ Two ways of choosing:
   chooses; even a Must Complete package is dropped [documented].
 - **`update_package`** (the game's own periodic choice): leaves the current package
   alone while it is **held**: Must Complete or Must Reach Location and its goal not
-  met, or Continue If PC Near with the player in the actor's cell [documented]. The
+  met, or Continue If PC Near with the player in the actor's cell [documented]. With
+  nothing valid it also keeps an unfinished package whose own begin script made its
+  conditions fail [hypothesis; packages.md §1, #9863]. The
   goal is reported by the layer that carries the package out (`package_goal_met`).
 
 **How long a package runs** (2026-10-13, playtest list 4 item 18; only with
@@ -228,7 +230,9 @@ plan for a second, or slower than 20 units/s), else 64 units inside it; so do th
 a column (below). Before #2122 every follower used that rule, and a run of main
 (bdd4cb8ba) had GoodspringsSettler01Ref on DefaultFollowPlayerFar stop at 404 of 512
 [observed: issue #2122]. A target that is gone or dead
-is not followed. With no way after the target (it stands on a separate navmesh island,
+is not followed. One that stands where its way ends already, its
+target off the navmesh but nearer than those 512 units, stays there and looks again every
+half second, without that counting as a failure [design, #10013]. With no way after the target (it stands on a separate navmesh island,
 more than 512 units off the navmesh, or behind a locked door) the follower stands and
 keeps the package, trying again after 2 seconds, doubled at each failure in a row up to
 16 (`Ai::follow_no_way`, the waits of `alert::NO_WAY_RETRY_SECONDS`); before #7047 one
@@ -272,7 +276,12 @@ speed boost to close the distance, faster than their top speed). A follower more
 the length of its way) goes faster than its own pace, by up to half again (`CATCH_UP_BOOST`), rising
 evenly over the next 1024 units (`CATCH_UP_SPAN`) [our choice]. The boost is worked out
 again at every update while it walks, so it eases off as the gap closes; nearer, in
-step with a moving target, the pace is the target's (Follow, above). The engine
+step with a moving target, the pace is the target's (Follow, above). A person whose way
+leads through a door with more than about 1,400 units to go beyond its distance so comes out of the
+door at 516 units/s (1.5 × 344), a child too (#9312; whether the original does this for
+people is observer check 9312-child-follower-far-behind). Log: the speed ends the `runs after`
+line, and `first second drawn after its way through a load door` (with `(a child)`) gives
+the clips and speeds it was drawn with. The engine
 plays the run clip faster to match (up to its 2.5 rate limit), so the feet do not slide.
 
 ### 5.2 Getting there
@@ -309,7 +318,11 @@ plays the run clip faster to match (up to its 2.5 rate limit), so the feet do no
   to an actor (it waits where it stands meanwhile) and a Find package's walk after one
   [design: the same rule on the sibling walks]; a target that is not an actor keeps the
   set-aside. All three give up and set the package aside after three minutes of
-  failures in a row (§5.1, `FOLLOW_NO_WAY_GIVE_UP`).
+  failures in a row (§5.1, `FOLLOW_NO_WAY_GIVE_UP`). An Escort package is never set aside
+  for it: the actor goes as far as there is a way, stands there and looks again within 16
+  seconds (`Ai::escort_no_way`, #10114; packages.md §3.1). A creature that cannot open
+  doors, a search that ran out of its budget and an actor off the navmesh itself still
+  have it set aside.
 - **Arrival** is reported to the game (`package_goal_met`), which lets a Must Complete
   or Must Reach Location package be replaced and runs the end script. It is reported for
   every type that goes somewhere, not only Travel [hypothesis]. A patrol reports it at
@@ -742,10 +755,10 @@ wait location, the trigger location, the topic, Say To or conversation) and
 |---|---|---|
 | `ToWait` | walks to location 1, if the package has one and the actor is not there | [documented] |
 | `Waiting` | stands, or sits when the wait location is furniture (`settle`, as at the end of a Travel package; since 2026-11-03). Seated it never sets off: it talks from its seat once the target is within the activate distance, and only its head turns while it speaks. Standing: without a trigger location it sets off at once (case 3). With one, it sets off when the target is in it (case 1). With one and a wait radius of 0 it talks as soon as the target is within the activate distance (case 2), and also sets off when the target is in the trigger location | [documented: cases 1 to 3; **hypothesis**: setting off in case 2]; the seated wait: [observed: Benny on his bar stool in the Tops' suite, owner's frame 2026-11-03, packages.md §3; **hypothesis** for other seated waiters] |
-| `Approaching` | walks (runs with Always Run) to where the target is, through doors if need be; the way is planned again when the target has moved 64 units, at most twice a second. With a trigger location (cases 1 and 2), a target that leaves the actor's space before it gets there (out by a load door) is not followed: the actor goes back to `ToWait` and waits for the trigger again (since 2026-12-15) | [documented: "begin moving towards the target"; the numbers are ours]; not following: [owner report 2026-12-15: with seamless doors Sunny Smiles followed a player who walked out of the Prospector Saloon into Goodsprings, which the original does not; observed: she stood on her spot while the player was elsewhere, spec-notes/packages.md §2; **hypothesis** for every other package with a trigger location] |
+| `Approaching` | walks (runs with Always Run) to where the target is, through doors if need be; the way is planned again when the target has moved 64 units, at most twice a second. With a trigger location (cases 1 and 2), a target that leaves the actor's space before it gets there (out by a load door) is not followed: the actor goes back to `ToWait` and waits for the trigger again (since 2026-12-15) | [documented: "begin moving towards the target"; the numbers are ours]; not following: [owner report 2026-12-15: with seamless doors Sunny Smiles followed a player who walked out of the Prospector Saloon into Goodsprings, which the original does not; observed: she stood on her spot while the player was elsewhere, spec-notes/packages.md §2; **hypothesis** for every other package with a trigger location]. A walk up to another actor that ends far short of it opens no talk: `Waiting`, then the way again, given up after 180 s (#9491, `Ai::fell_short`) [design] |
 | (start) | within the activate distance it stops: a conversation with the player starts (`Game::force_greet`, the package's topic or GREETING), or the Say To line is said (`Game::say`). A GREETING line with the Goodbye flag opens a conversation too: the force greet holds the player until the line is over (since 2026-10-11; before, it was said without one) | [documented]; the Goodbye greeting: [owner statement 2026-10-11, docs/spec-notes/dialogue.md §5] |
-| `Speaking` | for as long as the conversation lasts, the greeting said without one, or the Say To line (since #7416; before, a Say To package was done as its line started): turns to the target at the standing turn rate (120° a second), unless "No Headtracking" | [documented: they are "forced to look at each other"; observed: Sunny turned from 90° to 178° towards the player; the rate is ours; **hypothesis**: a greeting said without a conversation holds the package for the length of the line; observed: a Say To line holds it, issue #7416, spec-notes/packages.md §3] |
-| `Done` | the conversation is over, or the greeting or Say To line is said: the package's goal is met (`package_goal_met`), so a Must Complete package can be replaced and the end script runs. The actor does not start over while it keeps the package | [documented: Must Complete; ours: no starting over] |
+| `Speaking` | for as long as the conversation lasts (one with another actor also keeps both sides in their packages meanwhile, `fnv_game::package_talk`, #9508 [hypothesis]), the greeting said without one, or the Say To line (since #7416; before, a Say To package was done as its line started): turns to the target at the standing turn rate (120° a second), unless "No Headtracking" | [documented: they are "forced to look at each other"; observed: Sunny turned from 90° to 178° towards the player; the rate is ours; **hypothesis**: a greeting said without a conversation holds the package for the length of the line; observed: a Say To line holds it, issue #7416, spec-notes/packages.md §3] |
+| `Done` | the conversation is over, or the greeting or Say To line is said: the package's goal is met (`package_goal_met`), so a Must Complete package can be replaced and the end script runs. The actor does not start over while it keeps the package. A script's package that talked to another actor goes at once (#9161, `Game::let_go_script_talk`) | [documented: Must Complete; ours: no starting over; **hypothesis**: going at once] |
 
 - **The trigger location** (`goal::Trigger::holds`): within the radius of the
   reference, the editor location or the actor; in the cell; and **inside the
@@ -1059,7 +1072,7 @@ in `crates/fnv-ai/tests/carry.rs` ("process levels") and `cell_buffer.rs`.
 - **Persistent actors behind child-worldspace doors (#3052)**
   [design, #3052]:
   - Behind a setting, off by default [design, maintainer decision 2026-12-13 on #4286]:
-    the Gameplay › Game row `child-world-door-handoff` ("Actors behind
+    the Debug row `child-world-door-handoff` ("Actors behind
     world doors", `docs/settings-reference.md`). Off, nothing below happens: no persistent
     actor of a child worldspace is handed to the AI because a door leads there, and the
     buffer ignores such doors, as before #4286. The row stays off until the original is

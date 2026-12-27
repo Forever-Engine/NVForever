@@ -1839,8 +1839,10 @@ pub fn set_aim_pixel_velocity(world: &mut World, on: bool) {
     store(world);
 }
 
-/// Take the key off `c` (the Controls page's Delete), keeping its mouse button.
-pub fn clear_key(world: &mut World, c: Control) {
+/// Clear `c` (the Controls page's Delete): its key and its mouse button, or with
+/// Controller chosen its controller button. A mouse button has no other way off a control
+/// but onto another one (#9763).
+pub fn clear_binding(world: &mut World, c: Control) {
     if greyed(world, c) {
         return;
     }
@@ -1851,10 +1853,10 @@ pub fn clear_key(world: &mut World, c: Control) {
         store(world);
         return;
     }
-    let mut x = b.get(c);
-    x.key = None;
-    b.set(c, x);
-    info!("controls: {} key cleared, now {}", Bindings::name(c), x.text());
+    let was = b.get(c).text();
+    b.set(c, Binding::default());
+    info!("controls: {} cleared (was {was})", Bindings::name(c));
+    cancel_input_holds(world);
     store(world);
 }
 
@@ -3120,6 +3122,56 @@ mod tests {
         assert_eq!(back.get(Control::Chat), y);
     }
 
+    /// Push to Talk takes a controller binding of any kind and keeps it in the INI (#9351); an INI
+    /// with no controller line for it leaves it unbound, so it never opens on a button another
+    /// control uses.
+    #[test]
+    fn push_to_talk_takes_a_controller_binding_and_keeps_it_in_the_ini() {
+        use GamepadButton::*;
+        let ptt = Control::VoicePushToTalk;
+        assert_eq!(Bindings::game_defaults().pad_binding(ptt), None, "no controller input is free for a default");
+        for bind in [PadBinding::Press(PadInput::Button(RightThumb)), PadBinding::Hold(Select), PadBinding::Combo { modifier: LeftTrigger, button: RightThumb }] {
+            let mut b = Bindings::game_defaults();
+            b.rebind_pad_binding(ptt, bind);
+            assert_eq!(b.pad_binding(ptt), Some(bind));
+            let text = with_controls("", &b);
+            let mut back = Bindings::game_defaults();
+            let mut bad = Vec::new();
+            read_controls(&text, &mut back, &mut bad);
+            assert!(bad.is_empty(), "{bad:?}");
+            assert_eq!(back.pad_binding(ptt), Some(bind), "{text}");
+            // Another control's binding that was on it is handed on, never shared.
+            assert!(back.pad_bindings().iter().all(|(c, x)| *x != bind || *c == ptt), "{bind:?} is no other control's too");
+        }
+        // An INI written before this has no line for it under [Controller]: still unbound.
+        let old: String = with_controls("", &Bindings::game_defaults()).lines().filter(|l| !l.starts_with("Voice: Push to Talk=None")).map(|l| format!("{l}\n")).collect();
+        let mut back = Bindings::game_defaults();
+        read_controls(&old, &mut back, &mut Vec::new());
+        assert_eq!(back.pad_binding(ptt), None);
+    }
+
+    /// Every controller input (the buttons, the D-pad, the left stick's directions; Start is the
+    /// pause menu's) is one control's by default, none twice and none overlapping, so a new
+    /// control has no free input to start on: Push to Talk, like Ping and Emote, starts
+    /// unbound on a controller and is bound under Controls (#9351; docs/design/controller.md §2).
+    #[test]
+    fn the_default_controller_inputs_are_all_used_once_and_clash_nowhere() {
+        let b = Bindings::game_defaults();
+        assert_eq!(overlaps(&b), Vec::new());
+        let presses: Vec<PadInput> = b.pad_bindings().into_iter().filter_map(|(_, x)| match x {
+            PadBinding::Press(p) => Some(p),
+            _ => None,
+        }).collect();
+        for (i, p) in presses.iter().enumerate() {
+            assert!(!presses[i + 1..].contains(p), "{p:?} is a default of two controls");
+        }
+        for (p, name) in crate::pad::PAD_NAMES {
+            if !crate::pad::RESERVED_PAD.contains(p) {
+                assert!(presses.contains(p), "{name} is free: a default for Push to Talk could go there");
+            }
+        }
+    }
+
     /// Photo Mode's one binding, its opener (#3634, the maintainer's decision): no key and no
     /// controller button until the player binds them; kept in the INI as the others are.
     #[test]
@@ -3257,6 +3309,30 @@ Rumble=1"), "{text}");
         assert_eq!(b.rebind(Control::Use, Input::Mouse(MouseButton::Right)), [Control::Block]);
         assert_eq!(b.get(Control::Block).mouse, Some(MouseButton::Left));
         assert_eq!(b.get(Control::Use).mouse, Some(MouseButton::Right));
+    }
+
+    /// #9763: a mouse button bound to a control moves there from the control that had it,
+    /// and clearing the control takes off its mouse button as well as its key, which an INI
+    /// keeps.
+    #[test]
+    fn clearing_a_control_takes_its_mouse_button_too() {
+        let mut world = World::new();
+        world.insert_resource(Bindings::game_defaults());
+        let get = |w: &World, c| w.resource::<Bindings>().get(c);
+        // The World Map has no key until the player binds one.
+        rebind(&mut world, Control::OpenWorldMap, Input::Key(KeyCode::KeyM));
+        let key = Some(KeyCode::KeyM);
+        rebind(&mut world, Control::OpenWorldMap, Input::Mouse(MouseButton::Right));
+        assert_eq!(get(&world, Control::OpenWorldMap), Binding { key, mouse: Some(MouseButton::Right) });
+        assert_eq!(get(&world, Control::Block).mouse, None, "the button moved from Block");
+        clear_binding(&mut world, Control::OpenWorldMap);
+        assert_eq!(get(&world, Control::OpenWorldMap), Binding::default());
+        // The button is free: Block takes it back from nobody.
+        assert!(world.resource_mut::<Bindings>().rebind(Control::Block, Input::Mouse(MouseButton::Right)).is_empty());
+        let text = with_controls("", world.resource::<Bindings>());
+        let mut back = Bindings::game_defaults();
+        read_controls(&text, &mut back, &mut Vec::new());
+        assert_eq!(back.get(Control::OpenWorldMap), Binding::default(), "cleared in the INI too");
     }
 
     /// #6536: Vanity Camera's key is Grab's (Z) until bound elsewhere: rebinding Grab takes it

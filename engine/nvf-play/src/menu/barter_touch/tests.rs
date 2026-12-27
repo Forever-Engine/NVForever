@@ -248,6 +248,28 @@ fn actual_touch_barter_buys_and_sells_only_after_amount_then_accept_in_both_pres
     }
 }
 
+/// #9718: with a Code Mods `barter-price` hook that doubles the quote, a finger tap
+/// in the barter menu is not refused before it arrives: `dispatch` re-reads the trade
+/// through the hook (not the plain refresh), so the held Accept's quote matches and the
+/// trade settles at the hooked price.
+#[test]
+fn actual_touch_barter_accept_settles_through_the_price_hook() {
+    let (mut app, stock) = scene(false, crate::PlayState::Menu);
+    crate::codemods::m3b_tests::load_hooks(app.world_mut().resource_mut::<crate::script::ScriptState>());
+    // Buy 2 GOODS from the merchant: the rules price is 100, the hook doubles it to 200.
+    let token = row(&app, Side::Container, GOODS);
+    tap(&mut app, Target::Row(token));
+    tap(&mut app, Target::One);
+    tap(&mut app, Target::Min);
+    tap(&mut app, Target::ConfirmAmount);
+    assert_eq!(offered(&app), 2);
+    tap(&mut app, Target::Accept);
+    // The dispatch re-read through the hook matched the held quote: the trade settled.
+    assert_eq!((count(&mut app, PLAYER, GOODS), count(&mut app, stock, GOODS)), (10, 6));
+    assert_eq!((count(&mut app, PLAYER, CAPS), count(&mut app, stock, CAPS)), (800, 1200));
+    assert!(model(&app).status.is_none(), "no refusal: {}", model(&app).status.as_deref().unwrap_or(""));
+}
+
 #[test]
 fn actual_touch_barter_both_lists_scroll_and_categories_never_stage_or_transfer() {
     for native in [false, true] {

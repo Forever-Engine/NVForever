@@ -415,6 +415,22 @@ fn a_stimpak_restores_at_once_with_medicine_potency() {
     assert!(near(av(&mut g, HEALTH), 100.0));
 }
 
+/// #9784: a script's CastImmediateOnSelf of a Medicine item heals what using it heals; a
+/// spell cast the same way keeps its record's magnitude.
+#[test]
+fn a_stimpak_cast_by_a_script_heals_as_a_used_one() {
+    let f = fixture();
+    let healed = |by: &dyn Fn(&mut Game)| {
+        let mut g = game(&f);
+        add_actor_value_damage(&mut g, P, HEALTH, 60.0);
+        by(&mut g);
+        av(&mut g, HEALTH) - 40.0
+    };
+    assert!(near(healed(&|g| { g.ingest(P, FormId(STIM)); }), 39.0));
+    assert!(near(healed(&|g| { call(g, 0x11D9, &[form(STIM)]); }), 39.0));
+    assert!(near(healed(&|g| { call(g, 0x11D9, &[form(REGEN_CAST)]); }), 5.0));
+}
+
 /// A Stimpak on one limb (the Pip-Boy's CND page) gives that limb the whole amount and
 /// the other limbs nothing.
 #[test]
@@ -1890,4 +1906,54 @@ fn chemist_doubles_hardcore_stimpak_etyp11_duration_without_changing_non_hardcor
     assert!(!food.perks.contains(&(FormId(CHEMIST), 25)));
     g.frames(12 * 60 + 1);
     assert!(near(av(&mut g, HEALTH) - before_food, 30.0));
+}
+
+/// What a script changes in an item's effects is what taking it does and what its card
+/// says (#9747): SetNthEffectTraitNumeric's magnitude and duration, SetNthEffectBase's
+/// base effect; an effect already running keeps what it started with [design].
+#[test]
+fn an_item_s_changed_effects_apply() {
+    let f = fixture();
+    let mut g = game(&f);
+    let q = |g: &mut Game<'_>, body: &str| {
+        g.run_query(&format!("Begin Function {{ }}\n{body}\nEnd\n"), Default::default()).expect("query runs")
+    };
+    let own = av(&mut g, STRENGTH);
+    let str_effect = |g: &Game<'_>| g.effects.iter().find(|e| e.source == FormId(BUFF) && e.effect == FormId(MOD_STR)).map(|e| (e.magnitude, e.duration));
+    let shown = |g: &mut Game<'_>, code: u16| g.aid_preview(P, FormId(BUFF)).iter().find(|(c, _)| *c == code).map(|(_, a)| *a);
+
+    g.ingest(P, FormId(BUFF));
+    assert_eq!(av(&mut g, STRENGTH), own + 2.0, "the record's");
+    q(&mut g, "SetNthEffectTraitNumeric Buff 0 0 4\nSetNthEffectTraitNumeric Buff 0 2 9");
+    assert_eq!(av(&mut g, STRENGTH), own + 2.0, "the running effect keeps its magnitude");
+    assert_eq!(shown(&mut g, STRENGTH), Some(4.0), "the card tells the new one");
+
+    let mut g = game(&f);
+    q(&mut g, "SetNthEffectTraitNumeric Buff 0 0 4\nSetNthEffectTraitNumeric Buff 0 2 9");
+    g.ingest(P, FormId(BUFF));
+    assert_eq!(av(&mut g, STRENGTH), own + 4.0);
+    assert_eq!(str_effect(&g), Some((4, 9.0)));
+    assert_eq!(f.data.effect_items[&FormId(BUFF)][0].magnitude, 2, "the record itself stays");
+
+    // Another base effect brings its own actor value; its neighbour in the list stays.
+    let mut g = game(&f);
+    let endurance = av(&mut g, ENDURANCE);
+    q(&mut g, &format!("ref r\nlet r := StringToRef \"{TEST_END_MOD:08X}\"\nSetNthEffectBase Buff 0 r"));
+    assert_eq!((shown(&mut g, STRENGTH), shown(&mut g, ENDURANCE)), (None, Some(2.0)));
+    g.ingest(P, FormId(BUFF));
+    assert_eq!((av(&mut g, STRENGTH), av(&mut g, ENDURANCE)), (own, endurance + 2.0));
+    assert!(g.effects.iter().any(|e| e.source == FormId(BUFF) && e.effect == FormId(UMON)), "the second effect started too");
+
+    // Below 0 counts as 0, and the getter gives back what was set.
+    let mut g = game(&f);
+    q(&mut g, "SetNthEffectTraitNumeric Buff 0 0 -3");
+    g.ingest(P, FormId(BUFF));
+    assert_eq!(av(&mut g, STRENGTH), own);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetNthEffectTraitNumeric Buff 0 0)"), fnv_script::vm::XVal::Num(-3.0));
+
+    // One removed is on the card no more, as it does not apply.
+    let mut g = game(&f);
+    q(&mut g, "RemoveNthEffect Buff 0");
+    assert_eq!(shown(&mut g, STRENGTH), None);
+    assert!(g.effects_edited(FormId(BUFF)) && !g.effects_edited(FormId(STIM)));
 }
