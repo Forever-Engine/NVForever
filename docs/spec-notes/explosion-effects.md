@@ -258,7 +258,35 @@ no turn [documented: the flag's name; hypothesis: that it also overrides the mar
 Log: `shot fx: explosion <name> turned (x, y, z) deg as the reference it was placed at`
 (smoke `ttw-megaton-explosion-turn`; observer check 10059-placed-explosion-turn).
 
-## 11. Size [2026-12-26, #10168]
+**The original's Megaton cloud** [observed: p83a_megaton_from_the_balcony_10059, TTW, the
+explosion placed by script at its marker, seen from Tenpenny Tower's balcony, pictures 1,280
+wide, sizes by eye to 10 to 20 pixels]:
+
+| After the blast | Cap's width | Look |
+|---|---|---|
+| 3 s | 140 | a white and yellow fireball, dust at its foot |
+| 9 s | 265 | a burning cap on a pillar of fire |
+| 15 s | 385 | grey-brown, fire only in patches |
+| 30 s | 540 | dark grey |
+| 45 s | 640 | the same, wider and softer |
+
+A ring of dust runs along the ground across the whole picture from 9 s on.
+
+## 11. Size: the model is scaled to the blast radius [2026-12-27, #10168]
+
+The size of an explosion's model goes with the EXPL record's radius [observed:
+p95a_explosion_size_by_radius_10168, p95b_explosion_size_in_the_air_10168]. Two pairs of
+records that share a model were set off in the air against the sky, three rounds each:
+
+| Pair | Ratio of the widths seen | By the rule |
+|---|---|---|
+| `GrenadeFragExplosion` / `MineNVPowderChargeExplosion` | 4.8 | 4.7 |
+| `MissileExplosion` / `MissExplosionSmall` | 7.6 | 7.8 |
+
+The smaller of each pair, set off nearer by the rule's factor, looked as wide as the larger one
+(243 against 227 pixels, 346 against 350). Smoke has soft edges and a different shape each time:
+single rounds of the first pair range from 4.2 to 5.5. Only the visible width was measured, not
+the damage or the push.
 
 - [observed: the original with TTW, #10168] Megaton's cloud, seen from Tenpenny Tower, is
   about nine times as wide 9 s after the blast as the model drawn at its file's size.
@@ -267,13 +295,6 @@ Log: `shot fx: explosion <name> turned (x, y, z) deg as the reference it was pla
   distance from the model's origin, as if the model was made at the size of its blast.
 - **Rule**: an explosion's model is drawn at its record's radius over the distance of its
   `BlastRadiusNode` from the model's origin (the nodes above it included).
-  - The size goes with the record's radius [observed: the original,
-    `p95b_explosion_size_in_the_air_10168`, 2026-12-27]. Two pairs of explosions, each pair
-    one model at two radii, seen against the sky: `GrenadeFragExplosion` 4.8 times as wide
-    as `MineNVPowderChargeExplosion` (the rule: 4.7), `MissileExplosion` 7.6 times as wide
-    as `MissExplosionSmall` (7.8). Set off nearer by the rule's factor, the smaller of each
-    pair looked as wide as the larger, within 7 % and 1 %. It rests on two models, about
-    0.3 s after the blast, three rounds each; smoke edges were read by eye.
   - That the node's distance is what the radius is divided by [hypothesis]: a pair of one
     model has the same node, so its ratio does not show it. For it: the models whose radius
     equals the distance (above), and Megaton's factor of 11.4 beside the widths measured.
