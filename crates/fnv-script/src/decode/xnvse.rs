@@ -17,8 +17,7 @@
 //! - the postfix tokens `V` `B` `R` `S` `X` `F` and the one-byte operators of §3
 //!   [observed]; an operator byte the note does not list is an error, never a guess;
 //! - `Begin Function {…}` (event 0x000D) with its parameter bytes `01`, count, then per
-//!   parameter u16 variable index + type byte, then `00` [observed: §4, `{a, b}` and
-//!   `{ }`; hypothesis: the reading of the bytes as count and entries];
+//!   parameter u16 variable index + type byte, then trailing locals [observed: §4];
 //! - a lambda (`F`): u32 length, then a whole script holding one Function block [observed:
 //!   §4]; its variables are the enclosing script's, as NVForever's lambdas are
 //!   [hypothesis: the embedded script carries no variable list of its own].
@@ -186,9 +185,12 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
                 let on = (on != 0).then(|| Box::new(XExpr::Ref { r: RefIndex(on) }));
                 let saved = c.depth;
                 c.depth += 1;
+                let previous = std::mem::replace(&mut c.peak, c.depth);
                 let call = inner_call(c, on, opcode, blob, start);
+                let height = c.peak - saved;
+                c.peak = previous.max(c.peak);
                 c.depth = saved;
-                push_node(&mut stack, at, call?, 1)?;
+                push_node(&mut stack, at, call?, height)?;
             }
             T_LAMBDA => {
                 let n = r.u32().ok_or_else(|| short(&r))?;
@@ -196,9 +198,12 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
                 let sub = r.take(n as usize).ok_or_else(|| short(&r))?;
                 let saved = c.depth;
                 c.depth += 1;
+                let previous = std::mem::replace(&mut c.peak, c.depth);
                 let lam = lambda(c, sub, start);
+                let height = c.peak - saved;
+                c.peak = previous.max(c.peak);
                 c.depth = saved;
-                push_node(&mut stack, at, lam?, 1)?;
+                push_node(&mut stack, at, lam?, height)?;
             }
             _ => match operator(t) {
                 Some(XOperator::Assign(op)) => {
@@ -228,7 +233,10 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
         }
     }
     match (stack.pop(), stack.is_empty()) {
-        (Some((e, _)), true) => Ok(Parsed::Expr(e)),
+        (Some((e, height)), true) => {
+            c.peak = c.peak.max(base_depth + height);
+            Ok(Parsed::Expr(e))
+        }
         (None, _) => err(base, "empty expression"),
         (Some(_), false) => err(base + b.len(), format!("{} operand(s) left over", stack.len() + 1)),
     }
@@ -364,36 +372,12 @@ fn inner_call(c: &mut Ctx<'_>, on: Option<Box<XExpr>>, opcode: u16, blob: &[u8],
     Ok(XExpr::Call { call: XCall { on, func: c.func_id(opcode), args } })
 }
 
-/// The parameters of `Begin Function {…}`: `01`, count, per parameter u16 variable index
-/// + type byte, then `00` [observed: §4; hypothesis: this reading].
-#[allow(dead_code)] // upstream decode.rs uses its SLSD-validated `x_function_params` instead
-pub(super) fn function_params(c: &Ctx<'_>, b: &[u8]) -> Option<Vec<Arg>> {
-    let mut r = Rd::new(b);
-    if r.u8()? != 1 {
-        return None;
-    }
-    let n = r.u8()?;
-    let mut out = Vec::with_capacity(n as usize);
-    for _ in 0..n {
-        let index = r.u16()?;
-        let ty = r.u8()?;
-        if !(1..=4).contains(&ty) {
-            return None;
-        }
-        out.push(Arg::Var(VarRef { on: None, var: VarSlot::Local { index, letter: c.letter(index) } }));
-    }
-    if r.u8()? != 0 || r.left() > 0 {
-        return None;
-    }
-    Some(out)
-}
-
 /// A lambda: a whole script with one Function block, its variables the enclosing
 /// script's.
 fn lambda(c: &mut Ctx<'_>, sub: &[u8], base: usize) -> Result<XExpr, XErr> {
     let index = c.lambdas;
     c.lambdas += 1;
-    let d = super::decode_in(sub, c.table, c.vars, &mut c.lambdas, c.depth);
+    let d = super::decode_in(sub, c);
     let mut blocks = d.program.blocks;
     if blocks.len() != 1 || !d.program.top.is_empty() {
         return err(base, format!("lambda holds {} block(s) and {} loose statement(s)", blocks.len(), d.program.top.len()));

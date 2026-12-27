@@ -249,7 +249,7 @@ only what §1-§5 record:
   expression (§5); each reading must use the bytes exactly, and functions of the
   base game's table try the classic forms first;
 - `Begin Function` (event 0x000D) parameters as `01`, count, per parameter u16 index and
-  type byte, `00` [hypothesis: the reading of §4's two observed shapes], made a
+  type byte, then trailing locals [observed: §4], made a
   Function block;
 - a lambda's embedded script, its variables the enclosing script's [hypothesis].
 

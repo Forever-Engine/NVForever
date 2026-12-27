@@ -421,6 +421,17 @@ fn deep_unary_chain_and_nested_calls_stay_raw_past_max_nesting() {
     let (_, r) = run(&gamemode(&stmt(0x1539, &args(&[&unary]))));
     assert!(r.issues.iter().any(|i| i.kind == "nvse_unread" && i.detail.contains("MAX_NESTING")), "{:?}", r.issues);
 
+    // Neither half exceeds the limit alone. The call must carry its argument height.
+    let mut half = byte(1);
+    half.extend(std::iter::repeat_n(0x15, fnv_script::MAX_NESTING / 2));
+    let blob = args(&[&half]);
+    let mut mixed = vec![b'X', 0, 0, 0, 0x14];
+    mixed.extend((blob.len() as u16).to_le_bytes());
+    mixed.extend(blob);
+    mixed.extend(std::iter::repeat_n(0x15, fnv_script::MAX_NESTING / 2));
+    let (_, r) = run(&gamemode(&stmt(0x1539, &args(&[&mixed]))));
+    assert!(r.issues.iter().any(|i| i.detail.contains("MAX_NESTING")), "{:?}", r.issues);
+
     // Nested calls past MAX_NESTING (`X` calling `X` ...).
     let mut inner = args(&[&byte(1)]);
     for _ in 0..=fnv_script::MAX_NESTING {
