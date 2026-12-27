@@ -71,6 +71,16 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
   script were taken with the Steal prompt before a settler and changed neither infamy nor karma in
   45 s [observed: `p61h_infamy_long_9672`], so they do not stand for stolen goods.
 
+- **Boxcars' greetings for a vilified player are for a man only** (#10154) [observed:
+  FalloutNV.esm, `fnvtool dialogue lines --quest VNipton --topic GREETING`, and the two
+  records' CTDA read by a one-off script]: INFO 0x0015B7C7 and 0x0015B7C8 ask for the
+  Powder Gangers' bad level and, both, for a male player (GetIsSex on the target), though
+  the second is worded for a woman. 0x0015B7C9 asks for the good level, 0x00134970 for a
+  low bad one. So a woman they vilify gets 0x0013AC19, which asks for nothing but him, the
+  first time they talk; a man gets 0x0015B7C7 [observed: `fnvtool dialogue talk`, smoke
+  `boxcars-vilified-man`, `boxcars-vilified-woman`]. The original reads the same records,
+  so it should do the same [hypothesis: asked of the observer].
+
 ## 3. What NVForever does
 
 - **Crimes**: any kill of an actor while someone other than the victim sees the player adds
