@@ -107,14 +107,39 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   ran, and the dirt dust's 0.27 drew as 0.06: a black cloud at noon [observed].
 - **Blended squares in a stack** (#10052). That second conversion had hidden another fault:
   the colour factor of blended unlit shapes was fitted for a single sheet and darkens a
-  stack of thin squares; each system has a factor by how deep its squares lie now (nif.md §6
-  "Alpha blend of unlit shapes"). It changes the colour of the cloud, not how much it hides.
-  Open: how much it hides. A pistol shot into dirt gives birth here to 22 squares of dust
-  and 52 flecks (from the emitters' rates over the impact's effect duration); that dust
-  covers about 95 % of what is behind it where all the squares overlap, whatever the blend,
-  and the original's frames show about 30 %, with 2 or 3 flecks [observed, one shot]. The
-  original may give birth to fewer [hypothesis, not proven]: observer check
-  10052-particles-per-shot.
+  stack of thin squares. Each square of a blended system now takes the colour and alpha with
+  which the stack comes to what a blend in display values gives (nif.md §6 "Alpha blend of
+  unlit shapes").
+- **Alpha counted twice** (#10052) [hypothesis]. A blended system that tests alpha as well
+  (`NiAlphaProperty` bit 9) has the simple colour modifier's alpha, fades included,
+  squared (`SimpleColor::alpha_twice`); one without the test has it once. From five effects:
+  the swamp gas, an ashtray's smoke and a missile's fire have the test and come near the
+  original's frames only when squared; a chimney's and a missile launcher's smoke have
+  none, and squared they come out too faint or vanish. No other field compared (emissive
+  colour, material alpha, shader flags) separates the two groups. Why the test should do
+  this is not known. The share of the ground hidden at the thickest place (median) and how
+  much brighter the smoke makes the picture there (display values, lowest and highest of
+  the frames), the original [observed: p67a_thin_smoke_10052] beside NVForever:
+
+  | view | original | NVForever |
+  |---|---|---|
+  | swamp gas, 12:00 | 25 %, 13-23 | 26 %, 12-30 |
+  | swamp gas from above, 12:00 | 28 %, 11-27 | 31 %, 13-21 |
+  | swamp gas, 23:00 | 20 %, 7-12 | 27 %, 6-21 |
+  | ashtray, close | 6 %, 2-4 | 9 %, 4-6 |
+  | chimney from above, 12:00 | 46 %, 74-95 | 36 %, 59-83 |
+
+  Open: the chimney's smoke hides too little, and the launcher's puff is fainter and
+  shorter than the original's.
+- **How many particles a shot gives** (#10052), open. A pistol shot into dirt gives birth
+  here to 22 squares of dust and 52 flecks: the emitters' rates over the impact record's
+  effect duration, which is how long the effect's model stays [design]. That dust hides
+  about 95 % of what is behind it where all the squares overlap; the original's hides about
+  30 %, with 2 or 3 flecks [observed, one shot]. In the original the amount does not follow
+  that duration: the same model from a record with about a quarter of it gives as many flecks,
+  gone as soon, and four times the duration gives no longer puff [observed:
+  p84a_sword_impact_dust_10052, the records set on a bullet's impact]. What ends the births
+  is not known: observer check 10052-particles-per-shot.
 
 ## 3. Engine
 
