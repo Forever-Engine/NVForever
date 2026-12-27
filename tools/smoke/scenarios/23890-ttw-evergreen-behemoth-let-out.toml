@@ -1,7 +1,7 @@
 [[scenario]]
 name = "ttw-evergreen-behemoth-let-out"
 source = "#10153: with the generator (0x0A01B462) destroyed, the trigger before the gate opens it for the Evergreen Mills behemoth, which cannot open doors itself (docs/spec-notes/packages.md section 7.1, doors.md section 5.5)"
-note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The generator gets DamageObject at 60 s. The player's place, some 1,500 units from the cage, was chosen without the game: move it to the cliff if it is a bad one. Not run yet (written where no game data is)"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The generator gets DamageObject at 60 s. The player's place, some 1,500 units from the cage: the behemoth and the raiders see each other from there."
 areas = ["packages", "navigation", "ttw"]
 paths = ["crates/fnv-nav/src/doors.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/npc_doors.rs"]
 data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
@@ -14,8 +14,9 @@ order = [[
   { re = 'door 0x0A07D376 opening', label = "only then does the gate open" },
 ]]
 expect = [
-  { gap = ["destruction stage .*, destroyed", "door 0x0A07D376 opening"], range = [0, 90], label = "the gate opens after the generator's end, not before" },
+  { gap = [{ re = 'combat: 0x0A01B462 destruction stage .*, destroyed' }, "door 0x0A07D376 opening"], range = [0, 90], label = "the gate opens after the generator's end, not before" },
 ]
 forbid = [
+  { re = 'actor 0A028FEC has door 0A07D376 opened', label = "it opens the gate itself" },
   { re = 'npc doors: EvergreenMillsBehemoth01REF at door \S+ \(.*\): Let', label = "the gate's script is asked to let it through" },
 ]

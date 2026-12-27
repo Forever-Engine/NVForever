@@ -15,6 +15,11 @@ const AWAY: [f32; 3] = [20000.0, 20000.0, 0.0];
 /// and attacks from 100 units. `helpless`: the combat AI finds that it cannot strike a target
 /// out of its reach either.
 fn fight(s: &mut Sim, foes: &[(FormId, f64, [f32; 3])], helpless: bool, seconds: f64) {
+    fight_by(s, foes, helpless, seconds, 0.5, &mut OnFoot);
+}
+
+/// `step`: how long each of its walks lasts, seconds; a door is asked from as far as one goes.
+fn fight_by(s: &mut Sim, foes: &[(FormId, f64, [f32; 3])], helpless: bool, seconds: f64, step: f32, mover: &mut dyn fnv_ai::Mover) {
     for _ in 0..(seconds * 2.0) as usize {
         s.game.tick();
         for (id, _, at) in foes {
@@ -36,7 +41,7 @@ fn fight(s: &mut Sim, foes: &[(FormId, f64, [f32; 3])], helpless: bool, seconds:
             o.helpless = helpless;
         }
         s.game.awareness.engage.insert(ME, (100.0, 150.0));
-        s.ai.update_moved(&mut s.game, &s.nav, 0.5, &mut OnFoot);
+        s.ai.update_moved(&mut s.game, &s.nav, step, mover);
     }
 }
 
@@ -147,20 +152,20 @@ fn a_target_behind_a_closed_gate_stays_out_of_reach_until_it_opens() {
     assert_eq!(found_again(&s), 1, "{:?}", s.events(R_SB_NOTHING));
 }
 
-/// #10153, the fence's power off first and the generator destroyed later: a creature that
-/// cannot open doors fights an enemy beyond its shut gate. The 2 s look finds no way while the
-/// trigger before the gate would not open it, and finds one as soon as it would: the chase
-/// takes the same rule as the packages do (docs/spec-notes/doors.md §5.5).
-#[test]
-fn a_caged_fighter_finds_its_way_once_the_trigger_would_open_the_gate() {
-    use fnv_game::game::event;
-    use fnv_script::vm::Value;
+/// A cage in cell C: the fighter, a creature that cannot open doors, west of a shut gate
+/// (`M1`) across the cell at x = 10650. The trigger `M2` opens it for the fighter by name once
+/// the generator `M3` is destroyed (docs/spec-notes/doors.md §5.5).
+fn cage() -> Fixture {
     let source = "scn CageTrigger\nref who\nbegin OnTriggerEnter\nset who to GetActionRef\nif M3.GetDestroyed == 1\nif who == StatueRef\nM1.SetOpenState 1\nendif\nendif\nend\n";
     let mut f = fixture_with_trigger_for_locked_m1(source);
     f.refs.refs.get_mut(&FormId(M1)).unwrap().lock = None;
     let def = f.data.actors.get_mut(&f.refs.refs[&ME].base).unwrap();
     (def.sig, def.cant_open_doors) = (*b"CREA", true);
-    let mut s = sim(&f, &[R_SB_NOTHING]);
+    f
+}
+
+fn caged(f: &Fixture) -> Sim<'_> {
+    let mut s = sim(f, &[R_SB_NOTHING]);
     s.nav.set_in_place_doors(vec![fnv_nav::InPlaceDoor {
         door: M1,
         space: C,
@@ -170,6 +175,54 @@ fn a_caged_fighter_finds_its_way_once_the_trigger_would_open_the_gate() {
         bounds: ([-4.0, -600.0, 0.0], [4.0, 600.0, 200.0]),
     }], |_| None);
     s.ai.apply_door_locks(&mut s.game, &mut s.nav);
+    s
+}
+
+/// Counts the doors the AI has its mover open.
+#[derive(Default)]
+struct Opener(Vec<u32>);
+impl fnv_ai::Mover for Opener {
+    fn open(&mut self, _: FormId, door: u32) -> bool {
+        self.0.push(door);
+        true
+    }
+}
+
+/// #10153, seen in the game: let go by its package to fight right before the shut gate, the
+/// enemy on the other side, the behemoth had the gate opened by its chase. Here the way is
+/// planned on the trigger's promise and its stop, where the path joins the navmesh, is
+/// further from the feet than a door is asked from.
+#[test]
+fn let_go_to_fight_before_a_shut_gate_it_does_not_open_it() {
+    const FRAME: f32 = 1.0 / 60.0;
+    let f = cage();
+    let mut s = caged(&f);
+    s.game.extra.entry(FormId(M3)).or_default().destroyed = true;
+    s.run(1.0);
+    let foes = [(FormId::PLAYER_REF, 5.0, [10900.0, 10050.0, 0.0])];
+    s.ai.agents.get_mut(&ME).unwrap().walker.feet = [10600.0, 9850.0, 0.0];
+    let mut mover = Opener::default();
+    fight_by(&mut s, &foes, true, 0.5, FRAME, &mut mover);
+    assert!(s.events(R_SB_NOTHING).iter().any(|e| matches!(e, AiEvent::Close { .. })), "{:?}", s.events(R_SB_NOTHING));
+    fight_by(&mut s, &foes, true, 30.0, FRAME, &mut mover);
+    assert!(mover.0.is_empty() && s.feet(R_SB_NOTHING)[0] < 10650.0, "{:X?} {:?} {:?}", mover.0, s.feet(R_SB_NOTHING), s.events(R_SB_NOTHING));
+    assert!(s.events(R_SB_NOTHING).iter().any(|e| matches!(e, AiEvent::DoorRefused { door } if door.0 == M1)), "turned back at it: {:?}", s.events(R_SB_NOTHING));
+    // Someone else opens it: it goes through.
+    s.game.set_ref_open(FormId(M1), true).unwrap();
+    fight_by(&mut s, &foes, true, 15.0, 0.5, &mut mover);
+    assert!(dist(s.feet(R_SB_NOTHING), foes[0].2) < 150.0, "{:?} {:?}", s.feet(R_SB_NOTHING), s.events(R_SB_NOTHING));
+}
+
+/// #10153, the fence's power off first and the generator destroyed later: a creature that
+/// cannot open doors fights an enemy beyond its shut gate. The 2 s look finds no way while the
+/// trigger before the gate would not open it, and finds one as soon as it would: the chase
+/// takes the same rule as the packages do (docs/spec-notes/doors.md §5.5).
+#[test]
+fn a_caged_fighter_finds_its_way_once_the_trigger_would_open_the_gate() {
+    use fnv_game::game::event;
+    use fnv_script::vm::Value;
+    let f = cage();
+    let mut s = caged(&f);
     s.run(1.0);
     let foes = [(FormId::PLAYER_REF, 5.0, [10900.0, 10450.0, 0.0])];
     fight(&mut s, &foes, true, 20.0);

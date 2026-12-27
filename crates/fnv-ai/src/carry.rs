@@ -4190,6 +4190,20 @@ impl Ai {
         false
     }
 
+    /// What a creature flagged "Can't Open Doors" may go through on its next step: the
+    /// doors on its way that stand open. Its mover holds it at any other, so that no
+    /// movement of its opens one, whatever planned the way and however far from the feet
+    /// the stop is ([`Ai::ask_door`] looks at a door only from near its stop)
+    /// [design, #10153].
+    fn hold_doors(&mut self, game: &Game, actor: FormId) {
+        let only_open = game.cant_open_doors(actor).then(|| {
+            let follower = self.agents[&actor].walker.follower.as_ref();
+            let stops = follower.into_iter().flat_map(|f| &f.path.legs).flat_map(|l| &l.door_stops);
+            stops.map(|s| s.door).filter(|&d| game.world.peek(FormId(d)).map_or_else(|| game.world.default_open(FormId(d)), |s| s.open)).collect()
+        });
+        self.agents.get_mut(&actor).expect("listed").walker.only_open = only_open;
+    }
+
     /// Combat, a warning or flight takes the sandbox's movement and object intent
     /// away [design]. The sandbox chooses afresh when its package next runs, without
     /// losing its schedule or treating the interrupted object as unreachable.
@@ -5130,6 +5144,7 @@ impl Ai {
         if !self.ask_door(game, actor, reach) {
             return;
         }
+        self.hold_doors(game, actor);
         let a = self.agents.get_mut(&actor).expect("listed");
         a.face_to = None;
         let waivers = a.walker.height_waivers;
@@ -5151,7 +5166,9 @@ impl Ai {
         }
         let waived = a.walker.height_waivers != waivers;
         a.waiting_at = match ev {
-            WalkEvent::WaitingForDoor(d) => Some(d),
+            // Held at a shut door it does not open: the next step's [`Ai::ask_door`] turns
+            // it back.
+            WalkEvent::WaitingForDoor(d) if a.walker.may_pass(d) => Some(d),
             _ => None,
         };
         let feet = Place { space: a.walker.space, pos: a.walker.feet };
@@ -5763,6 +5780,8 @@ impl Ai {
                 };
                 if has_path {
                     a.activity = Activity::Travelling;
+                    self.hold_doors(game, actor);
+                    let a = self.agents.get_mut(&actor).expect("listed");
                     let _ev = match open.walk(actor, &mut a.walker, nav, dt) {
                         Some(ev) => ev,
                         None => a.walker.update_with(nav, dt, &mut |door| open.open(actor, door)),

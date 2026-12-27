@@ -1,7 +1,7 @@
 [[scenario]]
 name = "ttw-evergreen-behemoth-caged"
 source = "#10153: the Evergreen Mills behemoth (0x0A028FEC) has the flag Can't Open Doors, yet it opened the gate of its cage (0x0A07D376) as soon as it was loaded (docs/spec-notes/packages.md section 7.1)"
-note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). For 60 s nothing is done and the behemoth stays inside. Then the marker of the fence's power (0x0A01B464) is disabled, as the switch by the gate does: it turns on the raiders, but the generator is whole, the trigger before the gate leaves it shut and it stays inside. The player's place, some 1,500 units from the cage, was chosen without the game: move it to the cliff if it is a bad one. Not run yet (written where no game data is)"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). For 60 s nothing is done and the behemoth stays inside. Then the marker of the fence's power (0x0A01B464) is disabled, as the switch by the gate does: it turns on the raiders, but the generator is whole, the trigger before the gate leaves it shut and it stays inside. The player's place, some 1,500 units from the cage: the behemoth and the raiders see each other from there."
 areas = ["packages", "navigation", "ttw"]
 paths = ["crates/fnv-nav/src/doors.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/npc_doors.rs"]
 data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
@@ -13,6 +13,7 @@ expect = [
   { re = 'EvergreenMillsBehemoth01REF: .*walked (?P<n>\d+) units, 0 doors opened', range = [0, 1500], label = "it stays in its cage" },
 ]
 forbid = [
+  { re = 'actor 0A028FEC has door 0A07D376 opened', label = "it opens the gate itself" },
   { re = 'npc doors: EvergreenMillsBehemoth01REF at door \S+ \(.*\): Let', label = "the gate's script is asked to let it through" },
   { re = 'EvergreenMillsBehemoth\S*.*: opens door 0A07D376', label = "it opens its cage" },
   { re = 'door 0x0A07D376 opening', label = "the gate opens" },

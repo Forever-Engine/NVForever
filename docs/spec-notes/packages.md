@@ -1454,6 +1454,11 @@ listed record data the engine ignored. What each piece means, and what is built:
     cage's trigger opens the gate only once the generator is destroyed
     [observed: the trigger's script, read for #10238], so there is no way for the behemoth
     before that.
+  - The rule is held where a door is opened, for every movement: the package's walk, a
+    chase, a search, a post in a fight, a flight. The creature is held at a shut door on
+    its way and turned back on its next step, whatever its way was planned on
+    [design: before, the door was asked only from near the place where the path stops for
+    it, and a chase whose path began further from the feet had it opened unasked].
 - The flag is read from the definition supplying the creature's base data (ACBS
   template flag "Base Data") [hypothesis: the wiki's list of flags Base Data leaves out
   does not name it].
