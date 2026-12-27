@@ -275,7 +275,7 @@ impl<C> IdleSlot<C> {
     /// newcomer goes [design: #1355, the opening's mirror hand-over, where Doc's chair
     /// fidget started in the step the scripted idle ended and the next line's speaker
     /// idle, asked for a frame later, handed the mirror over a second time].
-    fn start(&mut self, idle: u32, source: IdleSource, owner: Option<FormId>, clip: C, play: IdlePlay) -> bool {
+    pub(crate) fn start(&mut self, idle: u32, source: IdleSource, owner: Option<FormId>, clip: C, play: IdlePlay) -> bool {
         self.start_file(idle, source, owner, clip, play, None)
     }
 
