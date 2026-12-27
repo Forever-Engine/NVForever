@@ -1449,8 +1449,11 @@ listed record data the engine ignored. What each piece means, and what is built:
   - Its way out in the data leads through that shut gate: a Travel package goes to a marker
     outside, and a trigger before the gate opens it when the behemoth walks in. So a shut
     gate that a trigger's OnTriggerEnter block opens for the creature by name (doors.md
-    §5.5; here also by `<door>.Activate` while it has no lock on) is open to its planning. It
-    walks up to the gate, and is turned back if the trigger did not open it [design].
+    §5.5) is open to its planning. It
+    walks up to the gate, and is turned back if the trigger did not open it [design]. The
+    cage's trigger opens the gate only once the generator is destroyed
+    [observed: the trigger's script, read for #10238], so there is no way for the behemoth
+    before that.
 - The flag is read from the definition supplying the creature's base data (ACBS
   template flag "Base Data") [hypothesis: the wiki's list of flags Base Data leaves out
   does not name it].
