@@ -8,7 +8,10 @@ Ported from [Forever-Sunset c9d232c85](https://github.com/FadedLight/Forever-Sun
 ## Original-game check
 
 [observed: 2026-12-26, Fallout: New Vegas 1.4.0.525 (040020D0), Steam under
-Proton 11.0, xNVSE 6.4.8, JIP LN 57.30, console output captured with con_SCOF]
+Proton 11.0, xNVSE 6.4.8, JIP LN 57.30, console output captured with `con_SCOF`,
+committed probe `tools/capture/probes/jip_key_zero/` (`gr_key9404.txt`,
+`kDown0.gek`–`kDown38.gek`, `kUp0.gek`–`kUp38.gek`) and printed outputs
+`menu.log` and `gameplay.log`]
 An explicit 0 did not act as a wildcard for either `SetOnKeyDownEventHandler`
 or `SetOnKeyUpEventHandler`. Each registration used a separate function that
 printed its own label and the key code it received.
@@ -26,6 +29,23 @@ printed its own label and the key code it received.
 | 36 (J) | 2 | 2 |
 | 37 (K) | 2 | 2 |
 | 38 (L) | 2 | 2 |
+
+Printed output (`tools/capture/probes/jip_key_zero/gameplay.log`):
+
+```text
+K9404 Down36 received 36
+K9404 Up36 received 36
+K9404 Down37 received 37
+K9404 Up37 received 37
+K9404 Down0 received 38
+K9404 Up0 received 38
+K9404 Down0 received 38
+K9404 Up0 received 38
+K9404 Down37 received 37
+K9404 Up37 received 37
+K9404 Down36 received 36
+K9404 Up36 received 36
+```
 
 All 12 calls arrived in order. H had no matching filter and produced no calls.
 The callbacks previously assigned to 0 fired for L, confirming they worked.
