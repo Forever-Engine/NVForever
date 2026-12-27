@@ -826,6 +826,40 @@ staging/collection helper, stdlib binary parser/differ, 3 declarative A/B campai
 27-assertion verifier, and offline synthetic tests (run live `con_Save` captures only
 in an isolated staging copy per §10); see [`tools/capture/nvse_cosave/README.md`](nvse_cosave/README.md).
 
+## Mod parity captures (`mod_capture.py` + `mod-jobs/`)
+
+`tools/capture/mod_capture.py` generates and runs clean-room original-game
+mod-behaviour capture jobs (`fnv.capture.steps/1` + `fnv.capture.auto/1`) using
+committed templates in `tools/capture/mod-jobs/` (such as `pipboy_parity.steps.json`
+and `extender_versions.steps.json`) or declarative scenario TOMLs:
+
+```
+python tools/capture/mod_capture.py job --scenario <scenario.toml> --id <scenario_id> --out <private-dir>/<id>.steps.json
+python tools/capture/mod_capture.py run --staging-game-dir <isolated-fnv-staging-copy> --profile-dir <isolated-profile-dir> --capture-dll <path/to/nvf_capture.dll> --job <private-dir>/<id>.steps.json --load-save <save> --use-nvse-loader --out <private-dir>/runs
+python tools/capture/mod_capture.py compare --orig <private-dir>/runs/<run>/nvfcap/out/<job>.jsonl --cand <private-dir>/nvf.log --out <private-dir>/diff.json
+```
+
+Safety guards (per §10):
+- Every writing command (`job`, `run`, `compare --out`) unconditionally refuses any path
+  inside a git repository.
+- `run` requires both an isolated staging copy containing a `.nvf_staging_copy` marker
+  file and an explicit isolated `--profile-dir` (wired into the child process's
+  `LOCALAPPDATA`/`APPDATA`/`USERPROFILE`/`HOME` environment, refusing any overlap with
+  real `%LOCALAPPDATA%\FalloutNV` or `Documents\My Games\FalloutNV`).
+- **Windows Known Folder preflight check & limitation:** On Windows, hosts with custom
+  Shell Folder / OneDrive redirection can cause `SHGetKnownFolderPath` to ignore
+  `USERPROFILE` and resolve `Documents` or `LocalAppData` outside `--profile-dir`.
+  Before allocating a run directory, writing overrides, or launching the game, `run`
+  executes a lightweight child probe querying `SHGetKnownFolderPath` for
+  `FOLDERID_Documents` and `FOLDERID_LocalAppData` under the isolated child environment
+  and fails closed (exit `2`) if either path resolves outside `--profile-dir` or if the
+  probe fails. On redirected hosts, run captures inside an isolated local account / VM
+  or profile-virtualized launcher whose Known Folders resolve inside `--profile-dir`.
+- `run` allocates a unique `run-<utc>-<pid>` folder without deleting prior runs, verifies
+  byte-for-byte restoration of both config overrides and moved plugin/INI backups via
+  `SafeConfigBackup`, propagates nonzero game exit codes, and fails if no JSONL output
+  was produced.
+
 ## Tests
 
 ```

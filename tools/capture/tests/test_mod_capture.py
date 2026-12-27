@@ -1,0 +1,319 @@
+"""Unit tests for clean-room original-game mod capture helper (`tools/capture/mod_capture.py`)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+CAPTURE_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = CAPTURE_DIR.parent.parent
+if str(CAPTURE_DIR) not in sys.path:
+    sys.path.insert(0, str(CAPTURE_DIR))
+
+import mod_capture
+
+
+class ModCaptureTests(unittest.TestCase):
+    def test_committed_mod_jobs_are_valid_steps_format(self) -> None:
+        jobs_dir = CAPTURE_DIR / "mod-jobs"
+        files = sorted(jobs_dir.glob("*.steps.json"))
+        self.assertGreaterEqual(len(files), 2)
+        for jf in files:
+            doc = json.loads(jf.read_text(encoding="utf-8"))
+            self.assertEqual(doc["format"], mod_capture.STEPS_FORMAT)
+            self.assertTrue(doc["steps"])
+
+    def test_build_job_from_synthetic_scenario_toml(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            toml = Path(td) / "synthetic_mod.toml"
+            toml.write_text(
+                '[[scenario]]\n'
+                'id = "synth_extender_probe"\n'
+                'name = "Synthetic Extender Probe"\n'
+                'cell = "GSDocMitchellHouse"\n'
+                'hour = "12"\n'
+                'console = ["3.0:GetNVSEVersion", "5.5:GetLNVersion"]\n',
+                encoding="utf-8",
+            )
+            job = mod_capture.build_job_from_scenario(toml, screenshot_prefix="orig_test")
+            self.assertEqual(job["format"], mod_capture.STEPS_FORMAT)
+            self.assertEqual(job["name"], "modcompat_synth_extender_probe")
+            self.assertTrue(any(s.get("label") == "shot_live" for s in job["steps"]))
+            self.assertTrue(any(s.get("script") == "GetLNVersion" for s in job["steps"]))
+
+    def test_compare_probe_outputs_handles_jsonl_and_probe_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            orig = root / "orig.jsonl"
+            cand = root / "cand.log"
+            orig.write_text(
+                '{"label":"xnvse","field":"version","value":6}\n'
+                "PROBE|angles_e|0.00,-90.00\n"
+                "PROBE|missing_case|42\n",
+                encoding="utf-8",
+            )
+            cand.write_text(
+                "INFO PROBE|xnvse.version|6.005\n"
+                "INFO PROBE|angles_e|0.00,90.00\n",
+                encoding="utf-8",
+            )
+            diff = mod_capture.compare_probe_outputs(orig, cand, tolerance=0.01)
+            self.assertEqual(diff["summary"], {"total": 3, "match": 1, "divergence": 1, "missing": 1})
+            by_id = {r["id"]: r["status"] for r in diff["rows"]}
+            self.assertEqual(by_id["xnvse.version"], "MATCH")
+            self.assertEqual(by_id["angles_e"], "DIVERGENCE")
+            self.assertEqual(by_id["missing_case"], "MISSING")
+
+    def test_safe_config_backup_restores_byte_for_byte_even_on_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            prefs = root / "FalloutPrefs.ini"
+            prefs.write_bytes(b"bFull Screen=1\r\niSize W=2560\r\niSize H=1440\r\n")
+            src_dll = root / "src_capture.dll"
+            src_dll.write_bytes(b"FAKE_DLL")
+            dst_dll = root / "game" / "Data" / "NVSE" / "Plugins" / "nvf_capture.dll"
+
+            with self.assertRaises(RuntimeError):
+                with mod_capture.SafeConfigBackup({"prefs": prefs}, root / "bk") as bk:
+                    prefs.write_bytes(mod_capture._patch_prefs_windowed(bk.saved["prefs"], 1280, 720))
+                    bk.stage_copy(src_dll, dst_dll)
+                    self.assertTrue(dst_dll.is_file())
+                    raise RuntimeError("simulated mid-run crash")
+
+            self.assertEqual(prefs.read_bytes(), b"bFull Screen=1\r\niSize W=2560\r\niSize H=1440\r\n")
+            self.assertFalse(dst_dll.exists())
+
+    def test_safe_config_backup_surfaces_restoration_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dst_file = root / "staged.ini"
+            with self.assertRaises(RuntimeError) as ctx:
+                with mod_capture.SafeConfigBackup({}, root / "bk") as bk:
+                    bk.stage_text(dst_file, "dir=test\n")
+                    with mock.patch.object(Path, "unlink", side_effect=OSError("locked")):
+                        pass
+                    # Simulate unlink failing during __exit__
+                    orig_unlink = Path.unlink
+
+                    def fail_staged(self_path: Path, *a: object, **kw: object) -> None:
+                        if self_path == dst_file:
+                            raise OSError("simulated lock")
+                        orig_unlink(self_path, *a, **kw)
+
+                    patcher = mock.patch.object(Path, "unlink", fail_staged)
+                    patcher.start()
+                    self.addCleanup(patcher.stop)
+            self.assertIn("SafeConfigBackup restoration failed", str(ctx.exception))
+
+    def test_safe_config_backup_fails_when_moved_backup_disappears_or_corrupts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            existing = root / "nvf_capture.ini"
+            existing.write_bytes(b"dir=original\n")
+            with self.assertRaises(RuntimeError) as ctx:
+                with mod_capture.SafeConfigBackup({}, root / "bk") as bk:
+                    bk.stage_text(existing, "dir=temporary\n")
+                    bak_path = bk.moved[0][0]
+                    # Simulate moved backup disappearing before __exit__
+                    bak_path.unlink()
+            self.assertIn("backup disappeared before restoration", str(ctx.exception))
+
+            # Simulate moved backup byte corruption before __exit__
+            existing2 = root / "nvf_capture2.ini"
+            existing2.write_bytes(b"dir=original2\n")
+            with self.assertRaises(RuntimeError) as ctx2:
+                with mod_capture.SafeConfigBackup({}, root / "bk2") as bk:
+                    bk.stage_text(existing2, "dir=temporary2\n")
+                    bk.moved[0][0].write_bytes(b"dir=corrupted\n")
+            self.assertIn("restored backup byte mismatch", str(ctx2.exception))
+
+    def test_all_writing_subcommands_unconditionally_refuse_inside_git_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            scenario = root / "s.toml"
+            scenario.write_text('[[scenario]]\nid = "x"\nname = "X"\n', encoding="utf-8")
+            orig = root / "orig.jsonl"
+            cand = root / "cand.jsonl"
+            orig.write_text("PROBE|k|1\n", encoding="utf-8")
+            cand.write_text("PROBE|k|1\n", encoding="utf-8")
+
+            inside_job = REPO_DIR / "should_never_be_written.steps.json"
+            inside_diff = REPO_DIR / "should_never_be_written.diff.json"
+            inside_run = REPO_DIR / "should_never_be_written_run"
+
+            rc_job = mod_capture.main(["job", "--scenario", str(scenario), "-o", str(inside_job)])
+            self.assertEqual(rc_job, 2)
+            self.assertFalse(inside_job.exists())
+
+            rc_cmp = mod_capture.main(["compare", "--orig", str(orig), "--cand", str(cand), "-o", str(inside_diff)])
+            self.assertEqual(rc_cmp, 2)
+            self.assertFalse(inside_diff.exists())
+
+            rc_run = mod_capture.main([
+                "run",
+                "--staging-game-dir", str(root),
+                "--profile-dir", str(root / "prof"),
+                "--capture-dll", str(orig),
+                "--job", str(orig),
+                "--out", str(inside_run),
+            ])
+            self.assertEqual(rc_run, 2)
+            self.assertFalse(inside_run.exists())
+
+    def test_run_requires_staging_marker_isolated_profile_and_propagates_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            staging = root / "staging_fnv"
+            staging.mkdir()
+            (staging / "FalloutNV.exe").write_bytes(b"FAKE")
+            iso_prof = root / "iso_profile"
+            iso_prof.mkdir()
+            dll = root / "nvf_capture.dll"
+            dll.write_bytes(b"DLL")
+            job = root / "job.steps.json"
+            job.write_text('{"format":"fnv.capture.steps/1","steps":[]}\n', encoding="utf-8")
+            out = root / "out"
+
+            # 1. Missing .nvf_staging_copy marker is refused
+            rc_no_marker = mod_capture.main([
+                "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
+                "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+            ])
+            self.assertEqual(rc_no_marker, 2)
+
+            # 2. Real LOCALAPPDATA\FalloutNV profile is refused
+            (staging / mod_capture.STAGING_MARKER).write_text("staging\n", encoding="utf-8")
+            fake_local = root / "fake_localappdata"
+            real_fnv_prof = fake_local / "FalloutNV"
+            real_fnv_prof.mkdir(parents=True)
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(fake_local)}):
+                rc_real_prof = mod_capture.main([
+                    "run", "--staging-game-dir", str(staging), "--profile-dir", str(real_fnv_prof),
+                    "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+                ])
+                self.assertEqual(rc_real_prof, 2)
+
+            # 3. Existing directory under out is preserved (unique run-* dir allocated, never rmtree'd)
+            existing_nvfcap = out / "nvfcap"
+            existing_nvfcap.mkdir(parents=True)
+            sentinel = existing_nvfcap / "keep_me.txt"
+            sentinel.write_text("preserved", encoding="utf-8")
+
+            # Child process receives isolated LOCALAPPDATA/USERPROFILE/HOME env pointing at --profile-dir,
+            # and non-zero exit code is propagated (not masked as 0).
+            captured_kwargs: dict[str, object] = {}
+            fake_proc = mock.MagicMock()
+            fake_proc.wait.return_value = 7
+
+            def fake_popen(cmd: list[str], **kwargs: object) -> mock.MagicMock:
+                captured_kwargs.update(kwargs)
+                return fake_proc
+
+            iso_kf = {
+                "Documents": str((iso_prof / "Documents").resolve()),
+                "LocalAppData": str((iso_prof / "AppData" / "Local").resolve()),
+            }
+            with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture.subprocess, "Popen", side_effect=fake_popen
+            ):
+                rc_fail = mod_capture.main([
+                    "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
+                    "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+                ])
+            self.assertEqual(rc_fail, 7)
+            self.assertTrue(sentinel.is_file(), "existing directory must never be deleted")
+            env_passed = captured_kwargs.get("env")
+            assert isinstance(env_passed, dict)
+            self.assertEqual(Path(env_passed["USERPROFILE"]).resolve(), iso_prof.resolve())
+            self.assertEqual(Path(env_passed["LOCALAPPDATA"]).resolve(), (iso_prof / "AppData" / "Local").resolve())
+            self.assertEqual(Path(env_passed["HOME"]).resolve(), iso_prof.resolve())
+
+            # Exit 0 without JSONL capture output fails cleanly (never reports false success)
+            fake_proc_ok = mock.MagicMock()
+            fake_proc_ok.wait.return_value = 0
+            with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture.subprocess, "Popen", return_value=fake_proc_ok
+            ):
+                rc_no_jsonl = mod_capture.main([
+                    "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
+                    "--capture-dll", str(dll), "--job", str(job), "--out", str(out),
+                ])
+            self.assertEqual(rc_no_jsonl, 1)
+
+    def test_windows_known_folder_redirection_fails_closed_before_launch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            staging = root / "staging_fnv"
+            staging.mkdir()
+            (staging / "FalloutNV.exe").write_bytes(b"FAKE")
+            (staging / mod_capture.STAGING_MARKER).write_text("staging\n", encoding="utf-8")
+            iso_prof = root / "iso_profile"
+            iso_prof.mkdir()
+            redirected_docs = root / "OneDrive" / "Documents"
+            redirected_docs.mkdir(parents=True)
+            dll = root / "nvf_capture.dll"
+            dll.write_bytes(b"DLL")
+            job = root / "job.steps.json"
+            job.write_text('{"format":"fnv.capture.steps/1","steps":[]}\n', encoding="utf-8")
+            plugins_txt = root / "plugins.txt"
+            plugins_txt.write_text("FalloutNV.esm\n", encoding="utf-8")
+            out = root / "out"
+
+            redirected_kf = {
+                "Documents": str(redirected_docs.resolve()),
+                "LocalAppData": str((iso_prof / "AppData" / "Local").resolve()),
+            }
+            child_env, _, _ = mod_capture.build_isolated_child_env(iso_prof)
+            with mock.patch.object(mod_capture.os, "name", "nt"), mock.patch.object(
+                mod_capture, "_probe_windows_known_folders", return_value=redirected_kf
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    mod_capture.verify_isolated_known_folders(iso_prof, child_env)
+                self.assertIn("Documents", str(ctx.exception))
+                self.assertIn("--profile-dir", str(ctx.exception))
+
+                with mock.patch.object(mod_capture.subprocess, "Popen") as mock_popen:
+                    rc = mod_capture.main([
+                        "run",
+                        "--staging-game-dir", str(staging),
+                        "--profile-dir", str(iso_prof),
+                        "--capture-dll", str(dll),
+                        "--job", str(job),
+                        "--plugins-file", str(plugins_txt),
+                        "--out", str(out),
+                    ])
+                self.assertEqual(rc, 2)
+                mock_popen.assert_not_called()
+                self.assertFalse(out.exists(), "no run directory may be allocated when Known Folder check fails")
+                self.assertFalse((staging / "Data" / "NVSE" / "Plugins" / "nvf_capture.dll").exists())
+                self.assertFalse((iso_prof / "AppData" / "Local" / "FalloutNV" / "plugins.txt").exists())
+
+            # Probe failure itself must also fail closed (never silently pass).
+            failed_proc = mock.MagicMock(returncode=1, stdout="", stderr="SHGetKnownFolderPath(Documents) failed")
+            with mock.patch.object(mod_capture.os, "name", "nt"), mock.patch.object(
+                mod_capture.subprocess, "run", return_value=failed_proc
+            ):
+                with self.assertRaises(RuntimeError) as ctx2:
+                    mod_capture.verify_isolated_known_folders(iso_prof, child_env)
+                self.assertIn("preflight probe failed", str(ctx2.exception))
+
+    def test_cli_parser_contract_matches_documented_flags(self) -> None:
+        p = mod_capture.build_parser()
+        a_job = p.parse_args(["job", "--scenario", "s.toml", "--id", "mod1", "-o", "out.steps.json"])
+        self.assertEqual((a_job.cmd, a_job.scenario_id), ("job", "mod1"))
+        a_run = p.parse_args([
+            "run", "--staging-game-dir", "stage", "--profile-dir", "prof",
+            "--capture-dll", "nvf_capture.dll", "--job", "j.steps.json", "--out", "out",
+            "--plugins-file", "plugins.txt", "--load-save", "nvftest", "--use-nvse-loader",
+        ])
+        self.assertEqual((a_run.cmd, a_run.load_save, a_run.use_nvse_loader), ("run", "nvftest", True))
+        a_cmp = p.parse_args(["compare", "--orig", "a.jsonl", "--cand", "b.jsonl", "--tol", "0.02", "-o", "d.json"])
+        self.assertEqual((a_cmp.cmd, a_cmp.tol), ("compare", 0.02))
+
+
+if __name__ == "__main__":
+    unittest.main()
