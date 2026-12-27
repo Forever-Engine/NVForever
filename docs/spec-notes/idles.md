@@ -112,7 +112,7 @@ below 30).
 - **Asked again** [hypothesis: owner report 2026-10-18, the game hands the mirror over
   once]: the opening asks Doc Mitchell for `VCG01DocGiveMirror` twice, by stage 30's
   `PlayIdle` and 3 s later (the stage's `fQuestTimer`, then stage 35's `SayTo`) as the
-  speaker idle of "How'd I do?" (INFO 0x00104BF8) [observed: VCG01 stage scripts, INFO
+  speaker idle of his question (INFO 0x00104BF8) [observed: VCG01 stage scripts, INFO
   0x00104BF7 end script `SetStage VCG01 30`]. The clip lasts 3.00 s, so the second ask
   comes while the first holds its last pose and fades out; started over, Doc handed the
   mirror over a second time. Ours: an idle asked by a script or a dialogue line while
@@ -412,7 +412,7 @@ words, with where ours stands:
   `SpecialIdle_NVCG01DocGiveMirror.kf` (3.00 s, text keys start and end only) has,
   beside the body tracks, a `Weapon` track and a track for `##Dummy01_Reflectron01`
   (B-spline translation, rotation and scale). Drawn rigid, the mirror hung 2 m from his
-  hand, out of sight (owner report 2026-10-18: not shown before "How'd I do?"). Ours:
+  hand, out of sight (owner report 2026-10-18: not shown before that question). Ours:
   the node of an object's model that the idle's clip has a track for is posed by that
   track every frame, under the `Prn` bone with the transforms above it in the model
   (`anim_objects.rs`; log `anim object: … node ##Dummy01_Reflectron01 follows the
@@ -574,7 +574,7 @@ record order; `GetRandomPercent` in percent):
   rifle's about every 40 s.
 - **Replay delay** [hypothesis: seconds]: a leaf is skipped for its replay delay after
   the same actor last started it.
-- **Ends** [design]: a fidget fades out when its actor moves or puts the weapon away
+- **Ends** [design]: a fidget fades out when its actor moves, crouches or puts the weapon away
   (the player also: aims, fires, reloads, goes to first person, or a script package
   starts).
 - **IsWeaponOut and GetWeaponAnimType on NPCs**: the rules are now told each drawn
@@ -661,7 +661,9 @@ nails) and never smoked, a Goodsprings settler (neither) none.
   often [documented: GECK wiki, Idle Animations], with no numbers given; Energy is not
   used here. Observer check 116 asks the original's cadence; `docs/owner-review.md`
   has the choice.
-- **Ends** [design]: the fidget fades out when its actor moves, draws its weapon (or
+- **Ends** [design]: the fidget fades out when its actor moves, crouches (`GeneralIdles`
+  wants `IsSneaking` 0, §11.1; the drawn stance is asked, which on a co-op guest is the one
+  the network gives, and none starts on a crouched actor), draws its weapon (or
   starts to), is alerted, dies, is drawn into a conversation (so it can turn to the
   other and gesture, as a collection's idle does), or something with idles of its own
   takes over: furniture, a package with an idle collection or flagged No Idle Anims, an
@@ -1052,6 +1054,15 @@ sessions; the frame rate was lower, the clock normal):
   (docs/design/combat-ai.md §17.1). How often the original's Ghosts hop, and whether a
   hop moves them, is observer check 8449-ghost-people-dodges-and-throws.
 
+### 14.5 Switched off: the powered-down pose (#1977, #9167)
+
+A creature that a script set unconscious stands in its tree's idle that asks
+GetUnconscious, looping until SetUnconscious 0 (`Game::unconscious_idle`), as its standing
+look. It starts no fidget meanwhile. Knocked out or knocked down as well, or dead, it lies
+and takes no look (`idles.rs`, `lies_fallen`). Between #7043 and #9167 the filter for the
+fidgets kept the look from the switched-off too, and TTW's protectrons stood in their pods
+in the waking stance [observed: report R-LEUUB352].
+
 ## 15. Idles that hold their actor in place (issue #1072, 2026-10-31)
 
 **The case** [observed in the data, `fnvtool esm decode`, FalloutNV.esm]: Oliver Swanick
@@ -1109,6 +1120,56 @@ stop using the existing idle stop path.
 <name> (<ref>) stands while its idle shows`, `idle hold: <name> (<ref>) breaks out of its
 idle to walk` (or `for combat`) and `idle hold: <name> (<ref>) may walk again: its idle
 has gone`. Smoke `idle-hold-oliver`.
+
+**Liberty Prime's gate idle** (#8288; Tale of Two Wastelands, MQ11LD). At the last gate of
+his march the package 0x0A078828 ends with `LPpylonShake` (0x0008F7BD), asked for while he
+is still in combat. In NVForever it is not held (no `, its legs held` in its line), so
+combat does not break it off: he walked on 15.7 s after it began, the clip's length
+[observed in NVForever, 2026-12-24, smoke `ttw-prime-gate-idle-in-combat`]. Whether the
+original lets a package's end idle that *does* pose the legs play on through the combat it
+was asked for in is open: observer check
+[8288-package-end-idle-in-combat](../handoff/observer-checks/8288-package-end-idle-in-combat.md).
+
+### 15.1 A package's end idle plays out before the next package's walk (#9506)
+
+**The case** [observed: player report R-NXC7T555's log, Tale of Two Wastelands]: at
+Project Purity Dad's death package ends with `LooseDadsDeath` (8.00 s, loop 7.67 to
+7.97 s, its legs held). The end script makes the package invalid, so his next package
+takes over and walks him back to his mark: under §15 he broke out of his death 0.57 s in,
+stood, and fell from standing when the timer killed him some 14.65 s after the idle began.
+
+**The rule** (`engine/nvforever/src/end_idles.rs`): a package's **end** idle that poses the
+legs and is at most 15 s long [design] is not broken out of to walk when its clip **ends in
+a pose**: its loop is at most 0.5 s long, closes within 0.1 s of the clip's end and comes
+after a lead-in (`IdleKeys::ends_in_pose`) [design]. It plays to that pose, whatever its
+record's loop count, and holds it for up to 15 s [design], from when the next package takes
+over or wants to walk; then the actor gets up and goes. Only the walk waits, the next
+package is chosen at once as before (#7376 part 5).
+
+So at most 30 s, and nobody is held for good. Every other idle keeps §15's rule: one a
+script, a line or a package's begin or change asks for, an end idle that repeats a movement,
+a longer one, and one that ends in no pose (a Sandbox never ends, so it has none,
+packages.md).
+
+**Not built:** the end idle of a **Must Complete** package. "On End idle will finish playing
+before starting the next package" [documented: GECK wiki, Category:Packages], but ours is
+still broken out of to walk unless it ends in a pose [design: it reaches many more actors
+than the case above; waits for observer check 9506-package-end-idle-walk, part 3].
+
+**What lets it go early** [design]: combat (alerted, fighting, searching), a hit, a
+conversation with the player or another actor (a line the actor says by itself does not),
+a script's move (or a door used after the player), and Disable. §15's rule is then its rule
+too. `StopIdle` and another idle asked for end it as they end any idle.
+
+**Killed in it** by a script (no hit), the actor's ragdoll starts from the pose it is in
+(`deaths.rs`). Any other scripted kill is shown as before: the death pose, or the body
+turned on its back, which would stand a lying body upright.
+
+[hypothesis] that the original plays Dad's death out and he dies on the floor: observer
+check `docs/handoff/observer-checks/9506-package-end-idle-walk.md`.
+
+**Log**: `..., its legs held, played out to its last pose`; let go early,
+`idle hold: <name> (<ref>) does not play its package's end idle out: <why>`.
 
 ## 16. Activating: the drinking idles (issue #2349, 2026-11-14)
 
@@ -1201,6 +1262,8 @@ the original plays one. The tree holds it under a root of its own that nothing a
     so the crossing's snapshot holds the drink's bits, `release_ended` keeps them while the
     drink goes on, and `lock_holder` still names the crossing first for overlapping groups
     [design].
+  - The player's Cannibal act is held by the same system, in third person and with looking
+    about left free (`control::HeldBy::Devour`; perk-activation.md §3, #9523).
   - The log says `idle: the player's drink holds controls until it ends (Activate)` and
     `idle: the player's drink lets go of controls`. Unlike a scripted idle that drives the
     camera node (§4), it does not hold the position (`PlayerIdles::held` stays empty): the

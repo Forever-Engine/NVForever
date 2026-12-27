@@ -384,7 +384,8 @@ All commands take `<data_dir> <plugins>... --schema <dir>` and print one JSON do
   its ends are outline vertices, doors, `in_place_doors`: the doors that open in place
   standing on it).
 - `fnvtool nav path --from <ref|x,y,z> --to <ref|x,y,z> [--space S] [--clearance R]
-  [--ledges] [--no-doors] [--large] [--open-locked] [--keys K,...] [--open-door D]` → `fnv.nav.path/1`:
+  [--ledges] [--safe-drop H] [--water-cost C] [--max-expanded N] [--no-doors] [--large] [--open-locked] [--keys K,...] [--open-door D]
+  [--obstacle R]` → `fnv.nav.path/1`:
   the resolved ends, params, `door_route` (the doors to go through, with the space each
   leads into and its lock, or an error) and its time, and `path` (length, triangles
   expanded, snap distances, legs: space, polyline points, corridor size, navmeshes
@@ -482,8 +483,53 @@ newly cut triangle plan again, as for a navmesh switched off; a cutting obstacle
 disabled lets the packages set aside as out of reach be chosen again at once, as a door
 unlocked does (#7051) [hypothesis]. Log lines: `nav: N
 obstacles that can be enabled or disabled stand on the navmesh …` at the start, `nav:
-obstacles switched […]` on a change. Not done: the collision-layer condition (fnv-nav
-reads no models), cutting by the shape rather than the bounds.
+obstacles switched […]` on a change. The bounds are drawn in to the
+model's collision (below).
+
+**The cut is drawn in to what is solid** (issue #9535) [design:
+`NavGraph::fit_obstacles`; documented: the GECK wiki line above, the flag needs "the
+correct collision layer set"; hypothesis: so it is the collision that cuts]. Seen from
+above the bounds are narrowed, never widened, to the bounds of the model's collision; a
+model with animation sequences (its stored pose need not be where it comes to stand) or
+nothing solid keeps its object bounds. The parked vertibird of MQ11, 0x000AC3AE, is
+bounded by its rotor tips 626 units to each side, and its collision ends at 408 [observed:
+fnvtool nif decode, 2026-12-26]. By its bounds the one at the bridge's end, 0x0A079FD1,
+cut the lane past it, what was left of the ground being closed to large creatures, and
+0x0A088AF0 cut the ground of the marker 0x0A0AE23F he is to shoot it from, leaving only a
+scrap that joins nothing near it: both of Liberty Prime's packages were set aside as out
+of reach and he turned round. Cut by the collision, both places are open and he walks the
+march through to its last gate [observed: our game, 2026-12-26]. Whether an
+obstacle placed enabled cuts at all is still judged by the object bounds, as surveyed.
+The models are read once, as the graph is built at the game's start (12 of 238 obstacles
+of Tale of Two Wastelands cut less; 15 to 19 ms [observed: our game, 2026-12-26]).
+
+**Known difference: the original cuts less than this box** (issue #9535) [observed: the
+original, base game, 2026-12-26, capture p85a_obstacle_cut_9535: 0x000AC3AE put on
+McCarran's runway by PlaceAtMe, NPCs sent past it by Travel packages; one vertibird, one
+place and heading, one or two walks each]:
+
+- A walk 500 units to the side of its middle, under a rotor, goes straight on: the object
+  bounds (626) are not what cuts.
+- Walks to a place behind it, beyond it to the side or under it pass 250 to 300 units from
+  its middle, 110 to 150 inside the box round its collision (408): that box is not what
+  cuts either. What the original follows is not known: the collision near the ground, the
+  shape itself, or whole triangles it touches [hypothesis, all three].
+- A place on the cut ground is walked towards, not set aside: the NPC goes round, in
+  underneath from behind, stands 132 units short of the marker for about 2 s, goes out and
+  comes in again; its Travel package had not ended after 16 s. Here a package whose place
+  cannot be reached is set aside.
+- One placed by PlaceAtMe cuts without having been disabled first.
+
+**Whole it cuts, disabled it does not, enabled again it cuts the same** (issue #9535)
+[observed: the original, base game, 2026-12-26, capture p85b_obstacle_wreck_9535; the same
+vertibird and runway, one walk each, straight through its middle]: whole, the NPC went up
+to 301 units aside; disabled, 0; enabled again, the first path to within 1 unit. So it is
+here.
+
+Not known: whether a wreck still cuts. Past the one destroyed by script damage the NPC
+walked straight on, but the last hit had moved it, how far to the side was not logged: it
+may have lain clear of the line. Nor how Liberty Prime passes the vertibirds of his march
+(observer check 9535-what-an-obstacle-cuts).
 
 **Bounds wider than a cell cut nothing** (issue #2846) [engine choice: `MAX_SIDE`, 4,096
 units along the model's x or y, scaled]. Such bounds hold an animated activator's whole
