@@ -2812,6 +2812,10 @@ pub struct Game<'a> {
     /// Knockouts and getting up since the engine last took them
     /// (`crate::unconscious::News`): actor, cause, `true` when it got up.
     pub knockout_news: Vec<crate::unconscious::News>,
+    /// The newest throw each actor but the player got since they were last taken, for the
+    /// other players' games; `None`: nobody to tell, and none is kept
+    /// ([`Game::take_throws`]). Not saved.
+    pub throws: Option<std::collections::BTreeMap<FormId, [f32; 3]>>,
     /// The actors that died in play (`Game::kill`, a hit's death) since the engine last took
     /// them ([`Game::take_deaths`]); not corpses laid out by a new game. Not saved.
     pub deaths: Vec<FormId>,
@@ -3460,6 +3464,10 @@ pub struct Game<'a> {
     pub loading: bool,
     /// Button state for message forms, modeless boxes, and older snapshots.
     pub message_box: Option<MessageBox>,
+    /// The numbers `ShowMessage` formatted into the text of the box it last left waiting
+    /// ([`Game::message_box`]), so Party mode can send them with the box to the guest it
+    /// was shown for (`crate::coop_party_menu`, #8621). Not saved.
+    pub(crate) message_box_vars: Vec<f64>,
     /// Unread answers to queued form-less boxes, ordered by showing.
     unread_box_replies: BTreeMap<u64, BoxReply>,
     /// Message boxes shown and not yet closed, in the order they were shown; the first
@@ -4521,6 +4529,10 @@ pub struct Session {
     /// Registrar provenance for carried `jip_handlers` / `main_loop` entries plus the prior `JipEvents.seq`.
     jip_registrars: std::collections::HashMap<u64, std::sync::Arc<crate::jip_provenance::Registrar>>,
     jip_seq: u64,
+    /// JIP's temporary (`*`) auxiliary variables, RefMaps and string maps: they last until
+    /// the game is quit [documented: GECK wiki Auxiliary Variables,
+    /// docs/spec-notes/jip-variable-stores.md §1] (#9324).
+    jip_temp: fnv_script::vm::JipStores,
     restarted_seen: BTreeSet<String>,
     drivables_horses: crate::drivables::DrivablesHorses,
     handler_seq: u64,
@@ -4956,6 +4968,7 @@ impl<'a> Game<'a> {
             due_children: Vec::new(),
             swing_traps: Default::default(),
             knockout_news: Vec::new(),
+            throws: None,
             deaths: Vec::new(),
             magic_news: Vec::new(),
             idle_requests: Vec::new(),
@@ -5150,6 +5163,7 @@ impl<'a> Game<'a> {
             book_serial: 0,
             loading: false,
             message_box: None,
+            message_box_vars: Vec::new(),
             unread_box_replies: BTreeMap::new(),
             boxes: Vec::new(),
             queued: Vec::new(),
@@ -7524,13 +7538,14 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), ..session }
+        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
     pub fn put_session(&mut self, s: Session) {
         self.handlers = s.handlers;
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
+        self.ext.jip_temp = s.jip_temp;
         self.restarted_seen = s.restarted_seen;
         self.handler_seq = s.handler_seq;
         (crate::ext_calls::EXTENDER.pp_put_session)(self, s.pp);
@@ -9512,7 +9527,7 @@ impl<'a> Game<'a> {
     ///
     /// Which line: [`Game::select_line`] (who can say a line: [`Game::can_say`]), with
     /// the listener as the conditions' target (the player for Say): lines of
-    /// higher-priority quests first, then the stored order, the first line the speaker
+    /// higher-priority quests first, then the topic's order, the first line the speaker
     /// can say, Random stacks apart [observed: Doc Mitchell's SayTo VCG01Intro took the
     /// next unsaid line each time, also the first line of the topic when it had never
     /// been said (stage 60 without 55), layer5-captures.md §10.3]. A speaker already
