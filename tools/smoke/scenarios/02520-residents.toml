@@ -1,12 +1,12 @@
 [[scenario]]
 name = "residents"
-source = "CLAUDE.md: after changes to fnv-ai or the engine's residents, the residents smoke test"
+source = "CLAUDE.md: after changes to fnv-ai or the engine's residents, the residents smoke test. The trips were 4 until #10115 (a bed far from where its package has the person is walked to first) made it 6: GSChetRef walks 672 units to his bed 0x00168FAA in the general store, GoodspringsSettler04Ref 628 to the bed 0x0010B20D in GSHouseInterior02 [observed: the same numbers on a build of main without #10201's change, 2026-12-27]"
 areas = ["ai", "residents"]
 paths = ["crates/fnv-ai/", "engine/nvforever/src/residents.rs", "crates/fnv-game/src/ai.rs", "crates/fnv-game/src/package.rs"]
 args = ["--cell", "Goodsprings", "--npc-packages", "EasyPeteRef,GSChetRef,GoodspringsSettler04Ref", "--hour", "21.9", "--follow-npc"]
 run_seconds = 150
 expect = [
-  "ai summary … 3 residents, 6 packages chosen, 4 trips, 4 arrivals, 0 unreachable",
+  "ai summary … 3 residents, 6 packages chosen, 6 trips, 6 arrivals, 0 unreachable",
   # PR #229 (NPC turn rate, owner-review "Playtest fixes: …" C §3): walking turns at most 180°/s.
   { re = 'turn summary: the fastest turn of a drawn resident was (?P<n>\d+)°/s', range = [0, 180], label = "turn summary: fastest turn at most 180°/s" },
   { re = 'turn summary: .*; 0 frames with a turn faster than', label = "turn summary: no frame with a snap turn" },
