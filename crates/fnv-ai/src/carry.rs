@@ -543,6 +543,9 @@ pub enum AiEvent {
     /// A way to `target` that ends within the distance it attacks from is there again: it
     /// closes in (`crate::alert`, §24).
     Reachable { target: FormId, away: f32 },
+    /// It can neither reach nor strike `from` and turns to `to`, an enemy `away` units from
+    /// it that it has a way to; `struck`: one that was hitting it (`crate::alert`, §24).
+    TurnsTo { from: FormId, to: FormId, away: f32, struck: bool },
     /// It stops searching or holding (`why`).
     SearchOver { why: &'static str },
     /// In a combat state, its package's Continue During Combat flag now holds it on the

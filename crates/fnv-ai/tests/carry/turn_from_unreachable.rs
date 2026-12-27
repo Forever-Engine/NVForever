@@ -1,0 +1,148 @@
+//! #10227, #10153: a fighter that can neither reach nor strike its target turns to an enemy
+//! it has a way to, and one behind a closed gate is not found within reach again and again
+//! (docs/design/combat-ai.md §24). Synthetic data: cell C is flat from (10000, 10000) to
+//! (11000, 11000); the fighter `R_SB_NOTHING` stands at (10450, 10450).
+
+use super::*;
+use fnv_game::awareness::Cause;
+
+const ME: FormId = FormId(R_SB_NOTHING);
+const OTHER: FormId = FormId(R_SB_WANDER);
+/// Far off the navmesh.
+const AWAY: [f32; 3] = [20000.0, 20000.0, 0.0];
+
+/// A fight in which the fighter detects `foes`, each with its detection value and place,
+/// and attacks from 100 units. `helpless`: the combat AI finds that it cannot strike a target
+/// out of its reach either.
+fn fight(s: &mut Sim, foes: &[(FormId, f64, [f32; 3])], helpless: bool, seconds: f64) {
+    for _ in 0..(seconds * 2.0) as usize {
+        s.game.tick();
+        for (id, _, at) in foes {
+            if let Some(a) = s.ai.agents.get_mut(id) {
+                a.walker.feet = *at;
+            }
+            s.game.set_actor_place(*id, Some(FormId(CELL_C)), *at, 0.0).unwrap();
+        }
+        let (now, t) = (s.game.time, Timers::default());
+        let feet = s.feet(R_SB_NOTHING);
+        let a = s.game.awareness.actors.entry(ME).or_default();
+        a.at = Some(feet);
+        for (id, value, at) in foes {
+            a.observe(*id, &Detection { value: *value, band: Band::Detected, ..Default::default() }, *at, now, &t);
+        }
+        a.settle(ME, now, &t, true);
+        a.combat_began = Some(now - fnv_ai::alert::COMBAT_REACTION_SECONDS - 1.0);
+        if let Some(o) = s.game.awareness.tactics.out_of_reach.get_mut(&ME) {
+            o.helpless = helpless;
+        }
+        s.game.awareness.engage.insert(ME, (100.0, 150.0));
+        s.ai.update_moved(&mut s.game, &s.nav, 0.5, &mut OnFoot);
+    }
+}
+
+fn target(s: &Sim) -> Option<FormId> {
+    s.game.awareness.actors[&ME].combat_target().map(|(id, _)| id)
+}
+
+fn turns(s: &Sim) -> Vec<(FormId, FormId, bool)> {
+    s.events(R_SB_NOTHING).iter().filter_map(|e| if let AiEvent::TurnsTo { from, to, struck, .. } = e { Some((*from, *to, *struck)) } else { None }).collect()
+}
+
+fn marks(s: &Sim) -> usize {
+    s.events(R_SB_NOTHING).iter().filter(|e| matches!(e, AiEvent::OutOfReach { .. })).count()
+}
+
+fn found_again(s: &Sim) -> usize {
+    s.events(R_SB_NOTHING).iter().filter(|e| matches!(e, AiEvent::Reachable { .. })).count()
+}
+
+#[test]
+fn a_fighter_turns_from_a_target_with_no_way_to_it_to_one_it_can_reach() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING, R_SB_WANDER]);
+    s.run(1.0);
+    // The player, detected far better, stands where no way leads; the other enemy does not.
+    let near = [10500.0, 10900.0, 0.0];
+    let foes = [(FormId::PLAYER_REF, 400.0, AWAY), (OTHER, 5.0, near)];
+    fight(&mut s, &foes, true, 1.0);
+    assert_eq!(target(&s), Some(FormId::PLAYER_REF), "the first choice is by detection, as before");
+    fight(&mut s, &foes, true, 8.0);
+    assert_eq!(turns(&s), vec![(FormId::PLAYER_REF, OTHER, false)], "{:?}", s.events(R_SB_NOTHING));
+    // It stays with that one, however high the other's value, and goes to it.
+    fight(&mut s, &foes, true, 20.0);
+    assert_eq!(target(&s), Some(OTHER));
+    assert_eq!((turns(&s).len(), marks(&s)), (1, 1), "{:?}", s.events(R_SB_NOTHING));
+    assert!(dist(s.feet(R_SB_NOTHING), near) < 150.0, "{:?}", s.feet(R_SB_NOTHING));
+    // There is a way to the player again: the fight goes by detection as before.
+    let foes = [(FormId::PLAYER_REF, 400.0, [10100.0, 10100.0, 0.0]), (OTHER, 5.0, near)];
+    fight(&mut s, &foes, true, 8.0);
+    assert_eq!(target(&s), Some(FormId::PLAYER_REF), "{:?}", s.events(R_SB_NOTHING));
+}
+
+#[test]
+fn the_enemy_hitting_it_comes_first() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING, R_SB_WANDER, R_SB_OBJECTS]);
+    s.run(1.0);
+    let third = FormId(R_SB_OBJECTS);
+    // The nearest is not the one that strikes it.
+    let foes = [(third, 400.0, AWAY), (OTHER, 6.0, [10450.0, 10560.0, 0.0]), (FormId::PLAYER_REF, 5.0, [10800.0, 10800.0, 0.0])];
+    fight(&mut s, &foes, true, 1.0);
+    let (now, t) = (s.game.time, Timers::default());
+    s.game.awareness.actors.get_mut(&ME).unwrap().alarm(FormId::PLAYER_REF, [10800.0, 10800.0, 0.0], 0.0, Cause::Hurt, now, &t);
+    fight(&mut s, &foes, true, 6.0);
+    assert_eq!(turns(&s), vec![(third, FormId::PLAYER_REF, true)], "{:?}", s.events(R_SB_NOTHING));
+    assert_eq!(target(&s), Some(FormId::PLAYER_REF));
+}
+
+#[test]
+fn a_gunman_that_still_strikes_its_target_does_not_turn() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING, R_SB_WANDER]);
+    s.run(1.0);
+    let foes = [(FormId::PLAYER_REF, 400.0, AWAY), (OTHER, 5.0, [10500.0, 10900.0, 0.0])];
+    fight(&mut s, &foes, false, 12.0);
+    assert_eq!(marks(&s), 1);
+    assert!(turns(&s).is_empty(), "{:?}", s.events(R_SB_NOTHING));
+    assert_eq!(target(&s), Some(FormId::PLAYER_REF));
+}
+
+#[test]
+fn with_nobody_in_reach_it_keeps_the_target_it_has() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING, R_SB_WANDER]);
+    s.run(1.0);
+    let foes = [(FormId::PLAYER_REF, 400.0, AWAY), (OTHER, 5.0, [-20000.0, -20000.0, 0.0])];
+    fight(&mut s, &foes, true, 12.0);
+    assert!(turns(&s).is_empty(), "{:?}", s.events(R_SB_NOTHING));
+    assert_eq!(target(&s), Some(FormId::PLAYER_REF));
+}
+
+/// The target stands inside the bounds of a locked gate that opens in place: the walkable
+/// areas join, and no way leads there (#10153: "can reach … again" every 2 s, and "no way to
+/// it, twice" after each).
+#[test]
+fn a_target_behind_a_closed_gate_stays_out_of_reach_until_it_opens() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    let gate = fnv_nav::InPlaceDoor {
+        door: M1,
+        space: C,
+        position: [10500.0, 10900.0, 0.0],
+        rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        scale: 1.0,
+        bounds: ([-200.0, -200.0, -50.0], [200.0, 200.0, 200.0]),
+    };
+    s.nav.set_in_place_doors(vec![gate.clone()], |_| Some(DoorLock { level: 255, key: None }));
+    s.run(1.0);
+    let foes = [(FormId::PLAYER_REF, 5.0, [10500.0, 10900.0, 0.0])];
+    let (from, to) = (Place { space: C, pos: s.feet(R_SB_NOTHING) }, Place { space: C, pos: [10500.0, 10820.0, 0.0] });
+    assert!(s.nav.can_reach(from, to, &PathParams::default()), "by the walkable areas alone");
+    assert!(s.nav.find_path(from, to, &PathParams::default()).is_err(), "and no way");
+    fight(&mut s, &foes, true, 20.0);
+    assert_eq!((marks(&s), found_again(&s)), (1, 0), "{:?}", s.events(R_SB_NOTHING));
+    // Opened, it is reached within the next look.
+    s.nav.set_in_place_doors(vec![], |_| None);
+    fight(&mut s, &foes, true, 3.0);
+    assert_eq!(found_again(&s), 1, "{:?}", s.events(R_SB_NOTHING));
+}

@@ -4696,6 +4696,7 @@ impl Core {
                         | AiEvent::Cornered { .. }
                         | AiEvent::OutOfReach { .. }
                         | AiEvent::Reachable { .. }
+                        | AiEvent::TurnsTo { .. }
                         | AiEvent::SearchOver { .. }
                         | AiEvent::PackageHolds { .. }
                         | AiEvent::SearchBack { .. }
@@ -5195,6 +5196,10 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             "can reach {} again, {away:.0} units away: it closes in",
             if *target == FormId::PLAYER_REF { "the player".to_string() } else { n(target) }
         ),
+        AiEvent::TurnsTo { from, to, away, struck } => {
+            let who = |r: &FormId| if *r == FormId::PLAYER_REF { "the player".to_string() } else { n(r) };
+            format!("turns from {}, out of its reach, to {}, {away:.0} units away{}", who(from), who(to), if *struck { ", who is hitting it" } else { "" })
+        }
         AiEvent::SearchOver { why } => format!("stops searching: {why}"),
         AiEvent::PackageHolds { package, held: true } => format!("keeps to its package {} in the fight (Continue During Combat)", n(package)),
         AiEvent::PackageHolds { package, held: false } => format!("is let go by its package {} to fight (Continue During Combat)", n(package)),
