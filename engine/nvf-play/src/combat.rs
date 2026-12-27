@@ -7585,7 +7585,13 @@ fn melee(
                     info!("combat: swing reaches {} actors (reach {reach:.0}), {} of them out of the fan of rays at eye height", hits.len(), hits.len() - fan);
                 }
                 if is_ordinary_melee_weapon_swing(unarmed, w.automatic, power, special.is_some(), vats_mark.is_some(), vats_special.is_some()) {
-                    hits = fnv_combat::projectile::primary_swing_target(eye, player.look_dir(), hits).into_iter().collect();
+                    let straight_ahead = world
+                        .ray(eye, vec::add(eye, vec::scale(player.look_dir(), reach)), &[PLAYER])
+                        .and_then(|h| h.actor);
+                    let is_living = |a: fnv_combat::projectile::ActorId| {
+                        !script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(FormId(a as u32)))
+                    };
+                    hits = fnv_combat::projectile::primary_swing_target(eye, player.look_dir(), straight_ahead, hits, is_living).into_iter().collect();
                 }
                 if hits.is_empty() {
                     let ahead = world.ray(eye, vec::add(eye, vec::scale(player.look_dir(), 400.0)), &[]);

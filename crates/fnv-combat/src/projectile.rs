@@ -569,33 +569,58 @@ pub fn swing_reaching(world: &dyn CombatWorld, t: &CombatTuning, eye: V3, feet_z
     out
 }
 
-/// Select the single primary target from a melee swing's eligible hits: most aligned with
-/// `forward` from `eye`, breaking ties by nearest `WorldHit::distance`, then deterministic
-/// `ActorId` order [observed: 2026-12-26, #10187, Fallout: New Vegas 1.4.0.525 + xNVSE
-/// 6.4.9 + JIP LN 57.30, 18 standing lead-pipe swings against two restrained actors in
-/// `GSGasStation` each produced one `OnHit` and damaged one actor; design: alignment-first,
-/// then nearest distance, then `ActorId` tie-break].
-pub fn primary_swing_target(eye: V3, forward: V3, hits: Vec<(ActorId, WorldHit)>) -> Option<(ActorId, WorldHit)> {
+/// Select the single primary target from a melee swing's eligible hits:
+/// 1. Living actors come before dead bodies on the ground (`is_living`).
+/// 2. Within that pool, the actor met by the straight-ahead crosshair ray
+///    (`straight_ahead`) wins first.
+/// 3. Otherwise, the hit most aligned with `forward` across the ground (horizontal XY
+///    angle, so a low creature straight ahead at the player's feet beats a standing actor
+///    off to the side), breaking ties by nearest `WorldHit::distance`, then deterministic
+///    `ActorId` order [observed: 2026-12-26, #10187, Fallout: New Vegas 1.4.0.525 + xNVSE
+///    6.4.9 + JIP LN 57.30, committed probe `tools/capture/probes/melee_ordinary_target/`,
+///    18 standing lead-pipe swings against two restrained actors in `GSGasStation` each
+///    produced one `OnHit` and damaged one actor; design: living-first, crosshair-ray
+///    priority, horizontal alignment, then nearest distance, then `ActorId` tie-break].
+pub fn primary_swing_target(
+    eye: V3,
+    forward: V3,
+    straight_ahead: Option<ActorId>,
+    hits: Vec<(ActorId, WorldHit)>,
+    is_living: impl Fn(ActorId) -> bool,
+) -> Option<(ActorId, WorldHit)> {
     if hits.len() <= 1 {
         return hits.into_iter().next();
     }
-    let has_fwd = vec::len(forward) > 1e-6;
-    let fwd = if has_fwd { vec::normalize(forward) } else { [0.0; 3] };
-    let align = |h: &WorldHit| -> f32 {
-        if !has_fwd {
+    let any_living = hits.iter().any(|(id, _)| is_living(*id));
+    let mut pool: Vec<(ActorId, WorldHit)> = if any_living {
+        hits.into_iter().filter(|(id, _)| is_living(*id)).collect()
+    } else {
+        hits
+    };
+    if pool.len() <= 1 {
+        return pool.into_iter().next();
+    }
+    if let Some(i) = straight_ahead.and_then(|center| pool.iter().position(|(id, _)| *id == center)) {
+        return Some(pool.swap_remove(i));
+    }
+    let flat_fwd = [forward[0], forward[1], 0.0];
+    let has_flat = vec::len(flat_fwd) > 1e-6;
+    let flat_fwd = if has_flat { vec::normalize(flat_fwd) } else { [0.0; 3] };
+    let horiz_align = |h: &WorldHit| -> f32 {
+        if !has_flat {
             return 0.0;
         }
-        let to = vec::sub(h.point, eye);
-        let len = vec::len(to);
+        let across = [h.point[0] - eye[0], h.point[1] - eye[1], 0.0];
+        let len = vec::len(across);
         if len > 1e-6 {
-            vec::dot(vec::scale(to, 1.0 / len), fwd).clamp(-1.0, 1.0)
+            vec::dot(vec::scale(across, 1.0 / len), flat_fwd).clamp(-1.0, 1.0)
         } else {
             1.0
         }
     };
-    hits.into_iter().min_by(|(a_id, a_hit), (b_id, b_hit)| {
-        align(b_hit)
-            .total_cmp(&align(a_hit))
+    pool.into_iter().min_by(|(a_id, a_hit), (b_id, b_hit)| {
+        horiz_align(b_hit)
+            .total_cmp(&horiz_align(a_hit))
             .then_with(|| a_hit.distance.total_cmp(&b_hit.distance))
             .then_with(|| a_id.cmp(b_id))
     })

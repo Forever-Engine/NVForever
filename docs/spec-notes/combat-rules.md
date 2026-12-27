@@ -1020,16 +1020,24 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   the arc, height limits and first-hit obstruction rays remain unchanged.
   [observed: 2026-12-26, #10187, original Steam Fallout: New Vegas 1.4.0.525 + xNVSE
   6.4.9 + JIP LN 57.30, `FalloutNV.esm` only, `GSGasStation`, isolated disposable
-  session, global AI off, god mode on, combat stopped, two restrained actors] 18
-  standing ordinary lead-pipe swings (12 centered across `±25`/`±32`/`±48` and reversed
-  `±32`, plus 6 aimed `±18°` directly at either actor) each produced one player `OnHit`
-  event and damaged one actor. [design, #10187: `projectile::primary_swing_target`,
-  `nvf_play::combat::is_ordinary_melee_weapon_swing`] Ordinary (non-power, non-automatic,
-  non-VATS, non-unarmed-special) player melee weapon swings narrow `swing_reaching`'s
-  eligible hits to one primary target — most aligned with the look direction from the
-  eye, then nearest hit distance, then deterministic `ActorId` tie-break — before
-  impacts, weapon wear, `OnHit`, and damage. Power attacks, automatic melee weapons,
-  unarmed attacks/special moves, and VATS keep their existing paths.
+  session, global AI off, god mode on, combat stopped, two restrained actors, committed
+  probe `tools/capture/probes/melee_ordinary_target/` (`gr_melee.txt`, `meleeHit.gek`,
+  `meleeKey.gek`, `meleeTick.gek`, `extra.gek`, `strike.gek`) and printed output
+  `tools/capture/probes/melee_ordinary_target/swings.log` (summary in `summary.txt`,
+  e.g. `MELEE swing 3075` → `MELEE HIT 00096BCE frame 3093`, `MELEE swing 3453` →
+  `MELEE HIT 00104C7D frame 3471`)] 18 standing ordinary lead-pipe swings (12 centered
+  across `±25`/`±32`/`±48` and reversed `±32`, plus 6 aimed `±18°` directly at either
+  actor) each produced one player `OnHit` event and damaged one actor. [hypothesis:
+  other ordinary melee weapons, including two-handed melee weapons, also hit one target
+  per ordinary swing; not yet probed in the original game] [design, #10187:
+  `projectile::primary_swing_target`, `nvf_play::combat::is_ordinary_melee_weapon_swing`]
+  Ordinary (non-power, non-automatic, non-VATS, non-unarmed-special) player melee weapon
+  swings narrow `swing_reaching`'s eligible hits to one primary target — living actors
+  before dead bodies, then the actor met by the straight-ahead crosshair ray, then most
+  aligned horizontally across the ground with the look direction, then nearest hit
+  distance, then deterministic `ActorId` tie-break — before impacts, weapon wear,
+  `OnHit`, and damage. Power attacks, automatic melee weapons, unarmed attacks/special
+  moves, and VATS keep their existing paths.
   Measured 2026-11-01 (campaign o14_reach, `nvfairport` runway, god-mode player standing
   still, NCR troopers of the leveled list given one weapon each, every game loop) [observed]:
   the centre-to-centre distance at which a swing starts (GetAnimAction entering 2 or 3;
