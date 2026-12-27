@@ -48,9 +48,10 @@
 //!   time is -1, no duration of its own]. The model stands upright when the EXPL has
 //!   "Always Uses World Orientation", else its +z along the normal of the ground under
 //!   the blast ([`explosion_rotation`]), and is as big as its blast ([`blast_scale`])
-//!   [documented: the xEdit flag name; hypothesis: the size,
-//!   that the other orientation is the surface's, the audit's reading, and that the
-//!   ground below stands for the surface hit]. One a script placed at a turned reference
+//!   [documented: the xEdit flag name; observed: that the size goes with the radius,
+//!   p95b_explosion_size_in_the_air_10168; hypothesis: that the other
+//!   orientation is the surface's, the audit's reading, and that the ground
+//!   below stands for the surface hit]. One a script placed at a turned reference
 //!   has that reference's rotation instead [hypothesis: explosion-effects.md §10]. The dirt thrown up is the impact of the EXPL's
 //!   data set on the ground below (`nvf_play::combat`), shown as any impact. Seen from
 //!   within the EXPL's image-space radius, its image space modifier plays on the screen
@@ -850,7 +851,9 @@ fn impacts(
 
 /// How many times its file's size an explosion's model is drawn: its record's blast radius
 /// (`radius`) over the distance of the model's `BlastRadiusNode` from its origin (`node`;
-/// `nvf_assets::model::blast_radius_node`) [hypothesis, #10168: explosion-effects.md §11].
+/// `nvf_assets::model::blast_radius_node`). That the size goes with the radius [observed:
+/// the original, p95b_explosion_size_in_the_air_10168, two models at two radii each]; that
+/// the node's distance is the divisor [hypothesis] (#10168, explosion-effects.md §11).
 /// A model without the node and a record without a radius stay as they are, and so does a
 /// node within a unit of the origin, which measures nothing [design].
 fn blast_scale(radius: f32, node: Option<f32>) -> f32 {

@@ -261,15 +261,25 @@ Log: `shot fx: explosion <name> turned (x, y, z) deg as the reference it was pla
 ## 11. Size [2026-12-26, #10168]
 
 - [observed: the original with TTW, #10168] Megaton's cloud, seen from Tenpenny Tower, is
-  about nine times as wide as the model drawn at its file's size, all of it evenly.
+  about nine times as wide 9 s after the blast as the model drawn at its file's size.
 - [observed: `fnvtool nif decode`, #10168] 38 of the 46 models explosions use have an empty
   node `BlastRadiusNode`. For several of them the record's blast radius is the node's
   distance from the model's origin, as if the model was made at the size of its blast.
-- **Rule** [hypothesis]: an explosion's model is drawn at its record's radius over the
-  distance of its `BlastRadiusNode` from the model's origin (the nodes above it included).
-  A model without the node, and a record with radius 0, stay at the file's size. A node
-  within one unit of the origin counts as none [design]. In code the rule is one function,
-  `shot_fx::blast_scale`.
+- **Rule**: an explosion's model is drawn at its record's radius over the distance of its
+  `BlastRadiusNode` from the model's origin (the nodes above it included).
+  - The size goes with the record's radius [observed: the original,
+    `p95b_explosion_size_in_the_air_10168`, 2026-12-27]. Two pairs of explosions, each pair
+    one model at two radii, seen against the sky: `GrenadeFragExplosion` 4.8 times as wide
+    as `MineNVPowderChargeExplosion` (the rule: 4.7), `MissileExplosion` 7.6 times as wide
+    as `MissExplosionSmall` (7.8). Set off nearer by the rule's factor, the smaller of each
+    pair looked as wide as the larger, within 7 % and 1 %. It rests on two models, about
+    0.3 s after the blast, three rounds each; smoke edges were read by eye.
+  - That the node's distance is what the radius is divided by [hypothesis]: a pair of one
+    model has the same node, so its ratio does not show it. For it: the models whose radius
+    equals the distance (above), and Megaton's factor of 11.4 beside the widths measured.
+  - A model without the node, and a record with radius 0, stay at the file's size
+    [hypothesis]. A node within one unit of the origin counts as none [design]. In code the
+    rule is one function, `shot_fx::blast_scale`.
 - What takes the scale: the meshes and the clip's movement (the holder's scale), and the
   particle systems, the model's own and its add-on nodes': where they start, their speed
   and gravity (as for any scaled emitter, particles.md §7.7), and for these effects also
