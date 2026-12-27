@@ -43,7 +43,7 @@ use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex, Ex
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer};
 use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedRenderPipelineId, ColorTargetState, ColorWrites, FilterMode, FragmentState,
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FilterMode, FragmentState,
     Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor,
     ShaderStages, ShaderType, TextureFormat, TextureSampleType,
 };
@@ -1339,11 +1339,22 @@ pub(crate) fn blur_pass(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_preset_tint, black_over, black_text, bokeh_text, hidden_text, dof_text, effective_grade_base, engine_dof, graded, motion_blur, motion_frames, split_tone_uniforms,
+        apply_preset_tint, black_over, black_text, bokeh_text, dof_reads_text, hidden_text, dof_text, Extent3d, effective_grade_base, engine_dof, graded, motion_blur, motion_frames, split_tone_uniforms,
         tile_menu_blur, tile_menu_blur_text, DofSettings, Hdr, ImageSpaceGrade, LensGrade, ScreenEffect, TileMenuBlur, MOTION_EXPOSURE, PIPBOY_BLUR, TALK_DOF_DISTANCE,
         TALK_DOF_RANGE, TALK_DOF_STRENGTH, WAIT_MENU_BLUR,
     };
     use bevy::prelude::*;
+
+    /// #10228: the log line names what a report of lines in the blur needs.
+    #[test]
+    fn the_log_names_what_the_depth_of_field_reads() {
+        let size = |width, height| Extent3d { width, height, depth_or_array_layers: 1 };
+        assert_eq!(dof_reads_text(size(1280, 800), size(1280, 800), 4, None, true), "depth of field reads: picture 1280x800, main depth 1280x800 with 4 samples a pixel, not upscaled");
+        assert_eq!(
+            dof_reads_text(size(1280, 800), size(1280, 800), 1, Some(UVec2::new(853, 533)), false),
+            "depth of field reads: picture 1280x800, prepass depth 1280x800 with 1 samples a pixel, upscaled from 853x533"
+        );
+    }
 
     /// `imagespace_blur.wesl` `depth_texel`: the texel of the bound depth at the picture's point
     /// `uv`, across the whole texture.
