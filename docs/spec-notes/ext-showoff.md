@@ -559,3 +559,26 @@ RemoveAllItemsShowOff.
 - **Container transfers (`DuplicateAllItems`, `RemoveAllTypedItems`, `RemoveAllItemsShowOff`, `RemoveAllItems`, `ResetInventory`)** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_33_container_removeall_duplicateall_showoff_and_reset`: `PROBE|w6d9_33_container_removeall_duplicateall_showoff_and_reset|dup(s=4,d=4)|t0=4|t40(dG=0,sG=2)|so(r=1,dS=0,sS=6)|rmAll(s=0,d=4)|rst=0`]: confirms `RemoveAllTypedItems` with `typeCode=0` is a no-op (`t0=4`) while `40` transfers weapons (`t40(dG=0,sG=2)`), `RemoveAllItemsShowOff` returns `1` and transfers type `47` ingestibles (`so(r=1,dS=0,sS=6)`), `RemoveAllItems` empties the source, and `ResetInventory` resets the container.
 - **`GetItemCanHaveHealth` & `AddItem` vs `AddItemOwnership` vs `AddItemHealthPercent`** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_40_item_health_base_object_and_additemhealthpercent`: `PROBE|w6d9_40_item_health_base_object_and_additemhealthpercent|bh(80->120)|can(11000)|add(79.92,0.999)|own=80.00|hp50(40.00,0.50,80.0)->60=60.00|hp150=79.92`]: confirms `GetItemCanHaveHealth` returns `1` for WEAP/ARMO and `0` for ALCH/MISC/KEYM (`can(11000)`), `AddItem` adds at `99.9%` (`79.92` of `80`), `AddItemOwnership` adds at `100%` (`80.00`), `AddItemHealthPercent 0.5` adds at `40.00` (`0.50`), and `AddItemHealthPercent 1.5` caps at `79.92` (`99.9%`).
 - **`Get/SetRepairList` & `GetCalculatedItemValue` condition curve** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_42_repair_list_get_set_and_calc_item_value_cond`: `PROBE|w6d9_42_repair_list_get_set_and_calc_item_value_cond|rl(0=1,sw=1,bad=1,rst=1)|val(100=748,50=265,25=94,0=0,s1k0=0)`]: confirms `SetRepairList` swaps valid `FLST` lists and rejects non-`FLST` forms (`bad=1`), and confirms `GetCalculatedItemValue` follows `base * cond^1.5` (`748, 265, 94, 0` on 750-cap Weap10mmPistol).
+
+## Player statistics, skill books and the quest journal
+
+[documented: GECK wiki event pages linked below, public behavior documentation
+only, no extender source or binaries consulted] Register with SetEventHandler or
+SetEventHandlerAlt.
+
+- [ShowOff:OnPCMiscStatChange](https://geckwiki.com/index.php?title=ShowOff%3AOnPCMiscStatChange)
+  (1.50) runs on the player after a vanilla counter changes. Integer arguments
+  are the stat code, signed change and new value, in order. Extra stats are separate.
+  [design] Compare integer totals before and after, including discovered markers,
+  so fractional progress only reports a change when the whole counter changes.
+- [ShowOff:OnReadBook](https://geckwiki.com/index.php?title=ShowOff%3AOnReadBook)
+  (1.60) runs on the player after reading and before the UI notice. Its sole
+  argument is the base book. [design] Use the successful skill-book read in
+  skill-books.md. Picking up a book or viewing BookMenu alone does not read it.
+- [ShowOff:OnQuestAdded](https://geckwiki.com/index.php?title=ShowOff%3AOnQuestAdded)
+  (1.50) supplies the quest when it first appears in the journal or the added
+  notice appears. [design] No caller (None, 0). Use the journal rule in
+  quest-messages.md section 5, a named quest with a displayed or completed
+  objective. Remember insertion before calling handlers, even without listeners.
+  Older saves with a visible entry already count as listed. Earlier hidden
+  entries cannot be inferred when the save lacks insertion history.

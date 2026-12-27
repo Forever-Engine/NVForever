@@ -29,6 +29,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_records(&[])
+}
+
+fn fixture_with_records(extra: &[u8]) -> Fixture {
     let actor = |id: u32, edid: &str, faction: FormId, race: FormId, class: FormId| {
         record(
             b"NPC_",
@@ -55,6 +59,7 @@ fn fixture() -> Fixture {
     let cell = [record(b"CELL", 0, 0x200, &[sub(b"DATA", vec![1])]), group(0x200u32.to_le_bytes(), 6, &group(0x200u32.to_le_bytes(), 8, &refs))].concat();
     let bytes = [
         tes4(),
+        extra.to_vec(),
         top(b"GLOB", &record(b"GLOB", 0, DAYS.0, &[sub(b"EDID", z("GameDaysPassed")), sub(b"FNAM", vec![b'f']), sub(b"FLTV", 2.0f32.to_le_bytes().to_vec())])),
         top(b"FACT", &[record(b"FACT", 0, A.0, &[sub(b"EDID", z("FirstFaction"))]), record(b"FACT", 0, B.0, &[sub(b"EDID", z("SecondFaction"))])].concat()),
         top(b"RACE", &[record(b"RACE", 0, RACE_ONE.0, &[sub(b"EDID", z("RaceOne"))]), record(b"RACE", 0, RACE_TWO.0, &[sub(b"EDID", z("RaceTwo"))])].concat()),
@@ -348,3 +353,42 @@ fn race_and_class_functions_answer_as_conditions() {
         assert!(!g.conditions_pass(&[c(129, RunOn::Subject, Some(CLASS_TWO))], Some(subject), None, "GetPCIsClass"));
     }
 }
+
+#[test]
+fn mod_faction_rank_uses_effective_signed_rank_and_persists_per_reference() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(n(&mut g, "MemberBRef.GetFactionRank FirstFaction"), -1.0);
+    run(&mut g, "MemberBRef.ModFactionRank FirstFaction 2");
+    assert_eq!(n(&mut g, "MemberBRef.GetFactionRank FirstFaction"), 1.0);
+    run(&mut g, "MemberBRef.AddToFaction FirstFaction 0");
+    run(&mut g, "MemberBRef.ModFactionRank FirstFaction 3");
+    assert_eq!(n(&mut g, "MemberBRef.GetFactionRank FirstFaction"), 3.0);
+    run(&mut g, "MemberBRef.ModFactionRank FirstFaction -200");
+    assert_eq!(n(&mut g, "MemberBRef.GetFactionRank FirstFaction"), 0.0);
+    run(&mut g, "PlayerRef.ModFactionRank SecondFaction 300");
+    assert_eq!(n(&mut g, "PlayerRef.GetFactionRank SecondFaction"), 127.0);
+    // Implicit self is the player. Invalid explicit receivers must never use it.
+    run(&mut g, "ModFactionRank SecondFaction -2");
+    for body in [
+        "ref empty\nempty.ModFactionRank SecondFaction 1",
+        "ref bad\nlet bad := 0x123456\nbad.ModFactionRank SecondFaction 1",
+        "PlayerRef.ModFactionRank FirstFaction \"bad\"",
+        "PlayerRef.ModFactionRank Box 1",
+    ] {
+        let ctx = RunCtx { self_ref: Some(FormId::PLAYER_REF), ..Default::default() };
+        assert!(g.run_query(&format!("Begin Function {{}}\n{body}\nEnd\n"), ctx).is_err(), "{body}");
+    }
+    assert_eq!(n(&mut g, "PlayerRef.GetFactionRank SecondFaction"), 125.0);
+    run(&mut g, "MemberARef.ModFactionRank FirstFaction 5");
+    assert!(!g.forms.base_faction_ranks.contains_key(&FormId(0x801)));
+    run(&mut g, "BoxRef.ModFactionRank FirstFaction 5");
+    assert_eq!(n(&mut g, "BoxRef.GetFactionRank FirstFaction"), -1.0);
+    let saved = serde_json::from_slice(&serde_json::to_vec(&g.snapshot()).unwrap()).unwrap();
+    let mut loaded = Game::restore(&f.data, World::new(&f.forms, &f.refs, Default::default()), GameConfig::default(), &saved).unwrap();
+    assert_eq!(n(&mut loaded, "MemberARef.GetFactionRank FirstFaction"), 5.0);
+    assert_eq!(n(&mut loaded, "MemberBRef.GetFactionRank FirstFaction"), 0.0);
+    assert_eq!(n(&mut loaded, "PlayerRef.GetFactionRank SecondFaction"), 125.0);
+}
+
+mod showoff_gameplay_events;
