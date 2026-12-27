@@ -318,6 +318,17 @@ Code: `engine/nvforever/src/furniture.rs` (actors and the player), `nvf_play::fu
   it is off, the components are removed and a traveller's position and heading are
   updated. One user per reference, except where every marker has ID 14 or 15 (one per
   marker) or every marker is a bed's (one per sleeping place, #9016) [design, §5 item 3].
+- **Furniture far from where the actor's package has it stop** (`fnv_ai::carry`,
+  `Ai::go_to_furniture`; #10115) [design]. A package's place is reached anywhere within
+  its radius, and an "in cell" place anywhere in the cell, so an actor can be there while
+  the furniture the package gives it is a room away. Furniture more than 256 units from the
+  actor is walked to over the navmesh first, kept for it on the way, and used on arrival;
+  someone on it by then, the package looks again from its own place (it waits and looks
+  every 5 s, as for any seat held). With no way there (behind a door closed to it, on a
+  floor of its own) the actor stays where it is and is not sent again. The log says "its
+  furniture … is N units off". A restrained actor, and a seat it is sent to over its
+  package, are not walked for: the refusal beyond 400 units above stands. Before, the use
+  was asked for on the spot, refused, and the actor stood for good.
 - **The way to a bed** (`fnv_ai::carry`, `Ai::bedside`; #9162) [design]. A Sleep package
   whose place is a bed itself with radius 0 (by reference or as the actor's linked
   reference) walks its actor to the bed's entry marker, over the navmesh and so round the
