@@ -1027,7 +1027,7 @@ mod tests {
     #[cfg(feature = "desktop")]
     #[test]
     fn the_pages_have_no_colours_of_their_own() {
-        const FINE: [&str; 9] = [
+        const FINE: [&str; 11] = [
             // The shade over a page that is off, which is black in every theme.
             "ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(115));",
             // The player's own colour of a separator, and the colour they pick in the theme editor.
@@ -1040,6 +1040,8 @@ mod tests {
             "dark = Color32::from_rgb(dark.r().min(bg.r())",
             "light = Color32::from_rgb(light.r().max(bg.r())",
             "painter.image(texture.id(), rect, uv, Color32::WHITE);",
+            "ui.painter().image(tex.id(), img_rect, uv, Color32::WHITE);",
+            "painter.image(tex.id(), img_rect, uv, Color32::WHITE);",
             "readable::min_panel_alpha_over(&ed.draft.palette, Color32::BLACK, Color32::WHITE);",
         ];
         fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

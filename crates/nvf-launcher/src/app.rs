@@ -17,7 +17,7 @@ use crate::update::{self, Msg, Phase};
 
 mod mods_warning;
 mod parts;
-mod pictures;
+pub(crate) mod pictures;
 mod styles;
 pub(crate) mod scan;
 mod themes;
@@ -609,8 +609,10 @@ pub struct App {
     /// settled and closes (`NVF_LAUNCHER_PAGE`: home, settings, mods, game, coop, benchmark, intro,
     /// nightly-pick).
     shot: Option<(PathBuf, u32)>,
-    /// Frames the shot waited for a background picture.
+    /// Frames the shot waited for a background picture or code-mod sources/pictures.
     shot_wait: u32,
+    /// When the shot first started waiting on background pictures or code-mod loading.
+    shot_started: Option<std::time::Instant>,
     /// The first-launch introduction while it is open (src/intro.rs, #6624).
     intro: Option<intro::Tour>,
 }
@@ -1226,6 +1228,7 @@ impl App {
             bench_uploads: HashMap::new(),
             shot: std::env::var_os("NVF_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0)),
             shot_wait: 0,
+            shot_started: None,
             intro: None,
         };
         app.page = match std::env::var("NVF_LAUNCHER_PAGE").as_deref() {
@@ -2307,14 +2310,22 @@ impl App {
         let loading = self.pictures.loading() || self.skins.loading();
         let sources = self.page == Page::CodeMods && self.code_mods.loading();
         let Some((path, frames)) = &mut self.shot else { return };
-        // A background picture or a style must be drawn before the shot; one that never loads fails it.
-        if loading {
+        // A background picture, a style, or a code-mod source/picture must settle before the
+        // shot; one that never loads fails it once both the frame cap and wall-clock deadline
+        // have elapsed.
+        if loading || sources {
+            let started = *self.shot_started.get_or_insert_with(std::time::Instant::now);
             self.shot_wait += 1;
-            if self.shot_wait > 1200 {
-                eprintln!("launcher: screenshot {}: the background picture or the style did not load", path.display());
+            if self.shot_wait > 1200 && started.elapsed() > std::time::Duration::from_secs(45) {
+                let reason = if loading {
+                    "the background picture or the style did not load"
+                } else {
+                    "the code-mod sources or pictures did not load"
+                };
+                eprintln!("launcher: screenshot {}: {reason}", path.display());
                 std::process::exit(3);
             }
-        } else if self.news_rx.is_none() && !sources {
+        } else if self.news_rx.is_none() {
             *frames += 1;
         }
         if *frames == 20 {
@@ -2799,11 +2810,13 @@ pub(crate) fn mod_file_keys(folder: &Path) -> Vec<String> {
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
-            let path = entry.path();
-            if path.is_symlink() {
+            // The type comes with the listing: one question to the disk per entry, not two.
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() {
                 continue;
             }
-            if path.is_dir() {
+            let path = entry.path();
+            if kind.is_dir() {
                 stack.push(path);
                 continue;
             }
@@ -4536,6 +4549,7 @@ impl App {
     }
 
     fn enter_mods(&mut self) {
+        let started = std::time::Instant::now();
         self.warning.enter(self.open_dialogs());
         self.load_mods();
         let gone = self.refresh_profile_list();
@@ -4547,6 +4561,7 @@ impl App {
             self.profile_restored = true;
             self.restore_remembered_profile();
         }
+        self.log_mod(&format!("Mods page opened in {} ms", started.elapsed().as_millis()));
     }
 
     fn page_unsaved(&self) -> bool {
@@ -8478,7 +8493,12 @@ impl App {
     fn find_mod_dir(profile_dir: &Path, name: &str, home_mods: Option<&Path>) -> Option<PathBuf> {
         let mut found = Vec::new();
         if let Some(mods) = home_mods {
-            found.push(mods.join(name));
+            // The first place looked at, before the folder is listed for the others: a long
+            // profile asks this for every row, and almost every mod is right here.
+            let direct = mods.join(name);
+            if direct.is_dir() {
+                return Some(direct);
+            }
             if let Ok(rd) = std::fs::read_dir(mods) {
                 // A dot folder is never a mod or a group of mods (the install staging folder).
                 for entry in rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')) {

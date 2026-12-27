@@ -29,7 +29,7 @@ always one click.
 
 - Changing the built-in themes. A custom theme is a copy; the built-ins are never edited.
 - The Android launcher (stays Classic); the game's in-game UI colour. Fonts and animated pictures are not
-  part of phases 1-4; Phase 5 and Phase 6 (sections after Phase 4 below) are not decided yet.
+  part of phases 1-4; Phase 5 and Phase 6 (sections after Phase 4 below) are decided (#6949).
 - Sharing themes (zip import or export, a gallery). Copying a theme folder by hand may be documented
   later, after this is merged.
 - Steam Deck Game Mode (no file manager or drag-and-drop there; Desktop Mode works).
@@ -436,9 +436,9 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
   Unlucky, Nano Banana 3, how the pieces were cut/rebuilt, and the licence. The pictures are named one by one in `.github/workflows/game-data-guard.yml` (LEGAL.md,
   "Licence").
 
-### Phase 5: custom fonts (not decided)
+### Phase 5: custom fonts (decided)
 
-All items are `[design]` (#6949, not decided by the maintainer). A style may name a font file (`skin.font`). It
+All items are `[design]` (#6949, decided by the maintainer). A style may name a font file (`skin.font`). It
 replaces only the existing heading (`TITLE`) family: the title, page headings and sidebar labels; body
 text, the editor and the Mods page stay on the system font. The file is a TTF or OTF, at most 2 MiB,
 checked with the style's pictures. A file that cannot be parsed, or a
@@ -446,9 +446,9 @@ glyph it lacks, falls back to the system font, glyph by glyph, and is logged, ne
 new dependency (egui already loads fonts). The font must be open-licensed (OFL or
 similar) and sit beside its licence text, and the credit names its author.
 
-### Phase 6: animation (not decided)
+### Phase 6: animation (decided)
 
-All items are `[design]` (#6949, not decided by the maintainer). Animated parts (lamps, tube glow) come after Phase 5, as their own design. Styles up to Phase 5 are static.
+All items are `[design]` (#6949, decided by the maintainer). Animated parts (lamps, tube glow) come after Phase 5, as their own design. Styles up to Phase 5 are static.
 The cost to weigh then is repaint load on weak hardware.
 
 ### Tests
