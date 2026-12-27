@@ -156,7 +156,7 @@ pub fn place_addon(commands: &mut Commands, e: Entity, r: u32, nodes: &[nvf_asse
 }
 
 /// Switch staged add-on nodes on and off as their references' damage stages change.
-fn staged_addons(mut commands: Commands, script: Option<Res<ScriptState>>, mut staged: Query<(Entity, &mut StagedAddon)>) {
+pub(crate) fn staged_addons(mut commands: Commands, script: Option<Res<ScriptState>>, mut staged: Query<(Entity, &mut StagedAddon)>) {
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     for (e, mut s) in &mut staged {
         let stage = game.map_or(0, |g| g.model_damage_stage(fnv_sim::FormId(s.r)) as i32);
