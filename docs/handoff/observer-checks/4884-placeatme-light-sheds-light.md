@@ -33,7 +33,7 @@ FireBrightOrange 1` at the player's spot, `player.PlaceAtMe FXFireSmall01 1` 250
 the east, then frames from 450 units south of the light, before and after, close up, and
 after a console `save` and reload. Mean colour of screen areas, RGB 0-255.]
 
-- **The placed `FireBrightOrange` (LIGH, radius 200, colour (255, 142, 17), Flicker) shows no
+- **The placed `FireBrightOrange` (a small orange, flickering light) shows no
   pool of light.** The ground and clutter around it read (27, 26, 30) before and (31, 29,
   31) after, a slight warming at most, and the close-up 180 units off shows no orange on
   the ground. The ground around the fire, 250 units off, did not change either: (37, 36,
@@ -50,5 +50,5 @@ after a console `save` and reload. Mean colour of screen areas, RGB 0-255.]
 
 So the original differs from ours (#4885): a script-created light base sheds no visible
 light there, while a created fire's add-on flames do show. Whether a created light lights
-nothing at all, or only too weakly to see at radius 200, is not settled: a larger light
+nothing at all, or only too weakly to see with so small a light, is not settled: a larger light
 base would tell.

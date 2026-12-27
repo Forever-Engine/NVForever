@@ -191,14 +191,14 @@ screen's height):
   and bought like its other goods, by name under Misc and in the list of everything
   [observed in the original: jobs `p69a` to `p69c`, #10010: `VNovacSouvenirKeyMisc`
   0x00090B7F, a MISC with the Quest Item flag whose OnAdd turns it into a key, in Cliff
-  Briscoe's merchant container; price 111 for a value of 75]. Nothing moves until Accept.
+  Briscoe's merchant container; at a price above the item's own value]. Nothing moves until Accept.
   A bought item's OnAdd runs with the menu open, and what it gives and takes shows in the
   lists at once [observed: same job; within two frames of Accept the MISC was in neither
   inventory, the player had the key 0x00090B7E, and neither was in the player's list].
 - **Keys (`KEYM`)** are not listed on either side of the barter menu (#3432) [observed in
   the original for a merchant's stock under Misc: job `p69d_key_in_stock_10010`, the key
   0x00090B7E in Cliff Briscoe's container; hypothesis for the list of everything, which was
-  not scrolled that far, and for a key of some value (this one's is 0). Excluded from both player and merchant
+  not scrolled that far, and for a key of some value (this one is worthless). Excluded from both player and merchant
   lists regardless of item value or Quest Item flag; keys remain listed in the Pip-Boy
   inventory (`Keyring` folder) and in container/pickpocket menus].
 - **What a script adds to a merchant's container** is offered though the container's cell

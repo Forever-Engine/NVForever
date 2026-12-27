@@ -40,13 +40,13 @@ trap models read with `fnvtool nif decode`, the placed references read from the 
   to 100 units on a fresh plate 0x00047A7F, tripwire 0x000290EE and bear trap 0x00028666 in
   TestTraps; layers and masses from `fnvtool nif decode`]:
 
-  | Layer | Items (mass) | Set off |
+  | Layer | Items | Set off |
   |---|---|---|
-  | 4 | fission battery (4), garden gnome (10) | 12 of 12 |
-  | 5 | knife (2), Fat Man (10) | 24 of 24 |
-  | 10 | coffee mug (10), tin can (10), brahmin skull (5) | 0 of 30 |
+  | 4 | fission battery, garden gnome | 12 of 12 |
+  | 5 | knife, Fat Man | 24 of 24 |
+  | 10 | coffee mug, tin can, brahmin skull | 0 of 30 |
 
-  Mass and height made no difference, and an item that bounced off had set the trap off.
+  Mass (the heaviest weighs five times the lightest) and height made no difference, and an item that bounced off had set the trap off.
   That the layer is what the engine tests is [hypothesis]: it is what splits the seven.
   Ours still lets items of layer 10 set traps off. Not seen: other layers, thrown or
   grabbed items, disarmed traps, an item already lying there.
