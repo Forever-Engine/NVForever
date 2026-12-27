@@ -80,7 +80,7 @@ pub struct ExtenderEntry {
 }
 
 impl ExtenderEntry {
-    fn parse(line: &'static str) -> Result<Self, &'static str> {
+    pub fn parse(line: &'static str) -> Result<Self, &'static str> {
         use ExtenderStatus::*;
         let mut fields = line.split('\t');
         let (Some(name), Some(owner), Some(status), Some(note), None) =

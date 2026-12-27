@@ -51,7 +51,7 @@ fn registry_reviews_are_independent_of_dispatch() {
         assert_eq!(entry.note.is_some(), status != Unreviewed, "{name}");
     }
     let (data, forms, refs) = empty_game();
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = crate::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     // The three components of xNVSE 6.4.9 (docs/spec-notes/ext-version.md §1).
     for (name, value) in [("GetNVSEVersion", 6.0), ("GetNVSERevision", 4.0), ("GetNVSEBeta", 9.0)] {
         assert_eq!(extender_entry(name).unwrap().status, Implemented);

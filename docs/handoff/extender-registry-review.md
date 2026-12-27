@@ -39,7 +39,7 @@ behaviors and leave some compatibility questions open.
 | GetEquippedObject, IsKeyPressed | `get_equipped_object_follows_the_record_and_slot_setters` and `ignore_status_bit_2_matches_bitmask_flags_across_input_queries` cover slot and input changes. |
 | EditorIDToFormID, GetObjectType, IsFormValid | `camera_overlay_refs_resolve_and_accept_nif_edits` checks runtime forms. [Combat event tests](../../crates/fnv-game/tests/jip_combat_events.rs) check GetType on a reference. The host accepts a plugin record by signature without the [residency check](../spec-notes/ext-forms.md#1-validity-and-kind) for non-persistent references. |
 | SetUIFloat, SetUIFloatAlt, GetUIFloat, SetMCMFloat, SetMCMString | [UI paths and MCM traits](../../crates/fnv-game/tests/ui_functions.rs) and [compiled setters](../../crates/fnv-game/tests/ui_float_user_traits.rs) exercise reads and writes. |
-| SetActorAnimationPath | `script_paths_take_folders_and_conditions` checks folders and conditions. The [handler](../../crates/fnv-game/src/nvse_anim.rs) reads the condition function but skips the preceding polling flag. |
+| SetActorAnimationPath | `script_paths_take_folders_and_conditions` checks folders and conditions. The [handler](../../crates/fnv-extender/src/nvse_anim.rs) reads the condition function but skips the preceding polling flag. |
 | GetINIFloat, SetINIFloat, GetINIFloatOrDefault_Cached | `ini_sibling_paths_read_owned_files_and_share_session_cache_values` checks a write followed by a cached read and path restrictions. |
 | AuxiliaryVariableGetFloat, SetName | [Runtime origin tests](../../crates/fnv-game/tests/runtime_origin.rs) check owner scope. [Save conversion tests](../../crates/fnv-game/tests/fos_convert.rs) check the session name override and restoration. |
 
@@ -69,7 +69,7 @@ source references. This selected 36 commands plus nine aliases and covered
 
 | Command | What to check in a mod |
 | --- | --- |
-| AddItemAlt | The [handler](../../crates/fnv-game/src/nvse_jip.rs) adds the requested quantity with percentage condition and can equip the item. It skips the fifth argument, so toggling `noMessage` has no effect. |
+| AddItemAlt | The [handler](../../crates/fnv-extender/src/nvse_jip.rs) adds the requested quantity with percentage condition and can equip the item. It skips the fifth argument, so toggling `noMessage` has no effect. |
 | RemoveItemTarget | The same handler removes and adds by count. It accepts a single item, skips `clearOwnership` and recreates the stack without its instance data. Check transfers involving lists, condition or ownership. |
 | ClearFileCacheShowOff / CloseFileSO | The [cache handler](../../crates/fnv-game/src/mod_files.rs) removes matching paths from both INI and JSON caches. Scripts relying on `toClearType` to preserve one cache can lose entries. |
 
@@ -102,7 +102,7 @@ The registry marks 29 commands implemented and nine partial.
 | --- | --- |
 | IsRefInList, ListGetFormIndex | Both use the [list reader](../../crates/fnv-game/src/functions/refs.rs) with the [temporary clone limitation](#temporary-form-lists). On an authored list, [reference lookup tests](../../crates/fnv-game/tests/jip8.rs) distinguish an exact match from a base-form fallback. |
 | IsReference | The [VM](../../crates/fnv-script/src/vm.rs) always checks the form signature. The [forms spec](../spec-notes/ext-forms.md#1-validity-and-kind) documents a constant true result in compiler-override blocks. The exception still needs a native comparison. |
-| GetWaterImmersionPerc | [Motion tests](../../crates/fnv-game/tests/critical_player_state.rs) cover the two results. The [handler](../../crates/fnv-game/src/nvse_jip2.rs) reads only a swimming flag, so scripts cannot distinguish depths. |
+| GetWaterImmersionPerc | [Motion tests](../../crates/fnv-game/tests/critical_player_state.rs) cover the two results. The [handler](../../crates/fnv-extender/src/nvse_jip2.rs) reads only a swimming flag, so scripts cannot distinguish depths. |
 | SetImageSpaceModTrait | [Script writes](../../crates/fnv-game/tests/functions.rs) reach the override table. The [renderer](../../engine/nvforever/src/imagespace.rs) applies traits 1–63 only to nonanimated modifiers. [Renderer tests](../../engine/nvforever/src/imagespace_live_trait_tests.rs) cover the animated case. |
 | GetINIFloatOrCreate_Cached | [Cache tests](../../crates/fnv-game/tests/small_libs.rs) check the first value survives later calls. The [handler](../../crates/fnv-game/src/mod_files.rs) never reads the comment argument. |
 | SetActorVoiceType | [Script readback](../../crates/fnv-game/tests/voice_gate.rs) sees the override. [Dialogue voice selection](../../crates/fnv-game/src/voice.rs) still reads actor data and player defaults. |
@@ -140,9 +140,9 @@ The denominator excludes 23 commands already classified before the first pass.
 
 | Commands | Behavior and evidence |
 | --- | --- |
-| ListRemoveForm, AssignKeyword | [List tests](../../crates/fnv-game/tests/jip8.rs) check removal and misses. [Keyword assignment](../../crates/fnv-game/src/nvse_jip2.rs) expands only an authored FLST. The [clone limitations](#temporary-form-lists) affect these commands too. |
-| StopIdle, IsAnimPlayingEx | [Idle tests](../../crates/fnv-game/tests/idles/stop_idle.rs) cover the actor-wide stop with and without an argument. The [animation query](../../crates/fnv-game/src/nvse_plugins.rs) excludes the dodge variation and has no handgrip case. |
-| SetNifBlockRotation, InsertNode | [Model selection](../../crates/fnv-game/tests/nif_player_models.rs) respects the model argument. The [handler](../../crates/fnv-game/src/nif_blocks.rs) skips the rotation method. Removal updates the [runtime node list](../../crates/fnv-game/src/nvse_jippp.rs) without detaching the live node. |
+| ListRemoveForm, AssignKeyword | [List tests](../../crates/fnv-game/tests/jip8.rs) check removal and misses. [Keyword assignment](../../crates/fnv-extender/src/nvse_jip2.rs) expands only an authored FLST. The [clone limitations](#temporary-form-lists) affect these commands too. |
+| StopIdle, IsAnimPlayingEx | [Idle tests](../../crates/fnv-game/tests/idles/stop_idle.rs) cover the actor-wide stop with and without an argument. The [animation query](../../crates/fnv-extender/src/nvse_plugins.rs) excludes the dodge variation and has no handgrip case. |
+| SetNifBlockRotation, InsertNode | [Model selection](../../crates/fnv-game/tests/nif_player_models.rs) respects the model argument. The [handler](../../crates/fnv-game/src/nif_blocks.rs) skips the rotation method. Removal updates the [runtime node list](../../crates/fnv-extender/src/nvse_jippp.rs) without detaching the live node. |
 | SetBipedModelList | [Record tests](../../crates/fnv-game/tests/lutana2.rs) cover assignment, validation and clearing. The [outfit code](../../engine/nvforever/src/outfits.rs) uses loaded armor addons independently of the BIPL field override. |
 
 ### Other behavior checks
@@ -156,7 +156,7 @@ The denominator excludes 23 commands already classified before the first pass.
 | GetGameDaysPassed, GetCrosshairRef, GetUIFloatAlt, GetINIStringOrDefault_Cached | [Clock](../../crates/fnv-game/tests/game_clock.rs), [target changes](../../crates/fnv-game/tests/crosshair_prompt_events.rs), [UI paths](../../crates/fnv-game/tests/ui_functions.rs) and [cached defaults](../../crates/fnv-game/tests/small_libs.rs) check values from scripts. |
 | GetBaseForm, LNSetName, MoveToEditorPosition, GetDistance3D, SetWeaponSkill, SetWeaponRequiredSkill | [JIP scripts](../../crates/fnv-game/tests/jip8.rs) check the reference base, name, distance before and after returning to the editor position, and skill getter readback. |
 | GetArmorDT, GetArmorClass, ModBaseActorValue, GetHitAttacker, CastImmediate | [Armor overrides](../../crates/fnv-game/tests/armo_overrides.rs), [armor class](../../crates/fnv-game/src/armor_overrides.rs), [actor values](../../crates/fnv-game/tests/jg6.rs), [hit data](../../crates/fnv-game/tests/jip_combat_events.rs) and `castimmediate_spreads_area_effect_to_nearby_actors` cover these results. |
-| ModelHasBlock, StopSound, GetSoundTraitNumeric | [Model queries](../../crates/fnv-game/tests/model_has_block.rs), [sound lifetime](../../crates/fnv-game/src/nvse_sound.rs) and [cloned sounds](../../crates/fnv-game/tests/cloned_sound_traits.rs) check runtime changes. |
+| ModelHasBlock, StopSound, GetSoundTraitNumeric | [Model queries](../../crates/fnv-game/tests/model_has_block.rs), [sound lifetime](../../crates/fnv-extender/src/nvse_sound.rs) and [cloned sounds](../../crates/fnv-game/tests/cloned_sound_traits.rs) check runtime changes. |
 
 ## Fifth pass
 
@@ -173,12 +173,12 @@ The remaining 603 commands in the scan account for 4,578 references.
 
 | Command | What a mod can observe |
 | --- | --- |
-| IsInWater | The [motion query](../../crates/fnv-game/src/nvse_jip2.rs) uses the swimming flag. The [motion test](../../crates/fnv-game/tests/is_in_air.rs) covers swimming, but shallow water can go undetected. |
-| IsAnimPlayingAlt | The [group check](../../crates/fnv-game/src/nvse_anim.rs) sees one locomotion group and the [player's Pip-Boy sequence](../../crates/fnv-game/tests/first_person_menu_clock.rs). Concurrent groups can be missed. |
-| RemoveMeIRAlt | The [inventory handler](../../crates/fnv-game/src/nvse_jip3.rs) removes a base item count and optionally adds that count to a target. It ignores the ownership argument and loses per-stack data. |
-| EnableButton | [Script queries](../../crates/fnv-game/src/nvse_jip2.rs) see the changed mask. The [input path](../../engine/nvf-play/src/script_input.rs) does not consult it. |
-| SetAttackDamage | The [field override](../../crates/fnv-game/src/nvse.rs) reaches [calculated damage](../../crates/fnv-game/src/nvse_gaps.rs). The [simulation override path](../../crates/fnv-game/src/armor_overrides.rs) does not update the [loaded base damage](../../crates/fnv-sim/src/forms.rs). |
-| SetHair | The [setter](../../crates/fnv-game/src/nvse_amata.rs) writes the NPC base HNAM override. GetHair reads it back, but the setter does not request a head refresh. |
+| IsInWater | The [motion query](../../crates/fnv-extender/src/nvse_jip2.rs) uses the swimming flag. The [motion test](../../crates/fnv-game/tests/is_in_air.rs) covers swimming, but shallow water can go undetected. |
+| IsAnimPlayingAlt | The [group check](../../crates/fnv-extender/src/nvse_anim.rs) sees one locomotion group and the [player's Pip-Boy sequence](../../crates/fnv-game/tests/first_person_menu_clock.rs). Concurrent groups can be missed. |
+| RemoveMeIRAlt | The [inventory handler](../../crates/fnv-extender/src/nvse_jip3.rs) removes a base item count and optionally adds that count to a target. It ignores the ownership argument and loses per-stack data. |
+| EnableButton | [Script queries](../../crates/fnv-extender/src/nvse_jip2.rs) see the changed mask. The [input path](../../engine/nvf-play/src/script_input.rs) does not consult it. |
+| SetAttackDamage | The [field override](../../crates/fnv-extender/src/nvse.rs) reaches [calculated damage](../../crates/fnv-extender/src/nvse_gaps.rs). The [simulation override path](../../crates/fnv-game/src/armor_overrides.rs) does not update the [loaded base damage](../../crates/fnv-sim/src/forms.rs). |
+| SetHair | The [setter](../../crates/fnv-extender/src/nvse_amata.rs) writes the NPC base HNAM override. GetHair reads it back, but the setter does not request a head refresh. |
 
 ### Other behavior checks
 
@@ -188,7 +188,7 @@ The remaining 603 commands in the scan account for 4,578 references.
 | IsSoundPlaying, SetModINISetting, UnequipItemAlt, GetWeaponAmmo, GetWeaponSkill | [JIP scripts](../../crates/fnv-game/tests/jip8.rs) exercise source and frame filtering, numeric and string INI values, equipment changes, ammo and skill fields. They also check quantity transfer, button bits, hair readback and the difference between calculated and loaded damage. |
 | GetPerkModifier, IsInAir, IsPlayerSwimming | [Perk tests](../../crates/fnv-game/tests/w6d_jip_lutana_parity.rs) check target conditions. [Motion tests](../../crates/fnv-game/tests/is_in_air.rs) and [player state tests](../../crates/fnv-game/tests/critical_player_state.rs) distinguish actor and player state. |
 | GetNthEffectBase, GetNumEffects, AuxiliaryVariableGetRef | [Effect tests](../../crates/fnv-game/tests/jip14.rs) check indexing and clone isolation. [Auxiliary references](../../crates/fnv-game/tests/jip12.rs) exercise stored form values. |
-| GetCalculatedWeaponDamage, GetWeaponFlags1, GetWeaponSightFOV | [Damage tests](../../crates/fnv-game/src/w6d_nvse_gaps_parity_tests.rs), [weapon flags](../../crates/fnv-game/tests/showoff3.rs) and [sight tests](../../crates/fnv-game/src/nvse.rs) cover calculated values and field overrides. |
+| GetCalculatedWeaponDamage, GetWeaponFlags1, GetWeaponSightFOV | [Damage tests](../../crates/fnv-extender/src/w6d_nvse_gaps_parity_tests.rs), [weapon flags](../../crates/fnv-game/tests/showoff3.rs) and [sight tests](../../crates/fnv-extender/src/nvse.rs) cover calculated values and field overrides. |
 | GetEquipmentBipedMask, SetEquipmentBipedMask, DisableKey, TapControl | [Armor tests](../../crates/fnv-game/tests/armo_overrides.rs) exercise class, power armor and playability flags. [Input tests](../../crates/fnv-game/src/script_input.rs) check disabled keys and remapped taps. |
 | Floor, Goto, LogicalAnd, fmod | [Compiler tests](../../crates/fnv-script/tests/compile.rs), [VM tests](../../crates/fnv-script/src/vm.rs) and [numeric parity tests](../../crates/fnv-script/tests/w6d_vm_parity.rs) cover rounding, label jumps, unsigned results and signed divisors. |
 | MessageEx, ModExtraMiscStat, GetUIString, TogglePipBoyLight, GetPipBoyMode | [Synthetic scripts](../../crates/fnv-game/tests/synthetic.rs) check message formatting and stat updates. [UI tests](../../crates/fnv-game/src/w6d13_ui_hud_parity_tests.rs) and [mode transitions](../../engine/nvf-play/src/pipboy/mode_transition_tests.rs) cover trait types, previous light state and published mode. |
@@ -208,8 +208,8 @@ remaining commands in the scan account for 3,628 references.
 
 | Command | Evidence |
 | --- | --- |
-| GetWeaponRefModFlags | [Tests](../../crates/fnv-game/tests/showoff5.rs) read back mod bits on a temporary reference. The [lookup](../../crates/fnv-game/src/nvse_jip.rs) takes the first group matching the base item and returns zero outside temporary inventory references. |
-| GetPlayerCurrentAmmo | The [script query](../../crates/fnv-game/src/nvse_items.rs) selects the first carried compatible type or the first listed type. [Combat](../../engine/nvf-play/src/combat.rs) can remember a different choice. |
+| GetWeaponRefModFlags | [Tests](../../crates/fnv-game/tests/showoff5.rs) read back mod bits on a temporary reference. The [lookup](../../crates/fnv-extender/src/nvse_jip.rs) takes the first group matching the base item and returns zero outside temporary inventory references. |
+| GetPlayerCurrentAmmo | The [script query](../../crates/fnv-extender/src/nvse_items.rs) selects the first carried compatible type or the first listed type. [Combat](../../engine/nvf-play/src/combat.rs) can remember a different choice. |
 | DisableButton | The [mask test](../../crates/fnv-game/tests/jip8.rs) checks script readback. As with EnableButton, the [engine input path](../../engine/nvf-play/src/script_input.rs) does not consult that mask. |
 | PlayAnimSequence | The [animation handler](../../crates/fnv-game/src/anims.rs) requests an object sequence by name. It ignores the node parameter and cannot play actor KF paths or door sequences. |
 
@@ -219,7 +219,7 @@ remaining commands in the scan account for 3,628 references.
 | --- | --- |
 | SetSpeedMult, ActorHasBaseFlag, GetController, GetWeaponReloadAnim, GetWeaponAttackAnimation | [JIP scripts](../../crates/fnv-game/tests/jip8.rs) check actor value readback, flag bounds, controller changes and weapon animation codes. |
 | BaseRemoveItem, GetProjectileRefSource, GetHitProjectile, GetSelfAlt | [Base entries](../../crates/fnv-game/tests/lutana3.rs), [live shots](../../crates/fnv-game/tests/jip14.rs) [hit callbacks](../../crates/fnv-game/tests/jip_combat_events.rs) and [event subjects](../../crates/fnv-game/tests/showoff_quest_imod_events.rs) exercise counts and reference identity. |
-| GetArmorArmorRating, GetEquippedItemRef, GetEquippedCurrentHealth, GetEquipType | [Armor](../../crates/fnv-game/tests/armo_overrides.rs), [condition](../../crates/fnv-game/src/w6d_nvse_items_rest_parity_tests.rs) and [equipment](../../crates/fnv-game/tests/jg5.rs) tests check empty slots, the equipped reference owner and base, damaged armor health before and after a scripted change, and item data. |
+| GetArmorArmorRating, GetEquippedItemRef, GetEquippedCurrentHealth, GetEquipType | [Armor](../../crates/fnv-game/tests/armo_overrides.rs), [condition](../../crates/fnv-extender/src/w6d_nvse_items_rest_parity_tests.rs) and [equipment](../../crates/fnv-game/tests/jg5.rs) tests check empty slots, the equipped reference owner and base, damaged armor health before and after a scripted change, and item data. |
 | IsIdlePlayingEx, GetCreatureType, IsInKillCam, SetHardcoreStageThreshold | [Idles](../../crates/fnv-game/tests/idles.rs), [actor templates](../../crates/fnv-game/tests/actor_base_flags.rs), [camera state](../../crates/fnv-game/tests/is_in_kill_cam.rs) and [need stages](../../crates/fnv-game/tests/aid.rs) cover runtime state changes. |
 | RemoveEventHandler, CallWhen, SetOnKeyUpEventHandler, SetOnQuestStageEventHandler, DispatchEvent, DispatchEventAlt, DebugPrint, GetGlobalVariable | [Synthetic scripts](../../crates/fnv-game/tests/synthetic.rs) check handler filters, delayed calls, dispatch arguments, debug output and global reads. |
 | SetOnHitEventHandler, GetLeftTrigger | [Callback identity](../../crates/fnv-game/tests/callable_identity.rs) and [trigger tests](../../crates/fnv-game/tests/jip_target_and_trigger_events.rs) cover registration and published input. |
@@ -241,13 +241,13 @@ The scan still contains 526 unreviewed commands with 2,807 references.
 
 | Commands | Evidence |
 | --- | --- |
-| ClearArmorAltTexture | The [handler](../../crates/fnv-game/src/nvse_plugins.rs) only tests for a form, a model selector from 1 to 4 and index -1. It can return success without changing any textures. |
-| SendStealingAlarm, GetInventoryWeight | The [handlers](../../crates/fnv-game/src/nvse_gaps.rs) skip alarms in scan mode or for non-player thieves and ignore the playable-only weight filter. [Crime tests](../../crates/fnv-game/tests/itr_crime_events.rs) cover the player alarm. |
-| SetWeaponAmmo, GetCurrentAmmo | The [script lookup](../../crates/fnv-game/src/nvse_items.rs) reads the NAM0 override and picks the first carried choice or the first listed one. [Combat](../../engine/nvf-play/src/combat.rs) has its own loaded choices and remembered selection. |
-| GetAllItemRefs, GetItemRefCurrentHealth, GetCurrentHealth | [Inventory references](../../crates/fnv-game/src/nvse_amata.rs) group copies by base form. Both health queries can read the first matching group. Only [GetCurrentHealth](../../crates/fnv-game/tests/item_ref_health.rs) reads a placed item's condition. |
-| HasScriptCommand | The [opcode search](../../crates/fnv-game/src/nvse_other.rs) reads the original base script directly, bypassing the runtime script override used by GetScript. |
-| ActivateAnim | The [animation handler](../../crates/fnv-game/src/nvse_anim.rs) rejects a nonempty synchronization sequence. [Path tests](../../crates/fnv-game/tests/anim_folders.rs) cover ordinary activation. |
-| SetHairColor | The [setter](../../crates/fnv-game/src/nvse_amata.rs) writes the three color fields without requesting a head refresh. [Scripts](../../crates/fnv-game/tests/jip8.rs) can read back the packed value. |
+| ClearArmorAltTexture | The [handler](../../crates/fnv-extender/src/nvse_plugins.rs) only tests for a form, a model selector from 1 to 4 and index -1. It can return success without changing any textures. |
+| SendStealingAlarm, GetInventoryWeight | The [handlers](../../crates/fnv-extender/src/nvse_gaps.rs) skip alarms in scan mode or for non-player thieves and ignore the playable-only weight filter. [Crime tests](../../crates/fnv-game/tests/itr_crime_events.rs) cover the player alarm. |
+| SetWeaponAmmo, GetCurrentAmmo | The [script lookup](../../crates/fnv-extender/src/nvse_items.rs) reads the NAM0 override and picks the first carried choice or the first listed one. [Combat](../../engine/nvf-play/src/combat.rs) has its own loaded choices and remembered selection. |
+| GetAllItemRefs, GetItemRefCurrentHealth, GetCurrentHealth | [Inventory references](../../crates/fnv-extender/src/nvse_amata.rs) group copies by base form. Both health queries can read the first matching group. Only [GetCurrentHealth](../../crates/fnv-game/tests/item_ref_health.rs) reads a placed item's condition. |
+| HasScriptCommand | The [opcode search](../../crates/fnv-extender/src/nvse_other.rs) reads the original base script directly, bypassing the runtime script override used by GetScript. |
+| ActivateAnim | The [animation handler](../../crates/fnv-extender/src/nvse_anim.rs) rejects a nonempty synchronization sequence. [Path tests](../../crates/fnv-game/tests/anim_folders.rs) cover ordinary activation. |
+| SetHairColor | The [setter](../../crates/fnv-extender/src/nvse_amata.rs) writes the three color fields without requesting a head refresh. [Scripts](../../crates/fnv-game/tests/jip8.rs) can read back the packed value. |
 
 ### Other behavior checks
 
@@ -256,7 +256,7 @@ The scan still contains 526 unreviewed commands with 2,807 references.
 | SetIdleAnimPath, AttachModel, DeactivateAnim | [Idle clones](../../crates/fnv-game/tests/idles.rs), [attachment changes](../../crates/fnv-game/tests/model_has_block.rs) and [sequence tests](../../crates/fnv-game/tests/small_libs.rs) cover path edits, model ownership and playback. |
 | Ar_Erase, Ar_Map, Sv_Find | [Compiler tests](../../crates/fnv-script/tests/compile.rs) and [VM parity tests](../../crates/fnv-script/tests/w6d_vm_parity.rs) exercise array and substring operations. |
 | GetFilesInFolder, UnloadUIComponent, GetModINISetting | [Data roots](../../crates/fnv-game/tests/get_files_data_roots.rs), [tile removal](../../crates/fnv-game/tests/ui_functions.rs) and [INI round trips](../../crates/fnv-game/tests/jip8.rs) check script-visible results. |
-| GetPCUsingScope, GetPCUsingIronSights, SetWeaponSightFOV | [Aim conditions](../../crates/fnv-game/tests/extender_conditions.rs) distinguish scoped and unscoped aim. [Sight tests](../../crates/fnv-game/src/nvse.rs) check field changes. |
+| GetPCUsingScope, GetPCUsingIronSights, SetWeaponSightFOV | [Aim conditions](../../crates/fnv-game/tests/extender_conditions.rs) distinguish scoped and unscoped aim. [Sight tests](../../crates/fnv-extender/src/nvse.rs) check field changes. |
 | SetJohnnyOnRenderUpdateEventHandler, SetOnControlDownEventHandler, SetEventHandlerAlt, SetOnProjectileImpactEventHandler | [Mod scripts](../../crates/fnv-game/tests/script_node_mods.rs), [synthetic events](../../crates/fnv-game/tests/synthetic.rs) and [projectile callbacks](../../crates/fnv-game/tests/jip14.rs) exercise registrations and callback context. |
 | GetScript, IsScripted, SetVariable, GetFormDescription | [Script tests](../../crates/fnv-game/tests/jip10.rs) cover scripted and plain forms and variable edits. [Description tests](../../crates/fnv-game/tests/set_class.rs) check formatted overrides. |
 | GetWeaponRequiredSkill, GetWeaponRequiredStrength, ListClear, Lerp | [JIP tests](../../crates/fnv-game/tests/jip8.rs) check field overrides, list counts and extrapolation. |
@@ -278,7 +278,7 @@ for 2,168 references. These totals measure review coverage, including gaps.
 
 | Commands | Evidence |
 | --- | --- |
-| IsEquipped, GetInvRefsForItem | The [inventory handlers](../../crates/fnv-game/src/nvse_data.rs) identify an item by container and base form. [Equip tests](../../crates/fnv-game/tests/no_unequip.rs) cover state changes. Different stacks of the same item share one result. |
+| IsEquipped, GetInvRefsForItem | The [inventory handlers](../../crates/fnv-extender/src/nvse_data.rs) identify an item by container and base form. [Equip tests](../../crates/fnv-game/tests/no_unequip.rs) cover state changes. Different stacks of the same item share one result. |
 | ForceCrouch | The [stance query](../../crates/fnv-game/src/functions/senses.rs) skips the player before reading the override. [Actor tests](../../crates/fnv-game/tests/nvse_itr1.rs) cover NPCs and creatures. |
 | SetMaterialPropertyValue | [Material tests](../../crates/fnv-game/tests/jip9.rs) confirm an immediate change, a queued scene edit and a zero return. The [spec notes](../spec-notes/jip-ui-9.md) flag that return as a hypothesis. Compare a successful nonzero write with the original before relying on its result. |
 
@@ -307,12 +307,12 @@ limitations. The remaining 446 commands account for 1,692 references.
 
 | Commands | Evidence |
 | --- | --- |
-| GetAllItems | The [inventory query](../../crates/fnv-game/src/nvse_gaps.rs) filters by type only. Scripts cannot exclude non-playable, quest or equipped items with the remaining arguments. |
+| GetAllItems | The [inventory query](../../crates/fnv-extender/src/nvse_gaps.rs) filters by type only. Scripts cannot exclude non-playable, quest or equipped items with the remaining arguments. |
 | GetSelectedItemRef, GetMenuTargetRef | The [menu publisher](../../engine/nvf-play/src/menu.rs) supplies item rows and targets for a subset of menus. [Menu notes](../spec-notes/ext-menus.md) describe missing pages and the shared reference for copies of the same base item. |
 | SetFullNameAlt | The [save test](../../crates/fnv-game/tests/fos_convert.rs) shows the override disappears on restore despite [documented persistence](../spec-notes/jip-strings.md). |
-| SetJohnnyOnStartQuestEventHandler, SetJohnnyOnStopQuestEventHandler | The [registration code](../../crates/fnv-game/src/nvse_plugins.rs) skips the flag argument. [Event tests](../../crates/fnv-game/tests/jg8.rs) cover quest and form list filters. |
+| SetJohnnyOnStartQuestEventHandler, SetJohnnyOnStopQuestEventHandler | The [registration code](../../crates/fnv-extender/src/nvse_plugins.rs) skips the flag argument. [Event tests](../../crates/fnv-game/tests/jg8.rs) cover quest and form list filters. |
 | SetClimateSunGlareTexture | [Script readback](../../crates/fnv-game/tests/jip8.rs) reflects the edit. The [sky](../../engine/nvforever/src/sky.rs) still reads the [loaded climate texture](../../crates/fnv-world/src/sky.rs). |
-| ListRemoveNthForm | The [handler](../../crates/fnv-game/src/nvse.rs) removes the last entry when the index is omitted or negative. The [original probe](../spec-notes/ext-console-generic.md) established the count change but did not identify the removed entry. |
+| ListRemoveNthForm | The [handler](../../crates/fnv-extender/src/nvse.rs) removes the last entry when the index is omitted or negative. The [original probe](../spec-notes/ext-console-generic.md) established the count change but did not identify the removed entry. |
 
 ### Other behavior checks
 
@@ -322,7 +322,7 @@ limitations. The remaining 446 commands account for 1,692 references.
 | GetBit, Pow, RefMapArrayGetNext | [VM runs](../../crates/fnv-script/tests/compile.rs) exercise arithmetic and the first key/value pair returned without GetFirst. |
 | ToggleBipedSlotVisibility, GetAutoMove, SetControl | [Control tests](../../crates/fnv-game/src/w6d13_controls_biped_parity_tests.rs) and [input bindings](../../crates/fnv-game/src/script_input.rs) cover slot masks, movement and remapping. |
 | GetHitHealthDamage, ScriptWait, GetExtraMiscStat | [Synthetic scripts](../../crates/fnv-game/tests/synthetic.rs) check hit context, block resumption and named counters. |
-| LeveledListClear, GetActorValueModifier, GetTeammates, AddSpellNS | [Leveled lists](../../crates/fnv-game/src/nvse_leveled.rs), [actor values](../../crates/fnv-game/src/w6d_nvse_gaps_parity_tests.rs), [teammates](../../crates/fnv-game/src/w6d_actor_functions_parity_tests.rs) and [spells](../../crates/fnv-game/tests/aid.rs) cover mutations and filtering. |
+| LeveledListClear, GetActorValueModifier, GetTeammates, AddSpellNS | [Leveled lists](../../crates/fnv-extender/src/nvse_leveled.rs), [actor values](../../crates/fnv-extender/src/w6d_nvse_gaps_parity_tests.rs), [teammates](../../crates/fnv-game/src/w6d_actor_functions_parity_tests.rs) and [spells](../../crates/fnv-game/tests/aid.rs) cover mutations and filtering. |
 | GetWeatherRGBColor, GetCrosshairWater, GetNthAmmoEffect, GetNumAmmoEffects | [Weather](../../crates/fnv-game/tests/imagespace_weather_fog_gmst.rs), [water](../../crates/fnv-game/tests/crosshair_water.rs) and [ammo effects](../../crates/fnv-game/tests/jip7.rs) exercise indexed data and live targets. |
 | GetNifBlockFlag, GetChildBlocks, GetPickupSound | [Model tests](../../crates/fnv-game/tests/nif_player_models.rs) and [sound edits](../../crates/fnv-game/tests/weapon_sound_overrides.rs) check model views and overrides. |
 | EnableNavMeshAlt, MoveToCell, SetLinkedReference | [Navigation switches](../../crates/fnv-game/tests/package_choice.rs), [cell movement](../../crates/fnv-game/tests/jip12.rs) and [follower links](../../crates/fnv-game/tests/followers_and_detecting_actors.rs) cover world changes. |
@@ -344,10 +344,10 @@ and open questions. The 416 remaining commands in the scan account for
 
 | Commands | Evidence |
 | --- | --- |
-| GetHotkeyItem | [Script hotkeys](../../crates/fnv-game/src/nvse_other.rs) have [readback tests](../../crates/fnv-game/tests/jip9.rs), but the [player hotkey system](../../engine/nvf-play/src/hotkeys.rs) maintains separate assignments. |
+| GetHotkeyItem | [Script hotkeys](../../crates/fnv-extender/src/nvse_other.rs) have [readback tests](../../crates/fnv-game/tests/jip9.rs), but the [player hotkey system](../../engine/nvf-play/src/hotkeys.rs) maintains separate assignments. |
 | SetReferenceFlag | [Reference tests](../../crates/fnv-game/tests/nvse_stubs_batch2/setpersistent_save.rs) cover flag overrides. [Door activation](../../engine/nvf-play/src/activate.rs) and [actor residency](../../engine/nvforever/src/residents.rs) read original placement flags. |
-| DisableTrigger, EnableTrigger | The [script handlers](../../crates/fnv-game/src/nvse_jip2.rs) change the flag read by IsTriggerDisabled. The [input path](../../engine/nvf-play/src/script_input.rs) does not consult it. [Trigger tests](../../crates/fnv-game/tests/jip_target_and_trigger_events.rs) cover readback and continued events. |
-| SetActorGravityMult | The [fall-time calculation](../../crates/fnv-game/src/nvse_jip11.rs) uses the multiplier when estimating time to ground. [Tests](../../crates/fnv-game/tests/nvse_stubs_batch2.rs) demonstrate a longer estimate at lower gravity. The multiplier does not change actor physics. |
+| DisableTrigger, EnableTrigger | The [script handlers](../../crates/fnv-extender/src/nvse_jip2.rs) change the flag read by IsTriggerDisabled. The [input path](../../engine/nvf-play/src/script_input.rs) does not consult it. [Trigger tests](../../crates/fnv-game/tests/jip_target_and_trigger_events.rs) cover readback and continued events. |
+| SetActorGravityMult | The [fall-time calculation](../../crates/fnv-extender/src/nvse_jip11.rs) uses the multiplier when estimating time to ground. [Tests](../../crates/fnv-game/tests/nvse_stubs_batch2.rs) demonstrate a longer estimate at lower gravity. The multiplier does not change actor physics. |
 
 ### Other behavior checks
 
@@ -355,10 +355,10 @@ and open questions. The 416 remaining commands in the scan account for
 | --- | --- |
 | Ar_CustomSort, RefMapArraySetFloat, Sv_GetChar, Sv_Insert | [Comparator tests](../../crates/fnv-game/tests/synthetic.rs) check both sort directions. [Reference maps](../../crates/fnv-script/tests/w6d_vm_jip_parity.rs), [character codes](../../crates/fnv-script/tests/w6d_vm_parity.rs) and [string edits](../../crates/fnv-script/tests/compile.rs) check VM results. |
 | ToggleItemUnique, GetWeaponItemMod, SetEquipmentSlotsMask, SetObjectHealth | [Repair selection](../../crates/fnv-game/tests/nvse_stubs_batch2.rs), [weapon instances](../../crates/fnv-game/tests/pp.rs) and [armor tests](../../crates/fnv-game/tests/armo_overrides.rs) cover item flags, mod slots, equipment conflicts and condition. |
-| GetCalculatedWeaponDPS, GetValueAlt, GetTexturePath, PushObject | [Damage and value tests](../../crates/fnv-game/src/w6d_nvse_gaps_parity_tests.rs) check record fields. [Script queries](../../crates/fnv-game/tests/jip8.rs) check icon overrides and the push request consumed by the [physics bridge](../../engine/nvf-play/src/script.rs). |
+| GetCalculatedWeaponDPS, GetValueAlt, GetTexturePath, PushObject | [Damage and value tests](../../crates/fnv-extender/src/w6d_nvse_gaps_parity_tests.rs) check record fields. [Script queries](../../crates/fnv-game/tests/jip8.rs) check icon overrides and the push request consumed by the [physics bridge](../../engine/nvf-play/src/script.rs). |
 | GetNifBlockTranslation, WorldToScreen | [Model views](../../crates/fnv-game/tests/nif_player_models.rs) and [projection tests](../../crates/fnv-game/tests/jg_nif.rs) check block coordinates and screen projection outputs. |
 | IsKeyDisabled, GetRightTrigger, ToggleCraftingMessages | [Key bindings](../../crates/fnv-game/src/w6d13_controls_biped_parity_tests.rs), [trigger values](../../crates/fnv-game/tests/jip_target_and_trigger_events.rs) and [message flags](../../crates/fnv-game/tests/jip6.rs) cover state changes. |
-| SetCombatDisabled, SetMapMarkerRep, SetPerkLevel | [Reference state](../../crates/fnv-game/tests/nvse_stubs_batch2/setpersistent_save.rs), [map marker tests](../../crates/fnv-game/src/w6d10_mapmarker_rep_tests.rs) and [perk requirements](../../crates/fnv-game/tests/lutana3.rs) cover overrides and validation. |
+| SetCombatDisabled, SetMapMarkerRep, SetPerkLevel | [Reference state](../../crates/fnv-game/tests/nvse_stubs_batch2/setpersistent_save.rs), [map marker tests](../../crates/fnv-extender/src/w6d10_mapmarker_rep_tests.rs) and [perk requirements](../../crates/fnv-game/tests/lutana3.rs) cover overrides and validation. |
 | GetINIString, GetActiveMenuMode, GetGlobalTimeMultiplier | [INI reads](../../crates/fnv-game/tests/get_files_data_roots.rs), [closing menus](../../crates/fnv-game/tests/jip_handler_context.rs) and [time queries](../../crates/fnv-game/tests/jg10/apply_weapon_poison.rs) check script-visible state. |
 | GetHitWeapon, SetGlobalValue | [Hit tests](../../crates/fnv-game/tests/jip_combat_events.rs) identify the recorded weapon. [Package tests](../../crates/fnv-game/tests/package_choice.rs) check that a global write changes eligibility. |
 
@@ -375,10 +375,10 @@ in the scan account for 1,047 references.
 
 | Commands | Evidence |
 | --- | --- |
-| EquipMe, MoveToContainer | [EquipMe](../../crates/fnv-game/src/nvse_items.rs) acts on a holder and base item. [MoveToContainer](../../crates/fnv-game/src/nvse_jip3.rs) transfers the base and count without copying stack details or reading clearOwner. |
-| GetIsRagdolled | The [query](../../crates/fnv-game/src/nvse_jip3.rs) treats death and knockout as ragdoll indicators. It cannot distinguish other physics states. |
-| HasPerkRank | The [handler](../../crates/fnv-game/src/nvse_plugins.rs) checks player ranks only. [Perk tests](../../crates/fnv-game/tests/lutana3.rs) show that NPCs can hold their own ranks. |
-| SetClimateNightSkyModel | The [override](../../crates/fnv-game/src/nvse_gaps.rs) reaches the script getter. The [night sky](../../engine/nvforever/src/night_sky.rs) does not consult it. |
+| EquipMe, MoveToContainer | [EquipMe](../../crates/fnv-extender/src/nvse_items.rs) acts on a holder and base item. [MoveToContainer](../../crates/fnv-extender/src/nvse_jip3.rs) transfers the base and count without copying stack details or reading clearOwner. |
+| GetIsRagdolled | The [query](../../crates/fnv-extender/src/nvse_jip3.rs) treats death and knockout as ragdoll indicators. It cannot distinguish other physics states. |
+| HasPerkRank | The [handler](../../crates/fnv-extender/src/nvse_plugins.rs) checks player ranks only. [Perk tests](../../crates/fnv-game/tests/lutana3.rs) show that NPCs can hold their own ranks. |
+| SetClimateNightSkyModel | The [override](../../crates/fnv-extender/src/nvse_gaps.rs) reaches the script getter. The [night sky](../../engine/nvforever/src/night_sky.rs) does not consult it. |
 
 ### Other behavior checks
 
@@ -386,7 +386,7 @@ in the scan account for 1,047 references.
 | --- | --- |
 | GetFirstRef, GetNextRef, GetGroundMaterial, GetHitExtendedFlag | [Actor iteration](../../crates/fnv-game/tests/crime.rs), [surface queries](../../crates/fnv-game/tests/jip13.rs) and [hit events](../../crates/fnv-game/tests/synthetic.rs) cover live reference data. |
 | SetCursorPos, GetCursorPos, GetFoldersInFolder, GetINISection | [Cursor tests](../../crates/fnv-game/tests/jip9.rs), [directory tests](../../crates/fnv-game/tests/get_files_data_roots.rs) and [INI queries](../../crates/fnv-game/tests/jip8.rs) exercise coordinates, roots and numeric values. |
-| GetPerkEntryCount, GetNthPerkEntryType, GetBaseEffectArchetype, GetEffectFlag, IsPlayable | [Perk entries](../../crates/fnv-game/tests/lutana3.rs), [archetypes](../../crates/fnv-game/src/w6d_nvse_gaps_parity_tests.rs), [effects](../../crates/fnv-game/tests/lutana2.rs) and [item flags](../../crates/fnv-game/tests/showoff3.rs) check record data. |
+| GetPerkEntryCount, GetNthPerkEntryType, GetBaseEffectArchetype, GetEffectFlag, IsPlayable | [Perk entries](../../crates/fnv-game/tests/lutana3.rs), [archetypes](../../crates/fnv-extender/src/w6d_nvse_gaps_parity_tests.rs), [effects](../../crates/fnv-game/tests/lutana2.rs) and [item flags](../../crates/fnv-game/tests/showoff3.rs) check record data. |
 | Sv_Erase, fatan2, Ar_Filter, RefMapArrayGetFirst, ToNumber, StringToRef, Ar_InsertRange | [VM tests](../../crates/fnv-script/tests/w6d_vm_parity.rs), [compiler runs](../../crates/fnv-script/tests/compile.rs), [array callbacks](../../crates/fnv-game/tests/synthetic.rs) and [map iteration](../../crates/fnv-game/tests/jip8.rs) cover ranges, angles in degrees, conversions and cursor reset. |
 | SetProjectileFlag, GetProjectileFlag, GetAmmoSpeed, GetClimateNthWeatherGlobal, GetClimateNumWeatherTypes | [Record tests](../../crates/fnv-game/tests/jip7.rs) check launch traits, cloned forms and climate entries. |
 | StewieGetValue, FakeScriptEvent, InitExtraMiscStat, AuxTimerTimeLeft | [Configuration](../../crates/fnv-game/tests/stewie_modular_inis.rs), [script events](../../crates/fnv-game/tests/jip10.rs), [statistics](../../crates/fnv-game/tests/synthetic.rs) and [timers](../../crates/fnv-game/tests/showoff_aux_timer_frames.rs) cover state changes. |
@@ -395,22 +395,22 @@ in the scan account for 1,047 references.
 
 ### Engine and VM limits
 
-The [reference walker](../../crates/fnv-game/src/nvse_refs.rs) assumes a five-by-five
+The [reference walker](../../crates/fnv-extender/src/nvse_refs.rs) assumes a five-by-five
 exterior grid. [Hosted folder listings](../../crates/fnv-game/src/mod_files.rs)
 infer directories from files. [Ground queries](../../engine/nvf-play/src/jip_physics.rs)
 can lack material data, and [hit events](../../crates/fnv-game/src/combat.rs)
 omit dismemberment, limb explosion and weapon breakage flags.
 
-[Perk queries](../../crates/fnv-game/src/nvse_gaps.rs) group all entry points
-under one type. [Nested synthetic events](../../crates/fnv-game/src/nvse_jip10.rs)
+[Perk queries](../../crates/fnv-extender/src/nvse_gaps.rs) group all entry points
+under one type. [Nested synthetic events](../../crates/fnv-extender/src/nvse_jip10.rs)
 clear the outer simulation flag. The [VM flag query](../../crates/fnv-script/src/vm/jip.rs)
 accepts other record types and [projectile launch](../../engine/nvf-play/src/combat/projectile_launch.rs)
 skips flag overrides.
 
-[Sequence queries](../../crates/fnv-game/src/nvse_jip14.rs) lack actor defaults.
+[Sequence queries](../../crates/fnv-extender/src/nvse_jip14.rs) lack actor defaults.
 The [statistics page](../../engine/nvf-play/src/pipboy/stats/read.rs) lists built-in
-stats only. [Body part highlights](../../crates/fnv-game/src/nvse_jg10.rs)
-lack a renderer consumer. The [image space reader](../../crates/fnv-game/src/nvse_traits.rs)
+stats only. [Body part highlights](../../crates/fnv-extender/src/nvse_jg10.rs)
+lack a renderer consumer. The [image space reader](../../crates/fnv-extender/src/nvse_traits.rs)
 reads the first key and lacks authored values for traits 65 through 67.
 
 ## Twelfth pass
@@ -426,13 +426,13 @@ including known gaps. The other 333 commands account for 803 references.
 
 | Commands | Evidence |
 | --- | --- |
-| SetRefName | The [handler](../../crates/fnv-game/src/nvse_gaps.rs) stores a name in a table with no reader. Mods cannot change displayed names this way. |
-| GetKeywordForms, GetRefs | The [keyword scan](../../crates/fnv-game/src/nvse_gaps.rs) misses inherited clone keywords. The [reference scan](../../crates/fnv-game/src/nvse_refs.rs) assumes a fixed grid and ignores argument six. |
-| UnequipMe, DropAlt | [Unequipping](../../crates/fnv-game/src/nvse_items.rs) loses stack identity. [Dropping](../../crates/fnv-game/src/nvse_gaps.rs) ignores list expansion and ownership clearing. |
+| SetRefName | The [handler](../../crates/fnv-extender/src/nvse_gaps.rs) stores a name in a table with no reader. Mods cannot change displayed names this way. |
+| GetKeywordForms, GetRefs | The [keyword scan](../../crates/fnv-extender/src/nvse_gaps.rs) misses inherited clone keywords. The [reference scan](../../crates/fnv-extender/src/nvse_refs.rs) assumes a fixed grid and ignores argument six. |
+| UnequipMe, DropAlt | [Unequipping](../../crates/fnv-extender/src/nvse_items.rs) loses stack identity. [Dropping](../../crates/fnv-extender/src/nvse_gaps.rs) ignores list expansion and ownership clearing. |
 | HasEffectShader, SetWeatherTraitNumeric | The [shader renderer](../../engine/nvforever/src/effect_shaders.rs) draws more sources than the script query counts. The [sky](../../engine/nvforever/src/sky.rs) applies only the fog overrides. |
 | SetGlobalVariable, GetActiveQuest | Direct global writes bypass [hour jump handling](../../crates/fnv-game/src/game.rs). [Automatic quest selection](../../engine/nvf-play/src/pipboy/data.rs) can differ from the script selection. |
 | SetProjectileRefSource, SetArmorDT, ForceWeaponJamAnim | [Combat](../../engine/nvf-play/src/combat.rs) updates flying shots only, uses static worn armor values and consumes only player jam requests. |
-| SetSoundFlag, SetWeaponFlag, SetQuestItem, SetLeveledListFlags | [Sound flag changes](../../crates/fnv-game/src/nvse_sound.rs) lack an audio consumer. [Drop Weapon](../../engine/nvf-play/src/tweaks.rs) reads static item flags. [Actor lists](../../engine/nvforever/src/zones.rs) receive only the all-levels bit. |
+| SetSoundFlag, SetWeaponFlag, SetQuestItem, SetLeveledListFlags | [Sound flag changes](../../crates/fnv-extender/src/nvse_sound.rs) lack an audio consumer. [Drop Weapon](../../engine/nvf-play/src/tweaks.rs) reads static item flags. [Actor lists](../../engine/nvforever/src/zones.rs) receive only the all-levels bit. |
 
 ### Behavior checks
 
@@ -456,12 +456,12 @@ The 294 remaining commands account for 626 references.
 
 | Commands | Evidence |
 | --- | --- |
-| ForceStopIdle, IsAttacking | [Idle handling](../../crates/fnv-game/src/nvse_plugins.rs) leaves pending loads on a view-specific stop. [Attack checks](../../crates/fnv-game/src/nvse_gaps.rs) cover only three animation actions. |
-| GetAddedItemRefShowOff, GetFormRefs | [OnAdd](../../crates/fnv-game/tests/showoff_on_add.rs) can return a temporary reference shared by stacks. The [form query](../../crates/fnv-game/src/nvse_gaps.rs) ignores IncludeExteriors. |
-| ShowQuantityMenu | The [original probe](../spec-notes/jip-world-12.md) returned 1 on open. The [handler](../../crates/fnv-game/src/nvse_jip12.rs) returns 0 even when the menu opens. |
-| GetAnimationAttributes, SetAnimTextKeys | [Sequence metadata](../../crates/fnv-game/src/nvse_knvse.rs) reports group -1. [Playback](../../engine/nvforever/src/anim_sounds.rs) reads clip keys independently of script changes. |
-| GetProjectileTraitNumeric, SetWeaponProjectile | The [VM](../../crates/fnv-script/src/vm/jip.rs) and [generic setter](../../crates/fnv-game/src/nvse.rs) skip record type checks. [Launch selection](../../crates/fnv-game/tests/jip7.rs) sees a valid override. |
-| GetIsLAA | The [64-bit engine](../../crates/fnv-game/src/nvse_gaps.rs) deliberately reports large-address support. |
+| ForceStopIdle, IsAttacking | [Idle handling](../../crates/fnv-extender/src/nvse_plugins.rs) leaves pending loads on a view-specific stop. [Attack checks](../../crates/fnv-extender/src/nvse_gaps.rs) cover only three animation actions. |
+| GetAddedItemRefShowOff, GetFormRefs | [OnAdd](../../crates/fnv-game/tests/showoff_on_add.rs) can return a temporary reference shared by stacks. The [form query](../../crates/fnv-extender/src/nvse_gaps.rs) ignores IncludeExteriors. |
+| ShowQuantityMenu | The [original probe](../spec-notes/jip-world-12.md) returned 1 on open. The [handler](../../crates/fnv-extender/src/nvse_jip12.rs) returns 0 even when the menu opens. |
+| GetAnimationAttributes, SetAnimTextKeys | [Sequence metadata](../../crates/fnv-extender/src/nvse_knvse.rs) reports group -1. [Playback](../../engine/nvforever/src/anim_sounds.rs) reads clip keys independently of script changes. |
+| GetProjectileTraitNumeric, SetWeaponProjectile | The [VM](../../crates/fnv-script/src/vm/jip.rs) and [generic setter](../../crates/fnv-extender/src/nvse.rs) skip record type checks. [Launch selection](../../crates/fnv-game/tests/jip7.rs) sees a valid override. |
+| GetIsLAA | The [64-bit engine](../../crates/fnv-extender/src/nvse_gaps.rs) deliberately reports large-address support. |
 
 ### Other behavior checks
 
@@ -489,10 +489,10 @@ The remaining 265 commands account for 499 references.
 | --- | --- |
 | SetProjectileExplosion, GetAmmoTraitNumeric | [Projectile launch](../../engine/nvf-play/src/combat/projectile_launch.rs) uses the original explosion. The [VM](../../crates/fnv-script/src/vm/jip.rs) reads matching ammo fields without validating record type. |
 | GetMaterialPropertyValue | The [scene mirror](../../engine/nvforever/src/nif_mirror.rs) keeps the first material for each name, so duplicate shapes can return the same values. |
-| GetRunSpeed, HoldControl | [Run speeds](../../crates/fnv-game/src/nvse_jg9.rs) require an engine update. [Simulated holds](../../crates/fnv-game/src/script_input.rs) require a keyboard or mouse binding. |
-| IsInCombatWith, IsMusicPlaying | The [queries](../../crates/fnv-game/src/nvse_gaps.rs) infer player combat from pursuit and cannot distinguish paused music. |
-| AuxTimerStop | The [timer lookup](../../crates/fnv-game/src/nvse_jip2.rs) uses the caller or player even when the script specifies another owner. |
-| ListAddArray, PickFromList | [List lookup](../../crates/fnv-game/src/functions/refs.rs) omits inherited members of temporary clones. [Inventory selection](../../crates/fnv-game/src/nvse_gaps.rs) ignores both search range arguments. |
+| GetRunSpeed, HoldControl | [Run speeds](../../crates/fnv-extender/src/nvse_jg9.rs) require an engine update. [Simulated holds](../../crates/fnv-game/src/script_input.rs) require a keyboard or mouse binding. |
+| IsInCombatWith, IsMusicPlaying | The [queries](../../crates/fnv-extender/src/nvse_gaps.rs) infer player combat from pursuit and cannot distinguish paused music. |
+| AuxTimerStop | The [timer lookup](../../crates/fnv-extender/src/nvse_jip2.rs) uses the caller or player even when the script specifies another owner. |
+| ListAddArray, PickFromList | [List lookup](../../crates/fnv-game/src/functions/refs.rs) omits inherited members of temporary clones. [Inventory selection](../../crates/fnv-extender/src/nvse_gaps.rs) ignores both search range arguments. |
 
 ### Other behavior checks
 
@@ -507,7 +507,7 @@ Additional tests cover [string and array operations](../../crates/fnv-script/tes
 [weapon sounds](../../crates/fnv-game/tests/weapon_sound_overrides.rs),
 [model scale](../../crates/fnv-game/tests/nif_player_models.rs),
 [limb requests](../../crates/fnv-game/tests/jip14.rs) and
-[list insertion](../../crates/fnv-game/src/w6d11_listaddarray_tests.rs).
+[list insertion](../../crates/fnv-extender/src/w6d11_listaddarray_tests.rs).
 
 ## Fifteenth pass
 
@@ -529,16 +529,16 @@ unreviewed.
 
 | Commands | Evidence |
 | --- | --- |
-| SetHotkey, ClearHotkey, SaveHotkeys | The [script hotkey table](../../crates/fnv-game/src/nvse_lu2.rs) and [clear handler](../../crates/fnv-game/src/nvse_other.rs) are separate from live Pip-Boy hotkey wheel bindings. |
-| ListAddList, ListReplaceForm, ListReplaceNthForm | [List helpers](../../crates/fnv-game/src/nvse_plugins.rs) and [replacement handlers](../../crates/fnv-game/src/nvse_misc.rs) lose inherited members on untouched temporary list clones. |
-| DropMeAlt, RemoveMeIR, EquipItemData, SetEquippedData | [Drop](../../crates/fnv-game/src/nvse_jip3.rs) ignores `clearOwnership`; [removal transfers](../../crates/fnv-game/src/nvse_items.rs) drop stack metadata; [equipment helpers](../../crates/fnv-game/src/nvse_lu3.rs) ignore `noMessage` and have edge-case limits. |
-| SetCurrentAmmoRounds, IsAiming, IsBlockingOrAiming | [Magazine updates](../../crates/fnv-game/src/nvse_gaps.rs) and [aiming queries](../../crates/fnv-game/src/nvse_plugins.rs) apply only to the player and ignore other actors. |
-| HighlightBodyPartAlt, SetNPCHeight, SetBaseForm, SetTerminalUIModel | [Body highlights](../../crates/fnv-game/src/nvse_jg10.rs), [NPC height](../../crates/fnv-game/src/nvse_plugins.rs), [base swaps](../../crates/fnv-game/src/nvse_lu3.rs) and [terminal UI models](../../crates/fnv-game/src/nvse_ttw.rs) update script state without updating the renderer. |
-| SetStickDisabled, ReleaseButton | [Gamepad state](../../crates/fnv-game/src/nvse_jip2.rs) changes script-visible flags without suppressing or driving real controller actions. |
-| SetJohnnyOnSettingsUpdateEventHandler, SetJohnnyOnRadioPostSoundAttachEventHandler, SetOnProcessLevelChangeEventHandler | [JG8 handlers](../../crates/fnv-game/src/nvse_jg8.rs) register settings and radio callbacks that the engine never fires, and process-level events only report level 0 and 3 transitions. |
-| SetNthDefaultForm, SetArmorAudioTemplate, SetImpactDataModel, SetImpactDataSetForm, SetWeaponShellCasingModel, SetWeaponAttackAnimation, SetRecipeSubcategory, SetIdleLoopTimes | Session overrides in [nvse_other](../../crates/fnv-game/src/nvse_other.rs), [nvse_gaps](../../crates/fnv-game/src/nvse_gaps.rs), [nvse](../../crates/fnv-game/src/nvse.rs), [nvse_plugins](../../crates/fnv-game/src/nvse_plugins.rs) and [nvse_jip8](../../crates/fnv-game/src/nvse_jip8.rs) update getters while engine consumers keep authored records. |
+| SetHotkey, ClearHotkey, SaveHotkeys | The [script hotkey table](../../crates/fnv-extender/src/nvse_lu2.rs) and [clear handler](../../crates/fnv-extender/src/nvse_other.rs) are separate from live Pip-Boy hotkey wheel bindings. |
+| ListAddList, ListReplaceForm, ListReplaceNthForm | [List helpers](../../crates/fnv-extender/src/nvse_plugins.rs) and [replacement handlers](../../crates/fnv-extender/src/nvse_misc.rs) lose inherited members on untouched temporary list clones. |
+| DropMeAlt, RemoveMeIR, EquipItemData, SetEquippedData | [Drop](../../crates/fnv-extender/src/nvse_jip3.rs) ignores `clearOwnership`; [removal transfers](../../crates/fnv-extender/src/nvse_items.rs) drop stack metadata; [equipment helpers](../../crates/fnv-extender/src/nvse_lu3.rs) ignore `noMessage` and have edge-case limits. |
+| SetCurrentAmmoRounds, IsAiming, IsBlockingOrAiming | [Magazine updates](../../crates/fnv-extender/src/nvse_gaps.rs) and [aiming queries](../../crates/fnv-extender/src/nvse_plugins.rs) apply only to the player and ignore other actors. |
+| HighlightBodyPartAlt, SetNPCHeight, SetBaseForm, SetTerminalUIModel | [Body highlights](../../crates/fnv-extender/src/nvse_jg10.rs), [NPC height](../../crates/fnv-extender/src/nvse_plugins.rs), [base swaps](../../crates/fnv-extender/src/nvse_lu3.rs) and [terminal UI models](../../crates/fnv-extender/src/nvse_ttw.rs) update script state without updating the renderer. |
+| SetStickDisabled, ReleaseButton | [Gamepad state](../../crates/fnv-extender/src/nvse_jip2.rs) changes script-visible flags without suppressing or driving real controller actions. |
+| SetJohnnyOnSettingsUpdateEventHandler, SetJohnnyOnRadioPostSoundAttachEventHandler, SetOnProcessLevelChangeEventHandler | [JG8 handlers](../../crates/fnv-extender/src/nvse_jg8.rs) register settings and radio callbacks that the engine never fires, and process-level events only report level 0 and 3 transitions. |
+| SetNthDefaultForm, SetArmorAudioTemplate, SetImpactDataModel, SetImpactDataSetForm, SetWeaponShellCasingModel, SetWeaponAttackAnimation, SetRecipeSubcategory, SetIdleLoopTimes | Session overrides in [nvse_other](../../crates/fnv-extender/src/nvse_other.rs), [nvse_gaps](../../crates/fnv-extender/src/nvse_gaps.rs), [nvse](../../crates/fnv-extender/src/nvse.rs), [nvse_plugins](../../crates/fnv-extender/src/nvse_plugins.rs) and [nvse_jip8](../../crates/fnv-extender/src/nvse_jip8.rs) update getters while engine consumers keep authored records. |
 | GetExplosionFlag, GetExplosionTraitForm, GetExplosionTraitNumeric, GetImpactDataSet | [VM readers](../../crates/fnv-script/src/vm/jip.rs) read matching subrecords without validating the form type. |
-| SetAngleEx, RunScript | [Camera heading](../../engine/nvf-play/src/script.rs) leaves player pitch unapplied pending verification; [RunScript](../../crates/fnv-game/src/nvse_other.rs) non-function behavior remains unverified against the original. |
+| SetAngleEx, RunScript | [Camera heading](../../engine/nvf-play/src/script.rs) leaves player pitch unapplied pending verification; [RunScript](../../crates/fnv-extender/src/nvse_other.rs) non-function behavior remains unverified against the original. |
 
 ### Other behavior checks
 
