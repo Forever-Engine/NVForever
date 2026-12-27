@@ -72,6 +72,7 @@
 //!
 //! Solo: every system returns at once without a lobby (R1).
 
+use nvf_play::sim::RefNames as _;
 use super::*;
 use fnv_extender::nvse_data::is_clone_alias;
 use nvf_coop::repl::{self, comp, ActorPose, Blast, Change, Digest, Effect, Impact, ItemData, Loose, PoseBone, Shadow, Shot, ShotGate, Value};
@@ -1428,8 +1429,8 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 let level = aw.map_or(fnv_sim::zones::LevelAt::plain(0), |w| w.level(n.reference));
                 vals.push(Value::Look { base: n.base, level: level.level, all_levels: level.all_levels, rolls: rolls.get(&n.reference).copied().unwrap_or(0).min(127) as u8, worn });
             }
-            // Its body as it lies at rest here ([`corpses_out`]).
-            if let Some(p) = r.host_rest.get(&n.reference) {
+            // A late joiner must not get the old rest of a body roused by a second push.
+            if let Some(p) = r.host_rest.get(&n.reference).filter(|_| phys.is_none_or(|p| !p.world.has_ragdoll(n.reference) || p.world.ragdoll_asleep(n.reference))) {
                 vals.push(p.clone());
             }
             for v in vals {
@@ -1944,6 +1945,11 @@ fn apply_heard(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, resi
     }
     if !apply(sim, &mut r.slow, c, residents, commands, r.shared_items) {
         return false;
+    }
+    // A pose waiting for a drawn actor belongs to that life alone.
+    if matches!(c.value, Value::Life { .. }) {
+        r.poses_in.retain(|(id, _)| *id != c.reference);
+        r.rest_to_lay.remove(&c.reference);
     }
     if matches!(c.value, Value::Enabled { .. } | Value::Exists { .. } | Value::Item { .. }) && !sim.is_actor(c.reference) {
         r.refreshed.push(c.reference);
@@ -2938,8 +2944,12 @@ pub(super) fn corpses_out(mut coop: ResMut<Coop>, ragdolls: Res<crate::ragdoll::
     }
     *last = now;
     let r = &mut coop.repl;
-    r.host_rest.retain(|id, _| ragdolls.rest.contains_key(id) && !ragdolls.falling.contains(id));
-    for (&id, rest) in ragdolls.rest.iter().filter(|(id, _)| !ragdolls.falling.contains(id) && **id != FormId::PLAYER_REF.0) {
+    // A stored pose still due to settle is not where the host's body came to rest.
+    r.host_rest.retain(|id, _| ragdolls.rest.contains_key(id) && !ragdolls.falling.contains(id) && !ragdolls.settle_from_stored.contains(id));
+    for (&id, rest) in &ragdolls.rest {
+        if id == FormId::PLAYER_REF.0 || ragdolls.falling.contains(&id) || ragdolls.settle_from_stored.contains(&id) {
+            continue;
+        }
         let pose = Value::Pose { bones: rest.iter().map(|b| b.as_ref().map(pose_bone)).collect() };
         if r.host_rest.get(&id) != Some(&pose) {
             r.host_rest.insert(id, pose);
@@ -3043,15 +3053,20 @@ pub(super) fn corpses_in(
     mut ragdolls: ResMut<crate::ragdoll::Ragdolls>,
     mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
     mut corpses: Query<(&crate::limbs::ActorRig, &mut crate::ragdoll::Corpse, &GlobalTransform)>,
+    standing: Query<&crate::limbs::ActorRig, Without<crate::locomotion::Dying>>,
     about: AboutBodies,
 ) {
     if !coop.is_guest() {
+        // The co-op systems keep running after a lobby ends.
+        if !ragdolls.from_host.is_empty() {
+            ragdolls.from_host.clear();
+        }
         return;
     }
     let r = &mut coop.repl;
     // One that got up since is not where it was put down any more.
     r.carried.retain(|&id| about.dead(id) || corpses.iter().any(|(rig, ..)| rig.reference == id));
-    // The host's last word of a body counts; how long it has been out of view does not change.
+    // A resend keeps the wait. A new destination needs its own time out of view.
     for (id, bones) in std::mem::take(&mut r.poses_in) {
         let pose: Vec<Option<fnv_collide::Iso>> = bones.iter().map(|b| b.as_ref().map(iso_of_bone)).collect();
         // The first word of a body is where it fell on the host.
@@ -3063,7 +3078,7 @@ pub(super) fn corpses_in(
         r.carried.remove(&id);
         let pending = r.rest_to_lay.get(&id);
         let waits = pending.is_some_and(|w| w.waits);
-        let unseen = pending.and_then(|w| w.unseen);
+        let unseen = pending.filter(|_| old).and_then(|w| w.unseen);
         r.rest_to_lay.insert(id, RestToLay { pose, waits, unseen });
     }
     let held = phys.as_deref().and_then(|p| p.world.holding()).and_then(|g| match g.on {
@@ -3090,6 +3105,10 @@ pub(super) fn corpses_in(
             continue;
         }
         let waits_here = c.fell_here || r.laid_here.contains(&id);
+        if !waits_here && about.looted(id) {
+            r.rest_to_lay.insert(id, lay);
+            continue;
+        }
         let stands = Vec3::from_array(nvf_play::space::to_game(at.translation()));
         // A waiting one is most often in view: its trunk, which goes where the host's lies, and
         // its own place answer for the rest, before its poses are built.
@@ -3132,14 +3151,18 @@ pub(super) fn corpses_in(
                 // Its cut joints stay cut in the next build.
                 p.world.set_ragdoll_aside(id);
             }
-            c.live = false;
         }
+        c.placed_by_host();
         lay_down(&mut ragdolls, &mut r.laid_here, id, pose);
     }
     // Not drawn here: drawn in that pose when it is. One that lay in sight and is gone since
     // may have been revived: its pose must not wait for its next death.
     for (id, lay) in left {
-        if !lay.waits || about.dead(id) {
+        // Life and pose can arrive together, before the drawn actor has its
+        // Corpse. Wait for the fall to say whether it was seen here.
+        if about.looted(id) || standing.iter().any(|rig| rig.reference == id) {
+            r.rest_to_lay.insert(id, lay);
+        } else if !lay.waits || about.dead(id) {
             lay_down(&mut ragdolls, &mut r.laid_here, id, lay.pose);
         }
     }
@@ -3148,13 +3171,18 @@ pub(super) fn corpses_in(
 /// Keep `pose` as the one body `id` is at rest in ([`corpses_in`]).
 fn lay_down(ragdolls: &mut crate::ragdoll::Ragdolls, laid: &mut HashSet<u32>, id: u32, pose: Vec<Option<fnv_collide::Iso>>) {
     laid.insert(id);
+    // Even an identical pose can replace an interrupted fall or an authored
+    // pose that was still due to settle.
+    ragdolls.from_host.insert(id);
+    ragdolls.falling.remove(&id);
+    ragdolls.settle_from_stored.remove(&id);
+    ragdolls.designed.remove(&id);
     if ragdolls.rest.get(&id) == Some(&pose) {
         return;
     }
     let at = pose.iter().flatten().next().map(|i| i.translation).unwrap_or_default();
     info!("replication: the host's body {id:#010X} lies at rest at ({:.0}, {:.0}, {:.0}): laid down here in its pose", at[0], at[1], at[2]);
     ragdolls.rest.insert(id, pose);
-    ragdolls.falling.remove(&id);
 }
 
 fn pose_bone(i: &fnv_collide::Iso) -> PoseBone {
@@ -5103,6 +5131,19 @@ mod tests {
 
     const BODY: u32 = 0x0010_4C79;
 
+    #[test]
+    fn even_the_same_host_pose_ends_a_local_fall() {
+        let mut bodies = crate::ragdoll::Ragdolls::default();
+        let pose = vec![Some(fnv_collide::Iso::IDENTITY)];
+        bodies.rest.insert(BODY, pose.clone());
+        bodies.falling.insert(BODY);
+        bodies.settle_from_stored.insert(BODY);
+        bodies.designed.insert(BODY);
+        lay_down(&mut bodies, &mut HashSet::new(), BODY, pose.clone());
+        assert_eq!(bodies.lies_at(BODY, 1), Some(pose.as_slice()));
+        assert!(bodies.from_host.contains(&BODY) && !bodies.designed.contains(&BODY));
+    }
+
     /// A guest whose camera is at the world's origin and looks along -Z, and a body of `bones`
     /// ragdoll bodies `z` units along Z from it.
     fn guest_by_a_body(fell_here: bool, bones: usize, z: f32) -> (World, Entity) {
@@ -5135,14 +5176,19 @@ mod tests {
         w.resource::<crate::ragdoll::Ragdolls>().rest.contains_key(&BODY)
     }
 
+    fn tell_pose(w: &mut World, bones: Vec<Option<PoseBone>>) {
+        w.resource_mut::<Coop>().repl.poses_in.push((BODY, bones));
+    }
+
     #[test]
     fn leaving_forgets_waiting_rests_and_local_carries() {
         let (mut w, _) = guest_by_a_body(true, 0, -300.0);
-        w.resource_mut::<Coop>().repl.poses_in.push((BODY, Vec::new()));
+        w.resource_mut::<Coop>().repl.slow.entry(BODY).or_default().dead = true;
+        tell_pose(&mut w, Vec::new());
         assert!(!corpses_frame(&mut w, 0.1));
+        tell_pose(&mut w, Vec::new());
         let mut coop = w.resource_mut::<Coop>();
         assert!(coop.repl.rest_to_lay.contains_key(&BODY));
-        coop.repl.poses_in.push((BODY, Vec::new()));
         coop.repl.laid_here.insert(BODY);
         coop.repl.carried.insert(BODY);
         coop.stop_joining();
@@ -5154,16 +5200,46 @@ mod tests {
     #[test]
     fn a_new_stream_discards_both_incoming_and_waiting_rests() {
         let (mut w, body) = guest_by_a_body(true, 0, -300.0);
-        w.resource_mut::<Coop>().repl.poses_in.push((BODY, Vec::new()));
+        w.resource_mut::<Coop>().repl.slow.entry(BODY).or_default().dead = true;
+        tell_pose(&mut w, Vec::new());
         assert!(!corpses_frame(&mut w, 0.1));
-        w.resource_mut::<Coop>().repl.poses_in.push((BODY, Vec::new()));
+        tell_pose(&mut w, Vec::new());
         w.resource_mut::<Coop>().repl.restart_rests();
         w.entity_mut(body).insert(GlobalTransform::from_xyz(0.0, 0.0, 300.0));
         assert!(!corpses_frame(&mut w, 0.1));
         assert!(!corpses_frame(&mut w, UNSEEN_FOR + 0.1));
-        w.resource_mut::<Coop>().repl.poses_in.push((BODY, Vec::new()));
+        tell_pose(&mut w, Vec::new());
         assert!(!corpses_frame(&mut w, 0.1));
         assert!(corpses_frame(&mut w, UNSEEN_FOR + 0.1));
+    }
+
+    #[test]
+    fn a_first_corpse_pose_waits_for_looting_to_end() {
+        use nvf_play::menu::{model::{MenuModel, Mode}, ActiveMenu};
+        let (mut w, _) = guest_by_a_body(false, 0, -300.0);
+        w.resource_mut::<Coop>().repl.slow.entry(BODY).or_default().dead = true;
+        let mut menu = MenuModel::open_inventory(&mut gun_world().world).unwrap();
+        menu.mode = Mode::Container(FormId(BODY));
+        w.insert_resource(ActiveMenu(Some(menu)));
+        tell_pose(&mut w, vec![]);
+        assert!(!corpses_frame(&mut w, 0.1));
+        assert!(!corpses_frame(&mut w, 5.0));
+        w.remove_resource::<ActiveMenu>();
+        assert!(corpses_frame(&mut w, 0.1));
+    }
+
+    #[test]
+    fn a_pose_that_beats_the_drawn_actors_death_waits_for_the_fall() {
+        let (mut w, body) = guest_by_a_body(true, 0, -300.0);
+        w.resource_mut::<Coop>().repl.slow.entry(BODY).or_default().dead = true;
+        w.entity_mut(body).remove::<crate::ragdoll::Corpse>();
+        tell_pose(&mut w, vec![]);
+        assert!(!corpses_frame(&mut w, 0.1));
+        let mut corpse = crate::ragdoll::Corpse::with_bones(0);
+        corpse.fell_here = true;
+        w.entity_mut(body).insert(corpse);
+        assert!(!corpses_frame(&mut w, 1.0));
+        assert!(w.resource::<Coop>().repl.rest_to_lay[&BODY].waits);
     }
 
     /// The host's pose reaches a body in sight only once the camera has turned from it for a
@@ -5242,6 +5318,14 @@ mod tests {
         let (mut w, _) = setup();
         told(&mut w, 400.0);
         assert!(moved(&mut w), "never carried: moved out of view");
+
+        let (mut w, _) = setup();
+        told(&mut w, 400.0);
+        assert!(!corpses_frame(&mut w, 0.1));
+        told(&mut w, 500.0);
+        assert!(!corpses_frame(&mut w, UNSEEN_FOR + 0.1), "a different destination starts its own wait");
+        told(&mut w, 500.0);
+        assert!(corpses_frame(&mut w, UNSEEN_FOR + 0.1), "a resend keeps that wait");
 
         // Told before it is picked up.
         let (mut w, body) = setup();

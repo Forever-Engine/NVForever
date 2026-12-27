@@ -40,6 +40,9 @@ queue. A UI-only change needs no wire declaration. Keep actual dependencies
   feature its own bounded codec and guard. Check agreement on send, relay
   and receive. Unknown or unselected lanes have no effect. Voice revision 1
   carries the existing voice body and defaults to silence.
+  Story wait (6240, revision 1) carries the host's NPC (u32) and one guest ID
+  byte per far player, at most five. An empty body clears the offer. Without
+  agreement the scene is unchanged and no teleport is offered.
 * **Required.** Use for any change that must agree across the lobby, including
   authoritative item transfers or incompatible reliable records. Both builds
   must declare the same required ID and revision. This permits independent PRs
@@ -60,6 +63,17 @@ consents to any valid subset by sending Hello and validates the selection
 before accepting gameplay. A lost Welcome is retried via Hello. A mismatch
 uses kind 41, refusal proof and u32 reason (zero for core, otherwise feature
 ID), without allocating a slot. Full and banned remain separate outcomes.
+
+Required feature 7452 revision 1 keeps family 256 and the Hello layout.
+After admission and feature selection, a password-protected host sends
+PasswordRequest (kind 43, u64 refusal proof) before assigning or reusing a
+slot. The guest verifies the host and sends PasswordReply (kind 44, the Hello
+body followed by a u64 password proof keyed by the guest token). The host
+checks admission and the offer again, so it stores no pending join. A wrong
+or empty password gets WrongPassword (kind 42, u64 refusal proof). The guest
+verifies that refusal and stops joining. Lost packets retry via Hello.
+Only the split-screen player authenticated by the local admission secret
+skips this exchange. Network joins from loopback still need the password.
 
 ## What it does
 

@@ -273,6 +273,7 @@ fn show_knockouts(
                         p.world.remove_ragdoll(r.0);
                     }
                     ragdolls.rest.remove(&r.0);
+                    ragdolls.from_host.remove(&r.0);
                     commands.entity(e).remove::<Corpse>();
                 }
                 let side = usize::from(ko.face_up == Some(false));
