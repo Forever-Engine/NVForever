@@ -17,7 +17,7 @@ use crate::update::{self, Msg, Phase};
 mod compat;
 mod mods_warning;
 mod parts;
-mod pictures;
+pub(crate) mod pictures;
 pub(crate) mod scan;
 mod themes;
 pub use parts::default_icon;
@@ -366,6 +366,17 @@ pub struct App {
     script_scan_info: Option<(usize, std::time::Instant)>,
     /// Running background mod folder scan (initial load or Refresh) with live progress.
     mod_scan: Option<ModScanJob>,
+    /// True only when `load_mods` saw `ErrorKind::NotFound` for `plugins.txt` (never true on
+    /// permission/UTF-8 read errors, so an existing unreadable `plugins.txt` is never overwritten).
+    plugins_file_missing: bool,
+    /// True when reading `plugins.txt` failed with a non-`NotFound` error (e.g. invalid UTF-8
+    /// or permission error). Persists independently of `self.mods` (even after profile load) so
+    /// automatic sync/remember_lists never overwrites an existing unreadable `plugins.txt`.
+    plugins_file_read_error: bool,
+    /// Monotonic counter bumped on every mod-row or on-disk mod-folder mutation (install,
+    /// same-name replacement, delete/recycle, rename, toggle, reorder, profile load) so an
+    /// in-flight background scan started earlier cannot apply stale results or resurrect rows.
+    mod_mutation_gen: u64,
     /// What each mod folder holds: data, game-root or both (`modlist::folder_type`), or
     /// `linked` when the folder in `mods` is a link to where it really sits.
     folder_types: HashMap<String, &'static str>,
@@ -632,8 +643,10 @@ pub struct App {
     /// settled and closes (`NVF_LAUNCHER_PAGE`: home, settings, mods, game, coop, benchmark, intro,
     /// nightly-pick).
     shot: Option<(PathBuf, u32)>,
-    /// Frames the shot waited for a background picture.
+    /// Frames the shot waited for a background picture or code-mod sources/pictures.
     shot_wait: u32,
+    /// When the shot first started waiting on background pictures or code-mod loading.
+    shot_started: Option<std::time::Instant>,
     /// The first-launch introduction while it is open (src/intro.rs, #6624).
     intro: Option<intro::Tour>,
 }
@@ -727,6 +740,8 @@ struct ModScanJob {
     progress: Arc<scan::ScanProgress>,
     show_summary: bool,
     started: std::time::Instant,
+    started_gen: u64,
+    started_rows_key: u64,
 }
 
 /// What the mod list's filter shows, in `mod_filter`'s order.
@@ -1146,6 +1161,9 @@ impl App {
             script_scan_rx: None,
             script_scan_info: None,
             mod_scan: None,
+            plugins_file_missing: false,
+            plugins_file_read_error: false,
+            mod_mutation_gen: 0,
             folder_types: HashMap::new(),
             mod_notes: HashMap::new(),
             mod_sources: HashMap::new(),
@@ -1288,6 +1306,7 @@ impl App {
             bench_uploads: HashMap::new(),
             shot: std::env::var_os("NVF_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0)),
             shot_wait: 0,
+            shot_started: None,
             intro: None,
         };
         app.page = match std::env::var("NVF_LAUNCHER_PAGE").as_deref() {
@@ -1759,6 +1778,15 @@ impl App {
             if self.mod_rows.is_empty() && self.data_plugins.is_empty() {
                 self.master_checks_from_disk();
             } else {
+                if self.mod_scan.is_some() {
+                    // Force an authoritative fresh master check against current disk files
+                    // when a background scan/rescan is in flight so Play never reuses stale
+                    // cached headers for a plugin replaced in place.
+                    self.data_plugins = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
+                    self.master_cache.clear();
+                    self.master_files_key = None;
+                    self.master_key = None;
+                }
                 self.ensure_master_checks();
             }
             if crate::modlist::plugins_left_out(&self.master_checks) > 0 {
@@ -2361,14 +2389,21 @@ impl App {
         let loading = self.pictures.loading();
         let sources = self.page == Page::CodeMods && self.code_mods.loading();
         let Some((path, frames)) = &mut self.shot else { return };
-        // A background picture must be drawn before the shot; one that never loads fails it.
-        if loading {
+        // A background picture or code-mod source/picture must settle before the shot; one that
+        // never loads fails it once both the frame cap and wall-clock deadline have elapsed.
+        if loading || sources {
+            let started = *self.shot_started.get_or_insert_with(std::time::Instant::now);
             self.shot_wait += 1;
-            if self.shot_wait > 1200 {
-                eprintln!("launcher: screenshot {}: the background picture did not load", path.display());
+            if self.shot_wait > 1200 && started.elapsed() > std::time::Duration::from_secs(45) {
+                let reason = if loading {
+                    "the background picture did not load"
+                } else {
+                    "the code-mod sources or pictures did not load"
+                };
+                eprintln!("launcher: screenshot {}: {reason}", path.display());
                 std::process::exit(3);
             }
-        } else if self.news_rx.is_none() && !sources {
+        } else if self.news_rx.is_none() {
             *frames += 1;
         }
         if *frames == 20 {
@@ -2785,11 +2820,13 @@ pub(crate) fn mod_file_keys(folder: &Path) -> Vec<String> {
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
-            let path = entry.path();
-            if path.is_symlink() {
+            // The type comes with the listing: one question to the disk per entry, not two.
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() {
                 continue;
             }
-            if path.is_dir() {
+            let path = entry.path();
+            if kind.is_dir() {
                 stack.push(path);
                 continue;
             }
@@ -4365,7 +4402,14 @@ impl App {
         self.mod_drag = None;
         let Some(home) = self.home.clone() else { return };
         self.compat_catalog = compat::CompatCatalog::load_optional(Some(&home.root));
-        self.mods = std::fs::read_to_string(home.plugins_file()).ok().map(|t| plugins::PluginList::parse(&t));
+        let (mods, missing, read_error, err_msg) =
+            load_plugins_file_state(&home.plugins_file(), self.game().is_some(), self.plugins_file_read_error);
+        self.mods = mods;
+        self.plugins_file_missing = missing;
+        self.plugins_file_read_error = read_error;
+        if let Some(msg) = err_msg {
+            self.message = Some((msg, true));
+        }
         self.mod_rows = load_mod_rows(&home);
         let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
         self.mod_selected.retain_known(&known);
@@ -4379,9 +4423,18 @@ impl App {
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
         self.saved_lists = self.lists_text();
-        // Run the recursive mod-folder scan on a background thread with a live progress bar so
-        // large modlists (300–1,800+ mods) open immediately without freezing the UI thread.
-        self.start_mod_scan(false);
+    }
+
+    fn bump_mod_mutation(&mut self) {
+        self.mod_mutation_gen = self.mod_mutation_gen.wrapping_add(1);
+    }
+
+    fn scan_is_obsolete(&self, started_gen: u64, started_rows_key: u64) -> bool {
+        scan_result_is_obsolete(started_gen, self.mod_mutation_gen, started_rows_key, &self.mod_rows)
+    }
+
+    fn can_auto_sync_plugins_file(&self, added: usize) -> bool {
+        allow_auto_sync_plugins_file(self.plugins_file_read_error, self.plugins_file_missing, added)
     }
 
     fn start_mod_scan(&mut self, show_summary: bool) {
@@ -4391,6 +4444,8 @@ impl App {
         self.auto_wanted = false;
         let names = self.scan_names();
         let rows = self.mod_rows.clone();
+        let started_gen = self.mod_mutation_gen;
+        let started_rows_key = scan::mod_rows_key(&rows);
         let game = self.game();
         let progress = Arc::new(scan::ScanProgress::default());
         progress.total.store(names.len(), Ordering::Relaxed);
@@ -4406,6 +4461,8 @@ impl App {
             progress,
             show_summary,
             started: std::time::Instant::now(),
+            started_gen,
+            started_rows_key,
         });
     }
 
@@ -4416,7 +4473,16 @@ impl App {
         match job.rx.try_recv() {
             Ok(mut scanned) => {
                 let show_summary = job.show_summary;
+                let started_gen = job.started_gen;
+                let started_rows_key = job.started_rows_key;
                 self.mod_scan = None;
+                // Reject obsolete scan results BEFORE mutating `mod_rows`, plugins, or caches if
+                // rows were deleted, added, reordered, toggled, or replaced mid-scan (prevents
+                // stale folder snapshots from resurrecting deleted rows).
+                if self.scan_is_obsolete(started_gen, started_rows_key) {
+                    self.start_mod_scan(show_summary);
+                    return;
+                }
                 let present = scanned.present.take();
                 let before = self.mod_rows.len();
                 let profile_gone = if show_summary { self.refresh_profile_list() } else { None };
@@ -4424,11 +4490,26 @@ impl App {
                     if let Some(home) = self.home.clone() {
                         let first = !home.root.join("mod-order.txt").is_file();
                         scan::add_found_rows(&mut self.mod_rows, &scanned.found, first);
+                        if self.mods.is_none() && self.plugins_file_missing && !self.plugins_file_read_error && self.game().is_some() {
+                            self.mods = Some(plugins::PluginList::default());
+                        }
                     }
                     self.apply_scan(scanned);
-                    self.adopt_present(present);
+                    let added = self.adopt_present(present);
                     self.keep_data_plugins();
                     self.drop_inactive_mod_plugins();
+                    // Sync plugins.txt ONLY when no read error is active (`!plugins_file_read_error`)
+                    // and either the fresh home lacked plugins.txt (`NotFound`) or new plugins were added.
+                    if let (Some(home), Some(list)) = (self.home.clone(), self.mods.as_ref()) {
+                        let path = home.plugins_file();
+                        if self.can_auto_sync_plugins_file(added) && guard_write(&path, self.game().as_ref()).is_ok() {
+                            let _ = std::fs::create_dir_all(&home.root);
+                            match write_whole(&path, list.to_text().as_bytes()) {
+                                Ok(()) => self.plugins_file_missing = false,
+                                Err(e) => self.message = Some((e.to_string(), true)),
+                            }
+                        }
+                    }
                     if !show_summary {
                         self.saved_lists = self.lists_text();
                     }
@@ -4477,6 +4558,7 @@ impl App {
     }
 
     fn enter_mods(&mut self) {
+        let started = std::time::Instant::now();
         self.warning.enter(self.open_dialogs());
         self.load_mods();
         let gone = self.refresh_profile_list();
@@ -4488,6 +4570,15 @@ impl App {
             self.profile_restored = true;
             self.restore_remembered_profile();
         }
+        if self.mod_scan.is_none() {
+            self.start_mod_scan(false);
+        }
+        // Entering Mods already launched an authoritative full scan above; consume the
+        // page-entry transition immediately so `auto_refresh()` does not queue a second full
+        // scan even when the initial scan finishes before the next frame.
+        self.was_mods = true;
+        self.auto_wanted = false;
+        self.log_mod(&format!("Mods page opened in {} ms", started.elapsed().as_millis()));
     }
 
     fn page_unsaved(&self) -> bool {
@@ -4498,7 +4589,7 @@ impl App {
     /// The home's `plugins.txt` and `mod-order.txt` are the default. An open profile is updated
     /// too, and still overrides that default the next time it is opened.
     fn remember_lists(&mut self) {
-        if !self.page_unsaved() || self.mods.is_none() {
+        if !self.page_unsaved() || self.mods.is_none() || self.plugins_file_read_error {
             return;
         }
         if let Err(e) = self.save_mods() {
@@ -4885,9 +4976,21 @@ impl App {
         let mods = home.mods();
         let files = master_sources(Some(&mods), &rows, &data);
         let masters: HashMap<String, plugins::Masters> = files.iter().map(|(key, path)| (key.clone(), plugins::read_masters(path))).collect();
-        if self.mods.is_none() {
-            let text = std::fs::read_to_string(home.plugins_file()).unwrap_or_default();
-            self.mods = Some(plugins::PluginList::parse(&text));
+        if self.mods.is_none() && !self.plugins_file_read_error {
+            match std::fs::read_to_string(home.plugins_file()) {
+                Ok(text) => {
+                    self.plugins_file_missing = false;
+                    self.mods = Some(plugins::PluginList::parse(&text));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.plugins_file_missing = true;
+                    self.mods = Some(plugins::PluginList::default());
+                }
+                Err(e) => {
+                    self.plugins_file_read_error = true;
+                    self.message = Some((format!("{}: {e}", home.plugins_file().display()), true));
+                }
+            }
         }
         let order: Vec<(String, bool)> = self.mods.iter().flat_map(|l| l.entries.iter()).map(|e| (e.name.clone(), e.active)).collect();
         let present: HashSet<String> = files.into_keys().collect();
@@ -4897,11 +5000,6 @@ impl App {
     }
 
     fn ensure_master_checks(&mut self) {
-        // While the initial/refresh background scan is running, masters are being read off the
-        // UI thread; skip synchronous folder walks & ESM header reads so the UI never freezes.
-        if self.mod_scan.is_some() {
-            return;
-        }
         let key = self.master_fingerprint();
         if self.master_key == Some(key) {
             return;
@@ -6437,6 +6535,7 @@ impl App {
                 if next != prior {
                     self.drag_undo = Some(prior);
                     self.mod_rows = next;
+                    self.bump_mod_mutation();
                     self.mods_dirty = true;
                     self.recompute_clashes();
                 }
@@ -6449,7 +6548,10 @@ impl App {
 
     fn plugin_column(&mut self, ui: &mut egui::Ui) {
         self.backup_row(ui);
-        self.ensure_master_checks();
+        // While a background folder scan is running, masters are being read off the UI thread.
+        if self.mod_scan.is_none() {
+            self.ensure_master_checks();
+        }
         let folders = self.plugin_folders.clone();
         let checks = self.master_checks.clone();
         let left_out = crate::modlist::plugins_left_out(&checks);
@@ -6546,10 +6648,10 @@ impl App {
         let fixed = is_base.iter().take_while(|b| **b).count();
         let mut moved: Option<(usize, usize)> = None;
         let mut menu: Option<PluginAct> = None;
+        let mut toggled = false;
         egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
             let mut rects = Vec::with_capacity(n);
             let mut last_esm = false;
-            let mut toggled = false;
             for &i in &view {
                 let e = &mut list.entries[i];
                 if !find.is_empty() && !e.name.to_ascii_lowercase().contains(&find) {
@@ -6779,6 +6881,9 @@ impl App {
             list.entries.insert(to, e);
             self.mods_dirty = true;
         }
+        if toggled {
+            self.bump_mod_mutation();
+        }
         if let Some(origin) = open_at {
             self.open_origin(&origin);
         }
@@ -6980,9 +7085,21 @@ impl App {
                 found.push((plugin, row.on));
             }
         }
-        if self.mods.is_none() {
-            let text = std::fs::read_to_string(home.plugins_file()).unwrap_or_default();
-            self.mods = Some(plugins::PluginList::parse(&text));
+        if self.mods.is_none() && !self.plugins_file_read_error {
+            match std::fs::read_to_string(home.plugins_file()) {
+                Ok(text) => {
+                    self.plugins_file_missing = false;
+                    self.mods = Some(plugins::PluginList::parse(&text));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.plugins_file_missing = true;
+                    self.mods = Some(plugins::PluginList::default());
+                }
+                Err(e) => {
+                    self.plugins_file_read_error = true;
+                    self.message = Some((format!("{}: {e}", home.plugins_file().display()), true));
+                }
+            }
         }
         if let Some(list) = &mut self.mods {
             let names: Vec<String> = found.iter().map(|(n, _)| n.clone()).collect();
@@ -7010,6 +7127,7 @@ impl App {
                 if !self.mod_rows.iter().any(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) {
                     self.mod_rows.push(ModRow::module(name.clone(), true));
                 }
+                self.bump_mod_mutation();
                 self.adopt_new_plugins();
                 self.message = Some((format!("Added {name}. Its plugins are in the list. Save to keep that."), false));
             }
@@ -7617,6 +7735,7 @@ impl App {
         }
         let folder = row.name.clone();
         self.mod_rows[index].on = on;
+        self.bump_mod_mutation();
         let keys: HashSet<String> = self.plugin_home.iter().filter(|(_, owned)| *owned == &folder).map(|(key, _)| key.clone()).collect();
         // A plugin already in the game Data folder stays on when this folder is turned off.
         let in_data: HashSet<String> = self.game().map(|g| keys.iter().filter(|name| g.data_file(name).is_some()).cloned().collect()).unwrap_or_default();
@@ -7903,6 +8022,7 @@ impl App {
         }
         self.drag_undo = Some(prior);
         self.mod_rows = next;
+        self.bump_mod_mutation();
         self.mod_drag = None;
         self.mods_dirty = true;
         self.recompute_clashes();
@@ -8039,6 +8159,7 @@ impl App {
                 let not_rewritten = self.rename_in_saved_lists(&home, &from, &to);
                 self.forget_mod_plugins(&from);
                 self.mod_rows[index].name = to.clone();
+                self.bump_mod_mutation();
                 self.mod_selected.rename(&from, &to);
                 if self.plugin_only_folder.as_deref() == Some(from.as_str()) {
                     self.plugin_only_folder = Some(to.clone());
@@ -8118,6 +8239,7 @@ impl App {
         if row.separator {
             let name = row.name.clone();
             self.mod_rows.remove(index);
+            self.bump_mod_mutation();
             self.mod_selected.remove(&name);
             self.mod_recycle = None;
             self.mods_dirty = true;
@@ -8134,6 +8256,7 @@ impl App {
             }
             self.forget_mod_plugins(&name);
             self.mod_rows.remove(index);
+            self.bump_mod_mutation();
             self.mod_selected.remove(&name);
             self.mod_recycle = None;
             self.mod_rename = None;
@@ -8164,6 +8287,7 @@ impl App {
                 if self.mod_rows.get(index).is_some_and(|r| r.name == name) {
                     self.mod_rows.remove(index);
                 }
+                self.bump_mod_mutation();
                 if self.plugin_only_folder.as_deref() == Some(name.as_str()) {
                     self.plugin_only_folder = None;
                 }
@@ -8674,8 +8798,9 @@ impl App {
             self.mods = Some(plugins::PluginList { entries });
         }
         self.mods_dirty = true;
-        self.refresh_plugin_notes();
+        self.bump_mod_mutation();
         self.recompute_clashes();
+        self.start_mod_scan(false);
         self.profile_note = std::fs::read_to_string(dir.join("note.txt")).unwrap_or_default();
         self.profile_archives = std::fs::read_to_string(dir.join("archives.txt")).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         self.saved_lists = self.lists_text();
@@ -8689,7 +8814,12 @@ impl App {
     fn find_mod_dir(profile_dir: &Path, name: &str, home_mods: Option<&Path>) -> Option<PathBuf> {
         let mut found = Vec::new();
         if let Some(mods) = home_mods {
-            found.push(mods.join(name));
+            // The first place looked at, before the folder is listed for the others: a long
+            // profile asks this for every row, and almost every mod is right here.
+            let direct = mods.join(name);
+            if direct.is_dir() {
+                return Some(direct);
+            }
             if let Ok(rd) = std::fs::read_dir(mods) {
                 // A dot folder is never a mod or a group of mods (the install staging folder).
                 for entry in rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')) {
@@ -8914,6 +9044,7 @@ impl App {
         if let Some(index) = self.separator_edit {
             if self.mod_rows.get(index).is_some_and(|r| r.separator) {
                 self.mod_rows[index].name = name;
+                self.bump_mod_mutation();
                 self.mods_dirty = true;
             }
             self.separator_edit = None;
@@ -8924,6 +9055,7 @@ impl App {
         let at = if self.separator_above { after } else { after.saturating_add(1) };
         let at = at.min(self.mod_rows.len());
         self.mod_rows.insert(at, ModRow { name, on: false, separator: true, locked: false, colour: None, collapsed: false });
+        self.bump_mod_mutation();
         self.mods_dirty = true;
         self.separator_at = None;
         self.separator_name.clear();
@@ -8932,6 +9064,7 @@ impl App {
     fn undo_last_drag(&mut self) {
         if let Some(rows) = self.drag_undo.take() {
             self.mod_rows = rows;
+            self.bump_mod_mutation();
             self.mods_dirty = true;
             self.recompute_clashes();
         }
@@ -9086,6 +9219,7 @@ impl App {
         };
         let label = name.clone();
         let step = InstallStep::Place { from: PlaceFrom::Quick, source };
+        self.bump_mod_mutation();
         self.spawn_install(label, step, move || {
             let placed = crate::fomod::replace_tree(&mods, &name, &from, &recycle);
             InstallDone::Placed(placed, crate::fomod::discard_checked(&temp).err())
@@ -9104,6 +9238,7 @@ impl App {
         };
         let label = plan.name.clone();
         let step = InstallStep::Place { from: PlaceFrom::Quick, source };
+        self.bump_mod_mutation();
         self.spawn_install(label, step, move || {
             let placed = crate::fomod::replace_plan(&mods, &plan, &recycle);
             InstallDone::Placed(placed, crate::fomod::discard_checked(&plan.temp).err())
@@ -9398,6 +9533,7 @@ impl App {
                 let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
                 let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
+                self.bump_mod_mutation();
                 self.overwrite_list = None;
                 self.adopt_new_plugins();
                 self.log_mod(&format!("installed {name} from overwrite"));
@@ -9888,6 +10024,8 @@ impl App {
         let body = list.to_text();
         guard_write(&path, self.game().as_ref()).map_err(|e| e.to_string())?;
         write_whole(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+        self.plugins_file_missing = false;
+        self.plugins_file_read_error = false;
         self.write_mod_order()
     }
 
@@ -12284,6 +12422,40 @@ fn nav_pages() -> Vec<(Page, &'static str)> {
     ]
 }
 
+/// Reads `plugins.txt` distinguishing `ErrorKind::NotFound` (fresh home) from unreadable /
+/// invalid UTF-8 errors so automatic sync never overwrites an existing unreadable file.
+/// A previously recorded `prev_read_error` stays active across `ErrorKind::NotFound` and
+/// clears only when `plugins.txt` is later read successfully (or explicitly saved via `save_mods`).
+fn load_plugins_file_state(
+    path: &Path,
+    has_game: bool,
+    prev_read_error: bool,
+) -> (Option<plugins::PluginList>, bool, bool, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(t) => (Some(plugins::PluginList::parse(&t)), false, false, None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if prev_read_error {
+                (None, false, true, None)
+            } else {
+                (has_game.then(plugins::PluginList::default), true, false, None)
+            }
+        }
+        Err(e) => (None, false, true, Some(format!("{}: {e}", path.display()))),
+    }
+}
+
+fn allow_auto_sync_plugins_file(read_error: bool, file_missing: bool, added: usize) -> bool {
+    !read_error && (file_missing || added > 0)
+}
+
+fn scan_result_is_obsolete(started_gen: u64, current_gen: u64, started_rows_key: u64, current_rows: &[ModRow]) -> bool {
+    started_gen != current_gen || started_rows_key != scan::mod_rows_key(current_rows)
+}
+
+pub(super) fn should_queue_mods_entry_refresh(on_mods: bool, was_mods: bool, mod_scan_active: bool) -> bool {
+    on_mods && !was_mods && !mod_scan_active
+}
+
 #[cfg(test)]
 mod codemods_gate_tests {
     use super::*;
@@ -12294,5 +12466,97 @@ mod codemods_gate_tests {
         assert!(nav.contains(&(Page::CodeMods, "CODE MODS")), "no environment switch hides it (#8194)");
         let at = |p: Page| nav.iter().position(|(page, _)| *page == p).unwrap();
         assert_eq!(at(Page::CodeMods), at(Page::Mods) + 1, "CODE MODS follows MODS");
+    }
+
+    #[test]
+    fn unreadable_plugins_txt_blocks_auto_sync_even_after_profile_load() {
+        let dir = std::env::temp_dir().join(format!("nvf-plugins-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("plugins.txt");
+        let raw = [0xFFu8, 0xFE, 0x00, 0x80];
+        std::fs::write(&bad, raw).unwrap();
+
+        let (mods, missing, read_error, err_msg) = load_plugins_file_state(&bad, true, false);
+        assert!(mods.is_none());
+        assert!(!missing);
+        assert!(read_error);
+        assert!(err_msg.is_some());
+        // Even if a remembered profile subsequently populates `self.mods` and `added > 0`,
+        // `read_error` stays true and prohibits automatic `write_whole` synchronization.
+        assert!(!allow_auto_sync_plugins_file(read_error, missing, 5));
+        assert_eq!(std::fs::read(&bad).unwrap(), raw);
+
+        // Contrast: genuine `ErrorKind::NotFound` on a fresh home allows initial sync.
+        let fresh = dir.join("missing_plugins.txt");
+        let (fresh_mods, fresh_missing, fresh_err, fresh_msg) = load_plugins_file_state(&fresh, true, false);
+        assert!(fresh_mods.is_some());
+        assert!(fresh_missing);
+        assert!(!fresh_err);
+        assert!(fresh_msg.is_none());
+        assert!(allow_auto_sync_plugins_file(fresh_err, fresh_missing, 0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_plugins_txt_stays_protected_across_transient_not_found() {
+        let dir = std::env::temp_dir().join(format!("nvf-plugins-transient-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plugins.txt");
+        let raw = [0xFFu8, 0xFE, 0x00, 0x80];
+        std::fs::write(&path, raw).unwrap();
+
+        // 1. Initial unreadable read sets read_error = true.
+        let (mods, missing, read_error, _) = load_plugins_file_state(&path, true, false);
+        assert!(mods.is_none());
+        assert!(!missing);
+        assert!(read_error);
+
+        // 2. File temporarily vanishes (`NotFound`): prior read_error must NOT clear.
+        std::fs::remove_file(&path).unwrap();
+        let (mods2, missing2, read_error2, _) = load_plugins_file_state(&path, true, read_error);
+        assert!(mods2.is_none());
+        assert!(!missing2);
+        assert!(read_error2);
+
+        // 3. Unreadable file returns before scan completion: auto-sync remains blocked.
+        std::fs::write(&path, raw).unwrap();
+        assert!(!allow_auto_sync_plugins_file(read_error2, missing2, 5));
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+
+        // 4. Only a subsequent successful read clears read_error.
+        std::fs::write(&path, "FalloutNV.esm\n").unwrap();
+        let (mods3, missing3, read_error3, err3) = load_plugins_file_state(&path, true, read_error2);
+        assert!(mods3.is_some());
+        assert!(!missing3);
+        assert!(!read_error3);
+        assert!(err3.is_none());
+        assert!(allow_auto_sync_plugins_file(read_error3, missing3, 1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_name_replacement_invalidates_in_flight_scan_despite_identical_rows() {
+        let rows = vec![ModRow::module("ModA", true), ModRow::module("ModB", true)];
+        let started_gen = 4u64;
+        let started_key = scan::mod_rows_key(&rows);
+        assert!(!scan_result_is_obsolete(started_gen, started_gen, started_key, &rows));
+        // Same-name replacement bumps `mod_mutation_gen` while `rows` keeps the exact same names/ticks.
+        let after_replace_gen = started_gen.wrapping_add(1);
+        assert!(scan_result_is_obsolete(started_gen, after_replace_gen, started_key, &rows));
+    }
+
+    #[test]
+    fn enter_mods_consumes_entry_refresh_even_when_initial_scan_finishes_early() {
+        // `enter_mods` sets `was_mods = true` when launching its full scan; even if `poll_mod_scan`
+        // completes and clears `mod_scan` (`mod_scan_active = false`) before `auto_refresh` runs,
+        // `auto_refresh` must not queue a duplicate second full scan.
+        assert!(!should_queue_mods_entry_refresh(true, true, false));
+        // Leaving Mods resets `was_mods = false`; re-entering without an active full scan still refreshes.
+        assert!(should_queue_mods_entry_refresh(true, false, false));
+        assert!(!should_queue_mods_entry_refresh(true, false, true));
     }
 }

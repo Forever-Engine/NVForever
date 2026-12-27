@@ -437,15 +437,15 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
-- **A package's end idle that ends in a held pose plays out before the next walk (#9506): an
-  exception to your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as
-  it has somewhere to go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end
-  idles of 15 s or less only: one whose clip ends in a held pose plays to it and holds it up
-  to 15 s [design]. Combat, a hit, a talk, a script's move or Disable still end it. Without
-  it, Dad stands up again before he dies. **Waiting, not built:** that the end idle of any
-  Must Complete package plays through once [documented: GECK wiki]. The original does so
-  before the actor's own next package, not before one a script adds [observed, 2026-12-27].
-  It reaches many more NPCs and Dad does not need it ([idles §15.1](spec-notes/idles.md)).
+- **A package's end idle can hold an NPC back from its next walk (#9506): two exceptions to
+  your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as it has
+  somewhere to go. (1) The end idle of a Must Complete package plays to its end first, as in
+  the original [observed: p87a_package_end_idle_then_walk_9506,
+  p87c_next_package_during_the_end_idle_9506]; few packages have both. (2) An end idle of 15 s
+  or less whose clip ends in a held pose plays to it and holds it up to 15 s [design], or Dad
+  at Project Purity stands up again before he dies. A package a script adds meanwhile cuts
+  both at once [observed: the same jobs]; combat, a hit, a talk, a script's move or Disable
+  end them too [design]. ([idles §15.1](spec-notes/idles.md))
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
@@ -1187,8 +1187,8 @@ the bullet and note the ruling in the spec it links to.
 - **An actor whose direct way is cut walks any distance round (#9535).** [design, #9535] In
   Tale of Two Wastelands a quest actor set out on 208,000 units for a place 10,800 away.
   That case is settled: the walk was the wrong one, taken because parked vertibirds cut the
-  ground of the right one by their rotor tips; they now cut by a box round what is solid
-  ([navmesh.md §4c](spec-notes/navmesh.md)). Nothing refuses a walk like it today;
+  ground of the right one by their rotor tips; they now cut by their solid parts that stand on
+  the ground ([navmesh.md §4c](spec-notes/navmesh.md)). Nothing refuses a walk like it today;
   the log names what cuts the direct way. *Rule otherwise
   on:* where an obstacle that comes and goes, or a closed door, cuts a direct way at most a
   quarter as long, the actor goes up to it and waits there until it opens, then goes on. Its
