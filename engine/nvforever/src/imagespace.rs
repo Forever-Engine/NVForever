@@ -1230,6 +1230,19 @@ fn readable_scene_depth(mut cams: Query<&mut Camera3d, With<ImageSpaceGrade>>) {
     }
 }
 
+/// The log line of what the depth of field reads (#10228), said when it changes.
+fn dof_reads_text(picture: Extent3d, depth: Extent3d, samples: u32, render: Option<UVec2>, main: bool) -> String {
+    format!(
+        "depth of field reads: picture {}x{}, {} depth {}x{} with {samples} samples a pixel, {}",
+        picture.width,
+        picture.height,
+        if main { "main" } else { "prepass" },
+        depth.width,
+        depth.height,
+        render.map_or("not upscaled".to_string(), |r| format!("upscaled from {}x{}", r.x, r.y))
+    )
+}
+
 /// Smear the picture by its motion while a motion blur is on, draw photo mode's lens blur
 /// while its Blur is up, then blur it across and down while a modifier blurs or a depth of
 /// field is on (a view without a depth prepass is not blurred).
@@ -1243,6 +1256,7 @@ pub(crate) fn blur_pass(
     device: Res<RenderDevice>,
     mut depth_shown: Local<Option<bool>>,
     mut expansion_shown: Local<bool>,
+    mut sizes_shown: Local<String>,
     mut ctx: RenderContext,
 ) {
     let (target, index, grade, ids, prepass, main_depth, upscaled) = view.into_inner();
@@ -1283,6 +1297,14 @@ pub(crate) fn blur_pass(
         (None, _) => main_depth.map(|d| &**d),
     };
     let Some(depth) = main_depth.or_else(|| prepass.depth_only_view().map(|d| &**d)) else { return };
+    // What a report of lines in the blur needs (#10228): the sizes, the samples and which depth.
+    if grade.dof.x != 0.0 {
+        let text = dof_reads_text(target.main_texture().size(), depth.texture().size(), depth.texture().sample_count(), upscaled.map(|p| p.render_size), main_depth.is_some());
+        if text != *sizes_shown {
+            info!("{text}");
+            *sizes_shown = text;
+        }
+    }
     let wanted = [smear, bokeh, bokeh, bokeh, blur, blur];
     let mut passes = Vec::with_capacity(wanted.len());
     for (id, on) in ids.0.iter().zip(wanted) {
