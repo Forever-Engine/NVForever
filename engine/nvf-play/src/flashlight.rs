@@ -12,15 +12,15 @@
 //!   the keyboard) only leaves it, or on the controller's classic screen returns
 //!   (`crate::vats_mode::read_keys`) [design, #2311: B is a controller's back button;
 //!   leaving and opening the Pip-Boy on its release was reported as a bug].
-//! - The light is not held by a script's `DisablePlayerControls` (the Pip-Boy flag holds
-//!   only the inventory, `menu::open_menus`) [design].
-//! - It switches on only while the player wears a Pip-Boy (an item in the Pip-Boy's body
-//!   slot, `crate::pipboy::wears_pipboy`); off it always switches ([`may_switch`], #8950)
-//!   [hypothesis: the light is the Pip-Boy's own (its `PipboyLightEffect` shape), so with
-//!   none worn, as at a new game before Doc Mitchell gives it, there is none; observer check
-//!   8950-pipboy-light-without-a-pipboy]. With none worn the hold switches nothing and
-//!   Menu Mode opens the inventory when let go, as with Toggle Light's own binding; a
-//!   script's `TogglePipBoyLight 1` is turned down the same way ([`script_light`]).
+//! - While a script's `DisablePlayerControls` holds the Pip-Boy group, as at a new game before
+//!   Doc Mitchell gives the Pip-Boy, the player's key does not switch the light on
+//!   ([`key_may_switch`], #8950); held, it does nothing (the inventory its release asks for
+//!   is held by the same lock, `menu::open_menus`). Whether a Pip-Boy is worn, or carried at
+//!   all, makes no difference [observed: p86a_pipboy_light_without_a_pipboy_8950,
+//!   p86b_pipboy_light_without_a_pipboy_8950]. Not measured, and left free of the lock
+//!   [hypothesis]: switching off a light that is on, and a script's `TogglePipBoyLight`
+//!   ([`script_light`]). The holds that are not a script's (a seamless crossing, a drink)
+//!   leave the light alone [design].
 //! - nvforever draws it (`flashlight.rs`): a spot light on the player's camera while
 //!   [`Flashlight::on`].
 //! - It is the Pip-Boy light of the scripts too: TogglePipBoyLight reads it and switches
@@ -69,11 +69,18 @@ impl Flashlight {
     }
 }
 
-/// Whether the light may be switched now: off always, on only while the player wears a
-/// Pip-Boy (#8950) [hypothesis, see the module's notes]. With no world loaded (`sim` none)
-/// nothing holds it.
-pub fn may_switch(on: bool, sim: Option<&crate::sim::SimState>) -> bool {
-    on || sim.is_none_or(crate::pipboy::wears_pipboy)
+/// Whether the player's key may switch the light: on only while no script holds the Pip-Boy
+/// controls (`locked`) [observed: p86a_pipboy_light_without_a_pipboy_8950,
+/// p86b_pipboy_light_without_a_pipboy_8950], off always [hypothesis: not measured, #8950].
+pub fn key_may_switch(on: bool, locked: bool) -> bool {
+    on || !locked
+}
+
+/// Whether a script holds the Pip-Boy controls now (not a crossing's or a drink's own hold,
+/// `seamless::fade::lock_holder`).
+fn script_holds_pipboy((locks, crossing, idle): &crate::seamless::fade::LockSources) -> bool {
+    use crate::seamless::fade::{lock_holder, LockHolder};
+    locks.as_ref().is_some_and(|l| l.pipboy) && matches!(lock_holder(crossing.as_deref(), idle.as_deref(), crate::control::group::PIPBOY), LockHolder::Script)
 }
 
 /// What the Menu Mode key asks for this frame.
@@ -158,17 +165,10 @@ impl Plugin for FlashlightPlugin {
 /// once a frame, after the scripts, the game is told whether it is on, and a script's on
 /// or off since then switches it (`fnv_game::Game::sync_pipboy_light`, which keeps the
 /// scripts' own timing). Detection, which counts the light, runs after this.
-///
-/// A script's on while the player wears no Pip-Boy is turned down ([`may_switch`]): the
-/// light stays off, and the scripts read it off again from the next frame.
-pub fn script_light(mut light: ResMut<Flashlight>, mut script: Option<ResMut<crate::script::ScriptState>>, sim: Option<Res<crate::sim::SimState>>) {
+pub fn script_light(mut light: ResMut<Flashlight>, mut script: Option<ResMut<crate::script::ScriptState>>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     if rt.game.sync_pipboy_light(light.on).is_some_and(|on| on != light.on) {
-        if may_switch(light.on, sim.as_deref()) {
-            light.toggle();
-        } else {
-            info!("flashlight: TogglePipBoyLight 1 turned down, the player wears no Pip-Boy");
-        }
+        light.toggle();
     }
 }
 
@@ -186,6 +186,7 @@ pub(crate) fn menu_key(
         Option<Res<crate::codemod_p3f::Phase3fBridge>>,
         Option<Res<crate::codemod_p3g::Phase3gBridge>>,
     ),
+    locks: crate::seamless::fade::LockSources,
 ) {
     // The player's Night Vision Toggle tweak: with a night-vision scope up, the light's
     // key switches its night vision instead [design: docs/design/tweaks.md].
@@ -200,8 +201,8 @@ pub(crate) fn menu_key(
     let playing = *state.get() == PlayState::Playing
         && !phase3f.is_some_and(|b| b.has_modal_open())
         && !phase3g.is_some_and(|b| b.is_devtools_open());
-    // The night-vision switch is the scope's, not the Pip-Boy light's: no Pip-Boy needed.
-    let may = nv.is_some() || may_switch(light.on, sim.as_deref());
+    // The night-vision switch is the scope's, not the Pip-Boy light's: the lock leaves it alone.
+    let may = nv.is_some() || key_may_switch(light.on, script_holds_pipboy(&locks));
     let light_on_hold = may && !input.bindings.split_moved(Control::ToggleLight);
     let threshold = hold_seconds(sim.as_ref().and_then(|s| s.world.setting_f32("fPlayerPipBoyLightTimer")));
     match hold.step_with_threshold(input.pressed(Control::MenuMode), input.just_pressed(Control::MenuMode), time.delta_secs(), playing, light_on_hold, threshold) {
@@ -217,7 +218,7 @@ pub(crate) fn menu_key(
         if may {
             toggle(&mut light);
         } else {
-            info!("flashlight: Toggle Light ignored, the player wears no Pip-Boy");
+            info!("flashlight: Toggle Light ignored, a script has disabled the player's controls (Pip-Boy)");
         }
     }
 }
@@ -301,48 +302,50 @@ mod tests {
         assert_eq!(h.step(false, false, 0.016, true), KeyOutcome::Nothing);
     }
 
-    /// A player carrying a Pip-Boy (an apparel item in its body slot), worn or not.
-    fn player_with_pipboy(worn: bool) -> crate::sim::SimState {
-        use fnv_sim::forms::{BaseData, ItemKind};
-        use fnv_sim::FormId;
-        let mut pipboy = crate::sim::test_world::item_base(0x107);
-        pipboy.sig = *b"ARMO";
-        if let BaseData::Item(item) = &mut pipboy.data {
-            (item.kind, item.slots) = (ItemKind::Armor, Some(1 << 6));
+    /// The app of [`menu_key`] with the script's Pip-Boy lock on or off and the light on or
+    /// off: Menu Mode held for `secs`, then let go. Gives the light after it and how many
+    /// times the inventory was asked for.
+    fn hold_in_app(locked: bool, on: bool, secs: f32) -> (bool, usize) {
+        use crate::control::ControlLocks;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_state::<PlayState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::bindings::Bindings>()
+            .init_resource::<MenuKeyHold>()
+            .insert_resource(Flashlight { on, toggles: 0 })
+            .insert_resource(ControlLocks { pipboy: locked, ..Default::default() })
+            .add_message::<OpenInventory>()
+            .add_systems(Update, menu_key);
+        app.world_mut().resource_mut::<NextState<PlayState>>().set(PlayState::Playing);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)));
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        for _ in 0..(secs / 0.05).round() as usize {
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
         }
-        let mut sim = crate::sim::test_world::sim(vec![pipboy], Vec::new());
-        sim.world.add_item(FormId::PLAYER_REF, FormId(0x107), 1).expect("the player carries it");
-        if worn {
-            sim.world.equip(FormId::PLAYER_REF, FormId(0x107)).expect("the player puts it on");
-        }
-        assert_eq!(crate::pipboy::wears_pipboy(&sim), worn);
-        sim
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+        app.update();
+        let asked = app.world().resource::<Messages<OpenInventory>>().len();
+        (app.world().resource::<Flashlight>().on, asked)
     }
 
-    /// #8950: before Doc Mitchell gives the Pip-Boy, holding Menu Mode lights nothing; the
-    /// hold is a plain press (the inventory on release, which the Pip-Boy lock holds at a new
-    /// game). Worn, the same hold lights it; a light already on goes off with none worn.
+    /// #8950: with the Pip-Boy controls held by a script, holding Menu Mode lights nothing;
+    /// with them free it does, with no Pip-Boy in the world at all.
     #[test]
-    fn no_pipboy_worn_no_light() {
-        let dt = 1.0 / 60.0;
-        let hold = |sim: &crate::sim::SimState, on: bool| {
-            let light_on_hold = may_switch(on, Some(sim));
-            let mut h = MenuKeyHold::default();
-            let mut out = vec![h.step_with(true, true, dt, true, light_on_hold)];
-            for _ in 0..(3.0 / dt) as usize {
-                out.push(h.step_with(true, false, dt, true, light_on_hold));
-            }
-            out.push(h.step_with(false, false, dt, true, light_on_hold));
-            out.retain(|o| *o != KeyOutcome::Nothing);
-            out
-        };
-        let carried = player_with_pipboy(false);
-        assert_eq!(hold(&carried, false), vec![KeyOutcome::OpenInventory], "carried, not worn: no light");
-        assert!(may_switch(true, Some(&carried)), "a light on goes off with no Pip-Boy worn");
-        assert_eq!(hold(&carried, true), vec![KeyOutcome::ToggleLight]);
-        let worn = player_with_pipboy(true);
-        assert_eq!(hold(&worn, false), vec![KeyOutcome::ToggleLight], "worn: the hold lights it");
-        assert!(may_switch(false, None), "no world: nothing holds it");
+    fn a_script_lock_keeps_the_key_from_lighting() {
+        assert_eq!(hold_in_app(false, false, 2.0), (true, 0), "free: the hold lights it and opens nothing");
+        assert!(!hold_in_app(true, false, 2.0).0, "locked: the hold lights nothing");
+        assert!(!hold_in_app(true, true, 2.0).0, "locked, already on: the hold still switches it off");
+        assert_eq!(hold_in_app(false, false, 0.3), (false, 1), "a tap opens the inventory");
+    }
+
+    #[test]
+    fn on_needs_the_lock_free_and_off_does_not() {
+        assert!(key_may_switch(false, false) && key_may_switch(true, false) && key_may_switch(true, true));
+        assert!(!key_may_switch(false, true));
     }
 
     #[test]
