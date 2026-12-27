@@ -174,7 +174,7 @@ impl PhysState {
             return false;
         }
         self.world.lift_ref(id, up);
-        bevy::log::info!("collision of dropped 0x{id:08X} started with its centre {:.1} under the terrain (terrain z {t:.1}): lifted {up:.1} units onto {onto}", t - c[2]);
+        __nvf_fast_log_info!("collision of dropped 0x{id:08X} started with its centre {:.1} under the terrain (terrain z {t:.1}): lifted {up:.1} units onto {onto}", t - c[2]);
         true
     }
 
@@ -210,7 +210,7 @@ impl PhysState {
     pub(super) fn note_created_sinking(&mut self, woke: Vec<(u32, f32, [f32; 3])>, awake: Vec<(u32, [f32; 3])>) {
         for (id, rested, pos) in woke {
             let touching = self.contacts_text(id);
-            bevy::log::debug!("dropped 0x{id:08X} woke after resting {rested:.2} s at ({:.1}, {:.1}, {:.2}): touching {touching}", pos[0], pos[1], pos[2]);
+            __nvf_fast_log_debug!("dropped 0x{id:08X} woke after resting {rested:.2} s at ({:.1}, {:.1}, {:.2}): touching {touching}", pos[0], pos[1], pos[2]);
         }
         let now = self.world.stepped_secs();
         for (id, linvel) in awake {
@@ -224,7 +224,7 @@ impl PhysState {
             let ground = self.ground_hits([c[0], c[1], t.max(c[2]) + GROUND_RAY_UP], GROUND_RAY_DOWN, Some(Key::Ref(id)));
             let touching = self.contacts_text(id);
             let speed = linvel.iter().map(|v| v * v).sum::<f32>().sqrt();
-            bevy::log::info!(
+            __nvf_fast_log_info!(
                 "dropped 0x{id:08X} sank: centre at ({:.1}, {:.1}, {:.1}), {depth:.1} under the terrain there (z {t:.1}), lowest point {low}, speed {speed:.0} units/s (vertical {:.0}), {since:.2} s after its collision was added, {rest}; ground there: {ground}; touching {touching}",
                 c[0],
                 c[1],

@@ -329,8 +329,8 @@ fn hand_over_join(coop: &mut Coop) {
     let own = coop.control.as_ref().and_then(nvf_coop::stack::Control::resume);
     let resume = resume_to_carry(own, welcomed, &code, coop.carried.as_ref());
     match &resume {
-        Some(r) => info!("co-op: a load restarts the game: the new run goes straight back to the host at {} (or joins {code} again)", r.host),
-        None => info!("co-op: a load restarts the game: the new run joins {code} again"),
+        Some(r) => __nvf_fast_log_info!("co-op: a load restarts the game: the new run goes straight back to the host at {} (or joins {code} again)", r.host),
+        None => __nvf_fast_log_info!("co-op: a load restarts the game: the new run joins {code} again"),
     }
     carry_join(&code, &coop.join_password);
     carry_resume(resume);
@@ -810,11 +810,11 @@ impl Plugin for CoopPlugin {
         let join = carried_join();
         let resume = carried_resume();
         if ended {
-            info!("co-op: the lobby ended in the run before: not hosting or joining");
+            __nvf_fast_log_info!("co-op: the lobby ended in the run before: not hosting or joining");
         } else if let Some(port) = c.host {
             coop.start_hosting(port, None);
         } else if let Some((port, again)) = connect::handed_over() {
-            info!("co-op: hosting the lobby on UDP port {port} again (a load restarted the game, or {} is set)", connect::HOST_ENV);
+            __nvf_fast_log_info!("co-op: hosting the lobby on UDP port {port} again (a load restarted the game, or {} is set)", connect::HOST_ENV);
             coop.start_hosting(port, again);
             coop.not_hosted_again();
         } else if let Some(join) = c.join.as_deref() {
@@ -824,7 +824,7 @@ impl Plugin for CoopPlugin {
             match resume {
                 Some(r) => coop.start_going_back(&code, &r),
                 None => {
-                    info!("co-op: joining {code} again (a load restarted the game)");
+                    __nvf_fast_log_info!("co-op: joining {code} again (a load restarted the game)");
                     coop.start_joining(&code);
                 }
             }
@@ -1272,7 +1272,7 @@ impl Coop {
         let host = self.peers.get(&0).map_or_else(|| label(0, ""), |p| label(0, &p.name));
         match e {
             Event::HostRestarting => {
-                info!("co-op: {host} is loading a save: waiting for the host's new run");
+                __nvf_fast_log_info!("co-op: {host} is loading a save: waiting for the host's new run");
                 self.host_lost = true;
                 self.host_restarting = true;
                 // The old run's destination cannot be used in the new world.
@@ -1288,7 +1288,7 @@ impl Coop {
             Event::HostBack => {
                 self.host_lost = false;
                 if std::mem::take(&mut self.host_restarting) {
-                    info!("co-op: the host's new run welcomed this guest back: beside the host again once it has settled");
+                    __nvf_fast_log_info!("co-op: the host's new run welcomed this guest back: beside the host again once it has settled");
                     self.trip_again = true;
                     // The host's place as its new run sends it, not the old run's.
                     self.host = None;
@@ -1302,7 +1302,7 @@ impl Coop {
                 self.host = None;
                 self.ended = true;
                 if std::mem::take(&mut self.host_restarting) {
-                    info!("co-op: the host's new run never came back after its load: the lobby ended");
+                    __nvf_fast_log_info!("co-op: the host's new run never came back after its load: the lobby ended");
                     Some(trf("{host}'s lobby ended: their game did not come back from loading the save", &[("host", &host)]))
                 } else {
                     Some(tr("The host's game has ended").into())
@@ -1332,7 +1332,7 @@ impl Coop {
                         if let Some(l) = &self.link {
                             l.set_lobby(lobby.key());
                         }
-                        info!("co-op: lobby code {code} again (a load restarted the game)");
+                        __nvf_fast_log_info!("co-op: lobby code {code} again (a load restarted the game)");
                         self.code = Some(code);
                         self.opened = std::env::var_os(connect::OPENED_ENV).is_some();
                     }
@@ -1346,7 +1346,7 @@ impl Coop {
                 self.control = Some(control);
             }
             Err(why) => {
-                warn!("co-op: {why}");
+                __nvf_fast_log_warn!("co-op: {why}");
                 self.note = Some(why);
             }
         }
@@ -1361,7 +1361,7 @@ impl Coop {
             return;
         }
         let why = self.note.take().unwrap_or_default();
-        warn!("co-op: the lobby the load handed over could not be opened again: {why}");
+        __nvf_fast_log_warn!("co-op: the lobby the load handed over could not be opened again: {why}");
         self.note = Some(trf("The lobby could not be opened again after loading the save ({why}): create a new one to play together", &[("why", &why)]).to_string());
         connect::forget_lobby();
     }
@@ -1388,7 +1388,7 @@ impl Coop {
         self.link = Some(link);
         self.session_seen = true;
         self.local = Some((port, secret.value()));
-        info!("co-op: hosting for this PC only (127.0.0.1:{port}, split screen): no router port, no firewall prompt");
+        __nvf_fast_log_info!("co-op: hosting for this PC only (127.0.0.1:{port}, split screen): no router port, no firewall prompt");
         Ok((port, secret.value()))
     }
 
@@ -1412,13 +1412,13 @@ impl Coop {
                     self.code = None;
                     self.note = None;
                     self.listing_sent = None;
-                    info!("co-op: split screen's lobby opened to online players: asking {service} for a code");
+                    __nvf_fast_log_info!("co-op: split screen's lobby opened to online players: asking {service} for a code");
                 } else {
                     self.note = Some(tr("This lobby cannot be opened to online players.").into());
                 }
             }
             Err(why) => {
-                warn!("co-op: {why}");
+                __nvf_fast_log_warn!("co-op: {why}");
                 self.note = Some(why);
             }
         }
@@ -1441,7 +1441,7 @@ impl Coop {
         self.listing_sent = None;
         connect::forget_code();
         self.note = why;
-        info!("co-op: split screen's lobby closed to online players (player 2 stays)");
+        __nvf_fast_log_info!("co-op: split screen's lobby closed to online players (player 2 stays)");
     }
 
     /// Whether this game hosts a lobby for this PC only ([`Coop::host_local`]).
@@ -1495,7 +1495,7 @@ impl Coop {
             };
             match Link::new(Session::join_on(Box::new(transport), Box::new(secret), &[addr], 0, &self.name, token)) {
                 Ok(link) => {
-                    info!("co-op: joining the lobby on this PC at {addr} (split screen)");
+                    __nvf_fast_log_info!("co-op: joining the lobby on this PC at {addr} (split screen)");
                     link.set_join_profile(nvf_build::describe(), &connect::plugins());
                     self.progress.places.reset_guest();
                     self.link = Some(link);
@@ -1544,7 +1544,7 @@ impl Coop {
                 self.going_back = Some((code.to_string(), r.host));
             }
             Err(why) => {
-                info!("co-op: cannot go straight back to the host at {} ({why}): joining {code} again", r.host);
+                __nvf_fast_log_info!("co-op: cannot go straight back to the host at {} ({why}): joining {code} again", r.host);
                 self.start_joining(code);
             }
         }
@@ -1556,7 +1556,7 @@ impl Coop {
     }
 
     fn fail_detailed(&mut self, mut err: nvf_coop::join_error::JoinError) {
-        info!("co-op: not joined: {}", err.summary);
+        __nvf_fast_log_info!("co-op: not joined: {}", err.summary);
         let shown = fnv_util::words::tr_str(&err.summary).to_string();
         err.summary = shown.clone();
         self.untold_failure = Some(shown.clone());
@@ -1710,7 +1710,7 @@ fn host_forms(mut coop: ResMut<Coop>, sim: Option<Res<nvf_play::sim::SimState>>)
         link.add_rule(nvf_coop::action::Actions::kind(), Box::new(social::host_rules(open)));
         link.add_rule(nvf_coop::guard::Kind::State, Box::new(social::EmoteBounds));
         coop.forms_set = true;
-        info!("co-op: the host checks guests' forms by its load order, and their world messages by its rules");
+        __nvf_fast_log_info!("co-op: the host checks guests' forms by its load order, and their world messages by its rules");
     }
 }
 
@@ -1751,8 +1751,8 @@ fn lobby(
     let coop = &mut *coop;
     for ask in asks.read() {
         match ask {
-            LobbyRequest::Create(_) if !switch.on => info!("co-op: the Co-op switch is off: no lobby"),
-            LobbyRequest::Create(_) if coop.is_guest() => info!("co-op: in another player's lobby: leave it to open one"),
+            LobbyRequest::Create(_) if !switch.on => __nvf_fast_log_info!("co-op: the Co-op switch is off: no lobby"),
+            LobbyRequest::Create(_) if coop.is_guest() => __nvf_fast_log_info!("co-op: in another player's lobby: leave it to open one"),
             LobbyRequest::Create(o) if coop.link.is_none() => {
                 coop.host_options = o.clone();
                 coop.start_hosting(DEFAULT_PORT, None);
@@ -1778,7 +1778,7 @@ fn lobby(
             },
             LobbyRequest::Favourite { host_fp, on } => {
                 browse::set_favourite(&mut coop.favourites, host_fp, *on);
-                info!("co-op: host {host_fp} {} the favourites", if *on { "added to" } else { "taken off" });
+                __nvf_fast_log_info!("co-op: host {host_fp} {} the favourites", if *on { "added to" } else { "taken off" });
                 if let Browse::Ready(rows) = &mut coop.browse {
                     for r in rows.iter_mut().filter(|r| r.host_fp == *host_fp) {
                         r.favourite = *on;
@@ -1791,31 +1791,31 @@ fn lobby(
             LobbyRequest::CloseOnline => {}
             LobbyRequest::Close if coop.is_host() => {
                 coop.stop_hosting();
-                info!("co-op: lobby closed");
+                __nvf_fast_log_info!("co-op: lobby closed");
             }
             LobbyRequest::Close => {}
             // A guest in the host's world autosaves its own game first and goes back to it
             // (`leave::guest_leaves`): what it earned beside the host is in that save.
             LobbyRequest::Leave if coop.is_guest() && solo.as_deref().is_some_and(|s| s.0.is_some()) => {
                 if matches!(coop.leaving, leave::Leaving::No) {
-                    info!("co-op: leaving the lobby: autosaving this player's own game first");
+                    __nvf_fast_log_info!("co-op: leaving the lobby: autosaving this player's own game first");
                     coop.leaving = leave::Leaving::Left { since: real_now, asked: false };
                 }
             }
             LobbyRequest::Leave if coop.is_guest() => {
                 coop.stop_joining();
-                info!("co-op: left the lobby");
+                __nvf_fast_log_info!("co-op: left the lobby");
             }
             LobbyRequest::Leave => {}
-            LobbyRequest::Find { .. } if !switch.on => info!("co-op: the Co-op switch is off: not joining"),
-            LobbyRequest::Find { .. } if coop.is_host() => info!("co-op: close your own lobby to join another"),
+            LobbyRequest::Find { .. } if !switch.on => __nvf_fast_log_info!("co-op: the Co-op switch is off: not joining"),
+            LobbyRequest::Find { .. } if coop.is_host() => __nvf_fast_log_info!("co-op: close your own lobby to join another"),
             // From the main menu there is no world to join in: the newest save is loaded
             // and its run joins (#5019); with no save, there is no character to bring. The
             // host answers first: the save loads only once it welcomed this game, and a join
             // it turns away stays on the Join screen with the reason (#7278, [`menu_join_step`]).
             LobbyRequest::Find { code, password } if at_main_menu(main_menu.as_deref()) => match main_menu.as_deref().and_then(|m| m.newest()) {
                 Some(save) => {
-                    info!("co-op: joining {code} from the main menu: {} loads once the host lets this game in", save.display());
+                    __nvf_fast_log_info!("co-op: joining {code} from the main menu: {} loads once the host lets this game in", save.display());
                     coop.join_password = password.clone();
                     coop.stop_joining();
                     coop.start_joining(code);
@@ -1834,9 +1834,9 @@ fn lobby(
                 let done = coop.link.as_ref().is_some_and(|l| l.kick(*id, *ban));
                 let who = coop.peers.get(id).map_or_else(|| label(*id, ""), |p| label(*id, &p.name));
                 match (done, *ban) {
-                    (true, true) => info!("co-op: {who} (player {id}) kicked and banned while this lobby lasts"),
-                    (true, false) => info!("co-op: {who} (player {id}) kicked"),
-                    (false, _) => info!("co-op: {who} (player {id}): not kicked (no such guest, or no key to ban)"),
+                    (true, true) => __nvf_fast_log_info!("co-op: {who} (player {id}) kicked and banned while this lobby lasts"),
+                    (true, false) => __nvf_fast_log_info!("co-op: {who} (player {id}) kicked"),
+                    (false, _) => __nvf_fast_log_info!("co-op: {who} (player {id}): not kicked (no such guest, or no key to ban)"),
                 }
             }
             LobbyRequest::Kick { .. } => {}
@@ -1890,11 +1890,11 @@ fn lobby(
         match matches!(coop.joining, Joining::Finding | Joining::Found).then(|| going_back_step(found, now - since)) {
             Some(GoBack::Wait) => {}
             Some(GoBack::Back) => {
-                info!("co-op: back with the host at {host} after {:.1} s: straight to its address, the matchmaking service was not asked", now - since);
+                __nvf_fast_log_info!("co-op: back with the host at {host} after {:.1} s: straight to its address, the matchmaking service was not asked", now - since);
                 coop.going_back = None;
             }
             Some(GoBack::ByCode) => {
-                info!("co-op: no answer from the host at {host} in {GO_BACK_FOR:.0} s: joining {code} again");
+                __nvf_fast_log_info!("co-op: no answer from the host at {host} in {GO_BACK_FOR:.0} s: joining {code} again");
                 coop.going_back = None;
                 coop.link = None;
                 coop.control = None;
@@ -1923,7 +1923,7 @@ fn lobby(
         MenuJoin::Forget => coop.load_on_welcome = None,
         MenuJoin::Load => {
             if let Some((save, code, password)) = coop.load_on_welcome.take() {
-                info!("co-op: the host let this game in: loading {} to join with", save.display());
+                __nvf_fast_log_info!("co-op: the host let this game in: loading {} to join with", save.display());
                 // Keep the welcomed guest until hand_over_on_load can carry its route.
                 // A join without a network code still uses its existing code-only handoff.
                 if coop.joined_code.is_none() {
@@ -2026,7 +2026,7 @@ fn track_place(world: &mut World) {
     let mut coop = world.resource_mut::<Coop>();
     coop.place_at = now;
     if coop.place != place {
-        info!("co-op: the lobby listing's place: {}", if place.is_empty() { "(none)" } else { &place });
+        __nvf_fast_log_info!("co-op: the lobby listing's place: {}", if place.is_empty() { "(none)" } else { &place });
         coop.place = place;
     }
 }
@@ -2041,7 +2041,7 @@ fn tell_failed_join(mut coop: ResMut<Coop>, screen: Option<Res<nvf_play::lobby::
     }
     let open = screen.is_some_and(|s| s.is_open());
     if let (Some(why), Some(c)) = (coop.failure_to_tell(open), corner.as_mut()) {
-        info!("co-op: the join's failure shown in the world: {why}");
+        __nvf_fast_log_info!("co-op: the join's failure shown in the world: {why}");
         c.push(why.into());
     }
 }
@@ -2063,7 +2063,7 @@ fn hand_over_on_load(mut coop: ResMut<Coop>, handoff: Option<Res<crate::handoff:
             if let Some(link) = coop.link.as_mut() {
                 link.set_quiet(quiet);
             }
-            info!("{}", if quiet { "co-op: a load restarts the game: this PC's lobby ends without a goodbye, for the new run to open again" } else { "co-op: the new run did not take over: this PC's lobby says goodbye again when it ends" });
+            __nvf_fast_log_info!("{}", if quiet { "co-op: a load restarts the game: this PC's lobby ends without a goodbye, for the new run to open again" } else { "co-op: the new run did not take over: this PC's lobby says goodbye again when it ends" });
         }
         return;
     }
@@ -2077,15 +2077,15 @@ fn hand_over_on_load(mut coop: ResMut<Coop>, handoff: Option<Res<crate::handoff:
         let _ = carried_join();
         let code = coop.joined_code.clone().unwrap_or_default();
         if let Some(resume) = carried_resume() {
-            info!("co-op: the new run did not take over: going straight back to the host");
+            __nvf_fast_log_info!("co-op: the new run did not take over: going straight back to the host");
             coop.start_going_back(&code, &resume);
         } else {
-            info!("co-op: the new run did not take over: joining {code} again");
+            __nvf_fast_log_info!("co-op: the new run did not take over: joining {code} again");
             coop.start_joining(&code);
         }
     } else if !h.leaving() && coop.handed_off {
         coop.handed_off = false;
-        info!("co-op: the new run did not take over: hosting the lobby again");
+        __nvf_fast_log_info!("co-op: the new run did not take over: hosting the lobby again");
         let again = connect::handed_over().and_then(|(_, a)| a);
         coop.start_hosting(coop.port, again);
     }
@@ -2570,7 +2570,7 @@ fn hold_from_peers(coop: Res<Coop>, state: Option<Res<State<PlayState>>>, doing:
         *hold = now;
     }
     if now != *last {
-        info!("co-op: pause state: {} other player(s) present, {} in play, this player {} a menu: the world {}", others.len(), others.iter().filter(|m| !**m).count(), if now.me_in_menu { "in" } else { "not in" }, if now.all_paused() { "is paused for all" } else { "runs" });
+        __nvf_fast_log_info!("co-op: pause state: {} other player(s) present, {} in play, this player {} a menu: the world {}", others.len(), others.iter().filter(|m| !**m).count(), if now.me_in_menu { "in" } else { "not in" }, if now.all_paused() { "is paused for all" } else { "runs" });
         *last = now;
     }
 }
@@ -2596,7 +2596,7 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     if in_state || loading.as_deref().is_some_and(|l| l.travelling() && last.is_some()) {
         if let Some(mut s) = last.take() {
             if !s.loading() {
-                info!("co-op: sent: this player is behind a loading screen ({})", if in_state { "state" } else { "trip" });
+                __nvf_fast_log_info!("co-op: sent: this player is behind a loading screen ({})", if in_state { "state" } else { "trip" });
             }
             s.more |= net::more_flag::LOADING;
             link.set_state(s);
@@ -2638,7 +2638,7 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     if lying != *was_lying {
         *was_lying = lying;
         // The others' copies of this player get up when this ends (`revive::bodies`).
-        info!("co-op: sent: this player's body {}", if lying { "lies" } else { "gets up" });
+        __nvf_fast_log_info!("co-op: sent: this player's body {}", if lying { "lies" } else { "gets up" });
     }
     let light = doing.flashlight.as_deref().is_some_and(|f| f.on);
     if light {
@@ -2978,7 +2978,7 @@ fn revive_answer_of(why: &str) -> u8 {
 fn refused_hit(coop: &mut Coop, id: u8, hit: &net::HitView, why: &'static str, now: f32) {
     coop.checks.bad.push(id);
     if coop.checks.refuse(why, now) {
-        warn!("{} ({} refused in all)", refused_hit_line(id, hit, why), coop.checks.total());
+        __nvf_fast_log_warn!("{} ({} refused in all)", refused_hit_line(id, hit, why), coop.checks.total());
     }
 }
 
@@ -2987,7 +2987,7 @@ fn refused_hit(coop: &mut Coop, id: u8, hit: &net::HitView, why: &'static str, n
 fn refused_by(checks: &mut checks::HostChecks, id: u8, why: &'static str, now: f32) {
     checks.bad.push(id);
     if checks.refuse(why, now) {
-        warn!("co-op check: player {}'s message dropped: {why} ({} refused in all)", id + 1, checks.total());
+        __nvf_fast_log_warn!("co-op check: player {}'s message dropped: {why} ({} refused in all)", id + 1, checks.total());
     }
 }
 
@@ -3040,7 +3040,7 @@ fn take_events(
     if coop.is_host() && now - coop.hello_drops.1 >= DROPS_EVERY {
         let total = coop.link.as_ref().map_or(0, |l| hello_secret_drops(&l.guard_stats()));
         if total > coop.hello_drops.0 {
-            info!("co-op: turned away {} Hello(s) without the lobby's secret", total - coop.hello_drops.0);
+            __nvf_fast_log_info!("co-op: turned away {} Hello(s) without the lobby's secret", total - coop.hello_drops.0);
         }
         coop.hello_drops = (total, now);
     }
@@ -3051,12 +3051,12 @@ fn take_events(
     };
     // What this player unlocked goes to everyone (module notes).
     for o in opened.read() {
-        info!("co-op: this player {} {:#010X}: everyone's is unlocked", o.how.word(), o.reference);
+        __nvf_fast_log_info!("co-op: this player {} {:#010X}: everyone's is unlocked", o.how.word(), o.reference);
         link.send_unlock(o.reference, o.how == OpenedBy::Hacked);
     }
     // And a terminal it was locked out of, as a hacked one (#9277).
     for l in locked_out.read() {
-        info!("co-op: this player was locked out of terminal {:#010X}: everyone's is locked out", l.reference);
+        __nvf_fast_log_info!("co-op: this player was locked out of terminal {:#010X}: everyone's is locked out", l.reference);
         link.send_lockout(l.reference);
     }
     let mut rt = script.as_deref_mut().and_then(|s| s.rt.as_mut());
@@ -3089,7 +3089,7 @@ fn take_events(
                 }
                 coop.joining = Joining::Found;
                 if let Some(link) = coop.link.as_ref() {
-                    info!("co-op: joined as player {}: features agreed with the host: {:?}", id + 1, link.agreed_features(0));
+                    __nvf_fast_log_info!("co-op: joined as player {}: features agreed with the host: {:?}", id + 1, link.agreed_features(0));
                 }
                 notes.push(trf("Joined the host's game as player {n}", &[("n", &(id + 1))]));
             }
@@ -3121,7 +3121,7 @@ fn take_events(
                 // pick or a load, a guest whose game started again (#10062).
                 if is_host {
                     let name = coop.peers.get(&id).map_or_else(|| label(id, ""), |p| label(id, &p.name));
-                    info!("co-op: {name} came back: its game started again, the same player");
+                    __nvf_fast_log_info!("co-op: {name} came back: its game started again, the same player");
                 }
             }
             Event::Joined { id, name } => {
@@ -3130,7 +3130,7 @@ fn take_events(
                     p.name = name;
                 }
                 if let (true, Some(link)) = (is_host, coop.link.as_ref()) {
-                    info!("co-op: player {} joined: features agreed with it: {:?}", id + 1, link.agreed_features(id));
+                    __nvf_fast_log_info!("co-op: player {} joined: features agreed with it: {:?}", id + 1, link.agreed_features(id));
                 }
                 if is_host {
                     notes.push(trf("{name} joined", &[("name", &label(id, &p.name))]));
@@ -3139,7 +3139,7 @@ fn take_events(
             Event::State { id, seq, state } => {
                 if coop.state_logged.get(&id).is_none_or(|&t| now - t >= STATE_LOG_EVERY) {
                     coop.state_logged.insert(id, now);
-                    info!("co-op: {}", state_line(id, &state));
+                    __nvf_fast_log_info!("co-op: {}", state_line(id, &state));
                 }
                 if id == 0 {
                     coop.host = Some(state);
@@ -3149,7 +3149,7 @@ fn take_events(
                 }
                 let p = coop.peers.entry(id).or_default();
                 if p.newest().is_some_and(|was| was.loading()) != state.loading() {
-                    info!("co-op: {} {}", label(id, &p.name), if state.loading() { "is behind a loading screen: its copy leaves this place" } else { "is out of its loading screen" });
+                    __nvf_fast_log_info!("co-op: {} {}", label(id, &p.name), if state.loading() { "is behind a loading screen: its copy leaves this place" } else { "is out of its loading screen" });
                 }
                 if state.loading() {
                     p.reset_reload();
@@ -3173,12 +3173,12 @@ fn take_events(
                 }
             }
             Event::Named { id, name } => {
-                info!("co-op: player {} is {name}", id + 1);
+                __nvf_fast_log_info!("co-op: player {} is {name}", id + 1);
                 coop.peers.entry(id).or_default().name = name;
             }
             Event::Look { id, look } => {
                 let Some((look, character)) = decode_look(&look) else {
-                    warn!("co-op: {} sent a look this game cannot read", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())));
+                    __nvf_fast_log_warn!("co-op: {} sent a look this game cannot read", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())));
                     continue;
                 };
                 let reference = coop.peers.get(&id).map_or(PUPPET_REF + id as u32, |p| p.reference(id));
@@ -3189,7 +3189,7 @@ fn take_events(
                                 // Another player's face is no younger than an adult either.
                                 let mut a = nvf_play::creator::actor_look(l);
                                 if let Some(was) = creator.as_deref().and_then(|c| c.0.adult(&mut a)) {
-                                    info!("co-op: player {}'s look read {was:.0} years: drawn at {}", id + 1, fnv_actor::creator::MIN_AGE);
+                                    __nvf_fast_log_info!("co-op: player {}'s look read {was:.0} years: drawn at {}", id + 1, fnv_actor::creator::MIN_AGE);
                                 }
                                 looks.insert(reference, a)
                             }
@@ -3199,12 +3199,12 @@ fn take_events(
                 }
                 let p = coop.peers.entry(id).or_default();
                 if !character.is_empty() && p.character.as_deref() != Some(character.as_str()) {
-                    info!("co-op: {} is called {character}", label(id, &p.name));
+                    __nvf_fast_log_info!("co-op: {} is called {character}", label(id, &p.name));
                 }
                 p.character = (!character.is_empty()).then_some(character);
                 // The link sends the look again now and then: drawn again only when it changed.
                 if p.look.as_ref() != Some(&look) {
-                    info!("co-op: {} looks {}", label(id, &p.name), look.as_ref().map_or("as the player record does".to_string(), |l| format!("race {}, {}", l.race, if l.female { "female" } else { "male" })));
+                    __nvf_fast_log_info!("co-op: {} looks {}", label(id, &p.name), look.as_ref().map_or("as the player record does".to_string(), |l| format!("race {}, {}", l.race, if l.female { "female" } else { "male" })));
                     p.look = Some(look);
                     p.undraw();
                     p.failed = false;
@@ -3269,15 +3269,15 @@ fn take_events(
                     if let Some(&(last, was)) = track.samples.back() {
                         let far = (0..3).map(|k| (n.feet[k] - was.feet[k]).powi(2)).sum::<f32>().sqrt();
                         if now - last > NPC_GAP && far > NPC_JUMP {
-                            info!("co-op: {:08X} heard again after {:.2} s, {far:.0} units from its last state", n.reference, now - last);
+                            __nvf_fast_log_info!("co-op: {:08X} heard again after {:.2} s, {far:.0} units from its last state", n.reference, now - last);
                         } else if far > NPC_JUMP && far > NPC_JUMP_SPEED / 2.0 * (now - last).max(1e-3) {
-                            info!("co-op: {:08X} heard {far:.0} units on from its last state in {:.2} s", n.reference, now - last);
+                            __nvf_fast_log_info!("co-op: {:08X} heard {far:.0} units on from its last state in {:.2} s", n.reference, now - last);
                         }
                     }
                     track.heard(now, n);
                     if traced(n.reference) {
                         let at = track.samples.back().map_or(now, |(at, _)| *at);
-                        info!("co-op trace: {:08X} heard at {now:.3} as {at:.3}: ({:.0}, {:.0}, {:.0}) flags {}", n.reference, n.feet[0], n.feet[1], n.feet[2], n.flags);
+                        __nvf_fast_log_info!("co-op trace: {:08X} heard at {now:.3} as {at:.3}: ({:.0}, {:.0}, {:.0}) flags {}", n.reference, n.feet[0], n.feet[1], n.feet[2], n.flags);
                     }
                 }
             }
@@ -3294,7 +3294,7 @@ fn take_events(
                     match if whose == 0 { Some(FormId::PLAYER_REF) } else { coop.peers.get(&whose).and_then(|p| p.actor) } {
                         Some(t) if whose != id => h.target = t,
                         _ => {
-                            info!("co-op: player {}'s hit on puppet {} dropped: no such player here", id + 1, h.target);
+                            __nvf_fast_log_info!("co-op: player {}'s hit on puppet {} dropped: no such player here", id + 1, h.target);
                             continue;
                         }
                     }
@@ -3302,7 +3302,7 @@ fn take_events(
                 // The guest's presentation does not decide what the host accepts.
                 let on_player = h.target == FormId::PLAYER_REF || coop.peers.values().any(|p| p.actor == Some(h.target));
                 if !coop.friendly_fire && (on_player || rt.as_deref().is_some_and(|rt| rt.game.is_coop_companion(h.target))) {
-                    info!("co-op: player {}'s hit on {} dropped: friendly fire is off", id + 1, h.target);
+                    __nvf_fast_log_info!("co-op: player {}'s hit on {} dropped: friendly fire is off", id + 1, h.target);
                     continue;
                 }
                 // The host's world: the target loaded and in reach, the damage the
@@ -3324,13 +3324,13 @@ fn take_events(
                     // Where it struck counts only near the target as this world has it.
                     h.more.hit_pos = checks::hit_point(&w, &hit_view(&h));
                 }
-                info!("co-op: player {} ({by}) hit {} for {:.1}", id + 1, h.target, h.dealt);
+                __nvf_fast_log_info!("co-op: player {} ({by}) hit {} for {:.1}", id + 1, h.target, h.dealt);
                 remote_hits.write(RemoteHit { by, hit: h, from_guest: true });
             }
             // One of the host's actors hit this player there.
             Event::Hit { by, hit, .. } => {
                 let h = hit_on_me(by, &hit, coop.link.as_ref().and_then(|l| l.id()));
-                info!("co-op: {} hit this player for {:.1} in the host's world", if by == 0 { "something".to_string() } else { h.by.to_string() }, h.hit.dealt);
+                __nvf_fast_log_info!("co-op: {} hit this player for {:.1} in the host's world", if by == 0 { "something".to_string() } else { h.by.to_string() }, h.hit.dealt);
                 remote_hits.write(h);
             }
             // A guest's revive of another guest, on the host: checked against the
@@ -3354,7 +3354,7 @@ fn take_events(
                     }
                     continue;
                 }
-                info!("co-op: player {} revives player {}: passed on", by + 1, target + 1);
+                __nvf_fast_log_info!("co-op: player {} revives player {}: passed on", by + 1, target + 1);
                 if let Some(link) = coop.link.as_mut() {
                     link.relay_revive(target, by, perks);
                 }
@@ -3383,7 +3383,7 @@ fn take_events(
                 let taken = rt.as_deref().is_some_and(|rt| rt.game.is_dead(FormId::PLAYER_REF));
                 if let Some(link) = coop.link.as_ref() {
                     let answer = if taken { net::revive_answer::UP } else { net::revive_answer::NOT_DOWN };
-                    info!("co-op: revived by player {}: {}", by + 1, if taken { "getting up" } else { "not down here: refused" });
+                    __nvf_fast_log_info!("co-op: revived by player {}: {}", by + 1, if taken { "getting up" } else { "not down here: refused" });
                     link.send_revive_answer(by, answer);
                 }
                 if let Some(rt) = rt.as_deref_mut().filter(|rt| rt.game.is_dead(FormId::PLAYER_REF)) {
@@ -3424,7 +3424,7 @@ fn take_events(
                                 }
                             }
                         }
-                        None => info!("co-op: player {}'s answer to this player's revive came with no world to use the item from", target + 1),
+                        None => __nvf_fast_log_info!("co-op: player {}'s answer to this player's revive came with no world to use the item from", target + 1),
                     }
                 }
             }
@@ -3480,14 +3480,14 @@ fn take_events(
                     match (a.who, a.what) {
                         (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Moves { swimming, in_air }) => {
                             if traced(r) {
-                                info!("co-op trace: {r:08X} is told swimming {swimming}, in the air {in_air}");
+                                __nvf_fast_log_info!("co-op trace: {r:08X} is told swimming {swimming}, in the air {in_air}");
                             }
                             coop.npc_moves.entry(r).or_default().told(now, swimming, in_air);
                         }
                         (who, nvf_coop::acts::What::Reacts { location }) => coop.reactions.push((who, location, now)),
                         (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Dies { location, point, dv }) => {
                             let location = location.map_or(-1, i32::from);
-                            info!("co-op: the host's {r:08X} died of a blow (location {location}, shoved by {dv:?})");
+                            __nvf_fast_log_info!("co-op: the host's {r:08X} died of a blow (location {location}, shoved by {dv:?})");
                             coop.killed.insert(r, acts::Killed { at: now, location, point: point.map(|v| v as f32), dv: dv.map(f32::from) });
                         }
                         (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Limps { on }) => {
@@ -3537,7 +3537,7 @@ fn take_events(
                     if let (Some(h), Some(rt)) = (guest_hours_passed(ahead, steady), rt.as_deref_mut()) {
                         let p = nvf_play::script::with_world(rt, sim, |rt| rt.game.pass_hours(h, false));
                         let needs: Vec<String> = p.needs.iter().map(|&(c, a, b)| format!("{c}: {a:.0} -> {b:.0}")).collect();
-                        info!("co-op: the host's clock went {h:.2} h ahead (a wait or a sleep): they pass for this player too; needs {}", needs.join(", "));
+                        __nvf_fast_log_info!("co-op: the host's clock went {h:.2} h ahead (a wait or a sleep): they pass for this player too; needs {}", needs.join(", "));
                     }
                 }
             }
@@ -3559,7 +3559,7 @@ fn take_events(
                 }
                 if let (Some(rt), Some(sim)) = (rt.as_deref_mut(), sim.as_deref_mut()) {
                     if unlock(sim, &mut rt.game, FormId(reference), terminal) {
-                        info!("co-op: {} unlocked {reference:#010X}{}", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())), if terminal { " (a terminal)" } else { "" });
+                        __nvf_fast_log_info!("co-op: {} unlocked {reference:#010X}{}", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())), if terminal { " (a terminal)" } else { "" });
                     }
                 }
             }
@@ -3576,14 +3576,14 @@ fn take_events(
                         continue;
                     }
                     if rt.as_deref().is_some_and(|rt| hacked_here(&rt.game, FormId(reference))) {
-                        info!("co-op: {}'s lockout of terminal {reference:#010X} is not passed on: it is hacked in this world", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())));
+                        __nvf_fast_log_info!("co-op: {}'s lockout of terminal {reference:#010X} is not passed on: it is hacked in this world", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())));
                     } else if let Some(link) = coop.link.as_mut() {
                         link.relay_lockout(id, reference);
                     }
                 }
                 if let Some(rt) = rt.as_deref_mut() {
                     if lock_out(&mut rt.game, FormId(reference)) {
-                        info!("co-op: {} was locked out of terminal {reference:#010X}", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())));
+                        __nvf_fast_log_info!("co-op: {} was locked out of terminal {reference:#010X}", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())));
                     }
                 }
             }
@@ -3594,7 +3594,7 @@ fn take_events(
             Event::Reliable { id, item } if nvf_coop::progress::is_progress_item(&item) => coop.progress.heard.push((id, item)),
             // Early quest completion rewards on the optional kind-32 lane (#8652, host to guest).
             Event::RewardEarly(r) if !is_host => {
-                info!("co-op: heard the host's early reward for quest {:#010X}, award {} ({} XP, {} caps)", r.quest, r.award, r.xp, r.caps);
+                __nvf_fast_log_info!("co-op: heard the host's early reward for quest {:#010X}, award {} ({} XP, {} caps)", r.quest, r.award, r.xp, r.caps);
                 coop.progress.early_heard.push(r);
             }
             Event::RewardEarly(_) => {}
@@ -3618,7 +3618,7 @@ fn take_events(
     }
     note_bad(coop);
     for n in notes {
-        info!("co-op: {n}");
+        __nvf_fast_log_info!("co-op: {n}");
         if let Some(c) = corner.as_mut() {
             c.push(n.into());
         }
@@ -3671,12 +3671,12 @@ fn leash(
             player.feet = at;
             player.placed = Some(at);
             player.heading = yaw;
-            info!("co-op: summoned: to the host at {there:?} {at:?} (guest place {slot}): put there, same place");
+            __nvf_fast_log_info!("co-op: summoned: to the host at {there:?} {at:?} (guest place {slot}): put there, same place");
             return;
         }
     }
     let (world, interior) = if interior != 0 { (None, Some(interior)) } else { (Some(w), None) };
-    info!("co-op: summoned: to the host at {:?} {:?} {feet:?} (guest place {slot})", world, interior);
+    __nvf_fast_log_info!("co-op: summoned: to the host at {:?} {:?} {feet:?} (guest place {slot})", world, interior);
     let to = Travel { world, interior, feet, heading_deg: yaw.to_degrees(), pitch_deg: None };
     if let Some(mut trip) = beside_trip {
         trip.ask(to, beside);
@@ -3752,7 +3752,7 @@ fn draw(
         }
         if std::mem::take(&mut p.redraw) || (lies && !newest.has(flag::DOWN) && !newest.has(flag::LYING) && now >= p.getup_until) {
             if lies {
-                info!("co-op: {} is up: drawn standing", label(id, &p.name));
+                __nvf_fast_log_info!("co-op: {} is up: drawn standing", label(id, &p.name));
             }
             p.undraw();
         }
@@ -3784,14 +3784,14 @@ fn draw(
         let sim_world = sim.as_deref().map(|s| &s.world);
         if moving != p.was_moving {
             p.was_moving = moving;
-            info!("co-op: {}'s stand-in {} at ({:.0}, {:.0}, {:.0}), {:.0} ms behind", label(id, &p.name), if moving { "moves" } else { "stands" }, feet[0], feet[1], feet[2], (now - t) * 1000.0);
+            __nvf_fast_log_info!("co-op: {}'s stand-in {} at ({:.0}, {:.0}, {:.0}), {:.0} ms behind", label(id, &p.name), if moving { "moves" } else { "stands" }, feet[0], feet[1], feet[2], (now - t) * 1000.0);
         }
         if in_air != p.was_in_air {
             p.was_in_air = in_air;
-            info!("co-op: {}'s stand-in is {} at ({:.0}, {:.0}, {:.0})", label(id, &p.name), if in_air { "in the air" } else { "on the ground" }, feet[0], feet[1], feet[2]);
+            __nvf_fast_log_info!("co-op: {}'s stand-in is {} at ({:.0}, {:.0}, {:.0})", label(id, &p.name), if in_air { "in the air" } else { "on the ground" }, feet[0], feet[1], feet[2]);
         }
         if let Err(e) = show_actor(&mut commands, world_root, visible, actor_world.as_deref(), sim_world, &mut ahead, &mut stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut p.spawned, &mut p.root), (feet, yaw), moving, dt) {
-            warn!("co-op: {} cannot be drawn as {base:#010X}: {e}", label(id, &p.name));
+            __nvf_fast_log_warn!("co-op: {} cannot be drawn as {base:#010X}: {e}", label(id, &p.name));
             p.failed = true;
         }
         if p.root.is_some_and(|e| gone.contains(&e)) {
@@ -3822,11 +3822,11 @@ fn draw(
             match arm.as_deref().map_or(newest.furniture, |a| a.player_furniture(id, newest.furniture)) {
                 0 if on && !leaving => {
                     commands.entity(e).insert(crate::furniture::GetUp);
-                    info!("co-op: {} gets off its furniture", label(id, &p.name));
+                    __nvf_fast_log_info!("co-op: {} gets off its furniture", label(id, &p.name));
                 }
                 f if f != 0 && !sitting && !on && !lying.contains(e) => {
                     commands.entity(e).insert(crate::furniture::SitOn { furniture: f, stay: None, at_once: false });
-                    info!("co-op: {} uses furniture {f:#010X}", label(id, &p.name));
+                    __nvf_fast_log_info!("co-op: {} uses furniture {f:#010X}", label(id, &p.name));
                 }
                 _ => {}
             }
@@ -3840,7 +3840,7 @@ fn draw(
                 fired.write(nvf_play::combat::ShotFired { projectile, weapon, shooter: FormId(reference), at: Some(eye), dir: Some(dir), mods: 0 });
             }
             if let Some(s) = shot_sound(sfx.as_deref(), listener.as_deref(), second.as_deref(), weapon, feet) {
-                debug!("co-op: {} fires {weapon}: sound {}", label(id, &p.name), s.sound);
+                __nvf_fast_log_debug!("co-op: {} fires {weapon}: sound {}", label(id, &p.name), s.sound);
                 sounds.write(s);
             }
         }
@@ -3913,7 +3913,7 @@ fn stand_ins(
     // Shared faction standing counts in a hosted world only (`fnv_game::coop_standing`).
     let shared = host && coop.shared_standing;
     if rt.game.coop_standing.on != shared {
-        info!("co-op: shared faction standing {}", if shared { "on: each player's own disguises count" } else { "off" });
+        __nvf_fast_log_info!("co-op: shared faction standing {}", if shared { "on: each player's own disguises count" } else { "off" });
         rt.game.coop_standing.on = shared;
     }
     if !host && !rt.game.coop_standing.worn.is_empty() {
@@ -3936,7 +3936,7 @@ fn stand_ins(
             // Who had detected it: it may come back under the same number, not seen yet.
             rt.game.forget_guest_detection(r);
             rt.game.extra.remove(&r);
-            info!("co-op: {r}, a player's actor, is gone");
+            __nvf_fast_log_info!("co-op: {r}, a player's actor, is gone");
         }
     }
     // The guests' stand-ins, for the progress side (`nvf_play::coop_downed`).
@@ -3979,10 +3979,10 @@ fn stand_ins(
             // Friendly Fire off: a player's hit, or a player's companion's, hurts
             // no other player.
             if !coop.friendly_fire && by.is_some_and(|b| rt.game.is_coop_player(b) || rt.game.is_coop_companion(b)) {
-                info!("co-op: a hit on player {} by {} dropped: friendly fire is off", id + 1, by.map_or(String::new(), |b| b.to_string()));
+                __nvf_fast_log_info!("co-op: a hit on player {} by {} dropped: friendly fire is off", id + 1, by.map_or(String::new(), |b| b.to_string()));
                 continue;
             }
-            info!("co-op: {} hit player {} for {:.1}", by.map_or("something".to_string(), |b| b.to_string()), id + 1, h.dealt);
+            __nvf_fast_log_info!("co-op: {} hit player {} for {:.1}", by.map_or("something".to_string(), |b| b.to_string()), id + 1, h.dealt);
             let attacker = attacker_out(by, |r| coop.peers.iter().find(|(_, p)| p.actor == Some(r)).map(|(&id, _)| id));
             link.send_hit_to(id, attacker, hit_view(&h));
         }
@@ -4015,7 +4015,7 @@ fn stand_ins(
             None => match sim.world.place(FormId(PLAYER_BASE), cell, feet, [0.0, 0.0, yaw], 1) {
                 Ok(r) => {
                     rt.game.coop_actors.insert(r, p.world_name().to_owned());
-                    info!("co-op: {} is {r} in this world", label(id, &p.name));
+                    __nvf_fast_log_info!("co-op: {} is {r} in this world", label(id, &p.name));
                     // Its look and its puppet go under the new reference.
                     if let Some(w) = actor_world.as_deref() {
                         if let Ok(mut looks) = w.looks.lock() {
@@ -4029,7 +4029,7 @@ fn stand_ins(
                     r
                 }
                 Err(e) => {
-                    warn!("co-op: {} cannot be an actor of this world: {e}", label(id, &p.name));
+                    __nvf_fast_log_warn!("co-op: {} cannot be an actor of this world: {e}", label(id, &p.name));
                     continue;
                 }
             },
@@ -4057,7 +4057,7 @@ fn stand_ins(
         // `RefVisual` of an absent reference, and no `RefChanged` comes for a stand-in), so
         // it is drawn anew. Not while it gets up from a revive (`revive`): that body is shown.
         if live != was {
-            info!("co-op: {}'s stand-in {} this world", label(id, &p.name), if live { "is back in" } else { "is out of" });
+            __nvf_fast_log_info!("co-op: {}'s stand-in {} this world", label(id, &p.name), if live { "is back in" } else { "is out of" });
         }
         if live && !was && p.rising.is_none() {
             p.redraw = true;
@@ -4172,7 +4172,7 @@ fn share_npcs(
         let turn = turns.iter().position(|(b, _)| *b == a).map(|i| turns.remove(i).1);
         if let Some(act) = coop.npc_attacks.entry(a.actor).or_default().note(&a, turn) {
             if traced(a.actor) {
-                info!("co-op trace: {:08X} began act {}: {:?}", a.actor, act.count, act.what);
+                __nvf_fast_log_info!("co-op trace: {:08X} began act {}: {:?}", a.actor, act.count, act.what);
             }
             coop.repl.npc_acts.push(act);
         }
@@ -4347,7 +4347,7 @@ fn share_npcs(
         if let Some(was) = sent_at.insert(r, t.translation.to_array()) {
             let far = (t.translation.x - was[0]).hypot(t.translation.y - was[1]);
             if far > NPC_JUMP {
-                info!("co-op: {r:08X} drawn here {far:.0} units on from last frame (sent so){}", if furniture != 0 { ", on furniture" } else { "" });
+                __nvf_fast_log_info!("co-op: {r:08X} drawn here {far:.0} units on from last frame (sent so){}", if furniture != 0 { ", on furniture" } else { "" });
             }
         }
         let level = actor_world.as_deref().map_or(fnv_sim::zones::LevelAt::plain(0), |w| w.level(r));
@@ -4435,12 +4435,12 @@ fn share_npcs(
     coop.sent_npcs.retain(|r, since| {
         if sending.contains(r) {
             if since.take().is_some() {
-                info!("co-op: {r:08X} drawn here again: its own state goes to the guests");
+                __nvf_fast_log_info!("co-op: {r:08X} drawn here again: its own state goes to the guests");
             }
             return true;
         }
         if since.is_none() {
-            info!("co-op: {r:08X} not drawn here: sent from where its AI has it for {NPC_LINGER} s");
+            __nvf_fast_log_info!("co-op: {r:08X} not drawn here: sent from where its AI has it for {NPC_LINGER} s");
         }
         now_secs - *since.get_or_insert(now_secs) < NPC_LINGER
     });
@@ -4482,7 +4482,7 @@ fn share_npcs(
     link.set_wear(Vec::new());
     if npcs.len().abs_diff(*told) >= 5 || (*told == 0) != npcs.is_empty() {
         *told = npcs.len();
-        info!("co-op: sending the guests {} NPCs", npcs.len());
+        __nvf_fast_log_info!("co-op: sending the guests {} NPCs", npcs.len());
     }
     // The replication build sends them on its compact stream (`replication`).
     // One not drawn here any more is not known to swim or fly; its leg stays as it was.
@@ -4532,7 +4532,7 @@ fn follow_looks(
     if !coop.numbered {
         sim.world.number_created_from(GUEST_CREATED);
         coop.numbered = true;
-        info!("co-op: this game's own created references are numbered from {GUEST_CREATED:#010X}, the host's keep theirs");
+        __nvf_fast_log_info!("co-op: this game's own created references are numbered from {GUEST_CREATED:#010X}, the host's keep theirs");
     }
     let newest: Vec<NpcState> = coop.npcs.values().filter_map(|t| t.samples.back().map(|&(_, s)| s)).collect();
     let cell = sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.cell);
@@ -4548,12 +4548,12 @@ fn follow_looks(
                 None => {
                     let made = nvf_play::script::with_world(rt, sim, |rt| rt.game.create_as(r, FormId(s.base), cell, s.feet, [0.0, 0.0, s.heading], None));
                     match made {
-                        Ok(_) => info!("co-op: {name} {r} made here as the host's game made it"),
-                        Err(e) => warn!("co-op: the host's {name} {r} cannot be made here: {e}"),
+                        Ok(_) => __nvf_fast_log_info!("co-op: {name} {r} made here as the host's game made it"),
+                        Err(e) => __nvf_fast_log_warn!("co-op: the host's {name} {r} cannot be made here: {e}"),
                     }
                 }
                 Some(b) if b.0 != s.base => {
-                    warn!("co-op: the host's {r} is {name}, this game's own {r} is {}: it is not drawn here", rt.game.data.name(b));
+                    __nvf_fast_log_warn!("co-op: the host's {r} is {name}, this game's own {r} is {}: it is not drawn here", rt.game.data.name(b));
                     continue;
                 }
                 Some(_) => {}
@@ -4589,7 +4589,7 @@ fn follow_looks(
         if changed && after != before {
             let again = residents.as_deref_mut().is_some_and(|res| res.redraw(&mut commands, r.0));
             let what = after.as_ref().map_or_else(|| "nothing".to_string(), |a| rt.game.data.name(a.0));
-            info!("co-op: {name} {r} takes the host's leveled pick ({what}, level {}, rolls {rolls}){}", s.level, if again { ": drawn again" } else { "" });
+            __nvf_fast_log_info!("co-op: {name} {r} takes the host's leveled pick ({what}, level {}, rolls {rolls}){}", s.level, if again { ": drawn again" } else { "" });
         }
     }
     // Dressed as the host's game draws it: the outfits follow the inventory,
@@ -4605,10 +4605,10 @@ fn follow_looks(
         match sim.world.dress_as(id, &ids) {
             Ok(true) => {
                 let worn: Vec<String> = ids.iter().map(|&i| rt.game.data.name(i)).collect();
-                info!("co-op: {} {id} dressed as the host's game has it: {}", rt.game.data.name(id), worn.join(", "));
+                __nvf_fast_log_info!("co-op: {} {id} dressed as the host's game has it: {}", rt.game.data.name(id), worn.join(", "));
             }
             Ok(false) => {}
-            Err(e) => warn!("co-op: {id} cannot be dressed as the host's game has it: {e}"),
+            Err(e) => __nvf_fast_log_warn!("co-op: {id} cannot be dressed as the host's game has it: {e}"),
         }
         coop.wear_taken.insert(r, items);
     }
@@ -4634,12 +4634,12 @@ fn hold_joining_world(mut coop: ResMut<Coop>, joining: Option<Res<nvf_play::save
     let hold = holds_joining_world(joining.is_some(), *seen_guest, coop.is_guest());
     if hold {
         if !coop.joining_held {
-            info!("replication: joining: this game's own world logic is held until the host's world reaches it");
+            __nvf_fast_log_info!("replication: joining: this game's own world logic is held until the host's world reaches it");
         }
         coop.joining_held = true;
         g.world_logic_off = true;
     } else if coop.joining_held && !g.coop_guest {
-        info!("replication: joining ended before the host's world reached this game: its own world logic runs again");
+        __nvf_fast_log_info!("replication: joining ended before the host's world reached this game: its own world logic runs again");
         coop.joining_held = false;
         g.world_logic_off = false;
     }
@@ -4721,7 +4721,7 @@ fn follow_npcs(
             coop.reactions.clear();
             coop.killed.clear();
             coop.shoved.clear();
-            info!("co-op: this game runs its own NPCs again");
+            __nvf_fast_log_info!("co-op: this game runs its own NPCs again");
         }
         return;
     }
@@ -4739,7 +4739,7 @@ fn follow_npcs(
         } else {
             coop.host_disabled.insert(r);
             if coop.npcs.remove(&r).is_some() {
-                info!("co-op: the host disabled {}: not followed here any more", g.data.name(FormId(r)));
+                __nvf_fast_log_info!("co-op: the host disabled {}: not followed here any more", g.data.name(FormId(r)));
             }
         }
     }
@@ -4761,12 +4761,12 @@ fn follow_npcs(
         let fresh = std::mem::take(&mut coop.presence.fresh);
         let mut flipped = follow_presence(&mut sim.world, Flag::Enabled, &fresh, &skip, &mut coop.presence_was);
         if !flipped.is_empty() {
-            info!("co-op: {} references enabled or disabled as in the host's world", flipped.len());
+            __nvf_fast_log_info!("co-op: {} references enabled or disabled as in the host's world", flipped.len());
         }
         if let Some(host) = coop.presence.whole.take() {
             let own = undo_own_presence(&mut sim.world, Flag::Enabled, &host, &skip, &mut coop.presence_was);
             if !own.is_empty() {
-                info!("co-op: {} references this game alone enabled or disabled take the plugins' flags again", own.len());
+                __nvf_fast_log_info!("co-op: {} references this game alone enabled or disabled take the plugins' flags again", own.len());
             }
             flipped.extend(own);
         }
@@ -4815,7 +4815,7 @@ fn follow_npcs(
                 if now - since < HIDE_AFTER || !coop.hidden.insert(FormId(r)) {
                     continue;
                 }
-                info!("co-op: {} is not in the host's world here: hidden{}", g.data.name(FormId(r)), if away { " (away from the host)" } else { "" });
+                __nvf_fast_log_info!("co-op: {} is not in the host's world here: hidden{}", g.data.name(FormId(r)), if away { " (away from the host)" } else { "" });
                 let _ = sim.world.set_enabled(FormId(r), false);
             }
         }
@@ -4829,7 +4829,7 @@ fn follow_npcs(
     if coop.ai_was_off.is_none() {
         coop.ai_was_off = Some(g.toggles.actors_ai_off);
         stats.relay = Some(Vec::new());
-        info!("co-op: the host runs the world: this game's NPCs follow the host's");
+        __nvf_fast_log_info!("co-op: the host runs the world: this game's NPCs follow the host's");
     }
     // Kept off (a console `tai` would turn it back on).
     g.toggles.actors_ai_off = true;
@@ -4838,7 +4838,7 @@ fn follow_npcs(
     // already while joining, [`hold_joining_world`]).
     if !g.world_logic_off || std::mem::take(&mut coop.joining_held) {
         g.world_logic_off = true;
-        info!("replication: this guest runs no world logic; the host's world is drawn");
+        __nvf_fast_log_info!("replication: this guest runs no world logic; the host's world is drawn");
     }
     if let (Some(out), Some(link)) = (stats.relay.as_mut(), coop.link.as_ref()) {
         for h in out.drain(..) {
@@ -4857,7 +4857,7 @@ fn follow_npcs(
             if scenery || static_thing {
                 continue;
             }
-            info!("co-op: the host gets this game's hit on {} for {:.1}", h.target, h.dealt);
+            __nvf_fast_log_info!("co-op: the host gets this game's hit on {} for {:.1}", h.target, h.dealt);
             link.send_hit(hit_view(&h));
         }
     }
@@ -4884,14 +4884,14 @@ fn follow_npcs(
             t.delay = eased_npc_delay(t.delay, t.spacing(), dt, t.fighting(now));
             let pose = t.pose(now - t.delay, top);
             if let (true, Some((feet, _, moving))) = (traced(r), pose) {
-                info!("co-op trace: {r:08X} drawn at {now:.3} for {:.3} (top {top:.0}): ({:.0}, {:.0}, {:.0}) moving {moving}", now - t.delay, feet[0], feet[1], feet[2]);
+                __nvf_fast_log_info!("co-op trace: {r:08X} drawn at {now:.3} for {:.3} (top {top:.0}): ({:.0}, {:.0}, {:.0}) moving {moving}", now - t.delay, feet[0], feet[1], feet[2]);
                 if drift_traced_at.get(&r).is_none_or(|at| now - at >= 1.0) {
                     let drawn = actors.iter().find(|(_, v, ..)| v.0 == r).map(|(_, _, _, _, _, _, t)| t.translation);
                     if let (Some(drawn), Some((at, newest))) = (drawn, t.samples.back()) {
                         let dist = (drawn.x - newest.feet[0]).hypot(drawn.y - newest.feet[1]);
                         let age = now - at;
                         drift_traced_at.insert(r, now);
-                        info!("co-op trace: {r:08X} drift {:.0} units from the host's newest pose ({:.2} s old)", dist, age);
+                        __nvf_fast_log_info!("co-op trace: {r:08X} drift {:.0} units from the host's newest pose ({:.2} s old)", dist, age);
                     }
                 }
             }
@@ -4907,7 +4907,7 @@ fn follow_npcs(
         *told = poses.len();
         let mut some: Vec<String> = poses.keys().take(8).map(|r| format!("{r:08X}")).collect();
         some.sort();
-        info!("co-op: following {} of the host's NPCs ({}...)", poses.len(), some.join(", "));
+        __nvf_fast_log_info!("co-op: following {} of the host's NPCs ({}...)", poses.len(), some.join(", "));
     }
     if let Some(r) = residents.as_deref_mut() {
         r.remote = Some(poses);
@@ -4967,13 +4967,13 @@ fn follow_npcs(
         }
         if let Some(acts::Did::Reload(round)) = did {
             if traced(r) {
-                info!("co-op trace: {r:08X} copy plays a reload{}", if round { "'s next round" } else { "" });
+                __nvf_fast_log_info!("co-op trace: {r:08X} copy plays a reload{}", if round { "'s next round" } else { "" });
             }
             attacks.write(acts::copied_reload(r, weapon, round));
         }
         if let Some(acts::Did::Attack(told)) = did {
             if traced(r) {
-                info!("co-op trace: {r:08X} copy plays {told:?}");
+                __nvf_fast_log_info!("co-op trace: {r:08X} copy plays {told:?}");
             }
             attacks.write(acts::copied_attack(r, weapon, melee, sights, told, true));
             // Its shot, heard as the host's NPC's is there (no shot is fired here).
@@ -5003,9 +5003,9 @@ fn follow_npcs(
     acts::throw_fallen(g, &mut coop.npcs, &knocked, now);
     for (id, down) in knocked {
         if down {
-            info!("co-op: {} is knocked down in the host's world: down here too", g.data.name(id));
+            __nvf_fast_log_info!("co-op: {} is knocked down in the host's world: down here too", g.data.name(id));
         } else {
-            info!("co-op: {} is up in the host's world: gets up here too", g.data.name(id));
+            __nvf_fast_log_info!("co-op: {} is up in the host's world: gets up here too", g.data.name(id));
         }
     }
 }
@@ -5030,7 +5030,7 @@ fn late_throws(time: Res<Time>, mut coop: ResMut<Coop>, mut script: Option<ResMu
     });
     for (id, v, whole) in thrown {
         let how = if whole { "thrown" } else { "pushed again" };
-        info!("knockout: {:08X} {how} at ({:.0}, {:.0}, {:.0}) units/s (told after the fall)", id.0, v[0], v[1], v[2]);
+        __nvf_fast_log_info!("knockout: {:08X} {how} at ({:.0}, {:.0}, {:.0}) units/s (told after the fall)", id.0, v[0], v[1], v[2]);
     }
 }
 
@@ -5161,7 +5161,7 @@ fn take_clock(world: &mut fnv_sim::World, c: net::ClockView) -> f64 {
         return 0.0;
     }
     if off.abs() >= 0.5 {
-        info!("co-op: the host's clock: day {} {:02}:{:02} (this game was {off:+.1} h off)", c.day, c.hour as u32, (c.hour.fract() * 60.0) as u32);
+        __nvf_fast_log_info!("co-op: the host's clock: day {} {:02}:{:02} (this game was {off:+.1} h off)", c.day, c.hour as u32, (c.hour.fract() * 60.0) as u32);
     }
     let cal = fnv_sim::clock::Calendar { year: c.year, month: c.month, day: c.day, hour: c.hour, days_passed: c.days_passed };
     if let Err(e) = world.set_calendar(cal) {
@@ -5403,7 +5403,7 @@ fn share_doors(
                 coop.doors_was.entry(r).or_insert(!open);
             }
             Flag::Open.set(&mut sim.world, r, open);
-            info!("co-op: {} {} door {:#010X}", if id == 0 { "the host".to_string() } else { label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())) }, if open { "opened" } else { "closed" }, r.0);
+            __nvf_fast_log_info!("co-op: {} {} door {:#010X}", if id == 0 { "the host".to_string() } else { label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())) }, if open { "opened" } else { "closed" }, r.0);
         }
         coop.doors_seen.insert(r.0, open);
     }
@@ -5421,7 +5421,7 @@ fn share_doors(
             n += undo_own_presence(&mut sim.world, Flag::Open, &host, &skip, &mut coop.doors_was).len();
         }
         if n > 0 {
-            info!("co-op: {n} doors opened or closed as in the host's world");
+            __nvf_fast_log_info!("co-op: {n} doors opened or closed as in the host's world");
         }
     }
     // The doors loaded here that moved: this game's own doing (what came from the others
@@ -5431,7 +5431,7 @@ fn share_doors(
         let Some(open) = door_open(&sim.world, FormId(id)) else { continue };
         let moved = coop.doors_seen.insert(id, open).is_some_and(|was| was != open);
         if moved && (is_host || coop.door_used.contains_key(&id)) {
-            info!("co-op: this {} {} door {id:#010X}: everyone's does", if is_host { "host's world" } else { "player" }, if open { "opened" } else { "closed" });
+            __nvf_fast_log_info!("co-op: this {} {} door {id:#010X}: everyone's does", if is_host { "host's world" } else { "player" }, if open { "opened" } else { "closed" });
             link.send_door(id, open);
         }
     }
@@ -5475,7 +5475,7 @@ fn place_like_host<'a>(
         }
         if g.is_dead(id) {
             let was = world.peek(id).map(|st| st.pos);
-            info!(
+            __nvf_fast_log_info!(
                 "co-op: {} is alive in the host's world: up again here (the host's sample: feet ({:.0}, {:.0}, {:.0}), space {:08X}; here {})",
                 g.data.name(id),
                 s.feet[0],
@@ -5520,7 +5520,7 @@ fn place_like_host<'a>(
             if enable {
                 let _ = world.set_enabled(id, true);
                 enabled.push(id);
-                info!("co-op: {id} enabled as in the host's world");
+                __nvf_fast_log_info!("co-op: {id} enabled as in the host's world");
             }
             continue;
         } else {
@@ -5548,7 +5548,7 @@ fn place_like_host<'a>(
             enabled.push(id);
         }
         if enable || elsewhere {
-            info!("co-op: {id} {} as in the host's world", match (enable, elsewhere) { (true, true) => "enabled and brought here", (true, false) => "enabled", _ => "brought here" });
+            __nvf_fast_log_info!("co-op: {id} {} as in the host's world", match (enable, elsewhere) { (true, true) => "enabled and brought here", (true, false) => "enabled", _ => "brought here" });
         }
     }
     enabled
@@ -5567,9 +5567,9 @@ fn despawn_bodies(commands: &mut Commands, roots: &Query<(Entity, &RefVisual, &C
     let gone: HashSet<Entity> = extra_bodies(under_root, keep).into_iter().collect();
     for (e, v, _) in roots.iter().filter(|(e, ..)| gone.contains(e)) {
         if keep.get(&v.0).is_some_and(Option::is_some) {
-            warn!("co-op: a body of {:08X} taken away by the sweep (a stray: not its puppet)", v.0);
+            __nvf_fast_log_warn!("co-op: a body of {:08X} taken away by the sweep (a stray: not its puppet)", v.0);
         } else {
-            info!("co-op: a body of {:08X} taken away", v.0);
+            __nvf_fast_log_info!("co-op: a body of {:08X} taken away", v.0);
         }
         commands.entity(e).try_despawn();
     }
@@ -5610,7 +5610,7 @@ fn one_body_each(mut commands: Commands, coop: Res<Coop>, main_menu: Option<Res<
     }
     for e in extra_bodies(rigs.iter().map(|(e, r)| (e, r.reference)), &keep) {
         let reference = rigs.get(e).map_or(0, |(_, r)| r.reference);
-        warn!("co-op: a second body of {reference:08X} taken away the frame it was seen (not its puppet)");
+        __nvf_fast_log_warn!("co-op: a second body of {reference:08X} taken away the frame it was seen (not its puppet)");
         commands.entity(e).try_despawn();
     }
 }
@@ -5822,7 +5822,7 @@ fn peer_lights(
         let keep = want.get(id).is_some_and(|(_, look)| lights.get(*e).is_ok_and(|(_, made)| made.1 == *look));
         if !keep {
             if !want.contains_key(id) {
-                info!("co-op: player {}'s flashlight is off here", id + 1);
+                __nvf_fast_log_info!("co-op: player {}'s flashlight is off here", id + 1);
             }
             commands.entity(*e).despawn();
         }
@@ -5853,7 +5853,7 @@ fn swimmers(coop: Res<Coop>, mut swim: ResMut<crate::swimming::Swimmers>, mut wa
             now.extend(p.references(id));
         }
         if was.insert(id, swims).unwrap_or(false) != swims {
-            info!("co-op: {} {} in its own game", label(id, &p.name), if swims { "swims" } else { "is out of the water" });
+            __nvf_fast_log_info!("co-op: {} {} in its own game", label(id, &p.name), if swims { "swims" } else { "is out of the water" });
         }
     }
     if swim.0 != now {
@@ -5968,7 +5968,7 @@ fn throw_peers(peers: &BTreeMap<u8, Peer>, g: &mut fnv_game::Game, throws: &mut 
         if !late {
             k.shove = Some(*v);
         }
-        info!("co-op: {} is thrown at ({:.0}, {:.0}, {:.0}) units/s here too{}", label(*id, &p.name), v[0], v[1], v[2], if late { ", its body fallen already" } else { "" });
+        __nvf_fast_log_info!("co-op: {} is thrown at ({:.0}, {:.0}, {:.0}) units/s here too{}", label(*id, &p.name), v[0], v[1], v[2], if late { ", its body fallen already" } else { "" });
         false
     });
 }
@@ -5998,7 +5998,7 @@ fn downed_body(
 ) {
     let here = place_of(loc);
     let mut say = |n: String| {
-        info!("co-op: {n}");
+        __nvf_fast_log_info!("co-op: {n}");
         if let Some(c) = corner.as_mut() {
             c.push(n.into());
         }
@@ -6039,12 +6039,12 @@ fn downed_body(
             if lying {
                 e.knocked_out = Some(fnv_game::unconscious::KnockOut { cause: fnv_game::unconscious::Cause::KnockedDown, at, facing_up: None, left_up: None, held: false, rising: None, pushed: false, shove: None });
                 e.unconscious = true;
-                info!("co-op: {} lies knocked down: its body falls here too", label(id, &p.name));
+                __nvf_fast_log_info!("co-op: {} lies knocked down: its body falls here too", label(id, &p.name));
             } else {
                 e.unconscious = false;
                 if let Some(k) = e.knocked_out.as_mut().filter(|k| k.lying()) {
                     k.rising = Some(at);
-                    info!("co-op: {} gets up from being knocked down: its body gets up here too", label(id, &p.name));
+                    __nvf_fast_log_info!("co-op: {} gets up from being knocked down: its body gets up here too", label(id, &p.name));
                 }
             }
         }
@@ -6074,14 +6074,14 @@ fn downed_body(
         });
         if alone != coop.alone_down {
             coop.alone_down = alone;
-            info!("co-op: down {}", if alone { "with no other player near enough to revive" } else { "with another player near enough to revive" });
+            __nvf_fast_log_info!("co-op: down {}", if alone { "with no other player near enough to revive" } else { "with another player near enough to revive" });
         }
         // The frame this player went down: an Activate pressed on it (looting, a door, a
         // revive) was meant for something else, so it cannot take the respawn when the
         // wait is 0 ([`respawn_taken`]).
         let just_downed = coop.downed_at.is_none();
         let since = *coop.downed_at.get_or_insert_with(|| {
-            info!("co-op: you are down: another player can revive you with a Stimpak; in {wait:.0} seconds you can respawn");
+            __nvf_fast_log_info!("co-op: you are down: another player can revive you with a Stimpak; in {wait:.0} seconds you can respawn");
             now
         });
         if now - since < wait {
@@ -6098,7 +6098,7 @@ fn downed_body(
             .map(|(id, p, q)| (p.shown_name(id), q));
         if !coop.told_respawn {
             coop.told_respawn = true;
-            info!("co-op: you can respawn{}", target.as_ref().map_or(String::new(), |(n, _)| format!(" by {n}")));
+            __nvf_fast_log_info!("co-op: you can respawn{}", target.as_ref().map_or(String::new(), |(n, _)| format!(" by {n}")));
         }
         *shown = Some(nvf_play::coop_downed::Downed::Ready { by: target.as_ref().map(|(n, _)| n.clone()) });
         if respawn_taken(just_downed, pressed) {
@@ -6132,7 +6132,7 @@ fn downed_body(
     };
     if coop.revive_offer != Some(id) {
         coop.revive_offer = Some(id);
-        info!("co-op: aiming at {name}'s body: Revive");
+        __nvf_fast_log_info!("co-op: aiming at {name}'s body: Revive");
     }
     if !pressed {
         return;
@@ -6153,7 +6153,7 @@ fn downed_body(
     if let Some(link) = coop.link.as_ref() {
         link.send_revive(id, perks);
     }
-    info!("co-op: reviving {name}: waiting for their game to take it");
+    __nvf_fast_log_info!("co-op: reviving {name}: waiting for their game to take it");
 }
 
 /// Where a reference is in this game's world, as [`net::NpcState::space`] tells it: its
@@ -6284,7 +6284,7 @@ fn act(
         attacks.write(acts::copied_attack(reference, weapon, melee, sights, told.or(Some(nvf_coop::acts::Attack { kind: s.attack_kind, ..Default::default() })), false));
     }
     if reloaded {
-        info!("co-op: stand-in {reference:08X} plays a reload (aiming {})", s.has(flag::AIMING));
+        __nvf_fast_log_info!("co-op: stand-in {reference:08X} plays a reload (aiming {})", s.has(flag::AIMING));
         attacks.write(PlayAttack { actor: reference, weapon, melee: false, sights: false, kind: Move::Reload, power: None, swing: None });
     }
     weapon.filter(|_| attacked && !melee)

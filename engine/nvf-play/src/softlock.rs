@@ -37,9 +37,9 @@ impl Plugin for SoftlockPlugin {
             match v.trim().parse::<f64>() {
                 Ok(s) if s.is_finite() && s > 0.0 => {
                     limits.controls = s;
-                    info!("test aid NVF_PLAY_TEST_SOFTLOCK_SECS: controls held {s} s with no story event is a soft lock");
+                    __nvf_fast_log_info!("test aid NVF_PLAY_TEST_SOFTLOCK_SECS: controls held {s} s with no story event is a soft lock");
                 }
-                _ => warn!("test aid NVF_PLAY_TEST_SOFTLOCK_SECS: expected seconds above 0, got {v:?}"),
+                _ => __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_SOFTLOCK_SECS: expected seconds above 0, got {v:?}"),
             }
         }
         app.insert_resource(SoftlockWatch { dog: Watchdog::new(limits), doors: DoorWatch::default(), found: 0 }).add_systems(Update, watch.in_set(PlaySet::Sync));
@@ -85,19 +85,19 @@ fn watch(
     let Some(rt) = script.rt.as_mut() else { return };
     if let Some((doors, secs)) = watch.doors.step(&mut rt.game, dt) {
         let names: Vec<String> = doors.iter().map(|d| rt.game.data.name(*d)).collect();
-        warn!("softlock: the controls are back: the script of {} held them for {secs:.0} s and nobody came to give them back", names.join(", "));
+        __nvf_fast_log_warn!("softlock: the controls are back: the script of {} held them for {secs:.0} s and nobody came to give them back", names.join(", "));
     }
     let g = &rt.game;
     let outside = Outside { menu_shown: menu_shown(state, g.menu, active.is_some_and(|a| a.0.is_some())) };
     let Some(f) = watch.dog.step(g, dt, outside) else { return };
     watch.found += 1;
-    warn!("softlock: {} for {:.0} s: {}", f.kind.name(), f.seconds, f.text);
+    __nvf_fast_log_warn!("softlock: {} for {:.0} s: {}", f.kind.name(), f.seconds, f.text);
     script.trace_note(serde_json::json!({"kind": "softlock", "what": f.kind.name(), "seconds": f.seconds.round(), "text": f.text}));
     // A menu no screen answers holds the conversation for good: closed, the conversation
     // goes on (issue #5713: a mod's script left the Pip-Boy's 1002 open with nothing drawn
     // and every conversation after it held its first line).
     if let Some(code) = script.rt.as_mut().and_then(|rt| release(&mut rt.game, f.kind)) {
-        warn!("softlock: menu {code} closed: nothing on screen answers for it");
+        __nvf_fast_log_warn!("softlock: menu {code} closed: nothing on screen answers for it");
     }
 }
 

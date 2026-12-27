@@ -1746,7 +1746,7 @@ fn mirror_game_impl(
                         PointLight { color, intensity, range: l.radius, shadow_maps_enabled: false, ..default() },
                         crate::light_shadows::ShadowSource(crate::light_shadows::SourceKind::Attached),
                     ));
-                    info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, l.radius);
+                    __nvf_fast_log_info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, l.radius);
                 }
                 commands.entity(t).add_child(new);
             }
@@ -1976,7 +1976,7 @@ fn mirror_game_impl(
             let table = tables.entry(model.to_string()).or_insert_with(|| material_table(d, model));
             let tree = file_scene(r, file, table, held, materials);
             if logged.insert(r.0 ^ 0x4000_0000) {
-                info!("nif mirror: {:08X} told from its model file {model:?} (drawn flat), {} nodes, first {:?}", r.0, tree.len(), tree.iter().take(4).map(|n| n.name.as_str()).collect::<Vec<_>>());
+                __nvf_fast_log_info!("nif mirror: {:08X} told from its model file {model:?} (drawn flat), {} nodes, first {:?}", r.0, tree.len(), tree.iter().take(4).map(|n| n.name.as_str()).collect::<Vec<_>>());
             }
             game.scene.set_tree(r, tree);
             flat_published.insert(r.0, (model.to_string(), *flat_revision));
@@ -2311,7 +2311,7 @@ fn mirror_game_impl(
                     let table = tables.entry(model.to_string()).or_insert_with(|| material_table(d, model));
                     let tree = file_scene(r, file, table, held, materials);
                     if logged.insert(r.0 ^ 0x2000_0000) {
-                        info!("nif mirror: {:08X} drawn without node names: told from its model file {model:?}, {} nodes, first {:?}", r.0, tree.len(), tree.iter().take(4).map(|n| n.name.as_str()).collect::<Vec<_>>());
+                        __nvf_fast_log_info!("nif mirror: {:08X} drawn without node names: told from its model file {model:?}, {} nodes, first {:?}", r.0, tree.len(), tree.iter().take(4).map(|n| n.name.as_str()).collect::<Vec<_>>());
                     }
                     published_models.remove(&(r.0, view));
                     game.scene.set_tree(r, tree);
@@ -2319,7 +2319,7 @@ fn mirror_game_impl(
                 }
             }
             if logged.insert(r.0 | 0x8000_0000) {
-                info!("nif mirror: {:08X} told, {} nodes, first {:?}", r.0, tree.len(), tree.iter().take(4).map(|n| n.name.as_str()).collect::<Vec<_>>());
+                __nvf_fast_log_info!("nif mirror: {:08X} told, {} nodes, first {:?}", r.0, tree.len(), tree.iter().take(4).map(|n| n.name.as_str()).collect::<Vec<_>>());
             }
             #[cfg(test)]
             {
@@ -2351,7 +2351,7 @@ fn mirror_game_impl(
     published_models.retain(|_, c| c.last_checked_epoch == epoch && nodes.get(c.key.root).is_ok());
     watch.told = told_now;
     if let Some(first) = undrawn_first {
-        info!("nif mirror: {undrawn_new} more watched reference(s) not drawn, first {first:08X}");
+        __nvf_fast_log_info!("nif mirror: {undrawn_new} more watched reference(s) not drawn, first {first:08X}");
     }
     // The vertices of the shapes scripts asked about (SUP's NifBlockGetVerticles), in the
     // shape's own space as its mesh holds them; none for a mesh kept on the GPU only

@@ -226,7 +226,7 @@ where
                     let _ = tx.try_send(frame.to_vec());
                 });
             },
-            |e| bevy::log::warn!("co-op voice: microphone error: {e}"),
+            |e| __nvf_fast_log_warn!("co-op voice: microphone error: {e}"),
             None,
         )
         .map_err(|e| e.to_string())

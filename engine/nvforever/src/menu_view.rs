@@ -94,7 +94,7 @@ fn hold(
         }
     }
     if n > 0 {
-        info!("main menu: 3D view off ({n} cameras)");
+        __nvf_fast_log_info!("main menu: 3D view off ({n} cameras)");
     }
 }
 
@@ -118,7 +118,7 @@ fn release(
     let now = real.map_or(0.0, |t| t.elapsed_secs_f64());
     if watch.is_some_and(|w| !w.interface_ready()) {
         let since = *handover.waiting_since.get_or_insert_with(|| {
-            info!("main menu: the 3D view waits for the interface pipelines");
+            __nvf_fast_log_info!("main menu: the 3D view waits for the interface pipelines");
             now
         });
         if now - since < INTERFACE_WAIT_SECS {
@@ -127,9 +127,9 @@ fn release(
             }
             return;
         }
-        warn!("main menu: interface pipelines not ready after {:.1} s; the 3D view comes on without them", now - since);
+        __nvf_fast_log_warn!("main menu: interface pipelines not ready after {:.1} s; the 3D view comes on without them", now - since);
     } else if let Some(since) = handover.waiting_since {
-        info!("main menu: interface pipelines ready after {:.2} s", now - since);
+        __nvf_fast_log_info!("main menu: interface pipelines ready after {:.2} s", now - since);
     }
     handover.waiting_since = None;
     for e in &ui {
@@ -141,7 +141,7 @@ fn release(
         commands.entity(e).remove::<MenuHeld>();
         n += 1;
     }
-    info!("main menu: 3D view on again ({n} cameras)");
+    __nvf_fast_log_info!("main menu: 3D view on again ({n} cameras)");
 }
 
 pub struct MenuViewPlugin;

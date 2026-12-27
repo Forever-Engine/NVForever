@@ -971,7 +971,7 @@ fn report_menu(
             None => rt.game.set_pipboy_menu(code),
         };
         if changed {
-            info!("pipboy: menu code {code}");
+            __nvf_fast_log_info!("pipboy: menu code {code}");
         }
     }
     crate::menu::publish_pipboy_sub_menu_picks(&mut rt.game, Some(&repair), Some(&modding), true);
@@ -1080,7 +1080,7 @@ fn reset_manager(
         }
         on
     });
-    info!("pipboy: manager reset (ResetPipboyManager): page {} tab {}{}", pip.page.log_title(), pip.page.log_tab(pip.tab()), if lit { ", light off" } else { "" });
+    __nvf_fast_log_info!("pipboy: manager reset (ResetPipboyManager): page {} tab {}{}", pip.page.log_title(), pip.page.log_tab(pip.tab()), if lit { ", light off" } else { "" });
 }
 
 /// The reset's page half: the default page and first tabs when the Pip-Boy is down; while it is up the
@@ -1148,13 +1148,13 @@ fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: Re
                 pip.tabs[page.index()] = tab;
             }
             pip.frame = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy));
-            info!("pipboy: frame {:?}", pip.frame);
+            __nvf_fast_log_info!("pipboy: frame {:?}", pip.frame);
             if pip.frame == Frame::Device && !keeps_view(&pip, &control) {
                 pip.saved_pov = Some(control.pov);
             }
-            info!("pipboy: up, page {} tab {}", pip.page.log_title(), pip.page.log_tab(pip.tab()));
+            __nvf_fast_log_info!("pipboy: up, page {} tab {}", pip.page.log_title(), pip.page.log_tab(pip.tab()));
             if keeps_view(&pip, &control) {
-                info!("pipboy glance: third person kept: the body raises its arm, the screen small in the corner");
+                __nvf_fast_log_info!("pipboy glance: third person kept: the body raises its arm, the screen small in the corner");
             }
         }
         pip.raise();
@@ -1163,7 +1163,7 @@ fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: Re
             control.orbit = default();
         }
     } else if !inventory && matches!(pip.phase, Phase::Raising | Phase::Up) {
-        info!("pipboy: down");
+        __nvf_fast_log_info!("pipboy: down");
         pip.lower();
     }
 }
@@ -1190,7 +1190,7 @@ fn follow_frame(mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use
         return;
     }
     pip.frame = want;
-    info!("pipboy: frame {want:?}");
+    __nvf_fast_log_info!("pipboy: frame {want:?}");
     match want {
         Frame::Screen => {
             if let Some(p) = pip.saved_pov.take() {
@@ -1268,9 +1268,9 @@ fn apply_use(mut use_pipboy: ResMut<UsePipBoy>, mut pip: ResMut<PipBoy>, sim: Op
         }
         let done = if on { sim.world.equip(player, id).map(|_| true) } else { sim.world.unequip(player, id) };
         match done {
-            Ok(_) => info!("pipboy: Use Pip-Boy {}: {} {id}", if on { "on" } else { "off" }, if on { "put on" } else { "took off" }),
+            Ok(_) => __nvf_fast_log_info!("pipboy: Use Pip-Boy {}: {} {id}", if on { "on" } else { "off" }, if on { "put on" } else { "took off" }),
             Err(e) => {
-                warn!("pipboy: Use Pip-Boy: {id} not changed: {e:?}");
+                __nvf_fast_log_warn!("pipboy: Use Pip-Boy: {id} not changed: {e:?}");
                 refused.push(id);
             }
         }
@@ -1298,7 +1298,7 @@ fn advance(time: crate::pause::AidTime, mut pip: ResMut<PipBoy>, mut control: Re
                     control.pov = p;
                 }
             }
-            _ => info!("pipboy: raised"),
+            _ => __nvf_fast_log_info!("pipboy: raised"),
         }
     }
 }
@@ -1313,7 +1313,7 @@ fn camera_on(pip: Res<PipBoy>, screen: Option<Res<PipBoyScreen>>, fx: Res<device
         if c.is_active != on {
             c.is_active = on;
             if !c.is_active {
-                info!("pipboy: screen camera off");
+                __nvf_fast_log_info!("pipboy: screen camera off");
             }
         }
         let clear = if !pip.shown() {
@@ -1417,7 +1417,7 @@ pub(crate) fn keys(keys: crate::pad::PageKeys, prompt: Res<crate::menu::PromptKe
 fn follow_session(tables: Option<Res<crate::coop_tables::Tables>>, pip: Option<ResMut<PipBoy>>) {
     let on = tables.as_deref().is_some_and(|t| t.on && t.chat);
     if let Some(mut pip) = pip.filter(|p| p.social != on) {
-        info!("pipboy: the Social tab {}", if on { "shows (co-op)" } else { "goes (no co-op)" });
+        __nvf_fast_log_info!("pipboy: the Social tab {}", if on { "shows (co-op)" } else { "goes (no co-op)" });
         pip.set_social(on);
     }
 }
@@ -1432,7 +1432,7 @@ pub(crate) fn apply_input(bridge: Option<Res<crate::codemod_p3c::Phase3cBridge>>
         // order [design: docs/design/tweaks.md].
         if i == PipBoyInput::Tab(pip.tab()) && pip.page == Page::Items && tweaks.as_ref().is_some_and(|t| t.tab_click_sorts) {
             pip.item_sort = pip.item_sort.next();
-            info!("pipboy: items {} (tweak)", pip.item_sort.line().to_lowercase());
+            __nvf_fast_log_info!("pipboy: items {} (tweak)", pip.item_sort.line().to_lowercase());
             if let Some(h) = hud.as_mut() {
                 h.show(pip.item_sort.line().to_string());
             }
@@ -1441,7 +1441,7 @@ pub(crate) fn apply_input(bridge: Option<Res<crate::codemod_p3c::Phase3cBridge>>
         let before = (pip.page, pip.tab());
         pip.apply(i);
         if (pip.page, pip.tab()) != before {
-            info!("pipboy: {}", pip.page.log_name(pip.tab()));
+            __nvf_fast_log_info!("pipboy: {}", pip.page.log_name(pip.tab()));
         }
     }
 }
@@ -1515,7 +1515,7 @@ fn image_scale(pip: Res<PipBoy>, sizing: Option<Res<touch_presentation::PipBoySi
     if let Ok(mut t) = targets.get_mut(screen.camera) {
         *t = RenderTarget::Image(screen.target());
     }
-    info!("pipboy: image scale {want}");
+    __nvf_fast_log_info!("pipboy: image scale {want}");
 }
 
 /// The live Pip-Boy's flat image's size against the screen menu's [design: about two fifths of the window's height,
@@ -1596,7 +1596,7 @@ pub fn flat_screen(
     // over the world, which is not darkened, as the glance's screen sits in first person [design].
     let (shade, backdrop) = if wanted.small {
         let shade = Node { align_items: AlignItems::FlexStart, justify_content: JustifyContent::FlexEnd, padding: UiRect { left: Val::Vw(GLANCE_FLAT_AT.x), bottom: Val::Vh(GLANCE_FLAT_AT.y), ..padding }, ..shade };
-        info!("pipboy glance: the screen small in the lower left ({:.0} x {:.0} of the window's height in hundredths), the world not darkened", dimensions.x, dimensions.y);
+        __nvf_fast_log_info!("pipboy glance: the screen small in the lower left ({:.0} x {:.0} of the window's height in hundredths), the world not darkened", dimensions.x, dimensions.y);
         (shade, Color::NONE)
     } else {
         (shade, Color::BLACK.with_alpha(SHADE))
@@ -1831,7 +1831,7 @@ pub(crate) fn drive_pointer(
     match aid.click {
         3 => aid.click = 2,
         1 | 2 if at.is_none() => {
-            warn!("test aid: pipboy click at {:?}: not on the screen", aid.target);
+            __nvf_fast_log_warn!("test aid: pipboy click at {:?}: not on the screen", aid.target);
             aid.click = 0;
         }
         2 => {
@@ -1840,7 +1840,7 @@ pub(crate) fn drive_pointer(
         }
         1 => {
             out.write(PointerInput::new(PIPBOY_POINTER, Location { target, position }, PointerAction::Release(aid_button)));
-            info!("test aid: pipboy clicked the screen at ({:.0}, {:.0})", position.x, position.y);
+            __nvf_fast_log_info!("test aid: pipboy clicked the screen at ({:.0}, {:.0})", position.x, position.y);
             aid.click = 0;
         }
         _ => {}

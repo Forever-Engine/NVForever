@@ -51,7 +51,7 @@ pub(super) fn tell(world: &mut World, taken: &[(FormId, i32)], ends: bool) {
     if ends {
         // Beside what an earlier run left untold.
         std::env::set_var(ENV, joined(std::env::var(ENV).ok(), &lines));
-        info!("save: told in the next run: {}", lines.join("; "));
+        __nvf_fast_log_info!("save: told in the next run: {}", lines.join("; "));
     } else {
         show(world, lines);
     }
@@ -65,7 +65,7 @@ fn joined(before: Option<String>, lines: &[String]) -> String {
 fn show(world: &mut World, lines: impl IntoIterator<Item = String>) {
     let Some(mut corner) = world.get_resource_mut::<crate::corner_messages::CornerMessages>() else { return };
     for text in lines {
-        info!("co-op: {text}");
+        __nvf_fast_log_info!("co-op: {text}");
         corner.push(Note { text, seconds: Some(SECONDS), ..Note::default() });
     }
 }

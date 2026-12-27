@@ -1605,7 +1605,7 @@ pub fn steal_seed_now(victim: FormId) -> u64 {
         }
     });
     if let Some(a) = aid {
-        bevy::log::info!("pickpocket: test aid NVF_PLAY_TEST_PICKPOCKET_SEED: the rolls on {victim} are seeded with {a:#X}, the same at every opening");
+        __nvf_fast_log_info!("pickpocket: test aid NVF_PLAY_TEST_PICKPOCKET_SEED: the rolls on {victim} are seeded with {a:#X}, the same at every opening");
     }
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     steal_seed(victim, aid, clock, OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
@@ -1864,7 +1864,7 @@ impl MenuModel {
                     let before = l.rows.len();
                     l.rows.retain(|r| !r.quest);
                     if l.rows.len() != before {
-                        bevy::log::info!("menu: {} quest item row(s) left out: the host's quests' (co-op guest)", before - l.rows.len());
+                        __nvf_fast_log_info!("menu: {} quest item row(s) left out: the host's quests' (co-op guest)", before - l.rows.len());
                     }
                 }
                 // The player's tweak keeps worn things out of a container's exchange [design: docs/design/tweaks.md].
@@ -1905,7 +1905,7 @@ impl MenuModel {
                     };
                     let told = format!("menu: Ammo tab: {} rows, {marked}", l.rows.len());
                     if told != self.ammo_told {
-                        bevy::log::info!("{told}");
+                        __nvf_fast_log_info!("{told}");
                         self.ammo_told = told;
                     }
                 }

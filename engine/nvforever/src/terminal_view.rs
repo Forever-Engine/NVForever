@@ -217,7 +217,7 @@ fn resize_monitor_target(
     let viewport = UVec2::new(size.width, size.height);
     publish_projected_scale(projected, ProjectedGlassScale::for_viewport(viewport, scale));
     monitor.size = size;
-    info!("terminal view: monitor resized to {}x{} (projected glass scale {scale:.3})", size.width, size.height);
+    __nvf_fast_log_info!("terminal view: monitor resized to {}x{} (projected glass scale {scale:.3})", size.width, size.height);
     true
 }
 
@@ -303,7 +303,7 @@ fn show(
     }
     let Some(model) = models.model_with_cpu_pinned(MONITOR_MODEL) else {
         if !drawn.warned {
-            warn!("terminal view: {MONITOR_MODEL} not loaded; the screen is drawn flat");
+            __nvf_fast_log_warn!("terminal view: {MONITOR_MODEL} not loaded; the screen is drawn flat");
             drawn.warned = true;
         }
         return;
@@ -311,7 +311,7 @@ fn show(
     let Some(view) = spawn_monitor(&mut commands, &mut models, &mut plain, &model,
         &picture.image, TARGET, size, MONITOR_LAYER, "Terminal", false, -4, false, true, PLACE) else {
         if !drawn.warned {
-            warn!("terminal view: {MONITOR_MODEL} has no usable screen:0 shape; the screen is drawn flat");
+            __nvf_fast_log_warn!("terminal view: {MONITOR_MODEL} has no usable screen:0 shape; the screen is drawn flat");
             drawn.warned = true;
         }
         drawn.failed = true;
@@ -321,7 +321,7 @@ fn show(
     let scale = projected_glass_scale(&view.glass, size);
     let viewport = UVec2::new(size.width, size.height);
     publish_projected_scale(projected.as_deref_mut(), ProjectedGlassScale::for_viewport(viewport, scale));
-    info!("terminal view: the monitor drawn ({} shapes, power button {}, {}x{}, projected glass scale {scale:.3}), the camera {DISTANCE} in front", view.shapes, if view.button.is_some() { "found" } else { "missing" }, size.width, size.height);
+    __nvf_fast_log_info!("terminal view: the monitor drawn ({} shapes, power button {}, {}x{}, projected glass scale {scale:.3}), the camera {DISTANCE} in front", view.shapes, if view.button.is_some() { "found" } else { "missing" }, size.width, size.height);
     commands.insert_resource(Monitor { camera: view.camera, glass: view.glass, button: view.button, size });
     commands.insert_resource(MonitorView { image: view.image });
     drawn.entities = view.entities;
@@ -564,7 +564,7 @@ fn follow_pointer(
     let Ok(window) = windows.single() else { return };
     let aimed = aid.0.then(|| m.button.as_ref().and_then(Posed::middle).and_then(|p| cam.world_to_viewport(at, p).ok())).flatten();
     if aid.0 && aimed.is_none() {
-        warn!("test aid: the terminal's power button is not in view");
+        __nvf_fast_log_warn!("test aid: the terminal's power button is not in view");
         aid.0 = false;
     }
     // Map physical cursor coordinates from the current window into the camera's viewport
@@ -579,7 +579,7 @@ fn follow_pointer(
     match (glass, button) {
         (Some((t, uv)), b) if b.is_none_or(|(bt, _)| t < bt) => pointer.canvas = canvas_point(uv),
         (_, Some(_)) if mouse.just_pressed(MouseButton::Left) || aid.0 => {
-            info!("terminal: the power button pressed");
+            __nvf_fast_log_info!("terminal: the power button pressed");
             out.write(TerminalInput::Exit);
             aid.0 = false;
         }

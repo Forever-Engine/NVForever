@@ -91,14 +91,14 @@ fn note(info: Option<Res<RenderAdapterInfo>>) {
     // On a thread: a driver that hangs must not hold the start.
     let spawned = std::thread::Builder::new().name("nvf-backend-note".into()).spawn(move || {
         if let Some(line) = explain(backend, &name, env.as_deref(), vulkan_adapters) {
-            warn!("{line}");
+            __nvf_fast_log_warn!("{line}");
         }
         if let Some(c) = dx12 {
-            info!("renderer: DX12 shader compiler {c}");
+            __nvf_fast_log_info!("renderer: DX12 shader compiler {c}");
         }
     });
     if let Err(e) = spawned {
-        warn!("renderer: {backend:?}, not Vulkan; could not look for why ({e})");
+        __nvf_fast_log_warn!("renderer: {backend:?}, not Vulkan; could not look for why ({e})");
     }
 }
 

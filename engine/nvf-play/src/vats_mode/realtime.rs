@@ -240,7 +240,7 @@ fn leave(v: &mut VatsMode, why: &str, restore_holster: bool, sounds: &mut Sounds
         v.rt_aim = None;
         v.put_away |= rt.restore_holster(restore_holster);
         sounds.play(v, "UIVATSExit");
-        info!("vats realtime: off ({why})");
+        __nvf_fast_log_info!("vats realtime: off ({why})");
     }
 }
 
@@ -346,7 +346,7 @@ pub(super) fn frame(
         v.stats.entered += 1;
         v.fired = 0;
         sounds.play(v, "UIVATSEnter");
-        info!(
+        __nvf_fast_log_info!(
             "vats realtime: on ({}, {:.1} AP a {} ({:.0} an attack), {} AP)",
             w.edid,
             cost,
@@ -374,7 +374,7 @@ pub(super) fn frame(
         v.stats.shots += o.rounds;
         v.spent += take;
         v.stats.ap_spent += take;
-        info!(
+        __nvf_fast_log_info!(
             "vats realtime: {} at {} {}: {:.0}% to hit: {} (rolled {:.0}){}, {take:.1} AP",
             if melee { "blow" } else { "shot" },
             o.name,
@@ -447,7 +447,7 @@ pub(super) fn frame(
     if stale {
         if let Some((actor, i)) = lit {
             let p = &v.preview.parts[i];
-            debug!("vats realtime: lit {} {actor:08X} {} {}", p.spot.name, p.spot.part, chance_text(p.spot.chance));
+            __nvf_fast_log_debug!("vats realtime: lit {} {actor:08X} {} {}", p.spot.name, p.spot.part, chance_text(p.spot.chance));
         }
     }
     let need_roll = lit_now.is_some() && (stale || v.rt.as_ref().is_some_and(|rt| rt.next.is_none()));

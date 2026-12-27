@@ -174,7 +174,7 @@ fn take_world_picks(r: &mut replication::Repl, sim: &mut nvf_play::sim::SimState
         if let Some(held) = replication::hold_pickup(sim, base, &extra, count, now) {
             r.held.insert(k, held);
         }
-        info!("replication: this player took {} {k:#010X} from the world: asked of the host (shared loot)", sim.ref_name(None, k).as_deref().unwrap_or("?"));
+        __nvf_fast_log_info!("replication: this player took {} {k:#010X} from the world: asked of the host (shared loot)", sim.ref_name(None, k).as_deref().unwrap_or("?"));
         ask.push(k);
     }
     ask
@@ -221,7 +221,7 @@ fn host_decide(st: &mut State, checks: &mut checks::HostChecks, guests: &[(u8, P
                 match verdict {
                     Ok(()) => {
                         out.extend(st.shared.open(&mut Inventories(&mut sim.world), id, reference));
-                        info!("replication: player {} looks into {} {reference:#010X}: it sees the host's contents", id + 1, sim.ref_name(None, reference).as_deref().unwrap_or("?"));
+                        __nvf_fast_log_info!("replication: player {} looks into {} {reference:#010X}: it sees the host's contents", id + 1, sim.ref_name(None, reference).as_deref().unwrap_or("?"));
                     }
                     Err(why) => {
                         super::refused_by(checks, id, why, now);
@@ -255,7 +255,7 @@ fn host_decide(st: &mut State, checks: &mut checks::HostChecks, guests: &[(u8, P
     for reference in changed {
         if let Some(m) = active.as_deref_mut().and_then(|a| a.0.as_mut()).filter(|m| m.mode == Mode::Container(FormId(reference))) {
             if let Err(e) = m.refresh(&mut sim.world) {
-                warn!("replication: the open container {reference:#010X} cannot be listed again: {e}");
+                __nvf_fast_log_warn!("replication: the open container {reference:#010X} cannot be listed again: {e}");
             }
         }
     }
@@ -279,10 +279,10 @@ fn note_moves(st: &mut State, sim: &nvf_play::sim::SimState, id: u8, reference: 
             let verb = if asked < 0 { "took" } else { "put" };
             if applied == 0 {
                 st.refused += 1;
-                info!("replication: player {} {verb} {what} x{} {} {from} {reference:#010X}: refused ({})", id + 1, asked.abs(), if asked < 0 { "from" } else { "into" }, if asked < 0 { "gone, or not there" } else { "not accepted" });
+                __nvf_fast_log_info!("replication: player {} {verb} {what} x{} {} {from} {reference:#010X}: refused ({})", id + 1, asked.abs(), if asked < 0 { "from" } else { "into" }, if asked < 0 { "gone, or not there" } else { "not accepted" });
             } else {
                 st.applied += 1;
-                info!("replication: player {} {verb} {what} x{} {} {from} {reference:#010X}{}", id + 1, applied.abs(), if asked < 0 { "from" } else { "into" }, if applied == asked { String::new() } else { format!(" (asked {})", asked.abs()) });
+                __nvf_fast_log_info!("replication: player {} {verb} {what} x{} {} {from} {reference:#010X}{}", id + 1, applied.abs(), if asked < 0 { "from" } else { "into" }, if applied == asked { String::new() } else { format!(" (asked {})", asked.abs()) });
             }
         }
     }
@@ -315,7 +315,7 @@ fn apply_fixes(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Op
                     let _ = sim.world.add_item(FormId::PLAYER_REF, b, delta);
                 } else if delta < 0 {
                     let back = sim.world.remove_item(FormId::PLAYER_REF, b, -delta).unwrap_or(0);
-                    info!("replication: the host refused a take of {} x{}: {back} given back", sim.name(b).as_deref().unwrap_or("?"), -delta);
+                    __nvf_fast_log_info!("replication: the host refused a take of {} x{}: {back} given back", sim.name(b).as_deref().unwrap_or("?"), -delta);
                 }
             }
         }
@@ -325,7 +325,7 @@ fn apply_fixes(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Op
         st.guest.wrote(reference, &local);
         if let Some(m) = active.as_deref_mut().and_then(|a| a.0.as_mut()).filter(|m| m.mode == Mode::Container(FormId(reference))) {
             if let Err(e) = m.refresh(&mut sim.world) {
-                warn!("replication: the open container {reference:#010X} cannot be listed again: {e}");
+                __nvf_fast_log_warn!("replication: the open container {reference:#010X} cannot be listed again: {e}");
             }
         }
     }
@@ -378,7 +378,7 @@ fn guest_reads(st: &mut State, sim: &mut nvf_play::sim::SimState, current: Optio
     if let Some(reference) = current.filter(|&r| !st.watching(r)) {
         let local = local_items(&mut sim.world, reference);
         let l = st.guest.open(reference, local);
-        info!("replication: this player looks into {} {reference:#010X}: the host's contents are asked for", sim.ref_name(None, reference).as_deref().unwrap_or("?"));
+        __nvf_fast_log_info!("replication: this player looks into {} {reference:#010X}: the host's contents are asked for", sim.ref_name(None, reference).as_deref().unwrap_or("?"));
         out.push(l);
     }
     // What the player did since the last read.

@@ -54,7 +54,7 @@ impl Probe {
         let value = std::env::var(ENV).ok()?;
         let parsed = Self::parse(&value, refs);
         if parsed.is_none() {
-            warn!("guard wander check: invalid {ENV}; expected actor[:seconds]");
+            __nvf_fast_log_warn!("guard wander check: invalid {ENV}; expected actor[:seconds]");
         }
         parsed
     }
@@ -75,7 +75,7 @@ impl Probe {
 
     fn line(&self, game: &Game, done: bool) {
         let package = game.extra.get(&self.actor).and_then(|e| e.current_package).and_then(|p| game.data.package_defs.get(&p)).and_then(|d| d.ty.runtime_code()).map_or(-1, i32::from);
-        info!(
+        __nvf_fast_log_info!(
             "guard wander check: {}actor={} t={:.0} samples={} moves={} walked={:.0} max_distance={:.1} radius={:.0} violations={} package_type={package}",
             if done { "done " } else { "" },
             self.actor,
@@ -104,7 +104,7 @@ impl Probe {
         };
         let (centre, radius) = sandbox.area();
         let began = *self.began.get_or_insert_with(|| {
-            info!("guard wander check: armed actor={} centre=({:.0}, {:.0}, {:.0}) radius={radius:.0}", self.actor, centre.pos[0], centre.pos[1], centre.pos[2]);
+            __nvf_fast_log_info!("guard wander check: armed actor={} centre=({:.0}, {:.0}, {:.0}) radius={radius:.0}", self.actor, centre.pos[0], centre.pos[1], centre.pos[2]);
             game.time
         });
         self.radius = radius;

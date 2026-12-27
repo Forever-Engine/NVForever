@@ -94,7 +94,7 @@ pub fn body_nodes(data: &GameData, path: &str) -> Option<BodyNodes> {
                 Ok((!ex.objects.is_empty()).then(|| Arc::new(ex.objects.iter().map(node).collect())))
             });
             read.unwrap_or_else(|e| {
-                bevy::log::warn!("clutter pose: {key}: collision not read ({e}); left in the file's pose");
+                __nvf_fast_log_warn!("clutter pose: {key}: collision not read ({e}); left in the file's pose");
                 None
             })
         })
@@ -209,7 +209,7 @@ pub fn log_refused(path: &str, why: &str, bones: &[Bone], bodies: &[BodyNode]) {
     let key = fnv_vfs::normalize(path);
     if TOLD.lock().ok().map(|mut s| s.insert(key)).unwrap_or(false) {
         let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        bevy::log::warn!(
+        __nvf_fast_log_warn!(
             "clutter pose: {path}: its XRGD does not fit ({why}; {}, {}); left in the file's pose",
             count(bones.len(), "entry", "entries"),
             count(bodies.len(), "body", "bodies"),

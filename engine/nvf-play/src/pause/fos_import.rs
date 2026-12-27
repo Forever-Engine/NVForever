@@ -52,7 +52,7 @@ fn standard_dirs() -> Vec<PathBuf> {
 fn scan_dirs() -> Vec<PathBuf> {
     match std::env::var_os("NVF_PLAY_TEST_ORIGINAL_SAVE_DIR") {
         Some(dir) if dir == "off" || dir.is_empty() => {
-            info!("save import: test aid disabled directory scanning");
+            __nvf_fast_log_info!("save import: test aid disabled directory scanning");
             Vec::new()
         }
         Some(dir) => vec![PathBuf::from(dir)],
@@ -213,7 +213,7 @@ fn convert(source: &Path, dir: &Path, context: Context) -> Result<Imported, Box<
         source,
         &fnv_save::encode(&converted.header, &converted.shot, &body),
     )?;
-    bevy::log::info!(
+    __nvf_fast_log_info!(
         "save import: copied {} to {}; warnings: {:?}; skipped: {:?}",
         source.display(),
         path.display(),
@@ -369,7 +369,7 @@ impl Import {
                 self.status = Some(status);
             }
             Err(e) => {
-                bevy::log::warn!("save import: {e}");
+                __nvf_fast_log_warn!("save import: {e}");
                 self.status = Some(Status::Failed);
             }
         }
@@ -452,7 +452,7 @@ impl Import {
         self.start(Status::Converting, move || match convert(&source, &dir, context) {
             Ok(imported) => Outcome::Converted(imported),
             Err(e) => {
-                bevy::log::warn!("save import: could not import {}: {e}", source.display());
+                __nvf_fast_log_warn!("save import: could not import {}: {e}", source.display());
                 Outcome::Failed
             }
         });
@@ -508,9 +508,9 @@ fn finish(
     match outcome {
         Outcome::Scanned(saves) => {
             if saves.is_empty() {
-                info!("save import: no original saves found");
+                __nvf_fast_log_info!("save import: no original saves found");
             } else {
-                info!("save import: {} original save(s) found", saves.len());
+                __nvf_fast_log_info!("save import: {} original save(s) found", saves.len());
             }
             list.import.originals = Some(saves);
             list.import.status = None;
@@ -597,7 +597,7 @@ fn choose_dyn(
         import.browse();
     } else if clicked == Some(PauseButton::OpenImport) || (import.originals.is_none() && act("import")) {
         import.open();
-        info!("save import: opened");
+        __nvf_fast_log_info!("save import: opened");
     } else if let Some(saves) = &import.originals {
         if pressed.any([KeyCode::Escape, KeyCode::Backspace])
             || tab_back
@@ -605,7 +605,7 @@ fn choose_dyn(
             || act("back")
         {
             import.close_panel();
-            info!("save import: back to Load Game");
+            __nvf_fast_log_info!("save import: back to Load Game");
         } else {
             let row = match clicked {
                 Some(PauseButton::ImportRow(row)) => Some(row),

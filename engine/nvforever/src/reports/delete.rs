@@ -101,14 +101,14 @@ fn start() {
                 let mut r = Reports::load(&home);
                 r.past.retain(|(i, _)| i != id);
                 if let Err(e) = r.save(&home) {
-                    warn!("reports: install {id} deleted on the server, but could not be forgotten here: {e}");
+                    __nvf_fast_log_warn!("reports: install {id} deleted on the server, but could not be forgotten here: {e}");
                 }
             } else {
                 failed += 1;
             }
         }
         if failed > 0 {
-            warn!("reports: deleting the reports sent from this PC failed for {failed} of {} install ID(s) (the server could not be reached or refused); try again later", all.len());
+            __nvf_fast_log_warn!("reports: deleting the reports sent from this PC failed for {failed} of {} install ID(s) (the server could not be reached or refused); try again later", all.len());
             STATE.store(3, Ordering::Relaxed);
             return;
         }
@@ -127,12 +127,12 @@ fn start() {
         let folders = super::folders();
         let (dropped, left) = folders.as_ref().map_or((0, 0), |(pending, _)| drop_pending(pending, &ids, std::process::id()));
         if dropped > 0 {
-            info!("reports: {dropped} report(s) not sent yet were deleted with them");
+            __nvf_fast_log_info!("reports: {dropped} report(s) not sent yet were deleted with them");
         }
         if left > 0 {
             LEFT.store(left, Ordering::Relaxed);
             if let Some((pending, _)) = &folders {
-                warn!("reports: {left} report(s) not sent yet could not be deleted; delete them by hand from {}", pending.display());
+                __nvf_fast_log_warn!("reports: {left} report(s) not sent yet could not be deleted; delete them by hand from {}", pending.display());
             }
         }
         match r.save(&home) {
@@ -140,10 +140,10 @@ fn start() {
                 if let (Some(id), Some(token)) = (r.install_id.clone(), r.delete_token.clone()) {
                     super::renew(id, token);
                 }
-                info!("reports: the server was asked to delete the reports of {} install ID(s) from this PC; later reports, this session's too, get a new ID", all.len());
+                __nvf_fast_log_info!("reports: the server was asked to delete the reports of {} install ID(s) from this PC; later reports, this session's too, get a new ID", all.len());
             }
             Err(e) => {
-                warn!("reports: deleted on the server, but the new ID could not be stored: {e}");
+                __nvf_fast_log_warn!("reports: deleted on the server, but the new ID could not be stored: {e}");
             }
         }
         STATE.store(if left > 0 { 4 } else { 2 }, Ordering::Relaxed);

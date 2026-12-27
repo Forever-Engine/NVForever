@@ -167,14 +167,14 @@ pub(crate) fn staged_addons(mut commands: Commands, script: Option<Res<ScriptSta
         let shown = (lo..=hi).contains(&stage);
         let was = s.at.is_some_and(|a| (lo..=hi).contains(&a));
         if s.at.is_none() && !shown {
-            info!("damage stage: {:08X} add-on node {} waits for model stages {lo}-{hi} (at {stage})", s.r, s.index);
+            __nvf_fast_log_info!("damage stage: {:08X} add-on node {} waits for model stages {lo}-{hi} (at {stage})", s.r, s.index);
         }
         if shown && !was {
             commands.entity(e).insert(AddonEmitter::placed(s.index, s.r));
-            info!("damage stage: {:08X} add-on node {} on at model stage {stage}", s.r, s.index);
+            __nvf_fast_log_info!("damage stage: {:08X} add-on node {} on at model stage {stage}", s.r, s.index);
         } else if !shown && was {
             commands.entity(e).remove::<AddonEmitter>();
-            info!("damage stage: {:08X} add-on node {} off at model stage {stage}", s.r, s.index);
+            __nvf_fast_log_info!("damage stage: {:08X} add-on node {} off at model stage {stage}", s.r, s.index);
         }
         s.at = Some(stage);
     }
@@ -933,7 +933,7 @@ fn systems_of<'a>(
                         names.push(&s.sequence);
                     }
                 }
-                info!(
+                __nvf_fast_log_info!(
                     "particles: {what} {}: {} system(s) [{}]{}{}",
                     path.as_deref().unwrap_or("?"),
                     pp.systems.len(),
@@ -969,7 +969,7 @@ fn systems_of<'a>(
         });
         // A model without systems of its own is the common case (bullet impacts).
         if live.is_none() && matches!(source, Source::Addon(_)) && p.reported.insert(source.clone()) {
-            warn!("particles: {what}: no particle systems ({})", path.as_deref().unwrap_or("no ADDN record or model"));
+            __nvf_fast_log_warn!("particles: {what}: no particle systems ({})", path.as_deref().unwrap_or("no ADDN record or model"));
         }
         p.systems.insert(key.clone(), live);
     }
@@ -1169,7 +1169,7 @@ fn emit(
         if let Some((name, ..)) = drive.as_ref().filter(|d| d.began).and_then(|d| d.playing.as_ref()) {
             let by = systems.iter().filter(|l| l.def.sequence(name).is_some()).count();
             if by > 0 {
-                info!("particles: {:08X} {} emits as its {name} says: {by} of {} systems", placed.unwrap_or(0), key.source.label(), systems.len());
+                __nvf_fast_log_info!("particles: {:08X} {} emits as its {name} says: {by} of {} systems", placed.unwrap_or(0), key.source.label(), systems.len());
             }
         }
         for (k, live) in systems.iter_mut().enumerate() {
@@ -1302,7 +1302,7 @@ fn emit(
             if let Some(r) = placed {
                 // A scaled placed reference sizes its particles by its scale (#5841).
                 if p.placed_emitted.insert(r) && log_first {
-                    info!("particles: {r:08X} {} at scale {holder:.3} sizes its particles by it: {}", key.source.label(), first_sizes.join("; "));
+                    __nvf_fast_log_info!("particles: {r:08X} {} at scale {holder:.3} sizes its particles by it: {}", key.source.label(), first_sizes.join("; "));
                 }
             }
         }
@@ -1315,7 +1315,7 @@ fn emit(
         let Some(e) = k.instance.filter(|e| hidden_now.contains(e) || !present.contains(e)) else { continue };
         let n: usize = live.iter().flatten().map(|s| s.particles.len()).sum();
         if n > 0 {
-            info!("particles: {:08X} is not drawn any more: its {n} live particles go", p.instance_refs.get(&e).or_else(|| p.attached_refs.get(&e)).copied().unwrap_or(0));
+            __nvf_fast_log_info!("particles: {:08X} is not drawn any more: its {n} live particles go", p.instance_refs.get(&e).or_else(|| p.attached_refs.get(&e)).copied().unwrap_or(0));
             for s in live.iter_mut().flatten() {
                 s.particles.clear();
             }
@@ -1626,15 +1626,15 @@ fn display_colour(c: [f32; 4]) -> [f32; 4] {
 
 fn report(mut exit: MessageReader<AppExit>, p: Res<Particles>) {
     if exit.read().last().is_some() && p.born > 0 {
-        info!("particles: {} born in {} add-on systems, at most {} alive at once", p.born, p.systems.values().flatten().count(), p.most_alive);
+        __nvf_fast_log_info!("particles: {} born in {} add-on systems, at most {} alive at once", p.born, p.systems.values().flatten().count(), p.most_alive);
         // Each system that emitted, by its file (all instances of a placed model together).
         for (source, systems) in &p.tally {
             let born: Vec<String> = systems.iter().filter(|(_, n)| *n > 0).map(|(name, n)| format!("{name} {n}")).collect();
             if !born.is_empty() {
-                info!("particles: born in {}: {}", source.label(), born.join(", "));
+                __nvf_fast_log_info!("particles: born in {}: {}", source.label(), born.join(", "));
             }
         }
-        info!(
+        __nvf_fast_log_info!(
             "particles: placed references emitting: {} of {} with particle systems, at most {} placed model instances at once",
             p.placed_emitted.len(),
             p.placed_seen.len(),

@@ -640,7 +640,7 @@ fn shade_light(
     let illuminance = sun_light.illuminance * ARMS_SHADE_SHARE;
     if let Ok((e, mut light)) = shade.single_mut() {
         if !on {
-            debug!("arms shade light off");
+            __nvf_fast_log_debug!("arms shade light off");
             commands.entity(e).despawn();
         } else if light.color != sun_light.color || light.illuminance != illuminance {
             light.color = sun_light.color;
@@ -655,7 +655,7 @@ fn shade_light(
             overlap_proportion: 0.0,
         }
         .build();
-        debug!("arms shade light on");
+        __nvf_fast_log_debug!("arms shade light on");
         commands.spawn((
             Name::new("Arms shade light"),
             ArmsShade,
@@ -1035,7 +1035,7 @@ impl ClipInfo {
     fn motion(&self, skel: &PreparedSkeleton) -> &ClipMotion {
         self.motion.get_or_init(|| {
             let m = ClipMotion::of(&self.clip, skel);
-            debug!("player rig: {} played by its motion, jumps of its pose at {:?}", self.path, m.jumps);
+            __nvf_fast_log_debug!("player rig: {} played by its motion, jumps of its pose at {:?}", self.path, m.jumps);
             m
         })
     }
@@ -1695,7 +1695,7 @@ impl Rig {
     fn keep_sights_ahead(&mut self, t: usize, view: Vec3, live: (&Query<&ChildOf>, &Query<&mut Transform>, &ScriptEditedQuery)) {
         if !self.clip_moves_gun() {
             if let Some(k) = self.sights_line.kept_out.take() {
-                info!("true iron sights: a clip's kick kept {k:.1} units off the eye");
+                __nvf_fast_log_info!("true iron sights: a clip's kick kept {k:.1} units off the eye");
             }
             return;
         }
@@ -1772,9 +1772,9 @@ impl Rig {
             if self.sight_relief.is_none_or(|r| (r - relief).abs() > 0.5) {
                 let authored = if replaced { crate::iron_sights::authored_share(eye, view, sight, barrel) } else { 0.0 };
                 if authored > 0.0 {
-                    info!("true iron sights: the clip holds the sights on the eye's line ({authored:.2}); kept {relief:.1} units out");
+                    __nvf_fast_log_info!("true iron sights: the clip holds the sights on the eye's line ({authored:.2}); kept {relief:.1} units out");
                 } else {
-                    debug!("true iron sights: eye relief {relief:.1} units");
+                    __nvf_fast_log_debug!("true iron sights: eye relief {relief:.1} units");
                 }
             }
             self.sight_relief = Some(relief);
@@ -1849,16 +1849,16 @@ impl Rig {
             let found = match &apart {
                 Some((a, left)) if *a > mirror_legs::NOT_MIRRORED => self.clip(ctx, set(other_side(dir))).and_then(|c| {
                     let clip = mirror_legs::mirrored_clip(&c.clip, &self.animator.skel)?;
-                    info!("player {:?} rig: {key:?} plays {} mirrored, the arms its own ({left} faces {a:.0}° off its mirror image)", self.view, c.path);
+                    __nvf_fast_log_info!("player {:?} rig: {key:?} plays {} mirrored, the arms its own ({left} faces {a:.0}° off its mirror image)", self.view, c.path);
                     Some(Arc::new(ClipInfo::new(c.path.clone(), Arc::new(clip), c.speed)))
                 }),
                 _ => None,
             };
             if found.is_none() {
                 match (&apart, w) {
-                    (_, Some(_)) => info!("player {:?} rig: {key:?}: a weapon drawn, the way's own plays", self.view),
-                    (Some((a, left)), None) if *a <= mirror_legs::NOT_MIRRORED => info!("player {:?} rig: {key:?}: {left} faces within {a:.0}° of the way to the right mirrored: the way's own plays", self.view),
-                    _ => info!("player {:?} rig: {key:?}: no mirrored clip, the way's own plays", self.view),
+                    (_, Some(_)) => __nvf_fast_log_info!("player {:?} rig: {key:?}: a weapon drawn, the way's own plays", self.view),
+                    (Some((a, left)), None) if *a <= mirror_legs::NOT_MIRRORED => __nvf_fast_log_info!("player {:?} rig: {key:?}: {left} faces within {a:.0}° of the way to the right mirrored: the way's own plays", self.view),
+                    _ => __nvf_fast_log_info!("player {:?} rig: {key:?}: no mirrored clip, the way's own plays", self.view),
                 }
             }
             self.clips.insert(key, found.clone());
@@ -1899,7 +1899,7 @@ impl Rig {
             if matches!(key, ClipKey::WeaponParts(..)) {
                 let full: Arc<Clip> = ctx.clip(&path)?;
                 let clip = weapon_parts_clip(full.as_ref())?;
-                debug!("player rig: {path} moves {} weapon parts while the weapon is in hand", clip.tracks.len());
+                __nvf_fast_log_debug!("player rig: {path} moves {} weapon parts while the weapon is in hand", clip.tracks.len());
                 return Some(Arc::new(ClipInfo::new(path, Arc::new(clip), None)));
             }
             // The crouch alone, kept by its file's path too: a RefreshAnimData clears the
@@ -1911,7 +1911,7 @@ impl Rig {
                     return cached.clone();
                 }
                 let info = ctx.clip(&path).and_then(|full| crouch_clip(&full)).map(|c| Arc::new(ClipInfo::new(path.clone(), Arc::new(c), None)));
-                debug!("player {:?} rig: the crouch under an idle from {path}: {}", self.view, if info.is_some() { "its Bip01 NonAccum" } else { "none (no Bip01 NonAccum track)" });
+                __nvf_fast_log_debug!("player {:?} rig: the crouch under an idle from {path}: {}", self.view, if info.is_some() { "its Bip01 NonAccum" } else { "none (no Bip01 NonAccum track)" });
                 self.clip_info_by_path.insert(norm, info.clone());
                 return info;
             }
@@ -1924,18 +1924,18 @@ impl Rig {
             info
         });
         match &found {
-            Some(c) if measuring => info!("player {:?} rig: {key:?} read to measure the mirrored way: {}", self.view, c.path),
-            Some(c) if key.limping() => info!("player {:?} rig: limping {key:?} plays {}", self.view, c.path),
-            Some(c) if matches!(key, ClipKey::Grip(..)) => info!("player {:?} rig: hand grip {}", self.view, c.path),
+            Some(c) if measuring => __nvf_fast_log_info!("player {:?} rig: {key:?} read to measure the mirrored way: {}", self.view, c.path),
+            Some(c) if key.limping() => __nvf_fast_log_info!("player {:?} rig: limping {key:?} plays {}", self.view, c.path),
+            Some(c) if matches!(key, ClipKey::Grip(..)) => __nvf_fast_log_info!("player {:?} rig: hand grip {}", self.view, c.path),
             Some(c) if matches!(key, ClipKey::Move(..) | ClipKey::PipBoy(_) | ClipKey::PipBoyCheck)
                 || (self.view == View::First && matches!(key, ClipKey::Aim(_, _, Aim::Level, true) | ClipKey::Attack(_, _, _, true))) =>
             {
-                info!("player {:?} rig: {key:?} plays {}", self.view, c.path)
+                __nvf_fast_log_info!("player {:?} rig: {key:?} plays {}", self.view, c.path)
             }
             // Without it the arm never comes up (#1330): said where a player's log shows it.
-            None if matches!(key, ClipKey::PipBoy(_)) => warn!("player {:?} rig: {key:?}: none of {:?} in {} could be read; the Pip-Boy cannot come up", self.view, key.candidates(), self.folder),
-            Some(c) => debug!("player {:?} rig: {key:?} plays {} ({:.3} s, shot at {:?}, repeats to {:?})", self.view, c.path, c.clip.length(), c.keys.hit, c.keys.loop_end),
-            None => debug!("player {:?} rig: {key:?}: none of {:?} in {}", self.view, key.candidates(), self.folder),
+            None if matches!(key, ClipKey::PipBoy(_)) => __nvf_fast_log_warn!("player {:?} rig: {key:?}: none of {:?} in {} could be read; the Pip-Boy cannot come up", self.view, key.candidates(), self.folder),
+            Some(c) => __nvf_fast_log_debug!("player {:?} rig: {key:?} plays {} ({:.3} s, shot at {:?}, repeats to {:?})", self.view, c.path, c.clip.length(), c.keys.hit, c.keys.loop_end),
+            None => __nvf_fast_log_debug!("player {:?} rig: {key:?}: none of {:?} in {}", self.view, key.candidates(), self.folder),
         }
         let found = found.map(|c| self.over_the_sights(ctx, key, &c).unwrap_or(c));
         self.clips.insert(key, found.clone());
@@ -1958,7 +1958,7 @@ impl Rig {
         }
         let info = sights_shot::over_the_hold(&c.clip, &hold.clip, &self.animator.skel).map(|clip| Arc::new(ClipInfo::new(c.path.clone(), Arc::new(clip), None)));
         if info.is_some() {
-            info!("player {:?} rig: {} has no down-the-sights form: its shot is played over {}", self.view, c.path, hold.path);
+            __nvf_fast_log_info!("player {:?} rig: {} has no down-the-sights form: its shot is played over {}", self.view, c.path, hold.path);
         }
         self.clip_info_by_path.insert(norm, info.clone());
         info
@@ -1981,7 +1981,7 @@ impl Rig {
         };
         let path = beside.or_else(|| exists(&key).then(|| key.clone()));
         let found = path.and_then(|path| ctx.clip(&path).map(|clip| Arc::new(ClipInfo::new(path, clip, None))));
-        debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, found.as_ref().map_or("none", |v| v.path.as_str()));
+        __nvf_fast_log_debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, found.as_ref().map_or("none", |v| v.path.as_str()));
         self.variants.insert(key, found.clone());
         found
     }
@@ -2785,11 +2785,11 @@ impl MotionTrace {
                     Ok(f) => {
                         let mut w = std::io::BufWriter::new(f);
                         let _ = std::io::Write::write_all(&mut w, b"t,dt,heading,pitch,eye_x,eye_y,eye_z,hand_x,hand_y,hand_z,hand_rx,hand_ry,hand_rz,sway_x,sway_y,sway_z,sway_yaw,sway_pitch,sway_roll,sights,aiming,falling,sneaking,speed,drawn,feet_z,airborne,lhand_x,lhand_y,lhand_z,lens,rgrip_x,rgrip_y,rgrip_z,rgrip_turn,lgrip_x,lgrip_y,lgrip_z,sights_turn,gun_off_hold,arms_off_hold,relbow_x,relbow_y,relbow_z,mouse_x,mouse_y\n");
-                        info!("motion trace: writing {path}");
+                        __nvf_fast_log_info!("motion trace: writing {path}");
                         self.file = Some(w);
                         self.layers = std::fs::File::create(format!("{path}.layers")).ok().map(std::io::BufWriter::new);
                     }
-                    Err(e) => warn!("NVF_PLAY_TEST_MOTION_TRACE: {path}: {e}"),
+                    Err(e) => __nvf_fast_log_warn!("NVF_PLAY_TEST_MOTION_TRACE: {path}: {e}"),
                 }
             }
         }
@@ -2891,7 +2891,7 @@ pub struct PlayerBodyPlugin {
 fn toggle_iron_sights(input: nvf_play::bindings::ControlInput, mut body: ResMut<PlayerBody>) {
     if !input.suppressed() && input.just_pressed(nvf_play::bindings::Control::ToggleIronSights) {
         body.true_iron_sights = !body.true_iron_sights;
-        info!("player body: true iron sights {} (key)", if body.true_iron_sights { "on" } else { "off" });
+        __nvf_fast_log_info!("player body: true iron sights {} (key)", if body.true_iron_sights { "on" } else { "off" });
     }
 }
 
@@ -3019,7 +3019,7 @@ fn draw_warm_pose(
     };
     let next_timing = pipboy_clip_timing(&clip.clip);
     if pip.timing != next_timing {
-        info!("pipboy: clip timing raise {:.3} s, lower {:.3} s ({})", next_timing.raise_seconds, next_timing.lower_seconds, clip.path);
+        __nvf_fast_log_info!("pipboy: clip timing raise {:.3} s, lower {:.3} s ({})", next_timing.raise_seconds, next_timing.lower_seconds, clip.path);
         pip.timing = next_timing;
     }
     // [design: this file] Capture descendants, including extra weapon nodes and the lens.
@@ -3074,9 +3074,9 @@ fn draw_warm_pose(
 fn report(mut exit: MessageReader<AppExit>, body: Res<PlayerBody>) {
     if exit.read().next().is_some() {
         let m = &body.motion;
-        info!("player body summary: {} falls (the jump loop), {} landings", m.falls, m.landings);
-        info!("player first-person steps summary: {}", m.steps.summary());
-        info!(
+        __nvf_fast_log_info!("player body summary: {} falls (the jump loop), {} landings", m.falls, m.landings);
+        __nvf_fast_log_info!("player first-person steps summary: {}", m.steps.summary());
+        __nvf_fast_log_info!(
             "player body summary: weapon sway {}, most turn lag {:.2} degrees sideways and {:.2} up or down, deepest bob {:.2} units, deepest jump or landing dip {:.2} units, weapon weight {}",
             if body.weapon_sway { "on" } else { "off" },
             m.sway.peak_lag.x.to_degrees(),
@@ -3085,18 +3085,18 @@ fn report(mut exit: MessageReader<AppExit>, body: Res<PlayerBody>) {
             m.sway.peak_lift_dip.max(0.0) + 0.0,
             if body.weapon_sway { "on" } else { "off" }
         );
-        info!("player body summary: plain bob (Weapon Inertia off), deepest {:.2} units, widest {:.2} units", m.plain_bob.peak.y.max(0.0) + 0.0, m.plain_bob.peak.x.max(0.0) + 0.0);
+        __nvf_fast_log_info!("player body summary: plain bob (Weapon Inertia off), deepest {:.2} units, widest {:.2} units", m.plain_bob.peak.y.max(0.0) + 0.0, m.plain_bob.peak.x.max(0.0) + 0.0);
         let (head, pivot) = m.head.pivot_rms();
-        info!("player body summary: head bob {}, deepest first-person dip {:.2} units; third-person pivot over {} frames moved {pivot:.3} units a frame (rms) against the head's {head:.3}, pivot/head {:.2}", if body.head_bob { "on" } else { "off" }, m.head.peak_dip, m.head.frames, pivot / head.max(1e-3));
-        info!("player body summary: head inertia, deepest take-off or landing dip {:.2} units; breathing camera {}, highest rise {:.2} units", m.head.peak_land.max(0.0) + 0.0, if body.head_bob { "on" } else { "off" }, m.head.peak_breath.max(0.0) + 0.0);
-        info!("player body summary: most gun recoil back {:.2} units, most out of breath {:.2}", m.sway.peak_recoil.max(0.0) + 0.0, m.head.peak_exertion);
-        info!(
+        __nvf_fast_log_info!("player body summary: head bob {}, deepest first-person dip {:.2} units; third-person pivot over {} frames moved {pivot:.3} units a frame (rms) against the head's {head:.3}, pivot/head {:.2}", if body.head_bob { "on" } else { "off" }, m.head.peak_dip, m.head.frames, pivot / head.max(1e-3));
+        __nvf_fast_log_info!("player body summary: head inertia, deepest take-off or landing dip {:.2} units; breathing camera {}, highest rise {:.2} units", m.head.peak_land.max(0.0) + 0.0, if body.head_bob { "on" } else { "off" }, m.head.peak_breath.max(0.0) + 0.0);
+        __nvf_fast_log_info!("player body summary: most gun recoil back {:.2} units, most out of breath {:.2}", m.sway.peak_recoil.max(0.0) + 0.0, m.head.peak_exertion);
+        __nvf_fast_log_info!(
             "player body summary: off the clips' pose, the arms last moved by Weapon Inertia {}, the view by the head's springs (Camera Motion, Movement Inertia's landing dip) {}",
             m.moved_at[0].map_or("never".to_string(), |t| format!("at {t:.1} s")),
             m.moved_at[1].map_or("never".to_string(), |t| format!("at {t:.1} s"))
         );
-        info!("player body summary: weapon lowering {}, lowered {} times, most {:.2}", if body.weapon_lower { "on" } else { "off" }, m.lower.times, m.lower.peak);
-        info!(
+        __nvf_fast_log_info!("player body summary: weapon lowering {}, lowered {} times, most {:.2}", if body.weapon_lower { "on" } else { "off" }, m.lower.times, m.lower.peak);
+        __nvf_fast_log_info!(
             "player body summary: true iron sights {}; while a clip moved the gun down the sights it turned it up to {:.1} degrees off its hold, and the sights turned the arms up to {:.1} degrees off the held gun's line-up; the sights went up to {:.1} units aside of the held gun's line",
             if body.true_iron_sights { "on" } else { "off" },
             m.sights_peak[0],
@@ -3104,17 +3104,17 @@ fn report(mut exit: MessageReader<AppExit>, body: Res<PlayerBody>) {
             m.sights_peak[2]
         );
         if let Some(over) = m.crouched_jump.1 {
-            info!("player body summary: through the crouched jumps the body's eyes stood at most {over:.1} units over the view's");
+            __nvf_fast_log_info!("player body summary: through the crouched jumps the body's eyes stood at most {over:.1} units over the view's");
         }
         let p = m.third.peaks();
         if p.frames > 0 {
-            info!(
+            __nvf_fast_log_info!(
                 "third-person motion summary: {} frames, most lean {:.1} degrees, most diagonal {:.1} degrees, most turn sway {:.1} degrees, most lag {:.1} units, most camera offset {:.1} units, most head pitch {:.1} degrees, {} bobs, most head turn {:.1} degrees",
                 p.frames, p.lean_deg, p.diagonal_deg, p.turn_sway_deg, p.lag_units, p.camera_units, p.head_pitch_deg, p.bobs, p.head_yaw_deg
             );
         }
         if p.accel_frames > 0 {
-            info!(
+            __nvf_fast_log_info!(
                 "detached camera lean summary: {} frames, most lean ahead {:.1} degrees, back {:.1} degrees, to the side {:.1} degrees, in all {:.1} degrees",
                 p.accel_frames, p.accel_ahead_deg, p.accel_back_deg, p.accel_side_deg, p.total_lean_deg
             );
@@ -3282,13 +3282,13 @@ fn ensure_body(
     if state.body.as_ref().is_none_or(|b| b.worn != worn || b.biped_models != biped_models || b.first_person_body != fp_body) || look_due || force_body {
         if look_due {
             rebuild.last_look = real.elapsed_secs();
-            debug!("player body: the look changed; rebuilt");
+            __nvf_fast_log_debug!("player body: the look changed; rebuilt");
         } else if update_3d {
-            debug!("player body: rebuilt for UpdatePlayer3D");
+            __nvf_fast_log_debug!("player body: rebuilt for UpdatePlayer3D");
         } else if pipboy_reset {
-            debug!("player body: rebuilt for ResetPipboyManager");
+            __nvf_fast_log_debug!("player body: rebuilt for ResetPipboyManager");
         } else if force_body {
-            debug!("player body: rebuilt for ReloadEquippedModels ({equip_mask:#x})");
+            __nvf_fast_log_debug!("player body: rebuilt for ReloadEquippedModels ({equip_mask:#x})");
         }
         let old = state.body.take();
         if let Some(old) = &old {
@@ -3304,12 +3304,12 @@ fn ensure_body(
                 // is t posing"].
                 if let Some(old) = &old {
                     b.third.animator.continue_from(&old.third.animator);
-                    info!("player body: rebuilt; it goes on with the old body's {} clips and pose", b.third.animator.layers.len());
+                    __nvf_fast_log_info!("player body: rebuilt; it goes on with the old body's {} clips and pose", b.third.animator.layers.len());
                     if let (Some(n), Some(o)) = (b.first.as_mut(), old.first.as_ref()) {
                         n.animator.continue_from(&o.animator);
                     }
                 }
-                info!(
+                __nvf_fast_log_info!(
                     "player body: third-person rig {} nodes (eye {:.1?} in the head's space), first-person rig {}, wearing {:?} with the addons {:?}",
                     b.third.animator.nodes.len(),
                     b.third.eye_local,
@@ -3324,7 +3324,7 @@ fn ensure_body(
                 rebuilt = true;
             }
             Err(e) => {
-                warn!("player body: {e}; playing without one");
+                __nvf_fast_log_warn!("player body: {e}; playing without one");
                 state.failed = Some(e);
                 return;
             }
@@ -3342,9 +3342,9 @@ fn ensure_body(
     m.weapon_models = drawn.map(|d| d.map(str::to_string));
     m.prefix = w.and_then(|w| w.anim_type.as_deref()).and_then(AnimType::from_name).map_or(UNARMED, AnimType::prefix);
     m.grip = w.and_then(|w| w.grip);
-    info!("player weapon: {}, animations {}", weapon.map_or("none (fists)".to_string(), |w| w.to_string()), m.prefix);
+    __nvf_fast_log_info!("player weapon: {}, animations {}", weapon.map_or("none (fists)".to_string(), |w| w.to_string()), m.prefix);
     if weapon.is_some() {
-        info!("player weapon: mods {weapon_mods} on, models {:?} and {:?} (first person)", w.and_then(|w| w.model_for(false, weapon_mods)), w.and_then(|w| w.model_for(true, weapon_mods)));
+        __nvf_fast_log_info!("player weapon: mods {weapon_mods} on, models {:?} and {:?} (first person)", w.and_then(|w| w.model_for(false, weapon_mods)), w.and_then(|w| w.model_for(true, weapon_mods)));
     }
     for rig in std::iter::once(&mut body.third).chain(body.first.as_mut()) {
         if let Some(e) = rig.weapon_model.take() {
@@ -3375,7 +3375,7 @@ fn ensure_body(
         let worn_as_addon = w.zip(model).is_some_and(|(w, m)| fnv_actor::first_person::is_own_addon_model(&world.actors, w, m));
         let model = model.filter(|_| !worn_as_addon);
         if worn_as_addon {
-            info!("player weapon model ({:?} person): not drawn, its model is one of its own addons the {}", rig.view, if rig.view == View::First { "arms wear" } else { "body wears" });
+            __nvf_fast_log_info!("player weapon model ({:?} person): not drawn, its model is one of its own addons the {}", rig.view, if rig.view == View::First { "arms wear" } else { "body wears" });
         }
         let (Some(path), Some(node)) = (model.map(fnv_actor::resolve::mesh_path), rig.weapon_node) else { continue };
         // In the arms rig's hands the weapon wears its `1stperson` textures where it has
@@ -3391,7 +3391,7 @@ fn ensure_body(
                 commands.entity(rig.animator.nodes[node]).add_child(holder);
                 let (_, turn, _) = pm.root.to_scale_rotation_translation();
                 if pm.root != Affine3A::IDENTITY {
-                    info!("player weapon model ({:?} person): {path}: its root's own transform ({:.1} degrees) left out under the Weapon node", rig.view, turn.angle_between(Quat::IDENTITY).to_degrees());
+                    __nvf_fast_log_info!("player weapon model ({:?} person): {path}: its root's own transform ({:.1} degrees) left out under the Weapon node", rig.view, turn.angle_between(Quat::IDENTITY).to_degrees());
                 }
                 // The model's own particle systems emit from the holder as the rig's clips
                 // switch them on: the dynamite's fuse sparks while the throw lights it
@@ -3399,13 +3399,13 @@ fn ensure_body(
                 if pm.particles {
                     let names: Vec<String> = models.particles(&path).map(|pp| pp.systems.iter().map(|d| d.name.clone()).collect()).unwrap_or_default();
                     if !names.is_empty() {
-                        info!("player weapon model ({:?} person): particle systems {names:?}, emitting as the clips say", rig.view);
+                        __nvf_fast_log_info!("player weapon model ({:?} person): particle systems {names:?}, emitting as the clips say", rig.view);
                         commands.entity(holder).insert(crate::particles::ModelEmitter::held(path.clone()));
                         rig.weapon_emitter = Some((holder, names));
                     }
                 }
                 if let Some(idle) = pm.rig.as_ref().and_then(|r| r.idle.as_ref()).filter(|c| !c.materials.is_empty()) {
-                    info!("player weapon model ({:?} person): {} idle material track(s)", rig.view, idle.materials.len());
+                    __nvf_fast_log_info!("player weapon model ({:?} person): {} idle material track(s)", rig.view, idle.materials.len());
                     rig.weapon_materials = Some((Arc::new(idle.clone()), 0.0));
                 }
                 // A node of the model whose `UPB` string names a bone hangs its shapes
@@ -3458,9 +3458,9 @@ fn ensure_body(
                         let turn = Quat::from_mat3(&Mat3::from_cols(Vec3::Z, Vec3::Y, Vec3::NEG_X));
                         let mount = commands.spawn((Name::new("Scope lens mount"), crate::scope_lens::LensMount { radius: e.radius }, Transform::from_translation(e.centre).with_rotation(turn), Visibility::Inherited)).id();
                         commands.entity(holder).add_child(mount);
-                        info!("scope lens: {path} eyepiece at ({:.2}, {:.2}, {:.2}), radius {:.2}", e.centre.x, e.centre.y, e.centre.z, e.radius);
+                        __nvf_fast_log_info!("scope lens: {path} eyepiece at ({:.2}, {:.2}, {:.2}), radius {:.2}", e.centre.x, e.centre.y, e.centre.z, e.radius);
                     }
-                    info!(
+                    __nvf_fast_log_info!(
                         "player weapon model (First person): {}: aimed with the {}",
                         if rig.sighting.is_some() { "a sighting node" } else { "no sighting node" },
                         if rig.sights_clips(true) { "down-the-sights clips" } else { "hip clips, the view zoomed (Don't Use 1st Person IS Animations)" }
@@ -3509,7 +3509,7 @@ fn ensure_body(
                 }
                 rig.weapon_model = Some(holder);
                 rig.seen = None;
-                info!("{}", weapon_model_summary(rig.view, &path, pm.nodes.len(), shapes, extra.len(), rig.muzzle.as_ref().map(Vec::len)));
+                __nvf_fast_log_info!("{}", weapon_model_summary(rig.view, &path, pm.nodes.len(), shapes, extra.len(), rig.muzzle.as_ref().map(Vec::len)));
                 // The shapes hung from a bone of their own (the flamer's tank on the
                 // spine), said apart: a held model without that node hangs all from the
                 // hand (#6040).
@@ -3525,16 +3525,16 @@ fn ensure_body(
                     }
                     if !on_bones.is_empty() {
                         let list: Vec<String> = on_bones.iter().map(|(n, k)| format!("{k} on {n}")).collect();
-                        info!("player weapon model (Third person): {path}: shape(s) hung from bones of their own: {}", list.join(", "));
+                        __nvf_fast_log_info!("player weapon model (Third person): {path}: shape(s) hung from bones of their own: {}", list.join(", "));
                     }
                 }
                 if let Some(warning) = weapon_zero_shapes_warning(rig.view, &path, shapes) {
-                    warn!("{warning}");
+                    __nvf_fast_log_warn!("{warning}");
                 }
                 rig.animator.set_extra(extra);
                 attach_held_nodes(&mut commands, rig.root, holder, held);
             }
-            None => warn!("player weapon {path}: model not loaded"),
+            None => __nvf_fast_log_warn!("player weapon {path}: model not loaded"),
         }
     }
 }
@@ -3614,7 +3614,7 @@ fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut 
             drawn.push(name);
         }
     }
-    info!("player body: armour drawn {drawn:?}");
+    __nvf_fast_log_info!("player body: armour drawn {drawn:?}");
     let scale = a.race_height as f32;
     let third = build_rig(commands, parent, world, ctx, &a, View::Third, None, first_person_body)?;
     let vfs = ctx.models.data.vfs.clone();
@@ -3630,7 +3630,7 @@ fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut 
     let first = match build_rig(commands, parent, world, ctx, &fa, View::First, Some(&shows), false) {
         Ok(r) => Some(r),
         Err(e) => {
-            warn!("player body: no first-person rig ({e}); the third-person body's head gives the view");
+            __nvf_fast_log_warn!("player body: no first-person rig ({e}); the third-person body's head gives the view");
             None
         }
     };
@@ -4137,7 +4137,7 @@ fn sync_hidden_biped_slots(
         return;
     }
     if mask != *previous {
-        debug!("player body: hidden biped slots {mask:#07x}");
+        __nvf_fast_log_debug!("player body: hidden biped slots {mask:#07x}");
         *previous = mask;
     }
     // New meshes must also take an already active mask.
@@ -4177,7 +4177,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
     let mut stats = crate::actors::ActorStats::default();
     let mut uses = part_uses(a, world, ctx, &mut stats);
     if stats.parts_missing > 0 {
-        warn!("player {view:?} rig: {} parts not loaded", stats.parts_missing);
+        __nvf_fast_log_warn!("player {view:?} rig: {} parts not loaded", stats.parts_missing);
     }
     if view == View::Third {
         // The Pip-Boy light's glow (`PipboyLightEffect`), left out of every other actor,
@@ -4193,19 +4193,19 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
                 let p = &a.parts[*i];
                 let prep = prepare_first_person_upper_body(u, p.role == "armor", &skel, &mut ctx.models.meshes);
                 for name in &prep.arm_only_sleeves {
-                    info!("player First rig part {} {}: {name} is a sleeve by its arm partitions alone: drawn whole", p.form, p.model);
+                    __nvf_fast_log_info!("player First rig part {} {}: {name} is a sleeve by its arm partitions alone: drawn whole", p.form, p.model);
                 }
                 for (name, kept) in &prep.sleeve_partitions {
-                    info!("player First rig part {} {}: {name} keeps a sleeve beside other pieces: its arm partition(s) {kept:?} alone are drawn", p.form, p.model);
+                    __nvf_fast_log_info!("player First rig part {} {}: {name} keeps a sleeve beside other pieces: its arm partition(s) {kept:?} alone are drawn", p.form, p.model);
                 }
                 for (name, by_weight) in &prep.weighted_arm_parts {
-                    info!("player First rig part {} {}: {name}'s body part(s) {by_weight:?} weighted to the arms: drawn as arms", p.form, p.model);
+                    __nvf_fast_log_info!("player First rig part {} {}: {name}'s body part(s) {by_weight:?} weighted to the arms: drawn as arms", p.form, p.model);
                 }
                 if prep.source == ArmsSource::ByPartition {
                     let cut = &prep.partition_cuts;
-                    info!("player First rig part {} {}: no Arms shape, the arm partitions of {cut:?} are drawn", p.form, p.model);
+                    __nvf_fast_log_info!("player First rig part {} {}: no Arms shape, the arm partitions of {cut:?} are drawn", p.form, p.model);
                 }
-                info!("player First rig part {} {}: first-person arms {} ({} shapes)", p.form, p.model, prep.source.as_str(), prep.kept);
+                __nvf_fast_log_info!("player First rig part {} {}: first-person arms {} ({} shapes)", p.form, p.model, prep.source.as_str(), prep.kept);
             }
         }
     }
@@ -4219,7 +4219,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
             .filter(|(si, s)| !u.hidden_indices.contains(si) && !s.name.as_deref().is_some_and(|n| u.hidden_shapes.iter().any(|h| h.eq_ignore_ascii_case(n))))
             .map(|(_, s)| s.name.as_deref().unwrap_or("(unnamed)"))
             .collect();
-        debug!("player {view:?} rig part {} {} {}: shapes {drawn:?}", p.role, p.form, p.model);
+        __nvf_fast_log_debug!("player {view:?} rig part {} {} {}: shapes {drawn:?}", p.role, p.form, p.model);
     }
     let head = skel.by_name.get("Bip01 Head").copied();
     let eye_local = match view {
@@ -4246,7 +4246,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
             let head = body_head_shapes(u, &mut ctx.models.meshes, whole, by_shape);
             if by_shape {
                 let kept: Vec<&str> = u.part.shapes.iter().zip(&head).filter(|(s, &h)| !h && !s.cap).filter_map(|(s, _)| s.name.as_deref()).collect();
-                info!("player {view:?} rig part {} {}: covers the head and the upper body; with the head hidden, {kept:?} stay", p.form, p.model);
+                __nvf_fast_log_info!("player {view:?} rig part {} {}: covers the head and the upper body; with the head hidden, {kept:?} stay", p.form, p.model);
             }
             head
         })
@@ -4736,13 +4736,13 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
         let before = *play;
         let step = play.step(want, f.dt, keys);
         if play.closing && !before.closing {
-            info!("player {:?} rig: Pip-Boy check {:?} put away {:.2} s into its clip (arm up at {:.2} s), going on from {:.2} s", rig.view, play.kind, before.t, keys.up, play.t);
+            __nvf_fast_log_info!("player {:?} rig: Pip-Boy check {:?} put away {:.2} s into its clip (arm up at {:.2} s), going on from {:.2} s", rig.view, play.kind, before.t, keys.up, play.t);
         }
         if before.kind != play.kind {
             if play.kind == Check::None && before.closing {
-                info!("player {:?} rig: Pip-Boy check {:?} gone {:.2} s after it was put away", rig.view, before.kind, before.out + f.dt);
+                __nvf_fast_log_info!("player {:?} rig: Pip-Boy check {:?} gone {:.2} s after it was put away", rig.view, before.kind, before.out + f.dt);
             } else {
-                info!("player {:?} rig: Pip-Boy check {:?} -> {:?}", rig.view, before.kind, play.kind);
+                __nvf_fast_log_info!("player {:?} rig: Pip-Boy check {:?} -> {:?}", rig.view, before.kind, play.kind);
             }
         }
         let (t, w) = step?;
@@ -4945,7 +4945,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             if f.wind_now {
                 rig.wound_up = Some(c.clip.clone());
                 rig.wound_hit = c.keys.hit.map(|h| h - c.clip.start);
-                info!("player {:?} rig: {} starts at the pull; the shot leaves at its Hit key", rig.view, c.path);
+                __nvf_fast_log_info!("player {:?} rig: {} starts at the pull; the shot leaves at its Hit key", rig.view, c.path);
             }
             if !going {
                 // At the attack's rate: the weapon's multipliers and the Modify Attack Speed
@@ -4959,7 +4959,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
                     rig.animator.smooth_jump();
                 }
                 rig.animator.layers[l].rate = f.attack_rate;
-                debug!("player {:?} rig: {} moves the weapon's {:?}", rig.view, c.path, rig.animator.extra_driven(&c.clip));
+                __nvf_fast_log_debug!("player {:?} rig: {} moves the weapon's {:?}", rig.view, c.path, rig.animator.extra_driven(&c.clip));
                 // The attack's own up and down forms keep the body bent with the pitch while
                 // it plays, as the aim's do [observed: `2hrattackleftup.kf`, §9.6].
                 for (i, (aim, w)) in aim_w.into_iter().enumerate().skip(1) {
@@ -4999,7 +4999,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             rig.animator.layers[layer].rate = f.reload_rate;
             // The weapon shapes whose material it drives (That Gun's `##Lights:0` glow, #5822).
             let colours: Vec<&str> = c.clip.materials.iter().map(|m| m.shape.as_str()).collect();
-            info!("player {:?} rig: {} moves the weapon's {:?} and drives the material of {colours:?} (reload at x{:.2})", rig.view, c.path, rig.animator.extra_driven(&c.clip), f.reload_rate);
+            __nvf_fast_log_info!("player {:?} rig: {} moves the weapon's {:?} and drives the material of {colours:?} (reload at x{:.2})", rig.view, c.path, rig.animator.extra_driven(&c.clip), f.reload_rate);
         }
     }
     // A jam: the weapon's jam clip (`1hpjama.kf`), played once on the reload layer as a
@@ -5010,7 +5010,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             if first_inertia {
                 rig.animator.smooth_jump();
             }
-            debug!("player {:?} rig: jam clip {}", rig.view, c.path);
+            __nvf_fast_log_debug!("player {:?} rig: jam clip {}", rig.view, c.path);
         }
     }
     if matches!(f.hands.phase, WeaponPhase::Drawing | WeaponPhase::Holstering) {
@@ -5036,7 +5036,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
         let on = rig.weapon_parent.and_then(|b| skel.names.get(b).cloned().flatten()).unwrap_or_default();
         let rest = rig.animator.rest_pose(n);
         let place = if rest.is_some() && rest == rig.holstered_weapon { "at the holster clip's place" } else { "at its bind transform" };
-        info!("player {:?} rig: during an idle, the holstered weapon hangs from {on} {place}", rig.view);
+        __nvf_fast_log_info!("player {:?} rig: during an idle, the holstered weapon hangs from {on} {place}", rig.view);
     }
     // Sneaking in first person: the crouch an idle on the rig keeps ([`crouch_under_idle`]).
     let crouch = (rig.view == View::First && f.stance == Stance::Sneak).then(|| rig.clip(ctx, ClipKey::Crouch)).flatten();
@@ -5190,7 +5190,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     let kept = crouch_under_idle(a, crouch.as_ref().map(|c| &c.clip), special);
     if kept != rig.crouch_kept {
         rig.crouch_kept = kept;
-        info!("player {:?} rig: {}", rig.view, if kept { "sneaking under an idle: the crouch is kept" } else { "the crouch is the stance's own again" });
+        __nvf_fast_log_info!("player {:?} rig: {}", rig.view, if kept { "sneaking under an idle: the crouch is kept" } else { "the crouch is the stance's own again" });
     }
     for sequence in sequences {
         let tag = 0x4000_0000 | sequence.request.serial;
@@ -5375,7 +5375,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     match (turned, rig.sights_turned) {
         (Some(t), m) => rig.sights_turned = Some(m.unwrap_or(0.0).max(t)),
         (None, Some(m)) => {
-            info!("player sights: upper body turned back to the sights clip's facing by up to {m:.1}° while down the sights");
+            __nvf_fast_log_info!("player sights: upper body turned back to the sights clip's facing by up to {m:.1}° while down the sights");
             rig.sights_turned = None;
         }
         (None, None) => {}
@@ -5391,7 +5391,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     let idle = f.hands.in_hand && rig.weapon_model.is_some() && !a.layers.iter().any(|l| busy(l.tag) && l.ease > 0.0);
     if idle && !rig.idle_logged {
         let parts: Vec<String> = a.extra_moved().filter(|p| p.1 > 0.01 || p.2 > 0.1).map(|(n, d, turn)| format!("{n} {d:.1} units {turn:.0}°")).collect();
-        info!("player {:?} rig: weapon at rest in the hand, parts away from their place: {}", rig.view, if parts.is_empty() { "none".to_string() } else { parts.join(", ") });
+        __nvf_fast_log_info!("player {:?} rig: weapon at rest in the hand, parts away from their place: {}", rig.view, if parts.is_empty() { "none".to_string() } else { parts.join(", ") });
     }
     rig.idle_logged = idle;
     if let Some(l) = rig.looking {
@@ -5754,7 +5754,7 @@ fn pose_furniture(rig: &mut Rig, o: &crate::furniture::BodyClip, special: &IdleS
             rig.furniture_logged = Some(o.serial);
             let on = rig.weapon_parent.and_then(|b| a.skel.names.get(b).cloned().flatten()).unwrap_or_default();
             let place = if rig.holstered_weapon.is_some() { "at the holster clip's place" } else { "at its bind transform" };
-            info!("player body: on furniture, the weapon hangs from {on} {place}");
+            __nvf_fast_log_info!("player body: on furniture, the weapon hangs from {on} {place}");
         }
     }
     a.begin();
@@ -6039,7 +6039,7 @@ fn show_rigs(body: &mut Body, commands: &mut Commands, visibility: &mut Query<&m
             commands.entity(p.entity).insert(Seen::layer(seen.weapon_part(p)));
         }
         third.seen = Some(seen);
-        debug!("player body: the camera sees {seen:?} of the body");
+        __nvf_fast_log_debug!("player body: the camera sees {seen:?} of the body");
     }
     if let Some(f) = body.first.as_mut() {
         let want = if first { Visibility::Inherited } else { Visibility::Hidden };
@@ -6049,7 +6049,7 @@ fn show_rigs(body: &mut Body, commands: &mut Commands, visibility: &mut Query<&m
             }
         }
         if f.shown != Some(first) {
-            debug!("player body: first-person rig {}", if first { "shown" } else { "hidden" });
+            __nvf_fast_log_debug!("player body: first-person rig {}", if first { "shown" } else { "hidden" });
             f.shown = Some(first);
         }
     }
@@ -6063,7 +6063,7 @@ fn sync_dialogue_rig_visibility(body: Res<PlayerBody>, script: Option<Res<Script
     let Ok(mut visible) = visibility.get_mut(lens) else { return };
     let talking = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.dialogue.is_some());
     if visible.set_if_neq(if talking { Visibility::Hidden } else { Visibility::Inherited }) {
-        debug!("player body: dialogue {} first-person rig (weapon {:?})", if talking { "hides" } else { "releases" }, body.motion.hands.phase);
+        __nvf_fast_log_debug!("player body: dialogue {} first-person rig (weapon {:?})", if talking { "hides" } else { "releases" }, body.motion.hands.phase);
     }
 }
 
@@ -6213,7 +6213,7 @@ impl TalkZoom {
 fn note_own_hidden(was: &mut bool, hidden: bool) {
     if *was != hidden {
         *was = hidden;
-        info!("player body: {}", if hidden { "the dialogue zoom hides the body drawn in first person" } else { "the dialogue zoom no longer hides the body drawn in first person" });
+        __nvf_fast_log_info!("player body: {}", if hidden { "the dialogue zoom hides the body drawn in first person" } else { "the dialogue zoom no longer hides the body drawn in first person" });
     }
 }
 
@@ -6318,7 +6318,7 @@ fn apply_anim_overrides(
                     parts.prefetch_clip(data, &format!("meshes\\{p}"));
                 }
             }
-            info!("player {} rig: {} kNVSE replacement file(s){}", if i == 1 { "First" } else { "Third" }, paths.len(), if paths.is_empty() { String::new() } else { format!(": {}", paths.join(", ")) });
+            __nvf_fast_log_info!("player {} rig: {} kNVSE replacement file(s){}", if i == 1 { "First" } else { "Third" }, paths.len(), if paths.is_empty() { String::new() } else { format!(": {}", paths.join(", ")) });
             current.paths = paths;
             current.pending = Some(Arc::new(map));
         }
@@ -6453,7 +6453,7 @@ fn drive_weapon_emitters(state: Res<PlayerBody>, mut emitters: Query<&mut crate:
         let was = em.driven.as_ref().map_or(0, HashMap::len);
         if was != on.len() {
             // Smoke tests read it (`thrown-dynamite`): the fuse lit in the hand.
-            info!("player {:?} rig weapon particles: {}", rig.view, if on.is_empty() { "off".to_string() } else { format!("{:?} on", on.keys().collect::<Vec<_>>()) });
+            __nvf_fast_log_info!("player {:?} rig weapon particles: {}", rig.view, if on.is_empty() { "off".to_string() } else { format!("{:?} on", on.keys().collect::<Vec<_>>()) });
         }
         if em.driven.as_ref() != Some(&on) {
             em.driven = Some(on);
@@ -6510,13 +6510,13 @@ fn drive_body(
     let motion_on = state.third_motion.on;
     if state.motion.third_told != Some(motion_on) {
         state.motion.third_told = Some(motion_on);
-        info!("third-person motion: {}", if motion_on { "on" } else { "off" });
+        __nvf_fast_log_info!("third-person motion: {}", if motion_on { "on" } else { "off" });
     }
     // The body in first person, said at the start and when it changes: what the view
     // shows of the worn armour depends on it (#5839).
     if state.motion.first_body_told != Some(state.first_person_body) {
         state.motion.first_body_told = Some(state.first_person_body);
-        info!("first-person body: {}", if state.first_person_body { "on" } else { "off" });
+        __nvf_fast_log_info!("first-person body: {}", if state.first_person_body { "on" } else { "off" });
     }
     // Photo mode's Hide Player: no rig is drawn (the shadow stays).
     let hidden = photo.as_deref().is_some_and(|p| p.hides_player());
@@ -6641,14 +6641,14 @@ fn drive_body(
     m.falling = m.airborne > 0.0 && (m.falling || (m.airborne >= AIRBORNE_LOOP && ground_gap.is_none_or(|g| g > FALL_GAP)));
     let landing = was_falling && airborne_before >= AIRBORNE_LAND && m.airborne == 0.0 && m.fall_speed > LAND_MIN_FALL;
     if was_falling && airborne_before >= AIRBORNE_LAND && m.airborne == 0.0 && !landing {
-        info!("player view: down again after {airborne_before:.2}s off the ground without a fall ({:.0} units/s): no landing", m.fall_speed);
+        __nvf_fast_log_info!("player view: down again after {airborne_before:.2}s off the ground without a fall ({:.0} units/s): no landing", m.fall_speed);
     }
     if m.airborne > 0.0 {
         m.fall_speed = m.fall_speed.max(-vertical);
     } else {
         if landing {
             m.landed_speed = m.fall_speed;
-            info!("player view: landed at {:.0} units/s", m.landed_speed);
+            __nvf_fast_log_info!("player view: landed at {:.0} units/s", m.landed_speed);
         }
         m.fall_speed = 0.0;
     }
@@ -6656,7 +6656,7 @@ fn drive_body(
     m.landings += u32::from(landing);
     if m.falling != was_falling {
         let gap = ground_gap.map_or("out of reach".to_string(), |g| format!("{g:.1} units"));
-        debug!("player body: {} after {:.2}s in the air (ground {gap} below)", if m.falling { "falling" } else { "down again" }, airborne_before.max(m.airborne));
+        __nvf_fast_log_debug!("player body: {} after {:.2}s in the air (ground {gap} below)", if m.falling { "falling" } else { "down again" }, airborne_before.max(m.airborne));
     }
 
     let script_scale = sim.as_deref().and_then(|s| s.script_scale(FormId::PLAYER_REF.0)).unwrap_or(1.0).max(nvf_play::sim::MIN_DRAWN_SCALE);
@@ -6752,7 +6752,7 @@ fn drive_body(
                 let hits = phys.ray_all(from.to_array(), d.to_array(), len + crate::death_cam::WALL_MARGIN, bed_eye_filter());
                 let cleared = clear_eye(from, *e, hits.iter().map(|h| h.distance), crate::death_cam::WALL_MARGIN);
                 if cleared != *e && !m.bed_eye_pulled {
-                    debug!("player view: getting on or off a bed, the eye pulled {:.1} units towards the pelvis, clear of the bed", (cleared - *e).length());
+                    __nvf_fast_log_debug!("player view: getting on or off a bed, the eye pulled {:.1} units towards the pelvis, clear of the bed", (cleared - *e).length());
                 }
                 m.bed_eye_pulled = cleared != *e;
                 *e = cleared;
@@ -6829,7 +6829,7 @@ fn drive_body(
             m.crouch.retarget(goal, t, 1.0);
             m.crouch.step(dt);
             if m.crouch.value == goal && was != goal {
-                info!("player view: {} (eased crouch)", if crouching { "crouched" } else { "standing" });
+                __nvf_fast_log_info!("player view: {} (eased crouch)", if crouching { "crouched" } else { "standing" });
             }
             (m.crouch.value != goal || was != goal).then_some(t)
         }
@@ -6896,7 +6896,7 @@ fn drive_body(
             // so the view steps aside by that much (22 units in the opening).
             let hit = phys.place_player(h.free, 60.0, 200.0);
             let stood = phys.player.as_ref().map_or(h.free, |c| c.feet);
-            info!(
+            __nvf_fast_log_info!(
                 "player view: idle over; the character stands at ({:.0}, {:.0}, {:.0}), {:.0} units from where it was held{}",
                 stood[0],
                 stood[1],
@@ -6911,7 +6911,7 @@ fn drive_body(
     // The game put the player somewhere else while held (a script's move landing after
     // the idle began): the scene plays there.
     if let Some(h) = idles.held.and_then(|h| h.moved(player.placed, player.heading, player.pitch)) {
-        info!("player view: the game moved the player while an idle holds them: held at ({:.0}, {:.0}, {:.0}) now", h.feet[0], h.feet[1], h.feet[2]);
+        __nvf_fast_log_info!("player view: the game moved the player while an idle holds them: held at ({:.0}, {:.0}, {:.0}) now", h.feet[0], h.feet[1], h.feet[2]);
         idles.held = Some(h);
     }
     // A second later: where the collision has left the character (a smoke check).
@@ -6920,14 +6920,14 @@ fn drive_body(
         if *t <= 0.0 {
             m.after_idle = None;
             let at = player.feet;
-            info!("player view: a second after the idle the character stands at ({:.0}, {:.0}, {:.0})", at[0], at[1], at[2]);
+            __nvf_fast_log_info!("player view: a second after the idle the character stands at ({:.0}, {:.0}, {:.0})", at[0], at[1], at[2]);
         }
     }
     if driven.0 != idles.held.is_some() {
         driven.0 = idles.held.is_some();
-        info!("player view: {}", if driven.0 { "driven by an idle's camera node; mouse look and movement ignored" } else { "back to the player" });
+        __nvf_fast_log_info!("player view: {}", if driven.0 { "driven by an idle's camera node; mouse look and movement ignored" } else { "back to the player" });
         if own_body {
-            info!("player body: {} in first person", if driven.0 { "not drawn while the idle drives the view" } else { "drawn again" });
+            __nvf_fast_log_info!("player body: {} in first person", if driven.0 { "not drawn while the idle drives the view" } else { "drawn again" });
         }
     }
     // The switches of Advanced movement (`nvf_play::inertia::MovementInertia`, the main
@@ -7016,7 +7016,7 @@ fn drive_body(
     // decompile; owner's TTW run 2026-11-02, the baby was drawn full size].
     if *told_scale != Some(script_scale) {
         if told_scale.is_some() || script_scale != 1.0 {
-            info!("player body: drawn at scale {script_scale:.2} (SetScale), race height {:.2}", body.scale);
+            __nvf_fast_log_info!("player body: drawn at scale {script_scale:.2} (SetScale), race height {:.2}", body.scale);
         }
         *told_scale = Some(script_scale);
     }
@@ -7042,7 +7042,7 @@ fn drive_body(
     if stood_down != m.third_stood_down {
         m.third_stood_down = stood_down;
         if stood_down {
-            info!("third-person motion: standing down, a script drives the body's own control nodes");
+            __nvf_fast_log_info!("third-person motion: standing down, a script drives the body's own control nodes");
         }
     }
     let pipboy_up = pipboy.is_some() || check.0.kind != nvf_play::pipboy::glance::Check::None;
@@ -7083,13 +7083,13 @@ fn drive_body(
             m.third_log = 0.0;
             let r = m.third.readout();
             if motion_gain > 0.0 {
-                debug!(
+                __nvf_fast_log_debug!(
                     "third-person motion: lean {:.1} {:.1} deg, diagonal {:.1} deg, sway {:.1} deg, lag {:.1} units, camera {:.1} units, head {:.1} deg, head turn {:.1} deg",
                     r.lean_forward_deg, r.lean_side_deg, r.diagonal_deg, r.turn_sway_deg, r.lag_units, r.camera_units, r.head_deg, r.head_yaw_deg
                 );
             }
             if lean_gain > 0.0 {
-                debug!("detached camera lean: {:.1} deg ahead, {:.1} deg to the right", r.accel_forward_deg, r.accel_side_deg);
+                __nvf_fast_log_debug!("detached camera lean: {:.1} deg ahead, {:.1} deg to the right", r.accel_forward_deg, r.accel_side_deg);
             }
         }
     } else {
@@ -7125,7 +7125,7 @@ fn drive_body(
         lunge.owed[0] += (d.x * c + d.y * s) * k;
         lunge.owed[1] += (-d.x * s + d.y * c) * k;
         if !was_carrying {
-            info!("player: the body's attack clip carries the player");
+            __nvf_fast_log_info!("player: the body's attack clip carries the player");
         }
         lunge.carrying = true;
     }
@@ -7257,7 +7257,7 @@ fn drive_body(
     }
     if mod_view.is_some() != m.mod_view_told {
         m.mod_view_told = mod_view.is_some();
-        info!("player view: {}", if m.mod_view_told { "a code mod dips the first-person view" } else { "the code mod's dip is over" });
+        __nvf_fast_log_info!("player view: {}", if m.mod_view_told { "a code mod dips the first-person view" } else { "the code mod's dip is over" });
     }
     // Under the full Pip-Boy the sway and the bob fade out on its clock: say once when
     // they are out, and how far into the raise (#6141; smoke `pipboy-raise-rig-out`).
@@ -7266,7 +7266,7 @@ fn drive_body(
         let secs = secs + rig_dt;
         let out = !moved[0] && !moved[1] && bob == SwayPose::NONE;
         if out && !told {
-            info!("pipboy: the arms' sway and bob are out {secs:.2} s after it came up");
+            __nvf_fast_log_info!("pipboy: the arms' sway and bob are out {secs:.2} s after it came up");
         }
         Some((secs, told || out))
     } else {
@@ -7296,7 +7296,7 @@ fn drive_body(
     });
     if m.lower.down != m.lower_told {
         m.lower_told = m.lower.down;
-        info!("weapon lowering: {}", if m.lower.down { if control.lowered { "lowered by hand" } else if ahead.friendly { "lowered for a friendly actor ahead" } else { "lowered against a surface ahead" } } else { "raised" });
+        __nvf_fast_log_info!("weapon lowering: {}", if m.lower.down { if control.lowered { "lowered by hand" } else if ahead.friendly { "lowered for a friendly actor ahead" } else { "lowered against a surface ahead" } } else { "raised" });
     }
     let sway = crate::weapon_lower::then(sway, crate::weapon_lower::pose(lowered, crate::weapon_lower::weight(prefix), crate::weapon_lower::turns_in(prefix)));
     // Sprinting lowers the gun further (`sprint_view.rs`), faded where the arms are not the
@@ -7384,7 +7384,7 @@ fn drive_body(
             (t.0, t.1) = (t.0 + aim_dt, t.1 + dt);
             if up {
                 t.2 = true;
-                info!("vats mode: sights up while marking in {:.2} s real time ({:.3} s game time, {})", t.0, t.1, if third_view { "third person" } else { "first person" });
+                __nvf_fast_log_info!("vats mode: sights up while marking in {:.2} s real time ({:.3} s game time, {})", t.0, t.1, if third_view { "third person" } else { "first person" });
             }
         }
     } else {
@@ -7405,7 +7405,7 @@ fn drive_body(
     }
     if (m.sights_share >= 1.0) != m.sights_told {
         m.sights_told = !m.sights_told;
-        info!("true iron sights: {}", if m.sights_told { "the sights are on the eye" } else { "off the eye" });
+        __nvf_fast_log_info!("true iron sights: {}", if m.sights_told { "the sights are on the eye" } else { "off the eye" });
     }
     let pipboy_seek = game.filter(|_| pip.phase == nvf_play::pipboy::Phase::Up && !pip.manual_pose())
         .and_then(fnv_game::Game::pipboy_sequence_seek);
@@ -7420,7 +7420,7 @@ fn drive_body(
     if let Some(clip) = body.first.as_ref().and_then(|f| f.clips.get(&ClipKey::PipBoy(body.female))).and_then(|c| c.as_ref()) {
         let next_timing = pipboy_clip_timing(&clip.clip);
         if pip.timing != next_timing {
-            info!("pipboy: clip timing raise {:.3} s, lower {:.3} s ({})", next_timing.raise_seconds, next_timing.lower_seconds, clip.path);
+            __nvf_fast_log_info!("pipboy: clip timing raise {:.3} s, lower {:.3} s ({})", next_timing.raise_seconds, next_timing.lower_seconds, clip.path);
             pip.timing = next_timing;
         }
     }
@@ -7597,7 +7597,7 @@ fn drive_body(
         // Smoke tests read it (`first-person-body-neck-female`).
         if (clear > curve) != m.neck_clear_told {
             m.neck_clear_told = clear > curve;
-            info!("player body: first person, {} units behind the camera{}", clear.max(curve).round(), if clear > curve { " for the wide view's open neck" } else { "" });
+            __nvf_fast_log_info!("player body: first person, {} units behind the camera{}", clear.max(curve).round(), if clear > curve { " for the wide view's open neck" } else { "" });
         }
         m.crouched_jump.0 = match (stance == Stance::Sneak, m.airborne > 0.0) {
             (true, true) => CROUCHED_JUMP_AFTER,
@@ -7634,7 +7634,7 @@ fn drive_body(
                 commands.entity(rig.animator.nodes[w]).insert(ChildOf(rig.animator.nodes[p]));
                 // Smoke tests read it (`varmint-after-fists`): the weapon drawn hangs from
                 // its own draw clip's bone.
-                info!(
+                __nvf_fast_log_info!(
                     "player {:?} rig weapon {}: now on {:?}",
                     rig.view,
                     m.weapon.filter(|_| rig.weapon_model.is_some()).map_or("none".to_string(), |w| w.to_string()),
@@ -7700,7 +7700,7 @@ fn drive_body(
                 format!("{playing}; weapon parts {}", parts.join(", "))
             }
         };
-        debug!(
+        __nvf_fast_log_debug!(
             "player body: {stance:?} speed {:.0} weapon {:?} {} in hand {} airborne {:.2}s view {} eye z {:.1} (feet {:.1}); third [{}]; first [{}]",
             m.speed,
             m.hands.phase,

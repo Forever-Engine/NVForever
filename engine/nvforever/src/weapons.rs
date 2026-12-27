@@ -584,7 +584,7 @@ pub fn drop_broken(
 ) {
     for b in broken.read() {
         if !held.iter().any(|(_, h)| h.reference == b.form_id && h.weapon == b.weapon) {
-            info!("weapons: {:08X}'s {} is no longer in its hand: its hold now is left alone", b.form_id, b.weapon);
+            __nvf_fast_log_info!("weapons: {:08X}'s {} is no longer in its hand: its hold now is left alone", b.form_id, b.weapon);
             continue;
         }
         for (e, _) in held.iter().filter(|(_, h)| h.reference == b.form_id) {
@@ -777,7 +777,7 @@ type ReparentItem<'a> = (&'a mut WeaponHold, &'a BlendPlayer, Option<&'a crate::
 pub fn reparent(mut commands: Commands, mut q: Query<ReparentItem>, parents: Query<&ChildOf>) {
     for (mut w, player, pose, name, package_hidden) in &mut q {
         for (node, shown) in w.part_visibility(pose.and_then(|p| p.weapon_visibility.as_ref())) {
-            info!("npc weapon part: {} {node} {}", name.map_or("actor", |n| n.as_str()), if shown { "shown" } else { "hidden" });
+            __nvf_fast_log_info!("npc weapon part: {} {node} {}", name.map_or("actor", |n| n.as_str()), if shown { "shown" } else { "hidden" });
         }
         let WeaponVisibility { nodes, shapes } = &mut w.visibility;
         for (e, targets, last) in shapes {

@@ -1465,7 +1465,7 @@ pub(super) fn sync_native_mcm(
                 .filter(|m| mcm_json::requirements_met(g, dir.as_deref(), &m.requirements))
                 .collect();
             if !state.json_mods.is_empty() {
-                info!("native mcm: discovered {} Data/MCM/*.json mod(s)", state.json_mods.len());
+                __nvf_fast_log_info!("native mcm: discovered {} Data/MCM/*.json mod(s)", state.json_mods.len());
             }
         }
     }
@@ -1506,7 +1506,7 @@ pub(super) fn sync_native_mcm(
                 McmDriver::select_mod(g, *mod_index, 0);
             }
         }
-        info!(
+        __nvf_fast_log_info!(
             "native mcm: opened ({} total mods: {} legacy, {} json, {} codemods)",
             state.mods.len(),
             state.legacy_snapshot.mods.len(),
@@ -1971,7 +1971,7 @@ pub(super) fn native_mods_input_system(
         script.as_deref_mut(),
         &mut commands,
     ) {
-        info!("pause menu: native mods page closed");
+        __nvf_fast_log_info!("pause menu: native mods page closed");
         *page = Page::Main;
         keys.clear_just_pressed(KeyCode::Escape);
         keys.clear_just_pressed(KeyCode::Backspace);

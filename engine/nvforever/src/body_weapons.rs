@@ -145,7 +145,7 @@ fn place_muzzles(
         let found = find_named(e, node, &children, &names);
         if let Some(n) = found {
             commands.entity(n).try_insert(Muzzle { reference: bw.reference });
-            info!("body weapons: {:08X} fires {} from its node {node}", bw.reference, combat.forms.weapons.get(&bw.weapon).and_then(|w| w.edid.as_deref()).unwrap_or(""));
+            __nvf_fast_log_info!("body weapons: {:08X} fires {} from its node {node}", bw.reference, combat.forms.weapons.get(&bw.weapon).and_then(|w| w.edid.as_deref()).unwrap_or(""));
         }
         match bm {
             Some(mut m) => {
@@ -184,7 +184,7 @@ pub fn spawn_part_projectile_nodes(commands: &mut Commands, path: &str, part: &P
     for (name, local) in &part.projectile_nodes {
         let e = commands.spawn((Name::new(name.clone()), Transform::from_matrix(Mat4::from(*local)), Visibility::Inherited)).id();
         commands.entity(nodes[b]).add_child(e);
-        debug!("body weapons: {path}: projectile node {name} under {bone} at {:?}", local.translation);
+        __nvf_fast_log_debug!("body weapons: {path}: projectile node {name} under {bone} at {:?}", local.translation);
     }
 }
 
@@ -376,7 +376,7 @@ fn attach(
             }
             if listed.as_ref().is_some_and(|(g, base, (seed, at))| !g.creature_may_fight_with(*base, *seed, *at, item)) {
                 let name = ws.edid.clone().unwrap_or_else(|| item.to_string());
-                info!("body weapons: {} {:08X} leaves {name} unused: not in its weapon list", rig.skeleton, rig.reference);
+                __nvf_fast_log_info!("body weapons: {} {:08X} leaves {name} unused: not in its weapon list", rig.skeleton, rig.reference);
                 *stats.unlisted.entry(name).or_default() += 1;
                 continue;
             }
@@ -407,7 +407,7 @@ fn attach(
         let first = body_weapon::choose(&rules, FIRST_DISTANCE, None).unwrap_or(0);
         let list = arms.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
         let label = format!("{} {:08X}", rig.skeleton, rig.reference);
-        info!("body weapons: {label} fights with {list}; first {}", arms[first].name);
+        __nvf_fast_log_info!("body weapons: {label} fights with {list}; first {}", arms[first].name);
         stats.armed.insert(rig.reference, format!("{:08X}: {list}", rig.reference));
         let melee = arms.iter().any(|a| a.rule.melee);
         let mut body = BodyArms { arms, current: None, since: None, own: own_stance.map(|s| s.clips.clone()) };
@@ -517,7 +517,7 @@ fn switch(
         for (a, u) in body.arms.iter_mut().zip(usable) {
             if a.rule.usable && !u {
                 stats.crippled += 1;
-                info!("body weapons: {id:08X} can no longer use {} (its limb is crippled)", a.name);
+                __nvf_fast_log_info!("body weapons: {id:08X} can no longer use {} (its limb is crippled)", a.name);
             }
             a.rule.usable = u;
             a.rule.blast = if ignores_self { 0.0 } else { a.blast };
@@ -555,7 +555,7 @@ fn switch(
         }
         let name = |i: Option<usize>| i.and_then(|i| body.arms.get(i)).map_or("nothing".to_string(), |a| a.name.clone());
         let (from_name, to_name) = (name(body.current), name(to));
-        info!("body weapons: {id:08X} switches from {from_name} to {to_name}, its target {d:.0} units away{}", if turn.is_some() {
+        __nvf_fast_log_info!("body weapons: {id:08X} switches from {from_name} to {to_name}, its target {d:.0} units away{}", if turn.is_some() {
             " (its turn: the magazine is spent)"
         } else if body.current.is_some_and(|i| !loaded[i]) {
             " (it carries no ammunition for that)"
@@ -597,7 +597,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<BodyStats>) {
         return;
     }
     let switches: Vec<String> = stats.switches.iter().map(|((a, b), n)| format!("{a} -> {b} x{n}")).collect();
-    info!(
+    __nvf_fast_log_info!(
         "body weapons summary: {} creatures armed ({}); {} switches ({}); {} arms lost to crippled limbs; no stance for: {:?}; not in the weapon list: {:?}",
         stats.armed.len(),
         stats.armed.values().cloned().collect::<Vec<_>>().join("; "),

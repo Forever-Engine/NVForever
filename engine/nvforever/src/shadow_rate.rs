@@ -202,7 +202,7 @@ pub fn set_performance(world: &mut World, on: bool) {
     } else {
         "drawn every frame"
     };
-    info!("sun shadows: {how}, {cascades} cascades");
+    __nvf_fast_log_info!("sun shadows: {how}, {cascades} cascades");
 }
 
 /// A part of a SpeedTree tree (tree.rs `spawn`).
@@ -623,10 +623,10 @@ pub(crate) fn hold_cascades(
     } else if mask != 0 && *said != Some(on.0) {
         if on.0 {
             // As many bits as cascades (`0b110` of 3).
-            info!("sun shadows: a frame kept its farther cascades' maps (performance schedule, held cascades {mask:#0width$b}, {} light(s))", kept.len(), width = count + 2);
+            __nvf_fast_log_info!("sun shadows: a frame kept its farther cascades' maps (performance schedule, held cascades {mask:#0width$b}, {} light(s))", kept.len(), width = count + 2);
         } else {
             // As many bits as cascades (`0b0110` of 4).
-            info!("sun shadows: a frame kept its farther cascades' maps (staggered schedule, held cascades {mask:#0width$b}, {} light(s))", kept.len(), width = count + 2);
+            __nvf_fast_log_info!("sun shadows: a frame kept its farther cascades' maps (staggered schedule, held cascades {mask:#0width$b}, {} light(s))", kept.len(), width = count + 2);
         }
         *said = Some(on.0);
     }

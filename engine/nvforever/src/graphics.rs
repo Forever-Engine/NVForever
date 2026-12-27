@@ -793,7 +793,7 @@ fn put_map_side(world: &mut World, side: usize) {
 /// before the bounds laid out for it.
 pub(crate) fn log_shadow_map(map: Option<Res<DirectionalLightShadowMap>>) {
     if let Some(map) = map.filter(|m| m.is_changed()) {
-        info!("sun shadows: maps {0} x {0} texels", map.size);
+        __nvf_fast_log_info!("sun shadows: maps {0} x {0} texels", map.size);
     }
 }
 /// With longer shadows they reach this many times `--shadow-distance`.
@@ -917,7 +917,7 @@ pub fn set_aa_choice(world: &mut World, i: usize) {
     if aa == ScreenAa::Off {
         let wanted = supported_samples(msaa, msaa_support_in(world));
         if wanted != msaa {
-            info!("graphics: multisampling {name} is not supported by this device's view formats; using {}", msaa_name(wanted));
+            __nvf_fast_log_info!("graphics: multisampling {name} is not supported by this device's view formats; using {}", msaa_name(wanted));
         }
         world.resource_mut::<MsaaSetting>().0 = wanted;
     }
@@ -1040,7 +1040,7 @@ impl Plugin for GraphicsPlugin {
             .insert_resource(MsaaSetting(self.1))
             .insert_resource(DirectionalLightShadowMap { size: SHADOW_MAP })
             .add_plugins((crate::ssao::SsaoPlugin, crate::ssgi::SsgiPlugin, crate::post::PostPlugin, crate::taa::TaaPlugin, crate::shafts::ShaftsPlugin, crate::heat_haze::HeatHazePlugin, crate::upscaler::prep::PrepPlugin, crate::fsr::FsrPlugin, crate::dlss::DlssPassPlugin, crate::upscaler::sgsr2::Sgsr2Plugin, crate::upscaler::scale::ScalePlugin))
-            .add_systems(Startup, |g: Res<Graphics>| info!("graphics: {}", g.describe()))
+            .add_systems(Startup, |g: Res<Graphics>| __nvf_fast_log_info!("graphics: {}", g.describe()))
             .add_systems(Update, (crate::upscaler::follow_request, apply, sun_shadow_key.pipe(sun_shadow_quality).after(crate::sky::update_sky)).chain())
             .add_systems(Update, crate::upscaler::announce_missing_files.after(crate::upscaler::follow_request))
             .add_systems(PostUpdate, log_shadow_map.before(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades));
@@ -1067,7 +1067,7 @@ impl Plugin for GraphicsPlugin {
                     *last = Some(now);
                     if let Some(report) = instance.generate_report() {
                         let h = report.hub_report();
-                        info!(
+                        __nvf_fast_log_info!(
                             "gpu resources: {} buffers, {} textures, {} texture views, {} bind groups, {} bind group layouts, {} samplers, {} render pipelines, {} compute pipelines, {} shader modules, {} command buffers",
                             h.buffers.num_allocated, h.textures.num_allocated, h.texture_views.num_allocated, h.bind_groups.num_allocated, h.bind_group_layouts.num_allocated, h.samplers.num_allocated, h.render_pipelines.num_allocated, h.compute_pipelines.num_allocated, h.shader_modules.num_allocated, h.command_buffers.num_allocated
                         );
@@ -1092,14 +1092,14 @@ impl Plugin for GraphicsPlugin {
                     acc.3 += 1;
                 }
                 if acc.0 >= ft.every {
-                    info!("frame time: {:.2} ms mean, {:.1} ms slowest over {} frames; graphics: {}; sun shadows {}; sun at heading {:.0}, elevation {:.0}", acc.1 * 1e3 / acc.3.max(1) as f32, acc.2 * 1e3, acc.3, g.describe(), if sky.shadows { format!("to {:.0} in {} cascades", sky.shadow_distance, sky.shadow_layout.count()) } else { "off".into() }, sky.sun_heading(), sky.sun_elevation());
+                    __nvf_fast_log_info!("frame time: {:.2} ms mean, {:.1} ms slowest over {} frames; graphics: {}; sun shadows {}; sun at heading {:.0}, elevation {:.0}", acc.1 * 1e3 / acc.3.max(1) as f32, acc.2 * 1e3, acc.3, g.describe(), if sky.shadows { format!("to {:.0} in {} cascades", sky.shadow_distance, sky.shadow_layout.count()) } else { "off".into() }, sky.sun_heading(), sky.sun_elevation());
                     // Processor time a frame over the period: this (the main) thread's and the
                     // whole process's, which a display's frame cap does not hide as it does
                     // the frame time.
                     if let (Some(main), Some(all)) = (crate::profile::thread_cpu_secs(), crate::profile::process_cpu_secs()) {
                         if let Some((m0, a0)) = cpu_at.replace((main, all)) {
                             let n = f64::from(acc.3.max(1));
-                            info!("cpu time: main thread {:.2} ms a frame, process {:.2} ms a frame", (main - m0) * 1e3 / n, (all - a0) * 1e3 / n);
+                            __nvf_fast_log_info!("cpu time: main thread {:.2} ms a frame, process {:.2} ms a frame", (main - m0) * 1e3 / n, (all - a0) * 1e3 / n);
                         }
                     }
                     // Where the process's time went: each thread's processor time over the
@@ -1108,7 +1108,7 @@ impl Plugin for GraphicsPlugin {
                     // once a period; no line where the threads cannot be read.
                     if let Some(now) = crate::profile::threads_cpu() {
                         if let Some(before) = threads_at.as_deref() {
-                            info!("{}", crate::profile::threads_line(before, &now, acc.3));
+                            __nvf_fast_log_info!("{}", crate::profile::threads_line(before, &now, acc.3));
                         }
                         *threads_at = Some(now);
                     }
@@ -1124,21 +1124,21 @@ impl Plugin for GraphicsPlugin {
                     let total: f64 = passes.iter().filter(|(n, _)| is_real_top(n)).map(|(_, t)| t).sum();
                     let list: Vec<String> = passes.iter().filter(|(n, _)| is_real_top(n)).take(12).map(|(n, t)| format!("{n} {t:.2}")).collect();
                     let wall = passes.iter().find(|(n, _)| n == "zz:frame_gpu_wall").map(|(_, t)| format!(" (wall {t:.2} ms)")).unwrap_or_default();
-                    info!("gpu time: {total:.2} ms{wall} in all top-level passes; {}", list.join(", "));
+                    __nvf_fast_log_info!("gpu time: {total:.2} ms{wall} in all top-level passes; {}", list.join(", "));
                     // FSR's parts (fsr.rs sub-spans): AMD's upscaler and NVForever's passes.
                     let fsr: Vec<String> = passes.iter().filter_map(|(n, t)| n.strip_prefix("nvf_fsr_3_1/").map(|part| format!("{part} {t:.3}"))).collect();
                     if !fsr.is_empty() {
-                        info!("gpu time in FSR: {}", fsr.join(", "));
+                        __nvf_fast_log_info!("gpu time in FSR: {}", fsr.join(", "));
                     }
                     // The screen-space bounce light's stages (ssgi.rs sub-spans, #5222).
                     let ssgi: Vec<String> = passes.iter().filter_map(|(n, t)| n.strip_prefix("nvf_ssgi/").map(|part| format!("{part} {t:.3}"))).collect();
                     if !ssgi.is_empty() {
-                        info!("gpu time in SSGI: {}", ssgi.join(", "));
+                        __nvf_fast_log_info!("gpu time in SSGI: {}", ssgi.join(", "));
                     }
                     // The player's fixed steps over the whole period (none logged when no
                     // frame was played).
                     if let Some(line) = phys_load.take_line() {
-                        info!("{line}");
+                        __nvf_fast_log_info!("{line}");
                     }
                     // What the shadow passes draw (Bevy times no shadow pass): the casters
                     // in each cascade of each light with shadows, per view.
@@ -1154,9 +1154,9 @@ impl Plugin for GraphicsPlugin {
                             casters.push(format!("{name} for {view}: [{}]", counts.join(", ")));
                         }
                     }
-                    info!("shadow casters per cascade: {}", if casters.is_empty() { "none (sun shadows off)".to_string() } else { casters.join("; ") });
+                    __nvf_fast_log_info!("shadow casters per cascade: {}", if casters.is_empty() { "none (sun shadows off)".to_string() } else { casters.join("; ") });
                     if !casters.is_empty() {
-                        info!("shadow thinning: ratio {}; {} of {} references ({} meshes) far and small cast none", thin.ratio, thin.refs.1, thin.refs.0, thin.thinned);
+                        __nvf_fast_log_info!("shadow thinning: ratio {}; {} of {} references ({} meshes) far and small cast none", thin.ratio, thin.refs.1, thin.refs.0, thin.thinned);
                         // What the sun's last cascade draws: meshes of placed references by
                         // their angular size (radius / distance), and the other meshes.
                         let buckets = crate::shadow_thin::SIZE_BUCKETS;
@@ -1181,7 +1181,7 @@ impl Plugin for GraphicsPlugin {
                                     i if i == buckets.len() => format!(">={} {n}", buckets[i - 1]),
                                     i => format!("{}-{} {n}", buckets[i - 1], buckets[i]),
                                 }).collect();
-                                info!("sun's last cascade: {} meshes; placed references within {} units {near}, by angular size {}; not judged {unjudged}; other meshes (terrain, trees, LOD, effects) {other}", last.entities.len(), crate::shadow_thin::NEAR, sizes.join(", "));
+                                __nvf_fast_log_info!("sun's last cascade: {} meshes; placed references within {} units {near}, by angular size {}; not judged {unjudged}; other meshes (terrain, trees, LOD, effects) {other}", last.entities.len(), crate::shadow_thin::NEAR, sizes.join(", "));
                             }
                         }
                     }
@@ -1214,7 +1214,7 @@ impl Plugin for GraphicsPlugin {
         let mut setting = app.world_mut().resource_mut::<MsaaSetting>();
         let drawn = supported_samples(setting.0, support);
         if drawn != setting.0 {
-            info!("graphics: multisampling {} is not supported by this device's view formats; using {}", msaa_name(setting.0), msaa_name(drawn));
+            __nvf_fast_log_info!("graphics: multisampling {} is not supported by this device's view formats; using {}", msaa_name(setting.0), msaa_name(drawn));
             setting.0 = drawn;
         }
     }
@@ -1409,7 +1409,7 @@ fn sun_shadow_quality(
     }
     let phase = key.phase;
     if done.is_some_and(|d| d.phase != phase) {
-        info!("sun shadows: {phase:?}");
+        __nvf_fast_log_info!("sun shadows: {phase:?}");
     }
     *done = Some(key);
     // None with the shadows off, the light faded, indoors with the No sun shadows indoors row
@@ -1496,7 +1496,7 @@ fn apply(
     if let Ok(mut said) = SET_ASIDE.lock() {
         if *said != aside {
             if let Some((s, u)) = aside {
-                info!("graphics: render scale {}x{} set aside: {} draws below the window's size instead", s.x, s.y, u.upscaler().name());
+                __nvf_fast_log_info!("graphics: render scale {}x{} set aside: {} draws below the window's size instead", s.x, s.y, u.upscaler().name());
             }
             *said = aside;
         }
@@ -1699,22 +1699,22 @@ fn apply(
         }
     }
     if !first {
-        info!("graphics: {}", g.describe());
+        __nvf_fast_log_info!("graphics: {}", g.describe());
     }
     if msaa_changed {
-        info!("graphics: multisampling {}", msaa_name(want_msaa));
+        __nvf_fast_log_info!("graphics: multisampling {}", msaa_name(want_msaa));
     }
     if let Some(quality) = fsr.filter(|_| fsr_changed) {
-        info!("graphics: FSR {quality:?} active; native anti-aliasing off");
+        __nvf_fast_log_info!("graphics: FSR {quality:?} active; native anti-aliasing off");
     }
     if let Some(quality) = dlss.filter(|_| dlss_changed) {
-        info!("graphics: DLSS {quality:?} active; native anti-aliasing off");
+        __nvf_fast_log_info!("graphics: DLSS {quality:?} active; native anti-aliasing off");
     }
     if let Some(quality) = sgsr2.filter(|_| sgsr2_changed) {
-        info!("graphics: SGSR 2 {} active; native anti-aliasing off", quality.name());
+        __nvf_fast_log_info!("graphics: SGSR 2 {} active; native anti-aliasing off", quality.name());
     }
     if let Some(quality) = bilinear.filter(|_| bilinear_changed) {
-        info!("graphics: Bilinear {} active; no motion vectors or temporal pass, multisampling and TAA off", quality.name());
+        __nvf_fast_log_info!("graphics: Bilinear {} active; no motion vectors or temporal pass, multisampling and TAA off", quality.name());
     }
 }
 

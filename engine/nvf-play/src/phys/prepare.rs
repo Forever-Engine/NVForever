@@ -72,7 +72,7 @@ impl ModelCache {
             .get_or_init(|| {
                 let r = read_model(data, path, times);
                 if let Err(e) = &r {
-                    bevy::log::debug!("collision of {path}: {e}");
+                    __nvf_fast_log_debug!("collision of {path}: {e}");
                 }
                 r
             })
@@ -342,7 +342,7 @@ impl Prepared {
 /// until it unloads; the warning names it.
 pub fn guarded_cell(cell: PhysCell, prepare: impl FnOnce() -> Prepared) -> Prepared {
     nvf_assets::guard::guarded(|| Ok(prepare())).unwrap_or_else(|e| {
-        bevy::log::warn!("physics cell {cell:?} not prepared ({e}): skipped, it has no collision until it loads again");
+        __nvf_fast_log_warn!("physics cell {cell:?} not prepared ({e}): skipped, it has no collision until it loads again");
         Prepared::skipped(cell)
     })
 }
@@ -365,16 +365,16 @@ pub(super) fn terrain_guarded(
     };
     let fallback = stored.filter(|_| surface.side() != fnv_world::land::SIDE).map(Surface::stored);
     let Some(fallback) = fallback else {
-        bevy::log::warn!("physics cell {cell:?}: terrain collider not built ({e}); the cell has no ground");
+        __nvf_fast_log_warn!("physics cell {cell:?}: terrain collider not built ({e}); the cell has no ground");
         return (None, None);
     };
     match nvf_assets::guard::guarded(|| Ok(build(&fallback))) {
         Ok(t) => {
-            bevy::log::warn!("physics cell {cell:?}: terrain collider not built on the smoothed surface ({e}); built on the LAND grid as stored");
+            __nvf_fast_log_warn!("physics cell {cell:?}: terrain collider not built on the smoothed surface ({e}); built on the LAND grid as stored");
             (Some(fallback), Some(t))
         }
         Err(e2) => {
-            bevy::log::warn!("physics cell {cell:?}: terrain collider not built ({e}; as stored: {e2}); the cell has no ground");
+            __nvf_fast_log_warn!("physics cell {cell:?}: terrain collider not built ({e}; as stored: {e2}); the cell has no ground");
             (None, None)
         }
     }
@@ -530,7 +530,7 @@ pub(super) fn fix_static_base(base_sig: Option<[u8; 4]>, objects: &mut [fnv_coll
 /// a bug of ours, `nvf_assets::guard`) leaves that reference without collision, logged.
 pub fn reference(src: &Source, pl: &Placement, model: Option<&str>, times: &mut LoadTimes) -> RefShapes {
     nvf_assets::guard::guarded(|| Ok(reference_unguarded(src, pl, model, times))).unwrap_or_else(|e| {
-        bevy::log::warn!("phys: 0x{:08X}: collision not prepared ({e}); the reference has none", pl.form_id);
+        __nvf_fast_log_warn!("phys: 0x{:08X}: collision not prepared ({e}); the reference has none", pl.form_id);
         RefShapes { tallies: vec!["prepare_failed"], water: Vec::new(), prepared: None, dynamic_local: None, door: None, animated: None, drawn: None, model: None }
     })
 }
@@ -572,7 +572,7 @@ fn reference_unguarded(src: &Source, pl: &Placement, model: Option<&str>, times:
     };
     if posed {
         tallies.push("xrgd_posed");
-        bevy::log::info!("phys: 0x{:08X} {}: collision posed from XRGD ({} bodies)", pl.form_id, model_path.as_deref().unwrap_or(""), rc.objects.len());
+        __nvf_fast_log_info!("phys: 0x{:08X} {}: collision posed from XRGD ({} bodies)", pl.form_id, model_path.as_deref().unwrap_or(""), rc.objects.len());
     }
     // After the pose: an item its designer left posed (a teddy bear lying on its side,
     // XRGD) is joined in that pose, as its drawing shows it.
@@ -602,7 +602,7 @@ fn reference_unguarded(src: &Source, pl: &Placement, model: Option<&str>, times:
     };
     if let Some(a) = &animated {
         tallies.push("animated_collision");
-        bevy::log::debug!("phys: 0x{:08X} {}: {} collision bodies follow its sequences", pl.form_id, model_path.as_deref().unwrap_or(""), a.objects.len());
+        __nvf_fast_log_debug!("phys: 0x{:08X} {}: {} collision bodies follow its sequences", pl.form_id, model_path.as_deref().unwrap_or(""), a.objects.len());
     }
     // Clutter starts asleep (physics.md §4.3.1).
     let prepared = (!rc.objects.is_empty()).then(|| {

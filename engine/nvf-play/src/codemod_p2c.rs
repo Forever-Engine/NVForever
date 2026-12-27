@@ -1340,7 +1340,7 @@ impl Phase2cHost for Phase2cBridge {
                             if st.held_down.iter().filter(|(o, _)| o == owner).count() < fnv_codemod::phase2c::MAX_HELD_DOWN_PER_MOD {
                                 st.held_down.push((owner.clone(), *actor));
                             } else {
-                                warn!("codemod[{}]: 0x{actor:08X} not held down: the mod holds {} already", owner.mod_id, fnv_codemod::phase2c::MAX_HELD_DOWN_PER_MOD);
+                                __nvf_fast_log_warn!("codemod[{}]: 0x{actor:08X} not held down: the mod holds {} already", owner.mod_id, fnv_codemod::phase2c::MAX_HELD_DOWN_PER_MOD);
                             }
                         }
                         st.held_changed.insert(*actor);
@@ -1351,7 +1351,7 @@ impl Phase2cHost for Phase2cBridge {
                         if st.premades.len() < fnv_game::split_premade::MAX_PREMADES {
                             st.premades.push((owner.clone(), premade.clone()));
                         } else {
-                            warn!("codemod[{}]: premade {} not taken: {} are registered already", owner.mod_id, premade.name, st.premades.len());
+                            __nvf_fast_log_warn!("codemod[{}]: premade {} not taken: {} are registered already", owner.mod_id, premade.name, st.premades.len());
                         }
                         st.premades_dirty = true;
                     }

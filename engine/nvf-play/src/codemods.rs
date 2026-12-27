@@ -282,7 +282,7 @@ fn find_packages(
             if options.dev_override.is_none() {
                 return Err(error);
             }
-            warn!("codemod[dev]: {error:#}");
+            __nvf_fast_log_warn!("codemod[dev]: {error:#}");
             fnv_codemod::discover_with_home(root, Some(vfs), &DiscoveryOptions::default())
         })
         .map_err(|error| format!("{error:#}"))
@@ -297,7 +297,7 @@ fn read_load_order(root: Option<&Path>) -> Vec<String> {
     root.map(Plan::read_order)
         .transpose()
         .unwrap_or_else(|error| {
-            warn!("codemod[host]: could not read load order: {error:#}");
+            __nvf_fast_log_warn!("codemod[host]: could not read load order: {error:#}");
             None
         })
         .unwrap_or_default()
@@ -314,7 +314,7 @@ fn config_schemas(discovery: &Discovery) -> BTreeMap<String, fnv_codemod::Config
             match package.config_schema() {
                 Ok(schema) => Some((id.clone(), schema)),
                 Err(error) => {
-                    warn!("codemod[{id}]: could not read config.toml: {error:#}");
+                    __nvf_fast_log_warn!("codemod[{id}]: could not read config.toml: {error:#}");
                     None
                 }
             }
@@ -354,14 +354,14 @@ impl Launch {
         let legacy = match root.map(Settings::read).transpose() {
             Ok(settings) => settings.unwrap_or_default(),
             Err(error) => {
-                warn!("codemod[host]: could not read settings: {error:#}");
+                __nvf_fast_log_warn!("codemod[host]: could not read settings: {error:#}");
                 return None;
             }
         };
         let dev_folder = dev_folder.and_then(|folder| match std::path::absolute(folder) {
             Ok(folder) => Some(folder),
             Err(error) => {
-                warn!("codemod[dev]: could not resolve package folder: {error}");
+                __nvf_fast_log_warn!("codemod[dev]: could not resolve package folder: {error}");
                 None
             }
         });
@@ -372,7 +372,7 @@ impl Launch {
         let discovery = match find_packages(root, &vfs, &options) {
             Ok(discovery) => discovery,
             Err(error) => {
-                warn!("codemod[host]: discovery failed: {error}");
+                __nvf_fast_log_warn!("codemod[host]: discovery failed: {error}");
                 return None;
             }
         };
@@ -384,7 +384,7 @@ impl Launch {
         let home = root.as_deref().and_then(|path| match preferences::Home::open(path) {
             Ok(home) => Some(home),
             Err(error) => {
-                warn!("codemod[host]: could not anchor settings directory: {error}");
+                __nvf_fast_log_warn!("codemod[host]: could not anchor settings directory: {error}");
                 None
             }
         });
@@ -392,7 +392,7 @@ impl Launch {
             .as_ref()
             .map_or_else(preferences::Ini::default, |home| {
                 home.read().unwrap_or_else(|error| {
-                    warn!("codemod[host]: could not read codemods.ini: {error}");
+                    __nvf_fast_log_warn!("codemod[host]: could not read codemods.ini: {error}");
                     preferences::Ini::default()
                 })
             });
@@ -494,7 +494,7 @@ impl Launch {
             .filter(|_| self.refresh_key.is_none())
             .map(str::to_owned);
         if let Some(name) = bad.as_ref().filter(|_| bad != self.bad_refresh_key) {
-            warn!("codemod[dev]: Refresh_Key={name} in codemods.ini cannot be the refresh key; none is set");
+            __nvf_fast_log_warn!("codemod[dev]: Refresh_Key={name} in codemods.ini cannot be the refresh key; none is set");
         }
         self.bad_refresh_key = bad;
     }
@@ -728,7 +728,7 @@ impl Launch {
     fn compile_cache_trust(&self) -> Option<fnv_codemod::CacheTrust<'_>> {
         let (cache, key_dir) = self.compile_cache.as_ref()?;
         fnv_codemod::CacheTrust::persistent(cache, key_dir)
-            .inspect_err(|e| warn!("codemod[host]: compiled-code cache unavailable: {e:#}"))
+            .inspect_err(|e| __nvf_fast_log_warn!("codemod[host]: compiled-code cache unavailable: {e:#}"))
             .ok()
     }
 
@@ -1006,7 +1006,7 @@ impl Launch {
                 Ok(files) if !files.is_empty() => Some((id.as_str(), files)),
                 Ok(_) => None,
                 Err(error) => {
-                    warn!("codemod[{id}]: could not read UI XML: {error:#}");
+                    __nvf_fast_log_warn!("codemod[{id}]: could not read UI XML: {error:#}");
                     None
                 }
             })
@@ -1353,24 +1353,24 @@ impl Session {
                                 session.host = Some(host);
                             }
                             Err(error) => {
-                                warn!(
+                                __nvf_fast_log_warn!(
                                     "codemod[host]: could not restore code-mod records: {error:#}"
                                 );
                             }
                         }
                     }
-                    Err(error) => warn!("codemod[host]: initialization failed: {error:#}"),
+                    Err(error) => __nvf_fast_log_warn!("codemod[host]: initialization failed: {error:#}"),
                 }
             }
         }
         if let (Some(bytes), Some(bridge)) = (saved_place_v1.as_deref(), session.phase4c_world.as_ref()) {
             if let Err(err) = bridge.restore_place_state_v1(bytes) {
-                warn!("codemod[world-v04]: could not restore saved PlaceKey: {err}");
+                __nvf_fast_log_warn!("codemod[world-v04]: could not restore saved PlaceKey: {err}");
             }
         }
         let notices = save_warnings(&saved.versions, |id| session.loaded_version(id));
         for notice in notices {
-            warn!("{notice}");
+            __nvf_fast_log_warn!("{notice}");
         }
         Some(session)
     }

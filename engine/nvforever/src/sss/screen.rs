@@ -667,7 +667,7 @@ fn screen_sss_pass(
     let (target, prepass, ssss) = view.into_inner();
     let mut skip = |reason: SkipReason, detail: &dyn Fn() -> String| {
         if let Some(line) = skips.skipped(reason, detail) {
-            warn!("{line}");
+            __nvf_fast_log_warn!("{line}");
         }
     };
     // Checked against this frame's textures: in the frame the anti-aliasing changes the
@@ -712,7 +712,7 @@ fn screen_sss_pass(
             for (name, id) in [("blur_h", pipelines.blur_h), ("blur_v", ssss.blur_v)] {
                 if let CachedPipelineState::Err(err) = cache.get_render_pipeline_state(id) {
                     if !matches!(err, ShaderCacheError::ShaderImportNotYetAvailable | ShaderCacheError::ShaderNotLoaded(_)) {
-                        warn!("screen-space skin scattering: {name} pipeline compilation failed: {err:?}");
+                        __nvf_fast_log_warn!("screen-space skin scattering: {name} pipeline compilation failed: {err:?}");
                         *error_logged = true;
                     }
                 }
@@ -728,10 +728,10 @@ fn screen_sss_pass(
         return;
     };
     if let Some(line) = skips.drew() {
-        info!("{line}");
+        __nvf_fast_log_info!("{line}");
     }
     if !*active_logged {
-        info!("screen-space skin scattering: active (separable 17-tap diffusion profile blur after the opaque pass)");
+        __nvf_fast_log_info!("screen-space skin scattering: active (separable 17-tap diffusion profile blur after the opaque pass)");
         *active_logged = true;
     }
 

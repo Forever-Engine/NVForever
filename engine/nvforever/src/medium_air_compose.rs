@@ -601,7 +601,7 @@ pub(crate) fn air_compose_pass(
     }
     if !state.told_composed {
         state.told_composed = true;
-        info!(
+        __nvf_fast_log_info!(
             "volumetric medium: light in the air: composite drawn (view {}, multisampled depth {})",
             crate::medium_air_grid::view_name(gpu.view),
             if compose.multisampled { "yes" } else { "no" }

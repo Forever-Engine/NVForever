@@ -519,7 +519,7 @@ pub fn sync_procedural_gfx(
                 let mod_id = owner.mod_id.as_ref();
                 let owner_gen = owner.generation.0;
                 if width > budget.max_texture_dim || height > budget.max_texture_dim {
-                    warn!(
+                    __nvf_fast_log_warn!(
                         "codemod_procedural[{mod_id}]: texture {width}x{height} exceeds CodeModAssetBudget max_texture_dim {}",
                         budget.max_texture_dim
                     );
@@ -530,7 +530,7 @@ pub fn sync_procedural_gfx(
                 if usage.texture_count.saturating_add(1) > budget.max_textures
                     || usage.texture_bytes.saturating_add(byte_len) > budget.max_total_texture_bytes
                 {
-                    warn!(
+                    __nvf_fast_log_warn!(
                         "codemod_procedural[{mod_id}]: dynamic texture exceeds CodeModAssetBudget (textures={}/{}, bytes={}/{})",
                         usage.texture_count + 1,
                         budget.max_textures,
@@ -611,7 +611,7 @@ pub fn sync_procedural_gfx(
                     || usage.mesh_indices.saturating_add(idxs) > budget.max_indices
                     || usage.mesh_bytes.saturating_add(est_bytes) > budget.max_total_buffer_bytes
                 {
-                    warn!(
+                    __nvf_fast_log_warn!(
                         "codemod_procedural[{mod_id}]: procedural mesh exceeds CodeModAssetBudget"
                     );
                     continue;
@@ -687,7 +687,7 @@ pub fn sync_procedural_gfx(
                     || next_idxs > budget.max_indices
                     || next_bytes > budget.max_total_buffer_bytes
                 {
-                    warn!(
+                    __nvf_fast_log_warn!(
                         "codemod_procedural[{mod_id}]: procedural mesh update exceeds CodeModAssetBudget"
                     );
                     continue;

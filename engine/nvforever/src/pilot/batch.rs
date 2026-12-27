@@ -243,7 +243,7 @@ fn fresh_pilot(
             chain.name
         ));
     }
-    info!(
+    __nvf_fast_log_info!(
         "pilot batch: start {} ({} steps)",
         entry.name,
         chain.actions.len()
@@ -314,7 +314,7 @@ fn refuse_loads(
     mut exit: MessageWriter<AppExit>,
 ) {
     if refused.read().next().is_some() || requested.read().next().is_some() {
-        error!("pilot batch: unexpected load or a refused start save");
+        __nvf_fast_log_error!("pilot batch: unexpected load or a refused start save");
         exit.write(AppExit::error());
     }
 }
@@ -399,7 +399,7 @@ fn advance(world: &mut World) {
             world.write_message(AppExit::Success);
         }
         Err(why) => {
-            error!("pilot batch: {why}");
+            __nvf_fast_log_error!("pilot batch: {why}");
             world.write_message(AppExit::error());
         }
     }

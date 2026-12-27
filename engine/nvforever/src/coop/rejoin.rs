@@ -89,7 +89,7 @@ pub(super) fn rejoin_host(
         let on = std::env::var_os(super::REJOIN_ENV).is_some();
         std::env::remove_var(super::REJOIN_ENV);
         if on {
-            info!("co-op: this run follows an all-down reload: the guest goes beside the host once it is heard");
+            __nvf_fast_log_info!("co-op: this run follows an all-down reload: the guest goes beside the host once it is heard");
         }
         on
     });
@@ -105,7 +105,7 @@ pub(super) fn rejoin_host(
     // Welcomed back by the host's new run after it loaded a save (`Coop::host_event`): the
     // save may have put the host anywhere, so the trip goes again (#5908).
     if again_after_load(&mut coop.trip_again) {
-        info!("co-op: the host loaded a save: going beside the host again once it has settled");
+        __nvf_fast_log_info!("co-op: the host loaded a save: going beside the host again once it has settled");
         trip.done = false;
     }
     if trip.done && !coop.progress.places.first_trip() {
@@ -130,7 +130,7 @@ pub(super) fn rejoin_host(
         if now - since < super::places::SPAWN_WAIT {
             return;
         }
-        info!("co-op: place: no answer from the host in {} s: beside the host", super::places::SPAWN_WAIT);
+        __nvf_fast_log_info!("co-op: place: no answer from the host in {} s: beside the host", super::places::SPAWN_WAIT);
     }
     trip.done = true;
     trip.waiting_since = None;
@@ -144,9 +144,9 @@ pub(super) fn rejoin_host(
     let (place, feet, yaw, saved) = super::places::target(reply, host.place, host.feet, host.yaw, slot);
     if !rejoin && already_near(mine, place, if saved { feet } else { host.feet }) {
         if saved {
-            info!("co-op: joined: already at its saved place {place:?}: not moved");
+            __nvf_fast_log_info!("co-op: joined: already at its saved place {place:?}: not moved");
         } else {
-            info!("co-op: joined: already beside the host at {:?}: not moved", host.place);
+            __nvf_fast_log_info!("co-op: joined: already beside the host at {:?}: not moved", host.place);
         }
         return;
     }
@@ -158,11 +158,11 @@ pub(super) fn rejoin_host(
     };
     let from = mine.map_or_else(|| "nowhere yet".to_string(), |(p, f)| format!("{p:?} ({:.0}, {:.0}, {:.0})", f[0], f[1], f[2]));
     if rejoin {
-        info!("co-op: back after everyone was down: beside the host at {:?} {feet:?} (from {from})", host.place);
+        __nvf_fast_log_info!("co-op: back after everyone was down: beside the host at {:?} {feet:?} (from {from})", host.place);
     } else if saved {
-        info!("co-op: joined: back at its saved place {place:?} {feet:?} (from its own save's place, {from})");
+        __nvf_fast_log_info!("co-op: joined: back at its saved place {place:?} {feet:?} (from its own save's place, {from})");
     } else {
-        info!("co-op: joined: beside the host at {:?} {feet:?} (from its own save's place, {from})", host.place);
+        __nvf_fast_log_info!("co-op: joined: beside the host at {:?} {feet:?} (from its own save's place, {from})", host.place);
     }
     let to = Travel { world, interior, feet, heading_deg: yaw.to_degrees(), pitch_deg: None };
     if let Some((mut trip, beside)) = beside_trip.zip(beside) {

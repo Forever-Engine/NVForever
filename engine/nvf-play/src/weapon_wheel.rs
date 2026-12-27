@@ -166,7 +166,7 @@ impl WeaponWheel {
         self.press = None;
         self.closed_now = self.open.take().is_some();
         if self.closed_now {
-            info!("weapon wheel: closed: the input holds were cancelled (a device or binding change)");
+            __nvf_fast_log_info!("weapon wheel: closed: the input holds were cancelled (a device or binding change)");
         }
     }
 
@@ -345,7 +345,7 @@ impl Plugin for WeaponWheelPlugin {
         let steps = match std::env::var("NVF_PLAY_TEST_HOTKEYS").map(|v| parse_aid(&v)) {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
-                warn!("NVF_PLAY_TEST_HOTKEYS: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_HOTKEYS: {e}");
                 Vec::new()
             }
             Err(_) => Vec::new(),
@@ -380,12 +380,12 @@ fn run_aid(time: AidTime, mut aid: ResMut<WheelAid>, mut hotkeys: ResMut<Hotkeys
     due.sort_by(|a, b| a.0.total_cmp(&b.0));
     aid.steps.retain(|(t, _)| *t > now);
     for (_, step) in due {
-        info!("test aid NVF_PLAY_TEST_HOTKEYS: {step:?}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_HOTKEYS: {step:?}");
         match step {
             AidStep::Assign(n, item) => {
                 let id = script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| fnv_game::runner::resolve(&rt.game, &item).ok()).or_else(|| u32::from_str_radix(item.trim_start_matches("0x"), 16).ok().map(FormId));
                 let Some(id) = id else {
-                    warn!("test aid NVF_PLAY_TEST_HOTKEYS: {item}: no such form");
+                    __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_HOTKEYS: {item}: no such form");
                     continue;
                 };
                 let kind = sim.forms.item(id).map(|i| i.kind);
@@ -393,8 +393,8 @@ fn run_aid(time: AidTime, mut aid: ResMut<WheelAid>, mut hotkeys: ResMut<Hotkeys
                 let name = sim.name(id).as_deref().unwrap_or("?").to_string();
                 let slot = Slot { item: id.0, mods, condition };
                 match hotkeys.assign(n, slot, kind) {
-                    Ok(_) => info!("hotkeys: slot {} holds {name} ({id}){}", n + 1, slot.condition_note()),
-                    Err(e) => warn!("test aid NVF_PLAY_TEST_HOTKEYS: {name} not assigned: {e:?}"),
+                    Ok(_) => __nvf_fast_log_info!("hotkeys: slot {} holds {name} ({id}){}", n + 1, slot.condition_note()),
+                    Err(e) => __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_HOTKEYS: {name} not assigned: {e:?}"),
                 }
             }
             AidStep::Tap(n) => aid.tapped = Some(n),
@@ -494,7 +494,7 @@ fn read(
     // rather than completing or resuming later [design, #8933].
     if drinking && wheel.swap_pending() {
         wheel.swap = SwapWait::default();
-        info!("hotkeys: pending weapon swap cancelled, {}", crate::control::idle_hold_why(idle_hold.as_deref()));
+        __nvf_fast_log_info!("hotkeys: pending weapon swap cancelled, {}", crate::control::idle_hold_why(idle_hold.as_deref()));
     }
     // A swap waiting for the weapon in hand to go away: the clips of the last frame say
     // whether it has (`crate::combat::WeaponAnim`; no body to time it: at once).
@@ -502,7 +502,7 @@ fn read(
     match wheel.swap.step(clock.delta_secs(), control.weapon_out, away) {
         Some(SwapStep::Equip(n, redraw)) => {
             match slot_unmet(&hotkeys, n, &mut sim, script.as_deref_mut()) {
-                Some(why) => info!("hotkeys: slot {}: refused, {why} (tweak)", n + 1),
+                Some(why) => __nvf_fast_log_info!("hotkeys: slot {}: refused, {why} (tweak)", n + 1),
                 None => {
                     act(n, &hotkeys, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), true, away, toggle_in_hand, quiet);
                 }
@@ -511,13 +511,13 @@ fn read(
             // the old one again when the new one was refused (#5297).
             if redraw {
                 control.weapon_out = true;
-                info!("hotkeys: slot {}: the weapon in hand drawn, as before the swap", n + 1);
+                __nvf_fast_log_info!("hotkeys: slot {}: the weapon in hand drawn, as before the swap", n + 1);
             }
         }
-        Some(SwapStep::CalledOff(n)) => info!("hotkeys: slot {}: the swap called off, the weapon in hand drawn again", n + 1),
+        Some(SwapStep::CalledOff(n)) => __nvf_fast_log_info!("hotkeys: slot {}: the swap called off, the weapon in hand drawn again", n + 1),
         Some(SwapStep::PutAwayAgain(n)) => {
             holster_for_new_weapon(&mut control);
-            info!("hotkeys: slot {}: the weapon in hand drawn during the swap: put away again, the new one drawn after", n + 1);
+            __nvf_fast_log_info!("hotkeys: slot {}: the weapon in hand drawn during the swap: put away again, the new one drawn after", n + 1);
         }
         None => {}
     }
@@ -600,24 +600,24 @@ fn read(
         match o {
             Outcome::Opened(n) => {
                 stats.opened += 1;
-                info!("weapon wheel: open on slot {} (clock {WHEEL_SCALE} over {EASE} s)", n + 1);
+                __nvf_fast_log_info!("weapon wheel: open on slot {} (clock {WHEEL_SCALE} over {EASE} s)", n + 1);
             }
             Outcome::Picked(n, by_key) => {
-                info!("weapon wheel: picked slot {} ({})", n + 1, if by_key { "key" } else { "pointer" });
+                __nvf_fast_log_info!("weapon wheel: picked slot {} ({})", n + 1, if by_key { "key" } else { "pointer" });
                 // The Pip-Boy's click for a selection that moves (`ui_sounds`: the ITEMS
                 // page's row change, UIPipBoyScroll) [design: weapon-wheel.md §8, #985].
                 sounds.write(UiSound { menu: UiMenu::Inventory, event: UiEvent::Focus });
             }
             Outcome::Cancelled => {
                 stats.cancelled += 1;
-                info!("weapon wheel: closed: nothing used");
+                __nvf_fast_log_info!("weapon wheel: closed: nothing used");
             }
             // The player's tweak: the number keys and the D-pad pick no weapon [design: docs/design/tweaks.md].
             Outcome::Tap(n) if hotkeys_off => {
-                info!("weapon wheel: slot {} not used, weapon hotkeys are off (tweak)", n + 1);
+                __nvf_fast_log_info!("weapon wheel: slot {} not used, weapon hotkeys are off (tweak)", n + 1);
             }
             Outcome::Tap(n) | Outcome::Chose(n) if reloading_blocks => {
-                info!("weapon wheel: slot {} not used while reloading (tweak)", n + 1);
+                __nvf_fast_log_info!("weapon wheel: slot {} not used while reloading (tweak)", n + 1);
             }
             Outcome::Tap(n) | Outcome::Chose(n) => {
                 if matches!(o, Outcome::Tap(_)) {
@@ -627,13 +627,13 @@ fn read(
                 }
                 let line = match slot_unmet(&hotkeys, n, &mut sim, script.as_deref_mut()) {
                     Some(why) => {
-                        info!("hotkeys: slot {}: refused, {why} (tweak)", n + 1);
+                        __nvf_fast_log_info!("hotkeys: slot {}: refused, {why} (tweak)", n + 1);
                         why
                     }
                     None => act(n, &hotkeys, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, toggle_in_hand, quiet),
                 };
                 if matches!(o, Outcome::Chose(_)) {
-                    info!("weapon wheel: closed: slot {}: {line}", n + 1);
+                    __nvf_fast_log_info!("weapon wheel: closed: slot {}: {line}", n + 1);
                 }
             }
         }
@@ -656,13 +656,13 @@ fn read(
                 Some(why) => why,
                 None => act(n, &hotkeys, &mut sim, &mut control, &mut used, &mut sounds, &mut wheel.swap, script.as_deref_mut(), false, away, toggle_in_hand, quiet),
             };
-            info!("hotkeys: the mouse wheel or the D-pad steps to slot {}: {line} (tweak)", n + 1);
+            __nvf_fast_log_info!("hotkeys: the mouse wheel or the D-pad steps to slot {}: {line} (tweak)", n + 1);
         }
     }
     // Once the game clock has followed (`script::time_multiplier` sets it).
     if wheel.is_open() && wheel.amount() >= 1.0 && !wheel.told_slow && clock.relative_speed() <= wheel.time_scale() + 1e-3 {
         wheel.told_slow = true;
-        info!("weapon wheel: the clock runs at {:.2}, blur {:.1}", clock.relative_speed(), wheel.blur());
+        __nvf_fast_log_info!("weapon wheel: the clock runs at {:.2}, blur {:.1}", clock.relative_speed(), wheel.blur());
     }
     if !wheel.is_open() {
         wheel.told_slow = false;
@@ -702,7 +702,7 @@ fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerCont
     // `quiet`: the player's No Hotkey Sounds tweak [design: docs/design/tweaks.md].
     if hotkeys.is_ammo_swap(n) {
         control.ammo_swap = true;
-        info!("hotkeys: slot 2: Ammo Swap");
+        __nvf_fast_log_info!("hotkeys: slot 2: Ammo Swap");
         return "Ammo Swap".into();
     }
     let slot = hotkeys.0[n];
@@ -716,7 +716,7 @@ fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerCont
                     let allowed = crate::script::with_world(rt, sim, |rt| rt.game.pre_activate_inventory_item(FormId::PLAYER_REF, item, (n + 1) as i32, !worn));
                     if !allowed {
                         let line = format!("{name}: activation prevented by script");
-                        info!("hotkeys: slot {}: {line}", n + 1);
+                        __nvf_fast_log_info!("hotkeys: slot {}: {line}", n + 1);
                         return line;
                     }
                 }
@@ -730,7 +730,7 @@ fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerCont
     if !put_away && (control.weapon_out || !animation_away || wait.slot.is_some()) && hotkeys::takes_hand(&mut sim.world, slot) {
         let drawn = holster_for_new_weapon(control);
         wait.ask(n, drawn);
-        info!("hotkeys: slot {}: putting the weapon in hand away for {name}", n + 1);
+        __nvf_fast_log_info!("hotkeys: slot {}: putting the weapon in hand away for {name}", n + 1);
         return format!("putting the weapon in hand away for {name}");
     }
     // The weapon in hand's own slot picked while a swap to another waits: the player
@@ -739,7 +739,7 @@ fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerCont
         let redraw = wait.redraw;
         *wait = SwapWait::default();
         control.weapon_out |= redraw;
-        info!("hotkeys: slot {}: the swap called off, {name} kept", n + 1);
+        __nvf_fast_log_info!("hotkeys: slot {}: the swap called off, {name} kept", n + 1);
         return format!("{name} kept");
     }
     let outcome = hotkeys::use_live_slot(sim, script, slot);
@@ -753,18 +753,18 @@ fn act(n: usize, hotkeys: &Hotkeys, sim: &mut SimState, control: &mut PlayerCont
         Used::Equipped if slot.is_some_and(|s| sim.forms.item(FormId(s.item)).is_some_and(|i| i.kind == fnv_sim::forms::ItemKind::Weapon)) => {
             holster_for_new_weapon(control);
             // Drawn after, when the weapon put away was drawn (`SwapStep::Equip`).
-            info!("hotkeys: slot {}: {name} equipped {}", n + 1, if put_away { "(the weapon in hand put away)" } else { "holstered (nothing was drawn)" });
+            __nvf_fast_log_info!("hotkeys: slot {}: {name} equipped {}", n + 1, if put_away { "(the weapon in hand put away)" } else { "holstered (nothing was drawn)" });
         }
         // The player's tweak: the hotkey of the weapon in hand draws or holsters it [design: docs/design/tweaks.md].
         Used::InHand if toggle_in_hand => {
             control.weapon_out = !control.weapon_out;
-            info!("hotkeys: slot {}: {name} {} (tweak)", n + 1, if control.weapon_out { "drawn" } else { "holstered" });
+            __nvf_fast_log_info!("hotkeys: slot {}: {name} {} (tweak)", n + 1, if control.weapon_out { "drawn" } else { "holstered" });
             return if control.weapon_out { format!("{name} drawn") } else { format!("{name} holstered") };
         }
         _ => {}
     }
     let line = outcome.describe(&name);
-    info!("hotkeys: slot {}: {line}", n + 1);
+    __nvf_fast_log_info!("hotkeys: slot {}: {line}", n + 1);
     line
 }
 
@@ -861,7 +861,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<WheelStats>) {
         return;
     }
     let chosen: Vec<String> = stats.chosen.iter().map(|n| (n + 1).to_string()).collect();
-    info!("weapon wheel summary: {} taps, opened {} times, used slots [{}], {} cancelled", stats.taps, stats.opened, chosen.join(", "), stats.cancelled);
+    __nvf_fast_log_info!("weapon wheel summary: {} taps, opened {} times, used slots [{}], {} cancelled", stats.taps, stats.opened, chosen.join(", "), stats.cancelled);
 }
 
 #[cfg(test)]

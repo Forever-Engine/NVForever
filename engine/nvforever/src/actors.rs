@@ -286,7 +286,7 @@ impl ActorWorld {
                     copy.height = app.height;
                     app = copy;
                 }
-                Err(e) => warn!("appearance: BaseCopyFaceGenFrom source {src:08X} of {base:08X}: {e}"),
+                Err(e) => __nvf_fast_log_warn!("appearance: BaseCopyFaceGenFrom source {src:08X} of {base:08X}: {e}"),
             }
         }
         let morphs = self.faces.lock().ok().and_then(|f| f.get(&reference).cloned());
@@ -318,7 +318,7 @@ impl ActorWorld {
             match at.ok().and_then(|(a, _)| a.facegen) {
                 Some(f) => (f.fggs, f.fgga),
                 None => {
-                    warn!("appearance: MatchFaceGeometry source {r} has no face to match");
+                    __nvf_fast_log_warn!("appearance: MatchFaceGeometry source {r} has no face to match");
                     return;
                 }
             }
@@ -384,7 +384,7 @@ impl Anims {
     pub fn clip_set_stance(&self, ctx: &mut impl ClipSource, skeleton: &str, skel: &PreparedSkeleton, body: Body, stance: &'static str) -> Option<Arc<ClipSet>> {
         self.set_or_load((fnv_vfs::normalize(skeleton), body, stance), || {
             let (set, line) = ClipSet::load_stance(ctx, skeleton, skel, body, stance);
-            info!("actor locomotion: {line}");
+            __nvf_fast_log_info!("actor locomotion: {line}");
             set.clips.contains_key(&Move::Idle).then(|| Arc::new(set))
         })
     }
@@ -396,7 +396,7 @@ impl Anims {
         let stances: &[&str] = if alert { &[crate::locomotion::STANCE, crate::locomotion::ALERT_STANCE] } else { &[crate::locomotion::STANCE] };
         self.set_or_load((fnv_vfs::normalize(skeleton), body, if alert { "hurt-alert" } else { "hurt" }), || {
             let (set, line) = ClipSet::load_hurt(ctx, skeleton, skel, base, stances)?;
-            info!("actor locomotion: {line}");
+            __nvf_fast_log_info!("actor locomotion: {line}");
             Some(Arc::new(set))
         })
     }
@@ -419,7 +419,7 @@ impl Anims {
                 .collect();
             let set = ClipSet::swim_from(stances, calm);
             if set.is_some() {
-                info!("actor locomotion (swimming): {}", lines.join(" | "));
+                __nvf_fast_log_info!("actor locomotion (swimming): {}", lines.join(" | "));
             }
             set.map(Arc::new)
         })
@@ -436,7 +436,7 @@ impl Anims {
             let (stance, line) = ClipSet::load_stance(ctx, skeleton, skel, Body::Male, crate::locomotion::ALERT_STANCE);
             let set = ClipSet::alert_from(stance, calm);
             if set.is_some() {
-                info!("actor locomotion (alert stance): {line}");
+                __nvf_fast_log_info!("actor locomotion (alert stance): {line}");
             }
             set.map(Arc::new)
         })
@@ -450,11 +450,11 @@ impl Anims {
         }
         let s = match Stance::load(ctx, skeleton, skel, prefix) {
             Ok((s, line)) => {
-                info!("actor weapons: {line}");
+                __nvf_fast_log_info!("actor weapons: {line}");
                 Some(Arc::new(s))
             }
             Err(e) => {
-                warn!("actor weapons: {prefix}: {e}");
+                __nvf_fast_log_warn!("actor weapons: {prefix}: {e}");
                 None
             }
         };
@@ -815,7 +815,7 @@ pub fn spawn_body(
         Ok(r) => r,
         Err(e) => {
             stats.unresolved += 1;
-            debug!("actor {reference:08X}: {e}");
+            __nvf_fast_log_debug!("actor {reference:08X}: {e}");
             return None;
         }
     };
@@ -963,7 +963,7 @@ pub fn spawn_creature_body(
         Ok(r) => r,
         Err(e) => {
             stats.creatures_unresolved += 1;
-            debug!("creature {reference:08X}: {e}");
+            __nvf_fast_log_debug!("creature {reference:08X}: {e}");
             return None;
         }
     };
@@ -1002,7 +1002,7 @@ pub fn spawn_creature_body(
     if c.parts.is_empty() {
         if let Some(part) = ctx.part(&c.skeleton).filter(|p| p.shapes.iter().any(|s| s.skin.is_some())) {
             if first_creature_report(base, &c.skeleton) {
-                info!("creature parts: {} ({base:08X}): no body-part models; {} shape(s) drawn from its skeleton {}", c.edid.as_deref().unwrap_or(""), part.shapes.len(), c.skeleton);
+                __nvf_fast_log_info!("creature parts: {} ({base:08X}): no body-part models; {} shape(s) drawn from its skeleton {}", c.edid.as_deref().unwrap_or(""), part.shapes.len(), c.skeleton);
             }
             let materials = part.shapes.iter().map(|s| s.material.clone()).collect();
             let meshes = vec![None; part.shapes.len()];
@@ -1036,12 +1036,12 @@ pub fn spawn_creature_body(
         }
         if first_creature_report(base, path) {
             let on = skel.names.get(bone).cloned().flatten().unwrap_or_default();
-            info!("creature parts: {} ({base:08X}): {path} plays its own controllers on {on}", c.edid.as_deref().unwrap_or(""));
+            __nvf_fast_log_info!("creature parts: {} ({base:08X}): {path} plays its own controllers on {on}", c.edid.as_deref().unwrap_or(""));
         }
     }
     if !spawned.part_nodes.is_empty() && first_creature_report(base, "") {
         let names: Vec<&str> = spawned.part_nodes.iter().map(|(n, ..)| n.as_str()).collect();
-        info!("creature parts: {} ({base:08X}): part node(s) {} for its clips to drive", c.edid.as_deref().unwrap_or(""), names.join(", "));
+        __nvf_fast_log_info!("creature parts: {} ({base:08X}): part node(s) {} for its clips to drive", c.edid.as_deref().unwrap_or(""), names.join(", "));
     }
     commands.entity(spawned.root).insert((
         Name::new(format!("Creature {reference:08X} {}", c.edid.as_deref().unwrap_or(""))),
@@ -1215,7 +1215,7 @@ pub(crate) fn arm_weapon(
             stats.weapon_missing += 1;
             return None;
         };
-        info!("actor weapons: {reference:08X} {path}: not drawn, its model is one of its own addons the body wears");
+        __nvf_fast_log_info!("actor weapons: {reference:08X} {path}: not drawn, its model is one of its own addons the body wears");
         let skel_parent = skel.parents[stance.weapon_node].unwrap_or(0);
         return Some(finish_hold(WeaponHold::new(stance, world.weapon_mode == WeaponMode::Drawn, skel_parent), world, reference, player, stats));
     }
@@ -1238,18 +1238,18 @@ pub(crate) fn arm_weapon(
     let skel_parent = skel.parents[stance.weapon_node].unwrap_or(0);
     let mut hold = WeaponHold::new(stance, world.weapon_mode == WeaponMode::Drawn, skel_parent);
     if !shapes.back.is_empty() || !shapes.gun.is_empty() {
-        info!("actor weapons: {reference:08X} {path}: {} shape(s) on the back, {} gun shape(s) the clips show and hide", shapes.back.len(), shapes.gun.len());
+        __nvf_fast_log_info!("actor weapons: {reference:08X} {path}: {} shape(s) on the back, {} gun shape(s) the clips show and hide", shapes.back.len(), shapes.gun.len());
     }
     // The weapon's own hand models (WEAP BIPL: the power fist's metal hand), drawn as
     // worn parts in place of the bare hand (`fnv_actor::Resolver::resolve_wearing`).
     if !w.addons.is_empty() {
         let models: Vec<&str> = w.addons.iter().filter_map(|a| world.actors.armors.get(a)).filter_map(|a| a.worn[0].as_deref()).collect();
-        info!("actor weapons: {reference:08X} {path}: worn with its hand model(s) {models:?} in place of the bare hand");
+        __nvf_fast_log_info!("actor weapons: {reference:08X} {path}: worn with its hand model(s) {models:?} in place of the bare hand");
     }
     hold.visibility = shapes.visibility;
     hold.back = shapes.back;
     if !shapes.posed.is_empty() {
-        info!("actor weapons: {reference:08X} {path}: {} shape(s) under parts the aim or draw clip moves", shapes.posed.len());
+        __nvf_fast_log_info!("actor weapons: {reference:08X} {path}: {} shape(s) under parts the aim or draw clip moves", shapes.posed.len());
     }
     hold.parts = shapes.posed;
     Some(finish_hold(hold, world, reference, player, stats))

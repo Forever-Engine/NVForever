@@ -246,7 +246,7 @@ impl Decodable for LayeredMusic {
         let shared = match (self.shared, length) {
             (Some((t, made)), Some(l)) if l.as_secs_f64() > 0.0 => Duration::try_from_secs_f64((t + made.elapsed().as_secs_f64()).rem_euclid(l.as_secs_f64())).ok(),
             (Some(_), None) => {
-                warn!("music: a file of unknown length starts at its start, not at the co-op clock");
+                __nvf_fast_log_warn!("music: a file of unknown length starts at its start, not at the co-op clock");
                 None
             }
             _ => None,
@@ -692,7 +692,7 @@ fn script_markers(places: Option<ResMut<AudioPlaces>>, music: Option<Res<Music>>
         let Some(&e) = edits.get(&id).or_else(|| plugins.get(&m.ref_id)) else { continue };
         if e != values(m) {
             (m.controller, m.radius, m.layer2_percent, m.layer3_percent) = (e.controller.map(|c| c.0), e.radius, e.layer2, e.layer3);
-            info!("music: audio marker {:08X} now: controller {:?}, radius {:.0}, layers {:.2} {:.2}", m.ref_id, m.controller, m.radius, m.layer2_percent, m.layer3_percent);
+            __nvf_fast_log_info!("music: audio marker {:08X} now: controller {:?}, radius {:.0}, layers {:.2} {:.2}", m.ref_id, m.controller, m.radius, m.layer2_percent, m.layer3_percent);
         }
     }
 }
@@ -716,7 +716,7 @@ fn read_places(d: crate::PlayData) -> AudioPlaces {
     for m in sm {
         places.sounds.entry(space(m.cell)).or_default().push(m);
     }
-    info!(
+    __nvf_fast_log_info!(
         "music: {} media sets, {} controllers, {} acoustic spaces, {} regions with music, {n_audio} audio markers and {n_sounds} sound markers read in {:.0} ms",
         places.forms.sets.len(),
         places.forms.controllers.len(),
@@ -909,7 +909,7 @@ impl Music {
                 (f, _) => {
                     self.failed += 1;
                     if self.reported.insert(path.clone()) {
-                        warn!("music: {path}: {}", if f.is_some() { "another format than the set's first file" } else { "not decoded" });
+                        __nvf_fast_log_warn!("music: {path}: {}", if f.is_some() { "another format than the set's first file" } else { "not decoded" });
                     }
                     continue;
                 }
@@ -921,8 +921,8 @@ impl Music {
             commands.spawn((AudioPlayer::<LayeredMusic>(music), PlaybackSettings::DESPAWN, MusicSound, SoundCategory::Music)).id()
         });
         match t.entity {
-            Some(_) => info!("music: {} started, layers {layers}", t.name),
-            None => info!("music: {}: none of its files can be played", t.name),
+            Some(_) => __nvf_fast_log_info!("music: {} started, layers {layers}", t.name),
+            None => __nvf_fast_log_info!("music: {}: none of its files can be played", t.name),
         }
     }
 
@@ -953,7 +953,7 @@ fn region_of(d: &PlayWorld, places: &AudioPlaces, cell: u32) -> Option<u32> {
 fn stinger(sounds: &mut MessageWriter<PlaySound>, sound: Option<u32>, what: &str, set: &str) -> bool {
     match sound {
         Some(s) => {
-            info!("music: {what} of {set}: {}", FormId(s));
+            __nvf_fast_log_info!("music: {what} of {set}: {}", FormId(s));
             sounds.write(PlaySound { sound: FormId(s), at: None });
             true
         }
@@ -1049,19 +1049,19 @@ fn play(
             _ => {
                 music.paused = false;
                 if let Some(mut old) = music.script.take() {
-                    info!("music: SetMusicState 0 stops {}", old.name);
+                    __nvf_fast_log_info!("music: SetMusicState 0 stops {}", old.name);
                     old.target = [0.0; 3];
                     old.fade = 0.0;
                     music.leaving.push(old);
                 } else if let Some(mut old) = music.current.take() {
-                    info!("music: SetMusicState 0 starts {} again", old.name);
+                    __nvf_fast_log_info!("music: SetMusicState 0 starts {} again", old.name);
                     old.target = [0.0; 3];
                     old.fade = 0.0;
                     music.leaving.push(old);
                 }
             }
         }
-        info!("music: SetMusicState {s}{}", if music.paused { ", paused" } else { "" });
+        __nvf_fast_log_info!("music: SetMusicState {s}{}", if music.paused { ", paused" } else { "" });
     }
     if was_paused && !music.paused {
         if let Some(t) = music.current.as_mut() {
@@ -1083,7 +1083,7 @@ fn play(
         let name = ty.and_then(|t| t.edid.clone()).unwrap_or_else(|| m.to_string());
         match ty.and_then(wanted_type) {
             Some(mut w) => {
-                info!("music: a script plays {name} ({})", if w.looping { "looping" } else { "once" });
+                __nvf_fast_log_info!("music: a script plays {name} ({})", if w.looping { "looping" } else { "once" });
                 w.fade = SCRIPT_FADE;
                 if let Some(mut old) = music.script.take() {
                     old.target = [0.0; 3];
@@ -1093,7 +1093,7 @@ fn play(
                 music.script = Some(t);
             }
             None => {
-                info!("music: a script asks for {name}, which names no file: the script's music stops");
+                __nvf_fast_log_info!("music: a script asks for {name}, which names no file: the script's music stops");
                 if let Some(mut old) = music.script.take() {
                     old.target = [0.0; 3];
                     old.fade = DEFAULT_FADE;
@@ -1134,8 +1134,8 @@ fn play(
             _ => "neutral",
         };
         match (at, controller) {
-            (Some(_), Some(c)) if same_marker => info!("music: {} now stands {} towards the player", c.edid.as_deref().unwrap_or("?"), standing(relation)),
-            (Some((m, distance)), Some(c)) => info!(
+            (Some(_), Some(c)) if same_marker => __nvf_fast_log_info!("music: {} now stands {} towards the player", c.edid.as_deref().unwrap_or("?"), standing(relation)),
+            (Some((m, distance)), Some(c)) => __nvf_fast_log_info!(
                 "music: in marker {:08X} of {}, {distance:.0} of {:.0} units from it, {} sets to choose from{}",
                 m.ref_id,
                 c.edid.as_deref().unwrap_or("?"),
@@ -1143,8 +1143,8 @@ fn play(
                 c.sets_for(relation).len(),
                 c.faction.map_or(String::new(), |f| format!(" (faction {} {})", FormId(f), standing(relation)))
             ),
-            (Some((m, _)), None) => info!("music: in marker {:08X}, whose controller is not in the load order", m.ref_id),
-            (None, _) => info!("music: outside every audio marker"),
+            (Some((m, _)), None) => __nvf_fast_log_info!("music: in marker {:08X}, whose controller is not in the load order", m.ref_id),
+            (None, _) => __nvf_fast_log_info!("music: outside every audio marker"),
         }
     }
     let place_set = music.marker.and_then(|m| places.forms.sets.get(&m.2?));
@@ -1170,7 +1170,7 @@ fn play(
             // `special\death.mp3`, which is not shipped, so the SOUN below plays.
             let dobj = places.forms.default_objects.get(audio::DEFAULT_DEATH_MUSIC).copied().filter(|&m| m != 0).and_then(|m| places.forms.music.get(&m));
             if let Some((ty, mut w)) = dobj.and_then(|t| Some((t, wanted_type(t)?))).filter(|(_, w)| w.files.iter().flatten().any(|f| music.playable(&data.vfs, f))) {
-                info!("music: the player died: the music stops, the default objects' death music {} plays", ty.edid.as_deref().unwrap_or("?"));
+                __nvf_fast_log_info!("music: the player died: the music stops, the default objects' death music {} plays", ty.edid.as_deref().unwrap_or("?"));
                 if audible {
                     w.fade = SCRIPT_FADE;
                     let t = music.start(&mut commands, &data.vfs, &mut assets, &w, now, Slot::Script);
@@ -1181,17 +1181,17 @@ fn play(
                 let death = sfx.as_deref().and_then(|x| x.forms.sounds.iter().find(|(_, s)| s.edid.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(DEATH_SOUND))).map(|(&id, _)| id));
                 match death {
                     Some(s) => {
-                        info!("music: the player died: the music stops, {DEATH_SOUND} ({s}) plays{}", if audible { "" } else { " [silent: music is off]" });
+                        __nvf_fast_log_info!("music: the player died: the music stops, {DEATH_SOUND} ({s}) plays{}", if audible { "" } else { " [silent: music is off]" });
                         if audible {
                             sounds.write(PlaySound { sound: s, at: None });
                             music.deaths += 1;
                         }
                     }
-                    None => info!("music: the player died: the music stops; no {DEATH_SOUND} in the load order"),
+                    None => __nvf_fast_log_info!("music: the player died: the music stops; no {DEATH_SOUND} in the load order"),
                 }
             }
         } else {
-            info!("music: the player lives again: the place's music comes back");
+            __nvf_fast_log_info!("music: the player lives again: the place's music comes back");
         }
     }
 
@@ -1206,7 +1206,7 @@ fn play(
         let dobj = places.forms.default_objects.get(audio::DEFAULT_LEVEL_UP_MUSIC).copied().filter(|&m| m != 0).and_then(|m| places.forms.music.get(&m));
         match dobj.and_then(|t| Some((t, wanted_type(t)?))).filter(|(_, w)| w.files.iter().flatten().any(|f| music.playable(&data.vfs, f))) {
             Some((ty, mut w)) => {
-                info!("music: level up: the default objects' level-up music {} plays{}", ty.edid.as_deref().unwrap_or("?"), if audible { "" } else { " [silent: music is off]" });
+                __nvf_fast_log_info!("music: level up: the default objects' level-up music {} plays{}", ty.edid.as_deref().unwrap_or("?"), if audible { "" } else { " [silent: music is off]" });
                 if audible {
                     if let Some(mut old) = music.script.take() {
                         old.target = [0.0; 3];
@@ -1220,7 +1220,7 @@ fn play(
                     cues.level_up_heard = true;
                 }
             }
-            None => info!("music: level up: the default objects' level-up music {} has no file to play", dobj.and_then(|t| t.edid.as_deref()).unwrap_or("(none)")),
+            None => __nvf_fast_log_info!("music: level up: the default objects' level-up music {} has no file to play", dobj.and_then(|t| t.edid.as_deref()).unwrap_or("(none)")),
         }
     }
 
@@ -1245,9 +1245,9 @@ fn play(
             music.battles += 1;
             let by = cues.by.map_or(String::new(), |a| format!(" ({} has the player detected)", FormId(a)));
             match (set.and_then(|s| places.forms.sets.get(&s)), dungeon) {
-                (Some(s), _) => info!("music: battle begins{by}: {} after {wait:.1} s, from {} battle sets", s.edid.as_deref().unwrap_or("?"), list.len()),
-                (None, Some(s)) => info!("music: battle begins{by}: the battle layer of {}", s.edid.as_deref().unwrap_or("?")),
-                (None, None) => info!("music: battle begins{by}: no battle set here"),
+                (Some(s), _) => __nvf_fast_log_info!("music: battle begins{by}: {} after {wait:.1} s, from {} battle sets", s.edid.as_deref().unwrap_or("?"), list.len()),
+                (None, Some(s)) => __nvf_fast_log_info!("music: battle begins{by}: the battle layer of {}", s.edid.as_deref().unwrap_or("?")),
+                (None, None) => __nvf_fast_log_info!("music: battle begins{by}: no battle set here"),
             }
         }
     } else if music.battle.active && now - music.battle.last >= setting(&sim, STOP_TIME) {
@@ -1256,7 +1256,7 @@ fn play(
         b.ended = Some(now);
         b.intro_at = None;
         let s = b.stinger_set.and_then(|s| places.forms.sets.get(&s));
-        info!("music: battle over, {:.1} s after it began", now - b.since);
+        __nvf_fast_log_info!("music: battle over, {:.1} s after it began", now - b.since);
         if audible && stinger(&mut sounds, s.and_then(|s| s.outro), "outro", s.and_then(|s| s.edid.as_deref()).unwrap_or("?")) {
             music.stingers += 1;
         }
@@ -1314,7 +1314,7 @@ fn play(
             if let Some(w) = wanted.as_ref().filter(|w| matches!(w.key, Key::Battle(_))) {
                 old.fade = old.fade.min(w.fade);
             }
-            info!("music: {} fades out", old.name);
+            __nvf_fast_log_info!("music: {} fades out", old.name);
             music.leaving.push(old);
         }
         if let Some(w) = &wanted {
@@ -1322,7 +1322,7 @@ fn play(
                 music.battle_sets += 1;
             } else if let Some((t, _, _)) = shared_now {
                 // The place's music at the co-op clock's point (`crate::coop_audio`).
-                info!("music: {} at the co-op clock ({t:.1} s)", w.name);
+                __nvf_fast_log_info!("music: {} at the co-op clock ({t:.1} s)", w.name);
                 music.next_shared = shared_now;
             }
             let t = music.start(&mut commands, &data.vfs, &mut assets, w, now, Slot::Place);
@@ -1342,7 +1342,7 @@ fn play(
             t.target = target;
             music.layer_changes += 1;
             let layers: Vec<&str> = (0..3).filter(|&k| on[k] && w.files[k].is_some()).map(|k| t.layer_names[k]).collect();
-            info!("music: {} layers {}", t.name, if layers.is_empty() { "none".to_string() } else { layers.join("+") });
+            __nvf_fast_log_info!("music: {} layers {}", t.name, if layers.is_empty() { "none".to_string() } else { layers.join("+") });
         }
     }
 
@@ -1364,7 +1364,7 @@ fn play(
                 }
                 _ => {
                     let wait = incidental_wait(set, day, music.rng.next_f32());
-                    info!("music: no music here; {} plays a phrase in {wait:.0} s", set.edid.as_deref().unwrap_or("?"));
+                    __nvf_fast_log_info!("music: no music here; {} plays a phrase in {wait:.0} s", set.edid.as_deref().unwrap_or("?"));
                     music.incidental = Some((r, now + wait));
                 }
             }
@@ -1419,9 +1419,9 @@ fn mix_tracks(
         music.radio = radio_on;
         if radio_on {
             music.radio_holds += 1;
-            info!("music: the Pip-Boy radio plays: the place's music is held");
+            __nvf_fast_log_info!("music: the Pip-Boy radio plays: the place's music is held");
         } else {
-            info!("music: the Pip-Boy radio stopped: the place's music comes back");
+            __nvf_fast_log_info!("music: the Pip-Boy radio stopped: the place's music comes back");
         }
     }
     let dt = time.delta_secs();
@@ -1434,7 +1434,7 @@ fn mix_tracks(
     for end in [0.0, 1.0] {
         if (music.duck - end).abs() < 1e-4 && music.duck_logged != end {
             music.duck_logged = end;
-            info!("music: the place's music is {} (Pip-Boy radio)", if end == 0.0 { "silent" } else { "back at full level" });
+            __nvf_fast_log_info!("music: the place's music is {} (Pip-Boy radio)", if end == 0.0 { "silent" } else { "back at full level" });
         }
     }
     let duck = music.duck;
@@ -1462,7 +1462,7 @@ fn mix_tracks(
 
 fn report(mut exit: MessageReader<AppExit>, music: Option<Res<Music>>) {
     if let (Some(_), Some(m)) = (exit.read().last(), music) {
-        info!(
+        __nvf_fast_log_info!(
             "music summary: {} started, {} changes of layers, {} files not played, {} battles ({} battle loops started), {} intro and outro sounds, {} script requests, {} incidental phrases, {} death sounds, {} level-up music, {} held by the Pip-Boy radio{}",
             m.started,
             m.layer_changes,
@@ -1647,7 +1647,7 @@ pub fn sync_codemod_music_stems(
             match bridge.read_package_asset(&owner_mod_id, asset) {
                 Ok(bytes) => buffers.push(Arc::<[u8]>::from(bytes)),
                 Err(err) => {
-                    warn!("codemod_p4b[music]: failed to load stem {asset:?} for {owner_mod_id}: {err}");
+                    __nvf_fast_log_warn!("codemod_p4b[music]: failed to load stem {asset:?} for {owner_mod_id}: {err}");
                     buffers.clear();
                     break;
                 }

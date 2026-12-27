@@ -115,7 +115,7 @@ pub struct HudMessage {
 impl HudMessage {
     /// Note a placeholder line (replacing the last one); it is logged, not drawn.
     pub fn show(&mut self, text: String) {
-        debug!("placeholder line, not drawn: {text}");
+        __nvf_fast_log_debug!("placeholder line, not drawn: {text}");
         self.text = text;
     }
 
@@ -435,10 +435,10 @@ pub(crate) fn find_target(
     if *logged != key {
         *logged = key;
         if let Some(note) = note {
-            info!("{note}");
+            __nvf_fast_log_info!("{note}");
         }
         match &new {
-            Some(t) => info!(
+            Some(t) => __nvf_fast_log_info!(
                 "target 0x{:08X} {} ({}{}{}) by {:?}{} at {:.0}",
                 t.form_id,
                 t.name,
@@ -449,7 +449,7 @@ pub(crate) fn find_target(
                 t.through.map_or_else(String::new, |b| format!(" through 0x{b:08X}")),
                 t.distance
             ),
-            None => info!("target none"),
+            None => __nvf_fast_log_info!("target none"),
         }
     }
     if target.0 != new {
@@ -1250,16 +1250,16 @@ fn log_refused_activation(target: &Targeted, script: Option<&mut crate::script::
         })
     });
     if destroyed {
-        info!("activate 0x{:08X} {}: destroyed or prevented, it cannot be activated", target.form_id, target.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: destroyed or prevented, it cannot be activated", target.form_id, target.name);
         if recipe_queued {
-            info!("activate 0x{:08X} {}: a script also queued a recipe menu request", target.form_id, target.name);
+            __nvf_fast_log_info!("activate 0x{:08X} {}: a script also queued a recipe menu request", target.form_id, target.name);
         }
     } else if recipe_queued {
-        info!("activate 0x{:08X} {}: a script requested the recipe menu", target.form_id, target.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: a script requested the recipe menu", target.form_id, target.name);
     } else if intercepted {
-        info!("activate 0x{:08X} {}: a pre-activation script intercepted the default action", target.form_id, target.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: a pre-activation script intercepted the default action", target.form_id, target.name);
     } else {
-        info!("activate 0x{:08X} {}: default action refused", target.form_id, target.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: default action refused", target.form_id, target.name);
     }
 }
 
@@ -1301,7 +1301,7 @@ pub(crate) fn activate(
     let again = script.as_mut().and_then(|s| s.rt.as_mut()).and_then(|rt| rt.activate_again.take()).map(|f| (f.0, "the perks' choice list chose its default action"));
     let queued = next.and_then(|mut n| n.0.take()).map(|id| (id, "its lock was just opened")).or(again).and_then(|(id, why)| {
         let (name, action) = describe(&sim, play.index, id)?;
-        info!("activate 0x{id:08X} {name}: {why}");
+        __nvf_fast_log_info!("activate 0x{id:08X} {name}: {why}");
         Some(Targeted { form_id: id, name, action, distance: 0.0, source: Source::Bounds, crime: false, empty: false, through: None })
     });
     // A press held off because the target can be held (`crate::grab`): activated now
@@ -1334,7 +1334,7 @@ pub(crate) fn activate(
                 if !*done && *secs >= HOLD_ACTIVATE {
                     *done = true;
                     pressed_now = true;
-                    info!("activate 0x{:08X} {}: held {:.2} s (tweak)", t.form_id, t.name, *secs);
+                    __nvf_fast_log_info!("activate 0x{:08X} {}: held {:.2} s (tweak)", t.form_id, t.name, *secs);
                 }
             }
             _ if input.just_pressed(crate::bindings::Control::Activate) => *hold = Some((t.form_id, 0.0, false)),
@@ -1352,9 +1352,9 @@ pub(crate) fn activate(
             let pressed = pressed_now;
             pressed_now = sips.sip(t.form_id, pressed, down && needs_hold.is_none(), locks.as_deref().is_some_and(|l| l.movement), now);
             if pressed && !pressed_now {
-                debug!("activate 0x{:08X} {}: still drinking ({SIP_SECONDS} s a sip)", t.form_id, t.name);
+                __nvf_fast_log_debug!("activate 0x{:08X} {}: still drinking ({SIP_SECONDS} s a sip)", t.form_id, t.name);
             } else if pressed_now && !pressed {
-                info!("activate 0x{:08X} {}: Activate held, the player drinks again", t.form_id, t.name);
+                __nvf_fast_log_info!("activate 0x{:08X} {}: Activate held, the player drinks again", t.form_id, t.name);
             }
             // A new press, or Activate let go, ends the hold whose crime was counted.
             if pressed || !down {
@@ -1393,7 +1393,7 @@ pub(crate) fn activate(
     // holds the movement group too (`seamless::fade::HELD`), and E then is not a script's
     // lock turning it down, nor counted as one.
     if staged.as_deref().is_some_and(|s| s.crossing()) {
-        info!("activate: ignored, a seamless door is moving the player");
+        __nvf_fast_log_info!("activate: ignored, a seamless door is moving the player");
         return;
     }
     // Scripts turned the player's movement off: world objects cannot be activated
@@ -1401,7 +1401,7 @@ pub(crate) fn activate(
     // outlast it by a frame; that is the crossing's, not a script's (#5771).
     if locks.is_some_and(|l| l.movement) {
         let by = crate::seamless::fade::lock_holder(crossing_hold.as_deref(), idle_hold.as_deref(), crate::control::group::MOVEMENT);
-        info!("activate: ignored, {} (movement)", by.why());
+        __nvf_fast_log_info!("activate: ignored, {} (movement)", by.why());
         if let (Some(mut s), crate::seamless::fade::LockHolder::Script) = (stats, by) {
             s.held[crate::control::group::MOVEMENT] += 1;
         }
@@ -1514,7 +1514,7 @@ pub(crate) fn activate(
         }
     }
     if let Action::HostOnly { host } = &t.action {
-        info!("activate 0x{:08X} {}: in another player's conversation, or its talk is the host's: wait for {host}", t.form_id, t.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: in another player's conversation, or its talk is the host's: wait for {host}", t.form_id, t.name);
         hud.show(trf("Wait for {host}", &[("host", host)]));
         return;
     }
@@ -1535,26 +1535,26 @@ pub(crate) fn activate(
                 match done {
                     Ok(crate::script::ByHand::Script) => {
                         sounds.write(crate::world_sounds::Activated { reference: t.form_id });
-                        info!("activate 0x{:08X} {} ({}): its script's OnActivate ran", t.form_id, t.name, t.action.label());
+                        __nvf_fast_log_info!("activate 0x{:08X} {} ({}): its script's OnActivate ran", t.form_id, t.name, t.action.label());
                     }
                     Ok(crate::script::ByHand::Refused) => {
                         log_refused_activation(t, script.as_deref_mut(), &mut sim, recipes_before);
                     }
                     Ok(crate::script::ByHand::Talk(_)) => {
-                        info!("activate 0x{:08X} {} ({}): a conversation started", t.form_id, t.name, t.action.label());
+                        __nvf_fast_log_info!("activate 0x{:08X} {} ({}): a conversation started", t.form_id, t.name, t.action.label());
                     }
                     Ok(crate::script::ByHand::Greeted) => {
-                        info!("activate 0x{:08X} {} ({}): it said its greeting, no conversation", t.form_id, t.name, t.action.label());
+                        __nvf_fast_log_info!("activate 0x{:08X} {} ({}): it said its greeting, no conversation", t.form_id, t.name, t.action.label());
                     }
                     Ok(crate::script::ByHand::Woken(_)) => {
-                        info!("activate 0x{:08X} {} ({}): asleep, it wakes and gets up before talking", t.form_id, t.name, t.action.label());
+                        __nvf_fast_log_info!("activate 0x{:08X} {} ({}): asleep, it wakes and gets up before talking", t.form_id, t.name, t.action.label());
                     }
                     Ok(crate::script::ByHand::Wheel) => {
-                        info!("activate 0x{:08X} {} ({}): the companion wheel opened", t.form_id, t.name, t.action.label());
+                        __nvf_fast_log_info!("activate 0x{:08X} {} ({}): the companion wheel opened", t.form_id, t.name, t.action.label());
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        warn!("activate 0x{:08X} {}: {e}", t.form_id, t.name);
+                        __nvf_fast_log_warn!("activate 0x{:08X} {}: {e}", t.form_id, t.name);
                         hud.show(format!("{}: {e}", t.name));
                     }
                 }
@@ -1563,30 +1563,30 @@ pub(crate) fn activate(
         }
         // [design, #7757] Keep scripted activation even when the guest has no conversation.
         if t.action == Action::Name && guest_cannot_talk(script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &rt.game), &sim, t.form_id) {
-            info!("activate 0x{:08X} {}: a co-op guest has nothing to trade or use with them: nothing to do", t.form_id, t.name);
+            __nvf_fast_log_info!("activate 0x{:08X} {}: a co-op guest has nothing to trade or use with them: nothing to do", t.form_id, t.name);
             return;
         }
-        info!("activate 0x{:08X} {}: nothing to do ({})", t.form_id, t.name, if t.action == Action::Hostile { "hostile" } else { "name only" });
+        __nvf_fast_log_info!("activate 0x{:08X} {}: nothing to do ({})", t.form_id, t.name, if t.action == Action::Hostile { "hostile" } else { "name only" });
         return;
     }
     if t.action == Action::Steal {
         let refusal = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| crate::script::with_world(rt, &mut sim, |rt| rt.game.pickpocket_refusal(FormId(t.form_id))));
         match refusal {
             Some(None) => {
-                info!("activate 0x{:08X} {} (Steal): its pocket opens", t.form_id, t.name);
+                __nvf_fast_log_info!("activate 0x{:08X} {} (Steal): its pocket opens", t.form_id, t.name);
                 steal.write(crate::pickpocket::OpenPickpocket { victim: t.form_id });
             }
             Some(Some(fnv_game::pickpocket::Refusal::CaughtBefore)) => {
                 let line = crate::pickpocket::caught_before_line(&sim, &t.name);
-                info!("activate 0x{:08X} {} (Steal): refused, {line}", t.form_id, t.name);
+                __nvf_fast_log_info!("activate 0x{:08X} {} (Steal): refused, {line}", t.form_id, t.name);
                 hud.show(line);
             }
-            _ => info!("activate 0x{:08X} {} (Steal): it cannot be pickpocketed now", t.form_id, t.name),
+            _ => __nvf_fast_log_info!("activate 0x{:08X} {} (Steal): it cannot be pickpocketed now", t.form_id, t.name),
         }
         return;
     }
     if t.action == Action::Inaccessible {
-        info!("activate 0x{:08X} {}: nothing to do (an inaccessible door)", t.form_id, t.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: nothing to do (an inaccessible door)", t.form_id, t.name);
         return;
     }
     // A darts board, a Five Finger Fillet knife or a pool table in a co-op session with the
@@ -1594,13 +1594,13 @@ pub(crate) fn activate(
     // `crate::pool`), the mod's own script is left alone. Single player never gets here.
     if crate::coop_tables::native_on(match_tables.as_deref(), match_extra.as_deref()) && crate::minigames::claims(&sim, t.form_id) {
         sounds.write(crate::world_sounds::Activated { reference: t.form_id });
-        info!("activate 0x{:08X} {}: a co-op match table, played natively", t.form_id, t.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: a co-op match table, played natively", t.form_id, t.name);
         return;
     }
     // A drinking contest's bottle: the contest's stake page (`crate::drink_world`), never taken
     // or drunk from.
     if fnv_game::drink_table::bar_of_bottle(FormId(t.form_id)).is_some() {
-        info!("activate 0x{:08X} {}: a drinking contest's bottle", t.form_id, t.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: a drinking contest's bottle", t.form_id, t.name);
         if let Some(b) = bottles.as_mut() {
             b.write(crate::drink_world::BottleUsed { bottle: t.form_id });
         }
@@ -1610,12 +1610,12 @@ pub(crate) fn activate(
     if t.action == Action::ReviveCompanion {
         let done = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| crate::script::with_world(rt, &mut sim, |rt| rt.game.revive(FormId(t.form_id))));
         match done {
-            Some(Ok(())) => info!("activate 0x{:08X} {} (Revive): a Stimpak used, they get up (tweak)", t.form_id, t.name),
+            Some(Ok(())) => __nvf_fast_log_info!("activate 0x{:08X} {} (Revive): a Stimpak used, they get up (tweak)", t.form_id, t.name),
             Some(Err(fnv_game::unconscious::ReviveRefusal::NoStimpak)) => {
-                info!("activate 0x{:08X} {} (Revive): no Stimpak (tweak)", t.form_id, t.name);
+                __nvf_fast_log_info!("activate 0x{:08X} {} (Revive): no Stimpak (tweak)", t.form_id, t.name);
                 hud.show(REVIVE_NEEDS_STIMPAK.to_string());
             }
-            _ => info!("activate 0x{:08X} {} (Revive): they cannot be revived now", t.form_id, t.name),
+            _ => __nvf_fast_log_info!("activate 0x{:08X} {} (Revive): they cannot be revived now", t.form_id, t.name),
         }
         return;
     }
@@ -1637,12 +1637,12 @@ pub(crate) fn activate(
             };
             if roll() >= disarm {
                 if roll() < explode {
-                    info!("activate 0x{:08X} {}: the disarm fails and sets it off ({disarm:.0} % to disarm, {explode:.0} % to go off; tweak)", t.form_id, t.name);
+                    __nvf_fast_log_info!("activate 0x{:08X} {}: the disarm fails and sets it off ({disarm:.0} % to disarm, {explode:.0} % to go off; tweak)", t.form_id, t.name);
                     if let Some(m) = mines.as_mut() {
                         m.set_off.push(FormId(t.form_id));
                     }
                 } else {
-                    info!("activate 0x{:08X} {}: the disarm fails ({disarm:.0} % to disarm; tweak)", t.form_id, t.name);
+                    __nvf_fast_log_info!("activate 0x{:08X} {}: the disarm fails ({disarm:.0} % to disarm; tweak)", t.form_id, t.name);
                     hud.show(crate::tweaks::DISARM_FAILED_LINE.to_string());
                 }
                 return;
@@ -1658,11 +1658,11 @@ pub(crate) fn activate(
     // activator reached through them (#8964) is activated as usual below.
     if let Some(bars) = t.through.filter(|_| t.action == Action::Talk) {
         match crate::script::talk_by_hand(script.map(|s| s.into_inner()), &mut sim, t.form_id) {
-            Ok(crate::script::ByHand::Talk(_)) => info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): a conversation started", t.form_id, t.name),
-            Ok(crate::script::ByHand::Greeted) => info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): it said its greeting, no conversation", t.form_id, t.name),
-            Ok(_) => info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): no conversation", t.form_id, t.name),
+            Ok(crate::script::ByHand::Talk(_)) => __nvf_fast_log_info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): a conversation started", t.form_id, t.name),
+            Ok(crate::script::ByHand::Greeted) => __nvf_fast_log_info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): it said its greeting, no conversation", t.form_id, t.name),
+            Ok(_) => __nvf_fast_log_info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): no conversation", t.form_id, t.name),
             Err(e) => {
-                info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): no conversation: {e}", t.form_id, t.name);
+                __nvf_fast_log_info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): no conversation: {e}", t.form_id, t.name);
                 hud.show(format!("{} has nothing to say", t.name));
             }
         }
@@ -1694,30 +1694,30 @@ pub(crate) fn activate(
                 sounds.write(crate::world_sounds::Activated { reference: t.form_id });
             }
             if t.action == Action::Drink {
-                info!("activate 0x{:08X} {}: the player drinks from it", t.form_id, t.name);
+                __nvf_fast_log_info!("activate 0x{:08X} {}: the player drinks from it", t.form_id, t.name);
             }
             a
         }
         Ok(crate::script::ByHand::Script) => {
             sounds.write(crate::world_sounds::Activated { reference: t.form_id });
-            info!("activate 0x{:08X} {} ({}): its script's OnActivate ran", t.form_id, t.name, t.action.label());
+            __nvf_fast_log_info!("activate 0x{:08X} {} ({}): its script's OnActivate ran", t.form_id, t.name, t.action.label());
             return;
         }
         Ok(crate::script::ByHand::Talk(_)) => {
             // The dialogue screen opens (`crate::dialogue`).
-            info!("activate 0x{:08X} {} ({}): a conversation started", t.form_id, t.name, t.action.label());
+            __nvf_fast_log_info!("activate 0x{:08X} {} ({}): a conversation started", t.form_id, t.name, t.action.label());
             return;
         }
         Ok(crate::script::ByHand::Woken(_)) => {
-            info!("activate 0x{:08X} {} ({}): asleep, it wakes and gets up before talking", t.form_id, t.name, t.action.label());
+            __nvf_fast_log_info!("activate 0x{:08X} {} ({}): asleep, it wakes and gets up before talking", t.form_id, t.name, t.action.label());
             return;
         }
         Ok(crate::script::ByHand::Wheel) => {
-            info!("activate 0x{:08X} {} ({}): the companion wheel opened", t.form_id, t.name, t.action.label());
+            __nvf_fast_log_info!("activate 0x{:08X} {} ({}): the companion wheel opened", t.form_id, t.name, t.action.label());
             return;
         }
         Ok(crate::script::ByHand::Choices) => {
-            info!("activate 0x{:08X} {} ({}): the perks' choice list opened", t.form_id, t.name, t.action.label());
+            __nvf_fast_log_info!("activate 0x{:08X} {} ({}): the perks' choice list opened", t.form_id, t.name, t.action.label());
             return;
         }
         Ok(crate::script::ByHand::Refused) => {
@@ -1729,16 +1729,16 @@ pub(crate) fn activate(
         }
         Ok(crate::script::ByHand::Greeted) => {
             // Heard and shown like a SayTo line; the player stays free.
-            info!("activate 0x{:08X} {} ({}): it said its greeting, no conversation", t.form_id, t.name, t.action.label());
+            __nvf_fast_log_info!("activate 0x{:08X} {} ({}): it said its greeting, no conversation", t.form_id, t.name, t.action.label());
             return;
         }
         Err(e) => {
-            warn!("activate 0x{:08X} {}: {e}", t.form_id, t.name);
+            __nvf_fast_log_warn!("activate 0x{:08X} {}: {e}", t.form_id, t.name);
             hud.show(format!("{}: {e}", t.name));
             return;
         }
     };
-    info!("activate 0x{:08X} {} ({}): {:?}", t.form_id, t.name, t.action.label(), a);
+    __nvf_fast_log_info!("activate 0x{:08X} {} ({}): {:?}", t.form_id, t.name, t.action.label(), a);
     // Quick Use: a weapon taken goes in hand, an aid item is used, apparel but armour goes
     // on, as its hotkey would (`crate::hotkeys::use_slot`) [design: docs/design/tweaks.md].
     if let (true, Outcome::PickedUp { item, .. }) = (quick, &a.outcome) {
@@ -1755,16 +1755,16 @@ pub(crate) fn activate(
                         m.write(crate::ItemUsed { item: u.0, limb: None });
                     }
                 }
-                info!("activate 0x{:08X} {}: quick use: {} (tweak)", t.form_id, t.name, r.describe(&t.name));
+                __nvf_fast_log_info!("activate 0x{:08X} {}: quick use: {} (tweak)", t.form_id, t.name, r.describe(&t.name));
             } else {
-                info!("activate 0x{:08X} {}: quick use prevented by script", t.form_id, t.name);
+                __nvf_fast_log_info!("activate 0x{:08X} {}: quick use prevented by script", t.form_id, t.name);
             }
         }
     }
     // Opened with the player's key: the lock's opening sound, as a picked lock's
     // (`crate::lockpick`) [owner 2026-10-27; hypothesis: the original's sound for a key].
     if a.unlocked_with.is_some() {
-        info!("activate 0x{:08X} {}: unlocked with the key, the unlock sound plays", t.form_id, t.name);
+        __nvf_fast_log_info!("activate 0x{:08X} {}: unlocked with the key, the unlock sound plays", t.form_id, t.name);
         ui.write(crate::ui_sounds::UiSound { menu: crate::ui_sounds::UiMenu::Lockpick, event: crate::ui_sounds::UiEvent::Unlocked });
     }
     // Furniture's default activation: the player uses it (`crate::furniture`).
@@ -1809,15 +1809,15 @@ pub(crate) fn activate(
             let physics = staged_phys.as_deref().and_then(|p| p.0.as_deref()).is_some_and(|p| p.ready_around(link.arrival.0));
             s.pass_to(&link, physics);
             match s.cross(link, real.as_ref().map_or(0.0, |clock| clock.elapsed_secs())) {
-                crate::seamless::SwapMode::Cut => info!("seamless: door 0x{:08X} cuts to {:?}", t.form_id, link.dest),
-                crate::seamless::SwapMode::Held => info!("seamless: door 0x{:08X} holds black into {:?} ({})", t.form_id, link.dest, s.why_held(t.form_id, link.dest)),
+                crate::seamless::SwapMode::Cut => __nvf_fast_log_info!("seamless: door 0x{:08X} cuts to {:?}", t.form_id, link.dest),
+                crate::seamless::SwapMode::Held => __nvf_fast_log_info!("seamless: door 0x{:08X} holds black into {:?} ({})", t.form_id, link.dest, s.why_held(t.form_id, link.dest)),
             }
         }
         (Some(Err(why)), _) if travels => {
             if let Some(s) = screen.as_deref_mut() {
                 s.black_next = true;
             }
-            info!("seamless: door 0x{:08X} travels behind black ({why})", t.form_id);
+            __nvf_fast_log_info!("seamless: door 0x{:08X} travels behind black ({why})", t.form_id);
         }
         _ => {}
     }
@@ -1839,7 +1839,7 @@ pub(crate) fn activate(
                     (None, Some(w)) => format!("worldspace 0x{w:08X}"),
                     (None, None) => "the worldspace".to_string(),
                 };
-                info!("travel to {to} at {feet:?} heading {heading_deg:.1}");
+                __nvf_fast_log_info!("travel to {to} at {feet:?} heading {heading_deg:.1}");
                 // The player's own trip through a load door (`Loading::arriving`).
                 if let Some(s) = screen.as_deref_mut() {
                     s.arriving = true;
@@ -1850,7 +1850,7 @@ pub(crate) fn activate(
                 open.write(OpenContainer { container });
             }
             Effect::Message(m) => {
-                info!("message: {m}");
+                __nvf_fast_log_info!("message: {m}");
                 hud.show(m);
             }
         }
@@ -1938,14 +1938,14 @@ pub fn sync_visuals(
             "culled (critical stage)"
         };
         if log_ref_change_individually(all_restored, n) {
-            info!("reference 0x{id:08X} {how}: {n} render entities updated");
+            __nvf_fast_log_info!("reference 0x{id:08X} {how}: {n} render entities updated");
         } else {
             restored_unloaded += 1;
-            debug!("reference 0x{id:08X} {how}: 0 render entities updated");
+            __nvf_fast_log_debug!("reference 0x{id:08X} {how}: 0 render entities updated");
         }
     }
     if restored_unloaded > 0 {
-        info!("references restored from save: {restored_unloaded} not drawn (0 render entities updated)");
+        __nvf_fast_log_info!("references restored from save: {restored_unloaded} not drawn (0 render entities updated)");
     }
 }
 

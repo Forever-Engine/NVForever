@@ -132,7 +132,7 @@ impl FontFile {
     fn read(path: &Path) -> Option<Self> {
         let bytes = std::fs::read(path).ok()?;
         let font = Self::from_bytes(bytes)?;
-        info!("interface: CJK fallback font {}", path.display());
+        __nvf_fast_log_info!("interface: CJK fallback font {}", path.display());
         Some(font)
     }
 
@@ -299,7 +299,7 @@ impl SourcePaths {
             Self::Remaining(paths) => paths,
             Self::Explicit(path) => {
                 let Some(font) = FontFile::read(&path) else {
-                    warn!(
+                    __nvf_fast_log_warn!(
                         "interface: CjkFontPath cannot be read as a font: {}",
                         path.display()
                     );
@@ -467,7 +467,7 @@ pub(crate) fn check_words() {
         with_started(Fallback::read_next);
     }
     if !missing.is_empty() {
-        info!("interface: no font yet for {} letters of {}: the words with them stay English", missing.len(), now.0);
+        __nvf_fast_log_info!("interface: no font yet for {} letters of {}: the words with them stay English", missing.len(), now.0);
     }
     fnv_util::words::set_undrawn(missing);
 }

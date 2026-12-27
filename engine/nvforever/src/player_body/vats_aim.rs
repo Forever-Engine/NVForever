@@ -43,7 +43,7 @@ fn line(shot: u32, pitch: f32, to_mark: Option<f32>, stance: Stance, clips: &[Sh
 /// Log the pose of shot `shot`, just posed with `layers`, at `pitch`.
 pub(super) fn log(shot: u32, pitch: f32, eye: [f32; 3], mark: Option<[f32; 3]>, stance: Stance, layers: &[Layer]) {
     let clips: Vec<Shown> = layers.iter().filter(|l| shows(l.tag)).map(|l| Shown { clip: &l.clip.name, weight: l.weight, target: l.target, ease: l.ease }).collect();
-    bevy::log::info!("{}", line(shot, pitch, mark.map(|p| pitch_to(eye, p)), stance, &clips));
+    __nvf_fast_log_info!("{}", line(shot, pitch, mark.map(|p| pitch_to(eye, p)), stance, &clips));
 }
 
 #[cfg(test)]

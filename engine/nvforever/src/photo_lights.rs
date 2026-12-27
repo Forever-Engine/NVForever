@@ -153,7 +153,7 @@ fn sync(mut commands: Commands, photo: Option<Res<PhotoMode>>, mut drawn: Query<
             Kind::Point => e.insert(point(l)),
             Kind::Spot => e.insert(spot(l)),
         };
-        info!("photo lights: light {} drawn ({:?}, hue {:.0}, saturation {:.0}%, width {:.0}, direction {:+.0} tilt {:+.0}, shadows {})", i + 1, l.kind, l.hue, l.saturation * 100.0, l.width, l.yaw, l.pitch, if l.shadows { "on" } else { "off" });
+        __nvf_fast_log_info!("photo lights: light {} drawn ({:?}, hue {:.0}, saturation {:.0}%, width {:.0}, direction {:+.0} tilt {:+.0}, shadows {})", i + 1, l.kind, l.hue, l.saturation * 100.0, l.width, l.yaw, l.pitch, if l.shadows { "on" } else { "off" });
     }
 }
 
@@ -212,7 +212,7 @@ fn markers(photo: Option<Res<PhotoMode>>, mut gizmos: Gizmos<PhotoLightGizmos>, 
     }
     let now = (cones, spheres);
     if said.replace(now) != Some(now) {
-        info!("photo lights: markers shown: {cones} cones, {spheres} spheres");
+        __nvf_fast_log_info!("photo lights: markers shown: {cones} cones, {spheres} spheres");
     }
 }
 

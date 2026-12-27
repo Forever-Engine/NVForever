@@ -37,7 +37,7 @@ pub(super) fn sync(script: Option<Res<ScriptState>>, mut combat: ResMut<Combat>,
         if fresh.len() > NAMED {
             parts.push(format!("and {} more", fresh.len() - NAMED));
         }
-        info!("combat: scripts changed the stats of {} weapon(s): {}", fresh.len(), parts.join("; "));
+        __nvf_fast_log_info!("combat: scripts changed the stats of {} weapon(s): {}", fresh.len(), parts.join("; "));
     }
 }
 

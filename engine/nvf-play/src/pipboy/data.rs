@@ -1217,7 +1217,7 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     let last = if early.is_some() { st.last_view.as_ref() } else { st.shown.as_ref() };
     if last.is_none_or(|s| s.tab != view.tab || s.buttons != view.buttons) {
         let line = super::frame::hints_line(view.buttons.iter().map(|b| &b.hint));
-        info!("pipboy hints: data {}: {}", TAB_NAMES[view.tab.min(SOCIAL)], if line.is_empty() { "none" } else { &line });
+        __nvf_fast_log_info!("pipboy hints: data {}: {}", TAB_NAMES[view.tab.min(SOCIAL)], if line.is_empty() { "none" } else { &line });
     }
     if early.is_some() {
         st.last_view = Some(view.clone());
@@ -1254,7 +1254,7 @@ fn refit_hand_built(st: &mut DataState, tab: usize, game: &Game, pointer: Option
     let on_map = pointer.filter(|_| !on_button(st, tab, pointer));
     let view = build(st, tab, &lists, game, on_map, pointer.is_some());
     st.follow_the_box(tab);
-    info!("pipboy data: {} drawn by hand in its own window", TAB_NAMES[tab]);
+    __nvf_fast_log_info!("pipboy data: {} drawn by hand in its own window", TAB_NAMES[tab]);
     Some(view)
 }
 
@@ -1274,7 +1274,7 @@ fn take_travel(st: &mut DataState) -> Option<u32> {
     let redrawn = std::mem::take(&mut st.travel_redrawn);
     let m = if redrawn { st.travel_marker } else { Some(asked) };
     if m.is_none() {
-        info!("pipboy data: fast travel to {} not asked: no marker under the highlight box as drawn", FormId(asked));
+        __nvf_fast_log_info!("pipboy data: fast travel to {} not asked: no marker under the highlight box as drawn", FormId(asked));
     }
     m
 }
@@ -1740,8 +1740,8 @@ pub(crate) fn restore_custom_marker(game: &mut fnv_game::Game, pending: Option<&
     let m = marker_from_save(v, p.2.as_ref().map(|o| &o.remap));
     game.other.jg8.custom_marker = m.map(CustomMarker::to_game);
     match m {
-        Some(c) => info!("pipboy map: custom marker back from the save at ({:.0}, {:.0}) in {}", c.pos[0], c.pos[1], FormId(c.space)),
-        None => info!("pipboy map: the save's custom marker was in a plugin no longer loaded"),
+        Some(c) => __nvf_fast_log_info!("pipboy map: custom marker back from the save at ({:.0}, {:.0}) in {}", c.pos[0], c.pos[1], FormId(c.space)),
+        None => __nvf_fast_log_info!("pipboy map: the save's custom marker was in a plugin no longer loaded"),
     }
 }
 
@@ -1768,7 +1768,7 @@ fn track(st: &mut DataState, game: &Game) {
             let now: Vec<u32> = guest_quests(&rt.game).into_iter().map(|k| k.form).collect();
             for q in st.guest_listed.iter().filter(|q| !now.contains(q)) {
                 let story = rt.game.coop_host_story.quests.get(&FormId(*q)).map(|s| format!("story: ended {} failed {} objectives {:?}", s.ended, s.failed, s.objectives)).unwrap_or_else(|| "not in the story".into());
-                info!("pipboy data: the host's quest {} left this guest's list ({story})", rt.game.data.name(FormId(*q)));
+                __nvf_fast_log_info!("pipboy data: the host's quest {} left this guest's list ({story})", rt.game.data.name(FormId(*q)));
             }
             st.guest_listed = now;
         }
@@ -1783,7 +1783,7 @@ fn track(st: &mut DataState, game: &Game) {
             new.sort_unstable();
             if rt.game.coop_guest {
                 let names: Vec<String> = new.iter().map(|q| rt.game.data.name(FormId(*q))).collect();
-                info!("pipboy data: the host's quests listed here now: {}", names.join(", "));
+                __nvf_fast_log_info!("pipboy data: the host's quests listed here now: {}", names.join(", "));
             }
             for q in new {
                 st.seen.insert(q, st.seen_count);
@@ -1819,7 +1819,7 @@ fn track(st: &mut DataState, game: &Game) {
         }
         for f in found {
             if st.discovered.insert(f) {
-                info!("pipboy data: map marker {} found", FormId(f));
+                __nvf_fast_log_info!("pipboy data: map marker {} found", FormId(f));
                 st.newly_found.push(f);
                 st.found_this_run.insert(f);
                 st.found_since_kept.insert(f);
@@ -1833,7 +1833,7 @@ fn markers<'a>(st: &'a mut DataState, game: &Game) -> Option<&'a Vec<read::Marke
     if st.markers.is_none() {
         let (w, sim) = (game.world.as_ref()?, game.sim.as_ref()?);
         let ms = read::markers(w.lo, w.schema, sim.refs);
-        info!("pipboy data: {} map markers ({} with a reputation)", ms.len(), ms.iter().filter(|m| m.reputation.is_some()).count());
+        __nvf_fast_log_info!("pipboy data: {} map markers ({} with a reputation)", ms.len(), ms.iter().filter(|m| m.reputation.is_some()).count());
         st.markers = Some(ms);
     }
     st.markers.as_ref()
@@ -2002,7 +2002,7 @@ fn lists(st: &mut DataState, game: &Game) -> Lists {
         st.forced_seen = g.ui.active_quest_count;
         if let Some(q) = g.ui.active_quest {
             st.active_quest = Some(q.0);
-            info!("pipboy data: active quest {q} (ForceActiveQuest)");
+            __nvf_fast_log_info!("pipboy data: active quest {q} (ForceActiveQuest)");
         }
     }
     if !g.coop_guest && !st.active_quest.is_some_and(|a| out.quests.iter().any(|q| q.form == a && !q.done)) {
@@ -2142,7 +2142,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
     if aid_place {
         match tab {
             LOCAL | WORLD => st.acts.push(Act::Button(ButtonKind::PlaceMarker)),
-            _ => info!("pipboy data: placemarker is for the maps; tab {} shown", TAB_NAMES[tab.min(SOCIAL)]),
+            _ => __nvf_fast_log_info!("pipboy data: placemarker is for the maps; tab {} shown", TAB_NAMES[tab.min(SOCIAL)]),
         }
     }
     let len = list_len(tab, l);
@@ -2169,7 +2169,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
                 st.boxed = true;
                 use_row(st, tab, i, l, game);
             }
-            None => info!("pipboy data: note {} is not in the Notes list shown", FormId(f)),
+            None => __nvf_fast_log_info!("pipboy data: note {} is not in the Notes list shown", FormId(f)),
         }
     }
     step_rows(st, tab, &moves, len);
@@ -2180,13 +2180,13 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
     if tab == NOTES && !st.challenges && input.mouse_just_pressed(MouseButton::Right) {
         if let (Some(note), Some(rt)) = (l.notes.get(st.sel[NOTES]).map(|n| n.form), game.script.as_mut().and_then(|s| s.rt.as_mut()).filter(|rt| rt.game.tweaks.mark_notes_unread)) {
             rt.game.mark_note_unread(FormId(note));
-            info!("pipboy data: note {} marked unread (tweak)", FormId(note));
+            __nvf_fast_log_info!("pipboy data: note {} marked unread (tweak)", FormId(note));
         }
     }
     // The player's tweak: C puts a map back on the player [design: docs/design/tweaks.md].
     let recentre = game.script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.map_recentre_key);
     if recentre && (tab == LOCAL || tab == WORLD) && input.keys.just_pressed(KeyC) && st.centre[tab].take().is_some() {
-        info!("pipboy data: map centred on the player again (C, tweak)");
+        __nvf_fast_log_info!("pipboy data: map centred on the player again (C, tweak)");
     }
     // X (with a controller X, `crate::pad::menu_buttons`) is the tab's X button (#1897).
     if input.keys.just_pressed(KeyX) {
@@ -2271,7 +2271,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
     let keys = if acts.iter().any(|a| matches!(a, Act::HoverRecord(..) | Act::LeaveRecord(..) | Act::UseRecord(..))) { row_keys(tab, l) } else { Vec::new() };
     for a in acts {
         let Some(a) = by_record(a, tab, &keys) else {
-            info!("pipboy data: an act on a row no longer listed is ignored");
+            __nvf_fast_log_info!("pipboy data: an act on a row no longer listed is ignored");
             continue;
         };
         match a {
@@ -2353,7 +2353,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
     st.drag += aid_drag;
     let drag = std::mem::take(&mut st.drag);
     if aid_drag != Vec2::ZERO {
-        info!("pipboy data: map dragged by ({:.0}, {:.0}), centre was {:?}", aid_drag.x, aid_drag.y, st.centre.get(tab).copied().flatten());
+        __nvf_fast_log_info!("pipboy data: map dragged by ({:.0}, {:.0}), centre was {:?}", aid_drag.x, aid_drag.y, st.centre.get(tab).copied().flatten());
     }
     if drag != Vec2::ZERO && (tab == LOCAL || tab == WORLD) {
         let mag = st.magnify[tab].max(ZOOM.0);
@@ -2422,11 +2422,11 @@ fn scroll_pane(st: &mut DataState, tab: usize, shows: Option<PaneKey>, m: PaneMo
         _ => "note text",
     };
     if shows.is_some() && (m.pages != 0.0 || m.notches != 0.0) {
-        info!("pipboy data: {what} scrolled from {before:.0} to {:.0} of {max:.0}", st.text_first);
+        __nvf_fast_log_info!("pipboy data: {what} scrolled from {before:.0} to {:.0} of {max:.0}", st.text_first);
     }
     let stick = shows.is_some() && m.stick != 0.0;
     if st.pane_stick && !stick {
-        info!("pipboy data: {what} scrolled by the right stick to {:.0} of {max:.0}", st.text_first);
+        __nvf_fast_log_info!("pipboy data: {what} scrolled by the right stick to {:.0} of {max:.0}", st.text_first);
     }
     st.pane_stick = stick;
 }
@@ -2482,7 +2482,7 @@ fn drag_bar(st: &mut DataState, held: bool, pointer: Option<Vec2>, pane: &mut Pa
     match (st.bar_drag, pointer) {
         (Some(_), _) if !held => {
             st.bar_drag = None;
-            info!("pipboy data: scroll bar let go at {:.0} of {:.0}", st.text_first, st.text_max.max(0.0));
+            __nvf_fast_log_info!("pipboy data: scroll bar let go at {:.0} of {:.0}", st.text_first, st.text_max.max(0.0));
         }
         (Some((y, scale)), Some(p)) => {
             pane.drag += (p.y - y) * scale;
@@ -2500,12 +2500,12 @@ fn use_row(st: &mut DataState, tab: usize, i: usize, l: &Lists, game: &mut Game)
         // A co-op guest's list is the host's log, read only: the host's active quest
         // stays the marked one [design].
         QUESTS if game.script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.coop_guest) => {
-            info!("pipboy data: the host's quest log is read only here; the host's active quest stays marked");
+            __nvf_fast_log_info!("pipboy data: the host's quest log is read only here; the host's active quest stays marked");
         }
         QUESTS => {
             if let Some(q) = l.quests.get(i).filter(|q| !q.done) {
                 st.active_quest = Some(q.form);
-                info!("pipboy data: active quest {}", FormId(q.form));
+                __nvf_fast_log_info!("pipboy data: active quest {}", FormId(q.form));
                 // Scripts read the player's pick too (not counted as a ForceActiveQuest).
                 if let Some(rt) = game.script.as_mut().and_then(|s| s.rt.as_mut()) {
                     rt.game.ui.active_quest = Some(FormId(q.form));
@@ -2518,13 +2518,13 @@ fn use_row(st: &mut DataState, tab: usize, i: usize, l: &Lists, game: &mut Game)
                 if let Some(cm_handle) = radio.find_codemod_station_by_id(*base) {
                     if l.playing == Some(*base) {
                         radio.tune_codemod_station(None);
-                        info!("pipboy data: codemod radio off");
+                        __nvf_fast_log_info!("pipboy data: codemod radio off");
                     } else {
                         radio.tune_codemod_station(Some(cm_handle));
                         if let Some(rt) = game.script.as_mut().and_then(|s| s.rt.as_mut()) {
                             rt.game.radio.pipboy.on = false;
                         }
-                        info!("pipboy data: codemod radio tuned to {name}");
+                        __nvf_fast_log_info!("pipboy data: codemod radio tuned to {name}");
                     }
                     return;
                 }
@@ -2536,10 +2536,10 @@ fn use_row(st: &mut DataState, tab: usize, i: usize, l: &Lists, game: &mut Game)
             let p = &mut rt.game.radio.pipboy;
             if l.playing == Some(*base) {
                 p.on = false;
-                info!("pipboy data: radio off");
+                __nvf_fast_log_info!("pipboy data: radio off");
             } else {
                 (p.on, p.station) = (true, Some(FormId(station)));
-                info!("pipboy data: radio tuned to {name}");
+                __nvf_fast_log_info!("pipboy data: radio tuned to {name}");
             }
         }
         NOTES if l.challenges.is_none() => {
@@ -2548,7 +2548,7 @@ fn use_row(st: &mut DataState, tab: usize, i: usize, l: &Lists, game: &mut Game)
             // A Sound or Voice note plays from its start, or pauses and goes on when it
             // is the one playing (`crate::holotape`, holotapes.md §3).
             let Some(n) = l.notes.get(i).filter(|n| n.kind == 0 || n.kind == 3) else { return };
-            info!("pipboy data: note {} ({}) picked", n.name, FormId(n.form));
+            __nvf_fast_log_info!("pipboy data: note {} ({}) picked", n.name, FormId(n.form));
             if let Some(h) = game.holotape.as_mut() {
                 h.picks.push(FormId(n.form));
             }
@@ -2604,11 +2604,11 @@ fn popup_input(st: &mut DataState, input: &mut Input, game: &mut Game) {
     st.popup = None;
     match ask {
         Ask::Marker(ask) => {
-            info!("pipboy map: answered {word:?}");
+            __nvf_fast_log_info!("pipboy map: answered {word:?}");
             answer_marker(st, game, marker::answer(ask, i));
         }
         Ask::Travel(_) | Ask::Refused => {
-            info!("fast travel: answered {word:?}");
+            __nvf_fast_log_info!("fast travel: answered {word:?}");
             if let Some(m) = travel {
                 input.go.write(FastTravelConfirmed(m));
             }
@@ -2715,20 +2715,20 @@ fn place_marker(st: &mut DataState, tab: usize, game: &mut Game, shift: bool) {
         blank_map(st, tab);
     }
     let Some(at) = st.spot.get(tab).copied().flatten() else {
-        info!("pipboy map: Place Marker: no place under the highlight box");
+        __nvf_fast_log_info!("pipboy map: Place Marker: no place under the highlight box");
         return;
     };
     let quick = game.script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.tweaks).filter(|t| t.no_marker_popup).map(|t| marker::Quick::of(t.marker_shift_removes, t.marker_removed_on_it));
     if let Some(how) = quick {
         let box_at = st.cursor.get(tab).copied().flatten();
         let on_it = matches!((box_at, st.custom_on_map[tab]), (Some(b), Some(c)) if b.distance(c) <= SNAP);
-        info!("pipboy map: Place Marker answers at once ({how:?}, tweak)");
+        __nvf_fast_log_info!("pipboy map: Place Marker answers at once ({how:?}, tweak)");
         answer_marker(st, game, marker::quick(st.custom, at, how, shift, on_it));
         return;
     }
     let ask = marker::ask(st.custom, at);
     let (text, buttons) = marker::Words::of(ask, |w| marker::Words::shown(w).to_string());
-    info!("pipboy map: Place Marker asks {text:?} ({} answers) for ({:.0}, {:.0}) in {}", buttons.len(), at.pos[0], at.pos[1], FormId(at.space));
+    __nvf_fast_log_info!("pipboy map: Place Marker asks {text:?} ({} answers) for ({:.0}, {:.0}) in {}", buttons.len(), at.pos[0], at.pos[1], FormId(at.space));
     st.popup = Some(Popup::marker(ask, text, buttons));
 }
 
@@ -2759,7 +2759,7 @@ fn take_click(st: &mut DataState, game: &mut Game, shift: bool) -> Option<Summon
     let name = if tab == WORLD { "world" } else { "local" };
     if right.is_some() {
         drop_travel(st);
-        info!("pipboy map: a right click on the {name} map: Place Marker");
+        __nvf_fast_log_info!("pipboy map: a right click on the {name} map: Place Marker");
         place_marker(st, tab, game, shift);
         return None;
     }
@@ -2776,9 +2776,9 @@ fn take_click(st: &mut DataState, game: &mut Game, shift: bool) -> Option<Summon
         None => {
             drop_travel(st);
             if st.spot[tab].is_none() {
-                info!("pipboy map: a click on the {name} map: no place under the highlight box");
+                __nvf_fast_log_info!("pipboy map: a click on the {name} map: no place under the highlight box");
             } else {
-                info!("pipboy map: a click on the {name} map away from any marker: Place Marker");
+                __nvf_fast_log_info!("pipboy map: a click on the {name} map away from any marker: Place Marker");
                 place_marker(st, tab, game, shift);
             }
         }
@@ -2790,7 +2790,7 @@ fn take_click(st: &mut DataState, game: &mut Game, shift: bool) -> Option<Summon
 /// the frame ([`take_click`]).
 fn drop_travel(st: &mut DataState) {
     if let Some(m) = st.travel_pending.take() {
-        info!("pipboy data: fast travel to {} not asked: a click on the map took the frame", FormId(m));
+        __nvf_fast_log_info!("pipboy data: fast travel to {} not asked: a click on the map took the frame", FormId(m));
     }
     st.travel_redrawn = false;
 }
@@ -2805,11 +2805,11 @@ fn answer_marker(st: &mut DataState, game: &mut Game, a: marker::MarkerAnswer) {
         rt.game.other.jg8.custom_marker = after.map(CustomMarker::to_game);
     }
     match a {
-        Placed(m) => info!("pipboy map: custom marker placed at ({:.0}, {:.0}) in {}", m.pos[0], m.pos[1], FormId(m.space)),
-        Moved(m) => info!("pipboy map: custom marker moved to ({:.0}, {:.0}) in {}", m.pos[0], m.pos[1], FormId(m.space)),
-        Removed => info!("pipboy map: custom marker removed"),
-        Left => info!("pipboy map: custom marker left where it was"),
-        Declined => info!("pipboy map: no custom marker placed"),
+        Placed(m) => __nvf_fast_log_info!("pipboy map: custom marker placed at ({:.0}, {:.0}) in {}", m.pos[0], m.pos[1], FormId(m.space)),
+        Moved(m) => __nvf_fast_log_info!("pipboy map: custom marker moved to ({:.0}, {:.0}) in {}", m.pos[0], m.pos[1], FormId(m.space)),
+        Removed => __nvf_fast_log_info!("pipboy map: custom marker removed"),
+        Left => __nvf_fast_log_info!("pipboy map: custom marker left where it was"),
+        Declined => __nvf_fast_log_info!("pipboy map: no custom marker placed"),
     }
 }
 
@@ -2819,7 +2819,7 @@ fn answer_marker(st: &mut DataState, game: &mut Game, a: marker::MarkerAnswer) {
 fn show_location(st: &mut DataState, tab: usize, l: &Lists, input: &mut Input) {
     let quest = (tab == QUESTS).then(|| l.quests.get(st.sel[QUESTS]).map(|q| q.form)).flatten();
     if let Some(q) = quest {
-        info!("pipboy data: Show Location for quest {}", FormId(q));
+        __nvf_fast_log_info!("pipboy data: Show Location for quest {}", FormId(q));
     }
     st.show_request = quest;
     // Its targets are evaluated at once (`refresh_quest_targets`).
@@ -2841,11 +2841,11 @@ fn button(st: &mut DataState, k: ButtonKind) {
             st.sel[NOTES] = 0;
             st.first[NOTES] = 0;
             st.text_first = 0.0;
-            info!("pipboy data: {} shown", if st.challenges { "challenges" } else { "notes" });
+            __nvf_fast_log_info!("pipboy data: {} shown", if st.challenges { "challenges" } else { "notes" });
         }
         // With the game, in the acts' loop ([`place_marker`]).
         ButtonKind::PlaceMarker => {}
-        ButtonKind::NextChallenge => info!("pipboy data: {k:?} is not built"),
+        ButtonKind::NextChallenge => __nvf_fast_log_info!("pipboy data: {k:?} is not built"),
         ButtonKind::Chat => {}
         // Taken as Enter in `take_input`.
         ButtonKind::Travel | ButtonKind::MakeActive | ButtonKind::PlayAudio | ButtonKind::Tune => {}
@@ -3490,7 +3490,7 @@ pub(crate) fn summon_companions(mut asks: MessageReader<SummonCompanions>, scrip
     let (Some(rt), Some(mut sim)) = (script.and_then(|s| s.into_inner().rt.as_mut()), sim) else { return };
     let done = crate::script::with_world(rt, &mut sim, |rt| rt.game.summon_teammates(&asked));
     let names: Vec<String> = done.iter().map(|f| rt.game.data.name(*f)).collect();
-    info!("pipboy map: summoned {} beside the player (Map Selectable Companions)", if names.is_empty() { "nobody".to_string() } else { names.join(", ") });
+    __nvf_fast_log_info!("pipboy map: summoned {} beside the player (Map Selectable Companions)", if names.is_empty() { "nobody".to_string() } else { names.join(", ") });
 }
 
 /// A companion written on the World Map.
@@ -3648,7 +3648,7 @@ fn world_map(st: &mut DataState, game: &Game, pointer: Option<Vec2>, aiming: boo
     let drawn: Vec<u32> = target_uvs.iter().map(|t| t.0).collect();
     if st.world_quests_logged.as_ref() != Some(&drawn) {
         let list: Vec<String> = drawn.iter().map(|&f| FormId(f).to_string()).collect();
-        info!("pipboy data: world map draws {} quest marker(s): [{}]", drawn.len(), list.join(", "));
+        __nvf_fast_log_info!("pipboy data: world map draws {} quest marker(s): [{}]", drawn.len(), list.join(", "));
         st.world_quests_logged = Some(drawn);
     }
     // The custom marker, placed in any worldspace of this map's family.
@@ -3663,12 +3663,12 @@ fn world_map(st: &mut DataState, game: &Game, pointer: Option<Vec2>, aiming: boo
     let logged = (world, total, marks.len(), drawn_found, drawn_other);
     if st.world_logged != Some(logged) {
         st.world_logged = Some(logged);
-        info!("pipboy data: world map shows {} of {total} markers of this map family, {drawn_found} as discovered; map family {}, {drawn_other} shown from other worldspaces", marks.len(), FormId(m.root));
+        __nvf_fast_log_info!("pipboy data: world map shows {} of {total} markers of this map family, {drawn_found} as discovered; map family {}, {drawn_other} shown from other worldspaces", marks.len(), FormId(m.root));
     }
     let (cursor, label, under) = place_cursor(st, WORLD, pointer, &mut marks, &names);
     let detail = under.and_then(|i| details[i].clone());
     if let Some(i) = under.filter(|&i| st.cursor_marker != Some(forms[i])) {
-        info!("pipboy data: world map highlights {} ({}){}", names[i], FormId(forms[i]), detail.as_ref().map(|d| format!(", reputation line \"{d}\"")).unwrap_or_default());
+        __nvf_fast_log_info!("pipboy data: world map highlights {} ({}){}", names[i], FormId(forms[i]), detail.as_ref().map(|d| format!(", reputation line \"{d}\"")).unwrap_or_default());
     }
     st.cursor_marker = under.map(|i| forms[i]);
     st.travel_marker = travel_target(st.travel_marker, st.cursor_marker, aiming, &forms);
@@ -3688,10 +3688,10 @@ fn world_map(st: &mut DataState, game: &Game, pointer: Option<Vec2>, aiming: boo
     let kinds: Vec<LineTo> = lines.iter().map(|l| l.0).collect();
     if st.lines_logged.as_ref() != Some(&(kinds.clone(), st.custom)) {
         for (to, pieces) in lines.iter() {
-            info!("pipboy map: dotted line to {} ({} segments)", to.name(), pieces.len());
+            __nvf_fast_log_info!("pipboy map: dotted line to {} ({} segments)", to.name(), pieces.len());
         }
         if lines.is_empty() && st.lines_logged.is_some() {
-            info!("pipboy map: no dotted line");
+            __nvf_fast_log_info!("pipboy map: no dotted line");
         }
         st.lines_logged = Some((kinds, st.custom));
     }
@@ -3722,7 +3722,7 @@ fn world_map(st: &mut DataState, game: &Game, pointer: Option<Vec2>, aiming: boo
     };
     if st.companions_logged != Some(companions.len()) {
         st.companions_logged = Some(companions.len());
-        info!("pipboy data: world map shows {} companions", companions.len());
+        __nvf_fast_log_info!("pipboy data: world map shows {} companions", companions.len());
     }
     let companion_font = if location_font { LOCATION_FONT } else { COMPANION_FONT };
     MapShown {
@@ -3789,15 +3789,15 @@ fn first_on_map(st: &mut DataState, game: &Game, m: &WorldMap, q: u32, targets: 
         };
         let uv = projection.uv(t.pos[0], t.pos[1]);
         if uv.iter().all(|v| v.is_finite()) {
-            info!("pipboy data: Show Location centres the world map on quest {}'s target {}", FormId(q), FormId(t.form));
+            __nvf_fast_log_info!("pipboy data: Show Location centres the world map on quest {}'s target {}", FormId(q), FormId(t.form));
             return Some(uv);
         }
     }
     if let Some((form, uv)) = elsewhere.iter().find_map(|t| way_out(st, game, m, t)).map(|(mark, _)| mark) {
-        info!("pipboy data: Show Location centres the world map on {}, the marker of quest {}'s target on another map", FormId(form), FormId(q));
+        __nvf_fast_log_info!("pipboy data: Show Location centres the world map on {}, the marker of quest {}'s target on another map", FormId(form), FormId(q));
         return Some(uv);
     }
-    info!("pipboy data: Show Location: quest {} has no target on this world map; the map stays as it was", FormId(q));
+    __nvf_fast_log_info!("pipboy data: Show Location: quest {} has no target on this world map; the map stays as it was", FormId(q));
     None
 }
 
@@ -3911,7 +3911,7 @@ fn resolve_outline_res_scale(st: &mut DataState, data: Option<&GameData>) -> u32
     };
     let scale = match outline::HighResLocalMapsConfig::load_from_vfs(&data.vfs) {
         Some(cfg) => {
-            info!("pipboy data: loaded {} (outline res_scale={}x)", outline::HIGH_RES_LOCAL_MAPS_INI_PATH, cfg.res_scale);
+            __nvf_fast_log_info!("pipboy data: loaded {} (outline res_scale={}x)", outline::HIGH_RES_LOCAL_MAPS_INI_PATH, cfg.res_scale);
             cfg.res_scale
         }
         None => 1,
@@ -3980,7 +3980,7 @@ fn advance_outline(st: &mut DataState, game: &mut Game, images: &mut Assets<Imag
     if o.done() {
         o.image = Some(images.add(o.picture()));
         st.outline_last = None;
-        info!(
+        __nvf_fast_log_info!(
             "pipboy data: local map outline {}x{} samples {} apart, {} landed ({})",
             o.size[0],
             o.size[1],
@@ -4122,7 +4122,7 @@ fn local_map(st: &mut DataState, game: &Game, pointer: Option<Vec2>) -> MapShown
             }
             _ => Vec::new(),
         };
-        info!("pipboy data: local map: {} doors leading elsewhere", doors.len());
+        __nvf_fast_log_info!("pipboy data: local map: {} doors leading elsewhere", doors.len());
         e.insert(doors);
     }
     // The player's tweak: the squares around that will reset at their next load, tinted
@@ -4309,8 +4309,8 @@ fn log_custom(st: &mut DataState, tab: usize, shown: Option<CustomMarker>) {
     st.custom_logged[tab] = Some(key);
     let map = if tab == WORLD { "world map" } else { "local map" };
     match (shown, first) {
-        (Some(c), _) => info!("pipboy map: {map} shows the custom marker at ({:.0}, {:.0})", c.pos[0], c.pos[1]),
-        (None, false) => info!("pipboy map: {map} shows no custom marker"),
+        (Some(c), _) => __nvf_fast_log_info!("pipboy map: {map} shows the custom marker at ({:.0}, {:.0})", c.pos[0], c.pos[1]),
+        (None, false) => __nvf_fast_log_info!("pipboy map: {map} shows no custom marker"),
         (None, true) => {}
     }
 }
@@ -4434,7 +4434,7 @@ pub(crate) fn refresh_quest_targets(time: Res<Time<Real>>, state: Option<ResMut<
     st.extra_checked = extra;
     if quest != st.target_quest {
         st.target_quest = quest;
-        info!("quest targets: evaluating {} ({} target(s))", quest.map_or("no quest".into(), |q| rt.game.data.name(q)), checks.len());
+        __nvf_fast_log_info!("quest targets: evaluating {} ({} target(s))", quest.map_or("no quest".into(), |q| rt.game.data.name(q)), checks.len());
     }
     let key = |c: &fnv_game::quest_targets::TargetCheck| (c.quest, c.objective, c.index);
     for c in &checks {
@@ -4443,7 +4443,7 @@ pub(crate) fn refresh_quest_targets(time: Res<Time<Real>>, state: Option<ResMut<
             let d = rt.game.data;
             let name = rt.game.world.placed.get(c.target).and_then(|p| p.edid.clone()).unwrap_or_else(|| d.name(c.target));
             let what = if c.shown { "marked" } else { "not marked (its conditions fail)" };
-            info!("quest targets: {} objective {} target {} {name} {what}", d.name(c.quest), c.objective, c.target);
+            __nvf_fast_log_info!("quest targets: {} objective {} target {} {name} {what}", d.name(c.quest), c.objective, c.target);
         }
     }
     st.target_checks = checks;
@@ -4618,7 +4618,7 @@ fn targets_of(st: &mut DataState, game: &Game, q: u32) -> Vec<Target> {
                 None if here == Some(there) => "itself".to_string(),
                 None => "nowhere (no way from here)".to_string(),
             };
-            info!("quest targets: {r} in cell {cell} marked on the world map {world_map}; on the local map {local}");
+            __nvf_fast_log_info!("quest targets: {r} in cell {cell} marked on the world map {world_map}; on the local map {local}");
         }
     }
     out
@@ -4808,7 +4808,7 @@ pub fn popup_over_tiles(
     st.popup_hold.rebuilt();
     let mut c = Ctx::new(&mut tools.kit, tools.data.as_deref(), &mut tools.images, tools.formats.as_deref(), &tools.glyphs);
     c.kit.screen = pip.frame != super::Frame::Device;
-    info!("pipboy data: question box over the tiles ({} answers)", q.buttons.len());
+    __nvf_fast_log_info!("pipboy data: question box over the tiles ({} answers)", q.buttons.len());
     let root = Node { overflow: Overflow::clip(), ..at(0.0, 0.0, super::CANVAS.x, super::CANVAS.y) };
     commands
         .spawn((PopupOverTiles, root, UiTargetCamera(screen.camera), GlobalZIndex(crate::tiles::draw::PIPBOY_TILES_Z + 1), Pickable::IGNORE, Name::new("Question box over the page")))
@@ -5229,7 +5229,7 @@ pub fn trace_over_tiles(mut commands: Commands, screen: Option<Res<PipBoyScreen>
     *drawn = None;
     let (Some(w), Some(screen)) = (want, screen) else { return };
     *drawn = Some(w);
-    info!("pipboy data: waveform trace over the tiles at ({:.0}, {:.0}) {:.0} x {:.0}", w.rect.min.x, w.rect.min.y, w.rect.width(), w.rect.height());
+    __nvf_fast_log_info!("pipboy data: waveform trace over the tiles at ({:.0}, {:.0}) {:.0} x {:.0}", w.rect.min.x, w.rect.min.y, w.rect.width(), w.rect.height());
     let root = Node { overflow: Overflow::clip(), ..at(0.0, 0.0, super::CANVAS.x, super::CANVAS.y) };
     let window = Node { overflow: Overflow::clip(), ..at(w.rect.min.x, w.rect.min.y, w.rect.width(), w.rect.height()) };
     commands

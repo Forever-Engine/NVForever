@@ -201,7 +201,7 @@ fn draw(
         }
         let Some(data) = data.as_deref() else { return };
         let Some((image, texels)) = texture(TEXTURE, data, &mut images, bc_supported(formats.as_deref())) else {
-            warn!("hud: no grenade indicator: {TEXTURE} not read");
+            __nvf_fast_log_warn!("hud: no grenade indicator: {TEXTURE} not read");
             *read = Some(Read::Missing);
             return;
         };
@@ -212,14 +212,14 @@ fn draw(
         for i in 0..MOST_SHOWN {
             spawn_mark(&mut commands, i, image.clone(), rect, shown);
         }
-        info!("hud: grenade indicator read: {:.0} x {:.0} texels", texels.x, texels.y);
+        __nvf_fast_log_info!("hud: grenade indicator read: {:.0} x {:.0} texels", texels.x, texels.y);
         *read = Some(Read::Pool);
         return;
     }
     let Some(Read::Pool) = read.as_ref() else { return };
     let shown = turn_marks(marks.iter_mut().map(|(_, m, t, v)| (m, t, v)), &places, cameras.single().ok());
     if shown != *last {
-        info!("hud: grenade indicator: {shown} shown");
+        __nvf_fast_log_info!("hud: grenade indicator: {shown} shown");
         *last = shown;
     }
 }

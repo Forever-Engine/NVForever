@@ -61,7 +61,7 @@ pub(super) fn identity() -> Identity {
     let id = Identity::generate();
     if let Some(f) = &file {
         if let Err(e) = std::fs::create_dir_all(f.parent().unwrap_or(f)).and_then(|()| std::fs::write(f, format!("{}\n", id.to_text()))) {
-            warn!("co-op: cannot keep this game's key in {}: {e} (a new one each run)", f.display());
+            __nvf_fast_log_warn!("co-op: cannot keep this game's key in {}: {e} (a new one each run)", f.display());
         }
     }
     id
@@ -87,10 +87,10 @@ static LOAD_ORDER: std::sync::OnceLock<(String, Vec<String>, String)> = std::syn
 pub fn set_load_order(plugins: &[super::edition::LoadOrderEntry]) {
     let c = super::edition::compared(plugins);
     for f in &c.left_out {
-        info!("co-op: {f} is a store edition's own file with no records: left out of the load-order check (edition {})", c.edition);
+        __nvf_fast_log_info!("co-op: {f} is a store edition's own file with no records: left out of the load-order check (edition {})", c.edition);
     }
     for f in &c.kept {
-        info!("co-op: {f} is a store edition's own file, but plugins load after it (their form IDs follow its slot): kept in the load-order check");
+        __nvf_fast_log_info!("co-op: {f} is a store edition's own file, but plugins load after it (their form IDs follow its slot): kept in the load-order check");
     }
     let _ = LOAD_ORDER.set((load_order_hash(&c.plugins), c.plugins, c.edition));
 }
@@ -182,7 +182,7 @@ pub(super) fn hand_over(coop: &mut Coop) {
     if coop.link.is_none() {
         return;
     }
-    info!("co-op: a load restarts the game: the lobby goes with it (port {})", coop.port);
+    __nvf_fast_log_info!("co-op: a load restarts the game: the lobby goes with it (port {})", coop.port);
     for (k, v) in lobby_env(coop) {
         match v {
             Some(v) => std::env::set_var(k, v),
@@ -197,7 +197,7 @@ pub(super) fn hand_over(coop: &mut Coop) {
 /// without a goodbye; the lobby is this run's no longer.
 pub(super) fn let_go(coop: &mut Coop) {
     if let Some(link) = coop.link.take() {
-        info!("co-op: the guests are told the host is loading a save");
+        __nvf_fast_log_info!("co-op: the guests are told the host is loading a save");
         link.hand_over();
     }
     coop.control = None;
@@ -242,15 +242,15 @@ pub(super) fn host_link(port: u16, name: &str, o: &HostOptions, place: &str, fri
         match again {
             Some((code, secret)) => {
                 stack.go_online_again(&service, code, secret);
-                info!("co-op: the online lobby {code} again, through {service}");
+                __nvf_fast_log_info!("co-op: the online lobby {code} again, through {service}");
             }
             None => {
                 stack.go_online(&service, host_info(name, o, place, friendly_fire));
-                info!("co-op: asking {service} for an online code");
+                __nvf_fast_log_info!("co-op: asking {service} for an online code");
             }
         }
     }
-    info!("co-op: hosting on UDP port {port} (encrypted; this game's key {})", stack.identity().fingerprint());
+    __nvf_fast_log_info!("co-op: hosting on UDP port {port} (encrypted; this game's key {})", stack.identity().fingerprint());
     let admission = stack.admission();
     let mut session = Session::host_on(Box::new(stack), Box::new(admission));
     session.set_password(&o.password);
@@ -270,7 +270,7 @@ pub(super) fn network_side(service: &str, port: u16, name: &str, o: &HostOptions
     let socks = Sockets::host(port, Scope::All).map_err(|e| trf("Cannot open UDP port {port} on this PC ({e}): is another game using it?", &[("port", &port), ("e", &e)]).to_string())?;
     let (mut stack, control) = Stack::host(socks, identity(), None);
     stack.go_online(service, host_info(name, o, place, friendly_fire));
-    info!("co-op: asking {service} for an online code (split screen's lobby, UDP port {port}, encrypted; this game's key {})", stack.identity().fingerprint());
+    __nvf_fast_log_info!("co-op: asking {service} for an online code (split screen's lobby, UDP port {port}, encrypted; this game's key {})", stack.identity().fingerprint());
     let admission = stack.admission();
     Ok((Box::new(stack), Box::new(admission), control))
 }
@@ -294,7 +294,7 @@ pub(super) fn guest_link(at: &str, name: &str, password: &str) -> Result<(Link, 
         let fp = me.fingerprint();
         let (stack, control) = Stack::join_online(&service, code, name, nvf_coop::online::GuestProfile { load_order_hash: &load_order(), plugins: &my_plugins, edition: &edition() }, password, me)
             .map_err(|e| Box::new(JoinError::unreachable(trf("Cannot open a connection: {e}", &[("e", &e)]).to_string(), None)))?;
-        info!("co-op: joining online code {at} through {service} as {name} (encrypted; this game's key {fp})");
+        __nvf_fast_log_info!("co-op: joining online code {at} through {service} as {name} (encrypted; this game's key {fp})");
         let admission = stack.admission();
         let mut s = Session::join_on(Box::new(stack), Box::new(admission), &[stack::ONLINE_HOST], 0, name, token);
         s.set_password(password);
@@ -318,7 +318,7 @@ pub(super) fn guest_link(at: &str, name: &str, password: &str) -> Result<(Link, 
         .map_err(|e| Box::new(JoinError::unreachable(trf("Cannot open a connection: {e}", &[("e", &e)]).to_string(), lan_port)))?;
     let me = identity();
     let token = stack::token_of(&me.public());
-    info!("co-op: joining {candidates:?} as {name} (encrypted; this game's key {})", me.fingerprint());
+    __nvf_fast_log_info!("co-op: joining {candidates:?} as {name} (encrypted; this game's key {})", me.fingerprint());
     let (stack, control) = Stack::guest(socks, me, key);
     let admission = stack.admission();
     let mut s = Session::join_on(Box::new(stack), Box::new(admission), &candidates, key, name, token);
@@ -352,7 +352,7 @@ pub(super) fn guest_link_again(r: &stack::Resume, name: &str) -> Result<(Link, C
     let socks = socks.or_else(|_| Sockets::guest(&to)).map_err(|e| e.to_string())?;
     let me = identity();
     let token = stack::token_of(&me.public());
-    info!(
+    __nvf_fast_log_info!(
         "co-op: going straight back to the host at {} as {name} (a load restarted the game; encrypted; this game's key {}; {})",
         r.host,
         me.fingerprint(),
@@ -408,7 +408,7 @@ fn keep_code(code: &str) {
     if let Some(f) = fnv_install::EngineHome::default_root().map(|h| h.join(CODE_FILE)) {
         if let Err(e) = std::fs::write(&f, format!("{code}
 ")) {
-            warn!("co-op: cannot write {}: {e}", f.display());
+            __nvf_fast_log_warn!("co-op: cannot write {}: {e}", f.display());
         }
     }
 }
@@ -419,12 +419,12 @@ pub(super) fn take_reach(coop: &mut Coop) {
     coop.reaching = None;
     let code = r.lobby.encode();
     let local = r.local.map_or_else(|| "none".into(), |ip| ip.to_string());
-    info!("co-op: lobby code {code} (host {}, this network {local}, port {}; open to the internet: {})", r.lobby.host, r.lobby.port, r.opened);
+    __nvf_fast_log_info!("co-op: lobby code {code} (host {}, this network {local}, port {}; open to the internet: {})", r.lobby.host, r.lobby.port, r.opened);
     if let Some(link) = &coop.link {
         link.set_lobby(r.lobby.key());
     }
     if let Some(n) = &r.note {
-        warn!("co-op: {n}");
+        __nvf_fast_log_warn!("co-op: {n}");
     }
     keep_code(&code);
     coop.code = Some(code);
@@ -436,7 +436,7 @@ pub(super) fn take_reach(coop: &mut Coop) {
 pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<String>) {
     match e {
         OnlineEvent::Code { code, secret } => {
-            info!("co-op: lobby code {code} (online: the matchmaking service introduces players; the game's traffic goes between the games)");
+            __nvf_fast_log_info!("co-op: lobby code {code} (online: the matchmaking service introduces players; the game's traffic goes between the games)");
             keep_code(&code);
             super::test_service::join_as_test_guest(&code, &coop.host_options.password, &load_order());
             coop.secret = Some(secret).filter(|s| !s.is_empty());
@@ -449,7 +449,7 @@ pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<Stri
         // screen). A failure after the code was given (the service lost) is logged only, as
         // the ordinary host lobby does: the online guests stay.
         OnlineEvent::Failed(why) if coop.local_only() => {
-            warn!("co-op: online code: {why}");
+            __nvf_fast_log_warn!("co-op: online code: {why}");
             if coop.online_pending {
                 let shown = trf("No online code: {why}", &[("why", &why)]).to_string();
                 notes.push(shown.clone());
@@ -457,9 +457,9 @@ pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<Stri
             }
         }
         OnlineEvent::Failed(why) if coop.is_host() => {
-            warn!("co-op: online code: {why}");
+            __nvf_fast_log_warn!("co-op: online code: {why}");
             if std::mem::take(&mut coop.online_pending) {
-                info!("co-op: no online code: a code of this PC's address instead");
+                __nvf_fast_log_info!("co-op: no online code: a code of this PC's address instead");
                 coop.reaching = Some(reach_out(coop.port));
             }
         }
@@ -475,39 +475,39 @@ pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<Stri
         }
         // In the host's game until now: the session ended, not a join that failed.
         OnlineEvent::Dropped(why) => {
-            info!("co-op: the session ended: {why}");
+            __nvf_fast_log_info!("co-op: the session ended: {why}");
             coop.link = None;
             coop.control = None;
             let shown = fnv_util::words::tr_str(&why).to_string();
             coop.joining = Joining::Failed(shown.clone());
             notes.push(shown);
         }
-        OnlineEvent::HostAt(at) => info!("co-op: the host is at {at}: saying hello there"),
-        OnlineEvent::HostVia(at) => info!("co-op: the host is reached through another player at {at} (relayed)"),
-        OnlineEvent::RelayFor(peer) => info!("co-op: relaying for guest {peer}, who cannot reach the host"),
-        OnlineEvent::RelayAt { peer, addr } => info!("co-op: guest {peer}, relayed, is at {addr}"),
-        OnlineEvent::RelayEnd(peer) => info!("co-op: no longer relaying for guest {peer}"),
+        OnlineEvent::HostAt(at) => __nvf_fast_log_info!("co-op: the host is at {at}: saying hello there"),
+        OnlineEvent::HostVia(at) => __nvf_fast_log_info!("co-op: the host is reached through another player at {at} (relayed)"),
+        OnlineEvent::RelayFor(peer) => __nvf_fast_log_info!("co-op: relaying for guest {peer}, who cannot reach the host"),
+        OnlineEvent::RelayAt { peer, addr } => __nvf_fast_log_info!("co-op: guest {peer}, relayed, is at {addr}"),
+        OnlineEvent::RelayEnd(peer) => __nvf_fast_log_info!("co-op: no longer relaying for guest {peer}"),
         OnlineEvent::JoinAsk { peer, name } => {
-            info!("co-op: {name} asks to join (guest {peer}): the host decides in the Co-op Lobby");
+            __nvf_fast_log_info!("co-op: {name} asks to join (guest {peer}): the host decides in the Co-op Lobby");
             notes.push(trf("{name} wants to join: open the Co-op Lobby to let them in", &[("name", &name)]).to_string());
             coop.asking.retain(|(p, _)| *p != peer);
             coop.asking.push((peer, name));
         }
         OnlineEvent::JoinAskOver(peer) => coop.asking.retain(|(p, _)| *p != peer),
         OnlineEvent::AwaitingHost => {
-            info!("co-op: waiting for the host to let this game in");
+            __nvf_fast_log_info!("co-op: waiting for the host to let this game in");
             coop.awaiting_host = true;
             coop.finding_since = None;
         }
         OnlineEvent::LetIn => {
-            info!("co-op: the host let this game in");
+            __nvf_fast_log_info!("co-op: the host let this game in");
             coop.awaiting_host = false;
             coop.finding_since = None;
         }
-        OnlineEvent::HostedOpen { relay, side, .. } => info!("co-op: a session on the hosted relay {relay} ({side:?} side)"),
-        OnlineEvent::Note(n) => info!("co-op: online: {n}"),
+        OnlineEvent::HostedOpen { relay, side, .. } => __nvf_fast_log_info!("co-op: a session on the hosted relay {relay} ({side:?} side)"),
+        OnlineEvent::Note(n) => __nvf_fast_log_info!("co-op: online: {n}"),
         OnlineEvent::OtherEdition { name, mine, theirs } => {
-            info!("co-op: another store edition: {} {theirs:?}, this game {mine:?} (joining goes on)", name.as_deref().unwrap_or("the host"));
+            __nvf_fast_log_info!("co-op: another store edition: {} {theirs:?}, this game {mine:?} (joining goes on)", name.as_deref().unwrap_or("the host"));
             notes.push(super::edition::notice(name.as_deref(), &mine, &theirs));
         }
     }

@@ -141,13 +141,13 @@ fn patch_pbr_functions(
     let Some(shader) = shaders.get(&state.handle) else { return };
     state.patched = true;
     let bevy::shader::Source::Wesl(source) = &shader.source else {
-        warn!("{PBR_FUNCTIONS}: not WESL; physical aerial perspective LUT disabled");
+        __nvf_fast_log_warn!("{PBR_FUNCTIONS}: not WESL; physical aerial perspective LUT disabled");
         PATCH_STATE.store(PATCH_FAILED, Ordering::Relaxed);
         return;
     };
     let source = crate::lights::unix_lines(source);
     let Some(patched) = aerial_lut_patched(&source) else {
-        warn!("{PBR_FUNCTIONS}: aerial anchor not found; physical aerial perspective LUT disabled");
+        __nvf_fast_log_warn!("{PBR_FUNCTIONS}: aerial anchor not found; physical aerial perspective LUT disabled");
         PATCH_STATE.store(PATCH_FAILED, Ordering::Relaxed);
         return;
     };
@@ -242,7 +242,7 @@ pub(crate) fn update_physical_aerial(
     // Once when first written, then on a real change at most every 2 s of wall time, and the
     // settled air once it has held still (medium.rs `AirLog::note`).
     if let Some(line) = log.note(&air, real.elapsed_secs_f64()) {
-        info!("{line}");
+        __nvf_fast_log_info!("{line}");
     }
 
     out.active = true;

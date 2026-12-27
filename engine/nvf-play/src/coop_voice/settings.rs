@@ -37,13 +37,13 @@ fn take_device(w: &mut World, name: &str) -> bool {
     // The first listed is the system's default: kept as "the default", so a new default
     // follows.
     chat.device = if i == 0 { String::new() } else { name.to_string() };
-    info!("co-op voice: input device {}", if i == 0 { "the default".to_string() } else { name.to_string() });
+    __nvf_fast_log_info!("co-op voice: input device {}", if i == 0 { "the default".to_string() } else { name.to_string() });
     true
 }
 
 fn take_mode(w: &mut World, name: &str) -> bool {
     let Some(m) = TalkMode::ALL.iter().find(|m| m.name() == name) else { return false };
-    info!("co-op voice: talk mode {}", m.name());
+    __nvf_fast_log_info!("co-op voice: talk mode {}", m.name());
     w.resource_mut::<VoiceChat>().mode = *m;
     true
 }
@@ -80,7 +80,7 @@ pub fn register(app: &mut App) {
             switches: "",
             get: |w| w.resource::<VoiceChat>().enabled,
             set: |w, on| {
-                info!("co-op voice: {}", if on { "on" } else { "off" });
+                __nvf_fast_log_info!("co-op voice: {}", if on { "on" } else { "off" });
                 w.resource_mut::<VoiceChat>().enabled = on;
                 if on {
                     w.resource_mut::<VoiceChat>().devices = super::capture::input_devices();

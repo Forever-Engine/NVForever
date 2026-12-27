@@ -207,7 +207,7 @@ pub(crate) const SKY_STRENGTH: f32 = 0.6;
 pub(crate) fn sky_strength() -> f32 {
     let Some(text) = crate::dev_aids::var(SKY_STRENGTH_AID) else { return SKY_STRENGTH };
     strength_of(&text).unwrap_or_else(|| {
-        warn!("{SKY_STRENGTH_AID}={text:?} is no number; using {SKY_STRENGTH}");
+        __nvf_fast_log_warn!("{SKY_STRENGTH_AID}={text:?} is no number; using {SKY_STRENGTH}");
         SKY_STRENGTH
     })
 }
@@ -227,7 +227,7 @@ pub(crate) fn sun_gain() -> f32 {
     *GAIN.get_or_init(|| {
         let Some(text) = crate::dev_aids::var(SUN_GAIN_AID) else { return SUN_GAIN };
         text.trim().parse::<f32>().ok().filter(|g| g.is_finite()).map(|g| g.clamp(0.0, MOST_SUN_GAIN)).unwrap_or_else(|| {
-            warn!("{SUN_GAIN_AID}={text:?} is no number; using {SUN_GAIN}");
+            __nvf_fast_log_warn!("{SUN_GAIN_AID}={text:?} is no number; using {SUN_GAIN}");
             SUN_GAIN
         })
     })
@@ -588,7 +588,7 @@ fn physical_look() -> Vec4 {
     *LOOK.get_or_init(|| {
         let p = crate::rt_settings::physical();
         if light_source() == nvf_rtgi::Source::Physical {
-            info!("{}", crate::rt_settings::physical_line(p));
+            __nvf_fast_log_info!("{}", crate::rt_settings::physical_line(p));
         }
         Vec4::new(p.floor, p.gain, 0.0, 0.0)
     })
@@ -705,13 +705,13 @@ fn report(mut exit: MessageReader<AppExit>, counts: Res<RtgiCounts>) {
         return;
     }
     let [allocations, uploads, binds, dispatches] = counts.all();
-    info!(
+    __nvf_fast_log_info!(
         "rtgi: {allocations} allocations, {uploads} uploads, {binds} binds, {dispatches} dispatches; view bind groups {}, with RTGI entries {}",
         NVF_VIEW_BIND_GROUPS.load(Ordering::Relaxed),
         NVF_RTGI_VIEW_BIND_GROUPS.load(Ordering::Relaxed)
     );
     // The RT effects' bindings (rt_shadows.rs), on a line of their own: none without their aid.
-    info!("rt effects: view bind groups with RT entries {}", NVF_RT_EFFECTS_VIEW_BIND_GROUPS.load(Ordering::Relaxed));
+    __nvf_fast_log_info!("rt effects: view bind groups with RT entries {}", NVF_RT_EFFECTS_VIEW_BIND_GROUPS.load(Ordering::Relaxed));
 }
 
 #[cfg(test)]

@@ -663,10 +663,10 @@ fn freeze_picture(
             "--menu-pause original"
         };
         if stop {
-            info!("menu pause: the picture stands still ({why})");
+            __nvf_fast_log_info!("menu pause: the picture stands still ({why})");
             clock.pause();
         } else {
-            info!("menu pause: the picture runs again");
+            __nvf_fast_log_info!("menu pause: the picture runs again");
             clock.unpause();
         }
     }
@@ -949,7 +949,7 @@ impl LoadList {
         self.pending_thumb = None;
         self.thumb_cache.clear();
         let names: Vec<String> = self.saves.iter().take(8).map(|(p, h)| format!("{:?} ({})", stem(p), save_words::kind_logged(h.kind))).collect();
-        info!("pause menu: load page: {} save(s), newest first: {}", self.saves.len(), names.join(", "));
+        __nvf_fast_log_info!("pause menu: load page: {} save(s), newest first: {}", self.saves.len(), names.join(", "));
     }
 
     /// List existing manual saves (newest first) for the save page, excluding rolling slots
@@ -968,20 +968,20 @@ impl LoadList {
         self.pending_thumb = None;
         self.thumb_cache.clear();
         let names: Vec<String> = self.saves.iter().take(8).map(|(p, _)| format!("{:?}", stem(p))).collect();
-        info!("pause menu: save page: {} manual save(s), newest first: {}", self.saves.len(), names.join(", "));
+        __nvf_fast_log_info!("pause menu: save page: {} manual save(s), newest first: {}", self.saves.len(), names.join(", "));
     }
 
     fn finish_thumb(&mut self, i: usize, path: &Path, decoded: Option<(u32, u32, Vec<u8>)>, images: &mut Assets<Image>) {
         let handle = decoded.and_then(|(w, h, rgba)| {
-            info!("pause menu: load page row {i} {:?}: thumbnail {w}x{h}", stem(path));
+            __nvf_fast_log_info!("pause menu: load page row {i} {:?}: thumbnail {w}x{h}", stem(path));
             // A broken save's picture is left out rather than handed to the GPU.
             let format = bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb;
-            let mut img = nvf_assets::texture::checked_image(w, h, 1, format, rgba).map_err(|e| warn!("pause menu: load page row {i}: thumbnail: {e}")).ok()?;
+            let mut img = nvf_assets::texture::checked_image(w, h, 1, format, rgba).map_err(|e| __nvf_fast_log_warn!("pause menu: load page row {i}: thumbnail: {e}")).ok()?;
             img.asset_usage = bevy::asset::RenderAssetUsages::default();
             Some(images.add(img))
         });
         if handle.is_none() {
-            info!("pause menu: load page row {i} {:?}: no thumbnail", stem(path));
+            __nvf_fast_log_info!("pause menu: load page row {i} {:?}: no thumbnail", stem(path));
         }
         self.thumb_cache.insert(path.to_path_buf(), handle.clone());
         self.thumb = Some((i, handle));
@@ -1599,7 +1599,7 @@ impl PauseLook {
                 tick: pic(TICK_TEXTURE, &mut images),
                 shapes: Some(crate::menu_shapes::Shapes::make(&mut images)),
             };
-            info!("pause menu: the original's look (band {}, pause screen {})", look.band.is_some(), look.screen.is_some());
+            __nvf_fast_log_info!("pause menu: the original's look (band {}, pause screen {})", look.band.is_some(), look.screen.is_some());
             look
         })
     }
@@ -1793,7 +1793,7 @@ fn menu_faces(world: &mut World, faces: Faces) -> Faces {
     world.resource_scope(|world, mut menu_font: Mut<MenuFont>| {
         let out = menu_font.faces(&faces, world.get_resource_mut::<Assets<bevy::text::Font>>().as_deref_mut());
         if let (Some(e), Some(t), Some(s)) = (&out.entry.vector, &out.title.vector, &out.small.vector) {
-            info!("pause menu: letters Roboto Condensed at {:.1} (titles weight {}) and {:.1} units, glow (Menu Font Sharp)", e.em, t.weight, s.em);
+            __nvf_fast_log_info!("pause menu: letters Roboto Condensed at {:.1} (titles weight {}) and {:.1} units, glow (Menu Font Sharp)", e.em, t.weight, s.em);
         }
         out
     })
@@ -1956,9 +1956,9 @@ impl PauseView {
         let lines = window_lines_at(row_step(self.advanced())) * cols;
         if lines != self.lines {
             if cols > 1 {
-                info!("pause menu: settings window of {} lines in {cols} columns", lines / cols);
+                __nvf_fast_log_info!("pause menu: settings window of {} lines in {cols} columns", lines / cols);
             } else {
-                info!("pause menu: settings window of {lines} lines");
+                __nvf_fast_log_info!("pause menu: settings window of {lines} lines");
             }
             self.lines = lines;
             // A drag of the scroll bar's marker was for the window before.
@@ -2361,7 +2361,7 @@ impl Plugin for PausePlugin {
     fn build(&self, app: &mut App) {
         let mut aid = match std::env::var("NVF_PLAY_TEST_PAUSE") {
             Ok(v) => parse_pause_aid(&v).unwrap_or_else(|e| {
-                warn!("NVF_PLAY_TEST_PAUSE: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_PAUSE: {e}");
                 PauseAid::default()
             }),
             Err(_) => PauseAid::default(),
@@ -2369,13 +2369,13 @@ impl Plugin for PausePlugin {
         if let Ok(v) = std::env::var("NVF_PLAY_TEST_SETTINGS") {
             match parse_settings_aid(&v) {
                 Ok(s) => aid.switches = s,
-                Err(e) => warn!("NVF_PLAY_TEST_SETTINGS: {e}"),
+                Err(e) => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {e}"),
             }
         }
         if let Ok(v) = std::env::var("NVF_PLAY_TEST_PAUSE_MENU") {
             match parse_settings_aid(&v) {
                 Ok(s) => aid.actions = s,
-                Err(e) => warn!("NVF_PLAY_TEST_PAUSE_MENU: {e}"),
+                Err(e) => __nvf_fast_log_warn!("NVF_PLAY_TEST_PAUSE_MENU: {e}"),
             }
         }
         add_choice_list(
@@ -4201,9 +4201,9 @@ fn queue_manual_save(menu: &mut SaveMenu, name: String, overwrite: bool) {
         return;
     }
     if overwrite {
-        info!("pause menu: overwriting save {name:?}");
+        __nvf_fast_log_info!("pause menu: overwriting save {name:?}");
     } else {
-        info!("pause menu: saving as {name:?}");
+        __nvf_fast_log_info!("pause menu: saving as {name:?}");
     }
     match menu.cfg.path_of(&name) {
         Ok(path) => {
@@ -4263,7 +4263,7 @@ fn open(
         return;
     }
     if let Some(mode) = by_script {
-        info!("pause menu: opened by ShowPauseMenu {mode}");
+        __nvf_fast_log_info!("pause menu: opened by ShowPauseMenu {mode}");
         request.0 = match mode {
             1 => Some(Page::Load { selected: 0 }),
             2 => Some(Page::Save { selected: 0 }),
@@ -4287,18 +4287,18 @@ fn open(
         return;
     }
     if by_aid {
-        info!("test aid NVF_PLAY_TEST_PAUSE: Esc");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_PAUSE: Esc");
     }
-    info!("pause menu: open");
+    __nvf_fast_log_info!("pause menu: open");
     let talking = state.as_ref().is_some_and(|s| *s.get() == PlayState::Dialogue);
     let over_now = under.over(talking);
     if let Some(mut over) = over {
         over.set_if_neq(over_now);
     }
     match (over_now, under.pip.as_deref(), over_now.item_menu()) {
-        (OverMenu::Full, Some(pip), _) => info!("pause menu: open over the Pip-Boy (full), {}", pipboy_at(pip)),
-        (OverMenu::Live, Some(pip), _) => info!("pause menu: open over the Pip-Boy (live), {}", pipboy_at(pip)),
-        (_, _, Some(name)) => info!("pause menu: open over the {name} menu, {}", under.active.as_ref().and_then(|a| a.0.as_ref()).map(|m| m.at()).unwrap_or_default()),
+        (OverMenu::Full, Some(pip), _) => __nvf_fast_log_info!("pause menu: open over the Pip-Boy (full), {}", pipboy_at(pip)),
+        (OverMenu::Live, Some(pip), _) => __nvf_fast_log_info!("pause menu: open over the Pip-Boy (live), {}", pipboy_at(pip)),
+        (_, _, Some(name)) => __nvf_fast_log_info!("pause menu: open over the {name} menu, {}", under.active.as_ref().and_then(|a| a.0.as_ref()).map(|m| m.at()).unwrap_or_default()),
         _ => {}
     }
     paused.0 = true;
@@ -4489,7 +4489,7 @@ fn open_typed_value(view: &mut PauseView, settings: &Settings, id: RowId, aim_pi
     if !takes_typed_value(view, settings, id, aim_pixel_velocity) {
         return false;
     }
-    info!("pause menu: typing a value for {}", id.name(settings.list()));
+    __nvf_fast_log_info!("pause menu: typing a value for {}", id.name(settings.list()));
     view.typed = Some(TypedValue { row: id, text: String::new() });
     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Focus });
     true
@@ -4532,11 +4532,11 @@ fn typed_value_input(view: &mut PauseView, typed: &[SearchKey], enter: bool, esc
             None
         }
         Some(false) => {
-            info!("pause menu: typed value left");
+            __nvf_fast_log_info!("pause menu: typed value left");
             None
         }
         Some(true) if entry.text.trim().is_empty() => {
-            info!("pause menu: typed value left (nothing typed)");
+            __nvf_fast_log_info!("pause menu: typed value left (nothing typed)");
             None
         }
         Some(true) => Some((entry.row, entry.text)),
@@ -4557,14 +4557,14 @@ fn typed_sensitivity(text: &str) -> Option<f32> {
 /// a text the row cannot read changes nothing and the log says so.
 fn take_typed_value((row, text): (RowId, String), settings: &Settings, aim_pixel_velocity: bool, commands: &mut Commands, sounds: &mut MessageWriter<crate::ui_sounds::UiSound>) {
     use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
-    let refused = |key: &str| info!("pause menu: typed value \"{text}\" not taken by {key}: not a value it shows");
+    let refused = |key: &str| __nvf_fast_log_info!("pause menu: typed value \"{text}\" not taken by {key}: not a value it shows");
     match row {
         RowId::Setting(i) => {
             let Some(s) = settings.list().get(i).copied() else { return };
             let Some(slider) = s.slider else { return };
             match crate::settings::typed_slider(&slider, &text, on_page) {
                 Some(v) => {
-                    info!("pause menu: typed value \"{text}\" for {}: {}", s.key, slider.text(v));
+                    __nvf_fast_log_info!("pause menu: typed value \"{text}\" for {}: {}", s.key, slider.text(v));
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Flipped });
                     commands.queue(move |world: &mut World| {
                         crate::settings::set_slider(world, i, v);
@@ -4574,11 +4574,11 @@ fn take_typed_value((row, text): (RowId, String), settings: &Settings, aim_pixel
             }
         }
         RowId::Control(ControlRow::AimSensitivity(_)) if aim_pixel_velocity => {
-            info!("pause menu: typed value \"{text}\" not taken: Aim Sensitivity is greyed (Pixel Velocity Match)");
+            __nvf_fast_log_info!("pause menu: typed value \"{text}\" not taken: Aim Sensitivity is greyed (Pixel Velocity Match)");
         }
         RowId::Control(c @ (ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_))) => {
             let Some(m) = typed_sensitivity(&text) else { return refused(&c.name()) };
-            info!("pause menu: typed value \"{text}\" for {}: {}", c.name(), crate::bindings::sensitivity_text(m));
+            __nvf_fast_log_info!("pause menu: typed value \"{text}\" for {}: {}", c.name(), crate::bindings::sensitivity_text(m));
             sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Flipped });
             commands.queue(move |world: &mut World| match c {
                 ControlRow::Vertical(_) => crate::bindings::set_vertical(world, m),
@@ -4641,7 +4641,7 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
             (ControlRow::Binding(k, _), Activate) => {
                 listening.0 = Some((k, controls.device));
                 let what = if controls.device == crate::bindings::InputDevice::Controller { "controller button" } else { "key" };
-                info!("controls: {} waits for its new {what}", crate::bindings::Bindings::name(k));
+                __nvf_fast_log_info!("controls: {} waits for its new {what}", crate::bindings::Bindings::name(k));
             }
             (ControlRow::Binding(k, _), Clear) => {
                 commands.queue(move |world: &mut World| crate::bindings::clear_binding(world, k));
@@ -4705,7 +4705,7 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
             };
             let changed = if crumb { view.folding.put_crumb(&p, open) } else { view.folding.put(&p, open) };
             if changed {
-                info!("pause menu: category {} {}", p.path(), if open { "opened" } else { "closed" });
+                __nvf_fast_log_info!("pause menu: category {} {}", p.path(), if open { "opened" } else { "closed" });
                 sounds.write(flipped);
             }
         }
@@ -4787,7 +4787,7 @@ fn defaults(view: &PauseView, layout: &ResolvedLayout, list: &[Setting], command
         }
         sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Flipped });
     } else if let Some(d) = view.defaults.clone() {
-        info!("pause menu: settings back to their defaults");
+        __nvf_fast_log_info!("pause menu: settings back to their defaults");
         // Twice over, so a row its parent held greyed (`settings_layout::NEEDS`) goes back
         // once the parent has.
         commands.queue(move |world: &mut World| {
@@ -4809,7 +4809,7 @@ fn defaults(view: &PauseView, layout: &ResolvedLayout, list: &[Setting], command
 /// is and stays listed.
 fn changed_defaults(view: &PauseView, list: &[Setting], commands: &mut Commands) {
     let ids = view.found.changed.clone();
-    info!("pause menu: changed defaults; keys {}", ids.iter().map(|id| id.name(list)).collect::<Vec<_>>().join(","));
+    __nvf_fast_log_info!("pause menu: changed defaults; keys {}", ids.iter().map(|id| id.name(list)).collect::<Vec<_>>().join(","));
     let d = view.defaults.clone().unwrap_or_default();
     let rows: Vec<usize> = ids
         .iter()
@@ -4842,7 +4842,7 @@ fn changed_defaults(view: &PauseView, list: &[Setting], commands: &mut Commands)
 fn focus_search(view: &mut PauseView) {
     if view.focus != SettingsFocus::SearchText {
         view.focus = SettingsFocus::SearchText;
-        info!("pause menu: the keys in the search box");
+        __nvf_fast_log_info!("pause menu: the keys in the search box");
     }
 }
 
@@ -4861,7 +4861,7 @@ fn open_search(view: &mut PauseView, selected: Option<RowId>) {
     if view.search.from.is_none() {
         view.search = SearchState { from: Some((view.scope, selected, view.scroll)), ..default() };
         view.scroll = 0;
-        info!("pause menu: search open");
+        __nvf_fast_log_info!("pause menu: search open");
     }
     view.scope = SettingsScope::Search;
     view.focus = SettingsFocus::SearchText;
@@ -4924,8 +4924,8 @@ impl SettingsTabStore {
         self.tab = Some(t.to_string());
         let Some(path) = self.path.clone() else { return };
         match write_ui(&path, TAB_KEY, t) {
-            Ok(()) => info!("settings page: [{TAB_SECTION}] {TAB_KEY}={t} kept in {}", path.display()),
-            Err(e) => warn!("settings page: [{TAB_SECTION}] {TAB_KEY} not kept: {e}"),
+            Ok(()) => __nvf_fast_log_info!("settings page: [{TAB_SECTION}] {TAB_KEY}={t} kept in {}", path.display()),
+            Err(e) => __nvf_fast_log_warn!("settings page: [{TAB_SECTION}] {TAB_KEY} not kept: {e}"),
         }
     }
 
@@ -4939,8 +4939,8 @@ impl SettingsTabStore {
         let Some(path) = self.path.clone() else { return };
         for (key, value) in [(FOLDING_KEY, &now.0), (GROUP_KEY, &now.1)] {
             match write_ui(&path, key, value) {
-                Ok(()) => info!("settings page: [{TAB_SECTION}] {key}={value} kept in {}", path.display()),
-                Err(e) => warn!("settings page: [{TAB_SECTION}] {key} not kept: {e}"),
+                Ok(()) => __nvf_fast_log_info!("settings page: [{TAB_SECTION}] {key}={value} kept in {}", path.display()),
+                Err(e) => __nvf_fast_log_warn!("settings page: [{TAB_SECTION}] {key} not kept: {e}"),
             }
         }
     }
@@ -4967,11 +4967,11 @@ fn read_settings_tab(file: Option<Res<crate::settings::SettingsFile>>, mut store
     let get = |key: &str| text.as_deref().and_then(|t| fnv_install::ini_get(t, TAB_SECTION, key)).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let tab = get(TAB_KEY);
     if let Some(t) = &tab {
-        info!("settings page: [{TAB_SECTION}] {TAB_KEY}={t} read from {}", path.display());
+        __nvf_fast_log_info!("settings page: [{TAB_SECTION}] {TAB_KEY}={t} read from {}", path.display());
     }
     let (fold, group) = (get(FOLDING_KEY).unwrap_or_default(), get(GROUP_KEY).unwrap_or_default());
     if !fold.is_empty() || !group.is_empty() {
-        info!("settings page: [{TAB_SECTION}] {FOLDING_KEY}={fold}, {GROUP_KEY}={group} read from {}", path.display());
+        __nvf_fast_log_info!("settings page: [{TAB_SECTION}] {FOLDING_KEY}={fold}, {GROUP_KEY}={group} read from {}", path.display());
     }
     if let Some(mut view) = view {
         view.folding = Folding { set: Folding::from_ini(&fold), group: (!group.is_empty()).then_some(group.clone()), crumbs: std::mem::take(&mut view.folding.crumbs) };
@@ -5016,7 +5016,7 @@ fn back_from_search(view: &mut PauseView) -> Option<RowId> {
 fn close_search(view: &mut PauseView) -> Option<(SettingsScope, Option<RowId>, usize)> {
     let from = view.search.from.take();
     if from.is_some() {
-        info!("pause menu: search closed");
+        __nvf_fast_log_info!("pause menu: search closed");
     }
     view.search = SearchState::default();
     from
@@ -5222,9 +5222,9 @@ fn pointer_aid(
                 match (found, windows.single_mut()) {
                     (Some(p), Ok(mut w)) => {
                         w.set_physical_cursor_position(Some(p.as_dvec2()));
-                        info!("pause menu: the pointer on {name}");
+                        __nvf_fast_log_info!("pause menu: the pointer on {name}");
                     }
-                    _ => warn!("NVF_PLAY_TEST_PAUSE_MENU: \"point:{name}\": nothing drawn there"),
+                    _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_PAUSE_MENU: \"point:{name}\": nothing drawn there"),
                 }
             }
             PointerStep::Press => mouse.press(MouseButton::Left),
@@ -5235,13 +5235,13 @@ fn pointer_aid(
 
 /// `layout`: the tabs and every registered row's place, in the page's order.
 fn log_layout(list: &[Setting], layout: &ResolvedLayout) {
-    info!("settings layout: tabs {}", layout.tab_names().join(", "));
+    __nvf_fast_log_info!("settings layout: tabs {}", layout.tab_names().join(", "));
     for i in layout.ordered_settings() {
         if let (Some(s), Some(p)) = (list.get(i), layout.placement_of(i)) {
-            info!("settings layout: {} -> {}", s.key, p.path());
+            __nvf_fast_log_info!("settings layout: {} -> {}", s.key, p.path());
         }
     }
-    info!("settings layout: {} row(s) in {} tab(s), {} not in the table", list.len(), layout.tabs.len(), layout.unnamed());
+    __nvf_fast_log_info!("settings layout: {} row(s) in {} tab(s), {} not in the table", list.len(), layout.tabs.len(), layout.unnamed());
 }
 
 /// `inspect`: what the settings page lists and shows (module notes).
@@ -5255,16 +5255,16 @@ fn log_inspect(list: &[Setting], view: &PauseView, selected: Option<RowId>, entr
         SettingsFocus::SearchText => "search text".to_string(),
     };
     let chosen = selected.map_or_else(|| "none".to_string(), |id| id.name(list));
-    info!("pause menu: inspect: {}, keys on the {focus}, selected {chosen}, lines {}-{} of {}", view.scope.name(), drawn.start + usize::from(!drawn.is_empty()), drawn.end, entries.len());
-    info!("pause menu: inspect: window {lines} lines, {} drawn", drawn.len());
+    __nvf_fast_log_info!("pause menu: inspect: {}, keys on the {focus}, selected {chosen}, lines {}-{} of {}", view.scope.name(), drawn.start + usize::from(!drawn.is_empty()), drawn.end, entries.len());
+    __nvf_fast_log_info!("pause menu: inspect: window {lines} lines, {} drawn", drawn.len());
     let line = |e: &ViewEntry| match e {
         ViewEntry::Heading(p) | ViewEntry::Crumb(p) => format!("[{}]", p.path()),
         ViewEntry::Row(id) => id.name(list),
         ViewEntry::Gap => String::new(),
     };
-    info!("pause menu: inspect: shown {}", entries[drawn].iter().map(line).collect::<Vec<_>>().join(", "));
+    __nvf_fast_log_info!("pause menu: inspect: shown {}", entries[drawn].iter().map(line).collect::<Vec<_>>().join(", "));
     let rows: Vec<String> = entries.iter().filter(|e| matches!(e, ViewEntry::Row(_))).map(line).collect();
-    info!("pause menu: inspect: rows {}", rows.join(","));
+    __nvf_fast_log_info!("pause menu: inspect: rows {}", rows.join(","));
     // The words drawn: the rail's, the search's box (on every tab) and the headings'
     // (translated), or the empty list's.
     let mut words: Vec<String> = rail.iter().filter(|r| !matches!(r, RailItem::Defaults | RailItem::Back)).map(|r| rail_label(*r).to_string()).collect();
@@ -5277,9 +5277,9 @@ fn log_inspect(list: &[Setting], view: &PauseView, selected: Option<RowId>, entr
     if entries.is_empty() {
         words.push(tr(empty_words(view.scope)).to_string());
     }
-    info!("pause menu: inspect: words {}", words.join(" | "));
-    info!("pause menu: inspect: hovered {}", view.rail_hover.map_or("none", |r| r.name()));
-    info!("pause menu: inspect: back {}", back_label());
+    __nvf_fast_log_info!("pause menu: inspect: words {}", words.join(" | "));
+    __nvf_fast_log_info!("pause menu: inspect: hovered {}", view.rail_hover.map_or("none", |r| r.name()));
+    __nvf_fast_log_info!("pause menu: inspect: back {}", back_label());
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -5368,7 +5368,7 @@ fn choose(
     let entries = entries(mods, help_on, console_entry, coop_on);
     // The Mods page goes when its entry does (the mod's tiles were unloaded).
     if *page == Page::Mods && !mods {
-        info!("pause menu: no mod page any more, back to the column");
+        __nvf_fast_log_info!("pause menu: no mod page any more, back to the column");
         *page = Page::Main;
     }
     // The tab kept in the INI, among the tabs there are now.
@@ -5388,7 +5388,7 @@ fn choose(
             view.scroll = 0;
             view.overwrite_ask = None;
         }
-        info!("pause menu: {p:?} page for another menu");
+        __nvf_fast_log_info!("pause menu: {p:?} page for another menu");
         if matches!(p, Page::Settings { .. }) {
             enter_view(&page, &mut view);
         }
@@ -5407,7 +5407,7 @@ fn choose(
     let now = time.stage_secs().unwrap_or(f32::NEG_INFINITY);
     let by_aid = fire(&mut aid.resume, now);
     if by_aid {
-        info!("test aid NVF_PLAY_TEST_PAUSE: Esc (resume)");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_PAUSE: Esc (resume)");
         // As Esc back to the column and Continue there: a wait only holds on the bare
         // column (`finish_resume`), and the release would close the page anyway.
         *page = Page::Main;
@@ -5442,7 +5442,7 @@ fn choose(
     let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut aid.switches).into_iter().partition(|(t, _)| *t <= now);
     aid.switches = later;
     for (_, item) in due {
-        info!("test aid NVF_PLAY_TEST_SETTINGS: {item}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_SETTINGS: {item}");
         let control = |c: ControlRow| RowId::Control(c);
         if let Some(b) = item.strip_prefix("bind:") {
             // `bind:<control>=<key or button>`: as Enter on its row and that key.
@@ -5452,7 +5452,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::Binding(c, device)));
                     commands.queue(move |world: &mut World| crate::bindings::rebind(world, c, input));
                 }
-                None => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected bind:<control>=<key or mouse button name>"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected bind:<control>=<key or mouse button name>"),
             }
             continue;
         }
@@ -5465,7 +5465,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::Binding(c, device)));
                     commands.queue(move |world: &mut World| crate::bindings::rebind_pad_binding(world, c, p));
                 }
-                None => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected padbind:<control>=<controller binding> (A, Hold X, Double Y, LB + A)"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected padbind:<control>=<controller binding> (A, Hold X, Double Y, LB + A)"),
             }
             continue;
         }
@@ -5481,7 +5481,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(shown));
                     commands.queue(move |world: &mut World| crate::bindings::set_timing(world, row, s));
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected hold-time:, double-tap: or combo-window:<seconds>"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected hold-time:, double-tap: or combo-window:<seconds>"),
             }
             continue;
         }
@@ -5493,7 +5493,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::Rumble));
                     commands.queue(move |world: &mut World| crate::bindings::set_rumble(world, on));
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected rumble:1 or rumble:0"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected rumble:1 or rumble:0"),
             }
             continue;
         }
@@ -5505,7 +5505,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::Invert));
                     commands.queue(move |world: &mut World| crate::bindings::set_invert_y(world, on));
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected invert:1 or invert:0"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected invert:1 or invert:0"),
             }
             continue;
         }
@@ -5516,7 +5516,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::AutomaticInput));
                     commands.queue(move |world: &mut World| crate::bindings::set_automatic_input_switching(world, on));
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected automatic-input:0 or 1"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected automatic-input:0 or 1"),
             }
             continue;
         }
@@ -5529,7 +5529,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::Sensitivity(device)));
                     commands.queue(move |world: &mut World| crate::bindings::set_sensitivity(world, m));
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected sensitivity:<percent>"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected sensitivity:<percent>"),
             }
             continue;
         }
@@ -5542,7 +5542,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::Vertical(device)));
                     commands.queue(move |world: &mut World| crate::bindings::set_vertical(world, m));
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected vertical:<percent>"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected vertical:<percent>"),
             }
             continue;
         }
@@ -5553,7 +5553,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::AimPixelVelocity(device)));
                     commands.queue(move |world: &mut World| crate::bindings::set_aim_pixel_velocity(world, on));
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected aim-pixel-velocity:1 or aim-pixel-velocity:0"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected aim-pixel-velocity:1 or aim-pixel-velocity:0"),
             }
             continue;
         }
@@ -5564,13 +5564,13 @@ fn choose(
                 Ok(p) if p.is_finite() => {
                     show_row(&mut page, &mut view, layout, control(ControlRow::AimSensitivity(device)));
                     if bindings.as_ref().is_some_and(|b| b.aim_pixel_velocity()) {
-                        info!("test aid NVF_PLAY_TEST_SETTINGS: aim-sensitivity is greyed now ({AIM_PIXEL_VELOCITY_GREYED}): not changed");
+                        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_SETTINGS: aim-sensitivity is greyed now ({AIM_PIXEL_VELOCITY_GREYED}): not changed");
                     } else {
                         let m = crate::bindings::step_sensitivity(p / 100.0, 0);
                         commands.queue(move |world: &mut World| crate::bindings::set_aim_sensitivity(world, m));
                     }
                 }
-                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected aim-sensitivity:<percent>"),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected aim-sensitivity:<percent>"),
             }
             continue;
         }
@@ -5580,7 +5580,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, control(ControlRow::Device));
                     commands.queue(move |world: &mut World| crate::bindings::set_device(world, d));
                 }
-                None => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected device:Keyboard and Mouse or device:Controller"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected device:Keyboard and Mouse or device:Controller"),
             }
             continue;
         }
@@ -5592,7 +5592,7 @@ fn choose(
                     show_scope_in(&mut page, &mut view, SettingsScope::Tab(name));
                     log_tab = true;
                 }
-                None => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: no such tab; there are {:?}", layout.tab_names()),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: no such tab; there are {:?}", layout.tab_names()),
             }
             continue;
         }
@@ -5603,7 +5603,7 @@ fn choose(
                     show_row(&mut page, &mut view, layout, RowId::Setting(i));
                     log_select = Some(k.trim().to_string());
                 }
-                None => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: no row {:?}", k.trim()),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: no row {:?}", k.trim()),
             }
             continue;
         }
@@ -5657,7 +5657,7 @@ fn choose(
                             // `anti-aliasing=0` through the lock FSR Native AA puts on the row,
                             // and the saved 8x was gone when FSR was turned off (#3355).
                             if let Some(why) = world.get_resource::<Settings>().and_then(|s| s.disabled_status(world, i)) {
-                                info!("test aid NVF_PLAY_TEST_SETTINGS: {key} is greyed now ({why}): not changed");
+                                __nvf_fast_log_info!("test aid NVF_PLAY_TEST_SETTINGS: {key} is greyed now ({why}): not changed");
                                 return;
                             }
                             let named = world.get_resource::<Settings>().and_then(|s| s.choices(i)).is_some_and(|c| (c.names)(world).contains(&text));
@@ -5669,14 +5669,14 @@ fn choose(
                         });
                     }
                     Some((_, v)) => fx.picks.push((i, v.trim().to_string())),
-                    None => warn!("NVF_PLAY_TEST_SETTINGS: {key} is a list: give it a choice, {key}=<choice>"),
+                    None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {key} is a list: give it a choice, {key}=<choice>"),
                 }
             }
             (Some(i), _) if is_slider(i) => {
                 show_row(&mut page, &mut view, layout, RowId::Setting(i));
                 match value {
                     Some(v) => fx.sets.push((i, v)),
-                    None => warn!("NVF_PLAY_TEST_SETTINGS: {key} is a slider: give it a value, {key}=0.5"),
+                    None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {key} is a slider: give it a value, {key}=0.5"),
                 }
             }
             (Some(i), _) => {
@@ -5687,7 +5687,7 @@ fn choose(
                 let key = key.clone();
                 commands.queue(move |world: &mut World| {
                     if let Some(why) = world.get_resource::<Settings>().and_then(|s| s.disabled_status(world, i)) {
-                        info!("test aid NVF_PLAY_TEST_SETTINGS: {key} is greyed now ({why}): not changed");
+                        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_SETTINGS: {key} is greyed now ({why}): not changed");
                     }
                 });
                 fx.flips.push(i);
@@ -5705,12 +5705,12 @@ fn choose(
                             crate::settings::pick_alias(world, &key, &name);
                         });
                     }
-                    None => warn!("NVF_PLAY_TEST_SETTINGS: {key} is a list: give it a choice, {key}=<choice>"),
+                    None => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: {key} is a list: give it a choice, {key}=<choice>"),
                 }
             }
             (None, "page") => show_scope(&mut page, &mut view, SettingsScope::default()),
             (None, "controls") => show_row(&mut page, &mut view, layout, RowId::Control(ControlRow::Device)),
-            (None, _) => warn!("NVF_PLAY_TEST_SETTINGS: no switch {key:?}; there are {:?}", list.iter().map(|s| s.key).collect::<Vec<_>>()),
+            (None, _) => __nvf_fast_log_warn!("NVF_PLAY_TEST_SETTINGS: no switch {key:?}; there are {:?}", list.iter().map(|s| s.key).collect::<Vec<_>>()),
         }
     }
     // The menu aid's actions due now, as the keys they stand for.
@@ -5719,7 +5719,7 @@ fn choose(
     let mut acts: Vec<String> = Vec::new();
     let mut pressed = Pressed { keys: &keys, extra: Vec::new() };
     for (_, a) in due {
-        info!("test aid NVF_PLAY_TEST_PAUSE_MENU: {a}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_PAUSE_MENU: {a}");
         // `shot`, or `shot:<name>` to keep several frames of one page apart (`pause_controls_<name>.png`).
         if let Some(tag) = (a == "shot").then_some("").or_else(|| a.strip_prefix("shot:")) {
             let tag = if tag.is_empty() { String::new() } else { format!("_{}", tag.trim()) };
@@ -5733,7 +5733,7 @@ fn choose(
                 Page::Load { .. } => "load",
                 Page::Mods => "mods",
             });
-            info!("pause menu: screenshot {name}");
+            __nvf_fast_log_info!("pause menu: screenshot {name}");
             commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(name));
         }
         // The settings page's verbs press their keys [design: #1953].
@@ -5769,7 +5769,7 @@ fn choose(
                 if let Some(t) = a.strip_prefix("point:") {
                     match (input_aid.as_mut(), parse_point(t)) {
                         (Some(aid), Some(at)) => aid.pointer.push(PointerStep::Point(t.trim().to_string(), at)),
-                        (_, None) => warn!("NVF_PLAY_TEST_PAUSE_MENU: {a:?}: expected point:search, changed, defaults, back, heading-up, heading-down, tab:<name>, row:<key> or choice:<n>"),
+                        (_, None) => __nvf_fast_log_warn!("NVF_PLAY_TEST_PAUSE_MENU: {a:?}: expected point:search, changed, defaults, back, heading-up, heading-down, tab:<name>, row:<key> or choice:<n>"),
                         _ => {}
                     }
                 }
@@ -5779,13 +5779,13 @@ fn choose(
                 Some(PadInput::Button(button)) => {
                     let k = crate::pad::menu_key_at(button, crate::pad::PAUSE_AT);
                     match k {
-                        Some(k) => info!("pause menu: {} presses {k:?}", b.trim()),
-                        None => warn!("NVF_PLAY_TEST_PAUSE_MENU: {a:?}: the button presses no key here"),
+                        Some(k) => __nvf_fast_log_info!("pause menu: {} presses {k:?}", b.trim()),
+                        None => __nvf_fast_log_warn!("NVF_PLAY_TEST_PAUSE_MENU: {a:?}: the button presses no key here"),
                     }
                     k
                 }
                 _ => {
-                    warn!("NVF_PLAY_TEST_PAUSE_MENU: {a:?}: expected pad:<controller button name>");
+                    __nvf_fast_log_warn!("NVF_PLAY_TEST_PAUSE_MENU: {a:?}: expected pad:<controller button name>");
                     None
                 }
             }),
@@ -5811,7 +5811,7 @@ fn choose(
             let key = keys.get_just_pressed().copied().find(|k| crate::bindings::key_name(*k).is_some() || *k == KeyCode::Escape);
             let start = pads.iter().any(|g| g.just_pressed(GamepadButton::Start));
             if key == Some(KeyCode::Escape) || (controller && start) || touch_action.click == Some(PauseButton::Back) {
-                info!("controls: rebinding cancelled");
+                __nvf_fast_log_info!("controls: rebinding cancelled");
                 listening.0 = None;
                 sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Back });
                 return;
@@ -5965,7 +5965,7 @@ fn choose(
     };
     if hover != view.rail_hover {
         if let Some(item) = hover {
-            info!("pause menu: hover {}", item.name());
+            __nvf_fast_log_info!("pause menu: hover {}", item.name());
             sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Focus });
         }
         view.rail_hover = hover;
@@ -6049,7 +6049,7 @@ fn choose(
             o.at = k;
         } else if let Some(name) = take.and_then(|k| names.get(k)).filter(|_| o.row == GROUP_LIST) {
             // The Tweaks tab's group.
-            info!("pause menu: tweaks category {name}");
+            __nvf_fast_log_info!("pause menu: tweaks category {name}");
             view.folding.group = Some(name.clone());
             view.scroll = 0;
             sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Flipped });
@@ -6075,7 +6075,7 @@ fn choose(
     // "Report a bug": the form opens over the page (nvforever's `reports/form.rs`).
     if clicked == Some(PauseButton::Report) {
         if let Some(r) = report.as_mut().filter(|r| r.shown) {
-            info!("pause menu: report a bug");
+            __nvf_fast_log_info!("pause menu: report a bug");
             r.asked = true;
             sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Picked });
         }
@@ -6108,7 +6108,7 @@ fn choose(
             view.scroll = 0;
             view.main_selected = i;
             if closes {
-                info!("pause menu: {} again, back to the column", entries[i].label());
+                __nvf_fast_log_info!("pause menu: {} again, back to the column", entries[i].label());
                 clicked = None;
             } else if entries.get(i).is_some_and(|e| matches!(e, Entry::Save | Entry::Load | Entry::Settings | Entry::Mods)) {
                 clicked = Some(PauseButton::Column(i));
@@ -6120,7 +6120,7 @@ fn choose(
             let label = main_menu.as_ref().and_then(|m| m.column().get(i).map(|c| c.0));
             match label {
                 Some(l) if page.opened_by(l) => {
-                    info!("pause menu: {l} again, back to the main menu");
+                    __nvf_fast_log_info!("pause menu: {l} again, back to the main menu");
                     *page = Page::Main;
                 }
                 Some(l) if l.starts_with("Load") => *page = Page::Load { selected: 0 },
@@ -6173,17 +6173,17 @@ fn choose(
             }
             match take {
                 Some(0) => {
-                    info!("pause menu: quit to the main menu");
+                    __nvf_fast_log_info!("pause menu: quit to the main menu");
                     commands.queue(reset_resume);
                     to_main.write(MainMenuRequest);
                 }
                 Some(1) => {
-                    info!("pause menu: quit");
+                    __nvf_fast_log_info!("pause menu: quit");
                     commands.queue(reset_resume);
                     exit.write(AppExit::Success);
                 }
                 Some(_) => {
-                    info!("pause menu: quit cancelled");
+                    __nvf_fast_log_info!("pause menu: quit cancelled");
                     view.confirm = None;
                     sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Back });
                 }
@@ -6195,7 +6195,7 @@ fn choose(
         }
         Page::Main if pause_overlay => {
             if keys.just_pressed(KeyCode::Escape) || act("back") {
-                info!("pause menu: closing StartMenu overlay");
+                __nvf_fast_log_info!("pause menu: closing StartMenu overlay");
                 sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Back });
                 commands.queue(|w: &mut World| {
                     if w.contains_resource::<crate::script::ScriptState>() {
@@ -6265,18 +6265,18 @@ fn choose(
             }
             match take {
                 Some(Entry::Quit) => {
-                    info!("pause menu: quit?");
+                    __nvf_fast_log_info!("pause menu: quit?");
                     view.confirm = Some(2);
                 }
                 Some(Entry::Save) => {
-                    info!("pause menu: save page");
+                    __nvf_fast_log_info!("pause menu: save page");
                     menu.list.open_save(&menu.cfg);
                     view.scroll = 0;
                     view.overwrite_ask = None;
                     *page = Page::Save { selected: 0 };
                 }
                 Some(Entry::Load) => {
-                    info!("pause menu: load page");
+                    __nvf_fast_log_info!("pause menu: load page");
                     menu.list.open(menu.cfg.dir.as_deref());
                     view.scroll = 0;
                     view.delete_ask = None;
@@ -6285,12 +6285,12 @@ fn choose(
                     *page = Page::Load { selected: 0 };
                 }
                 Some(Entry::Settings) => {
-                    info!("pause menu: settings");
+                    __nvf_fast_log_info!("pause menu: settings");
                     open_settings(&mut page, &mut view, kept_tab);
                     log_open = true;
                 }
                 Some(Entry::Mods) => {
-                    info!("pause menu: mods page");
+                    __nvf_fast_log_info!("pause menu: mods page");
                     if let Some(m) = mods_page.as_deref_mut() {
                         *m = Default::default();
                     }
@@ -6298,14 +6298,14 @@ fn choose(
                 }
                 Some(Entry::Coop) => match lobby.as_mut() {
                     Some(l) => l.open(crate::lobby::Mode::Host),
-                    None => warn!("pause menu: co-op is not in this build"),
+                    None => __nvf_fast_log_warn!("pause menu: co-op is not in this build"),
                 },
                 Some(Entry::LobbySettings) => match lobby.as_mut() {
                     Some(l) => l.open_lobby_settings(),
-                    None => warn!("pause menu: co-op is not in this build"),
+                    None => __nvf_fast_log_warn!("pause menu: co-op is not in this build"),
                 },
                 Some(Entry::Help) => {
-                    info!("pause menu: help");
+                    __nvf_fast_log_info!("pause menu: help");
                     commands.queue(|w: &mut World| {
                         if w.contains_resource::<crate::script::ScriptState>() {
                             w.resource_scope(|w, mut script: Mut<crate::script::ScriptState>| {
@@ -6319,14 +6319,14 @@ fn choose(
                                     } else {
                                         crate::tiles::mods::click_pause_help(&mut rt.game)
                                     };
-                                    info!("pause menu: help click dispatched ({ran} JIP handlers)");
+                                    __nvf_fast_log_info!("pause menu: help click dispatched ({ran} JIP handlers)");
                                 }
                             });
                         }
                     });
                 }
                 Some(Entry::Console) => {
-                    info!("pause menu: console (tweak)");
+                    __nvf_fast_log_info!("pause menu: console (tweak)");
                     commands.queue(|w: &mut World| {
                         if let Some(mut c) = w.get_resource_mut::<crate::console::Console>() {
                             c.open_asked = true;
@@ -6343,13 +6343,13 @@ fn choose(
                 // mode opens once play has resumed.
                 Some(Entry::Photo) => match photo_ask.as_mut() {
                     Some(p) => {
-                        info!("pause menu: photo mode");
+                        __nvf_fast_log_info!("pause menu: photo mode");
                         p.0 = true;
                         if !resume.pending() {
                             commands.queue(request_resume);
                         }
                     }
-                    None => warn!("pause menu: photo mode is not in this build"),
+                    None => __nvf_fast_log_warn!("pause menu: photo mode is not in this build"),
                 },
                 // Continue while a resume is already pending: the status line says the game
                 // resumes once the graphics are ready (`request_resume`), with the menu's
@@ -6416,7 +6416,7 @@ fn choose(
             let typing = view.focus == SettingsFocus::SearchText;
             let to_rows = |view: &mut PauseView, sounds: &mut MessageWriter<UiSound>| {
                 view.focus = SettingsFocus::Rows;
-                info!("pause menu: the keys on the {}", if view.scope == SettingsScope::Search { "results" } else { "rows" });
+                __nvf_fast_log_info!("pause menu: the keys on the {}", if view.scope == SettingsScope::Search { "results" } else { "rows" });
                 sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Focus });
             };
             if (in_search || typing) && clicked.is_none() && (typing || typed.iter().any(|k| *k != SearchKey::Enter)) && !typed.is_empty() {
@@ -6491,7 +6491,7 @@ fn choose(
                 } else if pressed.just(KeyCode::F6) {
                     let r = rail_line(&view);
                     view.focus = SettingsFocus::Rail(r);
-                    info!("pause menu: the keys on the rail ({})", r.name());
+                    __nvf_fast_log_info!("pause menu: the keys on the rail ({})", r.name());
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Focus });
                 }
                 handled = true;
@@ -6510,7 +6510,7 @@ fn choose(
                 _ if to_rail => {
                     let r = rail_line(&view);
                     view.focus = SettingsFocus::Rail(r);
-                    info!("pause menu: back to the rail ({})", r.name());
+                    __nvf_fast_log_info!("pause menu: back to the rail ({})", r.name());
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Back });
                 }
                 _ if back => leave = true,
@@ -6549,8 +6549,8 @@ fn choose(
                         SettingsFocus::Rail(_) => SettingsFocus::Rows,
                     };
                     match view.focus {
-                        SettingsFocus::Rail(r) => info!("pause menu: the keys on the rail ({})", r.name()),
-                        SettingsFocus::Rows | SettingsFocus::SearchText => info!("pause menu: the keys on the rows"),
+                        SettingsFocus::Rail(r) => __nvf_fast_log_info!("pause menu: the keys on the rail ({})", r.name()),
+                        SettingsFocus::Rows | SettingsFocus::SearchText => __nvf_fast_log_info!("pause menu: the keys on the rows"),
                     }
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Focus });
                 }
@@ -6576,7 +6576,7 @@ fn choose(
                         } else if step != 0 {
                             let to = items[step_row(at, step, items.len())];
                             view.focus = SettingsFocus::Rail(to);
-                            info!("pause menu: rail {}", to.name());
+                            __nvf_fast_log_info!("pause menu: rail {}", to.name());
                             sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Focus });
                         } else if pressed.any(take_keys.iter().copied()) || act("pick") {
                             rail_take = Some(item);
@@ -6619,7 +6619,7 @@ fn choose(
                         view.focus = SettingsFocus::Rail(RailItem::View(!simple));
                     }
                     view.scroll = 0;
-                    info!("pause menu: {} view", if simple { "Advanced" } else { "Simple" });
+                    __nvf_fast_log_info!("pause menu: {} view", if simple { "Advanced" } else { "Simple" });
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
                 }
                 Some(RailItem::Defaults) => defaults(&view, layout, list, &mut commands, &mut sounds),
@@ -6658,7 +6658,7 @@ fn choose(
                         // A jump always shows its heading, even onto the row already chosen
                         // (a single section wraps to its own first row) [design: #1953].
                         view.followed = None;
-                        info!("pause menu: heading {}; selected {}", p.map_or_else(|| view.scope.name().to_string(), |p| p.path()), id.name(list));
+                        __nvf_fast_log_info!("pause menu: heading {}; selected {}", p.map_or_else(|| view.scope.name().to_string(), |p| p.path()), id.name(list));
                     }
                 }
                 if let Some((id, a)) = row_act {
@@ -6706,7 +6706,7 @@ fn choose(
                 _ => {}
             }
             if leave {
-                info!("pause menu: settings left, back to the column");
+                __nvf_fast_log_info!("pause menu: settings left, back to the column");
             }
             *page = if leave { Page::Main } else { Page::Settings { selected: sel } };
         }
@@ -6719,7 +6719,7 @@ fn choose(
             let typing = mods_page.as_deref().is_some_and(|m| m.text_input);
             let leave_key = keys.just_pressed(KeyCode::Escape) || (!typing && keys.just_pressed(KeyCode::Backspace));
             if by_mod || leave_key || clicked == Some(PauseButton::Back) || act("back") {
-                info!("pause menu: mods page closed");
+                __nvf_fast_log_info!("pause menu: mods page closed");
                 *page = Page::Main;
             }
         }
@@ -6739,7 +6739,7 @@ fn choose(
                 }
             } else if no {
                 view.overwrite_ask = None;
-                info!("pause menu: overwrite cancelled");
+                __nvf_fast_log_info!("pause menu: overwrite cancelled");
                 sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Back });
             } else if toggle {
                 yes_focus = !yes_focus;
@@ -6779,7 +6779,7 @@ fn choose(
                     let save_idx = i - 1;
                     if let Some((path, _)) = menu.list.saves.get(save_idx) {
                         view.overwrite_ask = Some((save_idx, false));
-                        info!("pause menu: overwrite {}?", stem(path));
+                        __nvf_fast_log_info!("pause menu: overwrite {}?", stem(path));
                         sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Picked });
                     }
                 }
@@ -6813,14 +6813,14 @@ fn choose(
             let no = keys.just_pressed(KeyCode::Escape) || clicked == Some(PauseButton::RenameAnswer(false)) || clicked == Some(PauseButton::Back) || act("no") || act("back");
             let save = menu.list.saves.get(ask.row).map(|(p, _)| p.clone());
             match save {
-                None => info!("pause menu: rename cancelled"),
+                None => __nvf_fast_log_info!("pause menu: rename cancelled"),
                 Some(_) if no => {
-                    info!("pause menu: rename cancelled");
+                    __nvf_fast_log_info!("pause menu: rename cancelled");
                     sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Back });
                 }
                 Some(path) if yes => match fnv_save::rename(&path, ask.name()) {
                     Ok(new) => {
-                        info!("pause menu: renamed {} to {}", stem(&path), stem(&new));
+                        __nvf_fast_log_info!("pause menu: renamed {} to {}", stem(&path), stem(&new));
                         // The extender's rename events, the old name's pair and then the new name's
                         // (#9155). The same name entered again renames nothing and sends nothing.
                         if new != path {
@@ -6828,7 +6828,7 @@ fn choose(
                             commands.queue(move |world: &mut World| {
                                 let n = crate::save::save_file_events(world, "RenameGame", "RenameGameName", &path)
                                     + crate::save::save_file_events(world, "RenameNewGame", "RenameNewGameName", &new);
-                                info!("scripts: RenameGame, RenameGameName, RenameNewGame, RenameNewGameName ({n} handlers ran)");
+                                __nvf_fast_log_info!("scripts: RenameGame, RenameGameName, RenameNewGame, RenameNewGameName ({n} handlers ran)");
                             });
                         }
                         sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Picked });
@@ -6837,7 +6837,7 @@ fn choose(
                     }
                     Err(e) => {
                         let why = save_rename::refusal(&e);
-                        info!("pause menu: rename refused: {why} ({e})");
+                        __nvf_fast_log_info!("pause menu: rename refused: {why} ({e})");
                         ask.error = Some(tr(why).into());
                         view.rename = Some(ask);
                     }
@@ -6854,14 +6854,14 @@ fn choose(
                 if let Some((path, _)) = menu.list.saves.get(row).cloned() {
                     match delete_save(&path) {
                         Ok(()) => {
-                            info!("pause menu: deleted {}", path.display());
+                            __nvf_fast_log_info!("pause menu: deleted {}", path.display());
                             // The extender's DeleteGame and DeleteGameName, once the file is gone (#9155).
                             commands.queue(move |world: &mut World| {
                                 let n = crate::save::save_file_events(world, "DeleteGame", "DeleteGameName", &path);
-                                info!("scripts: DeleteGame, DeleteGameName ({n} handlers ran)");
+                                __nvf_fast_log_info!("scripts: DeleteGame, DeleteGameName ({n} handlers ran)");
                             });
                         }
-                        Err(e) => warn!("pause menu: could not delete {}: {e}", path.display()),
+                        Err(e) => __nvf_fast_log_warn!("pause menu: could not delete {}: {e}", path.display()),
                     }
                     menu.list.open(menu.cfg.dir.as_deref());
                     *selected = (*selected).min(menu.list.saves.len().saturating_sub(1));
@@ -6869,7 +6869,7 @@ fn choose(
             } else if no {
                 view.delete_ask = None;
                 view.rename = None;
-                info!("pause menu: delete cancelled");
+                __nvf_fast_log_info!("pause menu: delete cancelled");
             }
         }
         Page::Load { selected } if view.load_ask.is_some() => {
@@ -6879,7 +6879,7 @@ fn choose(
             if yes {
                 let row = view.load_ask.take().map_or(*selected, |a| a.0);
                 if let Some((path, _)) = menu.list.saves.get(row) {
-                    info!("pause menu: load {} (newer build's save, the player went on)", path.display());
+                    __nvf_fast_log_info!("pause menu: load {} (newer build's save, the player went on)", path.display());
                     commands.queue(reset_resume);
                     LOAD_PAGE_BACK.store(false, std::sync::atomic::Ordering::Relaxed);
                     LOAD_PAGE_PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -6887,7 +6887,7 @@ fn choose(
                 }
             } else if no {
                 view.load_ask = None;
-                info!("pause menu: load of a newer build's save cancelled");
+                __nvf_fast_log_info!("pause menu: load of a newer build's save cancelled");
             }
         }
         Page::Load { selected } => {
@@ -6896,14 +6896,14 @@ fn choose(
             if (keys.just_pressed(KeyCode::Delete) || clicked == Some(PauseButton::Delete) || act("delete")) && *selected < rows {
                 view.delete_ask = Some(*selected);
                 menu.list.import.status = None;
-                info!("pause menu: delete {}?", menu.list.saves.get(*selected).map(|(p, _)| stem(p)).unwrap_or_default());
+                __nvf_fast_log_info!("pause menu: delete {}?", menu.list.saves.get(*selected).map(|(p, _)| stem(p)).unwrap_or_default());
             } else if (keys.any_just_pressed([KeyCode::KeyR, KeyCode::F6]) || clicked == Some(PauseButton::Rename) || act("rename")) && *selected < rows {
                 let name = menu.list.saves.get(*selected).map(|(p, _)| stem(p)).unwrap_or_default();
-                info!("pause menu: rename {name}?");
+                __nvf_fast_log_info!("pause menu: rename {name}?");
                 view.rename = Some(save_rename::RenameAsk::new(*selected, &name));
                 menu.list.import.status = None;
             } else if keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace]) || tab_back || clicked == Some(PauseButton::Back) || act("back") {
-                info!("pause menu: load page left, back to the column");
+                __nvf_fast_log_info!("pause menu: load page left, back to the column");
                 *page = Page::Main;
                 LOAD_PAGE_PICKED.store(false, std::sync::atomic::Ordering::Relaxed);
                 LOAD_PAGE_BACK.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -6927,12 +6927,12 @@ fn choose(
                 // A save a newer build or save format made asks first (a nightly's,
                 // docs/design/nightly-channel.md §6; a newer release's or format's, #7912).
                 if let Some(warning) = header.load_warning(nvf_build::this()) {
-                    info!("pause menu: load {}? {warning}", stem(path));
+                    __nvf_fast_log_info!("pause menu: load {}? {warning}", stem(path));
                     view.load_ask = Some((i, warning));
                     menu.list.import.status = None;
                     return;
                 }
-                info!("pause menu: load {}", path.display());
+                __nvf_fast_log_info!("pause menu: load {}", path.display());
                 commands.queue(reset_resume);
                 LOAD_PAGE_BACK.store(false, std::sync::atomic::Ordering::Relaxed);
                 LOAD_PAGE_PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -7031,7 +7031,7 @@ fn choose(
             first = settle_columns(first, view.scroll, None, per, w.shown, n);
         }
         if first != view.scroll {
-            info!("pause menu: rows {}-{} of {} shown", first + 1, (first + w.shown).min(n), n);
+            __nvf_fast_log_info!("pause menu: rows {}-{} of {} shown", first + 1, (first + w.shown).min(n), n);
             view.scroll = first;
         }
     }
@@ -7048,14 +7048,14 @@ fn choose(
             store.keep_folding(&view.folding);
         }
         if log_open {
-            info!("pause menu: settings open on {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
+            __nvf_fast_log_info!("pause menu: settings open on {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
         }
         if log_tab {
             let what = if matches!(view.scope, SettingsScope::Tab(_)) { "tab" } else { "list" };
-            info!("pause menu: {what} {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
+            __nvf_fast_log_info!("pause menu: {what} {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
         }
         if let Some(k) = log_select {
-            info!("pause menu: select {k}: {} on {}", selected.map_or_else(|| "none".to_string(), |id| id.name(list)), view.scope.name());
+            __nvf_fast_log_info!("pause menu: select {k}: {} on {}", selected.map_or_else(|| "none".to_string(), |id| id.name(list)), view.scope.name());
         }
         // The search's text changed: what it finds now (the rows as listed).
         if view.scope == SettingsScope::Search && view.search.logged.as_deref() != Some(view.search.query.as_str()) {
@@ -7068,7 +7068,7 @@ fn choose(
                         ViewEntry::Heading(_) | ViewEntry::Crumb(_) | ViewEntry::Gap => None,
                     })
                     .collect();
-                info!("pause menu: search \"{q}\": {} result(s); keys {}", keys.len(), keys.join(","));
+                __nvf_fast_log_info!("pause menu: search \"{q}\": {} result(s); keys {}", keys.len(), keys.join(","));
             }
             view.search.logged = Some(q);
         }
@@ -7104,7 +7104,7 @@ fn choose(
             let to = groups[(at as i32 + step).rem_euclid(groups.len() as i32) as usize];
             view.folding.group = Some(to.to_string());
             view.scroll = 0;
-            info!("pause menu: tweaks category {to}");
+            __nvf_fast_log_info!("pause menu: tweaks category {to}");
             sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Flipped });
         }
     }
@@ -7182,7 +7182,7 @@ fn open_dropdown(view: &mut PauseView, i: usize) {
     let at = names.iter().position(|n| n == chosen).unwrap_or(0);
     let shown = DROP_ROWS;
     let first = (at + 1).saturating_sub(shown).min(names.len().saturating_sub(shown));
-    info!("pause menu: the list of {} choice(s) open", names.len());
+    __nvf_fast_log_info!("pause menu: the list of {} choice(s) open", names.len());
     view.dropdown = Some(Dropdown { row: i, at, first });
 }
 
@@ -7265,7 +7265,7 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
     if scope == SettingsScope::Changed {
         if view.changed_logged.as_ref() != Some(&view.found.changed) {
             let keys: Vec<String> = view.found.changed.iter().map(|id| id.name(list)).collect();
-            info!("pause menu: changed {} row(s); keys {}", keys.len(), keys.join(","));
+            __nvf_fast_log_info!("pause menu: changed {} row(s); keys {}", keys.len(), keys.join(","));
             view.changed_logged = Some(view.found.changed.clone());
         }
     } else {
@@ -7289,7 +7289,7 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
     // The colours' sliders: logged as they show or hide [design: #1953].
     if view.colours_shown != Some(vis.colours) {
         let says = |on: bool| if on { "shown" } else { "hidden" };
-        info!("pause menu: colour sliders HUD {}, Pip-Boy {}", says(vis.colours[0]), says(vis.colours[1]));
+        __nvf_fast_log_info!("pause menu: colour sliders HUD {}, Pip-Boy {}", says(vis.colours[0]), says(vis.colours[1]));
         view.colours_shown = Some(vis.colours);
     }
     if sel != selected {
@@ -7674,10 +7674,10 @@ fn check_page_text(world: &mut World, f: &Faces) {
         }
         if !what.is_empty() {
             cut += 1;
-            warn!("settings: text of `{}` cut to fit: {}", s.key, what.join(", "));
+            __nvf_fast_log_warn!("settings: text of `{}` cut to fit: {}", s.key, what.join(", "));
         }
     }
-    info!("settings: {} rows laid out, {cut} cut to fit (a list {:.0} units wide in a 16:9 view)", list.len(), lb.width);
+    __nvf_fast_log_info!("settings: {} rows laid out, {cut} cut to fit (a list {:.0} units wide in a 16:9 view)", list.len(), lb.width);
     // The notes: within the budget and two lines at the page's width in the small face
     // (`crate::settings::note_over_budget` checks the characters at the start too).
     let mut bad = 0;
@@ -7690,12 +7690,12 @@ fn check_page_text(world: &mut World, f: &Faces) {
             .or_else(|| (widest > note_width(lb)).then(|| format!("a word {widest:.0} units wide, wider than the page's {:.0}", note_width(lb))));
         if let Some(reason) = reason {
             bad += 1;
-            warn!("settings: note of `{}` over the budget: {reason}", s.key);
+            __nvf_fast_log_warn!("settings: note of `{}` over the budget: {reason}", s.key);
         }
     }
     // The language measured, so a check run per language (settings-note-budget-languages, #9471)
     // can tell its lines apart.
-    info!("settings: {} notes checked, {bad} over the budget ({} characters, two lines; language {})", list.len(), crate::settings::NOTE_BUDGET, fnv_util::words::language());
+    __nvf_fast_log_info!("settings: {} notes checked, {bad} over the budget ({} characters, two lines; language {})", list.len(), crate::settings::NOTE_BUDGET, fnv_util::words::language());
 }
 
 /// The settings list's place, logged when it changes (a new window size, a translated rail):
@@ -7707,7 +7707,7 @@ fn log_list_box(view: &mut PauseView, lb: ListBox, view_w: u32) {
     }
     let half = view_w as f32 / 2.0;
     let (band_left, band_w) = lb.band();
-    info!("pause menu: settings list {:.0} wide from {:.0} in a view {view_w} wide, band {:.0}-{:.0}", lb.width, half + lb.left, half + band_left, half + band_left + band_w);
+    __nvf_fast_log_info!("pause menu: settings list {:.0} wide from {:.0} in a view {view_w} wide, band {:.0}-{:.0}", lb.width, half + lb.left, half + band_left, half + band_left + band_w);
     view.list_logged = Some(lb);
 }
 
@@ -7740,7 +7740,7 @@ fn draw(world: &mut World) {
         log_list_box(&mut view, lb, now.view_w);
         // The columns that fit, for the next frame's window (#7674).
         if now.advanced && cols != view.cols {
-            info!("pause menu: settings list in {cols} column(s)");
+            __nvf_fast_log_info!("pause menu: settings list in {cols} column(s)");
             view.cols = cols;
             view.lines = 0;
         }
@@ -7761,7 +7761,7 @@ fn draw(world: &mut World) {
         if !same {
             let mut drawn: Vec<usize> = world.query::<&PauseButton>().iter(world).filter_map(|b| if let PauseButton::Column(i) = b { Some(*i) } else { None }).collect();
             drawn.sort_unstable();
-            info!("{}", column_line(&drawn.iter().filter_map(|&i| now.column.get(i)).map(|c| c.0.as_ref()).collect::<Vec<_>>()));
+            __nvf_fast_log_info!("{}", column_line(&drawn.iter().filter_map(|&i| now.column.get(i)).map(|c| c.0.as_ref()).collect::<Vec<_>>()));
         }
     }
 }
@@ -7823,7 +7823,7 @@ pub(crate) fn resume_game(world: &mut World) {
 fn request_resume(world: &mut World) {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     if world.resource_mut::<crate::graphics_resume::GraphicsResume>().nudge(now) {
-        info!("pause menu: resume asked again, still waiting for graphics");
+        __nvf_fast_log_info!("pause menu: resume asked again, still waiting for graphics");
         return;
     }
     if world.resource_mut::<crate::graphics_resume::GraphicsResume>().request(now) {
@@ -7870,13 +7870,13 @@ fn reset_resume(world: &mut World) {
 
 fn cancel_resume(world: &mut World) {
     if world.resource::<crate::graphics_resume::GraphicsResume>().pending() {
-        info!("pause menu: resume cancelled, another choice was made");
+        __nvf_fast_log_info!("pause menu: resume cancelled, another choice was made");
         world.resource_mut::<crate::graphics_resume::GraphicsResume>().cancel();
     }
 }
 
 fn release_resume(world: &mut World) {
-    info!("pause menu: resume");
+    __nvf_fast_log_info!("pause menu: resume");
     let over = world.get_resource::<OverMenu>().copied().unwrap_or_default();
     let menu_open = world.get_resource::<crate::menu::ActiveMenu>().is_some_and(|a| a.0.is_some());
     // The press that resumed is not also the menu's (a controller's B puts it away; Esc
@@ -7890,29 +7890,29 @@ fn release_resume(world: &mut World) {
     match over {
         // The full Pip-Boy keeps `Menu`: the pause menu closes itself only ([`OverMenu`]).
         OverMenu::Full if menu_open && *world.resource::<State<PlayState>>().get() == PlayState::Menu => {
-            info!("pause menu: back to the Pip-Boy (full), {at}");
+            __nvf_fast_log_info!("pause menu: back to the Pip-Boy (full), {at}");
             if let Err(e) = world.run_system_cached(close) {
-                warn!("pause menu: cannot close: {e}");
+                __nvf_fast_log_warn!("pause menu: cannot close: {e}");
             }
             return;
         }
         OverMenu::Live if menu_open => {
-            info!("pause menu: back to the Pip-Boy (live), {at}");
+            __nvf_fast_log_info!("pause menu: back to the Pip-Boy (live), {at}");
             *world.resource_mut::<OverMenu>() = OverMenu::BackToLive;
         }
         // The container and barter menus keep `Menu` as the full Pip-Boy does.
         OverMenu::Container | OverMenu::Barter if menu_open && *world.resource::<State<PlayState>>().get() == PlayState::Menu => {
             let at = world.resource::<crate::menu::ActiveMenu>().0.as_ref().map(|m| m.at()).unwrap_or_default();
-            info!("pause menu: back to the {} menu, {at}", over.item_menu().unwrap_or_default());
+            __nvf_fast_log_info!("pause menu: back to the {} menu, {at}", over.item_menu().unwrap_or_default());
             if let Err(e) = world.run_system_cached(close) {
-                warn!("pause menu: cannot close: {e}");
+                __nvf_fast_log_warn!("pause menu: cannot close: {e}");
             }
             return;
         }
         // Either over a conversation: back to `Dialogue`, the menu kept on the way.
         OverMenu::BarterTalk | OverMenu::ContainerTalk if menu_open => {
             let at = world.resource::<crate::menu::ActiveMenu>().0.as_ref().map(|m| m.at()).unwrap_or_default();
-            info!("pause menu: back to the {} menu, {at}", over.item_menu().unwrap_or_default());
+            __nvf_fast_log_info!("pause menu: back to the {} menu, {at}", over.item_menu().unwrap_or_default());
             *world.resource_mut::<OverMenu>() = OverMenu::BackToTalk;
             world.resource_mut::<NextState<PlayState>>().set(PlayState::Dialogue);
             return;
@@ -7943,7 +7943,7 @@ fn finish_resume(world: &mut World) {
     }
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     if let Some(done) = world.resource_mut::<crate::graphics_resume::GraphicsResume>().poll(now) {
-        info!("pause menu: resume after graphics change: pipelines waited {:.2} s, pending {}, capped {}", done.waited, done.pending, done.capped);
+        __nvf_fast_log_info!("pause menu: resume after graphics change: pipelines waited {:.2} s, pending {}, capped {}", done.waited, done.pending, done.capped);
         release_resume(world);
     }
 }

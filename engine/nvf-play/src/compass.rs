@@ -374,7 +374,7 @@ pub(crate) fn discover(state: Option<ResMut<DataState>>, mut script: Option<ResM
                 // Not a marker out of the world now (#3123), as discovery skips it.
                 let near = (pos[0] - p.feet[0]).hypot(pos[1] - p.feet[1]) <= reach && sim.present(form);
                 if near && rt.game.player.map_markers.insert(FormId(form)) {
-                    info!("compass: {} marked on the map, within {reach:.0} units (tweak)", FormId(form));
+                    __nvf_fast_log_info!("compass: {} marked on the map, within {reach:.0} units (tweak)", FormId(form));
                 }
             }
         }
@@ -399,7 +399,7 @@ pub(crate) fn discover(state: Option<ResMut<DataState>>, mut script: Option<ResM
         // Discovery challenges and Locations Discovered ones (`fnv_game::challenges`), and
         // JIP's location-discover event, whose handlers see the world.
         with_world(rt, &mut sim, |rt| rt.game.challenge_marker_found(FormId(form)));
-        info!("compass: discovered {name} ({}), +{gained} XP", FormId(form));
+        __nvf_fast_log_info!("compass: discovered {name} ({}), +{gained} XP", FormId(form));
         // The player's tweak puts it in the corner instead of the banner [design: docs/design/tweaks.md].
         if in_corner && !name.trim().is_empty() {
             if let Some(c) = corner.as_deref_mut() {
@@ -622,7 +622,7 @@ fn gather(
             // (#2348), whenever one of them changes.
             let now = (range.to_bits(), perception.to_bits(), in_range, shown);
             if *logged_range != Some(now) {
-                info!("compass: map markers within {range:.0} units (Perception {perception}): {in_range} in range, {shown} on the compass");
+                __nvf_fast_log_info!("compass: map markers within {range:.0} units (Perception {perception}): {in_range} in range, {shown} on the compass");
                 *logged_range = Some(now);
             }
             // The player's tweak: the nearest place not yet found shows at any distance
@@ -648,7 +648,7 @@ fn gather(
             DOOR_RANGE.store(if t.compass_doors_fade { reach } else { 0.0 }.to_bits(), std::sync::atomic::Ordering::Relaxed);
             if door_cache.as_ref().is_none_or(|(s, _)| *s != space) {
                 let doors = doors_of(sim.refs, loc);
-                info!("compass: {} doors in {:08X} (Show Doors on Compass)", doors.len(), space);
+                __nvf_fast_log_info!("compass: {} doors in {:08X} (Show Doors on Compass)", doors.len(), space);
                 *door_cache = Some((space, doors));
             }
             for &(form, pos) in door_cache.as_ref().map_or(&[][..], |(_, d)| d.as_slice()) {
@@ -693,7 +693,7 @@ fn gather(
                         None => "itself, no body near the player".to_string(),
                     },
                 };
-                info!("compass: quest target {} placed at ({:.0}, {:.0}, {:.0}) {how}", c.target, pos[0], pos[1], pos[2]);
+                __nvf_fast_log_info!("compass: quest target {} placed at ({:.0}, {:.0}, {:.0}) {how}", c.target, pos[0], pos[1], pos[2]);
             }
             if on_compass(offset(heading, here, [pos[0], pos[1]])) {
                 marks.push(Mark::Quest);
@@ -753,14 +753,14 @@ fn gather(
     }
     if *logged_quest != Some((placed, shown)) {
         // The others are held at the compass's ends ([`pinned`]).
-        info!("compass: {placed} quest target(s) placed, {shown} on the compass, {} held at an end", placed - shown);
+        __nvf_fast_log_info!("compass: {placed} quest target(s) placed, {shown} on the compass, {} held at an end", placed - shown);
         *logged_quest = Some((placed, shown));
     }
     let count = |k: &[Mark]| marks.iter().filter(|m| k.contains(m)).count();
     let counts = [count(&[Mark::Actor, Mark::Hostile, Mark::Companion]), count(&[Mark::Hostile]), count(&[Mark::Place, Mark::Found]), count(&[Mark::Found]), sneakers, in_range];
     if counts != *logged {
         let [actors, hostile, markers, found, sneakers, in_range] = counts;
-        info!("compass: {actors} actors ({hostile} hostile), {markers} map markers ({found} found) on the compass, Perception {perception}, {sneakers} sneaking left off; {in_range} actors in range");
+        __nvf_fast_log_info!("compass: {actors} actors ({hostile} hostile), {markers} map markers ({found} found) on the compass, Perception {perception}, {sneakers} sneaking left off; {in_range} actors in range");
         *logged = counts;
     }
     near.0 = found_near;
@@ -1120,7 +1120,7 @@ fn draw(
             };
             if let (Some(k), Some(_)) = (kind, image) {
                 if !std::mem::replace(&mut ticks_logged[k], true) {
-                    info!("compass: {mark:?} tick drawn {bw} x {bh} at y {by:.3} of the window, its bar ending at {end:.1}", end = by + TICK_BAR_ROWS / 32.0 * bh);
+                    __nvf_fast_log_info!("compass: {mark:?} tick drawn {bw} x {bh} at y {by:.3} of the window, its bar ending at {end:.1}", end = by + TICK_BAR_ROWS / 32.0 * bh);
                 }
             }
             let id = match image {

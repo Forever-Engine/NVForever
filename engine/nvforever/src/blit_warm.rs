@@ -75,7 +75,7 @@ fn warm(
         pipelines.specialize(&cache, &blit, *key);
     }
     *done = true;
-    info!("blit warm: {} upscaling pipelines queued for compiling at start-up", keys.len());
+    __nvf_fast_log_info!("blit warm: {} upscaling pipelines queued for compiling at start-up", keys.len());
 }
 
 #[cfg(test)]

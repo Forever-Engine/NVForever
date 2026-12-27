@@ -221,11 +221,11 @@ pub fn read_keys(c: &mut Controls, intent: &mut MoveIntent, pressed: impl Fn(Key
     intent.analog_scale = 1.0;
     if just(keys::ALWAYS_RUN) {
         c.always_run = !c.always_run;
-        info!("always run {}", if c.always_run { "on" } else { "off" });
+        __nvf_fast_log_info!("always run {}", if c.always_run { "on" } else { "off" });
     }
     if just(keys::SNEAK) {
         c.sneaking = !c.sneaking;
-        info!("sneaking {}", if c.sneaking { "on" } else { "off" });
+        __nvf_fast_log_info!("sneaking {}", if c.sneaking { "on" } else { "off" });
     }
     if just(keys::AUTO_MOVE) {
         c.auto_move = !c.auto_move;
@@ -359,7 +359,7 @@ fn tell_look_turn(mut turned: ResMut<LookTurn>, mut script: Option<ResMut<crate:
         // The first few turns only, so a player's own mouse does not fill the log.
         if turn != [0.0; 2] && *told < 4 {
             *told += 1;
-            info!("scripts: look turn {} told (GetCameraMovement): z {:.4} x {:.4} rad", *told, turn[0], turn[1]);
+            __nvf_fast_log_info!("scripts: look turn {} told (GetCameraMovement): z {:.4} x {:.4} rad", *told, turn[0], turn[1]);
         }
     }
 }
@@ -807,7 +807,7 @@ fn init_player(mut commands: Commands, d: Res<PlayWorld>, sim: Res<SimState>, mu
     if let Some(name) = near.named.take() {
         match sim.refs.by_edid(&name) {
             Some(id) => near.target = Some(id.0),
-            None => warn!("NVF_PLAY_TEST_NEAR: no reference named {name:?} in the load order"),
+            None => __nvf_fast_log_warn!("NVF_PLAY_TEST_NEAR: no reference named {name:?} in the load order"),
         }
     }
     if let Some(id) = near.target {
@@ -822,7 +822,7 @@ fn init_player(mut commands: Commands, d: Res<PlayWorld>, sim: Res<SimState>, mu
                 feet = r.pos;
             }
             None => {
-                warn!("NVF_PLAY_TEST_NEAR: {id:08X} is not a reference of the cell or worldspace played (use its --cell)");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_NEAR: {id:08X} is not a reference of the cell or worldspace played (use its --cell)");
                 near.target = None;
             }
         }
@@ -831,13 +831,13 @@ fn init_player(mut commands: Commands, d: Res<PlayWorld>, sim: Res<SimState>, mu
     // An interior start with no position asked for: where `coc` puts the player (physics.md
     // §6.7).
     if let Some(spot) = d.interior.filter(|_| d.start_at_cell_spot && near.target.is_none()).and_then(|c| safe::cell_spot(sim.refs, c)) {
-        info!("interior start at the cell's own spot ({:?}): ({:.1}, {:.1}, {:.1}), heading {:.0}°", spot.source, spot.feet[0], spot.feet[1], spot.feet[2], spot.heading.to_degrees());
+        __nvf_fast_log_info!("interior start at the cell's own spot ({:?}): ({:.1}, {:.1}, {:.1}), heading {:.0}°", spot.source, spot.feet[0], spot.feet[1], spot.feet[2], spot.heading.to_degrees());
         (feet, heading) = (spot.feet, spot.heading);
     }
     commands.insert_resource(Player { heading, pitch: d.pitch_deg.to_radians(), eye_height: EYE_HEIGHT, feet, body_eye: None, body_view: None, placed: None });
     let settings = MoveSpeeds::from_settings(sim.world.setting_f32("fMoveBaseSpeed"), sim.world.setting_f32("fMoveRunMult"));
     let speeds = MoveSpeeds::OBSERVED;
-    info!(
+    __nvf_fast_log_info!(
         "player speeds: walk {:.1}, run {:.0} units/s (measured in game; fMoveBaseSpeed and fMoveRunMult give {:.0} and {:.0})",
         speeds.walk, speeds.run, settings.walk, settings.run
     );
@@ -932,7 +932,7 @@ fn grab_cursor(
         } else {
             ""
         };
-        info!("pointer: {}{why}", if wanted { "shown" } else { "hidden" });
+        __nvf_fast_log_info!("pointer: {}{why}", if wanted { "shown" } else { "hidden" });
         *wanted_before = Some((wanted, film));
     }
     let grab = playing && !driven && !boxed && window.focused && !hud_cursor && !targeting && !glanced && !codemod_modal;
@@ -1078,7 +1078,7 @@ pub fn aiming_walks(control: Res<PlayerControl>, mut intent: ResMut<MoveIntent>,
     }
     if aiming != *was {
         *was = aiming;
-        info!("aiming: {}", if aiming { "the player moves at walking speed" } else { "over, running speed again" });
+        __nvf_fast_log_info!("aiming: {}", if aiming { "the player moves at walking speed" } else { "over, running speed again" });
     }
 }
 
@@ -1111,8 +1111,8 @@ pub fn encumbered_walks(time: Res<Time>, sim: Option<ResMut<crate::sim::SimState
         if over != st.1 {
             st.1 = over;
             match (over, e) {
-                (true, Some(e)) => info!("encumbrance: {:.1} / {:.0}, over the limit: the player walks", e.weight, e.capacity),
-                _ => info!("encumbrance: within the limit (or god mode), running again"),
+                (true, Some(e)) => __nvf_fast_log_info!("encumbrance: {:.1} / {:.0}, over the limit: the player walks", e.weight, e.capacity),
+                _ => __nvf_fast_log_info!("encumbrance: within the limit (or god mode), running again"),
             }
         }
     }
@@ -1133,7 +1133,7 @@ pub fn toddler_walks(script: Option<Res<crate::script::ScriptState>>, mut toddle
         if !active {
             toddler.clip_walk_speed = None;
         }
-        info!("toddler: {}", if active { "SetPCToddler on, moving at toddler walk pace" } else { "SetPCToddler off, normal movement again" });
+        __nvf_fast_log_info!("toddler: {}", if active { "SetPCToddler on, moving at toddler walk pace" } else { "SetPCToddler off, normal movement again" });
     }
     if active && !intent.walk {
         intent.walk = true;
@@ -1150,7 +1150,7 @@ pub fn flinch_holds_walk(combat: Option<Res<crate::combat::Combat>>, mut intent:
     if now != *held {
         *held = now;
         if now {
-            info!("player: held where they stand while they flinch");
+            __nvf_fast_log_info!("player: held where they stand while they flinch");
         }
     }
     if now && (intent.forward != 0.0 || intent.right != 0.0 || intent.jump) {
@@ -1328,20 +1328,20 @@ impl VatsWatch {
                 self.shots = 0;
                 self.script_dropped = false;
                 let how = if held { "held still" } else { "free to walk" };
-                info!("vats mode: the player at ({:.0}, {:.0}, {:.0}), moving {speed:.0} units/s on opening ({how})", feet[0], feet[1], feet[2]);
+                __nvf_fast_log_info!("vats mode: the player at ({:.0}, {:.0}, {:.0}), moving {speed:.0} units/s on opening ({how})", feet[0], feet[1], feet[2]);
             }
             (Some(from), true) => {
                 let shots = vats.map_or(0, crate::vats_mode::VatsMode::shots_fired);
                 if shots > self.shots {
                     self.shots = shots;
                     let moved = (feet[0] - from[0]).hypot(feet[1] - from[1]);
-                    info!("vats mode: shot {shots}: the player {moved:.0} units from where VATS opened, moving {speed:.0} units/s");
+                    __nvf_fast_log_info!("vats mode: shot {shots}: the player {moved:.0} units from where VATS opened, moving {speed:.0} units/s");
                 }
             }
             (Some(from), false) => {
                 self.from = None;
                 let moved = (feet[0] - from[0]).hypot(feet[1] - from[1]);
-                info!("vats mode: closing: the player at ({:.0}, {:.0}, {:.0}), {moved:.0} units from where VATS opened, moving {speed:.0} units/s", feet[0], feet[1], feet[2]);
+                __nvf_fast_log_info!("vats mode: closing: the player at ({:.0}, {:.0}, {:.0}), {moved:.0} units from where VATS opened, moving {speed:.0} units/s", feet[0], feet[1], feet[2]);
             }
             (None, false) => {}
         }
@@ -1360,7 +1360,7 @@ impl Lunge {
         let Some((k, left, from)) = self.knock.as_mut() else { return [0.0; 2] };
         let from = *from.get_or_insert(feet);
         if *left <= 0.0 || dt <= 0.0 {
-            info!("player: knockback done: {:.0} units of {:.0} from where it started", (feet[0] - from[0]).hypot(feet[1] - from[1]), k.distance());
+            __nvf_fast_log_info!("player: knockback done: {:.0} units of {:.0} from where it started", (feet[0] - from[0]).hypot(feet[1] - from[1]), k.distance());
             self.knock = None;
             return [0.0; 2];
         }
@@ -1374,7 +1374,7 @@ impl Lunge {
 fn take_knockbacks(knocks: Option<MessageReader<crate::combat::Knockback>>, mut lunge: ResMut<Lunge>) {
     let Some(mut knocks) = knocks else { return };
     for k in knocks.read().filter(|k| k.form_id == FormId::PLAYER_REF.0) {
-        info!("player: knocked back at {:.0} units/s for {:.2} s ({:.0} units)", k.speed, k.secs, k.distance());
+        __nvf_fast_log_info!("player: knocked back at {:.0} units/s for {:.2} s ({:.0} units)", k.speed, k.secs, k.distance());
         lunge.knock(*k);
     }
 }
@@ -1678,7 +1678,7 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
         // the spot is chosen with that eye and a few units to spare.
         match safe::reach_spot(&mut phys, player.eye_height + NEAR_EYE_ABOVE, id, pos, crate::activate::pick::REACH - NEAR_REACH_SPARE) {
             Some((feet, heading, pitch)) => {
-                info!(
+                __nvf_fast_log_info!(
                     "test aid NVF_PLAY_TEST_NEAR: standing at ({:.0}, {:.0}, {:.1}) facing {id:08X} at ({:.0}, {:.0}, {:.0}), heading {:.0}°, pitch {:.0}°",
                     feet[0],
                     feet[1],
@@ -1693,7 +1693,7 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
             }
             None => {
                 let [x, y, z] = near.start;
-                warn!("test aid NVF_PLAY_TEST_NEAR: no standing spot within reach of {id:08X}; the start is kept ({x:.0}, {y:.0}, {z:.0})");
+                __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_NEAR: no standing spot within reach of {id:08X}; the start is kept ({x:.0}, {y:.0}, {z:.0})");
                 player.feet = near.start;
                 if !phys.ready_around(player.feet) {
                     return; // its cells stream in first
@@ -1727,13 +1727,13 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
         let c = p.player.as_mut().expect("placed");
         p.world.place_character(c, start);
         p.prev_feet = start;
-        info!("player starts above water (surface z {w:.1}): falling in");
+        __nvf_fast_log_info!("player starts above water (surface z {w:.1}): falling in");
     }
     let feet = phys.player.as_ref().expect("placed").feet;
     player.feet = feet;
     player.placed = Some(feet);
     phys.placed_at = Some(feet);
-    info!(
+    __nvf_fast_log_info!(
         "player placed: feet ({:.0}, {:.0}, {:.1}), ground {}, terrain z {}",
         feet[0],
         feet[1],
@@ -1763,7 +1763,7 @@ impl NearAid {
             Ok(id) => NearAid { target: Some(id.0), ..default() },
             Err(_) if !v.trim().is_empty() => NearAid { named: Some(v.trim().to_string()), ..default() },
             Err(e) => {
-                warn!("NVF_PLAY_TEST_NEAR: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_NEAR: {e}");
                 NearAid::default()
             }
         }
@@ -1794,7 +1794,7 @@ fn rescue(phys: &mut PhysState, sim: &SimState, cell: u32, from: [f32; 3], why: 
     // there [observed: pc_coc]), else the nearest door arrival with footing.
     let own = safe::cell_spot(sim.refs, cell).and_then(|s| safe::stand(phys, s.feet, None).map(|f| (s, f)));
     let Some((spot, _)) = own.or_else(|| safe::choose(&spots, from, |s| safe::stand(phys, s.feet, None))) else {
-        warn!(
+        __nvf_fast_log_warn!(
             "{why} at ({:.0}, {:.0}, {:.0}) in interior {cell:08X}, and none of its {} door arrivals has footing: left there",
             from[0],
             from[1],
@@ -1809,7 +1809,7 @@ fn rescue(phys: &mut PhysState, sim: &SimState, cell: u32, from: [f32; 3], why: 
         safe::Source::DoorArrival { from, door } => format!("the arrival of door {from:08X} (beside {door:08X})"),
         safe::Source::Marker(m) => format!("the cell's marker {m:08X}"),
     };
-    warn!(
+    __nvf_fast_log_warn!(
         "{why} at ({:.0}, {:.0}, {:.0}) in interior {cell:08X}: moved to {to}, feet ({:.0}, {:.0}, {:.1}), heading {:.0}°",
         from[0],
         from[1],
@@ -1899,7 +1899,7 @@ fn interior_net(
     let back = net.last_grounded.and_then(|g| safe::stand(&mut phys, g, None));
     match back {
         Some(g) => {
-            warn!(
+            __nvf_fast_log_warn!(
                 "player fell out of interior {cell:08X} at ({:.0}, {:.0}, {:.0}), lowest collision z {floor:.0}: back to where they last stood ({:.0}, {:.0}, {:.1})",
                 feet[0], feet[1], feet[2], g[0], g[1], g[2]
             );
@@ -2035,7 +2035,7 @@ fn move_player_with_tracking(
 /// on at the speed it had.
 fn stand_in_menu(inertia: &mut crate::inertia::MovementInertia, elapsed: f32) {
     if elapsed > 0.0 && inertia.velocity() != [0.0; 2] {
-        info!("movement inertia: a menu or a conversation is open: the player stands");
+        __nvf_fast_log_info!("movement inertia: a menu or a conversation is open: the player stands");
         inertia.reset();
     }
 }
@@ -2244,11 +2244,11 @@ fn step(
     match fall_rule(feet, phys.terrain_z(feet[0], feet[1]), phys.placed_at) {
         FallRule::Stay => {}
         FallRule::Ground(t) => {
-            warn!("player fell through at ({:.0}, {:.0}, {:.0}), terrain z {t:.0}: back on the ground{}", feet[0], feet[1], feet[2], script_move_text(phys.script_move.as_ref()));
+            __nvf_fast_log_warn!("player fell through at ({:.0}, {:.0}, {:.0}), terrain z {t:.0}: back on the ground{}", feet[0], feet[1], feet[2], script_move_text(phys.script_move.as_ref()));
             phys.place_player([feet[0], feet[1], t], 100_000.0, 100_000.0);
         }
         FallRule::BackToPlaced(at, t) => {
-            warn!(
+            __nvf_fast_log_warn!(
                 "player stood at the world origin ({:.0}, {:.0}, {:.0}), terrain z {t:.0}, not where the game put them: back to ({:.0}, {:.0}, {:.1})",
                 feet[0], feet[1], feet[2], at[0], at[1], at[2]
             );
@@ -2279,7 +2279,7 @@ fn step(
             inertia.reset();
         }
         if lunge.knock.take().is_some() {
-            info!("vats mode: a knockback on the player is dropped: VATS holds the player still");
+            __nvf_fast_log_info!("vats mode: a knockback on the player is dropped: VATS holds the player still");
         }
         if !held.carry {
             lunge.owed = [0.0; 2];
@@ -2289,7 +2289,7 @@ fn step(
         // down does: the hold is of the ground movement only [design].
         if p.player_script_vel.drop_horizontal() && !watch.script_dropped {
             watch.script_dropped = true;
-            info!("vats mode: a SetActorVelocity along the ground on the player is dropped: VATS holds the player still");
+            __nvf_fast_log_info!("vats mode: a SetActorVelocity along the ground on the player is dropped: VATS holds the player still");
         }
     }
     // One-frame script velocity overrides (`SetActorVelocity`): apply vertical
@@ -2520,7 +2520,7 @@ fn step(
         );
         jump_events.record(FormId::PLAYER_REF, &s);
         if let Some(f) = c.freed.take() {
-            info!(
+            __nvf_fast_log_info!(
                 "physics: the player was pinned by the feet at ({:.0}, {:.0}, {:.0}) under an edge {:.1} units up; put at ({:.0}, {:.0}, {:.0})",
                 f.from[0], f.from[1], f.from[2], f.overhang, f.to[0], f.to[1], f.to[2]
             );
@@ -2544,7 +2544,7 @@ fn step(
         p.player_lift.step(c.feet[2] - p.prev_feet[2], moved, was_footing && crate::phys::step_lift::footing(c), dt);
         if s.swimming != was_swimming {
             let depth = p.world.water_surface_at(s.feet[0], s.feet[1]).map_or("no water".to_string(), |w| format!("feet {:.1} below the water", w - s.feet[2]));
-            info!("player: {} at ({:.0}, {:.0}, {:.1}), {depth}", if s.swimming { "starts swimming" } else { "stops swimming" }, s.feet[0], s.feet[1], s.feet[2]);
+            __nvf_fast_log_info!("player: {} at ({:.0}, {:.0}, {:.1}), {depth}", if s.swimming { "starts swimming" } else { "stops swimming" }, s.feet[0], s.feet[1], s.feet[2]);
         }
         if let Some(speed) = s.landed_speed {
             landed.write(crate::rumble::Landed { speed });
@@ -2594,13 +2594,13 @@ fn step(
     }
     if let Some(from) = lunge.from.filter(|_| !lunge.carrying) {
         lunge.from = None;
-        info!("player: lunge done: {:.0} units from where it started", (c.feet[0] - from[0]).hypot(c.feet[1] - from[1]));
+        __nvf_fast_log_info!("player: lunge done: {:.0} units from where it started", (c.feet[0] - from[0]).hypot(c.feet[1] - from[1]));
     }
     inertia.end_frame(c.feet, c.grounded && !c.swimming);
     for r in std::mem::take(&mut inertia.reports) {
         match r {
-            crate::inertia::Report::Started { seconds, speed } => info!("movement inertia: up to {speed:.0} units/s in {seconds:.2}s"),
-            crate::inertia::Report::Stopped { seconds, distance, speed } => info!("movement inertia: glided {distance:.1} units in {seconds:.2}s from {speed:.0} units/s"),
+            crate::inertia::Report::Started { seconds, speed } => __nvf_fast_log_info!("movement inertia: up to {speed:.0} units/s in {seconds:.2}s"),
+            crate::inertia::Report::Stopped { seconds, distance, speed } => __nvf_fast_log_info!("movement inertia: glided {distance:.1} units in {seconds:.2}s from {speed:.0} units/s"),
         }
     }
     let feet = c.feet;
@@ -2874,7 +2874,7 @@ fn log_status(time: Res<Time>, phys: Res<PhysState>, player: Res<Player>, mut st
     let terrain = phys.terrain_z(f[0], f[1]);
     let water = phys.world.water_surface_at(f[0], f[1]);
     let touched: Vec<String> = s.touched.iter().map(|id| format!("{id:08X}")).collect();
-    debug!(
+    __nvf_fast_log_debug!(
         "player: feet ({:.0}, {:.0}, {:.1}) heading {:.1}° pitch {:.1}° terrain {} water {} swimming {}/{} grounded {}/{} sliding {} moved {:.0} of {:.0} units/s commanded, touched{} [{}]; physics: {} cells, {} refs with collision, {} steps{}",
         f[0],
         f[1],

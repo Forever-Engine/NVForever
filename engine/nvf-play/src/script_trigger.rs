@@ -213,9 +213,9 @@ impl Triggers {
         if guest != self.guest {
             self.guest = guest;
             if guest {
-                bevy::log::info!("script: triggers held: a co-op guest's world is the host's, whose game runs them ({} inside forgotten)", self.inside.len());
+                __nvf_fast_log_info!("script: triggers held: a co-op guest's world is the host's, whose game runs them ({} inside forgotten)", self.inside.len());
             } else {
-                bevy::log::info!("script: triggers run again: no longer a co-op guest");
+                __nvf_fast_log_info!("script: triggers run again: no longer a co-op guest");
             }
             self.inside.clear();
             self.away.clear();
@@ -566,7 +566,7 @@ impl Lying {
             let there = was.contains(p) || arrived(p.1) || !self.traps.contains(&p.0);
             if there && !inside.contains(p) && !crossed.contains(p) {
                 if !was.contains(p) {
-                    bevy::log::info!("script: {} was already lying in trigger {}: it does not enter it", p.1, p.0);
+                    __nvf_fast_log_info!("script: {} was already lying in trigger {}: it does not enter it", p.1, p.0);
                 }
                 self.pairs.insert(*p);
             }
@@ -615,7 +615,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
         if rt.triggers.shapes.get(&r).is_some_and(|(at, _, _)| *at != pose) {
             rt.triggers.shapes.remove(&r);
             rt.triggers.gas.remove(&r);
-            bevy::log::info!("script: trigger {} moved: its volumes follow", rt.game.data.name(r));
+            __nvf_fast_log_info!("script: trigger {} moved: its volumes follow", rt.game.data.name(r));
         }
         // A script added or resized its primitive (AddPrimitive, SetPrimitiveBound) while
         // it stood still: the new volume from this frame on [documented: SetPrimitiveBound
@@ -624,7 +624,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
         if rt.triggers.shapes.get(&r).is_some_and(|(_, was, _)| *was != prim) {
             rt.triggers.shapes.remove(&r);
             rt.triggers.gas.remove(&r);
-            bevy::log::info!("script: trigger {} changed its primitive: its volume follows", rt.game.data.name(r));
+            __nvf_fast_log_info!("script: trigger {} changed its primitive: its volume follows", rt.game.data.name(r));
         }
         if guest && !rt.triggers.from_model.contains(&r) && rt.triggers.shapes.contains_key(&r) {
             continue;
@@ -648,13 +648,13 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
                     let objects = phys.model_triggers_now(assets, &path);
                     let s = model_shapes(&objects, pos, rot, scale);
                     if !s.is_empty() {
-                        bevy::log::info!("script: trigger {} has {} trigger volume(s) in its model", rt.game.data.name(r), s.len());
+                        __nvf_fast_log_info!("script: trigger {} has {} trigger volume(s) in its model", rt.game.data.name(r), s.len());
                     }
                     rt.triggers.from_model.insert(r);
                     let gas: Vec<_> = objects.iter().filter(|o| o.layer == fnv_phys::layers::GAS_TRAP).cloned().collect();
                     let gas = model_shapes(&gas, pos, rot, scale);
                     if !gas.is_empty() {
-                        bevy::log::info!("script: {} has {} gas volume(s) in its model", rt.game.data.name(r), gas.len());
+                        __nvf_fast_log_info!("script: {} has {} gas volume(s) in its model", rt.game.data.name(r), gas.len());
                         rt.triggers.gas.insert(r, gas);
                     }
                     rt.triggers.shapes.insert(r, (at, prim, s));
@@ -685,7 +685,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
                 }
                 let entry = match projectile_zone_record_kind(play, r) {
                     Some(record_kind) => {
-                        bevy::log::info!("script: {} has a Projectile Zone primitive (XTRI 23)", rt.game.data.name(r));
+                        __nvf_fast_log_info!("script: {} has a Projectile Zone primitive (XTRI 23)", rt.game.data.name(r));
                         let kind = script_primitive_kind(&rt.game, r).unwrap_or(record_kind);
                         let shape = TriggerShape { pos: pose.0, rot: ref_rotation(pose.1), scale: pose.2, kind };
                         ProjectileZoneEntry::Zone { record_kind, pose, shape }
@@ -745,7 +745,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
         {
             rt.triggers.left += 1;
         }
-        bevy::log::info!("script: {} left trigger {}: its cell is loaded again", who(g, a), g.data.name(t));
+        __nvf_fast_log_info!("script: {} left trigger {}: its cell is loaded again", who(g, a), g.data.name(t));
         g.ref_event(t, event::ON_TRIGGER_LEAVE, Some(Value::Ref(a.0)), Some(a));
     }
     // The players are one side in a trigger that only sets the world up
@@ -759,11 +759,11 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
                     && g.coop_shared_triggers().contains(&t)));
         held.insert((t, a));
         if again {
-            bevy::log::info!("script: {} entered trigger {} where another player is: not run again", who(g, a), g.data.name(t));
+            __nvf_fast_log_info!("script: {} entered trigger {} where another player is: not run again", who(g, a), g.data.name(t));
             continue;
         }
         rt.triggers.entered += 1;
-        bevy::log::info!("script: {} entered trigger {}", who(g, a), g.data.name(t));
+        __nvf_fast_log_info!("script: {} entered trigger {}", who(g, a), g.data.name(t));
         g.ref_event(t, event::ON_TRIGGER_ENTER, Some(Value::Ref(a.0)), Some(a));
     }
     // Each trigger's OnTrigger is its script's run for this frame, once however many
@@ -810,7 +810,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
         // The last player out leaves such a trigger, not one with another still in it.
         if gone || side == FormId::PLAYER_REF {
             if g.another_player_in(t, a, now.iter().chain(&went)) {
-                bevy::log::info!("script: {} left trigger {} as one of several players: not run for it", who(g, a), g.data.name(t));
+                __nvf_fast_log_info!("script: {} left trigger {} as one of several players: not run for it", who(g, a), g.data.name(t));
                 continue;
             }
             went.push((t, if gone { FormId::PLAYER_REF } else { a }));
@@ -821,7 +821,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
                 {
                     rt.triggers.left += 1;
                 }
-                bevy::log::info!("script: {a}, a player who left the game, left trigger {}", g.data.name(t));
+                __nvf_fast_log_info!("script: {a}, a player who left the game, left trigger {}", g.data.name(t));
                 g.ref_event(t, event::ON_TRIGGER_LEAVE, Some(Value::Ref(FormId::PLAYER_REF.0)), Some(FormId::PLAYER_REF));
             }
             continue;
@@ -831,11 +831,11 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
             {
                 rt.triggers.left += 1;
             }
-            bevy::log::info!("script: {} left trigger {}", who(g, a), g.data.name(t));
+            __nvf_fast_log_info!("script: {} left trigger {}", who(g, a), g.data.name(t));
             g.ref_event(t, event::ON_TRIGGER_LEAVE, Some(Value::Ref(a.0)), Some(a));
         } else if kept_away(side, present, loaded) {
             if !rt.triggers.away.contains(&(t, a)) {
-                bevy::log::info!("script: {} kept inside trigger {} while its cell is not loaded", who(g, a), g.data.name(t));
+                __nvf_fast_log_info!("script: {} kept inside trigger {} while its cell is not loaded", who(g, a), g.data.name(t));
             }
             away.insert((t, a));
         }
@@ -846,7 +846,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
     if std::mem::take(&mut rt.triggers.rewear_pending) {
         let inside: BTreeSet<FormId> = rt.triggers.inside.iter().chain(&rt.triggers.away).map(|&(_, a)| a).collect();
         for (actor, item) in rt.game.rewear_script_stripped(&inside) {
-            bevy::log::info!(
+            __nvf_fast_log_info!(
                 "script: {} wears {} again: a save from before triggers kept who was inside left it taken off (#8724)",
                 rt.game.data.name(actor),
                 rt.game.data.name(item)
@@ -870,7 +870,7 @@ pub const SAVE_HOOK: crate::save::SaveHook = crate::save::SaveHook {
             rt.triggers.rewear_pending = away.is_none();
             rt.triggers.inside = inside;
             rt.triggers.away = away.unwrap_or_default();
-            bevy::log::info!(
+            __nvf_fast_log_info!(
                 "script: {} actor(s) inside triggers put back from the save, {} more in triggers of cells not loaded",
                 rt.triggers.inside.len(),
                 rt.triggers.away.len()

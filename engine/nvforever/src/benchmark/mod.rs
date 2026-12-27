@@ -976,9 +976,9 @@ pub(crate) fn install(app: &mut App, job: Job, start: Instant) {
         rows: OVERLAY_ROWS,
     });
     if job.overlay {
-        info!("benchmark: performance overlay on (frame rate, frame-time graph)");
+        __nvf_fast_log_info!("benchmark: performance overlay on (frame rate, frame-time graph)");
     } else {
-        info!("benchmark: performance overlay off (--benchmark-overlay off)");
+        __nvf_fast_log_info!("benchmark: performance overlay off (--benchmark-overlay off)");
     }
     if let Some(quality) = &job.quality {
         // The preset files read again, as the game reads them (the driver checked them); the

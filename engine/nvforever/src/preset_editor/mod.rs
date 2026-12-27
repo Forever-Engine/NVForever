@@ -307,7 +307,7 @@ fn open_editor(editor: &mut PresetEditor, live: &mut LiveTool, panel: &mut ToolP
 
 fn clear_preview(sky: Option<&mut SkyState>) {
     if let Some(saved) = sky.and_then(SkyState::clear_preview_hour) {
-        info!("visual preset editor: preview hour restored ({saved:.2})");
+        __nvf_fast_log_info!("visual preset editor: preview hour restored ({saved:.2})");
     }
 }
 
@@ -362,7 +362,7 @@ fn toggle(
             return;
         }
         if let Some(Taken { why, tell }) = taken {
-            info!("visual preset editor: not now ({why})");
+            __nvf_fast_log_info!("visual preset editor: not now ({why})");
             editor.intents.clear();
             if let (true, true, Some(n)) = (pressed, tell, notes.as_mut()) {
                 n.push(nvf_play::script_events::Note { text: tr("The Visual Preset Editor cannot open right now.").into(), seconds: Some(2.5), ..Default::default() });
@@ -370,7 +370,7 @@ fn toggle(
             return;
         }
         open_editor(&mut editor, &mut live, &mut panel);
-        info!("visual preset editor: open (active {active})");
+        __nvf_fast_log_info!("visual preset editor: open (active {active})");
         return;
     }
     if let Some(Taken { why, .. }) = taken {
@@ -378,7 +378,7 @@ fn toggle(
             drop_clean_draft(p);
         }
         let kept = if presets.as_deref().is_some_and(|p| p.draft.is_some()) { "; the draft is kept" } else { "" };
-        info!("visual preset editor: closed ({why} took the screen){kept}");
+        __nvf_fast_log_info!("visual preset editor: closed ({why} took the screen){kept}");
         close_editor(&mut editor, &mut live, &mut panel, sky.as_deref_mut());
         return;
     }
@@ -397,7 +397,7 @@ fn toggle(
         drop_clean_draft(p);
     }
     close_editor(&mut editor, &mut live, &mut panel, sky.as_deref_mut());
-    info!("visual preset editor: closed");
+    __nvf_fast_log_info!("visual preset editor: closed");
 }
 
 // End of the TEMPORARY (#6016) frame.
@@ -409,7 +409,7 @@ fn apply_intents(world: &mut World) {
         (e.open, std::mem::take(&mut e.intents))
     };
     if !open {
-        info!("visual preset editor: {} ask(s) dropped (closed)", intents.len());
+        __nvf_fast_log_info!("visual preset editor: {} ask(s) dropped (closed)", intents.len());
         return;
     }
     if !world.contains_resource::<TonePresets>() {
@@ -456,7 +456,7 @@ fn close_in(world: &mut World) {
     if let Some(mut p) = world.get_resource_mut::<TonePresets>() {
         drop_clean_draft(&mut p);
     }
-    info!("visual preset editor: closed");
+    __nvf_fast_log_info!("visual preset editor: closed");
 }
 
 /// Lays `p`, the active preset as edited, as the draft; none when it is the saved preset
@@ -472,7 +472,7 @@ fn lay_draft(world: &mut World, p: TonePreset) {
     let clean = p == *s.base_preset_ref();
     s.draft = (!clean).then_some(p);
     if was_bypassed {
-        info!("visual preset editor: the comparison with Default is off, so the edit shows");
+        __nvf_fast_log_info!("visual preset editor: the comparison with Default is off, so the edit shows");
         status(world, Some(tr("Comparison with Default off: your edit shows.").into()));
     }
 }
@@ -485,15 +485,15 @@ fn apply(world: &mut World, intent: Intent) {
         Intent::Back => world.resource_mut::<PresetEditor>().modal = Modal::None,
         Intent::Pick(name) => {
             if world.resource::<TonePresets>().is_dirty() {
-                info!("visual preset editor: pick of {name} refused (unsaved edits)");
+                __nvf_fast_log_info!("visual preset editor: pick of {name} refused (unsaved edits)");
                 return status(world, Some(tr("Save or revert first.").into()));
             }
             pick(world, &name);
             let s = world.resource::<TonePresets>();
             if s.active.eq_ignore_ascii_case(&name) {
-                info!("visual preset editor: active {}", s.active);
+                __nvf_fast_log_info!("visual preset editor: active {}", s.active);
             } else {
-                info!("visual preset editor: no preset {name}");
+                __nvf_fast_log_info!("visual preset editor: no preset {name}");
             }
             status(world, None);
         }
@@ -507,27 +507,27 @@ fn apply(world: &mut World, intent: Intent) {
                         c.as_str().to_string()
                     }
                     Err(e) => {
-                        warn!("visual preset editor: set {key}: {e}");
+                        __nvf_fast_log_warn!("visual preset editor: set {key}: {e}");
                         return;
                     }
                 }
             } else {
                 let (Some((v, (lo, hi))), Ok(n)) = (draft::field_mut(&mut p, &key), value.trim().parse::<f32>()) else {
-                    warn!("visual preset editor: set {key}={value}: not a value of the editor");
+                    __nvf_fast_log_warn!("visual preset editor: set {key}={value}: not a value of the editor");
                     return;
                 };
                 *v = n.clamp(lo, hi);
                 v.to_string()
             };
             lay_draft(world, p);
-            info!("visual preset editor: {key} {shown} (draft)");
+            __nvf_fast_log_info!("visual preset editor: {key} {shown} (draft)");
         }
         Intent::Save | Intent::SaveAndClose => {
             let close = intent == Intent::SaveAndClose;
             let done = draft::save(&mut world.resource_mut::<TonePresets>());
             match done {
                 Ok(w) => {
-                    info!("visual preset editor: saved {} to {}; read back: {}", w.read_back.name, w.path.display(), summary(&w.read_back));
+                    __nvf_fast_log_info!("visual preset editor: saved {} to {}; read back: {}", w.read_back.name, w.path.display(), summary(&w.read_back));
                     status(world, Some(trf("Saved {name}.", &[("name", &w.read_back.name)])));
                     if close {
                         close_in(world);
@@ -536,12 +536,12 @@ fn apply(world: &mut World, intent: Intent) {
                 Err(draft::Refused::BuiltIn) => {
                     // Save stays pressable on a built-in preset, so the refusal says why and
                     // offers Duplicate in a dialog rather than a greyed button (#7667).
-                    info!("visual preset editor: save refused ({}); offering Duplicate", draft::Refused::BuiltIn.why());
+                    __nvf_fast_log_info!("visual preset editor: save refused ({}); offering Duplicate", draft::Refused::BuiltIn.why());
                     let mut e = world.resource_mut::<PresetEditor>();
                     (e.modal, e.status) = (Modal::BuiltIn, None);
                 }
                 Err(r) => {
-                    info!("visual preset editor: save refused ({})", r.why());
+                    __nvf_fast_log_info!("visual preset editor: save refused ({})", r.why());
                     let line = match r {
                         draft::Refused::UnknownKeys(_) => tr("This file has settings this build does not read: use Duplicate.").into(),
                         draft::Refused::Changed => tr("The file changed on disk: revert, or use Duplicate.").into(),
@@ -555,7 +555,7 @@ fn apply(world: &mut World, intent: Intent) {
         Intent::Revert | Intent::Discard => {
             let mut s = world.resource_mut::<TonePresets>();
             if s.draft.take().is_some() {
-                info!("visual preset editor: reverted {}", s.active);
+                __nvf_fast_log_info!("visual preset editor: reverted {}", s.active);
             }
             status(world, None);
             if intent == Intent::Discard {
@@ -574,20 +574,20 @@ fn apply(world: &mut World, intent: Intent) {
             let done = draft::duplicate(&mut world.resource_mut::<TonePresets>(), &dir, &name);
             match done {
                 Ok(w) => {
-                    info!("visual preset editor: duplicated as {} to {}; read back: {}", w.read_back.name, w.path.display(), summary(&w.read_back));
+                    __nvf_fast_log_info!("visual preset editor: duplicated as {} to {}; read back: {}", w.read_back.name, w.path.display(), summary(&w.read_back));
                     pick(world, &w.read_back.name);
                     let mut s = world.resource_mut::<TonePresets>();
                     if !s.active.eq_ignore_ascii_case(&w.read_back.name) {
                         // The Graphics row did not take it (greyed, or out of reach now): the
                         // presets' own pick, so the new file is what the panel shows.
-                        info!("visual preset editor: the Graphics row did not take {}; picked directly (the Graphics row saves it as the choice)", w.read_back.name);
+                        __nvf_fast_log_info!("visual preset editor: the Graphics row did not take {}; picked directly (the Graphics row saves it as the choice)", w.read_back.name);
                         s.pick(&w.read_back.name);
                     }
                     world.resource_mut::<PresetEditor>().modal = Modal::None;
                     status(world, Some(trf("Saved {name}.", &[("name", &w.read_back.name)])));
                 }
                 Err(r) => {
-                    info!("visual preset editor: duplicate refused ({})", r.why());
+                    __nvf_fast_log_info!("visual preset editor: duplicate refused ({})", r.why());
                     let line = match r {
                         draft::Refused::Taken => tr("That name is taken.").into(),
                         draft::Refused::BadName => tr("Enter a name of up to 80 characters.").into(),
@@ -601,7 +601,7 @@ fn apply(world: &mut World, intent: Intent) {
             let Some(mut sky) = world.get_resource_mut::<SkyState>() else { return };
             if sky.interior.is_some() {
                 if log {
-                    info!("visual preset editor: preview hour ignored (indoors)");
+                    __nvf_fast_log_info!("visual preset editor: preview hour ignored (indoors)");
                 }
                 return;
             }
@@ -610,7 +610,7 @@ fn apply(world: &mut World, intent: Intent) {
                 let shown = sky.hour;
                 let saved = sky.preview_saved_hour().unwrap_or(shown);
                 if log || !was_active {
-                    info!("visual preset editor: preview hour {shown:.2} (saved {saved:.2})");
+                    __nvf_fast_log_info!("visual preset editor: preview hour {shown:.2} (saved {saved:.2})");
                 }
             }
         }

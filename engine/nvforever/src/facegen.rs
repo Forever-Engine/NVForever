@@ -134,7 +134,7 @@ fn read_parsed<T>(data: &GameData, path: &str, parse: impl FnOnce(&[u8]) -> Resu
     match nvf_assets::guard::guarded(|| parse(&b)) {
         Ok(v) => Some(Arc::new(v)),
         Err(e) => {
-            warn!("facegen file {path} not used: {e}");
+            __nvf_fast_log_warn!("facegen file {path} not used: {e}");
             None
         }
     }
@@ -258,7 +258,7 @@ impl FaceGenCache {
         let image = match image {
             Ok(i) => i,
             Err(e) => {
-                warn!("facegen offset of {} not used: {e}", key.egt);
+                __nvf_fast_log_warn!("facegen offset of {} not used: {e}", key.egt);
                 return None;
             }
         };

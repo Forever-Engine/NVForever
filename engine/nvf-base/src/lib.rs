@@ -9,6 +9,83 @@
 
 use bevy::prelude::*;
 
+// Keep one tracing callsite per source location. A shared event! in the sink
+// would lose module filters, file/line metadata and per-callsite interest.
+use bevy::log::tracing::{self, Callsite as _, Level as LogLevel, Metadata as LogMetadata, callsite::DefaultCallsite};
+
+#[doc(hidden)]
+pub const fn log_metadata(
+    site: &'static DefaultCallsite,
+    name: &'static str,
+    target: &'static str,
+    level: LogLevel,
+    file: &'static str,
+    line: u32,
+) -> LogMetadata<'static> {
+    let fields = tracing::field::FieldSet::new(&["message"], tracing::callsite::Identifier(site));
+    LogMetadata::new(name, target, level, Some(file), Some(line), Some(target), fields, tracing::metadata::Kind::EVENT)
+}
+
+#[inline(never)]
+#[doc(hidden)]
+pub fn log_enabled(site: &'static DefaultCallsite) -> bool {
+    let meta = site.metadata();
+    if !tracing::level_enabled!(*meta.level()) {
+        return false;
+    }
+    let interest = site.interest();
+    interest.is_always() || (!interest.is_never() && tracing::dispatcher::get_default(|sub| sub.enabled(meta)))
+}
+
+#[inline(never)]
+#[doc(hidden)]
+pub fn __nvf_log(site: &'static DefaultCallsite, args: std::fmt::Arguments<'_>) {
+    let meta = site.metadata();
+    let values = [Some(&args as &dyn tracing::Value)];
+    let fields = meta.fields().value_set_all(&values);
+    tracing::Event::dispatch(meta, &fields);
+    tracing::__tracing_log!(*meta.level(), site, &fields);
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nvf_plain_log {
+    ($level:ident, $($arg:tt)+) => {{
+        use ::bevy::log::tracing as tr;
+        static META: tr::Metadata<'static> = $crate::log_metadata(
+            &SITE, concat!("event ", file!(), ":", line!()), module_path!(), tr::Level::$level, file!(), line!(),
+        );
+        static SITE: tr::callsite::DefaultCallsite = tr::callsite::DefaultCallsite::new(&META);
+        if $crate::log_enabled(&SITE) {
+            $crate::__nvf_log(&SITE, format_args!($($arg)+));
+        } else {
+            // Like tracing's event!, only evaluate arguments for an enabled subscriber or log bridge.
+            tr::__tracing_log!(tr::Level::$level, (&SITE as &dyn tr::Callsite), &META.fields().value_set_all(&[Some(&format_args!($($arg)+))]));
+        }
+    }};
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nvf_fast_log_info {
+    ($($arg:tt)+) => { $crate::__nvf_plain_log!(INFO, $($arg)+) };
+}
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nvf_fast_log_warn {
+    ($($arg:tt)+) => { $crate::__nvf_plain_log!(WARN, $($arg)+) };
+}
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nvf_fast_log_debug {
+    ($($arg:tt)+) => { $crate::__nvf_plain_log!(DEBUG, $($arg)+) };
+}
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nvf_fast_log_error {
+    ($($arg:tt)+) => { $crate::__nvf_plain_log!(ERROR, $($arg)+) };
+}
+
 pub mod clock;
 pub mod labels;
 pub mod loading;
@@ -98,5 +175,70 @@ impl Travel {
             Some(_) => Location { world: from.world, interior: self.interior },
             None => Location { world: self.world.unwrap_or(from.world), interior: None },
         }
+    }
+}
+
+#[cfg(test)]
+mod plain_log_tests {
+    use std::sync::{Arc, Mutex};
+    use bevy::log::tracing::{self, Metadata, Subscriber, subscriber::Interest};
+
+    struct TargetCapture {
+        allowed: &'static str,
+        seen: Arc<Mutex<Vec<(String, tracing::Level)>>>,
+    }
+
+    impl Subscriber for TargetCapture {
+        fn enabled(&self, meta: &Metadata<'_>) -> bool {
+            meta.target().starts_with(self.allowed)
+        }
+        fn register_callsite(&self, meta: &'static Metadata<'static>) -> Interest {
+            if self.enabled(meta) { Interest::always() } else { Interest::never() }
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let meta = event.metadata();
+            self.seen.lock().unwrap().push((meta.target().to_owned(), *meta.level()));
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    mod allowed_mod {
+        pub(super) fn emit() {
+            crate::__nvf_fast_log_info!("allowed {}", 1);
+        }
+    }
+
+    mod muted_mod {
+        pub(super) fn emit(evaluated: &std::cell::Cell<bool>) {
+            crate::__nvf_fast_log_info!("muted {}", {
+                evaluated.set(true);
+                2
+            });
+        }
+    }
+
+    #[test]
+    fn plain_log_preserves_module_target_filtering_and_lazy_args() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sub = TargetCapture {
+            allowed: concat!(module_path!(), "::allowed_mod"),
+            seen: seen.clone(),
+        };
+        let evaluated = std::cell::Cell::new(false);
+        tracing::subscriber::with_default(sub, || {
+            allowed_mod::emit();
+            muted_mod::emit(&evaluated);
+        });
+        assert!(!evaluated.get(), "disabled module callsite must not evaluate arguments");
+        let events = seen.lock().unwrap();
+        assert_eq!(events.len(), 1, "only the allowed module target should dispatch");
+        assert!(events[0].0.ends_with("::allowed_mod"), "got target {}", events[0].0);
+        assert_eq!(events[0].1, tracing::Level::INFO);
     }
 }

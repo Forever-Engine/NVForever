@@ -1281,7 +1281,7 @@ pub(crate) fn teammate_attack_rate(g: &mut fnv_game::game::Game, me: FormId, wea
     let v = (v as f32).clamp(0.1, 10.0);
     if !applied.is_empty() {
         let by: Vec<String> = applied.iter().map(|a| g.data.name(a.perk)).collect();
-        debug!("npc combat: {} {me} attacks at x{v:.2} ({})", g.data.name(me), by.join(", "));
+        __nvf_fast_log_debug!("npc combat: {} {me} attacks at x{v:.2} ({})", g.data.name(me), by.join(", "));
     }
     v
 }
@@ -2257,7 +2257,7 @@ pub(crate) fn fight(
                 x.blows.clear();
                 x.swing = None;
                 f.stats.recoils += 1;
-                info!("npc combat: {} recoils: its blow was blocked by {}", tactics::who(g, b.attacker), tactics::who(g, b.blocker));
+                __nvf_fast_log_info!("npc combat: {} recoils: its blow was blocked by {}", tactics::who(g, b.attacker), tactics::who(g, b.blocker));
                 anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
             }
             // A co-op guest's stand-in blocks, too (`Fighters::puppets`): it plays its block hit.
@@ -2354,7 +2354,7 @@ pub(crate) fn fight(
             let two = crate::attack_anims::drawn(hold) && weapons.get(&id).and_then(|w| c.forms.weapons.get(w)).is_some_and(|ws| ws.two_handed() && !ws.embedded);
             let p = pace(two, c.rules.move_2h_penalty);
             if g.awareness.pace_of(me) != p {
-                info!(
+                __nvf_fast_log_info!(
                     "npc combat: {} {me} runs at {:.0}% of the running speed ({})",
                     g.data.name(me),
                     p * 100.0,
@@ -2374,7 +2374,7 @@ pub(crate) fn fight(
             if new_target && style.is_some_and(|s| fnv_game::combat_style::outside_targeting_fov(s, facing_off(global, feet, tfeet))) {
                 if f.fov_waits.insert((id, target.0)) {
                     f.stats.fov_waits += 1;
-                    info!("npc combat: {} does not take up {}: outside its targeting field of view ({:.0}°)", tactics::who(g, me), tactics::who(g, target), style.map_or(0.0, |s| s.max_targeting_fov));
+                    __nvf_fast_log_info!("npc combat: {} does not take up {}: outside its targeting field of view ({:.0}°)", tactics::who(g, me), tactics::who(g, target), style.map_or(0.0, |s| s.max_targeting_fov));
                 }
                 continue;
             }
@@ -2463,7 +2463,7 @@ pub(crate) fn fight(
                         RangedAttack::for_weapon(ws, kept, || {
                             let rate = teammate_attack_rate(g, me, Some(*w));
                             if rate != 1.0 {
-                                info!("npc combat: {} {me} fires its {} at x{rate:.2} (the teammate perks)", g.data.name(me), g.data.name(*w));
+                                __nvf_fast_log_info!("npc combat: {} {me} fires its {} at x{rate:.2} (the teammate perks)", g.data.name(me), g.data.name(*w));
                             }
                             let timing = Timing::of(ws, &ClipTiming::default(), &c.tuning).with_attack_rate(rate);
                             // A body weapon has no magazine until its creature's reload
@@ -2475,7 +2475,7 @@ pub(crate) fn fight(
                 };
                 let name = g.data.name(me);
                 f.stats.fighters.insert(id, name.clone());
-                info!("npc combat: {name} {me} fights {} with {}", if target == FormId::PLAYER_REF { "the player".to_string() } else { g.data.name(target) }, describe(c, &arm));
+                __nvf_fast_log_info!("npc combat: {name} {me} fights {} with {}", if target == FormId::PLAYER_REF { "the player".to_string() } else { g.data.name(target) }, describe(c, &arm));
                 // A new target keeps the fighter's tactics (its cover roll, its flight) and
                 // its temperaments; a new fight draws them (§14.1).
                 let (tactic, evade, temper, approach, anchor) = f.fighters.remove(&id).map(|x| (x.tactic, x.evade, Some(x.temper), Approach { charging: x.approach.charging, guarded: x.approach.guarded, ..Default::default() }, Some((x.anchor, x.anchor_health)))).unwrap_or_default();
@@ -2608,10 +2608,10 @@ pub(crate) fn fight(
                             let why_text = why.why();
                             if !check.flees {
                                 battle.back_to_fight += 1;
-                                info!("npc combat: {me_name} turns to fight {target_name} again ({why_text}; confidence rating now {})", check.rating);
+                                __nvf_fast_log_info!("npc combat: {me_name} turns to fight {target_name} again ({why_text}; confidence rating now {})", check.rating);
                             } else if why.flees_on() {
                                 g.start_flight(me, target, tfeet);
-                                info!("npc combat: {me_name} flees on from {target_name} ({why_text})");
+                                __nvf_fast_log_info!("npc combat: {me_name} flees on from {target_name} ({why_text})");
                             } else if why == fnv_game::combat_group::SpotCheck::Waited {
                                 if let Some(fl) = g.awareness.tactics.flights.get_mut(&me) {
                                     fl.arrived = Some(g.time);
@@ -2643,10 +2643,10 @@ pub(crate) fn fight(
                             // send off only the hurt, so an unhurt one always does.
                             let by_ratio = check.personal || check.group_ratio.is_some_and(|r| fnv_game::combat_style::flees(r, check.threshold, fighter.confidence_mod));
                             if check.rating <= 0 && (!by_ratio || health >= full) {
-                                info!("npc combat: {me_name} flees from {target_name}: its confidence is Cowardly (health {health:.0} of {full:.0})");
+                                __nvf_fast_log_info!("npc combat: {me_name} flees from {target_name}: its confidence is Cowardly (health {health:.0} of {full:.0})");
                             } else {
                                 let (kind, ratio) = if check.personal { ("personal survival", check.personal_ratio) } else { ("group", check.group_ratio) };
-                                info!(
+                                __nvf_fast_log_info!(
                                     "npc combat: {me_name} flees from {target_name}: {kind} threat ratio {:.3} below its confidence {:.4} (rating {}, modifier {:+.2}; health {health:.0} of {full:.0})",
                                     ratio.unwrap_or(0.0),
                                     check.threshold,
@@ -2751,9 +2751,9 @@ pub(crate) fn fight(
                 fighter.leashed = leashed;
                 if leashed {
                     f.stats.leashes += 1;
-                    info!("npc combat: {me_name} stops pursuing {target_name}: {from_anchor:.0} units from where its fight began or it was last hit, {own_from_anchor:.0} come (combat radius {:.0})", style.map_or(0.0, |s| s.combat_radius));
+                    __nvf_fast_log_info!("npc combat: {me_name} stops pursuing {target_name}: {from_anchor:.0} units from where its fight began or it was last hit, {own_from_anchor:.0} come (combat radius {:.0})", style.map_or(0.0, |s| s.combat_radius));
                 } else {
-                    info!("npc combat: {me_name} pursues {target_name} again: {from_anchor:.0} units from where its fight began or it was last hit, {own_from_anchor:.0} come");
+                    __nvf_fast_log_info!("npc combat: {me_name} pursues {target_name} again: {from_anchor:.0} units from where its fight began or it was last hit, {own_from_anchor:.0} come");
                 }
             }
             if leashed {
@@ -2781,14 +2781,14 @@ pub(crate) fn fight(
                 match (range_hold, gun) {
                     (Some(RangeHold::Far), Some(r)) => {
                         f.stats.held_far += 1;
-                        info!("npc combat: {me_name} holds fire: {target_name} is beyond its weapon's reach ({shot_distance:.0} units, reach {:.0})", r.fire_limit().unwrap_or(0.0));
+                        __nvf_fast_log_info!("npc combat: {me_name} holds fire: {target_name} is beyond its weapon's reach ({shot_distance:.0} units, reach {:.0})", r.fire_limit().unwrap_or(0.0));
                     }
                     (Some(RangeHold::Blast), Some(r)) => {
                         f.stats.held_blast += 1;
-                        info!("npc combat: {me_name} holds fire: {target_name} is within its weapon's blast ({shot_distance:.0} units, radius {:.0})", r.blast);
+                        __nvf_fast_log_info!("npc combat: {me_name} holds fire: {target_name} is within its weapon's blast ({shot_distance:.0} units, radius {:.0})", r.blast);
                     }
                     (None, Some(r)) => {
-                        info!("npc combat: {me_name} has {target_name} in reach ({shot_distance:.0} units, reach {:.0})", r.fire_limit().unwrap_or(f32::INFINITY));
+                        __nvf_fast_log_info!("npc combat: {me_name} has {target_name} in reach ({shot_distance:.0} units, reach {:.0})", r.fire_limit().unwrap_or(f32::INFINITY));
                     }
                     _ => {}
                 }
@@ -2814,7 +2814,7 @@ pub(crate) fn fight(
                 fighter.blast_held = caught.map(|k| k.0);
                 if let Some(k) = caught {
                     f.stats.blast_holds += 1;
-                    info!("npc combat: {me_name} holds fire: {} would be caught in its blast at {target_name} (radius {blast:.0})", tactics::who(g, k));
+                    __nvf_fast_log_info!("npc combat: {me_name} holds fire: {} would be caught in its blast at {target_name} (radius {blast:.0})", tactics::who(g, k));
                 }
             }
             hold_fire |= caught.is_some();
@@ -2836,7 +2836,7 @@ pub(crate) fn fight(
             // while (#9213; a wall in the way has its own line).
             if !sees && matches!(arm, Arm::Gun(_)) && blind_before < UNSEEN_LOG_SECONDS && fighter.gun_blind_for >= UNSEEN_LOG_SECONDS {
                 let cloaked = g.detection_pair(me, target).target_invisible;
-                info!("npc combat: {me_name} holds fire: {target_name} {} ({away:.0} units away)", unseen_reason(g.detection.get(me, target), cloaked));
+                __nvf_fast_log_info!("npc combat: {me_name} holds fire: {target_name} {} ({away:.0} units away)", unseen_reason(g.detection.get(me, target), cloaked));
             }
             // With its own attack in hand, a creature that goes for that first is judged by the
             // body gun it is about to take up at such a target (`body_weapon::
@@ -2855,9 +2855,9 @@ pub(crate) fn fight(
             if !unreachable && fighter.reach_hide.take().is_some() {
                 f.stats.reach_again += 1;
                 if marked {
-                    info!("npc combat: {me_name} has a line of fire on {target_name} out of its reach ({away:.0} units away): it leaves its hiding place to shoot");
+                    __nvf_fast_log_info!("npc combat: {me_name} has a line of fire on {target_name} out of its reach ({away:.0} units away): it leaves its hiding place to shoot");
                 } else {
-                    info!("npc combat: {me_name} can reach {target_name} again ({away:.0} units away): it leaves its hiding place to attack");
+                    __nvf_fast_log_info!("npc combat: {me_name} can reach {target_name} again ({away:.0} units away): it leaves its hiding place to attack");
                 }
                 if g.awareness.tactics.posts.get(&me).is_some_and(|p| matches!(p.kind, PostKind::Hide | PostKind::Withdraw)) {
                     g.awareness.tactics.posts.remove(&me);
@@ -2867,7 +2867,7 @@ pub(crate) fn fight(
                 let posted = g.awareness.tactics.posts.get(&me).map(|p| p.kind);
                 let rh = fighter.reach_hide.get_or_insert_with(|| {
                     f.stats.reach_hides += 1;
-                    info!("npc combat: {me_name} cannot reach {target_name} ({away:.0} units away): it hides from it");
+                    __nvf_fast_log_info!("npc combat: {me_name} cannot reach {target_name} ({away:.0} units away): it hides from it");
                     ReachHide::new(health, clock)
                 });
                 // Does its target have a line of fire on it where it stands?
@@ -2880,7 +2880,7 @@ pub(crate) fn fight(
                 }
                 if let Some(why) = rh.leave(health, posted, at_spot, clock, dt) {
                     f.stats.reach_moves += 1;
-                    info!("npc combat: {me_name} leaves its hiding place from {target_name}: {}", why.text());
+                    __nvf_fast_log_info!("npc combat: {me_name} leaves its hiding place from {target_name}: {}", why.text());
                 }
                 if rh.post.is_none() {
                     rh.search_in -= dt;
@@ -2902,13 +2902,13 @@ pub(crate) fn fight(
                             Some((at, kind)) => {
                                 if kind == PostKind::Withdraw {
                                     f.stats.reach_withdrawals += 1;
-                                    info!("npc combat: {me_name} has nowhere to hide from {target_name}, out of its reach: it moves away, {:.0} units", flat(at, feet));
+                                    __nvf_fast_log_info!("npc combat: {me_name} has nowhere to hide from {target_name}, out of its reach: it moves away, {:.0} units", flat(at, feet));
                                 } else {
-                                    info!("npc combat: {me_name} hides from {target_name}, out of its reach, {:.0} units away", flat(at, feet));
+                                    __nvf_fast_log_info!("npc combat: {me_name} hides from {target_name}, out of its reach, {:.0} units away", flat(at, feet));
                                 }
                                 rh.post = Some(Post { at, kind, run: true });
                             }
-                            None => info!("npc combat: {me_name} has nowhere to hide from {target_name}, out of its reach, and nowhere to go"),
+                            None => __nvf_fast_log_info!("npc combat: {me_name} has nowhere to hide from {target_name}, out of its reach, and nowhere to go"),
                         }
                     }
                 }
@@ -2941,10 +2941,10 @@ pub(crate) fn fight(
                         t.use_cover = next_unit(&mut f.stance_rng) * 100.0 < stance::COVER_BIAS * temper.cover;
                     }
                     if t.use_cover {
-                        info!("npc combat: {name} will use cover for the next {:.0} s (Take Cover Chance {chance:.0})", tactics::COVER_EVERY);
+                        __nvf_fast_log_info!("npc combat: {name} will use cover for the next {:.0} s (Take Cover Chance {chance:.0})", tactics::COVER_EVERY);
                     }
                     if !t.use_cover && t.cover.take().is_some() {
-                        info!("npc combat: {name} leaves its cover (no cover for the next {:.0} s)", tactics::COVER_EVERY);
+                        __nvf_fast_log_info!("npc combat: {name} leaves its cover (no cover for the next {:.0} s)", tactics::COVER_EVERY);
                     }
                 }
                 // Its target too near (the step back below): a launcher keeps clear of its
@@ -2969,7 +2969,7 @@ pub(crate) fn fight(
                 };
                 if stands && !t.stands {
                     battle.stands += 1;
-                    info!("npc combat: {name} stands and fires at {target_name}, in melee {away:.0} units away: no step back");
+                    __nvf_fast_log_info!("npc combat: {name} stands and fires at {target_name}, in melee {away:.0} units away: no step back");
                 }
                 t.stands = stands;
                 if stands {
@@ -2978,7 +2978,7 @@ pub(crate) fn fight(
                 // Cover taken from a gunman that no longer fires at it follows its target.
                 if let Some(cv) = t.cover.as_mut() {
                     if cv.from != target.0 && !shooters.iter().any(|(k, _)| *k == cv.from) {
-                        info!("npc combat: {name} keeps its cover against {target_name}: {}, whom it hid from, no longer fires at it", tactics::who(g, FormId(cv.from)));
+                        __nvf_fast_log_info!("npc combat: {name} keeps its cover against {target_name}: {}, whom it hid from, no longer fires at it", tactics::who(g, FormId(cv.from)));
                         cv.from = target.0;
                     }
                 }
@@ -2988,12 +2988,12 @@ pub(crate) fn fight(
                     if let Some(end) = tactics::cover_ends(&cv, from_chest, tfeet, want.1) {
                         t.cover = None;
                         match end {
-                            tactics::CoverEnd::NotBehind => info!("npc combat: {name} gives up its cover: {} is no longer behind it", hidden_from()),
+                            tactics::CoverEnd::NotBehind => __nvf_fast_log_info!("npc combat: {name} gives up its cover: {} is no longer behind it", hidden_from()),
                             tactics::CoverEnd::AtCover => {
                                 // The one it hides from, or its target if that is nearer.
                                 let off = |p: [f32; 3]| (cv.edge.mid[0] - p[0]).hypot(cv.edge.mid[1] - p[1]);
                                 let (who, d) = if off(tfeet) < off(from_chest) { (target_name.clone(), off(tfeet)) } else { (hidden_from(), off(from_chest)) };
-                                info!("npc combat: {name} gives up its cover: {who} is at it ({d:.0} units from its edge)");
+                                __nvf_fast_log_info!("npc combat: {name} gives up its cover: {who} is at it ({d:.0} units from its edge)");
                             }
                         }
                     } else if range_hold == Some(RangeHold::Far) && !matches!(cv.phase, Phase::Going) {
@@ -3001,7 +3001,7 @@ pub(crate) fn fight(
                         t.cover = None;
                         t.bad_cover.push(cv.behind);
                         f.stats.left_cover_for_reach += 1;
-                        info!("npc combat: {name} leaves its cover to close in on {target_name}: beyond its weapon's reach ({shot_distance:.0} units)");
+                        __nvf_fast_log_info!("npc combat: {name} leaves its cover to close in on {target_name}: beyond its weapon's reach ({shot_distance:.0} units)");
                     }
                 }
                 if t.use_cover && t.cover.is_none() && !stands {
@@ -3025,7 +3025,7 @@ pub(crate) fn fight(
                                 if cv.from != target.0 {
                                     battle.cover_from_shooter += 1;
                                 }
-                                info!(
+                                __nvf_fast_log_info!(
                                     "npc combat: {name} takes {}cover {:.0} units away, {:.0} units from {target_name} (a peek {:.0} units from it){}; room round its cover spot {:.0}, its peek {:.0}",
                                     if cv.low { "low " } else { "" },
                                     (cv.behind[0] - feet[0]).hypot(cv.behind[1] - feet[1]),
@@ -3085,7 +3085,7 @@ pub(crate) fn fight(
                         None => {
                             if stepping.is_none() {
                                 battle.back_offs += 1;
-                                info!("npc combat: {name} steps back from {target_name}, {away:.0} units away (within {within:.0})");
+                                __nvf_fast_log_info!("npc combat: {name} steps back from {target_name}, {away:.0} units away (within {within:.0})");
                             }
                             tactics::back_off(feet, tfeet, tactics::BACK_OFF_STEP)
                         }
@@ -3105,7 +3105,7 @@ pub(crate) fn fight(
                         if t.blocked_by != Some(k) {
                             t.blocked_by = Some(k);
                             battle.held_fire += 1;
-                            debug!("npc combat: {name} holds fire: {} stands in its line of fire to {target_name}", tactics::who(g, FormId(k)));
+                            __nvf_fast_log_debug!("npc combat: {name} holds fire: {} stands in its line of fire to {target_name}", tactics::who(g, FormId(k)));
                         }
                         // Out of reach it has no shot to clear: it closes in (§16).
                         if want_post.is_none() && range_hold != Some(RangeHold::Far) && !barred(t, PostKind::Sidestep) {
@@ -3128,7 +3128,7 @@ pub(crate) fn fight(
                         if want_post.is_some_and(|p| p.kind == PostKind::Peek) {
                             want_post = None;
                         }
-                        info!("npc combat: {name} gives up its cover: a wall stops its shot at {target_name} from the peek point");
+                        __nvf_fast_log_info!("npc combat: {name} gives up its cover: a wall stops its shot at {target_name} from the peek point");
                     }
                     match w.step {
                         Some(at) if flat(at, feet) < tactics::AT_POST || barred(t, PostKind::Sidestep) => w.step = None,
@@ -3150,7 +3150,7 @@ pub(crate) fn fight(
                 let flank = g.awareness.tactics.posts.get(&me).copied().filter(|p| p.kind == PostKind::Flank);
                 if want_post.is_none() && flank.is_some_and(|p| tactics::blind_flank(p.at, feet, sees, || crate::detection::clear_sight(phys.as_deref_mut(), eyes, tchest))) {
                     t.post_dropped(clock);
-                    info!("npc combat: {name} leaves its flank place: {target_name} is behind something from there ({away:.0} units away)");
+                    __nvf_fast_log_info!("npc combat: {name} leaves its flank place: {target_name} is behind something from there ({away:.0} units away)");
                 }
                 // Flank places for a group's gunmen not in cover.
                 // Out of reach it closes in straight, not round to a flank (§16).
@@ -3168,7 +3168,7 @@ pub(crate) fn fight(
                         if (at[0] - feet[0]).hypot(at[1] - feet[1]) >= tactics::FLANK_MIN_MOVE {
                             if current.is_none_or(|c| (c.at[0] - at[0]).hypot(c.at[1] - at[1]) >= tactics::FLANK_MIN_MOVE) {
                                 battle.flanks += 1;
-                                info!("npc combat: {name} takes a flank place, {:.0}° round {target_name} from its group ({} gunmen)", tactics::flank_turn(index), mates.len());
+                                __nvf_fast_log_info!("npc combat: {name} takes a flank place, {:.0}° round {target_name} from its group ({} gunmen)", tactics::flank_turn(index), mates.len());
                             }
                             want_post = Some(Post { at, kind: PostKind::Flank, run: true });
                         } else if let Some(c) = current {
@@ -3206,7 +3206,7 @@ pub(crate) fn fight(
                             want_post = Some(Post { at: gd.at, kind: PostKind::Guard, run: true });
                         }
                         (why, _) => {
-                            info!("npc combat: {me_name} leaves {} to go for {target_name}: {}", tactics::who(g, FormId(gd.friend)), why.unwrap_or("the gunman it guards is no longer fighting"));
+                            __nvf_fast_log_info!("npc combat: {me_name} leaves {} to go for {target_name}: {}", tactics::who(g, FormId(gd.friend)), why.unwrap_or("the gunman it guards is no longer fighting"));
                             ap.guard = None;
                             ap.guarded = true;
                         }
@@ -3219,7 +3219,7 @@ pub(crate) fn fight(
                         let at = stance::guard_point(fp, tfeet, turn);
                         ap.guard = Some(Guarding { friend, since: clock, patience, turn, at });
                         f.stats.guards += 1;
-                        info!("npc combat: {me_name} guards {} against {target_name} ({away:.0} units away; for up to {patience:.0} s)", tactics::who(g, FormId(friend)));
+                        __nvf_fast_log_info!("npc combat: {me_name} guards {} against {target_name} ({away:.0} units away; for up to {patience:.0} s)", tactics::who(g, FormId(friend)));
                         want_post = Some(Post { at, kind: PostKind::Guard, run: true });
                     }
                 }
@@ -3257,13 +3257,13 @@ pub(crate) fn fight(
                                         ap.bound = Some(Bound { at, arrived: None, pause });
                                         ap.charging = false;
                                         f.stats.bounds += 1;
-                                        info!("npc combat: {me_name} bounds to cover {:.0} units away, {gain:.0} units nearer {target_name} ({away:.0} units away)", flat(at, feet));
+                                        __nvf_fast_log_info!("npc combat: {me_name} bounds to cover {:.0} units away, {gain:.0} units nearer {target_name} ({away:.0} units away)", flat(at, feet));
                                         want_post = Some(Post { at, kind: PostKind::Advance, run: true });
                                     }
                                     None if !ap.charging => {
                                         ap.charging = true;
                                         f.stats.charges += 1;
-                                        info!("npc combat: {me_name} charges {target_name} across open ground: no cover on the way ({away:.0} units away)");
+                                        __nvf_fast_log_info!("npc combat: {me_name} charges {target_name} across open ground: no cover on the way ({away:.0} units away)");
                                     }
                                     None => {}
                                 }
@@ -3310,15 +3310,15 @@ pub(crate) fn fight(
                     EvadeStep::Runs => {
                         f.stats.evades += 1;
                         let said = g.combat_line(me, None, "AvoidThreat").is_some();
-                        info!("npc combat: {me_name} runs from a grenade {d:.0} units away (blast radius {:.0}){}", gr.radius, if said { ", saying its AvoidThreat line" } else { "" });
+                        __nvf_fast_log_info!("npc combat: {me_name} runs from a grenade {d:.0} units away (blast radius {:.0}){}", gr.radius, if said { ", saying its AvoidThreat line" } else { "" });
                     }
                     EvadeStep::Cornered => {
                         f.stats.evades_cornered += 1;
-                        info!("npc combat: {me_name} has no way out of the blast of a grenade {d:.0} units away (radius {:.0}): it fights on", gr.radius);
+                        __nvf_fast_log_info!("npc combat: {me_name} has no way out of the blast of a grenade {d:.0} units away (radius {:.0}): it fights on", gr.radius);
                     }
                     EvadeStep::Enough => {
                         f.stats.evades_enough += 1;
-                        info!("npc combat: {me_name} has run from grenades for {EVADE_LONGEST:.0} s: it fights on for {EVADE_REST:.0} s");
+                        __nvf_fast_log_info!("npc combat: {me_name} has run from grenades for {EVADE_LONGEST:.0} s: it fights on for {EVADE_REST:.0} s");
                     }
                 }
             }
@@ -3349,7 +3349,7 @@ pub(crate) fn fight(
                     let cut = std::mem::take(&mut fighter.blows).len();
                     f.stats.staggers += 1;
                     f.stats.blows_cut += cut;
-                    info!("npc combat: {me_name} holds its attacks while it staggers ({:.1} s){}", fl.at + fl.clip.clip.length() - clock, if cut > 0 { format!("; {cut} blow(s) cut short") } else { String::new() });
+                    __nvf_fast_log_info!("npc combat: {me_name} holds its attacks while it staggers ({:.1} s){}", fl.at + fl.clip.clip.length() - clock, if cut > 0 { format!("; {cut} blow(s) cut short") } else { String::new() });
                 }
             }
             // An idle flagged "No attacking" playing (a creature's growl, hiss, dodge or
@@ -3361,7 +3361,7 @@ pub(crate) fn fight(
                 if fighter.idle_hold_seen != Some(p.serial) {
                     fighter.idle_hold_seen = Some(p.serial);
                     f.stats.idle_holds += 1;
-                    info!("npc combat: {me_name} holds its attacks while its idle {:08X} plays (No attacking)", p.idle);
+                    __nvf_fast_log_info!("npc combat: {me_name} holds its attacks while its idle {:08X} plays (No attacking)", p.idle);
                 }
             }
             // It attacks only facing its target (owner's playtest list 5 item 33: NPCs fired
@@ -3415,7 +3415,7 @@ pub(crate) fn fight(
                 if settled {
                     f.stats.seen_offs.push(off.to_degrees());
                     if off.to_degrees() > 10.0 && f.stats.seen_offs.iter().filter(|o| **o > 10.0).count() <= 40 {
-                        info!(
+                        __nvf_fast_log_info!(
                             "npc combat facing: {me_name} {:.1}° off {target_name} at {away:.0} units, seen {:.2} s{}{}{}{}{}",
                             off.to_degrees(),
                             fighter.seen_for,
@@ -3438,7 +3438,7 @@ pub(crate) fn fight(
                 fighter.hide_seen = 0.0;
                 if hiding {
                     f.stats.hides += 1;
-                    info!("npc combat: {me_name} hides crouched from {target_name} at its flee spot ({away:.0} units away, {})", if sees_now { "in its sight" } else { "out of its sight" });
+                    __nvf_fast_log_info!("npc combat: {me_name} hides crouched from {target_name} at its flee spot ({away:.0} units away, {})", if sees_now { "in its sight" } else { "out of its sight" });
                 }
             }
             if hiding {
@@ -3448,7 +3448,7 @@ pub(crate) fn fight(
                     fighter.hide_seen = 0.0;
                     f.stats.hides_seen += 1;
                     g.start_flight(me, target, tfeet);
-                    info!("npc combat: {me_name} flees on from {target_name} (seen where it hides, {away:.0} units away)");
+                    __nvf_fast_log_info!("npc combat: {me_name} flees on from {target_name} (seen where it hides, {away:.0} units away)");
                 }
             }
             let mut crouched = g.awareness.crouching.contains(&me);
@@ -3493,7 +3493,7 @@ pub(crate) fn fight(
                                     f.stats.shifts += 1;
                                     crouched = false;
                                     stand_why = Some("to shift");
-                                    info!("npc combat: {me_name} shifts {step:.0} units to its {} after {:.1} s crouched", if left { "left" } else { "right" }, clock - since);
+                                    __nvf_fast_log_info!("npc combat: {me_name} shifts {step:.0} units to its {} after {:.1} s crouched", if left { "left" } else { "right" }, clock - since);
                                 }
                             }
                             _ => {
@@ -3513,7 +3513,7 @@ pub(crate) fn fight(
                     f.stats.crouches += 1;
                     g.awareness.crouching.insert(me);
                     let low = fighter.tactic.cover.is_some_and(|cv| cv.low);
-                    info!("npc combat: {me_name} crouches {} {target_name} ({away:.0} units away)", if low { "behind low cover from" } else { "to fire at" });
+                    __nvf_fast_log_info!("npc combat: {me_name} crouches {} {target_name} ({away:.0} units away)", if low { "behind low cover from" } else { "to fire at" });
                 } else {
                     fighter.crouched_since = None;
                     f.stats.stands += 1;
@@ -3522,7 +3522,7 @@ pub(crate) fn fight(
                         f.stats.stands_close += 1;
                     }
                     g.awareness.crouching.remove(&me);
-                    info!("npc combat: {me_name} stands up ({why}; {target_name} {away:.0} units away)");
+                    __nvf_fast_log_info!("npc combat: {me_name} stands up ({why}; {target_name} {away:.0} units away)");
                 }
             }
             // Blocking (§14.3): a melee person against a close-combat opponent; its
@@ -3554,7 +3554,7 @@ pub(crate) fn fight(
                     fighter.block = Some((until, true));
                     f.stats.blocks += 1;
                     f.stats.reactive_blocks += 1;
-                    info!("npc combat: {me_name} blocks {target_name}'s blow (reacting, {:.2} s after it began; {chance:.0} %)", due - (lands - opp_hit_in));
+                    __nvf_fast_log_info!("npc combat: {me_name} blocks {target_name}'s blow (reacting, {:.2} s after it began; {chance:.0} %)", due - (lands - opp_hit_in));
                 }
             }
             if fighter.block.is_some() {
@@ -3569,7 +3569,7 @@ pub(crate) fn fight(
             let in_water_hold = melee_hold || (swims && g.no_combat_in_water(me));
             if melee_hold && !fighter.swim_noted {
                 fighter.swim_noted = true;
-                info!("npc combat: {me_name} swims: it strikes no blow at {target_name} until it stands again (noted once a fight)");
+                __nvf_fast_log_info!("npc combat: {me_name} swims: it strikes no blow at {target_name} until it stands again (noted once a fight)");
             }
             // Off its feet in a code mod's physical rig (`codemod_rig.rs`): no attack
             // until it stands again (code-mods-0.4-animation.md §6.5) [design].
@@ -3602,11 +3602,11 @@ pub(crate) fn fight(
                 fighter.ready_sights = Some(sights);
                 let name = g.data.name(me);
                 if sights {
-                    info!("npc combat: {name} {me} aims down the sights, its target {away:.0} units away (beyond {HIP_FIRE_WITHIN:.0}): walks while aiming");
+                    __nvf_fast_log_info!("npc combat: {name} {me} aims down the sights, its target {away:.0} units away (beyond {HIP_FIRE_WITHIN:.0}): walks while aiming");
                 } else if sight_fov <= 0.0 {
-                    info!("npc combat: {name} {me} fires from the hip, its target {away:.0} units away (its weapon has no sights)");
+                    __nvf_fast_log_info!("npc combat: {name} {me} fires from the hip, its target {away:.0} units away (its weapon has no sights)");
                 } else {
-                    info!("npc combat: {name} {me} fires from the hip, its target {away:.0} units away (within {HIP_FIRE_WITHIN:.0})");
+                    __nvf_fast_log_info!("npc combat: {name} {me} fires from the hip, its target {away:.0} units away (within {HIP_FIRE_WITHIN:.0})");
                 }
             }
             fighter.sights = sights;
@@ -3667,13 +3667,13 @@ pub(crate) fn fight(
                     let away_feet = vec::len(vec::sub(tfeet, eyes));
                     match decision {
                         Decision::Waiting => {}
-                        Decision::Empty => debug!("npc combat: {me_name} has no grenade to throw"),
+                        Decision::Empty => __nvf_fast_log_debug!("npc combat: {me_name} has no grenade to throw"),
                         Decision::OutOfBand(gr) => {
-                            debug!("npc combat: {me_name} keeps its {}: {target_name} is {away_feet:.0} units away (throws between {:.0} and {:.0})", g.data.name(gr.weapon), npc_grenades::MIN_THROW, npc_grenades::reach(&gr, gravity));
+                            __nvf_fast_log_debug!("npc combat: {me_name} keeps its {}: {target_name} is {away_feet:.0} units away (throws between {:.0} and {:.0})", g.data.name(gr.weapon), npc_grenades::MIN_THROW, npc_grenades::reach(&gr, gravity));
                         }
                         Decision::Held { grenade: gr, by } => {
                             f.stats.grenade_holds += 1;
-                            info!("npc combat: {me_name} keeps its grenade: {} would be caught in its blast at {target_name} (radius {:.0})", tactics::who(g, by), gr.blast);
+                            __nvf_fast_log_info!("npc combat: {me_name} keeps its grenade: {} would be caught in its blast at {target_name} (radius {:.0})", tactics::who(g, by), gr.blast);
                         }
                         Decision::Throw(throw) => {
                             if let Some(throw) = npc_grenades::commit(throw, |weapon| g.world.remove_item(me, weapon, 1)) {
@@ -3682,10 +3682,10 @@ pub(crate) fn fight(
                                 anims.write(PlayAttack { actor: id, weapon: Some(gr.weapon), melee: false, sights: false, kind: Move::Attack, power: None, swing: None });
                                 let left = g.world.peek(me).and_then(|s| s.inventory.as_ref()).map_or(0, |i| i.free_count(gr.weapon));
                                 f.stats.grenades += 1;
-                                info!("npc combat: {me_name} throws {} at {target_name} ({away_feet:.0} units, blast {:.0}); {left} left", g.data.name(gr.weapon), gr.blast);
+                                __nvf_fast_log_info!("npc combat: {me_name} throws {} at {target_name} ({away_feet:.0} units, blast {:.0}); {left} left", g.data.name(gr.weapon), gr.blast);
                                 g.attack_line(me, Some(target), false, true);
                             } else {
-                                debug!("npc combat: {me_name} keeps its grenade: its selected item could not be spent");
+                                __nvf_fast_log_debug!("npc combat: {me_name} keeps its grenade: its selected item could not be spent");
                             }
                         }
                     }
@@ -3728,7 +3728,7 @@ pub(crate) fn fight(
                                     None if turns => format!("has no reload clip in its rig: a magazine of {} to take turns with its other body guns", cycle.clip_size),
                                     None => "has no reload clip in its rig: no magazine".to_string(),
                                 };
-                                info!("npc combat: {me_name}'s body gun {} {pace}; {mag}", ws.edid.as_deref().unwrap_or("?"));
+                                __nvf_fast_log_info!("npc combat: {me_name}'s body gun {} {pace}; {mag}", ws.edid.as_deref().unwrap_or("?"));
                             }
                             cycle.no_ammo = !(magazine || turns);
                         }
@@ -3761,7 +3761,7 @@ pub(crate) fn fight(
                                     t.shot_line = Some((target.0, clock + tactics::LINE_CLEAR_FOR, p));
                                     if let Some(w) = t.wall.take() {
                                         battle.wall_clears += 1;
-                                        info!("npc combat: {me_name} has a clear shot at {target_name} again after {:.1} s (at its {})", clock - w.since, if p == tchest { "chest" } else { "head" });
+                                        __nvf_fast_log_info!("npc combat: {me_name} has a clear shot at {target_name} again after {:.1} s (at its {})", clock - w.since, if p == tchest { "chest" } else { "head" });
                                     }
                                 }
                                 None => {
@@ -3777,7 +3777,7 @@ pub(crate) fn fight(
                                             if step.is_some() {
                                                 battle.wall_steps += 1;
                                             }
-                                            info!(
+                                            __nvf_fast_log_info!(
                                                 "npc combat: {me_name} holds fire: a wall stands between it and {target_name} ({shot_distance:.0} units); {}",
                                                 match step {
                                                     Some(at) => format!("steps aside {:.0} units to a clear line", flat(at, feet)),
@@ -3806,7 +3806,7 @@ pub(crate) fn fight(
                     // (`body_weapons`); it reloads meanwhile, and goes on reloading when
                     // no other gun suits (#2739).
                     if empty && !reloading && turns && f.spent.insert(id) {
-                        info!("npc combat: {me_name} has spent its {}'s magazine", ws.edid.as_deref().unwrap_or("?"));
+                        __nvf_fast_log_info!("npc combat: {me_name} has spent its {}'s magazine", ws.edid.as_deref().unwrap_or("?"));
                     }
                     let rounds = cycle.timing.rounds;
                     let events = cycle.step(&c.tuning, Input { trigger, reload: empty && !reloading, dt, carried: u32::MAX / 2 });
@@ -3819,7 +3819,7 @@ pub(crate) fn fight(
                                     let (lo, hi) = (ws.semi_auto_fire_delay[0] * mult.0, ws.semi_auto_fire_delay[1] * mult.1);
                                     fighter.pull_in = (lo + (hi - lo).max(0.0) * next_unit(&mut f.rng)).max(0.0);
                                 } else if let Some(end) = fighter.burst.fired(ws.fire_rate, mult, next_unit(&mut f.rng)) {
-                                    info!("npc combat: {me_name} fires a burst of {} rounds at {target_name}, then lets go for {:.2} s", end.rounds, end.pause);
+                                    __nvf_fast_log_info!("npc combat: {me_name} fires a burst of {} rounds at {target_name}, then lets go for {:.2} s", end.rounds, end.pause);
                                 }
                                 // Aimed from the eyes, drawn from the muzzle when the weapon
                                 // has one (module notes).
@@ -3833,7 +3833,7 @@ pub(crate) fn fight(
                                 if !fighter.opened_fire {
                                     fighter.opened_fire = true;
                                     let node = embedded.and(ws.embedded_node.as_deref()).map_or(String::new(), |n| format!(", shooting from its embedded weapon's node {n}"));
-                                    info!("npc combat: {me_name} opens fire on {target_name} from {shot_distance:.0} units (reach {:.0}){node}", gun.and_then(|r| r.reach).unwrap_or(f32::INFINITY));
+                                    __nvf_fast_log_info!("npc combat: {me_name} opens fire on {target_name} from {shot_distance:.0} units (reach {:.0}){node}", gun.and_then(|r| r.reach).unwrap_or(f32::INFINITY));
                                 }
                                 let first = f.stats.from_muzzle + f.stats.from_eyes == 0 || fighter.firing_for <= dt;
                                 match muzzle {
@@ -3843,7 +3843,7 @@ pub(crate) fn fight(
                                 if first {
                                     if let Some((speed, fall)) = ballistics {
                                         let line = vec::normalize(vec::sub(aim_at, eyes));
-                                        info!(
+                                        __nvf_fast_log_info!(
                                             "npc combat: {me} lobs its {} at {target_name}: {:.1} degrees above the line to it ({:.0} units, speed {speed:.0}, gravity {fall:.0})",
                                             ws.edid.as_deref().unwrap_or("?"),
                                             (aim[2].clamp(-1.0, 1.0).asin() - line[2].clamp(-1.0, 1.0).asin()).to_degrees(),
@@ -3853,9 +3853,9 @@ pub(crate) fn fight(
                                     match muzzle {
                                         Some(m) => {
                                             let d = vec::sub(m, eyes);
-                                            info!("npc combat: {me} shots are drawn from its weapon's muzzle ({:.0} units from its eyes, {:.0} below them)", vec::len(d), -d[2]);
+                                            __nvf_fast_log_info!("npc combat: {me} shots are drawn from its weapon's muzzle ({:.0} units from its eyes, {:.0} below them)", vec::len(d), -d[2]);
                                         }
-                                        None => info!("npc combat: {me} shots are drawn from its eyes (its weapon has no muzzle node)"),
+                                        None => __nvf_fast_log_info!("npc combat: {me} shots are drawn from its eyes (its weapon has no muzzle node)"),
                                     }
                                 }
                                 let skill = ws.skill.as_deref().and_then(fnv_game::functions::av_by_name).map_or(50.0, |code| fnv_game::functions::actor_value_capped(g, me, code)) as f32;
@@ -3907,13 +3907,13 @@ pub(crate) fn fight(
                                     Some(r) => format!("round by round (opens {:.2} s, {:.2} s a round, closes {:.2} s)", r.open, r.round, r.close),
                                     None => format!("in {:.2} s{}", reload_secs, if *reload_timed { "" } else { ", the fallback time" }),
                                 };
-                                info!("npc combat: {} {me} reloads {} {how}", g.data.name(me), ws.edid.as_deref().unwrap_or("?"));
+                                __nvf_fast_log_info!("npc combat: {} {me} reloads {} {how}", g.data.name(me), ws.edid.as_deref().unwrap_or("?"));
                             }
                             // The opening clip played: each round the reload clip from its start.
                             Event::ReloadRound => {
                                 anims.write(PlayAttack { actor: id, weapon: Some(*w), melee: false, sights: false, kind: Move::ReloadRound, power: None, swing: None });
                             }
-                            Event::Reloaded { taken } => info!("npc combat: {} {me} reloaded {taken}, magazine {}/{}", g.data.name(me), magazine.0, magazine.1),
+                            Event::Reloaded { taken } => __nvf_fast_log_info!("npc combat: {} {me} reloaded {taken}, magazine {}/{}", g.data.name(me), magazine.0, magazine.1),
                             _ => {}
                         }
                     }
@@ -3995,7 +3995,7 @@ pub(crate) fn fight(
                             fighter.rush = Some(rushes);
                             if rushes {
                                 f.stats.rushes += 1;
-                                info!("npc combat: {me_name} rushes {target_name} from {away:.0} units ({chance:.0} %)");
+                                __nvf_fast_log_info!("npc combat: {me_name} rushes {target_name} from {away:.0} units ({chance:.0} %)");
                             }
                         }
                     }
@@ -4060,7 +4060,7 @@ pub(crate) fn fight(
                             };
                             if wants && power_ok && (ordinary_ok || !lunge.is_empty()) {
                                 f.stats.run_attacks += 1;
-                                info!(
+                                __nvf_fast_log_info!(
                                     "npc combat: {me_name} attacks {target_name} on the run from {away:.0} units ({}closing at {closing:.0} units/s; strikes within {strike_at:.0})",
                                     if lunge_only { "a lunge, " } else { "" }
                                 );
@@ -4091,7 +4091,7 @@ pub(crate) fn fight(
                             (rig_stunned, "off its feet".into()),
                             (fighter.block.is_some() || clock < fighter.recoil_until, "blocking or recoiling".into()),
                         ]);
-                        info!(
+                        __nvf_fast_log_info!(
                             "npc combat: {me_name} has begun no attack on {target_name} for {:.0} s: {why}; at ({:.0}, {:.0}, {:.0}), the target at ({:.0}, {:.0}, {:.0}), moving at {:.0} units/s, stops within {:.0}, post {}",
                             fighter.no_blow_for, feet[0], feet[1], feet[2], tfeet[0], tfeet[1], tfeet[2],
                             fighter.velocity[0].hypot(fighter.velocity[1]),
@@ -4109,7 +4109,7 @@ pub(crate) fn fight(
                             fighter.swing = None;
                             blocks = true;
                             f.stats.blocks += 1;
-                            info!("npc combat: {me_name} blocks {target_name}'s blow (decided, {held:.1} s; {chance:.0} %)");
+                            __nvf_fast_log_info!("npc combat: {me_name} blocks {target_name}'s blow (decided, {held:.1} s; {chance:.0} %)");
                             guarding.insert(me, heading(global));
                         }
                     }
@@ -4149,7 +4149,7 @@ pub(crate) fn fight(
                                         fighter.maneuver_until = clock + secs;
                                         fighter.dodge = Some(Post { at, kind: PostKind::Dodge, run: false });
                                         f.stats.dodges[dir as usize] += 1;
-                                        info!("npc combat: {me_name} dodges {} from {target_name} ({secs:.2} s, {:.0} units; {chance:.0} %)", dir.name(), flat(at, feet));
+                                        __nvf_fast_log_info!("npc combat: {me_name} dodges {} from {target_name} ({secs:.2} s, {:.0} units; {chance:.0} %)", dir.name(), flat(at, feet));
                                     }
                                     None => {
                                         fighter.maneuver_until = clock + stance::between(s.idle_timer, rolls[4]);
@@ -4169,7 +4169,7 @@ pub(crate) fn fight(
                                 let id = w.or(c.fists_id());
                                 let rate = teammate_attack_rate(g, me, id);
                                 if rate != 1.0 {
-                                    info!("npc combat: {} {me} strikes at x{rate:.2} (the teammate perks)", g.data.name(me));
+                                    __nvf_fast_log_info!("npc combat: {} {me} strikes at x{rate:.2} (the teammate perks)", g.data.name(me));
                                 }
                                 id.and_then(|w| c.forms.weapons.get(&w)).map_or(1.0, |w| w.attack_mult.max(0.25)) * rate
                             }
@@ -4202,7 +4202,7 @@ pub(crate) fn fight(
                                 if let Some((p, _)) = p {
                                     *f.stats.powers.entry(p.group()).or_default() += 1;
                                     let chance = style.map(|s| creature_power_chance(s, opponent, fatigue)).filter(|_| !fallback).unwrap_or(FALLBACK_POWER_CHANCE);
-                                    info!("npc combat: {me_name} power attack {} at {target_name} ({chance:.0} %, {})", p.group(), if fallback { "fallback: its combat style gives none" } else { "from its combat style" });
+                                    __nvf_fast_log_info!("npc combat: {me_name} power attack {} at {target_name} ({chance:.0} %, {})", p.group(), if fallback { "fallback: its combat style gives none" } else { "from its combat style" });
                                 }
                                 p
                             }
@@ -4217,10 +4217,10 @@ pub(crate) fn fight(
                                 let pick = pick_people_power(style, opponent, fatigue, have, moving, both_lame, rolls);
                                 if let Some(p) = pick.played {
                                     *f.stats.powers.entry(p.power.group()).or_default() += 1;
-                                    info!("npc combat: {me_name} power attack {} at {target_name} ({:.0} %, {})", p.power.group(), pick.chance, pick.how);
+                                    __nvf_fast_log_info!("npc combat: {me_name} power attack {} at {target_name} ({:.0} %, {})", p.power.group(), pick.chance, pick.how);
                                 } else if let Some(want) = pick.unplayable {
                                     f.stats.powers_unplayable += 1;
-                                    info!("npc combat: {me_name} would power attack {} at {target_name} ({}), but its rig has no clip for it: an ordinary blow", want.group(), pick.how);
+                                    __nvf_fast_log_info!("npc combat: {me_name} would power attack {} at {target_name} ({}), but its rig has no clip for it: an ordinary blow", want.group(), pick.how);
                                 }
                                 pick.played
                             }
@@ -4244,7 +4244,7 @@ pub(crate) fn fight(
                         let run = next.map_or(1, |_| fighter.swing.map_or(0, |s| s.run) + 1);
                         if let Some(n) = next {
                             f.stats.chained += 1;
-                            info!("npc combat: {me_name} goes on its combo with {n:?} (blow {run})");
+                            __nvf_fast_log_info!("npc combat: {me_name} goes on its combo with {n:?} (blow {run})");
                         }
                         f.stats.longest_combo = f.stats.longest_combo.max(run);
                         times.swings.remove(&id);
@@ -4254,7 +4254,7 @@ pub(crate) fn fight(
                         anims.write(PlayAttack { actor: id, weapon, melee: true, sights: false, kind: Move::Attack, power: power.map(|p| p.0), swing: power.is_none().then_some(swing) });
                         f.stats.strikes += 1;
                         f.stats.swing_distances.push(away);
-                        info!("npc combat: {me_name} swings at {target_name} from {away:.0} units (feet to feet, {})",
+                        __nvf_fast_log_info!("npc combat: {me_name} swings at {target_name} from {away:.0} units (feet to feet, {})",
                               gap.map_or_else(|| format!("reach {reach:.0}"), |x| format!("bodies' gap {x:.0}, reach {reach:.0}")));
                         fighter.blows_begun += 1;
                         g.attack_line(me, Some(target), people.is_some(), false);
@@ -4349,7 +4349,7 @@ fn report(mut exit: MessageReader<AppExit>, fighters: Res<Fighters>, stats: Opti
     }
     let s = &fighters.stats;
     let (hits, damage, died) = stats.map_or((0, 0.0, false), |c| (c.player_hits, c.player_damage, c.player_died));
-    info!(
+    __nvf_fast_log_info!(
         "npc combat summary: {} actors fought ({}); {} shots ({} from a muzzle, {} from the eyes; {} down the sights, {} from the hip, sights raised {} times), {} blows ({} went on a combo, the longest {}; {} missed: out of reach when they landed; {} melee decisions to hold), {} reloads ({} round by round); {} flee checks, {} fled ({} hid at their flee spot, {} ran on when seen there); the player was hit {hits} times for {damage:.1}{}; {} staggers held a fighter's attacks ({} blows cut short); {} frames a fighter waited to face its target; {} hid from a target out of reach ({} moved to a new spot, {} moved away with nowhere to hide, {} reached it again)",
         s.fighters.len(),
         s.fighters.values().cloned().collect::<Vec<_>>().join(", "),
@@ -4387,14 +4387,14 @@ fn report(mut exit: MessageReader<AppExit>, fighters: Res<Fighters>, stats: Opti
             n => format!("median {:.1}°, 90th {:.1}°, max {:.1}°, over 10° in {}", v[n / 2], v[n * 9 / 10], v[n - 1], v.iter().filter(|o| **o > 10.0).count()),
         }
     };
-    info!("npc combat facing: {} shots, off their target {}; {} frames a person was locked on its target, its body off it {}", s.shot_offs.len(), spread(&s.shot_offs), s.seen_offs.len(), spread(&s.seen_offs));
+    __nvf_fast_log_info!("npc combat facing: {} shots, off their target {}; {} frames a person was locked on its target, its body off it {}", s.shot_offs.len(), spread(&s.shot_offs), s.seen_offs.len(), spread(&s.seen_offs));
     if s.idle_holds > 0 {
-        info!("npc combat: {} idles flagged No attacking held a fighter's attacks", s.idle_holds);
+        __nvf_fast_log_info!("npc combat: {} idles flagged No attacking held a fighter's attacks", s.idle_holds);
     }
     let mut d = s.swing_distances.clone();
     d.sort_by(f32::total_cmp);
     if !d.is_empty() {
-        info!(
+        __nvf_fast_log_info!(
             "npc melee spacing: {} blows began at {:.0} to {:.0} units from the target (median {:.0}, feet to feet); the closest a melee fighter came: {:.0}",
             d.len(),
             d[0],
@@ -4403,7 +4403,7 @@ fn report(mut exit: MessageReader<AppExit>, fighters: Res<Fighters>, stats: Opti
             s.melee_closest.unwrap_or(0.0),
         );
     }
-    info!(
+    __nvf_fast_log_info!(
         "npc stance summary: crouched {} times ({} behind low cover), stood up {} times ({} for a close-combat enemy), {} shifts; {} blocks ({} in reaction), {} blows blocked by fighters, {} recoils; {} bounds to cover, {} charges in the open, {} guards",
         s.crouches,
         s.low_crouches,
@@ -4418,7 +4418,7 @@ fn report(mut exit: MessageReader<AppExit>, fighters: Res<Fighters>, stats: Opti
         s.charges,
         s.guards,
     );
-    info!(
+    __nvf_fast_log_info!(
         "npc gun reach summary: held fire {} times at a target beyond reach, {} times within a blast; left cover {} times to close in; the farthest shot {:.0} % of its gun's reach, {} shots beyond it",
         s.held_far,
         s.held_blast,
@@ -4426,7 +4426,7 @@ fn report(mut exit: MessageReader<AppExit>, fighters: Res<Fighters>, stats: Opti
         s.farthest_share * 100.0,
         s.shots_beyond,
     );
-    info!(
+    __nvf_fast_log_info!(
         "npc combat style summary: {} dodges ({} left, {} right, {} forward, {} back), {} idles; {} rushes; {} creature attacks begun on the run ({} lunges); {} pursuits stopped at the combat radius; {} targets outside the targeting field of view; {} explosive shots held for a comrade or a bystander; {} runs from grenades ({} with no way out, {} cut off to fight); {} grenades thrown, {} kept for a comrade or a bystander",
         s.dodges.iter().sum::<usize>(),
         s.dodges[0],
@@ -4447,7 +4447,7 @@ fn report(mut exit: MessageReader<AppExit>, fighters: Res<Fighters>, stats: Opti
         s.grenade_holds,
     );
     if !s.powers.is_empty() || s.powers_unplayable > 0 {
-        info!(
+        __nvf_fast_log_info!(
             "npc power attacks summary: {}; {} chosen without a clip (ordinary blows)",
             s.powers.iter().map(|(g, n)| format!("{g} {n}")).collect::<Vec<_>>().join(", "),
             s.powers_unplayable
@@ -4461,7 +4461,7 @@ fn report(mut exit: MessageReader<AppExit>, fighters: Res<Fighters>, stats: Opti
 fn log_room(phys: Option<&mut PhysState>, name: &str, what: &str, feet: [f32; 3], spot: [f32; 3]) {
     let Some(p) = phys else { return };
     let r = tactics::room(p, feet);
-    info!(
+    __nvf_fast_log_info!(
         "npc combat: {name} in cover at ({:.0}, {:.0}, {:.0}) ({what}), {:.0} units from its cover spot: room {:.0} ({})",
         feet[0],
         feet[1],

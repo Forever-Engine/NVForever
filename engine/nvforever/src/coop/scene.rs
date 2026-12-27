@@ -293,12 +293,12 @@ pub(super) fn story_offer(
     // Not while a teleport taken is under way: the wait was ended here, not by the host.
     if far != *told && coop.scene.took.is_none() {
         *told = far;
-        info!("co-op: story wait: {}", if far { "the host waits for this player: a teleport to the host is offered" } else { "the host waits for this player no more" });
+        __nvf_fast_log_info!("co-op: story wait: {}", if far { "the host waits for this player: a teleport to the host is offered" } else { "the host waits for this player no more" });
     }
     if take {
         if let Some(host) = coop.host {
             let go = summon_to(host.place, host.feet, host.yaw);
-            info!("co-op: story wait: this player takes the teleport to the host at {:?}", host.place);
+            __nvf_fast_log_info!("co-op: story wait: this player takes the teleport to the host at {:?}", host.place);
             coop.repl.summon = Some(go);
             social.story = None;
         }
@@ -453,9 +453,9 @@ pub(super) fn share_scene(
     let held = held_here(view.locks, with_host || loading.as_deref().is_some_and(|l| l.active()));
     if held != s.held {
         if held.iter().any(|h| *h) {
-            info!("co-op: the host's scene holds this player (controls {held:?})");
+            __nvf_fast_log_info!("co-op: the host's scene holds this player (controls {held:?})");
         } else {
-            info!("co-op: the host's scene lets this player go");
+            __nvf_fast_log_info!("co-op: the host's scene lets this player go");
         }
         s.held = held;
     }
@@ -463,7 +463,7 @@ pub(super) fn share_scene(
     let mods: &[(u32, f32)] = if with_host { &view.mods } else { &[] };
     let (on, off) = follow_mods(&mut s.mods, mods);
     for m in on {
-        info!("co-op: the host's scene: image space modifier {m:#010X} on this screen");
+        __nvf_fast_log_info!("co-op: the host's scene: image space modifier {m:#010X} on this screen");
         g.apply_image_modifier(FormId(m));
     }
     for m in off {
@@ -475,7 +475,7 @@ pub(super) fn share_scene(
     } else if solo.is_some() && !s.own_mods_dropped {
         s.own_mods_dropped = true;
         for m in own_mods_to_drop(&g.script_image_modifiers, &s.mods) {
-            info!("co-op: image space modifier {} ({:#010X}) off: this guest's own scripts put it on", g.data.name(m), m.0);
+            __nvf_fast_log_info!("co-op: image space modifier {} ({:#010X}) off: this guest's own scripts put it on", g.data.name(m), m.0);
             g.remove_image_modifier(m);
             g.script_image_modifiers.remove(&m);
         }
@@ -483,7 +483,7 @@ pub(super) fn share_scene(
     // The host's slides: its line scripts swapped them, which this game does not run.
     for (on, shape, texture) in &view.swaps {
         if g.texture_swaps.follow_host(FormId(*on), shape.clone(), texture.clone()) {
-            info!("co-op: the host's scene: {texture} on {on:#010X} ({shape})");
+            __nvf_fast_log_info!("co-op: the host's scene: {texture} on {on:#010X} ({shape})");
         }
     }
     // Beside the host while its movement is held.
@@ -503,7 +503,7 @@ pub(super) fn share_scene(
         player.heading = host.yaw;
         player.pitch = host.pitch;
         s.turned = Some((host.place, host.yaw));
-        info!("co-op: scene: this player faces as the host ({:.0} deg)", host.yaw.to_degrees());
+        __nvf_fast_log_info!("co-op: scene: this player faces as the host ({:.0} deg)", host.yaw.to_degrees());
     }
     // Out of the host's body, when no scene holds the view (module notes).
     let loads = loading.as_deref().is_some_and(|l| l.active());
@@ -525,7 +525,7 @@ pub(super) fn share_scene(
             player.placed = Some(at);
             coop.scene.in_host_since = None;
             coop.last_leash = Some(now);
-            info!(
+            __nvf_fast_log_info!(
                 "co-op: scene: out of the host's body: this player stood in it at {:?} ({:.0} units from the host's feet); put beside it at {at:?}",
                 host.place,
                 ((was[0] - host.feet[0]).powi(2) + (was[1] - host.feet[1]).powi(2)).sqrt()
@@ -553,14 +553,14 @@ pub(super) fn share_scene(
             player.feet = feet;
             player.placed = Some(feet);
             player.heading = host.yaw;
-            info!("co-op: scene: on the host's spot at {:?} {feet:?}: the scene holds the view (put there, same place)", host.place);
+            __nvf_fast_log_info!("co-op: scene: on the host's spot at {:?} {feet:?}: the scene holds the view (put there, same place)", host.place);
             return;
         }
         let (world, interior) = match host.place {
             Place::Interior(c) => (None, Some(c)),
             Place::Exterior(w) => (Some(w), None),
         };
-        info!("co-op: scene: on the host's spot at {:?} {:?}: the scene holds the view", host.place, host.feet);
+        __nvf_fast_log_info!("co-op: scene: on the host's spot at {:?} {:?}: the scene holds the view", host.place, host.feet);
         travel.write(TravelRequest(Travel { world, interior, feet: host.feet, heading_deg: host.yaw.to_degrees(), pitch_deg: None }));
         return;
     }
@@ -577,7 +577,7 @@ pub(super) fn share_scene(
         Place::Interior(c) => (None, Some(c)),
         Place::Exterior(w) => (Some(w), None),
     };
-    info!("co-op: scene: beside the host at {:?} {feet:?}", host.place);
+    __nvf_fast_log_info!("co-op: scene: beside the host at {:?} {feet:?}", host.place);
     let to = Travel { world, interior, feet, heading_deg: host.yaw.to_degrees(), pitch_deg: None };
     if let Some(mut trip) = beside_trip {
         trip.ask(to, beside);
@@ -657,8 +657,8 @@ pub(super) fn hide_players_in_scene(
         let (was, now) = (hidden.is_some(), why.is_some());
         *hidden = why;
         match why {
-            Some(w) => info!("co-op: scene: the other players' bodies hidden while {w}"),
-            None => info!("co-op: scene: the other players' bodies drawn again"),
+            Some(w) => __nvf_fast_log_info!("co-op: scene: the other players' bodies hidden while {w}"),
+            None => __nvf_fast_log_info!("co-op: scene: the other players' bodies drawn again"),
         }
         // Nor in anybody's way: the guests stand on the host's spot meanwhile, and a
         // body there pushed the host aside [observed: buckallobill, in game, FNV 1.4.0.525].
@@ -746,7 +746,7 @@ pub(super) fn end_own_held_idle(
         if let Some(rt) = script.rt.as_mut() {
             let me = FormId::PLAYER_REF;
             if let Some(p) = rt.game.extra.get(&me).and_then(|e| e.script_package) {
-                info!("co-op: this guest's own script package {:#010X} on its player dropped: the host's scene gave its movement back, and the scripts that end it run on the host", p.0);
+                __nvf_fast_log_info!("co-op: this guest's own script package {:#010X} on its player dropped: the host's scene gave its movement back, and the scripts that end it run on the host", p.0);
                 nvf_play::script::with_world(rt, sim, |rt| {
                     let g = &mut rt.game;
                     if let Some(e) = g.extra.get_mut(&me) {
@@ -765,7 +765,7 @@ pub(super) fn end_own_held_idle(
     let crate::idles::PlayerIdles { first, third, .. } = &mut *idles;
     for (rig, slot) in [("first-person", first), ("third-person", third)] {
         if let Some(c) = slot.cur.as_mut().filter(|c| c.holds && c.play.endless() && !c.play.ended()) {
-            info!("co-op: this guest's own idle {:#010X} on the {rig} rig held it in place without end after the host's scene let it go: ended (the scripts that end it run on the host)", c.idle);
+            __nvf_fast_log_info!("co-op: this guest's own idle {:#010X} on the {rig} rig held it in place without end after the host's scene let it go: ended (the scripts that end it run on the host)", c.idle);
             c.play.stop();
         }
     }
@@ -798,7 +798,7 @@ pub(super) fn slide_spot(
     });
     let Some((id, pos, rot)) = marker else {
         if coop.scene.slide.take().is_some() {
-            info!("co-op: slideshow: over; the view is this player's again");
+            __nvf_fast_log_info!("co-op: slideshow: over; the view is this player's again");
         }
         return;
     };
@@ -817,12 +817,12 @@ pub(super) fn slide_spot(
         player.placed = Some(at);
         let off = ((was[0] - pos[0]).powi(2) + (was[1] - pos[1]).powi(2)).sqrt();
         if first {
-            info!("co-op: slideshow: this player watches from the slide marker {:#010X} at {at:?}, heading {:.0} deg (it stood {off:.0} units off it)", id.0, rot[2].to_degrees());
+            __nvf_fast_log_info!("co-op: slideshow: this player watches from the slide marker {:#010X} at {at:?}, heading {:.0} deg (it stood {off:.0} units off it)", id.0, rot[2].to_degrees());
         } else {
-            debug!("co-op: slideshow: back on the slide marker {:#010X} ({off:.0} units off it)", id.0);
+            __nvf_fast_log_debug!("co-op: slideshow: back on the slide marker {:#010X} ({off:.0} units off it)", id.0);
         }
     } else if first {
-        info!("co-op: slideshow: this player watches from the slide marker {:#010X} at {pos:?}, heading {:.0} deg (already on it)", id.0, rot[2].to_degrees());
+        __nvf_fast_log_info!("co-op: slideshow: this player watches from the slide marker {:#010X} at {pos:?}, heading {:.0} deg (already on it)", id.0, rot[2].to_degrees());
     }
     coop.scene.slide = Some(id);
     // Its looking too, every frame: the host's controls may not hold it.

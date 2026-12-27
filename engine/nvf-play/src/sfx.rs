@@ -1212,13 +1212,13 @@ pub fn format_ok(channels: u16, rate: u32) -> Result<(), String> {
 /// line goes on silent for its usual length).
 pub fn checked(path: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
     let bytes = nvf_assets::guard::guarded(|| Ok(nvf_assets::data::test_broken(path, bytes))).unwrap_or_else(|e| {
-        warn!("sound not loaded: {path}: {e}; it is skipped");
+        __nvf_fast_log_warn!("sound not loaded: {path}: {e}; it is skipped");
         None
     })?;
     match playable(&bytes) {
         Ok(()) => Some(bytes),
         Err(e) => {
-            warn!("sound not loaded: {path}: {e}; it is skipped");
+            __nvf_fast_log_warn!("sound not loaded: {path}: {e}; it is skipped");
             None
         }
     }
@@ -1605,7 +1605,7 @@ impl Sfx {
             return Some(id);
         }
         if self.reported.insert("soundpath limit".to_string()) {
-            warn!("sfx: soundpath limit ({MAX_ANIM_PATH_SOUNDS}) reached; further distinct SoundPath: keys ignored");
+            __nvf_fast_log_warn!("sfx: soundpath limit ({MAX_ANIM_PATH_SOUNDS}) reached; further distinct SoundPath: keys ignored");
         }
         None
     }
@@ -1717,7 +1717,7 @@ fn wait_limited(wanted: Wanted) -> bool {
 /// Log a [`KeyedSound`] dropped because its file or its voice slot came too late.
 fn log_key_too_late(sfx: &Sfx, sound: FormId, wanted: Wanted, asked: Instant) {
     if let Wanted::Keyed(_) = wanted {
-        info!("sfx: sound key {} dropped: ready {:.0} ms after it was asked for", sfx.name_of(sound), asked.elapsed().as_secs_f32() * 1000.0);
+        __nvf_fast_log_info!("sfx: sound key {} dropped: ready {:.0} ms after it was asked for", sfx.name_of(sound), asked.elapsed().as_secs_f32() * 1000.0);
     }
 }
 
@@ -1865,7 +1865,7 @@ pub fn voice_free(voices: usize, same: usize) -> bool {
 fn init(mut commands: Commands, d: Res<PlayWorld>, data: Option<Res<nvf_assets::GameData>>) {
     let t = std::time::Instant::now();
     let forms = FxForms::build(d.lo, d.schema);
-    info!(
+    __nvf_fast_log_info!(
         "sfx: {} sounds, {} impacts in {} sets, {} add-on nodes read in {:.0} ms",
         forms.sounds.len(),
         forms.impacts.len(),
@@ -2159,7 +2159,7 @@ fn request(out: &mut Out, sfx: &mut Sfx, vfs: &Arc<fnv_vfs::Vfs>, heard: &mut Ve
     let Some(r) = resolve(sfx, vfs, sound) else {
         // No file to play: over at once.
         if let Wanted::Keyed(_) = wanted {
-            info!("sfx: sound key {} not heard: no file to play", sfx.name_of(sound));
+            __nvf_fast_log_info!("sfx: sound key {} not heard: no file to play", sfx.name_of(sound));
         }
         if let Wanted::Script { id, .. } = wanted {
             heard.push((id, Some(0.0)));
@@ -2210,7 +2210,7 @@ fn begin(out: &mut Out, sfx: &mut Sfx, heard: &mut Vec<(u32, Option<f32>)>, r: &
         sfx.failed += 1;
         sfx.waits.broken += waited.is_some() as u32;
         if let Wanted::Keyed(_) = wanted {
-            info!("sfx: sound key {} not heard: {} cannot be played", r.name, r.path);
+            __nvf_fast_log_info!("sfx: sound key {} not heard: {} cannot be played", r.name, r.path);
         }
         // A script's sound whose file cannot be played is over at once (0 seconds), also
         // one with the Loop flag, so IsSoundPlaying reads 0 for it [engineering choice;
@@ -2222,7 +2222,7 @@ fn begin(out: &mut Out, sfx: &mut Sfx, heard: &mut Vec<(u32, Option<f32>)>, r: &
         return Begun::Refused;
     };
     if let Some(waited) = waited {
-        debug!("sfx: {} {} decided {waited} frames after it was asked for (its file was being read)", r.name, r.path);
+        __nvf_fast_log_debug!("sfx: {} {} decided {waited} frames after it was asked for (its file was being read)", r.name, r.path);
     }
     sfx.waits.file_ready(waited.unwrap_or(0));
     // The frame it was asked in, for a replacement's count of frames to its start.
@@ -2278,7 +2278,7 @@ fn fade_in(out: &mut Out, sfx: &mut Sfx, wanted: Wanted, begun: Begun) {
 /// (StopSound stops it).
 fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmSound>, sound: FormId, script: bool) -> Option<Entity> {
     let gain = static_gain(&r.s) * out.settings.volume.max(0.0);
-    debug!("sfx: {} {} looping{}, gain {gain:.3}", r.name, r.path, if script { " for a script" } else { "" });
+    __nvf_fast_log_debug!("sfx: {} {} looping{}, gain {gain:.3}", r.name, r.path, if script { " for a script" } else { "" });
     if !out.settings.play {
         sfx.silent += 1;
         return None;
@@ -2325,7 +2325,7 @@ fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmS
     let handle = match out.assets.get(&handle).cloned() {
         Some(pcm) => {
             if let Some((a, b)) = pcm.loop_region {
-                debug!("sfx: {} goes round frames {a}..{b} of its file", r.name);
+                __nvf_fast_log_debug!("sfx: {} goes round frames {a}..{b} of its file", r.name);
             }
             out.assets.add(PcmSound { pan: controls.clone(), looped: true, ..pcm })
         }
@@ -2659,7 +2659,7 @@ pub fn listener_submerged(phys: Option<Res<crate::phys::PhysState>>, player: Opt
     let under = depth > 0.0;
     if sfx.submerged != under {
         sfx.submerged = under;
-        debug!("sfx: the listener is {} water ({depth:.1} under the surface)", if under { "under" } else { "out of the" });
+        __nvf_fast_log_debug!("sfx: the listener is {} water ({depth:.1} under the surface)", if under { "under" } else { "out of the" });
     }
 }
 
@@ -2886,12 +2886,12 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
         _ if stereo => ", stereo",
         _ => "",
     };
-    debug!("sfx: {name} {path} gain {gain:.3}{}{flat} speed {speed:.2}", distance.map_or(String::new(), |d| format!(" at {d:.0} units")));
+    __nvf_fast_log_debug!("sfx: {name} {path} gain {gain:.3}{}{flat} speed {speed:.2}", distance.map_or(String::new(), |d| format!(" at {d:.0} units")));
     // What became of a sound key ([`KeyedSound`]): its file, gain and place.
     let log_key = |became: &str| {
         if let Wanted::Keyed(at) = wanted {
             let away = distance.map_or(String::new(), |d| format!(", {d:.0} units away"));
-            info!("sfx: sound key {name} {became}: {path}, {seconds:.1} s, gain {gain:.3}{flat}, asked at ({:.0}, {:.0}, {:.0}){away}", at[0], at[1], at[2]);
+            __nvf_fast_log_info!("sfx: sound key {name} {became}: {path}, {seconds:.1} s, gain {gain:.3}{flat}, asked at ({:.0}, {:.0}, {:.0}){away}", at[0], at[1], at[2]);
         }
     };
     // Under water a sound so flagged is not heard.
@@ -3024,7 +3024,7 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
     if let Some(ref p) = reverb {
         sfx.reverbed += 1;
         sfx.reverb_send_sum += p.send;
-        debug!("sfx: {name} through reverb {} (send {:.2})", p.preset.name, p.send);
+        __nvf_fast_log_debug!("sfx: {name} through reverb {} (send {:.2})", p.preset.name, p.send);
     }
     let needs_controls = out.pipeline.as_deref().is_some_and(|p| p.audio_mods_active)
         || params.level_db != 0.0
@@ -3127,30 +3127,30 @@ fn report(mut exit: MessageReader<AppExit>, sfx: Option<Res<Sfx>>, stops: Option
         // The sounds stopped before their end and the voice slots (#2217), told whether
         // or not anything played.
         if let Some(stops) = stops {
-            info!("{}", stops.hard_line());
-            info!("{}", stops.declick_line());
+            __nvf_fast_log_info!("{}", stops.hard_line());
+            __nvf_fast_log_info!("{}", stops.declick_line());
         }
-        info!("{}", s.voices_line());
+        __nvf_fast_log_info!("{}", s.voices_line());
         if s.played + s.silent + s.failed + s.waits.cancelled + s.waits.rolls_skipped + s.waits.too_late > 0 || !s.waiting.is_empty() {
-            info!(
+            __nvf_fast_log_info!(
                 "sfx: {} sounds played, {} too quiet or switched off, {} without a file we can play; {} silenced under water (at most {:.0} under a surface), {} 2D sounds not panned; {} not started at the voice limit, at most {} one-shots at once; {} placed by a curve of their own",
                 s.played, s.silent, s.failed, s.muted_submerged, s.deepest, s.flat_2d, s.voice_limited, s.most_voices, s.own_curve
             );
             // Sounds whose file was still being read when they were asked for (#1428).
             let w = &s.waits;
-            info!(
+            __nvf_fast_log_info!(
                 "sfx files: {} sounds began in the frame they were asked for, {} later while their file was read ({} more than one frame later, at most {} frames); {} decided silent (too quiet, under water, sounds off or the voice limit); {} dropped while they waited, {} waited for a file that could not be played, {} still waiting at the end; {} random sound rolls skipped while their file was read; {} started late in a frame once their file came in, {} of them in the frame they were asked for, those at most {:.1} ms from joining the waiting list to their start (not the delay until heard); {} one-shots dropped, their file in after more than {} ms; {} requests found their file ready in the frame they were asked for, {} later (at most {} frames)",
                 w.at_once, w.late, w.over_one, w.most_frames, w.silent, w.cancelled, w.broken, s.waiting.len(), w.rolls_skipped, w.late_started, w.late_same_frame, w.late_most_ms, w.too_late, MAX_ONE_SHOT_WAIT.as_millis(), w.files_at_once, w.files_late, w.files_most_frames
             );
             if s.voice_stolen > 0 {
-                info!("sfx: {} one-shots took over the oldest voice of their sound at {MAX_SAME} playing", s.voice_stolen);
+                __nvf_fast_log_info!("sfx: {} one-shots took over the oldest voice of their sound at {MAX_SAME} playing", s.voice_stolen);
             }
             // The sounds that met a limit (#1098: which shots of a burst went unheard).
             let mut limited: Vec<_> = s.per_sound.iter().filter(|(_, c)| c[1] + c[2] > 0).collect();
             limited.sort_by_key(|(sound, _)| **sound);
             for (sound, [started, stolen, refused]) in limited {
                 let name = s.forms.sounds.get(sound).and_then(|x| x.edid.clone()).unwrap_or_else(|| sound.to_string());
-                info!("sfx: {name}: {started} started, {stolen} of them over its oldest voice, {refused} refused at the voice limit");
+                __nvf_fast_log_info!("sfx: {name}: {started} started, {stolen} of them over its oldest voice, {refused} refused at the voice limit");
             }
         }
     }

@@ -72,7 +72,7 @@ pub fn note_own_rules(files: &[String]) {
     static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
     for f in files.iter().filter(|f| clip_names::has_own_rule(f)) {
         if SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(f.to_ascii_lowercase()) {
-            info!("anim paths: {f} is left out: files named _order_ or _partial have a rule of their own, not built");
+            __nvf_fast_log_info!("anim paths: {f} is left out: files named _order_ or _partial have a rule of their own, not built");
         }
     }
 }
@@ -179,7 +179,7 @@ fn apply(
         };
         if paths.is_empty() {
             reading.remove(&rig.reference);
-            info!("anim paths: {:08X} plays its shared set again", rig.reference);
+            __nvf_fast_log_info!("anim paths: {:08X} plays its shared set again", rig.reference);
             lo.replace_posture_sets(shared.stand, shared.sneak, shared.hurt, shared.swim, shared.alert);
             applied.remove(&rig.reference);
             continue;
@@ -197,7 +197,7 @@ fn apply(
                 Some(f) => *f |= force,
                 None => {
                     reading.insert(rig.reference, force);
-                    info!("anim paths: {:08X} waits for {unread} replacement file(s) read off the main thread", rig.reference);
+                    __nvf_fast_log_info!("anim paths: {:08X} waits for {unread} replacement file(s) read off the main thread", rig.reference);
                 }
             }
             continue;
@@ -219,7 +219,7 @@ fn apply(
         let hurt = replace_opt(&shared.hurt, &["hurtmt"], &mut ctx, &mut total);
         let swim = replace_opt(&shared.swim, &SWIM_STANCES, &mut ctx, &mut total);
         let alert = replace_opt(&shared.alert, &[ALERT_STANCE], &mut ctx, &mut total);
-        info!("anim paths: {:08X} plays {total} replaced move(s) from {} file(s)", rig.reference, paths.len());
+        __nvf_fast_log_info!("anim paths: {:08X} plays {total} replaced move(s) from {} file(s)", rig.reference, paths.len());
         lo.replace_posture_sets(Arc::new(stand), sneak, hurt, swim, alert);
         applied.insert(rig.reference, (paths, shared));
     }
@@ -289,7 +289,7 @@ fn apply_stances(
         }
         if want.is_empty() {
             if own.is_some() {
-                info!("anim paths: {actor:08X} holds its {} in the shared stance again", shared.prefix);
+                __nvf_fast_log_info!("anim paths: {actor:08X} holds its {} in the shared stance again", shared.prefix);
                 hold.set_stance(shared);
                 seen.remove(&actor);
             }
@@ -307,7 +307,7 @@ fn apply_stances(
             s
         });
         let cycle: Vec<&String> = stance.replaced.values().collect();
-        info!("anim paths: {actor:08X} holds its {} with {} replaced clip(s) {cycle:?} and {} armed move(s)", shared.prefix, cycle.len(), want.stand.len() + want.sneak.len());
+        __nvf_fast_log_info!("anim paths: {actor:08X} holds its {} with {} replaced clip(s) {cycle:?} and {} armed move(s)", shared.prefix, cycle.len(), want.stand.len() + want.sneak.len());
         settled.insert(actor, Arc::as_ptr(&stance) as usize);
         hold.set_stance(stance.clone());
         owned.insert(actor, OwnStance { shared, files: want, own: stance });

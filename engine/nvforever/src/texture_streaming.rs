@@ -991,7 +991,7 @@ impl Plugin for TextureStreamingPlugin {
     fn build(&self, app: &mut App) {
         if let Ok(v) = std::env::var(ENV) {
             if aid_value(&v).is_none() {
-                warn!("{ENV}={v}: expected 1 (on) or 0 (off); the Texture streaming setting decides");
+                __nvf_fast_log_warn!("{ENV}={v}: expected 1 (on) or 0 (off); the Texture streaming setting decides");
             }
         }
         nvf_play::settings::set_disabled_status(app, KEY, |w| w.contains_resource::<NoBindless>().then_some(NO_BINDLESS));
@@ -1010,23 +1010,23 @@ impl Plugin for TextureStreamingPlugin {
             app.insert_resource(NoBindless);
         }
         if !on {
-            app.add_systems(Startup, move || info!("texture streaming: off ({from})"));
+            app.add_systems(Startup, move || __nvf_fast_log_info!("texture streaming: off ({from})"));
             return;
         }
         if bindless != Some(true) {
             let why = if bindless.is_none() { "no render device" } else { "this GPU draws the world's materials without bindless textures, which a reloaded texture needs to reach them" };
-            app.add_systems(Startup, move || warn!("texture streaming: off: asked on ({from}), but {why}"));
+            app.add_systems(Startup, move || __nvf_fast_log_warn!("texture streaming: off: asked on ({from}), but {why}"));
             return;
         }
         if std::env::var(SWAP_AID_ENV).is_ok() {
-            warn!("texture streaming on ({from}) with {SWAP_AID_ENV} set: both take the cache's finished reloads; texture streaming stays off");
+            __nvf_fast_log_warn!("texture streaming on ({from}) with {SWAP_AID_ENV} set: both take the cache's finished reloads; texture streaming stays off");
             return;
         }
         // Before any texture loads (startup systems run after the plugins finish).
         nvf_assets::texture::set_streaming(true);
         app.init_resource::<Streaming>()
             .add_systems(Startup, move || {
-                info!(
+                __nvf_fast_log_info!(
                     "texture streaming: on ({from}): world textures first load at file level min(floor + {}, levels - 3), the floor being the Texture size setting's, and reload sharper where seen big",
                     nvf_assets::texture::STREAM_START_EXTRA_LEVELS
                 );
@@ -1181,7 +1181,7 @@ fn stream(
         HoldStep::Capped => {
             let (below, failed) = state.tracker.left(now);
             let failed = failed_suffix(failed);
-            warn!("texture streaming: {below} textures still below target after {TEXTURES_HOLD_SECS:.0} s behind the loading screen; going on (they sharpen after it){failed}");
+            __nvf_fast_log_warn!("texture streaming: {below} textures still below target after {TEXTURES_HOLD_SECS:.0} s behind the loading screen; going on (they sharpen after it){failed}");
         }
         _ => {}
     }
@@ -1245,7 +1245,7 @@ fn stream(
     for r in cache.take_reloaded() {
         let result = r.result.as_ref().map(|_| r.level).map_err(String::as_str);
         if let (Some(kind), Err(why)) = (state.tracker.landed(r.id, result, now), &r.result) {
-            debug!("texture streaming: {} not reloaded ({kind:?}): {why}", r.path);
+            __nvf_fast_log_debug!("texture streaming: {} not reloaded ({kind:?}): {why}", r.path);
         }
     }
     if screen.is_some() {
@@ -1259,7 +1259,7 @@ fn stream(
         let (below, failed) = state.tracker.left(now);
         let n = state.tracker.counters.promoted - state.hold_promoted;
         let failed = failed_suffix(failed);
-        info!("texture streaming: {n} textures sharpened behind the loading screen in {:.0} ms, {below} still below target ({} shapes sized){failed}", secs * 1000.0, state.last_sized);
+        __nvf_fast_log_info!("texture streaming: {n} textures sharpened behind the loading screen in {:.0} ms, {below} still below target ({} shapes sized){failed}", secs * 1000.0, state.last_sized);
     }
     set_textures_busy(&mut loading, state.hold.busy());
 
@@ -1273,7 +1273,7 @@ fn stream(
         match cache.reload_at(&path, usage, pick.level, &data, &images, formats.as_deref()) {
             Ok(_) => state.tracker.started(&pick, now),
             Err(why) => {
-                debug!("texture streaming: {path} not asked at level {} ({:?}): {why}", pick.level, pick.kind);
+                __nvf_fast_log_debug!("texture streaming: {path} not asked at level {} ({:?}): {why}", pick.level, pick.kind);
                 state.tracker.refused(pick.key, now);
             }
         }
@@ -1284,7 +1284,7 @@ fn stream(
         let (followed, flying, below) = state.tracker.tally();
         let c = state.tracker.counters;
         let ends = state.ends;
-        debug!(
+        __nvf_fast_log_debug!(
             "texture streaming: {followed} textures followed, {below} below target, {flying} reloads in flight; {} promoted, {} demoted, {} restored, {} failed; memory tight: {}; {} sweeps ended since the last line ({} in all, each end {:.0} µs on average, {:.0} µs at most)",
             c.promoted,
             c.demoted,
@@ -1369,23 +1369,23 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<Streaming>) {
     if exit.read().next().is_some() {
         let c = state.tracker.counters;
         let (_, _, below) = state.tracker.tally();
-        info!(
+        __nvf_fast_log_info!(
             "texture streaming: {} promoted, {} demoted, {} failed, {below} still below target, mean wait from wanted to drawn {:.0} ms",
             c.promoted,
             c.demoted,
             c.failed,
             state.tracker.mean_wait_ms()
         );
-        info!("texture streaming: {} promotions landed behind loading screens, {} in play", state.promoted_behind, c.promoted - state.promoted_behind);
+        __nvf_fast_log_info!("texture streaming: {} promotions landed behind loading screens, {} in play", state.promoted_behind, c.promoted - state.promoted_behind);
         if c.restored > 0 {
-            info!("texture streaming: {} textures put back at their floor after something other than a world model asked for them", c.restored);
+            __nvf_fast_log_info!("texture streaming: {} textures put back at their floor after something other than a world model asked for them", c.restored);
         }
         if c.promoted_by_other > 0 {
-            info!("texture streaming: {} of the promoted were wanted by a view other than the player's", c.promoted_by_other);
+            __nvf_fast_log_info!("texture streaming: {} of the promoted were wanted by a view other than the player's", c.promoted_by_other);
         }
         let ends = state.ends;
         if ends.count > 0 {
-            info!("texture streaming: {} sweeps ended, each end {:.0} µs on average, {:.0} µs at most", ends.count, ends.mean_us(), ends.max_us());
+            __nvf_fast_log_info!("texture streaming: {} sweeps ended, each end {:.0} µs on average, {:.0} µs at most", ends.count, ends.mean_us(), ends.max_us());
         }
     }
 }

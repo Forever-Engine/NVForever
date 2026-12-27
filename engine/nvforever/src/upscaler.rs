@@ -802,7 +802,7 @@ pub fn follow_request(mut commands: Commands, graphics: Res<crate::graphics::Gra
         None => {
             let mut made = UpscalerStatus::new(session);
             made.update(requested);
-            info!("upscaler: {}", made.describe(requested));
+            __nvf_fast_log_info!("upscaler: {}", made.describe(requested));
             commands.insert_resource(made);
         }
         Some(mut status) => {
@@ -810,7 +810,7 @@ pub fn follow_request(mut commands: Commands, graphics: Res<crate::graphics::Gra
             next.session = session;
             let changed = next.update(requested);
             if changed {
-                info!("upscaler: {}", next.describe(requested));
+                __nvf_fast_log_info!("upscaler: {}", next.describe(requested));
             }
             if next != *status {
                 *status = next;
@@ -840,7 +840,7 @@ pub fn announce_missing_files(mut done: Local<bool>, graphics: Res<crate::graphi
     let Some(status) = status else { return };
     *done = true;
     let Some(text) = missing_files_notice(graphics.upscaler, &status) else { return };
-    info!("upscaler: notice shown: {text}");
+    __nvf_fast_log_info!("upscaler: notice shown: {text}");
     if let Some(mut m) = messages {
         m.push(nvf_play::script_events::Note { text: text.to_string(), seconds: Some(10.0), ..Default::default() });
     }

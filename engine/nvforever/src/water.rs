@@ -395,7 +395,7 @@ fn update_shot_rings(
                     nvf_play::combat::WaterImpact::HeavyEntry => "heavy entry ring",
                     nvf_play::combat::WaterImpact::Blast(_) => "blast wave",
                 };
-                debug!("water: {name} at ({:.0}, {:.0}, {:.0})", point[0], point[1], point[2]);
+                __nvf_fast_log_debug!("water: {name} at ({:.0}, {:.0}, {:.0})", point[0], point[1], point[2]);
             }
         }
     }
@@ -495,7 +495,7 @@ fn sync_remaps(script: Option<Res<nvf_play::script::ScriptState>>, mut remaps: R
     let Some(g) = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game) else { return };
     let now = WaterRemaps(g.forms.water_remaps.iter().map(|(a, b)| (a.0, b.0)).collect());
     if *remaps != now {
-        info!("water: {} water type(s) remapped (RemapWaterType)", now.0.len());
+        __nvf_fast_log_info!("water: {} water type(s) remapped (RemapWaterType)", now.0.len());
         *remaps = now;
     }
 }
@@ -578,7 +578,7 @@ pub(crate) fn placed_water_material(world: &WorldData, r: u32, pwat: u32, exteri
     let reflects = fnv_world::sky::placeable_water_reflects(world.lo, world.schema, pwat);
     let mat = water_material(world, wid, reflects, true, exterior_position, models, water)?;
     if !reflects {
-        info!("placed water {r:08X}: its PWAT {pwat:08X} does not set Reflects, drawn without reflection");
+        __nvf_fast_log_info!("placed water {r:08X}: its PWAT {pwat:08X} does not set Reflects, drawn without reflection");
     }
     Some(mat)
 }
@@ -598,7 +598,7 @@ fn script_drawn_water(mut commands: Commands, world: Option<Res<WorldData>>, mut
             bevy::mesh::MeshTag::new(w.reference),
             RenderLayers::layer(WATER_LAYER),
         ));
-        info!("placed water {:08X}: enabled by a script, drawn as water", w.reference);
+        __nvf_fast_log_info!("placed water {:08X}: enabled by a script, drawn as water", w.reference);
     }
 }
 

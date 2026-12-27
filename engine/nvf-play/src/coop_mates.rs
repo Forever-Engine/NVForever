@@ -155,7 +155,7 @@ fn revive_kit(script: Res<crate::script::ScriptState>, sim: Option<Res<crate::si
     let claim = p2c.as_deref().and_then(crate::codemod_p2c::Phase2cBridge::revive_item_claim);
     let named = revive_item_with_claim(rt.game.data, &carried, claim).map(|f| (f, rt.game.data.full_names.get(&f).cloned().unwrap_or_else(|| rt.game.data.name(f))));
     if kit.0 != named {
-        info!("co-op: a revive would use {}", named.as_ref().map_or("nothing (no Stimpak)", |(_, n)| n.as_str()));
+        __nvf_fast_log_info!("co-op: a revive would use {}", named.as_ref().map_or("nothing (no Stimpak)", |(_, n)| n.as_str()));
         kit.0 = named;
     }
 }

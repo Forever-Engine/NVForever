@@ -652,7 +652,7 @@ pub fn enforce_locks(
         let drink_struck = frozen.apply(&mut i, &mut c, &locks);
         for (k, s) in drink_struck.into_iter().enumerate() {
             if s && !turned_down[k] {
-                info!("controls: {} turned down, {}", frozen_kind::NAMES[k], idle_hold_why(idle_hold.as_deref()));
+                __nvf_fast_log_info!("controls: {} turned down, {}", frozen_kind::NAMES[k], idle_hold_why(idle_hold.as_deref()));
             }
             turned_down[k] = s;
         }
@@ -702,7 +702,7 @@ pub fn report_locks(mut exit: MessageReader<AppExit>, locks: Res<ControlLocks>, 
         return;
     }
     let off = locks.names();
-    info!(
+    __nvf_fast_log_info!(
         "controls summary: scripts changed the player's controls {} times; disabled at exit: {}; held back: {}",
         stats.changes,
         if off.is_empty() { "none".to_string() } else { off.join(", ") },
@@ -914,7 +914,7 @@ pub fn ease_spot(now: [f32; 3], want: [f32; 3], dt: f32) -> [f32; 3] {
 pub fn init_settings(mut commands: Commands, sim: Res<SimState>) {
     let f = |n: &str| sim.world.setting_f32(n);
     let s = ControlSettings::from_settings(f("fMoveSneakMult"), f("fOverShoulderPosX"), f("fOverShoulderPosZ"));
-    info!("player controls: the game's bindings; sneak speed × {:.2}, third-person shoulder offset {:?}", s.sneak_mult, s.shoulder);
+    __nvf_fast_log_info!("player controls: the game's bindings; sneak speed × {:.2}, third-person shoulder offset {:?}", s.sneak_mult, s.shoulder);
     commands.insert_resource(s);
 }
 
@@ -1078,11 +1078,11 @@ pub fn read_controls(
         if sneak_start { *native_sneak_hold = true; }
         if sneak_pressed != c.sneak && (sneak_start || sneak_end) {
             c.sneak = sneak_pressed;
-            info!("Crouch/Sneak held: sneaking {} asked", if c.sneak { "on" } else { "off" });
+            __nvf_fast_log_info!("Crouch/Sneak held: sneaking {} asked", if c.sneak { "on" } else { "off" });
         }
     } else if sneak_start {
         c.sneak = !c.sneak;
-        info!("Crouch/Sneak pressed: sneaking {} asked", if c.sneak { "on" } else { "off" });
+        __nvf_fast_log_info!("Crouch/Sneak pressed: sneaking {} asked", if c.sneak { "on" } else { "off" });
     }
     if let Some(held) = held_sneak.as_deref_mut() {
         c.sneak = held.apply(c.sneak, input.virtual_action_allowed(Control::CrouchSneak)
@@ -1102,10 +1102,10 @@ pub fn read_controls(
             c.ready_held = Some(0.0);
         } else if tweaks.as_ref().is_some_and(|t| t.ready_does_not_draw) {
             // The player's tweak: Ready Item does not draw [design: docs/design/tweaks.md].
-            info!("Ready Item pressed: not drawn (tweak)");
+            __nvf_fast_log_info!("Ready Item pressed: not drawn (tweak)");
         } else {
             c.weapon_out = true;
-            info!("Ready Item pressed: the weapon drawn");
+            __nvf_fast_log_info!("Ready Item pressed: the weapon drawn");
         }
     }
     if let Some(t) = c.ready_held.as_mut() {
@@ -1121,7 +1121,7 @@ pub fn read_controls(
             c.holstered_by_input = c.weapon_out;
             c.weapon_out = false;
             c.ready_held = None;
-            info!("Ready Item held: the weapon holstered");
+            __nvf_fast_log_info!("Ready Item held: the weapon holstered");
         } else if input.just_released(Control::ReadyItem) || !input.pressed(Control::ReadyItem) {
             c.ready_held = None;
             c.lowered = false;
@@ -1130,7 +1130,7 @@ pub fn read_controls(
             if tweaks.as_ref().is_some_and(|t| t.double_tap_ammo) {
                 if c.reload_wait.take().is_some() {
                     c.ammo_swap = true;
-                    info!("Ready Item tapped twice: ammo swap (tweak)");
+                    __nvf_fast_log_info!("Ready Item tapped twice: ammo swap (tweak)");
                 } else {
                     c.reload_wait = Some(0.0);
                 }
@@ -1151,11 +1151,11 @@ pub fn read_controls(
         c.holstered_by_input = true;
         c.weapon_out = false;
         c.ready_held = None;
-        info!("Holster Weapon pressed: the weapon holstered");
+        __nvf_fast_log_info!("Holster Weapon pressed: the weapon holstered");
     }
     if input.just_pressed(Control::LowerWeapon) && c.weapon_out {
         c.lowered = !c.lowered;
-        info!("Lower Weapon pressed: the weapon {}", if c.lowered { "lowered" } else { "raised" });
+        __nvf_fast_log_info!("Lower Weapon pressed: the weapon {}", if c.lowered { "lowered" } else { "raised" });
     }
     // Use draws the weapon when it is away; held with it out, it is the trigger. The
     // press that draws does not fire. A pending hotkey swap owns the holster until
@@ -1210,12 +1210,12 @@ pub fn read_controls(
     (c.aiming, c.aim_latched) = aim_step(mode, held, c.aim_held, c.aim_latched, gun, can_hold);
     c.aim_held = held;
     if c.aim_latched != was_latched {
-        info!("aim: toggled {}", if c.aim_latched { "on (a press)" } else if held { "off (a press)" } else { "off (it cannot hold)" });
+        __nvf_fast_log_info!("aim: toggled {}", if c.aim_latched { "on (a press)" } else if held { "off (a press)" } else { "off (it cannot hold)" });
     }
     // The player's tweak: aiming draws the weapon [design: docs/design/tweaks.md].
     if c.aiming && !c.weapon_out && !swapping && tweaks.as_ref().is_some_and(|t| t.aiming_draws_weapon) {
         c.weapon_out = true;
-        info!("Block/aim held: the weapon drawn (tweak)");
+        __nvf_fast_log_info!("Block/aim held: the weapon drawn (tweak)");
     }
     if c.lowered && (c.aiming || c.trigger || !c.weapon_out) {
         c.lowered = false;
@@ -1255,14 +1255,14 @@ pub fn read_controls(
             && !vats.as_deref().is_some_and(|v| v.holds_view());
         if !c.orbit.zooming && allowed && stick_picks_zoom(v) {
             c.orbit.zooming = true;
-            info!("Toggle View held: the right stick zooms the camera");
+            __nvf_fast_log_info!("Toggle View held: the right stick zooms the camera");
         }
         if c.orbit.zooming && allowed {
             // On the game clock, as the right stick's look turns (`crate::player::mouse_look`).
             let before = c.pov;
             (c.pov, c.distance) = stick_zoom(c.pov, c.distance, v.y, time.delta_secs());
             if c.pov != before {
-                info!("view: {:?} (Toggle View held, the right stick zoomed)", c.pov);
+                __nvf_fast_log_info!("view: {:?} (Toggle View held, the right stick zoomed)", c.pov);
             }
         }
     }
@@ -1294,10 +1294,10 @@ pub fn read_controls(
     c.holstered_by_input &= !c.weapon_out;
     if c.weapon_out != was_out && tweaks.as_ref().is_some_and(|t| t.pov_follows_weapon) {
         c.pov = if c.weapon_out { Pov::First } else { Pov::Third };
-        info!("view: {:?} with the weapon {} (tweak)", c.pov, if c.weapon_out { "drawn" } else { "holstered" });
+        __nvf_fast_log_info!("view: {:?} with the weapon {} (tweak)", c.pov, if c.weapon_out { "drawn" } else { "holstered" });
     }
     if let Some(m) = message {
-        info!("{m}");
+        __nvf_fast_log_info!("{m}");
         if let Some(mut h) = hud {
             h.show(m);
         }
@@ -1664,7 +1664,7 @@ fn set_free(orbit: &mut Orbit, player: &mut Player, free: bool) {
         player.pitch = (player.pitch + orbit.pitch).clamp(-crate::player::MAX_PITCH, crate::player::MAX_PITCH);
         (orbit.yaw, orbit.pitch) = (0.0, 0.0);
     }
-    info!("third-person camera: {}", if free { "detached, the player turns to the way they move" } else { "behind the player again" });
+    __nvf_fast_log_info!("third-person camera: {}", if free { "detached, the player turns to the way they move" } else { "behind the player again" });
 }
 
 /// The detached camera (module notes), after the frame's input and the locks. It applies in
@@ -1713,12 +1713,12 @@ pub fn detach_camera(
             stats.facing = None;
         }
         match mode {
-            FreeMode::Travel => info!("detached camera: 360-degree movement, the body turns to the way it moves ({})", posture(&c)),
+            FreeMode::Travel => __nvf_fast_log_info!("detached camera: 360-degree movement, the body turns to the way it moves ({})", posture(&c)),
             FreeMode::Face => {
-                info!("detached camera: the body turns to face where the camera looks ({})", posture(&c));
+                __nvf_fast_log_info!("detached camera: the body turns to face where the camera looks ({})", posture(&c));
                 stats.facing = Some((time.elapsed_secs(), wrap_angle(control.orbit.yaw).abs()));
             }
-            FreeMode::Paused => info!("detached camera: 360-degree movement paused while a special idle plays ({})", posture(&c)),
+            FreeMode::Paused => __nvf_fast_log_info!("detached camera: 360-degree movement paused while a special idle plays ({})", posture(&c)),
             FreeMode::Behind => {}
         }
         turn.mode = mode;
@@ -1742,7 +1742,7 @@ pub fn detach_camera(
             (player.heading, control.orbit.yaw, turn.spin) = (heading, yaw, spin);
             if yaw.abs() <= FACE_DONE {
                 if let Some((since, from)) = stats.facing.take() {
-                    info!("detached camera: the body faces the camera's way after {:.2} s (a turn of {:.0} degrees); the camera is behind it again", time.elapsed_secs() - since, from.to_degrees());
+                    __nvf_fast_log_info!("detached camera: the body faces the camera's way after {:.2} s (a turn of {:.0} degrees); the camera is behind it again", time.elapsed_secs() - since, from.to_degrees());
                 }
                 set_free(&mut control.orbit, &mut player, false);
                 turn.mode = FreeMode::Behind;
@@ -1768,7 +1768,7 @@ pub fn report_free_turn(mut exit: MessageReader<AppExit>, stats: Res<FreeTurnSta
         return;
     }
     let [all, sneaking, out] = s.away.map(f32::to_degrees);
-    info!(
+    __nvf_fast_log_info!(
         "detached camera summary: travel turns {} frames (sneaking {}, weapon out {}); face turns {} frames; camera behind {} frames (weapon out {}); paused {} frames; most off the camera's way while moving {all:.0} degrees (sneaking {sneaking:.0}, weapon out {out:.0})",
         s.travel[0], s.travel[1], s.travel[2], s.face, s.behind[0], s.behind[1], s.paused
     );
@@ -1927,8 +1927,8 @@ pub fn place_camera(
     if *told != Some(third) {
         *told = Some(third);
         match control.crosshair {
-            Some(c) => info!("crosshair: the third-person camera's line (shoulder {:?})", c.shoulder),
-            None => info!("crosshair: the eye's view"),
+            Some(c) => __nvf_fast_log_info!("crosshair: the third-person camera's line (shoulder {:?})", c.shoulder),
+            None => __nvf_fast_log_info!("crosshair: the eye's view"),
         }
     }
     if !control.orbit.held && !control.orbit.free {
@@ -1951,7 +1951,7 @@ pub fn place_camera(
     let now = ease_spot(at.unwrap_or(wanted), wanted, time.delta_secs());
     if now == wanted && *arrived != Some(spot) {
         if arrived.is_some() {
-            info!("camera: shoulder eased to {} ({:.0}, {:.0}), {:.0} behind", spot.name(), now[0], now[1], now[2]);
+            __nvf_fast_log_info!("camera: shoulder eased to {} ({:.0}, {:.0}), {:.0} behind", spot.name(), now[0], now[1], now[2]);
         }
         *arrived = Some(spot);
     }

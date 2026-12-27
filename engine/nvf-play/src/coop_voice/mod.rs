@@ -195,15 +195,15 @@ fn test_mic() -> Option<&'static std::sync::Mutex<TestMic>> {
         let path = std::env::var_os("NVF_PLAY_TEST_VOICE")?;
         match load_wav(std::path::Path::new(&path)) {
             Ok(frames) if !frames.is_empty() => {
-                info!("co-op voice: test aid: {} frames ({:.1} s) of {} stand in for the microphone", frames.len(), frames.len() as f32 * 0.02, std::path::Path::new(&path).display());
+                __nvf_fast_log_info!("co-op voice: test aid: {} frames ({:.1} s) of {} stand in for the microphone", frames.len(), frames.len() as f32 * 0.02, std::path::Path::new(&path).display());
                 Some(std::sync::Mutex::new(TestMic { frames, started: None, sent: 0 }))
             }
             Ok(_) => {
-                warn!("co-op voice: test aid: {} has no sound", std::path::Path::new(&path).display());
+                __nvf_fast_log_warn!("co-op voice: test aid: {} has no sound", std::path::Path::new(&path).display());
                 None
             }
             Err(e) => {
-                warn!("co-op voice: test aid: {}: {e}", std::path::Path::new(&path).display());
+                __nvf_fast_log_warn!("co-op voice: test aid: {}: {e}", std::path::Path::new(&path).display());
                 None
             }
         }
@@ -297,7 +297,7 @@ fn send(
             s.capture = None;
             s.gate = Gate::default();
             *status = VoiceStatus { speaking: std::mem::take(&mut status.speaking), ..default() };
-            info!("co-op voice: microphone closed");
+            __nvf_fast_log_info!("co-op voice: microphone closed");
         }
         return;
     }
@@ -306,7 +306,7 @@ fn send(
             Ok(e) => s.encoder = Some(e),
             Err(e) => {
                 if !std::mem::replace(&mut s.announced, true) {
-                    warn!("co-op voice: {e}");
+                    __nvf_fast_log_warn!("co-op voice: {e}");
                 }
                 return;
             }
@@ -330,7 +330,7 @@ fn send(
             s.capture = None;
             s.retry_at = 0.0;
             status.device = None;
-            info!("co-op voice: input device changed");
+            __nvf_fast_log_info!("co-op voice: input device changed");
         }
         if s.capture.is_none() && now >= s.retry_at {
             match capture::Capture::begin(&chat.device) {
@@ -339,7 +339,7 @@ fn send(
                     s.capture = Some(c);
                 }
                 Err(e) => {
-                    warn!("co-op voice: no microphone: {e}");
+                    __nvf_fast_log_warn!("co-op voice: no microphone: {e}");
                     status.error = Some(e);
                     status.device = None;
                     s.retry_at = now + 5.0;
@@ -350,12 +350,12 @@ fn send(
         let opened = s.capture.as_mut().and_then(|c| c.poll().map(|r| r.map(|()| c.device.clone())));
         match opened {
             Some(Ok(device)) if status.device.as_deref() != Some(device.as_str()) => {
-                info!("co-op voice: microphone {device} open");
+                __nvf_fast_log_info!("co-op voice: microphone {device} open");
                 status.device = Some(device);
                 status.error = None;
             }
             Some(Err(e)) => {
-                warn!("co-op voice: no microphone: {e}");
+                __nvf_fast_log_warn!("co-op voice: no microphone: {e}");
                 status.error = Some(e);
                 status.device = None;
                 s.capture = None;
@@ -388,10 +388,10 @@ fn send(
                     out.write(VoiceOut { data });
                     s.sent += 1;
                     if s.sent == 1 || s.sent.is_multiple_of(500) {
-                        info!("co-op voice: sent {} frames", s.sent);
+                        __nvf_fast_log_info!("co-op voice: sent {} frames", s.sent);
                     }
                 }
-                Err(e) => warn!("co-op voice: {e}"),
+                Err(e) => __nvf_fast_log_warn!("co-op voice: {e}"),
             }
         }
     }
@@ -506,7 +506,7 @@ fn hear(
                         r.line.push(&f);
                     }
                 }
-                Err(e) => debug!("co-op voice: player {id}: {e}"),
+                Err(e) => __nvf_fast_log_debug!("co-op voice: player {id}: {e}"),
             }
         }
         r.owed = r.owed.min(0.1);
@@ -532,7 +532,7 @@ fn hear(
                 r.entity = Some(e);
                 r.room = room_name;
                 if !std::mem::replace(&mut r.announced, true) {
-                    info!(
+                    __nvf_fast_log_info!(
                         "co-op voice: hearing player {id}{} at {:.0} units (range {:.0}), gain {gain:.2}, reverb {}",
                         mate.map(|m| format!(" ({})", m.name)).unwrap_or_default(),
                         eye.map(|e| crate::sfx::heard_distance(e, second.as_deref(), at)).unwrap_or(0.0),

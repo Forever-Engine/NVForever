@@ -123,7 +123,7 @@ impl SwingTraps {
                     Ok(r) if !r.joints.is_empty() => Some(Arc::new(r)),
                     Ok(_) => None,
                     Err(e) => {
-                        warn!("swing traps: {key}: not read ({e})");
+                        __nvf_fast_log_warn!("swing traps: {key}: not read ({e})");
                         None
                     }
                 }
@@ -195,7 +195,7 @@ fn let_go(
         let r = fnv_sim::FormId(rig.form_id);
         if !live.contains(&r) && !traps.swinging.contains_key(&rig.form_id) && rt.game.anims.asked(r).is_some_and(|(_, n)| n.eq_ignore_ascii_case(RELEASE_GROUP)) {
             if traps.released.insert(rig.form_id) {
-                info!("swing traps: {:08X} plays {RELEASE_GROUP}: let go", rig.form_id);
+                __nvf_fast_log_info!("swing traps: {:08X} plays {RELEASE_GROUP}: let go", rig.form_id);
             }
             live.push(r);
         }
@@ -203,7 +203,7 @@ fn let_go(
     // Rigs gone with their cells take their ragdolls along.
     let gone: Vec<u32> = traps.swinging.iter().filter(|(_, s)| rigs.get(s.root).is_err()).map(|(id, _)| *id).collect();
     for id in gone {
-        info!("swing traps: {id:08X} is no longer drawn: its ragdoll goes");
+        __nvf_fast_log_info!("swing traps: {id:08X} is no longer drawn: its ragdoll goes");
         phys.world.remove_ragdoll(id);
         traps.swinging.remove(&id);
     }
@@ -219,7 +219,7 @@ fn let_go(
         let node = |b: &fnv_collide::ragdoll::RagdollBody| b.object.node.as_ref().and_then(|n| rig.nodes.get(n)).copied();
         let poses: Option<Vec<Iso>> = rag.bodies.iter().map(|b| node(b).and_then(|e| globals.get(e).ok()).map(|g| game_iso(&g.affine()))).collect();
         let Some(poses) = poses else {
-            warn!("swing traps: {:08X} {}: a body's node is not drawn; not let go", t.0, rig.path);
+            __nvf_fast_log_warn!("swing traps: {:08X} {}: a body's node is not drawn; not let go", t.0, rig.path);
             traps.cache.insert(fnv_vfs::normalize(&rig.path), None);
             continue;
         };
@@ -231,7 +231,7 @@ fn let_go(
         let r = match guarded(|| Ok(phys.world.add_object_ragdoll(&start))) {
             Ok(r) => r,
             Err(e) => {
-                warn!("swing traps: {:08X}: not built ({e})", t.0);
+                __nvf_fast_log_warn!("swing traps: {:08X}: not built ({e})", t.0);
                 phys.world.remove_ragdoll(t.0);
                 phys.world.set_ref_keyframed_solid(t.0, true);
                 continue;
@@ -242,7 +242,7 @@ fn let_go(
         let freed: Vec<String> = r.freed.iter().filter_map(|&k| rag.joints.get(k)).map(|j| format!("{} - {}", name(j.a), name(j.b))).collect();
         let freed = if freed.is_empty() { String::new() } else { format!(" ({} started outside its limits and swings free of them: {})", freed.len(), freed.join(", ")) };
         let keyframed = if freed_bodies.is_empty() { String::new() } else { format!(" (keyframed in the file, now moving: {})", freed_bodies.join(", ")) };
-        info!("swing traps: {:08X} let go: {} bodies ({moving} moving{keyframed}), {} joints{freed}", t.0, r.bodies, r.joints);
+        __nvf_fast_log_info!("swing traps: {:08X} let go: {} bodies ({moving} moving{keyframed}), {} joints{freed}", t.0, r.bodies, r.joints);
         traps.let_go += 1;
         let nodes = rag.bodies.iter().map(|b| node(b).filter(|_| b.object.motion == Motion::Dynamic)).collect();
         let spheres = rag.bodies.iter().map(sphere).collect();
@@ -270,7 +270,7 @@ fn swing(
     for (&id, s) in traps.swinging.iter_mut() {
         let Some(bodies) = phys.world.ragdoll_nodes(id) else {
             if s.logs > 0 {
-                info!("swing traps: {id:08X}: no ragdoll in the physics world");
+                __nvf_fast_log_info!("swing traps: {id:08X}: no ragdoll in the physics world");
                 s.logs = 0;
             }
             continue;
@@ -287,7 +287,7 @@ fn swing(
                 let name = |i: usize| s.data.bodies.get(i).and_then(|b| b.object.node.clone()).unwrap_or_default();
                 let wj = s.data.joints.get(wj).map(|j| format!("{} - {}", name(j.a), name(j.b))).unwrap_or_default();
                 let turned = turned_degrees(&s.start, &b.rotation);
-                info!("swing traps: {id:08X} swings: body {} at ({:.0}, {:.0}, {:.0}), turned {turned:.0}°, {v:.0} units/s; joints apart by at most {worst:.1} units ({wj})", s.weight, b.translation[0], b.translation[1], b.translation[2]);
+                __nvf_fast_log_info!("swing traps: {id:08X} swings: body {} at ({:.0}, {:.0}, {:.0}), turned {turned:.0}°, {v:.0} units/s; joints apart by at most {worst:.1} units ({wj})", s.weight, b.translation[0], b.translation[1], b.translation[2]);
             }
             s.log_in = 1.0;
             s.logs -= 1;
@@ -405,7 +405,7 @@ fn report(mut exit: MessageReader<AppExit>, traps: Res<SwingTraps>) {
     if exit.read().next().is_none() {
         return;
     }
-    info!("swing traps summary: {} let go, {} contacts reported", traps.let_go, traps.hits);
+    __nvf_fast_log_info!("swing traps summary: {} let go, {} contacts reported", traps.let_go, traps.hits);
 }
 
 #[cfg(test)]

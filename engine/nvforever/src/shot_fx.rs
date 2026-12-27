@@ -422,7 +422,7 @@ fn load(models: &mut ModelCtx, fx: &mut ShotFx, what: &str, model: &str) -> Opti
     let pm = models.model(&path);
     if fx.reported.insert(path.clone()) {
         match &pm {
-            Some(pm) => info!(
+            Some(pm) => __nvf_fast_log_info!(
                 "shot fx: {what} {path}: {} shapes, {} nodes, {} billboards, {} refracting{}",
                 pm.shapes.len(),
                 pm.nodes.len(),
@@ -440,7 +440,7 @@ fn load(models: &mut ModelCtx, fx: &mut ShotFx, what: &str, model: &str) -> Opti
                     None => String::new(),
                 }
             ),
-            None => warn!("shot fx: {what} {path}: model not loaded"),
+            None => __nvf_fast_log_warn!("shot fx: {what} {path}: model not loaded"),
         }
     }
     pm
@@ -554,7 +554,7 @@ fn flash(
         if let (Some((_, _, g)), Some(at), Some(dir), true) = (marker, shot.at, shot.dir, told.insert(shot.shooter)) {
             let off = crate::world::bevy_to_game(g.translation()).distance(Vec3::from_array(at));
             let angle = crate::world::bevy_to_game(g.affine().matrix3.y_axis.into()).normalize_or_zero().angle_between(Vec3::from_array(dir).normalize_or(Vec3::Y)).to_degrees();
-            info!("shot fx: {} muzzle flash at its weapon's muzzle, {off:.1} units from where the shot left, its length {angle:.0} degrees off the shot", shot.shooter);
+            __nvf_fast_log_info!("shot fx: {} muzzle flash at its weapon's muzzle, {off:.1} units from where the shot left, its length {angle:.0} degrees off the shot", shot.shooter);
         }
         // The flash's light: the LIGH's colour, brightness and radius; none while a
         // script's DisableMuzzleFlashLights turns this shooter's off (`fnv_extender::nvse_jg10`).
@@ -624,7 +624,7 @@ fn draw_flying(
                 let pm = model.and_then(|m| load(&mut models, fx, "projectile", m));
                 let spawned = pm.map(|pm| {
                     let end = pm.nodes.iter().find(|n| n.name.as_deref().is_some_and(|x| x.eq_ignore_ascii_case("BeamEnd"))).map(|n| n.local.translation.y);
-                    debug!(
+                    __nvf_fast_log_debug!(
                         "shot fx: {} drawn at ({:.1}, {:.1}, {:.1}){}",
                         p.and_then(|p| p.edid.as_deref()).unwrap_or("?"),
                         v.pos[0],
@@ -638,7 +638,7 @@ fn draw_flying(
                     // `missile-shot-one-model`, #2470).
                     if fx.headed.insert(v.projectile) {
                         let off = (placed.rotation * Vec3::Y).angle_between(dir.normalize_or(Vec3::Y)).to_degrees();
-                        info!(
+                        __nvf_fast_log_info!(
                             "shot fx: projectile {} {} drawn along its flight: its +y {off:.1} degrees off the shot's direction, its long axis {}",
                             p.and_then(|p| p.edid.as_deref()).unwrap_or("?"),
                             fnv_actor::resolve::mesh_path(model.unwrap_or_default()),
@@ -906,9 +906,9 @@ fn explosions(
             let [x, y, z] = a.map(f32::to_degrees);
             let name = combat.forms.explosions.get(&b.explosion).and_then(|s| s.edid.as_deref()).unwrap_or("?");
             if world_up {
-                info!("shot fx: explosion {name} always uses the world's orientation: upright, not turned ({x:.1}, {y:.1}, {z:.1}) deg as the reference it was placed at");
+                __nvf_fast_log_info!("shot fx: explosion {name} always uses the world's orientation: upright, not turned ({x:.1}, {y:.1}, {z:.1}) deg as the reference it was placed at");
             } else {
-                info!("shot fx: explosion {name} turned ({x:.1}, {y:.1}, {z:.1}) deg as the reference it was placed at");
+                __nvf_fast_log_info!("shot fx: explosion {name} turned ({x:.1}, {y:.1}, {z:.1}) deg as the reference it was placed at");
                 fx.explosions_placed_turned += 1;
             }
         } else if !world_up && b.normal.is_some() && b.look == ExplosionLook::Own {
@@ -1028,31 +1028,31 @@ pub fn explosion_rotation(world_up: bool, turn: Option<[f32; 3]>, normal: Option
 
 fn report(mut exit: MessageReader<AppExit>, fx: Res<ShotFx>) {
     if exit.read().last().is_some() && fx.flashes + fx.projectiles + fx.no_model > 0 {
-        info!(
+        __nvf_fast_log_info!(
             "shot fx: {} muzzle flashes ({} with a light), {} projectile models drawn, {} projectiles without a model, {} shell casings, {} impact effects, {} explosions, {} casing knocks heard",
             fx.flashes, fx.lights, fx.projectiles, fx.no_model, fx.casings, fx.impacts, fx.explosions, fx.casing_knocks
         );
-        info!("shot fx: {} effect models played their own animation, {} explosion screen effects", fx.animated, fx.screen_effects);
+        __nvf_fast_log_info!("shot fx: {} effect models played their own animation, {} explosion screen effects", fx.animated, fx.screen_effects);
         if fx.explosions > 0 {
-            info!("shot fx: {} explosions turned to the ground under them, {} upright", fx.explosions_aligned, fx.explosions - fx.explosions_aligned - fx.explosions_placed_turned);
+            __nvf_fast_log_info!("shot fx: {} explosions turned to the ground under them, {} upright", fx.explosions_aligned, fx.explosions - fx.explosions_aligned - fx.explosions_placed_turned);
             if fx.explosions_placed_turned > 0 {
-                info!("shot fx: {} explosions turned as the reference they were placed at", fx.explosions_placed_turned);
+                __nvf_fast_log_info!("shot fx: {} explosions turned as the reference they were placed at", fx.explosions_placed_turned);
             }
         }
         if fx.explosions_in_water + fx.water_surfaces > 0 {
-            info!("shot fx: {} explosions in water drawn as {} water surfaces thrown up", fx.explosions_in_water, fx.water_surfaces);
+            __nvf_fast_log_info!("shot fx: {} explosions in water drawn as {} water surfaces thrown up", fx.explosions_in_water, fx.water_surfaces);
         }
         if fx.no_spray > 0 {
-            info!("shot fx: {} impacts on actors flagged No Blood Spray not shown", fx.no_spray);
+            __nvf_fast_log_info!("shot fx: {} impacts on actors flagged No Blood Spray not shown", fx.no_spray);
         }
         if fx.actor_flashes_muzzle + fx.actor_flashes_at_shot > 0 {
-            info!("shot fx: other actors' muzzle flashes: {} at their weapon's muzzle, {} where the shot left (no muzzle node)", fx.actor_flashes_muzzle, fx.actor_flashes_at_shot);
+            __nvf_fast_log_info!("shot fx: other actors' muzzle flashes: {} at their weapon's muzzle, {} where the shot left (no muzzle node)", fx.actor_flashes_muzzle, fx.actor_flashes_at_shot);
         }
         if fx.first_person_flashes > 0 {
-            info!("shot fx: {} muzzle flashes drawn in front of the world with the first-person weapon", fx.first_person_flashes);
+            __nvf_fast_log_info!("shot fx: {} muzzle flashes drawn in front of the world with the first-person weapon", fx.first_person_flashes);
         }
         if fx.beams_animated > 0 {
-            info!("shot fx: {} beams played their own animation, {} faded out over their fade duration", fx.beams_animated, fx.beams_faded);
+            __nvf_fast_log_info!("shot fx: {} beams played their own animation, {} faded out over their fade duration", fx.beams_animated, fx.beams_faded);
         }
     }
 }

@@ -355,7 +355,7 @@ fn read_places(d: crate::PlayData) -> RadioPlaces {
     for r in receivers {
         places.receivers.entry(space(r.cell)).or_default().push(r);
     }
-    info!(
+    __nvf_fast_log_info!(
         "radio: {} stations ({} placed, {} on the Pip-Boy), {} receiver forms, {n} receivers read in {:.0} ms",
         places.forms.stations.values().filter(|s| s.is_radio()).count(),
         places.transmitters.len(),
@@ -654,7 +654,7 @@ impl Radio {
         self.files.get_or_read(path, || match vfs.read(path) {
             Some(Ok(b)) => Some(b.into()),
             Some(Err(e)) => {
-                warn!("radio: {path}: {e}");
+                __nvf_fast_log_warn!("radio: {path}: {e}");
                 None
             }
             None => None,
@@ -757,7 +757,7 @@ fn parts(radio: &mut Radio, g: &fnv_game::Game, sfx: &Sfx, bank: &fnv_voice::Voi
                     radio.missing += 1;
                     let what = p.unwrap_or_else(|| format!("{:?}", s.edid));
                     if radio.reported.insert(what.clone()) {
-                        warn!("radio: {info}: the sound's file {what} is not in the archives");
+                        __nvf_fast_log_warn!("radio: {info}: the sound's file {what} is not in the archives");
                     }
                 }
             }
@@ -782,7 +782,7 @@ fn put_on_air(radio: &mut Radio, places: &RadioPlaces, g: &fnv_game::Game, sfx: 
             (None, _) => radio.silent_lines += 1,
         }
     }
-    info!(
+    __nvf_fast_log_info!(
         "radio: {} says {topic_name} {info}: {}",
         name(places, st),
         parts
@@ -981,13 +981,13 @@ fn pipboy_controls(
         }
     }
     for (aid, by) in steps {
-        info!("pipboy radio: {aid:?} ({by})");
+        __nvf_fast_log_info!("pipboy radio: {aid:?} ({by})");
         let p = &mut rt.game.radio.pipboy;
         let list = &radio.pipboy_list;
         let at = p.station.and_then(|s| places.base_of(s.0)).and_then(|b| list.iter().position(|&x| x == b)).filter(|_| p.on);
         let pick = |i: usize| places.first_transmitter(list[i]).map(FormId);
         match aid {
-            RadioAid::Next | RadioAid::Previous if list.is_empty() => info!("pipboy radio: no station is received here"),
+            RadioAid::Next | RadioAid::Previous if list.is_empty() => __nvf_fast_log_info!("pipboy radio: no station is received here"),
             RadioAid::Next => {
                 match at {
                     Some(i) if i + 1 >= list.len() => p.on = false,
@@ -1015,7 +1015,7 @@ fn pipboy_controls(
                 let station = id.map(|i| places.first_transmitter(i).unwrap_or(i));
                 match station.filter(|s| places.sites.contains_key(s)) {
                     Some(s) => (p.on, p.tune) = (true, Some(FormId(s))),
-                    None => warn!("NVF_PLAY_TEST_RADIO: {name:?} is not a placed station"),
+                    None => __nvf_fast_log_warn!("NVF_PLAY_TEST_RADIO: {name:?} is not a placed station"),
                 }
             }
         }
@@ -1102,9 +1102,9 @@ fn play(
         radio.songs_silent = !music_on;
         let songs = radio.playing.values().filter(|p| p.song).count();
         if music_on {
-            info!("radio: Play Music on: the stations' songs are heard again ({songs} playing now)");
+            __nvf_fast_log_info!("radio: Play Music on: the stations' songs are heard again ({songs} playing now)");
         } else {
-            info!("radio: Play Music off: the stations' songs are silent and go on unheard, their talk is heard ({songs} playing now)");
+            __nvf_fast_log_info!("radio: Play Music off: the stations' songs are silent and go on unheard, their talk is heard ({songs} playing now)");
         }
     }
     let static_sound = radio.static_sound.get_or_insert_with(|| sfx.forms.sounds.values().find(|s| s.edid.as_deref() == Some(STATIC_SOUND)).cloned()).clone();
@@ -1115,7 +1115,7 @@ fn play(
         if radio.switched.get(&r.ref_id).copied().unwrap_or(0) != n {
             radio.switched.insert(r.ref_id, n);
             let on = rt.game.radio_on(FormId(r.ref_id)) != places.starts_on(r.base);
-            info!("radio: {:08X} ({}) switched {}", r.ref_id, name(&places, r.station), if on { "on" } else { "off" });
+            __nvf_fast_log_info!("radio: {:08X} ({}) switched {}", r.ref_id, name(&places, r.station), if on { "on" } else { "off" });
         }
     }
 
@@ -1126,11 +1126,11 @@ fn play(
     // Conversations scripts started.
     for (station_ref, topic) in rt.game.take_radio_conversations() {
         if follows {
-            info!("radio: StartRadioConversation on {station_ref} left to the host's game (co-op)");
+            __nvf_fast_log_info!("radio: StartRadioConversation on {station_ref} left to the host's game (co-op)");
             continue;
         }
         let Some(base) = places.base_of(station_ref.0) else {
-            warn!("radio: StartRadioConversation on {station_ref}, which is not a placed station");
+            __nvf_fast_log_warn!("radio: StartRadioConversation on {station_ref}, which is not a placed station");
             continue;
         };
         radio.programmes.entry(base).or_default().pending = Some(topic);
@@ -1143,7 +1143,7 @@ fn play(
     // Transmitters scripts switched since the last frame.
     for (base, now) in transmitters_switched(&sim, &places, host_enabled, &mut radio.transmitting) {
         let from: Vec<String> = now.iter().map(|&r| reach(&places, r)).collect();
-        info!("radio: {} broadcasts from {} now", name(&places, base), if from.is_empty() { "no transmitter".into() } else { from.join(", ") });
+        __nvf_fast_log_info!("radio: {} broadcasts from {} now", name(&places, base), if from.is_empty() { "no transmitter".into() } else { from.join(", ") });
     }
 
     // The Pip-Boy: its list, a script's tuning, and its station.
@@ -1156,7 +1156,7 @@ fn play(
     let first_received = received_now.first().copied();
     radio.pipboy_list = if rt.game.tweaks.select_unavailable_radios { pipboy_list(&sim, &places, host_enabled, &listener, Some(&radio.received_once)) } else { received_now };
     if radio.logged_list.as_ref() != Some(&radio.pipboy_list) {
-        info!("pipboy radio: stations received: {}", radio.pipboy_list.iter().map(|&b| name(&places, b)).collect::<Vec<_>>().join(", "));
+        __nvf_fast_log_info!("pipboy radio: stations received: {}", radio.pipboy_list.iter().map(|&b| name(&places, b)).collect::<Vec<_>>().join(", "));
         radio.logged_list = Some(radio.pipboy_list.clone());
     }
     // The player's tweak: radiation taken now brings static into the Pip-Boy's radio,
@@ -1174,7 +1174,7 @@ fn play(
             radio.script_tunes += 1;
         } else {
             radio.refused += 1;
-            info!("pipboy radio: {} cannot be tuned to here (disabled or out of range)", places.base_of(t.0).map_or(t.to_string(), |b| name(&places, b)));
+            __nvf_fast_log_info!("pipboy radio: {} cannot be tuned to here (disabled or out of range)", places.base_of(t.0).map_or(t.to_string(), |b| name(&places, b)));
         }
     }
     if pip.on && pip.station.is_none() {
@@ -1190,11 +1190,11 @@ fn play(
     let logged = (pip.on, pip.station, pip_share.is_some());
     if radio.logged_pipboy != Some(logged) {
         match pip_station {
-            None => info!("pipboy radio: off"),
+            None => __nvf_fast_log_info!("pipboy radio: off"),
             Some((_, b)) if pip_share.is_some() => {
-                info!("pipboy radio: on, tuned to {} (static {:.0} %)", name(&places, b), pip_share.unwrap_or(0.0) * 100.0)
+                __nvf_fast_log_info!("pipboy radio: on, tuned to {} (static {:.0} %)", name(&places, b), pip_share.unwrap_or(0.0) * 100.0)
             }
-            Some((_, b)) => info!("pipboy radio: on, tuned to {}, which is not received here: silent", name(&places, b)),
+            Some((_, b)) => __nvf_fast_log_info!("pipboy radio: on, tuned to {}, which is not received here: silent", name(&places, b)),
         }
         radio.logged_pipboy = Some(logged);
     }
@@ -1206,7 +1206,7 @@ fn play(
     if radio.through_travel != carried.is_some() {
         radio.through_travel = carried.is_some();
         if let Some(base) = carried {
-            info!("pipboy radio: {} goes on through the loading screen", name(&places, base));
+            __nvf_fast_log_info!("pipboy radio: {} goes on through the loading screen", name(&places, base));
         }
     }
     let now = radio.clock;
@@ -1220,7 +1220,7 @@ fn play(
         if places.transmitters.contains_key(&base) {
             heard.push((TABLE, base, 1.0, false, None));
         } else if radio.reported.insert(format!("table {base:08X}")) {
-            warn!("radio: the poker table's station {base:08X} is not a placed station: silent");
+            __nvf_fast_log_warn!("radio: the poker table's station {base:08X} is not a placed station: silent");
         }
     }
     let receivers = if settings.play && table.is_none() { places.receivers.get(&space).map_or(&[][..], Vec::as_slice) } else { &[] };
@@ -1236,7 +1236,7 @@ fn play(
         let g = &rt.game;
         if g.extra.get(&id).is_some_and(|e| e.destroyed) {
             if radio.silent.insert(r.ref_id) {
-                info!("radio: {:08X} ({}) is destroyed: silent", r.ref_id, name(&places, r.station));
+                __nvf_fast_log_info!("radio: {:08X} ({}) is destroyed: silent", r.ref_id, name(&places, r.station));
             }
             continue;
         }
@@ -1256,7 +1256,7 @@ fn play(
             // [hypothesis: the original's eyebots fall silent; docs/spec-notes/radio.md].
             if rt.game.is_dead(actor) {
                 if radio.npc_silent.insert(actor.0) {
-                    info!("radio: {actor} is dead: its {} (SetNPCRadio) is silent", name(&places, base));
+                    __nvf_fast_log_info!("radio: {actor} is dead: its {} (SetNPCRadio) is silent", name(&places, base));
                 }
                 continue;
             }
@@ -1271,7 +1271,7 @@ fn play(
                 continue;
             }
             if radio.npc_heard.insert(actor.0) {
-                info!("radio: {actor} plays {} (SetNPCRadio)", name(&places, base));
+                __nvf_fast_log_info!("radio: {actor} plays {} (SetNPCRadio)", name(&places, base));
             }
             heard.push((actor.0, base, heard_gain(&t, eye, second, s.pos), false, Some(s.pos)));
         }
@@ -1293,7 +1293,7 @@ fn play(
                 // Logged when the gain moves by a tenth, so a walk out and back reads in the log.
                 let step = (gain * 10.0).round() as i32;
                 if radio.mate_gain_logged.insert(mate.id, step) != Some(step) {
-                    info!("co-op radio: player {}'s Pip-Boy heard at {dist:.0} units, gain {gain:.2}", u16::from(mate.id) + 1);
+                    __nvf_fast_log_info!("co-op radio: player {}'s Pip-Boy heard at {dist:.0} units, gain {gain:.2}", u16::from(mate.id) + 1);
                 }
                 if gain > 0.0 {
                     heard.push((MATE_PIPBOY - u32::from(mate.id), base, gain, false, Some(at)));
@@ -1320,12 +1320,12 @@ fn play(
                 match p.on_air.as_mut().filter(|_| !conversation) {
                     Some(on) => {
                         skip_to_end(on, now);
-                        info!("pipboy radio: {} skips {} (Skip Radio Song)", name(&places, base), on.info);
+                        __nvf_fast_log_info!("pipboy radio: {} skips {} (Skip Radio Song)", name(&places, base), on.info);
                     }
-                    None => info!("pipboy radio: nothing to skip on {}", name(&places, base)),
+                    None => __nvf_fast_log_info!("pipboy radio: nothing to skip on {}", name(&places, base)),
                 }
             }
-            None => info!("pipboy radio: nothing to skip (off or not received)"),
+            None => __nvf_fast_log_info!("pipboy radio: nothing to skip (off or not received)"),
         }
     }
 
@@ -1361,7 +1361,7 @@ fn play(
                         // known, or on its own) moves to the host's point, and what plays it
                         // starts again there.
                         if let Some(on) = p.on_air.as_mut() {
-                            info!("co-op radio: {} moved {d:+.1} s to the host's point", name(&places, st));
+                            __nvf_fast_log_info!("co-op radio: {} moved {d:+.1} s to the host's point", name(&places, st));
                             on.started = now - into;
                             radio.reseek.insert(st);
                         }
@@ -1380,7 +1380,7 @@ fn play(
                         continue;
                     }
                 }
-                info!("co-op radio: {} from the host: {} part {} at {into:.1} s", name(&places, st), FormId(line.info), line.part);
+                __nvf_fast_log_info!("co-op radio: {} from the host: {} part {} at {into:.1} s", name(&places, st), FormId(line.info), line.part);
             }
         }
     }
@@ -1413,10 +1413,10 @@ fn play(
                 if let Some(topic) = p.pending.take() {
                     if p.conversation && p.on_air.is_some() {
                         radio.conversations_ignored += 1;
-                        info!("radio: {} is still saying a conversation: StartRadioConversation not taken", name(&places, st));
+                        __nvf_fast_log_info!("radio: {} is still saying a conversation: StartRadioConversation not taken", name(&places, st));
                     } else {
                         if let Some(on) = p.on_air.take() {
-                            info!("radio: {} interrupted at {} for a conversation", name(&places, st), on.info);
+                            __nvf_fast_log_info!("radio: {} interrupted at {} for a conversation", name(&places, st), on.info);
                         }
                         let next = with_world(rt, &mut sim, |rt| {
                             let n = rt.game.radio_start(station_ref, topic);
@@ -1428,12 +1428,12 @@ fn play(
                         match next {
                             Some((topic, info)) => {
                                 radio.conversations += 1;
-                                info!("radio: {} starts a conversation (StartRadioConversation)", name(&places, st));
+                                __nvf_fast_log_info!("radio: {} starts a conversation (StartRadioConversation)", name(&places, st));
                                 radio.programmes.entry(st).or_default().conversation = true;
                                 put_on_air(radio, &places, &rt.game, &sfx, &bank, &data.vfs, st, topic, info, now);
                                 continue;
                             }
-                            None => info!("radio: {} has nothing to say for StartRadioConversation", name(&places, st)),
+                            None => __nvf_fast_log_info!("radio: {} has nothing to say for StartRadioConversation", name(&places, st)),
                         }
                     }
                 }
@@ -1475,7 +1475,7 @@ fn play(
                 let p = radio.programmes.entry(st).or_default();
                 if ended {
                     p.conversation = false;
-                    info!("radio: {} ends its conversation{}", name(&places, st), if broadcasting { "" } else { ": silent" });
+                    __nvf_fast_log_info!("radio: {} ends its conversation{}", name(&places, st), if broadcasting { "" } else { ": silent" });
                 }
                 let Some((topic, info)) = next else {
                     p.wait_until = now + if broadcasting { RETRY } else { GAP };
@@ -1580,7 +1580,7 @@ fn play(
         let from = if w.into > JOIN { w.into } else { 0.0 };
         let Some((sound, level)) = RadioSound::new(bytes, from, looping) else {
             if radio.reported.insert(w.path.clone()) {
-                warn!("radio: {}: not decoded", w.path);
+                __nvf_fast_log_warn!("radio: {}: not decoded", w.path);
             }
             continue;
         };
@@ -1643,7 +1643,7 @@ fn play(
             (Track::Line { .. }, Some((_, r, _))) => format!("response {r}"),
             _ => "loop".to_string(),
         };
-        info!(
+        __nvf_fast_log_info!(
             "radio: {who} tuned to {} playing {}{} ({what}, gain {gain:.3})",
             name(&places, w.station),
             w.path,
@@ -1814,8 +1814,8 @@ fn report(mut exit: MessageReader<AppExit>, radio: Res<Radio>, script: Res<Scrip
             (script_calls, npc_radios, forced) = (p.script_calls, rt.game.radio.npc_radios.len(), rt.game.radio.force_updates);
         }
         let mean = |(sum, n): (f64, u64)| if n > 0 { format!("{:.3}", sum / n as f64) } else { "-".into() };
-        info!("pipboy radio loudness (RMS as played, before the Radio and master volumes): songs {}, talk {}", mean(radio.loudness[0]), mean(radio.loudness[1]));
-        info!(
+        __nvf_fast_log_info!("pipboy radio loudness (RMS as played, before the Radio and master volumes): songs {}, talk {}", mean(radio.loudness[0]), mean(radio.loudness[1]));
+        __nvf_fast_log_info!(
             "radio summary: {} receivers heard, {} songs started, {} DJ lines, {} lines without a file; receivers switched {switches} times, {on} on at exit ({start_on} more start on); {} sound files missing",
             radio.heard.len(),
             radio.songs,
@@ -1824,9 +1824,9 @@ fn report(mut exit: MessageReader<AppExit>, radio: Res<Radio>, script: Res<Scrip
             radio.missing
         );
         if radio.songs_unheard > 0 || radio.songs_silent {
-            info!("radio: Play Music {} at exit; {} songs begun unheard with it off", if radio.songs_silent { "off" } else { "on" }, radio.songs_unheard);
+            __nvf_fast_log_info!("radio: Play Music {} at exit; {} songs begun unheard with it off", if radio.songs_silent { "off" } else { "on" }, radio.songs_unheard);
         }
-        info!(
+        __nvf_fast_log_info!(
             "pipboy radio summary: {pipboy} at exit, {} stations received; tuned {} times by next/previous, {} by tune requests of scripts or the test aid ({} refused), {script_calls} script calls; {} responses played; {} conversations started by scripts ({} not taken); {} actors played as radios ({npc_radios} at exit); {} loops started; {forced} ForceRadioStationUpdate calls",
             radio.pipboy_list.len(),
             radio.tunes,
@@ -1845,7 +1845,7 @@ fn load_aids(mut radio: ResMut<Radio>) {
     if let Ok(v) = std::env::var("NVF_PLAY_TEST_RADIO") {
         match parse_aids(&v) {
             Ok(a) => radio.aids = a.into(),
-            Err(e) => warn!("NVF_PLAY_TEST_RADIO: {e}"),
+            Err(e) => __nvf_fast_log_warn!("NVF_PLAY_TEST_RADIO: {e}"),
         }
     }
 }
@@ -1984,7 +1984,7 @@ pub fn sync_codemod_radio_stations(
             })
             .is_none()
         {
-            warn!("codemod_p4b[radio]: synthetic station ID window exhausted; skipping handle {}", handle.get());
+            __nvf_fast_log_warn!("codemod_p4b[radio]: synthetic station ID window exhausted; skipping handle {}", handle.get());
         }
     }
     radio.codemod_stations = active_list
@@ -2043,7 +2043,7 @@ pub fn sync_codemod_radio_stations(
             }
         }
         Err(err) => {
-            warn!("codemod_p4b[radio]: failed to load track {asset:?} for {owner_mod_id}: {err}");
+            __nvf_fast_log_warn!("codemod_p4b[radio]: failed to load track {asset:?} for {owner_mod_id}: {err}");
         }
     }
 }

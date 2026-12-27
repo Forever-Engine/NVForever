@@ -130,7 +130,7 @@ impl Plugin for ToolPanelPlugin {
                 Ok(aid) => {
                     app.insert_resource(aid).add_systems(Update, run_aid.before(attach));
                 }
-                Err(why) => warn!("NVF_PLAY_TEST_TOOL_PANEL={v:?} ignored: {why}"),
+                Err(why) => __nvf_fast_log_warn!("NVF_PLAY_TEST_TOOL_PANEL={v:?} ignored: {why}"),
             }
         }
     }
@@ -157,20 +157,20 @@ pub(crate) fn attach(
     if let Some(cam) = panel.on.filter(|cam| cams.get(*cam).is_err()) {
         let freed = release_textures(cam, &mut textures, &mut images);
         panel.on = None;
-        info!("tool panel: its camera is gone ({freed} egui textures released)");
+        __nvf_fast_log_info!("tool panel: its camera is gone ({freed} egui textures released)");
     }
     match (panel.any_open(), panel.on) {
         (true, None) => {
             let Ok((cam, _)) = cams.single() else {
                 if !panel.warned {
-                    warn!("tool panel: no single player camera to draw on; waiting");
+                    __nvf_fast_log_warn!("tool panel: no single player camera to draw on; waiting");
                     panel.warned = true;
                 }
                 return;
             };
             commands.entity(cam).insert(PrimaryEguiContext);
             (panel.on, panel.stale, panel.passes, panel.warned, panel.look) = (Some(cam), None, 0, false, None);
-            info!("tool panel: open");
+            __nvf_fast_log_info!("tool panel: open");
         }
         (false, Some(cam)) => {
             if let Ok(mut e) = commands.get_entity(cam) {
@@ -179,7 +179,7 @@ pub(crate) fn attach(
             let freed = release_textures(cam, &mut textures, &mut images);
             panel.stale = cams.get(cam).ok().map(|(_, render)| render);
             panel.on = None;
-            info!("tool panel: closed ({freed} egui textures released)");
+            __nvf_fast_log_info!("tool panel: closed ({freed} egui textures released)");
         }
         _ => {}
     }
@@ -236,7 +236,7 @@ pub(crate) fn draw(mut contexts: EguiContexts, mut panel: ResMut<ToolPanel>, cam
         });
     }
     if panel.passes == 2 {
-        info!("tool panel: drawn");
+        __nvf_fast_log_info!("tool panel: drawn");
     }
     Ok(())
 }

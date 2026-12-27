@@ -300,7 +300,7 @@ fn ready<'a>(cache: &'a PipelineCache, id: CachedRenderPipelineId, told: &mut bo
         CachedPipelineState::Err(e) => {
             if !*told {
                 *told = true;
-                error!("room beam: a pipeline failed: {e}");
+                __nvf_fast_log_error!("room beam: a pipeline failed: {e}");
             }
             None
         }
@@ -377,7 +377,7 @@ pub(crate) fn room_beam_pass(
     span.end(ctx.command_encoder());
     if !pipelines.told_drawn {
         pipelines.told_drawn = true;
-        info!("room beam: both passes drawn ({} shafts replacing {} ray cards)", gpu.count, gpu.replaced);
+        __nvf_fast_log_info!("room beam: both passes drawn ({} shafts replacing {} ray cards)", gpu.count, gpu.replaced);
     }
 }
 

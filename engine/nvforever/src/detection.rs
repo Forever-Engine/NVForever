@@ -456,7 +456,7 @@ fn current_settings(state: &mut DetectionState, g: &fnv_game::game::Game) -> Set
     }
     *state.settings.get_or_insert_with(|| {
         let s = Settings::read(g);
-        info!(
+        __nvf_fast_log_info!(
             "detection: base {}, skill × {}, reach {} ({} outdoors), noticed above {}, detected above {}, view ±{}°",
             s.base_value,
             s.skill_mult,
@@ -1491,7 +1491,7 @@ fn measure(
             let (id, by) = (FormId(people[i].id), FormId(landings[l].1));
             let Some(at) = people.iter().find(|p| p.id == by.0).map(|p| p.feet) else { continue };
             if !g.apart(id, by) && g.shot_landed_beside(id, by, at, dist) {
-                info!("alert: a shot of {} landed {dist:.0} units from {}", g.data.name(by), people[i].label);
+                __nvf_fast_log_info!("alert: a shot of {} landed {dist:.0} units from {}", g.data.name(by), people[i].label);
             }
         }
         // Allies that see one of their own fighting take up the fight (Assistance).
@@ -1504,11 +1504,11 @@ fn measure(
         g.end_detection_round();
         let held = std::mem::take(&mut g.awareness.held_back);
         for (topic, who, by) in &held {
-            debug!("alert: {} does not say {topic}: {} said a line of that kind {:.0} s ago (group cooldown)", g.data.name(*who), g.data.name(*by), g.awareness.said.iter().rev().find(|s| s.speaker == *by).map_or(0.0, |s| g.time - s.time));
+            __nvf_fast_log_debug!("alert: {} does not say {topic}: {} said a line of that kind {:.0} s ago (group cooldown)", g.data.name(*who), g.data.name(*by), g.awareness.said.iter().rev().find(|s| s.speaker == *by).map_or(0.0, |s| g.time - s.time));
         }
         let holders: Vec<(FormId, State)> = g.player_combat_holders().map(|(id, a)| (id, a.state)).collect();
         if holders != *combat_holders {
-            info!("player combat: {}", combat_holders_text(g));
+            __nvf_fast_log_info!("player combat: {}", combat_holders_text(g));
             *combat_holders = holders;
         }
         let changes = g.awareness.take_changes();
@@ -1519,7 +1519,7 @@ fn measure(
             if let Some((who, began, done)) = first_fighter.as_mut().filter(|f| !f.2 && g.time - f.1 >= after) {
                 *done = true;
                 if g.kill(*who, Some(FormId::PLAYER_REF)) {
-                    info!("test aid: the player killed {who}, the first to fight, {:.2} s after its fight began", g.time - *began);
+                    __nvf_fast_log_info!("test aid: the player killed {who}, the first to fight, {:.2} s after its fight began", g.time - *began);
                 }
             }
         }
@@ -1539,9 +1539,9 @@ fn measure(
     if covered != state.covered {
         state.covered = covered;
         if covered {
-            info!("sound cover: the player's noise {player_noise:.0} is under the world's {player_cover:.0}: not heard");
+            __nvf_fast_log_info!("sound cover: the player's noise {player_noise:.0} is under the world's {player_cover:.0}: not heard");
         } else {
-            info!("sound cover: the player's noise {player_noise:.0} is heard again (cover {player_cover:.0})");
+            __nvf_fast_log_info!("sound cover: the player's noise {player_noise:.0} is heard again (cover {player_cover:.0})");
         }
     }
 
@@ -1583,16 +1583,16 @@ fn measure(
         let k = det.band as usize;
         if j == 0 {
             st.player_changes[k] += 1;
-            info!("{line}");
+            __nvf_fast_log_info!("{line}");
         } else if i == 0 {
             st.own_changes[k] += 1;
             if det.band == Band::Detected {
                 st.player_saw.insert(t.id);
             }
-            debug!("{line}");
+            __nvf_fast_log_debug!("{line}");
         } else {
             st.actor_changes[k] += 1;
-            debug!("{line}");
+            __nvf_fast_log_debug!("{line}");
         }
     }
     log_alerts(st, &people, &alert_changes, &barks, &heard, events, hurt);
@@ -1622,9 +1622,9 @@ fn measure(
     st.meter_secs[meter as usize] += INTERVAL;
     if state.meter != Some(meter) {
         match top {
-            Some((i, d)) => info!("detection: the player is {} ({}: {:.1})", meter.meter(), people[*i].label, d.value),
-            None if player_bands.is_empty() => info!("detection: the player is {} (no actor within reach)", meter.meter()),
-            None => info!("detection: the player is {} (only the player's companions within reach)", meter.meter()),
+            Some((i, d)) => __nvf_fast_log_info!("detection: the player is {} ({}: {:.1})", meter.meter(), people[*i].label, d.value),
+            None if player_bands.is_empty() => __nvf_fast_log_info!("detection: the player is {} (no actor within reach)", meter.meter()),
+            None => __nvf_fast_log_info!("detection: the player is {} (only the player's companions within reach)", meter.meter()),
         }
         state.meter = Some(meter);
     }
@@ -1656,7 +1656,7 @@ fn log_alerts(st: &mut Stats, people: &[Person], changes: &[(Change, Option<Stri
     st.events_heard += heard.len();
     st.hurt_alarms += hurt;
     for (who, ev, value, dist) in heard {
-        info!("alert: {who} heard a {} event of {} (level {:.0}, value {value:.1}, {dist:.0} units away)", ev.kind.name(), label(ev.owner), ev.level);
+        __nvf_fast_log_info!("alert: {who} heard a {} event of {} (level {:.0}, value {value:.1}, {dist:.0} units away)", ev.kind.name(), label(ev.owner), ev.level);
     }
     for (c, why) in changes {
         *st.changes.entry((c.from, c.to)).or_default() += 1;
@@ -1674,20 +1674,20 @@ fn log_alerts(st: &mut Stats, people: &[Person], changes: &[(Change, Option<Stri
             _ => String::new(),
         };
         let value = c.value.map_or(String::new(), |v| format!(", value {v:.1}"));
-        info!("alert: {} {} → {}{what}{value}{away}", label(c.actor), c.from.name(), c.to.name());
+        __nvf_fast_log_info!("alert: {} {} → {}{what}{value}{away}", label(c.actor), c.from.name(), c.to.name());
         if let (Some(why), Some(o)) = (why, c.about) {
-            info!("hostility: {} against {}: {why}", label(c.actor), label(o));
+            __nvf_fast_log_info!("hostility: {} against {}: {why}", label(c.actor), label(o));
         }
     }
     for (topic, who, line) in barks {
         match line {
             Some(l) => {
                 st.barks += 1;
-                info!("alert: {} says {topic} line {:08X}", label(*who), l.0);
+                __nvf_fast_log_info!("alert: {} says {topic} line {:08X}", label(*who), l.0);
             }
             None => {
                 st.barks_silent += 1;
-                debug!("alert: {} has no {topic} line", label(*who));
+                __nvf_fast_log_debug!("alert: {} has no {topic} line", label(*who));
             }
         }
     }
@@ -1699,7 +1699,7 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<DetectionState>) {
     }
     let s = &state.stats;
     let bands = |c: [usize; 3]| format!("{} to hidden, {} to noticed, {} to detected", c[0], c[1], c[2]);
-    info!(
+    __nvf_fast_log_info!(
         "detection summary: {} measurements, {} pairs ({} at most at once), {} actors measured the player, {} had it noticed, {} detected; \
          the player's changes: {}; between actors: {}; the player was hidden {:.1} s, CAUTION {:.1} s, DANGER {:.1} s; {} shots heard; values {}; {} of {} measured under the sun in shade; the Pip-Boy light on at {} measurements, the player lit up to {:.0}; light at the player {}",
         s.measurements,
@@ -1721,7 +1721,7 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<DetectionState>) {
         s.pip_light_most,
         s.player_light.map_or("none".into(), |(lo, hi)| format!("{lo:.1} to {hi:.1}")),
     );
-    info!(
+    __nvf_fast_log_info!(
         "detection summary, out of the player's reach: {} pairs, {} measured detected; the player as a detector: {}; {} actors detected by the player",
         s.far_pairs,
         s.far_detected,
@@ -1729,7 +1729,7 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<DetectionState>) {
         s.player_saw.len(),
     );
     let c = &s.sight;
-    info!(
+    __nvf_fast_log_info!(
         "detection summary, lines of sight: {} asked through the collision world, {} answered by a line cast for another asker, {} kept for still pairs; {} rays cast; {} over the budget of {SIGHT_BUDGET} a measurement ({} without a last answer, in {} measurements){}",
         c.asked,
         c.shared,
@@ -1748,7 +1748,7 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<DetectionState>) {
         },
     );
     let changes: Vec<String> = s.changes.iter().map(|((f, t), n)| format!("{} → {} {n}", f.name(), t.name())).collect();
-    info!(
+    __nvf_fast_log_info!(
         "alert summary: {} actors became Alert; changes: {}; {} detection events ({} impacts, {} projectiles in flight, {} explosions), heard {} times; {} hits alarmed; {} Detection topic lines said, {} asked for without a line, {} held back by the group cooldown",
         s.alerted.len(),
         if changes.is_empty() { "none".into() } else { changes.join(", ") },

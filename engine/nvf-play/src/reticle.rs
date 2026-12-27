@@ -924,7 +924,7 @@ fn draw(
     let kept = held.then(|| target.0.as_ref().map(|t| t.name.clone())).flatten();
     if kept != logged.3 {
         if let Some(name) = &kept {
-            info!("reticle: no prompt on \"{name}\": an idle holds the camera");
+            __nvf_fast_log_info!("reticle: no prompt on \"{name}\": an idle holds the camera");
         }
         logged.3 = kept;
     }
@@ -978,7 +978,7 @@ fn draw(
     let sights = (plain == look::Shown::Hidden && ((situation.sights && !keep) || scoped)) || reloading;
     if sights != logged.2 {
         logged.2 = sights;
-        info!("crosshair: {}", if !sights { "shown again" } else if scoped { "hidden by the scope" } else if reloading { "hidden while reloading" } else { "hidden down the true iron sights" });
+        __nvf_fast_log_info!("crosshair: {}", if !sights { "shown again" } else if scoped { "hidden by the scope" } else if reloading { "hidden while reloading" } else { "hidden down the true iron sights" });
     }
     for mut v in &mut root {
         // The Tweaks tab's crosshair key hides it [design: docs/design/tweaks.md].
@@ -992,7 +992,7 @@ fn draw(
     let pip_up = pipboy_hides_crosshair(glance.as_deref());
     if logged.7 != Some(pip_up) {
         if pip_up || logged.7.is_some() {
-            info!("crosshair: {}", if pip_up { "hidden under the Pip-Boy" } else { "back from under the Pip-Boy" });
+            __nvf_fast_log_info!("crosshair: {}", if pip_up { "hidden under the Pip-Boy" } else { "back from under the Pip-Boy" });
         }
         logged.7 = Some(pip_up);
     }
@@ -1014,7 +1014,7 @@ fn draw(
         _ => None,
     });
     if logged.4 != Some(dynamic) {
-        info!("reticle: dynamic crosshair {}", if dynamic { "on" } else { "off: the arrows stay together" });
+        __nvf_fast_log_info!("reticle: dynamic crosshair {}", if dynamic { "on" } else { "off: the arrows stay together" });
         logged.4 = Some(dynamic);
     }
     // A shotgun's aim alone with the Shotguns row on Aim (`Combat::crosshair_aim_cone`).
@@ -1031,17 +1031,17 @@ fn draw(
     // One line when the colour changes or the spread settles somewhere new.
     let now = (foe, spread.round() as i32);
     if now.0 != logged.0 || (*spread == want && (now.1 - logged.1).abs() >= 2) {
-        info!("reticle: {} spread {:.1} (cone {:.2} deg)", if foe { "hostile" } else { "plain" }, *spread, cone.unwrap_or(0.0));
+        __nvf_fast_log_info!("reticle: {} spread {:.1} (cone {:.2} deg)", if foe { "hostile" } else { "plain" }, *spread, cone.unwrap_or(0.0));
         (logged.0, logged.1) = now;
     }
     if logged.6 != Some(style) {
-        info!("reticle: crosshair style {}", style.name());
+        __nvf_fast_log_info!("reticle: crosshair style {}", style.name());
         logged.6 = Some(style);
     }
     // What the crosshair is now (module notes, `look::shown`): one line when it changes.
     let words = look::words(plain, style, situation.gun);
     if logged.5.as_deref() != Some(words.as_str()) {
-        info!("reticle: {words}");
+        __nvf_fast_log_info!("reticle: {words}");
         logged.5 = Some(words);
     }
     let hud_ui = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.ui_tree);
@@ -1051,8 +1051,8 @@ fn draw(
     // the prompt away (#9003).
     if *info_logged != Some(info_hidden) {
         match (&info_hide, info_logged.is_some()) {
-            (Some((path, hide)), _) => info!("prompt: hidden: {path} has {hide} (a script or menu mod)"),
-            (None, true) => info!("prompt: the HUD's Info shows again"),
+            (Some((path, hide)), _) => __nvf_fast_log_info!("prompt: hidden: {path} has {hide} (a script or menu mod)"),
+            (None, true) => __nvf_fast_log_info!("prompt: the HUD's Info shows again"),
             (None, false) => {}
         }
         *info_logged = Some(info_hidden);
@@ -1064,8 +1064,8 @@ fn draw(
     // only hide that said nothing before (#7741).
     if *tile_logged != Some(reticle_hidden) {
         match (&reticle_hide, tile_logged.is_some()) {
-            (Some((path, hide)), _) => info!("crosshair: hidden: the HUD's ReticleCenter or its picture is hidden or off the screen (a script or menu mod): {path} has {hide}"),
-            (None, true) => info!("crosshair: the HUD's ReticleCenter shows again"),
+            (Some((path, hide)), _) => __nvf_fast_log_info!("crosshair: hidden: the HUD's ReticleCenter or its picture is hidden or off the screen (a script or menu mod): {path} has {hide}"),
+            (None, true) => __nvf_fast_log_info!("crosshair: the HUD's ReticleCenter shows again"),
             (None, false) => {}
         }
         *tile_logged = Some(reticle_hidden);
@@ -1120,8 +1120,8 @@ fn draw(
         // What the prompt says, once per change (docs/spec-notes/cells-refs.md §3).
         if let Some(p) = &want {
             match &p.second {
-                Some((key, second)) => info!("reticle: prompt \"{}\" and \"{key} {second}\" on \"{}\"", p.action, p.name),
-                None => info!("reticle: prompt \"{}\" on \"{}\"", p.action, p.name),
+                Some((key, second)) => __nvf_fast_log_info!("reticle: prompt \"{}\" and \"{key} {second}\" on \"{}\"", p.action, p.name),
+                None => __nvf_fast_log_info!("reticle: prompt \"{}\" on \"{}\"", p.action, p.name),
             }
         }
         *shown = want;

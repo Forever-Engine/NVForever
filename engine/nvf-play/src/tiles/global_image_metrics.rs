@@ -120,7 +120,7 @@ pub(super) fn update_globals(mut script: ResMut<ScriptState>, data: Option<Res<n
     });
     if *told != Some(report) {
         if report.images > 0 || report.limited {
-            info!("ui image metrics: globals images={} resolved={} unavailable={} limited={}",report.images,report.resolved,report.unavailable,report.limited);
+            __nvf_fast_log_info!("ui image metrics: globals images={} resolved={} unavailable={} limited={}",report.images,report.resolved,report.unavailable,report.limited);
         }
         *told = Some(report);
     }

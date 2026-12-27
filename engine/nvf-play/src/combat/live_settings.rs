@@ -33,7 +33,7 @@ pub(super) fn sync(sim: Option<Res<SimState>>, mut combat: ResMut<Combat>, mut r
         if fresh.len() > NAMED {
             parts.push(format!("and {} more", fresh.len() - NAMED));
         }
-        info!("combat: {} game setting(s) changed: {}", fresh.len(), parts.join(", "));
+        __nvf_fast_log_info!("combat: {} game setting(s) changed: {}", fresh.len(), parts.join(", "));
     }
 }
 

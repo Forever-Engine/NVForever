@@ -595,7 +595,7 @@ fn item_label(full_names: &std::collections::HashMap<FormId, String>, item: Form
 }
 
 fn say(corner: &mut Option<ResMut<crate::corner_messages::CornerMessages>>, n: String) {
-    info!("co-op: {n}");
+    __nvf_fast_log_info!("co-op: {n}");
     if let Some(c) = corner.as_mut() {
         c.push(n.into());
     }
@@ -639,7 +639,7 @@ fn take_inbox(
         p.held.clear();
         p.held_since = None;
     } else if kept && !p.held.is_empty() {
-        info!("co-op: {} held stage offers taken now this game is kept as its own", p.held.len());
+        __nvf_fast_log_info!("co-op: {} held stage offers taken now this game is kept as its own", p.held.len());
         let mut all: Vec<(u8, Shared)> = std::mem::take(&mut p.held).into_iter().map(|w| (0, w)).collect();
         all.append(&mut inbox);
         inbox = all;
@@ -648,7 +648,7 @@ fn take_inbox(
     if caught_up > 0 {
         let host = host_name.as_deref().unwrap_or(tr("The host"));
         say(&mut corner, trf("Back with {host}: caught up on what you missed", &[("host", &host)]));
-        info!("co-op: {caught_up} catch-up messages from the host");
+        __nvf_fast_log_info!("co-op: {caught_up} catch-up messages from the host");
     }
     // Optional early quest completion rewards from the host (#8652): paid on first receipt
     // and recorded in CoopAwards so the later reliable Shared::Reward pays only the remainder.
@@ -656,7 +656,7 @@ fn take_inbox(
     if p.role == Role::Guest {
         for r in early_inbox {
             let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
-                warn!("co-op: an early quest reward came before the scripts run: {} XP, {} caps skipped", r.xp, r.caps);
+                __nvf_fast_log_warn!("co-op: an early quest reward came before the scripts run: {} XP, {} caps skipped", r.xp, r.caps);
                 continue;
             };
             let quest = FormId(r.quest);
@@ -664,11 +664,11 @@ fn take_inbox(
             let host = host_name.as_deref().unwrap_or("The host").to_string();
             // Sync off still takes every reward (design §3), so the early part is paid then too.
             if !rt.game.coop_takes_quest_reward((quest != fnv_game::coop_rewards::SCRIPT_XP).then_some(quest)) {
-                info!("co-op: the host's early reward for {name} ({} XP, {} caps): not taken, this player does not sync it", r.xp, r.caps);
+                __nvf_fast_log_info!("co-op: the host's early reward for {name} ({} XP, {} caps): not taken, this player does not sync it", r.xp, r.caps);
                 continue;
             }
             if rt.game.coop_reward_done_here(quest) {
-                info!("co-op: the host completed {name} (early, {} XP, {} caps): this player completed it in its own game", r.xp, r.caps);
+                __nvf_fast_log_info!("co-op: the host completed {name} (early, {} XP, {} caps): this player completed it in its own game", r.xp, r.caps);
                 continue;
             }
             let caps_i32 = r.caps.min(i32::MAX as u32) as i32;
@@ -677,12 +677,12 @@ fn take_inbox(
                 None => Err("no simulation world".to_string()),
             };
             match taken {
-                Ok(None) => info!("co-op: the host's early reward for {name} (award {}, {} XP, {} caps): already taken", r.award, r.xp, r.caps),
+                Ok(None) => __nvf_fast_log_info!("co-op: the host's early reward for {name} (award {}, {} XP, {} caps): already taken", r.award, r.xp, r.caps),
                 Ok(Some(gained)) => {
                     let shown = rt.game.data.quests.get(&quest).and_then(|d| d.name.clone()).filter(|n| !n.trim().is_empty());
                     say(&mut corner, reward_line(&host, shown.as_deref(), gained, caps_i32 as u32));
                 }
-                Err(e) => warn!("co-op: the early reward for {name} could not be given: {e}"),
+                Err(e) => __nvf_fast_log_warn!("co-op: the early reward for {name} could not be given: {e}"),
             }
         }
     }
@@ -690,7 +690,7 @@ fn take_inbox(
         match what {
             Shared::Reward { quest, award, xp, caps } if p.role == Role::Guest && id == 0 => {
                 let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
-                    warn!("co-op: a quest reward came before the scripts run: {xp} XP, {caps} caps lost");
+                    __nvf_fast_log_warn!("co-op: a quest reward came before the scripts run: {xp} XP, {caps} caps lost");
                     continue;
                 };
                 let name = rt.game.data.name(FormId(quest));
@@ -698,13 +698,13 @@ fn take_inbox(
                 // A sat-out line (sync on) skips the reward; sync off still takes completion
                 // XP, caps and loose script XP (docs/design/coop-quest-sync.md §3).
                 if !rt.game.coop_takes_quest_reward((FormId(quest) != fnv_game::coop_rewards::SCRIPT_XP).then_some(FormId(quest))) {
-                    info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): not taken, this player does not sync it");
+                    __nvf_fast_log_info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): not taken, this player does not sync it");
                     continue;
                 }
                 // Completed in this player's own game: its reward was this player's then
                 // (`fnv_game::coop_rewards::REPEAT_DONE_REWARDS`).
                 if rt.game.coop_reward_done_here(FormId(quest)) {
-                    info!("co-op: the host completed {name} ({xp} XP, {caps} caps): this player completed it in its own game");
+                    __nvf_fast_log_info!("co-op: the host completed {name} ({xp} XP, {caps} caps): this player completed it in its own game");
                     continue;
                 }
                 // Into the played world (`crate::script::with_world`): outside it the
@@ -716,7 +716,7 @@ fn take_inbox(
                     None => Err("no simulation world".to_string()),
                 };
                 match taken {
-                    Ok(None) => info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): already taken for this completion"),
+                    Ok(None) => __nvf_fast_log_info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): already taken for this completion"),
                     // Script XP no completion claimed (`fnv_game::coop_rewards::SCRIPT_XP`).
                     Ok(Some((gained, _))) if FormId(quest) == fnv_game::coop_rewards::SCRIPT_XP => say(&mut corner, trf("+{xp} XP, earned with {host}", &[("xp", &gained), ("host", &host)])),
                     // The host by its character's name (its name in the lobby).
@@ -727,17 +727,17 @@ fn take_inbox(
                         let shown = rt.game.data.quests.get(&FormId(quest)).and_then(|d| d.name.clone()).filter(|n| !n.trim().is_empty());
                         say(&mut corner, reward_line(&host, shown.as_deref(), gained, rem_caps.max(0) as u32))
                     }
-                    Err(e) => warn!("co-op: the reward for {name} could not be given: {e}"),
+                    Err(e) => __nvf_fast_log_warn!("co-op: the reward for {name} could not be given: {e}"),
                 }
             }
             Shared::Gift { batch, item, count, quest, stage } if p.role == Role::Guest && id == 0 => {
                 let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
-                    warn!("co-op: a hand-out came before the scripts run: {count} of {} lost", FormId(item));
+                    __nvf_fast_log_warn!("co-op: a hand-out came before the scripts run: {count} of {} lost", FormId(item));
                     continue;
                 };
                 let name = item_label(&rt.game.data.full_names, FormId(item), || rt.game.data.name(FormId(item)));
                 if !rt.game.coop_takes_quest((quest != 0).then_some(FormId(quest))) {
-                    info!("co-op: the host's hand-out {name} ({count}): not taken, this player does not sync {}", rt.game.data.name(FormId(quest)));
+                    __nvf_fast_log_info!("co-op: the host's hand-out {name} ({count}): not taken, this player does not sync {}", rt.game.data.name(FormId(quest)));
                     continue;
                 }
                 // Caravan cards (Ringo's deck: 54 of them) join the player's cards; one
@@ -754,15 +754,15 @@ fn take_inbox(
                     None => Err("no simulation world".to_string()),
                 };
                 match taken {
-                    Ok(0) if done_here => info!("co-op: the host's hand-out {name} ({count}): this player did {} in its own game", rt.game.data.name(FormId(quest))),
-                    Ok(0) => info!("co-op: the host's hand-out {name} ({count}): this player has its own"),
+                    Ok(0) if done_here => __nvf_fast_log_info!("co-op: the host's hand-out {name} ({count}): this player did {} in its own game", rt.game.data.name(FormId(quest))),
+                    Ok(0) => __nvf_fast_log_info!("co-op: the host's hand-out {name} ({count}): this player has its own"),
                     Ok(_) if card && !first_card => {}
                     Ok(_) if card => say(&mut corner, trf("{host} handed out Caravan cards", &[("host", &host_name.as_deref().unwrap_or(tr("The host")))])),
                     Ok(n) => {
-                        debug!("co-op: the host's hand-out {name}: {n} taken (batch {batch})");
+                        __nvf_fast_log_debug!("co-op: the host's hand-out {name}: {n} taken (batch {batch})");
                         p.hand_outs.add(now, item, name, n);
                     }
-                    Err(e) => warn!("co-op: the hand-out {name} could not be given: {e}"),
+                    Err(e) => __nvf_fast_log_warn!("co-op: the hand-out {name} could not be given: {e}"),
                 }
             }
             // The host's quest completed or failed: listed as done, and its line, in the
@@ -772,13 +772,13 @@ fn take_inbox(
             // quest, showed no COMPLETED line on the guest before such lines were sent.
             Shared::QuestEnded { quest, failed } if p.role == Role::Guest && id == 0 => {
                 let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
-                    warn!("co-op: the host's quest {} ended before the scripts run", FormId(quest));
+                    __nvf_fast_log_warn!("co-op: the host's quest {} ended before the scripts run", FormId(quest));
                     continue;
                 };
                 let name = rt.game.data.name(FormId(quest));
                 let how = if failed { "failed" } else { "completed" };
                 if !rt.game.coop_host_quest_ended(FormId(quest), failed) {
-                    info!("co-op: the host {how} {name}: told already");
+                    __nvf_fast_log_info!("co-op: the host {how} {name}: told already");
                     continue;
                 }
                 // Listed as the host's world has it; sync off still gets the "Quest completed"
@@ -786,7 +786,7 @@ fn take_inbox(
                 // (docs/design/coop-quest-sync.md §3).
                 let takes = if failed { rt.game.coop_takes_quest(Some(FormId(quest))) } else { rt.game.coop_takes_quest_reward(Some(FormId(quest))) };
                 if !takes {
-                    info!("co-op: the host {how} {name}: no line, this player does not sync it");
+                    __nvf_fast_log_info!("co-op: the host {how} {name}: no line, this player does not sync it");
                     continue;
                 }
                 let quest_name = rt.game.data.quests.get(&FormId(quest)).and_then(|q| q.name.clone()).filter(|n| !n.trim().is_empty());
@@ -794,17 +794,17 @@ fn take_inbox(
                     (Some(lines), Some(qn)) => {
                         let n = if failed { crate::script_events::QuestNotice::Failed(qn) } else { crate::script_events::QuestNotice::Completed(qn) };
                         if !lines.holds(&n) {
-                            info!("co-op: the host's quest: {}", crate::quest_messages::describe(&n));
+                            __nvf_fast_log_info!("co-op: the host's quest: {}", crate::quest_messages::describe(&n));
                             lines.push(n);
                         }
                     }
                     // A quest the Pip-Boy does not list (no name) shows no line in the
                     // host's game either (docs/spec-notes/quest-messages.md §5).
-                    _ => info!("co-op: the host {how} {name}: no quest line"),
+                    _ => __nvf_fast_log_info!("co-op: the host {how} {name}: no quest line"),
                 }
             }
             Shared::Save { kind, .. } if p.role != Role::Solo => {
-                info!("co-op: player {} saved ({kind:?}): this game saves too", id + 1);
+                __nvf_fast_log_info!("co-op: player {} saved ({kind:?}): this game saves too", id + 1);
                 p.saves.heard_save(kind);
             }
             Shared::Reload { .. } if p.role == Role::Guest && id == 0 => match p.saves.last.clone() {
@@ -823,7 +823,7 @@ fn take_inbox(
             Shared::JointChoice { character, on, sat_out } if p.role == Role::Host && id != 0 => {
                 let out = fnv_game::coop_questlines::names(sat_out);
                 let sitting = if out.is_empty() { String::new() } else { format!(", sitting out {}", out.join(", ")) };
-                info!("co-op: player {} shares quest progress: {} (character {character:016x}){sitting}", id + 1, if on { "yes" } else { "no" });
+                __nvf_fast_log_info!("co-op: player {} shares quest progress: {} (character {character:016x}){sitting}", id + 1, if on { "yes" } else { "no" });
                 let gone: Vec<u8> = p.joint_peers.iter().filter(|(other, (c, _))| **other != id && *c == character).map(|(o, _)| *o).collect();
                 for o in gone {
                     p.joint_peers.remove(&o);
@@ -833,7 +833,7 @@ fn take_inbox(
                 p.joint_sat_out.insert(id, sat_out);
             }
             Shared::StageResult { quest, stage, taken } if p.role == Role::Host => {
-                info!("co-op: player {} {} {} stage {stage}", id + 1, if taken { "claimed" } else { "turned down" }, FormId(quest));
+                __nvf_fast_log_info!("co-op: player {} {} {} stage {stage}", id + 1, if taken { "claimed" } else { "turned down" }, FormId(quest));
             }
             Shared::Stage { quest, stage, line, line_end, prior, to } if p.role == Role::Guest && id == 0 => {
                 if !p.my_id.is_some_and(|m| m < 8 && to & (1 << m) != 0) || p.joint_on != Some(true) {
@@ -845,21 +845,21 @@ fn take_inbox(
                     if now.saturating_duration_since(since) < HOLD_FOR {
                         p.held.push(Shared::Stage { quest, stage, line, line_end, prior, to });
                     } else {
-                        warn!("co-op: the host set {} stage {stage}: this game was not kept as its own in {} s, so nothing is claimed", FormId(quest), HOLD_FOR.as_secs());
+                        __nvf_fast_log_warn!("co-op: the host set {} stage {stage}: this game was not kept as its own in {} s, so nothing is claimed", FormId(quest), HOLD_FOR.as_secs());
                     }
                     continue;
                 }
                 let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { continue };
                 // The guest's own game as it was at join (`save::SoloBase`): its quests decide.
                 let Some(own) = solo.as_deref().and_then(|s| s.0.as_deref()).map(|s| &s.game.quests) else {
-                    warn!("co-op: the host set {} stage {stage}: this game's own save is not kept, so nothing is claimed", FormId(quest));
+                    __nvf_fast_log_warn!("co-op: the host set {} stage {stage}: this game's own save is not kept, so nothing is claimed", FormId(quest));
                     continue;
                 };
                 let q = FormId(quest);
                 // A line this player sits out: its own save keeps its own stage (the host
                 // leaves it out of the offer; one sent before the choice reached it ends here).
                 if !rt.game.coop_takes_quest(Some(q)) {
-                    info!("co-op: the host set {} stage {stage}: not claimed (this player sits its line out)", rt.game.data.name(q));
+                    __nvf_fast_log_info!("co-op: the host set {} stage {stage}: not claimed (this player sits its line out)", rt.game.data.name(q));
                     p.outbox.push(Shared::StageResult { quest, stage, taken: false });
                     continue;
                 }
@@ -868,14 +868,14 @@ fn take_inbox(
                 let taken = rt.game.take_joint_offer(own, &offer);
                 match &taken {
                     Ok(()) => {
-                        info!("co-op: claimed {} stage {stage} for this character's own game", rt.game.data.name(q));
+                        __nvf_fast_log_info!("co-op: claimed {} stage {stage} for this character's own game", rt.game.data.name(q));
                         let first = rt.game.player.claims.stages.get(&q).is_some_and(|s| s.len() == 1);
                         if let (true, Some(n)) = (first, name) {
                             say(&mut corner, trf("Shared quest progress: {quest}", &[("quest", &n)]));
                         }
                     }
                     Err(why) => {
-                        info!("co-op: the host set {} stage {stage}: not claimed ({why})", rt.game.data.name(q));
+                        __nvf_fast_log_info!("co-op: the host set {} stage {stage}: not claimed ({why})", rt.game.data.name(q));
                         // The host went on without this player [design]: told
                         // once per quest; rewards still come, the quest is not shared.
                         if let (fnv_game::coop_joint::TurnedDown::Missed(_), Some(n)) = (why, name) {
@@ -890,7 +890,7 @@ fn take_inbox(
             }
             Shared::KillCredit { to, target, target_base, npc, xp, karma, killer, infamy } if p.role == Role::Guest && id == 0 && p.my_id == Some(to) => {
                 let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
-                    warn!("co-op: a kill credit came before the scripts run: {xp} XP for {} lost", FormId(target));
+                    __nvf_fast_log_warn!("co-op: a kill credit came before the scripts run: {xp} XP for {} lost", FormId(target));
                     continue;
                 };
                 let c = fnv_game::coop_kills::KillCredit {
@@ -906,7 +906,7 @@ fn take_inbox(
                 let got = rt.game.take_coop_kill_credit(&c);
                 // What the host sent and what this game made of it: its perks, XP tweak and
                 // code mods come between (the `xp:` line before this one) (#6327).
-                info!("co-op: kill credit for {}: +{got} XP of the {xp} the host sent, karma {karma:+}{}", FormId(target), if killer { " (the kill)" } else { "" });
+                __nvf_fast_log_info!("co-op: kill credit for {}: +{got} XP of the {xp} the host sent, karma {karma:+}{}", FormId(target), if killer { " (the kill)" } else { "" });
                 if got > 0.0 {
                     say(&mut corner, trf("+{xp} XP", &[("xp", &got)]));
                 }
@@ -924,7 +924,7 @@ fn take_inbox(
                 };
                 rt.game.take_coop_hit_credit(&h);
             }
-            other => debug!("co-op: dropped {other:?} from player {}", id + 1),
+            other => __nvf_fast_log_debug!("co-op: dropped {other:?} from player {}", id + 1),
         }
     }
     let host = host_name.as_deref().unwrap_or(tr("The host"));
@@ -980,7 +980,7 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
     if p.joint_on.is_none() && p.joint_answer.is_none() {
         if let (Some(key), Some(rt)) = (p.host_key.clone(), rt.as_deref_mut()) {
             if let Some(on) = rt.game.player.quest_sync.host_choice(&key) {
-                info!("co-op: share quest progress: {} (remembered for this host)", if on { "yes" } else { "no" });
+                __nvf_fast_log_info!("co-op: share quest progress: {} (remembered for this host)", if on { "yes" } else { "no" });
                 rt.game.player.quest_sync.on = Some(on);
                 p.joint_restored = true;
             }
@@ -990,27 +990,27 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
     // lobby's toggle changes the choice after that.
     if !p.joint_env_taken && rt.is_some() {
         if let Some(on) = std::env::var(JOINT_ENV).ok().filter(|v| v == "0" || v == "1").map(|v| v == "1") {
-            info!("co-op: share quest progress: {} ({JOINT_ENV})", if on { "yes" } else { "no" });
+            __nvf_fast_log_info!("co-op: share quest progress: {} ({JOINT_ENV})", if on { "yes" } else { "no" });
             p.joint_env_taken = true;
             p.joint_answer = Some(on);
         }
     }
     if let Some(yes) = p.joint_answer.take() {
-        info!("co-op: share quest progress: {}", if yes { "yes" } else { "no" });
+        __nvf_fast_log_info!("co-op: share quest progress: {}", if yes { "yes" } else { "no" });
         remember_answer(&mut commands, yes);
         p.joint_on = Some(yes);
         p.joint_restored = false;
         p.joint_ask = false;
         match rt {
             Some(rt) => rt.game.player.quest_sync.on = Some(yes),
-            None => warn!("co-op: share quest progress answered before the scripts run: for this session only"),
+            None => __nvf_fast_log_warn!("co-op: share quest progress answered before the scripts run: for this session only"),
         }
         return;
     }
     // The character's own choice (an earlier answer, or the lobby's toggle just now).
     if let Some(on) = rt.as_ref().and_then(|rt| rt.game.player.quest_sync.on) {
         if p.joint_on != Some(on) {
-            info!("co-op: share quest progress: {} (this character's choice)", if on { "yes" } else { "no" });
+            __nvf_fast_log_info!("co-op: share quest progress: {} (this character's choice)", if on { "yes" } else { "no" });
             p.joint_on = Some(on);
         }
         p.joint_ask = false;
@@ -1023,14 +1023,14 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
     // this character's answer to the question, so it is not asked again.
     if !p.syncing && p.my_id.is_some() && rt.is_some() {
         if let Some(on) = lobby.as_deref().filter(|l| l.is_set("quest-sync")).map(|l| l.own_on("quest-sync")) {
-            info!("co-op: share quest progress: {} (the lobby settings)", if on { "yes" } else { "no" });
+            __nvf_fast_log_info!("co-op: share quest progress: {} (the lobby settings)", if on { "yes" } else { "no" });
             p.joint_ask = false;
             p.joint_answer = Some(on);
             return;
         }
     }
     if !p.joint_ask && !p.syncing && p.my_id.is_some() {
-        info!("co-op: asking whether to share quest progress this session");
+        __nvf_fast_log_info!("co-op: asking whether to share quest progress this session");
         p.joint_ask = true;
     }
 }
@@ -1066,7 +1066,7 @@ fn joint_notice(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>
     let mut script = script;
     if let (Some(key), Some(rt)) = (p.host_key.as_deref(), script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
         if rt.game.player.quest_sync.remember_host(key, on) {
-            info!("co-op: quest progression sync {} kept for this host", if on { "on" } else { "off" });
+            __nvf_fast_log_info!("co-op: quest progression sync {} kept for this host", if on { "on" } else { "off" });
         }
     }
 }
@@ -1086,19 +1086,19 @@ fn quest_sync_asks(mut asks: MessageReader<crate::lobby::LobbyRequest>, p: Res<C
             continue;
         }
         let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
-            warn!("co-op: quest progression sync changed before the scripts run: not kept");
+            __nvf_fast_log_warn!("co-op: quest progression sync changed before the scripts run: not kept");
             continue;
         };
         let sync = &mut rt.game.player.quest_sync;
         if let Some(on) = on {
-            info!("co-op: quest progression sync {} (the lobby)", if on { "on" } else { "off" });
+            __nvf_fast_log_info!("co-op: quest progression sync {} (the lobby)", if on { "on" } else { "off" });
             sync.on = Some(on);
             remember_answer(&mut commands, on);
         }
         if let Some((i, out)) = line {
             sync.set_sat_out(i, out);
             let name = fnv_game::coop_questlines::LINES.get(i).map_or("?", |l| l.name);
-            info!("co-op: questline {name}: {}", if out { "sitting out" } else { "synced" });
+            __nvf_fast_log_info!("co-op: questline {name}: {}", if out { "sitting out" } else { "synced" });
         }
     }
 }
@@ -1204,7 +1204,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
             say(&mut corner, trf("{name} dropped: what they miss reaches them when they are back", &[("name", &n)]));
         }
         for b in back {
-            info!("co-op: {} is back: {} catch-up messages", b.name, b.items.len());
+            __nvf_fast_log_info!("co-op: {} is back: {} catch-up messages", b.name, b.items.len());
             if !b.items.is_empty() {
                 say(&mut corner, trf("{name} is back: caught up on what they missed", &[("name", &b.name)]));
             }
@@ -1225,7 +1225,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         .collect();
     for o in rt.game.take_joint_offers() {
         let to = o.to.iter().filter_map(|a| p.peer_actors.iter().find(|(_, x)| *x == a).map(|(id, _)| *id)).filter(|id| *id < 8).fold(0u8, |m, id| m | (1 << id));
-        info!("co-op: {} stage {}: offered to the players sharing quest progress", rt.game.data.name(o.quest), o.stage);
+        __nvf_fast_log_info!("co-op: {} stage {}: offered to the players sharing quest progress", rt.game.data.name(o.quest), o.stage);
         let (line, line_end) = o.line.map_or((0, false), |(i, e)| (i.0, e));
         p.outbox.push(Shared::Stage { quest: o.quest.0, stage: o.stage, line, line_end, prior: o.prior, to });
     }
@@ -1234,12 +1234,12 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
     let mut credits = Vec::new();
     for c in rt.game.take_coop_kill_credits() {
         let Some(to) = id_of(c.player) else {
-            warn!("co-op: a kill credit for {} was dropped: no player has that actor", c.player);
+            __nvf_fast_log_warn!("co-op: a kill credit for {} was dropped: no player has that actor", c.player);
             continue;
         };
         let xp = c.xp.max(0.0).round() as u32;
         // The guest logs the same number as it comes in (#6327).
-        info!("co-op: kill credit for {} to player {}: {xp} XP, karma {:+}{}", c.target, to + 1, c.karma, if c.killer { " (the kill)" } else { "" });
+        __nvf_fast_log_info!("co-op: kill credit for {} to player {}: {xp} XP, karma {:+}{}", c.target, to + 1, c.karma, if c.killer { " (the kill)" } else { "" });
         credits.push(Shared::KillCredit { to, target: c.target.0, target_base: c.target_base.map_or(0, |b| b.0), npc: c.npc, xp, karma: c.karma.round() as i32, killer: c.killer, infamy: c.infamy.iter().map(|(r, d)| (r.0, d.round() as i32)).collect() });
     }
     for h in rt.game.take_coop_hit_credits() {
@@ -1253,19 +1253,19 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
             (Some(q), None) => format!(" by {}", rt.game.data.name(q)),
             _ => String::new(),
         };
-        info!("co-op: a script handed the player {} ({}){of}: to the guests too", rt.game.data.name(g.item), g.count);
+        __nvf_fast_log_info!("co-op: a script handed the player {} ({}){of}: to the guests too", rt.game.data.name(g.item), g.count);
         p.outbox.push(Shared::Gift { batch: g.batch, item: g.item.0, count: g.count.max(0) as u32, quest: g.quest.map_or(0, |q| q.0), stage: g.stage.map_or(u32::MAX, |s| s as u32) });
     }
     for (q, failed) in std::mem::take(&mut rt.game.coop_rewards.ended) {
-        info!("co-op: {} {}: to the guests", rt.game.data.name(q), if failed { "failed" } else { "completed" });
+        __nvf_fast_log_info!("co-op: {} {}: to the guests", rt.game.data.name(q), if failed { "failed" } else { "completed" });
         p.outbox.push(Shared::QuestEnded { quest: q.0, failed });
     }
     rt.game.coop_rewards.send_loose_now = !holds_script_xp(&p);
     for r in rt.game.coop_rewards.due(rt.game.frame) {
         if r.quest == fnv_game::coop_rewards::SCRIPT_XP {
-            info!("co-op: {} XP from the host's scripts, no quest completed: to the guests", r.xp);
+            __nvf_fast_log_info!("co-op: {} XP from the host's scripts, no quest completed: to the guests", r.xp);
         } else {
-            info!("co-op: {} completed: {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.xp, r.caps);
+            __nvf_fast_log_info!("co-op: {} completed: {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.xp, r.caps);
         }
         p.outbox.push(Shared::Reward { quest: r.quest.0, award: r.award, xp: r.xp.max(0.0) as u32, caps: r.caps.max(0) as u32 });
     }
@@ -1273,7 +1273,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         let xp = r.xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
         let caps = r.caps.max(0) as u32;
         if xp > 0 || caps > 0 {
-            info!("co-op: {} completed (early, award {}): {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.award, xp, caps);
+            __nvf_fast_log_info!("co-op: {} completed (early, award {}): {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.award, xp, caps);
             p.early_outbox.push(nvf_coop::reward_early::RewardEarly { quest: r.quest.0, award: r.award, xp, caps });
         }
     }
@@ -1312,7 +1312,7 @@ fn announce_saves(mut p: ResMut<CoopProgress>, mut done: MessageReader<SaveDone>
         }
         if what == Announce::Tell {
             let stamp = stamp();
-            info!("co-op: saved {} ({kind:?}): every game saves too (shared save {stamp:08x})", d.path.display());
+            __nvf_fast_log_info!("co-op: saved {} ({kind:?}): every game saves too (shared save {stamp:08x})", d.path.display());
             p.outbox.push(Shared::Save { stamp, kind });
         }
     }
@@ -1357,17 +1357,17 @@ fn follow(world: &mut World, flush: bool) {
         let r = follow_request(kind, &cfg);
         match cfg.path_of(&r.name) {
             Ok(path) => {
-                info!("save: a co-op save: {:?} because another player saved", r.name);
+                __nvf_fast_log_info!("save: a co-op save: {:?} because another player saved", r.name);
                 world.resource_mut::<CoopProgress>().saves.following(path);
                 if flush {
                     if let Err(e) = crate::save::save_now_for_exit(world, &r) {
-                        warn!("save: a co-op save cannot be made: {e}");
+                        __nvf_fast_log_warn!("save: a co-op save cannot be made: {e}");
                     }
                 } else {
                     world.write_message(r);
                 }
             }
-            Err(e) => warn!("save: a co-op save cannot be made: {e}"),
+            Err(e) => __nvf_fast_log_warn!("save: a co-op save cannot be made: {e}"),
         }
     }
 }
@@ -1423,7 +1423,7 @@ fn all_down(mut p: ResMut<CoopProgress>, time: Res<Time>, mut corner: Option<Res
             p.outbox.push(Shared::Reload { stamp: stamp() });
         }
         DownStep::Load(path) => {
-            info!("co-op: everyone down: loading the last shared save {}", path.display());
+            __nvf_fast_log_info!("co-op: everyone down: loading the last shared save {}", path.display());
             load.write(LoadRequest { path });
         }
         DownStep::NoSave => say(&mut corner, tr("Everyone is down, and there is no shared save to go back to").into()),
@@ -1437,7 +1437,7 @@ fn alone_down(mut p: ResMut<CoopProgress>, time: Res<Time>, mut corner: Option<R
     match p.saves.alone(alone, time.elapsed_secs_f64()) {
         DownStep::Load(path) => {
             say(&mut corner, tr("Down with nobody near: back to your last save").into());
-            info!("co-op: down far from the other players: loading this game's last save {}", path.display());
+            __nvf_fast_log_info!("co-op: down far from the other players: loading this game's last save {}", path.display());
             std::env::set_var(SYNC_ENV, "1");
             load.write(LoadRequest { path });
         }

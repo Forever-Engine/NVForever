@@ -658,13 +658,13 @@ fn load(mut state: ResMut<VoiceState>, play: Option<Res<PlayWorld>>, assets: Opt
         });
         match spawned {
             Ok(_) => state.loader = Some(Mutex::new(rx)),
-            Err(e) => warn!("voice is off: cannot start the index thread: {e}"),
+            Err(e) => __nvf_fast_log_warn!("voice is off: cannot start the index thread: {e}"),
         }
         return;
     }
     let got = state.loader.as_ref().and_then(|rx| rx.lock().ok().and_then(|r| r.try_recv().ok()));
     if let Some((bank, secs)) = got {
-        info!(
+        __nvf_fast_log_info!(
             "voice ready in {secs:.2} s: {} lines, {} voice types, {} speakers with a voice type",
             bank.index.lines.len(),
             bank.index.voice_types.len(),
@@ -686,7 +686,7 @@ fn hook(state: Res<VoiceState>, settings: Res<VoiceSettings>, mut script: ResMut
     }
     if let Some(rt) = script.rt.as_mut() {
         rt.game.voice = Some(bank.clone());
-        info!("voice: lines last as long as their sound (fitted length without one)");
+        __nvf_fast_log_info!("voice: lines last as long as their sound (fitted length without one)");
     }
 }
 
@@ -739,7 +739,7 @@ fn play(
             if let Some(e) = p.entity.take() {
                 stop_sound(&mut commands, e, StopReason::Voice);
             }
-            info!("voice: stopped {} line {} ({:.2} s before its end)", g.data.name(*speaker), g.data.name(p.info), p.ends_at - now);
+            __nvf_fast_log_info!("voice: stopped {} line {} ({:.2} s before its end)", g.data.name(*speaker), g.data.name(p.info), p.ends_at - now);
         }
         said
     });
@@ -776,7 +776,7 @@ fn play(
         }
         if hold != p.held {
             p.held = hold;
-            info!("voice: {} line {} {}", g.data.name(*speaker), g.data.name(p.info), if hold { "held (its timer stands still)" } else { "goes on" });
+            __nvf_fast_log_info!("voice: {} line {} {}", g.data.name(*speaker), g.data.name(p.info), if hold { "held (its timer stands still)" } else { "goes on" });
         }
         // The sink appears a frame or two after the sound was spawned.
         if let Some(sink) = p.entity.and_then(|e| sinks.get(e).ok()) {
@@ -859,7 +859,7 @@ fn play(
             }
             st.started += 1;
             st.unheard += u64::from(out_of_hearing.is_some());
-            info!("voice: {who} line {} response {number} plays its sound {}{}", g.data.name(s.info), g.data.name(sound), if out_of_hearing.is_some() { " [out of hearing]" } else { "" });
+            __nvf_fast_log_info!("voice: {who} line {} response {number} plays its sound {}{}", g.data.name(s.info), g.data.name(sound), if out_of_hearing.is_some() { " [out of hearing]" } else { "" });
             st.playing.insert(
                 s.speaker,
                 Playing { info: s.info, place: s.place, through: s.through, via: s.via, response: k, entity: None, ends_at: now + fitted, remaining: s.remaining, path: None, started_at: now, held_secs: 0.0, conversation: s.conversation, held: false, pan, offset: 0.0 },
@@ -888,7 +888,7 @@ fn play(
                         Some((k, n)) => format!("cry {} of {n}", k + 1),
                         None => "a stretch (no silence found)".to_string(),
                     };
-                    info!("voice: one cry of {path}: {which}, {:.2}-{:.2} s of its {total:.2} s; {who} line {} ends with it", cut.span.start, cut.span.end, g.data.name(s.info));
+                    __nvf_fast_log_info!("voice: one cry of {path}: {which}, {:.2}-{:.2} s of its {total:.2} s; {who} line {} ends with it", cut.span.start, cut.span.end, g.data.name(s.info));
                 }
                 // Played also out of hearing, silent: it is heard if the speaker comes
                 // near (or the player does) while it lasts.
@@ -992,25 +992,25 @@ fn play(
                 } else {
                     ""
                 };
-                info!("voice: playing {path} ({seconds:.2} s) {who} line {} response {number}{place}{filter}{silent}", g.data.name(s.info));
+                __nvf_fast_log_info!("voice: playing {path} ({seconds:.2} s) {who} line {} response {number}{place}{filter}{silent}", g.data.name(s.info));
                 if let Some(r) = reverb {
-                    info!("voice: {who} line {} response {number} in the room's reverb: {} (send {:.2}, cut at its end)", g.data.name(s.info), r.preset.name, r.send);
+                    __nvf_fast_log_info!("voice: {who} line {} response {number} in the room's reverb: {} (send {:.2}, cut at its end)", g.data.name(s.info), r.preset.name, r.send);
                 }
                 (entity, seconds)
             }
             None => {
                 let text = g.data.infos.get(&s.info).and_then(|d| d.responses.get(k)).map_or("", |r| r.text.as_str());
                 if let Some(why) = &out_of_hearing {
-                    info!("voice: {who} line {} response {number} is out of hearing ({why}): no subtitle", g.data.name(s.info));
+                    __nvf_fast_log_info!("voice: {who} line {} response {number} is out of hearing ({why}): no subtitle", g.data.name(s.info));
                 }
                 let vt = own_voice.map(|v| v.0).or_else(|| base.and_then(|b| bank.index.voice_of(b.0)));
                 let line = MissingLine::new(&bank.index, s.speaker, base, s.info, k, vt);
                 if !bank.recorded(s.info.0, k) {
                     // No voice has a file of it: never recorded, nothing to find (#6810).
                     st.unrecorded += 1;
-                    info!("voice: {who} line {} response {number} has no recording in any voice (said silent, for its text's length)", g.data.name(s.info));
+                    __nvf_fast_log_info!("voice: {who} line {} response {number} has no recording in any voice (said silent, for its text's length)", g.data.name(s.info));
                 } else {
-                    info!("voice: no file for {who} line {} response {number} (voice type {}; tried {})", g.data.name(s.info), line.voice_type.as_deref().unwrap_or("none"), line.tried.as_deref().unwrap_or("no path"));
+                    __nvf_fast_log_info!("voice: no file for {who} line {} response {number} (voice type {}; tried {})", g.data.name(s.info), line.voice_type.as_deref().unwrap_or("none"), line.tried.as_deref().unwrap_or("no path"));
                     if !silent_text(text) {
                         st.missing += 1;
                         st.last_missing = Some(line);
@@ -1096,7 +1096,7 @@ impl Plugin for VoicePlugin {
 /// At exit: how many responses were played and how many were out of hearing.
 fn report(mut exit: MessageReader<AppExit>, state: Res<VoiceState>) {
     if exit.read().next().is_some() {
-        info!(
+        __nvf_fast_log_info!(
             "voice summary: {} responses started with a file, {} without one, {} started out of the player's hearing (silent, no subtitle while out of it), {} through the voice filter, {} through the room's reverb, {} long generic death files cut to one cry, {} with no recording in any voice",
             state.started, state.missing, state.unheard, state.filtered, state.reverbed, state.one_cry, state.unrecorded
         );

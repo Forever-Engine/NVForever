@@ -396,7 +396,7 @@ pub(crate) fn resolve(bindings: Option<Res<crate::bindings::Bindings>>, pads: su
         if let Some(v) = r.get(c) {
             if v.pressed && !was {
                 if let Some(pb) = b.pad_binding(c) {
-                    info!("pad: {} by {}", crate::bindings::Bindings::name(c), pb.ini_text(""));
+                    __nvf_fast_log_info!("pad: {} by {}", crate::bindings::Bindings::name(c), pb.ini_text(""));
                 }
             }
         }

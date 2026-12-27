@@ -97,10 +97,10 @@ pub(super) fn host_ends(
         _ => return,
     };
     if coop.is_host() && coop.quiet_on_load {
-        info!("co-op: this PC's lobby ends without a goodbye ({why}, for a load): player 2's game waits for the new run's");
+        __nvf_fast_log_info!("co-op: this PC's lobby ends without a goodbye ({why}, for a load): player 2's game waits for the new run's");
         coop.stop_hosting();
     } else if coop.is_host() {
-        info!("co-op: the host ends the lobby ({why}): the guests are told");
+        __nvf_fast_log_info!("co-op: the host ends the lobby ({why}): the guests are told");
         coop.stop_hosting();
         std::env::set_var(NO_LOBBY_ENV, "1");
     }
@@ -178,7 +178,7 @@ pub(super) fn guest_exit_hold(
         return;
     }
     if matches!(coop.leaving, Leaving::No) {
-        info!("co-op: quitting while a guest: autosaving this player's own game first");
+        __nvf_fast_log_info!("co-op: quitting while a guest: autosaving this player's own game first");
         coop.leaving = Leaving::Exit { since: real.elapsed_secs_f64(), asked: false };
     }
 }
@@ -205,7 +205,7 @@ pub(super) fn guest_leaves(
     if waits_for_autosave(coop.is_guest(), in_world, super::at_main_menu(menu.as_deref())) {
         if let Some(r) = loads.drain().last() {
             if matches!(coop.leaving, Leaving::No) {
-                info!("co-op: loading {} while a guest: autosaving this player's own game first", r.path.display());
+                __nvf_fast_log_info!("co-op: loading {} while a guest: autosaving this player's own game first", r.path.display());
                 coop.leaving = Leaving::Load { since: now, asked: false, path: r.path };
             }
         }
@@ -214,14 +214,14 @@ pub(super) fn guest_leaves(
         hold.guest = coop.is_guest() && in_world;
         hold.saved = false;
         if !coop.ended && quit && coop.is_guest() && in_world {
-            info!("co-op: leaving the host's lobby for the main menu: autosaving this player's own game first");
+            __nvf_fast_log_info!("co-op: leaving the host's lobby for the main menu: autosaving this player's own game first");
             coop.leaving = Leaving::Quit { since: now, asked: false };
         }
     }
     if coop.ended {
         if in_world && coop.leaving.lobby_ended(now) {
             coop.ended = false;
-            info!("co-op: the host ended the lobby: autosaving this player's own game");
+            __nvf_fast_log_info!("co-op: the host ended the lobby: autosaving this player's own game");
         } else if matches!(coop.leaving, Leaving::No) {
             coop.ended = false;
         }
@@ -249,9 +249,9 @@ pub(super) fn guest_leaves(
         return;
     }
     match &saved {
-        Some(p) => info!("co-op: autosaved ({}): to the main menu", p.display()),
-        None if dead => info!("co-op: no autosave, the player is dead: going on without it"),
-        None => warn!("co-op: no autosave after {SAVE_WAIT} s: to the main menu without it"),
+        Some(p) => __nvf_fast_log_info!("co-op: autosaved ({}): to the main menu", p.display()),
+        None if dead => __nvf_fast_log_info!("co-op: no autosave, the player is dead: going on without it"),
+        None => __nvf_fast_log_warn!("co-op: no autosave after {SAVE_WAIT} s: to the main menu without it"),
     }
     commands.remove_resource::<nvf_play::save::LeaveSave>();
     let ends = ends_lobby(&coop.leaving, coop.joined_code.is_some());
@@ -264,18 +264,18 @@ pub(super) fn guest_leaves(
             match saved {
                 // Its own game, where it left it, with what it earned (`SoloBase`).
                 Some(path) => {
-                    info!("co-op: left the lobby: loading the autosave ({})", path.display());
+                    __nvf_fast_log_info!("co-op: left the lobby: loading the autosave ({})", path.display());
                     loads.write(nvf_play::save::LoadRequest { path });
                 }
                 None => {
                     coop.parting = false;
-                    warn!("co-op: left the lobby without an autosave: staying in this game");
+                    __nvf_fast_log_warn!("co-op: left the lobby without an autosave: staying in this game");
                 }
             }
         }
         Leaving::Exit { .. } => {
             coop.stop_joining();
-            info!("co-op: quitting after the guest's autosave");
+            __nvf_fast_log_info!("co-op: quitting after the guest's autosave");
             exit.write(AppExit::Success);
         }
         Leaving::Load { path, .. } => {
@@ -283,7 +283,7 @@ pub(super) fn guest_leaves(
                 std::env::set_var(NO_LOBBY_ENV, "1");
                 coop.stop_joining();
             } else {
-                info!("co-op: loading {} keeps the lobby: the new run goes back to the host", path.display());
+                __nvf_fast_log_info!("co-op: loading {} keeps the lobby: the new run goes back to the host", path.display());
             }
             loads.write(nvf_play::save::LoadRequest { path });
         }
@@ -325,8 +325,8 @@ pub(super) fn tell_ended(
     let shown = tr_str(&words).to_string();
     let line = format!("MessageBoxEx \"{}|{}\"", shown.replace('"', "'"), tr("OK").replace(['"', '|'], "'"));
     match rt.game.run_source(&line, Default::default()) {
-        Ok(_) => info!("co-op: the main menu says \"{words}\""),
-        Err(e) => warn!("co-op: the main menu cannot say \"{words}\": {e}"),
+        Ok(_) => __nvf_fast_log_info!("co-op: the main menu says \"{words}\""),
+        Err(e) => __nvf_fast_log_warn!("co-op: the main menu cannot say \"{words}\": {e}"),
     }
     *t = None;
 }

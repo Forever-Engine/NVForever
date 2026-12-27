@@ -507,12 +507,12 @@ fn open(
         if base == board {
             let special = script.as_mut().and_then(|s| s.rt.as_mut()).map_or((5, 5), |rt| darts::player_special(&mut rt.game));
             let joined = tables.and_then(|t| t.near_at_all(a.reference, game::DARTS).find_map(|(p, b)| DartsView::decode(b).filter(|v| v.owner == p && Some(p) != t.me).map(|_| p)));
-            info!("darts: open at 0x{:08X} (Perception {}, Agility {}){}", a.reference, special.0, special.1, joined.map(|p| format!(", {}'s board", tables.map(|t| t.name(p)).unwrap_or_default())).unwrap_or_default());
+            __nvf_fast_log_info!("darts: open at 0x{:08X} (Perception {}, Agility {}){}", a.reference, special.0, special.1, joined.map(|p| format!(", {}'s board", tables.map(|t| t.name(p)).unwrap_or_default())).unwrap_or_default());
             let frame = sim.world.peek(FormId(a.reference)).map(|r| (r.pos, r.rot)).or_else(|| sim.refs.get(FormId(a.reference)).map(|r| (r.pos, r.rot))).map(|(pos, rot)| {
                 BoardFrame::of(pos, rot, sim.refs.get(FormId(a.reference)).and_then(|r| r.scale))
             });
             if let Some(f) = frame {
-                info!("darts: the board at ({:.0}, {:.0}, {:.0}), facing {:.0} degrees, scale {:.3}", f.pos[0], f.pos[1], f.pos[2], f.theta.to_degrees(), f.k);
+                __nvf_fast_log_info!("darts: the board at ({:.0}, {:.0}, {:.0}), facing {:.0} degrees, scale {:.3}", f.pos[0], f.pos[1], f.pos[2], f.theta.to_degrees(), f.k);
             }
             dscreen.0 = Some(Darts {
                 board: a.reference,
@@ -569,7 +569,7 @@ fn open(
             let near = tables.and_then(|t| t.near_at(a.reference, game::FILLET).and_then(|(p, b)| FilletView::decode(b).map(|v| (p, v))));
             let offer = near.as_ref().and_then(|(p, v)| v.duel.filter(|d| d.foe.is_none()).map(|d| (*p, d.bet, d.seed)));
             let busy = near.filter(|(_, v)| v.state < 3 && offer.is_none()).map(|(p, _)| p);
-            info!("fillet: open at 0x{:08X}{}", a.reference, if offer.is_some() { " (a race challenge is open)" } else if busy.is_some() { " (another player is at it)" } else { "" });
+            __nvf_fast_log_info!("fillet: open at 0x{:08X}{}", a.reference, if offer.is_some() { " (a race challenge is open)" } else if busy.is_some() { " (another player is at it)" } else { "" });
             fscreen.0 = Some(Fillet {
                 knife: a.reference,
                 page: offer.map(|o| FPage::Offer(o.0)).or(busy.map(FPage::Busy)).unwrap_or(FPage::Main),
@@ -613,7 +613,7 @@ fn start_race_of(f: &mut Fillet, bet: u32, seed: u64, rivals: &[u8], want: u8, n
     f.pending = None;
     f.page = FPage::Play;
     f.status.clear();
-    info!("fillet: a race against player {foe} for {bet} caps");
+    __nvf_fast_log_info!("fillet: a race against player {foe} for {bet} caps");
 }
 
 /// This player's stake against the open challenge on [`FPage::Offer`] (0 until Auto Match).
@@ -631,7 +631,7 @@ fn start_players(d: &mut Darts, others: &[u8], teams: bool, now: f32) {
     d.teams = teams && d.players.len() == 4;
     d.gather = None;
     d.stake = 0;
-    info!("darts: a players' match: seats {:?}{}; the stake first, from 0", d.players, if d.teams { ", two teams" } else { "" });
+    __nvf_fast_log_info!("darts: a players' match: seats {:?}{}; the stake first, from 0", d.players, if d.teams { ", two teams" } else { "" });
     // Every players' match is staked first, from 0 [design: all bets for all player games start at 0]; Accept at 0 plays for nothing.
     d.foe = Foe::Player(first);
     d.bets = Some(crate::stake::Stake::new(true, 0, others.iter().copied()));
@@ -661,7 +661,7 @@ fn settle_bets(d: &mut Darts, rt: Option<&mut crate::script::Runtime>, sim: &mut
     } else {
         d.status = trf("You lose {v} caps.", &[("v", &v)]);
     }
-    info!("darts: the staked match is over, side {w} won: stake {v}, this player {}", if w == d.mine() { format!("paid {share}") } else { "lost it".into() });
+    __nvf_fast_log_info!("darts: the staked match is over, side {w} won: stake {v}, this player {}", if w == d.mine() { format!("paid {share}") } else { "lost it".into() });
 }
 
 /// What a winner's game is paid from a staked players' match of `n` players at `v` each:
@@ -696,7 +696,7 @@ fn bets_left(d: &mut Darts, gone: usize, rt: Option<&mut crate::script::Runtime>
         give_caps(rt, sim, share as i64);
     }
     d.status = trf("The match is off: a player left and loses their stake. You win {n} caps.", &[("n", &(share - v))]);
-    info!("darts: {gone} left the staked match: stake {v}, this player paid {share}");
+    __nvf_fast_log_info!("darts: {gone} left the staked match: stake {v}, this player paid {share}");
 }
 
 /// The staked match ended with a player gone from the session without a word: nobody takes
@@ -713,7 +713,7 @@ fn bets_back(d: &mut Darts, rt: Option<&mut crate::script::Runtime>, sim: &mut S
     if let Some(rt) = rt {
         give_caps(rt, sim, d.held as i64);
     }
-    info!("darts: a player dropped out of the session: the match is off, this player's {} caps back", d.held);
+    __nvf_fast_log_info!("darts: a player dropped out of the session: the match is off, this player's {} caps back", d.held);
 }
 
 /// A guest's stake, from the owner's view `b`: its own made when the match is staked, its
@@ -729,7 +729,7 @@ fn guest_bets(d: &mut Darts, b: &crate::coop_tables::StakeView, owner: u8, me: u
         d.bets = Some(crate::stake::Stake::new(false, 0, d.players.iter().copied().filter(|p| *p != me)));
         (d.funds_in, d.bets_taken, d.held, d.bets_done) = (false, false, 0, false);
         d.bets_gone.clear();
-        info!("darts: stake: {owner}'s players' match, seats {:?}", d.players);
+        __nvf_fast_log_info!("darts: stake: {owner}'s players' match, seats {:?}", d.players);
     }
     let Some(rt) = rt else { return };
     let Some(st) = d.bets.as_mut() else { return };
@@ -739,14 +739,14 @@ fn guest_bets(d: &mut Darts, b: &crate::coop_tables::StakeView, owner: u8, me: u
         if let Some(t) = tables.as_deref_mut() {
             t.send(d.board, game::DARTS, DartsAction::Bet { funds: st.funds, offer: None }.encode());
         }
-        info!("darts: stake: this player has {} caps (sent)", st.funds);
+        __nvf_fast_log_info!("darts: stake: this player has {} caps (sent)", st.funds);
     }
     for (p, funds, offer) in b.seats.iter().filter(|s| s.0 != me) {
         st.heard(*p, *funds, *offer, false);
     }
     if let (Some(v), true) = (b.agreed, st.open()) {
         if !st.offers.contains(&v) || v > st.max() {
-            warn!("darts: stake: {owner} announced {v} caps, which this player did not offer ({:?}, {} caps): leaving, nothing taken", st.offers, st.funds);
+            __nvf_fast_log_warn!("darts: stake: {owner} announced {v} caps, which this player did not offer ({:?}, {} caps): leaving, nothing taken", st.offers, st.funds);
             d.bets = None;
             if let Some(t) = tables.as_deref_mut() {
                 t.send(d.board, game::DARTS, DartsAction::Leave.encode());
@@ -763,7 +763,7 @@ fn guest_bets(d: &mut Darts, b: &crate::coop_tables::StakeView, owner: u8, me: u
         }
         (d.bets_taken, d.held, d.stake) = (true, v, v);
         d.status = if v > 0 { trf("Stake agreed: {v} caps each.", &[("v", &v)]) } else { tr("No stake: the match is for nothing.").into() };
-        info!("darts: stake agreed: {v} caps each; the player has {} caps", caps(rt, sim));
+        __nvf_fast_log_info!("darts: stake agreed: {v} caps each; the player has {} caps", caps(rt, sim));
     }
     let new: Vec<u8> = b.gone.iter().copied().filter(|p| *p != me && !d.bets_gone.contains(p)).collect();
     if !new.is_empty() {
@@ -780,7 +780,7 @@ fn guest_bets(d: &mut Darts, b: &crate::coop_tables::StakeView, owner: u8, me: u
     // starts anew.
     if b.gone.contains(&me) && d.bets_taken && !d.bets_done {
         d.bets_done = true;
-        info!("darts: the owner counted this player as gone: {} caps lost", d.held);
+        __nvf_fast_log_info!("darts: the owner counted this player as gone: {} caps lost", d.held);
     }
 }
 
@@ -832,7 +832,7 @@ fn start_match(d: &mut Darts, foe: Foe, now: f32) {
         for s in &mut d.m.sides {
             (s.score, s.turn_start) = (n, n);
         }
-        info!("darts: test aid: every side starts on {n}");
+        __nvf_fast_log_info!("darts: test aid: every side starts on {n}");
     }
     d.page = Page::Play;
     d.turn_since = now;
@@ -867,7 +867,7 @@ fn darts_keys(
         match d.page {
             Page::Bet | Page::Challenge => d.page = Page::Main,
             Page::Gather if d.joined.is_none() => {
-                info!("darts: the players' match called off");
+                __nvf_fast_log_info!("darts: the players' match called off");
                 d.gather = None;
                 d.page = Page::Main;
             }
@@ -876,19 +876,19 @@ fn darts_keys(
                 // An offer is out: the owner may be agreeing to it now. The Leave goes, and
                 // this game stays until the owner's view says how the stake stands.
                 send(&mut tables, d.board, DartsAction::Leave);
-                info!("darts: leaving with a stake offer out: waiting for the owner's word");
+                __nvf_fast_log_info!("darts: leaving with a stake offer out: waiting for the owner's word");
                 d.leaving = Some(f32::MIN);
             }
             _ => {
                 if let Some(owner) = d.joined {
                     send(&mut tables, d.board, DartsAction::Leave);
-                    info!("darts: left {owner}'s board");
+                    __nvf_fast_log_info!("darts: left {owner}'s board");
                 } else if d.page == Page::Play && !d.settled {
-                    info!("darts: forfeit ({} caps lost)", d.stake);
+                    __nvf_fast_log_info!("darts: forfeit ({} caps lost)", d.stake);
                     d.settled = true;
                 }
                 if d.bets_taken && !d.bets_done && d.m.winner.is_none() {
-                    info!("darts: left the staked match: {} caps lost", d.held);
+                    __nvf_fast_log_info!("darts: left the staked match: {} caps lost", d.held);
                     d.bets_done = true;
                 }
                 d.leave = true;
@@ -934,7 +934,7 @@ fn darts_keys(
                 return;
             }
             let asked: Vec<u8> = tables.as_deref().map(|t| t.near.clone()).unwrap_or_default();
-            info!("darts: a players' match ({}) asked of {:?}", mode.label, asked);
+            __nvf_fast_log_info!("darts: a players' match ({}) asked of {:?}", mode.label, asked);
             d.gather = Some(crate::match_lobby::Gather::new(mode, &asked, now));
             d.page = Page::Gather;
             d.status.clear();
@@ -952,7 +952,7 @@ fn darts_keys(
             }
             if keys.just_pressed(Control::StakeAccept) {
                 if let Some(v) = st.accept() {
-                    info!("darts: stake: this player offers {v} (agreed {:?})", st.agreed);
+                    __nvf_fast_log_info!("darts: stake: this player offers {v} (agreed {:?})", st.agreed);
                     if joined {
                         let funds = st.funds;
                         send(&mut tables, board, DartsAction::Bet { funds, offer: Some(v) });
@@ -973,7 +973,7 @@ fn darts_keys(
                 }
                 give_caps(rt, &mut sim, -(d.bet as i64));
                 d.stake = d.bet;
-                info!("darts: a match against the opponent for {} caps", d.stake);
+                __nvf_fast_log_info!("darts: a match against the opponent for {} caps", d.stake);
                 start_match(d, Foe::Opponent, now);
                 call_opponent(d, &mut opp, rt, &mut sim);
                 files.write(PlayFile(HAND.into()));
@@ -1113,7 +1113,7 @@ fn darts_stand(mut screen: ResMut<DartsScreen>, mut phys: Option<ResMut<crate::p
     player.pitch = 0.0;
     d.stands_up = Some(up);
     d.stands_own = own;
-    info!("darts: this player {} the line (feet {:?})", if up { "steps up to" } else { "waits back from" }, player.feet);
+    __nvf_fast_log_info!("darts: this player {} the line (feet {:?})", if up { "steps up to" } else { "waits back from" }, player.feet);
 }
 
 /// The next of the board's players comes over for a match against the opponent
@@ -1132,12 +1132,12 @@ fn call_opponent(d: &mut Darts, opp: &mut DartsOpponent, rt: &mut crate::script:
     let Some(f) = d.frame else { return };
     let (nth, bet, from) = (d.met, darts::skill(d.stake), d.came_from);
     let Some(mut o) = with_world(rt, sim, |rt| darts_foes::bring(&mut rt.game, FormId(d.board), f, nth, bet, from)) else {
-        info!("darts: nobody to play at 0x{:08X}; the opponent throws unseen", d.board);
+        __nvf_fast_log_info!("darts: nobody to play at 0x{:08X}; the opponent throws unseen", d.board);
         return;
     };
     d.met += 1;
     o.name = sim.ref_name(Some(&rt.game), o.actor.0).map(std::borrow::Cow::into_owned).unwrap_or_else(|| tr("The opponent").into());
-    info!("darts: {} (0x{:08X}, {}) comes to the line, skill {:.2}", o.name, o.actor.0, if o.spawned { "a stranger" } else { "a regular" }, o.skill);
+    __nvf_fast_log_info!("darts: {} (0x{:08X}, {}) comes to the line, skill {:.2}", o.name, o.actor.0, if o.spawned { "a stranger" } else { "a regular" }, o.skill);
     d.status = trf("{who} steps up to play you.", &[("who", &o.name)]);
     d.foe_name = Some(o.name.clone());
     opp.0 = Some(o);
@@ -1169,7 +1169,7 @@ fn darts_opponent_walk(
     darts_foes::follow(o, [target[0], target[1], z], face, time.delta_secs());
     if o.to == darts_foes::Spot::Home && !o.moving {
         o.gone = true;
-        info!("darts: {} is back where they were", o.name);
+        __nvf_fast_log_info!("darts: {} is back where they were", o.name);
         if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
             let o = o.clone();
             with_world(rt, &mut sim, |rt| darts_foes::send_off(&mut rt.game, &o));
@@ -1261,7 +1261,7 @@ fn darts_step(
                         if let Some(t) = tables.as_deref_mut() {
                             t.send(d.board, game::DARTS, DartsAction::Join.encode());
                         }
-                        info!("darts: came for the players' match at {owner}'s board");
+                        __nvf_fast_log_info!("darts: came for the players' match at {owner}'s board");
                     }
                     d.page = Page::Gather;
                 } else if !in_it && d.page == Page::Gather {
@@ -1286,7 +1286,7 @@ fn darts_step(
                             d.page = Page::Main;
                             d.status = tr("The match is over.").into();
                         }
-                        info!("darts: the owner's stake is off: this player's is forgotten");
+                        __nvf_fast_log_info!("darts: the owner's stake is off: this player's is forgotten");
                     }
                 }
                 // Leaving with an offer out: gone once the owner's view answers the Leave
@@ -1296,7 +1296,7 @@ fn darts_step(
                     d.leaving = Some(since);
                     if crate::coop_tables::leave_told(&v.players, v.bets.as_ref(), me) || now - since > OWNER_GONE {
                         if d.bets_taken && !d.bets_done && d.m.winner.is_none() {
-                            info!("darts: left the staked match: {} caps lost", d.held);
+                            __nvf_fast_log_info!("darts: left the staked match: {} caps lost", d.held);
                             d.bets_done = true;
                         }
                         d.leave = true;
@@ -1386,14 +1386,14 @@ fn darts_step(
                 DartsAction::Answer(yes) => {
                     if let Some(g) = d.gather.as_mut() {
                         g.answer(from, yes, now);
-                        info!("darts: {} {} the players' match", t.name(from), if yes { "joins" } else { "declines" });
+                        __nvf_fast_log_info!("darts: {} {} the players' match", t.name(from), if yes { "joins" } else { "declines" });
                     }
                 }
                 DartsAction::Join if !t.near.contains(&from) => {}
                 DartsAction::Join if d.gather.is_some() => {
                     if let Some(g) = d.gather.as_mut() {
                         g.arrive(from);
-                        info!("darts: {} is at the board", t.name(from));
+                        __nvf_fast_log_info!("darts: {} is at the board", t.name(from));
                     }
                 }
                 DartsAction::Join => {
@@ -1401,7 +1401,7 @@ fn darts_step(
                         d.asking.push(from);
                     }
                     if !matches!(d.page, Page::Play | Page::Stake) || d.foe == Foe::Practice {
-                        info!("darts: {} throws against this board", t.name(from));
+                        __nvf_fast_log_info!("darts: {} throws against this board", t.name(from));
                         start_players(d, &[from], false, now);
                         files.write(PlayFile(HAND.into()));
                     } else {
@@ -1411,7 +1411,7 @@ fn darts_step(
                 DartsAction::Bet { funds, offer } => {
                     if let Some(st) = d.bets.as_mut().filter(|_| d.page == Page::Stake && d.players.contains(&from)) {
                         st.heard(from, funds, offer, false);
-                        info!("darts: stake: {} has {funds} caps, offers {offer:?} (agreed {:?})", t.name(from), st.agreed);
+                        __nvf_fast_log_info!("darts: stake: {} has {funds} caps, offers {offer:?} (agreed {:?})", t.name(from), st.agreed);
                     }
                 }
                 DartsAction::Leave if d.page == Page::Stake && d.players.contains(&from) => {
@@ -1421,7 +1421,7 @@ fn darts_step(
                     if let Some(st) = d.bets.as_mut() {
                         st.left(from);
                     }
-                    info!("darts: {} left before the stake was agreed", t.name(from));
+                    __nvf_fast_log_info!("darts: {} left before the stake was agreed", t.name(from));
                     // The sides and the turns were made for every seat: with one gone the
                     // match is off, and nothing was taken.
                     {
@@ -1470,7 +1470,7 @@ fn darts_step(
                     crate::match_lobby::Off::TooFew => tr("Not enough players said yes.").into(),
                     crate::match_lobby::Off::NotCome => tr("Not everyone came to the board.").into(),
                 };
-                info!("darts: the players' match is off ({off:?})");
+                __nvf_fast_log_info!("darts: the players' match is off ({off:?})");
                 d.gather = None;
                 d.page = Page::Main;
             } else if let Some(others) = g.ready() {
@@ -1510,7 +1510,7 @@ fn darts_step(
         }
         let hit = darts::score_at(land.0, land.1);
         let r = d.m.throw(hit);
-        info!("darts: side {side} {} ({:?}); scores {:?}", hit.label(), r, d.m.sides.iter().map(|s| s.score).collect::<Vec<_>>());
+        __nvf_fast_log_info!("darts: side {side} {} ({:?}); scores {:?}", hit.label(), r, d.m.sides.iter().map(|s| s.score).collect::<Vec<_>>());
     }
     // This board's players' match being staked: this game's caps in, then the stake
     // agreed is taken and the match starts.
@@ -1520,7 +1520,7 @@ fn darts_step(
             if !d.funds_in {
                 st.funds = caps(rt, &mut sim);
                 d.funds_in = true;
-                info!("darts: stake: this player has {} caps", st.funds);
+                __nvf_fast_log_info!("darts: stake: this player has {} caps", st.funds);
             }
             if let Some(v) = st.agreed {
                 if v > 0 {
@@ -1531,7 +1531,7 @@ fn darts_step(
                 start_match(d, Foe::Player(first), now);
                 d.settled = true;
                 d.status = if v > 0 { trf("Stake agreed: {v} caps each.", &[("v", &v)]) } else { tr("No stake: the match is for nothing.").into() };
-                info!("darts: stake agreed: {v} caps each (pot {}); the player has {} caps", v * d.players.len() as u32, caps(rt, &mut sim));
+                __nvf_fast_log_info!("darts: stake agreed: {v} caps each (pot {}); the player has {} caps", v * d.players.len() as u32, caps(rt, &mut sim));
                 files.write(PlayFile(HAND.into()));
             }
         }
@@ -1575,7 +1575,7 @@ fn darts_step(
                 d.foe_release = None;
                 d.flights.push((now, land, 1));
                 d.ai_at = now + darts::FLIGHT + darts_foes::throw_gap(o.skill, d.rng.next_u32() % 100);
-                debug!("darts: {} lets go ({:.2} s late)", o.name, now - at);
+                __nvf_fast_log_debug!("darts: {} lets go ({:.2} s late)", o.name, now - at);
             }
         }
         if matches!(d.foe, Foe::Player(_)) {
@@ -1592,7 +1592,7 @@ fn darts_step(
             } else {
                 d.status = trf("You lose {n} caps.", &[("n", &d.stake)]);
             }
-            info!("darts: match over, side {w} won (stake {})", d.stake);
+            __nvf_fast_log_info!("darts: match over, side {w} won (stake {})", d.stake);
         }
     }
     if d.leave && d.flights.is_empty() {
@@ -1713,7 +1713,7 @@ fn fillet_keys(
                     f.duel = Some(Duel { bet: f.bet, seed: f.rng.next_u64(), foe: None, go_at: 0.0, confirmed: false, foe_seen: now, foe_view: None, next_round_at: None, ended: false, result: None, want: f.racers, joining: Vec::new(), rivals: Vec::new(), views: Vec::new(), won: 0 });
                     f.page = FPage::Challenge;
                     f.status.clear();
-                    info!("fillet: a race challenge for {} caps", f.bet);
+                    __nvf_fast_log_info!("fillet: a race challenge for {} caps", f.bet);
                     return;
                 }
                 give_caps(rt, &mut sim, -(f.bet as i64));
@@ -1721,7 +1721,7 @@ fn fillet_keys(
                 f.settled = false;
                 f.page = FPage::Play;
                 f.status.clear();
-                info!("fillet: a game for {} caps ({:.1} s)", f.bet, fillet::time_limit(f.bet));
+                __nvf_fast_log_info!("fillet: a game for {} caps ({:.1} s)", f.bet, fillet::time_limit(f.bet));
             }
         }
         FPage::Play => {
@@ -1743,10 +1743,10 @@ fn fillet_keys(
                                 f.leave = true;
                             }
                             let left = fillet::hurt_player(&mut rt.game, fillet::DAMAGE);
-                            info!("fillet: a miss, {} health left", left);
+                            __nvf_fast_log_info!("fillet: a miss, {} health left", left);
                         }
                     }
-                    None => info!("fillet: a stab too late, not counted"),
+                    None => __nvf_fast_log_info!("fillet: a stab too late, not counted"),
                 }
                 return;
             }
@@ -1848,7 +1848,7 @@ fn fillet_step(
                     if !d.joining.contains(from) {
                         d.joining.push(*from);
                     }
-                    info!("fillet: player {from} matched the race ({} of {})", d.joining.len() + 1, d.want);
+                    __nvf_fast_log_info!("fillet: player {from} matched the race ({} of {})", d.joining.len() + 1, d.want);
                     (d.joining.len() + 1 >= usize::from(d.want)).then(|| (d.joining.clone(), d.want))
                 }
                 None => None,
@@ -1907,7 +1907,7 @@ fn fillet_step(
             if g.state == FState::Won {
                 f.pose = (f.pose.0 + 1, FPose::Win);
             }
-            info!("fillet: race done ({:?}, {} mistakes, {:.2} s)", g.state, g.mistakes, g.elapsed);
+            __nvf_fast_log_info!("fillet: race done ({:?}, {} mistakes, {:.2} s)", g.state, g.mistakes, g.elapsed);
         }
         if d.result.is_none() && d.rivals.len() > 1 {
             // A race of more than two: once this racer and every other is done (or gone).
@@ -1932,7 +1932,7 @@ fn fillet_step(
                     (_, 0) => trf("You: {n}. You win the race.", &[("n", &(race_end(&a)))]),
                     _ => trf("You: {n}. You win {n2} caps.", &[("n", &(race_end(&a))), ("n2", &won.saturating_sub(d.bet))]),
                 };
-                info!("fillet: a race of {}: {:?}, {won} caps", d.rivals.len() + 1, vs);
+                __nvf_fast_log_info!("fillet: a race of {}: {:?}, {won} caps", d.rivals.len() + 1, vs);
             }
         }
         if d.result.is_none() && d.rivals.len() <= 1 {
@@ -1946,7 +1946,7 @@ fn fillet_step(
                     give_caps(rt, &mut sim, bet as i64);
                 }
                 f.status = if bet > 0 { tr("The race did not start: your bet is back.").into() } else { tr("The race did not start.").into() };
-                info!("fillet: the race against {name} did not start");
+                __nvf_fast_log_info!("fillet: the race against {name} did not start");
                 f.duel = None;
                 f.game = None;
                 f.page = FPage::Main;
@@ -1956,7 +1956,7 @@ fn fillet_step(
                     give_caps(rt, &mut sim, payout(Ordering::Greater) as i64);
                 }
                 f.status = if bet > 0 { trf("{name} left the race and loses their stake: you win {n} caps.", &[("name", &name), ("n", &(payout(Ordering::Greater) - bet))]) } else { trf("{name} left the race.", &[("name", &name)]) };
-                info!("fillet: {name} left the race");
+                __nvf_fast_log_info!("fillet: {name} left the race");
             } else if let (Some(a), Some(b)) = (mine, theirs) {
                 let r = fillet::race(&a, &b);
                 d.result = Some(r);
@@ -1971,7 +1971,7 @@ fn fillet_step(
                     (Ordering::Less, _) => trf("{name} wins.", &[("name", &name)]),
                 };
                 f.status = trf("You: {n}. {name}: {n2}. {verdict}", &[("n", &(race_end(&a))), ("name", &name), ("n2", &(race_end(&b))), ("verdict", &verdict)]);
-                info!("fillet: race result {r:?} ({} vs {})", race_end(&a), race_end(&b));
+                __nvf_fast_log_info!("fillet: race result {r:?} ({} vs {})", race_end(&a), race_end(&b));
             }
         }
     } else if let Some(g) = f.game.as_mut() {
@@ -1991,7 +1991,7 @@ fn fillet_step(
                 (true, s) => trf("You won {s} caps.", &[("s", &s)]),
                 (false, s) => trf("You lost {s} caps.", &[("s", &s)]),
             };
-            info!("fillet: game over ({:?}), {back} caps back", g.state);
+            __nvf_fast_log_info!("fillet: game over ({:?}), {back} caps back", g.state);
         }
     }
     if f.leave {
@@ -2002,14 +2002,14 @@ fn fillet_step(
 /// Leaving: a stake not settled is settled (fillet before its first round: back).
 fn close(mut d: ResMut<DartsScreen>, mut f: ResMut<FilletScreen>, mut script: Option<ResMut<ScriptState>>, mut sim: ResMut<SimState>) {
     if let Some(d) = d.0.take() {
-        info!("darts: closed ({} throws)", d.throws);
+        __nvf_fast_log_info!("darts: closed ({} throws)", d.throws);
     }
     if let Some(f) = f.0.take() {
         if let Some(d) = f.duel.as_ref().filter(|d| d.foe.is_some() && !d.confirmed && d.result.is_none()) {
             if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
                 give_caps(rt, &mut sim, d.bet as i64);
             }
-            info!("fillet: left before the race began, {} caps back", d.bet);
+            __nvf_fast_log_info!("fillet: left before the race began, {} caps back", d.bet);
         }
         if let (Some(g), false) = (&f.game, f.settled) {
             let back = g.settle();
@@ -2018,7 +2018,7 @@ fn close(mut d: ResMut<DartsScreen>, mut f: ResMut<FilletScreen>, mut script: Op
                     give_caps(rt, &mut sim, back as i64);
                 }
             }
-            info!("fillet: closed mid-game, {back} caps back");
+            __nvf_fast_log_info!("fillet: closed mid-game, {back} caps back");
         }
     }
 }

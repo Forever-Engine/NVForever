@@ -494,7 +494,7 @@ impl Intro {
     fn drop_reveal(&mut self, commands: &mut Commands, why: &str) {
         if let Some((r, black)) = self.reveal.take() {
             commands.entity(black).try_despawn();
-            info!("intro: black cover down {:.2} s after the opening began: {why}", r.since);
+            __nvf_fast_log_info!("intro: black cover down {:.2} s after the opening began: {why}", r.since);
         }
     }
 
@@ -552,11 +552,11 @@ impl Intro {
     /// or an unattended run). Returns whether it was queued.
     fn ask(&mut self, film: FilmRequest) -> bool {
         if self.is_intro(&film.path) && self.intro_shown {
-            info!("film: {}: the intro film, shown before the opening already; not played again", film.path);
+            __nvf_fast_log_info!("film: {}: the intro film, shown before the opening already; not played again", film.path);
             return false;
         }
         if !self.script_films {
-            info!("film: {}: not played in an unattended run (test aid NVF_PLAY_TEST_FILMS=1 plays it)", film.path);
+            __nvf_fast_log_info!("film: {}: not played in an unattended run (test aid NVF_PLAY_TEST_FILMS=1 plays it)", film.path);
             return false;
         }
         self.queue.push_back(film);
@@ -653,7 +653,7 @@ fn begin_game(paused: &mut Paused, next: &mut NextState<PlayState>, console: Opt
     }
     paused.0 = false;
     next.set(PlayState::Playing);
-    info!("intro: the opening begins");
+    __nvf_fast_log_info!("intro: the opening begins");
 }
 
 /// The intro is over (or there is none): the opening waits for the world's pipelines behind
@@ -719,7 +719,7 @@ fn open(
             OpeningStep::Cover => {
                 if !w.covered {
                     w.covered = true;
-                    info!("intro: {waiting} pipelines still compiling; the opening waits behind a loading screen");
+                    __nvf_fast_log_info!("intro: {waiting} pipelines still compiling; the opening waits behind a loading screen");
                     commands.write_message(CoverRequest { to: None });
                 }
                 return;
@@ -727,14 +727,14 @@ fn open(
             OpeningStep::Begin { capped } => {
                 let secs = now - w.since;
                 if capped {
-                    warn!("intro: {waiting} pipelines not ready after {secs:.2} s; the opening goes on without them");
+                    __nvf_fast_log_warn!("intro: {waiting} pipelines not ready after {secs:.2} s; the opening goes on without them");
                     if let Some(l) = loading.as_deref_mut() {
                         l.pipeline_cap_note = true;
                     }
                 } else if w.waited {
-                    info!("intro: pipeline gate passed after {secs:.2} s");
+                    __nvf_fast_log_info!("intro: pipeline gate passed after {secs:.2} s");
                 } else {
-                    info!("intro: pipeline gate passed (none waited for)");
+                    __nvf_fast_log_info!("intro: pipeline gate passed (none waited for)");
                 }
                 if w.covered {
                     w.uncovering = true;
@@ -754,7 +754,7 @@ fn open(
             intro.reveal = Some((Reveal::default(), b));
         } else {
             commands.entity(b).despawn();
-            info!("intro: black cover down as the opening begins (nothing in this program says when the world is hidden); {}", audit_text(intro.audit(watch.as_deref()), " since New Game"));
+            __nvf_fast_log_info!("intro: black cover down as the opening begins (nothing in this program says when the world is hidden); {}", audit_text(intro.audit(watch.as_deref()), " since New Game"));
             intro.audit_due = Some(frame.wrapping_add(AUDIT_LAG_FRAMES));
         }
     }
@@ -779,15 +779,15 @@ fn reveal(
     let frame = frame.map_or(0, |f| f.0);
     if intro.audit_due.is_some_and(|due| frame.wrapping_sub(due) < u32::MAX / 2) {
         intro.audit_due = None;
-        info!("intro: cover audit: {}", audit_text(intro.audit(watch.as_deref()), " under the cover"));
+        __nvf_fast_log_info!("intro: cover audit: {}", audit_text(intro.audit(watch.as_deref()), " under the cover"));
     }
     let audit = intro.audit(watch.as_deref());
     let Some((r, black)) = intro.reveal.as_mut() else { return };
     let Some(by) = r.step(real.delta_secs_f64(), paused.0, hidden.as_deref().and_then(|h| h.0.as_deref())) else { return };
     let counts = audit_text(audit, " since New Game");
     match by {
-        RevealBy::Hidden(what) => info!("intro: black cover down {:.2} s after the opening began: the world is hidden by {what}; {counts}", r.since),
-        RevealBy::Cap => warn!("intro: nothing hid the world in {REVEAL_CAP_SECS:.1} s of the opening; the black cover comes down without it (fallback); {counts}"),
+        RevealBy::Hidden(what) => __nvf_fast_log_info!("intro: black cover down {:.2} s after the opening began: the world is hidden by {what}; {counts}", r.since),
+        RevealBy::Cap => __nvf_fast_log_warn!("intro: nothing hid the world in {REVEAL_CAP_SECS:.1} s of the opening; the black cover comes down without it (fallback); {counts}"),
     }
     commands.entity(*black).despawn();
     intro.reveal = None;
@@ -806,7 +806,7 @@ fn want_cover(intro: Res<Intro>, mut wanted: ResMut<CoverWanted>) {
 fn resume_game(paused: &mut Paused, next: &mut NextState<PlayState>) {
     paused.0 = false;
     next.set(PlayState::Playing);
-    info!("film: the game goes on");
+    __nvf_fast_log_info!("film: the game goes on");
 }
 
 /// The films scripts asked for (PlayBink, `UiRequests::films`), into the queue.
@@ -827,15 +827,15 @@ fn world_free(state: &State<PlayState>, paused: &Paused, loading: &crate::loadin
 fn start(mut asked: MessageReader<PlayIntro>, mut intro: ResMut<Intro>, mut commands: Commands, real: Res<Time<Real>>, watch: Option<Res<CoverWatch>>) {
     if let Some(a) = asked.read().last() {
         match &intro.film {
-            Some(f) => info!("intro: not built in (cargo feature intro-video); {f} is not played"),
-            None => info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY),
+            Some(f) => __nvf_fast_log_info!("intro: not built in (cargo feature intro-video); {f} is not played"),
+            None => __nvf_fast_log_info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY),
         }
         intro.asked(a.asked_frame, real.elapsed_secs_f64(), watch.as_deref());
         intro.drop_reveal(&mut commands, "a new game");
         hold_opening(&mut intro, &mut commands, real.elapsed_secs_f64(), None);
     }
     for f in std::mem::take(&mut intro.queue) {
-        info!("film: {}: not built in (cargo feature intro-video); the game goes on", f.path);
+        __nvf_fast_log_info!("film: {}: not built in (cargo feature intro-video); the game goes on", f.path);
     }
 }
 
@@ -879,14 +879,14 @@ fn start(
         intro.asked(a.asked_frame, real.elapsed_secs_f64(), watch.as_deref());
         intro.drop_reveal(&mut commands, "a new game");
         let Some(file) = intro.film.clone() else {
-            info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY);
+            __nvf_fast_log_info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY);
             hold_opening(&mut intro, &mut commands, real.elapsed_secs_f64(), None);
             return;
         };
         match open_film(data.as_deref(), &file) {
             Ok(x) => (Film::Intro, x),
             Err(e) => {
-                warn!("intro: {file}: {e}");
+                __nvf_fast_log_warn!("intro: {file}: {e}");
                 hold_opening(&mut intro, &mut commands, real.elapsed_secs_f64(), None);
                 return;
             }
@@ -907,15 +907,15 @@ fn start(
                     next.set(PlayState::Menu);
                     break (Film::Script(f), x);
                 }
-                Err(e) => info!("film: {}: {e}; the game goes on", f.path),
+                Err(e) => __nvf_fast_log_info!("film: {}: {e}; the game goes on", f.path),
             }
         }
     };
     let (path, mut dec) = opened;
     let (w, h, frames, frame_us) = (dec.width(), dec.height(), dec.frame_count(), dec.frame_duration_us());
     match &film {
-        Film::Intro => info!("intro: playing {} ({w}x{h}, {frames} frames)", path.display()),
-        Film::Script(f) => info!(
+        Film::Intro => __nvf_fast_log_info!("intro: playing {} ({w}x{h}, {frames} frames)", path.display()),
+        Film::Script(f) => __nvf_fast_log_info!(
             "film: playing {} ({w}x{h}, {frames} frames, PlayBink{}{}{}{})",
             f.path,
             if f.interruptible { ", Esc ends it" } else { "" },
@@ -953,7 +953,7 @@ fn start(
                     }
                     Ok(None) => break,
                     Err(e) => {
-                        warn!("film: frame {i}: {e}");
+                        __nvf_fast_log_warn!("film: frame {i}: {e}");
                         break;
                     }
                 }
@@ -972,7 +972,7 @@ fn start(
     // goes up in this one (ordered after the menu's choice): 0 when no frame of the world
     // showed between them (#6233).
     if let Some(asked) = asked {
-        info!("intro: black cover up {} frame(s) after New Game", frame.0.wrapping_sub(asked.asked_frame));
+        __nvf_fast_log_info!("intro: black cover up {} frame(s) after New Game", frame.0.wrapping_sub(asked.asked_frame));
     }
     intro.playing = Some(Playing { frames: Mutex::new(rx), shared, image, size: Vec2::new(w as f32, h as f32), frame_secs: frame_us.max(1) as f64 / 1e6, frame_uploaded: false, started: None, waiting: None, sound: None, root, film });
 }
@@ -1053,7 +1053,7 @@ fn play(
                 // The intro's first picture, logged in the frame it is put up (peer review
                 // on #8939): what covered the world until now was the film's black.
                 if !p.frame_uploaded && p.film == Film::Intro {
-                    info!("intro: first picture {:.2} s after New Game: black until then; {}", now - asked_at, audit_text(audit, ""));
+                    __nvf_fast_log_info!("intro: first picture {:.2} s after New Game: black until then; {}", now - asked_at, audit_text(audit, ""));
                 }
                 p.frame_uploaded = true;
             }
@@ -1072,7 +1072,7 @@ fn play(
         Film::Script(_) => ("film", "film.png"),
     };
     if let Some(t) = shot_at.filter(|t| elapsed >= f64::from(*t)) {
-        info!("{tag}: screenshot {shot} at {t} s");
+        __nvf_fast_log_info!("{tag}: screenshot {shot} at {t} s");
         commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(shot));
         intro.shot_at = None;
         return;
@@ -1086,9 +1086,9 @@ fn play(
         return;
     }
     if skipped {
-        info!("{tag}: skipped at {elapsed:.1} s{}", if by_aid { " (test aid NVF_PLAY_TEST_INTRO_SKIP)" } else if asked && !pressed { " (co-op skip)" } else { "" });
+        __nvf_fast_log_info!("{tag}: skipped at {elapsed:.1} s{}", if by_aid { " (test aid NVF_PLAY_TEST_INTRO_SKIP)" } else if asked && !pressed { " (co-op skip)" } else { "" });
     } else {
-        info!("{tag}: ended after {elapsed:.1} s");
+        __nvf_fast_log_info!("{tag}: ended after {elapsed:.1} s");
     }
     if skipped {
         // The decoder stops; the sound fades out (#2217), or goes at once if it has made

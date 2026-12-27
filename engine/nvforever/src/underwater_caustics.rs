@@ -231,12 +231,12 @@ fn follow_camera(
         match data {
             Ok(data) => {
                 if !active {
-                    info!("underwater caustics: active outdoors below the water surface");
+                    __nvf_fast_log_info!("underwater caustics: active outdoors below the water surface");
                 }
                 commands.entity(entity).insert(data);
             }
             Err(reason) if active => {
-                info!("underwater caustics: off ({reason})");
+                __nvf_fast_log_info!("underwater caustics: off ({reason})");
                 commands.entity(entity).remove::<UnderwaterCaustics>();
             }
             Err(_) => {}
@@ -347,9 +347,9 @@ fn prepare(
         let before_upscaler = before.then(|| variant(&mut pipelines, &cache, format, false, true));
         if placed_before.insert(entity, before) != Some(before) {
             if before {
-                info!("underwater caustics: on the HDR picture at the render size, before the upscaler");
+                __nvf_fast_log_info!("underwater caustics: on the HDR picture at the render size, before the upscaler");
             } else if upscaled {
-                info!("underwater caustics: after tonemapping at the display size, after the upscaler");
+                __nvf_fast_log_info!("underwater caustics: after tonemapping at the display size, after the upscaler");
             }
         }
         commands.entity(entity).insert(CausticsView { pipeline, format, multi, before_upscaler });

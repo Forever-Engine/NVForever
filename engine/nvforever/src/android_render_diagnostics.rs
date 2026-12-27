@@ -73,7 +73,7 @@ fn report(
         streamer.stats.refs_error_marker,
         skins.iter().count(),
     );
-    info!("{message}");
+    __nvf_fast_log_info!("{message}");
     #[cfg(test)]
     reports.lines.push(message);
 }

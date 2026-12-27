@@ -24,6 +24,9 @@ macro_rules! eprintln {
     };
 }
 
+#[macro_use(__nvf_fast_log_info, __nvf_fast_log_warn, __nvf_fast_log_debug, __nvf_fast_log_error)]
+extern crate nvf_play;
+
 mod activators;
 #[cfg(target_os = "android")]
 mod android;
@@ -1427,11 +1430,11 @@ fn lodgen_job(args: &Args, world: &WorldData, game: &GameData) -> Result<lodgen:
     let cache = fnv_install::EngineHome::user().map(|home| {
         let (key, manifest) = lodgen::cache_key(&params, &world_name, args.data(), &args.plugins);
         let dir = home.cache().join("lod").join(world_name.to_ascii_lowercase()).join(key);
-        info!("generated LOD cache: {}", dir.display());
+        __nvf_fast_log_info!("generated LOD cache: {}", dir.display());
         lodgen::GenCache { dir, manifest, game: fnv_install::GameInstall::open(args.data()).ok() }
     });
     if cache.is_none() {
-        warn!("no NVForever home folder: generated LOD is not cached");
+        __nvf_fast_log_warn!("no NVForever home folder: generated LOD is not cached");
     }
     Ok(lodgen::GenJob {
         lo: world.lo,
@@ -1514,24 +1517,24 @@ fn damaged_archives(broken: &[(String, String)]) -> Option<(String, String)> {
 fn forget_missing_mod_models(data: Res<GameData>, world: Option<ResMut<actors::ActorWorld>>) {
     let Some(mut world) = world else { return };
     for (id, go, held) in world.actors.hold_ground_object_mod_models(|p| data.vfs.exists(p)) {
-        info!("weapon {id}: its mods' model {go} is a ground object; held as {held} (#6040)");
+        __nvf_fast_log_info!("weapon {id}: its mods' model {go} is a ground object; held as {held} (#6040)");
     }
     for (id, path) in world.actors.forget_missing_mod_models(|p| data.vfs.exists(p)) {
-        warn!("weapon {id}: its mods' model {path} is in no archive or folder; that combination draws the plain model (#6087)");
+        __nvf_fast_log_warn!("weapon {id}: its mods' model {path} is in no archive or folder; that combination draws the plain model (#6087)");
     }
 }
 
 fn report_archives(data: Res<GameData>, world: Res<WorldData>) {
-    info!("archives: {}", data.vfs.archives().collect::<Vec<_>>().join(", "));
+    __nvf_fast_log_info!("archives: {}", data.vfs.archives().collect::<Vec<_>>().join(", "));
     // How many files each base archive lists, so a log shows a rewritten one (#7951).
     let counts: Vec<String> = fnv_vfs::archive_list().iter().filter_map(|n| Some(format!("{n} {}", data.vfs.archive_file_count(n)?))).collect();
-    info!("base archive files: {}", counts.join(", "));
+    __nvf_fast_log_info!("base archive files: {}", counts.join(", "));
     // Read before the log was up: said now. A broken mod's files are skipped, not fatal.
     for line in data.vfs.skipped_lines() {
-        warn!("{line}");
+        __nvf_fast_log_warn!("{line}");
     }
     for d in &world.dropped_plugins {
-        warn!("{d}");
+        __nvf_fast_log_warn!("{d}");
     }
 }
 
@@ -1630,7 +1633,7 @@ fn task_pools(placed: Option<usize>) -> TaskPoolPlugin {
     if let Some(n) = std::env::var("NVF_PLAY_TEST_ASYNC_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
         task_pool_options.async_compute.min_threads = n;
         task_pool_options.async_compute.max_threads = n;
-        info!("test aid NVF_PLAY_TEST_ASYNC_THREADS: {n}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_ASYNC_THREADS: {n}");
     }
     TaskPoolPlugin { task_pool_options }
 }
@@ -2260,7 +2263,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if args.new_game {
         match nvf_play::script::new_game_start(world.lo, world.schema, world.index) {
             Ok(s) => {
-                info!("new game: interior {:08X}, feet {:?}, heading {:.0}", s.interior, s.feet, s.heading_deg);
+                __nvf_fast_log_info!("new game: interior {:08X}, feet {:?}, heading {:.0}", s.interior, s.feet, s.heading_deg);
                 args.cell = format!("0x{:08X}", s.interior);
                 args.pos = Some(format!("{},{},{}", s.feet[0], s.feet[1], s.feet[2] + nvf_play::player::EYE_HEIGHT));
                 args.heading = s.heading_deg;
@@ -2449,7 +2452,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         a.weapon_mode = args.actor_weapons;
         a.weapon_test = args.actor_weapon_test;
         if a.walk_test.is_some() && a.pose == actors::ActorPose::Bind {
-            warn!("--actor-walk-test needs --actor-pose idle; actors stay in the bind pose");
+            __nvf_fast_log_warn!("--actor-walk-test needs --actor-pose idle; actors stay in the bind pose");
         }
         a
     });
@@ -2609,7 +2612,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // bias"). A diagnostic, not a setting.
     if let Some(ms) = std::env::var("NVF_FIXED_FRAME_TIME_MS").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|ms| ms.is_finite() && *ms > 0.0) {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(ms / 1000.0)));
-        app.add_systems(Startup, move || info!("fixed frame time: every frame {ms} ms (NVF_FIXED_FRAME_TIME_MS)"));
+        app.add_systems(Startup, move || __nvf_fast_log_info!("fixed frame time: every frame {ms} ms (NVF_FIXED_FRAME_TIME_MS)"));
     }
     // Asks for VK_AMD_anti_lag or VK_NV_low_latency2 when Bevy creates the device: before
     // DefaultPlugins (anti_lag.rs, nv_low_latency.rs).
@@ -2656,7 +2659,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // The Texture size row (#3780), before any texture is loaded: read once at the start.
     let mip_skip = texture_size::wanted(start_given.is_some());
     nvf_assets::texture::set_mip_skip(mip_skip);
-    app.add_systems(Startup, move || info!("texture size: {}", texture_size::describe(mip_skip)));
+    app.add_systems(Startup, move || __nvf_fast_log_info!("texture size: {}", texture_size::describe(mip_skip)));
     // The screen-space skin pass's developer aid (`NVF_SSSS=0`, only in a build with the aids).
     nvf_assets::authored::set_screen_sss_off(nvf_assets::authored::screen_sss_env_off(dev_aids::var(nvf_assets::authored::SCREEN_SSS_ENV).as_deref()));
     // The additive shapes' check of the frame copy they read (`NVF_ADD_DISPLAY=copy|linear`,
@@ -2664,17 +2667,17 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let add_display_aid = nvf_assets::nif_material::AddDisplayAid::parse(dev_aids::var(nvf_assets::nif_material::ADD_DISPLAY_ENV).as_deref());
     nvf_assets::nif_material::set_add_display_aid(add_display_aid);
     if add_display_aid != nvf_assets::nif_material::AddDisplayAid::Off {
-        app.add_systems(Startup, move || info!("additive shapes: developer aid {}={add_display_aid:?}", nvf_assets::nif_material::ADD_DISPLAY_ENV));
+        app.add_systems(Startup, move || __nvf_fast_log_info!("additive shapes: developer aid {}={add_display_aid:?}", nvf_assets::nif_material::ADD_DISPLAY_ENV));
     }
-    app.add_systems(Startup, move || info!("subsurface scattering: {}", if !sss { "off" } else if nvf_assets::authored::sss_enabled() { "on" } else { "off (needs Physical lighting)" }));
-    app.add_systems(Startup, move || info!("physical PBR: {physical_words}"));
+    app.add_systems(Startup, move || __nvf_fast_log_info!("subsurface scattering: {}", if !sss { "off" } else if nvf_assets::authored::sss_enabled() { "on" } else { "off (needs Physical lighting)" }));
+    app.add_systems(Startup, move || __nvf_fast_log_info!("physical PBR: {physical_words}"));
     // The ray-traced lighting rows (rt_settings.rs, #3009): the run's choice by the same rule,
     // fixed before the bounce light and the RT effects are added (in play only) and
     // before the lighting hooks are installed; the page's rows change the next start's.
     let rt = rt_settings::decide(&graphics, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
     rt_settings::set(rt);
-    app.add_systems(Startup, move || info!("ray-traced lighting: {}", rt.words()));
-    app.add_systems(Startup, move || info!("authored materials: {}", if authored { "on (sets under textures\\pbr\\ are used where a pack has them)" } else { "off (setting)" }));
+    app.add_systems(Startup, move || __nvf_fast_log_info!("ray-traced lighting: {}", rt.words()));
+    app.add_systems(Startup, move || __nvf_fast_log_info!("authored materials: {}", if authored { "on (sets under textures\\pbr\\ are used where a pack has them)" } else { "off (setting)" }));
     // Reflections on authored materials (#2981): the run's state by the same rule, fixed
     // before the first NIF pipeline (the opt-in def and the metallic factor); the world
     // camera's cube is made later, only where the mount has authored sets
@@ -2700,12 +2703,12 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let ssr_row = settings::screen_space_reflections_after_ini(graphics.screen_space_reflections, start_given.as_ref());
     let ssr_cube = ssr_row && reflection_run && nvf_assets::authored::mount_has_reflecting_sets(&game);
     surface_buffer::reflect::set_run(ssr_row, ssr_cube);
-    app.add_systems(Startup, move || info!("{}", surface_buffer::reflect::start_line(ssr_row, ssr_cube)));
+    app.add_systems(Startup, move || __nvf_fast_log_info!("{}", surface_buffer::reflect::start_line(ssr_row, ssr_cube)));
     // Under Physical lighting the line says which of the two has the environment map: the cube
     // only once the reflection gate goes in (lights.rs logs it; environment_light.rs logs the
     // sky's light when it reaches a camera).
     app.add_systems(Startup, move || {
-        info!(
+        __nvf_fast_log_info!(
             "authored reflections: {}",
             match (reflections, authored) {
                 (true, true) if physical_pbr && reflection_run => "on (authored materials reflect the world camera's cube; under Physical lighting every surface keeps the sky's diffuse image-based light and the rest reflect the sky's diffuse cube)",
@@ -2735,7 +2738,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         |v| format!("{}={v} over the {} choice of Reflections on authored materials", scene_cube::ENV, reflection_choice.name()),
     );
     if let Some(why) = scene_cube::off_reason(scene_row, reflections, authored, scene_aid.as_deref()) {
-        app.add_systems(Startup, move || info!("scene cube: off ({why})"));
+        app.add_systems(Startup, move || __nvf_fast_log_info!("scene cube: off ({why})"));
     }
     scene_cube::install(&mut app, scene_mode, &scene_source);
     // The views' environment light (environment_light.rs, #6467 slice 1): the one writer of
@@ -2762,10 +2765,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     };
     let startup = upscaler::UpscalerStartup::new(start_upscaler, std::env::var_os(upscaler::PRELOAD_ENV).as_deref(), upscaler::platform_supports_dlss(), dlss::bundle_present);
     app.insert_resource(startup);
-    app.add_systems(Startup, move || info!("upscaler: {}", startup.describe()));
+    app.add_systems(Startup, move || __nvf_fast_log_info!("upscaler: {}", startup.describe()));
     // A Windows build under Wine or Proton says so (#3493).
     if let Some(v) = wine::version() {
-        app.add_systems(Startup, move || info!("{}", wine::describe(&v)));
+        app.add_systems(Startup, move || __nvf_fast_log_info!("{}", wine::describe(&v)));
     }
     // The Frame generation choice this run starts with, by the row's rule (command line, then the
     // INI): DLSS Frame Generation stays loaded from the start only for a DLSS choice (dlss/). A
@@ -2942,11 +2945,11 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // to frame (bevy#25869 and bevy#26588 backported, engine/vendor/README.md).
     .add_systems(Startup, |mut clusters: ResMut<bevy::light::cluster::GlobalClusterSettings>| {
         if std::env::var("NVF_GPU_CLUSTERING").is_ok_and(|v| v == "1") && clusters.gpu_clustering.is_some() {
-            info!("lights: clustered on the GPU (NVF_GPU_CLUSTERING=1)");
+            __nvf_fast_log_info!("lights: clustered on the GPU (NVF_GPU_CLUSTERING=1)");
             return;
         }
         clusters.gpu_clustering = None;
-        info!("lights: clustered on the CPU (GPU clustering made new buffers every frame)");
+        __nvf_fast_log_info!("lights: clustered on the CPU (GPU clustering made new buffers every frame)");
     })
     .add_plugins(grass::GrassPlugin(grass::GrassConfig {
         enabled: !args.no_grass,
@@ -3145,10 +3148,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_systems(Startup, move || cpu_placed.report())
     .add_systems(Startup, move || {
         if let Some(w) = &known_crash_warning {
-            warn!("{w}");
+            __nvf_fast_log_warn!("{w}");
         }
         if let Some(n) = &window_system_note {
-            info!("{n}");
+            __nvf_fast_log_info!("{n}");
         }
     })
     .add_plugins(start_times::StartTimesPlugin);
@@ -3630,18 +3633,18 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             let held = clocks.2.as_deref().map_or(0.0, |w| w.held_secs());
             if t.0 >= secs + held {
                 if held > 0.0 {
-                    info!("--run-seconds {secs}: run {held:.1} s longer, as long as the world test aids were held back");
+                    __nvf_fast_log_info!("--run-seconds {secs}: run {held:.1} s longer, as long as the world test aids were held back");
                 }
                 let (baked, cached) = lod.gen.as_ref().map_or((0, 0), |g| (g.baked, g.cached));
-                info!(
+                __nvf_fast_log_info!(
                     "run finished after {:.1}s: {} cells loaded in total, {} loaded now, {} frames ({:.1} per second), generated LOD chunks {} baked, {} from the cache, actors {:?}",
                     t.0, streamer.stats.cells_loaded, streamer.loaded.len(), t.1, t.1 as f32 / t.0, baked, cached, streamer.stats.actors
                 );
-                info!("distant LOD at the end: {}", lod.describe());
-                info!("distant LOD blocks over the run: {}", lod.block_stats.describe());
-                info!("distant LOD terrain surfaces: {}", lod.surfaces.describe());
-                info!("grass at the end: {}, {} generated in total in {:.0} ms", grass.describe(), grass.plants_generated, grass.build_ms);
-                info!(
+                __nvf_fast_log_info!("distant LOD at the end: {}", lod.describe());
+                __nvf_fast_log_info!("distant LOD blocks over the run: {}", lod.block_stats.describe());
+                __nvf_fast_log_info!("distant LOD terrain surfaces: {}", lod.surfaces.describe());
+                __nvf_fast_log_info!("grass at the end: {}, {} generated in total in {:.0} ms", grass.describe(), grass.plants_generated, grass.build_ms);
+                __nvf_fast_log_info!(
                     "animation: up to {} clips playing at once, {:.3} ms per frame on average, {:.2} us per clip and frame, {} switches of nodes shown and hidden by visibility tracks",
                     anim.peak,
                     anim.total.as_secs_f64() * 1e3 / f64::from(anim.frames.max(1)),
@@ -3650,12 +3653,12 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 );
                 let c = &*actor_anim;
                 if c.actor_frames == 0 {
-                    info!("actor animation: no actors posed");
+                    __nvf_fast_log_info!("actor animation: no actors posed");
                 } else {
                     // The us per actor figure is approximate: `total` less `held_time` still holds
                     // the loop's cost on held actors, divided by sampled actor frames only, so
                     // many held corpses can raise it.
-                    info!(
+                    __nvf_fast_log_info!(
                     "actor animation: up to {} actors posed at once, {:.3} ms per frame on average, {:.2} us per actor and frame, {:.2} clips per actor and frame ({:.1}% of actor frames with more than one clip), {:.1} tracks per actor and frame",
                     c.peak,
                     c.total.as_secs_f64() * 1e3 / f64::from(c.frames.max(1)),
@@ -3664,13 +3667,13 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                     100.0 * c.blend_frames as f64 / c.actor_frames.max(1) as f64,
                     c.tracks as f64 / c.actor_frames as f64
                     );
-                    info!("actor turns: {} actor frames playing a turn-on-the-spot clip", c.turn_frames);
-                    info!("actor idle under movement: {} actor frames with the idle laid under another clip", c.under_frames);
-                    info!("actor moves without a clip: {} actor frames moving with no movement clip showing; {} actor frames of a creature's blow on its head and neck over its run", c.clipless_frames, c.head_blow_frames);
-                    info!("actor walks taken up again: {} walks stopped for a moment went on in their step", c.walks_taken_up);
+                    __nvf_fast_log_info!("actor turns: {} actor frames playing a turn-on-the-spot clip", c.turn_frames);
+                    __nvf_fast_log_info!("actor idle under movement: {} actor frames with the idle laid under another clip", c.under_frames);
+                    __nvf_fast_log_info!("actor moves without a clip: {} actor frames moving with no movement clip showing; {} actor frames of a creature's blow on its head and neck over its run", c.clipless_frames, c.head_blow_frames);
+                    __nvf_fast_log_info!("actor walks taken up again: {} walks stopped for a moment went on in their step", c.walks_taken_up);
                 }
                 if c.held_frames + c.dead_tracks > 0 {
-                    info!(
+                    __nvf_fast_log_info!(
                         "death poses: {} actor frames held without sampling ({} at the clip's end), {} more at the clip's end sampled ({:.2} finished poses per frame), {} tracks sampled on dead actors ({:.1} per frame), {:.2} us per held pose (in the actor animation line's ms, not its per actor figures)",
                         c.held_frames,
                         c.finished_held_frames,
@@ -3683,7 +3686,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 }
                 if let Some(a) = actors {
                     let fg = a.facegen.lock().expect("facegen cache");
-                    info!(
+                    __nvf_fast_log_info!(
                         "FaceGen: {} shapes morphed, {} faces textured, {} skins textured ({} offsets made ahead on a worker thread, {} of them drawn), {} shapes tinted in the shader ({:.1} ms making offsets, {:.1} ms reading .egt files), {} EGMs not matching their shape",
                         fg.morphed_shapes,
                         fg.faces_tinted,
@@ -3704,7 +3707,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // A stored or quality benchmark says it once its rows are set (`fix_smooth_terrain`).
     // A battle scene's play mode (#5421) does not fix it through the play mode's settings.
     if (play.is_none() || benchmarking) && !stored_benchmark && !quality_benchmark {
-        app.add_systems(Startup, || info!("{}", nvf_play::smooth_terrain::describe()));
+        app.add_systems(Startup, || __nvf_fast_log_info!("{}", nvf_play::smooth_terrain::describe()));
     }
     if stored_benchmark {
         settings::register_for_benchmark(&mut app, benchmark_reads_ini);
@@ -3746,8 +3749,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 app.insert_resource(old);
             }
             match &handoff_marked {
-                Some(Err(e)) => warn!("handoff: started as the new run, but cannot tell the old run so ({}: {e}); it ends after {} s", handoff::started_marker(&file).display(), handoff::JOIN_WAIT_SECS),
-                _ => info!("handoff: started as the new run (ready file {})", file.display()),
+                Some(Err(e)) => __nvf_fast_log_warn!("handoff: started as the new run, but cannot tell the old run so ({}: {e}); it ends after {} s", handoff::started_marker(&file).display(), handoff::JOIN_WAIT_SECS),
+                _ => __nvf_fast_log_info!("handoff: started as the new run (ready file {})", file.display()),
             }
             app.insert_resource(handoff::Hidden::new(file, args.window_maximized).with_old(args.handoff_window)).add_systems(First, handoff::watch_old_run);
             // The save waits from the first frame, not only once `hold_restore` has run:
@@ -3799,7 +3802,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if cfg!(target_os = "android") {
         if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render_app.insert_resource(android_mesh_allocator_settings());
-            info!(
+            __nvf_fast_log_info!(
                 "mesh allocator: Android slab cap {} MiB (large threshold {} MiB)",
                 ANDROID_MAX_MESH_SLAB_BYTES >> 20,
                 ANDROID_LARGE_MESH_THRESHOLD_BYTES >> 20,
@@ -3854,8 +3857,8 @@ impl ScheduleExecutorMode {
         let val = std::env::var(VAR).ok();
         let mode = Self::from_env_val(val.as_deref());
         match val.as_deref() {
-            Some(v) if Self::parse(v).is_some() => info!("{VAR}={v}: schedule executors {mode:?}"),
-            Some(v) => warn!("{VAR}={v} is not one of all, update-only, multi: using all"),
+            Some(v) if Self::parse(v).is_some() => __nvf_fast_log_info!("{VAR}={v}: schedule executors {mode:?}"),
+            Some(v) => __nvf_fast_log_warn!("{VAR}={v} is not one of all, update-only, multi: using all"),
             None => {}
         }
         mode
@@ -4380,7 +4383,7 @@ fn keys(
         let shift = input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         match ready {
             Ok(()) => {
-                info!("screenshot: {}", path.display());
+                __nvf_fast_log_info!("screenshot: {}", path.display());
                 match hidden.as_mut().filter(|_| shift && tweaks.as_ref().is_some_and(|t| t.shift_screenshot_hides)) {
                     Some(h) => {
                         *held = Some((0, h.0, path));
@@ -4392,7 +4395,7 @@ fn keys(
                     }
                 }
             }
-            Err(e) => warn!("screenshot not taken: {e}"),
+            Err(e) => __nvf_fast_log_warn!("screenshot not taken: {e}"),
         }
     }
 }
@@ -4447,7 +4450,7 @@ fn script_weather(mut script: Option<ResMut<nvf_play::script::ScriptState>>, wor
                 let adapters = fnv_world::imagespace::weather_adapters(w.lo, w.schema, &wt).map(|id| id.and_then(|id| fnv_world::imagespace::adapter(w.lo, w.schema, id)));
                 sky.script_weather(wt, adapters, r.instant, r.hold);
             }
-            None => warn!("weather: a script asked for {}, which is not a weather", g.data.name(r.weather)),
+            None => __nvf_fast_log_warn!("weather: a script asked for {}, which is not a weather", g.data.name(r.weather)),
         }
     }
     if g.take_weather_release() {
@@ -4525,7 +4528,7 @@ pub(crate) fn sky_follows_game(
     if set_by_hand {
         if let Some((id, _)) = sim.world.forms.global_by_edid(fnv_sim::clock::GAME_HOUR) {
             if let Err(e) = sim.world.set_global(id, sky.hour) {
-                warn!("game clock: {e}");
+                __nvf_fast_log_warn!("game clock: {e}");
             }
         }
     }
@@ -4581,7 +4584,7 @@ fn timelapse(
         let side = (2 * streamer.radius + 1) as usize;
         if streamer.loaded.len() >= side * side {
             sky.clock_running = true;
-            info!("time-lapse starts: {}", sky.sample());
+            __nvf_fast_log_info!("time-lapse starts: {}", sky.sample());
         }
         return;
     }
@@ -4610,7 +4613,7 @@ fn timelapse(
         return; // Wait for the first whole hour.
     }
     *seen += 1;
-    info!("time-lapse {}  ({} hours passed)", sky.sample(), *seen);
+    __nvf_fast_log_info!("time-lapse {}  ({} hours passed)", sky.sample(), *seen);
 }
 
 /// The `--run-seconds` limit's clocks: the virtual and the real one, and how long the
@@ -4670,7 +4673,7 @@ fn screenshot_and_exit(
     if ready_at.is_none() && streamer.loaded.len() >= want && lod.gen_pending() == 0 {
         *ready_at = Some(*elapsed);
         let s = &streamer.stats;
-        info!(
+        __nvf_fast_log_info!(
             "cells loaded in {:.2}s ({:.0} ms loading): refs drawn {} (animated {}, doors {}, with named sequences {}, posed {}), disabled {}, not drawn {} {:?}, no model {} (error markers {}), shapes {}",
             *elapsed, s.load_ms, s.refs_drawn, s.refs_animated, s.refs_doors, s.refs_group_rigs, s.refs_posed, s.refs_skipped_disabled, s.refs_skipped_type, s.skipped_types, s.refs_no_model, s.refs_error_marker, s.shapes
         );
@@ -4680,16 +4683,16 @@ fn screenshot_and_exit(
     if *frames < 10_000 && *elapsed >= r + args.screenshot_delay.max(0.0) {
         if let Some(path) = &args.screenshot {
             for f in models.failures.iter().take(20) {
-                warn!("model: {f}");
+                __nvf_fast_log_warn!("model: {f}");
             }
             for f in textures.failures.iter().take(20) {
-                warn!("texture: {f}");
+                __nvf_fast_log_warn!("texture: {f}");
             }
-            info!("models failed {}, textures failed {}", models.failures.len(), textures.failures.len());
+            __nvf_fast_log_info!("models failed {}, textures failed {}", models.failures.len(), textures.failures.len());
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path.clone()));
             if let Some(fj) = &args.frame_json {
                 if let Err(e) = write_frame_json(fj, path, &args, &sky) {
-                    error!("frame json {}: {e}", fj.display());
+                    __nvf_fast_log_error!("frame json {}: {e}", fj.display());
                 }
             }
         }

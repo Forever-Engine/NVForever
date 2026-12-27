@@ -276,7 +276,7 @@ pub(crate) fn clear_gone_items(mut hotkeys: ResMut<Hotkeys>, mut gone: ResMut<Go
             GoneChange::Restored(i, s) => (i, s, "carried again, back in its slot"),
         };
         let name = sim.name(FormId(s.item)).as_deref().unwrap_or("?").to_string();
-        info!("hotkeys: slot {}: {name} ({}) {what}", i + 1, FormId(s.item));
+        __nvf_fast_log_info!("hotkeys: slot {}: {name} ({}) {what}", i + 1, FormId(s.item));
     }
 }
 

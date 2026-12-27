@@ -960,17 +960,17 @@ fn drive(
     });
     if state.phase == Phase::Waiting {
         if frame % 120 == 1 {
-            debug!("scene cube: waiting: {} world camera(s) match, cube {:?}, filter state {}", world.iter().count(), synthetic.map(|(c, attached)| (c.ready(), c.generation(), attached)), state.shared.filter.load(Ordering::Acquire));
+            __nvf_fast_log_debug!("scene cube: waiting: {} world camera(s) match, cube {:?}, filter state {}", world.iter().count(), synthetic.map(|(c, attached)| (c.ready(), c.generation(), attached)), state.shared.filter.load(Ordering::Acquire));
         }
         match state.shared.filter.load(Ordering::Acquire) {
             2 => {
                 state.phase = Phase::Off("Bevy's environment map filter is unavailable on this GPU (no compute)");
-                info!("scene cube: falls back to the synthetic cube (Bevy's environment map filter is unavailable: no compute support); nothing is captured");
+                __nvf_fast_log_info!("scene cube: falls back to the synthetic cube (Bevy's environment map filter is unavailable: no compute support); nothing is captured");
                 return;
             }
             3 => {
                 state.phase = Phase::Off("a filter pipeline failed");
-                info!("scene cube: falls back to the synthetic cube (a pipeline of Bevy's environment map filter failed); nothing is captured");
+                __nvf_fast_log_info!("scene cube: falls back to the synthetic cube (a pipeline of Bevy's environment map filter failed); nothing is captured");
                 return;
             }
             0 => return,
@@ -980,7 +980,7 @@ fn drive(
             let since = *state.waiting_since.get_or_insert(now);
             if !state.told_waiting && now - since > WAIT_LOG_SECS {
                 state.told_waiting = true;
-                info!("scene cube: still waiting after {WAIT_LOG_SECS:.0} s: the world camera has no attached synthetic cube (Reflections on authored materials or Authored materials off, no `_orm` set in the mount, or the gate not installed); nothing is captured");
+                __nvf_fast_log_info!("scene cube: still waiting after {WAIT_LOG_SECS:.0} s: the world camera has no attached synthetic cube (Reflections on authored materials or Authored materials off, no `_orm` set in the mount, or the gate not installed); nothing is captured");
             }
             return;
         };
@@ -1025,7 +1025,7 @@ fn drive(
         state.filters = Some(filters);
         state.shown_cube = shown_cube;
         state.phase = Phase::On;
-        info!(
+        __nvf_fast_log_info!(
             "scene cube: on ({}): one camera (order {CAPTURE_ORDER}) turned to one face per frame, drawing a {SIDE}x{SIDE} Rgba16Float HDR picture copied into that layer of a {SIDE}x{SIDE} cube after the camera driver; six frames a capture; filtered by Bevy's GeneratedEnvironmentMapLight into {} radiance levels, faded in over {FADE_SECS} s (the first of a room at once) on a cube bound on the world camera in place of the synthetic cube's specular; no sun shadow cascades, no water, body, arms or decals in it",
             state.mode.name(),
             SIDE.trailing_zeros() + 1
@@ -1043,7 +1043,7 @@ fn drive(
             state.fallbacks += 1;
         }
         state.bound = None;
-        info!("scene cube: falls back to the synthetic cube (the blend pipeline failed)");
+        __nvf_fast_log_info!("scene cube: falls back to the synthetic cube (the blend pipeline failed)");
         return;
     }
     let Some((fly_entity, gt, _, _, fly_projection, fly_fog)) = fly else {
@@ -1060,7 +1060,7 @@ fn drive(
         if state.bound.is_some() {
             state.bound = None;
             state.fallbacks += 1;
-            info!("scene cube: falls back to the synthetic cube (the world camera's synthetic cube is gone or not yet filled)");
+            __nvf_fast_log_info!("scene cube: falls back to the synthetic cube (the world camera's synthetic cube is gone or not yet filled)");
         }
         return;
     };
@@ -1094,7 +1094,7 @@ fn drive(
         if !first && state.bound.is_some() {
             state.bound = None;
             state.fallbacks += 1;
-            info!("scene cube: falls back to the synthetic cube (the room changed) until the new room's capture is filtered");
+            __nvf_fast_log_info!("scene cube: falls back to the synthetic cube (the room changed) until the new room's capture is filtered");
         }
     }
     let loaded = streamer.as_ref().is_none_or(|s| s.settled && s.spawning.is_empty());
@@ -1122,7 +1122,7 @@ fn drive(
                 state.refresh += 1;
                 state.reason = Some(reason);
                 if reason == Reason::Ready {
-                    info!("scene cube: pipelines ready: refresh {} takes the view again", state.refresh);
+                    __nvf_fast_log_info!("scene cube: pipelines ready: refresh {} takes the view again", state.refresh);
                 }
                 // Whatever its reason, this capture stands for the marked one, and is marked
                 // for itself (module notes, "When").
@@ -1232,7 +1232,7 @@ fn drive(
                 state.light_waits += 1;
                 if !state.told_light_wait && state.light_waits > LIGHT_WAIT_FRAMES {
                     state.told_light_wait = true;
-                    info!("scene cube: still waiting for the capture camera's environment light (the sky's cubes not published) after {LIGHT_WAIT_FRAMES} frames; no face is drawn");
+                    __nvf_fast_log_info!("scene cube: still waiting for the capture camera's environment light (the sky's cubes not published) after {LIGHT_WAIT_FRAMES} frames; no face is drawn");
                 }
                 return;
             }
@@ -1284,7 +1284,7 @@ fn drive(
                 write_blend(&mut order.0, &state, &filters, now);
             } else if !state.told_filter_wait && frame - since > 600 {
                 state.told_filter_wait = true;
-                info!("scene cube: still on the synthetic cube: the filter of refresh {} has not run after 600 frames (pipelines or the blue-noise texture not ready)", state.refresh);
+                __nvf_fast_log_info!("scene cube: still on the synthetic cube: the filter of refresh {} has not run after 600 frames (pipelines or the blue-noise texture not ready)", state.refresh);
             }
         }
         Stage::Fading => {
@@ -1307,10 +1307,10 @@ fn drive(
                     state.asked_at = None;
                     if compiling > 0 {
                         state.stale += 1;
-                        info!("scene cube: refresh {} was drawn while {compiling} pipelines were still compiling (or first asked for); it is taken again once none is", state.refresh);
+                        __nvf_fast_log_info!("scene cube: refresh {} was drawn while {compiling} pipelines were still compiling (or first asked for); it is taken again once none is", state.refresh);
                     }
                 }
-                debug!(
+                __nvf_fast_log_debug!(
                     "scene cube: refresh {} done ({}; {} frames from the first face to the filter, {}, drawn from {:.0?}, {})",
                     state.refresh,
                     state.reason.map_or("?", Reason::name),
@@ -1358,7 +1358,7 @@ fn write_blend(order: &mut Order, state: &SceneCube, filters: &Query<Option<&Env
 /// sky's diffuse cube under Physical lighting (module notes, "Units").
 fn bind(state: &mut SceneCube, fly: Entity) {
     if state.bound != Some(fly) {
-        info!("scene cube: bound on the world camera {fly} (refresh {}), in place of the synthetic cube's specular", state.refresh);
+        __nvf_fast_log_info!("scene cube: bound on the world camera {fly} (refresh {}), in place of the synthetic cube's specular", state.refresh);
     }
     state.bound = Some(fly);
 }
@@ -1382,7 +1382,7 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<SceneCube>) {
     if exit.read().last().is_none() {
         return;
     }
-    info!("scene cube summary: {}", state.line());
+    __nvf_fast_log_info!("scene cube summary: {}", state.line());
 }
 
 /// The main world's order (render world copy: [`Order`]).
@@ -1433,7 +1433,7 @@ fn observe_filter(order: Res<Order>, shared: Res<RenderShared>, images: Res<Rend
     let failed = |id: &_| match cache.get_compute_pipeline_state(*id) {
         CachedPipelineState::Err(bevy::shader::ShaderCacheError::ShaderNotLoaded(_) | bevy::shader::ShaderCacheError::ShaderImportNotYetAvailable) => false,
         CachedPipelineState::Err(e) => {
-            error!("scene cube: a filter pipeline failed: {e}");
+            __nvf_fast_log_error!("scene cube: a filter pipeline failed: {e}");
             true
         }
         _ => false,
@@ -1491,7 +1491,7 @@ fn blend_cubes(order: Res<Order>, shared: Res<RenderShared>, images: Res<RenderA
         if !crate::pipeline_gate::retried(e) {
             if !pipeline.told {
                 pipeline.told = true;
-                error!("scene cube: the blend pipeline failed: {e}");
+                __nvf_fast_log_error!("scene cube: the blend pipeline failed: {e}");
             }
             shared.0.blend_failed.store(true, Ordering::Release);
         }
@@ -1540,7 +1540,7 @@ impl Plugin for SceneCubePlugin {
         let (mode, source) = (self.mode, self.source.clone());
         app.insert_resource(SceneCube::new(mode, shared))
             .init_resource::<SceneCubeOrder>()
-            .add_systems(Startup, move || info!("scene cube: switched on by {source} (captures on {}); acts once the world camera's synthetic reflection cube is attached", mode.name()))
+            .add_systems(Startup, move || __nvf_fast_log_info!("scene cube: switched on by {source} (captures on {}); acts once the world camera's synthetic reflection cube is attached", mode.name()))
             .add_systems(
                 PostUpdate,
                 drive

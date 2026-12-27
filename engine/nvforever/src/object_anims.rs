@@ -328,7 +328,7 @@ pub fn drive(
         st.talk = talk;
         let n = hold_for_talk(talk, rigs.iter_mut().filter_map(|(_, r, p, ..)| Some((r, p?))));
         if n > 0 {
-            info!("playgroup: {n} group(s) {} the conversation through a talking activator", if talk { "stand still for" } else { "go on after" });
+            __nvf_fast_log_info!("playgroup: {n} group(s) {} the conversation through a talking activator", if talk { "stand still for" } else { "go on after" });
         }
     }
     let requests = std::mem::take(&mut game.anims.requests);
@@ -371,7 +371,7 @@ pub fn drive(
             if !once {
                 game.anims.set_playing(FormId(rig.form_id), Some(group));
             }
-            info!("playgroup: {} drawn again, shows {name} {}", game.data.name(FormId(rig.form_id)), if once { "at its end" } else { "from its start" });
+            __nvf_fast_log_info!("playgroup: {} drawn again, shows {name} {}", game.data.name(FormId(rig.form_id)), if once { "at its end" } else { "from its start" });
             continue;
         };
         let Some(name) = r.name.as_deref() else { continue };
@@ -391,8 +391,8 @@ pub fn drive(
             game.anims.set_playing(r.on, Some(r.group));
         }
         match from {
-            StartAt::After(s) => info!("playgroup: {} drawn (enabled at run time), plays {name} from {s:.2} s as asked while it was not", game.data.name(r.on)),
-            _ => info!("playgroup: {} drawn, shows {name} as asked while it was not", game.data.name(r.on)),
+            StartAt::After(s) => __nvf_fast_log_info!("playgroup: {} drawn (enabled at run time), plays {name} from {s:.2} s as asked while it was not", game.data.name(r.on)),
+            _ => __nvf_fast_log_info!("playgroup: {} drawn, shows {name} as asked while it was not", game.data.name(r.on)),
         }
     }
 
@@ -410,7 +410,7 @@ pub fn drive(
             rig.talk_held = false;
             commands.entity(root).remove::<Playing>();
         }
-        info!("playgroup: {} reset (Reset3DState)", game.data.name(on));
+        __nvf_fast_log_info!("playgroup: {} reset (Reset3DState)", game.data.name(on));
     }
 
     // What each object plays: the last group its model has of those asked this frame.
@@ -429,7 +429,7 @@ pub fn drive(
         let Some(&e) = by_ref.get(&r.on.0) else {
             st.stats.not_drawn += 1;
             if fresh {
-                info!("playgroup: {who} plays {group} (flag {}): not drawn, shown when it is", r.start.flag());
+                __nvf_fast_log_info!("playgroup: {who} plays {group} (flag {}): not drawn, shown when it is", r.start.flag());
             }
             game.anims.set_playing(r.on, None);
             st.waiting.insert(r.on.0, (r, now));
@@ -439,7 +439,7 @@ pub fn drive(
         let Some(i) = r.name.as_deref().and_then(|n| rig.find(n)) else {
             st.stats.no_sequence += 1;
             if fresh {
-                info!("playgroup: {who} plays {group}: its model has no sequence of that name");
+                __nvf_fast_log_info!("playgroup: {who} plays {group}: its model has no sequence of that name");
             }
             game.anims.set_playing(r.on, None);
             // Not what it shows when drawn again (#2420).
@@ -452,7 +452,7 @@ pub fn drive(
             let (_, before, _, fresh) = plays.remove(k);
             st.stats.overtaken += 1;
             if fresh {
-                info!("playgroup: {who} does not play {}: {group} was asked for after it in the same frame", before.name.as_deref().unwrap_or("-"));
+                __nvf_fast_log_info!("playgroup: {who} does not play {}: {group} was asked for after it in the same frame", before.name.as_deref().unwrap_or("-"));
             }
         }
         plays.push((e, r, i, fresh));
@@ -472,7 +472,7 @@ pub fn drive(
         started.insert(root);
         st.stats.started += 1;
         if fresh {
-            info!("playgroup: {who} plays {desc}, flag {}", r.start.flag());
+            __nvf_fast_log_info!("playgroup: {who} plays {desc}, flag {}", r.start.flag());
         }
     }
 
@@ -496,7 +496,7 @@ pub fn drive(
                         if let Some(key) = fnv_collide::anim::AnimSequence::sound_of(k) {
                             st.stats.sounds += 1;
                             let w = crate::world::bevy_to_game(at.translation()).to_array();
-                            info!("playgroup: {} passes the sound key {key} of {} at {kt:.3} s", game.data.name(FormId(rig.form_id)), clip.name);
+                            __nvf_fast_log_info!("playgroup: {} passes the sound key {key} of {} at {kt:.3} s", game.data.name(FormId(rig.form_id)), clip.name);
                             sounds.write(ObjectSound { at: w, key: key.to_string() });
                         }
                     }
@@ -511,7 +511,7 @@ pub fn drive(
                 if game.anims.playing(id) == Some(g) {
                     game.anims.set_playing(id, None);
                 }
-                debug!("playgroup: {} holds the end of its group", game.data.name(id));
+                __nvf_fast_log_debug!("playgroup: {} holds the end of its group", game.data.name(id));
             }
         }
         if has_freq_overrides || rig.freq_overridden {
@@ -554,7 +554,7 @@ pub fn report(mut exit: MessageReader<AppExit>, st: Res<ObjectAnims>) {
     }
     let s = &st.stats;
     let groups: Vec<String> = s.by_group.iter().map(|(g, n)| format!("{g} {n}")).collect();
-    info!(
+    __nvf_fast_log_info!(
         "playgroup summary: {} asked ({}); {} started, {} overtaken in the same frame, {} loops already playing, {} played once and ended, {} for objects not drawn ({} shown when drawn), {} shown again when drawn again, {} without a sequence of that name; {} sound keys; {} for actors (actor group summary); {} resets (Reset3DState)",
         s.asked,
         if groups.is_empty() { "-".to_string() } else { groups.join(", ") },

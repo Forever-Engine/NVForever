@@ -441,7 +441,7 @@ pub fn keys(
             };
             view.consumed_key = close_key;
             if script.answer(None, "empty") {
-                info!("book menu: closed stale BookMenu without open_book");
+                __nvf_fast_log_info!("book menu: closed stale BookMenu without open_book");
             }
         }
         return;
@@ -531,7 +531,7 @@ pub fn keys(
         match view.apply(cmd) {
             Some(BookCommand::Close) => {
                 if script.answer(None, how) {
-                    info!("book menu: closed ({how}) {:?} ({})", open.title, open.book);
+                    __nvf_fast_log_info!("book menu: closed ({how}) {:?} ({})", open.title, open.book);
                 }
             }
             Some(BookCommand::Take) => {
@@ -542,7 +542,7 @@ pub fn keys(
                     };
                     match result {
                         Ok(fnv_game::game::TakeOpenBook::Taken) => {
-                            info!(
+                            __nvf_fast_log_info!(
                                 "book menu: took {:?} ({}, ref {:?}) ({how})",
                                 open.title, open.book, open.reference
                             );
@@ -550,13 +550,13 @@ pub fn keys(
                         Ok(fnv_game::game::TakeOpenBook::Vetoed) => {}
                         Ok(fnv_game::game::TakeOpenBook::Refused) => {
                             if script.answer(None, how) {
-                                info!("book menu: closed ({how}) {:?} ({})", open.title, open.book);
+                                __nvf_fast_log_info!("book menu: closed ({how}) {:?} ({})", open.title, open.book);
                             }
                         }
                         Err(e) => {
-                            warn!("book menu: take failed for {:?}: {e}", open.title);
+                            __nvf_fast_log_warn!("book menu: take failed for {:?}: {e}", open.title);
                             if script.answer(None, how) {
-                                info!("book menu: closed ({how}) {:?} ({})", open.title, open.book);
+                                __nvf_fast_log_info!("book menu: closed ({how}) {:?} ({})", open.title, open.book);
                             }
                         }
                     }
@@ -564,7 +564,7 @@ pub fn keys(
             }
             None => {
                 if view.page != before {
-                    info!(
+                    __nvf_fast_log_info!(
                         "book menu: page {}/{} {:?} ({})",
                         view.page + 1,
                         view.total_pages.max(1),
@@ -681,12 +681,12 @@ fn draw(
     }
 
     if book_changed {
-        info!(
+        __nvf_fast_log_info!(
             "book menu: opened {:?} ({}, pages={}, can_take={})",
             book.title, book.book, view.total_pages, book.can_take
         );
     } else if page_changed {
-        info!(
+        __nvf_fast_log_info!(
             "book menu: showing page {}/{} {:?} ({})",
             view.page + 1,
             view.total_pages,

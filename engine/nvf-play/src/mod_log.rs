@@ -16,7 +16,6 @@
 //! A mod is a plugin that is not one of the game's own files ([`GAME_PLUGINS`]). The
 //! lines name plugins, scripts and functions; they quote no script text.
 
-use bevy::log::{info, warn};
 use fnv_game::plugin_questions::Question;
 use fnv_game::source_compile::SourceUnit;
 use fnv_game::trace::{Event, EventKind};
@@ -218,9 +217,9 @@ pub fn start(game: &mut fnv_game::Game<'_>) -> ModLog {
     keep_questions(game);
     let data = game.data;
     let keys: Vec<(String, bool)> = data.units.iter().map(|c| (c.key(), c.raw > 0)).collect();
-    info!("mods: test aid {ENV}: how the load order's mods loaded and what their scripts met");
+    __nvf_fast_log_info!("mods: test aid {ENV}: how the load order's mods loaded and what their scripts met");
     for line in load_lines(&data.load_order, keys.iter().map(|(k, unread)| (k.as_str(), *unread)), &data.source_units) {
-        info!("mods: {line}");
+        __nvf_fast_log_info!("mods: {line}");
     }
     ModLog::default()
 }
@@ -231,13 +230,13 @@ pub fn frame(log: &mut ModLog, game: &mut fnv_game::Game<'_>, events: &[Event]) 
         let absent = q.absent();
         let line = log.question(&q);
         if absent {
-            warn!("mods: {line}");
+            __nvf_fast_log_warn!("mods: {line}");
         } else {
-            info!("mods: {line}");
+            __nvf_fast_log_info!("mods: {line}");
         }
     }
     for line in events.iter().filter_map(|e| log.event(e)) {
-        warn!("mods: {line}");
+        __nvf_fast_log_warn!("mods: {line}");
     }
 }
 
@@ -352,7 +351,7 @@ pub fn mcm_list_line(ui: &fnv_ui::Ui) -> Option<String> {
 pub fn mods_page(log: &mut ModLog, game: &mut fnv_game::Game<'_>) {
     frame(log, game, &[]);
     if let Some(line) = mcm_list_line(&game.ui_tree).filter(|l| *l != log.mcm_list) {
-        info!("mods: {line}");
+        __nvf_fast_log_info!("mods: {line}");
         log.mcm_list = line;
     }
 }
@@ -361,7 +360,7 @@ pub fn mods_page(log: &mut ModLog, game: &mut fnv_game::Game<'_>) {
 pub fn finish(log: &mut ModLog, game: &mut fnv_game::Game<'_>) {
     frame(log, game, &[]);
     for line in log.final_lines() {
-        info!("mods: {line}");
+        __nvf_fast_log_info!("mods: {line}");
     }
 }
 

@@ -721,7 +721,7 @@ fn prop_model(
     let model = match loaded {
         Ok(m) => Some(Arc::new(m)),
         Err(e) => {
-            warn!("codemod[{}]: bone prop mesh {} not loaded: {e}", prop.mod_id, prop.mesh_asset);
+            __nvf_fast_log_warn!("codemod[{}]: bone prop mesh {} not loaded: {e}", prop.mod_id, prop.mesh_asset);
             None
         }
     };

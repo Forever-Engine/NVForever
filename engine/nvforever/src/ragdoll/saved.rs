@@ -30,8 +30,8 @@ pub(super) const SAVE_HOOK: SaveHook = SaveHook {
     load: |w, v| {
         let Some(mut r) = w.get_resource_mut::<Ragdolls>() else { return };
         match serde_json::from_value::<Vec<Body>>(v.clone()) {
-            Ok(bodies) => info!("load: {} of the {} dead in the save lie where they lay", put_back(&mut r, &bodies), bodies.len()),
-            Err(e) => warn!("load: where the dead lay could not be read: {e}"),
+            Ok(bodies) => __nvf_fast_log_info!("load: {} of the {} dead in the save lie where they lay", put_back(&mut r, &bodies), bodies.len()),
+            Err(e) => __nvf_fast_log_warn!("load: where the dead lay could not be read: {e}"),
         }
     },
     // The actors by FormID (hex text): moved to the current load order, one whose plugin is

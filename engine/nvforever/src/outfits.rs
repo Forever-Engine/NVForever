@@ -362,7 +362,7 @@ fn follow_inventory(
         let new = match appearance(&world, rig.base, rig.reference, Some(&equipment)) {
             Ok(n) => n,
             Err(e) => {
-                warn!("outfit: actor {who}: cannot be dressed again ({e})");
+                __nvf_fast_log_warn!("outfit: actor {who}: cannot be dressed again ({e})");
                 (dressed.worn, dressed.weapon, dressed.weapon_mods) = (worn.clone(), weapon, mods);
                 continue;
             }
@@ -383,7 +383,7 @@ fn follow_inventory(
             }
             if let Some(w) = dressed.weapon {
                 stats.weapons_off += 1;
-                info!("outfit: actor {who}: weapon {w} no longer held: taken off the body");
+                __nvf_fast_log_info!("outfit: actor {who}: weapon {w} no longer held: taken off the body");
             }
             // A corpse is not armed; an actor drawn without clips has no holster pose.
             // Without a weapon it holds its fists.
@@ -395,9 +395,9 @@ fn follow_inventory(
                         Some(w) if st.fists == 0 => {
                             stats.weapons_on += 1;
                             let modded = if mods != 0 { format!(" (mods {mods})") } else { String::new() };
-                            info!("outfit: actor {who}: weapon {w}{modded} now held: put in its holster");
+                            __nvf_fast_log_info!("outfit: actor {who}: weapon {w}{modded} now held: put in its holster");
                         }
-                        _ => info!("outfit: actor {who}: no weapon held: its fists"),
+                        _ => __nvf_fast_log_info!("outfit: actor {who}: no weapon held: its fists"),
                     }
                 }
             }
@@ -473,7 +473,7 @@ fn follow_inventory(
         stats.armour_off += off.len();
         stats.armour_on += on.len();
         let list = |v: &[FormId]| if v.is_empty() { "nothing".to_string() } else { v.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ") };
-        info!(
+        __nvf_fast_log_info!(
             "outfit: actor {who}: armour {} taken off, {} put on; {} part(s) put on ({})",
             list(&off),
             list(&on),
@@ -489,7 +489,7 @@ fn follow_inventory(
     }
     if deferred > 0 {
         stats.deferred += deferred;
-        debug!("outfit: {deferred} actor(s) left to dress in a later frame ({REDRESS_PER_FRAME} a frame)");
+        __nvf_fast_log_debug!("outfit: {deferred} actor(s) left to dress in a later frame ({REDRESS_PER_FRAME} a frame)");
     }
     stats.replacements += replacements;
     crate::profile::outfit_replacements(replacements, replacement_ms);
@@ -551,7 +551,7 @@ fn arm_creatures(
             }
             commands.entity(entity).remove::<WeaponHold>();
             (p.layers[2], p.layers[3]) = (None, None);
-            info!("creature weapons: {:08X}: weapon {} no longer held", rig.reference, before.map_or(String::new(), |w| w.to_string()));
+            __nvf_fast_log_info!("creature weapons: {:08X}: weapon {} no longer held", rig.reference, before.map_or(String::new(), |w| w.to_string()));
         }
         let Some(w) = weapon else { continue };
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
@@ -564,11 +564,11 @@ fn arm_creatures(
                 // Its unarmed alert look gives way to the weapon's draw cycle.
                 commands.entity(entity).remove::<crate::creature_stance::CreatureStance>().insert(hold);
                 stats.creatures_armed += 1;
-                info!("creature weapons: {:08X} ({}) holds {name} {w} ({kind}): put in its holster", rig.reference, rig.skeleton);
+                __nvf_fast_log_info!("creature weapons: {:08X} ({}) holds {name} {w} ({kind}): put in its holster", rig.reference, rig.skeleton);
             }
             None => {
                 stats.creatures_no_stance += 1;
-                info!("creature weapons: {:08X} ({}) carries {name} {w} ({kind}) but its skeleton has no stance for it: it fights with its own attack", rig.reference, rig.skeleton);
+                __nvf_fast_log_info!("creature weapons: {:08X} ({}) carries {name} {w} ({kind}) but its skeleton has no stance for it: it fights with its own attack", rig.reference, rig.skeleton);
             }
         }
     }
@@ -581,7 +581,7 @@ fn pipboy_of(world: &ActorWorld, a: &Appearance) -> bool {
 
 fn report(mut exit: MessageReader<AppExit>, stats: Res<OutfitStats>) {
     if exit.read().next().is_some() {
-        info!(
+        __nvf_fast_log_info!(
             "outfit summary: {} armour pieces taken off and {} put on, {} weapons taken off and {} put on drawn actors as the rules' equipped items changed; {} parts put on; {} creatures took up a weapon, {} hold one their skeleton has no stance for",
             stats.armour_off, stats.armour_on, stats.weapons_off, stats.weapons_on, stats.parts_on, stats.creatures_armed, stats.creatures_no_stance
         );

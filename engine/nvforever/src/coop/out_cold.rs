@@ -66,7 +66,7 @@ pub(super) fn actors(time: Res<Time>, mut coop: ResMut<Coop>, sim: Option<ResMut
         if let Some(f) = coop.out_cold_heard.take() {
             state.heard = Some((f.actors, now));
         } else if state.heard.as_ref().is_some_and(|(_, t)| now - t > STALE) {
-            info!("co-op out cold: host snapshot stale: own values again");
+            __nvf_fast_log_info!("co-op out cold: host snapshot stale: own values again");
             state.heard = None;
             state.shown = None;
         }
@@ -75,7 +75,7 @@ pub(super) fn actors(time: Res<Time>, mut coop: ResMut<Coop>, sim: Option<ResMut
         let want_cold: BTreeSet<u32> = want.iter().filter(|d| d.has(flag::UNCONSCIOUS)).map(|d| d.reference).collect();
         let counts = (want_cold.len(), hidden.len());
         if state.heard.is_some() && state.shown != Some(counts) {
-            info!("co-op out cold: host has {} actors out cold, {} off the compass", counts.0, counts.1);
+            __nvf_fast_log_info!("co-op out cold: host has {} actors out cold, {} off the compass", counts.0, counts.1);
             state.shown = Some(counts);
         }
         if let Some(g) = game {

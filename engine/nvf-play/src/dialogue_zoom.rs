@@ -495,7 +495,7 @@ pub(crate) fn track(
     if let (Err(Some(why)), Some(c), Some(g)) = (&found, conv, game) {
         if zoom.told_none != Some(c.actor) {
             zoom.told_none = Some(c.actor);
-            info!("dialogue zoom: no zoom in the conversation with {}: {why}", g.data.name(c.actor));
+            __nvf_fast_log_info!("dialogue zoom: no zoom in the conversation with {}: {why}", g.data.name(c.actor));
         }
     }
     let classic_firing = vats.as_deref().is_some_and(crate::vats_mode::VatsMode::classic_firing);
@@ -562,7 +562,7 @@ pub(crate) fn track(
         let close = if control.own_third_person() { "; third person: the camera at the eye, no body" } else { "" };
         let close = if vats_target.is_some() { format!("{close}; a VATS target, framed whole") } else { close.to_string() };
         let size = tall.map_or_else(|| "a human-style actor".to_string(), |h| format!("drawn {h:.0} tall"));
-        info!(
+        __nvf_fast_log_info!(
             "dialogue zoom: in on {} ({source}): {:.0} units, vertical {:.1}° to {:.1}°, over {IN_SECONDS:.2} s; view {:.0} units tall ({size}), the point {:.2} from its top{close}",
             g.data.name(actor),
             zoom.distance,
@@ -602,9 +602,9 @@ pub(crate) fn apply(
     }
     if let Some(back) = done.back {
         zoom.told_in = false;
-        info!("dialogue zoom: out from {:.0} units: the view is back at vertical {:.1}°, over {OUT_SECONDS:.2} s", zoom.distance, back.to_degrees());
+        __nvf_fast_log_info!("dialogue zoom: out from {:.0} units: the view is back at vertical {:.1}°, over {OUT_SECONDS:.2} s", zoom.distance, back.to_degrees());
         if let Some(h) = zoom.held.take() {
-            info!(
+            __nvf_fast_log_info!(
                 "dialogue zoom: held while in: vertical {:.2}° to {:.2}° (a spread of {:.2}°), {} swings of {:.1}° or more; the point {:.0} to {:.0} units away",
                 h.fov.0.to_degrees(),
                 h.fov.1.to_degrees(),

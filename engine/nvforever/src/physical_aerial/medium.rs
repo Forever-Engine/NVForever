@@ -138,14 +138,14 @@ pub(crate) fn low_air_along_ray() -> bool {
     *ON.get_or_init(|| {
         let text = crate::dev_aids::var("NVF_PLAY_DEBUG_LOW_AIR");
         let on = parse_low_air(text.as_deref()).unwrap_or_else(|| {
-            warn!(
+            __nvf_fast_log_warn!(
                 "NVF_PLAY_DEBUG_LOW_AIR={:?}: only 0 (the old far air floor) and 1 (the default) are understood; the low air along the ray stays on",
                 text.as_deref().unwrap_or_default()
             );
             true
         });
         if !on {
-            info!("air medium: the far air floor by the end's height alone, as before the low air along the ray (NVF_PLAY_DEBUG_LOW_AIR=0)");
+            __nvf_fast_log_info!("air medium: the far air floor by the end's height alone, as before the low air along the ray (NVF_PLAY_DEBUG_LOW_AIR=0)");
         }
         on
     })

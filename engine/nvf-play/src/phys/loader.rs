@@ -148,7 +148,7 @@ impl Loader {
     }
 
     fn died(&mut self) {
-        bevy::log::error!("the physics loader thread stopped: cells load on the main thread from now on");
+        __nvf_fast_log_error!("the physics loader thread stopped: cells load on the main thread from now on");
         self.worker = None;
         self.dead = true;
         self.queue.clear();

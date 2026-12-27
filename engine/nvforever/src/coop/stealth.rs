@@ -74,7 +74,7 @@ pub(super) fn fields(
             h.0 = Some(f.actors.iter().map(|a| (a.reference, f64::from(a.chameleon))).collect());
             state.heard_at = Some(now);
             if state.shown != Some(f.actors.len()) {
-                info!("co-op stealth: host fields on {} actors", f.actors.len());
+                __nvf_fast_log_info!("co-op stealth: host fields on {} actors", f.actors.len());
                 state.shown = Some(f.actors.len());
             }
             let want: BTreeSet<(u32, u32)> = f.actors.iter().flat_map(|a| a.shaders.iter().map(move |s| (a.reference, *s))).collect();
@@ -82,7 +82,7 @@ pub(super) fn fields(
                 mirror(looks, &mut state.mirrored, &want);
             }
         } else if state.heard_at.is_some_and(|t| now - t > STALE) {
-            info!("co-op stealth: host fields stale: own values again");
+            __nvf_fast_log_info!("co-op stealth: host fields stale: own values again");
             forget(&mut state, looks, host_fields);
         }
         return;

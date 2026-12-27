@@ -216,7 +216,7 @@ fn attach(mut commands: Commands, fresh: Query<Fresh, Unseen>, mut folders: ResM
                     if let Some(c) = &c {
                         let mut shapes: Vec<String> = c.materials.iter().map(|m| m.shape.to_ascii_lowercase()).collect();
                         shapes.dedup();
-                        info!("talk clip: {path} ({}, {:.2} s): {} material tracks on {}; {} bone tracks", c.name, c.length(), c.materials.len(), if shapes.is_empty() { "none".to_string() } else { shapes.join(", ") }, c.tracks.len());
+                        __nvf_fast_log_info!("talk clip: {path} ({}, {:.2} s): {} material tracks on {}; {} bone tracks", c.name, c.length(), c.materials.len(), if shapes.is_empty() { "none".to_string() } else { shapes.join(", ") }, c.tracks.len());
                     }
                     c
                 })
@@ -246,7 +246,7 @@ fn attach_objects(mut commands: Commands, fresh: Query<(Entity, &GroupRig), Unse
         let mut shapes: Vec<String> = clip.materials.iter().map(|m| m.shape.to_ascii_lowercase()).collect();
         shapes.dedup();
         let who = script.as_ref().and_then(|s| s.rt.as_ref()).map_or_else(|| format!("{:08X}", rig.form_id), |rt| format!("{} {:08X}", rt.game.data.name(FormId(rig.form_id)), rig.form_id));
-        info!(
+        __nvf_fast_log_info!(
             "talk clip: {who} (talking activator) has {} in {} ({:.2} s): {} material tracks on {}; {} of {} bone tracks bound",
             clip.name,
             rig.source(),
@@ -273,7 +273,7 @@ fn follow(line: &mut Option<Line>, said: Option<(String, f64, f64)>, who: &str, 
     if !same {
         if let Some(l) = line.take() {
             let mean = if l.frames > 0 { l.sum / l.frames as f32 } else { 0.0 };
-            info!("talk clip: {who} line over: {} frames, level mean {mean:.2}, peak {:.2}", l.frames, l.peak);
+            __nvf_fast_log_info!("talk clip: {who} line over: {} frames, level mean {mean:.2}, peak {:.2}", l.frames, l.peak);
         }
         if let Some((path, started_at, _)) = &said {
             let lip_path = fnv_voice::lip::lip_path(path);
@@ -283,7 +283,7 @@ fn follow(line: &mut Option<Line>, said: Option<(String, f64, f64)>, who: &str, 
             if !stats.speakers.contains(&reference) {
                 stats.speakers.push(reference);
             }
-            info!(
+            __nvf_fast_log_info!(
                 "talk clip: {who} says {path}: {clip} from its .lip{}",
                 match &lip {
                     Some(l) => format!(" ({} frames)", l.frames.len()),
@@ -377,7 +377,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<TalkStats>) {
     if exit.read().next().is_none() {
         return;
     }
-    info!(
+    __nvf_fast_log_info!(
         "talk clip summary: {} lines by {} speakers with a Talking sequence, {} without a .lip; {} drawn objects with a Talking sequence",
         stats.lines,
         stats.speakers.len(),

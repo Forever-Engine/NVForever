@@ -176,7 +176,7 @@ fn collect(
         }
     }
     batch.complete = true;
-    info!("door prewarm: {dest:?} slot {slot:?}, {} mesh/material pairs", batch.submitted.len());
+    __nvf_fast_log_info!("door prewarm: {dest:?} slot {slot:?}, {} mesh/material pairs", batch.submitted.len());
     batch.submitted.clear();
 }
 
@@ -270,11 +270,11 @@ fn submit(world: &mut World) {
             };
             match result {
                 Ok(_) => count[depth as usize] += 1,
-                Err(e) => debug!("door prewarm: skipping unavailable specialization: {e}"),
+                Err(e) => __nvf_fast_log_debug!("door prewarm: skipping unavailable specialization: {e}"),
             }
         }
         if count != [0, 0] {
-            info!(
+            __nvf_fast_log_info!(
                 "door prewarm: {} material, {} depth/shadow keys requested, {} pairs pending",
                 count[0],
                 count[1],

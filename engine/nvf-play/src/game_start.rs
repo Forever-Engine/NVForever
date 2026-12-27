@@ -95,7 +95,7 @@ impl GameStart {
             s = GameStart::parse(&format!("[{SECTION}]\n{}\n", lines.replace(';', "\n")));
             from = format!("test aid {TEST_AID_ENV}");
         }
-        info!("game start: {CHARGEN_KEY}={} {INTRO_KEY}={} ({from})", s.chargen_quest, s.intro.as_deref().unwrap_or("(none)"));
+        __nvf_fast_log_info!("game start: {CHARGEN_KEY}={} {INTRO_KEY}={} ({from})", s.chargen_quest, s.intro.as_deref().unwrap_or("(none)"));
         s
     }
 
@@ -155,7 +155,7 @@ pub(crate) fn notice(mut script: Option<ResMut<crate::script::ScriptState>>, mut
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let Some(c) = corner.as_deref_mut() else { return };
     let Some(text) = rt.opening_notice.take() else { return };
-    info!("new game notice: {text}");
+    __nvf_fast_log_info!("new game notice: {text}");
     c.push(crate::script_events::Note { text, seconds: Some(8.0), ..Default::default() });
 }
 

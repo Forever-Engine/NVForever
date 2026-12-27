@@ -327,19 +327,19 @@ pub(crate) fn hurt(
                 let at = rt.game.tweaks.crippled_fall_pain;
                 if at > 0.0 && f.height >= at && crate::script::with_world(rt, &mut sim, |rt| crippled_leg(&mut rt.game)) {
                     let said = crate::script::with_world(rt, &mut sim, |rt| rt.game.combat_line(FormId::PLAYER_REF, None, "Hit"));
-                    info!("falls: the player lands on a crippled leg from {:.0} units: pain line {} (tweak)", f.height, if said.is_some() { "said" } else { "none found" });
+                    __nvf_fast_log_info!("falls: the player lands on a crippled leg from {:.0} units: pain line {} (tweak)", f.height, if said.is_some() { "said" } else { "none found" });
                 }
             }
         }
         if dmg <= 0.0 {
-            debug!("falls: {} lands from {:.0} units, no damage (from {:.0})", f.actor, f.height, rules.min);
+            __nvf_fast_log_debug!("falls: {} lands from {:.0} units, no damage (from {:.0})", f.actor, f.height, rules.min);
             continue;
         }
         if f.actor != FormId::PLAYER_REF {
             if let (Some(w), Some(play)) = (sim.world.worldspace_of(f.actor), play.as_deref()) {
                 let spared = *falls.no_npc_damage.entry(w.0).or_insert_with(|| crate::pipboy::data::read::world_flags(play.0.lo, play.0.schema, w.0) & WORLD_NO_NPC_FALL_DAMAGE != 0);
                 if spared {
-                    info!("falls: {} lands from {:.0} units: no damage, worldspace {w} does not allow NPC fall damage ({dmg:.1} spared)", f.actor, f.height);
+                    __nvf_fast_log_info!("falls: {} lands from {:.0} units: no damage, worldspace {w} does not allow NPC fall damage ({dmg:.1} spared)", f.actor, f.height);
                     continue;
                 }
             }
@@ -352,10 +352,10 @@ pub(crate) fn hurt(
             match sound {
                 Some(sound) => {
                     let at = (f.actor != FormId::PLAYER_REF).then_some(f.feet);
-                    info!("falls: {} hard landing, sound {edid}", f.actor);
+                    __nvf_fast_log_info!("falls: {} hard landing, sound {edid}", f.actor);
                     sounds.write(PlaySound { sound, at });
                 }
-                None => warn!("falls: no sound {edid} in the plugins"),
+                None => __nvf_fast_log_warn!("falls: no sound {edid} in the plugins"),
             }
         }
         let roll = falls.rng.get_or_insert_with(|| ChaCha8Rng::seed_from_u64(0xFA11_1E65)).next_u64();
@@ -363,7 +363,7 @@ pub(crate) fn hurt(
         let info = fnv_game::combat::HitInfo { location: -1, limb: Some(leg_hit(leg, dmg)), ..Default::default() };
         let r = apply_hit(script.as_deref_mut(), &mut sim, f.actor, dmg, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &[], false, None);
         match &r {
-            Some(r) => info!(
+            Some(r) => __nvf_fast_log_info!(
                 "falls: {} lands from {:.0} units: {dmg:.1} fall damage, {:.1} dealt, health {}/{:.0}{}",
                 f.actor,
                 f.height,
@@ -372,7 +372,7 @@ pub(crate) fn hurt(
                 r.max_health,
                 if r.immune { " (immune: god mode)" } else if r.died { ", dead" } else { "" }
             ),
-            None => info!("falls: {} lands from {:.0} units: {dmg:.1} fall damage (no script runtime)", f.actor, f.height),
+            None => __nvf_fast_log_info!("falls: {} lands from {:.0} units: {dmg:.1} fall damage (no script runtime)", f.actor, f.height),
         }
         // The player's tweak: a fall that kills takes the legs off [design: docs/design/tweaks.md].
         let killed = r.as_ref().is_some_and(|r| r.died);
@@ -383,12 +383,12 @@ pub(crate) fn hurt(
                         dm.checks.push(check);
                     }
                 }
-                info!("falls: {} died of the fall: its legs go (tweak)", f.actor);
+                __nvf_fast_log_info!("falls: {} died of the fall: its legs go (tweak)", f.actor);
             }
         }
         if let Some(((code, condition), crippled)) = r.and_then(|r| r.limb.map(|l| (l, r.crippled))) {
             let side = if code == fnv_game::combat::LEFT_MOBILITY { "left" } else { "right" };
-            info!("falls: {} {side} leg condition {condition:.1}{}", f.actor, if crippled { ", crippled" } else { "" });
+            __nvf_fast_log_info!("falls: {} {side} leg condition {condition:.1}{}", f.actor, if crippled { ", crippled" } else { "" });
         }
     }
 }

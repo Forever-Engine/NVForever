@@ -315,7 +315,7 @@ fn draw(
         let model = match model {
             Ok(m) => m,
             Err(e) => {
-                warn!("hud: no breath meter: {MODEL}: {e}");
+                __nvf_fast_log_warn!("hud: no breath meter: {MODEL}: {e}");
                 *read = Some(Read::Missing);
                 return;
             }
@@ -348,7 +348,7 @@ fn draw(
             spawn_pieces(p, &model, place, amber(255.0), &mut read_texture, |piece| MeterPiece(piece.node.clone(), false), |_| true);
             spawn_vector(p, amber(255.0));
         });
-        info!("hud: breath meter read: {} pieces, sequence {:.3} s", model.pieces.len(), model.length);
+        __nvf_fast_log_info!("hud: breath meter read: {} pieces, sequence {:.3} s", model.pieces.len(), model.length);
         *read = Some(Read::Model(model));
         return;
     }
@@ -370,7 +370,7 @@ fn draw(
         vis.set_if_neq(show(on && piece.1 == sharp));
     }
     if *last != Some(lit) {
-        debug!("hud: breath meter {lit} ticks lit (breath {:.1} of {:.1} s)", b.breath.left, b.rules.seconds);
+        __nvf_fast_log_debug!("hud: breath meter {lit} ticks lit (breath {:.1} of {:.1} s)", b.breath.left, b.rules.seconds);
         *last = Some(lit);
     }
 }

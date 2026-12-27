@@ -246,7 +246,7 @@ fn script_drawn_emittance(
         if let Some(copy) = state.material(&world, &mut materials, &m.0, w.0) {
             m.0 = copy;
             if logged.insert(w.0) {
-                info!("emittance: shapes drawn by scripts take source {:#010x}", w.0);
+                __nvf_fast_log_info!("emittance: shapes drawn by scripts take source {:#010x}", w.0);
             }
         }
         commands.entity(e).remove::<nvf_play::script_draw::WantsEmittance>();
@@ -303,7 +303,7 @@ fn note_weather_sources(state: &mut EmittanceState, sky: &SkyState) {
         s.noted.insert(id, (shown, bytes));
         let name = ws.get(&shown).or_else(|| ws.get(&r.best)).and_then(|w| w.edid.clone()).unwrap_or_else(|| format!("{shown:08X}"));
         let h = sky.hour.rem_euclid(24.0);
-        info!(
+        __nvf_fast_log_info!(
             "emittance: source {id:#010x} follows {name} at {:02}:{:02} (the sky's weather: {}): sunlight ({}, {}, {})",
             h as u32,
             ((h.fract() * 60.0) as u32).min(59),
@@ -395,7 +395,7 @@ pub(crate) fn update_emittance(
         }
     }
     if (state.weather_daylight_luma - weather_luma).abs() > 0.05 {
-        info!("emittance: daylight on this place's lights {:.2} -> {weather_luma:.2}", state.weather_daylight_luma);
+        __nvf_fast_log_info!("emittance: daylight on this place's lights {:.2} -> {weather_luma:.2}", state.weather_daylight_luma);
     }
     state.weather_daylight_luma = weather_luma;
 }

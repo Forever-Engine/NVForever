@@ -117,12 +117,12 @@ fn watch(time: Res<Time<Real>>, mut next: Local<f32>, mut seen: Local<HashSet<St
     *next = now + EVERY;
     let loaded = loaded();
     for l in overlay_lines(&loaded, &mut overlays) {
-        info!("{l}");
+        __nvf_fast_log_info!("{l}");
     }
     let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())) else { return };
     let new: Vec<String> = foreign(&dir, &loaded).into_iter().filter(|n| seen.insert(n.clone())).collect();
     if !new.is_empty() {
-        warn!("{}", line(&new));
+        __nvf_fast_log_warn!("{}", line(&new));
         WRITTEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }

@@ -7,7 +7,6 @@
 //! A thread that has not ended in time is left running: the process ends through
 //! `crash::exit_now` right after, which on Linux is `_exit` and does not wait for it.
 
-use bevy::log::warn;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -21,13 +20,13 @@ pub fn join_within(thread: JoinHandle<()>, limit: Duration, what: &str) -> bool 
     let until = Instant::now() + limit;
     while !thread.is_finished() {
         if Instant::now() >= until {
-            warn!("exit: {what} had not ended {} ms after it was asked to; the exit goes on without it", limit.as_millis());
+            __nvf_fast_log_warn!("exit: {what} had not ended {} ms after it was asked to; the exit goes on without it", limit.as_millis());
             return false;
         }
         std::thread::sleep(TICK);
     }
     if thread.join().is_err() {
-        warn!("exit: {what} panicked");
+        __nvf_fast_log_warn!("exit: {what} panicked");
     }
     true
 }

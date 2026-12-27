@@ -28,13 +28,13 @@ pub(super) fn blast_point(parts: &ActorParts, sim: &SimState, actor: FormId) -> 
 pub(super) fn blow_up(c: &mut Combat, parts: &ActorParts, sim: &mut SimState, rt: &mut Runtime, actor: FormId) -> bool {
     let name = sim.ref_name(Some(&rt.game), actor.0).map_or_else(|| actor.to_string(), |n| n.into_owned());
     if !rt.game.is_dead(actor) {
-        info!("turret death: {name} {actor} is alive again: not blown up");
+        __nvf_fast_log_info!("turret death: {name} {actor} is alive again: not blown up");
         return false;
     }
     // Where it is, read before its stage may disable it.
     let at = blast_point(parts, sim, actor);
     let Some(ch) = with_world(rt, sim, |rt| rt.game.blow_up(actor)) else {
-        info!("turret death: {name} {actor}: no destruction stage left to go off");
+        __nvf_fast_log_info!("turret death: {name} {actor}: no destruction stage left to go off");
         return false;
     };
     let id = |f: Option<FormId>| f.map_or_else(|| "none".to_string(), |f| f.to_string());
@@ -45,9 +45,9 @@ pub(super) fn blow_up(c: &mut Combat, parts: &ActorParts, sim: &mut SimState, rt
             c.boom.extend(ch.explosions.iter().map(|&x| QueuedBlast { id: x, at, cause: None, normal: None, source: Some(actor), emitter: None, placed: None, turn: None }));
             c.debris.extend(ch.debris.iter().filter(|&&(_, n)| n > 0).map(|&(d, n)| ObjectDebris { reference: actor, at, debris: d, count: n, outlives: true }));
         }
-        None => info!("turret death: {name} {actor}: nowhere in the world to explode"),
+        None => __nvf_fast_log_info!("turret death: {name} {actor}: nowhere in the world to explode"),
     }
-    info!("turret death: {name} {actor} blew up: {what}; {}", if ch.disabled { "removed" } else { "left standing" });
+    __nvf_fast_log_info!("turret death: {name} {actor} blew up: {what}; {}", if ch.disabled { "removed" } else { "left standing" });
     ch.disabled
 }
 

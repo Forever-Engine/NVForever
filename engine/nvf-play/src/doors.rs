@@ -93,7 +93,7 @@ impl Doors {
         let started = d.motion.set_open(open);
         if started {
             d.to_sim = Some(open);
-            info!("door 0x{id:08X} {}", if open { "opening" } else { "closing" });
+            __nvf_fast_log_info!("door 0x{id:08X} {}", if open { "opening" } else { "closing" });
         }
         started
     }
@@ -126,7 +126,7 @@ impl Doors {
                 None => d.motion = DoorMotion::new(open, d.timing.open_end, d.timing.close_end),
                 Some(seen) if seen != open => {
                     d.motion.set_open(open);
-                    info!("door 0x{id:08X} {}", if open { "opening" } else { "closing" });
+                    __nvf_fast_log_info!("door 0x{id:08X} {}", if open { "opening" } else { "closing" });
                 }
                 _ => {}
             }
@@ -170,7 +170,7 @@ impl Doors {
                 sounds.push(DoorSound { door: id, opening, key: None });
             }
             if !matches!(d.motion.phase, fnv_collide::anim::DoorPhase::Opening | fnv_collide::anim::DoorPhase::Closing) {
-                debug!("door 0x{id:08X} {:?}", d.motion.phase);
+                __nvf_fast_log_debug!("door 0x{id:08X} {:?}", d.motion.phase);
             }
         }
         sounds.sort();
@@ -231,7 +231,7 @@ fn tell_scripts(doors: Res<Doors>, script: Option<ResMut<crate::script::ScriptSt
 
 fn advance(time: Res<Time>, mut doors: ResMut<Doors>, mut out: MessageWriter<DoorSound>) {
     for s in doors.advance(time.delta_secs()) {
-        debug!("door 0x{:08X} sound {:?}", s.door, s.key);
+        __nvf_fast_log_debug!("door 0x{:08X} sound {:?}", s.door, s.key);
         out.write(s);
     }
 }

@@ -436,14 +436,14 @@ impl Plugin for PilotPlugin {
         match loaded {
             Ok(chains) if !chains.is_empty() || self.follow => {
                 for c in &chains {
-                    info!("pilot: chain {}: {} steps{}", c.name, c.actions.len(), if c.expect.is_empty() { "" } else { ", compared with a headless trace" });
+                    __nvf_fast_log_info!("pilot: chain {}: {} steps{}", c.name, c.actions.len(), if c.expect.is_empty() { "" } else { ", compared with a headless trace" });
                 }
                 if self.god {
                     nvf_play::combat::set_god_mode(true);
-                    info!("pilot: god mode on: the player takes no damage and its magazine stays full (--pilot-no-god for a run without)");
+                    __nvf_fast_log_info!("pilot: god mode on: the player takes no damage and its magazine stays full (--pilot-no-god for a run without)");
                 }
                 if self.campaign {
-                    info!("pilot: a campaign: the chains go on from the game's own state; their given states are preconditions");
+                    __nvf_fast_log_info!("pilot: a campaign: the chains go on from the game's own state; their given states are preconditions");
                 }
                 nvf_play::dialogue::set_piloted(true);
                 let mut pilot = Pilot::new(chains, self.out.clone(), self.campaign);
@@ -452,20 +452,20 @@ impl Plugin for PilotPlugin {
                 pilot.save_load = self.save_load;
                 pilot.deadline = self.minutes.map(|m| m * 60.0);
                 if self.follow {
-                    info!("pilot: a co-op follower: the player follows the host's player, through doors, and records where it falls behind (--pilot-follow)");
+                    __nvf_fast_log_info!("pilot: a co-op follower: the player follows the host's player, through doors, and records where it falls behind (--pilot-follow)");
                     pilot.chain = "follow".into();
                     pilot.follow = Some(Follow::default());
                 }
                 if let Some(from) = self.from {
-                    info!("pilot: the first chain begins at step {from} (--pilot-from)");
+                    __nvf_fast_log_info!("pilot: the first chain begins at step {from} (--pilot-from)");
                     pilot.i = from;
                 }
                 pilot.known = read_known(self.known.as_deref());
                 install(app, pilot);
                 app.add_systems(Update, story_log);
             }
-            Ok(_) => error!("pilot: no chain"),
-            Err(e) => error!("pilot: {e}"),
+            Ok(_) => __nvf_fast_log_error!("pilot: no chain"),
+            Err(e) => __nvf_fast_log_error!("pilot: {e}"),
         }
     }
 }
@@ -480,8 +480,8 @@ fn read_known(path: Option<&Path>) -> Vec<Json> {
     if let Some(path) = path {
         match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Json>(&t).map_err(|e| e.to_string())) {
             Ok(Json::Array(list)) => return list,
-            Ok(_) => error!("pilot: {}: expected a list of known differences", path.display()),
-            Err(e) => error!("pilot: {}: {e}", path.display()),
+            Ok(_) => __nvf_fast_log_error!("pilot: {}: expected a list of known differences", path.display()),
+            Err(e) => __nvf_fast_log_error!("pilot: {}: {e}", path.display()),
         }
     }
     Vec::new()
@@ -539,9 +539,9 @@ fn remap_chain(p: &mut Pilot, order: &[String]) {
             p.actions = input.actions;
             p.given = raw["given"].as_array().cloned().unwrap_or_default();
             let moved: Vec<String> = p.chain_plugins.iter().zip(&map).enumerate().filter(|(i, (_, m))| **m != u8::try_from(*i).ok()).map(|(i, (n, m))| format!("{n} {i:02X} → {}", m.map_or("not loaded".to_string(), |m| format!("{m:02X}")))).collect();
-            info!("pilot: chain {}: its FormIDs moved to this load order: {}", p.chain, moved.join(", "));
+            __nvf_fast_log_info!("pilot: chain {}: its FormIDs moved to this load order: {}", p.chain, moved.join(", "));
         }
-        Err(e) => error!("pilot: chain {}: its FormIDs moved to this load order do not read: {e}", p.chain),
+        Err(e) => __nvf_fast_log_error!("pilot: chain {}: its FormIDs moved to this load order do not read: {e}", p.chain),
     }
 }
 
@@ -1050,7 +1050,7 @@ impl Pilot {
     }
 
     fn finding(&mut self, kind: &str, text: String) {
-        warn!("pilot: finding {kind}: step {} {}: {text}", self.i, self.ops.get(self.i).map_or("", String::as_str));
+        __nvf_fast_log_warn!("pilot: finding {kind}: step {} {}: {text}", self.i, self.ops.get(self.i).map_or("", String::as_str));
         self.findings.push(json!({"kind": kind, "chain": self.chain, "step": self.i, "op": self.ops.get(self.i), "text": text}));
     }
 
@@ -1065,8 +1065,8 @@ impl Pilot {
             }.map_err(|e| e.to_string())
         })();
         match &result {
-            Ok(()) => info!("pilot: report written to {}", out.display()),
-            Err(e) => error!("pilot: report {}: {e}", out.display()),
+            Ok(()) => __nvf_fast_log_info!("pilot: report written to {}", out.display()),
+            Err(e) => __nvf_fast_log_error!("pilot: report {}: {e}", out.display()),
         }
         result
     }
@@ -1085,8 +1085,8 @@ impl Pilot {
         let op = self.ops.get(self.i).cloned().unwrap_or_default();
         let secs = self.now - self.step_from;
         match &error {
-            Some(e) => warn!("pilot: step {} {op} failed after {secs:.1} s: {e}", self.i),
-            None => info!("pilot: step {} {op} done in {secs:.1} s", self.i),
+            Some(e) => __nvf_fast_log_warn!("pilot: step {} {op} failed after {secs:.1} s: {e}", self.i),
+            None => __nvf_fast_log_info!("pilot: step {} {op} done in {secs:.1} s", self.i),
         }
         let mut s = json!({"chain": self.chain, "step": self.i, "op": op, "seconds": (secs * 10.0).round() / 10.0});
         // A read, a note or a wait that passes does not end a run of failures: a chain whose
@@ -1147,7 +1147,7 @@ impl Pilot {
 
     /// A step, or a fallback, done as the headless run does it: counted.
     fn headless(&mut self, op: &str) {
-        info!("pilot: headless: {op} (step {})", self.i);
+        __nvf_fast_log_info!("pilot: headless: {op} (step {})", self.i);
         *self.headless.entry(op.to_string()).or_default() += 1;
     }
 
@@ -1171,11 +1171,11 @@ impl Pilot {
         // A difference known not to be a bug (`--pilot-known`): kept apart, with its reason.
         let known = self.known.iter().find(|k| k["chain"].as_str() == Some(self.chain.as_str()) && k["label"].as_str() == Some(label)).and_then(|k| k["reason"].as_str()).map(str::to_string);
         if let Some(reason) = known {
-            info!("pilot: known difference at step {} ({label}): {reason}", self.i);
+            __nvf_fast_log_info!("pilot: known difference at step {} ({label}): {reason}", self.i);
             self.known_seen.push(json!({"chain": self.chain, "step": self.i, "label": label, "fields": differing, "reason": reason}));
             return false;
         }
-        warn!("pilot: divergence at step {} ({label}): {}", self.i, Json::Array(differing.clone()));
+        __nvf_fast_log_warn!("pilot: divergence at step {} ({label}): {}", self.i, Json::Array(differing.clone()));
         self.divergences.push(json!({"chain": self.chain, "step": self.i, "label": label, "fields": differing}));
         false
     }
@@ -1804,7 +1804,7 @@ fn check_ai_due(p: &mut Pilot, h: &mut Hands, chain_over: bool) {
             .flatten()
             .unwrap_or(false);
         if near {
-            info!("pilot: step {}: the AI did what step {} left to it: {} ({:.0} s later)", p.i, d.step, d.what, p.now - d.since);
+            __nvf_fast_log_info!("pilot: step {}: the AI did what step {} left to it: {} ({:.0} s later)", p.i, d.step, d.what, p.now - d.since);
         } else if chain_over || p.now - d.since > AI_DUE_SECS {
             let why = if chain_over { "the chain ended first".to_string() } else { format!("not within {AI_DUE_SECS:.0} s") };
             p.finding("ai_not_done", format!("step {} left to the AI: {}, {why}", d.step, d.what));
@@ -1946,12 +1946,12 @@ fn walk_inner(
     match update_walk_travel(w, here, moving_to, p.now, h.phys.travel_serial) {
         WalkTravel::Waiting { to, first } => {
             if first {
-                info!("pilot: step {}: a script has moved the player to {:?}: waits for the travel", p.i, to);
+                __nvf_fast_log_info!("pilot: step {}: a script has moved the player to {:?}: waits for the travel", p.i, to);
             }
             return Walked::Going;
         }
         WalkTravel::Crossed(door) => {
-            info!("pilot: step {}: scripted door {door:08X} took the player to {:?}: plans the remaining walk from there", p.i, here.space);
+            __nvf_fast_log_info!("pilot: step {}: scripted door {door:08X} took the player to {:?}: plans the remaining walk from there", p.i, here.space);
             return Walked::Going;
         }
         WalkTravel::Continue => {}
@@ -1974,7 +1974,7 @@ fn walk_inner(
             .unwrap_or_default();
         p.applier = applier;
         if !moved.is_empty() {
-            info!("pilot: step {}: the player's teammates come along the fast-travel stand-in: {}", p.i, moved.join(", "));
+            __nvf_fast_log_info!("pilot: step {}: the player's teammates come along the fast-travel stand-in: {}", p.i, moved.join(", "));
         }
     }
     // An errand the walk asked for: handed to the pilot, and a new path afterwards.
@@ -1991,7 +1991,7 @@ fn walk_inner(
                 w.seen = (p.now, feet);
                 return Walked::Going;
             }
-            Walked::No(why) => info!("pilot: step {}: the switch for door {door:08X} cannot be reached ({why})", p.i),
+            Walked::No(why) => __nvf_fast_log_info!("pilot: step {}: the switch for door {door:08X} cannot be reached ({why})", p.i),
             Walked::There | Walked::Put => {
                 let live = h.game(|g| where_is(g, switch)).flatten();
                 if live.is_some_and(|(cell, pos)| {
@@ -2000,9 +2000,9 @@ fn walk_inner(
                 }) {
                     let name = h.game(|g| g.data.name(switch)).unwrap_or_default();
                     let done = h.activate(switch);
-                    info!("pilot: step {}: the player uses {name} for door {door:08X}: {}", p.i, outcome(done.as_ref()));
+                    __nvf_fast_log_info!("pilot: step {}: the player uses {name} for door {door:08X}: {}", p.i, outcome(done.as_ref()));
                 } else {
-                    info!("pilot: step {}: the switch for door {door:08X} is still out of reach or obstructed", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: the switch for door {door:08X} is still out of reach or obstructed", p.i);
                 }
             }
         }
@@ -2021,7 +2021,7 @@ fn walk_inner(
                 }
                 Walked::No(why) => return Walked::No(why),
                 Walked::There | Walked::Put => {
-                    info!("pilot: step {}: steps across from ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0}), where no navmesh link joins the two, as a player walks it", p.i, st.from[0], st.from[1], st.from[2], st.to[0], st.to[1], st.to[2]);
+                    __nvf_fast_log_info!("pilot: step {}: steps across from ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0}), where no navmesh link joins the two, as a player walks it", p.i, st.from[0], st.from[1], st.from[2], st.to[0], st.to[1], st.to[2]);
                     st.since = Some(p.now);
                     w.step = Some(st);
                     w.seen = (p.now, feet);
@@ -2031,7 +2031,7 @@ fn walk_inner(
             Some(since) => {
                 let on_it = h.nav.and_then(|nav| nav.graph.locate(here.space, feet, 24.0).map(|t| nav.graph.area[t as usize])) == Some(st.area);
                 if on_it && hdist(feet, st.to) < 32.0 {
-                    info!("pilot: step {}: stepped across in {:.1} s, at ({:.0}, {:.0}, {:.0})", p.i, p.now - since, feet[0], feet[1], feet[2]);
+                    __nvf_fast_log_info!("pilot: step {}: stepped across in {:.1} s, at ({:.0}, {:.0}, {:.0})", p.i, p.now - since, feet[0], feet[1], feet[2]);
                     (w.follower, w.door_since, w.seen) = (None, None, (p.now, feet));
                     return Walked::Going;
                 }
@@ -2056,19 +2056,19 @@ fn walk_inner(
     }).unwrap_or(WalkDialogue::Continue);
     if dialogue == WalkDialogue::Arrived {
         if !w.told_talking {
-            info!("pilot: step {}: the walk target is talking to the player: the walk is over", p.i);
+            __nvf_fast_log_info!("pilot: step {}: the walk target is talking to the player: the walk is over", p.i);
         }
         w.told_talking = true;
         return Walked::There;
     }
     w.told_talking = false;
     if dialogue == WalkDialogue::Keep {
-        info!("pilot: step {}: a conversation began on the way: the walk ends here", p.i);
+        __nvf_fast_log_info!("pilot: step {}: a conversation began on the way: the walk ends here", p.i);
         return Walked::There;
     }
     if dialogue == WalkDialogue::Leave {
         if !w.dodge.is_some_and(|(t, _)| t < 0.0) {
-            info!("pilot: step {}: a conversation began on the way: the player goes along with it once, then leaves", p.i);
+            __nvf_fast_log_info!("pilot: step {}: a conversation began on the way: the player goes along with it once, then leaves", p.i);
             // (Said once: the marker is a dodge that is over.)
             w.dodge = Some((-1.0, 0.0));
         }
@@ -2105,7 +2105,7 @@ fn walk_inner(
             w.scene_last_speaker = Some(who);
             if w.scene_held == 0.0 {
                 let name = h.game(|g| g.data.name(who)).unwrap_or_default();
-                info!("pilot: step {}: a scene plays near the player ({name} speaking): the player stops and watches", p.i);
+                __nvf_fast_log_info!("pilot: step {}: a scene plays near the player ({name} speaking): the player stops and watches", p.i);
             }
         }
         // Keep watching between a qualifying speaker's lines.
@@ -2197,14 +2197,14 @@ fn walk_inner(
                 }) {
                     if snapped {
                         let off = hdist(on, feet).hypot(on[2] - feet[2]);
-                        info!("pilot: step {}: off the navmesh at ({:.0}, {:.0}, {:.0}): set on its nearest point, {off:.0} units off", p.i, feet[0], feet[1], feet[2]);
+                        __nvf_fast_log_info!("pilot: step {}: off the navmesh at ({:.0}, {:.0}, {:.0}): set on its nearest point, {off:.0} units off", p.i, feet[0], feet[1], feet[2]);
                         if off > 500.0 {
                             // Not clumsiness: the ground went from under the player (#2846).
                             p.finding("no_navmesh_under", format!("no usable navmesh within 512 units of ({:.0}, {:.0}, {:.0}) in {:?}: set on the nearest, {off:.0} units off", feet[0], feet[1], feet[2], here.space));
                         }
                         return Walked::Going;
                     }
-                    info!("pilot: step {}: ground placement stayed off the navmesh at ({:.0}, {:.0}, {:.0}); plans from there", p.i, landed[0], landed[1], landed[2]);
+                    __nvf_fast_log_info!("pilot: step {}: ground placement stayed off the navmesh at ({:.0}, {:.0}, {:.0}); plans from there", p.i, landed[0], landed[1], landed[2]);
                     (feet, here.pos) = (landed, landed);
                 }
             }
@@ -2215,7 +2215,7 @@ fn walk_inner(
         let found = match nav.graph.find_path(here, w.goal, &params) {
             Err(e) => match nav.graph.find_path(here, w.goal, &fnv_nav::PathParams { ledges: true, ..params.clone() }) {
                 Ok(path) => {
-                    info!("pilot: step {}: no way without the navmesh's ledges: the way takes its drops and climbs", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: no way without the navmesh's ledges: the way takes its drops and climbs", p.i);
                     Ok(path)
                 }
                 Err(_) => Err(e),
@@ -2229,7 +2229,7 @@ fn walk_inner(
         let found = match found {
             Err(fnv_nav::PathError::NoTriangle { which: "goal", .. }) => match nav.graph.nearest(w.goal.space, w.goal.pos, GOAL_SNAP) {
                 Some((_, on)) => {
-                    info!("pilot: step {}: no navmesh under the goal ({:.0}, {:.0}, {:.0}): it moves {:.0} units to the nearest point on it", p.i, w.goal.pos[0], w.goal.pos[1], w.goal.pos[2], hdist(on, w.goal.pos).hypot(on[2] - w.goal.pos[2]));
+                    __nvf_fast_log_info!("pilot: step {}: no navmesh under the goal ({:.0}, {:.0}, {:.0}): it moves {:.0} units to the nearest point on it", p.i, w.goal.pos[0], w.goal.pos[1], w.goal.pos[2], hdist(on, w.goal.pos).hypot(on[2] - w.goal.pos[2]));
                     w.goal.pos = on;
                     nav.graph.find_path(here, w.goal, &params)
                 }
@@ -2253,7 +2253,7 @@ fn walk_inner(
                 w.cut = true;
                 let leg = &path.legs[cut_at.expect("checked")];
                 let at = Place { space: leg.space, pos: tail_point(&leg.points, WALK_TAIL) };
-                info!("pilot: step {}: the way is {:.0} units: starts {WALK_TAIL:.0} units before the end of its last stretch out of doors (a stand-in for fast travel)", p.i, path.length);
+                __nvf_fast_log_info!("pilot: step {}: the way is {:.0} units: starts {WALK_TAIL:.0} units before the end of its last stretch out of doors (a stand-in for fast travel)", p.i, path.length);
                 h.put(at);
                 p.followers_due = Some(p.now);
                 w.seen = (p.now, at.pos);
@@ -2267,12 +2267,12 @@ fn walk_inner(
                 let world = h.world;
                 let gone = h.game(|g| path.legs.iter().filter_map(|l| l.door).map(|d| d.door).find(|&d| is_disabled(g, d) && !door_switch(g, world, d, &[], |_, _, _, _| true).is_some_and(|s| s.4 == WORKS_DOOR))).flatten();
                 if let Some(d) = gone {
-                    info!("pilot: step {}: door {d:08X} on the way is not in the world and nothing the player can use enables it: another way round", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: door {d:08X} on the way is not in the world and nothing the player can use enables it: another way round", p.i);
                     w.tried.push((d, "not in the world, no switch".into()));
                     return Walked::Going;
                 }
                 let legs: Vec<String> = path.legs.iter().map(|l| format!("{:?} {} pts{}", l.space, l.points.len(), l.door.map_or(String::new(), |d| format!(" door {:08X}", d.door)))).collect();
-                info!("pilot: step {}: walks {:.0} units over {} leg(s) to ({:.0}, {:.0}, {:.0}): {}", p.i, path.length, path.legs.len(), w.goal.pos[0], w.goal.pos[1], w.goal.pos[2], legs.join("; "));
+                __nvf_fast_log_info!("pilot: step {}: walks {:.0} units over {} leg(s) to ({:.0}, {:.0}, {:.0}): {}", p.i, path.length, path.legs.len(), w.goal.pos[0], w.goal.pos[1], w.goal.pos[2], legs.join("; "));
                 w.locked_way = false;
                 w.snapped = path.end();
                 p.walked_from = Some(here);
@@ -2299,20 +2299,20 @@ fn walk_inner(
                         match upto.filter(|(space, pts)| (fast_travel_to(here.space, *space) || capital_world(h, *space)) && pts.len() > 1) {
                             Some((space, pts)) => {
                                 let at = Place { space, pos: tail_point(&pts, WALK_TAIL) };
-                                info!("pilot: step {}: the way to the locked door is {:.0} units: starts {WALK_TAIL:.0} units before the door (a stand-in for fast travel)", p.i, path.length);
+                                __nvf_fast_log_info!("pilot: step {}: the way to the locked door is {:.0} units: starts {WALK_TAIL:.0} units before the door (a stand-in for fast travel)", p.i, path.length);
                                 h.put(at);
                                 p.followers_due = Some(p.now);
                                 w.seen = (p.now, at.pos);
                             }
                             // Nothing to cut that a player could fast travel to: the
                             // way is walked (`w.cut` stays set, so the next frame plans it).
-                            None => info!("pilot: step {}: the way to the locked door is {:.0} units, none of it a fast travel away: walked", p.i, path.length),
+                            None => __nvf_fast_log_info!("pilot: step {}: the way to the locked door is {:.0} units, none of it a fast travel away: walked", p.i, path.length),
                         }
                         return Walked::Going;
                     }
                     Ok(path) => {
                         if !w.locked_way {
-                            info!("pilot: step {}: the only way to ({:.0}, {:.0}, {:.0}) is through a locked door: the player goes as far as it can", p.i, w.goal.pos[0], w.goal.pos[1], w.goal.pos[2]);
+                            __nvf_fast_log_info!("pilot: step {}: the only way to ({:.0}, {:.0}, {:.0}) is through a locked door: the player goes as far as it can", p.i, w.goal.pos[0], w.goal.pos[1], w.goal.pos[2]);
                         }
                         w.locked_way = true;
                         w.snapped = path.end();
@@ -2342,7 +2342,7 @@ fn walk_inner(
                             if let (Some(mine), Some(theirs)) = (area(feet), area(w.goal.pos)) {
                                 if let Some((from, to)) = nav.graph.step_between(here.space, mine, theirs, STEP_ACROSS, STEP_RISE) {
                                     w.steps += 1;
-                                    info!("pilot: step {}: no navmesh link joins the player's part of {:?} with the goal's: steps across where they lie close, ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0})", p.i, here.space, from[0], from[1], from[2], to[0], to[1], to[2]);
+                                    __nvf_fast_log_info!("pilot: step {}: no navmesh link joins the player's part of {:?} with the goal's: steps across where they lie close, ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0})", p.i, here.space, from[0], from[1], from[2], to[0], to[1], to[2]);
                                     w.step = Some(StepAcross { from, to, area: theirs, walk: Box::new(walk_to(Place { space: here.space, pos: from }, None, 24.0, p.now, feet)), since: None });
                                     w.seen = (p.now, feet);
                                     return Walked::Going;
@@ -2399,7 +2399,7 @@ fn walk_inner(
                         };
                         if w.stay && gap && here.space == w.goal.space {
                             if !w.gapped {
-                                info!("pilot: step {}: no navmesh way to the spot to fire from ({:?}): the player {} where it stands", p.i, w.goal.space, if w.hold { "waits for its foe" } else { "fires from" });
+                                __nvf_fast_log_info!("pilot: step {}: no navmesh way to the spot to fire from ({:?}): the player {} where it stands", p.i, w.goal.space, if w.hold { "waits for its foe" } else { "fires from" });
                                 w.gapped = true;
                             }
                             if w.hold {
@@ -2409,7 +2409,7 @@ fn walk_inner(
                             return Walked::There;
                         }
                         if let Some(at) = arrive {
-                            info!("pilot: step {}: {} ({:?}): the player is put at ({:.0}, {:.0}, {:.0}) in {:?}, as the mod list's travel and a fast travel would put it", p.i, if too_far { "a way longer than the search goes" } else if gap { "no navmesh way there" } else { "no way to the Capital Wasteland side" }, w.goal.space, at.pos[0], at.pos[1], at.pos[2], at.space);
+                            __nvf_fast_log_info!("pilot: step {}: {} ({:?}): the player is put at ({:.0}, {:.0}, {:.0}) in {:?}, as the mod list's travel and a fast travel would put it", p.i, if too_far { "a way longer than the search goes" } else if gap { "no navmesh way there" } else { "no way to the Capital Wasteland side" }, w.goal.space, at.pos[0], at.pos[1], at.pos[2], at.space);
                             w.gapped |= too_far || gap;
                             if gap {
                                 p.finding("no_navmesh_way", format!("no navmesh way from ({:.0}, {:.0}, {:.0}) in {:?} to {:?}, locked doors or not: put there as a fast travel would", feet[0], feet[1], feet[2], here.space, w.goal.space));
@@ -2453,7 +2453,7 @@ fn walk_inner(
     // path is taken up again then, from wherever following it led the player.
     if let Some(door) = w.owner_door {
         if h.doors.is_open(door) == Some(true) {
-            info!("pilot: step {}: door {door:08X} is open now: the player goes through", p.i);
+            __nvf_fast_log_info!("pilot: step {}: door {door:08X} is open now: the player goes through", p.i);
             (w.owner_door, w.owner_wait, w.follower, w.door_since) = (None, None, None, None);
             return Walked::Going;
         }
@@ -2505,7 +2505,7 @@ fn walk_inner(
             if p.now - w.reported > WALK_REPORT_SECS {
                 w.reported = p.now;
                 let (leg, next, of) = w.follower.as_ref().map_or((0, 0, 0), |f| (f.leg, f.next, f.path.legs.get(f.leg).map_or(0, |l| l.points.len())));
-                info!("pilot: step {}: walking: at ({:.0}, {:.0}, {:.0}), leg {leg} point {next} of {of} at ({:.0}, {:.0}, {:.0}), {:.0} units on (movement locked {}, a menu {}, forward {:.1}, heading off by {:.2})", p.i, feet[0], feet[1], feet[2], target[0], target[1], target[2], hdist(feet, target), h.locks.movement, h.in_menu, h.intent.forward, heading_delta(h.player.heading, heading_of(dir)));
+                __nvf_fast_log_info!("pilot: step {}: walking: at ({:.0}, {:.0}, {:.0}), leg {leg} point {next} of {of} at ({:.0}, {:.0}, {:.0}), {:.0} units on (movement locked {}, a menu {}, forward {:.1}, heading off by {:.2})", p.i, feet[0], feet[1], feet[2], target[0], target[1], target[2], hdist(feet, target), h.locks.movement, h.in_menu, h.intent.forward, heading_delta(h.player.heading, heading_of(dir)));
             }
             let want = heading_of(dir);
             h.player.heading = turn_towards(h.player.heading, want, TURN_RATE * h.dt);
@@ -2574,7 +2574,7 @@ fn walk_inner(
             } else if let Some((door, own)) = door_near {
                 w.seen = (p.now, feet);
                 if own {
-                    info!("pilot: step {}: held up short of door {door:08X}'s end of the path, within reach of the door: uses it from here", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: held up short of door {door:08X}'s end of the path, within reach of the door: uses it from here", p.i);
                     if let Some(f) = w.follower.as_mut() {
                         f.next = f.path.legs[f.leg].points.len();
                     }
@@ -2582,7 +2582,7 @@ fn walk_inner(
                     w.poked.push((door, door));
                     let r = h.activate(FormId(door));
                     remember_scripted_load_door(w, door, here, p.now, h.phys.travel_serial, r.as_ref());
-                    info!("pilot: step {}: held up by load door {door:08X}, which leads where the path goes: uses it: {}", p.i, outcome(r.as_ref()));
+                    __nvf_fast_log_info!("pilot: step {}: held up by load door {door:08X}, which leads where the path goes: uses it: {}", p.i, outcome(r.as_ref()));
                 }
             } else if p.now - w.seen.0 > STUCK_SECS && w.replans >= 2 && w.skips < SKIPS {
                 // Two jumps and steps aside did not free it: moved on along its own path,
@@ -2608,7 +2608,7 @@ fn walk_inner(
                 h.intent.jump = true;
                 let ahead = door_ahead.map(|d| (d, h.game(|g| where_is(g, FormId(d))).flatten().map(|(_, at)| hdist(feet, at))));
                 let caught_on = caught_on(h, feet);
-                info!("pilot: step {}: not moving at ({:.0}, {:.0}, {:.0}): a jump, a step to the {} and a new path ({} of {REPLANS}); the leg's door {ahead:?}; ahead: {caught_on}", p.i, feet[0], feet[1], feet[2], if side > 0.0 { "right" } else { "left" }, w.replans);
+                __nvf_fast_log_info!("pilot: step {}: not moving at ({:.0}, {:.0}, {:.0}): a jump, a step to the {} and a new path ({} of {REPLANS}); the leg's door {ahead:?}; ahead: {caught_on}", p.i, feet[0], feet[1], feet[2], if side > 0.0 { "right" } else { "left" }, w.replans);
             }
         }
         Steer::OpenDoor { door, .. } => {
@@ -2625,7 +2625,7 @@ fn walk_inner(
             } else if action == InPlaceDoorAction::Activate {
                 w.door_since = Some(p.now);
                 let r = h.activate(FormId(door));
-                info!("pilot: step {}: opens door {door:08X}: {}", p.i, outcome(r.as_ref()));
+                __nvf_fast_log_info!("pilot: step {}: opens door {door:08X}: {}", p.i, outcome(r.as_ref()));
             } else if attempted && (h.locks.movement || h.locks.fighting) {
                 // A script holds the player's controls (The Pitt's Hole: the arena's script
                 // takes fighting and the Pip-Boy, `DisablePlayerControls 0 1 1 0 0 0 0`, while
@@ -2655,7 +2655,7 @@ fn walk_inner(
                 // escort another way (sweep 2 [observed]).
                 w.door_since = None;
             } else if let Some(lock) = lock_words(nav, door).filter(|_| timed_out) {
-                info!("pilot: step {}: door {door:08X} on the way is {lock} and the opening wait expired: another way round", p.i);
+                __nvf_fast_log_info!("pilot: step {}: door {door:08X} on the way is {lock} and the opening wait expired: another way round", p.i);
                 w.tried.push((door, lock));
                 (w.follower, w.door_since) = (None, None);
                 return Walked::Going;
@@ -2677,7 +2677,7 @@ fn walk_inner(
             let gone = h.game(|g| is_disabled(g, d.door)).unwrap_or(false);
             if gone && w.poked.iter().any(|(_, x)| *x == d.door) {
                 let since = *w.enable_wait.get_or_insert_with(|| {
-                    info!("pilot: step {}: door {:08X} is not in the world yet after the player used its switch: waits for it (up to {ENABLE_WAIT:.0} s)", p.i, d.door);
+                    __nvf_fast_log_info!("pilot: step {}: door {:08X} is not in the world yet after the player used its switch: waits for it (up to {ENABLE_WAIT:.0} s)", p.i, d.door);
                     p.now
                 });
                 if p.now - since < ENABLE_WAIT {
@@ -2686,7 +2686,7 @@ fn walk_inner(
                     return Walked::Going;
                 }
             } else if !gone && w.enable_wait.take().is_some() {
-                info!("pilot: step {}: door {:08X} is in the world now: the player goes through", p.i, d.door);
+                __nvf_fast_log_info!("pilot: step {}: door {:08X} is in the world now: the player goes through", p.i, d.door);
                 w.door_since = None;
             }
             if w.door_since.is_none() {
@@ -2694,7 +2694,7 @@ fn walk_inner(
                 w.door_from = feet;
                 let r = h.activate(FormId(d.door));
                 remember_scripted_load_door(w, d.door, here, p.now, h.phys.travel_serial, r.as_ref());
-                info!("pilot: step {}: goes through door {:08X}: {}", p.i, d.door, outcome(r.as_ref()));
+                __nvf_fast_log_info!("pilot: step {}: goes through door {:08X}: {}", p.i, d.door, outcome(r.as_ref()));
                 // Why a door refused, for the report: a co-op guest was turned away at Doc
                 // Mitchell's front door the host had just used (2026-12-01).
                 if matches!(r, Some(Ok(ByHand::Refused))) {
@@ -2710,11 +2710,11 @@ fn walk_inner(
                             g.coop_guest
                         )
                     });
-                    info!("pilot: step {}: door {:08X} refused: {}", p.i, d.door, why.unwrap_or_default());
+                    __nvf_fast_log_info!("pilot: step {}: door {:08X} refused: {}", p.i, d.door, why.unwrap_or_default());
                 }
             } else if hdist(feet, w.door_from) > DOOR_JUMP {
                 // Through a load door into the same space: a new path from the far side.
-                info!("pilot: step {}: door {:08X} took the player {:.0} units within its own space: a new path from there", p.i, d.door, hdist(feet, w.door_from));
+                __nvf_fast_log_info!("pilot: step {}: door {:08X} took the player {:.0} units within its own space: a new path from there", p.i, d.door, hdist(feet, w.door_from));
                 let scripted = h.game(|g| door_scripted(g, d.door)) == Some(true);
                 crossed_load_door(w, scripted, true, p.now, feet);
                 return Walked::Going;
@@ -2739,7 +2739,7 @@ fn walk_inner(
                     // grate 0x0A034A35 turns the player away, and its main gate is the way in
                     // [observed].
                     if !w.tried.iter().any(|(t, _)| *t == d.door) {
-                        info!("pilot: step {}: door {:08X} is not locked but did not take the player through in {LOCKED_SECS:.0} s: another way round", p.i, d.door);
+                        __nvf_fast_log_info!("pilot: step {}: door {:08X} is not locked but did not take the player through in {LOCKED_SECS:.0} s: another way round", p.i, d.door);
                         w.tried.push((d.door, "not locked, refused the player".into()));
                         (w.follower, w.door_since) = (None, None);
                         return Walked::Going;
@@ -2765,7 +2765,7 @@ fn walk_inner(
                     w.door_since = None;
                     return Walked::Going;
                 }
-                info!("pilot: step {}: door {:08X} is {lock} and nothing opened it in {LOCKED_SECS:.0} s after the player tried it: another way round", p.i, d.door);
+                __nvf_fast_log_info!("pilot: step {}: door {:08X} is {lock} and nothing opened it in {LOCKED_SECS:.0} s after the player tried it: another way round", p.i, d.door);
                 w.tried.push((d.door, lock));
                 (w.follower, w.door_since) = (None, None);
                 return Walked::Going;
@@ -2989,7 +2989,7 @@ fn pick_lock(p: &mut Pilot, h: &mut Hands, door: u32, stand_in: bool) -> bool {
             if short {
                 p.finding("skill_stood_in", format!("door {door:08X}'s lock ({what}): picked as a player with the skill and a bobby pin would"));
             } else {
-                info!("pilot: step {}: picks door {door:08X}'s lock ({what}): the lockpicking game stood in", p.i);
+                __nvf_fast_log_info!("pilot: step {}: picks door {door:08X}'s lock ({what}): the lockpicking game stood in", p.i);
             }
             p.headless("lockpick (the minigame stood in)");
             if h.game(|g| g.menu == Some(nvf_play::lockpick::MENU_LOCKPICK)) == Some(true) {
@@ -3132,7 +3132,7 @@ fn try_alternate_door(p: &Pilot, w: &mut Walk, h: &mut Hands, feet: [f32; 3]) ->
     let Some((door, (switch, cell, pos, away, _))) = alternative else { return false };
     if w.poked.iter().any(|(_, tried)| *tried == door) {
         w.enable_wait.get_or_insert_with(|| {
-            info!("pilot: step {}: door {door:08X} is not in the world yet after the player used its switch: waits for it (up to {ENABLE_WAIT:.0} s)", p.i);
+            __nvf_fast_log_info!("pilot: step {}: door {door:08X} is not in the world yet after the player used its switch: waits for it (up to {ENABLE_WAIT:.0} s)", p.i);
             p.now
         });
         return false;
@@ -3142,7 +3142,7 @@ fn try_alternate_door(p: &Pilot, w: &mut Walk, h: &mut Hands, feet: [f32; 3]) ->
     };
     w.poked.push((switch.0, door));
     let name = h.game(|g| g.data.name(switch)).unwrap_or_default();
-    info!("pilot: step {}: the way there is door {door:08X}, out of the world until {name} is used ({away:.0} units from the door): the player goes to it", p.i);
+    __nvf_fast_log_info!("pilot: step {}: the way there is door {door:08X}, out of the world until {name} is used ({away:.0} units from the door): the player goes to it", p.i);
     w.side = Some((switch, door, switch_walk(Place { space, pos }, switch, p.now, feet, &w.poked, w.target, &w.switch_ancestors)));
     true
 }
@@ -3387,7 +3387,7 @@ fn try_beside(p: &Pilot, poked: &mut Vec<(u32, u32)>, side: &mut Option<(FormId,
         poked.push((terminal.0, door));
         let space = cell.and_then(|c| crate::nav::space_of_cell(h.world, c.0)).unwrap_or(space_of(h.location));
         let name = h.game(|g| g.data.name(terminal)).unwrap_or_default();
-        info!("pilot: step {}: door {door:08X} stays locked: the terminal {name} has an entry for it: the player goes to it", p.i);
+        __nvf_fast_log_info!("pilot: step {}: door {door:08X} stays locked: the terminal {name} has an entry for it: the player goes to it", p.i);
         *errands = Some((Errand::Terminal { reference: terminal, base: menu, item, door }, Place { space, pos }));
         return true;
     };
@@ -3397,12 +3397,12 @@ fn try_beside(p: &Pilot, poked: &mut Vec<(u32, u32)>, side: &mut Option<(FormId,
     poked.push((r.0, door));
     let name = h.game(|g| g.data.name(r)).unwrap_or_default();
     if here != space || !switch_in_reach(h, r, pos) {
-        info!("pilot: step {}: door {door:08X} stays locked: the player goes to {name} ({what}, {away:.0} units from the door)", p.i);
+        __nvf_fast_log_info!("pilot: step {}: door {door:08X} stays locked: the player goes to {name} ({what}, {away:.0} units from the door)", p.i);
         *side = Some((r, door, switch_walk(Place { space, pos }, r, p.now, feet, poked, target, switch_ancestors)));
         return true;
     }
     let done = h.activate(r);
-    info!("pilot: step {}: door {door:08X} stays locked: the player uses {name} ({what}, {away:.0} units from the door): {}", p.i, outcome(done.as_ref()));
+    __nvf_fast_log_info!("pilot: step {}: door {door:08X} stays locked: the player uses {name} ({what}, {away:.0} units from the door): {}", p.i, outcome(done.as_ref()));
     true
 }
 
@@ -3655,7 +3655,7 @@ fn fetch_key(p: &mut Pilot, poked: &mut Vec<(u32, u32)>, errand: &mut Option<(Er
     match found {
         Some((from, cell, pos, lying)) => {
             let space = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
-            info!("pilot: step {}: door {door:08X} wants {name} ({key:08X}): the player goes for it", p.i);
+            __nvf_fast_log_info!("pilot: step {}: door {door:08X} wants {name} ({key:08X}): the player goes for it", p.i);
             *errand = Some((Errand::Take { from, item: FormId(key), collection: false, lying }, Place { space, pos }));
             true
         }
@@ -3717,7 +3717,7 @@ fn owner_opens(p: &mut Pilot, since: &mut Option<f64>, h: &mut Hands, door: u32)
         return None;
     };
     if since.is_none() {
-        info!("pilot: step {}: door {door:08X} is locked, and its owner {name} ({:08X}) is near: the player waits for it to open the door (up to {OWNER_WAIT:.0} s)", p.i, who.0);
+        __nvf_fast_log_info!("pilot: step {}: door {door:08X} is locked, and its owner {name} ({:08X}) is near: the player waits for it to open the door (up to {OWNER_WAIT:.0} s)", p.i, who.0);
         *since = Some(p.now);
     } else if p.now - since.unwrap_or(p.now) > OWNER_WAIT {
         p.finding("owner_did_not_open", format!("door {door:08X}'s owner {name} ({:08X}) did not open it in {OWNER_WAIT:.0} s", who.0));
@@ -3809,7 +3809,7 @@ fn silence_the_rest(p: &mut Pilot, h: &mut Hands) {
             break;
         }
         let done = h.activate(next);
-        info!("pilot: step {}: the speaker {next} counts the player in too: switched off where it is: {}", p.i, outcome(done.as_ref()));
+        __nvf_fast_log_info!("pilot: step {}: the speaker {next} counts the player in too: switched off where it is: {}", p.i, outcome(done.as_ref()));
         p.errands.retain(|e| !matches!(e, Errand::Silence(s) if *s == next));
         if h.game(|g| g.ref_var_named(next, "binradius") == Some(1.0)) == Some(true) {
             break;
@@ -3976,7 +3976,7 @@ fn arm(p: &mut Pilot, h: &mut Hands) {
             let w = &mut h.sim.world;
             let r = w.add_item(FormId::PLAYER_REF, ammo, 500).and_then(|_| w.add_item(FormId::PLAYER_REF, weapon, 1)).and_then(|_| w.equip(FormId::PLAYER_REF, weapon));
             match r {
-                Ok(_) => info!("pilot: the player is given {PILOT_WEAPON} and 500 {PILOT_AMMO} to fight with"),
+                Ok(_) => __nvf_fast_log_info!("pilot: the player is given {PILOT_WEAPON} and 500 {PILOT_AMMO} to fight with"),
                 Err(e) => p.finding("fight", format!("could not arm the player with {PILOT_WEAPON}: {e}")),
             }
         }
@@ -4013,10 +4013,10 @@ fn keep_weapon(p: &mut Pilot, h: &mut Hands, fighting_for: f64) -> Option<f32> {
         match r {
             Ok(_) => {
                 p.armed |= name == PILOT_WEAPON;
-                info!("pilot: step {}: the player now fights with {name} ({escalation_for:.0} s into weapon escalation)", p.i);
+                __nvf_fast_log_info!("pilot: step {}: the player now fights with {name} ({escalation_for:.0} s into weapon escalation)", p.i);
             }
             Err(e) => {
-                warn!("pilot: step {}: could not give the player {name}: {e}", p.i);
+                __nvf_fast_log_warn!("pilot: step {}: could not give the player {name}: {e}", p.i);
                 return None;
             }
         }
@@ -4168,7 +4168,7 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
             if melee.is_none() && !f.afar && in_range(h, LONG_SHOT, LONG_SHOT) {
                 f.afar = true;
                 p.take_back_unreachable();
-                info!("pilot: step {}: no way on foot to {name} ({why}): a clear line of fire, shot from where the player stands", p.i);
+                __nvf_fast_log_info!("pilot: step {}: no way on foot to {name} ({why}): a clear line of fire, shot from where the player stands", p.i);
                 return None;
             }
             return Some(why);
@@ -4201,7 +4201,7 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
                 if p.now - since > NO_SHOT_SECS && w.radius > FIGHT_NEAREST {
                     w.radius = (w.radius * 0.66).max(FIGHT_NEAREST);
                     (f.blocked, f.shooting, w.follower) = (None, None, None);
-                    info!("pilot: step {}: no clear shot at {name} for {NO_SHOT_SECS} s: the player goes nearer (within {:.0} units)", p.i, w.radius);
+                    __nvf_fast_log_info!("pilot: step {}: no clear shot at {name} for {NO_SHOT_SECS} s: the player goes nearer (within {:.0} units)", p.i, w.radius);
                 }
                 return None;
             }
@@ -4219,7 +4219,7 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
                 let side = if (p.now as i64) % 2 == 0 { 1.0 } else { -1.0 };
                 h.intent.right = side;
                 if f.in_the_way != Some(who) {
-                    info!("pilot: step {}: {who:08X} stands between the player and {name}: no shot, a step aside", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: {who:08X} stands between the player and {name}: no shot, a step aside", p.i);
                     f.in_the_way = Some(who);
                 }
                 return None;
@@ -4237,7 +4237,7 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
                 f.near = true;
                 f.shooting = None;
                 w.radius = FIGHT_NEAR;
-                info!("pilot: step {}: {name} still lives after {FIGHT_CLOSER_SECS:.0} s of shooting: the player goes closer (its shots did not hurt it)", p.i);
+                __nvf_fast_log_info!("pilot: step {}: {name} still lives after {FIGHT_CLOSER_SECS:.0} s of shooting: the player goes closer (its shots did not hurt it)", p.i);
             }
         }
     }
@@ -5119,7 +5119,7 @@ fn leave_talk(p: &mut Pilot, h: &mut Hands, mode: TalkExit) -> bool {
             p.went_along = Some(serial);
             let text = h.game(|g| g.dialogue_choices().get(i).map(|c| g.choice_text(c).to_string())).flatten().unwrap_or_default();
             h.game(|g| g.choose(i).ok());
-            info!("pilot: step {}: goes along with what stands in the way: picks {text:?}", p.i);
+            __nvf_fast_log_info!("pilot: step {}: goes along with what stands in the way: picks {text:?}", p.i);
             return false;
         }
     }
@@ -5142,7 +5142,7 @@ fn leave_talk(p: &mut Pilot, h: &mut Hands, mode: TalkExit) -> bool {
     match way {
         Way::Goodbye(i) => {
             let r = h.game(|g| g.choose(i).map(|_| ()));
-            info!("pilot: step {}: leaves the conversation by its Goodbye choice{}", p.i, match r {
+            __nvf_fast_log_info!("pilot: step {}: leaves the conversation by its Goodbye choice{}", p.i, match r {
                 Some(Err(e)) => format!(": {e}"),
                 _ => String::new(),
             });
@@ -5151,12 +5151,12 @@ fn leave_talk(p: &mut Pilot, h: &mut Hands, mode: TalkExit) -> bool {
         Way::Ending(i) => {
             let text = h.game(|g| g.dialogue_choices().get(i).map(|c| g.choice_text(c).to_string())).flatten().unwrap_or_default();
             h.game(|g| g.choose(i).ok());
-            info!("pilot: step {}: no Goodbye: leaves by {text:?}, a line that ends the conversation", p.i);
+            __nvf_fast_log_info!("pilot: step {}: no Goodbye: leaves by {text:?}, a line that ends the conversation", p.i);
             p.stuck_talk = None;
         }
         Way::Close => {
             h.game(|g| g.end_dialogue());
-            info!("pilot: step {}: closes the conversation without choosing a response", p.i);
+            __nvf_fast_log_info!("pilot: step {}: closes the conversation without choosing a response", p.i);
         }
         Way::NotYet => {}
         Way::None if p.talk_picks < TALK_PICKS => {
@@ -5167,7 +5167,7 @@ fn leave_talk(p: &mut Pilot, h: &mut Hands, mode: TalkExit) -> bool {
             let i = h.game(|g| g.dialogue_choices().iter().position(|c| !c.darkened).unwrap_or(0)).unwrap_or(0);
             let text = h.game(|g| g.dialogue_choices().get(i).map(|c| g.choice_text(c).to_string())).flatten().unwrap_or_default();
             h.game(|g| g.choose(i).ok());
-            info!("pilot: step {}: no Goodbye yet: picks {text:?} to go on ({} of {TALK_PICKS})", p.i, p.talk_picks);
+            __nvf_fast_log_info!("pilot: step {}: no Goodbye yet: picks {text:?} to go on ({} of {TALK_PICKS})", p.i, p.talk_picks);
         }
         Way::None => {
             let since = *p.stuck_talk.get_or_insert(p.now);
@@ -5201,13 +5201,13 @@ fn approach(p: &mut Pilot, h: &mut Hands, name: &str, what: &str) -> Result<Opti
                 // across a bar (Francine at the Atomic Wrangler, Garrett at the Talent Pool).
                 if let Some(next) = across_point(p, h, target) {
                     p.take_back_unreachable();
-                    info!("pilot: step {}: {name} cannot be walked up to ({why}): the player tries ({:.0}, {:.0}, {:.0}) beside it, {} of {ACROSS_TRIES}", p.i, next.pos[0], next.pos[1], next.pos[2], p.across.map_or(0, |a| a.1));
+                    __nvf_fast_log_info!("pilot: step {}: {name} cannot be walked up to ({why}): the player tries ({:.0}, {:.0}, {:.0}) beside it, {} of {ACROSS_TRIES}", p.i, next.pos[0], next.pos[1], next.pos[2], p.across.map_or(0, |a| a.1));
                     phase = Phase::Walk(walk_to(next, None, 24.0, p.now, h.feet()));
                     p.phase = phase;
                     return Ok(None);
                 }
                 if tries < AWAIT_TRIES {
-                    info!("pilot: step {}: {name} cannot be walked to now: the player waits for it to come ({why})", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: {name} cannot be walked to now: the player waits for it to come ({why})", p.i);
                     phase = Phase::Await { target, until: p.now + AWAIT_SECS, why, tries: tries + 1 };
                     Ok(None)
                 } else {
@@ -5232,7 +5232,7 @@ fn approach(p: &mut Pilot, h: &mut Hands, name: &str, what: &str) -> Result<Opti
                 })
                 .unwrap_or((false, false));
             if talking {
-                info!("pilot: step {}: {name} came and is talking to the player", p.i);
+                __nvf_fast_log_info!("pilot: step {}: {name} came and is talking to the player", p.i);
                 return Ok(Some(target));
             }
             if near && p.now > until - AWAIT_SECS + 3.0 {
@@ -5535,7 +5535,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             if matches!(p.phase, Phase::Begin) {
                 let with_it = h.game(|g| runner::resolve(g, to).is_ok_and(|r| g.dialogue.as_ref().is_some_and(|c| dialogue_at(c) == r)));
                 if with_it == Some(true) {
-                    info!("pilot: step {}: {to} is talking to the player: no walk", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: {to} is talking to the player: no walk", p.i);
                     return Some(None);
                 }
             }
@@ -5605,7 +5605,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             if let (Some(a), Some(actor)) = (npc, actor.as_deref()) {
                 if !matches!(event.as_deref(), None | Some("enter" | "leave")) {
                     let what = format!("{actor} entering {trigger}");
-                    info!("pilot: step {}: left to the AI: {what}", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: left to the AI: {what}", p.i);
                     if let Some(at) = h.game(|g| runner::resolve(g, trigger).ok()).flatten().filter(|&at| !p.ai_due.iter().any(|d| d.actor == a && d.at == at)) {
                         p.ai_due.push(AiDue { step: p.i, actor: a, at, within: AI_DUE_NEAR, what, since: p.now });
                     }
@@ -5684,7 +5684,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 // never began [observed]). Walked on, a few times.
                 Some(None) if p.part != 1 && !inside && r.is_some_and(|r| h.script.rt.as_ref().is_some_and(|rt| rt.triggers.shapes_of(r).is_some())) && p.trigger_rewalks < TRIGGER_REWALKS => {
                     p.trigger_rewalks += 1;
-                    info!("pilot: step {}: the walk ended outside {trigger}: walks on ({} of {TRIGGER_REWALKS})", p.i, p.trigger_rewalks);
+                    __nvf_fast_log_info!("pilot: step {}: the walk ended outside {trigger}: walks on ({} of {TRIGGER_REWALKS})", p.i, p.trigger_rewalks);
                     p.part = 0;
                     p.phase = Phase::Begin;
                     None
@@ -5701,7 +5701,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                     });
                     match near {
                         Some(at) => {
-                            info!("pilot: step {}: the trigger's middle cannot be reached ({why}): the player goes to its nearest point from here, ({:.0}, {:.0}, {:.0})", p.i, at[0], at[1], at[2]);
+                            __nvf_fast_log_info!("pilot: step {}: the trigger's middle cannot be reached ({why}): the player goes to its nearest point from here, ({:.0}, {:.0}, {:.0})", p.i, at[0], at[1], at[2]);
                             // In the trigger's own space: from out of doors toward a trigger
                             // in an interior (Honest Hearts' slide room) the interior's
                             // point was put in the worldspace [observed].
@@ -5734,7 +5734,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             if p.part == 0 && matches!(p.phase, Phase::Begin) {
                 let with_it = h.game(|g| runner::resolve(g, actor).is_ok_and(|r| g.dialogue.as_ref().is_some_and(|c| dialogue_at(c) == r)));
                 if with_it == Some(true) {
-                    info!("pilot: step {}: {actor} is already talking to the player", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: {actor} is already talking to the player", p.i);
                     p.part = 2;
                 }
             }
@@ -5746,7 +5746,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             // back (Wasteland Survival Guide, 21 soft locks [observed]).
             if p.part == 0 && h.locks.movement && p.now - p.step_from < TALK_HELD_SECS && h.game(|g| g.dialogue.is_none()) == Some(true) {
                 if !matches!(p.phase, Phase::Wait { .. }) {
-                    info!("pilot: step {}: a script holds the player's movement: waits before talking to {actor}", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: a script holds the player's movement: waits before talking to {actor}", p.i);
                 }
                 p.phase = Phase::Wait { until: p.now + 0.5 };
                 return None;
@@ -5780,7 +5780,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                         if let Some(Err(e)) = &started {
                             if e == "woken" && p.woke < 3 {
                                 p.woke += 1;
-                                info!("pilot: step {}: {actor} was asleep and is woken: the player talks to it again", p.i);
+                                __nvf_fast_log_info!("pilot: step {}: {actor} was asleep and is woken: the player talks to it again", p.i);
                                 (p.part, p.phase) = (0, Phase::Wait { until: p.now + 1.5 });
                                 return None;
                             }
@@ -5811,7 +5811,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 let done = h.activate(r);
                 match done {
                     Some(Ok(by)) => {
-                        info!("pilot: step {}: activates {target}: {}", p.i, by_hand(&by));
+                        __nvf_fast_log_info!("pilot: step {}: activates {target}: {}", p.i, by_hand(&by));
                         Some(None)
                     }
                     Some(Err(e)) => Some(Some(e)),
@@ -5929,7 +5929,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                     match h.game(|g| stash_weight(g, below)).flatten() {
                         Some((chest, away, moved, now)) if now < below => {
                             let name = h.game(|g| g.data.name(chest)).unwrap_or_default();
-                            info!("pilot: step {}: {e}; {moved} stack(s) put into {name} {chest:08X} ({away:.0} units away), {now:.0} lb carried; reopens topic {parent} for this choice", p.i, chest = chest.0);
+                            __nvf_fast_log_info!("pilot: step {}: {e}; {moved} stack(s) put into {name} {chest:08X} ({away:.0} units away), {now:.0} lb carried; reopens topic {parent} for this choice", p.i, chest = chest.0);
                             p.headless("stash (a line's carry-weight limit)");
                             p.retalk = Some(StashRetry { actor, through, parent, opening, reopening: true, followed: Vec::new() });
                             None
@@ -5951,7 +5951,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             let limit = (*max_frames as f64 / 60.0).clamp(10.0, CALL_UNTIL_CAP);
             match h.game(|g| runner::call_value(g, line)) {
                 Some(Ok(v)) if v != 0.0 => {
-                    info!("pilot: step {}: {line:?} is {v} after {:.1} s ({label})", p.i, p.now - p.step_from);
+                    __nvf_fast_log_info!("pilot: step {}: {line:?} is {v} after {:.1} s ({label})", p.i, p.now - p.step_from);
                     Some(None)
                 }
                 Some(Err(e)) => Some(Some(e)),
@@ -5996,7 +5996,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 let r = h.game(|g| runner::apply_now(g, &mut applier, &Action::SaveLoad { label: None }));
                 p.applier = applier;
                 match r {
-                    Some(Ok(_)) => info!("pilot: step {}: the game's state saved and loaded before the milestone is read", p.i),
+                    Some(Ok(_)) => __nvf_fast_log_info!("pilot: step {}: the game's state saved and loaded before the milestone is read", p.i),
                     Some(Err(e)) => p.finding("save_load", format!("the save and load before the milestone failed: {e}")),
                     None => {}
                 }
@@ -6036,7 +6036,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             let name = target.clone().or_else(|| actor.clone()).expect("checked");
             match h.game(|g| runner::resolve(g, &name).map(|r| g.is_dead(r))) {
                 Some(Ok(true)) => {
-                    info!("pilot: step {}: {name} is dead ({killer}'s fight, {:.0} s)", p.i, p.now - p.step_from);
+                    __nvf_fast_log_info!("pilot: step {}: {name} is dead ({killer}'s fight, {:.0} s)", p.i, p.now - p.step_from);
                     Some(None)
                 }
                 Some(Ok(false)) if p.now - p.step_from < AI_KILL_SECS => None,
@@ -6068,7 +6068,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             let status = h.game(|g| runner::resolve(g, info).ok().map(|wanted| say_info_status(g, wanted, p.mark, p.completed_mark))).flatten();
             match status {
                 Some(SayInfoStatus::Complete) => {
-                    info!("pilot: step {}: {speaker} has said {info} ({:.1} s into the step)", p.i, p.now - p.step_from);
+                    __nvf_fast_log_info!("pilot: step {}: {speaker} has said {info} ({:.1} s into the step)", p.i, p.now - p.step_from);
                     p.phase = Phase::Begin;
                     return Some(None);
                 }
@@ -6149,16 +6149,16 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 }).flatten();
                 match result {
                     Some(SayInfoTalk::Toward(text, away)) => {
-                        info!("pilot: step {}: picks {text:?} for the line {info} ({})", p.i, if away == 0 { "its own choice".to_string() } else { format!("{away} pick(s) from its topic") });
+                        __nvf_fast_log_info!("pilot: step {}: picks {text:?} for the line {info} ({})", p.i, if away == 0 { "its own choice".to_string() } else { format!("{away} pick(s) from its topic") });
                         return None;
                     }
                     Some(SayInfoTalk::Explore(topic, text)) => {
                         p.explored.1.push(topic);
-                        info!("pilot: step {}: no known way to the line {info}: tries {text:?} ({} of {TALK_PICKS})", p.i, p.explored.1.len());
+                        __nvf_fast_log_info!("pilot: step {}: no known way to the line {info}: tries {text:?} ({} of {TALK_PICKS})", p.i, p.explored.1.len());
                         return None;
                     }
                     Some(SayInfoTalk::Closed) => {
-                        info!("pilot: step {}: no topic left for the line {info}: leaves the conversation and waits for the speaker", p.i);
+                        __nvf_fast_log_info!("pilot: step {}: no topic left for the line {info}: leaves the conversation and waits for the speaker", p.i);
                         return None;
                     }
                     None => {}
@@ -6232,7 +6232,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                     Some(Ok(ByHand::Talk(Some(serial)))) => Some(SayInfoConversation::Opened(*serial)),
                     _ => None,
                 };
-                info!("pilot: step {}: {speaker} stands silent: the player talks to it for the line {info}: {}", p.i, outcome(r.as_ref()));
+                __nvf_fast_log_info!("pilot: step {}: {speaker} stands silent: the player talks to it for the line {info}: {}", p.i, outcome(r.as_ref()));
             }
             p.phase = phase;
             None
@@ -6247,7 +6247,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
         Action::Call { line, label } if p.campaign && line.to_ascii_lowercase().contains(".moveto") && !line.to_ascii_lowercase().starts_with("player") && !label.as_deref().is_some_and(|l| l.starts_with("script:")) => {
             let mut words = line.split_whitespace();
             let (Some(who), Some(marker)) = (words.next().and_then(|w| w.split('.').next()).map(str::to_string), words.next().map(str::to_string)) else {
-                info!("pilot: step {}: left to the AI: {line}", p.i);
+                __nvf_fast_log_info!("pilot: step {}: left to the AI: {line}", p.i);
                 return Some(None);
             };
             // (A bare hex FormID in a console line has no 0x.)
@@ -6275,7 +6275,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                     talking || r.and_then(|r| where_is(g, r)).zip(where_is(g, FormId::PLAYER_REF)).is_some_and(|((ca, a), (cp, b))| same_space(world, ca, cp) && hdist(a, b) < ARRIVED)
                 }) == Some(true);
                 if near {
-                    info!("pilot: step {}: {who} is with the player", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: {who} is with the player", p.i);
                     return Some(None);
                 }
                 if p.now - p.step_from < 60.0 {
@@ -6289,22 +6289,22 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 return Some(r.and_then(|r| r.err()));
             }
             let Some(Some((_actor, place, actor_at))) = places else {
-                info!("pilot: step {}: left to the AI: {line} (the actor or the place is not known)", p.i);
+                __nvf_fast_log_info!("pilot: step {}: left to the AI: {line} (the actor or the place is not known)", p.i);
                 return Some(None);
             };
             if actor_at.is_some_and(|at| hdist(at, place.pos) <= ARRIVED) {
-                info!("pilot: step {}: {who} is at {marker} after {} hour(s) of waiting", p.i, p.waited);
+                __nvf_fast_log_info!("pilot: step {}: {who} is at {marker} after {} hour(s) of waiting", p.i, p.waited);
                 return Some(None);
             }
             if matches!(p.phase, Phase::Begin) {
-                info!("pilot: step {}: {who} is to come to {marker}: the player goes there and waits", p.i);
+                __nvf_fast_log_info!("pilot: step {}: {who} is to come to {marker}: the player goes there and waits", p.i);
                 p.phase = new_walk(place, None, NEAR_TARGET, p.now, h.feet());
             }
             // There first; then an hour at a time.
             if p.part == 0 {
                 match walk_phase(p, h) {
                     None => return None,
-                    Some(Some(why)) => info!("pilot: step {}: {marker} is not reached ({why}): the player waits where it is", p.i),
+                    Some(Some(why)) => __nvf_fast_log_info!("pilot: step {}: {marker} is not reached ({why}): the player waits where it is", p.i),
                     Some(None) => {}
                 }
                 p.part = 1;
@@ -6358,13 +6358,13 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 p.part = 1;
             }
             if p.claim_collection(it, have) == 0 {
-                info!("pilot: step {}: the player carries {have} {item}", p.i);
+                __nvf_fast_log_info!("pilot: step {}: the player carries {have} {item}", p.i);
                 return Some(None);
             }
             match found {
                 Some((from, cell, pos, lying)) if p.part == 1 => {
                     let space = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
-                    info!("pilot: step {}: {item} is to be found: the player goes for it", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: {item} is to be found: the player goes for it", p.i);
                     p.errand = Some((Errand::Take { from, item: it, collection: true, lying }, walk_to(Place { space, pos }, None, NEAR_TARGET, p.now, feet), p.now, 0));
                     p.part = 2;
                     None
@@ -6397,11 +6397,11 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
         // The player's own stance: its control, not the script's flag.
         Action::PlayerSneak { sneaking } => {
             h.control.sneak = *sneaking;
-            info!("pilot: step {}: the player {}", p.i, if *sneaking { "sneaks" } else { "stands up" });
+            __nvf_fast_log_info!("pilot: step {}: the player {}", p.i, if *sneaking { "sneaks" } else { "stands up" });
             Some(None)
         }
         Action::SayFirst { .. } | Action::SayToDone { .. } if p.campaign => {
-            info!("pilot: step {}: left to the game: a line the headless run says for an actor", p.i);
+            __nvf_fast_log_info!("pilot: step {}: left to the game: a line the headless run says for an actor", p.i);
             Some(None)
         }
         Action::WaitMenu { menu, max_frames, label, .. } => {
@@ -6441,7 +6441,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                     return None;
                 }
                 if let Some(choice) = h.hud.and_then(|hud| answer_unwaited_box(h.script, hud)) {
-                    info!("pilot: step {}: message box left by {:?} (exit button)", p.i, choice);
+                    __nvf_fast_log_info!("pilot: step {}: message box left by {:?} (exit button)", p.i, choice);
                     p.part += 1;
                     return None;
                 }
@@ -6449,7 +6449,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             }
             if p.part == 0 {
                 let done = h.script.answer(None, "the quest pilot's Done");
-                info!("pilot: step {}: menu {menu:?} left by its Done ({})", p.i, if done { "answered" } else { "not taken" });
+                __nvf_fast_log_info!("pilot: step {}: menu {menu:?} left by its Done ({})", p.i, if done { "answered" } else { "not taken" });
                 if done {
                     p.part = WAITING_DONE;
                     return None;
@@ -6514,7 +6514,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
         // end never came (Take It Back, 2026-11-18).
         Action::Package { actor, package, event } => {
             let Some(wait_for) = PackageWait::parse(event).filter(|_| p.campaign) else {
-                info!("pilot: step {}: left to the AI: {actor}'s package {package} ({event})", p.i);
+                __nvf_fast_log_info!("pilot: step {}: left to the AI: {actor}'s package {package} ({event})", p.i);
                 return Some(None);
             };
             let (r, place) = match h.place_of(actor) {
@@ -6528,7 +6528,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             let (current, goal_met) = h.game(|g| g.extra.get(&r).map(|e| (e.current_package, e.package_goal_met))).flatten().unwrap_or_default();
             let history = p.pkg_history.get(&r).map_or(&[][..], Vec::as_slice);
             if wait_for.completed(wanted, current, goal_met, history) {
-                info!("pilot: step {}: {actor}'s {package} reached {event} {:.0} s into the step", p.i, p.now - p.step_from);
+                __nvf_fast_log_info!("pilot: step {}: {actor}'s {package} reached {event} {:.0} s into the step", p.i, p.now - p.step_from);
                 (h.intent.forward, h.intent.right) = (0.0, 0.0);
                 return Some(None);
             }
@@ -6538,7 +6538,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 if history.last() != Some(&wanted) {
                     history.push(wanted);
                 }
-                info!("pilot: step {}: {actor} is on {package}: the player goes along until {event}", p.i);
+                __nvf_fast_log_info!("pilot: step {}: {actor} is on {package}: the player goes along until {event}", p.i);
             }
             if p.now - p.step_from > PACKAGE_FOLLOW_SECS {
                 p.finding("package_not_ended", format!("{actor}'s {package} did not reach {event} in {PACKAGE_FOLLOW_SECS:.0} s with the player alongside: applies the headless package event"));
@@ -6568,7 +6568,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             // her in Raven Rock beside it (the same run, step 34, 13 minutes waited).
             let over = p.scene_left.is_some() && p.part == 0 && current != Some(wanted);
             if (p.scene_left == Some(place.space) && here != place.space) || over {
-                info!("pilot: step {}: a script moved the player away from {actor}: its {package} is left to the AI", p.i);
+                __nvf_fast_log_info!("pilot: step {}: a script moved the player away from {actor}: its {package} is left to the AI", p.i);
                 p.headless("package (a script moved the player away)");
                 (h.intent.forward, h.intent.right) = (0.0, 0.0);
                 p.phase = Phase::Begin;
@@ -6589,7 +6589,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             None
         }
         Action::PatrolPoint { actor, point } => {
-            info!("pilot: step {}: left to the AI: {actor} reaching {point}", p.i);
+            __nvf_fast_log_info!("pilot: step {}: left to the AI: {actor} reaching {point}", p.i);
             if let Some((a, at)) = h.game(|g| runner::resolve(g, actor).ok().zip(runner::resolve(g, point).ok())).flatten() {
                 p.ai_due.push(AiDue { step: p.i, actor: a, at, within: AI_DUE_NEAR, what: format!("{actor} reaching {point}"), since: p.now });
             }
@@ -6597,7 +6597,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
         }
         Action::DialoguePackage { actor, .. } => {
             if p.part == 0 {
-                info!("pilot: step {}: left to the AI: {actor}'s dialogue package", p.i);
+                __nvf_fast_log_info!("pilot: step {}: left to the AI: {actor}'s dialogue package", p.i);
                 p.part = 1;
                 p.step_lines = h.game(|g| g.softlock_seen.lines_begun).unwrap_or(0);
             }
@@ -6618,11 +6618,11 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             let said = who.is_some_and(|w| h.game(|g| g.speech.iter().any(|s| s.speaker == w && s.target == Some(FormId::PLAYER_REF) && g.softlock_seen.lines_since(mark).any(|l| l == s.info))) == Some(true));
             match open {
                 Some(o) if who.is_none_or(|w| w == o) => {
-                    info!("pilot: step {}: {actor} opened the conversation after {:.1} s", p.i, p.now - p.step_from);
+                    __nvf_fast_log_info!("pilot: step {}: {actor} opened the conversation after {:.1} s", p.i, p.now - p.step_from);
                     Some(None)
                 }
                 None if said => {
-                    info!("pilot: step {}: {actor} says its line to the player after {:.1} s: no conversation to answer", p.i, p.now - p.step_from);
+                    __nvf_fast_log_info!("pilot: step {}: {actor} says its line to the player after {:.1} s: no conversation to answer", p.i, p.now - p.step_from);
                     Some(None)
                 }
                 _ if p.now - p.step_from > DIALOGUE_PACKAGE_SECS => {
@@ -6650,7 +6650,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             // and after).
             let hurts = matches!(&a, Action::DamageAv { of, .. } if of.as_deref().is_none_or(|o| o.eq_ignore_ascii_case("player")));
             if hurts && nvf_play::combat::god_mode() {
-                info!("pilot: step {}: god mode lifted for the chain's damage to the player", p.i);
+                __nvf_fast_log_info!("pilot: step {}: god mode lifted for the chain's damage to the player", p.i);
             }
             let mut applier = std::mem::take(&mut p.applier);
             let r = h.game(|g| {
@@ -6796,14 +6796,14 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
     if let Errand::Silence(speaker) = errand {
         if p.now - began > SILENCE_SECS {
             let done = h.activate(speaker);
-            info!("pilot: step {}: the speaker {speaker} is not reached in {SILENCE_SECS:.0} s: switched off where it is (a stand-in for a shot at it): {}", p.i, outcome(done.as_ref()));
+            __nvf_fast_log_info!("pilot: step {}: the speaker {speaker} is not reached in {SILENCE_SECS:.0} s: switched off where it is (a stand-in for a shot at it): {}", p.i, outcome(done.as_ref()));
             p.headless("silence (a speaker out of reach)");
             silence_the_rest(p, h);
             return true;
         }
     }
     if p.now - began > ERRAND_SECS {
-        info!("pilot: step {}: errand given up after {ERRAND_SECS:.0} s: {errand:?}", p.i);
+        __nvf_fast_log_info!("pilot: step {}: errand given up after {ERRAND_SECS:.0} s: {errand:?}", p.i);
         if h.terminal.0.is_some() {
             h.terminal_input.write(TerminalInput::Exit);
         }
@@ -6816,12 +6816,12 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
                 return false;
             }
             Walked::No(why) => {
-                info!("pilot: step {}: errand not reached ({why}): {errand:?}", p.i);
+                __nvf_fast_log_info!("pilot: step {}: errand not reached ({why}): {errand:?}", p.i);
                 // A speaker with no way to it is switched off where it is, as one past
                 // its time ([`SILENCE_SECS`]).
                 if let Errand::Silence(speaker) = errand {
                     let done = h.activate(speaker);
-                    info!("pilot: step {}: switches off the speaker {speaker} where it is (a stand-in for a shot at it): {}", p.i, outcome(done.as_ref()));
+                    __nvf_fast_log_info!("pilot: step {}: switches off the speaker {speaker} where it is (a stand-in for a shot at it): {}", p.i, outcome(done.as_ref()));
                     p.headless("silence (a speaker out of reach)");
                 }
                 return true;
@@ -6831,13 +6831,13 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
     }
     match &errand {
         Errand::Away(speaker) => {
-            info!("pilot: step {}: out of the range of speaker {speaker}", p.i);
+            __nvf_fast_log_info!("pilot: step {}: out of the range of speaker {speaker}", p.i);
             true
         }
         Errand::Silence(speaker) => {
             let speaker = *speaker;
             let done = h.activate(speaker);
-            info!("pilot: step {}: switches off the beeping speaker {speaker}: {}", p.i, outcome(done.as_ref()));
+            __nvf_fast_log_info!("pilot: step {}: switches off the beeping speaker {speaker}: {}", p.i, outcome(done.as_ref()));
             true
         }
         Errand::Search(body) => {
@@ -6852,7 +6852,7 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
             let taken = taken.unwrap_or_default();
             if !taken.is_empty() {
                 let name = h.game(|g| g.data.name(body)).unwrap_or_default();
-                info!("pilot: step {}: searches the body of {name} and takes {}", p.i, taken.join(", "));
+                __nvf_fast_log_info!("pilot: step {}: searches the body of {name} and takes {}", p.i, taken.join(", "));
             }
             true
         }
@@ -6873,10 +6873,10 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
             }
             if lying {
                 let done = h.activate(from);
-                info!("pilot: step {}: picks up {name} where it lies: {}", p.i, outcome(done.as_ref()));
+                __nvf_fast_log_info!("pilot: step {}: picks up {name} where it lies: {}", p.i, outcome(done.as_ref()));
             } else {
                 let holder = h.game(|g| g.data.name(from)).unwrap_or_default();
-                info!("pilot: step {}: takes {name} from {holder}: {}", p.i, if moved > 0 { "taken" } else { "not there any more" });
+                __nvf_fast_log_info!("pilot: step {}: takes {name} from {holder}: {}", p.i, if moved > 0 { "taken" } else { "not there any more" });
             }
             true
         }
@@ -6890,7 +6890,7 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
             match (stage, screen_of(h.terminal, reference)) {
                 (1, Screen::None) | (1, Screen::Other) => {
                     let done = h.activate(reference);
-                    info!("pilot: step {}: uses the terminal that works door {door:08X}: {}", p.i, outcome(done.as_ref()));
+                    __nvf_fast_log_info!("pilot: step {}: uses the terminal that works door {door:08X}: {}", p.i, outcome(done.as_ref()));
                     stage = 2;
                 }
                 (_, Screen::Hacking) => h.terminal_input.write(TerminalInput::Aid(AidPick::Right)).into_unit(),
@@ -6905,12 +6905,12 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
                         Some(row) => {
                             h.terminal_input.write(TerminalInput::Aid(AidPick::Item(row)));
                             if shown == base {
-                                info!("pilot: step {}: takes the entry that works door {door:08X}", p.i);
+                                __nvf_fast_log_info!("pilot: step {}: takes the entry that works door {door:08X}", p.i);
                                 stage = 3;
                             }
                         }
                         None => {
-                            info!("pilot: step {}: the entry that works door {door:08X} is not listed on the terminal now", p.i);
+                            __nvf_fast_log_info!("pilot: step {}: the entry that works door {door:08X} is not listed on the terminal now", p.i);
                             h.terminal_input.write(TerminalInput::Exit);
                             return true;
                         }
@@ -6976,7 +6976,7 @@ fn terminal_step(p: &mut Pilot, h: &mut Hands, target: &str, item: usize, menu: 
             Ok(None) => return None,
             Ok(Some(r)) => {
                 let done = h.activate(r);
-                info!("pilot: step {}: activates the terminal {target}: {}", p.i, outcome(done.as_ref()));
+                __nvf_fast_log_info!("pilot: step {}: activates the terminal {target}: {}", p.i, outcome(done.as_ref()));
                 p.terminal_at = p.now;
                 (p.part, p.phase) = (1, Phase::Wait { until: p.now + TERMINAL_SECS });
                 return None;
@@ -7007,7 +7007,7 @@ fn terminal_step(p: &mut Pilot, h: &mut Hands, target: &str, item: usize, menu: 
         // message box up at that moment had the game drop the request).
         Screen::None if p.now - p.terminal_at > 3.0 && h.game(|g| g.menu.is_none() && g.dialogue.is_none()) == Some(true) => {
             let done = h.activate(reference);
-            info!("pilot: step {}: no screen yet: activates {target} again: {}", p.i, outcome(done.as_ref()));
+            __nvf_fast_log_info!("pilot: step {}: no screen yet: activates {target} again: {}", p.i, outcome(done.as_ref()));
             p.terminal_at = p.now;
             None
         }
@@ -7024,7 +7024,7 @@ fn terminal_step(p: &mut Pilot, h: &mut Hands, target: &str, item: usize, menu: 
             if timed_out {
                 return Some(Some(format!("{target} was still on its hacking page after {TERMINAL_SECS:.0} s")));
             }
-            info!("pilot: step {}: {target} is locked: the player enters the password (a stand-in for the word game)", p.i);
+            __nvf_fast_log_info!("pilot: step {}: {target} is locked: the player enters the password (a stand-in for the word game)", p.i);
             send(p, h, TerminalInput::Aid(AidPick::Right));
             None
         }
@@ -7047,7 +7047,7 @@ fn terminal_step(p: &mut Pilot, h: &mut Hands, target: &str, item: usize, menu: 
                 return match listed.iter().position(|i| *i == item) {
                     Some(row) => {
                         let text = h.game(|g| fnv_game::terminal::item(g, shown, item).map(|it| it.text)).flatten().unwrap_or_default();
-                        info!("pilot: step {}: takes entry {item} of {target}: {text:?}", p.i);
+                        __nvf_fast_log_info!("pilot: step {}: takes entry {item} of {target}: {text:?}", p.i);
                         send(p, h, TerminalInput::Aid(AidPick::Item(row)));
                         (p.part, p.phase) = (2, Phase::Wait { until: p.now + TERMINAL_INPUT_SECS });
                         None
@@ -7062,7 +7062,7 @@ fn terminal_step(p: &mut Pilot, h: &mut Hands, target: &str, item: usize, menu: 
             let opener = h.game(|g| listed.iter().position(|i| fnv_game::terminal::item(g, shown, *i).is_some_and(|it| it.submenu == Some(wanted)))).flatten();
             match opener {
                 Some(row) => {
-                    info!("pilot: step {}: {target}: into the sub menu the step names (row {row})", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: {target}: into the sub menu the step names (row {row})", p.i);
                     send(p, h, TerminalInput::Aid(AidPick::Item(row)));
                     None
                 }
@@ -7113,7 +7113,7 @@ fn fight(p: &mut Pilot, h: &mut Hands, name: &str, a: &Action) -> Option<Option<
         return Some(Some(format!("{name} is disabled: not in the world for the player to fight")));
     }
     if h.game(|g| g.is_dead(target)) == Some(true) {
-        info!("pilot: step {}: {name} is dead after {:.1} s of the fight", p.i, p.now - p.step_from);
+        __nvf_fast_log_info!("pilot: step {}: {name} is dead after {:.1} s of the fight", p.i, p.now - p.step_from);
         h.control.trigger = false;
         search_later(p, h, target);
         return Some(None);
@@ -7443,7 +7443,7 @@ fn watch_stall(p: &mut Pilot, h: &mut Hands) -> bool {
         "no progress in {STALL_SECS:.0} s on step {} ({op}): the player at ({:.0}, {:.0}, {:.0}) in {:?}, {phase}; movement locked {}, fighting locked {}, menu {menu:?}, a conversation {talk}, an errand {}",
         p.i, feet[0], feet[1], feet[2], space_of(h.location), h.locks.movement, h.locks.fighting, p.errand.is_some()
     );
-    warn!("pilot: stalled: {why}");
+    __nvf_fast_log_warn!("pilot: stalled: {why}");
     p.finding("stalled", why);
     h.control.trigger = false;
     (h.intent.forward, h.intent.right) = (0.0, 0.0);
@@ -7525,14 +7525,14 @@ fn shoot_object(p: &mut Pilot, h: &mut Hands, name: &str, weapon: &str, a: &Acti
         let Some(Ok(id)) = h.game(|g| runner::resolve(g, weapon)) else { return Some(Some(format!("no weapon {weapon}"))) };
         let w = &mut h.sim.world;
         if w.item_count(FormId::PLAYER_REF, id).unwrap_or(0) == 0 {
-            info!("pilot: step {}: the player does not carry {weapon}: the hit is set off as the headless run does", p.i);
+            __nvf_fast_log_info!("pilot: step {}: the player does not carry {weapon}: the hit is set off as the headless run does", p.i);
             return headless(p, h, "hit (the player does not carry the weapon)");
         }
         let held = w.inventory_mut(FormId::PLAYER_REF).is_ok_and(|inv| inv.equipped().into_iter().any(|i| i == id));
         if !held {
             match w.equip(FormId::PLAYER_REF, id) {
-                Ok(_) => info!("pilot: step {}: the player takes {weapon} in hand to fire at {name}", p.i),
-                Err(e) => warn!("pilot: step {}: could not take {weapon} in hand: {e}", p.i),
+                Ok(_) => __nvf_fast_log_info!("pilot: step {}: the player takes {weapon} in hand to fire at {name}", p.i),
+                Err(e) => __nvf_fast_log_warn!("pilot: step {}: could not take {weapon} in hand: {e}", p.i),
             }
         }
         // The pilot's own weapon goes back in hand at the next fight (`keep_weapon`).
@@ -7546,7 +7546,7 @@ fn shoot_object(p: &mut Pilot, h: &mut Hands, name: &str, weapon: &str, a: &Acti
     let hits = h.object_hits.and_then(|m| m.get(&s.target.0)).copied().unwrap_or(0);
     if hits > s.from {
         h.control.trigger = false;
-        info!("pilot: step {}: a shot with {weapon} hit {name} after {:.1} s", p.i, p.now - p.step_from);
+        __nvf_fast_log_info!("pilot: step {}: a shot with {weapon} hit {name} after {:.1} s", p.i, p.now - p.step_from);
         return Some(None);
     }
     if s.firing.is_some_and(|t| p.now - t > SHOOT_OBJECT_SECS) {
@@ -7570,7 +7570,7 @@ fn shoot_object(p: &mut Pilot, h: &mut Hands, name: &str, weapon: &str, a: &Acti
         let (dx, dy) = if away > 1.0 { ((feet[0] - pos[0]) / away, (feet[1] - pos[1]) / away) } else { (-h.player.heading.sin(), -h.player.heading.cos()) };
         let back = SHOOT_OBJECT_NEAR + 100.0;
         let to = Place { space: space_of(h.location), pos: [pos[0] + dx * back, pos[1] + dy * back, feet[2]] };
-        info!("pilot: step {}: {away:.0} units from {name}: steps back to fire at it", p.i);
+        __nvf_fast_log_info!("pilot: step {}: {away:.0} units from {name}: steps back to fire at it", p.i);
         w = walk_to(to, None, 60.0, p.now, feet);
         w.stay = true;
         s.backing = true;
@@ -7585,7 +7585,7 @@ fn shoot_object(p: &mut Pilot, h: &mut Hands, name: &str, weapon: &str, a: &Acti
         let turn = f32::from(s.spots.div_ceil(2)) * std::f32::consts::FRAC_PI_4 * if s.spots % 2 == 1 { 1.0 } else { -1.0 };
         let a = from + turn;
         let to = Place { space: space_of(h.location), pos: [pos[0] + a.cos() * SHOOT_SPOT_AWAY, pos[1] + a.sin() * SHOOT_SPOT_AWAY, feet[2]] };
-        info!("pilot: step {}: no clear line to {name} from here: tries spot {} of {SHOOT_SPOTS} ({:.0}, {:.0})", p.i, s.spots, to.pos[0], to.pos[1]);
+        __nvf_fast_log_info!("pilot: step {}: no clear line to {name} from here: tries spot {} of {SHOOT_SPOTS} ({:.0}, {:.0})", p.i, s.spots, to.pos[0], to.pos[1]);
         w = walk_to(to, None, 60.0, p.now, feet);
         w.stay = true;
         s.to_spot = true;
@@ -7624,7 +7624,7 @@ fn shoot_object(p: &mut Pilot, h: &mut Hands, name: &str, weapon: &str, a: &Acti
     let cross: Option<Crosshair> = h.control.crosshair;
     (h.player.heading, h.player.pitch) = Crosshair::aim_at(cross.as_ref(), eye, aim);
     let since = *s.firing.get_or_insert_with(|| {
-        info!("pilot: step {}: fires {weapon} at {name} from {:.0} units (aimed at ({:.0}, {:.0}, {:.0}))", p.i, hdist(eye, pos), aim[0], aim[1], aim[2]);
+        __nvf_fast_log_info!("pilot: step {}: fires {weapon} at {name} from {:.0} units (aimed at ({:.0}, {:.0}, {:.0}))", p.i, hdist(eye, pos), aim[0], aim[1], aim[2]);
         p.now
     });
     // Let the aim settle and wait for combat to see the weapon selected for this shot.
@@ -7886,7 +7886,7 @@ fn close_engine_menus(real: Res<Time<Real>>, mut pilot: ResMut<Pilot>, active: R
     if now - t > BOX_SECS * 2.0 {
         input.write(nvf_play::menu::MenuInput(nvf_play::menu::model::Command::Close));
         let p = &mut *pilot;
-        info!("pilot: step {}: closes a menu of the engine's own (inventory or container) that no step works", p.i);
+        __nvf_fast_log_info!("pilot: step {}: closes a menu of the engine's own (inventory or container) that no step works", p.i);
         p.engine_menu_since = Some(now);
     }
 }
@@ -7899,7 +7899,7 @@ fn out_of_time(real: Res<Time<Real>>, pilot: Res<Pilot>, mut exit: MessageWriter
         return;
     }
     *told = true;
-    info!("pilot: {:.0} minutes of real time are up (--pilot-minutes): the run ends at step {}", real.elapsed_secs_f64() / 60.0, pilot.i);
+    __nvf_fast_log_info!("pilot: {:.0} minutes of real time are up (--pilot-minutes): the run ends at step {}", real.elapsed_secs_f64() / 60.0, pilot.i);
     exit.write(AppExit::Success);
 }
 
@@ -7915,7 +7915,7 @@ fn report_on_exit(mut exits: MessageReader<AppExit>, mut pilot: ResMut<Pilot>, w
     let (i, total) = (p.i, p.actions.len());
     if let Some(f) = p.follow.as_ref().filter(|f| f.ever) {
         // A follower's run ends with its lobby or its time: nothing was left unplayed.
-        info!("pilot: follower done (the game exited): {} findings in {:.0} s", p.findings.len(), f.total_secs);
+        __nvf_fast_log_info!("pilot: follower done (the game exited): {} findings in {:.0} s", p.findings.len(), f.total_secs);
     } else {
         p.finding("run_ended", format!("the game exited at step {i} of {total} of chain {} (the time limit, or a script's ExitGame): the steps after it were not played", p.chain));
     }
@@ -7935,7 +7935,7 @@ fn held(real: Res<Time<Real>>, mut pilot: ResMut<Pilot>, watch: Option<Res<nvf_p
     p.finding("pilot_held", format!("the pilot could not act for {HELD_SECS:.0} s of real time (the game's state: {:?}): the run ends here", state.map(|s| *s.get())));
     let softlocks = watch.map_or(0, |w| w.found);
     let _ = p.write_report(softlocks);
-    info!("pilot: done (held): {} chain(s), {} steps, {} divergences, {} findings, {softlocks} soft locks in {:.0} s", p.chains_done, p.steps.len(), p.divergences.len(), p.findings.len(), p.now);
+    __nvf_fast_log_info!("pilot: done (held): {} chain(s), {} steps, {} divergences, {} findings, {softlocks} soft locks in {:.0} s", p.chains_done, p.steps.len(), p.divergences.len(), p.findings.len(), p.now);
     exit.write(AppExit::Success);
 }
 
@@ -8518,14 +8518,14 @@ fn drive(
         // Hardcore chain played a normal game (round 13 [observed]).
         if p.chain_raw["hardcore"].as_bool() == Some(true) {
             h.game(|g| g.set_hardcore(true));
-            info!("pilot: chain {}: Hardcore mode on", p.chain);
+            __nvf_fast_log_info!("pilot: chain {}: Hardcore mode on", p.chain);
         }
         // In a campaign a line said in an earlier chain is said (ghost-town-gunfight opens
         // with the line intro ends on): the count is taken once, at the first chain.
         if !p.campaign || p.chains_done == 0 {
             (p.mark, p.completed_mark) = h.game(|g| (g.softlock_seen.lines_begun, g.softlock_seen.lines_completed)).unwrap_or_default();
         }
-        info!("pilot: chain {}: {} given entries applied, {} checked, {} errors", p.chain, given.len(), checked.len(), errors.len());
+        __nvf_fast_log_info!("pilot: chain {}: {} given entries applied, {} checked, {} errors", p.chain, given.len(), checked.len(), errors.len());
         for e in errors {
             p.finding("given", e.to_string());
         }
@@ -8550,8 +8550,8 @@ fn drive(
         let choice = answer_unwaited_box(h.script, &hud);
         let answered = choice.is_some();
         match choice {
-            Some(Some(b)) => info!("pilot: step {}: an unattended message box has several buttons: picks button {b}", p.i),
-            Some(None) => info!("pilot: step {}: closes a message box no step waits for", p.i),
+            Some(Some(b)) => __nvf_fast_log_info!("pilot: step {}: an unattended message box has several buttons: picks button {b}", p.i),
+            Some(None) => __nvf_fast_log_info!("pilot: step {}: closes a message box no step waits for", p.i),
             None => {}
         }
         p.box_picked = answered;
@@ -8574,9 +8574,9 @@ fn drive(
             if m == fnv_game::game::menus::LEVEL_UP && up > BOX_SECS {
                 let mut told = String::new();
                 let done = nvf_play::chargen::finish(h.script, h.sim, m, "the pilot's Done", |g| told = level_up(g));
-                info!("pilot: step {}: level-up menu answered ({}): {told}", p.i, if done { "done" } else { "not open" });
+                __nvf_fast_log_info!("pilot: step {}: level-up menu answered ({}): {told}", p.i, if done { "done" } else { "not open" });
                 if done && finish_intense_training(h.script, h.sim, upcoming) {
-                    info!("pilot: step {}: confirms the bonus SPECIAL page", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: confirms the bonus SPECIAL page", p.i);
                 }
                 p.menu_since = None;
             } else if up > MENU_SECS {
@@ -8622,14 +8622,14 @@ fn drive(
             let now = p.now;
             p.away_from.retain(|(_, t)| now - *t < AWAY_AGAIN_SECS);
             if !p.away_from.iter().any(|(s, _)| *s == speaker) {
-                info!("pilot: step {}: the collar beeps near speaker {speaker}, which no player can switch off: the player walks out of its range", p.i);
+                __nvf_fast_log_info!("pilot: step {}: the collar beeps near speaker {speaker}, which no player can switch off: the player walks out of its range", p.i);
                 p.away_from.push((speaker, now));
                 p.errands.push_front(Errand::Away(speaker));
                 p.defend = None;
             }
         } else if let Some(speaker) = beeping {
             if !p.errands.iter().any(|e| matches!(e, Errand::Silence(s) if *s == speaker)) {
-                info!("pilot: step {}: the collar beeps near speaker {speaker}: switched off before the step goes on", p.i);
+                __nvf_fast_log_info!("pilot: step {}: the collar beeps near speaker {speaker}: switched off before the step goes on", p.i);
                 p.errands.push_front(Errand::Silence(speaker));
                 p.defend = None;
             }
@@ -8668,7 +8668,7 @@ fn drive(
             if let Some((who, cell, pos)) = h.game(|g| threat(g, friend, feet, &given_up)).flatten() {
                 let space = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
                 arm(p, &mut h);
-                info!("pilot: step {}: {who} attacks {}: fought before the step goes on", p.i, if friend.is_some() { "the player or the actor it is with" } else { "the player" });
+                __nvf_fast_log_info!("pilot: step {}: {who} attacks {}: fought before the step goes on", p.i, if friend.is_some() { "the player or the actor it is with" } else { "the player" });
                 p.defend = Some((Fight { target: who, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false }, walk_to(Place { space, pos }, Some(who), FIGHT_RANGE, p.now, feet)));
                 p.defend_from = p.now;
             }
@@ -8678,7 +8678,7 @@ fn drive(
             let dead = h.game(|g| g.is_dead(who)) == Some(true);
             // One that turns to run is let go, as a player lets a fleeing man go.
             if !dead && h.game(|g| fleeing(g, who)) == Some(true) {
-                info!("pilot: step {}: the attacker {who} runs away: let go", p.i);
+                __nvf_fast_log_info!("pilot: step {}: the attacker {who} runs away: let go", p.i);
                 h.control.trigger = false;
                 p.given_up.push(who);
                 return;
@@ -8686,7 +8686,7 @@ fn drive(
             if dead || p.now - p.defend_from > DEFEND_SECS {
                 h.control.trigger = false;
                 if dead {
-                    info!("pilot: step {}: the attacker {who} is dead after {:.1} s", p.i, p.now - p.defend_from);
+                    __nvf_fast_log_info!("pilot: step {}: the attacker {who} is dead after {:.1} s", p.i, p.now - p.defend_from);
                     search_later(p, &mut h, who);
                 } else {
                     p.finding("fight_not_won", format!("the attacker {who} still lives after {DEFEND_SECS:.0} s of shooting at it: left alone from now on, the step goes on"));
@@ -8707,7 +8707,7 @@ fn drive(
                 // [observed]).
                 let through_door = w.locked_way || w.cut || w.follower.as_ref().is_some_and(|fl| fl.path.legs.len() > 1);
                 if through_door && !f.afar {
-                    info!("pilot: step {}: the way to the attacker {who} goes through a door: left alone, the step goes on", p.i);
+                    __nvf_fast_log_info!("pilot: step {}: the way to the attacker {who} goes through a door: left alone, the step goes on", p.i);
                     p.given_up.push(who);
                     h.control.trigger = false;
                     return;
@@ -8763,7 +8763,7 @@ fn drive(
     };
     if terminal.0.is_some() && (other_terminal || !matches!(p.actions.get(p.i), Some(Action::Terminal { .. }))) {
         if p.now - p.terminal_at >= TERMINAL_INPUT_SECS {
-            info!("pilot: step {}: leaves the terminal", p.i);
+            __nvf_fast_log_info!("pilot: step {}: leaves the terminal", p.i);
             h.terminal_input.write(nvf_play::terminal::TerminalInput::Exit);
             p.terminal_at = p.now;
         }
@@ -8775,11 +8775,11 @@ fn drive(
         if follow_host(p, &mut h, host, &foes, *state.get() == PlayState::Dialogue) {
             p.done = true;
             let softlocks = watch.map_or(0, |w| w.found);
-            info!("pilot: follower done: {} findings in {:.0} s", p.findings.len(), p.now);
+            __nvf_fast_log_info!("pilot: follower done: {} findings in {:.0} s", p.findings.len(), p.now);
             if let Some(out) = &p.out {
                 match serde_json::to_string_pretty(&p.report(softlocks)).map_err(|e| e.to_string()).and_then(|t| std::fs::write(out, t).map_err(|e| e.to_string())) {
-                    Ok(()) => info!("pilot: report written to {}", out.display()),
-                    Err(e) => error!("pilot: report {}: {e}", out.display()),
+                    Ok(()) => __nvf_fast_log_info!("pilot: report written to {}", out.display()),
+                    Err(e) => __nvf_fast_log_error!("pilot: report {}: {e}", out.display()),
                 }
             }
             exit.write(AppExit::Success);
@@ -8793,7 +8793,7 @@ fn drive(
         if let Some(c) = coop.as_deref().filter(|c| c.is_host()) {
             if c.guest_count() > 0 && p.guest_at.is_none() {
                 p.guest_at = Some(p.now);
-                info!("pilot: a guest is in: the first step waits {HOST_GUEST_SYNC_SECS:.0} s while it syncs");
+                __nvf_fast_log_info!("pilot: a guest is in: the first step waits {HOST_GUEST_SYNC_SECS:.0} s while it syncs");
             }
             let ready = p.guest_at.is_some_and(|at| p.now - at >= HOST_GUEST_SYNC_SECS);
             if !ready && p.now < HOST_GUEST_WAIT_SECS {
@@ -8834,7 +8834,7 @@ fn drive(
             return;
         }
         let name = format!("pilot-after-{}", p.chain);
-        info!("pilot: chain {} over: saving {name}", p.chain);
+        __nvf_fast_log_info!("pilot: chain {} over: saving {name}", p.chain);
         save.write(nvf_play::save::SaveRequest { name, kind: fnv_save::SaveKind::Manual });
         (p.saved, p.resume_at) = (true, p.now + SAVE_SECS);
         return;
@@ -8845,15 +8845,15 @@ fn drive(
     p.saved = false;
     check_ai_due(p, &mut h, true);
     p.chains_done += 1;
-    info!("pilot: chain {} over at {:.0} s: {} divergences and {} findings so far", p.chain, p.now, p.divergences.len(), p.findings.len());
+    __nvf_fast_log_info!("pilot: chain {} over at {:.0} s: {} divergences and {} findings so far", p.chain, p.now, p.divergences.len(), p.findings.len());
     if p.next_chain() {
         return;
     }
     p.done = true;
     let softlocks = watch.map_or(0, |w| w.found);
     let failed = p.steps.iter().filter(|s| s.get("error").is_some()).count();
-    info!("pilot: done: {} chain(s), {} steps ({failed} failed), {} divergences, {} findings, {softlocks} soft locks in {:.0} s", p.chains_done, p.steps.len(), p.divergences.len(), p.findings.len(), p.now);
-    info!("pilot: done the headless way: {}", if p.headless.is_empty() { "nothing".to_string() } else { p.headless.iter().map(|(op, n)| format!("{op} x{n}")).collect::<Vec<_>>().join(", ") });
+    __nvf_fast_log_info!("pilot: done: {} chain(s), {} steps ({failed} failed), {} divergences, {} findings, {softlocks} soft locks in {:.0} s", p.chains_done, p.steps.len(), p.divergences.len(), p.findings.len(), p.now);
+    __nvf_fast_log_info!("pilot: done the headless way: {}", if p.headless.is_empty() { "nothing".to_string() } else { p.headless.iter().map(|(op, n)| format!("{op} x{n}")).collect::<Vec<_>>().join(", ") });
     let reported = p.write_report(softlocks);
     if !p.batch || reported.is_err() {
         exit.write(if p.batch { AppExit::error() } else { AppExit::Success });
@@ -8961,7 +8961,7 @@ fn follow_frame(p: &mut Pilot, f: &mut Follow, h: &mut Hands, host: Option<(nvf_
     let now = p.now;
     let Some((place, feet)) = host else {
         if f.ever && now - f.heard.unwrap_or(now) > NO_HOST_SECS {
-            info!("pilot: follower: the host has not been heard for {NO_HOST_SECS:.0} s: done");
+            __nvf_fast_log_info!("pilot: follower: the host has not been heard for {NO_HOST_SECS:.0} s: done");
             return true;
         }
         if !f.ever && now > NEVER_JOINED_SECS {
@@ -8971,7 +8971,7 @@ fn follow_frame(p: &mut Pilot, f: &mut Follow, h: &mut Hands, host: Option<(nvf_
         return false;
     };
     if !f.ever {
-        info!("pilot: follower: the host is heard, at {:?} {feet:?}", coop_space(place));
+        __nvf_fast_log_info!("pilot: follower: the host is heard, at {:?} {feet:?}", coop_space(place));
     }
     (f.ever, f.heard) = (true, Some(now));
     let dt = f64::from(h.dt);
@@ -8990,7 +8990,7 @@ fn follow_frame(p: &mut Pilot, f: &mut Follow, h: &mut Hands, host: Option<(nvf_
         }
     } else if let Some(since) = f.apart_since.take() {
         if f.told_behind {
-            info!("pilot: follower: with the host again after {:.0} s apart", now - since);
+            __nvf_fast_log_info!("pilot: follower: with the host again after {:.0} s apart", now - since);
         }
         f.told_behind = false;
     }
@@ -9000,7 +9000,7 @@ fn follow_frame(p: &mut Pilot, f: &mut Follow, h: &mut Hands, host: Option<(nvf_
     if now - f.logged >= FOLLOW_LOG_SECS {
         f.logged = now;
         let apart = if same { format!("{d:.0} units apart") } else { "another space".to_string() };
-        info!("pilot: follower: the host at {space:?} {feet:?}, the guest at {:?} {:?} ({apart})", me.space, me.pos);
+        __nvf_fast_log_info!("pilot: follower: the host at {space:?} {feet:?}, the guest at {:?} {:?} ({apart})", me.space, me.pos);
     }
     // A conversation that opened on the guest is left: the host's pilot talks the quests
     // through, and the guest's own picks would be a second player's choices.
@@ -9035,10 +9035,10 @@ fn follow_frame(p: &mut Pilot, f: &mut Follow, h: &mut Hands, host: Option<(nvf_
                 Walked::There => {}
                 Walked::Put => {
                     f.puts += 1;
-                    info!("pilot: follower: put by the host's player without walking (a stand-in)");
+                    __nvf_fast_log_info!("pilot: follower: put by the host's player without walking (a stand-in)");
                 }
                 Walked::No(why) => {
-                    info!("pilot: follower: cannot walk to the host at {space:?} {feet:?}: {why}");
+                    __nvf_fast_log_info!("pilot: follower: cannot walk to the host at {space:?} {feet:?}: {why}");
                     if !f.no_way.contains(&why) {
                         p.finding("cannot_follow", format!("the guest at {:?} {:?} cannot walk to the host at {space:?} {feet:?}: {why}", me.space, me.pos));
                         f.no_way.push(why);
@@ -9073,7 +9073,7 @@ fn follow_fight(p: &mut Pilot, f: &mut Follow, h: &mut Hands, foes: &[(u32, [f32
         let Some(&(r, feet, _)) = near else { return false };
         arm(p, h);
         let name = h.game(|g| g.data.name(FormId(r))).unwrap_or_default();
-        info!("pilot: follower: fights the host's foe {name} {r:08X}, {:.0} units off", hdist(feet, me.pos));
+        __nvf_fast_log_info!("pilot: follower: fights the host's foe {name} {r:08X}, {:.0} units off", hdist(feet, me.pos));
         f.fights += 1;
         let target = FormId(r);
         let w = walk_to(Place { space: me.space, pos: feet }, Some(target), FIGHT_RANGE, p.now, me.pos);
@@ -9088,9 +9088,9 @@ fn follow_fight(p: &mut Pilot, f: &mut Follow, h: &mut Hands, foes: &[(u32, [f32
         h.control.trigger = false;
         if dead_here {
             f.fights_won += 1;
-            info!("pilot: follower: {name} {:08X} is dead after {:.0} s of the fight", target.0, p.now - fight.began);
+            __nvf_fast_log_info!("pilot: follower: {name} {:08X} is dead after {:.0} s of the fight", target.0, p.now - fight.began);
         } else {
-            info!("pilot: follower: {name} {:08X} is no longer the host's foe (dead, down or calmed there) after {:.0} s", target.0, p.now - fight.began);
+            __nvf_fast_log_info!("pilot: follower: {name} {:08X} is no longer the host's foe (dead, down or calmed there) after {:.0} s", target.0, p.now - fight.began);
         }
         return false;
     }
@@ -9156,11 +9156,11 @@ fn story_log(real: Res<Time<Real>>, script: Res<ScriptState>, coop: Option<Res<c
             if was.get(q) != Some(look) {
                 let (stage, running, ended, done) = look;
                 let done = done.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
-                info!("coop-story: {view} {:08X} stage {stage} running {} ended {} done {done} unix_ms {ms}", q.0, u8::from(*running), u8::from(*ended));
+                __nvf_fast_log_info!("coop-story: {view} {:08X} stage {stage} running {} ended {} done {done} unix_ms {ms}", q.0, u8::from(*running), u8::from(*ended));
             }
         }
         for q in was.keys().filter(|q| !now_map.contains_key(q)) {
-            info!("coop-story: {view} {:08X} gone unix_ms {ms}", q.0);
+            __nvf_fast_log_info!("coop-story: {view} {:08X} gone unix_ms {ms}", q.0);
         }
         *was = now_map;
     }

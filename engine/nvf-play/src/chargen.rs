@@ -78,7 +78,7 @@ pub fn finish(script: &mut ScriptState, sim: &mut SimState, code: u16, how: &str
     }
     crate::script::with_world(rt, sim, |rt| apply(&mut rt.game));
     if let Some(next) = rt.game.menu.filter(|&m| m != code) {
-        info!("script: menu {code} done; menu {next} opened in its place");
+        __nvf_fast_log_info!("script: menu {code} done; menu {next} opened in its place");
         return true;
     }
     script.answer(None, how)
@@ -274,7 +274,7 @@ impl Plugin for ChargenPlugin {
     fn build(&self, app: &mut App) {
         let aid = match std::env::var("NVF_PLAY_TEST_CHARGEN") {
             Ok(v) => parse_aid(&v).unwrap_or_else(|e| {
-                warn!("NVF_PLAY_TEST_CHARGEN: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_CHARGEN: {e}");
                 Vec::new()
             }),
             Err(_) => Vec::new(),
@@ -308,7 +308,7 @@ fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: 
         if let Some(OpenMenu::Name(m)) = st.open.as_mut() {
             let changed = with_game(&mut script, &mut sim, |g| g.text_input().is_some_and(|t| m.update_rules(t))).unwrap_or(false);
             if changed {
-                info!("script: text input menu rules changed");
+                __nvf_fast_log_info!("script: text input menu rules changed");
                 st.dirty = true;
             }
         }
@@ -326,7 +326,7 @@ fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: 
     }
     st.char_reopens = reopens;
     if st.open.is_some() {
-        info!("chargen: menu closed");
+        __nvf_fast_log_info!("chargen: menu closed");
     }
     st.open = None;
     st.answered = false;
@@ -336,16 +336,16 @@ fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: 
     st.open = with_game(&mut script, &mut sim, |g| {
         if let Some(t) = g.text_input().filter(|_| code == menus::NAME) {
             let m = NameMenu::script(t, Some(g));
-            info!("script: text input menu open, \"{}\" ({} to {} characters)", m.prompt, t.min, t.max);
+            __nvf_fast_log_info!("script: text input menu open, \"{}\" ({} to {} characters)", m.prompt, t.min, t.max);
             OpenMenu::Name(m)
         } else if code == menus::NAME {
             let m = NameMenu::open(rules::name_offered(g), Some(g));
-            info!("chargen: name menu open, offering \"{}\"", m.text);
+            __nvf_fast_log_info!("chargen: name menu open, offering \"{}\"", m.text);
             OpenMenu::Name(m)
         } else {
             let m = ListMenu::open(code, g);
             if code == menus::LOVE_TESTER {
-                warn!("chargen: the Vigor Tester's machine could not be drawn; its S.P.E.C.I.A.L. page opens as a list in its place");
+                __nvf_fast_log_warn!("chargen: the Vigor Tester's machine could not be drawn; its S.P.E.C.I.A.L. page opens as a list in its place");
             }
             let what = if m.attributes() {
                 "attributes menu open, points"
@@ -358,7 +358,7 @@ fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: 
                 lists::Sheet::Special { now, .. } => now.remaining().to_string(),
                 _ => list_or_none(&m.chosen_names(g)),
             };
-            info!("chargen: {what}: {chosen} ({} rows)", m.rows());
+            __nvf_fast_log_info!("chargen: {what}: {chosen} ({} rows)", m.rows());
             OpenMenu::List(m)
         }
     });
@@ -459,7 +459,7 @@ fn input(
     let now = time.world_secs();
     while aid.0.first().is_some_and(|(t, _)| now.is_some_and(|now| *t <= now)) {
         let (_, op) = aid.0.remove(0);
-        info!("test aid: chargen {op:?}");
+        __nvf_fast_log_info!("test aid: chargen {op:?}");
         ops.push((op, "test aid NVF_PLAY_TEST_CHARGEN"));
     }
     let mut hover_ok = None;
@@ -624,7 +624,7 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                 Op::Done if m.can_finish() => {
                     let text = m.text.clone();
                     if with_game(script, sim, |g| g.finish_text_input(text.clone())).is_some() {
-                        info!("script: text input menu done ({how}): \"{text}\"");
+                        __nvf_fast_log_info!("script: text input menu done ({how}): \"{text}\"");
                         st.answered = true;
                     }
                     false
@@ -646,13 +646,13 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                 Op::Done if m.can_finish() => {
                     let name = m.text.trim().to_string();
                     if finish(script, sim, code, how, |g| rules::apply_name(g, &name)) {
-                        info!("chargen: done, name \"{name}\"");
+                        __nvf_fast_log_info!("chargen: done, name \"{name}\"");
                         st.answered = true;
                     }
                     false
                 }
                 Op::Done => {
-                    info!("chargen: Ok refused: no name");
+                    __nvf_fast_log_info!("chargen: Ok refused: no name");
                     false
                 }
                 _ => false,
@@ -670,7 +670,7 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                 Op::Step(_) | Op::Select(_) | Op::Scroll(_) | Op::ScrollText(_) => move_in(m, &op, text_most),
                 Op::Reset => {
                     m.reset();
-                    info!("chargen: reset");
+                    __nvf_fast_log_info!("chargen: reset");
                     event = Some(UiEvent::Reset);
                 }
                 Op::Click if m.attributes() => {}
@@ -692,7 +692,7 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                         (true, false) => "raise refused",
                         (false, false) => "lower refused",
                     };
-                    info!("chargen: {name} {what}; {left} points left");
+                    __nvf_fast_log_info!("chargen: {name} {what}; {left} points left");
                 }
                 Op::Toggle if m.attributes() => {
                     return apply(st, script, sim, Op::Adjust(None, true), how);
@@ -703,7 +703,7 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                         if let Some((up, row)) = name.strip_prefix('+').map(|r| (true, r)).or_else(|| name.strip_prefix('-').map(|r| (false, r))) {
                             let found = with_game(script, sim, |g| (0..m.rows()).find(|&i| m.row_name(g, i).is_some_and(|n| n.eq_ignore_ascii_case(row)))).flatten();
                             let Some(i) = found else {
-                                warn!("test aid: chargen: no row {row:?}");
+                                __nvf_fast_log_warn!("test aid: chargen: no row {row:?}");
                                 return None;
                             };
                             return apply(st, script, sim, Op::Adjust(Some(i), up), how);
@@ -712,7 +712,7 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                         match found {
                             Some(i) => m.select(i),
                             None => {
-                                warn!("test aid: chargen: no row {name:?}");
+                                __nvf_fast_log_warn!("test aid: chargen: no row {name:?}");
                                 return None;
                             }
                         }
@@ -730,7 +730,7 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                         } else {
                             "given back"
                         };
-                        info!("chargen: {row} {what}; chosen: {}", list_or_none(&chosen));
+                        __nvf_fast_log_info!("chargen: {row} {what}; chosen: {}", list_or_none(&chosen));
                     });
                 }
                 Op::Done if m.can_finish() => {
@@ -749,15 +749,15 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                         } else {
                             "traits"
                         };
-                        info!("chargen: done, {what}: {}", list_or_none(&names));
+                        __nvf_fast_log_info!("chargen: done, {what}: {}", list_or_none(&names));
                         st.answered = true;
                         event = Some(UiEvent::Accepted);
                     }
                 }
                 Op::Done => {
                     match &m.sheet {
-                        lists::Sheet::Tags { now, .. } => info!("chargen: Done refused: {} of {} skills tagged", now.tagged.len(), now.count),
-                        lists::Sheet::Special { now, .. } => info!("chargen: Done refused: {} points left", now.remaining()),
+                        lists::Sheet::Tags { now, .. } => __nvf_fast_log_info!("chargen: Done refused: {} of {} skills tagged", now.tagged.len(), now.count),
+                        lists::Sheet::Special { now, .. } => __nvf_fast_log_info!("chargen: Done refused: {} points left", now.remaining()),
                         lists::Sheet::Traits { .. } => {}
                     }
                     event = Some(UiEvent::Refused);
@@ -878,7 +878,7 @@ fn draw_menus(
     });
     if let View::List(v) = &view {
         if most != st.text_most && most > 0 {
-            info!("chargen: description of row {} runs {most} line(s) past its box; it scrolls (shown from line {})", v.selected, v.text_scroll.min(most));
+            __nvf_fast_log_info!("chargen: description of row {} runs {most} line(s) past its box; it scrolls (shown from line {})", v.selected, v.text_scroll.min(most));
         }
     }
     st.text_most = most;

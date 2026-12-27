@@ -249,7 +249,7 @@ impl Look {
         let near_fade = aid_value(crate::dev_aids::var(NEAR_FADE_AID).as_deref(), 0.0, 4096.0);
         let look = Self { peak: peak.unwrap_or(PEAK), start_fade: start_fade.unwrap_or(START_FADE), near_fade: near_fade.unwrap_or(NEAR_FADE) };
         if start_fade.is_some() || peak.is_some() || near_fade.is_some() {
-            info!("room beam: dev aids: peak {} start fade {} near fade {}", look.peak, look.start_fade, look.near_fade);
+            __nvf_fast_log_info!("room beam: dev aids: peak {} start fade {} near fade {}", look.peak, look.start_fade, look.near_fade);
         }
         look
     }
@@ -295,7 +295,7 @@ impl Beams {
         if let Some((camera, _)) = self.view.take() {
             commands.entity(camera).try_remove::<RoomBeamCamera>();
             if self.counts.is_some_and(|(cards, _)| cards > 0) {
-                info!("room beam: replacement cleared");
+                __nvf_fast_log_info!("room beam: replacement cleared");
             }
         }
         self.counts = None;
@@ -389,7 +389,7 @@ fn sync(
     }
     let counts = (requested.len(), beams.len());
     if state.counts != Some(counts) {
-        info!("room beam: cell 0x{cell:08X}: requested {} ray cards and {} shafts", counts.0, counts.1);
+        __nvf_fast_log_info!("room beam: cell 0x{cell:08X}: requested {} ray cards and {} shafts", counts.0, counts.1);
         state.counts = Some(counts);
     }
     if beams.is_empty() {

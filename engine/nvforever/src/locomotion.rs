@@ -1301,13 +1301,13 @@ fn drive_one(item: &mut ActorAnimItem<'_, '_>, written: bool, dt: f32, now: f32,
         lo.set_armed(drawn.map(|w| &w.stance.moves));
         cost.walks_taken_up += u64::from(lo.step_body(dt, *remote));
         if let Some((prefix, mv, path)) = lo.armed_clip_news() {
-            info!("armed locomotion: {} {prefix} {} plays {path}", name.map_or("actor", |n| n.as_str()), mv.group());
+            __nvf_fast_log_info!("armed locomotion: {} {prefix} {} plays {path}", name.map_or("actor", |n| n.as_str()), mv.group());
         }
     }
     cost.turn_frames += u64::from(lo.blend.cur.mv.is_turn());
     lo.layers(player);
     if let Some(fault) = lo.base_fault_news(player) {
-        warn!("actor base layer fault: {}: {fault}", name.map_or("actor", |n| n.as_str()));
+        __nvf_fast_log_warn!("actor base layer fault: {}: {fault}", name.map_or("actor", |n| n.as_str()));
     }
     let drawn = crate::attack_anims::drawn(weapon.as_deref());
     if let Some(w) = weapon.as_mut() {
@@ -1317,7 +1317,7 @@ fn drive_one(item: &mut ActorAnimItem<'_, '_>, written: bool, dt: f32, now: f32,
             w.set_crouched(lo.sneaking && !lo.swimming);
             w.step(dt);
             if let Some((clip, path)) = w.crouched_clip_news() {
-                info!("crouched weapon: {} {} {clip:?} plays {path}", name.map_or("actor", |n| n.as_str()), w.stance.prefix);
+                __nvf_fast_log_info!("crouched weapon: {} {} {clip:?} plays {path}", name.map_or("actor", |n| n.as_str()), w.stance.prefix);
             }
         }
         w.layers(player);
@@ -1370,7 +1370,7 @@ fn drive_one(item: &mut ActorAnimItem<'_, '_>, written: bool, dt: f32, now: f32,
         cost.clipless_frames += 1;
         if lo.clipless_logged < 1 {
             lo.clipless_logged += 1;
-            info!("actor moves with no movement clip: {} at {:.0} units/s, {:?} playing", name.map_or("actor", |n| n.as_str()), lo.velocity[0].hypot(lo.velocity[1]), lo.blend.cur.mv);
+            __nvf_fast_log_info!("actor moves with no movement clip: {} at {:.0} units/s, {:?} playing", name.map_or("actor", |n| n.as_str()), lo.velocity[0].hypot(lo.velocity[1]), lo.blend.cur.mv);
         }
     }
     // A stimpak's upper-body idle over the fight's pose too (`npc_stimpaks.rs`).
@@ -1444,9 +1444,9 @@ pub fn script_turns(mut commands: Commands, script: Option<ResMut<nvf_play::scri
         match actors.iter().find(|(_, rig)| rig.reference == r.0) {
             Some((e, _)) => {
                 commands.entity(e).insert(TurnTo { heading });
-                info!("locomotion: a script turns {r} to {:.0}°", heading.to_degrees());
+                __nvf_fast_log_info!("locomotion: a script turns {r} to {:.0}°", heading.to_degrees());
             }
-            None => debug!("locomotion: a script turns {r}, which is not drawn"),
+            None => __nvf_fast_log_debug!("locomotion: a script turns {r}, which is not drawn"),
         }
     }
 }
@@ -1531,7 +1531,7 @@ pub fn turn_test(
 /// The turn test's outcome when the app exits.
 pub fn turn_test_report(mut exit: MessageReader<AppExit>, test: Res<TurnTest>) {
     if exit.read().next().is_some() {
-        info!("turn test: {} turns on the spot begun, {} finished, {:.0} degrees in all", test.started, test.finished, test.degrees);
+        __nvf_fast_log_info!("turn test: {} turns on the spot begun, {} finished, {:.0} degrees in all", test.started, test.finished, test.degrees);
     }
 }
 

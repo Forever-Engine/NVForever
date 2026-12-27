@@ -43,7 +43,7 @@ pub fn script_drawn(mut commands: Commands, mut models: nvf_assets::model::Model
         let Some(model) = models.model(&d.path) else { continue };
         let role = d.role;
         attach(&mut commands, e, Rigged { role, reference: d.reference, base: d.base, model, path: &d.path, nodes: d.nodes.clone(), open_by_default: d.open_by_default });
-        info!("{}: 0x{:08X} drawn at run time, rigged as render streaming's", if role == RigRole::Door { "door" } else { "activator" }, d.reference);
+        __nvf_fast_log_info!("{}: 0x{:08X} drawn at run time, rigged as render streaming's", if role == RigRole::Door { "door" } else { "activator" }, d.reference);
     }
 }
 

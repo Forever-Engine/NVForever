@@ -322,7 +322,7 @@ fn put_copy(commands: &mut Commands, meshes: &mut Assets<Mesh>, warned: &mut std
     let seen = meshes.get(&o.mesh).filter(|m| m.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)).or(o.layout);
     let how = copy_draw(seen.map(mesh_is_skinned), o.skin.map(|s| s.joints.len()));
     if matches!(how, CopyDraw::Unskinned | CopyDraw::Skip) && warned.insert(o.mesh.id()) {
-        warn!(
+        __nvf_fast_log_warn!(
             "vats highlight: a shape's skin of {} joints cannot be used for its copy: {}",
             o.skin.map_or(0, |s| s.joints.len()),
             if how == CopyDraw::Skip { "left out" } else { "drawn unskinned" }
@@ -429,7 +429,7 @@ fn glow(
     st.on.clone_from(&want);
     let Some((actor, part)) = want else {
         if was {
-            info!("vats highlight: off");
+            __nvf_fast_log_info!("vats highlight: off");
         }
         return;
     };
@@ -455,7 +455,7 @@ fn glow(
             continue;
         }
         let cover = own_material.and_then(|m| own_materials.get(&m.0)).map_or(Cover::Plain, cover_of);
-        debug!("vats highlight: shape {e} on {:?}: {cover:?}", shape.bones.first());
+        __nvf_fast_log_debug!("vats highlight: shape {e} on {:?}: {cover:?}", shape.bones.first());
         let Some([black, white]) = st.coats_for(&mut materials, cover) else { continue };
         let put = |commands: &mut Commands, meshes: &mut Assets<Mesh>, warned: &mut std::collections::HashSet<AssetId<Mesh>>, mesh: Handle<Mesh>, material: Handle<StandardMaterial>| {
             put_copy(commands, meshes, warned, Overlay { parent: e, mesh, layout: Some(&*shape.cpu), skin, material, layer: &layer })
@@ -529,7 +529,7 @@ fn glow(
     }
     st.warned = warned;
     st.shown += 1;
-    info!("vats highlight: {actor:08X} part {}: {triangles} triangles on {covered} shapes", part.map_or_else(|| "whole".to_string(), |p| p.iter().map(u8::to_string).collect::<Vec<_>>().join("_")));
+    __nvf_fast_log_info!("vats highlight: {actor:08X} part {}: {triangles} triangles on {covered} shapes", part.map_or_else(|| "whole".to_string(), |p| p.iter().map(u8::to_string).collect::<Vec<_>>().join("_")));
 }
 
 /// Dead Eye's lines are no thinner than this share of the classic style's, nor than these
@@ -630,7 +630,7 @@ fn view(
         let whole = Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
         let node = commands.spawn((Name::new("VATS lit part"), whole, MaterialNode(material.clone()), GlobalZIndex(MASK_Z), bevy::picking::Pickable::IGNORE)).id();
         st.view = Some(View { camera: Some(camera), unlit_for: 0.0, node, image, material, size });
-        info!("vats highlight: the mask's camera and its picture ({} x {})", size.0, size.1);
+        __nvf_fast_log_info!("vats highlight: the mask's camera and its picture ({} x {})", size.0, size.1);
         return;
     }
     let Some(v) = st.view.as_mut() else { return };
@@ -652,7 +652,7 @@ fn view(
         if v.unlit_for >= CAMERA_KEPT {
             commands.entity(camera).despawn();
             v.camera = None;
-            info!("vats highlight: the mask's camera is put away");
+            __nvf_fast_log_info!("vats highlight: the mask's camera is put away");
         }
     }
     if let Some((mut camera, mut own)) = v.camera.and_then(|c| cameras.get_mut(c).ok()) {
@@ -698,7 +698,7 @@ fn mask_camera(commands: &mut Commands, eye: Entity, projection: &Projection, im
 
 fn report(mut exit: MessageReader<AppExit>, st: Res<Glow>) {
     if exit.read().next().is_some() {
-        info!("vats highlight summary: {} shown", st.shown);
+        __nvf_fast_log_info!("vats highlight summary: {} shown", st.shown);
     }
 }
 

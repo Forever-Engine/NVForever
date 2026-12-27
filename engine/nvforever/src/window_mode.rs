@@ -432,7 +432,7 @@ fn watch_monitor(
     let current = on.map(|o| o.0);
     let platform = FullScreenPlatform::of(cfg!(target_os = "macos"), handle.map(crate::hdr::WindowSystem::of)).on_adapter(adapter_scales(adapter.as_ref().map(|a| -> &wgpu::AdapterInfo { a })));
     if modes.desktop != desktop || modes.modes != m.video_modes || modes.monitors != all || modes.current != current || modes.platform != platform {
-        info!("window: monitor {} {}, {} video modes{}", m.name.as_deref().unwrap_or("?"), desktop.map_or("?".to_string(), size_text), m.video_modes.len(), platform_note(platform));
+        __nvf_fast_log_info!("window: monitor {} {}, {} video modes{}", m.name.as_deref().unwrap_or("?"), desktop.map_or("?".to_string(), size_text), m.video_modes.len(), platform_note(platform));
         modes.platform = platform;
         modes.desktop = desktop;
         modes.modes = m.video_modes.clone();
@@ -478,9 +478,9 @@ fn desired_mode(window: WindowChoice, full: Option<UVec2>, defer: bool, selectio
                 if !modes.modes.is_empty() {
                     if below_display(s, modes.desktop) {
                         let t = size_text(s);
-                        warn!("window: the monitor has no video mode {t}; borderless full screen at the display's size instead, the scene drawn to cost {t} (render scale)");
+                        __nvf_fast_log_warn!("window: the monitor has no video mode {t}; borderless full screen at the display's size instead, the scene drawn to cost {t} (render scale)");
                     } else {
-                        warn!("window: the monitor has no video mode {}; borderless full screen instead", size_text(s));
+                        __nvf_fast_log_warn!("window: the monitor has no video mode {}; borderless full screen instead", size_text(s));
                     }
                 }
                 WindowMode::BorderlessFullscreen(selection)
@@ -571,20 +571,20 @@ fn checked(from: WindowMode, to: WindowMode, selection: MonitorSelection, modes:
         DisplayStep::Enter(m) => match display_check::can_enter(device_of(modes, selection).as_deref(), &m) {
             Ok(()) => to,
             Err(code) => {
-                warn!("window: Windows cannot set the video mode {} at {:.0} Hz ({}): borderless full screen instead", size_text(m.physical_size), m.refresh_rate_millihertz as f32 / 1000.0, refusal_text(code));
+                __nvf_fast_log_warn!("window: Windows cannot set the video mode {} at {:.0} Hz ({}): borderless full screen instead", size_text(m.physical_size), m.refresh_rate_millihertz as f32 / 1000.0, refusal_text(code));
                 WindowMode::BorderlessFullscreen(selection)
             }
         },
         DisplayStep::Restore => match display_check::restore() {
             Ok(()) => {
                 if retrying.is_some() {
-                    info!("window: the display's own mode is back");
+                    __nvf_fast_log_info!("window: the display's own mode is back");
                 }
                 to
             }
             Err(code) => {
                 if retrying.is_none() {
-                    warn!("window: Windows refused to put the display's own mode back ({}): exclusive full screen stays, asked again every {} s", refusal_text(code), RESTORE_RETRY.as_secs());
+                    __nvf_fast_log_warn!("window: Windows refused to put the display's own mode back ({}): exclusive full screen stays, asked again every {} s", refusal_text(code), RESTORE_RETRY.as_secs());
                 }
                 state.restore_retry = Some(Instant::now() + RESTORE_RETRY);
                 from
@@ -680,10 +680,10 @@ fn apply_display(
         let next = crate::upscaler::scale::RenderScaleWanted(aid.or(scale.map(|(s, _)| s)));
         if *wanted != next {
             match (next.0, scale) {
-                (Some(s), _) if aid.is_some() => info!("window: the test aid's render scale, the scene drawn to cost {} (NVF_PLAY_TEST_RENDER_SCALE)", size_text(s)),
-                (Some(s), Some((_, why))) => info!("{}", render_scale_line(s, modes.desktop, why)),
-                (Some(s), None) => info!("window: full screen at the display's size, the scene drawn to cost {} (render scale)", size_text(s)),
-                (None, _) if wanted.0.is_some() => info!("window: render scale off"),
+                (Some(s), _) if aid.is_some() => __nvf_fast_log_info!("window: the test aid's render scale, the scene drawn to cost {} (NVF_PLAY_TEST_RENDER_SCALE)", size_text(s)),
+                (Some(s), Some((_, why))) => __nvf_fast_log_info!("{}", render_scale_line(s, modes.desktop, why)),
+                (Some(s), None) => __nvf_fast_log_info!("window: full screen at the display's size, the scene drawn to cost {} (render scale)", size_text(s)),
+                (None, _) if wanted.0.is_some() => __nvf_fast_log_info!("window: render scale off"),
                 (None, _) => {}
             }
             *wanted = next;
@@ -956,10 +956,10 @@ fn surface_line(state: &mut SurfaceLog, mode: WindowMode, physical: UVec2, logic
 fn log_mode(args: Res<Args>, modes: Res<MonitorModes>, windows: Query<&Window, With<PrimaryWindow>>, mut log: Local<LogState>, mut surface: Local<SurfaceLog>) {
     let Ok(w) = windows.single() else { return };
     if let Some((mode, size)) = log.holds((w.mode, w.physical_size())) {
-        info!("{}", mode_line(mode, asked_size(mode, &args, &modes), size));
+        __nvf_fast_log_info!("{}", mode_line(mode, asked_size(mode, &args, &modes), size));
     }
     if let Some(line) = surface_line(&mut surface, w.mode, w.physical_size(), Vec2::new(w.resolution.width(), w.resolution.height()), w.resolution.scale_factor(), &args.size) {
-        info!("{line}");
+        __nvf_fast_log_info!("{line}");
     }
 }
 

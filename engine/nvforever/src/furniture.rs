@@ -365,7 +365,7 @@ impl Furnishings {
         };
         // A panic reading a broken file counts as no markers (logged once: cached).
         let m = nvf_assets::guard::guarded(|| Ok(read().unwrap_or_default())).unwrap_or_else(|e| {
-            bevy::log::warn!("{model}: furniture markers not read: {e}");
+            __nvf_fast_log_warn!("{model}: furniture markers not read: {e}");
             Vec::new()
         });
         let m = Arc::new(m);
@@ -539,7 +539,7 @@ fn placed_at(world: &WorldData, sim: Option<&nvf_play::sim::SimState>, furniture
 
 pub fn log_startup(mut f: ResMut<Furnishings>) {
     for line in std::mem::take(&mut f.startup) {
-        info!("{line}");
+        __nvf_fast_log_info!("{line}");
     }
 }
 
@@ -758,7 +758,7 @@ pub fn seat_orders(mut commands: Commands, mut f: ResMut<Furnishings>, nav: Opti
         let Some(tr) = nav.travellers.get(o.traveller) else { continue };
         if tr.failed.is_some() {
             o.asked = true;
-            warn!("furniture: {} did not get to {:08X}", tr.label, o.furniture);
+            __nvf_fast_log_warn!("furniture: {} did not get to {:08X}", tr.label, o.furniture);
             continue;
         }
         if tr.arrived.is_none() {
@@ -849,7 +849,7 @@ pub fn drive_actors(
     // the stool stayed "in use" by its own sitter, who then stood in it].
     let live: std::collections::HashSet<u32> = using.iter().map(|(_, _, _, on, ..)| on.who.reference).collect();
     for (furniture, user) in f.forget_gone(&live) {
-        info!("furniture: {user:08X} is off {furniture:08X} unseen (no longer drawn)");
+        __nvf_fast_log_info!("furniture: {user:08X} is off {furniture:08X} unseen (no longer drawn)");
         tell_scripts(&mut script, user, None);
     }
     let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
@@ -881,7 +881,7 @@ pub fn drive_actors(
                 // Already at a cross: held on it at once (#2471).
                 let found_on = !sit.at_once && found_on_cross(plan.entry.marker_id, d);
                 let at_once = sit.at_once || found_on;
-                info!(
+                __nvf_fast_log_info!(
                     "furniture: {:08X} {} {:08X} by marker {} (ID {}), {d:.0} units away; clips {} / {}",
                     rig.reference,
                     if sit.at_once {
@@ -919,9 +919,9 @@ pub fn drive_actors(
                 let start = furn::loop_start(rig.reference, at_once, get_on_is_loop);
                 if let Some(c) = &plan.stay {
                     if at_once {
-                        info!("furniture: {:08X} starts its {} loop {:.0}% in (on at once)", rig.reference, c.name, start.stay_offset * 100.0);
+                        __nvf_fast_log_info!("furniture: {:08X} starts its {} loop {:.0}% in (on at once)", rig.reference, c.name, start.stay_offset * 100.0);
                     } else if get_on_is_loop {
-                        info!("furniture: {:08X} starts its {} loop {:.0}% in (the loop gets it on)", rig.reference, c.name, start.get_on_from * 100.0);
+                        __nvf_fast_log_info!("furniture: {:08X} starts its {} loop {:.0}% in (the loop gets it on)", rig.reference, c.name, start.get_on_from * 100.0);
                     }
                 }
                 // Its body is the furniture's now: a conversation turns only its head. A
@@ -943,7 +943,7 @@ pub fn drive_actors(
             }
             Err(why) => {
                 if worth_logging(before.map(|b| (b.furniture, b.refusal)), sit.furniture, why.refusal) {
-                    warn!("furniture: {:08X} cannot use {:08X}: {why}", rig.reference, sit.furniture);
+                    __nvf_fast_log_warn!("furniture: {:08X} cannot use {:08X}: {why}", rig.reference, sit.furniture);
                     f.stats.failed += 1;
                 } else {
                     f.stats.repeated += 1;
@@ -968,10 +968,10 @@ pub fn drive_actors(
             }
             f.release(on.plan.furniture, on.who.reference);
             if down {
-                info!("furniture: {:08X} is off {:08X} at once (dead or knocked out)", on.who.reference, on.plan.furniture);
+                __nvf_fast_log_info!("furniture: {:08X} is off {:08X} at once (dead or knocked out)", on.who.reference, on.plan.furniture);
             } else {
                 f.stats.stood += 1;
-                info!("furniture: {:08X} is off {:08X} at once (moved by a script, or hours passed)", on.who.reference, on.plan.furniture);
+                __nvf_fast_log_info!("furniture: {:08X} is off {:08X} at once (moved by a script, or hours passed)", on.who.reference, on.plan.furniture);
             }
             tell_scripts(&mut script, on.who.reference, None);
             commands.entity(e).remove::<(OnFurniture, SitOn, GetUp, LeaveNow, crate::dialogue_look::BodyHeld)>();
@@ -1015,7 +1015,7 @@ pub fn drive_actors(
                 let ev = usage.advance(dt);
                 if ev == Some(UseEvent::GotOn) {
                     f.stats.sat += 1;
-                    info!("furniture: {:08X} is on {:08X}", on.who.reference, on.plan.furniture);
+                    __nvf_fast_log_info!("furniture: {:08X} is on {:08X}", on.who.reference, on.plan.furniture);
                     tell_scripts(&mut script, on.who.reference, Some((&on.plan, state::ON)));
                 }
                 if usage.phase == Phase::On {
@@ -1033,7 +1033,7 @@ pub fn drive_actors(
                         let game = GameAnswers::new(&mut script, on.who.reference);
                         let clip = f.get_off(&mut ctx, &on.plan, on.who, &|func, p| game.value(func, p)).and_then(|(path, c)| match misfit(rig, &path, &c) {
                             Some(why) => {
-                                warn!("furniture: {:08X} gets off {:08X} without a clip: {why}", on.who.reference, on.plan.furniture);
+                                __nvf_fast_log_warn!("furniture: {:08X} gets off {:08X} without a clip: {why}", on.who.reference, on.plan.furniture);
                                 None
                             }
                             // The furniture's own loop picked as its exit clip (a dealer
@@ -1044,12 +1044,12 @@ pub fn drive_actors(
                             // run o38: the Atomic Wrangler's blackjack dealer stands, walks
                             // about 35 units and sits again within a few seconds; #7147].
                             None if on.plan.stay.as_ref().is_some_and(|s| s.name.eq_ignore_ascii_case(&c.name)) => {
-                                info!("furniture: {:08X}: its exit clip {} is the loop: off without it", on.who.reference, c.name);
+                                __nvf_fast_log_info!("furniture: {:08X}: its exit clip {} is the loop: off without it", on.who.reference, c.name);
                                 None
                             }
                             None => Some(c),
                         });
-                        info!("furniture: {:08X} gets off {:08X} by clip {}", on.who.reference, on.plan.furniture, clip.as_ref().map_or("none", |c| c.name.as_str()));
+                        __nvf_fast_log_info!("furniture: {:08X} gets off {:08X} by clip {}", on.who.reference, on.plan.furniture, clip.as_ref().map_or("none", |c| c.name.as_str()));
                         let bound = clip.map(|c| (clip_ends(&c), Arc::new(bind_clip(&rig.skel, c))));
                         usage.begin_leaving(bound.as_ref().map_or(0.0, |(_, b)| b.clip.length()));
                         // Played from where the body sits: the plain exits start where
@@ -1061,7 +1061,7 @@ pub fn drive_actors(
                         if let Some((ends, b)) = &bound {
                             let off = (ends.start.bip01[0] - on_stop[0]).hypot(ends.start.bip01[1] - on_stop[1]);
                             if off > 10.0 {
-                                info!("furniture: {:08X}: {} starts {off:.0} units from where the body sits: played from the seat", on.who.reference, b.clip.name);
+                                __nvf_fast_log_info!("furniture: {:08X}: {} starts {off:.0} units from where the body sits: played from the seat", on.who.reference, b.clip.name);
                             }
                         }
                         on.exit_frame = bound.as_ref().map(|(ends, _)| exit_frame(clip_frame, &on_ends, ends));
@@ -1118,7 +1118,7 @@ pub fn drive_actors(
                         }
                         f.stats.stood += 1;
                         f.release(on.plan.furniture, on.who.reference);
-                        info!("furniture: {:08X} got off {:08X}", on.who.reference, on.plan.furniture);
+                        __nvf_fast_log_info!("furniture: {:08X} got off {:08X}", on.who.reference, on.plan.furniture);
                         tell_scripts(&mut script, on.who.reference, None);
                         commands.entity(e).remove::<(OnFurniture, SitOn, GetUp, crate::dialogue_look::BodyHeld)>();
                     }
@@ -1249,11 +1249,11 @@ pub fn drive_player(
             // else is in is refused as in use, whichever half they lie in (#9016).
             None if bed.is_some() => match bed.expect("a bed") {
                 Ok(()) => {
-                    info!("furniture: the player activated the bed {reference:08X}; the Sleep menu opens without lying down (Lie Down in Beds off)");
+                    __nvf_fast_log_info!("furniture: the player activated the bed {reference:08X}; the Sleep menu opens without lying down (Lie Down in Beds off)");
                     rest.write(nvf_play::wait::OpenWait { bed: Some(reference), ..Default::default() });
                 }
                 Err(why) => {
-                    info!("furniture: the player cannot use {reference:08X}: {why}");
+                    __nvf_fast_log_info!("furniture: the player cannot use {reference:08X}: {why}");
                     hud.show(format!("You cannot use this ({why})."));
                 }
             },
@@ -1266,7 +1266,7 @@ pub fn drive_player(
                 // Beds as seats: the player lies down as a sleeping actor does [owner
                 // request 2026-10-10], and once lying the Sleep menu opens (below).
                 Ok((plan, get_on)) => {
-                    info!(
+                    __nvf_fast_log_info!(
                         "furniture: the player {} {reference:08X} by marker {} (ID {}); clips {} / {}",
                         if furn::is_bed(plan.entry.marker_id) { "lies down on" } else { "uses" },
                         plan.entry.index,
@@ -1284,7 +1284,7 @@ pub fn drive_player(
                     seat.leave = false;
                 }
                 Err(why) => {
-                    info!("furniture: the player cannot use {reference:08X}: {why}");
+                    __nvf_fast_log_info!("furniture: the player cannot use {reference:08X}: {why}");
                     hud.show(format!("You cannot use this ({why})."));
                 }
             },
@@ -1307,7 +1307,7 @@ pub fn drive_player(
             st.serial += 1;
             f.stats.player_stood += 1;
             f.release(u.plan.furniture, who.reference);
-            info!("furniture: the player was moved away from {:08X}; the use ends without getting off", u.plan.furniture);
+            __nvf_fast_log_info!("furniture: the player was moved away from {:08X}; the use ends without getting off", u.plan.furniture);
             tell_scripts(&mut script, who.reference, None);
             return;
         }
@@ -1323,7 +1323,7 @@ pub fn drive_player(
     if ev == Some(UseEvent::GotOn) {
         f.stats.player_sat += 1;
         st.serial += 1;
-        info!("furniture: the player is on {:08X}", u.plan.furniture);
+        __nvf_fast_log_info!("furniture: the player is on {:08X}", u.plan.furniture);
         tell_scripts(&mut script, who.reference, Some((&u.plan, state::ON)));
         // Lying on a bed: the Sleep menu comes up by itself (wait-menu.md §8).
         if u.usage.is_bed() {
@@ -1402,7 +1402,7 @@ pub fn drive_player(
             body.0 = None;
             f.stats.player_stood += 1;
             f.release(u.plan.furniture, who.reference);
-            info!("furniture: the player got off {:08X}", u.plan.furniture);
+            __nvf_fast_log_info!("furniture: the player got off {:08X}", u.plan.furniture);
             tell_scripts(&mut script, who.reference, None);
             st.using = None;
         }
@@ -1415,7 +1415,7 @@ pub fn report(mut exit: MessageReader<AppExit>, f: Res<Furnishings>) {
         return;
     }
     let s = f.stats;
-    info!(
+    __nvf_fast_log_info!(
         "furniture summary: {} of {} actors sat down, {} got up again, {} could not; the player sat down {} times and got up {}",
         s.sat,
         f.orders.len(),
@@ -1425,7 +1425,7 @@ pub fn report(mut exit: MessageReader<AppExit>, f: Res<Furnishings>) {
         s.player_stood
     );
     if s.failed + s.repeated > 0 {
-        info!("furniture refusals: {} logged, {} identical repeats not logged", s.failed, s.repeated);
+        __nvf_fast_log_info!("furniture refusals: {} logged, {} identical repeats not logged", s.failed, s.repeated);
     }
 }
 

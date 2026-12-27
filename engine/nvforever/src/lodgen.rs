@@ -632,7 +632,7 @@ impl Baker {
                 }
             });
             if let Err(e) = spawned {
-                warn!("generated LOD: cannot start a bake thread: {e}");
+                __nvf_fast_log_warn!("generated LOD: cannot start a bake thread: {e}");
             }
         }
         Baker { shared }
@@ -691,7 +691,7 @@ pub(crate) fn lowest_thread_priority() {
         // SAFETY: GetCurrentThread returns a pseudo-handle for this thread; no memory is shared.
         if unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) } == 0 {
             let name = std::thread::current().name().unwrap_or("unnamed").to_string();
-            warn!("background thread {name}: cannot lower its priority");
+            __nvf_fast_log_warn!("background thread {name}: cannot lower its priority");
         }
     }
 }

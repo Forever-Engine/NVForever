@@ -816,7 +816,7 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
     match opened {
         Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block }),
         Err(e) => {
-            warn!("quick loot: 0x{:08X} {}: cannot be listed: {e}", t.form_id, t.name);
+            __nvf_fast_log_warn!("quick loot: 0x{:08X} {}: cannot be listed: {e}", t.form_id, t.name);
             None
         }
     }
@@ -950,9 +950,9 @@ pub(crate) fn follow(
             _ => None,
         };
         if let Some(s) = &opened {
-            info!("quick loot: shown on 0x{:08X} \"{}\" ({:?}{}, {} rows)", s.target, s.title, s.kind, if s.crime { ", theft" } else { "" }, s.rows().len());
+            __nvf_fast_log_info!("quick loot: shown on 0x{:08X} \"{}\" ({:?}{}, {} rows)", s.target, s.title, s.kind, if s.crime { ", theft" } else { "" }, s.rows().len());
         } else if let Some(s) = &ql.shown {
-            info!("quick loot: hidden (was on 0x{:08X} \"{}\")", s.target, s.title);
+            __nvf_fast_log_info!("quick loot: hidden (was on 0x{:08X} \"{}\")", s.target, s.title);
         }
         ql.shown = opened;
     }
@@ -971,7 +971,7 @@ pub(crate) fn follow(
     if s.since_read >= REREAD {
         s.since_read = 0.0;
         if let Err(e) = s.model.refresh(&mut sim.world) {
-            warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
+            __nvf_fast_log_warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
         }
     }
     // The wheel moves the selection, up moving it up; with a controller the D-pad's up and
@@ -984,7 +984,7 @@ pub(crate) fn follow(
         s.model.apply(&mut sim.world, Command::Scroll(steps));
     } else if let Some(steps) = pad_step {
         s.model.apply(&mut sim.world, Command::Scroll(steps));
-        info!("quick loot: the controller moves the selection {} to row {}", if steps < 0 { "up" } else { "down" }, s.selected() + 1);
+        __nvf_fast_log_info!("quick loot: the controller moves the selection {} to row {}", if steps < 0 { "up" } else { "down" }, s.selected() + 1);
     }
     let pressed = press(
         input.just_pressed(Control::Activate),
@@ -997,21 +997,21 @@ pub(crate) fn follow(
         None => return,
         Some(Press::Full) => {
             let why = if input.just_pressed(Control::Activate) { " (Activate on an empty list)" } else { "" };
-            info!("quick loot: the full menu on 0x{:08X} \"{}\"{why}", s.target, s.title);
+            __nvf_fast_log_info!("quick loot: the full menu on 0x{:08X} \"{}\"{why}", s.target, s.title);
             FULL.store(true, Ordering::Relaxed);
             return;
         }
         Some(Press::Take(cmd)) => cmd,
     };
     if !take_allowed(s.kind, s.target, s.block, &mut sim, script.as_mut().and_then(|st| st.rt.as_mut())) {
-        info!("quick loot: {cmd:?} on 0x{:08X} \"{}\": the activation was prevented", s.target, s.title);
+        __nvf_fast_log_info!("quick loot: {cmd:?} on 0x{:08X} \"{}\": the activation was prevented", s.target, s.title);
         return;
     }
     if std::mem::take(&mut s.block) {
-        info!("quick loot: the OnActivate block of 0x{:08X} \"{}\" ran before the take, once for this list", s.target, s.title);
+        __nvf_fast_log_info!("quick loot: the OnActivate block of 0x{:08X} \"{}\" ran before the take, once for this list", s.target, s.title);
         // The block may have changed what the target holds: the take is from what is there now.
         if let Err(e) = s.model.refresh(&mut sim.world) {
-            warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
+            __nvf_fast_log_warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
         }
     }
     let a = s.take(&mut sim, script.as_deref_mut(), cmd);
@@ -1019,7 +1019,7 @@ pub(crate) fn follow(
         TOOK.store(true, Ordering::Relaxed);
     }
     let status = s.model.status.clone().unwrap_or_default();
-    info!("quick loot: {cmd:?} on 0x{:08X} \"{}\": {status}", s.target, s.title);
+    __nvf_fast_log_info!("quick loot: {cmd:?} on 0x{:08X} \"{}\": {status}", s.target, s.title);
     if s.kind == Kind::Pocket {
         if !a.taken.is_empty() || a.caught.is_some() {
             stolen.write(crate::pickpocket::Pickpocketed { victim: s.holder, taken: a.taken.clone(), given: Vec::new(), placed: Vec::new(), caught: a.caught });
@@ -1030,7 +1030,7 @@ pub(crate) fn follow(
     }
     // A body's dropped weapon taken: picked up from the world (`menu::model::Row::reference`).
     for id in &a.picked {
-        info!("quick loot: picked up reference {id} lying beside 0x{:08X}", s.target);
+        __nvf_fast_log_info!("quick loot: picked up reference {id} lying beside 0x{:08X}", s.target);
         changed.write(RefChanged::picked_up(id.0, FormId::PLAYER_REF.0));
     }
     if cmd == Command::TakeAll && !a.taken.is_empty() {
@@ -1040,7 +1040,7 @@ pub(crate) fn follow(
     // and a run of takes piled them up for minutes [design: the mod's behaviour per the player
     // reports; #5498]. Pick-ups in the world and the full container menu keep theirs.
     if a.caught.is_some() {
-        info!("quick loot: caught on 0x{:08X} \"{}\": hidden", s.target, s.title);
+        __nvf_fast_log_info!("quick loot: caught on 0x{:08X} \"{}\": hidden", s.target, s.title);
         ql.closed_on = Some(s.target);
         ql.shown = None;
         // `HOLDS` stays set this frame: the E that was caught is not Activate's as well
@@ -1048,7 +1048,7 @@ pub(crate) fn follow(
         return;
     }
     if let Err(e) = s.model.refresh(&mut sim.world) {
-        warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
+        __nvf_fast_log_warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
     }
 }
 
@@ -1208,7 +1208,7 @@ fn draw(
     // that fits is `(max_w + LEFT) * size / (width + LEFT)`.
     if laid.size.x > max_w + 0.01 {
         let fitted = fitted_scale(max_w, laid.size.x, size);
-        info!("quick loot: {:.0} units wide in a room of {:.0}: drawn at {:.0}% instead of {:.0}%", laid.size.x, max_w, fitted * 100.0, size * 100.0);
+        __nvf_fast_log_info!("quick loot: {:.0} units wide in a room of {:.0}: drawn at {:.0}% instead of {:.0}%", laid.size.x, max_w, fitted * 100.0, size * 100.0);
         size = fitted;
         let fitted_room = room(size);
         (half, edge) = (fitted_room.0, fitted_room.1);
@@ -1222,11 +1222,11 @@ fn draw(
         let bad = overlaps(&laid, &faces);
         let font = if sharp { "Sharp" } else { "Original" };
         let c = |w: Which| cap(face(&faces, w));
-        info!("quick loot: capitals {:.1} (rows), {:.1} (name), {:.1} (heads), {:.1} (figures) units high, font {}", c(Which::Entry), c(Which::Title), c(Which::Head), c(Which::Small), if sharp { "Sharp" } else { "Original" });
+        __nvf_fast_log_info!("quick loot: capitals {:.1} (rows), {:.1} (name), {:.1} (heads), {:.1} (figures) units high, font {}", c(Which::Entry), c(Which::Title), c(Which::Head), c(Which::Small), if sharp { "Sharp" } else { "Original" });
         if bad.is_empty() {
-            info!("quick loot: drawn \"{}\" ({} rows, columns {:?}, font {font}, scale {:.0}%, {:.0} x {:.0} units, box centred, right edge {:.0} of {:.0}, keys \"{}\"): no overlaps", spec.title, spec.rows.len(), spec.columns, size * 100.0, laid.size.x, laid.size.y, LEFT + laid.size.x, half - edge, spec.prompts.join(" | "));
+            __nvf_fast_log_info!("quick loot: drawn \"{}\" ({} rows, columns {:?}, font {font}, scale {:.0}%, {:.0} x {:.0} units, box centred, right edge {:.0} of {:.0}, keys \"{}\"): no overlaps", spec.title, spec.rows.len(), spec.columns, size * 100.0, laid.size.x, laid.size.y, LEFT + laid.size.x, half - edge, spec.prompts.join(" | "));
         } else {
-            warn!("quick loot: drawn \"{}\" (font {font}): overlaps: {}", spec.title, bad.join(", "));
+            __nvf_fast_log_warn!("quick loot: drawn \"{}\" (font {font}): overlaps: {}", spec.title, bad.join(", "));
         }
     }
     // The box centred on the crosshair's height, however many rows it has [design,

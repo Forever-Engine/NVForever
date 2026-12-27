@@ -1210,7 +1210,7 @@ pub(crate) mod gpu {
         pub(crate) fn clear(&mut self) {
             self.1 = false;
             if self.0.take().is_some() {
-                info!("volumetric clouds: light volume off (textures released)");
+                __nvf_fast_log_info!("volumetric clouds: light volume off (textures released)");
             }
         }
     }
@@ -1447,7 +1447,7 @@ pub(crate) mod gpu {
             let bytes: u64 = levels.iter().flatten().flatten().map(|l| u64::from(l.layers) * u64::from(LV_NODES) * u64::from(LV_NODES) * 2).sum();
             let sun = clouds.light_dir.y.max(0.05);
             let per_frame = |on: bool, g: &LvGrid, spread: u32| if on { lv_sweep_evaluations(g, sun) as f64 / 1e6 / f64::from(spread.max(1)) } else { 0.0 };
-            info!(
+            __nvf_fast_log_info!(
                 "volumetric clouds: light volume on ({}; near {}x{}x{} at {:.0} across, far {}x{}x{} at {:.0} across, {:.0} up; {:.2} MB in R16Float (two sets a level); write route: 2D array layers, one render pass a layer, top down; sweeps over {} and {} frames; {} near taps; at this sun {:.2}M + {:.2}M density evaluations a frame)",
                 cfg.levels.word(),
                 gn.nodes,
@@ -1496,7 +1496,7 @@ pub(crate) mod gpu {
         let taps = lv_near_taps(clouds, cfg.taps);
         if state.told_taps != taps {
             state.told_taps = taps;
-            info!("volumetric clouds: light volume: {taps} near taps now (LIGHT_TAPS {})", cfg.taps);
+            __nvf_fast_log_info!("volumetric clouds: light volume: {taps} near taps now (LIGHT_TAPS {})", cfg.taps);
         }
         // The producer is asked for while the volume is on, before any plan needs it.
         pipelines.want_producer(|| cx.cache.queue_render_pipeline(producer_pipeline(&state.producer_layout, cx.assets.load(LV_SHADER), cx.fullscreen)));
@@ -1522,7 +1522,7 @@ pub(crate) mod gpu {
             }
         }
         if let Some(why) = plan.event {
-            info!("volumetric clouds: light volume sets dropped ({why}); the legacy light where no level is ready until the sweeps finish");
+            __nvf_fast_log_info!("volumetric clouds: light volume sets dropped ({why}); the legacy light where no level is ready until the sweeps finish");
         }
         let trace = plan.trace;
         state.plan = Some(plan);

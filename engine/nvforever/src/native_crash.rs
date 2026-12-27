@@ -64,12 +64,12 @@ fn test_crash() {
         std::thread::sleep(std::time::Duration::from_secs_f32(secs.max(0.0)));
         #[cfg(windows)]
         if page {
-            bevy::log::warn!("test aid NVF_PLAY_TEST_NATIVE_CRASH: an in-page error now");
+            __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_NATIVE_CRASH: an in-page error now");
             win::raise_in_page_error();
         }
         #[cfg(not(windows))]
         let _ = page;
-        bevy::log::warn!("test aid NVF_PLAY_TEST_NATIVE_CRASH: an access violation now");
+        __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_NATIVE_CRASH: an access violation now");
         // An access violation, on purpose: a write to an address no process maps.
         // SAFETY: none; this is the test aid's crash.
         unsafe { std::ptr::without_provenance_mut::<u32>(16).write_volatile(1) };

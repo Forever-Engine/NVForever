@@ -69,7 +69,7 @@ fn scan(
                 let shafts = shape.shafts.len().max(1);
                 counts.candidates += 1;
                 counts.shafts += shafts;
-                debug!(
+                __nvf_fast_log_debug!(
                     "room beam candidate: cell 0x{:08X}, ref 0x{:08X}, {} block {} {}: {shafts} shafts, origin {:?}, axis {:?}, length {:.1}, {:.0}% of edge length aligned",
                     cell.form_id, ray.reference, ray.path, ray.block, shape.name.as_deref().unwrap_or(""),
                     transform.transform_point3(beam.a),
@@ -90,7 +90,7 @@ fn scan(
             return true;
         }
         let rejected: usize = counts.rejected.values().sum();
-        info!(
+        __nvf_fast_log_info!(
             "room beam census: cell {} 0x{id:08X}: {} candidates, {} shafts, {rejected} rejected out of {} ray shapes, reasons {:?}",
             counts.name, counts.candidates, counts.shafts, counts.candidates + rejected, counts.rejected,
         );

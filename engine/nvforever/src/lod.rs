@@ -273,7 +273,7 @@ pub(crate) fn named_lod_grids(game: &nvf_assets::GameData, name: &str) -> LodGri
     let files = game.vfs.paths(|p| block_square(name, p).is_some());
     let blocks = blocks_origin(terrain, files.iter().filter_map(|p| block_square(name, p)));
     if blocks != terrain {
-        info!("distant LOD: {name}: none of its {} object blocks is on the grid from {terrain:?}; taken from the files, from {blocks:?}", files.len());
+        __nvf_fast_log_info!("distant LOD: {name}: none of its {} object blocks is on the grid from {terrain:?}; taken from the files, from {blocks:?}", files.len());
     }
     LodGrids { terrain, blocks }
 }
@@ -1382,14 +1382,14 @@ fn spawn_terrain(
                         || "no diffuse named".to_string(),
                         |raw| texture_failure(&models.textures.failures, &nvf_assets::texture::resolved_path(raw, |p| models.data.vfs.exists(p))),
                     );
-                    warn!("distant LOD: terrain chunk level {level} x{cx} y{cy} drawn with the fallback colour (shape {i} bound to {bound}): {missing}");
+                    __nvf_fast_log_warn!("distant LOD: terrain chunk level {level} x{cx} y{cy} drawn with the fallback colour (shape {i} bound to {bound}): {missing}");
                 }
                 h
             }
             Diffuse::Loading => {
                 lod.surfaces.drawn_without_diffuse += 1;
                 if lod.unguarded.insert(chunk) {
-                    warn!("distant LOD: terrain chunk level {level} x{cx} y{cy} drawn without its diffuse texture (shape {i}, still loading)");
+                    __nvf_fast_log_warn!("distant LOD: terrain chunk level {level} x{cx} y{cy} drawn without its diffuse texture (shape {i}, still loading)");
                 }
                 s.material.clone()
             }
@@ -1575,7 +1575,7 @@ fn schedule_generated(lod: &mut LodState, centre_chunk: Grid, want: &[Grid]) {
             gen.skip.insert(ch);
             if !gen.told_of_mod {
                 gen.told_of_mod = true;
-                info!("lodgen: a mod ships its own distant ground (e.g. chunk {ch:?}); leaving those chunks to it (--lodgen-over-mods generates over them)");
+                __nvf_fast_log_info!("lodgen: a mod ships its own distant ground (e.g. chunk {ch:?}); leaving those chunks to it (--lodgen-over-mods generates over them)");
             }
         }
     }
@@ -1614,7 +1614,7 @@ fn poll_generated(lod: &mut LodState, models: &mut ModelCtx) {
                 continue;
             }
             Err(e) => {
-                warn!("generated LOD x{} y{}: {e}", chunk.0, chunk.1);
+                __nvf_fast_log_warn!("generated LOD x{} y{}: {e}", chunk.0, chunk.1);
                 gen.skip.insert(chunk);
                 continue;
             }
@@ -1636,7 +1636,7 @@ fn poll_generated(lod: &mut LodState, models: &mut ModelCtx) {
             })
         };
         let (Ok(d), Ok(n)) = (image(&baked.diffuse, true), image(&baked.normals, false)) else {
-            warn!("generated LOD x{} y{}: cannot upload its textures", chunk.0, chunk.1);
+            __nvf_fast_log_warn!("generated LOD x{} y{}: cannot upload its textures", chunk.0, chunk.1);
             gen.skip.insert(chunk);
             continue;
         };

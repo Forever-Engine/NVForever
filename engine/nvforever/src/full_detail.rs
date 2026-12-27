@@ -615,7 +615,7 @@ pub fn stream(
     if choice.radius() != ring.radius {
         ring.radius = choice.radius();
         if ring.radius > 0 {
-            info!("full detail: {0} x {0} ring (radius {1})", choice.side(), ring.radius);
+            __nvf_fast_log_info!("full detail: {0} x {0} ring (radius {1})", choice.side(), ring.radius);
             ring.used = Some(choice);
         } else {
             ring.ahead = ReadAhead::default();
@@ -1170,7 +1170,7 @@ pub fn report(mut exit: MessageReader<AppExit>, ring: Res<FullDetailRing>) {
     }
     let Some(used) = ring.used else { return };
     let s = &ring.stats;
-    info!(
+    __nvf_fast_log_info!(
         "full detail summary: {0}x{0}, {1} cells, {2} references drawn, {3} skipped by type, {4:.0} ms in its systems on the main thread, {5} too small for their distance",
         used.side(),
         s.cells,

@@ -81,7 +81,7 @@ pub(crate) fn under_skill(rt: &mut crate::script::Runtime, sim: &mut SimState, c
     let has = crate::script::with_world(rt, sim, |rt| fnv_game::functions::actor_value_capped(&mut rt.game, FormId::PLAYER_REF, skill));
     let short = has < f64::from(req);
     if short {
-        info!("pickpocket: {} goes in not live (skill {has:.0} under {req}, tweak)", item_name(sim, item));
+        __nvf_fast_log_info!("pickpocket: {} goes in not live (skill {has:.0} under {req}, tweak)", item_name(sim, item));
     }
     short
 }
@@ -110,7 +110,7 @@ pub(crate) fn arm_given(
     let mut live = Vec::new();
     for &(item, n) in given {
         let Some((explosion, mut blast)) = explosive(item) else {
-            info!("pickpocket: placed {} x{n} on {name} {victim}", item_name(sim, item));
+            __nvf_fast_log_info!("pickpocket: placed {} x{n} on {name} {victim}", item_name(sim, item));
             placed.push(Placed::Plain);
             continue;
         };
@@ -118,14 +118,14 @@ pub(crate) fn arm_given(
         let refused = crate::script::with_world(rt, sim, |rt| (0..n).find_map(|_| rt.game.plant_explosive(victim, item, blast).err()));
         match refused {
             Some(why) => {
-                info!("pickpocket: placed {} x{n} not live on {name} {victim} ({})", item_name(sim, item), match why {
+                __nvf_fast_log_info!("pickpocket: placed {} x{n} not live on {name} {victim} ({})", item_name(sim, item), match why {
                     fnv_game::pickpocket::NotLive::Child => "a child",
                     fnv_game::pickpocket::NotLive::Essential => "essential",
                 });
                 placed.push(Placed::NotLive(why));
             }
             None => {
-                info!("pickpocket: planted {} x{n} (live, explosion {explosion}) on {name} {victim}", item_name(sim, item));
+                __nvf_fast_log_info!("pickpocket: planted {} x{n} (live, explosion {explosion}) on {name} {victim}", item_name(sim, item));
                 placed.push(Placed::Live(explosion));
                 live.push(item);
             }
@@ -137,7 +137,7 @@ pub(crate) fn arm_given(
     let mut menu = menu.filter(|m| m.mode == crate::menu::model::Mode::Container(victim));
     if let Some(m) = menu.as_deref_mut() {
         if let Err(e) = m.refresh(&mut sim.world) {
-            warn!("pickpocket: the pocket cannot be listed again: {e}");
+            __nvf_fast_log_warn!("pickpocket: the pocket cannot be listed again: {e}");
         }
     }
     for item in live {
@@ -145,7 +145,7 @@ pub(crate) fn arm_given(
         // The row as the open pocket shows it now, read from the menu itself.
         let row = menu.as_deref().and_then(|m| m.list(crate::menu::model::Side::Container).rows.iter().find(|r| r.item == item && r.live).map(|r| format!("{} x{}", r.name, r.count)));
         let row = row.unwrap_or_else(|| "no row".into());
-        info!("pickpocket live check: {} on {name} {victim}: row \"{row}\", reserved={reserved} ordinary={ordinary}", item_name(sim, item));
+        __nvf_fast_log_info!("pickpocket live check: {} on {name} {victim}: row \"{row}\", reserved={reserved} ordinary={ordinary}", item_name(sim, item));
     }
     placed
 }
@@ -216,7 +216,7 @@ fn results(mut done: MessageReader<Pickpocketed>, mut sim: ResMut<SimState>, mut
                     crate::script::with_world(rt, &mut sim, |rt| fnv_game::experience::award(&mut rt.game, fnv_game::experience::Source::Pickpocket, xp));
                 }
             }
-            info!("pickpocket: took {} x{n} from {name} {victim} unseen", item_name(&sim, item));
+            __nvf_fast_log_info!("pickpocket: took {} x{n} from {name} {victim} unseen", item_name(&sim, item));
         }
         // The placements were armed by the menu as they went in (`arm_given`).
         for (&(_, n), placed) in p.given.iter().zip(&p.placed) {
@@ -227,7 +227,7 @@ fn results(mut done: MessageReader<Pickpocketed>, mut sim: ResMut<SimState>, mut
         if let Some(item) = p.caught {
             stats.caught += 1;
             let turned = crate::script::with_world(rt, &mut sim, |rt| rt.game.pickpocket_caught(victim));
-            info!("pickpocket: caught by {name} {victim} with {}{}", item_name(&sim, item), if turned { ": it turns on the player" } else { "" });
+            __nvf_fast_log_info!("pickpocket: caught by {name} {victim} with {}{}", item_name(&sim, item), if turned { ": it turns on the player" } else { "" });
             if let Some(h) = hud.as_deref_mut() {
                 h.show(trf("{name} caught you", &[("name", &name)]));
             }
@@ -254,16 +254,16 @@ pub(crate) fn blasts(mut sim: ResMut<SimState>, mut script: Option<ResMut<Script
         match (live_explosive(&c, b.item), at) {
             (Some(e), Some(p)) => {
                 c.mine_explodes(e, [p[0], p[1], p[2] + DESTRUCTION_BLAST_HEIGHT], Some((FormId::PLAYER_REF, b.item)));
-                info!("pickpocket: {} explodes in {}'s pocket: {fate}", item_name(&sim, b.item), b.victim);
+                __nvf_fast_log_info!("pickpocket: {} explodes in {}'s pocket: {fate}", item_name(&sim, b.item), b.victim);
             }
-            _ => info!("pickpocket: {} explodes in {}'s pocket: {fate} (no explosion drawn)", item_name(&sim, b.item), b.victim),
+            _ => __nvf_fast_log_info!("pickpocket: {} explodes in {}'s pocket: {fate} (no explosion drawn)", item_name(&sim, b.item), b.victim),
         }
     }
 }
 
 fn summary(mut exit: MessageReader<AppExit>, stats: Res<Stats>) {
     if exit.read().next().is_some() && stats.opened + stats.caught + stats.taken > 0 {
-        info!(
+        __nvf_fast_log_info!(
             "pickpocket summary: {} pockets opened, {} takes unseen, caught {} times, {} explosives planted, {} went off, {} killed",
             stats.opened, stats.taken, stats.caught, stats.planted, stats.exploded, stats.killed
         );

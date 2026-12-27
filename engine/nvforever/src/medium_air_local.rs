@@ -697,7 +697,7 @@ pub(crate) fn air_local_pass(
         CachedPipelineState::Err(e) => {
             if !state.told_failed {
                 state.told_failed = true;
-                warn!("volumetric medium: local lights compute pipeline failed: {e}");
+                __nvf_fast_log_warn!("volumetric medium: local lights compute pipeline failed: {e}");
             }
             return;
         }

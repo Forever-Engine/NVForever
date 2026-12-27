@@ -99,13 +99,13 @@ fn warm(mut warmed: ResMut<Warmed>, cache: Res<PipelineCache>, ui: Option<Res<Ui
         // of the game's cameras has one.
         warmed.ids = FORMATS.iter().map(|&target_format| pipelines.specialize(&cache, &ui, UiPipelineKey { target_format, anti_alias: true })).collect();
         warmed.asked = Some(Instant::now());
-        info!("cover audit: {} interface pipelines queued for compiling at start-up", warmed.ids.len());
+        __nvf_fast_log_info!("cover audit: {} interface pipelines queued for compiling at start-up", warmed.ids.len());
         return;
     }
     if warmed.ids.iter().all(|&id| settled(cache.get_render_pipeline_state(id))) {
         warmed.ready = true;
         watch.set_interface_ready(true);
-        info!("cover audit: the interface pipelines are ready ({:.2} s after they were asked for)", warmed.asked.map_or(0.0, |t| t.elapsed().as_secs_f64()));
+        __nvf_fast_log_info!("cover audit: the interface pipelines are ready ({:.2} s after they were asked for)", warmed.asked.map_or(0.0, |t| t.elapsed().as_secs_f64()));
     }
 }
 
@@ -199,7 +199,7 @@ fn audit(
     let Some(seen) = judge(&window) else { return };
     watch.note_frame(seen == Seen::Covered);
     if seen != Seen::Covered && *said != Some(seen) {
-        warn!("cover audit: the world's view was drawn without its cover: {}", seen.why());
+        __nvf_fast_log_warn!("cover audit: the world's view was drawn without its cover: {}", seen.why());
     }
     *said = Some(seen);
 }
@@ -212,7 +212,7 @@ impl Plugin for CoverAuditPlugin {
         app.insert_resource(watch.clone()).init_resource::<CoverWanted>().add_plugins(ExtractResourcePlugin::<CoverWanted>::default());
         let no_warm = std::env::var("NVF_PLAY_TEST_COVER_NO_WARM").is_ok_and(|v| v.trim() == "1");
         if no_warm {
-            info!("test aid NVF_PLAY_TEST_COVER_NO_WARM: the interface pipelines are not asked for at start-up and the main menu does not wait for them");
+            __nvf_fast_log_info!("test aid NVF_PLAY_TEST_COVER_NO_WARM: the interface pipelines are not asked for at start-up and the main menu does not wait for them");
             watch.set_interface_ready(true);
         }
         if let Some(render) = app.get_sub_app_mut(RenderApp) {

@@ -177,7 +177,7 @@ fn show_hits_and_deaths(
                         continue;
                     }
                     Some(why) => {
-                        info!("death hold: {:08X}: the corpse's ragdoll takes it ({why})", r.0);
+                        __nvf_fast_log_info!("death hold: {:08X}: the corpse's ragdoll takes it ({why})", r.0);
                         commands.entity(e).remove::<DeathHeld>();
                         released = Some(phys.as_deref().and_then(|p| rig_velocity(p, r.0)).unwrap_or_default());
                     }
@@ -206,7 +206,7 @@ fn show_hits_and_deaths(
             let falls = falls_from_its_pose(died_now, shove.is_some(), posed) && corpse.is_some() && phys.as_deref().is_some_and(|p| p.ready_at(nvf_play::space::to_game(gt.translation())));
             // Killed with its mod playing deaths on its rig: held, its corpse waiting.
             if let Some(&secs) = holds.get(&r.0).filter(|_| falls && released.is_none() && shove.is_none() && !filmed && !cut.contains(&r.0)) {
-                info!("death hold: {:08X}: killed, its code mod's rig plays the death for {secs:.1} s", r.0);
+                __nvf_fast_log_info!("death hold: {:08X}: killed, its code mod's rig plays the death for {secs:.1} s", r.0);
                 commands.entity(e).insert(DeathHeld { until: now + secs });
                 held_now.insert(r.0);
                 continue;
@@ -219,7 +219,7 @@ fn show_hits_and_deaths(
                 if let Some(c) = corpse.as_mut().filter(|_| falls) {
                     c.velocity = v;
                 }
-                info!("knockout: {:08X} thrown at ({:.0}, {:.0}, {:.0}) units/s as it dies{}", r.0, v[0], v[1], v[2], if falls { "" } else { " (no ragdoll here: the shove is lost)" });
+                __nvf_fast_log_info!("knockout: {:08X} thrown at ({:.0}, {:.0}, {:.0}) units/s as it dies{}", r.0, v[0], v[1], v[2], if falls { "" } else { " (no ragdoll here: the shove is lost)" });
             }
             let (clip, lies) = if falls { (None, false) } else { laid(&mut ragdolls, script.as_deref(), world.as_deref(), corpse.as_ref(), rig, lo, &mut t, gt, died_now) };
             // Thrown by a script from the pose its designer left it in.
@@ -228,7 +228,7 @@ fn show_hits_and_deaths(
             }
             // Killed where its ragdoll cannot start (no physics under it yet, #9144).
             if died_now && !falls && corpse.is_some() {
-                info!("death: {:08X} killed where physics is not loaded: {} until its ragdoll can start", r.0, if clip.is_some() { "its death pose" } else { "laid on its back" });
+                __nvf_fast_log_info!("death: {:08X} killed where physics is not loaded: {} until its ragdoll can start", r.0, if clip.is_some() { "its death pose" } else { "laid on its back" });
             }
             let start = if died_now || (falls && (shove.is_some() || posed)) { 0.0 } else { END };
             let mut ec = commands.entity(e);
@@ -250,7 +250,7 @@ fn show_hits_and_deaths(
             // A forced reaction (Khan Trick) plays for where it was hit, at once.
             if let Some(f) = forcing.iter().rev().find(|f| f.form_id == r.0) {
                 if let Some(c) = lo.set.flinch_for(f.location) {
-                    info!("hit reaction: {:08X} staggers for {:.1} s (location {}, forced: {})", r.0, c.clip.length(), f.location, f.by);
+                    __nvf_fast_log_info!("hit reaction: {:08X} staggers for {:.1} s (location {}, forced: {})", r.0, c.clip.length(), f.location, f.by);
                     commands.entity(e).insert(Flinch { clip: c, at: now, forced: true });
                     reacted.write(HitReacted { form_id: r.0, location: f.location });
                 }
@@ -260,7 +260,7 @@ fn show_hits_and_deaths(
             // torso's reaction (combat-rules.md §12) [design].
             if mine().any(|h| h.guard_broken) {
                 if let Some(c) = lo.set.flinch_for(0) {
-                    info!("hit reaction: {:08X} staggers for {:.1} s (its block broken by a power attack)", r.0, c.clip.length());
+                    __nvf_fast_log_info!("hit reaction: {:08X} staggers for {:.1} s (its block broken by a power attack)", r.0, c.clip.length());
                     commands.entity(e).insert(Flinch { clip: c, at: now, forced: false });
                     reacted.write(HitReacted { form_id: r.0, location: 0 });
                 }
@@ -278,7 +278,7 @@ fn show_hits_and_deaths(
                 } else {
                     "torso crippled"
                 };
-                info!("hit reaction: {:08X} staggers for {:.1} s (location {}, {why})", r.0, c.clip.length(), h.location);
+                __nvf_fast_log_info!("hit reaction: {:08X} staggers for {:.1} s (location {}, {why})", r.0, c.clip.length(), h.location);
                 commands.entity(e).insert(Flinch { clip: c, at: now, forced: false });
                 reacted.write(HitReacted { form_id: r.0, location: h.location });
             }
@@ -403,7 +403,7 @@ fn authored(ragdolls: &mut Ragdolls, script: Option<&ScriptState>, world: &World
         }
         Err(e) => {
             ragdolls.authored_skipped += 1;
-            debug!("ragdoll: actor {r:08X}: its stored pose is not used ({e})");
+            __nvf_fast_log_debug!("ragdoll: actor {r:08X}: its stored pose is not used ({e})");
         }
     }
 }

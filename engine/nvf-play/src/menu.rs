@@ -120,7 +120,7 @@ fn scripts_open_teammate_containers(state: Res<State<PlayState>>, script: Option
         return;
     }
     for r in std::mem::take(&mut rt.game.teammate_containers) {
-        info!("menu: a script opens {}'s inventory (OpenTeammateContainer)", rt.game.data.name(r));
+        __nvf_fast_log_info!("menu: a script opens {}'s inventory (OpenTeammateContainer)", rt.game.data.name(r));
         out.write(OpenContainer { container: r.0 });
     }
 }
@@ -330,10 +330,10 @@ fn f9_opens_nearest_container(
         Some((id, dist)) => {
             let name = sim.base_of(id.0).and_then(|b| sim.name(b));
             let name = name.as_deref().unwrap_or("?");
-            info!("F10: nearest container {id} ({name}) at {dist:.0} units");
+            __nvf_fast_log_info!("F10: nearest container {id} ({name}) at {dist:.0} units");
             out.write(OpenContainer { container: id.0 });
         }
-        None => info!("F10: no container here"),
+        None => __nvf_fast_log_info!("F10: no container here"),
     }
 }
 
@@ -372,7 +372,7 @@ fn scripts_open_barter(script: Option<ResMut<crate::script::ScriptState>>, termi
     }
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
     for r in std::mem::take(&mut rt.game.barter_requests) {
-        info!("menu: a script opens the barter menu with {} (discount {})", r.merchant, r.discount);
+        __nvf_fast_log_info!("menu: a script opens the barter menu with {} (discount {})", r.merchant, r.discount);
         out.write(OpenBarter { merchant: r.merchant.0, discount: r.discount, opened_in_game: r.opened_in_game });
     }
 }
@@ -441,7 +441,7 @@ fn vendor_sells(script: Option<&mut crate::script::ScriptState>, sim: &mut SimSt
     let (services, now) = crate::script::with_world(rt, sim, |rt| (rt.game.services(merchant), rt.game.offers_services_now(merchant)));
     let data: &'static fnv_game::GameData = rt.game.data;
     let names = fnv_game::services::names(services);
-    info!(
+    __nvf_fast_log_info!(
         "barter: {} sells {} (its services); offers services now: {}",
         data.name(merchant),
         if names.is_empty() { "nothing".to_string() } else { names.join(", ") },
@@ -496,7 +496,7 @@ pub(crate) fn open_menus(
     if inv && locks.is_some_and(|l| l.pipboy) {
         // The crossing's own hold (`seamless::fade::HELD`) is not a script's lock (#5771).
         let by = crate::seamless::fade::lock_holder(crossing.as_deref(), idle_hold.as_deref(), crate::control::group::PIPBOY);
-        info!("menu: the inventory stays shut, {} (Pip-Boy)", by.why());
+        __nvf_fast_log_info!("menu: the inventory stays shut, {} (Pip-Boy)", by.why());
         if let (Some(mut s), crate::seamless::fade::LockHolder::Script) = (stats, by) {
             s.held[crate::control::group::PIPBOY] += 1;
         }
@@ -504,7 +504,7 @@ pub(crate) fn open_menus(
     }
     // The player's tweak: no Pip-Boy while something fights the player [design: docs/design/tweaks.md].
     if inv && tweaks.as_ref().is_some_and(|t| t.no_pipboy_in_combat) && after.is_some_and(|a| a.fighting) {
-        info!("menu: the Pip-Boy stays shut in combat (tweak)");
+        __nvf_fast_log_info!("menu: the Pip-Boy stays shut in combat (tweak)");
         if let Some(c) = corner.as_deref_mut() {
             c.push(crate::tweaks::NO_PIPBOY_LINE.into());
         }
@@ -516,7 +516,7 @@ pub(crate) fn open_menus(
     // The live Pip-Boy (the glance) gives way to a container or a barter a script or the world asks
     // for: it goes down and the request opens (`pipboy::glance`, #5198).
     if (container.is_some() || barter.is_some()) && live.as_deref().is_some_and(|l| l.0) && active.0.is_some() {
-        info!("menu: the live Pip-Boy goes down for the requested menu");
+        __nvf_fast_log_info!("menu: the live Pip-Boy goes down for the requested menu");
         active.0 = None;
     }
     let talking = *state.get() == PlayState::Dialogue;
@@ -525,7 +525,7 @@ pub(crate) fn open_menus(
     let held = container.is_some() && steal.is_none() && active.0.is_none() && script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.menu_open(crate::script::MENU_CONTAINER));
     let allowed = *state.get() == PlayState::Playing || ((barter.is_some() || held) && talking);
     if !allowed || active.0.is_some() || wait.is_some_and(|w| w.is_open()) {
-        info!("menu request ignored: a menu is already open");
+        __nvf_fast_log_info!("menu request ignored: a menu is already open");
         if let Some(b) = barter {
             // Not left open for the scripts either.
             crate::script::engine_menu_closed_in_world(script.as_deref_mut(), Some(&mut sim), Mode::Barter(FormId(b.merchant)));
@@ -546,7 +546,7 @@ pub(crate) fn open_menus(
             let merchant = FormId(b.merchant);
             let stock = merchant_stock(script.as_deref_mut(), &mut sim, merchant);
             let skill = barter_skill(script.as_deref_mut(), &mut sim);
-            info!("menu: barter with {merchant}: stock in {stock}, Barter skill {skill}");
+            __nvf_fast_log_info!("menu: barter with {merchant}: stock in {stock}, Barter skill {skill}");
             let sells = vendor_sells(script.as_deref_mut(), &mut sim, merchant);
             let barter_hidden = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.barter_hidden_for(merchant)).unwrap_or_default();
             // One111's value vectors (ext-one111.md §3.1): the weapons' value at their condition.
@@ -561,30 +561,30 @@ pub(crate) fn open_menus(
                     m.set_barter_hidden(&mut sim.world, barter_hidden)?;
                 }
                 if !value_vectors.is_empty() {
-                    info!("barter: {} weapon(s) priced by One111 value vectors", value_vectors.len());
+                    __nvf_fast_log_info!("barter: {} weapon(s) priced by One111 value vectors", value_vectors.len());
                     m.set_value_vectors(&mut sim.world, value_vectors)?;
                 }
                 if !also_from.is_empty() {
                     let list: Vec<String> = also_from.iter().map(|c| c.to_string()).collect();
-                    info!("barter: {merchant} also sells from {} container(s): {}", also_from.len(), list.join(", "));
+                    __nvf_fast_log_info!("barter: {merchant} also sells from {} container(s): {}", also_from.len(), list.join(", "));
                     m.set_also_from(&mut sim.world, also_from)?;
                 }
                 if let Some(s) = sells {
                     m.set_sells(&mut sim.world, s)?;
                     let held = m.trade.as_ref().map_or(&[][..], |t| &t.withheld[..]);
                     let list: Vec<String> = held.iter().map(|(i, c)| format!("{} ({c})", model::display_name(&sim.world, *i))).collect();
-                    info!("barter: {merchant} holds back {} item(s) outside its services: {}", held.len(), if list.is_empty() { "none".into() } else { list.join(", ") });
+                    __nvf_fast_log_info!("barter: {merchant} holds back {} item(s) outside its services: {}", held.len(), if list.is_empty() { "none".into() } else { list.join(", ") });
                 }
                 let unlisted = m.unlisted_stock(&mut sim.world);
                 if !unlisted.is_empty() {
                     let list: Vec<String> = unlisted.iter().map(|i| model::display_name(&sim.world, *i)).collect();
-                    info!("barter: {merchant} has {} key(s) in stock, which barter never lists: {}", list.len(), list.join(", "));
+                    __nvf_fast_log_info!("barter: {merchant} has {} key(s) in stock, which barter never lists: {}", list.len(), list.join(", "));
                 }
                 // Its own items lying loose in its cell, offered too (`model::owned_loose`, #3350).
                 let loose = model::owned_loose(&sim.world, merchant);
                 if !loose.is_empty() {
                     let names: Vec<String> = loose.iter().filter_map(|r| sim.world.peek(*r).map(|s| s.base).or_else(|| sim.refs.get(*r).map(|p| p.base))).map(|i| model::display_name(&sim.world, i)).collect();
-                    info!("barter: {merchant} also offers {} owned loose item(s) lying in its cell: {}", loose.len(), names.join(", "));
+                    __nvf_fast_log_info!("barter: {merchant} also offers {} owned loose item(s) lying in its cell: {}", loose.len(), names.join(", "));
                 }
                 Ok(m)
             })
@@ -593,13 +593,13 @@ pub(crate) fn open_menus(
             let victim = FormId(c.container);
             let rules = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| crate::script::with_world(rt, &mut sim, |rt| (rt.game.pickpocket_settings(), rt.game.pickpocket_skills(victim), rt.game.pickpocket_worn(victim), rt.game.pickpocket_overhaul(victim))));
             let (rules, (thief, target), worn, overhaul) = rules.unwrap_or((fnv_game::pickpocket::Rules::default(), (0.0, 0.0), false, None));
-            info!("pickpocket: open on {victim}: Sneak {thief:.0} against {target:.0}");
+            __nvf_fast_log_info!("pickpocket: open on {victim}: Sneak {thief:.0} against {target:.0}");
             MenuModel::open_container(&mut sim.world, victim).and_then(|mut m| {
                 let mut steal = model::Steal::new(victim, rules, thief, target, model::steal_seed_now(victim));
                 steal.worn = worn;
                 // The player's Pickpocket Overhaul tweak [design: docs/design/tweaks.md].
                 if let Some(o) = &overhaul {
-                    info!("pickpocket: the overhaul's figures: Agility {:.0}, Luck {:.0}, Sneak {:.0}, Perception {:.0}, detection {:.0} (tweak)", o.agility, o.luck, o.sneak, o.perception, o.detection);
+                    __nvf_fast_log_info!("pickpocket: the overhaul's figures: Agility {:.0}, Luck {:.0}, Sneak {:.0}, Perception {:.0}, detection {:.0} (tweak)", o.agility, o.luck, o.sneak, o.perception, o.detection);
                 }
                 steal.overhaul = overhaul;
                 m.steal = Some(steal);
@@ -639,7 +639,7 @@ pub(crate) fn open_menus(
                 m.title = name.to_string();
             }
             let hidden = if matches!(m.mode, Mode::Inventory) { 0 } else { m.list(Side::Container).hidden };
-            info!("menu: open {:?} \"{}\"{}", m.mode, m.title, if hidden > 0 { format!(" ({hidden} non-playable stacks hidden)") } else { String::new() });
+            __nvf_fast_log_info!("menu: open {:?} \"{}\"{}", m.mode, m.title, if hidden > 0 { format!(" ({hidden} non-playable stacks hidden)") } else { String::new() });
             if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
                 sync_ysi_model(&mut m, &mut rt.game);
             }
@@ -661,13 +661,13 @@ pub(crate) fn open_menus(
                 l.0 = false;
             }
             if walk_on {
-                info!("menu: the player moves on while the Pip-Boy comes up (tweak)");
+                __nvf_fast_log_info!("menu: the player moves on while the Pip-Boy comes up (tweak)");
             } else if !talking {
                 next.set(PlayState::Menu);
             }
         }
         Err(e) => {
-            warn!("menu: cannot open: {e}");
+            __nvf_fast_log_warn!("menu: cannot open: {e}");
             if let Some(b) = barter {
                 crate::script::engine_menu_closed_in_world(script, Some(&mut sim), Mode::Barter(FormId(b.merchant)));
             } else if let Some(c) = container.filter(|_| held) {
@@ -1342,7 +1342,7 @@ fn sync_cards(mut active: ResMut<ActiveMenu>, mut sim: ResMut<SimState>, mut scr
     let cards = cards.clone();
     if let Some(m) = active.0.as_mut() {
         if let Err(e) = m.set_cards(&mut sim.world, cards) {
-            warn!("menu: the Caravan cards: {e}");
+            __nvf_fast_log_warn!("menu: the Caravan cards: {e}");
         } else if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             sync_ysi_model(m, &mut rt.game);
         }
@@ -1384,7 +1384,7 @@ pub(crate) fn sync_refresh_items_list(
     }
     if let Some(m) = active.0.as_mut() {
         if let Err(e) = m.refresh(&mut sim.world) {
-            warn!("menu: RefreshItemsList could not refresh active item list: {e}");
+            __nvf_fast_log_warn!("menu: RefreshItemsList could not refresh active item list: {e}");
         } else {
             sync_ysi_model(m, &mut rt.game);
         }
@@ -1519,10 +1519,10 @@ fn apply_jip_barter_overrides(
             t.hidden = hidden;
         }
         if mult_changed {
-            info!("barter: a script set the price multipliers to {set:?}");
+            __nvf_fast_log_info!("barter: a script set the price multipliers to {set:?}");
         }
         if let Err(e) = crate::script::with_world(rt, sim, |rt| m.refresh(&mut rt.game.world)) {
-            warn!("barter: the trade cannot be listed again: {e}");
+            __nvf_fast_log_warn!("barter: the trade cannot be listed again: {e}");
         } else {
             sync_ysi_model(m, &mut rt.game);
         }
@@ -1686,7 +1686,7 @@ fn apply_input(
         if let Command::Expect(guard) = cmd {
             dropping = if m.row_is(&guard) { 0 } else { guard.then };
             if dropping > 0 {
-                info!("menu: a command on a row that changed before it applied is dropped");
+                __nvf_fast_log_info!("menu: a command on a row that changed before it applied is dropped");
             }
             continue;
         }
@@ -1735,7 +1735,7 @@ fn apply_input(
                 if let (Some(row), Some(rt)) = (row, script.as_mut().and_then(|s| s.rt.as_mut()).filter(|rt| rt.game.has_pre_activate_inventory_handlers())) {
                     let allowed = crate::script::with_world(rt, &mut sim, |rt| rt.game.pre_activate_inventory_item(FormId::PLAYER_REF, row.item, 0, !row.equipped));
                     if !allowed {
-                        info!("menu: {cmd:?}: {} activation prevented by script", row.name);
+                        __nvf_fast_log_info!("menu: {cmd:?}: {} activation prevented by script", row.name);
                         if m.refresh(&mut sim.world).is_ok() {
                             sync_ysi_model(m, &mut rt.game);
                         }
@@ -1749,20 +1749,20 @@ fn apply_input(
                 if let (Some(item), Some(rt)) = (item, script.as_mut().and_then(|s| s.rt.as_mut())) {
                     // The player's tweak: no skill book for a skill at 100 [design: docs/design/tweaks.md].
                     if crate::script::with_world(rt, &mut sim, |rt| rt.game.book_refused(item)) {
-                        info!("menu: {cmd:?}: refused, the book's skill is at 100 (tweak)");
+                        __nvf_fast_log_info!("menu: {cmd:?}: refused, the book's skill is at 100 (tweak)");
                         m.status = Some(crate::tweaks::BOOK_AT_MAX_LINE.into());
                         sounds.write(crate::ui_sounds::UiSound { menu: crate::ui_sounds::UiMenu::of(m.mode), event: crate::ui_sounds::UiEvent::Refused });
                         continue;
                     }
                     // The player's tweak: a weapon's requirements must be met [design: docs/design/tweaks.md].
                     if let Some(why) = crate::script::with_world(rt, &mut sim, |rt| rt.game.weapon_requirement_unmet(item)) {
-                        info!("menu: {cmd:?}: refused, {why} (tweak)");
+                        __nvf_fast_log_info!("menu: {cmd:?}: refused, {why} (tweak)");
                         m.status = Some(why);
                         sounds.write(crate::ui_sounds::UiSound { menu: crate::ui_sounds::UiMenu::of(m.mode), event: crate::ui_sounds::UiEvent::Refused });
                         continue;
                     }
                     if crate::tweaks::healing_barred(rt, &mut sim, item, fighting) {
-                        info!("menu: {cmd:?}: refused, healing in combat (tweak)");
+                        __nvf_fast_log_info!("menu: {cmd:?}: refused, healing in combat (tweak)");
                         m.status = Some(crate::tweaks::NO_HEALING_LINE.into());
                         sounds.write(crate::ui_sounds::UiSound { menu: crate::ui_sounds::UiMenu::of(m.mode), event: crate::ui_sounds::UiEvent::Refused });
                         continue;
@@ -1833,16 +1833,16 @@ fn apply_input(
             normal_barter.applied(normal_token,cmd,quantity_before,m);
             held.0 |= m.quantity.is_some();
             if let (false, Some(q)) = (asking, m.quantity) {
-                info!("menu: {cmd:?}: how many? ({} of {})", q.amount, q.max);
+                __nvf_fast_log_info!("menu: {cmd:?}: how many? ({} of {})", q.amount, q.max);
             }
             if asking && m.quantity.is_none() && matches!(cmd, Command::AmountCancel | Command::Close) {
-                info!("menu: {cmd:?}: prompt closed");
+                __nvf_fast_log_info!("menu: {cmd:?}: prompt closed");
             }
             match cmd {
                 Command::Category(side, _) | Command::SetCategory(side, _) if m.mode != Mode::Inventory => {
-                    info!("menu: {cmd:?}: the {side:?} list shows {:?}", m.category[side as usize]);
+                    __nvf_fast_log_info!("menu: {cmd:?}: the {side:?} list shows {:?}", m.category[side as usize]);
                 }
-                Command::Focus(_) => info!("menu: {cmd:?}: the {:?} list has the focus", m.focus),
+                Command::Focus(_) => __nvf_fast_log_info!("menu: {cmd:?}: the {:?} list has the focus", m.focus),
                 _ => {}
             }
             // What the command did, for its sound (`crate::ui_sounds`).
@@ -1852,7 +1852,7 @@ fn apply_input(
             m.moved_items |= moves_items && a.changed;
             if moves_items || a.changed {
                 if let Some(s) = m.status.as_deref().filter(|s| !s.is_empty()) {
-                    info!("menu: {cmd:?}: {s}");
+                    __nvf_fast_log_info!("menu: {cmd:?}: {s}");
                 }
             }
             if let Some(item) = a.used {
@@ -1863,7 +1863,7 @@ fn apply_input(
             if a.power_armor_refused {
                 if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
                     let m = fnv_game::functions::refuse_power_armor(&mut rt.game);
-                    info!("menu: power armour refused: no Power Armor Training (message {})", m.map_or_else(|| "none".to_string(), |m| m.to_string()));
+                    __nvf_fast_log_info!("menu: power armour refused: no Power Armor Training (message {})", m.map_or_else(|| "none".to_string(), |m| m.to_string()));
                 }
             }
             if a.traded > 0 {
@@ -1907,23 +1907,23 @@ fn apply_input(
                     s.rot = [0.0, 0.0, heading];
                 }
                 let (at, count) = sim.world.peek(*id).map(|s| (s.pos, s.count)).unwrap_or_default();
-                info!("menu: dropped reference {id} (count {count}) at ({:.1}, {:.1}, {:.1})", at[0], at[1], at[2]);
+                __nvf_fast_log_info!("menu: dropped reference {id} (count {count}) at ({:.1}, {:.1}, {:.1})", at[0], at[1], at[2]);
                 changed.write(RefChanged::new(id.0));
             }
             // A corpse's dropped weapon taken from its loot menu: picked up from the world,
             // so its collision and drawing go (`model::Row::reference`).
             for id in &a.picked {
-                info!("menu: picked up reference {id} lying beside the container");
+                __nvf_fast_log_info!("menu: picked up reference {id} lying beside the container");
                 changed.write(RefChanged::picked_up(id.0, FormId::PLAYER_REF.0));
             }
             // A merchant's owned loose item bought in the trade: leaves the world the same
             // way, but paid for (`crate::crime` does not judge it, #5913).
             for id in &a.bought {
-                info!("menu: bought reference {id} from the merchant");
+                __nvf_fast_log_info!("menu: bought reference {id} from the merchant");
                 changed.write(RefChanged { bought: true, ..RefChanged::new(id.0) });
             }
             if a.close {
-                info!("menu: close");
+                __nvf_fast_log_info!("menu: close");
                 if *state.get() == PlayState::Menu {
                     next.set(PlayState::Playing);
                 } else if let Some(m) = active.0.take() {

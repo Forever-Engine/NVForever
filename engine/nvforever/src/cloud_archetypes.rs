@@ -1399,7 +1399,7 @@ pub fn forced_cloud_day() -> Option<f64> {
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|d| d.is_finite() && *d >= 0.0);
         if let Some(d) = day {
-            info!("clouds: day keys on day {d} (NVF_PLAY_DEBUG_CLOUD_DAY)");
+            __nvf_fast_log_info!("clouds: day keys on day {d} (NVF_PLAY_DEBUG_CLOUD_DAY)");
         }
         day
     })
@@ -2266,7 +2266,7 @@ fn cloud_lab_from(text: Option<&str>) -> CloudLab {
     let mut lab = CloudLab::shipped();
     if let Some(text) = text {
         lab.apply(text);
-        info!("cloud archetypes: LAB {lab:?}");
+        __nvf_fast_log_info!("cloud archetypes: LAB {lab:?}");
     }
     lab
 }
@@ -2481,7 +2481,7 @@ fn follow_cloud_march(
         // With the amount it was chosen at and the weather fade's fraction (1 with none under
         // way), so a handover in a fade can be placed in it (#5492).
         let fade = sky.as_deref().map_or(1.0, |s| if s.look.prev.is_some() { s.look.fade } else { 1.0 });
-        info!("volumetric clouds: drawn by {} (cloud amount {amount:.4}, fade {fade:.3})", now.line());
+        __nvf_fast_log_info!("volumetric clouds: drawn by {} (cloud amount {amount:.4}, fade {fade:.3})", now.line());
         *march = now;
     }
     let baked = assets.is_some_and(|a| a.shape.is_some() && a.detail.is_some());
@@ -3002,7 +3002,7 @@ fn ensure_cloud_archetypes(
     }
     *attempts += 1;
     if *attempts > 1 {
-        info!("cloud archetypes: baking again (attempt {} of {BAKE_ATTEMPTS})", *attempts);
+        __nvf_fast_log_info!("cloud archetypes: baking again (attempt {} of {BAKE_ATTEMPTS})", *attempts);
     }
     let task = std::thread::Builder::new().name("nvf-cloud-bake".into()).spawn(|| {
         let t0 = std::time::Instant::now();
@@ -3024,7 +3024,7 @@ fn ensure_cloud_archetypes(
     });
     match task {
         Ok(handle) => commands.insert_resource(PendingCloudVolumes(Some(handle))),
-        Err(e) => warn!("cloud archetypes: the bake thread did not start ({e}; attempt {} of {BAKE_ATTEMPTS}); no archetype clouds until a bake finishes", *attempts),
+        Err(e) => __nvf_fast_log_warn!("cloud archetypes: the bake thread did not start ({e}; attempt {} of {BAKE_ATTEMPTS}); no archetype clouds until a bake finishes", *attempts),
     }
 }
 
@@ -3062,12 +3062,12 @@ fn adopt_cloud_volumes(
     let done = pending.0.take().and_then(|h| h.join().ok());
     commands.remove_resource::<PendingCloudVolumes>();
     let Some(done) = done else {
-        warn!("cloud archetypes: the bake thread failed; no archetype clouds until a bake finishes (started again up to {BAKE_ATTEMPTS} times a run)");
+        __nvf_fast_log_warn!("cloud archetypes: the bake thread failed; no archetype clouds until a bake finishes (started again up to {BAKE_ATTEMPTS} times a run)");
         return;
     };
     let cpu_maps = CloudArchetypeCpuMaps::from_baked(&done.maps).with_carve(crate::cloud_ground_carve::CarveInputs::new(&done.maps, done.shape_cpu));
     let mut assets = build_gpu_images(&mut images, &done.maps);
-    info!(
+    __nvf_fast_log_info!(
         "cloud archetypes: baked {}x{}x{} weather maps ({} mips), {}x{} height LUT, {}x{} curl map in {:.1} ms; shape ({}x{}x{} R8) and detail ({}x{}x{} RGBA8) in {:.0} ms on {} threads (means shape {:.3}, wisp {:.3}, billow {:.3})",
         ARCHETYPE_SIZE,
         ARCHETYPE_SIZE,
@@ -3689,9 +3689,9 @@ fn advance_cloud_atmosphere(
             let covers = c.weathers.map(|w| w.map(|w| (format!("{:08X}", w.id), w.mean)));
             let live = shaped_contributors(&sky, c, curve).map(|(id, w)| (id.map(|id| format!("{id:08X}")), w));
             if from_mean {
-                debug!("cloud archetypes: the amount's target from the composed mean cover {:.3} (a live weather's own cover missing or out of order; fade {fade:.3}, live {live:?}, covers {covers:?})", c.mean_cover);
+                __nvf_fast_log_debug!("cloud archetypes: the amount's target from the composed mean cover {:.3} (a live weather's own cover missing or out of order; fade {fade:.3}, live {live:?}, covers {covers:?})", c.mean_cover);
             } else {
-                debug!("cloud archetypes: the amount's target from the live weathers' own covers (fade {fade:.3}, live {live:?}, covers {covers:?})");
+                __nvf_fast_log_debug!("cloud archetypes: the amount's target from the live weathers' own covers (fade {fade:.3}, live {live:?}, covers {covers:?})");
             }
         }
     }
@@ -4113,9 +4113,9 @@ fn update_cloud_archetype_uniform(
             sky.look.stretched
         );
         if coarse {
-            info!("{line}");
+            __nvf_fast_log_info!("{line}");
         } else {
-            debug!("{line}");
+            __nvf_fast_log_debug!("{line}");
         }
     }
 

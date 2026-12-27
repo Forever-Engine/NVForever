@@ -452,13 +452,13 @@ pub(crate) fn view_named(g: &Game, speaker: String) -> Option<MenuView> {
 pub(crate) fn log_event(data: &GameData, e: &Event) {
     let n = |f: FormId| data.name(f);
     match &e.kind {
-        EventKind::DialogueStarted { actor, topic } => info!("dialogue: conversation with {} started (topic {})", n(*actor), n(*topic)),
+        EventKind::DialogueStarted { actor, topic } => __nvf_fast_log_info!("dialogue: conversation with {} started (topic {})", n(*actor), n(*topic)),
         EventKind::ResponseSaid { speaker, info, number, seconds, .. } => {
             let def = data.infos.get(info);
             let topic = def.and_then(|d| d.topic).map_or_else(|| "?".to_string(), n);
             let (k, of) = def.map_or((0, 0), |d| (d.response_order().iter().position(|&r| d.responses[r].number == *number).map_or(0, |p| p + 1), d.responses.len()));
             let text = def.and_then(|d| d.responses.iter().find(|r| r.number == *number)).map_or("", |r| r.text.trim());
-            info!("dialogue: {} says [{topic}] {} response {k}/{of} ({seconds:.2} s): {text:?}", n(*speaker), n(*info));
+            __nvf_fast_log_info!("dialogue: {} says [{topic}] {} response {k}/{of} ({seconds:.2} s): {text:?}", n(*speaker), n(*info));
         }
         EventKind::ChoicesOffered { actor, choices } => {
             let list: Vec<String> = choices
@@ -470,20 +470,20 @@ pub(crate) fn log_event(data: &GameData, e: &Event) {
                     format!("{i}) {:?} [{}]{marks}", data.choice_text(c.topic, c.info), n(c.topic))
                 })
                 .collect();
-            info!("dialogue: {} offers {} choices: {}", n(*actor), choices.len(), list.join("; "));
+            __nvf_fast_log_info!("dialogue: {} offers {} choices: {}", n(*actor), choices.len(), list.join("; "));
         }
         EventKind::ChoiceMade { actor, index, topic, info } => {
-            info!("dialogue: choice {index} made: {:?} [{}], {} answers with {}", data.choice_text(*topic, *info), n(*topic), n(*actor), n(*info))
+            __nvf_fast_log_info!("dialogue: choice {index} made: {:?} [{}], {} answers with {}", data.choice_text(*topic, *info), n(*topic), n(*actor), n(*info))
         }
-        EventKind::TopicAdded { topic, by } => info!("dialogue: topic {} added{}", n(*topic), by.map_or_else(String::new, |b| format!(" by line {}", n(b)))),
-        EventKind::DialogueEnded { actor, reason, lines } => info!("dialogue: conversation with {} ended ({reason}, {lines} lines)", n(*actor)),
+        EventKind::TopicAdded { topic, by } => __nvf_fast_log_info!("dialogue: topic {} added{}", n(*topic), by.map_or_else(String::new, |b| format!(" by line {}", n(b)))),
+        EventKind::DialogueEnded { actor, reason, lines } => __nvf_fast_log_info!("dialogue: conversation with {} ended ({reason}, {lines} lines)", n(*actor)),
         EventKind::ActorConversationStarted { speaker, target, topic } => {
-            info!("dialogue: conversation between {} and {} started (topic {})", n(*speaker), n(*target), n(*topic))
+            __nvf_fast_log_info!("dialogue: conversation between {} and {} started (topic {})", n(*speaker), n(*target), n(*topic))
         }
         EventKind::ActorConversationEnded { speaker, target, reason, lines } => {
-            info!("dialogue: conversation between {} and {} ended ({reason}, {lines} lines)", n(*speaker), n(*target))
+            __nvf_fast_log_info!("dialogue: conversation between {} and {} ended ({reason}, {lines} lines)", n(*speaker), n(*target))
         }
-        EventKind::NoLine { speaker, topic } => debug!("dialogue: {} has no line of {} to say", n(*speaker), n(*topic)),
+        EventKind::NoLine { speaker, topic } => __nvf_fast_log_debug!("dialogue: {} has no line of {} to say", n(*speaker), n(*topic)),
         _ => {}
     }
 }
@@ -501,7 +501,7 @@ pub(crate) fn log_farewell(g: &mut Game, e: &Event) {
         return;
     }
     if let Some((speaker, info)) = g.farewell_said.take() {
-        info!("dialogue: the conversation ends on the Goodbye choice; {} finishes the line {} in the world", g.data.name(speaker), g.data.name(info));
+        __nvf_fast_log_info!("dialogue: the conversation ends on the Goodbye choice; {} finishes the line {} in the world", g.data.name(speaker), g.data.name(info));
     }
 }
 
@@ -556,7 +556,7 @@ impl TalkAid {
             if s.who.is_some() {
                 named = Some(s);
             } else {
-                info!("test aid NVF_PLAY_TEST_TALK: {} steps wait for the next conversation a script starts", s.steps.len());
+                __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: {} steps wait for the next conversation a script starts", s.steps.len());
                 self.armed.push_back(s);
             }
         }
@@ -624,7 +624,7 @@ impl DialogueScreen {
         let aid_delay = std::env::var("NVF_PLAY_TEST_TALK_DELAY").ok().and_then(|d| d.trim().parse().ok()).unwrap_or(AID_CHOOSE_SECONDS);
         let debug_break = debug_switch(std::env::var("NVF_PLAY_DEBUG_TALK_BREAK").ok().as_deref());
         if debug_break {
-            info!("debug switch NVF_PLAY_DEBUG_TALK_BREAK: Shift+Tab breaks a conversation off (no end script runs)");
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_TALK_BREAK: Shift+Tab breaks a conversation off (no end script runs)");
         }
         DialogueScreen { aid: TalkAid { waiting: talks, ..default() }, unattended, aid_delay, debug_break, ..default() }
     }
@@ -656,7 +656,7 @@ impl DialogueScreen {
     fn conversation_over(&mut self) {
         if let Some(d) = self.aid.driver.take() {
             if !d.steps.is_empty() {
-                warn!("test aid NVF_PLAY_TEST_TALK: the conversation ended with {} steps unused: {:?}", d.steps.len(), d.steps);
+                __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_TALK: the conversation ended with {} steps unused: {:?}", d.steps.len(), d.steps);
             }
         }
         (self.selected, self.list, self.framed) = (0, None, false);
@@ -824,11 +824,11 @@ impl Plugin for DialoguePlugin {
         let talks = match std::env::var("NVF_PLAY_TEST_TALK") {
             Ok(v) => match parse_talks(&v) {
                 Ok(t) => {
-                    info!("test aid NVF_PLAY_TEST_TALK: {} conversation(s)", t.len());
+                    __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: {} conversation(s)", t.len());
                     t
                 }
                 Err(e) => {
-                    warn!("NVF_PLAY_TEST_TALK: {e}");
+                    __nvf_fast_log_warn!("NVF_PLAY_TEST_TALK: {e}");
                     Vec::new()
                 }
             },
@@ -918,25 +918,25 @@ pub(crate) fn input(
         });
         let error = match r {
             Ok((r, ByHand::Talk(_))) => {
-                info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); {} steps answer the conversation", s.steps.len());
+                __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); {} steps answer the conversation", s.steps.len());
                 sc.aid.driver = rt.game.dialogue_actor().map(|actor| Driver { actor, steps: s.steps.into() });
                 None
             }
             // A party guest: nothing opens until the host answers (`fnv_game::coop_party`).
             Ok((r, ByHand::Greeted)) if rt.game.party.opening.is_some() => {
-                info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); the host is asked, {} steps wait for its answer", s.steps.len());
+                __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); the host is asked, {} steps wait for its answer", s.steps.len());
                 sc.aid.driver = rt.game.party.opening.map(|(actor, _)| Driver { actor, steps: s.steps.into() });
                 None
             }
             Ok((r, ByHand::Greeted)) => {
-                info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); it said its greeting at the player (a Goodbye line), no conversation to answer");
+                __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); it said its greeting at the player (a Goodbye line), no conversation to answer");
                 None
             }
             Ok(_) => Some(format!("activating {who} started no conversation")),
             Err(e) => Some(e),
         };
         if let Some(e) = &error {
-            warn!("test aid NVF_PLAY_TEST_TALK: {who}: {e}");
+            __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_TALK: {who}: {e}");
         }
         notes.push(serde_json::json!({"kind": "talk_input", "op": "activate", "who": who, "by": "test aid", "error": error}));
     }
@@ -954,7 +954,7 @@ pub(crate) fn input(
     }
     if sc.aid.driver.is_none() {
         if let Some(s) = sc.aid.armed.pop_front() {
-            info!("test aid NVF_PLAY_TEST_TALK: {} steps answer the conversation with {}", s.steps.len(), rt.game.data.name(conv.actor));
+            __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: {} steps answer the conversation with {}", s.steps.len(), rt.game.data.name(conv.actor));
             sc.aid.driver = Some(Driver { actor: conv.actor, steps: s.steps.into() });
         }
     }
@@ -1011,7 +1011,7 @@ pub(crate) fn input(
                     if sc.debug_break {
                         act = Some((Act::BreakOff, "test aid (Shift+Tab)"));
                     } else {
-                        info!("test aid NVF_PLAY_TEST_TALK: step Break: Shift+Tab does nothing (NVF_PLAY_DEBUG_TALK_BREAK is not set)");
+                        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: step Break: Shift+Tab does nothing (NVF_PLAY_DEBUG_TALK_BREAK is not set)");
                     }
                 }
             }
@@ -1019,18 +1019,18 @@ pub(crate) fn input(
                 d.steps.pop_front();
                 act = Some(match step {
                     None => {
-                        info!("test aid NVF_PLAY_TEST_TALK: no steps left: leaving the conversation");
+                        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: no steps left: leaving the conversation");
                         (Act::Leave { force: true }, "test aid")
                     }
                     Some(Step::Leave) => (Act::Leave { force: true }, "test aid"),
                     Some(Step::Tab) => (Act::Leave { force: false }, "test aid (Tab)"),
                     Some(step) => match pick(&step, &offered) {
                         Ok(i) => {
-                            info!("test aid NVF_PLAY_TEST_TALK: step {step:?} picks choice {i}");
+                            __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TALK: step {step:?} picks choice {i}");
                             (Act::Choose(i), "test aid")
                         }
                         Err(e) => {
-                            warn!("test aid NVF_PLAY_TEST_TALK: step {step:?}: {e}; leaving the conversation");
+                            __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_TALK: step {step:?}: {e}; leaving the conversation");
                             d.steps.clear();
                             (Act::Leave { force: true }, "test aid")
                         }
@@ -1040,11 +1040,11 @@ pub(crate) fn input(
             _ => {}
         }
     } else if sc.unattended && !piloted() && choosing && chosen_for(sc.choosing_since, UNATTENDED_CHOOSE_SECONDS) {
-        info!("dialogue: unattended run and no NVF_PLAY_TEST_TALK script for this conversation: leaving it");
+        __nvf_fast_log_info!("dialogue: unattended run and no NVF_PLAY_TEST_TALK script for this conversation: leaving it");
         act = Some((Act::Leave { force: true }, "unattended run"));
     }
     if sc.unattended && !piloted() && chosen_for(sc.talk_since, UNATTENDED_TALK_LIMIT) {
-        warn!("dialogue: unattended run: the conversation has run for {UNATTENDED_TALK_LIMIT} s: breaking it off");
+        __nvf_fast_log_warn!("dialogue: unattended run: the conversation has run for {UNATTENDED_TALK_LIMIT} s: breaking it off");
         act = Some((Act::BreakOff, "unattended run"));
     }
 
@@ -1119,9 +1119,9 @@ pub(crate) fn input(
         let act = resolve(act, leave, conv.topic_list);
         match act {
             Act::LeaveTopicList if goodbye => {
-                info!("dialogue: {by} leaves {}: every Goodbye offered does something (a command, a script), so none is chosen (#6090)", conv.actor)
+                __nvf_fast_log_info!("dialogue: {by} leaves {}: every Goodbye offered does something (a command, a script), so none is chosen (#6090)", conv.actor)
             }
-            Act::LeaveTopicList => info!("dialogue: {by} leaves {}'s topic list, which offers no Goodbye (#1595: the data's or a condition's gap)", conv.actor),
+            Act::LeaveTopicList => __nvf_fast_log_info!("dialogue: {by} leaves {}'s topic list, which offers no Goodbye (#1595: the data's or a condition's gap)", conv.actor),
             _ => {}
         }
         let (op, index, error) = with_world(rt, &mut sim, |rt| {
@@ -1143,10 +1143,10 @@ pub(crate) fn input(
             })
         });
         match (&error, act) {
-            (Some(e), Act::Leave { .. }) => info!("dialogue: Tab refused: {e}"),
-            (Some(e), _) => warn!("dialogue: {op} by {by}: {e}"),
-            (None, Act::BreakOff) => info!("dialogue: the conversation is broken off ({by})"),
-            (None, _) => info!("dialogue: {op} {index:?} by {by}"),
+            (Some(e), Act::Leave { .. }) => __nvf_fast_log_info!("dialogue: Tab refused: {e}"),
+            (Some(e), _) => __nvf_fast_log_warn!("dialogue: {op} by {by}: {e}"),
+            (None, Act::BreakOff) => __nvf_fast_log_info!("dialogue: the conversation is broken off ({by})"),
+            (None, _) => __nvf_fast_log_info!("dialogue: {op} {index:?} by {by}"),
         }
         notes.push(serde_json::json!({"kind": "talk_input", "op": op, "index": index, "by": by, "error": error}));
         sc.keep_in(&rt.game);

@@ -144,7 +144,7 @@ pub struct FootIkPlugin {
 
 impl Plugin for FootIkPlugin {
     fn build(&self, app: &mut App) {
-        info!("foot ik: {} (--no-foot-ik)", if self.enabled { "on" } else { "off" });
+        __nvf_fast_log_info!("foot ik: {} (--no-foot-ik)", if self.enabled { "on" } else { "off" });
         // After the frame's animation (and the player's body, in BodySet) posed the
         // skeletons, and after NPC diagonal movement turned the legs it bends
         // (npc_diagonal.rs); transforms are propagated in PostUpdate.
@@ -281,13 +281,13 @@ fn attach(mut commands: Commands, mut stats: ResMut<FootIkStats>, new: Query<(En
             Ok(l) => {
                 stats.rigged += 1;
                 if stats.described.insert(rig.skeleton.clone()) {
-                    info!("foot ik: {}: lowers {} and bends both legs", rig.skeleton, rig.skel.names[l.body].as_deref().unwrap_or("?"));
+                    __nvf_fast_log_info!("foot ik: {}: lowers {} and bends both legs", rig.skeleton, rig.skel.names[l.body].as_deref().unwrap_or("?"));
                 }
                 Some(l)
             }
             Err(why) => {
                 if stats.described.insert(rig.skeleton.clone()) {
-                    debug!("foot ik: {}: no feet placed ({why})", rig.skeleton);
+                    __nvf_fast_log_debug!("foot ik: {}: no feet placed ({why})", rig.skeleton);
                 }
                 None
             }
@@ -538,7 +538,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<FootIkStats>) {
         return;
     }
     let player = stats.placed.contains(&FormId::PLAYER_REF.0);
-    info!(
+    __nvf_fast_log_info!(
         "foot ik: {} actors with legs, {} actors stood on uneven ground ({}the player), largest body drop {:.1} units, foot raise {:.1} units ({:08X}), foot tilt {:.0}°; ground found under {} of {} feet looked at ({} too high to stand on); {} actor-frames placed, left out {} hidden or dead, {} seated, {} off the ground, {} far; {:.3} ms a frame",
         stats.rigged,
         stats.placed.len(),

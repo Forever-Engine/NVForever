@@ -189,7 +189,7 @@ impl CodemodVfxState {
         }
         let allowed = total < MAX_SHADOW_CASTING_LIGHTS && owned < MAX_MOD_SHADOWS;
         if !allowed && !self.lights.get(&(owner.clone(), token)).is_some_and(|l| l.spec.casts_shadows) {
-            warn!("codemod[{}]: shadow budget full, using an unshadowed light", owner.mod_id);
+            __nvf_fast_log_warn!("codemod[{}]: shadow budget full, using an unshadowed light", owner.mod_id);
         }
         allowed
     }
@@ -1205,7 +1205,7 @@ pub fn drive_vfx(
                                 ) {
                                     Ok((root, _)) => root,
                                     Err(err) => {
-                                        warn!(
+                                        __nvf_fast_log_warn!(
                                             "codemod[{}]: spawn-mesh-instance {:?} failed: {err}",
                                             owner.mod_id, spec.asset
                                         );

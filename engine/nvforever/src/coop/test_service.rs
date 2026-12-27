@@ -120,7 +120,7 @@ fn queue_pickup(sim: &nvf_play::sim::SimState, next: &mut nvf_play::activate::Ac
         return false;
     }
     next.0 = Some(reference);
-    info!("co-op test pickup: {reference:#010X} picked up through the normal pickup path ({PICKUP_ENV})");
+    __nvf_fast_log_info!("co-op test pickup: {reference:#010X} picked up through the normal pickup path ({PICKUP_ENV})");
     true
 }
 
@@ -148,11 +148,11 @@ fn start_local_service() -> Option<nvf_signal_server::Server> {
     match nvf_signal_server::Server::start(std::net::SocketAddr::from(([127, 0, 0, 1], 0)), cfg) {
         Ok(server) => {
             let url = format!("http://{}", server.addr);
-            info!("co-op: test aid {}=local: the matchmaking service runs in this game at {url}", nvf_coop::signal_io::SERVICE_ENV);
+            __nvf_fast_log_info!("co-op: test aid {}=local: the matchmaking service runs in this game at {url}", nvf_coop::signal_io::SERVICE_ENV);
             Some(server)
         }
         Err(e) => {
-            warn!("co-op: test aid {}=local: cannot listen on loopback: {e}", nvf_coop::signal_io::SERVICE_ENV);
+            __nvf_fast_log_warn!("co-op: test aid {}=local: cannot listen on loopback: {e}", nvf_coop::signal_io::SERVICE_ENV);
             None
         }
     }
@@ -200,7 +200,7 @@ impl GuestEmote {
 pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
     let Some(name) = std::env::var(GUEST_ENV).ok().filter(|n| !n.trim().is_empty()) else { return };
     let Some(service) = service() else {
-        warn!("co-op test guest: no matchmaking service");
+        __nvf_fast_log_warn!("co-op test guest: no matchmaking service");
         return;
     };
     let Some(code) = nvf_signal::code::Code::parse(code) else { return };
@@ -222,7 +222,7 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
         for round in 0..rounds {
             let made = match resume.take() {
                 Some(r) => nvf_coop::sockets::Sockets::guest_on(&[r.host], r.v4.unwrap_or(0), r.v6.unwrap_or(0)).map(|socks| {
-                    info!("co-op test guest: {name} goes straight back to the host at {}", r.host);
+                    __nvf_fast_log_info!("co-op test guest: {name} goes straight back to the host at {}", r.host);
                     (Stack::guest_again(socks, me.clone(), r.host_key), r.host)
                 }),
                 None => Stack::join_online(
@@ -237,7 +237,7 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
             let ((st, control), host_addr) = match made {
                 Ok(s) => s,
                 Err(e) => {
-                    warn!("co-op test guest: cannot open a socket: {e}");
+                    __nvf_fast_log_warn!("co-op test guest: cannot open a socket: {e}");
                     return;
                 }
             };
@@ -273,7 +273,7 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
                             if let Some(nvf_coop::progress::Item::Progress(nvf_coop::progress::Progress::For { what, .. })) =
                                 nvf_coop::progress::from_host(0, &item)
                             {
-                                info!("co-op test guest: {name} was told its place: {what:?}");
+                                __nvf_fast_log_info!("co-op test guest: {name} was told its place: {what:?}");
                             }
                         }
                         _ => {}
@@ -292,8 +292,8 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
                     if let OnlineEvent::Failed(why) = e {
                         match welcomed {
                             // The host's lobby closing at the end of the run.
-                            Some(_) => info!("co-op test guest: {name} is out: {why}"),
-                            None => warn!("co-op test guest: {name} failed to join: {why}"),
+                            Some(_) => __nvf_fast_log_info!("co-op test guest: {name} is out: {why}"),
+                            None => __nvf_fast_log_warn!("co-op test guest: {name} failed to join: {why}"),
                         }
                         return;
                     }
@@ -314,10 +314,10 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
                         }
                         guest.set_state(state);
                         if sent.is_none_or(|(m, _)| m != in_menu) {
-                            info!("co-op test guest: {name} is {} a menu", if in_menu { "in" } else { "not in" });
+                            __nvf_fast_log_info!("co-op test guest: {name} is {} a menu", if in_menu { "in" } else { "not in" });
                         }
                         if down_window.is_some() && sent.is_none_or(|(_, d)| d != down) {
-                            info!("co-op test guest: {name} is {}", if down { "down" } else { "up" });
+                            __nvf_fast_log_info!("co-op test guest: {name} is {}", if down { "down" } else { "up" });
                         }
                         sent = Some((in_menu, down));
                     }
@@ -338,15 +338,15 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
                 match (welcomed, guest.id()) {
                     (None, Some(id)) => {
                         let again = if round > 0 { " again" } else { "" };
-                        info!("co-op test guest: {name} welcomed as player {}{again}", id + 1);
+                        __nvf_fast_log_info!("co-op test guest: {name} welcomed as player {}{again}", id + 1);
                         welcomed = Some(now);
                     }
                     (None, None) if now - start >= GUEST_TRIES_FOR => {
-                        warn!("co-op test guest: {name} was not let in within {} s", GUEST_TRIES_FOR.as_secs());
+                        __nvf_fast_log_warn!("co-op test guest: {name} was not let in within {} s", GUEST_TRIES_FOR.as_secs());
                         return;
                     }
                     (Some(at), _) if round == 0 && reload_after.is_some_and(|r| now - at >= r) => {
-                        info!("co-op test guest: {name} restarts, as a guest's load does");
+                        __nvf_fast_log_info!("co-op test guest: {name} restarts, as a guest's load does");
                         resume = control.resume();
                         break;
                     }
@@ -362,7 +362,7 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
         }
     });
     if let Err(e) = spawned {
-        warn!("co-op test guest: cannot start its thread: {e}");
+        __nvf_fast_log_warn!("co-op test guest: cannot start its thread: {e}");
     }
 }
 

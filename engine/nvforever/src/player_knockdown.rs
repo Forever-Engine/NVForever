@@ -263,7 +263,7 @@ fn watch(
         if kd.down.is_none() && rt.game.knock_down(me, None, [0.0; 3]) {
             kd.reviving = true;
             kd.outside_before = false;
-            info!("player knockdown: revived where the body lies: the player gets up from it");
+            __nvf_fast_log_info!("player knockdown: revived where the body lies: the player gets up from it");
         }
     }
     let knocked = rt.game.knockout(me);
@@ -280,7 +280,7 @@ fn watch(
                 ragdolls.rest.remove(&me.0);
             }
         }
-        info!("player knockdown: over without getting up ({})", if rt.game.is_dead(me) { "the player died" } else { "the knockdown ended" });
+        __nvf_fast_log_info!("player knockdown: over without getting up ({})", if rt.game.is_dead(me) { "the player died" } else { "the knockdown ended" });
         return;
     }
     let Some(k) = knocked else {
@@ -314,7 +314,7 @@ fn watch(
         if was_first && body.is_some() {
             control.pov = Pov::Third;
         }
-        info!(
+        __nvf_fast_log_info!(
             "player knockdown: the player falls ({}, {} person{}){}",
             k.cause.name(),
             if was_first { "first" } else { "third" },
@@ -339,9 +339,9 @@ fn watch(
         let chase = side.filter(|_| body.is_some()).map(|back| (back.try_normalize().unwrap_or(Vec2::NEG_Y), None));
         if let Some((back, _)) = chase {
             if reviving {
-                info!("player knockdown: a revive: the camera follows the body");
+                __nvf_fast_log_info!("player knockdown: a revive: the camera follows the body");
             } else {
-                info!("player knockdown: a duel's throw: the camera follows the body from the winner's side ({:.2}, {:.2})", back.x, back.y);
+                __nvf_fast_log_info!("player knockdown: a duel's throw: the camera follows the body from the winner's side ({:.2}, {:.2})", back.x, back.y);
             }
         }
         kd.down = Some(Down { was_first: was_first && body.is_some(), outside: !was_first, body, phase: Phase::Lying, real: 0.0, held, chase, face_up: None, revive: reviving });
@@ -388,7 +388,7 @@ fn watch(
                 }
             }
             let asked = idle.is_some_and(|i| rt.game.ask_idle(me, i, IdleSource::Script));
-            info!(
+            __nvf_fast_log_info!(
                 "player knockdown: the player gets up face {} {:.1} s after the fall{}",
                 if side == 0 { "up" } else { "down" },
                 d.real,
@@ -398,7 +398,7 @@ fn watch(
                 rt.game.finish_getting_up(me);
                 d.view_back(&mut control);
                 kd.down = None;
-                info!("player knockdown: the player is up (no clip)");
+                __nvf_fast_log_info!("player knockdown: the player is up (no clip)");
                 return;
             }
             kd.clips += 1;
@@ -430,18 +430,18 @@ fn watch(
                                 p.place_player(feet, 60.0, 1000.0);
                                 player.feet = p.player.as_ref().map_or(feet, |c| c.feet);
                             }
-                            info!("player knockdown: laid over the ragdoll: turned {turned:.0}°, moved {moved:.0} units");
+                            __nvf_fast_log_info!("player knockdown: laid over the ragdoll: turned {turned:.0}°, moved {moved:.0} units");
                         }
-                        None => warn!("player knockdown: not laid over the ragdoll: pelvis to head lies flat over {:.1} units in the clip's pose ({:?} to {:?}) and {:.1} in the ragdoll's ({:?} to {:?}), under 1", Vec2::new(got.1[0] - got.0[0], got.1[1] - got.0[1]).length(), got.0, got.1, Vec2::new(want.1[0] - want.0[0], want.1[1] - want.0[1]).length(), want.0, want.1),
+                        None => __nvf_fast_log_warn!("player knockdown: not laid over the ragdoll: pelvis to head lies flat over {:.1} units in the clip's pose ({:?} to {:?}) and {:.1} in the ragdoll's ({:?} to {:?}), under 1", Vec2::new(got.1[0] - got.0[0], got.1[1] - got.0[1]).length(), got.0, got.1, Vec2::new(want.1[0] - want.0[0], want.1[1] - want.0[1]).length(), want.0, want.1),
                     },
-                    (got, want) => warn!("player knockdown: not laid over the ragdoll: {}{}", if got.is_none() { "no pelvis and head in the clip's pose " } else { "" }, if want.is_none() { "no pelvis and head where the ragdoll lay" } else { "" }),
+                    (got, want) => __nvf_fast_log_warn!("player knockdown: not laid over the ragdoll: {}{}", if got.is_none() { "no pelvis and head in the clip's pose " } else { "" }, if want.is_none() { "no pelvis and head where the ragdoll lay" } else { "" }),
                 }
             }
             let over = (*seen && playing != *idle) || d.real - *since > RISE_MAX;
             if over {
                 rt.game.finish_getting_up(me);
                 let was_first = d.was_first;
-                info!("player knockdown: the player is up {:.1} s after the fall; the controls{} are theirs again", d.real, if was_first { " and the first-person view" } else { "" });
+                __nvf_fast_log_info!("player knockdown: the player is up {:.1} s after the fall; the controls{} are theirs again", d.real, if was_first { " and the first-person view" } else { "" });
                 d.view_back(&mut control);
                 kd.down = None;
             }
@@ -495,7 +495,7 @@ fn report(mut exit: MessageReader<AppExit>, kd: Res<PlayerKnockdown>) {
     if exit.read().last().is_none() || kd.shown == 0 {
         return;
     }
-    info!("player knockdown: {} knockdown(s) shown, {} get-up clip(s){}", kd.shown, kd.clips, if kd.active() { ", the player down at exit" } else { "" });
+    __nvf_fast_log_info!("player knockdown: {} knockdown(s) shown, {} get-up clip(s){}", kd.shown, kd.clips, if kd.active() { ", the player down at exit" } else { "" });
 }
 
 #[cfg(test)]

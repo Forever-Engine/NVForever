@@ -143,7 +143,7 @@ fn play(
             .playing
             .is_some_and(|n| p2c1.as_deref().and_then(|b| b.note_by_form(n.0)).is_some());
         if !still_live {
-            info!("holotape: stopping retired codemod audio note");
+            __nvf_fast_log_info!("holotape: stopping retired codemod audio note");
             st.stop(&mut commands);
         }
     }
@@ -157,17 +157,17 @@ fn play(
             fnv_extender::nvse_jg9::HolotapeRequest::Play(note) if st.playing == Some(note) => {
                 if st.paused {
                     st.paused = false;
-                    info!("holotape: a script goes on with {}", rt.game.data.name(note));
+                    __nvf_fast_log_info!("holotape: a script goes on with {}", rt.game.data.name(note));
                 }
             }
             fnv_extender::nvse_jg9::HolotapeRequest::Play(note) => {
-                info!("holotape: a script plays {}", rt.game.data.name(note));
+                __nvf_fast_log_info!("holotape: a script plays {}", rt.game.data.name(note));
                 st.picks.push(note);
             }
             fnv_extender::nvse_jg9::HolotapeRequest::Stop => {
                 st.picks.clear();
                 if let Some(note) = st.playing {
-                    info!("holotape: a script stops {}", rt.game.data.name(note));
+                    __nvf_fast_log_info!("holotape: a script stops {}", rt.game.data.name(note));
                     st.stop(&mut commands);
                 }
             }
@@ -180,19 +180,19 @@ fn play(
         if st.playing == Some(*note) {
             st.paused = !st.paused;
             if st.paused {
-                info!("holotape: paused {}", g.data.name(*note));
+                __nvf_fast_log_info!("holotape: paused {}", g.data.name(*note));
             } else {
-                info!("holotape: {} goes on", g.data.name(*note));
+                __nvf_fast_log_info!("holotape: {} goes on", g.data.name(*note));
             }
             continue;
         }
         if is_codemod_note(note.0) {
             let Some(cm_note) = p2c1.as_deref().and_then(|b| b.note_by_form(note.0)) else {
-                info!("holotape: codemod note {} is no longer registered", FormId(note.0));
+                __nvf_fast_log_info!("holotape: codemod note {} is no longer registered", FormId(note.0));
                 continue;
             };
             let Some(audio_path) = cm_note.spec.audio_asset.as_deref() else {
-                info!("holotape: codemod note {} has no audio asset", cm_note.spec.title);
+                __nvf_fast_log_info!("holotape: codemod note {} has no audio asset", cm_note.spec.title);
                 continue;
             };
             let raw = match p2a
@@ -202,12 +202,12 @@ fn play(
             {
                 Ok(b) => b,
                 Err(e) => {
-                    warn!("holotape: failed to load codemod audio {} for {}: {e}", audio_path, cm_note.spec.title);
+                    __nvf_fast_log_warn!("holotape: failed to load codemod audio {} for {}: {e}", audio_path, cm_note.spec.title);
                     continue;
                 }
             };
             let Some(bytes) = crate::sfx::checked(audio_path, raw) else {
-                warn!("holotape: codemod audio {} failed audio validation", audio_path);
+                __nvf_fast_log_warn!("holotape: codemod audio {} failed audio validation", audio_path);
                 continue;
             };
             let seconds = wav_duration_secs(&bytes).unwrap_or(5.0);
@@ -226,7 +226,7 @@ fn play(
             st.elapsed = 0.0;
             st.ends_at = now + seconds;
             st.started += 1;
-            info!("holotape: codemod note {} plays {} ({seconds:.2} s)", cm_note.spec.title, audio_path);
+            __nvf_fast_log_info!("holotape: codemod note {} plays {} ({seconds:.2} s)", cm_note.spec.title, audio_path);
             continue;
         }
         match g.note_tape(*note) {
@@ -235,7 +235,7 @@ fn play(
                     st.stop(&mut commands);
                 }
                 effects.write(PlaySound { sound, at: None });
-                info!("holotape: {} plays its sound {}", g.data.name(*note), g.data.name(sound));
+                __nvf_fast_log_info!("holotape: {} plays its sound {}", g.data.name(*note), g.data.name(sound));
             }
             Some(Tape::Voice { speaker, info }) => {
                 // The voice index is built on its own thread at the start: the pick waits.
@@ -253,7 +253,7 @@ fn play(
                             Some((path, seconds))
                         }
                         None => {
-                            info!("holotape: no file for {} line {} response {}", g.data.name(speaker), g.data.name(info), k + 1);
+                            __nvf_fast_log_info!("holotape: no file for {} line {} response {}", g.data.name(speaker), g.data.name(info), k + 1);
                             None
                         }
                     })
@@ -264,9 +264,9 @@ fn play(
                 st.playing = Some(*note);
                 st.ends_at = now;
                 st.scripts.push((*note, 0));
-                info!("holotape: {} plays {} said by {}, {} responses", g.data.name(*note), g.data.name(info), g.data.name(speaker), n);
+                __nvf_fast_log_info!("holotape: {} plays {} said by {}, {} responses", g.data.name(*note), g.data.name(info), g.data.name(speaker), n);
             }
-            None => info!("holotape: {} has nothing to play", g.data.name(*note)),
+            None => __nvf_fast_log_info!("holotape: {} has nothing to play", g.data.name(*note)),
         }
     }
     let Some(note) = st.playing else { return };
@@ -297,7 +297,7 @@ fn play(
         if !was_codemod {
             st.scripts.push((note, 1));
         }
-        info!("holotape: {} is over", g.data.name(note));
+        __nvf_fast_log_info!("holotape: {} is over", g.data.name(note));
         return;
     };
     let k = st.count - st.queue.len();
@@ -313,7 +313,7 @@ fn play(
     st.started += 1;
     st.ends_at = now + seconds;
     let silent = if st.entity.is_none() { " [silent: voice playback is off]" } else { "" };
-    info!("holotape: playing {path} ({seconds:.2} s) response {k}/{}{silent}", st.count);
+    __nvf_fast_log_info!("holotape: playing {path} ({seconds:.2} s) response {k}/{}{silent}", st.count);
 }
 
 /// A Voice note's line runs its begin script as the tape starts and its end script as it
@@ -328,7 +328,7 @@ fn run_scripts(mut tape_state: ResMut<Holotape>, mut script: ResMut<ScriptState>
     for (note, which) in std::mem::take(&mut tape_state.scripts) {
         let info = crate::script::with_world(rt, &mut sim, |rt| rt.game.holotape_script(note, which));
         if let Some(info) = info {
-            info!("holotape: {} ran the {} script of {}", rt.game.data.name(note), ["begin", "end"][which], rt.game.data.name(info));
+            __nvf_fast_log_info!("holotape: {} ran the {} script of {}", rt.game.data.name(note), ["begin", "end"][which], rt.game.data.name(info));
         }
     }
 }

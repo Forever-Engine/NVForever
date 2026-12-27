@@ -60,12 +60,12 @@ fn press(
     took.took = true;
     if locks.is_some_and(|l| l.movement) {
         let by = crate::seamless::fade::lock_holder(crossing.as_deref(), idle_hold.as_deref(), crate::control::group::MOVEMENT);
-        info!("second action: 0x{id:08X} not sent: {} (movement)", by.why());
+        __nvf_fast_log_info!("second action: 0x{id:08X} not sent: {} (movement)", by.why());
         return;
     }
     let Some(mut script) = script else { return };
     let Some(rt) = script.rt.as_mut() else { return };
-    info!("second action: {} on 0x{id:08X}", claim.mod_id);
+    __nvf_fast_log_info!("second action: {} on 0x{id:08X}", claim.mod_id);
     crate::codemods::dispatch_second_action(rt, &mut sim, &claim.mod_id, claim.target);
 }
 

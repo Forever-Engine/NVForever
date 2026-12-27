@@ -100,11 +100,11 @@ pub(super) fn coop_areas(
     if now_list != coop.areas.last {
         for (id, place, centre) in &now_list {
             if !coop.areas.last.iter().any(|(i, p, c)| i == id && p == place && c == centre) {
-                info!("co-op areas: player {} is away from the host, in {}: its surroundings are simulated here", id + 1, place_name(&world, *place, *centre));
+                __nvf_fast_log_info!("co-op areas: player {} is away from the host, in {}: its surroundings are simulated here", id + 1, place_name(&world, *place, *centre));
             }
         }
         for (id, ..) in coop.areas.last.iter().filter(|(i, ..)| !now_list.iter().any(|(j, ..)| j == i)) {
-            info!("co-op areas: player {} is back in the host's area (or gone)", id + 1);
+            __nvf_fast_log_info!("co-op areas: player {} is back in the host's area (or gone)", id + 1);
         }
         coop.areas.last = now_list;
     }
@@ -128,7 +128,7 @@ pub(super) fn coop_areas(
                 format!("player {} in {}: {n} actors simulated undrawn", id + 1, place_name(&world, *place, *centre))
             })
             .collect();
-        info!(
+        __nvf_fast_log_info!(
             "co-op areas: {} away from the host; host frame avg {:.2} ms over {} frames; private memory {} MB; script cells {}{}{}",
             per.len(),
             1000.0 * a.frame_secs / a.frames.max(1) as f32,
@@ -141,7 +141,7 @@ pub(super) fn coop_areas(
         // What of it these actors cost, for a before and after (#9598).
         let ms = |s: f64| 1000.0 * s / f64::from(a.frames.max(1));
         let ai = residents.as_deref().map_or(0.0, |r| r.ai_seconds);
-        info!(
+        __nvf_fast_log_info!(
             "co-op cost: per frame: residents' AI {:.3} ms, their poses {:.3} ms, NPC states {:.3} ms (poses included), far fights {:.3} ms; {} actors simulated undrawn",
             ms((ai - a.ai_secs).max(0.0)),
             ms(a.poses_secs),

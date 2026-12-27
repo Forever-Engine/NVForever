@@ -566,13 +566,13 @@ fn requests(input: crate::bindings::ControlInput, state: Res<State<PlayState>>, 
         return;
     }
     if !menu_load && input.just_pressed(crate::bindings::Control::QuickSave) {
-        info!("save: QuickSave key");
+        __nvf_fast_log_info!("save: QuickSave key");
         queue.0.push(SaveRequest { name: fnv_save::QUICK_NAME.into(), kind: SaveKind::Quick });
     }
     if input.just_pressed(crate::bindings::Control::QuickLoad) {
         match cfg.path_of(fnv_save::QUICK_NAME) {
             Ok(p) if p.exists() => {
-                info!("load: QuickLoad key: {}", p.display());
+                __nvf_fast_log_info!("load: QuickLoad key: {}", p.display());
                 load.write(LoadRequest { path: p });
             }
             Ok(_) => log.0.push(tr("No quicksave yet").into()),
@@ -609,10 +609,10 @@ fn autosaves(
     if *was && !active && pending.is_none() && reload.is_none() {
         let fast_travel = std::mem::take(&mut fast.0);
         if fast_travel && cfg.autosave_fast_travel {
-            info!("save: autosave after fast travel");
+            __nvf_fast_log_info!("save: autosave after fast travel");
             queue.0.push(auto());
         } else if !fast_travel && cfg.autosave_travel {
-            info!("save: autosave after travel");
+            __nvf_fast_log_info!("save: autosave after travel");
             queue.0.push(auto());
         }
     }
@@ -620,12 +620,12 @@ fn autosaves(
     // A seamless door is travel with no loading screen: the same switch; the save waits
     // for the fade to clear (`not_now`) [design, #5771].
     if seamless.read().count() > 0 && cfg.autosave_travel {
-        info!("save: autosave after a seamless door");
+        __nvf_fast_log_info!("save: autosave after a seamless door");
         queue.0.push(auto());
     }
     for r in rested.read() {
         if (r.sleep && cfg.autosave_sleep) || (!r.sleep && cfg.autosave_wait) {
-            info!("save: autosave after {} ({} hour(s))", if r.sleep { "sleep" } else { "wait" }, r.hours);
+            __nvf_fast_log_info!("save: autosave after {} ({} hour(s))", if r.sleep { "sleep" } else { "wait" }, r.hours);
             queue.0.push(auto());
         }
     }
@@ -633,7 +633,7 @@ fn autosaves(
     let Some(rt) = st.rt.as_mut() else { return };
     let n = std::mem::take(&mut rt.game.ui.autosaves);
     if n > 0 && cfg.autosave_scripts {
-        info!("save: autosave asked by a script");
+        __nvf_fast_log_info!("save: autosave asked by a script");
         queue.0.push(auto());
     }
     let system = std::mem::take(&mut rt.game.ui.system_saves);
@@ -642,12 +642,12 @@ fn autosaves(
         return;
     }
     if system > 0 {
-        info!("save: SystemSave asked by a script");
+        __nvf_fast_log_info!("save: SystemSave asked by a script");
         queue.0.push(SaveRequest { name: fnv_save::SYSTEM_NAME.into(), kind: SaveKind::System });
     }
     if force > 0 {
         let name = crate::pause::new_save_name(&cfg);
-        info!("save: ForceSave asked by a script: {name:?}");
+        __nvf_fast_log_info!("save: ForceSave asked by a script: {name:?}");
         queue.0.push(SaveRequest { name, kind: SaveKind::Manual });
     }
 }
@@ -787,7 +787,7 @@ fn write_saves(world: &mut World) {
         let mut q = world.resource_mut::<SaveQueue>();
         let (waits, asked): (Vec<_>, Vec<_>) = std::mem::take(&mut q.0).into_iter().partition(|r| matches!(r.kind, SaveKind::Auto | SaveKind::System));
         if why == DEAD && !waits.is_empty() {
-            info!("save: {} waiting autosave(s) dropped: {why}", waits.len());
+            __nvf_fast_log_info!("save: {} waiting autosave(s) dropped: {why}", waits.len());
         }
         for r in waits.into_iter().filter(|_| why != DEAD) {
             if !q.0.iter().any(|k| k.kind == r.kind) {
@@ -796,7 +796,7 @@ fn write_saves(world: &mut World) {
         }
         for r in asked {
             let line = format!("Cannot save {:?} now: {why}", r.name);
-            info!("save: not now: {why}");
+            __nvf_fast_log_info!("save: not now: {why}");
             world.resource_mut::<SaveLog>().0.push(line);
             // At once, ahead of the messages waiting: it answers the player's own key (#5771).
             if let Some(mut c) = world.get_resource_mut::<crate::corner_messages::CornerMessages>() {
@@ -818,7 +818,7 @@ fn write_saves(world: &mut World) {
         }
         done.push(key);
         if let Err(e) = save_now(world, &r) {
-            warn!("save: failed: {e}");
+            __nvf_fast_log_warn!("save: failed: {e}");
             say_in_the_corner(world, failed_note(r.kind, &e));
             world.resource_mut::<SaveLog>().0.push(format!("Save failed: {e}"));
             let path = world.resource::<SaveConfig>().path_of(&r.name).unwrap_or_default();
@@ -951,14 +951,14 @@ fn save_as(world: &mut World, r: &SaveRequest, ends: bool) -> Result<(), String>
             let h = &solo.header;
             (header.place, header.location, header.weather) = (h.place.clone(), h.location.clone(), h.weather.clone());
             (header.game_year, header.game_month, header.game_day, header.game_hour) = (h.game_year, h.game_month, h.game_day, h.game_hour);
-            info!("save: a co-op guest's save: its own game at {} with the character as it is now", h.location);
+            __nvf_fast_log_info!("save: a co-op guest's save: its own game at {} with the character as it is now", h.location);
             // What the host's story gave or took is not part of the character: taken off,
             // but for the unique rewards of the stages this character claimed
             // (docs/design/coop-save.md §5).
             let mut now = game;
             let undone = story.undo_on(&mut now);
             if !undone.log.is_empty() {
-                info!("save: the host's story taken off the guest's save: {}", undone.log.join(", "));
+                __nvf_fast_log_info!("save: the host's story taken off the guest's save: {}", undone.log.join(", "));
             }
             taken = undone.items;
             // The markers this game found by walking near them since it was kept (#7744).
@@ -1049,7 +1049,7 @@ fn finish_writes(world: &mut World) {
         if let Some((_, req_id)) = w.asked.take() {
             if shot.is_none() {
                 let _ = w.shot_req.compare_exchange(req_id, 0, Ordering::AcqRel, Ordering::Acquire);
-                warn!("save: no picture of the window within {SHOT_WAIT_FRAMES} frames; saving without a thumbnail");
+                __nvf_fast_log_warn!("save: no picture of the window within {SHOT_WAIT_FRAMES} frames; saving without a thumbnail");
             }
         }
         let batch = std::mem::take(&mut w.waiting);
@@ -1307,7 +1307,7 @@ fn finish_save_shot(bridge: Res<ShotBridge>, mut state: ResMut<RenderSaveShot>) 
                     match slice.get_mapped_range() {
                         Ok(mapped) => unpad_rgba_rows(&mapped, m.width, m.height, m.bytes_per_row),
                         Err(e) => {
-                            warn!("save: failed to read mapped thumbnail buffer: {e}");
+                            __nvf_fast_log_warn!("save: failed to read mapped thumbnail buffer: {e}");
                             None
                         }
                     }
@@ -1319,7 +1319,7 @@ fn finish_save_shot(bridge: Res<ShotBridge>, mut state: ResMut<RenderSaveShot>) 
             }
             _ => {
                 let _ = state.mapping.swap_remove(i);
-                warn!("save: GPU readback failed for save thumbnail; saving without one");
+                __nvf_fast_log_warn!("save: GPU readback failed for save thumbnail; saving without one");
             }
         }
     }
@@ -1399,7 +1399,7 @@ fn report_written(world: &mut World) {
             Ok((bytes, shot)) => {
                 let kind = format!("{:?}", d.kind).to_lowercase();
                 let thumb = if *shot > 0 { format!("thumbnail {THUMB_W}x{THUMB_H} ({shot} bytes PNG)") } else { "no thumbnail".into() };
-                info!("save: wrote {} ({kind}, {bytes} bytes, {} changed references), {thumb} in {:.0} ms (snapshot {:.0} ms)", d.path.display(), d.refs, d.t0.elapsed().as_secs_f64() * 1e3, d.snapshot_ms);
+                __nvf_fast_log_info!("save: wrote {} ({kind}, {bytes} bytes, {} changed references), {thumb} in {:.0} ms (snapshot {:.0} ms)", d.path.display(), d.refs, d.t0.elapsed().as_secs_f64() * 1e3, d.snapshot_ms);
                 // SUP's GetSaveName and GetSavedSaveSize read the last save written
                 // (`fnv_extender::nvse_sup4`).
                 if let Some(rt) = world.get_resource_mut::<ScriptState>().and_then(|s| s.into_inner().rt.as_mut()) {
@@ -1417,7 +1417,7 @@ fn report_written(world: &mut World) {
                 format!("Saved {}", d.path.display())
             }
             Err(e) => {
-                warn!("save: failed: {e}");
+                __nvf_fast_log_warn!("save: failed: {e}");
                 say_in_the_corner(world, failed_note(d.kind, e));
                 format!("Save failed: {e}")
             }
@@ -1590,7 +1590,7 @@ fn carry_found_markers(solo: &mut EngineSnapshot, found: std::collections::BTree
     let before = all.len();
     all.extend(found.iter().map(|f| f.0));
     if all.len() != before {
-        info!("save: {} map marker(s) found in co-op kept in the guest's own game", all.len() - before);
+        __nvf_fast_log_info!("save: {} map marker(s) found in co-op kept in the guest's own game", all.len() - before);
         solo.extra.insert(KEY.to_string(), serde_json::to_value(all).unwrap_or_default());
     }
 }
@@ -1652,7 +1652,7 @@ fn keep_solo(world: &mut World) {
     let Some(game) = game else { return };
     let engine = engine_snapshot(world);
     let header = header(world, SaveKind::Auto, &game, &engine);
-    info!("save: this game kept as the co-op guest's own: {} at {:?}; its saves come back here", header.location, header.place.feet);
+    __nvf_fast_log_info!("save: this game kept as the co-op guest's own: {} at {:?}; its saves come back here", header.location, header.place.feet);
     world.insert_resource(SoloBase(Some(Box::new(Solo { game, engine, header }))));
     // Its guest saves add only what it finds from here on, never what an earlier save of
     // this run found (#7744).
@@ -1682,7 +1682,7 @@ fn apply_engine(world: &mut World) {
         if let Some(rt) = world.get_resource_mut::<ScriptState>().and_then(|s| s.into_inner().rt.as_mut()) {
             rt.game.toggles.god_mode = false;
         }
-        info!("save: god mode off after the load (tweak)");
+        __nvf_fast_log_info!("save: god mode off after the load (tweak)");
     }
     // GetLoadOrderChanged (`fnv_extender::nvse_jip12`): the save's plugins moved or are gone
     // [hypothesis: plugins only added after the save's own do not count].
@@ -1735,7 +1735,7 @@ fn apply_engine(world: &mut World) {
             (h.load)(world, &v);
         }
     }
-    info!("load: engine state of {} put back ({} part(s) from other modules)", path.display(), e.extra.len());
+    __nvf_fast_log_info!("load: engine state of {} put back ({} part(s) from other modules)", path.display(), e.extra.len());
     world.resource_mut::<SaveLog>().0.push(format!("Loaded {}", path.display()));
     // Plugins the save was made with that are not loaded: said in a corner message as the
     // game comes up (our wording [hypothesis]: what the original shows is not documented
@@ -1973,7 +1973,7 @@ fn replay_claims(world: &mut World) {
     // moved, given an item) would be made there and lost.
     if !world.contains_resource::<SimState>() || !world.contains_resource::<ScriptState>() {
         // Never so in a running game: said, so that a skipped replay is not silent.
-        warn!("co-op: claimed stages not replayed on this load: no simulation or no script state");
+        __nvf_fast_log_warn!("co-op: claimed stages not replayed on this load: no simulation or no script state");
         return;
     }
     let lines = world.resource_scope(|world, mut sim: Mut<SimState>| {

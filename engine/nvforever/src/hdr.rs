@@ -120,7 +120,7 @@ fn log_window_system(windows: Query<&bevy::window::RawHandleWrapper, With<bevy::
         WindowSystem::X11 => "an X11 window (an X11 desktop, or XWayland)",
         _ => "another kind",
     };
-    info!("window: the game window is {what}");
+    __nvf_fast_log_info!("window: the game window is {what}");
 }
 
 /// The corner message that says what the screen shows, each time it changes after the start:
@@ -137,7 +137,7 @@ fn announce(mut last: Local<Option<(bool, bool)>>, messages: Option<ResMut<nvf_p
         (true, false) => no_hdr_text(windows.single().map(WindowSystem::of).unwrap_or(if cfg!(windows) { WindowSystem::Windows } else { WindowSystem::Other })).to_string(),
         (false, false) => "HDR off: SDR output".to_string(),
     };
-    info!("hdr: {text}");
+    __nvf_fast_log_info!("hdr: {text}");
     if let Some(mut m) = messages {
         // At the start only when HDR was asked for; every change after it.
         if !first || now.0 {
@@ -278,11 +278,11 @@ fn follow_monitor(
     match display_peak(Some(&name)) {
         Some((peak, black)) if peak >= 100.0 => {
             AUTO_PEAK.store(peak.round() as u32, Relaxed);
-            info!("hdr: the window's screen {name} reports a peak of {peak:.0} nits, black {black:.3} nits");
+            __nvf_fast_log_info!("hdr: the window's screen {name} reports a peak of {peak:.0} nits, black {black:.3} nits");
         }
         _ => {
             AUTO_PEAK.store(0, Relaxed);
-            info!("hdr: the window's screen {name} reports no HDR peak; Auto uses {FALLBACK_PEAK} nits");
+            __nvf_fast_log_info!("hdr: the window's screen {name} reports no HDR peak; Auto uses {FALLBACK_PEAK} nits");
         }
     }
     *last = Some(name);
@@ -311,7 +311,7 @@ fn sdr_surface_times(text: &str) -> Vec<(f32, bool)> {
 fn sdr_surface_aid(time: Res<Time<Real>>, mut times: Local<Option<std::collections::VecDeque<(f32, bool)>>>) {
     let times = times.get_or_insert_with(|| std::env::var("NVF_PLAY_TEST_SDR_SURFACE").map(|v| sdr_surface_times(&v).into()).unwrap_or_default());
     while let Some((_, sdr)) = times.pop_front_if(|(at, _)| *at <= time.elapsed_secs()) {
-        info!("test aid: the window's surface {} from now on", if sdr { "offers no fp16" } else { "offers what its screen does" });
+        __nvf_fast_log_info!("test aid: the window's surface {} from now on", if sdr { "offers no fp16" } else { "offers what its screen does" });
         bevy::render::view::window::NVF_TEST_SDR_SURFACE.store(sdr, Relaxed);
         bevy::render::view::window::NVF_SURFACE_RECHECK.store(true, Relaxed);
     }
@@ -328,7 +328,7 @@ fn mark_started(mut frames: Local<u32>) {
     *frames += 1;
     if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) || !on() || *frames >= 300 {
         *frames = u32::MAX;
-        info!("hdr: output {}", if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) { "on (scRGB)" } else if on() { "asked for, but the screen's surface has no fp16 scRGB" } else { "off" });
+        __nvf_fast_log_info!("hdr: output {}", if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) { "on (scRGB)" } else if on() { "asked for, but the screen's surface has no fp16 scRGB" } else { "off" });
     }
 }
 
@@ -352,9 +352,9 @@ impl Plugin for HdrPlugin {
             match display_peak(None) {
                 Some((peak, black)) if peak >= 100.0 => {
                     AUTO_PEAK.store(peak.round() as u32, Relaxed);
-                    info!("hdr: the screen reports a peak of {peak:.0} nits, black {black:.3} nits");
+                    __nvf_fast_log_info!("hdr: the screen reports a peak of {peak:.0} nits, black {black:.3} nits");
                 }
-                _ => info!("hdr: no HDR screen reports its peak; Auto uses {FALLBACK_PEAK} nits"),
+                _ => __nvf_fast_log_info!("hdr: no HDR screen reports its peak; Auto uses {FALLBACK_PEAK} nits"),
             }
         }
         // One row [design: PR #3348 review, "a lot of settings"]: Off, On, and Calibrate...,

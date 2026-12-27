@@ -97,7 +97,7 @@ pub fn due(left_out: &[LeftOut], record: Option<&Path>) -> bool {
     if left_out.is_empty() {
         if let Some(p) = record.filter(|_| told.is_some()) {
             if let Err(e) = std::fs::remove_file(p) {
-                warn!("left-out plugins: {}: {e}", p.display());
+                __nvf_fast_log_warn!("left-out plugins: {}: {e}", p.display());
             }
         }
         return false;
@@ -224,7 +224,7 @@ fn open(
     p.open = true;
     p.dirty = true;
     over.0 = true;
-    info!("left-out plugins: told the player ({})", notice.left_out.len());
+    __nvf_fast_log_info!("left-out plugins: told the player ({})", notice.left_out.len());
 }
 
 /// Enter, Space, Esc or a click on OK closes it, and the set is kept.
@@ -241,9 +241,9 @@ fn close(
     p.open = false;
     p.closing = true;
     p.dirty = true;
-    info!("left-out plugins: notice closed");
+    __nvf_fast_log_info!("left-out plugins: notice closed");
     if let Some(Err(e)) = notice.record.as_deref().map(|r| keep(r, &notice.left_out)) {
-        warn!("left-out plugins: that the player was told could not be kept, so the next start tells it again: {e}");
+        __nvf_fast_log_warn!("left-out plugins: that the player was told could not be kept, so the next start tells it again: {e}");
     }
 }
 

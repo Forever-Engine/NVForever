@@ -397,7 +397,7 @@ fn sync_drawn(
         let kept = roots.contains(r.root) && loaded.get(&r.at.cell).is_some_and(|(e, _)| *e == r.cell_entity);
         if !kept {
             commands.entity(r.root).try_despawn();
-            info!("dropped reference 0x{id:08X} no longer drawn ({:?} was unloaded)", r.at.cell);
+            __nvf_fast_log_info!("dropped reference 0x{id:08X} no longer drawn ({:?} was unloaded)", r.at.cell);
         }
         kept
     });
@@ -411,7 +411,7 @@ fn sync_drawn(
         if let Some(DrawnRef { root, at, .. }) = drawn.0.remove(id) {
             commands.entity(root).try_despawn();
             let why = if wanted.contains_key(id) { "left its cell" } else { "taken" };
-            info!("dropped reference 0x{id:08X} no longer drawn ({why}; was in {:?})", at.cell);
+            __nvf_fast_log_info!("dropped reference 0x{id:08X} no longer drawn ({why}; was in {:?})", at.cell);
         }
     }
     for id in p.moved {
@@ -448,7 +448,7 @@ fn sync_drawn(
         // only holds its light ([`DroppedLight`]).
         if light && created_model_path(&d, &sim.world, base, Some(FormId(id)), mods).is_none() {
             let root = commands.spawn((Name::new(format!("Dropped {id:08X}")), DroppedRoot(id), DroppedLight { reference: id, base: base.0 }, t, Visibility::default(), ChildOf(cell_e))).id();
-            info!("dropped reference 0x{id:08X} drawn: light {base}, no model, in {:?} at ({:.1}, {:.1}, {:.1})", w.cell, w.pos[0], w.pos[1], w.pos[2]);
+            __nvf_fast_log_info!("dropped reference 0x{id:08X} drawn: light {base}, no model, in {:?} at ({:.1}, {:.1}, {:.1})", w.cell, w.pos[0], w.pos[1], w.pos[2]);
             drawn.0.insert(id, DrawnRef { root, cell_entity: cell_e, at: w });
             continue;
         }
@@ -457,7 +457,7 @@ fn sync_drawn(
             continue;
         }
         if !created_draws_model(&d, &sim.world, base, Some(FormId(id)), mods) {
-            info!("dropped reference 0x{id:08X}: base {base} draws nothing (a marker, or a type with no model in the world)");
+            __nvf_fast_log_info!("dropped reference 0x{id:08X}: base {base} draws nothing (a marker, or a type with no model in the world)");
             // A temporary clone's model can change between its placements (#9132): not
             // known from the records alone, so not remembered by base.
             if sim.world.temporary_scene_base(base).is_none() {
@@ -536,7 +536,7 @@ fn sync_drawn(
                 model.shapes.len()
             }
         };
-        info!(
+        __nvf_fast_log_info!(
             "dropped reference 0x{id:08X} drawn: {path}, {shapes} shapes, in {:?} at ({:.1}, {:.1}, {:.1})",
             w.cell, w.pos[0], w.pos[1], w.pos[2]
         );

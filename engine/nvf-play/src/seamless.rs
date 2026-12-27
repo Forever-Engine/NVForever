@@ -325,7 +325,7 @@ impl Staged {
         if !physics || (link.dest.interior.is_none() && s.link.cell != link.cell) {
             return false;
         }
-        info!("seamless: door 0x{:08X} takes over {:?}, staged and ready behind door 0x{:08X}", link.door, link.dest, s.link.door);
+        __nvf_fast_log_info!("seamless: door 0x{:08X} takes over {:?}, staged and ready behind door 0x{:08X}", link.door, link.dest, s.link.door);
         s.link = *link;
         true
     }
@@ -417,10 +417,10 @@ impl Staged {
     pub(crate) fn stage(&mut self, link: DoorLink, now: f32, why: &str, send: &mut impl FnMut(StageEvent)) {
         match &self.place {
             Some(p) if p.link.door == link.door => return,
-            Some(p) if p.link.dest == link.dest => info!("seamless: staging {:?} for door 0x{:08X}, loaded already behind door 0x{:08X}", link.dest, link.door, p.link.door),
+            Some(p) if p.link.dest == link.dest => __nvf_fast_log_info!("seamless: staging {:?} for door 0x{:08X}, loaded already behind door 0x{:08X}", link.dest, link.door, p.link.door),
             _ => {
                 self.drop_place(why, send);
-                info!("seamless: staging {:?} for door 0x{:08X}", link.dest, link.door);
+                __nvf_fast_log_info!("seamless: staging {:?} for door 0x{:08X}", link.dest, link.door);
             }
         }
         self.place = Some(StagedPlace { link, phase: Phase::Loading, since: now, away_since: None });
@@ -436,7 +436,7 @@ impl Staged {
 
     fn drop_place(&mut self, why: &str, send: &mut impl FnMut(StageEvent)) {
         if let Some(s) = self.place.take() {
-            info!("seamless: released {:?}: {why}", s.link.dest);
+            __nvf_fast_log_info!("seamless: released {:?}: {why}", s.link.dest);
             send(StageEvent::Release { dest: s.link.dest });
         }
     }

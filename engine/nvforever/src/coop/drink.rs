@@ -48,7 +48,7 @@ impl GameRule for Drink {
         match registry.check(from, table, blob, secs(ctx.now), self.open.extra_on()) {
             Ok(()) => Verdict::Accept,
             Err(why) => {
-                info!("co-op: player {from}'s drinking contest message is dropped: {why}");
+                __nvf_fast_log_info!("co-op: player {from}'s drinking contest message is dropped: {why}");
                 Verdict::Drop(Reason::Rule(why))
             }
         }

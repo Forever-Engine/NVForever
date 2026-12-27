@@ -490,7 +490,7 @@ fn draw(
     let _hud = crate::interface::hud_units();
     let hold = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.player.auto_objectives);
     if quests.hold_objectives != hold {
-        info!("quest messages: objectives {} (AutoDisplayObjectives)", if hold { "held on screen" } else { "go after their time" });
+        __nvf_fast_log_info!("quest messages: objectives {} (AutoDisplayObjectives)", if hold { "held on screen" } else { "go after their time" });
         quests.hold_objectives = hold;
     }
     // Fallout 3's KillQuestUpdates: the lines waiting are dropped.
@@ -498,7 +498,7 @@ fn draw(
     if let Some(k) = killed.filter(|&k| k != quests.updates_killed) {
         quests.updates_killed = k;
         let n = quests.kill_waiting();
-        info!("quest messages: {n} waiting line(s) dropped (KillQuestUpdates)");
+        __nvf_fast_log_info!("quest messages: {n} waiting line(s) dropped (KillQuestUpdates)");
     }
     // Hidden with the clock stopped behind message boxes and menus, while remaining visible
     // during plain `PlayState::Dialogue` [observed: docs/spec-notes/quest-messages.md §4].
@@ -554,7 +554,7 @@ fn draw(
                 spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc, over);
                 return;
             }
-            info!("quest message on screen: {} ({} waiting)", describe(n), quests.waiting());
+            __nvf_fast_log_info!("quest message on screen: {} ({} waiting)", describe(n), quests.waiting());
             spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc, over);
             // Script override (`SetUIUpdateSound`), else the player's tweak for a discovered
             // place [design: docs/design/tweaks.md], else the default sound EDID.

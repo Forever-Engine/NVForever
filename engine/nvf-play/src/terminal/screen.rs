@@ -459,7 +459,7 @@ fn soft_faces(path: &str, data: &GameData, images: &mut Assets<Image>) -> Option
         let (ink, under) = (ink.to_srgba().green, under.to_srgba().green);
         let soft = soften(&font, &alpha, w as usize, h as usize, SOFT_SIGMA, |a| display_blend(a, ink, under))?;
         let format = bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb;
-        let mut image = nvf_assets::texture::checked_image(soft.width as u32, soft.height as u32, 1, format, soft.rgba).map_err(|e| warn!("terminal: {path}: {e}")).ok()?;
+        let mut image = nvf_assets::texture::checked_image(soft.width as u32, soft.height as u32, 1, format, soft.rgba).map_err(|e| __nvf_fast_log_warn!("terminal: {path}: {e}")).ok()?;
         image.asset_usage = bevy::asset::RenderAssetUsages::default();
         image.sampler = bevy::image::ImageSampler::linear();
         let size = Vec2::new(soft.width as f32, soft.height as f32);
@@ -515,7 +515,7 @@ pub(crate) fn scanline_image_at_scale(band: &[f32], images: &mut Assets<Image>, 
     let column = scanline_column(band, rows, SCANLINE_PITCH * scale);
     let (rgba, kept) = scanline_pixels(&column);
     let format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-    let mut image = nvf_assets::texture::checked_image(1, column.len() as u32, 1, format, rgba).map_err(|e| warn!("terminal: {SCANLINES}: {e}")).ok()?;
+    let mut image = nvf_assets::texture::checked_image(1, column.len() as u32, 1, format, rgba).map_err(|e| __nvf_fast_log_warn!("terminal: {SCANLINES}: {e}")).ok()?;
     image.asset_usage = bevy::asset::RenderAssetUsages::default();
     image.sampler = bevy::image::ImageSampler::linear();
     Some((images.add(image), kept))
@@ -526,7 +526,7 @@ pub(crate) fn scanline_image_at_scale(band: &[f32], images: &mut Assets<Image>, 
 pub(crate) fn load_faces_at_scale(data: Option<&GameData>, images: &mut Assets<Image>, bc: bool, scale: f32) -> (Faces, Option<Vec<f32>>) {
     let soft = data.and_then(|d| soft_faces(FONT, d, images));
     if data.is_some() && soft.is_none() {
-        warn!("terminal: {FONT} drawn with hard edges (its texture could not be softened)");
+        __nvf_fast_log_warn!("terminal: {FONT} drawn with hard edges (its texture could not be softened)");
     }
     let (text, lit) = soft.unwrap_or_else(|| {
         let hard = face(FONT, plain_font(25.0, CHAR), data, images, bc);

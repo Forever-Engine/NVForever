@@ -289,7 +289,7 @@ pub fn update_distant_trees(
     let g = bevy_to_game(cam.translation());
     let c = cell_of(g.x, g.y);
     if let Some(was) = trees.follow_reach(dist).filter(|was| *was > 0.0) {
-        info!("distant trees: reach {was:.0} -> {dist:.0} units");
+        __nvf_fast_log_info!("distant trees: reach {was:.0} -> {dist:.0} units");
     }
     if trees.centre != Some(c) {
         trees.centre = Some(c);

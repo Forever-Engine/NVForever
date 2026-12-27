@@ -155,7 +155,7 @@ fn log_reading(
         return;
     }
     *before = Some(now);
-    info!(
+    __nvf_fast_log_info!(
         "mobile performance: {}; frame cap {}; requested world {}",
         matched_preset(pace.cap, &graphics),
         now.0,
@@ -545,7 +545,7 @@ fn thermal_update(
         sample,
     );
     if runtime.policy.level != previous {
-        info!("mobile thermal adjustment: {:?}", runtime.policy.level);
+        __nvf_fast_log_info!("mobile thermal adjustment: {:?}", runtime.policy.level);
     }
 }
 

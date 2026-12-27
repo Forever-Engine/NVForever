@@ -248,20 +248,20 @@ fn watch(request: &Path, dump: &Path) {
             Some(Turn::Stalled(gap)) => {
                 let ask = cfg!(windows) && !std::mem::replace(&mut w.asked, true);
                 let asked = ask && std::fs::write(request, dump.as_os_str().to_string_lossy().as_bytes()).is_ok();
-                warn!(
+                __nvf_fast_log_warn!(
                     "stall: the main loop has drawn no frame for {gap:.0} s (after frame {frames}){}",
                     if asked { format!("; the exit watcher is asked for a dump of the game ({})", dump.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()) } else { String::new() }
                 );
                 if let Some(l) = &looks {
-                    warn!("{}", l.line(now));
+                    __nvf_fast_log_warn!("{}", l.line(now));
                 }
             }
             Some(Turn::Over(lasted)) => {
                 // Not taken yet: no dump wanted of a game that runs again.
                 let _ = std::fs::remove_file(request);
-                warn!("stall: frames again after {lasted:.1} s without one");
+                __nvf_fast_log_warn!("stall: frames again after {lasted:.1} s without one");
                 if let Some(l) = &looks {
-                    warn!("{}", l.line(now));
+                    __nvf_fast_log_warn!("{}", l.line(now));
                 }
             }
             None => {}
@@ -322,7 +322,7 @@ pub fn plugin(app: &mut App) {
             (move || {
                 if !slept && first.get_or_insert_with(Instant::now).elapsed().as_secs_f32() >= after {
                     slept = true;
-                    warn!("test aid NVF_PLAY_TEST_STALL: the render thread sleeps {length} s");
+                    __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_STALL: the render thread sleeps {length} s");
                     std::thread::sleep(Duration::from_secs_f32(length.max(0.0)));
                 }
             })
@@ -361,7 +361,7 @@ pub fn frame(
     let at = aid.get_or_insert_with(|| test_stall().filter(|(.., render)| !render).map(|(after, length, _)| (after, length)));
     if let Some((after, length)) = *at {
         if start.elapsed().as_secs_f32() >= after {
-            warn!("test aid NVF_PLAY_TEST_STALL: the main thread sleeps {length} s");
+            __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_STALL: the main thread sleeps {length} s");
             *aid = Some(None);
             std::thread::sleep(Duration::from_secs_f32(length.max(0.0)));
         }

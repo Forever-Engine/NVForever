@@ -782,7 +782,7 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
         }
         // A guest's poker message that still arrives is dropped (once per batch, for the log).
         if tables.host && !tables.take_actions(game::POKER).is_empty() {
-            info!("poker: a guest's message ignored, extra games off");
+            __nvf_fast_log_info!("poker: a guest's message ignored, extra games off");
         }
         return;
     }
@@ -823,7 +823,7 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
     for (table, view) in net.host.tells() {
         match Tell::State(view.clone()).encode() {
             Some(blob) => tables.send(table, game::POKER, blob),
-            None => warn!("co-op tables: the poker table {table:08X} is too big to tell"),
+            None => __nvf_fast_log_warn!("co-op tables: the poker table {table:08X} is too big to tell"),
         }
         net.hear(table, Tell::State(view), me);
     }

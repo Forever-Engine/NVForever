@@ -487,7 +487,7 @@ pub fn list_presets_in(home_root: &Path, dir: &Path) -> Vec<PresetEntry> {
         Ok(pair) => pair,
         Err(PresetError::Io(_)) => return Vec::new(),
         Err(e) => {
-            bevy::prelude::warn!("face presets: refusing {}: {e}", dir.display());
+            __nvf_fast_log_warn!("face presets: refusing {}: {e}", dir.display());
             return Vec::new();
         }
     };
@@ -511,14 +511,14 @@ pub fn list_presets_in(home_root: &Path, dir: &Path) -> Vec<PresetEntry> {
             Ok(file) => {
                 let key = file.name.to_ascii_lowercase();
                 if !seen.insert(key) {
-                    bevy::prelude::warn!("face presets: skipping duplicate preset name {:?} at {}", file.name, path.display());
+                    __nvf_fast_log_warn!("face presets: skipping duplicate preset name {:?} at {}", file.name, path.display());
                     continue;
                 }
                 let name = file.name.clone();
                 out.push(PresetEntry { name, path, file });
             }
             Err(e) => {
-                bevy::prelude::warn!("face presets: skipping {}: {e}", path.display());
+                __nvf_fast_log_warn!("face presets: skipping {}: {e}", path.display());
             }
         }
     }

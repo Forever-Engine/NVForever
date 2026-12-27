@@ -2079,7 +2079,7 @@ fn prepare_noise(kept: Option<std::sync::Arc<crate::cloud_noise::NoiseSet>>, bak
 /// The noise's bake line, when a finished job baked.
 fn log_bake(p: &PreparedNoise) {
     if p.baked {
-        info!(
+        __nvf_fast_log_info!(
             "volumetric clouds: noise generated: base {0}x{0}x{0} R8 with {1} levels, erosion {2}x{2}x{2} RGBA8 with {3} levels, {4} bytes, {5} workers, {6:.0} ms",
             p.set.base.size,
             p.set.base.levels,
@@ -2138,7 +2138,7 @@ fn follow_noise(graphics: Option<Res<crate::graphics::Graphics>>, mut noise: Res
                             noise.bytes = Some(p.set);
                         }
                     }
-                    Err(payload) => warn!("volumetric clouds: making the noise textures failed ({}); switching the row on again tries once more", panic_text(payload.as_ref())),
+                    Err(payload) => __nvf_fast_log_warn!("volumetric clouds: making the noise textures failed ({}); switching the row on again tries once more", panic_text(payload.as_ref())),
                 }
             }
         }
@@ -2162,7 +2162,7 @@ fn follow_noise(graphics: Option<Res<crate::graphics::Graphics>>, mut noise: Res
                 }
                 Err(payload) => {
                     noise.failed = Some(noise.activation);
-                    warn!("volumetric clouds: making the noise textures failed ({}); the weather is shown flat; switching the row off and on again tries once more", panic_text(payload.as_ref()));
+                    __nvf_fast_log_warn!("volumetric clouds: making the noise textures failed ({}); the weather is shown flat; switching the row off and on again tries once more", panic_text(payload.as_ref()));
                 }
             }
         }
@@ -2177,13 +2177,13 @@ fn follow_noise(graphics: Option<Res<crate::graphics::Graphics>>, mut noise: Res
             Ok(job) => noise.job = Some(job),
             Err(e) => {
                 noise.failed = Some(activation);
-                warn!("volumetric clouds: the noise textures' thread could not start ({e}); the weather is shown flat");
+                __nvf_fast_log_warn!("volumetric clouds: the noise textures' thread could not start ({e}); the weather is shown flat");
             }
         }
     }
     if noise.bytes.is_none() && noise.failed != Some(activation) && !noise.told_wait && noise.since.is_some_and(|t| t.elapsed().as_secs_f32() >= NOISE_WAIT_SECS) {
         noise.told_wait = true;
-        info!("volumetric clouds: the noise textures are still being generated after {NOISE_WAIT_SECS:.0} s; the weather is shown flat until they are");
+        __nvf_fast_log_info!("volumetric clouds: the noise textures are still being generated after {NOISE_WAIT_SECS:.0} s; the weather is shown flat until they are");
     }
 }
 
@@ -2332,7 +2332,7 @@ fn follow_volume(
             }
             state.dome_mesh = None;
             state.draining = Some(0);
-            info!("volumetric clouds: off");
+            __nvf_fast_log_info!("volumetric clouds: off");
         } else if gate.0.is_open() && state.draining.is_none() {
             // Switched off before the proxy was made (no dome yet, a loading screen): the gate
             // opened all the same, so it drains and closes too.
@@ -2348,7 +2348,7 @@ fn follow_volume(
                 gate.0.set_open(false);
                 state.draining = None;
                 active.0 = false;
-                info!("volumetric clouds: idle, materials released");
+                __nvf_fast_log_info!("volumetric clouds: idle, materials released");
             }
         }
         state.told_on = false;
@@ -2371,7 +2371,7 @@ fn follow_volume(
     }
     if state.told_level != Some(level) {
         state.told_level = Some(level);
-        info!("volumetric clouds: level {} (far buffer scale {}, probe spacing x{})", level.name(), crate::medium::scale_in_force(level), level.probe_factor());
+        __nvf_fast_log_info!("volumetric clouds: level {} (far buffer scale {}, probe spacing x{})", level.name(), crate::medium::scale_in_force(level), level.probe_factor());
     }
     state.draining = None;
     if !gate.0.is_open() {
@@ -2382,51 +2382,51 @@ fn follow_volume(
         let aids = START.aids;
         let start = START_VALUES;
         // The body's keys at the start, one line either way (a start variable that differs is named below).
-        info!("volumetric clouds: start: SHAPE {:.2}, EROSION {:.2}, DENSITY x{:.2} (start defaults: SHAPE {:.2}, EROSION {:.2}, DENSITY x{:.2}; 1 is each scale's as designed)", aids.shape, aids.erosion, aids.density, start.shape, start.erosion, start.density);
+        __nvf_fast_log_info!("volumetric clouds: start: SHAPE {:.2}, EROSION {:.2}, DENSITY x{:.2} (start defaults: SHAPE {:.2}, EROSION {:.2}, DENSITY x{:.2}; 1 is each scale's as designed)", aids.shape, aids.erosion, aids.density, start.shape, start.erosion, start.density);
         // The near taps in force, not the count asked for (one at least).
         let taps = crate::volumetric_clouds_lightvol::lv_near_taps(&uniform(&drawn_inputs(START.inputs(VolumeInputs::default()))), crate::volumetric_clouds_lightvol::lv_config().taps);
-        info!(
+        __nvf_fast_log_info!(
             "volumetric clouds: start-only: HEIGHT {:.0}, PUFF {:.2}, AIR {:.2}, LIGHT_TAPS {}, REFINED_STRIDE {}, LIGHT_REUSE {}",
             aids.height, START.puff, START.air, taps, START.refined_stride, u8::from(START.light_reuse)
         );
         if START.aids.density != start.density {
-            info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS: volumetric clouds density x{:.2}", START.aids.density);
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS: volumetric clouds density x{:.2}", START.aids.density);
         }
         if START.aids.steps != VIEW_STEPS {
-            info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_STEPS: volumetric clouds quality {} (near step {:.0} units)", START.aids.steps, step_near(START.aids.steps));
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_STEPS: volumetric clouds quality {} (near step {:.0} units)", START.aids.steps, step_near(START.aids.steps));
         }
         match START.aids.view {
             CloudView::None => {}
-            CloudView::Cover => info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the placement field against its threshold drawn as grey on the bent base"),
-            CloudView::Vigour => info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the local height's share of the domain drawn as grey on the bent base"),
-            CloudView::Count => info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the march's work per ray drawn as RGB: red the occupancy probes (white at {COUNT_PROBES:.0}), green the fine density samples (white at {COUNT_FINE:.0}), blue the light taps (white at {COUNT_TAPS:.0})"),
-            CloudView::Noise => info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the generated noise on the bent base (bands of 96,000 units across world x: grey the base, colour the erosion's bands)"),
-            CloudView::Sun | CloudView::Ambient | CloudView::Depth | CloudView::Opacity | CloudView::BodyHeight => info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: {}", crate::volumetric_clouds_light::view_text(START.aids.view)),
+            CloudView::Cover => __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the placement field against its threshold drawn as grey on the bent base"),
+            CloudView::Vigour => __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the local height's share of the domain drawn as grey on the bent base"),
+            CloudView::Count => __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the march's work per ray drawn as RGB: red the occupancy probes (white at {COUNT_PROBES:.0}), green the fine density samples (white at {COUNT_FINE:.0}), blue the light taps (white at {COUNT_TAPS:.0})"),
+            CloudView::Noise => __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: the generated noise on the bent base (bands of 96,000 units across world x: grey the base, colour the erosion's bands)"),
+            CloudView::Sun | CloudView::Ambient | CloudView::Depth | CloudView::Opacity | CloudView::BodyHeight => __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_VIEW: {}", crate::volumetric_clouds_light::view_text(START.aids.view)),
         }
         if START.aids.height != start.height {
-            info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_HEIGHT: the cloud domain {:.0} units tall", START.aids.height);
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_HEIGHT: the cloud domain {:.0} units tall", START.aids.height);
         }
         if let Some(t) = START.aids.forced {
-            info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_TYPE: every cloud a {t:?}");
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_TYPE: every cloud a {t:?}");
         }
         if START.aids.shape != start.shape {
-            info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_SHAPE: the base relief at {:.2} of its strength (held to {SHAPE_LEAST} at least)", START.aids.shape);
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_SHAPE: the base relief at {:.2} of its strength (held to {SHAPE_LEAST} at least)", START.aids.shape);
         }
         if START.aids.erosion != start.erosion {
-            info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_EROSION: the erosion at {:.2} of its strength (0: none)", START.aids.erosion);
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_EROSION: the erosion at {:.2} of its strength (0: none)", START.aids.erosion);
         }
         // The body and its wisps, one line either way.
-        info!("{}", crate::volumetric_clouds_wisp::describe(aids.wisp));
+        __nvf_fast_log_info!("{}", crate::volumetric_clouds_wisp::describe(aids.wisp));
         if START.aids.horizon != HORIZON {
-            info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_HORIZON: the bent base meets the horizon at {:.0} units", START.aids.horizon);
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_HORIZON: the bent base meets the horizon at {:.0} units", START.aids.horizon);
         }
         // The march's figures (#3032 stage 2c, checkpoint C1).
-        info!(
+        __nvf_fast_log_info!(
             "volumetric clouds: march: the refined march (the support probed every {COARSE_THIN:.0} units up to amount {COARSE_THIN_UP_TO}, {COARSE_FAIR:.0} above, with the domain, times the level's factor, wider where the finest placement octave is gone; entries and exits bracketed to one fine cell; fine steps within half the finest detail at each block, the quality scaling them ({VIEW_STEPS} = 1); the lowest {:.0} units always fine; at most {RAY_BUDGET} evaluations a ray)",
             BASE_RISE + SHEET
         );
         // The light model in force at the start, one line either way (#3032 stage 2e, L2).
-        info!("volumetric clouds: light: {}", aids.light.model_text());
+        __nvf_fast_log_info!("volumetric clouds: light: {}", aids.light.model_text());
     }
     // The aids in force: the start's, with a tune file's values on top where there can be one.
     #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
@@ -2500,7 +2500,7 @@ fn follow_volume(
         request.pending = pending && composing;
         if state.off_reason != reason {
             state.off_reason = reason;
-            info!("volumetric clouds: none ({r})");
+            __nvf_fast_log_info!("volumetric clouds: none ({r})");
         }
         return;
     }
@@ -2526,7 +2526,7 @@ fn follow_volume(
         request.pending = false;
         if state.off_reason != r {
             state.off_reason = r;
-            info!("volumetric clouds: none ({UNUSABLE})");
+            __nvf_fast_log_info!("volumetric clouds: none ({UNUSABLE})");
         }
         return;
     }
@@ -2548,7 +2548,7 @@ fn follow_volume(
     });
     if shown.0 && !state.told_on {
         state.told_on = true;
-        info!(
+        __nvf_fast_log_info!(
             "volumetric clouds: on, slab {:.0}..{:.0} (the cloud shadows' plane), quality {} ({}), {LIGHT_STEPS} light steps over at most {LIGHT_REACH:.0}, placed by our own field (amount {:.2}: sky share {:.2}, threshold {:.3}, cells {:.2} a repeat), types sheet/cumulus/tower {:.2}/{:.2}/{:.2}{}, local heights from {SHEET:.0} to {:.0}, domes over the masses times {VIGOUR_LOW}..{VIGOUR_HIGH} by the vigour, flat bases, bent to meet the horizon at {:.0} (shell radius {:.0}), fading from {:.0}, range {:.0}, density x{:.2}, cover {:.2}, traced into the medium's far buffer{}",
             params.slab.x,
             params.slab.x + params.slab.y,
@@ -2584,7 +2584,7 @@ fn follow_volume(
     let told = ((blended.amount / LOG_COVER_STEP).round() as i32, sky.weather.form_id);
     if state.told_cover != Some(told) {
         if state.told_cover.is_some() {
-            info!("volumetric clouds: cover {:.2} ({})", blended.amount, sky.weather.edid.as_deref().unwrap_or("?"));
+            __nvf_fast_log_info!("volumetric clouds: cover {:.2} ({})", blended.amount, sky.weather.edid.as_deref().unwrap_or("?"));
         }
         state.told_cover = Some(told);
     }
@@ -2599,7 +2599,7 @@ fn trace_above_water(submerged: Option<Res<crate::underwater::CameraSubmerged>>,
         request.trace = None;
         request.pending = false;
         if !std::mem::replace(&mut *told, true) {
-            info!("volumetric clouds: none (the camera is under water)");
+            __nvf_fast_log_info!("volumetric clouds: none (the camera is under water)");
         }
     } else if !under {
         *told = false;

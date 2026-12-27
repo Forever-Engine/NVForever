@@ -37,7 +37,7 @@ struct Mark {
 /// Log the main world's change ticks since the last check (from the start for the first).
 fn report(check: On<CheckChangeTicks>, time: Res<Time<Real>>, frame: Res<FrameCount>, mut last: Local<Mark>) {
     let now = Mark { tick: check.present_tick().get(), secs: time.elapsed_secs_f64(), frame: frame.0 };
-    info!("{}", line(*last, now));
+    __nvf_fast_log_info!("{}", line(*last, now));
     *last = now;
 }
 

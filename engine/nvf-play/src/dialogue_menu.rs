@@ -962,8 +962,8 @@ fn draw(
             // One line when the hint appears, or when the switch holds it back.
             let was = shown.as_ref().and_then(|s| s.0.goodbye.then_some(s.3));
             match (view.goodbye.then_some(*hint_on), was) {
-                (Some(true), was) if was != Some(true) => info!("dialogue menu: {} shown at the left of the choices", goodbye_hint()),
-                (Some(false), was) if was != Some(false) => info!("dialogue menu: {} hidden by the Goodbye hint setting", goodbye_hint()),
+                (Some(true), was) if was != Some(true) => __nvf_fast_log_info!("dialogue menu: {} shown at the left of the choices", goodbye_hint()),
+                (Some(false), was) if was != Some(false) => __nvf_fast_log_info!("dialogue menu: {} hidden by the Goodbye hint setting", goodbye_hint()),
                 _ => {}
             }
             spawn_menu(&mut commands, view, &l, kit, selected, menu.list.as_ref(), &glyphs, &mut images);

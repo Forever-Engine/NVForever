@@ -156,12 +156,12 @@ pub(crate) fn arrive(phys: &mut PhysState, beside: Option<&mut BesideHost>, t: &
     match choose(phys, &ask) {
         Place::Spot(i, feet) => {
             if i > 0 {
-                info!("co-op: beside the host: ({:.0}, {:.0}) is behind a wall or has no floor: choice {} at {feet:?}", t.feet[0], t.feet[1], i + 1);
+                __nvf_fast_log_info!("co-op: beside the host: ({:.0}, {:.0}) is behind a wall or has no floor: choice {} at {feet:?}", t.feet[0], t.feet[1], i + 1);
             }
             phys.arrive_player(feet)
         }
         Place::Host(_) => {
-            info!("co-op: beside the host: no free place with a floor round {:?}: on the host's spot", ask.host);
+            __nvf_fast_log_info!("co-op: beside the host: no free place with a floor round {:?}: on the host's spot", ask.host);
             on_host
         }
     }
@@ -173,7 +173,7 @@ pub(super) fn back_to_host(phys: &mut PhysState, cell: u32, host: [f32; 3], from
     let p = safe::params(phys);
     let at = floor(phys, &p, host, 4.0 * p.height)?;
     let feet = phys.arrive_player(at).feet;
-    warn!(
+    __nvf_fast_log_warn!(
         "{why} at ({:.0}, {:.0}, {:.0}) in interior {cell:08X}: moved to the host's spot, feet ({:.0}, {:.0}, {:.1})",
         from[0], from[1], from[2], feet[0], feet[1], feet[2]
     );

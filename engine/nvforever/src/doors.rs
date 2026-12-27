@@ -257,7 +257,7 @@ pub fn ajar_leaf_pose(staged: Option<Res<Staged>>, time: Res<Time<Real>>, mut le
         }
         if here.is_some_and(|a| a.progress > 0.0) && !leaf.announced {
             leaf.announced = true;
-            info!("seamless: door 0x{:08X} opens a little", leaf.form_id);
+            __nvf_fast_log_info!("seamless: door 0x{:08X} opens a little", leaf.form_id);
         }
         let want_swing = match (here, frame, parent.and_then(|p| parents.get(p.parent()).ok())) {
             (Some(a), Some(f), parent_global) => {

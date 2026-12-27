@@ -82,7 +82,7 @@ impl ScriptHud {
         // the buttons drawn (their indices in the record) close it, so that smoke matches
         // on those rather than on the game's words (#6546).
         let shown = b.shown();
-        info!(
+        __nvf_fast_log_info!(
             "message box shown: {} {:?} [message {:08X}, buttons {:?}]",
             b.text.replace("\r\n", "\n").replace(['\r', '\n'], " / "),
             shown.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
@@ -493,7 +493,7 @@ fn draw(
             crate::hud_probe::add(crate::hud_probe::K::SubChanged, 1);
         }
         if let Some(line) = subs.log_change(&shown) {
-            info!("{line}");
+            __nvf_fast_log_info!("{line}");
         }
         if (subs.on_screen != shown.on_screen || font_changed) && !rebuilt {
             let _hud = crate::interface::hud_units();

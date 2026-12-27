@@ -379,7 +379,7 @@ pub struct HostInput {
 pub fn host_input(s: &mut CoopSkip, i: HostInput, t: f32) -> (HostNow, bool) {
     if i.talking && i.locked && !s.talk_told {
         if let Some(h) = s.host.as_ref() {
-            info!("co-op skip: a conversation is open: scene {} is not skipped", h.id);
+            __nvf_fast_log_info!("co-op skip: a conversation is open: scene {} is not skipped", h.id);
         }
     }
     s.talk_told = i.talking && i.locked;
@@ -411,9 +411,9 @@ pub fn host_step(s: &mut CoopSkip, now: HostNow, presses: &[(u8, u32)], party: &
     if !on {
         if let Some(h) = s.host.take() {
             if let Some(at) = h.skipped_at.filter(|_| !h.film) {
-                info!("co-op skip: fast forward over after {:.1} s", t - at);
+                __nvf_fast_log_info!("co-op skip: fast forward over after {:.1} s", t - at);
             }
-            info!("co-op skip: scene {} over", h.id);
+            __nvf_fast_log_info!("co-op skip: scene {} over", h.id);
             out.send.push(Msg::Over { scene: h.id });
         }
         s.fast = false;
@@ -428,14 +428,14 @@ pub fn host_step(s: &mut CoopSkip, now: HostNow, presses: &[(u8, u32)], party: &
     }
     let h = s.host.get_or_insert_with(|| {
         s.last_id = s.last_id.wrapping_add(1).max(1);
-        info!("co-op skip: scene {} ({}) offered, {}", s.last_id, if now.film { "film" } else { "script scene" }, rule.name());
+        __nvf_fast_log_info!("co-op skip: scene {} ({}) offered, {}", s.last_id, if now.film { "film" } else { "script scene" }, rule.name());
         HostScene { id: s.last_id, film: now.film, vote: Vote::default(), skipped_at: None, sent: None }
     });
     if let Some(at) = h.skipped_at {
         // Fast forward, up to its limit.
         let fast = !h.film && t - at < FAST_FORWARD_MAX;
         if s.fast && !fast && !h.film {
-            info!("co-op skip: scene {} has not let go after {FAST_FORWARD_MAX} s of fast forward; it runs on at its own pace", h.id);
+            __nvf_fast_log_info!("co-op skip: scene {} has not let go after {FAST_FORWARD_MAX} s of fast forward; it runs on at its own pace", h.id);
         }
         s.fast = fast;
         if fast {
@@ -445,7 +445,7 @@ pub fn host_step(s: &mut CoopSkip, now: HostNow, presses: &[(u8, u32)], party: &
                 // The running average the speed-up follows, not this one frame's time.
                 let avg = ease.avg.unwrap_or(dt);
                 let how = if x < before { "eases" } else { "comes back" };
-                info!("co-op skip: frames of {:.0} ms on average: the fast forward {how} to {x:.2}x", avg * 1000.0);
+                __nvf_fast_log_info!("co-op skip: frames of {:.0} ms on average: the fast forward {how} to {x:.2}x", avg * 1000.0);
             }
         }
         return out;
@@ -456,13 +456,13 @@ pub fn host_step(s: &mut CoopSkip, now: HostNow, presses: &[(u8, u32)], party: &
                 Decision::Skip => (1, 1),
                 Decision::Wait { votes, needed } => (votes, needed),
             };
-            info!("co-op skip: player {} pressed ({votes} of {needed})", who + 1);
+            __nvf_fast_log_info!("co-op skip: player {} pressed ({votes} of {needed})", who + 1);
         }
     }
     h.vote.keep_only(party);
     match h.vote.decide(rule, party) {
         Decision::Skip => {
-            info!("co-op skip: scene {} skipped ({})", h.id, rule.name());
+            __nvf_fast_log_info!("co-op skip: scene {} skipped ({})", h.id, rule.name());
             h.skipped_at = Some(t);
             out.send.push(Msg::Skip { scene: h.id, film: h.film });
             if h.film {
@@ -490,13 +490,13 @@ fn guest_take(s: &mut CoopSkip, msg: Msg, t: f32) -> bool {
         Msg::Offer { scene, rule, film, votes, needed } => {
             let pressed = s.heard.is_some_and(|h| h.scene == scene && h.pressed);
             if s.heard.is_none_or(|h| h.scene != scene) {
-                info!("co-op skip: the host's scene {scene} ({}) may be skipped, {}", if film { "film" } else { "script scene" }, rule.name());
+                __nvf_fast_log_info!("co-op skip: the host's scene {scene} ({}) may be skipped, {}", if film { "film" } else { "script scene" }, rule.name());
             }
             s.heard = Some(Heard { scene, rule, film, votes, needed, at: t, pressed });
             false
         }
         Msg::Skip { scene, film } => {
-            info!("co-op skip: the host skipped its scene {scene}");
+            __nvf_fast_log_info!("co-op skip: the host skipped its scene {scene}");
             s.heard = None;
             film
         }
@@ -609,7 +609,7 @@ fn step(
         if jump && !talking {
             h.pressed = true;
             tables.send(0, game::SKIP, Msg::Press { scene: h.scene }.encode());
-            info!("co-op skip: this player pressed for the host's scene {}", h.scene);
+            __nvf_fast_log_info!("co-op skip: this player pressed for the host's scene {}", h.scene);
         }
     }
 }
@@ -657,7 +657,7 @@ fn pick(w: &mut World, name: &str) -> bool {
     match SkipRule::by_name(name) {
         Some(r) => {
             if w.resource::<CoopSkip>().rule != r {
-                info!("co-op skip: who can skip scenes: {}", r.name());
+                __nvf_fast_log_info!("co-op skip: who can skip scenes: {}", r.name());
             }
             w.resource_mut::<CoopSkip>().rule = r;
             true

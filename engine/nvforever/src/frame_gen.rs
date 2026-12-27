@@ -414,7 +414,7 @@ impl Plugin for FrameGenPlugin {
             render.insert_resource(FrameGenSupport(supported));
         }
         if !supported {
-            info!(
+            __nvf_fast_log_info!(
                 "frame generation: not available on this GPU (needs Vulkan 1.3 with SPIR-V passthrough, read-write storage textures, and Rgba16Float storage read and written without a format)"
             );
         }
@@ -485,7 +485,7 @@ static SAID_DLSSG: AtomicBool = AtomicBool::new(false);
 
 fn follow_switch(world: &mut World) {
     if world.resource::<FrameGeneration>().fsr() && crate::dlss::frame_generation_loaded() && !SAID_DLSSG.swap(true, Ordering::Relaxed) {
-        warn!("frame generation: FSR 3.1 frame generation waits until Streamline's DLSS Frame Generation is unloaded");
+        __nvf_fast_log_warn!("frame generation: FSR 3.1 frame generation waits until Streamline's DLSS Frame Generation is unloaded");
     }
     let usable = usable(world);
     let playing = world.get_resource::<State<nvf_play::PlayState>>().is_none_or(|s| *s.get() == nvf_play::PlayState::Playing);
@@ -531,20 +531,20 @@ fn log_switch(world: &World, mut said: Local<Option<SwitchState>>) {
     *said = Some(now);
     let on = kind == FrameGenKind::Fsr;
     match (kind, reason) {
-        (FrameGenKind::Dlss, Some(DLSSG_WAITS)) => return info!("{}", dlss_waits_line()),
-        (FrameGenKind::Dlss, Some(why)) => return warn!("frame generation: DLSS chosen but not running ({why})"),
+        (FrameGenKind::Dlss, Some(DLSSG_WAITS)) => return __nvf_fast_log_info!("{}", dlss_waits_line()),
+        (FrameGenKind::Dlss, Some(why)) => return __nvf_fast_log_warn!("frame generation: DLSS chosen but not running ({why})"),
         (FrameGenKind::Dlss, None) => {
-            return info!("frame generation: DLSS Frame Generation (NVIDIA, through Streamline; the generated frames per real frame on the Generated frames row; latency reduction on)")
+            return __nvf_fast_log_info!("frame generation: DLSS Frame Generation (NVIDIA, through Streamline; the generated frames per real frame on the Generated frames row; latency reduction on)")
         }
         _ => {}
     }
     match (on, reason, real_frame_cap(refresh)) {
-        (false, _, _) => info!("frame generation: off"),
-        (true, Some(why), _) => warn!("frame generation: on but not running ({why})"),
-        (true, None, 0) => info!(
+        (false, _, _) => __nvf_fast_log_info!("frame generation: off"),
+        (true, Some(why), _) => __nvf_fast_log_warn!("frame generation: on but not running ({why})"),
+        (true, None, 0) => __nvf_fast_log_info!(
             "frame generation: on (FSR 3.1.4 optical flow and frame interpolation; the refresh rate is not known yet, so no real-frame cap; latency reduction on)"
         ),
-        (true, None, cap) => info!(
+        (true, None, cap) => __nvf_fast_log_info!(
             "frame generation: on (FSR 3.1.4 optical flow and frame interpolation; real frames capped at {cap} fps in play, just under half the refresh rate; latency reduction on)"
         ),
     }
@@ -833,7 +833,7 @@ fn prepare(
                 old.playing = request.playing;
             }
             _ => {
-                info!("frame generation: {}x{} -> {}x{}, a generated frame between each two real frames", upscaler.render_size.x, upscaler.render_size.y, upscaler.output_size.x, upscaler.output_size.y);
+                __nvf_fast_log_info!("frame generation: {}x{} -> {}x{}, a generated frame between each two real frames", upscaler.render_size.x, upscaler.render_size.y, upscaler.output_size.x, upscaler.output_size.y);
                 commands.entity(entity).insert(PreparedFrameGen::new(pair, device.wgpu_device(), &queue, upscaler.render_size, upscaler.output_size, request.playing));
             }
         }
@@ -937,7 +937,7 @@ fn generate(
             Ok(()) => Some(view),
             Err(why) => {
                 if !fg.ui_said.swap(true, Ordering::Relaxed) {
-                    warn!("frame generation: {why}; such frames take the HUD from the frame without it (AMD's HUD-less mode) (said once)");
+                    __nvf_fast_log_warn!("frame generation: {why}; such frames take the HUD from the frame without it (AMD's HUD-less mode) (said once)");
                 }
                 None
             }
@@ -1004,11 +1004,11 @@ fn generate(
         stats.generated.fetch_add(1, Ordering::Relaxed);
         generated.0.fetch_add(1, Ordering::Relaxed);
         if !fg.logged.swap(true, Ordering::Relaxed) {
-            info!("frame generation active: {}x{}, generated frame presented first, the real frame second", fg.output_size.x, fg.output_size.y);
+            __nvf_fast_log_info!("frame generation active: {}x{}, generated frame presented first, the real frame second", fg.output_size.x, fg.output_size.y);
             if ui_layer.is_some() {
-                info!("frame generation: the HUD is the UI drawn alone over each generated frame (premultiplied), not interpolated");
+                __nvf_fast_log_info!("frame generation: the HUD is the UI drawn alone over each generated frame (premultiplied), not interpolated");
             } else {
-                info!("frame generation: the HUD is taken from where the frame differs from its copy without it (AMD's HUD-less mode{})", if *crate::fg_ui_layer::ENABLED { "" } else { ", NVF_FG_UI_LAYER=0" });
+                __nvf_fast_log_info!("frame generation: the HUD is taken from where the frame differs from its copy without it (AMD's HUD-less mode{})", if *crate::fg_ui_layer::ENABLED { "" } else { ", NVF_FG_UI_LAYER=0" });
             }
         }
     };
@@ -1030,7 +1030,7 @@ fn generate(
         capture.record(device.wgpu_device(), encoder, &[("0-hudless", hudless), ("1-generated", output), ("2-real", real)]);
         shown();
     } else {
-        info!("frame generation: the camera draws into a screenshot this frame; the real frame is presented alone");
+        __nvf_fast_log_info!("frame generation: the camera draws into a screenshot this frame; the real frame is presented alone");
     }
     span.end(ctx.command_encoder());
     crate::frame_pace::recorded(crate::frame_pace::Recorded::FrameGeneration, recording, true);
@@ -1113,7 +1113,7 @@ fn presenter_failed(presenters: &mut Presenters, window: Entity, paired: bool, g
         generated.0.fetch_sub(1, Ordering::Relaxed);
     }
     if !std::mem::replace(&mut presenters.failed, true) {
-        error!("frame generation: the presenter thread {why}; the window is presented from the render thread from now on, as with NVF_FG_PRESENTER=0");
+        __nvf_fast_log_error!("frame generation: the presenter thread {why}; the window is presented from the render thread from now on, as with NVF_FG_PRESENTER=0");
     }
 }
 
@@ -1301,7 +1301,7 @@ fn show_real(
         let (Some(_), Some(view), Some(format)) = (window.swap_chain_texture.as_ref(), window.swap_chain_texture_view.as_ref(), window.swap_chain_texture_view_format) else {
             // An occluded or minimised window has no image to take.
             if !std::mem::replace(&mut *warned, true) {
-                warn!("frame generation: the window had no second image; the real frame is dropped");
+                __nvf_fast_log_warn!("frame generation: the window had no second image; the real frame is dropped");
             }
             continue;
         };
@@ -1360,7 +1360,7 @@ fn log_stats(mut stats: ResMut<Stats>, presenters: Res<Presenters>) {
             polls as f64 / real.max(1) as f64,
         )
     };
-    info!(
+    __nvf_fast_log_info!(
         "frame generation: {real} real frames and {generated} generated in {seconds:.1} s ({:.1} real fps, {:.1} presented fps{spread}); a real frame's {:.1} presents took {:.2} ms {place}, {:.1} image takes {:.2} ms",
         real as f64 / seconds,
         (real + generated).saturating_sub(dropped) as f64 / seconds,
@@ -1383,7 +1383,7 @@ fn log_gpu_times(time: Res<Time<Real>>, store: Res<bevy::diagnostic::Diagnostics
         store.iter().find(|d| d.path().as_str() == format!("render/{span}/elapsed_gpu")).and_then(|d| d.average())
     };
     let shown = |v: Option<f64>| v.map_or_else(|| "n/a".to_string(), |ms| format!("{ms:.3} ms"));
-    info!(
+    __nvf_fast_log_info!(
         "frame generation GPU time: FSR {}, frame generation {} (mean per real frame)",
         shown(mean("nvf_fsr_3_1")),
         shown(mean("nvf_frame_generation"))
@@ -1460,16 +1460,16 @@ fn write_capture(capture: Res<Capture>, device: Res<RenderDevice>) {
         buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
     }
     if let Err(error) = device.poll(wgpu::PollType::wait_indefinitely()) {
-        warn!("frame generation capture: {error}");
+        __nvf_fast_log_warn!("frame generation capture: {error}");
         return;
     }
     // Never into the game's folders (fnv-install, docs/design/install-layout.md).
     if let Err(error) = fnv_install::guard_write(dir, None) {
-        warn!("frame generation capture: {error}");
+        __nvf_fast_log_warn!("frame generation capture: {error}");
         return;
     }
     if let Err(error) = std::fs::create_dir_all(dir) {
-        warn!("frame generation capture: {}: {error}", dir.display());
+        __nvf_fast_log_warn!("frame generation capture: {}: {error}", dir.display());
         return;
     }
     for (name, buffer, [width, height, row]) in copies {
@@ -1494,9 +1494,9 @@ fn write_capture(capture: Res<Capture>, device: Res<RenderDevice>) {
         );
         let path = dir.join(&name);
         match image.try_into_dynamic().map(|i| i.save(&path)) {
-            Ok(Ok(())) => info!("frame generation capture: {}", path.display()),
-            Ok(Err(error)) => warn!("frame generation capture: {}: {error}", path.display()),
-            Err(error) => warn!("frame generation capture: {name}: {error:?}"),
+            Ok(Ok(())) => __nvf_fast_log_info!("frame generation capture: {}", path.display()),
+            Ok(Err(error)) => __nvf_fast_log_warn!("frame generation capture: {}: {error}", path.display()),
+            Err(error) => __nvf_fast_log_warn!("frame generation capture: {name}: {error:?}"),
         }
     }
 }

@@ -347,7 +347,7 @@ impl Session {
 
     fn begin_leaving(&mut self, now: f32, why: &'static str) {
         if self.leaving.is_none() {
-            info!("caravan: leaving ({why})");
+            __nvf_fast_log_info!("caravan: leaving ({why})");
             self.leaving = Some((now, why));
             self.help = None;
         }
@@ -450,7 +450,7 @@ impl Session {
             return;
         }
         if let Some((title, text)) = rules::first_help(&mut rt.game, which) {
-            info!("caravan: help message {} {title:?} shown (first time)", which.message());
+            __nvf_fast_log_info!("caravan: help message {} {title:?} shown (first time)", which.message());
             self.help = Some(Help::new(&rt.game, title, &text, bindings));
         }
     }
@@ -567,7 +567,7 @@ impl Plugin for CaravanPlugin {
         let steps = match std::env::var("NVF_PLAY_TEST_CARAVAN").map(|v| parse_aid(&v)) {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
-                warn!("NVF_PLAY_TEST_CARAVAN: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_CARAVAN: {e}");
                 Vec::new()
             }
             Err(_) => Vec::new(),
@@ -612,7 +612,7 @@ fn run_aid(time: AidTime, mut aid: ResMut<CaravanAid>, mut open: MessageWriter<O
     due.sort_by(|a, b| a.0.total_cmp(&b.0));
     aid.steps.retain(|(t, _)| *t > now);
     for (_, step) in due {
-        info!("test aid NVF_PLAY_TEST_CARAVAN: {step:?}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_CARAVAN: {step:?}");
         match step {
             AidStep::Seed(s) => aid.seed = Some(s),
             AidStep::Caps(n) => {
@@ -626,16 +626,16 @@ fn run_aid(time: AidTime, mut aid: ResMut<CaravanAid>, mut open: MessageWriter<O
                         let _ = rt.game.world.remove_item(FormId::PLAYER_REF, CAPS, have - n);
                     }
                 });
-                info!("caravan: the player carries {n} caps");
+                __nvf_fast_log_info!("caravan: the player carries {n} caps");
             }
             AidStep::Cards(deck) => {
                 let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { continue };
                 let Some(cards) = rt.game.data.caravan_decks.get(&FormId(deck)).map(|d| d.cards.clone()) else {
-                    warn!("caravan: {deck:08X} is not a Caravan deck");
+                    __nvf_fast_log_warn!("caravan: {deck:08X} is not a Caravan deck");
                     continue;
                 };
                 let given = cards.iter().filter(|&&c| rules::add_card(&mut rt.game, c)).count();
-                info!("caravan: {given} cards of deck {deck:08X} given to the player ({} owned)", rules::owned(&rt.game).len());
+                __nvf_fast_log_info!("caravan: {given} cards of deck {deck:08X} given to the player ({} owned)", rules::owned(&rt.game).len());
             }
             AidStep::Open(r) => {
                 open.write(OpenCaravan(r));
@@ -650,14 +650,14 @@ fn run_aid(time: AidTime, mut aid: ResMut<CaravanAid>, mut open: MessageWriter<O
             }
             AidStep::Tie(value) => {
                 let Some(g) = screen.0.as_mut().and_then(|s| s.game.as_mut()) else {
-                    warn!("caravan: test aid tie: no game on the table");
+                    __nvf_fast_log_warn!("caravan: test aid tie: no game on the table");
                     continue;
                 };
                 let done = [PLAYER, OPPONENT].map(|side| tie_track(g, side, TIE_TRACK, value));
                 if done.iter().all(|&d| d) {
-                    info!("caravan: test aid: {} and {} set to {value}", guide::track_name(PLAYER, TIE_TRACK), guide::track_name(OPPONENT, TIE_TRACK));
+                    __nvf_fast_log_info!("caravan: test aid: {} and {} set to {value}", guide::track_name(PLAYER, TIE_TRACK), guide::track_name(OPPONENT, TIE_TRACK));
                 } else {
-                    warn!("caravan: test aid tie: no cards in the decks make {value} (player {}, opponent {})", done[0], done[1]);
+                    __nvf_fast_log_warn!("caravan: test aid tie: no cards in the decks make {value} (player {}, opponent {})", done[0], done[1]);
                 }
             }
         }
@@ -880,22 +880,22 @@ fn open(
     let Some(OpenCaravan(r)) = requests.read().last().copied() else { return };
     stats.asked += 1;
     if *state.get() != PlayState::Playing || screen.0.is_some() || paused.0 {
-        info!("caravan: request against {} ignored, the player is not in the world", r.opponent);
+        __nvf_fast_log_info!("caravan: request against {} ignored, the player is not in the world", r.opponent);
         return;
     }
     let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else {
-        warn!("caravan: scripts are not running; the game needs the game's rules");
+        __nvf_fast_log_warn!("caravan: scripts are not running; the game needs the game's rules");
         return;
     };
     let Some(deck_def) = rt.game.data.caravan_decks.get(&r.deck).cloned() else {
-        warn!("caravan: {} is not a Caravan deck", r.deck);
+        __nvf_fast_log_warn!("caravan: {} is not a Caravan deck", r.deck);
         return;
     };
     let owned = rules::owned(&rt.game);
     if owned.len() < MIN_DECK {
         stats.refused += 1;
         let line = refusal_line(owned.len());
-        info!("caravan: refused against {}: {} cards owned: on screen: {line:?}", r.opponent, owned.len());
+        __nvf_fast_log_info!("caravan: refused against {}: {} cards owned: on screen: {line:?}", r.opponent, owned.len());
         if let Some(c) = corner.as_deref_mut() {
             c.push(line.into());
         }
@@ -927,7 +927,7 @@ fn open(
     let (better, better_source) = rules::BetterCaravanConfig::load_from_game(&rt.game);
     let better_keys = BetterCaravanKeys::from_config(&better);
     if better.debug {
-        info!(
+        __nvf_fast_log_info!(
             "caravan [BetterCaravan debug]: loaded from {:?}: ai_fixes={}, improved_ai={}, preview={}, highlight_winning={}, mod_cards={:?}x{}, view_npc_cards={}, keys={:?}",
             better_source,
             better.ai_fixes,
@@ -942,7 +942,7 @@ fn open(
     }
     let deck = rules::saved_deck(&rt.game);
     let record = rt.game.player.caravan.records.get(&r.opponent).copied().unwrap_or_default();
-    info!(
+    __nvf_fast_log_info!(
         "caravan: open against {opponent_name} ({}): deck {:?} ({}, {} cards, skill {skill:.2}, difficulty {} not used), bid {} of {opponent_funds} caps at {:.2}; the player has {funds} caps ({} in caps, {} in NCR dollars and Legion coins), {} cards owned, a saved deck of {}",
         r.opponent,
         deck_def.name,
@@ -1142,7 +1142,7 @@ fn apply(
         let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { return };
         if cmd == CaravanInput::CloseHelp {
             if s.help.take().is_some() {
-                info!("caravan: help message closed");
+                __nvf_fast_log_info!("caravan: help message closed");
                 if !s.queued_help.is_empty() {
                     let next = s.queued_help.remove(0);
                     s.show_help(rt, next, &bindings);
@@ -1157,7 +1157,7 @@ fn apply(
             // An action under a help message closes it and still acts; a message queued
             // after it comes up in its place.
             s.help = None;
-            info!("caravan: help message closed by {cmd:?}");
+            __nvf_fast_log_info!("caravan: help message closed by {cmd:?}");
             if !s.queued_help.is_empty() {
                 let next = s.queued_help.remove(0);
                 s.show_help(rt, next, &bindings);
@@ -1182,7 +1182,7 @@ fn apply(
                     sound(&mut sounds, UiEvent::Refused);
                     continue;
                 }
-                info!("caravan: bet accepted: ante {} (pot {})", s.bet.ante, s.bet.pot());
+                __nvf_fast_log_info!("caravan: bet accepted: ante {} (pot {})", s.bet.ante, s.bet.pot());
                 s.stage = Stage::Deck;
                 s.status = None;
                 sound(&mut sounds, UiEvent::Picked);
@@ -1223,7 +1223,7 @@ fn apply(
             },
             (Stage::Deck, CaravanInput::Randomize) => {
                 s.deck = rules::randomize(&s.owned, &mut s.rng);
-                info!("caravan: random deck of {} cards", s.deck.len());
+                __nvf_fast_log_info!("caravan: random deck of {} cards", s.deck.len());
                 sound(&mut sounds, UiEvent::Shuffled);
             }
             (Stage::Deck, CaravanInput::PlayDeck) => {
@@ -1242,7 +1242,7 @@ fn apply(
             }
             (Stage::Play, CaravanInput::Tips) => {
                 set_tips(!tips());
-                info!("caravan: tips {}", if tips() { "on" } else { "off" });
+                __nvf_fast_log_info!("caravan: tips {}", if tips() { "on" } else { "off" });
                 commands.queue(crate::settings::keep);
                 sound(&mut sounds, UiEvent::Value { up: tips() });
             }
@@ -1281,12 +1281,12 @@ fn start_game(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimSta
     let ante = s.bet.ante;
     let forms = sim.forms;
     let paid = with_world(rt, sim, |rt| pay(&mut rt.game.world, forms, &[FormId::PLAYER_REF], ante));
-    info!("caravan: the player's ante {ante} paid with {}", payment_text(&paid, forms));
+    __nvf_fast_log_info!("caravan: the player's ante {ante} paid with {}", payment_text(&paid, forms));
     s.staked = true;
     let player_forms = if s.better.mod_card_count > 0 {
         let modified = rules::apply_deck_mod(&s.deck, &s.owned, s.better.mod_card_mode, s.better.mod_card_count, &mut s.rng);
         if s.better.debug {
-            info!(
+            __nvf_fast_log_info!(
                 "caravan [BetterCaravan debug]: deck mod {:?} (count {}): {} -> {} cards",
                 s.better.mod_card_mode,
                 s.better.mod_card_count,
@@ -1300,7 +1300,7 @@ fn start_game(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimSta
     };
     let player = rules::cards_of(&rt.game, &player_forms);
     let game = Game::new(player, s.opponent_deck.clone(), &mut s.rng);
-    info!("caravan: game {} against {}: the player's deck {} cards, the opponent's {} (skill {:.2}); ante {ante} taken", s.record.won + s.record.lost + 1, s.opponent_name, player_forms.len(), s.opponent_deck.len(), s.skill);
+    __nvf_fast_log_info!("caravan: game {} against {}: the player's deck {} cards, the opponent's {} (skill {:.2}); ante {ante} taken", s.record.won + s.record.lost + 1, s.opponent_name, player_forms.len(), s.opponent_deck.len(), s.skill);
     s.game = Some(game);
     s.stage = Stage::Play;
     s.status = None;
@@ -1359,7 +1359,7 @@ fn open_pvp(
     let Some(o) = wire.open.take() else { return };
     stats.asked += 1;
     let refuse = |wire: &mut PvpWire, why: &str| {
-        info!("caravan: the game against {} (a player) cannot open: {why}", o.name);
+        __nvf_fast_log_info!("caravan: the game against {} (a player) cannot open: {why}", o.name);
         wire.out.push(PvpOut::Forfeit);
     };
     let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else {
@@ -1390,7 +1390,7 @@ fn open_pvp(
     let funds = player_caps(&mut sim);
     let stake = crate::stake::Stake::new(o.leads, funds, [o.mate]);
     wire.out.push(PvpOut::Bet { funds, offer: None, agreed: false });
-    info!("caravan: open against {} (a player, {}): {} cards owned, a saved deck of {}; {}; the player has {funds} caps to stake", o.name, o.reference, owned.len(), deck.len(), if o.leads { "this player deals and proposes the stake" } else { "the other deals and proposes the stake" });
+    __nvf_fast_log_info!("caravan: open against {} (a player, {}): {} cards owned, a saved deck of {}; {}; the player has {funds} caps to stake", o.name, o.reference, owned.len(), deck.len(), if o.leads { "this player deals and proposes the stake" } else { "the other deals and proposes the stake" });
     rt.game.open_menu(MENU_CARAVAN);
     let status = if o.leads { tr("Set a stake with Raise, then Accept. A stake of 0 plays for nothing.").to_string() } else { trf("Waiting for {name} to offer a stake.", &[("name", &o.name)]) };
     let mut s = Session {
@@ -1445,7 +1445,7 @@ fn pvp_bet(s: &mut Session, rt: &mut crate::script::Runtime, cmd: CaravanInput, 
             Some(o) => {
                 // The inviter agreeing with the other's offer decides the stake, and says so.
                 s.outgoing.push(PvpOut::Bet { funds: p.stake.funds, offer: Some(o), agreed: p.stake.agreed.is_some() });
-                info!("caravan: the player offers {name} a stake of {o} caps");
+                __nvf_fast_log_info!("caravan: the player offers {name} a stake of {o} caps");
                 UiEvent::Picked
             }
             None => UiEvent::Refused,
@@ -1467,7 +1467,7 @@ fn pvp_bet(s: &mut Session, rt: &mut crate::script::Runtime, cmd: CaravanInput, 
 /// The stake agreed: on to the deck builder.
 fn stake_agreed(s: &mut Session, rt: &mut crate::script::Runtime, bindings: &crate::bindings::Bindings) {
     let ante = s.pvp.as_ref().and_then(|p| p.stake.agreed).unwrap_or(0);
-    info!("caravan: stake agreed with {}: {ante} caps each (pot {})", s.opponent_name, ante.saturating_mul(2));
+    __nvf_fast_log_info!("caravan: stake agreed with {}: {ante} caps each (pot {})", s.opponent_name, ante.saturating_mul(2));
     s.stage = Stage::Deck;
     s.status = Some(match ante {
         0 => tr("No stake. Build your deck, then Play Caravan.").to_string(),
@@ -1496,11 +1496,11 @@ fn send_deck(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimStat
         });
         p.held = ante;
         s.staked = true;
-        info!("caravan: the player's stake of {ante} caps held; the player has {} caps", player_caps(sim));
+        __nvf_fast_log_info!("caravan: the player's stake of {ante} caps held; the player has {} caps", player_caps(sim));
     }
     p.mine = Some(deck.clone());
     rt.game.player.caravan.deck = deck.clone();
-    info!("caravan: the player's deck of {} cards sent to {name}", deck.len());
+    __nvf_fast_log_info!("caravan: the player's deck of {} cards sent to {name}", deck.len());
     s.outgoing.push(PvpOut::Deck(deck));
     s.status = Some(trf("Waiting for {name} to build a deck.", &[("name", &name)]));
     sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::Accepted });
@@ -1519,7 +1519,7 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
         .into_iter()
         .map(|m| match m {
             PvpIn::Deck(d) if d.iter().filter(|f| rt.game.data.caravan_cards.contains_key(f)).count() < MIN_DECK || d.iter().any(|f| !rt.game.data.caravan_cards.contains_key(f)) => {
-                warn!("caravan: {}'s deck is not playable: the player gave up", s.opponent_name);
+                __nvf_fast_log_warn!("caravan: {}'s deck is not playable: the player gave up", s.opponent_name);
                 PvpIn::Forfeit
             }
             m => m,
@@ -1536,7 +1536,7 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
                     // The offer the inviter had out was matched: it announces the stake.
                     s.outgoing.push(PvpOut::Bet { funds: p.stake.funds, offer: Some(v), agreed: true });
                 }
-                info!("caravan: {name} has {funds} caps{}", offer.map_or(String::new(), |o| format!(" and offers a stake of {o}")));
+                __nvf_fast_log_info!("caravan: {name} has {funds} caps{}", offer.map_or(String::new(), |o| format!(" and offers a stake of {o}")));
                 let settled_now = was.is_none() && p.stake.agreed.is_some();
                 let open_offer = offer.filter(|_| p.stake.agreed.is_none());
                 s.bet = p.stake.as_bet();
@@ -1550,7 +1550,7 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
                 }
             }
             PvpIn::Deck(d) => {
-                info!("caravan: {}'s deck of {} cards came", s.opponent_name, d.len());
+                __nvf_fast_log_info!("caravan: {}'s deck of {} cards came", s.opponent_name, d.len());
                 for f in &d {
                     if let Some(c) = rt.game.data.caravan_cards.get(f) {
                         s.textures.entry(*f).or_insert((c.face.clone(), c.back.clone()));
@@ -1566,12 +1566,12 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
                     // player has yet to press Play Caravan): kept, played once dealt.
                     match s.pvp.as_mut().filter(|p| p.queued.len() < QUEUED_MOVES) {
                         Some(p) => p.queued.push(m),
-                        None => warn!("caravan: {}'s move before the deal dropped: {m:?}", s.opponent_name),
+                        None => __nvf_fast_log_warn!("caravan: {}'s move before the deal dropped: {m:?}", s.opponent_name),
                     }
                 } else if s.game.as_ref().is_some_and(|g| g.turn == OPPONENT && g.phase != Phase::Over) {
                     make_move(s, rt, sim, OPPONENT, m, now, stats, sounds, bindings);
                 } else {
-                    warn!("caravan: {}'s move came out of turn: {m:?}", s.opponent_name);
+                    __nvf_fast_log_warn!("caravan: {}'s move came out of turn: {m:?}", s.opponent_name);
                 }
             }
             // This player already gave up or left: both did, and each stake comes back.
@@ -1579,7 +1579,7 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
             PvpIn::Forfeit => match s.game.as_mut() {
                 Some(g) if g.phase != Phase::Over => {
                     g.forfeit(OPPONENT);
-                    info!("caravan: {} forfeits", s.opponent_name);
+                    __nvf_fast_log_info!("caravan: {} forfeits", s.opponent_name);
                     settle(s, rt, sim, PLAYER, End::Forfeit, now, stats, sounds);
                 }
                 Some(_) => {}
@@ -1594,7 +1594,7 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
                             let _ = rt.game.world.add_item(FormId::PLAYER_REF, CAPS, caps_i32(back));
                         });
                     }
-                    info!("caravan: {} left before the deal: the player's stake {held} back, theirs {theirs} won; the player has {} caps", s.opponent_name, player_caps(sim));
+                    __nvf_fast_log_info!("caravan: {} left before the deal: the player's stake {held} back, theirs {theirs} won; the player has {} caps", s.opponent_name, player_caps(sim));
                     let name = s.opponent_name.clone();
                     s.status = Some(if theirs > 0 { trf("Your opponent gives up. You win {ante} caps.", &[("ante", &theirs)]) } else { trf("{name} left the game.", &[("name", &name)]) });
                     s.begin_leaving(now + END_SECONDS - LEAVE_SECONDS, "the other player left");
@@ -1607,7 +1607,7 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
                     // Tell the other game anyway: harmless if the link is dead, and when only
                     // this side thinks so, the other does not wait for ever.
                     s.tell_left();
-                    info!("caravan: the connection was lost: the player forfeits");
+                    __nvf_fast_log_info!("caravan: the connection was lost: the player forfeits");
                     settle(s, rt, sim, OPPONENT, End::Forfeit, now, stats, sounds);
                 }
                 Some(_) => {}
@@ -1615,7 +1615,7 @@ fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState
                     s.settled = true;
                     s.tell_left();
                     let held = s.pvp.as_ref().map_or(0, |p| p.held);
-                    info!("caravan: the connection was lost before the deal: the player's stake {held} lost; the player has {} caps", player_caps(sim));
+                    __nvf_fast_log_info!("caravan: the connection was lost before the deal: the player's stake {held} lost; the player has {} caps", player_caps(sim));
                     s.status = Some(if held > 0 { trf("You forfeit. You lose {ante} caps.", &[("ante", &held)]) } else { tr("The connection was lost.").to_string() });
                     s.begin_leaving(now + END_SECONDS - LEAVE_SECONDS, "the connection was lost");
                 }
@@ -1641,7 +1641,7 @@ fn deal_when_both_decks_are_in(s: &mut Session, rt: &mut crate::script::Runtime,
     let (Some(mine), Some(theirs)) = (p.mine.clone(), p.theirs.clone()) else { return };
     let queued = std::mem::take(&mut p.queued);
     let game = deal_pvp(p.leads, rules::cards_of(&rt.game, &mine), rules::cards_of(&rt.game, &theirs), p.seed);
-    info!("caravan: game against {} (a player): the player's deck {} cards, theirs {}; {} goes first", s.opponent_name, mine.len(), theirs.len(), if game.turn == PLAYER { "the player" } else { "the other" });
+    __nvf_fast_log_info!("caravan: game against {} (a player): the player's deck {} cards, theirs {}; {} goes first", s.opponent_name, mine.len(), theirs.len(), if game.turn == PLAYER { "the player" } else { "the other" });
     s.game = Some(game);
     s.stage = Stage::Play;
     s.status = None;
@@ -1654,7 +1654,7 @@ fn deal_when_both_decks_are_in(s: &mut Session, rt: &mut crate::script::Runtime,
         if s.game.as_ref().is_some_and(|g| g.turn == OPPONENT && g.phase != Phase::Over) {
             make_move(s, rt, sim, OPPONENT, m, now, stats, sounds, bindings);
         } else {
-            warn!("caravan: {}'s move came out of turn: {m:?}", s.opponent_name);
+            __nvf_fast_log_warn!("caravan: {}'s move came out of turn: {m:?}", s.opponent_name);
         }
     }
 }
@@ -1679,7 +1679,7 @@ fn abandoned_together(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mu
         s.record.losses = s.record.losses.saturating_sub(u64::from(held));
         stats.net += i64::from(held);
     }
-    info!("caravan: both players gave up: the player's stake {held} is back; the player has {} caps", player_caps(sim));
+    __nvf_fast_log_info!("caravan: both players gave up: the player's stake {held} is back; the player has {} caps", player_caps(sim));
     s.status = Some(trf("You both gave up. Your {ante} caps are back.", &[("ante", &held)]));
 }
 
@@ -1725,7 +1725,7 @@ fn settle_pvp(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimSta
         (_, _, End::OutOfCards) => trf("You are out of cards. You lose {ante} caps.", with),
         (_, _, End::Forfeit) => trf("You forfeit. You lose {ante} caps.", with),
     };
-    info!("caravan: game over against {} (a player): {} wins ({end:?}); stake {ante}, held {held}, paid {}; the player has {} caps; on screen: {line:?}", s.opponent_name, side_name(winner), if winner == PLAYER { paid } else { 0 }, player_caps(sim));
+    __nvf_fast_log_info!("caravan: game over against {} (a player): {} wins ({end:?}); stake {ante}, held {held}, paid {}; the player has {} caps; on screen: {line:?}", s.opponent_name, side_name(winner), if winner == PLAYER { paid } else { 0 }, player_caps(sim));
     s.status = Some(line);
     s.pick = Pick::Hand;
     sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::RoundOver { won: winner == PLAYER } });
@@ -1859,7 +1859,7 @@ fn make_move(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimStat
     let events = match g.apply(by, m) {
         Ok(e) => e,
         Err(e) => {
-            info!("caravan: {} move refused ({e:?}): {what}", side_name(by));
+            __nvf_fast_log_info!("caravan: {} move refused ({e:?}): {what}", side_name(by));
             sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::Refused });
             return;
         }
@@ -1869,18 +1869,18 @@ fn make_move(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimStat
         s.outgoing.push(PvpOut::Move(m));
     }
     let values: Vec<String> = (0..2).map(|side| g.sides[side].caravans.iter().map(|c| c.value().to_string()).collect::<Vec<_>>().join("/")).collect();
-    info!("caravan: {} {what}; caravans player {} opponent {}; cards left {} / {}", side_name(by), values[PLAYER], values[OPPONENT], g.sides[PLAYER].cards_left(), g.sides[OPPONENT].cards_left());
+    __nvf_fast_log_info!("caravan: {} {what}; caravans player {} opponent {}; cards left {} / {}", side_name(by), values[PLAYER], values[OPPONENT], g.sides[PLAYER].cards_left(), g.sides[OPPONENT].cards_left());
     let mut over = None;
     for e in &events {
         let event = match e {
             Event::Played { .. } => Some(UiEvent::CardDealt),
             Event::Removed { cards, side, track } => {
-                info!("caravan: {} cards leave the {} caravan on track {}", cards.len(), side_name(*side), track + 1);
+                __nvf_fast_log_info!("caravan: {} cards leave the {} caravan on track {}", cards.len(), side_name(*side), track + 1);
                 Some(UiEvent::Collected { dealer: *side == OPPONENT })
             }
             Event::TrackDiscarded { .. } | Event::Discarded { .. } => Some(UiEvent::Collected { dealer: by == OPPONENT }),
             Event::OpeningOver => {
-                info!("caravan: the opening is over");
+                __nvf_fast_log_info!("caravan: the opening is over");
                 None
             }
             Event::Over { winner, end } => {
@@ -1939,7 +1939,7 @@ fn forfeit(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState,
     }
     g.forfeit(PLAYER);
     s.tell_left();
-    info!("caravan: the player forfeits");
+    __nvf_fast_log_info!("caravan: the player forfeits");
     settle(s, rt, sim, OPPONENT, End::Forfeit, now, stats, sounds);
 }
 
@@ -1972,7 +1972,7 @@ fn settle(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, 
         }
     });
     if let Some(p) = paid {
-        info!("caravan: the opponent's ante {ante} paid with {}", payment_text(&p, forms));
+        __nvf_fast_log_info!("caravan: the opponent's ante {ante} paid with {}", payment_text(&p, forms));
     }
     let mut record = rt.game.player.caravan.records.get(&opponent).copied().unwrap_or_default();
     if winner == PLAYER {
@@ -2001,7 +2001,7 @@ fn settle(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, 
         (_, End::OutOfCards) => trf("You are out of cards. You lose {ante} caps.", with),
         (_, End::Forfeit) => trf("You forfeit. You lose {ante} caps.", with),
     };
-    info!("caravan: game over: {} wins ({end:?}); ante {ante}; record {}/{} against {}, net {}; on screen: {line:?}", side_name(winner), s.record.won, s.record.lost, s.opponent_name, s.record.net());
+    __nvf_fast_log_info!("caravan: game over: {} wins ({end:?}); ante {ante}; record {}/{} against {}, net {}; on screen: {line:?}", side_name(winner), s.record.won, s.record.lost, s.opponent_name, s.record.net());
     s.status = Some(line);
     s.pick = Pick::Hand;
     sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::RoundOver { won: winner == PLAYER } });
@@ -2023,14 +2023,14 @@ fn step(time: AidTime, mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimSta
     }
     if let Some((since, why)) = s.leaving {
         if now - since >= LEAVE_SECONDS {
-            info!("caravan: closed ({why})");
+            __nvf_fast_log_info!("caravan: closed ({why})");
             next.set(PlayState::Playing);
         }
         return;
     }
     if s.help.is_some() {
         if s.auto {
-            info!("caravan: help message closed (auto)");
+            __nvf_fast_log_info!("caravan: help message closed (auto)");
             s.help = None;
             if !s.queued_help.is_empty() {
                 let next = s.queued_help.remove(0);
@@ -2044,7 +2044,7 @@ fn step(time: AidTime, mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimSta
     if let Some(at) = s.over_at {
         if s.stage == Stage::Play && now - at >= END_SECONDS {
             s.stage = Stage::Results;
-            info!("caravan: results: winnings {}, losses {}, {}/{}, biggest {}", s.record.winnings, s.record.losses, s.record.won, s.record.lost, s.record.biggest_pot);
+            __nvf_fast_log_info!("caravan: results: winnings {}, losses {}, {}/{}, biggest {}", s.record.winnings, s.record.losses, s.record.won, s.record.lost, s.record.biggest_pot);
         }
         if s.stage == Stage::Results && s.auto && now - at >= END_SECONDS + AUTO_RESULTS {
             s.begin_leaving(now, "the results were seen");
@@ -2066,7 +2066,7 @@ fn step(time: AidTime, mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimSta
     let skill = if by == PLAYER { AUTO_SKILL } else { s.skill };
     let Some(m) = rules::choose_with_config(g, by, skill, &s.better, &mut s.rng) else { return };
     if s.better.debug {
-        info!(
+        __nvf_fast_log_info!(
             "caravan [BetterCaravan debug]: AI ({}, skill {:.2}, ai_fixes={}, improved_ai={}) chose {}",
             side_name(by),
             skill,
@@ -2086,7 +2086,7 @@ fn close(mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimState>, script: O
         if !s.settled {
             s.tell_left();
             if let Some(p) = s.pvp.as_ref().filter(|p| p.held > 0) {
-                info!("caravan: left against {} with the stake held: {} caps lost; the player has {} caps", s.opponent_name, p.held, player_caps(&mut sim));
+                __nvf_fast_log_info!("caravan: left against {} with the stake held: {} caps lost; the player has {} caps", s.opponent_name, p.held, player_caps(&mut sim));
             }
         }
         wire.out.append(&mut s.outgoing);
@@ -2102,7 +2102,7 @@ fn close(mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimState>, script: O
         }
         settle(&mut s, rt, &mut sim, OPPONENT, End::Forfeit, 0.0, &mut stats, &mut sounds);
     }
-    info!("caravan: closed against {}: record {}/{}, net {}", s.opponent_name, s.record.won, s.record.lost, s.record.net());
+    __nvf_fast_log_info!("caravan: closed against {}: record {}/{}, net {}", s.opponent_name, s.record.won, s.record.lost, s.record.net());
     if rt.game.menu == Some(MENU_CARAVAN) {
         rt.game.close_menu();
     }
@@ -2113,7 +2113,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<CaravanStats>) {
         return;
     }
     let s = &*stats;
-    info!("caravan summary: {} asked, {} opened ({} refused); {} games: {} won, {} lost; net {}; {} moves", s.asked, s.opened, s.refused, s.games, s.won, s.lost, s.net, s.moves);
+    __nvf_fast_log_info!("caravan summary: {} asked, {} opened ({} refused); {} games: {} won, {} lost; net {}; {} moves", s.asked, s.opened, s.refused, s.games, s.won, s.lost, s.net, s.moves);
 }
 
 /// A plain session for the tests.

@@ -25,7 +25,7 @@ pub fn start<T: Resource>(commands: &mut Commands, name: &str, read: impl FnOnce
     match std::thread::Builder::new().name(name.to_string()).spawn(read) {
         Ok(thread) => commands.insert_resource(Reading(Some(thread))),
         Err(e) => {
-            warn!("{name}: cannot start its thread ({e}); reading on this one");
+            __nvf_fast_log_warn!("{name}: cannot start its thread ({e}); reading on this one");
             commands.insert_resource(read());
         }
     }
@@ -40,7 +40,7 @@ pub fn collect<T: Resource>(mut commands: Commands, mut reading: ResMut<Reading<
     commands.remove_resource::<Reading<T>>();
     match reading.0.take().map(JoinHandle::join) {
         Some(Ok(value)) => commands.insert_resource(value),
-        _ => warn!("a start-up read stopped with a panic: {} is missing this run", std::any::type_name::<T>()),
+        _ => __nvf_fast_log_warn!("a start-up read stopped with a panic: {} is missing this run", std::any::type_name::<T>()),
     }
 }
 

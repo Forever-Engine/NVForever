@@ -1320,7 +1320,7 @@ impl VatsMode {
             let stays = if thrown { BLAST_SHOWN + AFTER_BLAST } else { AFTER_LAUNCHED_BLAST };
             self.blast_until = Some(self.now + stays);
             self.blast_since = None;
-            info!("vats mode: the explosive went off; the mode stays {stays:.0} s more");
+            __nvf_fast_log_info!("vats mode: the explosive went off; the mode stays {stays:.0} s more");
         }
         // The patience is for the explosive last sent, not for a long queue's first: it
         // starts over when none is on its way, when another leaves and when one goes off
@@ -1336,7 +1336,7 @@ impl VatsMode {
                 return true;
             }
             if self.blast_until.is_none() {
-                info!("vats mode: the explosive has not gone off in {BLAST_PATIENCE:.0} s; the mode does not wait for it");
+                __nvf_fast_log_info!("vats mode: the explosive has not gone off in {BLAST_PATIENCE:.0} s; the mode does not wait for it");
                 self.blast_until = Some(self.now);
             }
         }
@@ -1364,7 +1364,7 @@ impl VatsMode {
         match magazine_step(loaded, spare, per_shot, reloading) {
             MagazineStep::Fire => {
                 if self.reload_since.take().is_some() {
-                    info!("vats mode: reloaded, {loaded} rounds loaded; the queue goes on");
+                    __nvf_fast_log_info!("vats mode: reloaded, {loaded} rounds loaded; the queue goes on");
                 }
                 Ok(false)
             }
@@ -1379,7 +1379,7 @@ impl VatsMode {
                 }
                 since => {
                     if since.is_none() {
-                        info!("vats mode: {loaded} rounds loaded, {per_shot} a shot; reloading from {spare} spare");
+                        __nvf_fast_log_info!("vats mode: {loaded} rounds loaded, {per_shot} a shot; reloading from {spare} spare");
                         self.stats.reloads += 1;
                         self.reload_since = Some(self.now);
                     }
@@ -1399,7 +1399,7 @@ impl VatsMode {
     fn throw_holds(&mut self) -> bool {
         match self.throw_held {
             Some(since) if self.now - since > THROW_PATIENCE => {
-                info!("vats mode: the throw did not leave the hand in {THROW_PATIENCE:.0} s; the firing goes on");
+                __nvf_fast_log_info!("vats mode: the throw did not leave the hand in {THROW_PATIENCE:.0} s; the firing goes on");
                 self.throw_held = None;
                 false
             }
@@ -1590,7 +1590,7 @@ impl VatsMode {
         let by = self.sounds.get_or_insert_with(|| sfx.forms.sounds.iter().filter_map(|(&id, s)| s.edid.clone().map(|e| (e, id))).collect());
         let found = by.get(edid).copied();
         if found.is_none() {
-            debug!("vats mode: no sound {edid}");
+            __nvf_fast_log_debug!("vats mode: no sound {edid}");
         }
         found
     }
@@ -1604,7 +1604,7 @@ fn forced_roll() -> Option<bool> {
         "hit" => Some(true),
         "miss" => Some(false),
         other => {
-            warn!("vats mode: NVF_PLAY_TEST_VATS_ROLL={other}: not hit or miss, rolls are rolled");
+            __nvf_fast_log_warn!("vats mode: NVF_PLAY_TEST_VATS_ROLL={other}: not hit or miss, rolls are rolled");
             None
         }
     })
@@ -1773,7 +1773,7 @@ struct Sounds<'w> {
 impl Sounds<'_> {
     fn play(&mut self, vats: &mut VatsMode, edid: &str) {
         if let Some(sound) = vats.sound(self.sfx.as_deref(), edid) {
-            info!("vats mode: sound {edid}");
+            __nvf_fast_log_info!("vats mode: sound {edid}");
             self.play.write(PlaySound { sound, at: None });
         }
     }
@@ -1823,7 +1823,7 @@ fn read_keys(
     // [design: docs/design/tweaks.md].
     if std::mem::take(&mut vats.put_away) && !drinking && tweaks.as_ref().is_some_and(|t| t.vats_keeps_holstered) && vats.phase == Phase::Off {
         control.weapon_out = false;
-        info!("vats mode: the weapon it drew is put away again, nothing was fired (tweak)");
+        __nvf_fast_log_info!("vats mode: the weapon it drew is put away again, nothing was fired (tweak)");
     }
     // The player's tweak: the firing in first person, the view given back after [design: docs/design/tweaks.md].
     let first_person = tweaks.as_ref().is_some_and(|t| t.first_person_vats);
@@ -1941,7 +1941,7 @@ fn read_keys(
                     let pointer = t.aid_pointer.or_else(|| windows.single().ok().and_then(|w| w.cursor_position()).map(|p| (p.x, p.y)));
                     let (arrow, button) = t.clicked(pointer);
                     let what = crate::tiles::vats_menu::click(arrow, button, !vats.queue.is_empty());
-                    info!("vats mode: classic: a click on the target screen: {what:?} (the hover of the frame before: arrow {:?})", t.arrow);
+                    __nvf_fast_log_info!("vats mode: classic: a click on the target screen: {what:?} (the hover of the frame before: arrow {:?})", t.arrow);
                     vats.keys.mark = what == Click::Queue;
                     match what {
                         Click::Target(step) => vats.keys.target_step = step,
@@ -2043,7 +2043,7 @@ fn read_keys(
         vats.phase = Phase::Drawing;
         vats.drawing_at = Some(now);
         vats.keys.toggle = false;
-        info!("vats mode: drawing the weapon first");
+        __nvf_fast_log_info!("vats mode: drawing the weapon first");
     }
     if vats.holds_input() {
         // Held back, not let go: a Use still held when the mode ends fires (#9034). Only a
@@ -2075,7 +2075,7 @@ fn read_keys(
                 Some(_) if hip_fire => {
                     if vats.sights_up != Some(false) {
                         vats.sights_up = Some(false);
-                        info!("vats mode: fires from the hip (entered not aiming, tweak)");
+                        __nvf_fast_log_info!("vats mode: fires from the hip (entered not aiming, tweak)");
                     }
                     control.aiming = false;
                 }
@@ -2086,7 +2086,7 @@ fn read_keys(
                     let up = fov > 0.0;
                     if vats.sights_up != Some(up) {
                         vats.sights_up = Some(up);
-                        info!("vats mode: classic playback, the sights {}", if up { "up" } else { "down (no Sight FOV)" });
+                        __nvf_fast_log_info!("vats mode: classic playback, the sights {}", if up { "up" } else { "down (no Sight FOV)" });
                     }
                     control.aiming = up;
                 }
@@ -2098,7 +2098,7 @@ fn read_keys(
                     if vats.sights_up != Some(up) {
                         vats.sights_up = Some(up);
                         let how = if up { "aims down the sights (beyond 20 m)" } else { "fires from the hip (within 20 m)" };
-                        info!("vats mode: third person, mark {} {:.0} units away: {how}", vats.aim_mark + 1, away.unwrap_or(0.0));
+                        __nvf_fast_log_info!("vats mode: third person, mark {} {:.0} units away: {how}", vats.aim_mark + 1, away.unwrap_or(0.0));
                     }
                     control.aiming = up;
                 }
@@ -2172,7 +2172,7 @@ fn update(
     // game's, and the mouse and the movement are not held for a turn back to a heading
     // of another place ([`restore_stands`]).
     if v.classic.restore.is_some() && !restore_stands(*state.get() == PlayState::Loading, player.feet, v.classic.entry_feet) {
-        info!("vats mode: the view is not turned back (a load or a move meanwhile)");
+        __nvf_fast_log_info!("vats mode: the view is not turned back (a load or a move meanwhile)");
         v.classic.restore = None;
     }
     if let Some((heading, pitch)) = v.classic.restore {
@@ -2239,14 +2239,14 @@ fn update(
                 v.regen_held = logic_held;
                 if let Some((now, max, damage)) = player_ap(script.as_deref_mut(), &mut sim).filter(|a| a.2 > 0.0) {
                     let what = if logic_held { "held (game logic stands still)" } else { "goes on" };
-                    info!("vats mode: AP regeneration {what} at {now:.1} of {max:.0} AP ({damage:.1} spent)");
+                    __nvf_fast_log_info!("vats mode: AP regeneration {what} at {now:.1} of {max:.0} AP ({damage:.1} spent)");
                 }
             }
             // Nor in real-time V.A.T.S., whose AP drain instead (`realtime`, §22).
             let regen_dt = if v.rt.is_some() { 0.0 } else { regen_seconds(sprinting, logic_held, time.delta_secs()) };
             if let Some(m) = regenerate(script.as_deref_mut(), &mut sim, combat.rules.ap_restore_rate, regen_dt) {
                 if v.regen_mult != Some(m) && (v.regen_mult.is_some() || m != 1.0) {
-                    info!("vats mode: AP regenerates at {m:.2} x (the Action Point Regen perks)");
+                    __nvf_fast_log_info!("vats mode: AP regenerates at {m:.2} x (the Action Point Regen perks)");
                 }
                 v.regen_mult = Some(m);
             }
@@ -2256,7 +2256,7 @@ fn update(
             } else if keys.toggle && !waiting_for_host {
                 let allowed = playing && !dead && !held && !locks.fighting;
                 if allowed && drinking {
-                    info!("vats mode: turned down, {}", crate::control::idle_hold_why(idle_hold.as_deref()));
+                    __nvf_fast_log_info!("vats mode: turned down, {}", crate::control::idle_hold_why(idle_hold.as_deref()));
                 } else {
                     (v.style, v.classic.scale) = (*style, classic::clock_scale(slowdown.0));
                     if !control.weapon_out && *style == VatsStyle::Classic {
@@ -2271,7 +2271,7 @@ fn update(
                                 } else {
                                     v.stats.refused += 1;
                                     sounds.play(v, "UIVATSEnterFail");
-                                    info!("vats mode: refused: no target in sight (classic): {}", missed.text(CLASSIC_FRONT));
+                                    __nvf_fast_log_info!("vats mode: refused: no target in sight (classic): {}", missed.text(CLASSIC_FRONT));
                                 }
                             }
                             Err(why) => refuse_enter(v, why, &mut hud, &mut sounds),
@@ -2288,7 +2288,7 @@ fn update(
             if keys.toggle {
                 v.phase = Phase::Off;
                 v.put_away |= std::mem::take(&mut v.drew_weapon);
-                info!("vats mode: entering cancelled");
+                __nvf_fast_log_info!("vats mode: entering cancelled");
             } else if anim.ready && control.weapon_out && *style == VatsStyle::RealTime {
                 v.phase = Phase::Off;
                 v.rt_ask = true;
@@ -2360,7 +2360,7 @@ fn update(
                 match v.queue.pop() {
                     Some(m) => {
                         let s = v.spots.pop();
-                        info!("vats mode: unmarked {} ({}), {} marks left", m.target, s.map_or_else(String::new, |s| s.part), v.queue.len());
+                        __nvf_fast_log_info!("vats mode: unmarked {} ({}), {} marks left", m.target, s.map_or_else(String::new, |s| s.part), v.queue.len());
                         sounds.play(v, UNMARK_SOUND);
                     }
                     None => {
@@ -2396,10 +2396,10 @@ fn update(
                     // Both as E is pressed, none when the last shot is out (§10).
                     sounds.play(v, "UIVATSReady");
                     sounds.play(v, "UIVATSExit");
-                    info!("vats mode: firing {n} marked {what}");
+                    __nvf_fast_log_info!("vats mode: firing {n} marked {what}");
                 }
             } else if keys.special && v.style == VatsStyle::Classic && v.weapon.as_ref().is_none_or(|w| w.special.is_none()) {
-                info!("vats mode: classic: this weapon has no special attack the player can use");
+                __nvf_fast_log_info!("vats mode: classic: this weapon has no special attack the player can use");
                 sounds.play(v, "UIVATSInsufficientAP");
             } else if (keys.mark || keys.special) && v.style == VatsStyle::Classic {
                 // The selected target's selected part (vats-classic.md §4), with the
@@ -2424,10 +2424,10 @@ fn update(
                         });
                         match proj {
                             Some(p) => mark_projectile(v, p, is_grenade, script.as_deref_mut(), &mut sim, &mut phys, &player, &mut hud, &mut sounds),
-                            None => info!("vats mode: projectile {pid} is no longer in flight"),
+                            None => __nvf_fast_log_info!("vats mode: projectile {pid} is no longer in flight"),
                         }
                     }
-                    None => info!("vats mode: nothing selected to queue an attack on"),
+                    None => __nvf_fast_log_info!("vats mode: nothing selected to queue an attack on"),
                 }
             } else if keys.mark {
                 mark(v, &combat, &parts, mines.as_deref(), script.as_deref_mut(), &mut sim, &mut phys, &player, &control, &mut hud, &mut sounds);
@@ -2489,7 +2489,7 @@ fn update(
                                         && script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.vats_burst_stops_on_kill)
                                         && v.queue.marks().get(mark).is_some_and(|m| crate::combat::is_dead(script.as_deref(), m.target.0)) =>
                                 {
-                                    debug!("vats mode: round {} of mark {} held, the target is dead (tweak)", round + 1, mark + 1);
+                                    __nvf_fast_log_debug!("vats mode: round {} of mark {} held, the target is dead (tweak)", round + 1, mark + 1);
                                 }
                                 Some(VolleyEvent::Shot { mark, round }) => {
                                     shoot(v, mark, round, script.as_deref_mut(), &mut sim, &mut phys, &mut player, &control, &mut sounds);
@@ -2572,7 +2572,7 @@ struct EnterReady {
 }
 
 fn refuse_enter(v: &mut VatsMode, why: &str, hud: &mut HudMessage, sounds: &mut Sounds) {
-    info!("vats mode: refused: {why}");
+    __nvf_fast_log_info!("vats mode: refused: {why}");
     hud.show(why.to_string());
     v.stats.refused += 1;
     sounds.play(v, "UIVATSEnterFail");
@@ -2585,7 +2585,7 @@ fn deduct_entry_ap(script: Option<&mut ScriptState>, sim: &mut SimState, entry_a
             crate::script::with_world(rt, sim, |rt| {
                 fnv_game::functions::add_actor_value_damage(&mut rt.game, FormId::PLAYER_REF, ACTION_POINTS, entry_ap)
             });
-            info!("vats mode: entering cost {entry_ap:.0} AP (tweak)");
+            __nvf_fast_log_info!("vats mode: entering cost {entry_ap:.0} AP (tweak)");
         }
     }
 }
@@ -2674,13 +2674,13 @@ fn try_enter(v: &mut VatsMode, combat: &Combat, mut script: Option<&mut ScriptSt
     };
     let w = ready.weapon;
     if let Some(old_reach) = ready.replaced_reach {
-        info!("vats mode: classic melee reach {:.0} units from the eye (swing {:.0}, in place of {:.0})", w.reach, w.melee_reach, old_reach);
+        __nvf_fast_log_info!("vats mode: classic melee reach {:.0} units from the eye (swing {:.0}, in place of {:.0})", w.reach, w.melee_reach, old_reach);
     }
     if let Some((old, new, by)) = ready.perk_change {
-        info!("vats mode: perks change the AP cost {old:.1} -> {new:.1} ({})", by.join(", "));
+        __nvf_fast_log_info!("vats mode: perks change the AP cost {old:.1} -> {new:.1} ({})", by.join(", "));
     }
     if ready.god {
-        info!("vats mode: god mode: Action Points are unlimited, an attack takes none ({:.0} now)", ready.ap_raw.map_or(0.0, |a| a.0));
+        __nvf_fast_log_info!("vats mode: god mode: Action Points are unlimited, an attack takes none ({:.0} now)", ready.ap_raw.map_or(0.0, |a| a.0));
     }
     v.queue = ready.queue;
     let deferred_entry_ap = if v.style == VatsStyle::Classic {
@@ -2705,17 +2705,17 @@ fn try_enter(v: &mut VatsMode, combat: &Combat, mut script: Option<&mut ScriptSt
     let most = v.queue.most_costing(ready.ap_now, ready.min_cost);
     // A single shot's line is as it was; the other kinds name themselves (§16).
     match (w.style, w.style.label()) {
-        (_, None) if v.queue.spare > 0 => info!("vats mode: on ({}, {:.0} AP a shot, {} rounds loaded, {} spare, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds, w.spare),
-        (_, None) => info!("vats mode: on ({}, {:.0} AP a shot, {} rounds loaded, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
-        (AttackStyle::Melee, Some(kind)) => info!("vats mode: on ({}, {kind}, {:.0} AP a mark, reach {:.0}, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.melee_reach),
-        (AttackStyle::Thrown, Some(kind)) => info!("vats mode: on ({}, {kind}, {:.0} AP a mark, {} carried, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
-        (_, Some(kind)) => info!("vats mode: on ({}, {kind}, {:.0} AP a mark, {} rounds loaded, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
+        (_, None) if v.queue.spare > 0 => __nvf_fast_log_info!("vats mode: on ({}, {:.0} AP a shot, {} rounds loaded, {} spare, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds, w.spare),
+        (_, None) => __nvf_fast_log_info!("vats mode: on ({}, {:.0} AP a shot, {} rounds loaded, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
+        (AttackStyle::Melee, Some(kind)) => __nvf_fast_log_info!("vats mode: on ({}, {kind}, {:.0} AP a mark, reach {:.0}, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.melee_reach),
+        (AttackStyle::Thrown, Some(kind)) => __nvf_fast_log_info!("vats mode: on ({}, {kind}, {:.0} AP a mark, {} carried, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
+        (_, Some(kind)) => __nvf_fast_log_info!("vats mode: on ({}, {kind}, {:.0} AP a mark, {} rounds loaded, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
     }
     let sight_fov = combat.sight_fov().filter(|&(id, _)| id == w.id).map_or(0.0, |(_, f)| f);
     let skill = ready.skill;
     match (ready.special, ready.allowed_special) {
-        (Some(_), Some((s, cost))) => info!("vats mode: {} has a special attack: damage x{:.2}, {cost:.0} AP (skill {skill:.0} of {:.0} needed)", w.edid, s.dam_mult, s.skill),
-        (Some(s), None) => info!("vats mode: {} has a special attack the player cannot use yet: skill {skill:.0} of {:.0} needed", w.edid, s.skill),
+        (Some(_), Some((s, cost))) => __nvf_fast_log_info!("vats mode: {} has a special attack: damage x{:.2}, {cost:.0} AP (skill {skill:.0} of {:.0} needed)", w.edid, s.dam_mult, s.skill),
+        (Some(s), None) => __nvf_fast_log_info!("vats mode: {} has a special attack the player cannot use yet: skill {skill:.0} of {:.0} needed", w.edid, s.skill),
         _ => {}
     }
     v.weapon = Some(InHand { id: w.id, reach: w.reach, style: w.style, melee_reach: w.melee_reach, sight_fov, skill, hit: combat.rules.vats_hit, special: ready.allowed_special });
@@ -2767,12 +2767,12 @@ fn end(v: &mut VatsMode, why: &str, sounds: &mut Sounds) {
             sounds.play(v, "UIVATSExit");
         }
         v.left_at = Some(v.now);
-        info!("vats mode: off ({} shots fired, {:.0} AP spent; {why})", v.fired, v.spent);
+        __nvf_fast_log_info!("vats mode: off ({} shots fired, {:.0} AP spent; {why})", v.fired, v.spent);
         if v.hits + v.misses > 0 {
-            info!("vats mode: rolls: {} hit, {} missed", v.hits, v.misses);
+            __nvf_fast_log_info!("vats mode: rolls: {} hit, {} missed", v.hits, v.misses);
         }
     } else if was == Phase::Drawing {
-        info!("vats mode: entering cancelled ({why})");
+        __nvf_fast_log_info!("vats mode: entering cancelled ({why})");
     }
     v.entered_at = None;
     v.queue = MarkQueue::default();
@@ -2902,7 +2902,7 @@ fn classic_cameras(
     if let Some((serial, stage, since)) = v.cam_wait {
         let pending = cam.handled() < serial;
         if pending && v.now - since > CAM_PATIENCE {
-            info!("vats mode: classic: no camera answered in {CAM_PATIENCE:.0} s; the attacks play without cameras");
+            __nvf_fast_log_info!("vats mode: classic: no camera answered in {CAM_PATIENCE:.0} s; the attacks play without cameras");
             (v.cam_off, v.cam_wait, v.cam_ask, v.cam_stranger) = (true, None, None, None);
             return false;
         }
@@ -3108,7 +3108,7 @@ fn drop_dead_marks(v: &mut VatsMode, combat: &Combat, script: Option<&ScriptStat
         Some((m, _)) if !crate::combat::is_dead(script, m.target.0) => "has lost that body part",
         _ => "is dead",
     };
-    info!(
+    __nvf_fast_log_info!(
         "vats mode: {who} {why}: {} queued attacks dropped{}{}",
         dropped.len(),
         if cut { ", the burst cut short" } else { "" },
@@ -3459,14 +3459,14 @@ fn classic_enter(
         v.stats.refused += 1;
         sounds.looping(v, false);
         sounds.play(v, "UIVATSEnterFail");
-        info!("vats mode: refused: no target in sight (classic): {}", missed.text(CLASSIC_FRONT));
+        __nvf_fast_log_info!("vats mode: refused: no target in sight (classic): {}", missed.text(CLASSIC_FRONT));
         return;
     };
     deduct_entry_ap(script.as_deref_mut(), sim, entry_ap);
     let target = targets[first].target;
     v.classic.selected = Some(target);
     sounds.play(v, "UIVATSEnter");
-    info!(
+    __nvf_fast_log_info!(
         "vats mode: classic: {} targets, {} selected; the clock at {:.2} while targets are chosen",
         targets.len(),
         target.log_id(),
@@ -3521,7 +3521,7 @@ fn classic_frame(
             if !targets.iter().any(|c| c.target == mark_target) {
                 v.queue.remove(i);
                 let s = v.spots.remove(i);
-                info!("vats mode: classic: the attack queued on {} {} ({}) is dropped: no longer a target; {:.0} AP reserved", s.name, m.target, s.part, v.queue.reserved());
+                __nvf_fast_log_info!("vats mode: classic: the attack queued on {} {} ({}) is dropped: no longer a target; {:.0} AP reserved", s.name, m.target, s.part, v.queue.reserved());
             }
         }
         // The selection stays on its target; when that is gone it goes to the nearest in
@@ -3530,12 +3530,12 @@ fn classic_frame(
             let was = v.classic.selected;
             v.classic.selected = first.map(|i| targets[i].target);
             if let (Some(was), Some(now)) = (was, v.classic.selected) {
-                info!("vats mode: classic: {} is no longer a target; {} selected", was.log_id(), now.log_id());
+                __nvf_fast_log_info!("vats mode: classic: {} is no longer a target; {} selected", was.log_id(), now.log_id());
             }
         }
         v.classic.targets = targets;
         if v.classic.selected.is_none() {
-            info!("vats mode: classic: no target left: {}", missed.text(CLASSIC_FRONT));
+            __nvf_fast_log_info!("vats mode: classic: no target left: {}", missed.text(CLASSIC_FRONT));
             end(v, "no target left", sounds);
             return None;
         }
@@ -3546,7 +3546,7 @@ fn classic_frame(
     if switched {
         at = classic::cycle(at, n, keys.target_step);
         v.classic.selected = Some(v.classic.targets[at].target);
-        info!("vats mode: classic: target {} of {n}, {}", at + 1, v.classic.targets[at].target.log_id());
+        __nvf_fast_log_info!("vats mode: classic: target {} of {n}, {}", at + 1, v.classic.targets[at].target.log_id());
         sounds.play(v, "UIVATSSelectTarget");
     }
     let target = v.classic.targets[at].target;
@@ -3562,7 +3562,7 @@ fn classic_frame(
         if keys.part_step != 0 && parts_len > 1 {
             v.classic.part = classic::cycle(v.classic.part, parts_len, keys.part_step);
             let p = &v.preview.parts[v.classic.part];
-            info!("vats mode: classic: part {} ({})", p.spot.part, chance_text(p.spot.chance));
+            __nvf_fast_log_info!("vats mode: classic: part {} ({})", p.spot.part, chance_text(p.spot.chance));
             sounds.play(v, PART_SOUND);
         }
         // The pointer moved: the part whose box it is in, else the part of the target's
@@ -3587,7 +3587,7 @@ fn classic_frame(
             if let Some(i) = picked.filter(|&i| i < parts_len && i != v.classic.part) {
                 v.classic.part = i;
                 let p = &v.preview.parts[i];
-                info!("vats mode: classic: part {} ({}), {}", p.spot.part, chance_text(p.spot.chance), if keys.pointer_moved { "under the pointer" } else { "by the left stick" });
+                __nvf_fast_log_info!("vats mode: classic: part {} ({}), {}", p.spot.part, chance_text(p.spot.chance), if keys.pointer_moved { "under the pointer" } else { "by the left stick" });
                 sounds.play(v, PART_SOUND);
             }
         }
@@ -4182,7 +4182,7 @@ fn preview(
                 if changed {
                     let name = pv.parts.first().map_or("?", |p| p.spot.name.as_str());
                     let figures: Vec<String> = pv.parts.iter().map(|p| format!("{} {}", p.spot.part, chance_text(p.spot.chance))).collect();
-                    info!("vats mode: preview {name} {actor:08X}: {}", figures.join(", "));
+                    __nvf_fast_log_info!("vats mode: preview {name} {actor:08X}: {}", figures.join(", "));
                 }
             }
             Some(ClassicTarget::Object(object)) => {
@@ -4234,7 +4234,7 @@ fn preview(
                         };
                     }
                     if changed {
-                        info!("vats mode: preview {} {object:08X}: {}", spot.name, chance_text(spot.chance));
+                        __nvf_fast_log_info!("vats mode: preview {} {object:08X}: {}", spot.name, chance_text(spot.chance));
                     }
                     let base_object_name = spot.name.clone();
                     pv.parts.push(PreviewPart { part: None, group: Vec::new(), spot, shown: false, under: false, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] });
@@ -4317,7 +4317,7 @@ fn preview(
                         };
                     }
                     if changed {
-                        info!("vats mode: preview {} proj:{pid}: {}", spot.name, chance_text(spot.chance));
+                        __nvf_fast_log_info!("vats mode: preview {} proj:{pid}: {}", spot.name, chance_text(spot.chance));
                     }
                     pv.parts.push(PreviewPart { part: None, group: Vec::new(), spot, shown: false, under: false, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] });
                 }
@@ -4429,7 +4429,7 @@ fn mark(
         if targetable {
             mark_object(v, object, point, mines, script, sim, phys, player, hud, sounds, None);
         } else {
-            info!("vats mode: nothing to mark under the crosshair ({object:08X} is not a VATS target)");
+            __nvf_fast_log_info!("vats mode: nothing to mark under the crosshair ({object:08X} is not a VATS target)");
         }
         return;
     }
@@ -4437,7 +4437,7 @@ fn mark(
         Owner::Actor { form_id, part, .. } => Some((form_id, (part != fnv_phys::actors::WHOLE).then_some(part))),
         _ => None,
     }) else {
-        info!("vats mode: nothing to mark under the crosshair");
+        __nvf_fast_log_info!("vats mode: nothing to mark under the crosshair");
         return;
     };
     let fallback = hit.map_or(from, |h| h.point);
@@ -4466,35 +4466,35 @@ fn mark_actor(
 ) {
     // SetVATSTargetable 0 (`fnv_extender::nvse_jip14`).
     if script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| !rt.game.actor_vats_targetable(FormId(actor))) {
-        info!("vats mode: {actor:08X} is not a VATS target (SetVATSTargetable 0): not marked");
+        __nvf_fast_log_info!("vats mode: {actor:08X} is not a VATS target (SetVATSTargetable 0): not marked");
         return;
     }
     match barred(v, script.as_deref_mut(), sim, actor) {
         Err(Bar::Dead) => {
-            info!("vats mode: {actor:08X} is dead: not marked");
+            __nvf_fast_log_info!("vats mode: {actor:08X} is dead: not marked");
             return;
         }
         Err(Bar::Cloaked) => {
             v.stats.refused += 1;
-            info!("vats mode: {actor:08X} is cloaked: not marked (Enhanced Sensors would let the player mark it)");
+            __nvf_fast_log_info!("vats mode: {actor:08X} is cloaked: not marked (Enhanced Sensors would let the player mark it)");
             return;
         }
         Err(Bar::NoTarget(why)) => {
             v.stats.refused += 1;
-            info!("vats mode: {actor:08X} is {why}: not marked");
+            __nvf_fast_log_info!("vats mode: {actor:08X} is {why}: not marked");
             return;
         }
         Err(Bar::NoVatsMelee) => {
             v.stats.refused += 1;
-            info!("vats mode: {actor:08X} is flagged No VATS Melee: not marked with a melee weapon");
+            __nvf_fast_log_info!("vats mode: {actor:08X} is flagged No VATS Melee: not marked with a melee weapon");
             return;
         }
         Err(Bar::Companion) => {
             v.stats.refused += 1;
-            info!("vats mode: {actor:08X} is a companion: not marked (tweak)");
+            __nvf_fast_log_info!("vats mode: {actor:08X} is a companion: not marked (tweak)");
             return;
         }
-        Ok(true) => info!("vats mode: {actor:08X} is cloaked: marked through Enhanced Sensors"),
+        Ok(true) => __nvf_fast_log_info!("vats mode: {actor:08X} is cloaked: marked through Enhanced Sensors"),
         Ok(false) => {}
     }
     let ap_now = ap_to_mark(script.as_deref_mut(), sim);
@@ -4528,7 +4528,7 @@ fn mark_actor(
             if let (true, Some(w)) = (sees, v.weapon.as_ref()) {
                 spot.seen = Some(part_seen(phys, player.eye(), point));
                 spot.chance = chance_of(&spot, w, player.eye(), combat.vats_cone);
-                info!("vats mode: the part is {:.0}% in sight (tweak)", spot.seen.unwrap_or(1.0) * 100.0);
+                __nvf_fast_log_info!("vats mode: the part is {:.0}% in sight (tweak)", spot.seen.unwrap_or(1.0) * 100.0);
             } else if v.style == VatsStyle::Classic && !classic_sees(phys, player.eye(), point, choice.map_or(1, |c| c.group.len())) {
                 spot.seen = Some(0.0);
                 spot.chance = 0.0;
@@ -4545,7 +4545,7 @@ fn mark_actor(
             };
             spot.damage = v.preview.parts.iter().find(|p| v.preview.target == Some(ClassicTarget::Actor(actor)) && p.covers(part) && p.spot.custom_weakpoint == spot.custom_weakpoint).map_or(0.0, |p| p.damage) * burst_share * special.map_or(1.0, |(s, _)| s.dam_mult);
             if let Some((s, cost)) = special {
-                info!("vats mode: classic: mark {k} is a special attack: damage x{:.2}, {cost:.0} AP", s.dam_mult);
+                __nvf_fast_log_info!("vats mode: classic: mark {k} is a special attack: damage x{:.2}, {cost:.0} AP", s.dam_mult);
             }
             let perk_text = if names.is_empty() { String::new() } else { format!(", perks {}", names.join(", ")) };
             let cf = if spot.perks.concentrated_fire && earlier > 0 { format!(", concentrated fire +{earlier}") } else { String::new() };
@@ -4554,7 +4554,7 @@ fn mark_actor(
                 Some(p) => format!("; previewed {}", chance_text(p.spot.chance)),
                 None => String::new(),
             };
-            info!(
+            __nvf_fast_log_info!(
                 "vats mode: marked {} {actor:08X} ({}), mark {k}; {:.0} AP reserved, {} AP left; {:.0}% to hit (base {:.0}{perk_text}{cf}); {:.0} units, skill {:.0}, cone {}{previewed}",
                 spot.name,
                 spot.part,
@@ -4570,14 +4570,14 @@ fn mark_actor(
             if let (Some(q), Some(c)) = (part, choice.filter(|c| c.group.len() > 1)) {
                 let of: Vec<String> = c.group.iter().map(u8::to_string).collect();
                 let kind = combat.vats_part(parts, actor, part).and_then(|b| b.part_type).unwrap_or_else(|| "no type".into());
-                info!("vats mode: mark {k} goes to part {q} ({kind}) of {}", of.join("_"));
+                __nvf_fast_log_info!("vats mode: mark {k} goes to part {q} ({kind}) of {}", of.join("_"));
             }
             v.spots.push(spot);
             sounds.play(v, MARK_SOUND);
         }
         Err(r) => {
             v.stats.refused += 1;
-            info!("vats mode: mark refused: {} ({} marks, {:.0} AP reserved)", r.message(), v.queue.len(), v.queue.reserved());
+            __nvf_fast_log_info!("vats mode: mark refused: {} ({} marks, {:.0} AP reserved)", r.message(), v.queue.len(), v.queue.reserved());
             hud.show(r.message().to_string());
             sounds.play(v, "UIVATSInsufficientAP");
         }
@@ -4634,13 +4634,13 @@ fn mark_object(
                 spot.chance = live_chance(script, sim, FormId(object), w, spot.chance);
             }
             v.stats.marks += 1;
-            info!("vats mode: marked object {} {object:08X}, mark {k}; {:.0} AP reserved; {:.0}% to hit; {:.0} units", spot.name, v.queue.reserved(), spot.chance, crate::combat::distance(player.eye(), point));
+            __nvf_fast_log_info!("vats mode: marked object {} {object:08X}, mark {k}; {:.0} AP reserved; {:.0}% to hit; {:.0} units", spot.name, v.queue.reserved(), spot.chance, crate::combat::distance(player.eye(), point));
             v.spots.push(spot);
             sounds.play(v, MARK_SOUND);
         }
         Err(r) => {
             v.stats.refused += 1;
-            info!("vats mode: mark refused: {} ({} marks, {:.0} AP reserved)", r.message(), v.queue.len(), v.queue.reserved());
+            __nvf_fast_log_info!("vats mode: mark refused: {} ({} marks, {:.0} AP reserved)", r.message(), v.queue.len(), v.queue.reserved());
             hud.show(r.message().to_string());
             sounds.play(v, "UIVATSInsufficientAP");
         }
@@ -4718,13 +4718,13 @@ fn mark_projectile(v: &mut VatsMode, p: crate::combat::VatsProjectile, is_grenad
                 spot.chance = live_chance(script, sim, FormId(0), w, spot.chance);
             }
             v.stats.marks += 1;
-            info!("vats mode: marked projectile {} ({}), mark {k}; {:.0} AP reserved; {:.0}% to hit; {:.0} units", p.id, spot.name, v.queue.reserved(), spot.chance, crate::combat::distance(player.eye(), p.at));
+            __nvf_fast_log_info!("vats mode: marked projectile {} ({}), mark {k}; {:.0} AP reserved; {:.0}% to hit; {:.0} units", p.id, spot.name, v.queue.reserved(), spot.chance, crate::combat::distance(player.eye(), p.at));
             v.spots.push(spot);
             sounds.play(v, MARK_SOUND);
         }
         Err(r) => {
             v.stats.refused += 1;
-            info!("vats mode: mark refused: {} ({} marks, {:.0} AP reserved)", r.message(), v.queue.len(), v.queue.reserved());
+            __nvf_fast_log_info!("vats mode: mark refused: {} ({} marks, {:.0} AP reserved)", r.message(), v.queue.len(), v.queue.reserved());
             hud.show(r.message().to_string());
             sounds.play(v, "UIVATSInsufficientAP");
         }
@@ -4802,7 +4802,7 @@ fn shoot(v: &mut VatsMode, i: usize, round: u32, mut script: Option<&mut ScriptS
     let rounds = v.queue.marks().get(i).map_or(1, |m| m.shots);
     v.aim_mark = if round + 1 < rounds { i } else { (i + 1).min(v.spots.len().saturating_sub(1)) };
     if round > 0 {
-        debug!("vats mode: round {} of mark {}: {outcome}", round + 1, i + 1);
+        __nvf_fast_log_debug!("vats mode: round {} of mark {}: {outcome}", round + 1, i + 1);
         return;
     }
     let cost = start_mark(v, i, script.as_deref_mut(), sim);
@@ -4813,9 +4813,9 @@ fn shoot(v: &mut VatsMode, i: usize, round: u32, mut script: Option<&mut ScriptS
     let (Some(m), Some(s)) = (v.queue.marks().get(i), v.spots.get(i)) else { return };
     let n = v.queue.len();
     match v.weapon.as_ref().map(|w| w.style) {
-        Some(AttackStyle::Burst { .. }) => info!("vats mode: burst {} of {n} at {} {} ({}), {} shots, {cost:.0} AP spent; round 1 {outcome}", i + 1, s.name, m.target, s.part, m.shots),
-        Some(AttackStyle::Thrown) => info!("vats mode: throw {} of {n} at {} {} ({}), {cost:.0} AP spent; {outcome}", i + 1, s.name, m.target, s.part),
-        _ => info!("vats mode: shot {} of {n} at {} {} ({}), {cost:.0} AP spent; {outcome}", i + 1, s.name, m.target, s.part),
+        Some(AttackStyle::Burst { .. }) => __nvf_fast_log_info!("vats mode: burst {} of {n} at {} {} ({}), {} shots, {cost:.0} AP spent; round 1 {outcome}", i + 1, s.name, m.target, s.part, m.shots),
+        Some(AttackStyle::Thrown) => __nvf_fast_log_info!("vats mode: throw {} of {n} at {} {} ({}), {cost:.0} AP spent; {outcome}", i + 1, s.name, m.target, s.part),
+        _ => __nvf_fast_log_info!("vats mode: shot {} of {n} at {} {} ({}), {cost:.0} AP spent; {outcome}", i + 1, s.name, m.target, s.part),
     }
 }
 
@@ -4846,7 +4846,7 @@ fn start_mark(v: &mut VatsMode, i: usize, script: Option<&mut ScriptState>, sim:
     // God mode: the game takes none (`ap_to_mark`); the cost is still counted as the
     // attack's in the lines and the summary.
     if crate::combat::god_mode() {
-        info!("vats mode: god mode: attack {} takes none of the player's Action Points: {left:.0} left", i + 1);
+        __nvf_fast_log_info!("vats mode: god mode: attack {} takes none of the player's Action Points: {left:.0} left", i + 1);
     }
     v.spent += m.cost;
     v.stats.ap_spent += m.cost;
@@ -4876,7 +4876,7 @@ fn melee_step(v: &mut VatsMode, dt: f32, combat: &Combat, mut script: Option<&mu
                 let feet = stand_beside(player.feet, p, stand_off(reach));
                 phys.place_player(feet, TELEPORT_UP, TELEPORT_DOWN);
                 player.feet = phys.prev_feet;
-                info!("vats mode: teleported to {} {} ({}), {across:.0} units away, now {:.0}", s.name, v.queue.marks()[i].target, s.part, stand_off(reach));
+                __nvf_fast_log_info!("vats mode: teleported to {} {} ({}), {across:.0} units away, now {:.0}", s.name, v.queue.marks()[i].target, s.part, stand_off(reach));
             }
             face(player, control, p);
         }
@@ -4904,7 +4904,7 @@ fn melee_step(v: &mut VatsMode, dt: f32, combat: &Combat, mut script: Option<&mu
             let cost = start_mark(v, i, script.as_deref_mut(), sim);
             call_helper(v, i, script, sim, phys, player, sounds);
             let (m, s) = (v.queue.marks()[i], &v.spots[i]);
-            info!(
+            __nvf_fast_log_info!(
                 "vats mode: swing {} of {} at {} {} ({}), {across:.0} units across, {cost:.0} AP spent; {chance:.0}% to hit: {} (rolled {rolled:.0})",
                 i + 1,
                 v.queue.len(),
@@ -5000,7 +5000,7 @@ fn forced_helper() -> Option<Option<Helper>> {
         "fortune" => Some(Some(Helper::Fortune)),
         "none" => Some(None),
         other => {
-            warn!("vats mode: NVF_PLAY_TEST_VATS_HELPER={other}: not stranger, fortune or none; helpers are rolled");
+            __nvf_fast_log_warn!("vats mode: NVF_PLAY_TEST_VATS_HELPER={other}: not stranger, fortune or none; helpers are rolled");
             None
         }
     })
@@ -5038,7 +5038,7 @@ fn helper_sees(phys: &mut PhysState, eye: [f32; 3], point: [f32; 3], target: u32
             Some(h) => {
                 let seen = matches!(h.owner, Owner::Actor { form_id, .. } if form_id == target) || from + h.distance >= len - 30.0;
                 if !seen && me.is_some() {
-                    info!("vats mode: a helper's line to {target:08X} is blocked {:.0} units out by {:?}", from + h.distance, h.owner);
+                    __nvf_fast_log_info!("vats mode: a helper's line to {target:08X} is blocked {:.0} units out by {:?}", from + h.distance, h.owner);
                 }
                 return seen;
             }
@@ -5118,11 +5118,11 @@ fn call_helper(v: &mut VatsMode, i: usize, script: Option<&mut ScriptState>, sim
         None => pick_helper(odds, u),
     };
     let Some(who) = who else {
-        debug!("vats mode: no helper for mark {} ({:.0}% the Stranger, {:.0}% Miss Fortune, rolled {:.0})", i + 1, odds.stranger * 100.0, odds.fortune * 100.0, u * 100.0);
+        __nvf_fast_log_debug!("vats mode: no helper for mark {} ({:.0}% the Stranger, {:.0}% Miss Fortune, rolled {:.0})", i + 1, odds.stranger * 100.0, odds.fortune * 100.0, u * 100.0);
         return;
     };
     let Some(feet) = helper_spot(phys, player.feet, point, m.target.0, odds.distance as f32) else {
-        info!("vats mode: {} would come for mark {}, but nowhere beside the player sees it", who.label(), i + 1);
+        __nvf_fast_log_info!("vats mode: {} would come for mark {}, but nowhere beside the player sees it", who.label(), i + 1);
         return;
     };
     let heading = (point[0] - feet[0]).atan2(point[1] - feet[1]);
@@ -5131,10 +5131,10 @@ fn call_helper(v: &mut VatsMode, i: usize, script: Option<&mut ScriptState>, sim
         (g.summon_vats_helper(who, feet, heading), g.data.by_edid(who.weapon_edid()))
     });
     let (Some(reference), Some(weapon)) = (reference, weapon) else {
-        info!("vats mode: {} cannot come: the load order has no {} or {}", who.label(), who.edid(), who.weapon_edid());
+        __nvf_fast_log_info!("vats mode: {} cannot come: the load order has no {} or {}", who.label(), who.edid(), who.weapon_edid());
         return;
     };
-    info!(
+    __nvf_fast_log_info!(
         "vats mode: {} comes for mark {} ({}), {:.0} units from the player ({:.0}% odds, rolled {:.0})",
         who.label(),
         i + 1,
@@ -5184,7 +5184,7 @@ fn helper_aim(v: &VatsMode, h: &ActiveHelper, script: Option<&mut ScriptState>, 
     }
     tries.into_iter().find_map(|(target, part, fallback)| {
         if odds_of(with_world(rt, sim, |rt| rt.game.vats_helper_odds(target)), h.who) <= 0.0 {
-            info!("vats mode: {} passes over {target}: dead, or not one they act on", h.who.label());
+            __nvf_fast_log_info!("vats mode: {} passes over {target}: dead, or not one they act on", h.who.label());
             return None;
         }
         let point = point_of(phys, target.0, part).unwrap_or(fallback);
@@ -5212,13 +5212,13 @@ fn tick_helper(v: &mut VatsMode, dt: f32, mut script: Option<&mut ScriptState>, 
                 let sure = h.first.then_some(target);
                 sounds.fire.write(ActorFire { shooter: h.reference, weapon: h.weapon, origin, aim, cone: 0.0, muzzle: None, harmless: false, sure });
                 if target == h.target {
-                    info!("vats mode: {} fires at {} from {len:.0} units", h.who.label(), target);
+                    __nvf_fast_log_info!("vats mode: {} fires at {} from {len:.0} units", h.who.label(), target);
                 } else {
-                    info!("vats mode: {} fires at {} from {len:.0} units, not their mark {} (dead or out of sight)", h.who.label(), target, h.target);
+                    __nvf_fast_log_info!("vats mode: {} fires at {} from {len:.0} units, not their mark {} (dead or out of sight)", h.who.label(), target, h.target);
                 }
             }
             None => {
-                info!("vats mode: {} has no living mark in sight to fire at", h.who.label());
+                __nvf_fast_log_info!("vats mode: {} has no living mark in sight to fire at", h.who.label());
                 // Nothing to stay for.
                 h.age = h.age.max(HELPER_STAY);
             }
@@ -5231,7 +5231,7 @@ fn tick_helper(v: &mut VatsMode, dt: f32, mut script: Option<&mut ScriptState>, 
         if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
             with_world(rt, sim, |rt| rt.game.dismiss_vats_helper(r));
         }
-        info!("vats mode: {} leaves", who.label());
+        __nvf_fast_log_info!("vats mode: {} leaves", who.label());
     }
 }
 
@@ -5256,7 +5256,7 @@ fn kill_reward(v: &mut VatsMode, before: f64, script: Option<&mut ScriptState>, 
     });
     if let Some((kills, reward, back)) = given {
         v.stats.ap_rewarded += back as f32;
-        info!("vats mode: {kills:.0} killed: the Player Kill AP Reward perks give {reward:.0} AP back ({back:.0} restored)");
+        __nvf_fast_log_info!("vats mode: {kills:.0} killed: the Player Kill AP Reward perks give {reward:.0} AP back ({back:.0} restored)");
     }
 }
 
@@ -5310,8 +5310,8 @@ fn tell_scripts(v: &VatsMode, script: Option<&mut ScriptState>, player: &Player,
     let share = (v.style == VatsStyle::Classic && v.phase == Phase::Firing).then_some(damage_mult);
     if rt.game.vats.player_damage_mult != share {
         match share {
-            Some(m) => info!("vats mode: classic: while the attacks play the player takes {:.0}% of a hit (fVATSPlayerDamageMult)", m * 100.0),
-            None => debug!("vats mode: classic: the player takes whole hits again"),
+            Some(m) => __nvf_fast_log_info!("vats mode: classic: while the attacks play the player takes {:.0}% of a hit (fVATSPlayerDamageMult)", m * 100.0),
+            None => __nvf_fast_log_debug!("vats mode: classic: the player takes whole hits again"),
         }
         rt.game.vats.player_damage_mult = share;
     }
@@ -5656,7 +5656,7 @@ fn report(mut exit: MessageReader<AppExit>, vats: Res<VatsMode>) {
     if s.entered == 0 && s.refused == 0 {
         return;
     }
-    info!(
+    __nvf_fast_log_info!(
         "vats mode summary: entered {} times, {} marks, {} shots, {:.0} AP spent, {} refused, {} hit, {} missed, {} helpers, {:.0} AP rewarded",
         s.entered, s.marks, s.shots, s.ap_spent, s.refused, s.hits, s.misses, s.helpers, s.ap_rewarded
     );
@@ -5718,7 +5718,7 @@ pub(crate) fn settle_screen_buttons(
         .filter(|&b| (screen || before.contains(&b)) && pads.iter().any(|g| g.pressed(b) || g.just_released(b)))
         .collect();
     if hold.held != before && !hold.held.is_empty() {
-        debug!("vats mode: the screen's buttons {:?} are held from the game's controls", hold.held);
+        __nvf_fast_log_debug!("vats mode: the screen's buttons {:?} are held from the game's controls", hold.held);
     }
 }
 

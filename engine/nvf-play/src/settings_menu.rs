@@ -139,22 +139,22 @@ pub fn write_menu(world: &World) {
     let file = path.with_file_name(menu::MENU_FILE);
     let (tabs, rows) = (m.tabs.len(), m.rows().count());
     if std::fs::read_to_string(&file).is_ok_and(|t| t == text) {
-        info!("settings: menu for the launcher unchanged: {} ({tabs} tabs, {rows} rows)", file.display());
+        __nvf_fast_log_info!("settings: menu for the launcher unchanged: {} ({tabs} tabs, {rows} rows)", file.display());
         return;
     }
     if let Some(why) = not_a_players_start(world, settings, &m, &file) {
-        info!("settings: menu for the launcher not written: {why}; {} left as it is", file.display());
+        __nvf_fast_log_info!("settings: menu for the launcher not written: {why}; {} left as it is", file.display());
         return;
     }
     // Through the same gatekeeper as the INI beside it (`settings::write`): never into the
     // game folder or the original's user folder, whatever the home points at.
     if let Err(e) = fnv_install::guard_write(&file, None) {
-        warn!("settings: menu for the launcher not written: {e}");
+        __nvf_fast_log_warn!("settings: menu for the launcher not written: {e}");
         return;
     }
     match std::fs::write(&file, &text) {
-        Ok(()) => info!("settings: menu for the launcher written: {} ({tabs} tabs, {rows} rows)", file.display()),
-        Err(e) => warn!("settings: menu for the launcher not written: {}: {e}", file.display()),
+        Ok(()) => __nvf_fast_log_info!("settings: menu for the launcher written: {} ({tabs} tabs, {rows} rows)", file.display()),
+        Err(e) => __nvf_fast_log_warn!("settings: menu for the launcher not written: {}: {e}", file.display()),
     }
 }
 

@@ -65,7 +65,7 @@ impl Flashlight {
     pub fn toggle(&mut self) {
         self.on = !self.on;
         self.toggles += 1;
-        info!("flashlight: {}", if self.on { "on" } else { "off" });
+        __nvf_fast_log_info!("flashlight: {}", if self.on { "on" } else { "off" });
     }
 }
 
@@ -194,7 +194,7 @@ pub(crate) fn menu_key(
     let toggle = |light: &mut Flashlight| match nv {
         Some(off_first) => {
             let on = crate::aim_zoom::switch_night_vision(off_first);
-            info!("scope: night vision switched {} (tweak)", if on { "on" } else { "off" });
+            __nvf_fast_log_info!("scope: night vision switched {} (tweak)", if on { "on" } else { "off" });
         }
         None => light.toggle(),
     };
@@ -218,7 +218,7 @@ pub(crate) fn menu_key(
         if may {
             toggle(&mut light);
         } else {
-            info!("flashlight: Toggle Light ignored, a script has disabled the player's controls (Pip-Boy)");
+            __nvf_fast_log_info!("flashlight: Toggle Light ignored, a script has disabled the player's controls (Pip-Boy)");
         }
     }
 }

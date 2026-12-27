@@ -102,7 +102,7 @@ impl Decoder {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut self.st))) {
             Ok(res) => res,
             Err(_) => {
-                bevy::log::warn!("co-op voice: opus decoder panicked on peer packet; resetting decoder");
+                __nvf_fast_log_warn!("co-op voice: opus decoder panicked on peer packet; resetting decoder");
                 if let Ok(fresh) = OpusDecoder::new(RATE as i32, 1) {
                     self.st = fresh;
                 } else {

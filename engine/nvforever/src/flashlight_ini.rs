@@ -412,7 +412,7 @@ pub(crate) fn load_from_vfs(
     let cfg = BetterFlashlightConfig::parse(&bytes);
     if cfg.is_active() {
         let (_, outer) = cfg.cone_angles_rad();
-        info!(
+        __nvf_fast_log_info!(
             "flashlight: loaded {INI_PATH} (active, range={:.0}, outer={:.1}deg, attach_weapon={}, battery={})",
             cfg.distance,
             outer.to_degrees(),
@@ -420,7 +420,7 @@ pub(crate) fn load_from_vfs(
             cfg.battery.enabled
         );
     } else {
-        info!(
+        __nvf_fast_log_info!(
             "flashlight: loaded {INI_PATH} (inactive: RenderEffects={}, Enabled={}; keeping vanilla Pip-Boy light)",
             cfg.render_effects, cfg.enabled
         );

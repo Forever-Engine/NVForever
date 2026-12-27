@@ -37,7 +37,6 @@
 //!   The click waits for the list to have members, at most [`WAIT_FOR`] frames (a list no
 //!   mod fills still gets its click) [design].
 use fnv_extender::traits::*;
-use bevy::prelude::info;
 use fnv_game::game::menus;
 use fnv_ui::Ui;
 use std::collections::HashSet;
@@ -216,7 +215,7 @@ pub fn close(game: &mut fnv_game::Game<'_>, page: &mut ModsPage) {
     // Before the start menu goes: a player who leaves a blank page does so before the click's
     // time is up, and the log then said nothing of why (issue #8720).
     if let Some(why) = blank_visit(game, page) {
-        bevy::prelude::warn!("{why}");
+        __nvf_fast_log_warn!("{why}");
     }
     if let Some(root) = game.ui_tree.menu(START_MENU) {
         game.ui_tree.unload_tile(root);
@@ -478,11 +477,11 @@ pub fn tick(game: &mut fnv_game::Game<'_>, page: &mut ModsPage) {
         // (`Game::page_menu_event`); MCM Extender adds its menus to MCM's list there.
         let ran = game.page_menu_event(menus::START, true);
         let listed = game.data.by_edid(MCM_MODS).map(|l| fnv_game::functions::list_members(game, l).len());
-        info!("tiles: the start menu's opening sent to {ran} JIP handlers; MCM's list of mods (MCMMods) holds {listed:?}");
+        __nvf_fast_log_info!("tiles: the start menu's opening sent to {ran} JIP handlers; MCM's list of mods (MCMMods) holds {listed:?}");
     }
     let files = game.ui_files.as_deref().map(|f| f as &dyn fnv_ui::Source);
     if prepare_column(&mut game.ui_tree, files) {
-        info!("tiles: {COLUMN}: the original's column traits written for MCM");
+        __nvf_fast_log_info!("tiles: {COLUMN}: the original's column traits written for MCM");
     }
     let listed = game.data.by_edid(MCM_MODS).map_or(0, |l| fnv_game::functions::list_members(game, l).len());
     let ui = &mut game.ui_tree;
@@ -497,14 +496,14 @@ pub fn tick(game: &mut fnv_game::Game<'_>, page: &mut ModsPage) {
         page.clicking = true;
         page.clicked_at = Some(page.frames);
         if listed > 0 {
-            info!("tiles: MCM's trigger clicked: its window opens with the Mods page ({listed} mods in MCM's list, page frame {})", page.frames);
+            __nvf_fast_log_info!("tiles: MCM's trigger clicked: its window opens with the Mods page ({listed} mods in MCM's list, page frame {})", page.frames);
         } else {
-            info!("tiles: MCM's trigger clicked with no mod in MCM's list after {WAIT_FOR} frames: its window opens with the Mods page");
+            __nvf_fast_log_info!("tiles: MCM's trigger clicked with no mod in MCM's list after {WAIT_FOR} frames: its window opens with the Mods page");
         }
     } else if page.clicking && (open(ui) || page.clicked_at.is_some_and(|at| page.frames >= at + CLICK_FOR)) {
         if !open(ui) {
             if let Some(why) = blank_visit(game, page) {
-                bevy::prelude::warn!("{why}");
+                __nvf_fast_log_warn!("{why}");
                 page.failure_told = true;
             }
         }
@@ -515,7 +514,7 @@ pub fn tick(game: &mut fnv_game::Game<'_>, page: &mut ModsPage) {
     } else if page.frames == CLICK_AT + CLICK_FOR && ui.find_tile(MCM_TRIGGER).is_none() {
         // No trigger, no click: said once, as late as a click that opens nothing.
         if let Some(why) = blank_visit(game, page) {
-            bevy::prelude::warn!("{why}");
+            __nvf_fast_log_warn!("{why}");
             page.failure_told = true;
         }
     }
@@ -533,12 +532,12 @@ pub fn tick(game: &mut fnv_game::Game<'_>, page: &mut ModsPage) {
     }
     if open(&game.ui_tree) {
         if !page.mcm_open {
-            info!("tiles: MCM's window is open on the Mods page (visible {:?})", game.ui_tree.get_float(&format!("{MCM}/visible")));
+            __nvf_fast_log_info!("tiles: MCM's window is open on the Mods page (visible {:?})", game.ui_tree.get_float(&format!("{MCM}/visible")));
         }
         page.mcm_open = true;
     } else if page.mcm_open && !page.closed {
         page.closed = true;
-        info!("tiles: MCM's window closed: the Mods page closes");
+        __nvf_fast_log_info!("tiles: MCM's window closed: the Mods page closes");
     }
     page.text_input = text_input_active(&game.ui_tree);
     page.frames += 1;

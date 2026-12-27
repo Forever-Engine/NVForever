@@ -624,9 +624,9 @@ pub(crate) fn write_lights(
             let ((d, s), (was_d, was_s)) = (words(want), words(before));
             let line = format!("environment light: {} {entity}: diffuse {d}, specular {s}, intensity {value:.4} (was diffuse {was_d}, specular {was_s})", view.name());
             if view == ViewKind::World {
-                info!("{line}");
+                __nvf_fast_log_info!("{line}");
             } else {
-                debug!("{line}");
+                __nvf_fast_log_debug!("{line}");
             }
             match want {
                 Some(pair) => state.sources.insert(entity, pair),
@@ -635,19 +635,19 @@ pub(crate) fn write_lights(
         }
         let generation = cube.map_or(0, ReflectionCube::generation);
         if !had && want == Some((Diffuse::Black, Specular::Analytic)) {
-            info!("reflection cube: attached to {entity} (generation {generation}, intensity {:.4})", light_unit());
+            __nvf_fast_log_info!("reflection cube: attached to {entity} (generation {generation}, intensity {:.4})", light_unit());
         }
         if tells_pairing(had, before, want) {
-            info!("reflection cube: attached to {entity} (generation {generation}, intensity {:.4}; paired with physical diffuse IBL)", light_unit());
+            __nvf_fast_log_info!("reflection cube: attached to {entity} (generation {generation}, intensity {:.4}; paired with physical diffuse IBL)", light_unit());
         }
         if !had && want.is_some_and(|(d, _)| d == Diffuse::Sky) && !state.sky_logged {
             state.sky_logged = true;
-            info!("physical PBR: the sky's image-based light is attached to a world camera");
+            __nvf_fast_log_info!("physical PBR: the sky's image-based light is attached to a world camera");
         }
     }
     if gate == GateState::Failed && any_cube && state.gate_told == 0 {
         state.gate_told += 1;
-        error!("reflection cube: the reflection gate is not installed; no cube is attached in this run");
+        __nvf_fast_log_error!("reflection cube: the reflection gate is not installed; no cube is attached in this run");
     }
     state.shown.retain(|e, _| live.contains(e));
     state.sources.retain(|e, _| live.contains(e));
@@ -659,7 +659,7 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<EnvironmentLight>) {
     if exit.read().last().is_none() {
         return;
     }
-    info!("environment light summary: {}", state.line());
+    __nvf_fast_log_info!("environment light summary: {}", state.line());
 }
 
 /// The views' environment light (module notes), with the run's state; added in every run

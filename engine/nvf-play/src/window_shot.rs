@@ -121,8 +121,8 @@ pub fn save_to_disk(path: impl Into<std::path::PathBuf>) -> impl FnMut(bevy::pre
         let data = img.data.clone().unwrap_or_default();
         let path = path.clone();
         std::thread::spawn(move || match rgb8(&data, w, h, format, hdr).and_then(|rgb| crate::photo_mode::write_png(&path, w, h, &rgb)) {
-            Ok(()) => bevy::log::info!("screenshot saved to {}", path.display()),
-            Err(e) => bevy::log::warn!("screenshot not saved to {}: {e}", path.display()),
+            Ok(()) => __nvf_fast_log_info!("screenshot saved to {}", path.display()),
+            Err(e) => __nvf_fast_log_warn!("screenshot not saved to {}: {e}", path.display()),
         });
     }
 }

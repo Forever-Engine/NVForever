@@ -292,11 +292,11 @@ pub struct Placement {
 impl Placement {
     pub fn report(&self) {
         for w in &self.warnings {
-            bevy::log::warn!("{w}");
+            __nvf_fast_log_warn!("{w}");
         }
-        bevy::log::info!("{}", self.line);
+        __nvf_fast_log_info!("{}", self.line);
         if let Some(l) = &self.rayon_line {
-            bevy::log::info!("{l}");
+            __nvf_fast_log_info!("{l}");
         }
     }
 

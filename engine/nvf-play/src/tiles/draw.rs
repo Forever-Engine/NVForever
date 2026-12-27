@@ -2242,7 +2242,7 @@ pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: V
             Some((ui, menu)) => {
                 if drawn.told_menu != Some(menu) {
                     let (file, code) = origins(ui, menu);
-                    info!("tiles: {name} drawn from tiles ({file} file tiles, {code} code tiles)");
+                    __nvf_fast_log_info!("tiles: {name} drawn from tiles ({file} file tiles, {code} code tiles)");
                     drawn.told_menu = Some(menu);
                 }
                 // The VATS screen writes `screen()` in interface units itself while it is up.
@@ -2256,7 +2256,7 @@ pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: V
                     super::runtime_images::present(&mut pieces, kit.runtime.as_deref(), Some(ui));
                 }
                 if name == super::dialog_menu::DIALOG_MENU && pieces != drawn.pieces {
-                    info!("{}", super::dialog_menu::painted(ui, &pieces));
+                    __nvf_fast_log_info!("{}", super::dialog_menu::painted(ui, &pieces));
                 }
                 pieces
             }
@@ -2358,14 +2358,14 @@ fn pipboy_page(commands: &mut Commands, ui: Option<&Ui>, name: &str, menu: Optio
             if drawn.told_menu != Some(menu) {
                 let (file, code) = origins(ui, menu);
                 if code > 0 || name != super::stats_menu::STATS_MENU {
-                    info!("tiles: {name} drawn from tiles ({file} file tiles, {code} code tiles)");
+                    __nvf_fast_log_info!("tiles: {name} drawn from tiles ({file} file tiles, {code} code tiles)");
                     drawn.told_menu = Some(menu);
                 }
             }
             let names = pieces.iter().filter(|p| matches!(p.look, Look::Text { .. }) && ui.tile(p.tile).name.eq_ignore_ascii_case("ListItemText")).count();
             let counts = (pieces.len(), names);
             if counts != drawn.counts {
-                info!("tiles: {name} set out for the Pip-Boy's image: {} pieces, {} row names", counts.0, counts.1);
+                __nvf_fast_log_info!("tiles: {name} set out for the Pip-Boy's image: {} pieces, {} row names", counts.0, counts.1);
                 drawn.counts = counts;
             }
         }
@@ -2388,14 +2388,14 @@ fn repair_page(commands: &mut Commands, game: Option<&fnv_game::Game<'_>>, view:
         (Some((ui, menu)), Some(page)) => {
             if drawn.told_menu != Some(menu) {
                 let (file, code) = origins(ui, menu);
-                info!("tiles: {name} drawn from tiles ({file} file tiles, {code} code tiles)");
+                __nvf_fast_log_info!("tiles: {name} drawn from tiles ({file} file tiles, {code} code tiles)");
                 drawn.told_menu = Some(menu);
             }
             let pieces = std::mem::take(&mut page.pieces);
             let names = pieces.iter().filter(|p| matches!(p.look, Look::Text { .. }) && ui.tile(p.tile).name.eq_ignore_ascii_case("ListItemText")).count();
             let counts = (pieces.len(), names);
             if counts != drawn.counts {
-                info!("tiles: {name} set out for the Pip-Boy's image: {} pieces, {} row names", counts.0, counts.1);
+                __nvf_fast_log_info!("tiles: {name} set out for the Pip-Boy's image: {} pieces, {} row names", counts.0, counts.1);
                 drawn.counts = counts;
             }
             pieces
@@ -2462,7 +2462,7 @@ fn mods_page(commands: &mut Commands, script: &ScriptState, on: bool, z: i32, ki
     };
     let counts = (roots, pieces.len());
     if counts != drawn.counts {
-        info!("tiles: {}: Mods page, {} mod tiles drawn ({} items)", super::mods::START_MENU, counts.0, counts.1);
+        __nvf_fast_log_info!("tiles: {}: Mods page, {} mod tiles drawn ({} items)", super::mods::START_MENU, counts.0, counts.1);
         drawn.counts = counts;
     }
     // In the middle of the view, as the pause menu's page under it (`crate::pause`).
@@ -2609,7 +2609,7 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
             if whole {
                 if !drawn.told {
                     let (file, code) = origins(ui, menu);
-                    info!("{}", drawn_line(file, code, &KEPT_PIECES));
+                    __nvf_fast_log_info!("{}", drawn_line(file, code, &KEPT_PIECES));
                     drawn.told = true;
                 }
                 let kept = kept_pieces(ui);
@@ -2644,9 +2644,9 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
     let counts = (roots, if whole { 0 } else { pieces.len() });
     if counts != drawn.counts {
         if whole {
-            info!("tiles: {HUD_MENU}: {} mod tiles drawn (whole menu)", counts.0);
+            __nvf_fast_log_info!("tiles: {HUD_MENU}: {} mod tiles drawn (whole menu)", counts.0);
         } else {
-            info!("tiles: {HUD_MENU}: {} mod tiles drawn ({} items)", counts.0, counts.1);
+            __nvf_fast_log_info!("tiles: {HUD_MENU}: {} mod tiles drawn ({} items)", counts.0, counts.1);
         }
         drawn.counts = counts;
     }
@@ -2971,8 +2971,8 @@ pub(crate) fn paint(commands: &mut Commands, drawn: &mut Drawn, mut pieces: Vec<
                     let window = modded.or_else(|| StripTexels::read(pictures, name, atlas, *rect, &mut drawn.repeats, data).and_then(|t| StripWindow::new(t, f(piece.rect.width), heading, &mut kit.images)));
                     if !drawn.strip_told {
                         match &window {
-                            Some(w) => info!("tiles: the compass strip baked into one window image of {} x {} texels", w.texels().0, w.texels().1),
-                            None => info!("tiles: the compass strip drawn unfaded (its texels not read)"),
+                            Some(w) => __nvf_fast_log_info!("tiles: the compass strip baked into one window image of {} x {} texels", w.texels().0, w.texels().1),
+                            None => __nvf_fast_log_info!("tiles: the compass strip drawn unfaded (its texels not read)"),
                         }
                         drawn.strip_told = true;
                     }

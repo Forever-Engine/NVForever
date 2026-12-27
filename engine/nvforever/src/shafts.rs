@@ -371,7 +371,7 @@ pub(crate) fn shafts_pass(
     if let Some(mut composed) = composed {
         let (skip, line) = shafts_skip(&mut composed, entity);
         if let Some(line) = line {
-            info!("{line}");
+            __nvf_fast_log_info!("{line}");
         }
         if skip {
             return;

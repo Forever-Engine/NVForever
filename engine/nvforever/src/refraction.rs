@@ -50,7 +50,7 @@ fn count(time: Res<Time>, mut c: ResMut<Counts>, materials: Res<Assets<NifMateri
     }
     if n > 0 && c.in_view == 0 {
         c.times += 1;
-        info!("refraction: drawn: {n} refracting meshes in view ({moving} with a moving bend)");
+        __nvf_fast_log_info!("refraction: drawn: {n} refracting meshes in view ({moving} with a moving bend)");
     }
     c.in_view = n;
     c.most = c.most.max(n);
@@ -60,5 +60,5 @@ fn report(mut exit: MessageReader<AppExit>, c: Res<Counts>) {
     if exit.read().next().is_none() {
         return;
     }
-    info!("refraction summary: {} times in view, at most {} meshes", c.times, c.most);
+    __nvf_fast_log_info!("refraction summary: {} times in view, at most {} meshes", c.times, c.most);
 }

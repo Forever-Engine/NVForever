@@ -398,7 +398,7 @@ fn coop_row() -> crate::settings::Setting {
         set: |w, on| {
             if let Some(mut s) = w.get_resource_mut::<CoopSwitch>() {
                 s.on = on;
-                info!("co-op: switched {}", on_off(on).to_ascii_lowercase());
+                __nvf_fast_log_info!("co-op: switched {}", on_off(on).to_ascii_lowercase());
             }
         },
         slider: None,
@@ -410,7 +410,7 @@ fn coop_row() -> crate::settings::Setting {
 pub fn load_switch(mut switch: ResMut<CoopSwitch>) {
     if let Ok(aid) = std::env::var("NVF_PLAY_TEST_COOP") {
         switch.on = CoopSwitch::read_line(&aid);
-        info!("test aid NVF_PLAY_TEST_COOP: co-op {}", on_off(switch.on).to_ascii_lowercase());
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_COOP: co-op {}", on_off(switch.on).to_ascii_lowercase());
     }
 }
 
@@ -529,7 +529,7 @@ struct List {
 impl LobbyScreen {
     /// Open `mode`'s screen (from a menu's entry).
     pub fn open(&mut self, mode: Mode) {
-        info!("lobby: {mode:?} screen");
+        __nvf_fast_log_info!("lobby: {mode:?} screen");
         self.mode = Some(mode);
         self.selected = 0;
         self.lines = false;
@@ -656,7 +656,7 @@ impl Plugin for LobbyPlugin {
             for part in v.split(',').map(str::trim).filter(|p| !p.is_empty()) {
                 match part.split_once(':').and_then(|(t, a)| Some((t.trim().parse::<f32>().ok()?, a.trim().to_string()))) {
                     Some(x) => aid.push(x),
-                    None => warn!("NVF_PLAY_TEST_LOBBY: {part:?}: expected <seconds>:<action>"),
+                    None => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: {part:?}: expected <seconds>:<action>"),
                 }
             }
             aid.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -958,11 +958,11 @@ fn input(
             match e {
                 Some(e) => {
                     l.equip(slot, e);
-                    info!("emotes: slot {} is now {} ({})", slot + 1, crate::emotes::CATALOG[e].key, l.line());
+                    __nvf_fast_log_info!("emotes: slot {} is now {} ({})", slot + 1, crate::emotes::CATALOG[e].key, l.line());
                 }
                 None => {
                     l.empty(slot);
-                    info!("emotes: slot {} emptied ({})", slot + 1, l.line());
+                    __nvf_fast_log_info!("emotes: slot {} emptied ({})", slot + 1, l.line());
                 }
             }
             l.save();
@@ -972,7 +972,7 @@ fn input(
     // the Social tab lists them: the others, while Voice chat is on.
     if let (Some(id), Some(c)) = (screen.mute_ask.take(), chat.as_deref_mut()) {
         let now = c.toggle_mute(id);
-        info!("lobby: voice mute of player {id} {}", if now { "on" } else { "off" });
+        __nvf_fast_log_info!("lobby: voice mute of player {id} {}", if now { "on" } else { "off" });
     }
     let mutes = mutes_of(chat.as_deref(), mates.as_deref());
     if screen.mutes != mutes {
@@ -1014,7 +1014,7 @@ fn input(
     // (nvforever `split.rs`), and the screen closes for the game.
     if let Some(start) = screen.split_ask.take() {
         if let Some(s) = split.as_mut() {
-            info!("lobby: {}", if start { crate::split_screen::ADD_LABEL } else { crate::split_screen::END_LABEL });
+            __nvf_fast_log_info!("lobby: {}", if start { crate::split_screen::ADD_LABEL } else { crate::split_screen::END_LABEL });
             s.ask = Some(start);
             screen.close();
             commands.queue(crate::pause::resume_game);
@@ -1030,7 +1030,7 @@ fn input(
     let mut aids = Vec::new();
     while aid.0.first().is_some_and(|(t, _)| *t <= now) {
         let (_, a) = aid.0.remove(0);
-        info!("test aid NVF_PLAY_TEST_LOBBY: {a}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_LOBBY: {a}");
         aids.push(a);
     }
     for a in aids {
@@ -1051,7 +1051,7 @@ fn input(
         } else if let Some(v) = a.strip_prefix("coop=") {
             switch.on = CoopSwitch::read_line(v);
             screen.coop = switch.on;
-            info!("test aid NVF_PLAY_TEST_LOBBY: co-op {} (not kept)", on_off(switch.on).to_ascii_lowercase());
+            __nvf_fast_log_info!("test aid NVF_PLAY_TEST_LOBBY: co-op {} (not kept)", on_off(switch.on).to_ascii_lowercase());
         } else if let Some(row) = a.strip_prefix("setting=") {
             match row.split_once('=') {
                 Some((k, v)) => {
@@ -1060,7 +1060,7 @@ fn input(
                         crate::lobby_settings::set_text(world, &k, &v);
                     });
                 }
-                None => warn!("NVF_PLAY_TEST_LOBBY: setting={row:?}: expected <row key>=<value>"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: setting={row:?}: expected <row key>=<value>"),
             }
         } else if let Some(t) = a.strip_prefix("tab=") {
             match LobbyTab::by_name(t) {
@@ -1070,7 +1070,7 @@ fn input(
                     }
                     take(&mut screen, &state, Act::Pane(tab), &mut asks);
                 }
-                None => warn!("NVF_PLAY_TEST_LOBBY: tab={t:?}: expected gameplay, progression or social"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: tab={t:?}: expected gameplay, progression or social"),
             }
         } else if let Some(v) = a.strip_prefix("extra-games=") {
             // The host's extra-games row set to a state, whatever the settings file held.
@@ -1092,12 +1092,12 @@ fn input(
         } else if let Some(t) = a.strip_prefix("sort=") {
             match Sort::by_name(t) {
                 Some(by) => take(&mut screen, &state, Act::SortBy(by), &mut asks),
-                None => warn!("NVF_PLAY_TEST_LOBBY: no column {t:?}"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: no column {t:?}"),
             }
         } else if let Some(n) = a.strip_prefix("row=") {
             match n.trim().parse::<usize>() {
                 Ok(i) => take(&mut screen, &state, Act::Row(i), &mut asks),
-                Err(_) => warn!("NVF_PLAY_TEST_LOBBY: row={n:?}: expected a number"),
+                Err(_) => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: row={n:?}: expected a number"),
             }
         } else if let Some(n) = a.strip_prefix("slot=") {
             match n.trim().parse::<usize>() {
@@ -1108,17 +1108,17 @@ fn input(
                     screen.emotes = Some(None);
                     take(&mut screen, &state, Act::Slot(i - 1), &mut asks);
                 }
-                _ => warn!("NVF_PLAY_TEST_LOBBY: slot={n:?}: expected 1 to {}", crate::emotes::SLOTS),
+                _ => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: slot={n:?}: expected 1 to {}", crate::emotes::SLOTS),
             }
         } else if let Some(k) = a.strip_prefix("equip=") {
             match crate::emotes::by_key(k.trim()) {
                 Some(e) => take(&mut screen, &state, Act::Equip(e), &mut asks),
-                None => warn!("NVF_PLAY_TEST_LOBBY: no emote {k:?}"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: no emote {k:?}"),
             }
         } else if let Some(k) = a.strip_prefix("line=") {
             match fnv_game::coop_questlines::index(k) {
                 Some(i) => take(&mut screen, &state, Act::Line(i), &mut asks),
-                None => warn!("NVF_PLAY_TEST_LOBBY: no questline {k:?}"),
+                None => __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: no questline {k:?}"),
             }
         } else {
             let act = match a.as_str() {
@@ -1195,7 +1195,7 @@ fn input(
                 "confirm" => Some(Act::Confirm),
                 "cancel" => Some(Act::Cancel),
                 other => {
-                    warn!("NVF_PLAY_TEST_LOBBY: no action {other:?}");
+                    __nvf_fast_log_warn!("NVF_PLAY_TEST_LOBBY: no action {other:?}");
                     None
                 }
             };
@@ -1320,10 +1320,10 @@ fn input(
 }
 
 fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut MessageWriter<LobbyRequest>) {
-    info!("lobby: {act:?}");
+    __nvf_fast_log_info!("lobby: {act:?}");
     if let Some(ask) = sync_press(screen, state, act) {
         if let Some(ask) = ask {
-            info!("lobby: {ask:?}");
+            __nvf_fast_log_info!("lobby: {ask:?}");
             asks.write(ask);
         }
         return;
@@ -1368,7 +1368,7 @@ fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut Messa
         }
         Act::Setting(i) => match screen.rows.iter().find(|r| r.row == i).filter(|r| r.locked.is_none()).and_then(crate::lobby_settings::pressed) {
             Some(text) => screen.set_ask = Some((crate::lobby_settings::ROWS[i].key.to_string(), text)),
-            None => info!("lobby: row {i} cannot be changed here"),
+            None => __nvf_fast_log_info!("lobby: row {i} cannot be changed here"),
         },
         // Back from the Emotes menu: slot list, then the page.
         Act::Back if screen.mode == Some(Mode::Options) && screen.emotes.is_some() => {
@@ -1409,16 +1409,16 @@ fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut Messa
                 screen.sort = by;
                 screen.descending = by.starts_descending();
             }
-            info!("lobby: Browse sorted by {by:?}{}", if screen.descending { ", descending" } else { "" });
+            __nvf_fast_log_info!("lobby: Browse sorted by {by:?}{}", if screen.descending { ", descending" } else { "" });
         }
         Act::Row(i) => match shown_rows(screen, state).get(i) {
             Some(r) => {
-                info!("lobby: Browse row {i}: {} ({})", r.title, r.code);
+                __nvf_fast_log_info!("lobby: Browse row {i}: {} ({})", r.title, r.code);
                 screen.row = Some(r.code.clone());
                 screen.reporting = false;
                 screen.selected = 0;
             }
-            None => info!("lobby: Browse has no row {i}"),
+            None => __nvf_fast_log_info!("lobby: Browse has no row {i}"),
         },
         Act::JoinRow => {
             if let Some(r) = opened_row(screen, state).filter(|r| r.cannot.is_none()) {
@@ -1471,12 +1471,12 @@ fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut Messa
             asks.write(LobbyRequest::Admit { peer, yes: false });
         }
         Act::Coop => match coop_held(state) {
-            Some(why) => info!("lobby: co-op stays on: {why}"),
+            Some(why) => __nvf_fast_log_info!("lobby: co-op stays on: {why}"),
             None => screen.coop_ask = true,
         },
         Act::Split => match screen.split {
             Some(on) => screen.split_ask = Some(!on),
-            None => info!("lobby: split screen cannot start here"),
+            None => __nvf_fast_log_info!("lobby: split screen cannot start here"),
         },
         Act::Join => {
             let code = screen.typed.trim().to_string();
@@ -2354,7 +2354,7 @@ fn draw(
     let (now, first, marker) = window(now, room, &measure, chosen, follow, screen.scroll);
     if screen.scroll != first {
         if marker.is_some() {
-            info!("lobby: the page is taller than the view: showing from row {first}");
+            __nvf_fast_log_info!("lobby: the page is taller than the view: showing from row {first}");
         }
         screen.scroll = first;
     }

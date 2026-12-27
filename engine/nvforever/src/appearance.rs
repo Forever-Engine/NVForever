@@ -108,7 +108,7 @@ fn sync_creature_models(g: &Game, aw: &ActorWorld) {
         .collect();
     if let Ok(mut m) = aw.creature_models.lock() {
         if *m != now {
-            info!("appearance: {} creature bases take a skeleton or model list from a script (SetCRESkeletonModel, ToggleCreatureModel)", now.len());
+            __nvf_fast_log_info!("appearance: {} creature bases take a skeleton or model list from a script (SetCRESkeletonModel, ToggleCreatureModel)", now.len());
             *m = now;
         }
         aw.creature_models_stamp.store(stamp, Relaxed);
@@ -154,7 +154,7 @@ fn show_changes(
         let bases: std::collections::HashMap<u32, u32> = rt.game.face_from_base.iter().map(|(t, s)| (t.0, s.0)).collect();
         if let Ok(mut b) = aw.face_bases.lock() {
             if *b != bases {
-                info!("appearance: {} NPC bases take another's look (BaseCopyFaceGenFrom)", bases.len());
+                __nvf_fast_log_info!("appearance: {} NPC bases take another's look (BaseCopyFaceGenFrom)", bases.len());
                 *b = bases;
             }
         }
@@ -174,7 +174,7 @@ fn show_changes(
                     start.female = g.actor_female(c.actor);
                     let look = nvf_play::creator::preset_look(data, start);
                     fnv_game::chargen::apply_look(g, nvf_play::creator::game_look(&look));
-                    info!("appearance: the player's face reset to the first starting face of {race} {sex}");
+                    __nvf_fast_log_info!("appearance: the player's face reset to the first starting face of {race} {sex}");
                 }
             }
         }
@@ -195,15 +195,15 @@ fn show_changes(
             }
         }
         if c.actor == FormId::PLAYER_REF {
-            info!("appearance: the player is now {race} {sex}; the body is rebuilt");
+            __nvf_fast_log_info!("appearance: the player is now {race} {sex}; the body is rebuilt");
             continue;
         }
         let Some((e, _, parent)) = roots.iter().find(|r| r.1 .0 == id) else {
-            info!("appearance: {} ({name}) is now {race} {sex}, not drawn: drawn so when its cell is", c.actor);
+            __nvf_fast_log_info!("appearance: {} ({name}) is now {race} {sex}, not drawn: drawn so when its cell is", c.actor);
             continue;
         };
         if residents.as_deref_mut().is_some_and(|r| r.redraw(&mut commands, id)) {
-            info!("appearance: {} ({name}) is now {race} {sex}: drawn anew by the residents", c.actor);
+            __nvf_fast_log_info!("appearance: {} ({name}) is now {race} {sex}: drawn anew by the residents", c.actor);
             continue;
         }
         let Some(state) = g.world.peek(c.actor).map(|s| (s.pos, s.rot)) else { continue };
@@ -215,7 +215,7 @@ fn show_changes(
             Some(false) => "could not be drawn",
             None => "kept (no placement to draw it again from)",
         };
-        info!("appearance: {} ({name}) is now {race} {sex}: {how}", c.actor);
+        __nvf_fast_log_info!("appearance: {} ({name}) is now {race} {sex}: {how}", c.actor);
     }
     crate::profile::actor_spawns(spawn_stats.equipment_spawns, spawn_stats.record_spawns);
 }

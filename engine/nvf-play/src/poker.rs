@@ -265,7 +265,7 @@ impl Session {
 
     fn begin_leaving(&mut self, now: f32, why: &str) {
         if self.leaving.is_none() {
-            info!("poker: leaving ({why})");
+            __nvf_fast_log_info!("poker: leaving ({why})");
             self.leaving = Some(now);
         }
     }
@@ -357,7 +357,7 @@ impl Plugin for PokerPlugin {
         let steps = match std::env::var("NVF_PLAY_TEST_POKER").map(|v| parse_aid(&v)) {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
-                warn!("NVF_PLAY_TEST_POKER: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_POKER: {e}");
                 Vec::new()
             }
             Err(_) => Vec::new(),
@@ -389,7 +389,7 @@ fn run_aid(time: AidTime, mut aid: ResMut<PokerAid>, mut sim: ResMut<SimState>, 
     due.sort_by(|a, b| a.0.total_cmp(&b.0));
     aid.steps.retain(|(t, _)| *t > now);
     for (_, step) in due {
-        info!("test aid NVF_PLAY_TEST_POKER: {step:?}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_POKER: {step:?}");
         match step {
             AidStep::Open(casino) => {
                 open.write(OpenPoker { casino, table: None });
@@ -399,9 +399,9 @@ fn run_aid(time: AidTime, mut aid: ResMut<PokerAid>, mut sim: ResMut<SimState>, 
                 let have = caps(&mut sim);
                 let r = if n > have { sim.world.add_item(FormId::PLAYER_REF, CAPS, (n - have) as i32).map(|_| ()) } else { sim.world.remove_item(FormId::PLAYER_REF, CAPS, (have - n) as i32).map(|_| ()) };
                 if let Err(e) = r {
-                    warn!("test aid NVF_PLAY_TEST_POKER: caps: {e}");
+                    __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_POKER: caps: {e}");
                 }
-                info!("test aid NVF_PLAY_TEST_POKER: the player's caps {have} -> {}", caps(&mut sim));
+                __nvf_fast_log_info!("test aid NVF_PLAY_TEST_POKER: the player's caps {have} -> {}", caps(&mut sim));
             }
             AidStep::Input(i) => {
                 input.write(i);
@@ -449,7 +449,7 @@ fn open(
     if *state.get() != PlayState::Playing || screen.0.is_some() || paused.0 {
         // The console asks with its own menu open: wait for it to close.
         if now - at > 2.0 {
-            info!("poker: request ignored, the player is not in the world");
+            __nvf_fast_log_info!("poker: request ignored, the player is not in the world");
             aid.waiting = None;
         }
         return;
@@ -459,7 +459,7 @@ fn open(
     if have < MIN_CAPS {
         stats.refused += 1;
         let line = refusal_line();
-        info!("poker: refused ({have} caps): on screen: {line:?}");
+        __nvf_fast_log_info!("poker: refused ({have} caps): on screen: {line:?}");
         if let Some(c) = corner.as_deref_mut() {
             c.push(line.into());
         }
@@ -475,7 +475,7 @@ fn open(
         seats.push(Seat::new(&format!("Seat {i}"), stack, Style::random(&mut rng)));
     }
     let table = Table::new(seats, SMALL_BLIND, BIG_BLIND, seed);
-    info!(
+    __nvf_fast_log_info!(
         "poker: open at {} (seed {seed}): buy-in {buy_in} of {have} caps, blinds {SMALL_BLIND}/{BIG_BLIND}; opponents {}",
         asked.casino.title(),
         table.seats[1..].iter().map(|s| format!("{} {} (tight {:.2}, aggressive {:.2}, bluff {:.2})", s.name, s.stack, s.style.tightness, s.style.aggression, s.style.bluff)).collect::<Vec<_>>().join(", ")
@@ -492,7 +492,7 @@ fn open(
         s.next_hand = None;
         s.status = Some(fnv_util::words::tr("Waiting for the next hand...").to_string());
         s.coop = Some(Coop { id, me: tables.as_deref().and_then(|t| t.me).unwrap_or(0), hand: 0, played: 0, seat: None, asked: None });
-        info!("poker: at the shared table {id:08X}: the host deals");
+        __nvf_fast_log_info!("poker: at the shared table {id:08X}: the host deals");
     }
     screen.0 = Some(s);
     next.set(PlayState::Menu);
@@ -593,11 +593,11 @@ fn log_events(s: &mut Session, events: &[Event], now: f32) {
                     }
                 }
                 s.status = None;
-                info!("poker: hand {number}: {} has the button; the player holds {}", name(*button), s.player().hole.iter().map(|c| c.short()).collect::<Vec<_>>().join(" "));
+                __nvf_fast_log_info!("poker: hand {number}: {} has the button; the player holds {}", name(*button), s.player().hole.iter().map(|c| c.short()).collect::<Vec<_>>().join(" "));
             }
             Event::Blind { seat, amount, big } => {
                 s.cues.push((now, sound::CHIPS));
-                info!("poker: {} posts the {} blind {amount}", name(*seat), if *big { "big" } else { "small" });
+                __nvf_fast_log_info!("poker: {} posts the {} blind {amount}", name(*seat), if *big { "big" } else { "small" });
             }
             Event::Acted { seat, action, put } => {
                 s.cues.push((now, match action {
@@ -612,7 +612,7 @@ fn log_events(s: &mut Session, events: &[Event], now: f32) {
                     Action::Raise(to) => format!("raises to {to}"),
                     Action::AllIn => format!("goes all in ({put})"),
                 };
-                info!("poker: {} {what}", name(*seat));
+                __nvf_fast_log_info!("poker: {} {what}", name(*seat));
             }
             Event::Street { street, cards } => {
                 let i = match street {
@@ -627,17 +627,17 @@ fn log_events(s: &mut Session, events: &[Event], now: f32) {
                     s.cues.push((t, sound::DEAL));
                     s.cues.push((t + DEAL_STEP, sound::FLIP));
                 }
-                info!("poker: {}: {}", street.name(), cards.iter().map(|c| c.short()).collect::<Vec<_>>().join(" "));
+                __nvf_fast_log_info!("poker: {}: {}", street.name(), cards.iter().map(|c| c.short()).collect::<Vec<_>>().join(" "));
             }
             Event::Shown { seat, value } => {
                 if !s.cues.iter().any(|c| c.1 == sound::FLIP && c.0 >= now) {
                     s.cues.push((now, sound::FLIP));
                 }
-                info!("poker: {} shows {} ({})", name(*seat), s.table.seats[*seat].hole.iter().map(|c| c.short()).collect::<Vec<_>>().join(" "), value.describe());
+                __nvf_fast_log_info!("poker: {} shows {} ({})", name(*seat), s.table.seats[*seat].hole.iter().map(|c| c.short()).collect::<Vec<_>>().join(" "), value.describe());
             }
             Event::Won { seat, amount, value } => {
                 let with = value.map(|v| format!(" with {}", v.describe())).unwrap_or_default();
-                info!("poker: {} wins {amount}{with}", name(*seat));
+                __nvf_fast_log_info!("poker: {} wins {amount}{with}", name(*seat));
                 s.cues.push((now + 0.3, sound::COLLECT_CHIPS));
                 if *seat == PLAYER {
                     s.cues.push((now + 0.1, sound::WIN));
@@ -656,13 +656,13 @@ fn log_events(s: &mut Session, events: &[Event], now: f32) {
                     s.won += 1;
                 }
             }
-            Event::Out { seat } => info!("poker: {} is out of chips", name(*seat)),
+            Event::Out { seat } => __nvf_fast_log_info!("poker: {} is out of chips", name(*seat)),
             Event::HandOver => {
                 // Beaten at the showdown.
                 if s.table.showdown && s.player().in_hand() && !s.table.winners.iter().any(|w| w.0 == PLAYER) {
                     s.cues.push((now + 0.1, sound::LOSE));
                 }
-                info!("poker: hand {} over: stacks {}", s.table.hand, s.table.seats.iter().map(|x| format!("{} {}", x.name, x.stack)).collect::<Vec<_>>().join(", "));
+                __nvf_fast_log_info!("poker: hand {} over: stacks {}", s.table.hand, s.table.seats.iter().map(|x| format!("{} {}", x.name, x.stack)).collect::<Vec<_>>().join(", "));
                 s.next_hand = Some(now + NEXT_HAND_SECONDS);
             }
         }
@@ -692,9 +692,9 @@ fn follow(
         // cards), so the table gets a new seed for the hands it deals from now on.
         let now = time.elapsed_secs();
         if s.table.street == Street::Over {
-            info!("poker: the table is not shared any more: the next hand is dealt alone");
+            __nvf_fast_log_info!("poker: the table is not shared any more: the next hand is dealt alone");
         } else {
-            info!("poker: the table is not shared any more: hand {} plays on alone", s.table.hand);
+            __nvf_fast_log_info!("poker: the table is not shared any more: hand {} plays on alone", s.table.hand);
         }
         s.coop = None;
         s.table.rng = ChaCha8Rng::seed_from_u64(seed_now(now));
@@ -702,7 +702,7 @@ fn follow(
         return;
     }
     if let Some(why) = net.refused {
-        info!("poker: turned away from the shared table ({why:?})");
+        __nvf_fast_log_info!("poker: turned away from the shared table ({why:?})");
         if let Some(m) = corner.as_deref_mut() {
             m.push(fnv_util::words::tr("The table is full.").into());
         }
@@ -733,7 +733,7 @@ fn follow(
             None => format!("Seat {l}"),
         };
         let Some((table, ev)) = shared::replica(start, seat.unwrap_or(0), &name) else {
-            warn!("poker: the host's hand {} does not deal on this copy", start.hand);
+            __nvf_fast_log_warn!("poker: the host's hand {} does not deal on this copy", start.hand);
             return;
         };
         s.table = table;
@@ -751,7 +751,7 @@ fn follow(
             s.dealt_at = now - 10.0;
             s.street_at = [now - 10.0; 3];
         }
-        info!("poker: hand {} at the shared table ({}): {}", start.hand, if seat.is_some() { "seated" } else { "watching" }, if live { "dealt" } else { "joined in play" });
+        __nvf_fast_log_info!("poker: hand {} at the shared table ({}): {}", start.hand, if seat.is_some() { "seated" } else { "watching" }, if live { "dealt" } else { "joined in play" });
     }
     while c.played < v.log.len() {
         let rec = v.log[c.played];
@@ -762,7 +762,7 @@ fn follow(
                 }
             }
             Err(e) => {
-                warn!("poker: the host's choice {:?} of seat {} does not play on this copy: {e}", rec.what, rec.seat);
+                __nvf_fast_log_warn!("poker: the host's choice {:?} of seat {} does not play on this copy: {e}", rec.what, rec.seat);
                 break;
             }
         }
@@ -791,7 +791,7 @@ fn apply(mut input: MessageReader<PokerInput>, mut screen: ResMut<PokerScreen>, 
             }
             PokerInput::Auto => {
                 s.auto = true;
-                info!("poker: the player's seat plays by itself");
+                __nvf_fast_log_info!("poker: the player's seat plays by itself");
             }
             PokerInput::Adjust(steps) => {
                 let before = s.raise_to;
@@ -821,13 +821,13 @@ fn apply(mut input: MessageReader<PokerInput>, mut screen: ResMut<PokerScreen>, 
                     };
                     c.asked = Some(now);
                     net.ask(Intent::Act(what));
-                    info!("poker: the player's {what:?} asked of the host");
+                    __nvf_fast_log_info!("poker: the player's {what:?} asked of the host");
                     continue;
                 }
                 match s.table.act(PLAYER, action) {
                     Ok(ev) => log_events(s, &ev, now),
                     Err(e) => {
-                        info!("poker: the player's {action:?} refused: {e}");
+                        __nvf_fast_log_info!("poker: the player's {action:?} refused: {e}");
                         s.cues.push((now, sound::INVALID));
                     }
                 }
@@ -842,7 +842,7 @@ fn step(time: AidTime, mut screen: ResMut<PokerScreen>, mut next: ResMut<NextSta
     let now = time.elapsed_secs();
     if let Some(since) = s.leaving {
         if now - since >= LEAVE_SECONDS {
-            info!("poker: closed");
+            __nvf_fast_log_info!("poker: closed");
             next.set(PlayState::Playing);
         }
         return;
@@ -861,7 +861,7 @@ fn step(time: AidTime, mut screen: ResMut<PokerScreen>, mut next: ResMut<NextSta
         }
         if s.table.street == Street::Over && c.seat.is_some() && s.player().out {
             let why = "You are out of chips".to_string();
-            info!("poker: the game is over: {why}");
+            __nvf_fast_log_info!("poker: the game is over: {why}");
             s.status = Some(why.clone());
             s.ended = Some((now, why));
         } else if s.auto && s.table.to_act == Some(PLAYER) && c.seat.is_some() && c.asked.is_none() && s.table.street != Street::Over {
@@ -887,7 +887,7 @@ fn step(time: AidTime, mut screen: ResMut<PokerScreen>, mut next: ResMut<NextSta
             None
         };
         if let Some(why) = over {
-            info!("poker: the game is over: {why}");
+            __nvf_fast_log_info!("poker: the game is over: {why}");
             s.status = Some(why.clone());
             s.ended = Some((now, why));
             return;
@@ -921,7 +921,7 @@ fn step(time: AidTime, mut screen: ResMut<PokerScreen>, mut next: ResMut<NextSta
     let action = s.table.decide(seat);
     match s.table.act(seat, action) {
         Ok(ev) => log_events(s, &ev, now),
-        Err(e) => warn!("poker: {}'s {action:?} refused: {e}", s.table.seats[seat].name),
+        Err(e) => __nvf_fast_log_warn!("poker: {}'s {action:?} refused: {e}", s.table.seats[seat].name),
     }
 }
 
@@ -949,8 +949,8 @@ fn close(mut screen: ResMut<PokerScreen>, mut sim: ResMut<SimState>, mut stats: 
     let delta = settlement(stack, s.buy_in);
     let before = caps(&mut sim);
     match settle(&mut sim, delta) {
-        Ok(()) => info!("poker: settled: left with {stack} of a {} buy-in, {delta:+} caps ({before} -> {}); {} hands, {} won", s.buy_in, caps(&mut sim), s.hands, s.won),
-        Err(e) => warn!("poker: could not settle {delta:+} caps: {e}"),
+        Ok(()) => __nvf_fast_log_info!("poker: settled: left with {stack} of a {} buy-in, {delta:+} caps ({before} -> {}); {} hands, {} won", s.buy_in, caps(&mut sim), s.hands, s.won),
+        Err(e) => __nvf_fast_log_warn!("poker: could not settle {delta:+} caps: {e}"),
     }
     stats.closed(&s, delta);
 }
@@ -960,7 +960,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<PokerStats>) {
         return;
     }
     let s = &*stats;
-    info!("poker summary: {} asked, {} opened ({} refused); {} hands dealt, {} won by the player; caps {:+}", s.asked, s.opened, s.refused, s.hands, s.won, s.settled);
+    __nvf_fast_log_info!("poker summary: {} asked, {} opened ({} refused); {} hands dealt, {} won by the player; caps {:+}", s.asked, s.opened, s.refused, s.hands, s.won, s.settled);
 }
 
 /// [design, #2403] Synthetic logical/ineffective states for detector regressions.

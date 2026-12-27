@@ -342,8 +342,8 @@ fn choose_path(mut path: ResMut<GrassPath>, device: Option<Res<RenderDevice>>, a
         _ => Err("no render device"),
     };
     match chosen {
-        Ok(()) => info!("grass: instanced ({RECORD_BYTES} bytes a plant, each model's vertices on the GPU once)"),
-        Err(why) => info!("grass: merged meshes ({why})"),
+        Ok(()) => __nvf_fast_log_info!("grass: instanced ({RECORD_BYTES} bytes a plant, each model's vertices on the GPU once)"),
+        Err(why) => __nvf_fast_log_info!("grass: merged meshes ({why})"),
     }
     path.instanced = chosen.is_ok();
 }
@@ -702,7 +702,7 @@ fn upload_instances(mut cache: ResMut<GrassCache>, mut new: ResMut<GrassBuffers>
     // The buffers of the shapes built this frame, before anything reads them.
     for (handle, buffer) in new.pending.drain(..) {
         if let Err(e) = buffers.insert(handle.id(), buffer) {
-            warn!("grass: a shape's buffer was not kept: {e}");
+            __nvf_fast_log_warn!("grass: a shape's buffer was not kept: {e}");
         }
     }
     if !cache.instanced.values().any(|g| g.pool.dirty) {
@@ -786,7 +786,7 @@ impl GrassCtx<'_> {
             self.cache.types.len() - 1
         });
         if k.is_none() {
-            warn!("grass {grass:08X}: no GRAS record");
+            __nvf_fast_log_warn!("grass {grass:08X}: no GRAS record");
         }
         self.cache.by_form.insert(grass, k);
         k
@@ -818,7 +818,7 @@ impl GrassCtx<'_> {
         let made = match made {
             Ok(m) => Some(Arc::new(m)),
             Err(e) => {
-                warn!("grass {name}: {e}");
+                __nvf_fast_log_warn!("grass {name}: {e}");
                 None
             }
         };
@@ -1329,7 +1329,7 @@ fn load_model(path: &str, models: &mut ModelCtx, sink: &mut ShapeSink) -> Result
         // stores no clamp mode].
         let image = texture.as_deref().and_then(|t| models.textures.get_clamped(t, true, &models.data, &mut models.images, models.formats.as_deref()));
         if image.is_none() {
-            warn!("{path}: grass texture {texture:?} not loaded");
+            __nvf_fast_log_warn!("{path}: grass texture {texture:?} not loaded");
         }
         let clean = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
         let colors: Vec<[f32; 4]> = if md.colors.len() == n {

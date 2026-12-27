@@ -295,7 +295,7 @@ pub fn start(credits: &mut Credits, data: Option<&GameData>, images: &mut Assets
     let (mut items, total) = parse(&src, height);
     let total = append_lines(&mut items, total, &credits.extra, height);
     let pictures = items.iter().filter(|i| matches!(i, Item::Picture { .. })).count();
-    info!("credits: rolling {} lines and {pictures} pictures ({:.0} s)", items.len() - pictures, (total + 960.0) / SPEED);
+    __nvf_fast_log_info!("credits: rolling {} lines and {pictures} pictures ({:.0} s)", items.len() - pictures, (total + 960.0) / SPEED);
     credits.items = items;
     credits.total = total;
     credits.scroll = 0.0;
@@ -348,7 +348,7 @@ fn roll(
     credits.scroll += SPEED * time.delta_secs();
     let skipped = keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::Space]) || mouse.just_pressed(MouseButton::Left);
     if skipped || credits.scroll > credits.total + screen.y {
-        info!("credits: ended ({})", if skipped { "skipped" } else { "rolled to the end" });
+        __nvf_fast_log_info!("credits: ended ({})", if skipped { "skipped" } else { "rolled to the end" });
         if let Some(r) = credits.root.take() {
             commands.entity(r).despawn();
         }
@@ -377,7 +377,7 @@ fn roll(
                 slides.sort();
                 slides.dedup();
                 crate::main_menu::shuffle(&mut slides);
-                info!("credits: {} loading screens behind them", slides.len());
+                __nvf_fast_log_info!("credits: {} loading screens behind them", slides.len());
                 credits.slides = slides;
             }
             credits.slide = 0;

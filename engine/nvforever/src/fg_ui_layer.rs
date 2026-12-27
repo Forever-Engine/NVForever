@@ -146,7 +146,7 @@ fn compose_tools(world: &World, of: &ViewTarget, ctx: &mut RenderContext, layer:
     // Holds no main texture past the frame (they go with a resize or the closed panel's camera).
     composite.groups.clear();
     if !tools.said.swap(true, Ordering::Relaxed) {
-        info!("frame generation: an open tool's panel goes over the generated frames with the UI");
+        __nvf_fast_log_info!("frame generation: an open tool's panel goes over the generated frames with the UI");
     }
 }
 

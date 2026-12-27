@@ -80,7 +80,7 @@ pub(crate) fn share_sneak(time: Res<Time>, mut coop: ResMut<Coop>, script: Optio
         let seen = g.sneak_seen(actor);
         let word = word_of(&seen);
         if coop.sneak.words.insert(id, word) != Some(word) {
-            info!("co-op: player {} is {} to the host's actors ({})", id + 1, word.word(), why(g, &seen));
+            __nvf_fast_log_info!("co-op: player {} is {} to the host's actors ({})", id + 1, word.word(), why(g, &seen));
         }
         link.send_sneak(id, view_of(&seen));
     }
@@ -112,7 +112,7 @@ pub(crate) fn follow_sneak(time: Res<Time>, mut coop: ResMut<Coop>, mut script: 
     if coop.sneak.told != Some(word) {
         coop.sneak.told = Some(word);
         let whose = if host_says { "the host's word" } else { "not heard from the host: its actors hostile to the players count" };
-        info!("detection: the player is {} ({whose}: {})", word.word(), why(g, &seen));
+        __nvf_fast_log_info!("detection: the player is {} ({whose}: {})", word.word(), why(g, &seen));
     }
 }
 

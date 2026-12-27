@@ -336,7 +336,7 @@ fn exchange(time: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut share
     let shared = &mut *shared;
     if !shared.on {
         shared.on = true;
-        info!("co-op audio: on, {}", if tables.host { "the host's timeline" } else { "following the host's timeline" });
+        __nvf_fast_log_info!("co-op audio: on, {}", if tables.host { "the host's timeline" } else { "following the host's timeline" });
     }
     shared.host = tables.host;
     if shared.host {
@@ -431,14 +431,14 @@ fn exchange(time: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut share
                     if new_epoch(&mut sent.epoch_offset, offset) {
                         shared.epoch += 1;
                     }
-                    info!("co-op audio: the host's clock is {seconds:.2} s ({:+.2} s off)", shared.offset.map_or(0.0, |o| offset - o));
+                    __nvf_fast_log_info!("co-op audio: the host's clock is {seconds:.2} s ({:+.2} s off)", shared.offset.map_or(0.0, |o| offset - o));
                     shared.offset = Some(offset);
                 }
                 shared.seed = Some(seed);
             }
             Message::Line { station, line } if !shared.host && from == 0 => {
                 if shared.lines.get(&station) != Some(&line) {
-                    debug!("co-op radio: {station:08X} from the host: {:08X} part {} from {:.1}", line.info, line.part, line.started);
+                    __nvf_fast_log_debug!("co-op radio: {station:08X} from the host: {:08X} part {} from {:.1}", line.info, line.part, line.started);
                 }
                 // The host sends the new line before its updated quiet list.
                 shared.quiet.remove(&station);
@@ -447,7 +447,7 @@ fn exchange(time: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut share
             Message::Stations(list) if !shared.host && from == 0 => {
                 let set: BTreeSet<u32> = list.into_iter().collect();
                 if shared.host_stations.as_ref() != Some(&set) {
-                    info!("co-op radio: the host's world has {} stations enabled", set.len());
+                    __nvf_fast_log_info!("co-op radio: the host's world has {} stations enabled", set.len());
                     shared.host_stations = Some(set);
                 }
             }
@@ -463,7 +463,7 @@ fn exchange(time: Res<Time<Real>>, mut tables: Option<ResMut<Tables>>, mut share
             Message::PipBoy(s) => {
                 let changed = shared.set_pipboy(from, s);
                 if changed {
-                    info!("co-op radio: {}'s Pip-Boy {}", tables.name(from), s.map_or("is off".to_string(), |s| format!("plays {s:08X}")));
+                    __nvf_fast_log_info!("co-op radio: {}'s Pip-Boy {}", tables.name(from), s.map_or("is off".to_string(), |s| format!("plays {s:08X}")));
                 }
             }
             _ => {}

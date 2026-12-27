@@ -189,7 +189,7 @@ pub(super) fn take_heard(coop: &mut Coop, p: &mut CoopProgress, now: std::time::
     for (id, item) in std::mem::take(&mut coop.progress.heard) {
         let got = if is_host { wire::decode(&item) } else { wire::from_host(id, &item) };
         let Some(got) = got else {
-            warn!("co-op: player {} sent a progress item this game cannot read", id + 1);
+            __nvf_fast_log_warn!("co-op: player {} sent a progress item this game cannot read", id + 1);
             continue;
         };
         match &got {
@@ -209,10 +209,10 @@ pub(super) fn take_heard(coop: &mut Coop, p: &mut CoopProgress, now: std::time::
         match got {
             Item::Progress(Progress::Save { stamp, .. }) if is_host => {
                 if coop.progress.forward.take(now) {
-                    info!("co-op: player {} saved: the host's autosave comes forward", id + 1);
+                    __nvf_fast_log_info!("co-op: player {} saved: the host's autosave comes forward", id + 1);
                     p.inbox.push((id, Out::Save { stamp, kind: fnv_save::SaveKind::Auto }));
                 } else {
-                    info!("co-op: player {} saved: the host autosaved a moment ago", id + 1);
+                    __nvf_fast_log_info!("co-op: player {} saved: the host autosaved a moment ago", id + 1);
                 }
             }
             Item::Progress(what) => p.inbox.extend(shared_of(what).map(|o| (id, o))),
@@ -224,7 +224,7 @@ pub(super) fn take_heard(coop: &mut Coop, p: &mut CoopProgress, now: std::time::
             }
             Item::Level(l) if !is_host => {
                 if coop.progress.host_level.is_none_or(|h| h.level != l.level) {
-                    info!("co-op: the host is level {} with {} XP", l.level, l.xp);
+                    __nvf_fast_log_info!("co-op: the host is level {} with {} XP", l.level, l.xp);
                 }
                 coop.progress.host_level = Some(l);
             }
@@ -245,7 +245,7 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
         for r in early {
             let to: Vec<u8> = coop.peers.keys().copied().filter(|id| link.supports_peer(*id, nvf_coop::net::REWARD_EARLY_FEATURE)).collect();
             let sent = link.send_reward_early(r);
-            info!("co-op: early reward for quest {:#010X}, award {} ({} XP, {} caps): sent {sent}, guests with the lane: {to:?}", r.quest, r.award, r.xp, r.caps);
+            __nvf_fast_log_info!("co-op: early reward for quest {:#010X}, award {} ({} XP, {} caps): sent {sent}, guests with the lane: {to:?}", r.quest, r.award, r.xp, r.caps);
         }
     }
     for what in out.into_iter().map(net_of) {
@@ -258,7 +258,7 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
         }
         let to = if is_host { addressee(&what) } else { None };
         if !link.send_reliable(to, what.encode()) {
-            warn!("co-op: a progress item was not sent: the stream to {} is full", to.map_or("the others".to_string(), |t| format!("player {}", t + 1)));
+            __nvf_fast_log_warn!("co-op: a progress item was not sent: the stream to {} is full", to.map_or("the others".to_string(), |t| format!("player {}", t + 1)));
         }
     }
 }
@@ -340,7 +340,7 @@ pub(super) fn progress(
                 let notices = host_quest_notices(new.and_then(|n| g.data.quests.get(&n.quest)), told.as_ref(), new);
                 // Not what the story's lines showed already (`story::untold`).
                 for n in super::story::untold(&mut coop.story.told, new.map_or(0, |n| n.quest.0), notices) {
-                    info!("co-op: the host's quest: {}", nvf_play::quest_messages::describe(&n));
+                    __nvf_fast_log_info!("co-op: the host's quest: {}", nvf_play::quest_messages::describe(&n));
                     if let Some(l) = quest_lines.as_deref_mut() {
                         l.push(n);
                     }

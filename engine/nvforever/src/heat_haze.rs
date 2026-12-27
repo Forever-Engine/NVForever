@@ -412,21 +412,21 @@ fn follow_weather(sky: Option<Res<SkyState>>, time: Res<Time<Virtual>>, mut cams
     let told = ((heat.strength * 10.0).round() as i32, heat.strength <= 0.0, heat.indoors, skipped);
     let skip = if skipped { ", pass skipped" } else { "" };
     match state.told {
-        None => info!("heat haze: on, strength {:.2}, at most {peak:.2} px{skip} ({})", heat.strength, heat.describe()),
-        Some(t) if t != told => info!("heat haze: strength {:.2}, at most {peak:.2} px{skip} ({})", heat.strength, heat.describe()),
+        None => __nvf_fast_log_info!("heat haze: on, strength {:.2}, at most {peak:.2} px{skip} ({})", heat.strength, heat.describe()),
+        Some(t) if t != told => __nvf_fast_log_info!("heat haze: strength {:.2}, at most {peak:.2} px{skip} ({})", heat.strength, heat.describe()),
         _ => {}
     }
     state.told = Some(told);
     if !state.aids_told {
         state.aids_told = true;
         if *AMPLITUDE_SCALE != 1.0 {
-            info!("debug switch NVF_PLAY_DEBUG_HEAT_HAZE: heat haze amplitude x{:.2}", *AMPLITUDE_SCALE);
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_HEAT_HAZE: heat haze amplitude x{:.2}", *AMPLITUDE_SCALE);
         }
         if *MASK_VIEW {
-            info!("debug switch NVF_PLAY_DEBUG_HEAT_HAZE_VIEW: heat haze mask times strength drawn as grey");
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_HEAT_HAZE_VIEW: heat haze mask times strength drawn as grey");
         }
         if *FORCE {
-            info!("debug switch NVF_PLAY_DEBUG_HEAT_HAZE_FORCE: heat haze strength held at 1");
+            __nvf_fast_log_info!("debug switch NVF_PLAY_DEBUG_HEAT_HAZE_FORCE: heat haze strength held at 1");
         }
     }
     let rotation = gt.compute_transform().rotation;
@@ -585,7 +585,7 @@ pub(crate) fn heat_pass(
     drop(pass);
     span.end(ctx.command_encoder());
     if !DRAWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        info!("heat haze: pass drawn ({}x{}, multisampled depth {})", size.x, size.y, if hv.multi { "yes" } else { "no" });
+        __nvf_fast_log_info!("heat haze: pass drawn ({}x{}, multisampled depth {})", size.x, size.y, if hv.multi { "yes" } else { "no" });
     }
 }
 

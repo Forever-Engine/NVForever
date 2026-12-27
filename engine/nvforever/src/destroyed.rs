@@ -65,7 +65,7 @@ fn staged_shapes(script: Option<Res<ScriptState>>, mut shapes: Query<(&mut Stage
             continue;
         }
         if s.at.is_some() {
-            info!("damage stage: {:08X} shapes of model stages {}-{} {} at model stage {stage}", s.r, s.stages.0, s.stages.1, if shown { "shown" } else { "hidden" });
+            __nvf_fast_log_info!("damage stage: {:08X} shapes of model stages {}-{} {} at model stage {stage}", s.r, s.stages.0, s.stages.1, if shown { "shown" } else { "hidden" });
         }
         *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
         s.at = Some(shown);
@@ -127,11 +127,11 @@ fn swap_models(
         }
         let base = match want.get(&r) {
             Some(m) => {
-                info!("destroyed: {r:08X} drawn with {m} (model damage stage {})", game.model_damage_stage(fnv_sim::FormId(r)));
+                __nvf_fast_log_info!("destroyed: {r:08X} drawn with {m} (model damage stage {})", game.model_damage_stage(fnv_sim::FormId(r)));
                 base_object_with_model(base, m)
             }
             None => {
-                info!("destroyed: {r:08X} drawn intact again");
+                __nvf_fast_log_info!("destroyed: {r:08X} drawn intact again");
                 base
             }
         };

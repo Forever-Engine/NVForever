@@ -138,9 +138,9 @@ pub fn aid() -> Option<BlendConfig> {
         let value = match std::env::var("NVF_PLAY_TEST_MESH_BLEND") {
             Ok(value) => value,
             Err(std::env::VarError::NotPresent) => return None,
-            Err(_) => { warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND: value is not Unicode; the settings row decides"); return None; }
+            Err(_) => { __nvf_fast_log_warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND: value is not Unicode; the settings row decides"); return None; }
         };
-        parse(&value).map_err(|e| warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND={value:?}: {e}; the settings row decides")).ok()
+        parse(&value).map_err(|e| __nvf_fast_log_warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND={value:?}: {e}; the settings row decides")).ok()
     })
 }
 
@@ -241,7 +241,7 @@ fn detail_aid() -> bool {
     static FORCED: OnceLock<bool> = OnceLock::new();
     *FORCED.get_or_init(|| match std::env::var("NVF_PLAY_TEST_MESH_BLEND_DETAIL") {
         Ok(v) if v == "colour" => true,
-        Ok(v) => { warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND_DETAIL={v:?}: expected colour"); false }
+        Ok(v) => { __nvf_fast_log_warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND_DETAIL={v:?}: expected colour"); false }
         Err(_) => false,
     })
 }
@@ -734,7 +734,7 @@ fn verify_aid() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| match std::env::var("NVF_PLAY_TEST_MESH_BLEND_VERIFY") {
         Ok(v) if v == "1" => true,
-        Ok(v) => { warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND_VERIFY={v:?}: expected 1"); false }
+        Ok(v) => { __nvf_fast_log_warn!("mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND_VERIFY={v:?}: expected 1"); false }
         Err(_) => false,
     })
 }
@@ -783,9 +783,9 @@ impl Verify {
         self.diverged += 1;
         self.lines += 1;
         if self.lines < VERIFY_LINES {
-            warn!("mesh terrain blend: verify diverged skipped-frame={} {what}", self.skipped);
+            __nvf_fast_log_warn!("mesh terrain blend: verify diverged skipped-frame={} {what}", self.skipped);
         } else if self.lines == VERIFY_LINES {
-            warn!("mesh terrain blend: verify diverged lines stopped at {VERIFY_LINES}; the count goes on");
+            __nvf_fast_log_warn!("mesh terrain blend: verify diverged lines stopped at {VERIFY_LINES}; the count goes on");
         }
     }
 }
@@ -988,7 +988,7 @@ fn follow_setting(
     // [design] Round 10a: the detail mode is resolved only when the blend turns on (no
     // detail work while off).
     let detail = detail_capability(device.as_deref(), detail_aid());
-    info!("{}", start_line(&c, detail));
+    __nvf_fast_log_info!("{}", start_line(&c, detail));
     // [design] #2149/#2661: the height atlas holds the run's landscape surface (fixed before
     // the first cell, at PostStartup; this runs in Update).
     let layout = nvf_assets::nif_surface_blend::HeightLayout::new(nvf_play::smooth_terrain::spec().subdiv());
@@ -1032,12 +1032,12 @@ fn stop(mut commands: Commands, mut state: ResMut<BlendState>, mut cache: ResMut
     cache.release(&mut commands);
     if variants.verify.on {
         let passes = variants.passes;
-        info!("{}", variants.verify.line(passes));
+        __nvf_fast_log_info!("{}", variants.verify.line(passes));
     }
     let next_rev = variants.id_rev.wrapping_add(1);
     *variants = Variants { readiness: variants.readiness.take(), id_rev: next_rev, ..default() };
     *state = BlendState { draining: Some(0), ..default() };
-    info!("mesh terrain blend: stop restored-shapes={restored} tracked-shapes={} released-cells={released} kept-producer-materials={kept}", shapes.iter().count());
+    __nvf_fast_log_info!("mesh terrain blend: stop restored-shapes={restored} tracked-shapes={} released-cells={released} kept-producer-materials={kept}", shapes.iter().count());
 }
 
 /// [design] Frames in a row with no blend or capture material, asset or component, before
@@ -1064,7 +1064,7 @@ fn close_gate(
     if *frames >= IDLE_FRAMES {
         gate.0.set_open(false);
         state.draining = None;
-        info!("mesh terrain blend: idle materials-released=true");
+        __nvf_fast_log_info!("mesh terrain blend: idle materials-released=true");
     }
 }
 
@@ -1213,7 +1213,7 @@ fn count_shape_signals(shapes: &mut ShapeQueries, variants: &mut Variants, remov
             if variants.verify.trigger_lines[i] < TRIGGER_LINES {
                 variants.verify.trigger_lines[i] += 1;
                 let (model, index, reasons) = census.as_ref().map_or(("-".to_string(), 0, 0), |c| (c.model.to_string(), c.shape, c.reasons));
-                info!("mesh terrain blend: verify shape-trigger signal={} model={model} shape={index} reasons={}", SHAPE_SIGNALS[i], reason::list(reasons));
+                __nvf_fast_log_info!("mesh terrain blend: verify shape-trigger signal={} model={model} shape={index} reasons={}", SHAPE_SIGNALS[i], reason::list(reasons));
             }
         }
     }
@@ -1369,7 +1369,7 @@ fn apply_configured_variants(p: &mut Conversion, config: Option<BlendConfig>) {
         }
         if variants.verify.since_line >= VERIFY_PERIOD {
             let passes = variants.passes;
-            info!("{}", variants.verify.line(passes));
+            __nvf_fast_log_info!("{}", variants.verify.line(passes));
         }
     }
     variants.last = Some(LastPass { config: c, published, pending: outcome.pending, census: outcome.census.clone() });
@@ -1393,13 +1393,13 @@ fn report(variants: &mut Variants, cache: &SurfaceCache, revision: u64, c: &Blen
         let published = variants.reported != Some(revision);
         let refreshed = variants.reported_census.as_ref() != Some(census) && variants.frames_since_report >= REFRESH_FRAMES;
         if published || refreshed {
-            info!("{}", ready_line(surface, revision, c, census));
+            __nvf_fast_log_info!("{}", ready_line(surface, revision, c, census));
             variants.reported = Some(revision);
             variants.reported_census = Some(census.clone());
             variants.frames_since_report = 0;
             if variants.verify.on {
                 let passes = variants.passes;
-                info!("{}", variants.verify.line(passes));
+                __nvf_fast_log_info!("{}", variants.verify.line(passes));
             }
         }
     }

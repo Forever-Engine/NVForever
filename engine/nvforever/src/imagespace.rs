@@ -404,7 +404,7 @@ fn screen_effect(mods: &mut ScreenModifiers, world: &WorldData, script: Option<&
         _ => {
             if !mods.refused.contains(&form) {
                 mods.refused.push(form);
-                warn!("image space modifier 0x{form:08X} played once is not animatable (or not found): left off the screen");
+                __nvf_fast_log_warn!("image space modifier 0x{form:08X} played once is not animatable (or not found): left off the screen");
             }
             false
         }
@@ -453,7 +453,7 @@ fn modifier_sounds(mods: &mut ScreenModifiers, world: &WorldData, forms: &[u32],
     let mut play = |mods: &mut ScreenModifiers, form: u32, intro: bool| {
         let Some(m) = mods.record(world, form) else { return };
         let Some(sound) = (if intro { m.intro_sound } else { m.outro_sound }) else { return };
-        info!("image space modifier sound: {} {} 0x{sound:08X}", m.edid, if intro { "intro" } else { "outro" });
+        __nvf_fast_log_info!("image space modifier sound: {} {} 0x{sound:08X}", m.edid, if intro { "intro" } else { "outro" });
         if let Some(s) = sounds.as_deref_mut() {
             s.write(nvf_play::sfx::PlaySound { sound: fnv_sim::FormId(sound), at: None });
         }
@@ -839,7 +839,7 @@ pub(crate) fn update_grade(
     if forms != mods.shown {
         if let Some(w) = &world {
             let names: Vec<String> = forms.iter().map(|&f| mods.record(w, f).map_or_else(|| format!("{f:#010x}"), |m| m.edid.clone())).collect();
-            info!("image space modifiers on the screen: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") });
+            __nvf_fast_log_info!("image space modifiers on the screen: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") });
         }
         mods.shown = forms.clone();
     }
@@ -876,12 +876,12 @@ pub(crate) fn update_grade(
         None => dof_text(&dof, focus, &source),
     };
     if text != mods.dof_shown {
-        info!("depth of field: {text}");
+        __nvf_fast_log_info!("depth of field: {text}");
         mods.dof_shown = text;
     }
     let (motion, text) = motion_blur(mods.dof_settings.as_ref(), effect.motion_blur, &motion_source, aim_blend);
     if text != mods.motion_shown {
-        info!("motion blur: {text}");
+        __nvf_fast_log_info!("motion blur: {text}");
         mods.motion_shown = text;
     }
     // The live Pip-Boy (the glance) keeps the world sharp [design, #5023].
@@ -982,8 +982,8 @@ pub(crate) fn update_grade(
     }, sleep_black, death_black);
     if held != mods.black_shown {
         match &held {
-            Some(t) => info!("screen black: {t}"),
-            None => info!("screen black: no longer"),
+            Some(t) => __nvf_fast_log_info!("screen black: {t}"),
+            None => __nvf_fast_log_info!("screen black: no longer"),
         }
         mods.black_shown = held.clone();
     }
@@ -1056,7 +1056,7 @@ fn tile_menu_blur(
     // reads over a busy picture [design: owner 2026-11-15, the menu overhaul].
     let pause = paused.is_some_and(|p| p.0) && !main_menu.is_some_and(|m| m.open);
     if pause != *was_paused {
-        info!("pause menu blur: {}", if pause { format!("radius {PAUSE_MENU_BLUR}") } else { "off".to_string() });
+        __nvf_fast_log_info!("pause menu blur: {}", if pause { format!("radius {PAUSE_MENU_BLUR}") } else { "off".to_string() });
         *was_paused = pause;
     }
     if pause {
@@ -1066,11 +1066,11 @@ fn tile_menu_blur(
     }
     let now = drawing.as_deref().copied().unwrap_or_default();
     if now != *last {
-        info!("tile menu blur: {}", tile_menu_blur_text(now));
+        __nvf_fast_log_info!("tile menu blur: {}", tile_menu_blur_text(now));
         // What the menu had covered: the grades hold this frame's blur without the menu's.
         let own = grades.iter().map(|g| g.blur).fold(0.0, f32::max);
         if !now.any() && own > 0.0 {
-            info!("tile menu blur: the screen's own blur {own:.1} stays");
+            __nvf_fast_log_info!("tile menu blur: the screen's own blur {own:.1} stays");
         }
         *last = now;
     }
@@ -1255,7 +1255,7 @@ pub(crate) fn blur_pass(
         .filter(|d| reads_main_depth(d.texture().usage(), d.texture().sample_count(), ids.1))
         .and_then(|d| d.attachment.depth_stencil_views().depth_only_view());
     if *depth_shown != Some(main_depth.is_some()) {
-        info!("image space blur depth: {}", if main_depth.is_some() { "the main passes' (blended shapes that write depth included)" } else { "the depth prepass's" });
+        __nvf_fast_log_info!("image space blur depth: {}", if main_depth.is_some() { "the main passes' (blended shapes that write depth included)" } else { "the depth prepass's" });
         *depth_shown = Some(main_depth.is_some());
     }
     // Under an upscaler the main passes drew at the render size, into the top left of the
@@ -1273,7 +1273,7 @@ pub(crate) fn blur_pass(
         _ => None,
     };
     if expanded.is_some() && !*expansion_shown {
-        info!("image space blur depth: the main passes', expanded to the display size");
+        __nvf_fast_log_info!("image space blur depth: the main passes', expanded to the display size");
         *expansion_shown = true;
     }
     let main_depth = match (&expanded, upscaled) {

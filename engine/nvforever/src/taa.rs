@@ -209,7 +209,7 @@ fn drop_stale<V: Component>(mut commands: Commands, stale: Query<Entity, (With<V
     for entity in &stale {
         commands.entity(entity).remove::<V>();
         histories.0.remove(&entity);
-        info!("taa: off for a view: its pass state and history dropped");
+        __nvf_fast_log_info!("taa: off for a view: its pass state and history dropped");
     }
 }
 
@@ -312,7 +312,7 @@ fn prepare(
         let mut history = |label| textures.get(&device, history_descriptor(label, extent));
         let (a, b) = (history("taa_history_a"), history("taa_history_b"));
         let state = histories.0.entry(entity).or_insert_with(|| {
-            info!("taa: on for a view: its history starts over");
+            __nvf_fast_log_info!("taa: on for a view: its history starts over");
             History::default()
         });
         let (reset, a_holds_last) = state.prepare(taa.params.z > 0.5, extent);

@@ -314,7 +314,7 @@ pub(crate) fn sync(
                 Some(&(root, e)) if !want || e != cell_e => {
                     commands.entity(root).try_despawn();
                     st.drawn.remove(&id);
-                    info!("reference 0x{id:08X} no longer drawn by scripts (disabled or moved cell)");
+                    __nvf_fast_log_info!("reference 0x{id:08X} no longer drawn by scripts (disabled or moved cell)");
                 }
                 Some(_) => {}
                 None if want => {
@@ -362,7 +362,7 @@ pub(crate) fn sync(
                             // streaming draws one enabled from the start (issue #2339).
                             let posed = stored_pose(&play, d, &model, || clutter_pose::body_nodes(&models.data, &d.path));
                             if let Some(p) = posed.as_ref().filter(|_| st.posed_told.insert(id)) {
-                                info!("clutter pose: 0x{id:08X} {} drawn in its stored pose, enabled at run time ({} bodies)", d.path, p.bodies);
+                                __nvf_fast_log_info!("clutter pose: 0x{id:08X} {} drawn in its stored pose, enabled at run time ({} bodies)", d.path, p.bodies);
                             }
                             // Shapes below a billboard node under an entity for it that
                             // turns to the camera, as render streaming draws them (#2549).
@@ -384,12 +384,12 @@ pub(crate) fn sync(
                                 }
                             }
                             if skins_posed > 0 {
-                                info!("clutter pose: 0x{id:08X} {}: {skins_posed} skinned shape(s) drawn from the posed bones", d.path);
+                                __nvf_fast_log_info!("clutter pose: 0x{id:08X} {}: {skins_posed} skinned shape(s) drawn from the posed bones", d.path);
                             }
                             model.shapes.len()
                         }
                     };
-                    info!("reference 0x{id:08X} drawn (enabled at run time): {}, {shapes} shapes, in {cell:?}", d.path);
+                    __nvf_fast_log_info!("reference 0x{id:08X} drawn (enabled at run time): {}, {shapes} shapes, in {cell:?}", d.path);
                     st.drawn.insert(id, (root, cell_e));
                 }
                 None => {}

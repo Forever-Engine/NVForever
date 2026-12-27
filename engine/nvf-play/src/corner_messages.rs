@@ -265,11 +265,11 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
     };
     if rt.game.hud.take_corner_clear() {
         let dropped = corner.clear();
-        info!("corner messages: cleared {dropped} message(s) (ClearMessageQueue)");
+        __nvf_fast_log_info!("corner messages: cleared {dropped} message(s) (ClearMessageQueue)");
     }
     for note in rt.game.take_note_notices() {
         let text = rt.game.note_notice_text(note);
-        info!("note notice: {text}");
+        __nvf_fast_log_info!("note notice: {text}");
         corner.push(Note::from(text));
     }
     // ShowOff's and ITR's corner-message handlers (#9041): they run now, in the frame the
@@ -366,7 +366,7 @@ fn draw(
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
         if rt.game.hud.take_corner_clear() {
             let dropped = corner.clear();
-            info!("corner messages: cleared {dropped} message(s) (ClearMessageQueue)");
+            __nvf_fast_log_info!("corner messages: cleared {dropped} message(s) (ClearMessageQueue)");
         }
     }
     let mut despawned = false;
@@ -419,7 +419,7 @@ fn draw(
             let bc = bc_supported(formats.as_deref());
             let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
             if stepped || rebuilt {
-                info!(
+                __nvf_fast_log_info!(
                     "corner message: \"{}\" for {} s, icon {} ({} waiting){}",
                     note.text.replace('\n', " / "),
                     seconds(note),

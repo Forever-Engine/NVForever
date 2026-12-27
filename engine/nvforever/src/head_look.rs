@@ -243,12 +243,12 @@ pub struct HeadLookPlugin {
 impl Plugin for HeadLookPlugin {
     fn build(&self, app: &mut App) {
         if self.enabled {
-            info!(
+            __nvf_fast_log_info!(
                 "head tracking: on{} (switch off with --no-head-tracking)",
                 if self.camera_is_player { ", the camera stands in for the player (--head-track-camera)" } else { "" }
             );
         } else {
-            info!("head tracking: off (--no-head-tracking)");
+            __nvf_fast_log_info!("head tracking: off (--no-head-tracking)");
         }
         // After the frame's animation has posed the skeletons (and, with --play, after the
         // player's body gave this frame's eye); transforms are propagated in PostUpdate.
@@ -463,14 +463,14 @@ fn attach(
         if stats.described.insert(format!("{key}|{}", made.is_ok())) {
             let name = |i: &usize| rig.skel.names[*i].clone().unwrap_or_default();
             match &made {
-                Ok((h, note)) => info!(
+                Ok((h, note)) => __nvf_fast_log_info!(
                     "head tracking: {key}: turns {:?} (shares {:?}) against {}, up to {:.0}° to either side ({note})",
                     h.chain.iter().map(name).collect::<Vec<_>>(),
                     h.shares,
                     h.spine.last().map_or("the root".to_string(), name),
                     h.yaw_limit.to_degrees()
                 ),
-                Err(why) => debug!("head tracking: {key}: no head tracking: {why}"),
+                Err(why) => __nvf_fast_log_debug!("head tracking: {key}: no head tracking: {why}"),
             }
         }
         let npc = world.as_ref().is_some_and(|w| matches!(w.actors.sigs.get(&FormId(rig.base)), Some(b"NPC_") | Some(b"LVLN")));
@@ -630,7 +630,7 @@ pub(crate) fn track(
             *(if keeps { &mut stats.clip_took } else { &mut stats.clip_gave }) += 1;
             if look.clip_told < CLIP_LINES {
                 look.clip_told += 1;
-                info!(
+                __nvf_fast_log_info!(
                     "head tracking: {}: its clip {} (HeadTrack {})",
                     name.map_or("an actor", |n| n.as_str()),
                     if keeps { "keeps the head" } else { "gives the head back" },
@@ -741,7 +741,7 @@ pub(crate) fn track(
                 let narrowed = leaning_yaw_limit(h.yaw_limit, lean);
                 if narrowed < h.yaw_limit.abs() - 1e-3 && lean.abs() >= look.lean_noted + 10f32.to_radians() {
                     look.lean_noted = lean.abs();
-                    info!(
+                    __nvf_fast_log_info!(
                         "head tracking: {:08X} leans {:.0}° from upright: its head turns at most {:.0}° to the side (of {:.0}°)",
                         rig.reference,
                         lean.abs().to_degrees(),
@@ -759,7 +759,7 @@ pub(crate) fn track(
         let target = chosen.map(|c| c.0);
         if target != look.target {
             if let Some((at, s)) = &chosen {
-                debug!(
+                __nvf_fast_log_debug!(
                     "head tracking: {} looks at {} ({:.0} units away, {:.0}° to its right, {:.0}° up)",
                     name.map_or("an actor", |n| n.as_str()),
                     describe(*at),
@@ -822,7 +822,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<HeadLookStats>, settings:
     if exit.read().next().is_none() || (!settings.enabled && stats.actors == 0) {
         return;
     }
-    info!(
+    __nvf_fast_log_info!(
         "head tracking summary: {} of {} actors with a head to turn looked at something ({} at the player, {} at another actor, {} at a target forced on them), up to {} at once, {} at the end; largest turn on top of the animation {:.0}°; {:.1} us per frame on average",
         stats.looked.len(),
         stats.rigged,
@@ -834,7 +834,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<HeadLookStats>, settings:
         stats.largest.to_degrees(),
         stats.total.as_secs_f64() * 1e6 / f64::from(stats.frames.max(1))
     );
-    info!("head tracking and clips: a clip took a head {} times and gave one back {} times, up to {} heads at once", stats.clip_took, stats.clip_gave, stats.clip_peak);
+    __nvf_fast_log_info!("head tracking and clips: a clip took a head {} times and gave one back {} times, up to {} heads at once", stats.clip_took, stats.clip_gave, stats.clip_peak);
     let name = |r: u32| actors.iter().find(|a| a.0.reference == r).and_then(|a| a.2).map(|n| n.as_str().to_string());
     let mut looking: Vec<_> = actors.iter().filter_map(|(rig, g, n, look)| look.target().map(|t| (rig.reference, g, n, look, t))).collect();
     looking.sort_by_key(|l| l.0);
@@ -844,7 +844,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<HeadLookStats>, settings:
             LookAt::Actor(a) => name(a).unwrap_or_else(|| describe(t)),
             _ => describe(t),
         };
-        info!(
+        __nvf_fast_log_info!(
             "head tracking at the end: {} at {:.0},{:.0},{:.0} looks at {whom}, {:.0} units away: head {:.0}° to its right and {:.0}° up, {:.0}° and {:.0}° of that on top of its animation",
             n.map_or_else(|| format!("actor {r:08X}"), |n| n.as_str().to_string()),
             at[0],

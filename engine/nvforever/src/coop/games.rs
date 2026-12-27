@@ -83,7 +83,7 @@ pub(super) fn sync_lobby_settings(mut coop: ResMut<Coop>, lobby: Option<ResMut<L
         nvf_coop::prefs::set_username(&lobby.own_choice("username"));
         let name = nvf_coop::prefs::username();
         if coop.name != name {
-            info!("co-op: username {name}");
+            __nvf_fast_log_info!("co-op: username {name}");
             coop.name = name;
         }
     }

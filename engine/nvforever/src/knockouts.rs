@@ -194,7 +194,7 @@ fn show_knockouts(
                 if let Some(b) = body.as_mut() {
                     b.velocity = v;
                 }
-                info!("knockout: {:08X} thrown at ({:.0}, {:.0}, {:.0}) units/s", r.0, v[0], v[1], v[2]);
+                __nvf_fast_log_info!("knockout: {:08X} thrown at ({:.0}, {:.0}, {:.0}) units/s", r.0, v[0], v[1], v[2]);
             }
             let falls = body.is_some() && phys.as_deref().is_some_and(|p| p.ready_at(nvf_play::space::to_game(gt.translation())));
             let clip = lo.filter(|lo| !falls && !lo.set.death.is_empty()).map(|lo| lo.set.death[(r.0 as usize) % lo.set.death.len()].clone());
@@ -202,7 +202,7 @@ fn show_knockouts(
             if clip.is_none() && !falls {
                 t.rotate_local_x(-std::f32::consts::FRAC_PI_2);
             }
-            info!("knockout: {:08X} falls ({})", r.0, if falls { "ragdoll" } else if clip.is_some() { "death pose" } else { "laid down" });
+            __nvf_fast_log_info!("knockout: {:08X} falls ({})", r.0, if falls { "ragdoll" } else if clip.is_some() { "death pose" } else { "laid down" });
             shows.fell += 1;
             shows.ragdolls += usize::from(falls);
             let mut ec = commands.entity(e);
@@ -230,7 +230,7 @@ fn show_knockouts(
                 if clip.is_none() && !falls {
                     t.rotate_local_x(-std::f32::consts::FRAC_PI_2);
                 }
-                info!("knockout: {:08X} killed while getting up: falls ({})", r.0, if falls { "ragdoll" } else if clip.is_some() { "death pose" } else { "laid down" });
+                __nvf_fast_log_info!("knockout: {:08X} killed while getting up: falls ({})", r.0, if falls { "ragdoll" } else if clip.is_some() { "death pose" } else { "laid down" });
                 ec.insert(Dying { clip, t: 0.0 });
                 if let Some(mut c) = body {
                     c.laid_out = !falls;
@@ -280,14 +280,14 @@ fn show_knockouts(
                     // Its root stays until the clip is on the bones: they still lie.
                     (Some(clip), Some(lay)) => {
                         let length = clip.clip.length();
-                        info!("knockout: {:08X} gets up face {} ({:.1} s clip)", r.0, if side == 0 { "up" } else { "down" }, length);
+                        __nvf_fast_log_info!("knockout: {:08X} gets up face {} ({:.1} s clip)", r.0, if side == 0 { "up" } else { "down" }, length);
                         shows.clips += 1;
                         commands.entity(e).insert(Dying { clip: Some(clip.clone()), t: 0.0 });
                         ko.phase = Phase::Align { lay, clip, until: now + length };
                     }
                     _ => {
                         *t = ko.stood;
-                        info!("knockout: {:08X} stands up (no get-up clip)", r.0);
+                        __nvf_fast_log_info!("knockout: {:08X} stands up (no get-up clip)", r.0);
                         rt.game.finish_getting_up(id);
                         commands.entity(e).remove::<(Dying, KnockedOut)>();
                     }
@@ -307,7 +307,7 @@ fn show_knockouts(
                     // How far anything moved it along the ground during the clip (0: it
                     // stayed put); its transform is in game space (z up).
                     let moved = (t.translation - at).truncate().length();
-                    info!("knockout: {:08X} is up: it may move again (moved {:.1} units while getting up)", r.0, moved);
+                    __nvf_fast_log_info!("knockout: {:08X} is up: it may move again (moved {:.1} units while getting up)", r.0, moved);
                     rt.game.finish_getting_up(id);
                     commands.entity(e).remove::<(Dying, KnockedOut)>();
                 }
@@ -382,7 +382,7 @@ fn lay_over(
         if let Some((there, angle, moved)) = laid {
             t = there;
             let id = fnv_sim::FormId(r.0);
-            info!("knockout: {:08X} laid over its ragdoll: turned {:.0}°, moved {:.0} units", r.0, angle.to_degrees(), moved);
+            __nvf_fast_log_info!("knockout: {:08X} laid over its ragdoll: turned {:.0}°, moved {:.0} units", r.0, angle.to_degrees(), moved);
             // The body may lie higher or lower than where it stood when it fell: pushed
             // or thrown along a slope, or fallen to another level (#5331: Calvert
             // Mansion's last wave is knocked out above the hole in the ceiling for 3
@@ -399,15 +399,15 @@ fn lay_over(
                 Some((under, stands)) => {
                     elsewhere = got_up_elsewhere(under.drawn, stood);
                     if elsewhere {
-                        info!("knockout: {:08X} fell {:.0} units while it lay: it gets up at z {:.0}, not {:.0}", r.0, stood - under.drawn, under.drawn, stood);
+                        __nvf_fast_log_info!("knockout: {:08X} fell {:.0} units while it lay: it gets up at z {:.0}, not {:.0}", r.0, stood - under.drawn, under.drawn, stood);
                     } else {
-                        info!("knockout: {:08X} gets up on the ground it lies on, z {:.0} (stood at z {:.0}, pelvis at z {:.0}, its feet come to z {:.0})", r.0, under.drawn, stood, lying[2], stands.drawn);
+                        __nvf_fast_log_info!("knockout: {:08X} gets up on the ground it lies on, z {:.0} (stood at z {:.0}, pelvis at z {:.0}, its feet come to z {:.0})", r.0, under.drawn, stood, lying[2], stands.drawn);
                     }
                     lift = under.drawn - stands.drawn;
                     t.translation.z = under.drawn;
                     feet[2] = stands.feet;
                 }
-                None => info!("knockout: {:08X} gets up at the height it stood at, z {:.0} (pelvis at z {:.0}, no ground found under it)", r.0, stood, lying[2]),
+                None => __nvf_fast_log_info!("knockout: {:08X} gets up at the height it stood at, z {:.0} (pelvis at z {:.0}, no ground found under it)", r.0, stood, lying[2]),
             }
             // A resident is drawn where its walker is, or its physics character
             // when it has one: the walker comes along, and the character is made
@@ -420,7 +420,7 @@ fn lay_over(
                 // On another level the way it was on is gone: it takes up its
                 // package afresh from where it stands (#7421).
                 if elsewhere && script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| res.got_up_elsewhere(&mut rt.game, id, feet, crate::nav::tr_heading(&t))) {
-                    info!("knockout: {:08X} takes up its package afresh where it gets up", r.0);
+                    __nvf_fast_log_info!("knockout: {:08X} takes up its package afresh where it gets up", r.0);
                 }
             }
             if let Some(p) = phys.as_deref_mut() {
@@ -487,7 +487,7 @@ fn report(mut exit: MessageReader<AppExit>, shows: Res<KnockoutShows>) {
     if exit.read().last().is_none() || shows.fell == 0 {
         return;
     }
-    info!("knockouts shown: {} fell ({} as ragdolls), {} got up ({} with a get-up clip)", shows.fell, shows.ragdolls, shows.got_up, shows.clips);
+    __nvf_fast_log_info!("knockouts shown: {} fell ({} as ragdolls), {} got up ({} with a get-up clip)", shows.fell, shows.ragdolls, shows.got_up, shows.clips);
 }
 
 #[cfg(test)]

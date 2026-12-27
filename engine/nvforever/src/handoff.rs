@@ -588,7 +588,7 @@ fn placement(window: &Window, entity: Entity) -> Placement {
             let (outer, screen) = winit_place(w);
             let p = Placement::of(window.mode, outer, size, w.is_maximized(), screen);
             if let Some(old) = p.old {
-                info!("load: the old window: {}{}", old.describe(), screen.map_or(String::new(), |d| format!(", its display's scale {:.0} %", d.scale * 100.0)));
+                __nvf_fast_log_info!("load: the old window: {}{}", old.describe(), screen.map_or(String::new(), |d| format!(", its display's scale {:.0} %", d.scale * 100.0)));
             }
             p
         }
@@ -615,10 +615,10 @@ fn winit_place(w: &winit::window::Window) -> (Option<(IVec2, UVec2)>, Option<Dis
 fn tell_player(why: &str) {
     // Unattended: a test aid drives this run (as nvf_play's test_aid::Unattended).
     if std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run)) {
-        info!("load: message box not shown (unattended run): the save could not be loaded: {why}");
+        __nvf_fast_log_info!("load: message box not shown (unattended run): the save could not be loaded: {why}");
         return;
     }
-    info!("load: message box: the save could not be loaded: {why}");
+    __nvf_fast_log_info!("load: message box: the save could not be loaded: {why}");
     // rfd is a Windows-only dependency; elsewhere the log line carries the reason.
     #[cfg(windows)]
     {
@@ -667,7 +667,7 @@ pub fn leave(
     if let Some(r) = request {
         match h {
             Leaving::No => *h = Leaving::Asked(r),
-            _ => info!("load: already going; {} ignored", r.map_or("the main menu".to_string(), |r| r.path.display().to_string())),
+            _ => __nvf_fast_log_info!("load: already going; {} ignored", r.map_or("the main menu".to_string(), |r| r.path.display().to_string())),
         }
     }
     match std::mem::take(h) {
@@ -689,7 +689,7 @@ pub fn leave(
         // stood there until its time ran out (the co-op pilot sweep, 2026-12-01 [observed]).
         #[cfg(not(target_os = "android"))]
         Leaving::Covered(None, _) if crate::command_line().iter().any(|a| a == "--pilot-follow") => {
-            info!("load: a co-op follower going to the main menu: the run ends");
+            __nvf_fast_log_info!("load: a co-op follower going to the main menu: the run ends");
             *h = Leaving::HandedOver(None);
             exit.write(AppExit::Success);
         }
@@ -698,13 +698,13 @@ pub fn leave(
         // started a second game that ran on for the full time.
         #[cfg(not(target_os = "android"))]
         Leaving::Covered(r, _) if run_budget(&crate::command_line(), run_time.as_deref().map_or(0.0, |t| t.0), r.is_none()) == Budget::Over => {
-            info!("load: the run's time (--run-seconds) is up: the run ends instead of handing over to a new run");
+            __nvf_fast_log_info!("load: the run's time (--run-seconds) is up: the run ends instead of handing over to a new run");
             *h = Leaving::HandedOver(None);
             exit.write(AppExit::Success);
         }
         Leaving::Covered(r, _) => {
             if window.single().is_ok_and(|(_, w)| matches!(w.mode, WindowMode::Fullscreen(..))) {
-                warn!("load: exclusive full screen did not step down before handoff; starting the new run anyway");
+                __nvf_fast_log_warn!("load: exclusive full screen did not step down before handoff; starting the new run anyway");
             }
             let file = ready_file();
             let _ = std::fs::remove_file(&file);
@@ -721,7 +721,7 @@ pub fn leave(
                 args.extend(crate::quality_governor::carry_args(governor.as_deref()));
                 match crate::android::restart(&args) {
                     Ok(()) => { *h = Leaving::HandedOver(None); }
-                    Err(error) => { warn!("load: {error}; staying"); uncover.write(Uncover); }
+                    Err(error) => { __nvf_fast_log_warn!("load: {error}; staying"); uncover.write(Uncover); }
                 }
             }
             #[cfg(not(target_os = "android"))]
@@ -739,7 +739,7 @@ pub fn leave(
                         let mut cmd = std::process::Command::new(&exe);
                         cmd.args(&args);
                         // The whole line, so a report shows what the new run was given (#1903).
-                        info!("load: the new run's command line: {} {}", exe.display(), args.join(" "));
+                        __nvf_fast_log_info!("load: the new run's command line: {} {}", exe.display(), args.join(" "));
                         remove_driving_aids(&mut cmd, std::env::vars_os().map(|(key, _)| key));
                         not_the_launchers_pipe(&mut cmd, std::env::var_os(fnv_install::LAUNCHER_STDERR_ENV).is_some());
                         cmd.spawn().map_err(|e| format!("could not start {}: {e}", exe.display()))
@@ -748,13 +748,13 @@ pub fn leave(
             #[cfg(not(target_os = "android"))]
             match started {
                 Ok(child) => {
-                    info!("load: handing over to a new run with {}", r.as_ref().map_or("--menu".to_string(), |r| format!("--load {}", r.path.display())));
+                    __nvf_fast_log_info!("load: handing over to a new run with {}", r.as_ref().map_or("--menu".to_string(), |r| format!("--load {}", r.path.display())));
                     let settings = winit.clone();
                     *winit = WinitSettings { focused_mode: UpdateMode::reactive_low_power(WAIT_TICK), unfocused_mode: UpdateMode::reactive_low_power(WAIT_TICK) };
                     *h = Leaving::Waiting(Successor { child, file, started: Instant::now(), settings, handed_over: false });
                 }
                 Err(e) => {
-                    warn!("load: {e}; staying");
+                    __nvf_fast_log_warn!("load: {e}; staying");
                     uncover.write(Uncover);
                 }
             }
@@ -766,7 +766,7 @@ pub fn leave(
             // device then opens cannot be waited for: the old run holding its own meanwhile
             // is what ran a 4 GB card out of GPU memory.
             if gpu_file(&s.file).exists() && matches!(s.child.try_wait(), Ok(None)) {
-                info!("load: the new run is about to open its GPU device after {:.2} s; ending this one", s.started.elapsed().as_secs_f64());
+                __nvf_fast_log_info!("load: the new run is about to open its GPU device after {:.2} s; ending this one", s.started.elapsed().as_secs_f64());
                 let file = s.file.clone();
                 s.handed_over = true;
                 exit.write(AppExit::Success);
@@ -774,7 +774,7 @@ pub fn leave(
                 return;
             }
             if s.file.exists() {
-                info!("load: the new run is up after {:.2} s; ending this one", s.started.elapsed().as_secs_f64());
+                __nvf_fast_log_info!("load: the new run is up after {:.2} s; ending this one", s.started.elapsed().as_secs_f64());
                 let file = s.file.clone();
                 s.handed_over = true;
                 exit.write(AppExit::Success);
@@ -786,7 +786,7 @@ pub fn leave(
                     let waited = s.started.elapsed().as_secs_f64();
                     if let Some(why) = give_up(waited, started_marker(&s.file).exists()) {
                         // The new run plays on with its own window: one game is left (#1903).
-                        warn!("load: the new run (process {}) is running but {why} after {waited:.0} s; ending this one so one game runs", s.child.id());
+                        __nvf_fast_log_warn!("load: the new run (process {}) is running but {why} after {waited:.0} s; ending this one so one game runs", s.child.id());
                         let file = s.file.clone();
                         s.handed_over = true;
                         exit.write(AppExit::Success);
@@ -805,7 +805,7 @@ pub fn leave(
                 },
                 Err(e) => format!("cannot tell whether the new run is still going ({e})"),
             };
-            warn!("load: {ended}; staying");
+            __nvf_fast_log_warn!("load: {ended}; staying");
             *winit = s.settings.clone();
             uncover.write(Uncover);
         }
@@ -881,7 +881,7 @@ pub fn tell_load_failed(mut commands: Commands, failed: Option<Res<LoadFailed>>,
     tell_player(&failed.0);
     #[cfg(target_os = "android")]
     if crate::android::activity_string("loadRefused", Some(&failed.0)).is_err() {
-        warn!("load: the Android load refusal view could not be opened");
+        __nvf_fast_log_warn!("load: the Android load refusal view could not be opened");
     }
     commands.remove_resource::<LoadFailed>();
 }
@@ -999,7 +999,7 @@ impl OldRun {
             None => open_process(pid).ok()?,
         };
         OLD_RUN_GONE.store(false, Ordering::Relaxed);
-        info!("handoff: the world waits for the old run (process {pid}) to end");
+        __nvf_fast_log_info!("handoff: the world waits for the old run (process {pid}) to end");
         Some(OldRun { handle, pid, opened: Instant::now(), told: None })
     }
 }
@@ -1174,8 +1174,8 @@ impl Plugin for BeforeGpuLogPlugin {
 /// Log what [`before_gpu`] came to (once: it is taken).
 pub fn log_before_gpu() {
     match BEFORE_GPU.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        Some((true, n)) => info!("handoff: {n}"),
-        Some((false, n)) => warn!("handoff: {n}"),
+        Some((true, n)) => __nvf_fast_log_info!("handoff: {n}"),
+        Some((false, n)) => __nvf_fast_log_warn!("handoff: {n}"),
         None => {}
     }
 }
@@ -1211,8 +1211,8 @@ pub fn watch_old_run(mut commands: Commands, old: Option<ResMut<OldRun>>, hidden
         old.told = Some(now);
     }
     match old_run_done(process_ended(old.handle), old.told, now) {
-        Some(true) => info!("handoff: the old run has ended after {:.2} s; the world loads", old.opened.elapsed().as_secs_f64()),
-        Some(false) => warn!("handoff: the old run (process {}) is still going {OLD_RUN_WAIT_SECS} s after it was told; the world loads anyway", old.pid),
+        Some(true) => __nvf_fast_log_info!("handoff: the old run has ended after {:.2} s; the world loads", old.opened.elapsed().as_secs_f64()),
+        Some(false) => __nvf_fast_log_warn!("handoff: the old run (process {}) is still going {OLD_RUN_WAIT_SECS} s after it was told; the world loads anyway", old.pid),
         None => return,
     }
     commands.remove_resource::<OldRun>();
@@ -1279,7 +1279,7 @@ pub fn lower_cover(windows: Query<(&Window, &bevy::window::RawHandleWrapper), Wi
         }
         if !*raised {
             *raised = true;
-            info!("handoff: another window was under the cover over this one's place; this one raised");
+            __nvf_fast_log_info!("handoff: another window was under the cover over this one's place; this one raised");
         }
     }
     if (drawn && in_front) || waited >= COVER_MAX_SECS {
@@ -1291,7 +1291,7 @@ pub fn lower_cover(windows: Query<(&Window, &bevy::window::RawHandleWrapper), Wi
         } else {
             ""
         };
-        info!("handoff: the cover goes after {frames} frames under it ({waited:.2} s){why}");
+        __nvf_fast_log_info!("handoff: the cover goes after {frames} frames under it ({waited:.2} s){why}");
     }
 }
 
@@ -1305,9 +1305,9 @@ pub fn hold_restore(hidden: Option<Res<Hidden>>, script: Option<ResMut<nvf_play:
     if *seen && !*stalled && hidden.as_deref().is_none_or(|h| h.released) {
         *stalled = true;
         if let Some(secs) = std::env::var(HOLD_AID).ok().and_then(|v| v.parse::<f64>().ok()) {
-            info!("test aid {HOLD_AID}: the old run has ended; this run's main thread stops {secs} s");
+            __nvf_fast_log_info!("test aid {HOLD_AID}: the old run has ended; this run's main thread stops {secs} s");
             std::thread::sleep(std::time::Duration::from_secs_f64(secs));
-            info!("test aid {HOLD_AID}: this run goes on");
+            __nvf_fast_log_info!("test aid {HOLD_AID}: this run goes on");
         }
     }
     let held = hidden.is_some_and(|h| !h.released);
@@ -1339,7 +1339,7 @@ pub fn reveal(
             let _ = std::fs::remove_file(started_marker(&h.file));
             let _ = std::fs::remove_file(gpu_file(&h.file));
             let gone = !h.file.exists();
-            info!("handoff: {} after {:.2} s; the save goes back now", if gone { "the old run has ended" } else { "no word from the old run" }, t.elapsed().as_secs_f64());
+            __nvf_fast_log_info!("handoff: {} after {:.2} s; the save goes back now", if gone { "the old run has ended" } else { "no word from the old run" }, t.elapsed().as_secs_f64());
         }
     }
     let Ok((entity, mut window)) = windows.single_mut() else { return };
@@ -1363,11 +1363,11 @@ pub fn reveal(
             let on_place = if late { Some(placed) } else { place_wait(placed, &mut since, now) };
             h.place_since = since;
             let Some(on_place) = on_place else { return };
-            info!("handoff: window shown after {:.2} s{}", h.started.elapsed().as_secs_f64(), if late { ", before its screen was up" } else { "" });
+            __nvf_fast_log_info!("handoff: window shown after {:.2} s{}", h.started.elapsed().as_secs_f64(), if late { ", before its screen was up" } else { "" });
             match old {
                 None => {}
-                Some(old) if on_place => info!("handoff: the window is as the old one was ({})", old.describe()),
-                Some(old) => warn!(
+                Some(old) if on_place => __nvf_fast_log_info!("handoff: the window is as the old one was ({})", old.describe()),
+                Some(old) => __nvf_fast_log_warn!(
                     "handoff: the window is not as the old one was ({}){}: {} on the display at {}",
                     old.describe(),
                     if late { "" } else { " after waiting for it" },
@@ -1395,9 +1395,9 @@ pub fn reveal(
                 // no file is left in the temp folder.
                 let _ = std::fs::remove_file(&h.file);
                 let _ = std::fs::remove_file(gpu_file(&h.file));
-                info!("handoff: the old run had already ended; not telling it");
+                __nvf_fast_log_info!("handoff: the old run had already ended; not telling it");
             } else if let Err(e) = std::fs::write(&h.file, b"") {
-                warn!("handoff: cannot tell the old run ({}: {e}); it ends when its own window closes", h.file.display());
+                __nvf_fast_log_warn!("handoff: cannot tell the old run ({}: {e}); it ends when its own window closes", h.file.display());
             }
             h.told = true;
             h.told_at = Some(Instant::now());
@@ -1412,7 +1412,7 @@ pub fn reveal(
             let menu = main_menu.is_some_and(|m| m.open);
             let world_in = streamer.settled && phys.is_none_or(|p| p.loading_done()) && !restoring.busy() && !loading.starting();
             if menu || world_in {
-                info!("test aid {EXIT_AID}: the new run took over and its {} is in; ending it", if menu { "main menu" } else { "world" });
+                __nvf_fast_log_info!("test aid {EXIT_AID}: the new run took over and its {} is in; ending it", if menu { "main menu" } else { "world" });
                 commands.remove_resource::<Hidden>();
                 exit.write(AppExit::Success);
             }

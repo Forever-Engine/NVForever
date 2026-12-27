@@ -839,7 +839,7 @@ fn drain_anim_ik_ops(
         match op {
             Phase3eEngineOp::SpawnSkinnedRig { owner, token, spec } => {
                 let Some(b2a) = p2a.as_deref() else {
-                    warn!("codemod[anim-ik]: Phase2aBridge missing for {}", spec.asset_path);
+                    __nvf_fast_log_warn!("codemod[anim-ik]: Phase2aBridge missing for {}", spec.asset_path);
                     bridge.report_finished_handle(owner, token);
                     continue;
                 };
@@ -908,7 +908,7 @@ fn drain_anim_ik_ops(
                         }
                     }
                     Err(e) => {
-                        warn!(
+                        __nvf_fast_log_warn!(
                             "codemod[anim-ik]: failed to load skinned glTF {} for mod {}: {e}",
                             spec.asset_path, owner.mod_id
                         );

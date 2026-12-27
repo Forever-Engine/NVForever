@@ -427,7 +427,7 @@ impl RouletteHost {
                     let max = w.max;
                     let within = bets.iter().all(|&(_, a)| a <= max);
                     if w.phase == Phase::Betting && !within {
-                        info!("roulette: player {from}'s bets over the wheel's limits {} to {} dropped", w.min, w.max);
+                        __nvf_fast_log_info!("roulette: player {from}'s bets over the wheel's limits {} to {} dropped", w.min, w.max);
                     }
                     if w.phase == Phase::Betting && within {
                         if let Some(s) = w.seat(from) {
@@ -641,7 +641,7 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
                 None => {
                     if let Intent::Arrive { min, max, .. } = intent {
                         if net.host.host_limits(table, min, max) {
-                            info!("roulette: host limits at wheel {table:08X}: {min} to {max}");
+                            __nvf_fast_log_info!("roulette: host limits at wheel {table:08X}: {min} to {max}");
                         }
                     }
                 }
@@ -659,7 +659,7 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
     for (table, view) in net.host.tells() {
         match Tell::State(view.clone()).encode() {
             Some(blob) => tables.send(table, game::ROULETTE, blob),
-            None => warn!("co-op tables: the wheel {table:08X} is too big to tell"),
+            None => __nvf_fast_log_warn!("co-op tables: the wheel {table:08X} is too big to tell"),
         }
         net.hear(table, Tell::State(view), me);
     }

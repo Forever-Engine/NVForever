@@ -161,11 +161,11 @@ impl MenuFiles<'_, '_> {
         self.write(game);
         game.ui_tree.update();
         for (file, messages) in &report.warnings {
-            warn!("ui: {file}: {}", messages.join("; "));
+            __nvf_fast_log_warn!("ui: {file}: {}", messages.join("; "));
         }
-        info!("ui: {} menus loaded ({} tiles), {} warnings", report.menus, report.tiles, report.warning_count());
+        __nvf_fast_log_info!("ui: {} menus loaded ({} tiles), {} warnings", report.menus, report.tiles, report.warning_count());
         // T10 (menu-xml.md §2.4): names with no GMST record read NVForever's own labels.
-        info!("ui: game strings: {} read, {} without text", report.game_strings, report.game_strings_unresolved);
+        __nvf_fast_log_info!("ui: game strings: {} read, {} without text", report.game_strings, report.game_strings_unresolved);
     }
 
     /// The pointer's place in the window, logical pixels; none while it is outside.
@@ -192,10 +192,10 @@ impl MenuFiles<'_, '_> {
         write_has_controller(&mut game.ui_tree, !self.pads.is_empty());
         modern_minimap::mark_window(&mut game.ui_tree);
         for line in report.changes {
-            info!("ui: {line}");
+            __nvf_fast_log_info!("ui: {line}");
         }
         for line in report.warnings {
-            warn!("ui: {line}");
+            __nvf_fast_log_warn!("ui: {line}");
         }
     }
 }
@@ -748,7 +748,7 @@ impl MenusWritten {
         if let menus::Tiled::No(reason) = status {
             let line = format!("{menu} drawn by hand: {reason}");
             if self.fallbacks.insert(line.clone()) {
-                warn!("{line}");
+                __nvf_fast_log_warn!("{line}");
             }
         }
     }
@@ -846,10 +846,10 @@ impl MenuTiles<'_, '_> {
                     let size = fonts.menu_measure(&menus::fonts(ui, menu));
                     menus::write_text_sizes(ui, menu, &mut written.sizes[0], &size);
                     if another && menus::message_status(ui).yes() {
-                        info!("{}", menus::describe_message(ui, view));
+                        __nvf_fast_log_info!("{}", menus::describe_message(ui, view));
                     }
                     if scrolled && menus::message_status(ui).yes() {
-                        info!("tiles: {} shows its buttons from {} of {}", menus::MESSAGE_MENU, selected.1, view.buttons.len());
+                        __nvf_fast_log_info!("tiles: {} shows its buttons from {} of {}", menus::MESSAGE_MENU, selected.1, view.buttons.len());
                     }
                     written.message = Some((now, selected));
                 } else {
@@ -883,7 +883,7 @@ impl MenuTiles<'_, '_> {
                 menus::write_text_sizes_of(ui,&texts,&mut written.sizes[1],&|font,text,wrap|
                     crate::menu::readability::measured(&size,text_scale,font,text,wrap));
                 if written.quantity != Some((menu, amount)) {
-                    info!("{}", menus::describe_quantity(ui));
+                    __nvf_fast_log_info!("{}", menus::describe_quantity(ui));
                     written.quantity = Some((menu, amount));
                 }
             }
@@ -925,7 +925,7 @@ impl MenuTiles<'_, '_> {
         let size = fonts.menu_measure(&menus::fonts_of(ui, &texts));
         menus::write_text_sizes_of(ui, &texts, &mut written.sizes[2], &size);
         if changed {
-            info!("{}", wait_menu::describe(ui));
+            __nvf_fast_log_info!("{}", wait_menu::describe(ui));
             written.sleep_wait = Some(now);
         }
     }
@@ -981,7 +981,7 @@ fn write(
     if !native_cfg.as_deref().is_some_and(|c| c.enabled) {
         let mods_now = crate::pause::ModsEntry(legacy_now);
         if *mods_entry != mods_now {
-            info!("tiles: {}", if mods_now.0 { "a mod's tiles in StartMenu: the pause menu has a Mods entry" } else { "no Mods entry in the pause menu" });
+            __nvf_fast_log_info!("tiles: {}", if mods_now.0 { "a mod's tiles in StartMenu: the pause menu has a Mods entry" } else { "no Mods entry in the pause menu" });
             *mods_entry = mods_now;
         }
     }
@@ -1057,7 +1057,7 @@ fn write(
             fonts.write_notice_widths(&mut rt.game.ui_tree);
             for (line, last) in notices::describe(&shows).into_iter().zip(told.iter_mut()) {
                 if line.is_some() && line != *last {
-                    info!("{}", line.as_deref().unwrap_or_default());
+                    __nvf_fast_log_info!("{}", line.as_deref().unwrap_or_default());
                 }
                 *last = line;
             }
@@ -1084,7 +1084,7 @@ fn tell_counts(before: Option<(u64, u64)>, game: &fnv_game::Game<'_>, fonts: &dr
     let Some((writes, changes)) = before else { return };
     let (writes_now, changes_now) = game.ui_tree.trait_write_counts();
     let candidates = if deferred || game.ui_files.is_none() { 0 } else { fnv_game::ui_hud::measured_texts(&game.ui_tree).len() };
-    info!(
+    __nvf_fast_log_info!(
         "tile counts: writes={} changed={} speech={} faces={} measure_candidates={candidates} deferred={deferred}",
         writes_now - writes,
         changes_now - changes,
@@ -1132,7 +1132,7 @@ fn write_tutorial(
     let game = &mut rt.game;
     let open = game.ui_files.is_some() && game.menu == Some(fnv_game::game::menus::TUTORIAL);
     if let (true, false, menus::Tiled::No(reason)) = (open, written.warned, tutorial_menu::built(&game.ui_tree)) {
-        warn!("{} drawn by hand: {reason}", tutorial_menu::TUTORIAL_MENU);
+        __nvf_fast_log_warn!("{} drawn by hand: {reason}", tutorial_menu::TUTORIAL_MENU);
         written.warned = true;
     }
     if !tutorial_menu::tiled(true, game) {
@@ -1160,7 +1160,7 @@ fn write_tutorial(
     };
     let scroll = tutorial_menu::settle(ui, &mut written.sizes, &mut write_sizes, &mut view);
     if changed {
-        info!("{}", tutorial_menu::describe(ui, &now));
+        __nvf_fast_log_info!("{}", tutorial_menu::describe(ui, &now));
         written.shown = Some(now);
     }
     check.wrote = Some(scroll);
@@ -1177,11 +1177,11 @@ fn check_tutorial_drawn(ui: &mut fnv_ui::Ui, check: &mut TutorialScrollCheck) {
     let (Some(v), Some(y)) = (scroll_shown(ui), text_y(ui)) else { return };
     let n = |x: f64| Value::Num(x).text();
     if check.drawn != Some((v, y)) {
-        info!("tiles: {TUTORIAL_MENU} scroll drawn at {} of {}, text y {}, marker y {}", n(v), n(scroll_bound(ui)), n(y), n(marker_y(ui).unwrap_or(-1.0)));
+        __nvf_fast_log_info!("tiles: {TUTORIAL_MENU} scroll drawn at {} of {}, text y {}, marker y {}", n(v), n(scroll_bound(ui)), n(y), n(marker_y(ui).unwrap_or(-1.0)));
         check.drawn = Some((v, y));
     }
     if wrote != v {
-        info!("tiles: {TUTORIAL_MENU} scroll drawn at {}, not the {} written", n(v), n(wrote));
+        __nvf_fast_log_info!("tiles: {TUTORIAL_MENU} scroll drawn at {}, not the {} written", n(v), n(wrote));
     }
 }
 
@@ -1207,7 +1207,7 @@ fn write_container(
     let game = &rt.game;
     if model.is_some() && game.ui_files.is_some() && game.menu == Some(crate::script::MENU_CONTAINER) && !st.warned {
         if let menus::Tiled::No(reason) = container_menu::built(&game.ui_tree) {
-            warn!("{} drawn by hand: {reason}", container_menu::CONTAINER_MENU);
+            __nvf_fast_log_warn!("{} drawn by hand: {reason}", container_menu::CONTAINER_MENU);
             st.warned = true;
         }
     }
@@ -1260,7 +1260,7 @@ fn write_container(
     if let (true, Some(s)) = (told, st.shown()) {
         // New rows are marked before this frame's input (the clip) too.
         container_menu::mark_tiles(ui);
-        info!("{}", container_menu::describe(ui, s));
+        __nvf_fast_log_info!("{}", container_menu::describe(ui, s));
     }
 }
 
@@ -1279,27 +1279,27 @@ fn update(mut script: ResMut<ScriptState>, time: Res<Time<Real>>, mut fonts: dra
         // scroll drawn.
         if container.menu.is_some() {
             container_menu::mark_tiles(&mut rt.game.ui_tree);
-            container.check_drawn(&rt.game.ui_tree, &mut |line| info!("{line}"));
+            container.check_drawn(&rt.game.ui_tree, &mut |line| __nvf_fast_log_info!("{line}"));
         }
         if barter.menu().is_some() {
             barter_menu::mark_tiles(&mut rt.game.ui_tree);
-            barter.view.check_drawn(&rt.game.ui_tree, &mut |line| info!("{line}"));
+            barter.view.check_drawn(&rt.game.ui_tree, &mut |line| __nvf_fast_log_info!("{line}"));
         }
         if recipe.menu.is_some() {
             recipe_menu::mark_tiles(&mut rt.game.ui_tree);
-            recipe.check_drawn(&rt.game.ui_tree, &mut |line| info!("{line}"));
+            recipe.check_drawn(&rt.game.ui_tree, &mut |line| __nvf_fast_log_info!("{line}"));
         }
         if traits.menu.is_some() {
             trait_menu::mark_tiles(&mut rt.game.ui_tree);
-            traits.check_drawn(&rt.game.ui_tree, &mut |line| info!("{line}"));
+            traits.check_drawn(&rt.game.ui_tree, &mut |line| __nvf_fast_log_info!("{line}"));
         }
         if tags.menu.is_some() {
             selection_menu::mark_tiles::<{ fnv_game::game::menus::TAG_SKILLS }>(&mut rt.game.ui_tree);
-            tags.check_drawn(&rt.game.ui_tree, &mut |line| info!("{line}"));
+            tags.check_drawn(&rt.game.ui_tree, &mut |line| __nvf_fast_log_info!("{line}"));
         }
         // Once, if something changes the tree's shape every frame (#1061).
         if let Some(line) = rt.game.ui_tree.take_reshape_warning() {
-            warn!("{line}");
+            __nvf_fast_log_warn!("{line}");
         }
     }
     fnv_game::ui_more::prune_attachments(&mut rt.game);

@@ -195,10 +195,10 @@ fn count(mut stats: ResMut<JumpStats>, actors: Query<(&ActorRig, &Locomotion)>) 
             }
             match lo.jump_clip() {
                 Some(c) if stats.logged.insert((rig.reference, landing)) => {
-                    info!("actor jumps: {:08X} {} on {}", rig.reference, if landing { "lands" } else { "is in the air" }, c.clip.name);
+                    __nvf_fast_log_info!("actor jumps: {:08X} {} on {}", rig.reference, if landing { "lands" } else { "is in the air" }, c.clip.name);
                 }
                 None if stats.no_clips.insert(rig.reference) => {
-                    info!("actor jumps: {:08X} is in the air with no jump clips: it keeps its movement clip", rig.reference);
+                    __nvf_fast_log_info!("actor jumps: {:08X} is in the air with no jump clips: it keeps its movement clip", rig.reference);
                 }
                 _ => {}
             }
@@ -208,7 +208,7 @@ fn count(mut stats: ResMut<JumpStats>, actors: Query<(&ActorRig, &Locomotion)>) 
 
 fn report(mut exit: MessageReader<AppExit>, stats: Res<JumpStats>) {
     if exit.read().next().is_some() {
-        info!(
+        __nvf_fast_log_info!(
             "actor jumps summary: {} falls drawn (the jump loop), {} landings drawn; {} actors in the air without jump clips",
             stats.falls,
             stats.landings,

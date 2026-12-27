@@ -161,7 +161,7 @@ impl Plugin for CraftingPlugin {
             for part in v.split(',').map(str::trim).filter(|p| !p.is_empty()) {
                 match part.split_once(':').and_then(|(t, a)| Some((t.trim().parse::<f32>().ok()?, a.trim().to_string()))) {
                     Some(x) => aid.push(x),
-                    None => warn!("NVF_PLAY_TEST_RECIPE: {part:?}: expected <seconds>:<action>"),
+                    None => __nvf_fast_log_warn!("NVF_PLAY_TEST_RECIPE: {part:?}: expected <seconds>:<action>"),
                 }
             }
             aid.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -666,7 +666,7 @@ fn scripts_open(
     rt.game.set_recipe_menu(Some((Some(open.category), v.rows.get(v.selected).map(|r| r.recipe))));
     let name = rt.game.data.recipe_categories.get(&r.category).map_or_else(|| r.category.to_string(), |c| c.name.clone());
     let first: Vec<&str> = v.rows.iter().take(6).map(|r| r.label.as_str()).collect();
-    info!(
+    __nvf_fast_log_info!(
         "recipe menu: open {name} ({} recipes listed of {} known, {} ready; station {}): {}",
         v.rows.len(),
         rt.game.data.total_recipes_len(),
@@ -730,12 +730,12 @@ fn keys(
     let mut acts = Vec::new();
     while aid.0.first().is_some_and(|(t, _)| now.is_some_and(|now| *t <= now)) {
         let (_, a) = aid.0.remove(0);
-        info!("test aid NVF_PLAY_TEST_RECIPE: {a}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_RECIPE: {a}");
         acts.push(a);
     }
     let act = |n: &str| acts.iter().any(|a| a == n);
     if act("shot") {
-        info!("recipe menu: screenshot recipe_menu.png");
+        __nvf_fast_log_info!("recipe menu: screenshot recipe_menu.png");
         commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk("recipe_menu.png"));
     }
     let v = open.drawn.clone().unwrap_or_else(|| view(rt, &mut sim, open));
@@ -794,7 +794,7 @@ fn keys(
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Focus });
         }
         if keys.any_just_pressed([KeyCode::KeyE, KeyCode::Escape]) || back || act("cancel") || act("exit") {
-            info!("recipe menu: how many? cancelled");
+            __nvf_fast_log_info!("recipe menu: how many? cancelled");
             open.quantity = None;
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Back });
             return;
@@ -903,7 +903,7 @@ fn keys(
         sounds.write(UiSound { menu: UiMenu::Recipe, event: if open.filter != before.1 { UiEvent::Switch } else { UiEvent::Focus } });
     }
     if keys.any_just_pressed([KeyCode::KeyX, KeyCode::Escape, KeyCode::Tab]) || clicked == Some(RecipeButton::Exit) || act("exit") {
-        info!("recipe menu: exit");
+        __nvf_fast_log_info!("recipe menu: exit");
         sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Back });
         next.set(crate::repair::after_close(&rt.game));
         return;
@@ -925,7 +925,7 @@ fn keys(
             times_possible(&recipe, |i| counts.iter().find(|c| c.0 == i).map_or(0, |c| c.1))
         });
         if should_prompt_quantity(rt.game.improved_recipe_menu(), most) {
-            info!("recipe menu: how many? 1 of {most} ({:?})", recipe.name);
+            __nvf_fast_log_info!("recipe menu: how many? 1 of {most} ({:?})", recipe.name);
             open.quantity = Some((1, most.min(i32::MAX as u32) as i32));
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Opened });
             return;
@@ -942,7 +942,7 @@ fn keys(
 /// the bar with it, so on some frames the bar does not know the pointer yet: the hold waits.
 fn scroll_bar(open: &mut Open, bar: Option<(Ref<PointerState>, &bevy::ui::RelativeCursorPosition, &RecipeBar)>, held: bool) {
     if !held && open.bar_drag.take().is_some() {
-        info!("recipe menu: scroll marker let go, the list from row {}", open.first);
+        __nvf_fast_log_info!("recipe menu: scroll marker let go, the list from row {}", open.first);
     }
     let Some((state, at, bar)) = bar else {
         // The list was filtered to one that fits: nothing to hold.
@@ -954,7 +954,7 @@ fn scroll_bar(open: &mut Open, bar: Option<(Ref<PointerState>, &bevy::ui::Relati
         match bar.press(y) {
             BarPress::Hold(grab) => {
                 open.bar_drag = held.then_some(grab);
-                info!("recipe menu: scroll marker held, the list from row {} of {}", bar.first, bar.most);
+                __nvf_fast_log_info!("recipe menu: scroll marker held, the list from row {} of {}", bar.first, bar.most);
                 return;
             }
             BarPress::To(first) => first,
@@ -1084,7 +1084,7 @@ fn make_recipe(
             match condition.filter(|c| worn && *c < 1.0) {
                 Some(c) => {
                     rt.game.world.add_item_at_condition(FormId::PLAYER_REF, i, count as i32, Some(c)).map_err(|e| format!("{e:?}"))?;
-                    info!("recipe menu: made at {:.0} % condition (crafting condition tweak)", c * 100.0);
+                    __nvf_fast_log_info!("recipe menu: made at {:.0} % condition (crafting condition tweak)", c * 100.0);
                 }
                 None => {
                     rt.game.world.add_item(FormId::PLAYER_REF, i, count as i32).map_err(|e| format!("{e:?}"))?;
@@ -1114,9 +1114,9 @@ fn make_recipe(
             }
             let what = added.iter().map(|(i, k)| format!("{k} x {}", crate::menu::model::display_name(&sim.world, *i))).collect::<Vec<_>>().join(", ");
             if times > 1 {
-                info!("recipe menu: made {times} x {:?} ({what})", recipe.name);
+                __nvf_fast_log_info!("recipe menu: made {times} x {:?} ({what})", recipe.name);
             } else {
-                info!("recipe menu: made {:?} ({what})", recipe.name);
+                __nvf_fast_log_info!("recipe menu: made {:?} ({what})", recipe.name);
             }
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Picked });
             // ToggleCraftingMessages 0 keeps them off (`fnv_extender::nvse_jip6`).
@@ -1128,7 +1128,7 @@ fn make_recipe(
             }
         }
         Err(why) => {
-            info!("recipe menu: cannot make {:?}: {why}", recipe.name);
+            __nvf_fast_log_info!("recipe menu: cannot make {:?}: {why}", recipe.name);
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Refused });
         }
     }
@@ -1730,7 +1730,7 @@ fn draw(
     let words = crate::menu::look::quantity_words(Some(&rt.game));
     spawn(&mut commands, &look, (&v,crate::menu::normal_services::Guard::Workbench {category:open.category,station:open.station,filter:open.filter,view:Box::new(v.clone())}), &words, kit, data.as_deref(), &mut images, bc, &glyphs);
     if v.effects.is_some() && open.drawn.as_ref().is_none_or(|d| d.selected != v.selected) {
-        info!("recipe menu: {} effects: {}", v.rows.get(v.selected).map_or("", |r| r.label.as_str()), v.effects.as_deref().unwrap_or(""));
+        __nvf_fast_log_info!("recipe menu: {} effects: {}", v.rows.get(v.selected).map_or("", |r| r.label.as_str()), v.effects.as_deref().unwrap_or(""));
     }
     open.selected = v.selected;
     open.drawn = Some(v);
@@ -1772,7 +1772,7 @@ fn close(
             rt.game.close_menu();
         }
     }
-    info!("recipe menu: closed");
+    __nvf_fast_log_info!("recipe menu: closed");
 }
 
 /// [design, #2403] Synthetic logical/ineffective states for detector regressions.

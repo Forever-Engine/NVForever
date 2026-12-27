@@ -583,7 +583,7 @@ fn sync_volumes(
                 let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max);
                 let mut caps = part_capsules(&p.segments, size);
                 if phys.world.actor_part_count(id) != caps.len() {
-                    debug!("actor {id:08X}: {} part capsules (size {size:.0}, bounds {lo:?}..{hi:?}): {caps:?}", caps.len());
+                    __nvf_fast_log_debug!("actor {id:08X}: {} part capsules (size {size:.0}, bounds {lo:?}..{hi:?}): {caps:?}", caps.len());
                 }
                 let v = lead.map_or(v, |pose| lead_shape(v, &mut caps, pose));
                 phys.world.set_actor_parts(id, v, &caps);
@@ -592,7 +592,7 @@ fn sync_volumes(
         }
     }
     if bounds.len() != vols.count {
-        debug!("actor hit volumes: {}", bounds.len());
+        __nvf_fast_log_debug!("actor hit volumes: {}", bounds.len());
     }
     vols.count = bounds.len();
     vols.most = vols.most.max(vols.count);
@@ -630,7 +630,7 @@ fn log_scan(vols: Res<HitVolumes>, mut log: ResMut<ScanLog>) {
     }
     log.most = ScanCounts { matched: log.most.matched.max(s.matched), visible: log.most.visible.max(s.visible), accepted: log.most.accepted.max(s.accepted), actors: log.most.actors.max(s.actors) };
     if log.frames % SCAN_LOG_FRAMES == 1 {
-        info!("hitvol scan: matched={} visible={} accepted={} actors={}", s.matched, s.visible, s.accepted, s.actors);
+        __nvf_fast_log_info!("hitvol scan: matched={} visible={} accepted={} actors={}", s.matched, s.visible, s.accepted, s.actors);
     }
 }
 
@@ -720,7 +720,7 @@ impl ScanCompare {
                     count.shown += 1;
                     if !has {
                         if self.told() < COMPARE_TOLD {
-                            warn!("hitvol compare: missed entity {e} of reference {:08X}", r.0);
+                            __nvf_fast_log_warn!("hitvol compare: missed entity {e} of reference {:08X}", r.0);
                         }
                         self.missed += 1;
                     }
@@ -738,7 +738,7 @@ impl ScanCompare {
             let (a, b) = (full.get(&id), self.used.get(&id));
             if a != b {
                 if self.told() < COMPARE_TOLD {
-                    warn!("hitvol compare: bounds of reference {id:08X} differ: every mesh {a:?}, used {b:?}");
+                    __nvf_fast_log_warn!("hitvol compare: bounds of reference {id:08X} differ: every mesh {a:?}, used {b:?}");
                 }
                 self.mismatched += 1;
             }
@@ -758,7 +758,7 @@ impl ScanCompare {
         let volumes: std::collections::BTreeSet<u32> = volumes.collect();
         if !volumes.iter().eq(self.kept.keys()) {
             if self.told() < COMPARE_TOLD {
-                warn!("hitvol compare: volume ids differ from the actors kept: {volumes:08X?}");
+                __nvf_fast_log_warn!("hitvol compare: volume ids differ from the actors kept: {volumes:08X?}");
             }
             self.volume_ids_wrong += 1;
         }
@@ -766,11 +766,11 @@ impl ScanCompare {
         for (id, &(shown, all, has)) in &now {
             let MeshCounts { new, gone, .. } = self.meshes[id];
             if self.shown.get(id) != Some(&(shown, all, has)) || new + gone > 0 {
-                info!("hitvol compare: actor {id:08X} has {shown} of {all} meshes shown and {}; {new} new, {gone} gone", if has { "a volume" } else { "no volume" });
+                __nvf_fast_log_info!("hitvol compare: actor {id:08X} has {shown} of {all} meshes shown and {}; {new} new, {gone} gone", if has { "a volume" } else { "no volume" });
             }
         }
         for id in self.shown.keys().filter(|id| !now.contains_key(id)) {
-            info!("hitvol compare: actor {id:08X} has 0 of 0 meshes shown and no volume");
+            __nvf_fast_log_info!("hitvol compare: actor {id:08X} has 0 of 0 meshes shown and no volume");
         }
         self.shown = now;
     }
@@ -786,13 +786,13 @@ fn report(mut exit: MessageReader<AppExit>, vols: Res<HitVolumes>, blocks: Res<A
     }
     if let Some(l) = scan.filter(|l| l.frames > 0) {
         let mean = |i: usize| l.total[i] as f64 / l.frames as f64;
-        info!(
+        __nvf_fast_log_info!(
             "hitvol scan summary: {} frames, per frame on average matched={:.1} visible={:.1} accepted={:.1} actors={:.1}, at most matched={} visible={} accepted={} actors={}",
             l.frames, mean(0), mean(1), mean(2), mean(3), l.most.matched, l.most.visible, l.most.accepted, l.most.actors
         );
     }
     if let Some(c) = compare {
-        info!(
+        __nvf_fast_log_info!(
             "hitvol compare summary: frames={} with_actors={} every_mesh_matched_most={} marked_matched_most={} left_out_most={} accepted_most={} missed={} mismatched={} volume_ids_wrong={}",
             c.frames, c.frames_with_actors, c.full_matched, c.marked_matched, c.left_out, c.accepted, c.missed, c.mismatched, c.volume_ids_wrong
         );
@@ -815,7 +815,7 @@ fn report(mut exit: MessageReader<AppExit>, vols: Res<HitVolumes>, blocks: Res<A
         }
     }
     let with_parts = ids.iter().filter(|&&id| phys.world.actor_part_count(id) > 0).count();
-    info!(
+    __nvf_fast_log_info!(
         "actor hit volumes: {} at exit ({with_parts} with body parts), at most {} at once; probe rays: {hit} hit their actor, {other} hit something else first, {none} hit nothing",
         vols.count, vols.most
     );
@@ -826,7 +826,7 @@ fn report(mut exit: MessageReader<AppExit>, vols: Res<HitVolumes>, blocks: Res<A
             format!("; the nearest, {:08X} round ({:.0}, {:.0}) to ({:.0}, {:.0}), is {:.1} units from touching the player at ({:.0}, {:.0}, {:.0})", b.actor, b.a[0], b.a[1], b.b[0], b.b[1], room(b), c.feet[0], c.feet[1], c.feet[2])
         })
     });
-    info!(
+    __nvf_fast_log_info!(
         "actors in the player's way: {} at exit; they changed the player's step {} times, a walking actor's {} times{}",
         blocks.list.len(),
         blocks.steps_blocked,
@@ -840,7 +840,7 @@ fn report(mut exit: MessageReader<AppExit>, vols: Res<HitVolumes>, blocks: Res<A
         blocks.list.iter().filter(|b| b.pushable).map(|b| ((b.a[0] - from[0]).hypot(b.a[1] - from[1]), b.actor, b.a)).collect();
     standing.sort_by(|a, b| a.0.total_cmp(&b.0));
     let nearest: Vec<String> = standing.iter().take(6).map(|(d, id, at)| format!("{id:08X} at ({:.0}, {:.0}), {d:.0} units away", at[0], at[1])).collect();
-    info!(
+    __nvf_fast_log_info!(
         "actors pushed aside: {} may be pushed at exit{}{}; the player pushed one in {player} steps, a walking actor another in {actors}, one the player in {pushed}",
         standing.len(),
         if nearest.is_empty() { "" } else { ": " },

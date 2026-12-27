@@ -57,9 +57,9 @@ fn winner_is_games(lo: &LoadOrder, form: u32) -> bool {
 /// game's own (`own`), as a warning otherwise.
 pub fn say_missing(own: bool, line: &str) {
     if own {
-        bevy::log::debug!("{line} (named by the game's own data and not shipped: no fault)");
+        __nvf_fast_log_debug!("{line} (named by the game's own data and not shipped: no fault)");
     } else {
-        bevy::log::warn!("{line}");
+        __nvf_fast_log_warn!("{line}");
     }
 }
 

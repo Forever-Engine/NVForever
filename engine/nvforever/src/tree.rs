@@ -374,7 +374,7 @@ impl TreeCtx<'_> {
         }
         let made = build(world, tree, models, &mut self.leaf_materials, &mut self.bark_materials).map(Arc::new);
         if made.is_none() {
-            warn!("TREE {tree:08X}: no generated geometry, drawing its billboard");
+            __nvf_fast_log_warn!("TREE {tree:08X}: no generated geometry, drawing its billboard");
         }
         self.cache.0.insert(tree, made.clone());
         made
@@ -403,7 +403,7 @@ fn build(
     }) {
         Ok(v) => v,
         Err(e) => {
-            warn!("{}: {e}", rec.model);
+            __nvf_fast_log_warn!("{}: {e}", rec.model);
             return None;
         }
     };
@@ -519,7 +519,7 @@ fn build(
                 colour.push(tint);
             }
         }
-        debug!("{}: leaf cards cut to {:.0} % of their area", rec.model, 100.0 * kept_area / whole_area.max(1e-6));
+        __nvf_fast_log_debug!("{}: leaf cards cut to {:.0} % of their area", rec.model, 100.0 * kept_area / whole_area.max(1e-6));
         LEAF_AREA.lock().unwrap_or_else(|e| e.into_inner()).add(whole_area, kept_area);
         let aabb = bounds(pos.iter().copied(), reach + sway);
         let crown = crown_sphere(cards.iter().map(|c| c.1), reach);
@@ -593,7 +593,7 @@ impl LeafArea {
         self.kept += f64::from(kept);
         self.trees += 1;
         if self.trees.is_power_of_two() {
-            info!("leaf cards: {} tree models' cards cut to {:.0} % of their area", self.trees, 100.0 * self.kept / self.whole.max(1e-6));
+            __nvf_fast_log_info!("leaf cards: {} tree models' cards cut to {:.0} % of their area", self.trees, 100.0 * self.kept / self.whole.max(1e-6));
         }
     }
 }

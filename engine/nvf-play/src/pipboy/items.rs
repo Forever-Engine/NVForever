@@ -789,7 +789,7 @@ pub fn draw(
         let mut c = Ctx::new(&mut kit, data.as_deref(), &mut images, formats.as_deref(), &glyphs);
         let line = format!("mod menu: {}", frame::hints_line(&super::item_mod::menu_hints(s)));
         if *logged != line {
-            info!("pipboy hints: {line}");
+            __nvf_fast_log_info!("pipboy hints: {line}");
             *logged = line;
         }
         commands.entity(body).despawn_children().with_children(|p| super::item_mod::draw_list(p, &mut c, s, combat.as_deref(), desc.as_deref()));
@@ -809,7 +809,7 @@ pub fn draw(
     // No DPS on this page: the skill badge stands over DAM (`item_info`).
     let info = selected.map(|r| (r.icon.clone(), Info { dps: None, ..info_of(r, combat.as_deref(), sim, forms.as_mut(), script.as_deref_mut()) }));
     if let (Some(r), Some((_, i))) = (selected, &info) {
-        info!("pipboy items: {} selected: {:?}", r.name, i);
+        __nvf_fast_log_info!("pipboy items: {} selected: {:?}", r.name, i);
     }
     let (hp, dt) = now.unwrap_or_else(|| heading(sim, script.as_deref_mut(), combat.as_deref()));
     drawn.heading = Some((hp.clone(), dt.clone()));
@@ -824,7 +824,7 @@ pub fn draw(
     if !panel {
         let line = format!("items {tab:?}: {}", frame::hints_line(&hints));
         if *logged != line {
-            info!("pipboy hints: {line}");
+            __nvf_fast_log_info!("pipboy hints: {line}");
             *logged = line;
         }
     }
@@ -836,7 +836,7 @@ pub fn draw(
         if m.pointer_pick { m.scroll[Side::Player as usize].min(heights.len()) } else { first_shown(&heights, m.scroll[Side::Player as usize], m.selected[Side::Player as usize], LIST.height()) }
     });
     if active.is_changed() || refigured {
-        info!("pipboy items: heading HP {hp}, DT {dt}; rows {first}.. of {} drawn", heights.len());
+        __nvf_fast_log_info!("pipboy items: heading HP {hp}, DT {dt}; rows {first}.. of {} drawn", heights.len());
     }
     commands.entity(body).despawn_children().with_children(|p| {
         let cards = [
@@ -849,16 +849,16 @@ pub fn draw(
         list(p, &mut c, m, first, &heights, pip.tab());
         // The hotkey panel hides the picture, the badge and the hints (`IM_ButtonRect`).
         if let (true, Some(k)) = (panel, hold.slot) {
-            info!("pipboy hotkeys: panel drawn, key {} chosen{}", k + 1, hold.said.as_ref().map_or_else(String::new, |s| format!(", says {s:?}")));
+            __nvf_fast_log_info!("pipboy hotkeys: panel drawn, key {} chosen{}", k + 1, hold.said.as_ref().map_or_else(String::new, |s| format!(", says {s:?}")));
             super::hotkey_panel::draw(p, &mut c, &hotkeys, &hold, selected, sim, combat.as_deref(), script.as_deref());
         } else {
             // The selected item's own lines for its Repair and Mod hints.
             let (repair_row, mod_row) = hint_rows(labels);
             if let (Some(o), Some(h)) = (offer.as_ref(), hints.get(repair_row)) {
-                info!("pipboy items: {} {}{}", o.name, h.text(), if h.dim { " (dim)" } else { "" });
+                __nvf_fast_log_info!("pipboy items: {} {}{}", o.name, h.text(), if h.dim { " (dim)" } else { "" });
             }
             if let (Some(r), Some(h)) = (selected, hints.get(mod_row).filter(|h| tab == Category::Weapons && !h.dim)) {
-                info!("pipboy items: {} {}", r.name, h.text());
+                __nvf_fast_log_info!("pipboy items: {} {}", r.name, h.text());
             }
         }
         if let Some((icon, i)) = &info {

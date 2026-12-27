@@ -264,7 +264,7 @@ impl Plugin for CompanionWheelPlugin {
         let steps = match std::env::var("NVF_PLAY_TEST_WHEEL").map(|v| parse_aid(&v)) {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
-                warn!("NVF_PLAY_TEST_WHEEL: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_WHEEL: {e}");
                 Vec::new()
             }
             Err(_) => Vec::new(),
@@ -295,7 +295,7 @@ fn run_aid(time: AidTime, mut aid: ResMut<WheelAid>, mut input: MessageWriter<Wh
     due.sort_by(|a, b| a.0.total_cmp(&b.0));
     aid.steps.retain(|(t, _)| *t > now);
     for (_, step) in due {
-        info!("test aid NVF_PLAY_TEST_WHEEL: {step:?}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_WHEEL: {step:?}");
         match step {
             AidStep::Open(who) => {
                 let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { continue };
@@ -306,8 +306,8 @@ fn run_aid(time: AidTime, mut aid: ResMut<WheelAid>, mut input: MessageWriter<Wh
                 });
                 match r {
                     Ok((r, true)) => aid.last = Some(r),
-                    Ok((r, false)) => warn!("test aid NVF_PLAY_TEST_WHEEL: activating {who} ({r}) opened no companion wheel"),
-                    Err(e) => warn!("test aid NVF_PLAY_TEST_WHEEL: {who}: {e}"),
+                    Ok((r, false)) => __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_WHEEL: activating {who} ({r}) opened no companion wheel"),
+                    Err(e) => __nvf_fast_log_warn!("test aid NVF_PLAY_TEST_WHEEL: {who}: {e}"),
                 }
             }
             AidStep::Input(i) => {
@@ -347,7 +347,7 @@ fn open(
     });
     let base = sim.base_of(c.0).unwrap_or(c);
     let name = sim.name(base).map(std::borrow::Cow::into_owned).unwrap_or_else(|| rt.game.data.name(c));
-    info!("companion wheel: open on {} ({}) (MenuMode {}): {}", rt.game.data.name(c), name, fnv_game::companion_wheel::MENU_CODE, describe(&buttons));
+    __nvf_fast_log_info!("companion wheel: open on {} ({}) (MenuMode {}): {}", rt.game.data.name(c), name, fnv_game::companion_wheel::MENU_CODE, describe(&buttons));
     stats.opened += 1;
     screen.0 = Some(Session { companion: c, name, buttons, unavailable, selected: None, exit_hover: false, fresh: true, refreshed: time.elapsed_secs() });
     if *state.get() != PlayState::Menu {
@@ -464,7 +464,7 @@ fn apply(
         match i {
             WheelInput::Close => {
                 rt.game.close_companion_wheel();
-                info!("companion wheel: closed (the player)");
+                __nvf_fast_log_info!("companion wheel: closed (the player)");
                 screen.0 = None;
                 next.set(PlayState::Playing);
             }
@@ -476,7 +476,7 @@ fn apply(
                 if command == Command::Talk && s.buttons.iter().any(|b| b.command == command && b.enabled) {
                     let name = s.name.clone();
                     if p2c.as_deref().is_some_and(|bridge| codemod_talk(rt, &mut sim, bridge, c, &name)) {
-                        info!("companion wheel: {} ({label}): the Code Mod dialogue starts with {name}", command.name());
+                        __nvf_fast_log_info!("companion wheel: {} ({label}): the Code Mod dialogue starts with {name}", command.name());
                         stats.commands.push(command.name().to_string());
                         screen.0 = None;
                         next.set(PlayState::Playing);
@@ -496,7 +496,7 @@ fn apply(
                     Ok(Outcome::Asked) => "asked the host (a guest's companion)".to_string(),
                     Err(e) => format!("failed: {e}"),
                 };
-                info!("companion wheel: {} ({label}): {line}", command.name());
+                __nvf_fast_log_info!("companion wheel: {} ({label}): {line}", command.name());
                 stats.commands.push(command.name().to_string());
                 // Talk: the conversation has the screen now (`crate::dialogue`).
                 if matches!(r, Ok(Outcome::Talk { .. })) {
@@ -507,7 +507,7 @@ fn apply(
                 // which opens once the wheel is closed (`crate::menu`).
                 if command == Command::OpenInventory && matches!(r, Ok(Outcome::Said { .. })) {
                     rt.game.close_companion_wheel();
-                    info!("companion wheel: closed (the companion's inventory opens)");
+                    __nvf_fast_log_info!("companion wheel: closed (the companion's inventory opens)");
                     screen.0 = None;
                     next.set(PlayState::Playing);
                     return;
@@ -522,7 +522,7 @@ fn apply(
                 s.refreshed = time.elapsed_secs();
                 // The command took effect as the reply started (`Game::wheel_command`).
                 if let Some(b) = s.buttons.iter().find(|b| b.command == command) {
-                    info!("companion wheel: {} now shows {}", command.name(), b.label);
+                    __nvf_fast_log_info!("companion wheel: {} now shows {}", command.name(), b.label);
                 }
                 // All producers share one actual command per frame; the full input
                 // batch was already drained, so duplicate taps cannot run next frame.
@@ -539,7 +539,7 @@ fn follow_game(mut screen: ResMut<WheelScreen>, mut script: Option<ResMut<Script
     let open = rt.game.wheel_companion() == Some(s.companion);
     if !open || !rt.game.is_teammate(s.companion) {
         rt.game.close_companion_wheel();
-        info!("companion wheel: closed (by the game)");
+        __nvf_fast_log_info!("companion wheel: closed (by the game)");
         screen.0 = None;
         if *state.get() == PlayState::Menu && rt.game.dialogue.is_none() {
             next.set(PlayState::Playing);
@@ -565,7 +565,7 @@ fn follow_game(mut screen: ResMut<WheelScreen>, mut script: Option<ResMut<Script
 fn close(mut screen: ResMut<WheelScreen>, script: Option<ResMut<ScriptState>>) {
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
     if screen.0.take().is_some() && rt.game.close_companion_wheel() {
-        info!("companion wheel: closed (another state)");
+        __nvf_fast_log_info!("companion wheel: closed (another state)");
     }
 }
 
@@ -573,7 +573,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<WheelStats>) {
     if exit.read().next().is_none() || stats.opened == 0 {
         return;
     }
-    info!("companion wheel summary: opened {} times; commands: {}", stats.opened, if stats.commands.is_empty() { "none".to_string() } else { stats.commands.join(", ") });
+    __nvf_fast_log_info!("companion wheel summary: opened {} times; commands: {}", stats.opened, if stats.commands.is_empty() { "none".to_string() } else { stats.commands.join(", ") });
 }
 
 // ---- drawing -------------------------------------------------------------------------------

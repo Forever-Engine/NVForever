@@ -234,7 +234,7 @@ fn dropped_lights(
         let pos = sim.as_ref().and_then(|s| s.world.peek(fnv_sim::FormId(l.reference))).map_or([0.0; 3], |s| s.pos);
         let placed = created_placement(l.reference, l.base, pos);
         let lit = spawn_light(&mut commands, root, &world, l.base, base.model.as_deref(), &mut models, bevy::math::Affine3A::IDENTITY, scale, &placed, emittance).is_some_and(|s| s.emitting);
-        info!("lights: created light 0x{:08X} (base 0x{:08X}) {}", l.reference, l.base, if lit { "lit" } else { "sheds no light (negative, off by default, no radius or black)" });
+        __nvf_fast_log_info!("lights: created light 0x{:08X} (base 0x{:08X}) {}", l.reference, l.base, if lit { "lit" } else { "sheds no light (negative, off by default, no radius or black)" });
     }
 }
 
@@ -283,7 +283,7 @@ fn patch_clip(mut state: ResMut<TonemapShader>, mut shaders: ResMut<Assets<Shade
         if source.contains(from) {
             let patched = crate::fog::with_source(shader, source.replace(from, to));
             let _ = shaders.insert(&state.handle, patched);
-            info!("lights: the tonemapping clip switched to {}", if hdr { "HDR" } else { "SDR" });
+            __nvf_fast_log_info!("lights: the tonemapping clip switched to {}", if hdr { "HDR" } else { "SDR" });
         }
         state.hdr = hdr;
         return;
@@ -296,20 +296,20 @@ fn patch_clip(mut state: ResMut<TonemapShader>, mut shaders: ResMut<Assets<Shade
     }
     state.patched = true;
     if std::env::var("NVF_TONEMAP").is_ok_and(|v| v.eq_ignore_ascii_case("tony")) {
-        info!("lights: NVF_TONEMAP=tony, the main view keeps Tony McMapface");
+        __nvf_fast_log_info!("lights: NVF_TONEMAP=tony, the main view keeps Tony McMapface");
         return;
     }
     if physical_tony() {
-        info!("lights: physical PBR, the main view keeps Tony McMapface");
+        __nvf_fast_log_info!("lights: physical PBR, the main view keeps Tony McMapface");
         return;
     }
     let bevy::shader::Source::Wesl(source) = &shader.source else {
-        error!("{TONEMAPPING_SHARED}: not WESL; the main view keeps Tony McMapface");
+        __nvf_fast_log_error!("{TONEMAPPING_SHARED}: not WESL; the main view keeps Tony McMapface");
         return;
     };
     let source = unix_lines(source);
     if !source.contains(BEVY_TONY) {
-        error!("{TONEMAPPING_SHARED}: Tony McMapface not found (Bevy changed?); the main view keeps it");
+        __nvf_fast_log_error!("{TONEMAPPING_SHARED}: Tony McMapface not found (Bevy changed?); the main view keeps it");
         return;
     }
     let hdr = bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed);
@@ -320,7 +320,7 @@ fn patch_clip(mut state: ResMut<TonemapShader>, mut shaders: ResMut<Assets<Shade
     if let Some(mut sky) = sky {
         sky.refresh();
     }
-    info!("lights: display values shown {} (in Tony McMapface's place)", if hdr { "unclipped for HDR output" } else { "clipped" });
+    __nvf_fast_log_info!("lights: display values shown {} (in Tony McMapface's place)", if hdr { "unclipped for HDR output" } else { "clipped" });
 }
 
 #[derive(Resource)]
@@ -404,13 +404,13 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
     let report_gate = !physical || pairing;
     let rt_hard = crate::rt_shadows::arm() == crate::rt_shadows::Arm::Hard;
     if rt_hard && physical {
-        info!("RT lamp shadows: not under physical PBR yet (their hook edits the display-value lamp loop)");
+        __nvf_fast_log_info!("RT lamp shadows: not under physical PBR yet (their hook edits the display-value lamp loop)");
         crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Failed);
     }
     let sss = nvf_assets::authored::sss_enabled();
     let rt_hooked = rt_hard && !physical;
     let failed = |why: &str| {
-        error!("{PBR_FUNCTIONS}: {why}; surfaces keep Bevy's lighting sum");
+        __nvf_fast_log_error!("{PBR_FUNCTIONS}: {why}; surfaces keep Bevy's lighting sum");
         crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Failed);
         crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Failed);
         if rt_hooked {
@@ -434,32 +434,32 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
         return;
     }
     if physical {
-        info!("lights: physical PBR linear lighting installed");
+        __nvf_fast_log_info!("lights: physical PBR linear lighting installed");
     } else {
-        info!("lights: display-value lighting sum installed");
+        __nvf_fast_log_info!("lights: display-value lighting sum installed");
     }
     crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Installed);
-    info!("lights: ambient occlusion hook installed");
+    __nvf_fast_log_info!("lights: ambient occlusion hook installed");
     if sss {
-        info!("lights: subsurface scattering hook installed");
+        __nvf_fast_log_info!("lights: subsurface scattering hook installed");
     }
     crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Installed);
     if physical {
-        info!("lights: physical RTGI volume hook installed without the reflection gate (the sky's diffuse cube and the flat ambient take the volume's bounce; the reflection pairing, where made, edits only the specular)");
+        __nvf_fast_log_info!("lights: physical RTGI volume hook installed without the reflection gate (the sky's diffuse cube and the flat ambient take the volume's bounce; the reflection pairing, where made, edits only the specular)");
     } else {
-        info!("lights: RTGI volume hook installed");
+        __nvf_fast_log_info!("lights: RTGI volume hook installed");
     }
     // Only now that the shader is stored (rt_shadows.rs: the hard arm's views wait for it).
     if rt_hooked {
         crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Installed);
-        info!("lights: RT lamp shadows hook installed");
+        __nvf_fast_log_info!("lights: RT lamp shadows hook installed");
     }
     if report_gate {
         nvf_assets::reflection_cube::set_gate_state(nvf_assets::reflection_cube::GateState::Installed);
         if physical {
-            info!("lights: physical PBR reflection pairing installed (the sky's diffuse light on every surface; the cube's specular on opted-in fragments only, the sky's diffuse cube along the reflection on the rest)");
+            __nvf_fast_log_info!("lights: physical PBR reflection pairing installed (the sky's diffuse light on every surface; the cube's specular on opted-in fragments only, the sky's diffuse cube along the reflection on the rest)");
         } else {
-            info!("lights: reflection gate installed (the environment map light reaches opted-in fragments only)");
+            __nvf_fast_log_info!("lights: reflection gate installed (the environment map light reaches opted-in fragments only)");
         }
     }
 }
@@ -469,7 +469,7 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
 /// lit shader.
 fn reflection_gate_failed() {
     nvf_assets::reflection_cube::set_gate_state(nvf_assets::reflection_cube::GateState::Failed);
-    error!("{PBR_FUNCTIONS}: the reflection gate is not in place; reflections on authored materials stay off (no cube is attached)");
+    __nvf_fast_log_error!("{PBR_FUNCTIONS}: the reflection gate is not in place; reflections on authored materials stay off (no cube is attached)");
 }
 
 /// How a light's brightness moves by itself: LIGH DATA flags 3 "Flicker", 6 "Flicker
@@ -739,7 +739,7 @@ fn animate_lights(time: Res<Time>, mut lights: AnimatedLights, mut seen: Local<u
     }
     if n != *seen {
         *seen = n;
-        info!("lights: {n} flickering or pulsing");
+        __nvf_fast_log_info!("lights: {n} flickering or pulsing");
     }
 }
 
@@ -862,7 +862,7 @@ fn bind_model_lights(
 fn bind_model_light(commands: &mut Commands, entity: Entity, light: &mut ModelDrivenLight, root: Entity, rig: &LightRig) {
     light.root = Some(root);
     commands.entity(entity).insert((ChildOf(rig.anchor), light.light.local));
-    debug!("model lights: 0x{:08X} light {} hangs from {}", rig.reference, light.light.name, light.light.parent.as_deref().unwrap_or("the root"));
+    __nvf_fast_log_debug!("model lights: 0x{:08X} light {} hangs from {}", rig.reference, light.light.name, light.light.parent.as_deref().unwrap_or("the root"));
 }
 
 /// Colour the model-driven lights by their rig's playing clip: the diffuse key times
@@ -891,7 +891,7 @@ fn animate_model_lights(
     let n = (lights.iter().len(), driven);
     if n != *seen {
         *seen = n;
-        info!("model lights: {} following their models, {} coloured by a playing clip", n.0, n.1);
+        __nvf_fast_log_info!("model lights: {} following their models, {} coloured by a playing clip", n.0, n.1);
     }
 }
 
@@ -910,21 +910,21 @@ fn patch_attenuation(mut state: ResMut<LightingShader>, mut shaders: ResMut<Asse
     let Some(shader) = shaders.get(&state.handle) else { return };
     state.patched = true;
     let bevy::shader::Source::Wesl(source) = &shader.source else {
-        warn!("{PBR_LIGHTING}: not WESL; lights keep Bevy's inverse-square falloff");
+        __nvf_fast_log_warn!("{PBR_LIGHTING}: not WESL; lights keep Bevy's inverse-square falloff");
         return;
     };
     let source = unix_lines(source);
     let physical = nvf_assets::authored::physical_pbr();
     let Some(patched) = display_shader::lighting_patched(&source, physical) else {
-        error!("{PBR_LIGHTING}: expected anchors not found (Bevy changed?); lights keep Bevy's defaults");
+        __nvf_fast_log_error!("{PBR_LIGHTING}: expected anchors not found (Bevy changed?); lights keep Bevy's defaults");
         return;
     };
     let patched = crate::fog::with_source(shader, patched);
     let _ = shaders.insert(&state.handle, patched);
     if physical {
-        info!("lights: physical PBR installed (EON diffuse, Cook-Torrance GGX, 0.045 roughness floor, inverse-square attenuation)");
+        __nvf_fast_log_info!("lights: physical PBR installed (EON diffuse, Cook-Torrance GGX, 0.045 roughness floor, inverse-square attenuation)");
     } else {
-        info!("lights: game attenuation and display-value Fresnel installed");
+        __nvf_fast_log_info!("lights: game attenuation and display-value Fresnel installed");
     }
 }
 

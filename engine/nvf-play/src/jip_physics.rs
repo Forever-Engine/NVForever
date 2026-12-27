@@ -137,13 +137,13 @@ fn apply(
             }
             PhysRequest::Collision { r, on } => {
                 let n = p.world.set_script_collision(r.0, on);
-                info!("jip physics: {r} collision {} ({n} colliders)", if on { "on" } else { "off" });
+                __nvf_fast_log_info!("jip physics: {r} collision {} ({n} colliders)", if on { "on" } else { "off" });
             }
             PhysRequest::Gravity(v) => {
                 let own = *gravity.get_or_insert_with(|| p.world.script_gravity());
                 let to = v.unwrap_or(own);
                 p.world.set_script_gravity(to);
-                info!("jip physics: the moving bodies' gravity {to:?}");
+                __nvf_fast_log_info!("jip physics: the moving bodies' gravity {to:?}");
             }
             PhysRequest::Shove { r, dir, speed } => {
                 if speed != 0.0 {
@@ -154,7 +154,7 @@ fn apply(
             PhysRequest::ActorVelocity { r, velocity } => {
                 if is_character(p, r) && drops_actor_velocity(r, state, hold) {
                     if logged.0.insert(r) {
-                        info!("jip physics: SetActorVelocity on {r} dropped: asked for while the game is not playing ({state:?}); it holds for the next stepped frame only");
+                        __nvf_fast_log_info!("jip physics: SetActorVelocity on {r} dropped: asked for while the game is not playing ({state:?}); it holds for the next stepped frame only");
                     }
                     continue;
                 }

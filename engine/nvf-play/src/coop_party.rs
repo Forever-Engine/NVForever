@@ -583,7 +583,7 @@ fn talks(
 /// The host's side of a frame; `g` holds the played world ([`with_world`]).
 fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &mut Held) {
     if g.party.on != party {
-        info!("party mode: {} for this host: another player's hit or kill is the player's in a world actor's OnHit and OnDeath blocks", if party { "on" } else { "off" });
+        __nvf_fast_log_info!("party mode: {} for this host: another player's hit or kill is the player's in a world actor's OnHit and OnDeath blocks", if party { "on" } else { "off" });
         g.party.on = party;
     }
     g.party.spots = tables.spots.iter().map(|(&id, &(space, feet))| (id, (FormId(space), feet))).collect();
@@ -624,7 +624,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             }
             Msg::Leave { .. } => {
                 if g.party_leave(from) {
-                    info!("party mode: {} left its conversation", tables.name(from));
+                    __nvf_fast_log_info!("party mode: {} left its conversation", tables.name(from));
                 }
             }
             Msg::Open { seq, .. } | Msg::Pick { seq, .. } if !party => {
@@ -642,7 +642,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
                 let topic = (topic != 0).then_some(FormId(topic));
                 let r = g.party_open_topic(from, at, &items, FormId(actor), topic);
                 let asked = topic.map_or(String::new(), |t| format!(" (its script's force greet, topic {})", g.data.name(t)));
-                info!("party mode: {} asks to talk to {}{asked}: {}", tables.name(from), g.data.name(FormId(actor)), outcome(&r));
+                __nvf_fast_log_info!("party mode: {} asks to talk to {}{asked}: {}", tables.name(from), g.data.name(FormId(actor)), outcome(&r));
                 tables.send(u32::from(from), game::PARTY, reply(seq, r));
             }
             Msg::Activate { seq, .. } | Msg::Button { seq, .. } | Msg::Terminal { seq, .. } if !party => {
@@ -655,19 +655,19 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             Msg::Activate { seq, reference } => {
                 let items: std::collections::BTreeMap<FormId, i32> = held.items[&from].1.iter().copied().collect();
                 let r = g.party_activate(from, at, &items, FormId(reference));
-                info!("party mode: {} uses {}: {}", tables.name(from), g.data.name(FormId(reference)), menu_outcome(&r));
+                __nvf_fast_log_info!("party mode: {} uses {}: {}", tables.name(from), g.data.name(FormId(reference)), menu_outcome(&r));
                 tables.send(u32::from(from), game::PARTY, menu_reply(seq, r));
             }
             Msg::Terminal { seq, reference, base, item } => {
                 let items: std::collections::BTreeMap<FormId, i32> = held.items[&from].1.iter().copied().collect();
                 let r = g.party_terminal(from, at, &items, FormId(reference), FormId(base), usize::from(item));
-                info!("party mode: {} picks item {item} of {}: {}", tables.name(from), g.data.name(FormId(base)), menu_outcome(&r));
+                __nvf_fast_log_info!("party mode: {} picks item {item} of {}: {}", tables.name(from), g.data.name(FormId(base)), menu_outcome(&r));
                 tables.send(u32::from(from), game::PARTY, menu_reply(seq, r));
             }
             Msg::Blast { explosion, at } => {
                 let soon = held.blasts.get(&from).is_some_and(|t| (g.party.clock - t).abs() < BLAST_EVERY);
                 let gone_off = !soon && g.explode_for_guest(from, FormId(explosion), at);
-                info!("co-op: {}'s quest weapon sets off {} at {at:?}: {}", tables.name(from), g.data.name(FormId(explosion)), if gone_off { "in this world" } else { "not here (another place, or refused)" });
+                __nvf_fast_log_info!("co-op: {}'s quest weapon sets off {} at {at:?}: {}", tables.name(from), g.data.name(FormId(explosion)), if gone_off { "in this world" } else { "not here (another place, or refused)" });
                 if gone_off {
                     held.blasts.insert(from, g.party.clock);
                 } else if !soon {
@@ -677,13 +677,13 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             Msg::Button { seq, index } => {
                 let items: std::collections::BTreeMap<FormId, i32> = held.items[&from].1.iter().copied().collect();
                 let r = g.party_button(from, at, &items, usize::from(index));
-                info!("party mode: {} picks button {index}: {}", tables.name(from), menu_outcome(&r));
+                __nvf_fast_log_info!("party mode: {} picks button {index}: {}", tables.name(from), menu_outcome(&r));
                 tables.send(u32::from(from), game::PARTY, menu_reply(seq, r));
             }
             Msg::Pick { seq, index, info } => {
                 let items: std::collections::BTreeMap<FormId, i32> = held.items[&from].1.iter().copied().collect();
                 let r = g.party_pick(from, at, &items, usize::from(index), FormId(info));
-                info!("party mode: {} picks {} ({}): {}", tables.name(from), index, g.data.name(FormId(info)), outcome(&r));
+                __nvf_fast_log_info!("party mode: {} picks {} ({}): {}", tables.name(from), index, g.data.name(FormId(info)), outcome(&r));
                 tables.send(u32::from(from), game::PARTY, reply(seq, r));
             }
             Msg::Reply { .. } | Msg::MenuReply { .. } | Msg::Traits { .. } => {}
@@ -699,7 +699,7 @@ fn send_traits(g: &mut fnv_game::Game, tables: &mut Tables) {
         if !tables.names.contains_key(&guest) {
             continue;
         }
-        info!("party mode: {}'s character: karma {:+}, {} perk changes, {} reputation changes by the host's script", tables.name(guest), c.karma, c.perks.len(), c.reps.len());
+        __nvf_fast_log_info!("party mode: {}'s character: karma {:+}, {} perk changes, {} reputation changes by the host's script", tables.name(guest), c.karma, c.perks.len(), c.reps.len());
         for m in traits_msgs(&c) {
             tables.send(u32::from(guest), game::PARTY, m.encode());
         }
@@ -745,7 +745,7 @@ fn guest_talks(
     corner: &mut Option<ResMut<crate::corner_messages::CornerMessages>>,
 ) {
     if g.party.remote != on {
-        info!("party mode: {} for this game", if on { "on" } else { "off" });
+        __nvf_fast_log_info!("party mode: {} for this game", if on { "on" } else { "off" });
         g.party.remote = on;
     }
     if !on {
@@ -763,7 +763,7 @@ fn guest_talks(
                     held.pending = None;
                     g.party_reply(reply);
                 } else {
-                    info!("party mode: the host's answer to request {seq} came after this game stopped waiting for it ({}): only its item changes are taken", outcome(&reply));
+                    __nvf_fast_log_info!("party mode: the host's answer to request {seq} came after this game stopped waiting for it ({}): only its item changes are taken", outcome(&reply));
                     g.party_reply_late(&reply);
                 }
             }
@@ -777,7 +777,7 @@ fn guest_talks(
                     reps: reps.into_iter().map(|(r, i, f)| (FormId(r), [f64::from(i), f64::from(f)])).collect(),
                     source,
                 };
-                info!("party mode: the host's script changed this game's character: karma {:+}, {} perks, {} reputations", c.karma, c.perks.len(), c.reps.len());
+                __nvf_fast_log_info!("party mode: the host's script changed this game's character: karma {:+}, {} perks, {} reputations", c.karma, c.perks.len(), c.reps.len());
                 g.party_apply_traits(&c);
             }
             Some(Msg::MenuReply { seq, reply }) => {
@@ -786,7 +786,7 @@ fn guest_talks(
                     held.menu_pending = None;
                     g.party_menu_reply(reply);
                 } else {
-                    info!("party mode: the host's menu answer to request {seq} came after this game stopped waiting for it ({}): only its item changes are taken", menu_outcome(&reply));
+                    __nvf_fast_log_info!("party mode: the host's menu answer to request {seq} came after this game stopped waiting for it ({}): only its item changes are taken", menu_outcome(&reply));
                     g.party_menu_reply_late(&reply);
                 }
             }
@@ -811,7 +811,7 @@ fn guest_talks(
             Notice::PickRefused(Refusal::NoTalk) => tr("The conversation is over."),
             Notice::PickRefused(Refusal::NothingToSay | Refusal::NotAvailable) => tr("Nothing to say."),
         };
-        info!("party mode: the host did not run the request: {notice:?}");
+        __nvf_fast_log_info!("party mode: the host did not run the request: {notice:?}");
         if let Some(c) = corner.as_mut() {
             c.push(line.to_string().into());
         }
@@ -826,7 +826,7 @@ fn guest_talks(
             Refusal::NoPlace => tr("The host cannot find you yet."),
             Refusal::NothingToSay | Refusal::NotAvailable | Refusal::NoTalk => tr("Nothing to say."),
         };
-        info!("party mode: the host did not open the conversation: {why:?}");
+        __nvf_fast_log_info!("party mode: the host did not open the conversation: {why:?}");
         if let Some(c) = corner.as_mut() {
             c.push(line.to_string().into());
         }

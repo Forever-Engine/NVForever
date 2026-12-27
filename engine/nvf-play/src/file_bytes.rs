@@ -52,15 +52,15 @@ fn read_file(vfs: &fnv_vfs::Vfs, path: &str, what: &str) -> Option<Arc<[u8]>> {
     let t = std::time::Instant::now();
     match vfs.read(path) {
         Some(Ok(b)) => {
-            info!("{what}: read {path} off the main thread: {} KB in {:.1} ms", b.len() / 1024, t.elapsed().as_secs_f64() * 1000.0);
+            __nvf_fast_log_info!("{what}: read {path} off the main thread: {} KB in {:.1} ms", b.len() / 1024, t.elapsed().as_secs_f64() * 1000.0);
             Some(Arc::<[u8]>::from(b))
         }
         Some(Err(e)) => {
-            warn!("{what}: {path}: {e}");
+            __nvf_fast_log_warn!("{what}: {path}: {e}");
             None
         }
         None => {
-            warn!("{what}: {path}: not in the game's files");
+            __nvf_fast_log_warn!("{what}: {path}: not in the game's files");
             None
         }
     }

@@ -608,7 +608,7 @@ pub(crate) fn shoot(
             let target_name = if w.target == FormId::PLAYER_REF { "the player".to_string() } else { g.data.name(w.target) };
             // Its target dead or gone: the use is over [design].
             if g.extra.get(&w.target).is_some_and(|e| e.dead) || !g.present(w.target) {
-                info!("use weapon: {name} {me} stops: {target_name} is dead or gone ({} shots fired)", w.fired);
+                __nvf_fast_log_info!("use weapon: {name} {me} stops: {target_name} is dead or gone ({} shots fired)", w.fired);
                 g.end_weapon_use(me);
                 s.stats.done += 1;
                 continue;
@@ -635,7 +635,7 @@ pub(crate) fn shoot(
                 let held = g.weapon_equipped(me);
                 if g.arm_for_weapon_use(me, want) {
                     let name_of = |f: Option<FormId>| f.map_or("its fists".to_string(), |f| g.data.name(f));
-                    info!("use weapon: {name} {me} takes up {} in place of {} for its use on {target_name}", name_of(want), name_of(held));
+                    __nvf_fast_log_info!("use weapon: {name} {me} takes up {} in place of {} for its use on {target_name}", name_of(want), name_of(held));
                     s.stats.took_up += 1;
                     continue;
                 }
@@ -664,7 +664,7 @@ pub(crate) fn shoot(
                     Some(x) => {
                         x.next_use(w.seq);
                         s.stats.went_on += 1;
-                        info!(
+                        __nvf_fast_log_info!(
                             "use weapon: {name} {me} goes on with its {weapon_name} from its last use: {:.2} s before its next shot, {} of {} rounds loaded",
                             x.next_shot_in(),
                             x.cycle.magazine,
@@ -692,7 +692,7 @@ pub(crate) fn shoot(
                     Source::Script => "a script".to_string(),
                     Source::Package(p) => format!("its package {}", g.data.name(p)),
                 };
-                info!(
+                __nvf_fast_log_info!(
                     "use weapon: {name} {me} uses {weapon_name} on {target_name} ({from}): {shots}{}{}",
                     if flags.is_empty() { String::new() } else { format!("; {}", flags.join(", ")) },
                     if w.weapon.is_some_and(|x| x != gun) { "; not the weapon named, which is no gun" } else { "" }
@@ -735,7 +735,7 @@ pub(crate) fn shoot(
             if rearming {
                 shooter.rearming += dt;
                 if shooter.rearming >= REARM_WAIT {
-                    warn!("use weapon: {name} {me} fires its {weapon_name} without holding it: no model of it was put in its hand");
+                    __nvf_fast_log_warn!("use weapon: {name} {me} fires its {weapon_name} without holding it: no model of it was put in its hand");
                 }
             }
             // What holds its fire this frame.
@@ -770,7 +770,7 @@ pub(crate) fn shoot(
                         "someone stands in its line of fire" => s.stats.blocked += 1,
                         _ => s.stats.target_away += 1,
                     }
-                    info!("use weapon: {name} {me} holds fire: {why}");
+                    __nvf_fast_log_info!("use weapon: {name} {me} holds fire: {why}");
                 }
                 shooter.held = why;
             }
@@ -791,13 +791,13 @@ pub(crate) fn shoot(
                     Event::Fired { .. } => {
                         if !shooter.told {
                             shooter.told = true;
-                            info!("use weapon: {name} {me} fires at {target_name} facing it: {:.1} degrees off its heading (it may be {:.0})", off.to_degrees(), arc.to_degrees());
+                            __nvf_fast_log_info!("use weapon: {name} {me} fires at {target_name} facing it: {:.1} degrees off its heading (it may be {:.0})", off.to_degrees(), arc.to_degrees());
                         }
                         s.stats.widest_shot = s.stats.widest_shot.max(off);
                         // A semi-automatic gun: how long after its last shot, this use's
                         // or the one before (#2763).
                         if let Some(gap) = shooter.last_shot.filter(|_| !ws.automatic).map(|t| clock - t) {
-                            info!("use weapon: {name} {me} fires its {weapon_name} {gap:.2} s after its last shot (the gun's time between shots is {:.2} s)", shooter.cycle.timing.interval);
+                            __nvf_fast_log_info!("use weapon: {name} {me} fires its {weapon_name} {gap:.2} s after its last shot (the gun's time between shots is {:.2} s)", shooter.cycle.timing.interval);
                             if s.stats.quickest.as_ref().is_none_or(|q| gap < q.0) {
                                 s.stats.quickest = Some((gap, weapon_name.clone(), name.clone()));
                             }
@@ -810,9 +810,9 @@ pub(crate) fn shoot(
                         let muzzle = muzzle_at.get(&id).copied().or_else(|| node.and_then(|(e, _)| bones.get(e).ok()).map(|g| bevy_to_game(g.translation()).to_array()));
                         if s.origin_told.insert((id, gun)) {
                             match (muzzle, node) {
-                                (Some(m), Some((_, n))) => info!("use weapon: {name} {me} draws its {weapon_name}'s shots from its node {n}, {:.0} units over its feet", m[2] - feet[2]),
-                                (Some(m), None) => info!("use weapon: {name} {me} draws its {weapon_name}'s shots from the weapon's muzzle, {:.0} units over its feet", m[2] - feet[2]),
-                                (None, _) => info!("use weapon: {name} {me} draws its {weapon_name}'s shots from its eyes, {:.0} units over its feet (no muzzle or node)", eyes[2] - feet[2]),
+                                (Some(m), Some((_, n))) => __nvf_fast_log_info!("use weapon: {name} {me} draws its {weapon_name}'s shots from its node {n}, {:.0} units over its feet", m[2] - feet[2]),
+                                (Some(m), None) => __nvf_fast_log_info!("use weapon: {name} {me} draws its {weapon_name}'s shots from the weapon's muzzle, {:.0} units over its feet", m[2] - feet[2]),
+                                (None, _) => __nvf_fast_log_info!("use weapon: {name} {me} draws its {weapon_name}'s shots from its eyes, {:.0} units over its feet (no muzzle or node)", eyes[2] - feet[2]),
                             }
                         }
                         let to = vec::sub(tchest, eyes);
@@ -832,7 +832,7 @@ pub(crate) fn shoot(
                         let shot = ActorFire { shooter: me, weapon: gun, origin, aim, cone, muzzle, harmless: w.no_damage, sure: w.always_hit.then_some(w.target) };
                         match times.release(id, gun).filter(|_| thrown(ws)) {
                             Some(t) => {
-                                info!("use weapon: {name} {me} throws its {weapon_name}: it leaves the hand in {t:.2} s");
+                                __nvf_fast_log_info!("use weapon: {name} {me} throws its {weapon_name}: it leaves the hand in {t:.2} s");
                                 s.throws.push((t, shot, node.map(|(e, _)| e)));
                             }
                             None => {
@@ -857,7 +857,7 @@ pub(crate) fn shoot(
                             }
                             After::Done => {
                                 shooter.wait = delay;
-                                info!("use weapon: {name} {me} has fired its {} shots at {target_name}", u.fired);
+                                __nvf_fast_log_info!("use weapon: {name} {me} has fired its {} shots at {target_name}", u.fired);
                                 g.end_weapon_use(me);
                                 s.stats.done += 1;
                                 break;
@@ -976,7 +976,7 @@ fn swing(
             (None, None) => "its fists".to_string(),
         };
         let flags = if flags.is_empty() { String::new() } else { format!("; {}", flags.join(", ")) };
-        info!("use weapon: {} {me} uses {with} (melee, reach {within:.0}) on {} ({from}): {blows}{flags}", x.name, x.target_name);
+        __nvf_fast_log_info!("use weapon: {} {me} uses {with} (melee, reach {within:.0}) on {} ({from}): {blows}{flags}", x.name, x.target_name);
     }
     let sw = s.swingers.get_mut(&id).expect("inserted");
     sw.advance(x.dt, times.swings.remove(&id));
@@ -991,7 +991,7 @@ fn swing(
     for (_, b) in due {
         if !(near || w.always_hit) {
             s.stats.missed += 1;
-            info!("use weapon: {}'s blow misses {}: out of reach ({away:.0} units)", x.name, x.target_name);
+            __nvf_fast_log_info!("use weapon: {}'s blow misses {}: out of reach ({away:.0} units)", x.name, x.target_name);
         } else if w.no_damage {
             s.stats.landed += 1;
             s.stats.harmless_blows += 1;
@@ -999,7 +999,7 @@ fn swing(
             let info = fnv_game::combat::HitInfo { attacker: Some(me), weapon, location: -1, ..Default::default() };
             let ran = g.harmless_hit(b.target, info);
             s.stats.harmless_blow_scripts += usize::from(ran);
-            info!("use weapon: {}'s harmless blow lands on {}{}", x.name, x.target_name, if ran { ": its hit blocks ran" } else { "" });
+            __nvf_fast_log_info!("use weapon: {}'s harmless blow lands on {}{}", x.name, x.target_name, if ran { ": its hit blocks ran" } else { "" });
         } else {
             s.stats.landed += 1;
             strike.write(ActorStrike { point: tchest, ..b });
@@ -1007,7 +1007,7 @@ fn swing(
     }
     if sw.spent {
         if sw.blows.is_empty() {
-            info!("use weapon: {} {me} has dealt its {} blows at {}", x.name, w.fired, x.target_name);
+            __nvf_fast_log_info!("use weapon: {} {me} has dealt its {} blows at {}", x.name, w.fired, x.target_name);
             s.swingers.remove(&id);
             g.end_weapon_use(me);
             s.stats.done += 1;
@@ -1042,7 +1042,7 @@ fn swing(
                 "someone stands in its line of fire" => s.stats.blocked += 1,
                 _ => s.stats.target_away += 1,
             }
-            info!("use weapon: {} {me} holds its swings: {why}", x.name);
+            __nvf_fast_log_info!("use weapon: {} {me} holds its swings: {why}", x.name);
         }
         sw.held = why;
     }
@@ -1071,7 +1071,7 @@ fn swing(
     let Some(u) = g.weapon_uses.get_mut(&me) else { return };
     let after = u.shot(roll);
     let combo = next.map_or(String::new(), |n| format!(", on its combo with {n:?}"));
-    info!("use weapon: {} {me} swings at {} from {away:.0} units (blow {}{combo})", x.name, x.target_name, u.fired);
+    __nvf_fast_log_info!("use weapon: {} {me} swings at {} from {away:.0} units (blow {}{combo})", x.name, x.target_name, u.fired);
     match after {
         After::More => {}
         After::Pause(p) => sw.pause(p, creature_damage.is_some()),
@@ -1085,7 +1085,7 @@ fn report(mut exit: MessageReader<AppExit>, shooters: Res<Shooters>, stats: Opti
     }
     let s = &shooters.stats;
     let (harmless_hits, harmless_scripts) = stats.map_or((0, 0), |c| (c.harmless_hits, c.harmless_scripts));
-    info!(
+    __nvf_fast_log_info!(
         "use weapon summary: {} actors used a weapon ({}); {} uses ({} from scripts, {} from packages), {} over; {} shots ({} always hit, {} harmless; {harmless_hits} harmless hits), {} reloads ({} crouched); held fire: {} line of fire, {} target away, {} restrained; {} blows ({} landed, {} harmless, {} out of reach, {} went on a combo)",
         s.actors.len(),
         s.actors.values().cloned().collect::<Vec<_>>().join(", "),
@@ -1107,13 +1107,13 @@ fn report(mut exit: MessageReader<AppExit>, shooters: Res<Shooters>, stats: Opti
         s.missed,
         s.chained,
     );
-    info!("use weapon summary: harmless hits whose target's hit blocks ran: {harmless_scripts} shots, {} blows", s.harmless_blow_scripts);
-    info!("use weapon summary: shots fired with the target at most {:.1} degrees off the shooter's heading", s.widest_shot.to_degrees());
+    __nvf_fast_log_info!("use weapon summary: harmless hits whose target's hit blocks ran: {harmless_scripts} shots, {} blows", s.harmless_blow_scripts);
+    __nvf_fast_log_info!("use weapon summary: shots fired with the target at most {:.1} degrees off the shooter's heading", s.widest_shot.to_degrees());
     match &s.quickest {
-        Some((gap, gun, who)) => info!("use weapon summary: {} uses went on with the gun's cycle from the actor's last use; the shortest time between two shots of a semi-automatic gun: {gap:.2} s ({gun}, {who})", s.went_on),
-        None => info!("use weapon summary: {} uses went on with the gun's cycle from the actor's last use; no semi-automatic gun fired twice", s.went_on),
+        Some((gap, gun, who)) => __nvf_fast_log_info!("use weapon summary: {} uses went on with the gun's cycle from the actor's last use; the shortest time between two shots of a semi-automatic gun: {gap:.2} s ({gun}, {who})", s.went_on),
+        None => __nvf_fast_log_info!("use weapon summary: {} uses went on with the gun's cycle from the actor's last use; no semi-automatic gun fired twice", s.went_on),
     }
-    info!("use weapon summary: {} times an actor took up the weapon or fists its use's weapon type asks for", s.took_up);
+    __nvf_fast_log_info!("use weapon summary: {} times an actor took up the weapon or fists its use's weapon type asks for", s.took_up);
 }
 
 #[cfg(test)]

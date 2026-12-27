@@ -108,7 +108,7 @@ pub(super) fn tell(script: Res<ScriptState>, time: Res<Time<Real>>, mut next: Lo
     let Some(menu) = ui.menu(HUD_MENU).filter(|&m| ui.has_mod_added_tiles(m) && !hidden(ui, m)) else { return };
     *next = now + EVERY;
     for line in lines(ui, menu, crate::reticle::hud_view(ui), &mut said) {
-        info!("{line}");
+        __nvf_fast_log_info!("{line}");
     }
 }
 

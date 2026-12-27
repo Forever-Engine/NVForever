@@ -588,7 +588,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
             continue;
         }
         let Some(item) = (Action { game: g, from, table, blob }).encode() else {
-            warn!("co-op actions: an action of game {g} is too long to send");
+            __nvf_fast_log_warn!("co-op actions: an action of game {g} is too long to send");
             continue;
         };
         // A party-mode answer is for the one guest it names (its items are its own), and so
@@ -598,7 +598,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
             continue;
         }
         if !link.send_reliable(to, item) {
-            warn!("co-op actions: the stream refused an action of game {g} (full)");
+            __nvf_fast_log_warn!("co-op actions: the stream refused an action of game {g} (full)");
         }
     }
     for (id, item) in inbox {
@@ -616,7 +616,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
             if let Some(item) = a.encode().filter(|_| relays_to_guests(&a)) {
                 for &guest in coop.peers.keys().filter(|&&g| g != id && g != 0) {
                     if !link.send_reliable(Some(guest), item.clone()) {
-                        warn!("co-op actions: player {}'s stream refused a relayed action (full)", guest + 1);
+                        __nvf_fast_log_warn!("co-op actions: player {}'s stream refused a relayed action (full)", guest + 1);
                     }
                 }
             }
@@ -626,7 +626,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         };
         if !heard.contains(&a.game) {
             heard.push(a.game);
-            info!("co-op actions: the first of game {} heard, from player {}", a.game, a.from + 1);
+            __nvf_fast_log_info!("co-op actions: the first of game {} heard, from player {}", a.game, a.from + 1);
         }
         tables.actions_in.push((a.from, a.table, a.game, a.blob));
     }

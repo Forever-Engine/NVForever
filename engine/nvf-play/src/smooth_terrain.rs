@@ -212,7 +212,7 @@ fn aids() -> (SmoothParams, bool) {
         let (p, problems) = parse_params(var(MODE_AID).as_deref(), subdiv.as_deref(), var(BOUND_AID).as_deref(), var(DETAIL_AID).as_deref());
         let taken = subdiv.is_some() && !problems.iter().any(|e| e.starts_with(SUBDIV_AID));
         for e in problems {
-            bevy::log::warn!("{e}");
+            __nvf_fast_log_warn!("{e}");
         }
         (p, taken)
     })
@@ -258,7 +258,7 @@ fn near_distance() -> f32 {
     *NEAR.get_or_init(|| {
         let (near, problem) = parse_near(std::env::var(NEAR_AID).ok().as_deref());
         if let Some(e) = problem {
-            bevy::log::warn!("{e}");
+            __nvf_fast_log_warn!("{e}");
         }
         near
     })

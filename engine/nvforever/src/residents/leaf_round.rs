@@ -17,7 +17,6 @@
 //! Log: `actor … walks round the open leaf of …`.
 
 use super::{unstuck, Advice, Unstuck};
-use bevy::log::info;
 use fnv_nav::{Follower, NavGraph, Place, Space, Walker};
 use nvf_play::doors::Doors;
 use nvf_play::phys::PhysState;
@@ -152,7 +151,7 @@ impl LeafRounds {
             return advice;
         };
         let length: f32 = r.points.windows(2).map(|w| flat(w[0], w[1])).sum();
-        info!(
+        __nvf_fast_log_info!(
             "actor {:08X} walks round the open leaf of {:08X} from ({:.0}, {:.0}, {:.0}), {length:.0} units by {} corners",
             who.id, r.door, who.feet[0], who.feet[1], who.feet[2], r.points.len() - 2
         );

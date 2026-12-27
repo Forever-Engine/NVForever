@@ -122,7 +122,7 @@ impl Dialog {
         if self.page == Page::Closed {
             return;
         }
-        info!("DLSS download: dialog {why}");
+        __nvf_fast_log_info!("DLSS download: dialog {why}");
         self.page = Page::Closed;
         self.closing = true;
         self.dirty = true;
@@ -141,13 +141,13 @@ impl Dialog {
             }
             (Act::OpenGithub, Page::Licence) | (Act::OpenRelease, Page::Result) => super::open_in_shell(download::RELEASE_PAGE.into()),
             (Act::Decline, Page::Licence) => {
-                info!("DLSS download: licence not accepted; nothing downloaded");
+                __nvf_fast_log_info!("DLSS download: licence not accepted; nothing downloaded");
                 self.close("closed");
             }
             (Act::Hide, Page::Progress) => self.close("hidden; the download goes on"),
             (Act::StopDownload, Page::Progress) => {
                 if let Some(d) = &self.download {
-                    info!("DLSS download: cancel asked");
+                    __nvf_fast_log_info!("DLSS download: cancel asked");
                     d.cancel();
                 }
             }
@@ -159,7 +159,7 @@ impl Dialog {
                 self.opened_at = now;
                 self.arming = 1;
                 self.aid_pressed = false;
-                info!("DLSS download: licence shown again ({} lines)", self.lines.len());
+                __nvf_fast_log_info!("DLSS download: licence shown again ({} lines)", self.lines.len());
             }
             (Act::Close, Page::Result) => self.close("closed"),
             _ => return,
@@ -202,11 +202,11 @@ fn stop_on_exit(mut exit: MessageReader<AppExit>) {
     match download::stop_for_exit(std::time::Duration::from_secs(EXIT_WAIT_SECS)) {
         download::ExitStop::NoneRunning => {}
         download::ExitStop::Stopped => match download::current().map(|h| h.progress().phase) {
-            Some(Phase::Done(_)) => info!("DLSS download: the game ended after the files were installed"),
-            _ => info!("DLSS download: stopped: the game ended"),
+            Some(Phase::Done(_)) => __nvf_fast_log_info!("DLSS download: the game ended after the files were installed"),
+            _ => __nvf_fast_log_info!("DLSS download: stopped: the game ended"),
         },
         download::ExitStop::StillRunning => {
-            warn!("DLSS download: stopped: the game ended; the download did not stop within {EXIT_WAIT_SECS} s, so a staging folder may be left (removed at a later start, or by the next download)")
+            __nvf_fast_log_warn!("DLSS download: stopped: the game ended; the download did not stop within {EXIT_WAIT_SECS} s, so a staging folder may be left (removed at a later start, or by the next download)")
         }
     }
 }
@@ -260,10 +260,10 @@ fn open(
     match d.page {
         Page::Licence => {
             d.scroll = 0;
-            info!("DLSS download: licence shown ({} lines); nothing is downloaded unless I accept is pressed", d.lines.len());
+            __nvf_fast_log_info!("DLSS download: licence shown ({} lines); nothing is downloaded unless I accept is pressed", d.lines.len());
         }
-        Page::Progress => info!("DLSS download: dialog shown again over the running download"),
-        _ => info!("DLSS download: dialog shown again with the last download's result"),
+        Page::Progress => __nvf_fast_log_info!("DLSS download: dialog shown again over the running download"),
+        _ => __nvf_fast_log_info!("DLSS download: dialog shown again with the last download's result"),
     }
     over.set_if_neq(FormOver(true));
 }
@@ -375,22 +375,22 @@ fn test_aid(aid: Option<Res<Aid>>, mut d: ResMut<Dialog>, real: Res<Time<Real>>)
         Page::Licence if !d.aid_pressed && now - d.opened_at >= 1.0 => {
             d.aid_pressed = true;
             if aid.0.accept {
-                info!("test aid {AID}: I accept pressed");
+                __nvf_fast_log_info!("test aid {AID}: I accept pressed");
                 d.act(Act::Accept, now);
             } else if aid.0.cancel {
-                info!("test aid {AID}: Cancel pressed");
+                __nvf_fast_log_info!("test aid {AID}: Cancel pressed");
                 d.act(Act::Decline, now);
             }
         }
         Page::Progress => {
             if let Some(at) = aid.0.cancel_at.filter(|at| !d.aid_cancelled && now - d.started_at >= *at) {
                 d.aid_cancelled = true;
-                info!("test aid {AID}: Cancel download pressed {at} s after the start");
+                __nvf_fast_log_info!("test aid {AID}: Cancel download pressed {at} s after the start");
                 d.act(Act::StopDownload, now);
             }
         }
         Page::Result if now - d.ended_at >= 1.0 => {
-            info!("test aid {AID}: Close pressed");
+            __nvf_fast_log_info!("test aid {AID}: Close pressed");
             d.act(Act::Close, now);
         }
         _ => {}
@@ -408,7 +408,7 @@ fn follow(mut d: ResMut<Dialog>, real: Res<Time<Real>>) {
         d.page = Page::Result;
         d.ended_at = now;
         d.dirty = true;
-        info!("DLSS download: result shown ({})", result_key(&p.phase));
+        __nvf_fast_log_info!("DLSS download: result shown ({})", result_key(&p.phase));
     }
     if d.page == Page::Result {
         d.end_seen = true;

@@ -122,7 +122,7 @@ impl TerminalOpening {
         let Some(d) = doors.filter(|d| d.is_open(reference) == Some(false)) else { return false };
         d.set_open(reference, true);
         if self.pending.is_none_or(|(r, _)| r != reference) {
-            info!("terminal 0x{reference:08X} plays Open before its screen");
+            __nvf_fast_log_info!("terminal 0x{reference:08X} plays Open before its screen");
             self.pending = Some((reference, 0.0));
         }
         true
@@ -589,7 +589,7 @@ impl Plugin for TerminalPlugin {
         let steps = match std::env::var("NVF_PLAY_TEST_TERMINAL").map(|v| parse_aid(&v)) {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
-                warn!("NVF_PLAY_TEST_TERMINAL: {e}");
+                __nvf_fast_log_warn!("NVF_PLAY_TEST_TERMINAL: {e}");
                 Vec::new()
             }
             Err(_) => Vec::new(),
@@ -647,9 +647,9 @@ fn read_words(data: Option<Res<GameData>>, mut words: ResMut<Words>) {
             // UTF-8 when it is, else 8-bit text in this run's code page (#1439).
             let text = std::str::from_utf8(&bytes).map_or_else(|_| fnv_util::text::decode(&bytes), str::to_owned);
             words.0 = Dictionary::parse(&text);
-            info!("terminal: {} words in {DICTIONARY}", words.0.len());
+            __nvf_fast_log_info!("terminal: {} words in {DICTIONARY}", words.0.len());
         }
-        None => warn!("terminal: {DICTIONARY} not found; terminals cannot be hacked"),
+        None => __nvf_fast_log_warn!("terminal: {DICTIONARY} not found; terminals cannot be hacked"),
     }
 }
 
@@ -724,7 +724,7 @@ fn image_scale(
             scale_factor: want,
         });
     }
-    info!("terminal: raster target {}x{} (scale {want:.3})", size.x, size.y);
+    __nvf_fast_log_info!("terminal: raster target {}x{} (scale {want:.3})", size.x, size.y);
 }
 
 /// What lies under the screen while a terminal is open: the world darkened, and over it
@@ -796,7 +796,7 @@ fn run_aid(
     due.sort_by(|a, b| a.0.total_cmp(&b.0));
     aid.steps.retain(|(t, _)| *t > now);
     for (_, step) in due {
-        info!("test aid NVF_PLAY_TEST_TERMINAL: {step:?}");
+        __nvf_fast_log_info!("test aid NVF_PLAY_TEST_TERMINAL: {step:?}");
         match step {
             AidStep::Open(r) => {
                 open.write(OpenTerminal { reference: r });
@@ -844,7 +844,7 @@ fn log_menu(rt: &crate::script::Runtime, m: &MenuView) {
         return;
     }
     let names: Vec<String> = m.labels.iter().map(|l| format!("{l:?}")).collect();
-    info!("terminal: menu of {} ({} of {} items listed): {}", data.name(m.terminal), m.items.len(), rules::item_count(&rt.game, m.terminal), names.join(", "));
+    __nvf_fast_log_info!("terminal: menu of {} ({} of {} items listed): {}", data.name(m.terminal), m.items.len(), rules::item_count(&rt.game, m.terminal), names.join(", "));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -865,20 +865,20 @@ fn open(
 ) {
     let Some(asked) = requests.read().last().copied() else { return };
     if *state.get() != PlayState::Playing || screen.0.is_some() || paused.0 {
-        info!("terminal: request for {:08X} ignored, the player is not in the world", asked.reference);
+        __nvf_fast_log_info!("terminal: request for {:08X} ignored, the player is not in the world", asked.reference);
         return;
     }
     let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else {
-        warn!("terminal: scripts are not running; terminals need the game's rules");
+        __nvf_fast_log_warn!("terminal: scripts are not running; terminals need the game's rules");
         return;
     };
     let reference = FormId(asked.reference);
     let Some(base) = sim.base_of(asked.reference) else {
-        warn!("terminal: {reference} is not a placed reference");
+        __nvf_fast_log_warn!("terminal: {reference} is not a placed reference");
         return;
     };
     if !rt.game.data.terminals.contains_key(&base) {
-        warn!("terminal: {reference} (base {base}) is not a terminal");
+        __nvf_fast_log_warn!("terminal: {reference} (base {base}) is not a terminal");
         return;
     }
     // An animated terminal plays "Open" first; `follow_open` asks again once it has.
@@ -896,13 +896,13 @@ fn open(
     let page = match opening {
         Opening::Menu => {
             let m = with_world(rt, &mut sim, |rt| menu_view(rt, reference, base, base));
-            info!("terminal: open {reference} {name}: its menu (unlocked, hacked before or the password is held)");
+            __nvf_fast_log_info!("terminal: open {reference} {name}: its menu (unlocked, hacked before or the password is held)");
             log_menu(rt, &m);
             rt.game.open_menu(MENU_TERMINAL);
             Page::Menu(m)
         }
         Opening::LockedOut => {
-            info!("terminal: open {reference} {name}: locked out for good");
+            __nvf_fast_log_info!("terminal: open {reference} {name}: locked out for good");
             rt.game.open_menu(MENU_HACKING);
             Page::LockedOut(lockout_lines(&rt.game))
         }
@@ -917,7 +917,7 @@ fn open(
             };
             // The player's tweak says the player's own Science [design: docs/design/tweaks.md].
             let line = if matches!(r, fnv_game::hacking::Refusal::Science { .. }) && rt.game.tweaks.show_current_skill { format!("{} (yours: {sci:.0})", line.trim_end_matches('.')) } else { line };
-            info!("terminal: {reference} {name} refused (Science {sci:.0}): on screen: {line:?}");
+            __nvf_fast_log_info!("terminal: {reference} {name} refused (Science {sci:.0}): on screen: {line:?}");
             // A top-left corner message (owner, list 5 item 45).
             if let Some(c) = corner.as_deref_mut() {
                 c.push(line.into());
@@ -928,14 +928,14 @@ fn open(
         Opening::Hack { difficulty, words: n } => {
             let mut rng = ChaCha8Rng::seed_from_u64(seed(reference, now));
             let Some(mut puzzle) = Puzzle::new(&words.0, difficulty, n, &mut rng) else {
-                warn!("terminal: {reference} {name}: the word list has too few words for {}", difficulty.name());
+                __nvf_fast_log_warn!("terminal: {reference} {name}: the word list has too few words for {}", difficulty.name());
                 return;
             };
             // The player's hacking tweaks [design: docs/design/tweaks.md].
             let t = &rt.game.tweaks;
             puzzle.rules = fnv_game::hacking::HackRules::from_tweaks(t);
             stats.hacks += 1;
-            info!(
+            __nvf_fast_log_info!(
                 "terminal: open {reference} {name}: hacking, {} (Science {sci:.0}): {} words of {} letters, {} bracket pairs",
                 difficulty.name(),
                 puzzle.words.len(),
@@ -1144,7 +1144,7 @@ pub(crate) fn leave_for_barter(screen: Res<TerminalScreen>, script: Option<Res<S
 
 /// Close the terminal: back to the world.
 fn leave(next: &mut NextState<PlayState>, why: &str) {
-    info!("terminal: closed ({why})");
+    __nvf_fast_log_info!("terminal: closed ({why})");
     next.set(PlayState::Playing);
 }
 
@@ -1190,7 +1190,7 @@ fn apply(
                     let items = with_world(rt, &mut sim, |rt| rules::items(&mut rt.game, reference, t));
                     list(rt, m, t, items);
                     m.selected = m.selected.min(m.items.len().saturating_sub(1));
-                    info!("terminal: a script redraws the menu");
+                    __nvf_fast_log_info!("terminal: a script redraws the menu");
                     log_menu(rt, m);
                 }
             }
@@ -1208,7 +1208,7 @@ fn apply(
             Page::Hacking(h) => {
                 // The player's tweak: no leaving once a guess is made, until the game ends [design: docs/design/tweaks.md].
                 if matches!(cmd, TerminalInput::Back | TerminalInput::Exit) && h.ended.is_none() && !h.puzzle.log.is_empty() && rt.game.tweaks.no_exit_hacking {
-                    info!("terminal: leaving refused, a guess was made (tweak)");
+                    __nvf_fast_log_info!("terminal: leaving refused, a guess was made (tweak)");
                     continue;
                 }
                 if matches!(cmd, TerminalInput::Back | TerminalInput::Exit) {
@@ -1224,7 +1224,7 @@ fn apply(
                     CursorStep::Pick(at) => at,
                     CursorStep::Moved(focus) => {
                         if let TerminalInput::Step(dx, dy) = cmd {
-                            info!("terminal: step ({dx}, {dy}): the cursor on character {}", h.cursor);
+                            __nvf_fast_log_info!("terminal: step ({dx}, {dy}): the cursor on character {}", h.cursor);
                         }
                         stats.count_hover(cmd, focus);
                         if focus == Focus::Sound {
@@ -1242,13 +1242,13 @@ fn apply(
                     Outcome::Denied { likeness } => {
                         sound(UiEvent::Refused);
                         stats.guesses += 1;
-                        info!("terminal: >{entered}: wrong word, {likeness} of {} right, {} attempts left", p.password().len(), p.attempts);
+                        __nvf_fast_log_info!("terminal: >{entered}: wrong word, {likeness} of {} right, {} attempts left", p.password().len(), p.attempts);
                     }
                     Outcome::Granted => {
                         sound(UiEvent::Granted);
                         stats.guesses += 1;
                         stats.hacked += 1;
-                        info!("terminal: >{entered}: the password, access granted");
+                        __nvf_fast_log_info!("terminal: >{entered}: the password, access granted");
                         rules::hacked(&mut rt.game, reference, true);
                         // Hacking an owned terminal is the crime of picking an owned lock:
                         // karma, and the owner's side that sees it turns hostile
@@ -1263,7 +1263,7 @@ fn apply(
                         sound(UiEvent::Refused);
                         stats.guesses += 1;
                         stats.locked_out += 1;
-                        info!("terminal: >{entered}: wrong word, no attempts left: the terminal is locked for good");
+                        __nvf_fast_log_info!("terminal: >{entered}: wrong word, no attempts left: the terminal is locked for good");
                         rules::hacked(&mut rt.game, reference, false);
                         if rt.game.terminals.access.get(&reference) == Some(&rules::Access::LockedOut) {
                             if let Some(m) = locked_out.as_deref_mut() {
@@ -1278,14 +1278,14 @@ fn apply(
                     Outcome::DudRemoved => {
                         stats.pairs += 1;
                         stats.duds += 1;
-                        info!("terminal: >{entered}: Dud removed ({} words left)", p.words.iter().filter(|w| !w.removed).count());
+                        __nvf_fast_log_info!("terminal: >{entered}: Dud removed ({} words left)", p.words.iter().filter(|w| !w.removed).count());
                     }
                     Outcome::Replenished => {
                         stats.pairs += 1;
                         stats.refills += 1;
-                        info!("terminal: >{entered}: attempts restored ({} attempts)", p.attempts);
+                        __nvf_fast_log_info!("terminal: >{entered}: attempts restored ({} attempts)", p.attempts);
                     }
-                    Outcome::Error => info!("terminal: >{entered}: Error"),
+                    Outcome::Error => __nvf_fast_log_info!("terminal: >{entered}: Error"),
                     Outcome::Ignored => {}
                 }
             }
@@ -1304,7 +1304,7 @@ fn apply(
                     }
                     TerminalInput::Back => {
                         if m.note.take().is_some() {
-                            info!("terminal: back from the note to the list");
+                            __nvf_fast_log_info!("terminal: back from the note to the list");
                         } else if let Some((parent, row)) = m.parents.pop() {
                             let items = with_world(rt, &mut sim, |rt| rules::items(&mut rt.game, reference, parent));
                             list(rt, m, parent, items);
@@ -1327,7 +1327,7 @@ fn apply(
                     }
                     TerminalInput::Select if m.note.is_some() => {
                         if let Some(next) = drawn.0.note.filter(|w| Some(w.note) == m.note).and_then(|w| w.next_page()) {
-                            info!("terminal: note turned to line {next}");
+                            __nvf_fast_log_info!("terminal: note turned to line {next}");
                             m.scroll = next;
                             sound(UiEvent::Focus);
                         }
@@ -1368,15 +1368,15 @@ fn apply(
                 let chosen = with_world(rt, &mut sim, |rt| rules::choose(&mut rt.game, reference, terminal, item));
                 let Some(c) = chosen else { continue };
                 if c.note.is_some() && grey_read() && read.0.insert((terminal.0, item as u32)) {
-                    debug!("terminal: item {item} of {} read (Grey Read Notes)", rt.game.data.name(terminal));
+                    __nvf_fast_log_debug!("terminal: item {item} of {} read (Grey Read Notes)", rt.game.data.name(terminal));
                 }
                 let ran: Vec<String> = rt.game.events[from..].iter().take(8).map(|e| format!("{:?}", e.kind)).collect();
                 if !ran.is_empty() {
-                    info!("terminal: its result script: {}", ran.join("; "));
+                    __nvf_fast_log_info!("terminal: its result script: {}", ran.join("; "));
                 }
                 stats.items += 1;
                 let text = rules::item(&rt.game, terminal, item).map(|i| i.text).unwrap_or_default();
-                info!(
+                __nvf_fast_log_info!(
                     "terminal: chose {text:?} of {}: result {:?}{}{}",
                     rt.game.data.name(terminal),
                     c.result,
@@ -1390,7 +1390,7 @@ fn apply(
                     stats.forced_back += 1;
                     (m.note, m.scroll) = (None, 0);
                     if let Some((parent, row)) = m.parents.pop() {
-                        info!("terminal: ForceTerminalBack: back to {}", rt.game.data.name(parent));
+                        __nvf_fast_log_info!("terminal: ForceTerminalBack: back to {}", rt.game.data.name(parent));
                         let items = with_world(rt, &mut sim, |rt| rules::items(&mut rt.game, reference, parent));
                         list(rt, m, parent, items);
                         m.selected = row;
@@ -1493,7 +1493,7 @@ fn timers(time: AidTime, mut screen: ResMut<TerminalScreen>, mut sim: ResMut<Sim
         s.page = Page::Menu(m);
     } else {
         let lines = lockout_lines(&rt.game);
-        info!("terminal: on screen: {} / {}", lines[0], lines[1]);
+        __nvf_fast_log_info!("terminal: on screen: {} / {}", lines[0], lines[1]);
         rt.game.open_menu(MENU_HACKING);
         s.page = Page::LockedOut(lines);
     }
@@ -1626,8 +1626,8 @@ fn draw(
         if *logged != key {
             *logged = key;
             match &loaded {
-                Some(_) => info!("terminal: note {} shows its picture {path}", rt.game.data.name(n)),
-                None => warn!("terminal: note {}: its picture {path} could not be read; its name is shown", rt.game.data.name(n)),
+                Some(_) => __nvf_fast_log_info!("terminal: note {} shows its picture {path}", rt.game.data.name(n)),
+                None => __nvf_fast_log_warn!("terminal: note {}: its picture {path} could not be read; its name is shown", rt.game.data.name(n)),
             }
         }
         loaded
@@ -1712,7 +1712,7 @@ fn follow_open(time: Res<Time>, mut opening: ResMut<TerminalOpening>, doors: Opt
 /// Play an animated terminal's "Close" (nothing for one without the sequences).
 fn close_model(doors: Option<&mut crate::doors::Doors>, reference: u32) {
     if doors.is_some_and(|d| d.set_open(reference, false)) {
-        info!("terminal 0x{reference:08X} closes");
+        __nvf_fast_log_info!("terminal 0x{reference:08X} closes");
     }
 }
 
@@ -1756,13 +1756,13 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<TerminalStats>) {
         return;
     }
     if stats.opened != 0 || stats.refused != 0 {
-        info!(
+        __nvf_fast_log_info!(
             "terminal summary: {} opened ({} refused), {} hacking games ({} hacked, {} locked out), {} words entered, {} bracket pairs ({} duds removed, {} allowances replenished), {} menu items chosen ({} sent back by ForceTerminalBack)",
             stats.opened, stats.refused, stats.hacks, stats.hacked, stats.locked_out, stats.guesses, stats.pairs, stats.duds, stats.refills, stats.items, stats.forced_back
         );
     }
     if stats.hover_points != 0 {
-        info!("terminal hover: {} changed points, {} focus sounds, {} suppressed", stats.hover_points, stats.hover_sounds, stats.hover_suppressed);
+        __nvf_fast_log_info!("terminal hover: {} changed points, {} focus sounds, {} suppressed", stats.hover_points, stats.hover_sounds, stats.hover_suppressed);
     }
 }
 

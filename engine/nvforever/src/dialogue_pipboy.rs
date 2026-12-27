@@ -401,11 +401,11 @@ fn prepare(
     let Some(path) = owned.model.clone() else {
         // A character who has not been given a Pip-Boy wears none; the Wrist
         // Terminal theme then keeps the conversation on Normal.
-        info!("dialogue Pip-Boy: the player wears no Pip-Boy model; Wrist Terminal dialogue uses Normal");
+        __nvf_fast_log_info!("dialogue Pip-Boy: the player wears no Pip-Boy model; Wrist Terminal dialogue uses Normal");
         return;
     };
     let Some(model) = models.model_with_cpu(&path) else {
-        warn!("dialogue Pip-Boy: actual model {path} not loaded"); return;
+        __nvf_fast_log_warn!("dialogue Pip-Boy: actual model {path} not loaded"); return;
     };
     // Static prepared models already contain skinned shapes in their actual NIF bind pose.
     let place = Affine3A::from_translation(PLACE)
@@ -499,7 +499,7 @@ fn prepare(
     };
     owned.scene = Some(Scene {root,camera,image,materials,screen_material,glass,blockers,power_button,uv,
         projection:None,rejected:None});
-    info!("dialogue Pip-Boy: resolved {path}, actual NIF bind pose, independent layer{LAYER}");
+    __nvf_fast_log_info!("dialogue Pip-Boy: resolved {path}, actual NIF bind pose, independent layer{LAYER}");
 }
 
 fn camera_signature(
@@ -573,12 +573,12 @@ fn publish(
             }
         });
         scene.projection=Some(signature);
-        info!("dialogue Pip-Boy: calibrated actual glass UV {uv:?}, display {:?}, conservative pixels/canvas {scale}",current.stamp.display);
+        __nvf_fast_log_info!("dialogue Pip-Boy: calibrated actual glass UV {uv:?}, display {:?}, conservative pixels/canvas {scale}",current.stamp.display);
         return;
     }
     scene.rejected=Some(signature);
     remove_view(&mut commands,current);
-    warn!("dialogue Pip-Boy: no fully covered calibrated glass projection; no view published");
+    __nvf_fast_log_warn!("dialogue Pip-Boy: no fully covered calibrated glass projection; no view published");
 }
 
 #[cfg(test)]

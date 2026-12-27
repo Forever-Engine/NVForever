@@ -192,7 +192,7 @@ pub(crate) fn anchor_cascades(
 ) {
     if !anchored() {
         if !*said {
-            info!("sun shadows: cascades left on the grid through the world's origin (test aid NVF_PLAY_TEST_SHADOW_ANCHOR=0)");
+            __nvf_fast_log_info!("sun shadows: cascades left on the grid through the world's origin (test aid NVF_PLAY_TEST_SHADOW_ANCHOR=0)");
             *said = true;
         }
         return;
@@ -215,7 +215,7 @@ pub(crate) fn anchor_cascades(
         }
     }
     if !*said && !seen.is_empty() {
-        info!("sun shadows: cascades snapped to a grid anchored near the camera");
+        __nvf_fast_log_info!("sun shadows: cascades snapped to a grid anchored near the camera");
         *said = true;
     }
     // Forget the anchors of cascades not built this frame (every key seen is in the map,

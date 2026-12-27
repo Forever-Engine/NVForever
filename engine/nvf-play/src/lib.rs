@@ -21,6 +21,12 @@ macro_rules! eprintln {
     }};
 }
 
+#[doc(hidden)]
+pub use nvf_base::{__nvf_fast_log_info, __nvf_fast_log_warn, __nvf_fast_log_debug, __nvf_fast_log_error};
+
+#[macro_use(__nvf_fast_log_info, __nvf_fast_log_warn, __nvf_fast_log_debug, __nvf_fast_log_error)]
+extern crate nvf_base;
+
 pub mod after_combat;
 pub mod armwrestle;
 pub mod armwrestle_coop;

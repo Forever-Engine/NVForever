@@ -77,15 +77,15 @@ pub(crate) fn hear(mut commands: Commands, info: Option<Res<RenderAdapterInfo>>)
     let windows = cfg!(windows);
     let rule = rule_of(&info, windows, windows && crate::wine::version().is_some(), known_crash_key());
     if let Some(line) = line_of(&rule, &info) {
-        info!("{line}");
+        __nvf_fast_log_info!("{line}");
     }
     if rule.refuses() {
         // Heard in the run's first Update, before the renderer specializes its first pipeline.
         nvf_assets::nif_material::refuse_surface_weather();
-        info!("surface weather: left out of the shaders on this graphics driver for a known crash; a mod's wet ground, snow and dust are not drawn");
+        __nvf_fast_log_info!("surface weather: left out of the shaders on this graphics driver for a known crash; a mod's wet ground, snow and dust are not drawn");
         nvf_assets::nif_material::refuse_multisampled_scattering();
         if nvf_assets::authored::sss_enabled() {
-            info!("subsurface scattering: left out with 2x, 4x or 8x anti-aliasing on this graphics driver for a known crash (issue #9948); with another anti-aliasing it is drawn");
+            __nvf_fast_log_info!("subsurface scattering: left out with 2x, 4x or 8x anti-aliasing on this graphics driver for a known crash (issue #9948); with another anti-aliasing it is drawn");
         }
     }
     commands.insert_resource(rule);

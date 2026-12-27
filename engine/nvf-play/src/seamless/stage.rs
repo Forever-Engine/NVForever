@@ -296,7 +296,7 @@ pub fn declined(
     let place = staged.place.as_ref().is_some_and(|p| p.link.dest == dest);
     let crossing = staged.crossing.filter(|c| c.swapped.is_none() && c.link.dest == dest).map(|c| c.link);
     if staged.declined.insert(dest) {
-        info!("seamless: {dest:?} is not drawn ahead by the renderer: its doors travel behind black from now on");
+        __nvf_fast_log_info!("seamless: {dest:?} is not drawn ahead by the renderer: its doors travel behind black from now on");
     } else if !place && crossing.is_none() {
         return;
     }
@@ -312,7 +312,7 @@ pub fn declined(
             (p.pos, p.cell) = (link.arrival.0, Some(FormId(link.cell)));
             p.rot[2] = link.arrival.1.to_radians();
         }
-        Err(e) => warn!("seamless: the simulation's player reference: {e}"),
+        Err(e) => __nvf_fast_log_warn!("seamless: the simulation's player reference: {e}"),
     }
     if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
         with_world(rt, &mut sim, |rt| {
@@ -324,7 +324,7 @@ pub fn declined(
     }
     let world = link.dest.interior.is_none().then_some(link.dest.world);
     travel.write(TravelRequest(Travel { world, interior: link.dest.interior, feet: link.arrival.0, heading_deg: link.arrival.1, pitch_deg: None }));
-    info!("seamless: door 0x{:08X} travels behind black ({dest:?} is not drawn ahead)", link.door);
+    __nvf_fast_log_info!("seamless: door 0x{:08X} travels behind black ({dest:?} is not drawn ahead)", link.door);
 }
 
 /// The row, the release rules, a crossing's door, readiness and the selection (module notes).
@@ -393,7 +393,7 @@ pub fn stage(
             let ms = ((now - s.since) * 1000.0).round() as u32;
             let s = staged.place.as_mut().expect("staged");
             (s.phase, s.since) = (Phase::Ready, now);
-            info!("seamless: staged {:?} ready in {ms} ms", link.dest);
+            __nvf_fast_log_info!("seamless: staged {:?} ready in {ms} ms", link.dest);
         }
     }
     if !on || crossing.is_some() || now < st.next {
