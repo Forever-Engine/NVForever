@@ -493,7 +493,10 @@ triangles under the object bounds only those stay cut that lie under a solid par
 model (each shape of its collision, a compound's parts one by one), by the part's own
 bounds seen from above, and only where there are less than 128 units under the part
 (`HEADROOM`, the height of a person [documented: physics.md, GECK Layout]; that the
-original leaves such ground open is a [hypothesis]). No triangle is cut anew. A model with
+original leaves such ground open is a [hypothesis]). Ground under a higher part stays
+closed to large creatures (those kept off "No Large Creatures" triangles), whatever its
+height, so that Liberty Prime does not walk into a wing [design]. An actor taller than 128
+units but narrower than those is let through [design]. No triangle is cut anew. A model with
 animation sequences (its stored pose need not be where it comes to stand) or nothing solid
 keeps its object bounds. The cover and spread that say whether an obstacle placed enabled
 cuts at all stay those of the object bounds, as surveyed; one with no triangle under a

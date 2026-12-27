@@ -42,6 +42,7 @@ fn the_obstacle_a_long_way_round_goes_round_is_named() {
 #[test]
 fn an_obstacle_cuts_by_what_is_solid_of_it() {
     type Part = ([f32; 3], [f32; 3]);
+    let reach = |g: &NavGraph, large: bool| g.find_path(Place { space: W, pos: [450.0, 50.0, 0.0] }, Place { space: W, pos: [450.0, 850.0, 0.0] }, &PathParams { large, ..Default::default() }).is_ok();
     let block = |solid: Option<Vec<Part>>| {
         let mut g = graph(&[(grid(1, [0.0, 0.0], 9, 9, 100.0, &[], flat), W)]);
         let block = Obstacle { reference: BLOCK, space: W, position: [450.0, 450.0, 0.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0, bounds: ([-440.0, -40.0, 0.0], [440.0, 40.0, 290.0]), initially_enabled: false };
@@ -49,8 +50,14 @@ fn an_obstacle_cuts_by_what_is_solid_of_it() {
         let stamp = g.obstacles_stamp();
         let fitted = g.fit_obstacles(|r| (r == BLOCK).then_some(0xBA5E), |base| solid.clone().filter(|_| base == 0xBA5E));
         assert_eq!(g.obstacles_stamp() != stamp, fitted > 0);
-        assert_eq!(g.obstacles[&BLOCK].ever_cuts(), g.cut_triangles() > 0);
-        (fitted, g.obstacles[&BLOCK].tris.len(), g.cut_triangles(), g.can_reach(Place { space: W, pos: [450.0, 50.0, 0.0] }, Place { space: W, pos: [450.0, 850.0, 0.0] }, &PathParams::default()))
+        // A large creature goes under no part, however high; with it gone the way is free.
+        let wings_over = solid.as_ref().is_some_and(|s| s.iter().any(|p| p.1[0] - p.0[0] >= 880.0));
+        assert_eq!(reach(&g, true), solid.is_some() && !wings_over);
+        g.sync_obstacles([(BLOCK, false)]);
+        assert!(reach(&g, true));
+        g.sync_obstacles([(BLOCK, true)]);
+        assert_eq!(g.obstacles[&BLOCK].cuts_now(), g.cut_triangles() + g.obstacles[&BLOCK].overhead.len() > 0);
+        (fitted, g.obstacles[&BLOCK].tris.len(), g.cut_triangles(), reach(&g, false))
     };
     let hull = ([-140.0, -40.0, 0.0], [140.0, 40.0, 290.0]);
     let wings = |up: f32| ([-440.0, -40.0, up], [440.0, 40.0, 290.0]);

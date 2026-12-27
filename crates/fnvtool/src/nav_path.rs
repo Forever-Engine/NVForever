@@ -367,6 +367,7 @@ pub fn obstacles_cmd(lo: &LoadOrder, schema: &Schema, only: Option<&str>, w: &cr
                 "enabled_at_start": c.enabled,
                 "triangles": c.tris.len(),
                 "triangles_by_bounds": by_bounds.get(&o.reference),
+                "triangles_closed_to_large_only": c.overhead.len(),
                 "cover": (c.cover * 1000.0).round() / 1000.0,
                 "ever_cuts": c.ever_cuts(),
                 "cuts_at_start": c.cuts_now(),

@@ -104,6 +104,8 @@ const BELOW: f32 = 64.0;
 /// A solid part of an obstacle whose underside is at least this far above a triangle does
 /// not cut it: people walk under it [documented: a person is 128 units tall, GECK Layout,
 /// docs/spec-notes/physics.md; hypothesis: that the original leaves such ground open].
+/// Ground under a part higher than that stays closed to large creatures
+/// ([`crate::PathParams::large`], [`ObstacleCut::overhead`]).
 pub const HEADROOM: f32 = 128.0;
 
 /// An obstacle reference as placed.
@@ -144,11 +146,11 @@ impl Obstacle {
         box_overlaps(s.footprint(), s.z_range(), t, BELOW, TOP_CLEAR)
     }
 
-    /// Whether the obstacle's solid part `part` (bounds in the model's frame) stands on
+    /// Whether the obstacle's solid part `part` (bounds in the model's frame) closes
     /// triangle `t`, one of those the obstacle cuts: over it seen from above, with less
-    /// than [`HEADROOM`] under it. A part ends where the object bounds do, seen from
+    /// than `headroom` under it. A part ends where the object bounds do, seen from
     /// above. How far up the obstacle cuts is the whole's to say ([`Obstacle::cuts`]).
-    fn part_cuts(&self, part: &Bounds, t: [[f32; 3]; 3]) -> bool {
+    fn part_cuts(&self, part: &Bounds, t: [[f32; 3]; 3], headroom: f32) -> bool {
         let mut b = *part;
         for k in 0..2 {
             (b.0[k], b.1[k]) = (b.0[k].max(self.bounds.0[k]), b.1[k].min(self.bounds.1[k]));
@@ -157,7 +159,7 @@ impl Obstacle {
             }
         }
         let s = InPlaceDoor { bounds: b, ..self.shape() };
-        box_overlaps(s.footprint(), (s.z_range().0, f32::INFINITY), t, HEADROOM, 0.0)
+        box_overlaps(s.footprint(), (s.z_range().0, f32::INFINITY), t, headroom, 0.0)
     }
 
     /// The share of a [`COVER_GRID`]-square grid of points over the middle of its
@@ -198,6 +200,9 @@ fn in_triangle(p: [f32; 2], t: &[[f32; 3]; 3]) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObstacleCut {
     pub tris: Vec<u32>,
+    /// Triangles a person walks over under a solid part of it, which a large creature may
+    /// not fit under: closed to those only ([`NavGraph::fit_obstacles`]) [design, #9535].
+    pub overhead: Vec<u32>,
     pub enabled: bool,
     /// Not Initially Disabled ([`Obstacle::initially_enabled`]): the navmesh was made
     /// with it standing, so it never cuts, unless the navmesh runs under its
@@ -217,7 +222,7 @@ impl ObstacleCut {
     /// ([`COVERED`]) in triangles not much larger than it ([`MAX_SPREAD`]). Never when no
     /// triangle lies under what is solid of it ([`NavGraph::fit_obstacles`]).
     pub fn ever_cuts(&self) -> bool {
-        !self.tris.is_empty() && (!self.placed_enabled || (self.cover >= COVERED && self.spread <= MAX_SPREAD))
+        !(self.tris.is_empty() && self.overhead.is_empty()) && (!self.placed_enabled || (self.cover >= COVERED && self.spread <= MAX_SPREAD))
     }
 
     /// Whether it cuts its triangles now: enabled, and absent when the navmesh was made.
@@ -323,7 +328,7 @@ impl NavGraph {
                 let live: Vec<[[f32; 3]; 3]> = tris.iter().filter(|&&t| !self.tris[t as usize].has(crate::record::tri_flags::DELETED)).map(|&t| self.corners(t)).collect();
                 let cover = o.cover(&live);
                 let spread = live.iter().map(|t| 0.5 * ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs()).sum::<f32>() / o.footprint_area().max(1.0);
-                self.obstacles.insert(o.reference, ObstacleCut { tris, enabled: on, placed_enabled: o.initially_enabled, cover, spread });
+                self.obstacles.insert(o.reference, ObstacleCut { tris, overhead: Vec::new(), enabled: on, placed_enabled: o.initially_enabled, cover, spread });
                 self.obstacles_placed.insert(o.reference, o);
             }
         }
@@ -333,7 +338,8 @@ impl NavGraph {
     /// Cut by what is solid of each obstacle instead of its whole bounds (module notes,
     /// #9535): `solid` gives the bounds of each solid part of a base in the model's frame,
     /// `None` to keep the object bounds. A triangle stays cut where a part stands on it
-    /// ([`Obstacle::part_cuts`]); none is cut anew. The cover and spread by which an
+    /// with less than [`HEADROOM`] under it; under a higher part it is closed to large
+    /// creatures only ([`ObstacleCut::overhead`]); none is cut anew. The cover and spread by which an
     /// obstacle ever cuts stay those of its object bounds ([`ObstacleCut::ever_cuts`]), and
     /// only those that do are asked about, each base once. Returns how many obstacles cut
     /// fewer triangles.
@@ -348,9 +354,12 @@ impl NavGraph {
         for (base, r) in on_base {
             let (Some(parts), Some(o)) = (found.get(&base), self.obstacles_placed.get(&r)) else { continue };
             let before = &self.obstacles[&r].tris;
-            let tris: Vec<u32> = before.iter().copied().filter(|&t| parts.iter().any(|p| o.part_cuts(p, self.corners(t)))).collect();
-            if tris.len() < before.len() {
-                self.obstacles.get_mut(&r).expect("listed").tris = tris;
+            let under = |t: &u32, headroom: f32| parts.iter().any(|p| o.part_cuts(p, self.corners(*t), headroom));
+            let (tris, open): (Vec<u32>, Vec<u32>) = before.iter().partition(|t| under(t, HEADROOM));
+            if !open.is_empty() {
+                let overhead = open.into_iter().filter(|t| under(t, f32::INFINITY)).collect();
+                let c = self.obstacles.get_mut(&r).expect("listed");
+                (c.tris, c.overhead) = (tris, overhead);
                 fitted += 1;
             }
         }
@@ -410,6 +419,7 @@ impl NavGraph {
     /// Count the cutting obstacles over each triangle ([`ObstacleCut::cuts_now`]) and,
     /// when that changed, work out the areas again for the affected spaces [design].
     fn recut(&mut self) {
+        self.cut_overhead = self.obstacles.values().filter(|o| o.cuts_now()).flat_map(|o| o.overhead.iter().copied()).collect();
         let before = std::mem::take(&mut self.cut);
         if self.obstacles.values().any(ObstacleCut::cuts_now) {
             self.cut.resize(self.tris.len(), 0);

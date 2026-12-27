@@ -392,7 +392,7 @@ impl NavGraph {
         if p.through_closed {
             return Some(n);
         }
-        if p.large && self.tris[n as usize].has(tri_flags::NO_LARGE_CREATURES) {
+        if p.large && self.closed_to_large(n) {
             return None;
         }
         if !p.water && self.tris[n as usize].has(tri_flags::WATER) {
