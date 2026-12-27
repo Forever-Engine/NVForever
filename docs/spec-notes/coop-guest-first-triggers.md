@@ -55,9 +55,10 @@ in this rule leaves a place as it was, and does not move the host's story or pla
 **Random encounters** (#8260). The trigger of a random encounter (`Game::coop_encounters`: an
 ambush brought in, or the trigger that tells a den somebody came) passes by the same tests,
 with one difference: it may name the encounters' own quests, where those quests' scripts pass
-the first two tests, and whom such a quest names is not the story's. An encounter runs once in
-the host's world, with its variables there, so every player meets the same one. One whose
-trigger also does something to the player stays the host's.
+the first two tests, and whom such a quest names is not the story's. A shared encounter runs
+in the host's world, with its variables there, so every player meets the same one. A perk
+trigger keeps its per-player rule even in an ambush. Other triggers that act on the player
+stay the host's.
 
 ## How it runs [design]
 

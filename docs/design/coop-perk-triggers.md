@@ -28,8 +28,8 @@ listed the records]
   with the perks its game told the host (item `repl::kind::PERKS` 0x15, guest to host: on
   a change, on a stream start and every 15 s; forms that are PERK records, at most 256),
   and buttonless corner messages without format arguments and sounds go to that player
-  alone (`repl::Effect::Shown`, `Effect::Heard`). A guest sets off random encounters' triggers
-  too, for all players at once instead of once for each
+  alone (`repl::Effect::Shown`, `Effect::Heard`). An ambush that checks perks stays per player.
+  A guest sets off eligible encounter setup triggers for the whole party
   ([coop-guest-first-triggers](../spec-notes/coop-guest-first-triggers.md)).
 - What the script does to the world (enabling props) is the world's, seen by all. Enable-parent
   visibility across distant cells (such as `WildWastelandEnabler`) is left to #7768.

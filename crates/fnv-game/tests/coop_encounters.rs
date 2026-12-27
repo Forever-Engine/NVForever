@@ -298,6 +298,10 @@ fn a_guest_sets_off_an_encounters_trigger_once_for_the_world() {
     let on = |g: &Game<'_>, r: u32| g.world.is_enabled(FormId(r)).unwrap();
     g.coop_actors.insert(guest, "B".into());
     assert!(g.coop_encounter(FormId(R_SNATCH)), "built as an ambush");
+    let ambush = FormId(R_AMBUSH);
+    assert!(g.coop_encounter(ambush) && g.coop_shared_trigger(ambush));
+    assert!(!g.coop_perk_trigger(ambush));
+    assert!(g.another_player_in(ambush, FormId::PLAYER_REF, &[(ambush, guest)]));
     for (t, admitted) in [(R_AMBUSH, true), (R_DEN_TRIGGER, true), (R_SNATCH, false), (R_STORY_TRIGGER, false)] {
         assert_eq!(g.trigger_admits(FormId(t), guest, false), admitted, "{t:#x}");
         assert!(g.trigger_admits(FormId(t), FormId::PLAYER_REF, false), "{t:#x}");

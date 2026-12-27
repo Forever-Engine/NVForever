@@ -61,7 +61,8 @@ const TELLS_READ: u32 = 23;
 const SHOWS_BOX: u32 = 24;
 const SHOWS_BUTTONS: u32 = 25;
 const SHOWS_COUNT: u32 = 26;
-const PERK_AMBUSH: u32 = 27;
+const PLACES_WALKER: u32 = 27;
+const PERK_AMBUSH: u32 = 28;
 const BOX: u32 = 0x332;
 const BUTTONS: u32 = 0x333;
 const COUNTS: u32 = 0x334;
@@ -79,7 +80,7 @@ const R_CHAIN: u32 = 0x3E7;
 const B_MARKER: u32 = 0x3E8;
 
 /// Each trigger's editor ID stem and source. `iRuns` counts its runs, `iOuts` its leaves.
-const TRIGGERS: [(&str, &str); 28] = [
+const TRIGGERS: [(&str, &str); 29] = [
     ("Setup", "begin OnTriggerEnter player\nset iRuns to iRuns + 1\nTestSpawnRef.Enable\nShowMessage TestMessage\nend\nbegin OnTriggerLeave player\nset iOuts to iOuts + 1\nend\n"),
     ("Story", "begin OnTriggerEnter player\nset iRuns to iRuns + 1\nTestSpawnRef.Enable\nSetStage TestQuest 10\nend\n"),
     ("MovesPlayer", "begin OnTriggerEnter player\nset iRuns to iRuns + 1\nplayer.MoveTo TestSpawnRef\nend\n"),
@@ -107,6 +108,7 @@ const TRIGGERS: [(&str, &str); 28] = [
     ("ShowsBox", "begin OnTriggerEnter player\nShowMessage TestBox\nDisable\nend\n"),
     ("ShowsButtons", "begin OnTriggerEnter player\nShowMessage TestButtons\nDisable\nend\n"),
     ("ShowsCount", "begin OnTriggerEnter player\nShowMessage TestCounts iRuns\nDisable\nend\n"),
+    ("PlacesWalker", "begin OnTriggerEnter player\nPlaceAtMe TestWalker 1\nend\n"),
     ("PerkAmbush", "begin OnTriggerEnter player\nif player.HasPerk TestTrait\nTestSpawnRef.Enable\nTestWalkerRef.Enable\nendif\nend\nbegin OnTriggerLeave player\nset iOuts to iOuts + 1\nend\n"),
 ];
 
@@ -296,6 +298,7 @@ fn the_triggers_any_player_sets_off_are_picked_by_what_their_scripts_do() {
         (PLACES, "the one it places does"),
         (PARENT, "the one that comes in with the marker does"),
         (PACKAGE_ENDS, "the one it brings in has a package that ends with a stage"),
+        (PLACES_WALKER, "the actor it places has a package that sets a stage"),
         (HOLDS, "it acts on somebody of the quest's through a variable"),
         (HOLDS_ANY, "nothing here says whom its variable holds"),
         (LINKED_ON, "the end of its chain of links is somebody of the quest's"),

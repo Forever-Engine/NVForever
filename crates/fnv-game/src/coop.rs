@@ -767,7 +767,12 @@ fn find_coop_shared_triggers(g: &Game) -> BTreeSet<FormId> {
         .iter()
         .filter(|(s, f)| {
             let (story, loud) = view(s);
-            let brings_story = |r: &FormId| story.told_by_package(g, r) || data.script_of_base(*r).is_some_and(|s| loud.contains(&s));
+            let brings_story = |r: &FormId| {
+                story.told_by_package(g, r)
+                    || data.script_of_base(*r).is_some_and(|s| loud.contains(&s))
+                    // A spawned actor has no placed reference to inspect below.
+                    || (data.actors.contains_key(r) && data.base_package_list(*r, *r).iter().any(|p| story.told_by_package(g, p)))
+            };
             f.world_only && !f.guest_misses && !loud.contains(*s) && !f.packages.iter().any(talk) && f.sets_on.is_disjoint(&story.told) && !f.refs.iter().any(brings_story)
         })
         .map(|(s, _)| *s)
@@ -837,6 +842,14 @@ pub const HOST_STAGES_DONE: usize = 32;
 ///   references are the host's world's; a quest's own script (a mod's settings, the
 ///   guest's own story), a result script and a condition read the guest's own game, so
 ///   a guest's mod settings kept in quest variables stay its own [design].
+/// - **A reference's own variable** is the guest's own copy, but for one case: the
+///   OnActivate block of an object (not an actor) that the guest's player activates by hand
+///   reads the host's, when the host sent that one (`Game::guest_hand_value`). A device
+///   the host unlocked is unlocked for the guest who uses it: the Sink's Central
+///   Intelligence Unit and light switches keep that in a variable of their own [observed:
+///   OldWorldBlues.esm SCPT 0x0100F075, 0x0100F073, 0x0100F074], so a guest without the
+///   holotape was told they were locked after the host had put it in. One the host has not
+///   unlocked is locked, whatever the guest's own save has [design, #9917].
 /// - Nothing is written into the guest's quests: its own game, and its saves, keep them
 ///   [design: `save::KeepSolo`]. Not saved.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1231,6 +1244,7 @@ impl Game<'_> {
     /// The host's quest view and ended quests are forgotten: this game is no guest now.
     pub fn coop_forget_host_quests(&mut self) {
         self.guest_wrote.clear();
+        self.guest_wrote_own.clear();
         self.guest_tool_wrote.clear();
         self.coop_host_quest = None;
         self.coop_host_ended.clear();
@@ -1278,6 +1292,76 @@ impl Game<'_> {
     /// (`crate::coop_quest_tools`), or anything while [`Game::reads_host`]).
     pub fn host_story(&self, inst: Option<crate::game::InstKey>) -> Option<&HostStory> {
         (self.coop_guest && (self.reads_host || matches!(inst, Some(crate::game::InstKey::Ref { .. })) || self.guest_tool(inst))).then_some(&self.coop_host_story)
+    }
+
+    /// A guest's: the host's value of variable `index` of `own`, for the script of `own`
+    /// itself, while this game's player activates that reference by hand
+    /// ([`Game::guest_hand_run`]). `None`: the guest's own value is read [design]:
+    /// - outside such a run: its other blocks (GameMode, a trigger, a script's `Activate`)
+    ///   work on what this game's own run left, so a flag that says "in use" on the host does
+    ///   not run the guest's screen;
+    /// - for an actor: what one keeps in its variables is between it and the player who
+    ///   spoke to it (a key it gave once), and its talk has its own rules
+    ///   (`crate::coop_party`);
+    /// - for a variable the host did not send: only those another script reads by name are
+    ///   ([`StoryReads`]);
+    /// - where the script itself wrote it in this game, until the host's value is another
+    ///   than it was at that write: a guest's own unlock or switch stays, and a later
+    ///   change of the host's counts, for good ([`Game::coop_apply_story_pages`]).
+    ///
+    /// Else the host's counts, 0 too: the guest plays the host's world, so what only its own
+    /// save had unlocked is locked here.
+    pub(crate) fn guest_hand_value(&self, own: &crate::game::InstKey, index: u16) -> Option<fnv_script::vm::Value> {
+        let run = self.guest_hand_run?;
+        if *own != (crate::game::InstKey::Ref { reference: run }) || self.world.placed.get(run).is_none_or(|p| matches!(&p.sig, b"ACHR" | b"ACRE")) {
+            return None;
+        }
+        let host = *self.host_story(Some(*own))?.vars.get(&(run, index))?;
+        (self.guest_wrote_own.get(&(run, index)) != Some(&host)).then_some(host)
+    }
+
+    /// Apply the pages a guest heard this frame in order. A change ends the guest's
+    /// own write even if the next page changes it back ([`Game::guest_hand_value`]).
+    /// The engine supplies the page reader [design, #9917].
+    pub fn coop_apply_story_pages<P>(&mut self, pages: impl IntoIterator<Item = P>, mut apply: impl FnMut(&mut Self, P)) {
+        for page in pages {
+            apply(self, page);
+            let host = &self.coop_host_story.vars;
+            self.guest_wrote_own.retain(|at, then| host.get(at).is_none_or(|now| now == then));
+        }
+    }
+
+    /// Whether this game still has anything of a host's quests or story, for one that is no guest
+    /// now to forget ([`Game::coop_forget_host_quests`]).
+    pub fn coop_holds_host_story(&self) -> bool {
+        self.coop_host_quest.is_some()
+            || !self.coop_host_ended.is_empty()
+            || self.coop_host_name.is_some()
+            || !self.coop_rewards_taken.is_empty()
+            || !self.guest_wrote.is_empty()
+            || !self.guest_wrote_own.is_empty()
+            || !self.guest_tool_wrote.is_empty()
+            || self.coop_host_story != HostStory::default()
+    }
+
+    /// A guest's: the script of `own` is about to write its variable `index`. What the host's
+    /// value is now is kept beside it ([`Game::guest_hand_value`]); with none heard yet, the
+    /// value this game had before its first write, so a host whose first word is the same has
+    /// changed nothing. Only the variables a host sends are kept.
+    pub(crate) fn guest_writes_own(&mut self, own: &crate::game::InstKey, index: u16) {
+        let crate::game::InstKey::Ref { reference } = *own else { return };
+        if !self.coop_guest || !self.data.story_reads().ref_vars.contains(&(reference, index)) {
+            return;
+        }
+        match self.coop_host_story.vars.get(&(reference, index)).copied() {
+            Some(host) => {
+                self.guest_wrote_own.insert((reference, index), host);
+            }
+            None => {
+                let was = self.var(*own, index);
+                self.guest_wrote_own.entry((reference, index)).or_insert(was);
+            }
+        }
     }
 
     /// Player `slot` (2–4), when the game has one.
@@ -1868,6 +1952,22 @@ impl Game<'_> {
         self.story_hold(actor, true)
     }
 
+    /// The story hold the screens show now, with the players still not near its NPC: the
+    /// story NPC and its far players' actors, for the host's guests to be offered a
+    /// teleport (`nvf_coop::net::SceneView::waiting`). Not cut off by [`StoryWait::shown`]:
+    /// that only hides the host's own banner, while the guests stay offered the teleport for
+    /// as long as the NPC's greet keeps asking. Empty once the host's last ask is
+    /// older than [`STORY_WAIT_LIVE`] (a host that walked away), or every player is near
+    /// it. The far players are measured again here, all of them, not only those far when
+    /// it was asked: one that walked off since holds the host's talk as much (the gate
+    /// measures every player, `Game::story_hold`). Measures in the game's world, so asked
+    /// with it in place.
+    pub fn story_wait_live(&self) -> Option<(FormId, Vec<FormId>)> {
+        let w = self.coop_story_wait.as_ref().filter(|w| !self.coop_guest && self.time - w.at <= STORY_WAIT_LIVE)?;
+        let far = self.players_far_from(w.actor);
+        (!far.is_empty()).then_some((w.actor, far))
+    }
+
     fn story_hold(&mut self, actor: FormId, by_npc: bool) -> bool {
         if self.coop_guest || self.coop_actors.is_empty() {
             self.coop_story_wait = None;
@@ -1913,6 +2013,11 @@ pub struct StoryWait {
     /// ([`Game::story_gate_npc`]).
     pub by_npc: bool,
 }
+
+/// How long (game seconds) after the host last asked to talk a hold still offers the far
+/// guests a teleport [design: a host that walked away from the NPC stops the offer; an
+/// NPC's greet asks again every update, so it lasts while it does].
+pub const STORY_WAIT_LIVE: f64 = 20.0;
 
 /// How long (game seconds) a hold an NPC's greet asked for shows on the screens
 /// ([`Game::story_gate_npc`]) [design: long enough to read the banner once].
