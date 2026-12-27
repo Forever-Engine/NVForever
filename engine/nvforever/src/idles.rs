@@ -334,7 +334,7 @@ impl<C> IdleSlot<C> {
 
     /// The idle that lasts, its fade-out included (`IdlePlay::lasts`): what the rules are
     /// told plays (`IsIdlePlaying`, #10179).
-    fn lasting(&self) -> Option<&Playing<C>> {
+    pub(crate) fn lasting(&self) -> Option<&Playing<C>> {
         self.cur.as_ref().filter(|c| c.play.lasts())
     }
 
@@ -994,7 +994,7 @@ fn load(ctx: &mut ActorCtx, game: &Game, actor: FormId, pov: Option<IdlePov>, id
     let def = game.idle_def(idle).ok_or("not an idle animation")?;
     let path = clip_path_for(game, actor, pov, idle, |p| ctx.models.data.vfs.exists(p)).ok_or("it names no file")?;
     let clip = ctx.clip(&path).ok_or_else(|| format!("{path} does not load"))?;
-    let whole = lasts_its_fades(game, actor, idle, source);
+    let whole = lasts_its_fades(game, actor, idle);
     let read = if whole { IdleKeys::of_record } else { IdleKeys::read };
     let keys = read(clip.start, clip.stop, &clip.text_keys);
     let passes = match def.loops(|n| rng.below(n)) {
@@ -1009,13 +1009,10 @@ fn load(ctx: &mut ActorCtx, game: &Game, actor: FormId, pov: Option<IdlePov>, id
 }
 
 /// Whether an idle lasts its fade-in, its clip and its fade-out (idles.md §3, #10179). Not
-/// an NPC's stimpak, whose heal comes at a share of its clip, nor the player's getting up
-/// after a knockdown, which starts from the ragdoll's pose: they change how a fight plays
-/// and were not measured, so they keep their timing (observer check
-/// 10179-get-up-and-stimpak-idles).
-fn lasts_its_fades(game: &Game, actor: FormId, idle: FormId, source: IdleSource) -> bool {
-    let gets_up = || actor == FormId::PLAYER_REF && crate::player_knockdown::GETUP_IDLES.iter().any(|n| game.data.by_edid(n) == Some(idle));
-    source != IdleSource::Stimpak && !gets_up()
+/// the player's getting up after a knockdown, which starts from the ragdoll's pose and
+/// keeps its timing (observer check 10179-get-up-and-stimpak-idles).
+fn lasts_its_fades(game: &Game, actor: FormId, idle: FormId) -> bool {
+    actor != FormId::PLAYER_REF || !crate::player_knockdown::GETUP_IDLES.iter().any(|n| game.data.by_edid(n) == Some(idle))
 }
 
 /// [design, #2685] CLAMP effect tracks keep their final values until replacement.
@@ -2270,7 +2267,11 @@ pub fn drive(
         // A script's idle (`PlayIdle`) logs its clip's start and its end (#10179).
         let of_script = |i: &ActorIdle| i.0.cur.as_ref().filter(|c| c.source == IdleSource::Script && c.group.is_none()).map(|c| (c.serial, c.idle, c.play.begun(), c.play.lasts()));
         let before = of_script(&idle);
+        let stimpak = crate::npc_stimpaks::clip_under_way(&idle.0);
         idle.0.advance(actor_dt);
+        if stimpak && !crate::npc_stimpaks::clip_under_way(&idle.0) {
+            game.stimpak_clip_played(FormId(v.0));
+        }
         if let Some((serial, played, begun, true)) = before {
             let after = of_script(&idle).filter(|a| a.0 == serial);
             if !begun && after.is_some_and(|a| a.2) {
@@ -3014,17 +3015,14 @@ mod tests {
             (slot.playing().is_none(), waiting.is_empty())
         }
 
-        /// Every idle record's idle lasts its fades (#10179) but the two left as they were.
+        /// Every idle record's idle lasts its fades (#10179) but the player's getting up.
         #[test]
-        fn a_stimpak_and_the_players_getting_up_keep_their_timing() {
+        fn the_players_getting_up_keeps_its_timing() {
             let g = game();
             let (npc, player) = (FormId(ACTOR), FormId::PLAYER_REF);
-            for source in [IdleSource::Script, IdleSource::PackageEnd, IdleSource::Speaker, IdleSource::HolsteredFidget] {
-                assert!(lasts_its_fades(&g, npc, FormId(IDLE), source) && lasts_its_fades(&g, player, FormId(IDLE), source), "{source:?}");
-            }
-            assert!(!lasts_its_fades(&g, npc, FormId(IDLE), IdleSource::Stimpak));
-            assert!(!lasts_its_fades(&g, player, FormId(GETUP), IdleSource::Script));
-            assert!(lasts_its_fades(&g, npc, FormId(GETUP), IdleSource::Script), "another actor's is a script's PlayIdle");
+            assert!(lasts_its_fades(&g, npc, FormId(IDLE)) && lasts_its_fades(&g, player, FormId(IDLE)));
+            assert!(!lasts_its_fades(&g, player, FormId(GETUP)));
+            assert!(lasts_its_fades(&g, npc, FormId(GETUP)), "another actor's is a script's PlayIdle");
         }
 
         #[test]

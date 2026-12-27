@@ -2587,12 +2587,16 @@ is not a parity target; the rules are **[design]** unless tagged. Rules:
   idle is laid over the fight's pose. So the legs walk, run and strafe while the arms
   inject. The stempak clip itself drives the left arm at 30 [observed], which the run
   would beat.
-- **The injection** at half the clip [hypothesis: the clips carry only `start` and `end`
-  keys, observed]: one stimpak leaves the inventory and is used (`Game::ingest`, so the
-  potency, the trace and the addiction rules are the player's), and the sound
-  `NPCHumanUsingStimpak` (0x000296B9) plays at the NPC [hypothesis: its use, by its
-  name]. Stopped before then (killed, knocked out, a scripted idle), nothing is used.
-- **Fire held** for as long as the idle plays (`npc_combat`'s `ready`).
+- **The heal** comes when the idle ends, all at once [observed: p117c_npc_stimpak_10179,
+  four trials, #10288; until then it came at half the clip]: one stimpak leaves the
+  inventory and is used (`Game::finish_stimpak`, `Game::ingest`, so the potency, the trace
+  and the addiction rules are the player's), and the sound `NPCHumanUsingStimpak`
+  (0x000296B9) plays at the NPC [hypothesis: its use, by its name]. The idle lasts its fades
+  and its clip, as every idle record's (idles.md §3): 5.4 s, or 4.2 s for the two-handed one
+  [hypothesis: not measured]. Cut short before its clip is over (killed, knocked out, a
+  scripted idle), nothing is used [design: not tried in the original].
+- **Fire held** until the idle ends (`npc_combat`'s `ready`) [observed: as above, no new
+  attack begins before it].
 
 **Checks**: unit tests `fnv_game::npc_stimpaks` (the waste rule) and
 `npc_stimpaks::the_upper_body_keeps_spine_arms_and_head_above_the_run`; smoke

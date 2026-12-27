@@ -145,12 +145,19 @@ below 30).
   record (script animation groups, emotes, the slot machine's and the arm wrestler's, a
   co-op player's Pip-Boy) keep their timing.
 
-  **Not measured, left as it was**: two idles that change how a fight plays, whose clip runs
-  from the first moment and whose `Blend:N` gives the fade in only. An NPC's stimpak: it heals
-  at a share of its clip. And the player's getting up after a knockdown (`GetUpFaceUp`,
-  `GetUpFaceDown`), which starts from the ragdoll's pose, so that a held first pose may not
-  apply; an NPC gets up on a clip of its movement set, no idle here. Observer check
-  `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
+  An NPC's stimpak idle lasts by the same rule and heals when it ends (#10288): 5.41 to
+  5.42 s from its start, four trials, the 5.0 s stempak clip with 0.2 s for each fade
+  [observed: p117c_npc_stimpak_10179; that it was that clip is read from its length].
+  Health and the number of stimpaks stay as they were until then and change at once, in the
+  sample in which the idle ends; the next attack begins 0.25 to 0.45 s later. An attack
+  already under way runs on for up to 1 s into the idle, and no new one begins before its
+  end. The original's NPC stops walking for it; ours keeps its legs (combat-ai.md §21)
+  [design: the owner's choice].
+
+  **Left as it was**: the player's getting up after a knockdown (`GetUpFaceUp`,
+  `GetUpFaceDown`), which starts from the ragdoll's pose: its clip runs from the first moment
+  and its `Blend:N` gives the fade in only. An NPC gets up on a clip of its movement set, no
+  idle here. Observer check `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
 - **End**: `IsIdlePlaying` holds to the end of the fade-out [observed: as above], unless the
   idle is stopped. One stopped before its clip's end fades out over its `BlendOut:N`, or
   0.2 s without one, whatever its `Blend:N`: the original's actor walks within about 0.1 s
