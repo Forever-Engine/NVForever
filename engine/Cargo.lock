@@ -5882,6 +5882,13 @@ name = "nvf-build"
 version = "0.10.1"
 
 [[package]]
+name = "nvf-cli"
+version = "0.10.1"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "nvf-coop"
 version = "0.10.1"
 dependencies = [
@@ -5958,7 +5965,6 @@ dependencies = [
  "fnv-nif",
  "fnv-phys",
  "fnv-save",
- "fnv-save-convert",
  "fnv-script",
  "fnv-sim",
  "fnv-ui",
@@ -6111,6 +6117,7 @@ dependencies = [
  "fnv-nif",
  "fnv-phys",
  "fnv-save",
+ "fnv-save-convert",
  "fnv-script",
  "fnv-sim",
  "fnv-spt",
@@ -6127,6 +6134,7 @@ dependencies = [
  "mimalloc",
  "nvf-assets",
  "nvf-build",
+ "nvf-cli",
  "nvf-coop",
  "nvf-dlss-files",
  "nvf-play",
