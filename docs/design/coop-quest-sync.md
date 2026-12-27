@@ -272,7 +272,13 @@ Off, everything above and the guest's limits are as they were.
    chosen button (`Button`, `T_BUTTON = 7`), which the host passes straight to the object's
    `GameMode` block under `party_swap`. Declared as required wire feature `8122` revision `1`
    in `engine/nvf-coop/features/party-guest-menu.wire`, so builds that differ on it do not
-   join [design].
+   join [design]. The numbers `ShowMessage` gave for the box's text (`MenuThen::Shown::vars`,
+   at most 9, each as its 64 bits, a number that is not finite sent as 0) go only to a guest
+   that negotiated optional feature `8621` (`engine/nvf-coop/features/party-box-vars.wire`),
+   in a box of its own kind (`MENU_SHOWN_VARS = 3`); the guest's game formats the message's
+   text with them. Another guest gets the box as revision 1 sends it and shows the text's raw
+   `%` codes, e.g. in a trap's refusal, whose text takes the skill needed as a number, as before
+   #8621 [design].
    A talking activator (an intercom, a Sink appliance) is talked to where it stands, while the
    actor that speaks through it may be rooms away. The request names that actor, as it always
    did, because a host's check on guests' messages drops one that names any other placed reference
