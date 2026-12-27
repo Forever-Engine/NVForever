@@ -834,6 +834,8 @@ def _verify_capture(root: Path, path: Path, job: dict[str, Any]) -> None:
     for record in _job_records(path):
         if record["kind"] != "screenshot":
             continue
+        if not record.get("foreground"):
+            raise ValueError(f"{path}: possibly covered window (foreground false or missing)")
         file = record.get("file")
         if not isinstance(file, str):
             raise ValueError(f"{path}: missing screenshot filename")

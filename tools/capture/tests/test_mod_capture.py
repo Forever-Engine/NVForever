@@ -176,13 +176,27 @@ class ModCaptureTests(unittest.TestCase):
                 else:
                     self.assertEqual(list(outside.iterdir()), [])
 
+    def test_pipboy_page_commands(self) -> None:
+        job = CAPTURE_DIR / "mod-jobs/pipboy_parity.steps.json"
+        steps = mod_capture.validate_job_file(job)["steps"]
+        command = None
+        pages = {}
+        for step in steps:
+            if "script" in step:
+                command = step["script"]
+            if "screenshot" in step:
+                pages[step["screenshot"]] = command
+        self.assertEqual(pages["pipboy_stats"], "TogglePipBoy 1003")
+        self.assertEqual(pages["pipboy_items"], "TogglePipBoy 1002")
+
     def test_loader_success_requires_finished_job_and_pipboy_pictures(self) -> None:
         job = CAPTURE_DIR / "mod-jobs/pipboy_parity.steps.json"
         steps = mod_capture.validate_job_file(job)["steps"]
         labels = ["world", "pipboy_stats", "pipboy_items", "pipboy_data"]
         self.assertEqual([s for s in steps if "screenshot" in s], [{"screenshot": x} for x in labels])
         self.assertNotIn("CaptureScreenshotAlt", job.read_text())
-        for case in ("cut", "error", "failed_result", "malformed", "missing", "unrecorded", "wrong_job", "escape", "ok"):
+        for case in ("cut", "error", "failed_result", "malformed", "missing", "unrecorded", "wrong_job", "escape",
+                     "covered", "no_foreground", "ok"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
                 args = self.capture_fixture(root)
@@ -198,7 +212,12 @@ class ModCaptureTests(unittest.TestCase):
                         if case == "escape":
                             file = "../" + file
                         if case != "unrecorded":
-                            records.append({"kind": "screenshot", "label": label, "file": file})
+                            records.append({"kind": "screenshot", "label": label, "file": file,
+                                            "foreground": True})
+                    if case == "covered":
+                        records[-1]["foreground"] = False
+                    if case == "no_foreground":
+                        del records[-1]["foreground"]
                     if case == "error":
                         records.append({"kind": "error"})
                     if case == "failed_result":
