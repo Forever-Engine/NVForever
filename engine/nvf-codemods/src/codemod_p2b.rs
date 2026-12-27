@@ -1141,10 +1141,11 @@ pub fn with_live_phase2b_queries<R>(
     queries: &dyn LivePhase2bQueries,
     f: impl FnOnce() -> R,
 ) -> R {
-    struct Restore(Option<*const (dyn LivePhase2bQueries + 'static)>);
+    struct Restore(Option<*const (dyn LivePhase2bQueries + 'static)>, bool);
     impl Drop for Restore {
         fn drop(&mut self) {
             LIVE_P2B_QUERIES.with(|c| c.set(self.0));
+            nvf_play::codemod_hooks::set_live_phase2b_lent_flag(self.1);
         }
     }
     // SAFETY: pointer is cleared on return or unwind by `Restore`.
@@ -1153,7 +1154,9 @@ pub fn with_live_phase2b_queries<R>(
             queries as *const dyn LivePhase2bQueries,
         )
     };
-    let _restore = Restore(LIVE_P2B_QUERIES.with(|c| c.replace(Some(ptr))));
+    let prev_ptr = LIVE_P2B_QUERIES.with(|c| c.replace(Some(ptr)));
+    let prev_flag = nvf_play::codemod_hooks::set_live_phase2b_lent_flag(true);
+    let _restore = Restore(prev_ptr, prev_flag);
     f()
 }
 

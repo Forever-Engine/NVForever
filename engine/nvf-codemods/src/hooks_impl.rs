@@ -1158,3 +1158,25 @@ fn sync_bridge_hooks(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_phase2b_scope_lends_and_restores_real_spatial_queries() {
+        register_live_phase2b_scope(live_phase2b_scope);
+        let mut phys = nvf_play::phys::PhysState::default();
+        let phys_cell = std::sync::Mutex::new(&mut phys);
+        assert!(!nvf_play::codemod_hooks::live_phase2b_queries_lent());
+        let inside = nvf_play::codemod_hooks::with_live_phase2b_queries_scope(
+            &phys_cell,
+            &[],
+            0,
+            None,
+            nvf_play::codemod_hooks::live_phase2b_queries_lent,
+        );
+        assert!(inside, "registered nvf-codemods scope must mark Phase 2B queries lent");
+        assert!(!nvf_play::codemod_hooks::live_phase2b_queries_lent(), "Phase 2B lent flag must clear on exit");
+    }
+}

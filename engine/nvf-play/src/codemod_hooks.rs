@@ -120,10 +120,24 @@ static LIVE_P2B_SCOPE: std::sync::OnceLock<LivePhase2bScopeFn> = std::sync::Once
 
 thread_local! {
     static LIVE_P2B_LENT_FLAG: Cell<bool> = const { Cell::new(false) };
+    #[cfg(test)]
+    static TEST_LIVE_P2B_SCOPE: Cell<Option<LivePhase2bScopeFn>> = const { Cell::new(None) };
 }
 
 pub fn register_live_phase2b_scope(f: LivePhase2bScopeFn) {
     let _ = LIVE_P2B_SCOPE.set(f);
+}
+
+#[cfg(test)]
+pub fn with_test_live_phase2b_scope<R>(f: LivePhase2bScopeFn, body: impl FnOnce() -> R) -> R {
+    struct Restore(Option<LivePhase2bScopeFn>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_LIVE_P2B_SCOPE.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(TEST_LIVE_P2B_SCOPE.with(|c| c.replace(Some(f))));
+    body()
 }
 
 pub fn set_live_phase2b_lent_flag(v: bool) -> bool {
@@ -141,7 +155,11 @@ pub fn with_live_phase2b_queries_scope<R>(
     regions: Option<&HashMap<FormId, fnv_game::data::RegionDef>>,
     f: impl FnOnce() -> R,
 ) -> R {
-    if let Some(&scope_fn) = LIVE_P2B_SCOPE.get() {
+    #[cfg(test)]
+    let scope_opt = TEST_LIVE_P2B_SCOPE.with(Cell::get).or_else(|| LIVE_P2B_SCOPE.get().copied());
+    #[cfg(not(test))]
+    let scope_opt = LIVE_P2B_SCOPE.get().copied();
+    if let Some(scope_fn) = scope_opt {
         let mut f = Some(f);
         let mut out = None;
         scope_fn(phys_cell, candidates, worldspace, regions, &mut || {

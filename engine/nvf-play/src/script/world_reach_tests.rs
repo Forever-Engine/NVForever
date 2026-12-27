@@ -69,16 +69,38 @@ pub(crate) fn as_run_scripts(script: &mut ScriptState, sim: &mut SimState, phys:
 
 #[test]
 fn the_shared_entry_lends_the_ray_caster_and_the_spatial_queries_with_the_world() {
-    let (mut script, mut sim) = scripts(&[]);
-    let (mut phys, place) = walled();
-    let rt = script.rt.as_mut().unwrap();
-    let (ray, spatial) = with_script_world(rt, &mut sim, WorldReach::new(Some(&mut phys), Some(place)), |_| {
-        (fnv_game::ray::has_caster(), crate::codemod_hooks::live_phase2b_queries_lent())
+    fn test_p2b_scope(
+        _phys_cell: &std::sync::Mutex<&mut PhysState>,
+        _candidates: &[crate::codemod_hooks::SpatialCandidate],
+        _worldspace: u32,
+        _regions: Option<&std::collections::HashMap<FormId, fnv_game::data::RegionDef>>,
+        inner: &mut dyn FnMut(),
+    ) {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                crate::codemod_hooks::set_live_phase2b_lent_flag(self.0);
+            }
+        }
+        let _restore = Restore(crate::codemod_hooks::set_live_phase2b_lent_flag(true));
+        inner();
+    }
+
+    crate::codemod_hooks::with_test_live_phase2b_scope(test_p2b_scope, || {
+        let (mut script, mut sim) = scripts(&[]);
+        let (mut phys, place) = walled();
+        let rt = script.rt.as_mut().unwrap();
+        let (ray, spatial) = with_script_world(rt, &mut sim, WorldReach::new(Some(&mut phys), Some(place)), |_| {
+            (fnv_game::ray::has_caster(), crate::codemod_hooks::live_phase2b_queries_lent())
+        });
+        assert!(ray && spatial);
+        assert!(!fnv_game::ray::has_caster() && !crate::codemod_hooks::live_phase2b_queries_lent(), "both are taken back");
+        // Without a physics world only the world is lent, as before.
+        let (no_ray, no_spatial) = with_script_world(rt, &mut sim, None, |_| {
+            (fnv_game::ray::has_caster(), crate::codemod_hooks::live_phase2b_queries_lent())
+        });
+        assert!(!no_ray && !no_spatial);
     });
-    assert!(ray && spatial);
-    assert!(!fnv_game::ray::has_caster() && !crate::codemod_hooks::live_phase2b_queries_lent(), "both are taken back");
-    // Without a physics world only the world is lent, as before.
-    assert!(!with_script_world(rt, &mut sim, None, |_| fnv_game::ray::has_caster()));
 }
 
 #[test]
