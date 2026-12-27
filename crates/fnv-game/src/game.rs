@@ -8657,6 +8657,33 @@ impl<'a> Game<'a> {
         inst.run_last = Some(now);
     }
 
+    /// `cells` are loaded again: the scripts of the references in them start their clocks
+    /// again, so the first run after it counts the time since the cell loaded, not the time
+    /// it was away [hypothesis, #10226, as a quest's clock starts again with StartQuest
+    /// ([`Game::start_quest`], observed): VLucky38DemoPortScript (SCPT 00175D8D) sets its
+    /// timer to 0 in OnLoad and moves the player at 2 s and starts Yes Man's greeting at 6 s
+    /// by it, observed, and the time since the last visit took it past both at once; observer
+    /// check 10226-seconds-passed-after-a-cell-load]. A cell whose references get no OnLoad when
+    /// it loads again counts too: nothing in it ran meanwhile. A script that never ran keeps
+    /// its first run's 0.
+    fn restart_clocks_in(&mut self, cells: &[FormId]) {
+        let back: Vec<InstKey> = self
+            .instances
+            .iter()
+            .filter(|(_, i)| i.run_last.is_some() || i.page_last.is_some())
+            .filter_map(|(k, _)| match k {
+                InstKey::Ref { reference } if self.cell_of(*reference).is_some_and(|c| cells.contains(&c)) => Some(*k),
+                _ => None,
+            })
+            .collect();
+        let (now, page_now) = (self.time, self.page_time);
+        for k in back {
+            let Some(i) = self.instances.get_mut(&k) else { continue };
+            (i.run_last, i.run_prev) = (i.run_last.map(|_| now), None);
+            (i.page_last, i.page_prev) = (i.page_last.map(|_| page_now), None);
+        }
+    }
+
     /// As [`Game::mark_run`], for a run under a page ([`Game::page_tick`]), on
     /// [`Game::page_time`].
     fn mark_page_run(&mut self, key: InstKey, script: Option<FormId>) {
@@ -10541,6 +10568,7 @@ impl<'a> Game<'a> {
         let first_seen: Vec<FormId> = new.iter().copied().filter(|c| !self.forms.visited_cells.contains(c)).collect();
         let levels_before = self.jg8_listening(crate::ext_state::nvse_jg8::Ev::ProcessLevel).then(|| self.package_actors());
         self.forms.visited_cells.extend(new.iter().copied());
+        self.restart_clocks_in(&new);
         // Their encounter zones get a level, their actors and containers theirs, before
         // anything rolls their carried items (`crate::zones`).
         for &c in &new {
