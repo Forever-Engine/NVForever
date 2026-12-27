@@ -1,0 +1,13 @@
+[[scenario]]
+name = "put-under-the-land-by-a-script"
+source = "#9615 (player reports): the fall check pulled the player back onto the land from a height of -26000, where the game itself had put them. A place a script chose is no fall: the player is left there until the script moves them back (engine/nvf-play/src/player.rs fall_check). The second move, never taken back, ends with the check, as a fall with nothing under it must not go on for ever; a fall itself is reports-anomaly-fell-through"
+areas = ["scripts"]
+paths = ["engine/nvf-play/src/player.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/script.rs"]
+# Put 30000 units under Easy Pete at 8 s and beside him again at 14 s; under him for good at 20 s.
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "8:moveto:player:EasyPeteRef:0:0:-30000,14:moveto:player:EasyPeteRef:0:100:0,20:moveto:player:EasyPeteRef:0:0:-30000" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 70
+expect = [
+  { re = 'player put under the land at \(-?\d+, -?\d+, -\d+\) by the game: left there; the last scripted move put the player at', count = 2, label = "both moves leave the player where the script put them" },
+  { re = 'player fell through at .*; the last scripted move put the player at', count = 1, label = "only the one never taken back ends on the land" },
+]

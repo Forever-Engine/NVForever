@@ -1707,7 +1707,7 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
         if let Space::Interior(cell) = phys.space {
             if let Some((spot, feet)) = rescue(&mut phys, &sim, cell, start, "the start has nothing under it") {
                 (player.feet, player.heading) = (feet, spot.heading);
-                phys.placed_at = Some(feet);
+                phys.put_by_game(feet);
                 return;
             }
         } else {
@@ -1732,7 +1732,7 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
     let feet = phys.player.as_ref().expect("placed").feet;
     player.feet = feet;
     player.placed = Some(feet);
-    phys.placed_at = Some(feet);
+    phys.put_by_game(feet);
     info!(
         "player placed: feet ({:.0}, {:.0}, {:.1}), ground {}, terrain z {}",
         feet[0],
@@ -1969,6 +1969,54 @@ pub(crate) fn fall_rule(feet: [f32; 3], terrain: Option<f32>, placed: Option<[f3
         return FallRule::BackToPlaced(placed, t);
     }
     FallRule::Ground(t)
+}
+
+/// How long a player the game put under the land may stay in the air there before they
+/// count as falling [design, #9615: the original has no such check that we know of, and a
+/// script that parks the player for a scene moves them back itself; this ends the fall when
+/// none does].
+pub(crate) const PUT_THERE_AIR: f32 = 30.0;
+
+/// The player as the game put them (`PhysState::put_there`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct PutThere {
+    /// Seconds in the air under the land since then, or since they last stood or swam.
+    air: f32,
+    /// The log has said that they are left there.
+    told: bool,
+}
+
+/// The fall-through rule for the player this frame, `dt` seconds after the last. A player
+/// the game itself put under the land (a script's MoveTo or SetPos, a door, a co-op
+/// summons) has not fallen: they are left there, for as long as they stand or swim, and
+/// for [`PUT_THERE_AIR`] in the air (#9615: the rule took a script's holding place far
+/// under the map for a fall and pulled the player out of it on the next frame). Once they
+/// have been over the rule's depth, a fall is a fall.
+pub(crate) fn fall_check(phys: &mut PhysState, dt: f32) -> FallRule {
+    let Some((feet, held_up)) = phys.player.as_ref().map(|c| (c.feet, c.grounded || c.swimming)) else { return FallRule::Stay };
+    let terrain = phys.terrain_z(feet[0], feet[1]);
+    let rule = fall_rule(feet, terrain, phys.placed_at);
+    match rule {
+        FallRule::Stay => {
+            if terrain.is_some_and(|t| feet[2] >= t - FELL_THROUGH) {
+                phys.put_there = None;
+            }
+            return rule;
+        }
+        FallRule::BackToPlaced(..) => return rule,
+        FallRule::Ground(_) => {}
+    }
+    let Some(put) = phys.put_there.as_mut() else { return rule };
+    put.air = if held_up { 0.0 } else { put.air + dt };
+    if put.air > PUT_THERE_AIR {
+        phys.put_there = None;
+        return rule;
+    }
+    if !std::mem::replace(&mut put.told, true) {
+        let by = script_move_text(phys.script_move.as_ref());
+        info!("player put under the land at ({:.0}, {:.0}, {:.0}) by the game: left there{by}", feet[0], feet[1], feet[2]);
+    }
+    FallRule::Stay
 }
 
 /// What the fall-through warning says of the last move of the player by a script, so a fall
@@ -2241,7 +2289,7 @@ fn step(
         clear_npc_script_vel(&mut phys.npcs);
         return;
     }
-    match fall_rule(feet, phys.terrain_z(feet[0], feet[1]), phys.placed_at) {
+    match fall_check(&mut phys, time.delta_secs()) {
         FallRule::Stay => {}
         FallRule::Ground(t) => {
             warn!("player fell through at ({:.0}, {:.0}, {:.0}), terrain z {t:.0}: back on the ground{}", feet[0], feet[1], feet[2], script_move_text(phys.script_move.as_ref()));
