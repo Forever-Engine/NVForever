@@ -142,7 +142,8 @@ impl Plugin for PipBoyArmPlugin {
             .init_resource::<MenusWorn>()
             // The look after the frame's page change and its transition are decided, so the
             // new page never shows a frame under the last look (`upload_look`).
-            .add_systems(Update, upload_look.after(nvf_play::pipboy::transition::run).after(show_screen))
+            .add_systems(PostUpdate, cloak_lamp.after(TransformSystems::Propagate))
+            .add_systems(Update, upload_look.after(nvf_play::pipboy::transition::run).after(show_screen).after(crate::stealth_field::apply))
             .add_systems(Update, (show_screen, crate::pipboy_controls::turn_controls.run_if(|pip: Res<PipBoy>| pip.warming.is_none())).chain()
                 .after(follow_pointer).after(nvf_play::PlaySet::Scripts).before(nvf_play::PlaySet::Ui))
             .add_systems(Update, measure_raise.in_set(nvf_play::pipboy::WarmSet))
@@ -458,14 +459,87 @@ pub(crate) fn menus_material(own: &NifMaterial, image: Handle<Image>) -> NifMate
 #[derive(Resource, Default)]
 pub(crate) struct MenusWorn(Option<Handle<NifMaterial>>);
 
-/// Put the screen's look on the menus' copy, each frame after nvf-play's page change and its
-/// transition ran (`pipboy::transition::run`, in `PlaySet::Ui`): put on in `show_screen`, which
-/// runs before that set, a new page was drawn for a frame under the last look (unwashed) and
-/// the end of a change came a frame late.
-fn upload_look(worn: Res<MenusWorn>, look: Option<Res<ScreenLook>>, mut materials: ResMut<Assets<NifMaterial>>) {
-    if let (Some(menus), Some(look)) = (worn.0.as_ref(), look) {
-        put_look(menus, &look, &mut materials);
+/// Estimate the active lamp from the posed cap, in the same world space as the
+/// casing fragments. No visible glow or missing geometry means no spill [hypothesis].
+fn cloak_lamp(
+    field: Option<Res<StealthField>>,
+    worn: Res<MenusWorn>,
+    parts: PointerParts<'_, '_>,
+    visible: Query<&Visibility>,
+    globals: Query<Ref<GlobalTransform>>,
+    binds: Res<Assets<SkinnedMeshInverseBindposes>>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+    mut was_raised: Local<bool>,
+) {
+    let Some(field) = field.filter(|f| f.on) else { return };
+    if worn.0.is_none() && !*was_raised { return; }
+    let lamp = worn.0.as_ref().and_then(|_| {
+        let page = parts.iter().find_map(|(e, part, ..)| match part {
+            PipBoyPart::Glow(page) if visible.get(e).is_ok_and(|v| *v != Visibility::Hidden) => Some(*page),
+            _ => None,
+        })?;
+        let (_, _, mesh, gt, skin, _) = parts.iter().find(|(_, p, ..)| **p == PipBoyPart::Button(page))?;
+        let joints = if let Some(s) = skin {
+            let inv = binds.get(&s.inverse_bindposes)?;
+            Some(s.joints.iter().zip(inv.iter()).map(|(j, ib)| globals.get(*j).ok().map(|g| g.to_matrix() * *ib)).collect::<Option<Vec<_>>>()?)
+        } else { None };
+        let posed = Posed::new(&mesh.0, joints.as_deref(), gt.to_matrix())?;
+        let centre = posed.middle()?;
+        let radius = posed.points.iter().map(|p| centre.distance(*p)).fold(0.0_f32, f32::max);
+        (radius > 0.0 && radius.is_finite()).then_some(centre.extend(radius))
+    }).unwrap_or(Vec4::ZERO);
+    *was_raised = worn.0.is_some();
+    let raised = if *was_raised { 1.0 } else { 0.0 };
+    for (_, copy) in field.originals.values() {
+        if materials.get(copy).is_some_and(|m| m.extension.first_person && (m.extension.pipboy_b != lamp || m.extension.pipboy_a.y != raised)) {
+            if let Some(mut m) = materials.get_mut(copy) {
+                m.extension.pipboy_a.y = raised;
+                m.extension.pipboy_b = lamp;
+            }
+        }
     }
+}
+
+/// Screen refraction strength on the worn menu copy [hypothesis].
+const STEALTH_SCREEN_REFRACTION: f32 = 0.004 / nvf_assets::nif_material::REFRACTION_SCREEN;
+
+/// Put the screen's look (and Stealth Boy semi-transparent glass state) on the menus' copy,
+/// each frame after nvf-play's page change and its transition ran (`pipboy::transition::run`,
+/// in `PlaySet::Ui`): put on in `show_screen`, which runs before that set, a new page was
+/// drawn for a frame under the last look (unwashed) and the end of a change came a frame late.
+fn upload_look(
+    worn: Res<MenusWorn>,
+    look: Option<Res<ScreenLook>>,
+    field: Option<Res<StealthField>>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+) {
+    if let Some(menus) = worn.0.as_ref() {
+        if let Some(look) = look {
+            put_look(menus, &look, &mut materials);
+        }
+        let stealth_on = field.as_deref().is_some_and(|f| f.on);
+        put_stealth_screen(menus, stealth_on, &mut materials);
+    }
+}
+
+/// Toggle semi-transparent refracted CRT glass on the worn menus material while the
+/// player's Stealth Field is active, without mutating the source material [design].
+fn put_stealth_screen(menus: &Handle<NifMaterial>, stealth_on: bool, materials: &mut Assets<NifMaterial>) -> bool {
+    let want_trans = if stealth_on { 1.0 } else { 0.0 };
+    let want_refract = if stealth_on { STEALTH_SCREEN_REFRACTION } else { 0.0 };
+    if materials.get(menus).is_none_or(|m| {
+        m.base.specular_transmission == want_trans
+            && m.extension.refraction == want_refract
+            && m.extension.depth_write == stealth_on
+    }) {
+        return false;
+    }
+    if let Some(mut m) = materials.get_mut(menus) {
+        m.base.specular_transmission = want_trans;
+        m.extension.refraction = want_refract;
+        m.extension.depth_write = stealth_on;
+    }
+    true
 }
 
 /// The screen's picture as `look` says it is now (nvf-play `pipboy/transition.rs`: the page
