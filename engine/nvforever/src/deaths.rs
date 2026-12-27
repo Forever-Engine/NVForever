@@ -46,6 +46,7 @@ impl Plugin for DeathsPlugin {
     fn build(&self, app: &mut App) {
         // [design, #2531] Consume test kills this frame so PostUpdate can start their
         // ragdolls before the next Physics volume sync and Activation dismemberment.
+        app.add_message::<HitReacted>();
         app.add_systems(Update, show_hits_and_deaths.after(nvf_play::PlaySet::Activation).after(nvf_play::knockouts::TestHitSet));
     }
 }
@@ -57,6 +58,16 @@ pub(crate) const END: f32 = 1.0e6;
 /// varies by reference [design].
 pub(crate) fn death_clip(lo: Option<&Locomotion>, form_id: u32) -> Option<std::sync::Arc<nvf_assets::anim_play::BoundClip>> {
     lo.filter(|lo| !lo.set.death.is_empty()).map(|lo| lo.set.death[(form_id as usize) % lo.set.death.len()].clone())
+}
+
+/// A hit reaction began on an actor: the stagger of a crippling hit, a forced one, or the
+/// torso's when a power attack broke its guard. A co-op host tells its guests, whose copies of
+/// the actor play it too (`coop/acts.rs`).
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct HitReacted {
+    pub form_id: u32,
+    /// The reaction's hit location (`GetHitLocation`'s numbering).
+    pub location: i32,
 }
 
 /// An actor shown dead without a ragdoll or a death pose: its body is laid on its back
@@ -110,6 +121,7 @@ type Living = (
     &'static GlobalTransform,
     Option<&'static crate::outfits::Dressed>,
     Option<&'static DeathHeld>,
+    Option<&'static crate::idles::ActorIdle>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -117,7 +129,7 @@ fn show_hits_and_deaths(
     time: Res<Time>,
     combat: Option<Res<Combat>>,
     mut commands: Commands,
-    (mut hits, mut forced): (MessageReader<ActorHit>, MessageReader<ForcedHitReaction>),
+    (mut hits, mut forced, mut reacted): (MessageReader<ActorHit>, MessageReader<ForcedHitReaction>, MessageWriter<HitReacted>),
     mut script: Option<ResMut<ScriptState>>,
     data: Option<Res<GameData>>,
     phys: Option<Res<PhysState>>,
@@ -140,7 +152,7 @@ fn show_hits_and_deaths(
     let forcing: Vec<ForcedHitReaction> = forced.read().copied().collect();
     let now = time.elapsed_secs();
     let tuning = combat.map(|c| c.tuning.clone()).unwrap_or_default();
-    for (e, r, rig, lo, flinch, mut t, gt, dressed, held) in &mut actors {
+    for (e, r, rig, lo, flinch, mut t, gt, dressed, held, idle) in &mut actors {
         let dead = is_dead(script.as_deref(), r.0);
         if dead {
             // Held: the mod's until the hold ends, then a corpse falling as the rig moved.
@@ -172,8 +184,13 @@ fn show_hits_and_deaths(
             // knocked down, so `knockouts.rs` did not take the push's shove. The body
             // falls as a ragdoll thrown with it, though no hit killed it (#2749).
             let shove = script.as_deref_mut().and_then(|s| s.rt.as_mut()).and_then(|rt| rt.game.take_shove(fnv_sim::FormId(r.0)));
+            // Killed by a script (no hit) as it plays its death package's end idle out, or
+            // lies in that idle's last pose: the ragdoll takes that pose, not the death pose
+            // or the back, which would stand a lying body up first (Dad at Project Purity,
+            // #9506).
+            let posed = idle.is_some_and(|i| i.plays_out());
             // Killed in sight on loaded ground: the ragdoll takes the pose as it is.
-            let falls = (died_now || shove.is_some()) && corpse.is_some() && phys.as_deref().is_some_and(|p| p.ready_at(nvf_play::space::to_game(gt.translation())));
+            let falls = falls_from_its_pose(died_now, shove.is_some(), posed) && corpse.is_some() && phys.as_deref().is_some_and(|p| p.ready_at(nvf_play::space::to_game(gt.translation())));
             // Killed with its mod playing deaths on its rig: held, its corpse waiting.
             if let Some(&secs) = holds.get(&r.0).filter(|_| falls && released.is_none() && shove.is_none() && !filmed && !cut.contains(&r.0)) {
                 info!("death hold: {:08X}: killed, its code mod's rig plays the death for {secs:.1} s", r.0);
@@ -196,11 +213,15 @@ fn show_hits_and_deaths(
             if clip.is_none() && !falls {
                 lay_on_back(&mut t);
             }
+            // Killed where its ragdoll cannot start (no physics under it yet, #9144).
+            if died_now && !falls && corpse.is_some() {
+                info!("death: {:08X} killed where physics is not loaded: {} until its ragdoll can start", r.0, if clip.is_some() { "its death pose" } else { "laid on its back" });
+            }
             // Laid out by a new game, with the pose its designer left it in: at rest in it.
             if let (false, Some(c), Some(w)) = (died_now, corpse.as_ref(), world.as_deref()) {
                 authored(&mut ragdolls, script.as_deref(), w, c, rig, gt);
             }
-            let start = if died_now || (falls && shove.is_some()) { 0.0 } else { END };
+            let start = if died_now || (falls && (shove.is_some() || posed)) { 0.0 } else { END };
             let mut ec = commands.entity(e);
             ec.insert(Dying { clip, t: start });
             ec.remove::<Flinch>();
@@ -219,6 +240,7 @@ fn show_hits_and_deaths(
                 if let Some(c) = lo.set.flinch_for(f.location) {
                     info!("hit reaction: {:08X} staggers for {:.1} s (location {}, forced: {})", r.0, c.clip.length(), f.location, f.by);
                     commands.entity(e).insert(Flinch { clip: c, at: now, forced: true });
+                    reacted.write(HitReacted { form_id: r.0, location: f.location });
                 }
                 continue;
             }
@@ -228,6 +250,7 @@ fn show_hits_and_deaths(
                 if let Some(c) = lo.set.flinch_for(0) {
                     info!("hit reaction: {:08X} staggers for {:.1} s (its block broken by a power attack)", r.0, c.clip.length());
                     commands.entity(e).insert(Flinch { clip: c, at: now, forced: false });
+                    reacted.write(HitReacted { form_id: r.0, location: 0 });
                 }
                 continue;
             }
@@ -245,12 +268,21 @@ fn show_hits_and_deaths(
                 };
                 info!("hit reaction: {:08X} staggers for {:.1} s (location {}, {why})", r.0, c.clip.length(), h.location);
                 commands.entity(e).insert(Flinch { clip: c, at: now, forced: false });
+                reacted.write(HitReacted { form_id: r.0, location: h.location });
             }
         }
     }
     if let Some(m) = motion.as_deref_mut() {
         m.death_held = held_now;
     }
+}
+
+/// Whether an actor found dead falls from the pose it is in (its ragdoll and the ground
+/// there): a hit killed it this frame, a script threw it as it killed it, or it died in a
+/// package's end idle that plays out (`end_idles.rs`, #9506). Any other is shown dead at
+/// once: it was dead when drawn, or a script killed it without a hit.
+fn falls_from_its_pose(died_now: bool, shoved: bool, in_end_idle: bool) -> bool {
+    died_now || shoved || in_end_idle
 }
 
 /// Whether one of the frame's hits killed the actor `form_id`.

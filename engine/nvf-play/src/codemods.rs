@@ -162,6 +162,38 @@ pub fn dispatch_event_v04(
     });
 }
 
+/// Ready Item was pressed on the reference `mod_id` claimed a second action on
+/// (`second-action-v04`, #9732): call that mod's `on-second-action`.
+pub fn dispatch_second_action(rt: &mut crate::script::Runtime, sim: &mut crate::sim::SimState, mod_id: &str, target: u32) {
+    let Some(host) = rt.codemods.as_deref().and_then(|s| s.host.as_ref()).cloned() else {
+        return;
+    };
+    let Ok(mut guard) = host.try_lock() else {
+        return;
+    };
+    crate::script::with_world(rt, sim, |rt| {
+        guard.dispatch_second_action(mod_id, target, Some(&mut rt.game));
+    });
+}
+
+/// Dispatch a co-op revive event (`coop-revive-v04`, #9740) to the API 0.4 mods that
+/// subscribed to its kind.
+pub fn dispatch_coop_revive_event(
+    rt: &mut crate::script::Runtime,
+    sim: &mut crate::sim::SimState,
+    event: fnv_codemod::phase2c::CoopReviveEvent,
+) {
+    let Some(host) = rt.codemods.as_deref().and_then(|s| s.host.as_ref()).cloned() else {
+        return;
+    };
+    let Ok(mut guard) = host.try_lock() else {
+        return;
+    };
+    crate::script::with_world(rt, sim, |rt| {
+        guard.dispatch_coop_revive_event(event, Some(&mut rt.game));
+    });
+}
+
 mod preferences;
 mod ui_xml;
 pub(crate) use preferences::display as config_value_text;
@@ -213,6 +245,7 @@ pub struct Launch {
     phase4b: Option<crate::codemod_p4b::Phase4bBridge>,
     phase4c_procedural: Option<crate::codemod_p4c_procedural::Phase4cProceduralBridge>,
     phase4c_bridge: Option<crate::codemod_p4c_bridge::Phase4cBridge>,
+    phase4c_world: Option<crate::codemod_p4c_world::Phase4cWorldBridge>,
     /// Set by developer mode's first refresh: a mod switched on keeps running whatever
     /// permissions it asks for now, without a new approval (#8186).
     keep_approvals: bool,
@@ -397,6 +430,7 @@ impl Launch {
             phase4b: None,
             phase4c_procedural: None,
             phase4c_bridge: None,
+            phase4c_world: None,
             keep_approvals: false,
             refresh_key: None,
             bad_refresh_key: None,
@@ -756,6 +790,19 @@ impl Launch {
         self.phase4c_bridge.as_ref()
     }
 
+    pub fn set_phase4c_world_bridge(
+        &mut self,
+        bridge: crate::codemod_p4c_world::Phase4cWorldBridge,
+    ) {
+        self.phase4c_world = Some(bridge);
+    }
+
+    pub fn phase4c_world_bridge(
+        &self,
+    ) -> Option<&crate::codemod_p4c_world::Phase4cWorldBridge> {
+        self.phase4c_world.as_ref()
+    }
+
     /// Synchronize every discovered mod's persisted opt-in network approval into `Phase4cBridge`.
     pub fn sync_phase4c_bridge_policies(&self) {
         let Some(bridge) = &self.phase4c_bridge else {
@@ -1091,6 +1138,50 @@ struct ModStatus {
     state: PlannedState,
 }
 
+/// Reserved `CodeModSaveState` record key carrying the versioned `world-builder-v04`
+/// `PlaceKey` (`v1`) inside NVForever save files.
+pub const WORLD_V04_PLACE_RECORD_MOD: &str = "__nvf_world_v04__";
+pub const WORLD_V04_PLACE_RECORD_KEY: &str = "place_v1";
+
+/// Persist the active `Phase4cWorldBridge` `PlaceKey` (`v1`) into save `Records`.
+pub fn save_place_key_into_records(
+    records: &mut Records,
+    bridge: &crate::codemod_p4c_world::Phase4cWorldBridge,
+) {
+    let place = bridge.current_place_snapshot();
+    if place.mod_id.is_empty() && place.world_key.is_empty() && place.cell_key.is_empty() {
+        return;
+    }
+    let mut storage = BTreeMap::new();
+    storage.insert(
+        WORLD_V04_PLACE_RECORD_KEY.to_owned(),
+        bridge.encode_place_state_v1(),
+    );
+    records.insert(
+        WORLD_V04_PLACE_RECORD_MOD.to_owned(),
+        CodeModSaveState {
+            version: "1".to_owned(),
+            storage,
+            rng: fnv_save::CodeModRngState {
+                seed: [0u8; 32],
+                stream: 0,
+                word_pos: 0,
+            },
+        },
+    );
+}
+
+/// Extract and restore the persisted `world-builder-v04` `PlaceKey` (`v1`) from
+/// save `Records`, removing the synthetic record so `Host::restore` only sees mod saves.
+pub fn restore_place_key_from_records(
+    records: &mut Records,
+    bridge: &crate::codemod_p4c_world::Phase4cWorldBridge,
+) -> Option<fnv_codemod::phase4c_world::PlaceKey> {
+    let entry = records.remove(WORLD_V04_PLACE_RECORD_MOD)?;
+    let bytes = entry.storage.get(WORLD_V04_PLACE_RECORD_KEY)?;
+    bridge.restore_place_state_v1(bytes).ok()
+}
+
 pub(crate) struct Session {
     pub(crate) host: Option<Arc<Mutex<Host>>>,
     parked: Records,
@@ -1100,6 +1191,7 @@ pub(crate) struct Session {
     load_order: Vec<String>,
     dependents: BTreeMap<String, Vec<String>>,
     phase3g: Option<crate::codemod_p3g::Phase3gBridge>,
+    phase4c_world: Option<crate::codemod_p4c_world::Phase4cWorldBridge>,
     pub(crate) live_pipboy_page: Option<u16>,
     engine_frame: Option<u32>,
 }
@@ -1123,19 +1215,25 @@ impl Session {
         if launch.is_none() && saved.records.is_empty() && saved.versions.is_empty() {
             return None;
         }
+        let mut saved_records = saved.records;
+        let saved_place_v1 = saved_records
+            .remove(WORLD_V04_PLACE_RECORD_MOD)
+            .and_then(|entry| entry.storage.get(WORLD_V04_PLACE_RECORD_KEY).cloned());
         let mut session = Box::new(Self {
             host: None,
-            parked: saved.records,
+            parked: saved_records,
             status: BTreeMap::new(),
             dev: None,
             pinned: BTreeMap::new(),
             load_order: Vec::new(),
             dependents: BTreeMap::new(),
             phase3g: launch.and_then(|l| l.phase3g.clone()),
+            phase4c_world: launch.and_then(|l| l.phase4c_world.clone()),
             live_pipboy_page: None,
             engine_frame: None,
         });
         if let Some(launch) = launch {
+            game.expect_code_mods();
             session.index(launch);
             if !launch.plan.order.is_empty()
                 || launch.phase3g.as_ref().is_some_and(|b| b.is_dev_mode())
@@ -1159,6 +1257,8 @@ impl Session {
                             host.set_phase2b1_host(Arc::new(bridge.clone()))
                                 .expect("fresh code-mod host has no guests");
                         }
+                        // The mods' own words follow the game's language (`lang-v04`).
+                        host.set_language(fnv_util::words::language());
                         if let Some(bridge) = &launch.phase2c {
                             host.set_phase2c_host(Arc::new(bridge.clone()))
                                 .expect("fresh code-mod host has no guests");
@@ -1228,6 +1328,10 @@ impl Session {
                             host.set_phase4c_bridge_host(Arc::new(bridge.clone()))
                                 .expect("fresh code-mod host has no guests");
                         }
+                        if let Some(bridge) = &launch.phase4c_world {
+                            host.set_phase4c_world_host(Arc::new(bridge.clone()))
+                                .expect("fresh code-mod host has no guests");
+                        }
                         host.begin_frame(game_time(game, &game.world));
                         match host.restore(session.parked.clone()) {
                             Ok(()) => {
@@ -1257,6 +1361,11 @@ impl Session {
                     }
                     Err(error) => warn!("codemod[host]: initialization failed: {error:#}"),
                 }
+            }
+        }
+        if let (Some(bytes), Some(bridge)) = (saved_place_v1.as_deref(), session.phase4c_world.as_ref()) {
+            if let Err(err) = bridge.restore_place_state_v1(bytes) {
+                warn!("codemod[world-v04]: could not restore saved PlaceKey: {err}");
             }
         }
         let notices = save_warnings(&saved.versions, |id| session.loaded_version(id));
@@ -1327,10 +1436,14 @@ impl Session {
     }
 
     pub(crate) fn snapshot(&self) -> Records {
-        self.host.as_ref().map_or_else(
+        let mut records = self.host.as_ref().map_or_else(
             || self.parked.clone(),
             |host| host.lock().unwrap().snapshot(),
-        )
+        );
+        if let Some(bridge) = &self.phase4c_world {
+            save_place_key_into_records(&mut records, bridge);
+        }
+        records
     }
 
     pub(crate) fn begin_frame(&mut self, game: &Game<'_>, world: &fnv_sim::World<'_>, frame: Option<u32>) {
@@ -1630,6 +1743,8 @@ fn save_warnings<'a>(
 ) -> Vec<String> {
     versions
         .iter()
+        // [design] The engine restores this record itself, outside the mod loader.
+        .filter(|(id, _)| id != WORLD_V04_PLACE_RECORD_MOD)
         .filter_map(|(id, version)| match loaded(id) {
             None => Some(format!(
                 "codemod[{id}]: save used {version}, but the mod is missing or inactive"

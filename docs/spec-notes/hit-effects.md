@@ -28,7 +28,10 @@ aid items' (`crate::aid`, aid-items.md §3); the look is the effect shader's
   variants (`VCrTier4CazadorMed` 0x0014F3FE, `VCrTier1RadscorpionSmall` 0x0014F482) carry
   the same EITM and EAMT themselves, with the template flag "Actor Effect List" set.
 - Ammunition: no AMEF of the masters holds a damage over time; `.50 MG, Incendiary` and
-  `40mm Grenade, Incendiary` carry no effects [observed]; not covered here.
+  `40mm Grenade, Incendiary` carry no AMEF effects [observed]. `.50 MG, Incendiary`
+  instead carries an Impact Script (`AMMO` `SCRI`) that casts a flamer enchantment on the
+  struck actor; impact scripts run in `Game::hit` (combat-rules.md, "Ammo impact scripts
+  (#8295)").
 
 Rules here:
 
@@ -109,7 +112,8 @@ The hit's own damage keeps the weapon's resistance as before (combat-rules.md).
 ## 4. Deaths
 
 - Health drained by an effect is damage as a hit's is: an essential actor keeps 1 and
-  falls unconscious, anyone else dies at 0 with the effect's caster as the killer, and
+  falls unconscious, anyone else dies with less than 1 left (unconscious.md §2.2) with
+  the effect's caster as the killer, and
   the player gets the kill's XP for its own effects (combat.rs `effect_health_damage`)
   [design: as a hit, `Game::hit`].
 - **A death ends the actor's effects** but those whose base effect has the MGEF flag

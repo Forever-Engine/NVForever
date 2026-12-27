@@ -109,12 +109,15 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
             "globals",
             "spatial-query",
             "spatial-query-ext",
+            "forms-v04",
+            "coop-revive-v04",
+            "world-read-v04",
         ],
     ),
     v01(
         "game.write",
         "Change the game world",
-        &["refs", "actors", "inventory", "quests", "globals", "script"],
+        &["refs", "actors", "inventory", "quests", "globals", "script", "coop-revive-v04", "actor-control-v04"],
     ),
     v01(
         "events",
@@ -130,8 +133,12 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v01("visual.nif-data", "Read model metadata", &["nif-data"]),
     v01("visual.world", "Query the visible world", &["world-query"]),
     v02("weather.write", "Change weather and sky", &["weather-sky"]),
-    v02("vfx.draw", "Draw lights and effects", &["vfx-render", "render-ext"]),
-    v02("audio.play", "Play sounds and music", &["audio-3d", "audio-3d-ext"]),
+    v02("vfx.draw", "Draw lights and effects", &["vfx-render", "vfx-render-v04", "render-ext"]),
+    v02(
+        "audio.play",
+        "Play sounds and music",
+        &["audio-3d", "audio-3d-ext"],
+    ),
     v02(
         "physics.write",
         "Change movement and physics",
@@ -140,10 +147,10 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "input.bind",
         "Add controls and camera changes",
-        &["input-camera", "pad-input", "input-camera-ext", "render-ext"],
+        &["input-camera", "pad-input", "input-camera-ext", "render-ext", "second-action-v04"],
     ),
     v02("anim.play", "Play animations", &["animations", "render-ext"]),
-    v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay", "render-ext"]),
+    v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay", "render-ext", "screen-v04"]),
     v02(
         "combat.write",
         "Modify combat damage and spawn projectiles",
@@ -152,7 +159,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "content.define",
         "Add items, actors and world objects",
-        &["content", "quests-world", "rpg-economy", "status-effects"],
+        &["content", "content-v04", "split-premades-v04", "quests-world", "rpg-economy", "status-effects"],
     ),
     v02("ai.control", "Direct actors and companions", &["ai-patrols"]),
     v02("dialogue.write", "Add dialogue", &["dialogue-audio"]),
@@ -165,7 +172,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v03(
         "world.build",
         "Build interior cells, door portals, navmesh regions, and terrain sculpts",
-        &["world-builder", "world-builder-ext"],
+        &["world-builder", "world-builder-ext", "world-builder-v04"],
     ),
     v03(
         "render.rtt",
@@ -175,7 +182,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v03(
         "render.material",
         "Override material properties",
-        &["render-fx"],
+        &["render-fx", "vfx-render-v04"],
     ),
     v03(
         "interop.export",
@@ -190,7 +197,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v03(
         "anim.rig",
         "Load skinned glTF rigs, procedural IK targets, and active physics ragdoll blends",
-        &["anim-ik", "anim-ik-ext"],
+        &["anim-ik", "anim-ik-ext", "anim-ik-v04"],
     ),
     v03(
         "ui.menus",
@@ -211,7 +218,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v031(
         "assets.preload",
         "Preload code-mod assets in the background and inspect per-mod asset budgets",
-        &["assets"],
+        &["assets", "vfx-render-v04"],
     ),
     v031(
         "audio.control",
@@ -251,7 +258,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v04(
         "combat.vats",
         "Register custom VATS weakpoints on actors, vehicles, and glTF rigs",
-        &["combat-vats"],
+        &["combat-vats", "anim-ik-v04"],
     ),
     v04(
         "camera.cinematic",
@@ -277,6 +284,11 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
         "net.http",
         "Make outbound HTTP and WebSocket requests to approved hosts (off by default)",
         &["external-bridge"],
+    ),
+    v04(
+        "dialogue.scene",
+        "Open authored modal dialogue scenes with choices and voice lip-sync",
+        &["dialogue-v04"],
     ),
 ];
 
@@ -396,7 +408,7 @@ const V031_GATED: &[&str] = &[
 
 /// Interfaces in `nvforever:api@0.4.0` that need no manifest token
 /// (`motion-types` holds only types).
-const V04_UNGATED: &[&str] = &["motion-types"];
+const V04_UNGATED: &[&str] = &["motion-types", "lang-v04"];
 
 /// Gated interfaces in `nvforever:api@0.4.0`.
 const V04_GATED: &[&str] = &[
@@ -413,6 +425,18 @@ const V04_GATED: &[&str] = &[
     "world-destruct",
     "procedural-gfx",
     "external-bridge",
+    "world-builder-v04",
+    "vfx-render-v04",
+    "anim-ik-v04",
+    "dialogue-v04",
+    "forms-v04",
+    "content-v04",
+    "coop-revive-v04",
+    "second-action-v04",
+    "world-read-v04",
+    "split-premades-v04",
+    "actor-control-v04",
+    "screen-v04",
     "events-v04",
 ];
 
@@ -596,6 +620,28 @@ pub(crate) fn import_any_permissions(
             Some("telemetry-broadcast") => &["net.localhost"],
             _ => &["net.localhost", "net.http"],
         },
+        "world-builder-v04" => &["world.build"],
+        "vfx-render-v04" => match function {
+            Some("register-reflection-probe") => &["render.material"],
+            Some("texture-capabilities") => &["assets.preload", "vfx.draw", "render.material"],
+            _ => &["vfx.draw"],
+        },
+        "anim-ik-v04" => match function {
+            Some("attach-rig-proxy") => &["anim.rig", "combat.vats"],
+            _ => &["anim.rig"],
+        },
+        "dialogue-v04" => &["dialogue.scene"],
+        "forms-v04" => &["game.read"],
+        "content-v04" | "split-premades-v04" => &["content.define"],
+        "second-action-v04" => &["input.bind"],
+        "actor-control-v04" => &["game.write"],
+        "screen-v04" => &["ui.overlay"],
+        "world-read-v04" => &["game.read"],
+        "coop-revive-v04" => match function {
+            Some("set-revive-item") => &["game.write"],
+            Some("subscribe" | "unsubscribe") => &["events"],
+            _ => &["game.read"],
+        },
         "events-v04" => &["events"],
         _ => &[],
     }
@@ -694,6 +740,7 @@ mod tests {
                 "vfx.procedural",
                 "net.localhost",
                 "net.http",
+                "dialogue.scene",
             ]
         );
         let mut unique: Vec<_> = CAPABILITIES.iter().map(|c| c.token).collect();

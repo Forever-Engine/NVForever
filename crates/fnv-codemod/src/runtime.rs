@@ -63,27 +63,7 @@ mod wasi;
 use epoch::{TickerLease, TICKERS};
 use visual_log::{SharedLog, VisualLog};
 
-wasmtime::component::bindgen!({
-    path: "../../schemas/codemod/wit",
-    world: "code-mod-host",
-    imports: {
-        "nvforever:api/forms": async | trappable,
-        "nvforever:api/refs": async | trappable,
-        "nvforever:api/actors": async | trappable,
-        "nvforever:api/inventory": async | trappable,
-        "nvforever:api/quests": async | trappable,
-        "nvforever:api/globals": async | trappable,
-        "nvforever:api/script": async | trappable,
-        "nvforever:api/random": trappable,
-        "nvforever:api/storage": trappable,
-        "nvforever:api/ui": async | trappable,
-        "nvforever:api/config": trappable,
-        "nvforever:api/visual-bones": trappable,
-        "nvforever:api/nif-data": trappable,
-        "nvforever:api/world-query": trappable,
-    },
-    exports: { default: async },
-});
+pub use fnv_codemod_wit::v01::*;
 
 use nvforever::api::{codemod, game_time, log, random, storage, types};
 
@@ -481,12 +461,13 @@ pub struct ComponentInfo {
 
 pub struct Host {
     config_home: Option<PathBuf>,
+    /// The player's chosen language (`lang-v04`); "en" until the engine says.
+    language: String,
     engine: &'static Engine,
     script_engine: &'static Engine,
     linker: Linker<Data>,
     linker_v02: Linker<Data>,
     linker_v03: Linker<Data>,
-    script_linker_v031: Linker<Data>,
     script_linker_v04: Linker<Data>,
     linker_v031: Linker<Data>,
     linker_v04: Linker<Data>,
@@ -603,6 +584,13 @@ fn contain_host_panic<T>(call: impl FnOnce() -> Result<T>) -> Result<T> {
 struct VmDispatch(Arc<Mutex<Host>>);
 
 impl fnv_game::functions::codemod::Runtime for VmDispatch {
+    fn knows(&self, game: &Game<'_>, name: &str) -> bool {
+        // Busy: a code mod is running, and which names it has cannot be read now.
+        self.0.try_lock().map_or(true, |host| {
+            matches!(host.registry.by_name(&game.data.table, name), Some(fnv_game::functions::Kind::CodeMod { .. }))
+        })
+    }
+
     fn gameplay_stage(&self, game: &mut Game<'_>, dt: Option<f32>) {
         if let Ok(mut host) = self.0.try_lock() {
             host.gameplay_stage(game, dt);
@@ -637,7 +625,7 @@ impl fnv_game::functions::codemod::Runtime for VmDispatch {
             host.registry.by_name(&game.data.table, name),
             Some(fnv_game::functions::Kind::CodeMod { .. })
         ) {
-            return Err(format!("unknown code-mod function {name}"));
+            return Err(format!("{}{name}", fnv_game::functions::codemod::UNKNOWN_FUNCTION));
         }
         host.call_function(game, name, ctx, args)
             .map_err(|e| e.to_string())
@@ -662,7 +650,6 @@ impl Host {
         let linker_v02 = v02_linker(engine)?;
         let linker_v03 = v03_linker(engine)?;
         let script_engine = script_host_engine()?;
-        let script_linker_v031 = v031_linker(script_engine)?;
         let script_linker_v04 = v04_linker(script_engine)?;
         let linker_v031 = v031_linker(engine)?;
         let linker_v04 = v04_linker(engine)?;
@@ -675,12 +662,12 @@ impl Host {
         });
         Ok(Self {
             config_home: None,
+            language: crate::lang::ENGLISH.to_owned(),
             engine,
             script_engine,
             linker,
             linker_v02,
             linker_v03,
-            script_linker_v031,
             script_linker_v04,
             linker_v031,
             linker_v04,
@@ -781,6 +768,13 @@ impl Host {
         );
         ownership::lock(&self.scope).set_phase2b1(adapter);
         Ok(())
+    }
+
+    /// The player's chosen language, by the id of NVForever's `lang/` files, for the
+    /// mods loaded after this call (`lang-v04`). An id that could not name a file is
+    /// taken as English.
+    pub fn set_language(&mut self, id: &str) {
+        self.language = if crate::lang::valid_language_id(id) { id.to_owned() } else { crate::lang::ENGLISH.to_owned() };
     }
 
     /// Install the Phase 2C engine bridge (`content`, `ai-patrols`, `dialogue-audio`).
@@ -954,6 +948,20 @@ impl Host {
             "phase 4C external-bridge host must be configured before loading mods"
         );
         ownership::lock(&self.scope).set_phase4c_bridge(adapter);
+        Ok(())
+    }
+
+    /// Attach the engine's 0.4 Cut 4C (`world-builder-v04`, `vfx-render-v04`,
+    /// `anim-ik-v04`, `dialogue-v04`) bridge.
+    pub fn set_phase4c_world_host(
+        &mut self,
+        adapter: Arc<dyn crate::phase4c_world::Phase4cWorldHost>,
+    ) -> Result<()> {
+        ensure!(
+            self.mods.is_empty(),
+            "phase 4C world host must be configured before loading mods"
+        );
+        ownership::lock(&self.scope).set_phase4c_world(adapter);
         Ok(())
     }
 
@@ -1169,7 +1177,7 @@ impl Host {
         }
         let motion_exports = ["on-motion-prepare", "on-pose-finalize"]
             .map(|name| exports.iter().any(|e| e == name));
-        if motion_exports.contains(&true) {
+        if motion_exports.contains(&true) && !is_script_host {
             ensure!(
                 api >= ApiVersion::V04,
                 "on-motion-prepare and on-pose-finalize need api = \"0.4\""
@@ -1225,9 +1233,9 @@ impl Host {
                         .map_err(|e| e.context("validate code-mod lifecycle exports"))?,
                 )
             }
-            (ApiVersion::V031, _) | (ApiVersion::V01 | ApiVersion::V02 | ApiVersion::V03, true) => {
-                let linker = if is_script_host { &self.script_linker_v031 } else { &self.linker_v031 };
-                let pre = linker
+            (ApiVersion::V031, false) => {
+                let pre = self
+                    .linker_v031
                     .instantiate_pre(&component)
                     .map_err(|e| e.context("link component imports"))?;
                 Prepared::V031(
@@ -1235,7 +1243,7 @@ impl Host {
                         .map_err(|e| e.context("validate code-mod lifecycle exports"))?,
                 )
             }
-            (ApiVersion::V04, is_script_host) => {
+            (ApiVersion::V04, false) | (_, true) => {
                 let linker = if is_script_host {
                     &self.script_linker_v04
                 } else {
@@ -1352,7 +1360,7 @@ impl Host {
                     &package.manifest,
                     source.borrow(),
                     game.as_deref_mut(),
-                    extensions::State::from_package(package, &ini)?,
+                    extensions::State::from_package(package, &ini, &self.language)?,
                     reactivate,
                     |engine| TICKERS.acquire(engine),
                 )
@@ -1780,6 +1788,14 @@ impl Host {
             .get_func(&mut store, "on-event-v04")
             .map(|f| f.typed(&store))
             .transpose()?;
+        let on_coop_revive_event = instance
+            .get_func(&mut store, "on-coop-revive-event")
+            .map(|f| f.typed(&store))
+            .transpose()?;
+        let on_second_action = instance
+            .get_func(&mut store, "on-second-action")
+            .map(|f| f.typed(&store))
+            .transpose()?;
         let on_interop_call = instance
             .get_func(&mut store, "on-interop-call")
             .map(|f| f.typed(&store))
@@ -1888,6 +1904,8 @@ impl Host {
             on_pipboy_input,
             on_event_v031,
             on_event_v04,
+            on_coop_revive_event,
+            on_second_action,
             on_interop_call,
             on_pre_damage,
             on_dialogue_choice,
@@ -2114,7 +2132,7 @@ impl Host {
         let component = script_host::component(self.script_engine)
             .map_err(|e| format!("failed to load {} REPL host: {e:#}", runtime.label()))?;
         let pre = self
-            .script_linker_v031
+            .script_linker_v04
             .instantiate_pre(&component)
             .map_err(|e| format!("failed to link {} REPL host: {e:#}", runtime.label()))?;
         let scratch_id = format!("__devtools_repl_{}", runtime.label().to_ascii_lowercase());
@@ -2139,7 +2157,7 @@ impl Host {
             self.script_engine,
             Data {
                 id: scratch_id.clone(),
-                api: ApiVersion::V031,
+                api: ApiVersion::V04,
                 scope: ownership::TierScope::new(
                     Arc::new(Mutex::new(ScopeState::default())),
                     OwnerScope::new(
@@ -2252,7 +2270,7 @@ impl Host {
             manifest,
             source.borrow(),
             Some(game),
-            extensions::State::from_package(package, &ini)?,
+            extensions::State::from_package(package, &ini, &self.language)?,
             true,
             |engine| TICKERS.acquire(engine),
         )
@@ -2528,6 +2546,57 @@ impl Host {
                 index,
                 game.as_deref_mut(),
                 GuestCall::EventV04(v04::to_wit_event_v04(&event)),
+            );
+        }
+    }
+
+    /// Ready Item was pressed on the reference `mod_id` claimed a second action on
+    /// (`second-action-v04`, #9732): call its `on-second-action`, if it exports one.
+    pub fn dispatch_second_action(&mut self, mod_id: &str, target: u32, game: Option<&mut Game<'_>>) {
+        if !self.call_stack.is_empty() {
+            return;
+        }
+        let Some(index) = self.mods.iter().position(|m| {
+            m.gameplay.as_ref().is_some_and(|tier| {
+                let data = tier.store.data();
+                data.id == mod_id && tier.on_second_action.is_some() && data.api >= ApiVersion::V04 && data.permissions.contains("input.bind")
+            })
+        }) else {
+            return;
+        };
+        let _ = self.run_gameplay(index, game, GuestCall::SecondAction(target));
+    }
+
+    /// Deliver a co-op revive event (`coop-revive-v04`, #9740) to every API 0.4 mod
+    /// that subscribed to its kind and exports `on-coop-revive-event`.
+    pub fn dispatch_coop_revive_event(
+        &mut self,
+        event: crate::phase2c::CoopReviveEvent,
+        game: Option<&mut Game<'_>>,
+    ) {
+        if !self.call_stack.is_empty() {
+            return;
+        }
+        let kind_bit = event.bit();
+        let mut game = game;
+        for index in 0..self.mods.len() {
+            let Some(tier) = self.mods[index].gameplay.as_ref() else {
+                continue;
+            };
+            if tier.on_coop_revive_event.is_none() {
+                continue;
+            }
+            let data = tier.store.data();
+            if data.api < ApiVersion::V04
+                || !data.permissions.contains("events")
+                || (data.extensions.coop_revive_mask & kind_bit) == 0
+            {
+                continue;
+            }
+            let _ = self.run_gameplay(
+                index,
+                game.as_deref_mut(),
+                GuestCall::CoopReviveEvent(v04::to_wit_coop_revive_event(event)),
             );
         }
     }
@@ -3509,6 +3578,8 @@ struct Tier {
     on_pipboy_input: Option<TypedFunc<(String,), ()>>,
     on_event_v031: Option<TypedFunc<(v031::events_v031::ExtensionEvent,), ()>>,
     on_event_v04: Option<v04::EventV04Func>,
+    on_coop_revive_event: Option<TypedFunc<(v04::coop_revive_v04::CoopReviveEvent,), ()>>,
+    on_second_action: Option<TypedFunc<(u32,), ()>>,
     on_interop_call: Option<InteropCallFunc>,
     on_pre_damage: Option<
         TypedFunc<

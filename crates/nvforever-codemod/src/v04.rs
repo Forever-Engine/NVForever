@@ -91,17 +91,30 @@ pub mod bindings {
 
 pub use anim_events::AnimKey;
 pub use bindings::nvforever::api0_4_0::{
-    anim_assets, anim_events, camera_cinematic, combat_vats, events_v04, external_bridge,
-    motion_debug, motion_kernels, motion_types, movement_control, physical_rig, pose_control,
-    procedural_gfx, radio_audio, world_destruct,
+    anim_assets, anim_events, anim_ik_v04, camera_cinematic, combat_vats, content_v04,
+    coop_revive_v04, dialogue_v04,
+    events_v04, external_bridge, forms_v04, motion_debug, motion_kernels, motion_types, movement_control,
+    physical_rig, pose_control, procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04,
+    world_destruct, second_action_v04, world_read_v04, lang_v04, split_premades_v04, actor_control_v04, screen_v04,
 };
+pub use split_premades_v04::PremadeDef;
+pub use anim_ik_v04::{ProxyShape, RigProxySpec};
 pub use camera_cinematic::{ActorCue, CameraKeyframe, CutsceneSpec, CutsceneState, SubtitleCue};
 pub use combat_vats::{VatsPartSpec, VatsTarget};
+pub use content_v04::{PerkExtras, PerkRequirement};
+pub use dialogue_v04::{
+    DialogueChoiceSpec, DialogueLayout, DialogueSceneSpec, DialogueStageSpec,
+};
+pub use coop_revive_v04::{
+    CoopPeerEvent, CoopReviveEvent, CoopReviveEventKind, CoopReviveGivenEvent, CoopRevivedEvent,
+};
 pub use events_v04::{
-    CutsceneFinishedEvent, EventV04, EventV04Kind, NetHttpResponseEvent, NetWsClosedEvent,
+    CutsceneFinishedEvent, DialogueChoiceEvent as DialogueV04ChoiceEvent, DialogueCloseReason,
+    DialogueClosedEvent, EventV04, EventV04Kind, NetHttpResponseEvent, NetWsClosedEvent,
     NetWsMessageEvent, NetWsPayload, PropFractureEvent, RadioQuestNewsEvent, RadioTrackEvent,
     VatsPartHitEvent,
 };
+pub use forms_v04::{ApparelBonus, ApparelStats, BipedSlots};
 pub use external_bridge::{HttpHeader, HttpMethod, HttpRequestSpec, WsMessage};
 pub use procedural_gfx::{
     BlitOp, CanvasOp, CircleOp, LineOp, ProceduralMeshSpec, RectOp, Rgba8, TextOp,
@@ -109,6 +122,11 @@ pub use procedural_gfx::{
 };
 pub use radio_audio::{
     MusicStem, MusicStemsSpec, RadioStationSpec, RadioTrack, RadioTransmitter,
+};
+pub use vfx_render_v04::{BatchInstance, ReflectionProbeSpec, StaticBatchSpec, TextureCaps};
+pub use world_builder_v04::{
+    CellDefSpec, HeightfieldSpec, LightingVolumeShape, LightingVolumeSpec, PlaceKey,
+    StaticChunkSpec, WorldspaceSpec,
 };
 pub use world_destruct::{DebrisSpec, DestructTarget, DestructibleSpec, FractureStage};
 pub use motion_debug::Rgba;
@@ -249,6 +267,13 @@ pub trait CodeModV04 {
     fn on_sounds_stop(_ids: Vec<SoundId>) {}
 
     fn on_event_v04(_event: EventV04) {}
+
+    /// A co-op revive event this mod subscribed to (`coop_revive_v04::subscribe`).
+    fn on_coop_revive_event(_event: CoopReviveEvent) {}
+
+    /// Ready Item was pressed on the reference this mod claimed a second action on
+    /// (`second_action_v04::set_second_action`).
+    fn on_second_action(_target: u32) {}
 }
 
 /// Export one API 0.4 guest entry point from a `cdylib`. Keep the invocation
@@ -345,6 +370,12 @@ macro_rules! export_codemod_v04 {
             }
             fn on_event_v04(event: $crate::v04::EventV04) {
                 <$guest as $crate::v04::CodeModV04>::on_event_v04(event);
+            }
+            fn on_coop_revive_event(event: $crate::v04::CoopReviveEvent) {
+                <$guest as $crate::v04::CodeModV04>::on_coop_revive_event(event);
+            }
+            fn on_second_action(target: u32) {
+                <$guest as $crate::v04::CodeModV04>::on_second_action(target);
             }
         }
 
