@@ -208,6 +208,26 @@ What this shows:
 4. Getting off plays in the frame of step 2 again, the root following the clip's `Bip01`
    track; when it ends the root turns by the difference from the standing turn.
 
+**A child is raised** (`child_lift`). An adult's root keeps the entry point's height
+throughout; a child's goes up during the clip, as the clip lowers the body, and stays up
+once settled [observed: a boy of 0.8 and an adult on bedding 0x00172FFE, both starting at z
+5007.93: the adult ends there, the boy at 5018.98; job
+p90b_adult_on_the_forecasters_bedding_10014, #10014]. x and y are not scaled [observed there].
+
+- `lift = (1 − height) × (H0 − h)`: `h` is the pelvis's height above the root in the clip at
+  full size, `H0` that height at the clip's start [hypothesis: fitted to that one clip and
+  height, largest error 0.26 units over 80 samples; not fitted to it but right: with the
+  lowering an adult showed on couch 0x0010ABB2, Pete, 0.85, comes to z 4.99 there; measured
+  4.87 to 5.20, p70b_pete_on_the_couch_8727]. A child of 0.8 on that couch comes to 6.41 by
+  the rule; not observed, no child sat down in two runs (#8727).
+- We read `h` from `Bip01 NonAccum`'s z. While the loop plays, the getting-on clip's last
+  height stays; the getting-off clip lowers the child the same way [design: neither the loop's
+  own movement nor getting off was measured].
+- Children only (the race's Child flag). Whether an adult whose height is not 1 is moved by
+  the same rule was not measured, so those stay level [design].
+- The Forecaster himself lies 0.8 higher and 5.8 further along y than that boy; the reason is
+  not known [observed there].
+
 Checked on `chair01` from the left and the front, unturned and turned: the seat frame
 lands within 2.5 units of the model's origin facing its +Y, and the actor ends within 1.5
 units of the entry point with its back to the chair (`fnv_actor::furniture` tests). Seen
@@ -337,6 +357,14 @@ Code: `engine/nvforever/src/furniture.rs` (actors and the player), `nvf_play::fu
   put `back on` it: Joshua Graham, moved beside the player for Crush the White Legs, sat
   again at The Narrows 14,373 units away [observed: player report R-6DT2NKAC's log].
   What the original does with an actor moved right beside its own seat is not observed.
+  An actor put on its furniture in the frame it was moved is drawn on it, not as far off
+  as it had just been moved (`game_place`, #9599). An arrival does both at once when the
+  actor was drawn before the last cells were in: on 0.10.2 Little Buster (Camp McCarran,
+  07:28) and the Forecaster (188 Trading Post, 01:29) were not on their beds, the
+  Forecaster drawn 220 units away; since, both lie on them [observed in NVForever,
+  2026-12-26: `arrive-bed-little-buster`, `arrive-bed-forecaster`; player reports
+  R-YHM9KG6K, #9238, and R-WZK335A3, #10014 (that the second is this fault too:
+  hypothesis, its log does not reach back to the arrival)].
   Put back on at once, the loop does not start at its beginning but at the actor's own
   place in it, from its reference (`fnv_actor::furniture::stay_offset`; log: `starts its
   … loop N% in (on at once)`), so two actors drawn on like furniture in one frame do not
