@@ -531,7 +531,7 @@ fn save_and_load(g: &mut Game) -> Result<usize, String> {
     let body = serde_json::to_vec(&snap).map_err(|e| e.to_string())?;
     let bytes = fnv_save::encode(&fnv_save::SaveHeader::new(fnv_save::SaveKind::Quick), &[], &body);
     let file = fnv_save::decode(std::path::Path::new("runner save"), &bytes, true).map_err(|e| e.to_string())?;
-    let mut back: crate::game::GameSnapshot = serde_json::from_slice(&file.body).map_err(|e| e.to_string())?;
+    let mut back: crate::game::GameSnapshot = crate::snapshot_serde::snapshot_from_slice(&file.body).map_err(|e| e.to_string())?;
     back.drop_explosions(g.world.forms);
     let world = World::restore(g.world.forms, g.world.placed, &back.sim)?;
     let mut n = Game::restore(g.data, world, g.cfg, &back)?;
@@ -3199,7 +3199,7 @@ fn snapshot_restore_reconstructs_story_locked_and_reconciles_control_holds() {
         assert_eq!(g.story_locked, [true, false, false, false, false, false, false]);
 
         let raw = serde_json::to_string(&g.snapshot()).unwrap();
-        let snap: crate::game::GameSnapshot = serde_json::from_str(&raw).unwrap();
+        let snap: crate::game::GameSnapshot = crate::snapshot_serde::snapshot_from_slice(raw.as_bytes()).unwrap();
         let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
         let mut restored = Game::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
 

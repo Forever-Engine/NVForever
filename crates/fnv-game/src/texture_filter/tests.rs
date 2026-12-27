@@ -115,7 +115,7 @@ fn pending_renderer_intent_is_not_saved_or_replayed_by_restoration() {
     let mut g = game(&f);
     source(&mut g, "SetMaxAniso 16", None).unwrap();
     let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
-    let saved: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+    let saved: GameSnapshot = crate::snapshot_serde::snapshot_from_slice(&bytes).unwrap();
     let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
     let mut back = Game::restore(&f.data, world, g.cfg, &saved).unwrap();
     assert_eq!(back.take_texture_filter_level(), None);

@@ -50,7 +50,12 @@ pub fn snapshot_to_vec(snapshot: &GameSnapshot) -> Result<Vec<u8>, serde_json::E
 }
 
 pub fn snapshot_from_slice(bytes: &[u8]) -> Result<GameSnapshot, serde_json::Error> {
-    serde_json::from_slice(bytes)
+    // Share the path-tracking visitor used by SaveBody<GameSnapshot>, while
+    // exposing the original JSON error (including its line and column).
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let snapshot = serde_path_to_error::deserialize(&mut de).map_err(|e| e.into_inner())?;
+    de.end()?;
+    Ok(snapshot)
 }
 
 pub fn snapshot_to_value(snapshot: &GameSnapshot) -> Result<serde_json::Value, serde_json::Error> {
@@ -96,6 +101,15 @@ mod tests {
 
         let mut body = SaveBody::new(game.snapshot(), EngineSnapshot::default());
         body.game.time = 17.5;
+        let mut snapshot = snapshot_to_vec(&body.game).unwrap();
+        snapshot.extend_from_slice(b"  ");
+        assert_eq!(snapshot_from_slice(&snapshot).unwrap().time, 17.5);
+        snapshot.push(b'x');
+        let err = snapshot_from_slice(&snapshot).err().unwrap();
+        assert_eq!(err.to_string(), format!("trailing characters at line 1 column {}", snapshot.len()));
+        let err = snapshot_from_slice(br#"{"time":null}"#).err().unwrap();
+        assert_eq!(err.to_string(), "invalid type: null, expected f64 at line 1 column 12");
+
         let bytes = save_body_to_vec(&body).unwrap();
         assert_eq!(bytes, serde_json::to_vec(&body).unwrap());
         let loaded = save_body_from_slice(&bytes).unwrap();

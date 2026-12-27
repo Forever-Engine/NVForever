@@ -291,7 +291,7 @@ fn integer_edits_round_trip_actual_json_restore_and_new_sessions_read_records_ag
     let mut g = game(&f);
     success(&mut g, "SetFactionReaction FirstFaction SecondFaction 10\nModFactionReaction FirstFaction SecondFaction -7\nModFactionReaction SecondFaction FirstFaction -2\nAddItem ProofItem 2");
     let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
-    let saved: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+    let saved: GameSnapshot = crate::snapshot_serde::snapshot_from_slice(&bytes).unwrap();
     let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
     let mut back = Game::restore(&f.data, world, g.cfg, &saved).unwrap();
     assert_eq!(value(&mut back, "FirstFaction", "SecondFaction"), XVal::Num(3.0));

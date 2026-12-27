@@ -80,7 +80,7 @@ fn a_removed_alias_is_not_kept_valid_by_a_stale_typed_copy_or_explicit_assignmen
 
 fn restored_roundtrip<'a>(g: &Game<'a>) -> Game<'a> {
     let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
-    let snapshot: crate::game::GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+    let snapshot: crate::game::GameSnapshot = crate::snapshot_serde::snapshot_from_slice(&bytes).unwrap();
     let world = World::restore(g.world.forms, g.world.placed, &snapshot.sim).unwrap();
     Game::restore(g.data, world, g.cfg, &snapshot).unwrap()
 }

@@ -394,7 +394,7 @@ mod tests {
             assert_eq!(game.pipboy_under_message(), Some(menus::STATS));
 
             let bytes = serde_json::to_vec(&game.checked_snapshot().unwrap()).unwrap();
-            let snapshot: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+            let snapshot: GameSnapshot = crate::snapshot_serde::snapshot_from_slice(&bytes).unwrap();
             let expected_menu = Some(vanilla_box.map_or(menus::STATS, |_| menus::MESSAGE));
             let expected_under = vanilla_box.map(|_| menus::STATS);
             assert_eq!(snapshot.menu, expected_menu);
@@ -776,7 +776,7 @@ End
 
         // Save and restore without re-attaching any code mods: mod layers disappear, vanilla edit survives.
         let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
-        let snapshot: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+        let snapshot: GameSnapshot = crate::snapshot_serde::snapshot_from_slice(&bytes).unwrap();
         let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
         let mut restored = Game::restore(&f.data, world, g.cfg, &snapshot).unwrap();
         assert_eq!(
@@ -860,7 +860,7 @@ End
         // Re-enable mod companion before save; restore without mod must NOT persist teammate on NPC.
         g.set_mod_companion(LAYER_NPC_REF, true);
         let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
-        let snapshot: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+        let snapshot: GameSnapshot = crate::snapshot_serde::snapshot_from_slice(&bytes).unwrap();
         let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
         let restored = Game::restore(&f.data, world, g.cfg, &snapshot).unwrap();
         assert!(restored.is_teammate(LAYER_BOONE_REF));
