@@ -240,6 +240,7 @@ struct Ctx<'t> {
     lambdas: u32,
     /// Current recursion depth across expressions, calls, and lambdas (`MAX_NESTING`).
     depth: usize,
+    peak: usize,
 }
 
 /// What [`Ctx::rewind`] puts back: the report's counts and issue list length.
@@ -765,23 +766,23 @@ impl Frame {
 /// Decode compiled script bytes. The extender's variable tokens carry no letter: with
 /// no variable list they read as float; [`decode_unit`] gives them the unit's.
 pub fn decode(bytes: &[u8], table: &FunctionTable) -> Decoded {
-    decode_bytes(bytes, table, false, None, &[], &mut 0, 0)
+    decode_bytes(bytes, table, false, None, &[], &mut 0, (0, &mut 0))
 }
 
 /// Decode a script unit, validating shipped `Begin Function` (`0x000D`) parameter and
 /// trailing local indices against the unit's `SLSD` declarations and resolving extender
 /// variable tokens using the unit's variable list.
 pub fn decode_unit(unit: &crate::unit::ScriptUnit, table: &FunctionTable) -> Decoded {
-    decode_bytes(&unit.bytes, table, false, Some(&unit.variables), &unit.variables, &mut 0, 0)
+    decode_bytes(&unit.bytes, table, false, Some(&unit.variables), &unit.variables, &mut 0, (0, &mut 0))
 }
 
 pub(crate) fn decode_source(bytes: &[u8], table: &FunctionTable) -> Decoded {
-    decode_bytes(bytes, table, true, None, &[], &mut 0, 0)
+    decode_bytes(bytes, table, true, None, &[], &mut 0, (0, &mut 0))
 }
 
 /// A lambda's embedded script, numbering its lambdas after the enclosing unit's.
-fn decode_in(bytes: &[u8], table: &FunctionTable, vars: &[crate::unit::VarDecl], lambdas: &mut u32, depth: usize) -> Decoded {
-    decode_bytes(bytes, table, false, Some(vars), vars, lambdas, depth)
+fn decode_in(bytes: &[u8], c: &mut Ctx<'_>) -> Decoded {
+    decode_bytes(bytes, c.table, false, c.declared_vars, c.vars, &mut c.lambdas, (c.depth, &mut c.peak))
 }
 
 fn decode_bytes(
@@ -791,10 +792,10 @@ fn decode_bytes(
     declared_vars: Option<&[crate::unit::VarDecl]>,
     vars: &[crate::unit::VarDecl],
     lambdas: &mut u32,
-    depth: usize,
+    (depth, peak): (usize, &mut usize),
 ) -> Decoded {
     let flats = split(bytes);
-    let mut c = Ctx { table, from_source, declared_vars, report: Report::default(), stmt: 0, vars, lambdas: *lambdas, depth };
+    let mut c = Ctx { table, from_source, declared_vars, report: Report::default(), stmt: 0, vars, lambdas: *lambdas, depth, peak: depth };
     let mut prog = Program::default();
     let mut block: Option<(Block, usize, u32, usize)> = None; // block, start stmt, stored len, byte offset after Begin
     let mut stack: Vec<Frame> = Vec::new();
@@ -849,6 +850,8 @@ fn decode_bytes(
     let mut skipping = 0usize;
     for (i, f) in flats.iter().enumerate() {
         c.stmt = i;
+        c.depth = depth + stack.len() + loops.iter().map(|l| l.ifs.len() + 1).sum::<usize>();
+        c.peak = c.peak.max(c.depth);
         let p = piece(&mut c, f);
         if skipping > 0 {
             match &p {
@@ -878,7 +881,7 @@ fn decode_bytes(
         };
         if let Some(opcode) = opens {
             let nesting = stack.len() + loops.iter().map(|l| l.ifs.len() + 1).sum::<usize>();
-            if nesting >= crate::MAX_NESTING {
+            if depth + nesting >= crate::MAX_NESTING {
                 c.issue("nested_too_deep", format!("blocks nested deeper than {} levels", crate::MAX_NESTING));
                 c.report.raw_statements += 1;
                 push(&mut stack, &mut loops, &mut block, &mut prog.top, Stmt::Raw { opcode, body: vec![] });
@@ -1034,6 +1037,7 @@ fn decode_bytes(
         }
     }
     c.report.statements = flats.len();
+    *peak = (*peak).max(c.peak);
     *lambdas = c.lambdas;
     Decoded { program: prog, report: c.report }
 }
