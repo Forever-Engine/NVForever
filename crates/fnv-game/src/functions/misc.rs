@@ -65,6 +65,7 @@ pub fn show_message(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> 
     if !buttons.is_empty() || (is_box && !choice_waits) {
         let owner = Some(MessageBox::owner_of(ctx.inst, &ctx.unit));
         g.message_box = Some(MessageBox { message: m, buttons: buttons.len(), pressed: None, owner, hidden: hidden.clone() });
+        g.message_box_vars = vars.clone();
     }
     // Player character string codes (`&PCName;` …) [documented: ext-format.md §6].
     let text = text.map(|t| g.expand_codes(&t));
@@ -115,8 +116,8 @@ mod dlc_start_tests {
 /// compiled script passes them as one list (its `format_vars` trailer, `ArgValue::Vars`)
 /// followed by the duration (`Int32`), which is not a variable; source run as text passes
 /// plain values. Before, the list read as one 0, so every compiled ShowMessage printed 0
-/// for its numbers (the concealed mine's "Explosives 0 or higher required", owner's
-/// playtest 2026-10-31; the requirement it tests was 28).
+/// for its numbers (a concealed mine's refusal said that it needed a skill of 0, not the
+/// one it tests: owner's playtest 2026-10-31).
 fn message_vars(a: &Args) -> Vec<f64> {
     let mut out = Vec::new();
     for v in a.0.iter().skip(1) {
@@ -1463,13 +1464,13 @@ mod tests {
 
     #[test]
     fn compiled_format_variables_are_unpacked_and_the_duration_skipped() {
-        // ShowMessage TrapLowSkillExplosivesMsg NQlvl.TRAPMineSkillReq, as compiled.
+        // A ShowMessage with one number, as a compiled script passes it.
         let compiled = [ArgValue::Value(Value::Ref(0x38888)), ArgValue::Vars(vec![Value::Num(28.0)]), ArgValue::Int32(0)];
         assert_eq!(message_vars(&Args(&compiled)), [28.0]);
         let text = [ArgValue::Value(Value::Ref(0x38888)), ArgValue::Value(Value::Num(3.0)), ArgValue::Value(Value::Num(5.0))];
         assert_eq!(message_vars(&Args(&text)), [3.0, 5.0]);
-        let msg = "(Explosives %.0f or higher required)";
-        assert_eq!(format_message(msg, &message_vars(&Args(&compiled))).as_deref(), Some("(Explosives 28 or higher required)"));
+        let msg = "Needs %.0f of something.";
+        assert_eq!(format_message(msg, &message_vars(&Args(&compiled))).as_deref(), Some("Needs 28 of something."));
     }
 
     #[test]
