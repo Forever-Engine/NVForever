@@ -5865,6 +5865,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-base"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-esm",
+ "fnv-game",
+ "fnv-sim",
+ "fnv-ui",
+ "fnv-util",
+ "fnv-vfs",
+ "fnv-world",
+ "workspace-hack",
+]
+
+[[package]]
 name = "nvf-build"
 version = "0.10.1"
 
@@ -5958,6 +5973,7 @@ dependencies = [
  "infinitier_bik_decoder",
  "jiff",
  "nvf-assets",
+ "nvf-base",
  "nvf-build",
  "nvf-coop",
  "nvf-settings-layout",
