@@ -240,7 +240,8 @@ pub struct ScriptDrawPlugin;
 
 impl Plugin for ScriptDrawPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes);
+        app.init_resource::<ModelRefresh>()
+            .add_systems(PreUpdate, collect_refreshes.before(crate::script_input::ScriptInputSet));
         app.init_resource::<ScriptDrawn>().add_systems(Update, (sync, follow).chain().in_set(PlaySet::Sync));
     }
 }
