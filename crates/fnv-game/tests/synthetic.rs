@@ -1589,6 +1589,13 @@ fn load_only(g: &mut Game, cell: u32) {
     g.set_loaded([FormId(cell)].into_iter().collect());
 }
 
+/// As [`load_only`], the cell no longer kept from an earlier visit: read again, its
+/// references run OnLoad (#10169; a kept one's do not, `kept_cells.rs`).
+fn read_again(g: &mut Game, cell: u32) {
+    g.run_source("PurgeCellBuffers", Default::default()).unwrap();
+    load_only(g, cell);
+}
+
 /// #9615: a script's move of the player is kept with its unit and function for the engine's
 /// log; a move of another reference is not.
 #[test]
@@ -1639,7 +1646,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     assert_eq!(on_loads(&g, npc), 2.0, "no second load while the cell stays loaded");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, npc), 2.0, "the authored cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, npc), 3.0, "once on destination reload");
 
     let saved: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
@@ -1653,7 +1660,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(3.0));
     assert_eq!(on_loads(&restored, npc), 3.0);
-    load_only(&mut restored, OTHER_CELL);
+    read_again(&mut restored, OTHER_CELL);
     assert_eq!(on_loads(&restored, npc), 4.0);
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(4.0));
@@ -1719,11 +1726,11 @@ fn a_moved_reference_runs_on_load_with_its_new_cell() {
     assert_eq!(on_loads(&g, act), 1.0, "moving into a loaded cell is no cell load");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 1.0, "its old cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, act), 2.0, "its new cell loads with it, once");
     // Moved back, it goes by its first cell again.
     g.run_source("TestActivatorREF.MoveTo TestPatrolPointREF", Default::default()).unwrap();
-    load_only(&mut g, CELL);
+    read_again(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 3.0);
 }
 
@@ -1760,7 +1767,7 @@ fn a_created_reference_runs_on_load_when_its_cell_loads_later() {
     assert_eq!(on_loads(&g, made), 1.0);
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, made), 1.0);
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, made), 2.0);
 }
 
@@ -1811,7 +1818,7 @@ fn on_load_handlers_hear_a_moved_reference_once_with_its_new_cell() {
     load_only(&mut g, CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 10.0, "the trigger stayed; the activator left");
     g.world.set_global(FormId(GLOBAL), 0.0).unwrap();
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 101.0, "the activator and the unscripted reference, once each");
     assert_eq!(on_loads(&g, FormId(ACT_REF)), 1.0);
 }
