@@ -1287,6 +1287,10 @@ pub struct SkyState {
     /// clock's source ([`Self::clock_source`]): hours of two sources are not compared
     /// [design, #7924].
     hour_index: Option<(Option<u64>, i64)>,
+    /// One-shot flag armed on the first indoor New Game frame (`begin_new_game_clock`) and
+    /// consumed by the opening quest's first indoor clock jump, or cleared on leaving the
+    /// interior [design, #9389].
+    new_game_clock_jump: bool,
     /// `--play`: GameDaysPassed as it stood when [`Self::follow_game_clock`] last moved the
     /// sky's hour, for the whole-day wait. It runs on with the hours, so the turn of its whole
     /// part (`days_passed`, at the hour the game began) is no day passing [design, #7924].
@@ -1571,6 +1575,7 @@ impl SkyState {
             rolls: 0,
             rng: seed,
             hour_index: None,
+            new_game_clock_jump: false,
             days_at_step: None,
             live_globals: HashMap::new(),
             resume: start.map(|_| wid),
@@ -1833,12 +1838,20 @@ impl SkyState {
             }
         }
         let (source, idx) = self.hour_index_now();
+        if self.interior.is_none() {
+            self.new_game_clock_jump = false;
+        }
         if why.is_none() && self.climate.volatility > 0 {
             if let Some((_, prev)) = self.hour_index.filter(|&(s, p)| s == source && idx > p) {
-                for _ in prev..idx.min(prev + 24) {
-                    if roll_due(self.climate.volatility, next_unit(&mut self.rng)) {
-                        why = Some("by the climate's volatility");
-                        break;
+                if self.interior.is_some() && std::mem::take(&mut self.new_game_clock_jump) {
+                    // The opening quest's first indoor clock jump sets the starting hour
+                    // without rolling climate volatility [design, #9389].
+                } else {
+                    for _ in prev..idx.min(prev + 24) {
+                        if roll_due(self.climate.volatility, next_unit(&mut self.rng)) {
+                            why = Some("by the climate's volatility");
+                            break;
+                        }
                     }
                 }
             }
@@ -2176,16 +2189,20 @@ impl SkyState {
 
     /// The whole game hour the climate's volatility counts ([`Self::clock_hours`], which runs
     /// on through noon and midnight) and the clock's source [design, #7924].
-    /// [design] Establish the indoor New Game baseline before following the opening
-    /// quest's clock. Later waits, including ones on day zero, use normal volatility.
+    fn hour_index_now(&self) -> (Option<u64>, i64) {
+        (self.clock_source(), self.clock_hours().floor() as i64)
+    }
+
+    /// [design, #9389] Arm a one-shot skip for the opening quest's first indoor New Game
+    /// clock jump. Anchors `hour_index` to the initial calendar hour and sets
+    /// `new_game_clock_jump` so the opening quest's jump consumes it without rolling
+    /// climate volatility (or leaving the interior clears it), while later indoor waits and
+    /// sleeps, including ones on day zero, roll normally.
     pub(crate) fn begin_new_game_clock(&mut self) {
         if self.interior.is_some() {
             self.hour_index = Some(self.hour_index_now());
+            self.new_game_clock_jump = true;
         }
-    }
-
-    fn hour_index_now(&self) -> (Option<u64>, i64) {
-        (self.clock_source(), self.clock_hours().floor() as i64)
     }
 
     /// Temporarily preview `hour` outdoors without rolling weather, advancing `days_passed`,
@@ -2731,6 +2748,8 @@ impl SkyState {
     pub fn set_interior(&mut self, lighting: Option<fnv_world::lighting::CellLighting>) {
         if lighting.is_some() {
             self.clear_preview_hour();
+        } else {
+            self.new_game_clock_jump = false;
         }
         self.interior = lighting;
         // Every Travel calls this, including same-cell exterior moves [design, #2531;
@@ -5269,6 +5288,7 @@ mod tests {
             rolls: 0,
             rng: DEFAULT_WEATHER_SEED,
             hour_index: None,
+            new_game_clock_jump: false,
             days_at_step: None,
             live_globals: HashMap::new(),
             resume: Some(SAVED),
@@ -5354,6 +5374,7 @@ mod tests {
             rolls: 0,
             rng: DEFAULT_WEATHER_SEED,
             hour_index: None,
+            new_game_clock_jump: false,
             days_at_step: None,
             live_globals: HashMap::new(),
             resume: Some(HELD),
@@ -5376,25 +5397,45 @@ mod tests {
         sky.climate.volatility = 255;
         sky.set_interior(Some(Default::default()));
         sky.days_passed = 0.0;
-        sky.rolls = 1;
-        let (source, hour) = sky.hour_index_now();
-        sky.hour_index = Some((source, hour - 6));
-        let rng = sky.rng;
+        let world = 42;
+        let cal = |hour: f32, days_passed: f32| fnv_sim::clock::Calendar {
+            year: 2281.0,
+            month: 10.0,
+            day: 19.0,
+            hour,
+            days_passed,
+        };
+
+        // Frame 1 (sky_follows_game order): note_calendar -> begin_new_game_clock -> follow_game_clock_with.
+        // Source changes from None to Some(world), so frame 1 sets hour_index without rolling
+        // and leaves the one-shot flag armed for the opening quest's jump on a later frame.
+        let c0 = cal(0.0, 0.0);
+        sky.note_calendar(&c0, world);
         sky.begin_new_game_clock();
-        sky.follow_climate(true);
-        assert_eq!(sky.rng, rng, "new game day-0 indoor jump skips volatility roll");
-        assert_eq!(sky.hour_index, Some((source, hour)));
+        sky.follow_game_clock_with(c0.hour, c0.days_passed, None);
+        let rng_after_start = sky.rng;
 
-        // A second jump on the same day is a normal wait.
-        sky.hour_index = Some((source, hour - 6));
-        sky.follow_climate(true);
-        assert_ne!(sky.rng, rng, "later indoor wait/sleep still rolls");
+        // Frame 2: opening quest jumps the clock indoors from 00:00 to 09:00.
+        let c1 = cal(9.0, 0.0);
+        sky.note_calendar(&c1, world);
+        sky.follow_game_clock_with(c1.hour, c1.days_passed, None);
+        assert_eq!(sky.rng, rng_after_start, "opening quest indoor clock jump skips volatility roll");
 
-        let rng = sky.rng;
+        // Frame 3: a later indoor wait/sleep on day zero rolls normally.
+        let c2 = cal(15.0, 0.25);
+        sky.note_calendar(&c2, world);
+        sky.follow_game_clock_with(c2.hour, c2.days_passed, None);
+        assert_ne!(sky.rng, rng_after_start, "later day-0 indoor wait/sleep still rolls");
+
+        // Stepping outdoors clears an unspent flag so returning indoors still rolls.
+        sky.begin_new_game_clock();
         sky.set_interior(None);
-        sky.hour_index = Some((source, hour - 1));
-        sky.follow_climate(true);
-        assert_ne!(sky.rng, rng);
+        sky.set_interior(Some(Default::default()));
+        let rng = sky.rng;
+        let c3 = cal(21.0, 0.5);
+        sky.note_calendar(&c3, world);
+        sky.follow_game_clock_with(c3.hour, c3.days_passed, None);
+        assert_ne!(sky.rng, rng, "leaving interior clears any unspent new-game jump flag");
     }
 
     // Synthetic region and weather fixtures [design, #2531; no game data].
