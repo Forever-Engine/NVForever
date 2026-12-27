@@ -9,6 +9,76 @@ fn voice(events: &[Event]) -> bool {
 }
 
 #[test]
+fn radio_actions_follow_each_links_agreement() {
+    use crate::action::{Action, ANYONE, AUDIO};
+    let radio = |from, blob| Action { game: AUDIO, from, table: 0, blob }.encode().unwrap();
+    let stations = radio(0, vec![4, 1, 0, 42, 0, 0, 0]);
+    let pipboy = radio(ANYONE, vec![3, 42, 0, 0, 0]);
+    let delivered = |events: &[Event], bytes: &[u8]| events.iter().any(|e| matches!(e, Event::Reliable { item, .. } if item.as_slice() == bytes));
+    for (host_has, guest_has, mismatch) in [(true, true, false), (false, true, false), (true, false, false), (true, true, true)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut g = guest(&hub, 2);
+        if !host_has {
+            host.offer.without_radio_sync();
+        }
+        if !guest_has {
+            g.offer.without_radio_sync();
+        }
+        if mismatch {
+            g.offer.bump_revision(features::RADIO_SYNC);
+        }
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        run(&mut [&mut host, &mut g], &mut clock, step, |seen| welcomed(&seen[1]));
+        let agreed = host_has && guest_has && !mismatch;
+        assert_eq!(host.supports(addr(2), features::RADIO_SYNC), agreed);
+        assert_eq!(g.supports(addr(1), features::RADIO_SYNC), agreed);
+        assert!(host.send_reliable(None, stations.clone()));
+        assert_eq!(host.peers[0].rel.pending(), usize::from(agreed));
+        assert!(host.send_reliable(None, vec![1]));
+        let seen = run(&mut [&mut host, &mut g], &mut clock, step, |s| delivered(&s[1], &[1]));
+        assert_eq!(delivered(&seen[1], &stations), agreed);
+        assert_eq!(g.radio_sync(), agreed);
+        assert!(g.send_reliable(None, pipboy.clone()));
+        assert_eq!(g.rel.pending(), usize::from(agreed));
+        assert!(g.send_reliable(None, vec![2]));
+        let seen = run(&mut [&mut host, &mut g], &mut clock, step, |s| delivered(&s[0], &[2]));
+        assert_eq!(delivered(&seen[0], &pipboy), agreed);
+        if !agreed {
+            // Bypass both send gates. Ignore unsolicited items but acknowledge
+            // their sequence numbers so the following ordinary items arrive.
+            assert!(host.peers[0].rel.push(stations.clone()));
+            assert!(g.rel.push(pipboy.clone()));
+            assert!(host.send_reliable(None, vec![3]));
+            assert!(g.send_reliable(None, vec![4]));
+            let seen = run(&mut [&mut host, &mut g], &mut clock, step, |s| delivered(&s[0], &[4]) && delivered(&s[1], &[3]));
+            assert!(!delivered(&seen[1], &stations));
+            assert!(!delivered(&seen[0], &pipboy));
+        }
+    }
+}
+
+#[test]
+fn targeted_radio_relay_skips_only_the_unsupported_link() {
+    use crate::action::{Action, AUDIO};
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut a = guest(&hub, 2);
+    let mut b = guest(&hub, 3);
+    b.offer.without_radio_sync();
+    let mut clock = Instant::now();
+    run(&mut [&mut host, &mut a, &mut b], &mut clock, Duration::from_millis(10), |s| welcomed(&s[1]) && welcomed(&s[2]));
+    let relay = Action { game: AUDIO, from: 3, table: 0, blob: vec![3, 42, 0, 0, 0] }.encode().unwrap();
+    for id in [a.id().unwrap(), b.id().unwrap()] {
+        assert!(host.send_reliable(Some(id), relay.clone()));
+    }
+    for p in &host.peers {
+        assert_eq!(p.rel.pending(), usize::from(Some(p.id) == a.id()));
+    }
+}
+
+#[test]
 fn mixed_builds_share_state_and_only_send_negotiated_voice() {
     for (host_voice, guest_voice) in [(true, true), (false, true), (true, false)] {
         let hub = Hub::new();
@@ -1075,6 +1145,31 @@ fn late_join_and_renegotiation_suppress_stale_item_uses() {
     assert!(late.send_item_use(use_kind::DRINK));
     host.tick(clock);
     assert_eq!(item_uses(&host.take_events()), vec![crate::item_use::ItemUse { player: 1, seq: 0, kind: use_kind::DRINK }]);
+}
+
+/// #5213: a build with the shared roulette, slot and poker tables and one without them (main's)
+/// never share a lobby: the one that joins is told the games disagree on feature 5213, no slot
+/// is allocated, and nothing is heard from either side's gameplay. Main's own table games
+/// (blackjack, matches: 7767) are a separate feature and stay agreed when this one is absent.
+#[test]
+fn a_build_without_the_casino_tables_is_refused_cleanly() {
+    const CASINO_TABLES: u32 = 5213;
+    const TABLE_GAMES: u32 = 7767;
+    for host_has_it in [false, true] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        assert!(host.offer.has(CASINO_TABLES) && guest.offer.has(CASINO_TABLES), "this build declares it");
+        assert!(host.offer.has(TABLE_GAMES) && guest.offer.has(TABLE_GAMES), "and main's table games beside it");
+        if host_has_it { guest.offer.without(CASINO_TABLES) } else { host.offer.without(CASINO_TABLES) }
+        let now = Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.tick(now);
+        assert_eq!(guest.take_events(), [Event::Incompatible(Mismatch::Required(CASINO_TABLES))], "host has it: {host_has_it}");
+        assert_eq!(guest.id(), None);
+        assert!(host.peers.is_empty() && host.take_events().is_empty());
+    }
 }
 
 fn sneak_views(events: &[Event]) -> Vec<crate::sneak::SneakView> {
