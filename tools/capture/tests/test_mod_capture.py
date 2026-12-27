@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -55,7 +56,7 @@ class ModCaptureTests(unittest.TestCase):
             job = mod_capture.build_job_from_scenario(toml, screenshot_prefix="orig_test")
             self.assertEqual(job["format"], mod_capture.STEPS_FORMAT)
             self.assertEqual(job["name"], "modcompat_synth_extender_probe")
-            self.assertTrue(any(s.get("label") == "shot_live" for s in job["steps"]))
+            self.assertTrue(any(s.get("screenshot") == "orig_test_synth_extender_probe_live" for s in job["steps"]))
             self.assertTrue(any(s.get("script") == "GetLNVersion" for s in job["steps"]))
 
     def test_compare_probe_outputs_handles_jsonl_and_probe_lines(self) -> None:
@@ -64,11 +65,12 @@ class ModCaptureTests(unittest.TestCase):
             orig = root / "orig.jsonl"
             cand = root / "cand.log"
             orig.write_text(
-                '{"label":"xnvse","field":"version","value":6}\n'
-                "PROBE|angles_e|0.00,-90.00\n"
-                "PROBE|missing_case|42\n"
-                "PROBE|repeat_key|1\n"
-                "PROBE|repeat_key|2\n",
+                '{"kind":"result","label":"xnvse","field":"version","value":6}\n'
+                '{"kind":"result","label":"angles_e","value":"0.00,-90.00"}\n'
+                '{"kind":"result","label":"missing_case","value":"42"}\n'
+                '{"kind":"result","label":"repeat_key","value":"1"}\n'
+                '{"kind":"result","label":"repeat_key","value":"2"}\n'
+                '{"kind":"end"}\n',
                 encoding="utf-8",
             )
             cand.write_text(
@@ -97,6 +99,126 @@ class ModCaptureTests(unittest.TestCase):
             empty_orig.write_text("# no records here\n", encoding="utf-8")
             rc_empty = mod_capture.main(["compare", "--orig", str(empty_orig), "--cand", str(cand)])
             self.assertEqual(rc_empty, 2)
+
+    def test_compare_checks_both_plugin_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            orig, cand = Path(td) / "a.jsonl", Path(td) / "b.jsonl"
+            args = ["compare", "--orig", str(orig), "--cand", str(cand)]
+            result = '{"kind":"result","label":"x","value":1}\n'
+            end = '{"kind":"end"}\n'
+            for path in (orig, cand):
+                path.write_text(result + end)
+            self.assertEqual(mod_capture.main(args), 0)
+            for bad in ("", '{"kind":"aborted"}\n', '{"kind":"error"}\n' + end,
+                        '{"kind":"result","label":"x","error":"failed"}\n' + end,
+                        'truncated\n' + end, '42\n' + end, end + result):
+                with self.subTest(bad=bad):
+                    for path in (orig, cand):
+                        path.write_text(result + bad)
+                        self.assertEqual(mod_capture.main(args), 2)
+                    orig.write_text(result + end)
+                    self.assertEqual(mod_capture.main(args), 2)
+                    cand.write_text(result + end)
+
+    def capture_fixture(self, root: Path) -> list[str]:
+        game = root / "game"
+        game.mkdir()
+        for name in (mod_capture.STAGING_MARKER, "nvse_loader.exe", "FalloutNV.exe", "source.dll"):
+            (game / name).touch()
+        return ["run", "--use-nvse-loader", "--staging-game-dir", str(game),
+                "--profile-dir", str(root / "profile"), "--capture-dll", str(game / "source.dll"),
+                "--job", str(CAPTURE_DIR / "mod-jobs/pipboy_parity.steps.json"),
+                "--load-save", "synthetic", "--out", str(root / "out")]
+
+    def test_plain_logs_compare_without_job_end(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "probes.log"
+            log.write_text("PROBE|answer|42\n")
+            self.assertEqual(mod_capture.main(["compare", "--orig", str(log), "--cand", str(log)]), 0)
+
+    def test_rejects_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as td, self.assertRaises(SystemExit) as err:
+            mod_capture.build_parser().parse_args(self.capture_fixture(Path(td)) + ["--launcher", "other"])
+        self.assertEqual(err.exception.code, 2)
+
+    def test_linked_staging_and_profile_paths_refused_before_writes(self) -> None:
+        for rel in ("game/Data", "game/Data/NVSE", "game/Data/NVSE/Plugins",
+                    "profile/Documents", "profile/Documents/My Games",
+                    "profile/Documents/My Games/FalloutNV", "profile/AppData",
+                    "profile/AppData/Local", "profile/AppData/Local/FalloutNV",
+                    "profile/Documents/My Games/FalloutNV/FalloutPrefs.ini",
+                    "profile/AppData/Local/FalloutNV/plugins.txt",
+                    "game/Data/NVSE/Plugins/nvf_capture.ini", "game/Data/NVSE/Plugins/nvf_capture.dll"):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                args = self.capture_fixture(root)
+                link, outside = root / rel, root / "outside"
+                link.parent.mkdir(parents=True, exist_ok=True)
+                if link.suffix:
+                    outside.write_bytes(b"original")
+                    os.link(outside, link)
+                else:
+                    outside.mkdir()
+                    if os.name == "nt":
+                        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)],
+                                       check=True, capture_output=True)
+                    else:
+                        link.symlink_to(outside, target_is_directory=True)
+                with mock.patch.object(mod_capture, "verify_isolated_known_folders", return_value={}), \
+                        mock.patch.object(mod_capture, "_open_staging_game_handles", return_value=[]), \
+                        mock.patch.object(mod_capture.subprocess, "Popen") as launch, \
+                        mock.patch.object(mod_capture, "wait_for_staging_game", return_value=(0, None, True)):
+                    self.assertEqual(mod_capture.main(args), 2)
+                    launch.assert_not_called()
+                self.assertFalse((root / "out").exists())
+                if link.suffix:
+                    self.assertEqual(outside.read_bytes(), b"original")
+                else:
+                    self.assertEqual(list(outside.iterdir()), [])
+
+    def test_loader_success_requires_finished_job_and_pipboy_pictures(self) -> None:
+        job = CAPTURE_DIR / "mod-jobs/pipboy_parity.steps.json"
+        steps = mod_capture.validate_job_file(job)["steps"]
+        labels = ["world", "pipboy_stats", "pipboy_items", "pipboy_data"]
+        self.assertEqual([s for s in steps if "screenshot" in s], [{"screenshot": x} for x in labels])
+        self.assertNotIn("CaptureScreenshotAlt", job.read_text())
+        for case in ("cut", "error", "failed_result", "malformed", "missing", "unrecorded", "wrong_job", "escape", "ok"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                args = self.capture_fixture(root)
+
+                def simulate(*args, **kwargs):
+                    cap = next((root / "out").glob("*/nvfcap"))
+                    records = []
+                    for label in labels:
+                        file = f"shots/{label}.png"
+                        if case != "missing":
+                            (cap / "shots").mkdir(exist_ok=True)
+                            (cap / file).write_bytes(b"picture")
+                        if case == "escape":
+                            file = "../" + file
+                        if case != "unrecorded":
+                            records.append({"kind": "screenshot", "label": label, "file": file})
+                    if case == "error":
+                        records.append({"kind": "error"})
+                    if case == "failed_result":
+                        records.append({"kind": "result", "label": "x", "error": "failed"})
+                    if case != "cut":
+                        records.append({"kind": "end"})
+                    text = "\n".join(map(json.dumps, records))
+                    if case == "malformed":
+                        text = "{\n" + text
+                    name = "other" if case == "wrong_job" else "pipboy_parity"
+                    (cap / f"out/{name}.123.jsonl").write_text(text)
+                    return 0, None, True
+
+                with mock.patch.object(mod_capture, "verify_isolated_known_folders", return_value={}), \
+                        mock.patch.object(mod_capture, "_open_staging_game_handles", return_value=[]), \
+                        mock.patch.object(mod_capture.subprocess, "Popen"), \
+                        mock.patch.object(mod_capture, "wait_for_staging_game", side_effect=simulate):
+                    self.assertEqual(mod_capture.main(args), 0 if case == "ok" else 1)
+                if case == "ok":
+                    self.assertEqual(len(list((root / "out").glob("*/nvfcap/shots/*.png"))), 4)
 
     def test_safe_config_backup_restores_byte_for_byte_even_on_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:

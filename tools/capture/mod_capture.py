@@ -19,6 +19,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -90,12 +91,7 @@ def build_job_from_scenario(
 
     if screenshot_prefix:
         steps.append({"frames": 30})
-        steps.append(
-            {
-                "label": "shot_live",
-                "script": f'CaptureScreenshotAlt "{screenshot_prefix}" "{sid}_live" 0 100 0 100 1 1 95',
-            }
-        )
+        steps.append({"screenshot": f"{screenshot_prefix}_{sid}_live"})
         steps.append({"frames": 20})
 
     return {
@@ -127,6 +123,11 @@ def validate_job_file(path: Path) -> dict[str, Any]:
     steps = doc.get("steps")
     if not isinstance(steps, list) or not steps:
         raise ValueError(f"{path}: capture job must contain a non-empty steps list")
+    for step in steps:
+        if not isinstance(step, dict):
+            raise ValueError(f"{path}: expected a step object")
+        if "screenshot" in step and not isinstance(step["screenshot"], str):
+            raise ValueError(f"{path}: expected a screenshot label")
     return doc
 
 
@@ -302,6 +303,35 @@ def _real_user_fnv_dirs() -> list[Path]:
     return dirs
 
 
+def _check_target(root: Path, target: Path) -> None:
+    """Check for links and hardlinks before creating directories."""
+    # The caller supplies a resolved root. A hardlink inside it could still
+    # share a writable file with another copy.
+    current = root
+    for part in target.relative_to(root).parts:
+        if part == "..":
+            raise ValueError(f"path leaves {root}: {target}")
+        current /= part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            return  # the remaining descendants do not exist yet
+        resolved = Path(os.path.normcase(current.resolve(strict=True)))
+        if not resolved.is_relative_to(Path(os.path.normcase(root))):
+            raise ValueError(f"{current} resolves outside {root}")
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or (stat.S_ISREG(info.st_mode) and info.st_nlink > 1)):
+            raise ValueError(f"refusing linked capture target: {current}")
+
+
+def _check_profile(profile: Path, local: Path, docs: Path) -> None:
+    for name in ("plugins.txt", "loadorder.txt"):
+        _check_target(profile, local / name)
+    for name in ("Fallout.ini", "FalloutPrefs.ini", "FalloutCustom.ini", "Saves"):
+        _check_target(profile, docs / name)
+
+
 def _validate_isolated_staging(staging_game_dir: Path, profile_dir: Path) -> str | None:
     if not staging_game_dir.is_dir():
         return f"staging game directory does not exist: {staging_game_dir}"
@@ -417,13 +447,16 @@ def verify_isolated_known_folders(profile_dir: Path, child_env: dict[str, str]) 
     prof = profile_dir.resolve()
     resolved: dict[str, Path] = {}
     for name in ("Documents", "LocalAppData"):
-        target = Path(raw[name]).resolve()
+        folder = Path(raw[name])
+        target = folder.resolve()
         if not target.is_relative_to(prof):
             raise RuntimeError(
                 f"refusing to launch: Windows Known Folder {name} resolved outside --profile-dir "
                 f"({target} is not inside {prof}); this host redirects {name} (e.g., OneDrive or "
                 "custom Shell Folder redirection) so USERPROFILE/LOCALAPPDATA alone cannot isolate FalloutNV"
             )
+        if folder.is_relative_to(prof):
+            _check_target(prof, folder)
         resolved[name] = target
     return resolved
 
@@ -674,7 +707,7 @@ def wait_for_staging_game(
                                 try:
                                     loader_rc = proc.wait(timeout=5)
                                 except subprocess.TimeoutExpired:
-                                    return 1, "launcher/loader did not exit after staging game closed", False
+                                    return 1, "loader did not exit after staging game closed", False
                     # Rescan after loader exit in case the loader spawned a replacement game instance.
                     replacements = _open_staging_game_handles(game_dir, known_pids=set(tracked.keys()))
                     if replacements:
@@ -686,7 +719,7 @@ def wait_for_staging_game(
                     if loader_rc not in (None, 0):
                         return (
                             int(loader_rc),
-                            f"loader/launcher exited with code {loader_rc} and staging {GAME_EXE} did not start within {startup_grace:.0f}s",
+                            f"loader exited with code {loader_rc} and staging {GAME_EXE} did not start within {startup_grace:.0f}s",
                             True,
                         )
                     return (
@@ -717,7 +750,7 @@ def wait_for_staging_game(
                         try:
                             proc.wait(timeout=5)
                         except subprocess.TimeoutExpired:
-                            term_errors.append("launcher/loader process did not exit after kill")
+                            term_errors.append("loader process did not exit after kill")
                 else:
                     final_loader_rc = proc.poll()
                     if final_loader_rc not in (None, 0):
@@ -770,26 +803,72 @@ def wait_for_staging_game(
         tracked.clear()
 
 
+def _job_records(path: Path) -> list[dict[str, Any]]:
+    """Apply capture_run.job_status after exit, when no partial lines are expected."""
+    records = []
+    with path.open(encoding="utf-8") as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as err:
+                raise ValueError(f"{path}:{number}: malformed JSON: {err}") from err
+            if not isinstance(record, dict) or not isinstance(record.get("kind"), str):
+                raise ValueError(f"{path}:{number}: invalid job record")
+            if records and records[-1]["kind"] == "end":
+                raise ValueError(f"{path}:{number}: data after job end")
+            if record["kind"] in ("error", "aborted") or "error" in record:
+                raise ValueError(f"{path}:{number}: {record['kind']} at step {record.get('step')}")
+            records.append(record)
+    if not records or records[-1]["kind"] != "end":
+        raise ValueError(f"{path}: unfinished job (missing end record)")
+    return records
+
+
+def _verify_capture(root: Path, path: Path, job: dict[str, Any]) -> None:
+    _check_target(root, path)
+    expected = [step["screenshot"] for step in job["steps"] if "screenshot" in step]
+    labels = []
+    files = set()
+    for record in _job_records(path):
+        if record["kind"] != "screenshot":
+            continue
+        file = record.get("file")
+        if not isinstance(file, str):
+            raise ValueError(f"{path}: missing screenshot filename")
+        relative = Path(file.replace("\\", "/"))
+        if relative.parent != Path("shots") or relative.suffix.lower() != ".png":
+            raise ValueError(f"{path}: invalid screenshot path {file!r}")
+        picture = root / relative
+        _check_target(root, picture)
+        if picture in files or not picture.is_file() or not picture.stat().st_size:
+            raise ValueError(f"{path}: missing, empty or duplicate screenshot {file!r}")
+        # Observe sessions can take additional pictures at numbered samples.
+        if "n" not in record:
+            labels.append(record.get("label"))
+        files.add(picture)
+    if labels != expected:
+        raise ValueError(f"{path}: screenshot labels {labels} do not match {expected}")
+
+
 def parse_probe_records(path: Path) -> dict[str, list[Any]]:
-    """Parse `fnv.capture.steps/1` JSONL or `PROBE|<id>|<payload>` lines, preserving repeated keys."""
+    """Compare plugin results or plain PROBE lines, preserving repeated keys."""
     out: dict[str, list[Any]] = {}
+    if path.suffix.lower() == ".jsonl":
+        for obj in _job_records(path):
+            if obj["kind"] != "result":
+                continue
+            key = ".".join(str(x) for x in (obj.get("label"), obj.get("field")) if x)
+            if "value" not in obj:
+                raise ValueError(f"{path}: result without value for {key}")
+            if key:
+                out.setdefault(key, []).append(obj["value"])
+        return out
+
     text = ANSI_RE.sub("", path.read_text(encoding="utf-8", errors="replace"))
     for line in text.splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                obj = json.loads(s)
-                if isinstance(obj, dict) and ("label" in obj or "field" in obj):
-                    key = ".".join(str(x) for x in (obj.get("label"), obj.get("field")) if x)
-                    val = obj.get("value", obj.get("result", obj.get("output")))
-                    if key:
-                        out.setdefault(key, []).append(val)
-                        continue
-            except json.JSONDecodeError:
-                pass
-        m = PROBE_RE.search(s)
+        m = PROBE_RE.search(line)
         if m:
             out.setdefault(m.group(1).strip(), []).append(m.group(2).strip())
     return out
@@ -869,7 +948,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"ERROR: {err}", file=sys.stderr)
         return 2
 
-    game_dir: Path = args.staging_game_dir.resolve()
+    try:
+        game_dir = args.staging_game_dir.resolve(strict=True)
+    except (OSError, RuntimeError) as err:
+        print(f"ERROR: cannot resolve staging directory: {err}", file=sys.stderr)
+        return 2
     if args.profile_dir is None:
         print("ERROR: --profile-dir is required so the launched process uses an isolated profile", file=sys.stderr)
         return 2
@@ -891,7 +974,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"ERROR: capture job JSON not found: {args.job}", file=sys.stderr)
         return 1
     try:
-        validate_job_file(args.job)
+        job = validate_job_file(args.job)
     except ValueError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 2
@@ -909,21 +992,30 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 2
 
     child_env, local_fnv, docs_fnv = build_isolated_child_env(profile_dir)
+    plug_dir = game_dir / "Data" / "NVSE" / "Plugins"
     try:
+        _check_target(game_dir, game_dir / STAGING_MARKER)
+        for name in ("nvf_capture.dll", "nvf_capture.ini"):
+            _check_target(game_dir, plug_dir / name)
+        _check_profile(profile_dir, local_fnv, docs_fnv)
         verified_kf = verify_isolated_known_folders(profile_dir, child_env)
-    except RuntimeError as err:
+        if "LocalAppData" in verified_kf:
+            local_fnv = verified_kf["LocalAppData"] / "FalloutNV"
+        if "Documents" in verified_kf:
+            docs_fnv = verified_kf["Documents"] / "My Games" / "FalloutNV"
+        _check_profile(profile_dir, local_fnv, docs_fnv)
+
+        run_dir = _allocate_run_dir(out_dir)
+        nvfcap_dir = run_dir / "nvfcap"
+        job_path = nvfcap_dir / "jobs" / args.job.name
+        for target in (job_path, nvfcap_dir / "auto.json", nvfcap_dir / "out", nvfcap_dir / "shots"):
+            _check_target(out_dir, target)
+        job_path.parent.mkdir(parents=True)
+        (nvfcap_dir / "out").mkdir()
+    except (OSError, RuntimeError, ValueError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 2
-    if "LocalAppData" in verified_kf:
-        local_fnv = verified_kf["LocalAppData"] / "FalloutNV"
-    if "Documents" in verified_kf:
-        docs_fnv = verified_kf["Documents"] / "My Games" / "FalloutNV"
-
-    run_dir = _allocate_run_dir(out_dir)
-    nvfcap_dir = run_dir / "nvfcap"
-    (nvfcap_dir / "jobs").mkdir(parents=True, exist_ok=False)
-    (nvfcap_dir / "out").mkdir(parents=True, exist_ok=False)
-    shutil.copy2(args.job, nvfcap_dir / "jobs" / args.job.name)
+    shutil.copy2(args.job, job_path)
     auto = build_auto_manifest(load_save=args.load_save, ttl_seconds=max(300, args.timeout * 3))
     (nvfcap_dir / "auto.json").write_text(json.dumps(auto, indent=2) + "\n", encoding="utf-8")
 
@@ -937,12 +1029,6 @@ def cmd_run(args: argparse.Namespace) -> int:
     prefs_path = docs_fnv / "FalloutPrefs.ini"
     if prefs_path.is_file():
         targets["prefs"] = prefs_path
-
-    if args.launcher:
-        launch_cmd = [str(args.launcher), *list(args.launcher_arg or []), str(fnv_exe)]
-    else:
-        launch_cmd = [str(fnv_exe)]
-    direct_game = not args.use_nvse_loader and not args.launcher
 
     rc = 1
     wait_err: str | None = None
@@ -963,16 +1049,15 @@ def cmd_run(args: argparse.Namespace) -> int:
             if "prefs" in targets and bk.saved.get("prefs") is not None:
                 targets["prefs"].write_bytes(_patch_prefs_windowed(bk.saved["prefs"], args.width, args.height))
 
-            plug_dir = game_dir / "Data" / "NVSE" / "Plugins"
             bk.stage_copy(args.capture_dll, plug_dir / "nvf_capture.dll")
             bk.stage_text(plug_dir / "nvf_capture.ini", f"dir={nvfcap_dir}\n")
 
-            proc = subprocess.Popen(launch_cmd, cwd=str(game_dir), env=child_env)
+            proc = subprocess.Popen([str(fnv_exe)], cwd=str(game_dir), env=child_env)
             bk.defer_restore("staging game exit has not been confirmed")
             rc, wait_err, confirmed_exit = wait_for_staging_game(
                 proc,
                 game_dir,
-                direct_game=direct_game,
+                direct_game=not args.use_nvse_loader,
                 timeout=args.timeout,
             )
             if confirmed_exit:
@@ -991,9 +1076,17 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"ERROR: original game exited with non-zero code {rc} (run dir: {run_dir})", file=sys.stderr)
         return rc
 
-    produced = sorted((nvfcap_dir / "out").glob("*.jsonl"))
-    if not produced:
-        print(f"ERROR: capture run exited 0 but produced no JSONL output under {nvfcap_dir / 'out'}", file=sys.stderr)
+    try:
+        _check_target(out_dir, nvfcap_dir / "out")
+        produced = sorted((nvfcap_dir / "out").glob("*.jsonl"))
+        if not produced:
+            raise ValueError(f"no JSONL output under {nvfcap_dir / 'out'}")
+        for path in produced:
+            if not re.fullmatch(re.escape(job["name"]) + r"\.\d+\.jsonl", path.name):
+                raise ValueError(f"unexpected job output: {path}")
+            _verify_capture(nvfcap_dir, path, job)
+    except (OSError, RuntimeError, ValueError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
     print(f"Capture succeeded: {len(produced)} JSONL file(s) written under {nvfcap_dir / 'out'}")
@@ -1023,8 +1116,6 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Isolated profile root wired into child LOCALAPPDATA/USERPROFILE/HOME (never real user folders)",
     )
-    p_run.add_argument("--launcher", type=Path, default=None, help="Optional mod-manager launcher executable (e.g. ModOrganizer.exe)")
-    p_run.add_argument("--launcher-arg", action="append", default=[], help="Repeatable argument passed to --launcher before the game executable")
     p_run.add_argument("--capture-dll", type=Path, required=True)
     p_run.add_argument("--job", type=Path, required=True)
     p_run.add_argument("--out", type=Path, required=True, help="Strictly private directory outside git")
@@ -1075,7 +1166,11 @@ def main(argv: list[str] | None = None) -> int:
             if err:
                 print(f"ERROR: {err}", file=sys.stderr)
                 return 2
-        diff = compare_probe_outputs(args.orig, args.cand, tolerance=args.tol)
+        try:
+            diff = compare_probe_outputs(args.orig, args.cand, tolerance=args.tol)
+        except (OSError, ValueError) as err:
+            print(f"ERROR: {err}", file=sys.stderr)
+            return 2
         payload = json.dumps(diff, indent=2) + "\n"
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)

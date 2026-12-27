@@ -2,34 +2,22 @@
   "format": "fnv.capture.steps/1",
   "name": "pipboy_parity",
   "title": "Original-game Pip-Boy STATS, ITEMS and DATA reference frame capture recipe",
-  "start": "Original Fallout: New Vegas 1.4.0.525 with xNVSE, SUP NVSE and nvf_capture.dll on an unlocked desktop; outputs written privately outside the repository",
+  "start": "Original Fallout: New Vegas 1.4.0.525 with xNVSE and nvf_capture.dll on an unlocked desktop; outputs written privately outside the repository",
   "steps": [
     { "frames": 30 },
-    {
-      "label": "world",
-      "script": "CaptureScreenshotAlt \"nvf_orig_pipboy\" \"00_world\" 0 100 0 100 1 1 95"
-    },
+    { "screenshot": "world" },
     { "frames": 20 },
     { "script": "TogglePipBoy 1002" },
     { "frames": 90 },
-    {
-      "label": "pipboy_stats",
-      "script": "CaptureScreenshotAlt \"nvf_orig_pipboy\" \"01_stats_status\" 0 100 0 100 1 1 95"
-    },
+    { "screenshot": "pipboy_stats" },
     { "frames": 20 },
     { "script": "TogglePipBoy 1003" },
     { "frames": 60 },
-    {
-      "label": "pipboy_items",
-      "script": "CaptureScreenshotAlt \"nvf_orig_pipboy\" \"06_items_weapons\" 0 100 0 100 1 1 95"
-    },
+    { "screenshot": "pipboy_items" },
     { "frames": 20 },
     { "script": "TogglePipBoy 1023" },
     { "frames": 60 },
-    {
-      "label": "pipboy_data",
-      "script": "CaptureScreenshotAlt \"nvf_orig_pipboy\" \"11_data_local_map\" 0 100 0 100 1 1 95"
-    },
+    { "screenshot": "pipboy_data" },
     { "frames": 20 }
   ]
 }
