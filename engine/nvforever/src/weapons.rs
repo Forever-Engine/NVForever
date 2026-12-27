@@ -338,6 +338,9 @@ pub struct WeaponHold {
     pub anim: WeaponAnim,
     /// Whether the weapon should be drawn.
     pub drawn: bool,
+    /// How many times its own speed a script plays the draw or holster clip
+    /// (`clip_edits.rs`); 1 without.
+    pub script_rate: f32,
     /// Keep the pose (`--actor-pose-time`).
     pub hold: bool,
     /// The node the `Weapon` node hangs from now.
@@ -372,7 +375,7 @@ pub struct WeaponHold {
 
 impl WeaponHold {
     pub fn new(stance: Arc<Stance>, drawn: bool, skel_parent: usize) -> WeaponHold {
-        WeaponHold { stance, anim: WeaponAnim::new(drawn), drawn, hold: false, parent: skel_parent, test: None, visibility: WeaponVisibility::default(), visibility_stage: None, back: Vec::new(), parts: Vec::new(), parts_in_hand: None, crouched: false, prev_crouched: false, prev_stance: None, logged: Vec::new(), body: false }
+        WeaponHold { stance, anim: WeaponAnim::new(drawn), drawn, script_rate: 1.0, hold: false, parent: skel_parent, test: None, visibility: WeaponVisibility::default(), visibility_stage: None, back: Vec::new(), parts: Vec::new(), parts_in_hand: None, crouched: false, prev_crouched: false, prev_stance: None, logged: Vec::new(), body: false }
     }
 
     /// Crouch with the weapon or stand up with it (the actor's locomotion sneaking,
@@ -473,6 +476,9 @@ impl WeaponHold {
             self.drawn = (*t / period.max(0.1)).floor() as i64 % 2 == 1;
         }
         let stage = self.anim.stage;
+        if matches!(stage, fnv_actor::weapon::Stage::Equipping | fnv_actor::weapon::Stage::Unequipping) {
+            self.anim.time += dt * (self.script_rate - 1.0);
+        }
         self.anim.step(self.drawn, dt, self.stance.facts_for(self.crouched));
         // A new stage: the clip fading out is of the posture the actor has now.
         if self.anim.stage != stage {

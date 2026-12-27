@@ -2,7 +2,7 @@
 //! projectiles, on hand-made stats and a toy world. The expected numbers follow from the
 //! documented formulas and our CombatTuning defaults.
 
-use fnv_combat::attack::{ClipTiming, Cycle, Event, Input, Phase, RoundReload, Timing};
+use fnv_combat::attack::{ClipPart, ClipTiming, Cycle, Event, Input, Phase, RoundReload, Timing};
 use fnv_combat::damage::{self, Attacker, HitInput, HitPart, NoPerks, Target};
 use fnv_combat::data::{AmmoEffect, ExplosionStats, ProjectileStats, WeaponStats};
 use fnv_combat::melee::NextAttack;
@@ -2011,4 +2011,40 @@ fn split_beam_applies_30_percent_damage_bonus_after_additive_damage_mods() {
     let d_both = hit(&both, both.projectile_count, &a, &Target::default(), &[], HitPart::default(), 0.99);
     // (22 + 3) * 1.3 / 3 = 10.8333 per beam (32.50 total across 3 beams).
     assert!((d_both.dealt * 3.0 - 32.5).abs() < 1e-3);
+}
+
+/// A script plays a weapon's clip at half speed or moves it: the phase that waits for
+/// the clip ends with it, and an automatic weapon's pause between shots, which waits
+/// for no clip, stays.
+#[test]
+fn a_moved_clip_takes_its_phase_along() {
+    let t = CombatTuning::default();
+    let w = WeaponStats { clip_size: 10, attack_shots_per_sec: 2.0, attack_mult: 1.0, anim_mult: 1.0, ..WeaponStats::default() };
+    let timing = Timing { interval: 0.5, fire_delay: 0.0, reload: 1.0, spin_up: 0.0, rounds: None, attach: None };
+    let mut c = Cycle::new(&w, timing, false, 3);
+    assert_eq!(c.clip_part(), None);
+    c.move_clip(5.0);
+    assert_eq!(c.phase, Phase::Ready, "nothing plays");
+    // Half speed: each step takes half its time back, so 1 s takes 2.
+    c.step(&t, Input { reload: true, carried: 50, ..Input::default() });
+    assert_eq!(c.clip_part(), Some(ClipPart::Reload));
+    let mut seconds = 0.0;
+    while c.reloading() && seconds < 5.0 {
+        c.move_clip(0.05 * (0.5 - 1.0));
+        c.step(&t, Input { dt: 0.05, carried: 50, ..Input::default() });
+        seconds += 0.05;
+    }
+    assert!((seconds - 2.0f32).abs() < 0.11, "{seconds}");
+    assert_eq!(c.magazine, 10);
+    // Moved on past its end, it ends at the next step; moved back, it goes on longer.
+    c.phase = Phase::Reloading { left: 0.8 };
+    c.move_clip(-0.4);
+    assert_eq!(c.phase, Phase::Reloading { left: 0.8 + 0.4 });
+    c.move_clip(9.0);
+    assert_eq!(c.phase, Phase::Reloading { left: 0.0 });
+    c.phase = Phase::Cooldown { left: 0.5 };
+    assert_eq!(c.clip_part(), Some(ClipPart::Attack));
+    c.automatic = true;
+    c.move_clip(0.2);
+    assert_eq!(c.phase, Phase::Cooldown { left: 0.5 }, "its Fire Rate");
 }

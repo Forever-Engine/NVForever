@@ -88,8 +88,8 @@ category 5 for a weapon jam [documented: GECK wiki IsAnimPlayingEx]. Choices: th
 Idle or movement group still reads 1 meanwhile [hypothesis: each slot plays its own group,
 GetSequenceAnimGroup's page]; every power attack is sub-type 23 [hypothesis]; the up and
 down flags never answer, as those forms are blended into the level one [gap left].
-SetAnimCurrentTime, SetAnimWeight and SetAnimSequenceFrequency do not reach these clips yet
-[gap left].
+SetAnimCurrentTime, SetAnimWeight, SetAnimSequenceFrequency and the text-key functions reach
+these clips (docs/design/knvse-anim.md §4.1).
 
 - Sunny Smiles standing read `IsAnimPlaying Idle` 1 [observed: function probes
   2026-10-17]: an actor's own movement group counts. NVForever tells the group of the
