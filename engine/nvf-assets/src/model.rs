@@ -2,7 +2,8 @@
 //! transform) so that thousands of references to the same model share GPU meshes and
 //! materials (Bevy batches identical mesh/material pairs).
 //!
-//! Shapes whose object or ancestors are hidden (flag bit 0), editor markers and helper
+//! Static shapes hidden by flag bit 0 on themselves or an ancestor (unless revealed by a
+//! track or retained for scripted attachments), editor markers and helper
 //! geometry (see `Props::is_helper`) are dropped. Skinned shapes are drawn in their bind
 //! pose: their vertices are stored in the shape's own space (docs/spec-notes/nif.md §6). A
 //! reference posed from its `XRGD` draws them from its posed bones instead ([`ShapeSkin`],
@@ -2339,10 +2340,11 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
     if shown_emitters > 0 {
         bevy::log::info!("model: {path}: {shown_emitters} particle emitter mesh(es) without the hidden flag not drawn");
     }
+    let helper = |b: usize| {
+        is_editor_marker(by_block.get(&b).and_then(|o| o.name.as_deref())) || emitter_meshes.contains(&b)
+    };
     let hidden_self = |b: usize| {
-        dec.blocks[b].as_ref().ok().and_then(|s| s.int("flags")).unwrap_or(0) & 1 != 0
-            || is_editor_marker(by_block.get(&b).and_then(|o| o.name.as_deref()))
-            || emitter_meshes.contains(&b)
+        dec.blocks[b].as_ref().ok().and_then(|s| s.int("flags")).unwrap_or(0) & 1 != 0 || helper(b)
     };
 
     let mut out = PreparedModel {
@@ -2630,11 +2632,12 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         // Walk to the root: accumulate the transform below the root's own and look
         // for hidden ancestors.
         let mut t = if o.parent.is_some() { affine(&o.transform) } else { Affine3A::IDENTITY };
-        // Hidden in the file, and hidden for good: no visibility track of the rig
-        // shows the hidden node.
+        // AttachModel spawns the hierarchy with its original flags. A script can reveal
+        // any node later, even without a visibility track (nif-attachments.md).
         let shown_by_track = |b: usize| rig.is_some() && by_block.get(&b).and_then(|x| x.name.as_deref()).is_some_and(|n| vis_nodes.contains(n));
-        let mut hidden = hidden_self(o.block);
-        let mut for_good = hidden && !shown_by_track(o.block);
+        let skip = |b| if attachments { helper(b) } else { hidden_self(b) };
+        let mut hidden = skip(o.block);
+        let mut for_good = hidden && (attachments || !shown_by_track(o.block));
         let mut ancestors = Vec::new();
         // Under a billboard node (`ModelNode::billboard`, below the root as `billboard_above`
         // asks; the flag holds on paths that never turn the node, a ragdoll pose, LOD, an
@@ -2652,8 +2655,9 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
                 billboard |= node_index.get(&p).is_some_and(|&i| out.nodes[i].billboard.is_some());
             }
             scaled |= scale_animated(po);
-            hidden |= hidden_self(p);
-            for_good |= hidden_self(p) && !shown_by_track(p);
+            let skip_parent = skip(p);
+            hidden |= skip_parent;
+            for_good |= skip_parent && (attachments || !shown_by_track(p));
             cur = po.parent;
             depth += 1;
             if depth > 512 {
