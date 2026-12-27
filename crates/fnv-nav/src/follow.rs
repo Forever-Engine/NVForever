@@ -336,6 +336,12 @@ impl Follower {
         self.path.legs.iter().skip(self.leg).flat_map(|l| &l.corridor).any(|&t| (t as usize) < nav.tris.len() && !nav.usable(t))
     }
 
+    /// Whether the rest of the path crosses a triangle under a high part of an enabled
+    /// obstacle, closed to large creatures (`crate::obstacles`).
+    pub fn under_obstacle(&self, nav: &NavGraph) -> bool {
+        self.crosses(&nav.cut_overhead)
+    }
+
     /// Whether the rest of the path (the leg being walked and those after it) crosses one
     /// of `tris`.
     pub fn crosses(&self, tris: &std::collections::HashSet<u32>) -> bool {

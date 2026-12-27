@@ -1769,6 +1769,11 @@ impl Ai {
             return None;
         }
         let mut blocked: Vec<FormId> = self.agents.iter().filter(|(_, a)| a.walker.follower.as_ref().is_some_and(|f| f.blocked(nav))).map(|(id, _)| *id).collect();
+        // A large creature goes round what a person walks under (#9535).
+        let under: Vec<FormId> = self.agents.iter().filter(|(_, a)| a.walker.follower.as_ref().is_some_and(|f| f.under_obstacle(nav))).map(|(id, _)| *id).collect();
+        blocked.extend(under.into_iter().filter(|&id| self.path_params(game, id).large));
+        blocked.sort();
+        blocked.dedup();
         // Only one that cut opens a way: one the navmesh was made with never cuts
         // (`ObstacleCut::ever_cuts`).
         if changed.iter().any(|r| nav.obstacles.get(r).is_some_and(|o| !o.enabled && o.ever_cuts())) {
