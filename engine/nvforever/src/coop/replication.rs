@@ -155,6 +155,11 @@ pub(super) fn solo_perf() -> bool {
 }
 
 impl Repl {
+    pub(super) fn leave_rests(&mut self) {
+        self.carried.clear();
+        self.restart_rests();
+    }
+
     fn restart_rests(&mut self) {
         self.poses_in.clear();
         self.rest_to_lay.clear();
@@ -3040,6 +3045,9 @@ pub(super) fn corpses_in(
     mut corpses: Query<(&crate::limbs::ActorRig, &mut crate::ragdoll::Corpse, &GlobalTransform)>,
     about: AboutBodies,
 ) {
+    if !coop.is_guest() {
+        return;
+    }
     let r = &mut coop.repl;
     // One that got up since is not where it was put down any more.
     r.carried.retain(|&id| about.dead(id) || corpses.iter().any(|(rig, ..)| rig.reference == id));
@@ -5100,7 +5108,11 @@ mod tests {
     fn guest_by_a_body(fell_here: bool, bones: usize, z: f32) -> (World, Entity) {
         use bevy::camera::primitives::Frustum;
         let mut world = World::new();
-        world.insert_resource(Coop::new("Guest".into()));
+        let mut coop = Coop::new(String::new());
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 7777));
+        let session = Session::join_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        coop.link = Some(Link::new(session).unwrap());
+        world.insert_resource(coop);
         world.init_resource::<crate::ragdoll::Ragdolls>();
         world.insert_resource(Time::<()>::default());
         let to_bevy = crate::world::game_to_bevy();
@@ -5121,6 +5133,22 @@ mod tests {
         w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(secs));
         w.run_system_once(corpses_in).unwrap();
         w.resource::<crate::ragdoll::Ragdolls>().rest.contains_key(&BODY)
+    }
+
+    #[test]
+    fn leaving_forgets_waiting_rests_and_local_carries() {
+        let (mut w, _) = guest_by_a_body(true, 0, -300.0);
+        w.resource_mut::<Coop>().repl.poses_in.push((BODY, Vec::new()));
+        assert!(!corpses_frame(&mut w, 0.1));
+        let mut coop = w.resource_mut::<Coop>();
+        assert!(coop.repl.rest_to_lay.contains_key(&BODY));
+        coop.repl.poses_in.push((BODY, Vec::new()));
+        coop.repl.laid_here.insert(BODY);
+        coop.repl.carried.insert(BODY);
+        coop.stop_joining();
+        let r = &coop.repl;
+        assert!(r.poses_in.is_empty() && r.rest_to_lay.is_empty() && r.laid_here.is_empty());
+        assert!(r.rest_told.is_empty() && r.carried.is_empty());
     }
 
     #[test]
@@ -5258,6 +5286,13 @@ mod tests {
         put_down(&mut w);
         told(&mut w, 400.0);
         assert!(!moved(&mut w), "where it fell on the host is the old place");
+
+        // Grabbing a body after leaving must not start another guest carry.
+        let (mut w, _) = setup();
+        w.resource_mut::<Coop>().stop_joining();
+        pick_up(&mut w);
+        corpses_frame(&mut w, 0.1);
+        assert!(w.resource::<Coop>().repl.carried.is_empty());
     }
 
     /// A sprawled body close behind the player is out of view, though one box round all of it
