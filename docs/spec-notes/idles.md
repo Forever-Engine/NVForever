@@ -135,13 +135,22 @@ below 30).
   different fades. The fade-in is close to linear. The fade-out runs ahead of a line in the
   one trial read (0.67 s long: 16 % back after 0.1 s, 60 % after 0.3, 83 % after 0.45); ours
   is linear [design]. Text keys (sounds, attach and detach) sit in the clip's time, so they
-  come later by the fade-in [hypothesis].
+  come later by the fade-in [hypothesis]. A key at the clip's very start fires here as the
+  idle appears; the original's clip starts after the fade-in, and when such a key fires there
+  was not measured.
 
   Not measured, and the same rule here [hypothesis]: a package's idles' pose (their length
   is measured, §15.1), an idle with a loop played more than once, one that follows another,
   one on a moving or seated actor, and the player's. Clips that are not played from an IDLE
   record (script animation groups, emotes, the slot machine's and the arm wrestler's, a
   co-op player's Pip-Boy) keep their timing.
+
+  **Not measured, left as it was**: two idles that change how a fight plays, whose clip runs
+  from the first moment and whose `Blend:N` gives the fade in only. An NPC's stimpak: it heals
+  at a share of its clip. And the player's getting up after a knockdown (`GetUpFaceUp`,
+  `GetUpFaceDown`), which starts from the ragdoll's pose, so that a held first pose may not
+  apply; an NPC gets up on a clip of its movement set, no idle here. Observer check
+  `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
 - **End**: `IsIdlePlaying` holds to the end of the fade-out [observed: as above], unless the
   idle is stopped. The next idle may start as soon as the clip has ended, and fades in over
   the last pose, so two idles in a row cross-fade (the sit-up into sitting on the bed)

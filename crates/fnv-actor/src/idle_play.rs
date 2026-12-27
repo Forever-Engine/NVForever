@@ -126,13 +126,15 @@ pub struct IdlePlay {
     clamp: bool,
     /// Ended by [`IdlePlay::stop`], not by its clip.
     stopped: bool,
+    /// Lasts its fades and its clip ([`IdlePlay::after_fade_in`]).
+    whole: bool,
 }
 
 impl IdlePlay {
     /// Start an idle that plays its loop `passes` times (`None`: until
     /// [`IdlePlay::leave_loop`] or [`IdlePlay::stop`]).
     pub fn new(keys: IdleKeys, passes: Option<u32>) -> IdlePlay {
-        IdlePlay { keys, t: 0.0, age: 0.0, passes: passes.map(|n| n.max(1)), out: None, hold: 0.0, clamp: false, stopped: false }
+        IdlePlay { keys, t: 0.0, age: 0.0, passes: passes.map(|n| n.max(1)), out: None, hold: 0.0, clamp: false, stopped: false, whole: false }
     }
 
     /// An idle record's: it holds its clip's first pose while it fades in, then plays the
@@ -140,7 +142,7 @@ impl IdlePlay {
     /// p99a_idle_pose_during_fades_10179, p99b_idle_pose_during_fades_10179: `PlayIdle` on
     /// a standing actor; hypothesis: the same for every other use of a record].
     pub fn after_fade_in(mut self) -> Self {
-        self.t = -self.keys.blend_in;
+        (self.t, self.whole) = (-self.keys.blend_in, true);
         self
     }
 
@@ -160,9 +162,7 @@ impl IdlePlay {
     pub fn again(&mut self) {
         self.stopped = false;
         let ended = self.out.take().is_some() && self.t >= self.keys.length;
-        // Only an idle record's clip starts late enough to be asked for again just before
-        // its end.
-        let ending = self.passes == Some(1) && self.keys.length > 2.0 * AGAIN_TAIL && self.t >= self.keys.length - AGAIN_TAIL;
+        let ending = self.whole && self.passes == Some(1) && self.keys.length > 2.0 * AGAIN_TAIL && self.t >= self.keys.length - AGAIN_TAIL;
         if ended || ending {
             // Ends once `t` (past the clip's end while held) has gone one length further.
             self.hold = self.hold.max(self.keys.length);
@@ -246,9 +246,9 @@ impl IdlePlay {
 
     /// Whether the idle lasts, for who asks if it plays: to the end of its fade-out when
     /// it has played its clip [observed: as `after_fade_in`, `IsIdlePlaying`], but no
-    /// longer once it is stopped.
+    /// longer once it is stopped. One not played by that rule lasts to its clip's end.
     pub fn lasts(&self) -> bool {
-        self.out.is_none() || (!self.stopped && !self.gone())
+        self.out.is_none() || (self.whole && !self.stopped && !self.gone())
     }
 
     /// Seconds into the clip to sample.
@@ -338,6 +338,10 @@ mod tests {
         let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in();
         p.advance(1.0);
         p.stop();
+        assert!(!p.lasts() && !p.gone());
+        // One not played by this rule lasts to its clip's end.
+        let mut p = IdlePlay::new(PLAIN, Some(1));
+        run(&mut p, 9.0);
         assert!(!p.lasts() && !p.gone());
     }
 
