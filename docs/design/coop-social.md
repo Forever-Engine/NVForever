@@ -106,12 +106,15 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     answer has no effect until another request uses that number.
   - [design] A guest sends new drops from its saved counter or the start of
     the guest range, whichever is higher. Local drops and placements skip
-    occupied numbers. A saved item keeps its number even if a host drop has
-    the same base. The guest skips that host drop unless the host identifies
-    it as the guest's own sent drop. In that case the guest keeps the sent
-    copy under its local number and uses the host's number on the wire.
-    After a load the host can reuse a previous drop's number. A replacement
-    retires the known host copy and its collision. No new messages are needed.
+    occupied numbers. A host drop can reuse a deleted dynamic entry once
+    no pickup, pending send or copy needs it. A live saved item keeps its
+    number even if the drop has the same base. The guest uses its sent copy
+    or makes a fresh local copy and uses the host's number on the wire.
+    On disconnect the guest removes mapped copies by their local numbers.
+    This protection covers drops only. A host-made mine or activator can
+    still change a saved item at the same number. After a load the host
+    can reuse a drop number in either range. A replacement retires the
+    known host copy and its collision. No new messages are needed.
 
 ## One conversation per NPC (`nvf_play::coop_talk`)
 
