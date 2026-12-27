@@ -15,7 +15,7 @@ use rapier3d::math::{Pose, Vector};
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::parry::shape::TypedCompositeShape;
 use rapier3d::prelude::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// World parameters. The defaults are engineering choices or [hypothesis] values to be
@@ -459,6 +459,9 @@ pub struct PhysWorld {
     pub(crate) refs: BTreeMap<u32, Vec<RigidBodyHandle>>,
     /// The node each body of a reference hangs on, in `refs`' order (`crate::script`).
     pub(crate) ref_nodes: BTreeMap<u32, Vec<Option<String>>>,
+    /// The moving bodies (reference, object) whose own model puts them on a layer that
+    /// sets off no trap (`crate::trap_zones`).
+    pub(crate) off_traps: BTreeSet<(u32, u16)>,
     /// The keyframed bodies of each reference (a subset of `refs`), kept because they are
     /// fixed bodies like the static ones and so cannot be told apart by body type. A door's
     /// moving parts are keyframed; its static frame is not.
@@ -527,6 +530,8 @@ pub struct PhysWorld {
     /// The moving bodies' poses before the last step, for drawing between steps
     /// (`crate::drawn`).
     pub(crate) before: crate::drawn::Before,
+    /// The volumes watched for loose objects crossing them (`crate::trap_zones`).
+    pub(crate) zones: crate::trap_zones::Zones,
     /// Bodies and colliders rapier disabled for state that went NaN or infinite
     /// (`crate::quarantine`).
     pub(crate) quarantined: crate::quarantine::Quarantined,
@@ -590,6 +595,7 @@ impl PhysWorld {
             terrain_friction: ColliderBuilder::default_friction(),
             refs: BTreeMap::new(),
             ref_nodes: BTreeMap::new(),
+            off_traps: BTreeSet::new(),
             keyframed: BTreeMap::new(),
             wind: BTreeMap::new(),
             actors: BTreeMap::new(),
@@ -618,6 +624,7 @@ impl PhysWorld {
             solver_ms: [0.0; 6],
             step_cores: Default::default(),
             before: Default::default(),
+            zones: Default::default(),
             quarantined: Default::default(),
             mod_grabs: BTreeMap::new(),
             next_mod_grab: 0,
@@ -850,6 +857,9 @@ impl PhysWorld {
             // (`nvf_assets::guard`) can take every body out with `remove_ref`.
             self.refs.entry(p.form_id).or_default().push(body);
             self.ref_nodes.entry(p.form_id).or_default().push(o.node.clone());
+            if o.motion == Motion::Dynamic && !crate::trap_zones::layer_sets_off_traps(o.layer) {
+                self.off_traps.insert((p.form_id, o.index));
+            }
             if o.motion == Motion::Keyframed {
                 self.keyframed.entry(p.form_id).or_default().push(body);
             }
@@ -883,6 +893,9 @@ impl PhysWorld {
             handles.push(body);
         }
         report.bodies = handles.len();
+        if self.zones.any() && handles.iter().any(|&b| self.w.bodies[b].is_dynamic()) {
+            self.zones.events.arrived.insert(p.form_id);
+        }
         if !handles.is_empty() {
             self.mark_dirty(DirtyBy::Bodies);
         }
@@ -981,6 +994,9 @@ impl PhysWorld {
         self.passes_ragdoll.remove(&form_id);
         let Some(bodies) = self.refs.remove(&form_id) else { return false };
         self.ref_nodes.remove(&form_id);
+        while let Some(&b) = self.off_traps.range((form_id, 0)..=(form_id, u16::MAX)).next() {
+            self.off_traps.remove(&b);
+        }
         self.keyframed.remove(&form_id);
         self.wind.remove(&form_id);
         for b in bodies {
@@ -1745,6 +1761,7 @@ impl PhysWorld {
             let _span = tracing::info_span!("phys::rapier_step").entered();
             let began = crate::step_cores::begin();
             self.step_world();
+            self.cross_zones();
             self.collect_vehicle_impacts();
             crate::step_cores::end(began, &mut self.step_cores);
             let c = &self.w.physics_pipeline.counters;
@@ -2099,6 +2116,7 @@ impl PhysWorld {
             terrain_friction: self.terrain_friction,
             refs: self.refs.clone(),
             ref_nodes: self.ref_nodes.clone(),
+            off_traps: self.off_traps.clone(),
             keyframed: self.keyframed.clone(),
             wind: self.wind.clone(),
             actors: self.actors.clone(),
@@ -2127,6 +2145,7 @@ impl PhysWorld {
             solver_ms: self.solver_ms,
             step_cores: self.step_cores,
             before: self.before.clone(),
+            zones: self.zones.clone(),
             quarantined: self.quarantined.clone(),
             mod_grabs: self.mod_grabs.clone(),
             next_mod_grab: self.next_mod_grab,
@@ -2613,7 +2632,7 @@ fn tie_key(colliders: &ColliderSet, id: u32) -> (Option<Owner>, u16) {
 }
 
 /// A single query shape (compounds are not supported as probes), scaled by `k`.
-fn probe(shape: &Shape, at: &Iso, k: f32) -> Result<(Pose, SharedShape), ConvertError> {
+pub(crate) fn probe(shape: &Shape, at: &Iso, k: f32) -> Result<(Pose, SharedShape), ConvertError> {
     let mut leaves = Vec::new();
     let mut errors = Vec::new();
     convert::leaves(shape, at, k, &mut leaves, &mut errors);
