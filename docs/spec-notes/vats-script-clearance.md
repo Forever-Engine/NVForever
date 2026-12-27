@@ -77,7 +77,7 @@ retained. Original mod initialization,
 configured inputs, animation/rendering, save/load and full installed acceptance
 remain separate requirements.
 
-[observed: Nuclear Sunset A, `NCDodge_TriggerDodge.gek`, read via the local plugin/mod
+[hypothesis: Nuclear Sunset A, `NCDodge_TriggerDodge.gek`, read via the local plugin/mod
 files; exact mod page, version, and reader tool not recorded here] The dodge controller
 compares the actor's `GetVATSFrontAreaFree` and `GetVATSBackAreaFree` results with its
 minimum clearance. [design] Cast both from the same origin and with the same reach as the
