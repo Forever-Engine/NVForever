@@ -680,7 +680,8 @@ pub(super) fn strip_opened(coop: Res<Coop>, mut opened: MessageReader<nvf_play::
     let opened: Vec<FormId> = opened.read().map(|o| FormId(o.container)).collect();
     let (Some(rt), Some(mut sim)) = (script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
     for c in opened {
-        if !rt.game.is_strip_container(c) {
+        // Dead Money returns gear at its story exit, where the collar comes off.
+        if rt.game.coop_dead_money_strip() == Some(c) || !rt.game.is_strip_container(c) {
             continue;
         }
         if !coop.is_guest() && rt.game.coop_checkpoint_holds.remove(&c) {

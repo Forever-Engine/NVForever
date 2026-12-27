@@ -202,6 +202,20 @@ fn a_local_strip_respects_sharing_except_at_the_add_on() {
 }
 
 #[test]
+fn a_lent_collar_comes_off_only_once_at_the_way_out() {
+    let f = fixture();
+    let mut g = guest(&f);
+    assert_eq!(g.coop_check_in(LOCKER, -1, None), 3);
+    g.world.add_item(ME, COLLAR, 2).unwrap();
+    g.coop_checkpoint_gear.insert(LOCKER, vec![(COLLAR, 1)]);
+    g.coop_checkpoint_lent.insert(COLLAR);
+    g.coop_loan_stacks.insert(COLLAR, vec![1]);
+    assert_eq!(g.coop_check_out_at_way_out(LOCKER), 3);
+    assert_eq!(g.coop_check_out_at_way_out(LOCKER), 0);
+    assert_eq!(count(&mut g, ME, COLLAR), 1);
+}
+
+#[test]
 fn a_guest_on_a_link_without_checkpoints_keeps_its_gear() {
     let f = fixture();
     let mut g = guest(&f);

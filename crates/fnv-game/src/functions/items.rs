@@ -242,7 +242,7 @@ fn guest_checkpoint_return(g: &mut Game, ctx: &Ctx, from: FormId) -> bool {
         return false;
     }
     if g.coop_checked.contains_key(&from) {
-        g.coop_check_out(from);
+        g.coop_check_out_at_way_out(from);
         return true;
     }
     g.is_strip_container(from) || ctx.self_ref.and_then(|r| g.ref_script(r)).is_some_and(|s| g.coop_services().checkpoints.contains(&s))
@@ -559,7 +559,7 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
     let except_list = a.opt_form(4);
     if g.coop_guest {
         if let Some(container) = to.filter(|_| from == FormId::PLAYER_REF && code != 0) {
-            if code == -1 && g.coop_skip_weapon_checks {
+            if code == -1 && (g.coop_skip_weapon_checks || g.is_strip_container(container)) {
                 return none();
             }
             g.coop_check_in(container, code, except_list);
@@ -918,6 +918,30 @@ mod add_item_to_leveled_list_tests {
         assert!(remove_all_items(&mut g, &ctx, &Args(&args)).is_err());
         assert!(g.coop_checkpoints.is_empty());
         assert!(!g.coop_checkpoint_holds.contains(&target));
+    }
+
+    #[test]
+    fn checkout_keeps_only_rejected_stacks_and_never_takes_quest_items() {
+        let f = fixture();
+        let mut g = game(&f);
+        let (me, locker, item, quest) = (FormId::PLAYER_REF, FormId(0x915), FormId(ITEM_A), FormId(ITEM_B));
+        g.coop_guest = true;
+        g.world.add_item(me, item, 3).unwrap();
+        g.world.add_item(me, quest, 1).unwrap();
+        g.world.set_quest_object(quest, true);
+        let strip = FormId(0x916);
+        g.strip_containers = Some([strip].into());
+        assert_eq!(g.coop_check_in(strip, 31, None), 0);
+        assert!(!g.coop_checked.contains_key(&strip));
+        assert_eq!(g.coop_check_in(locker, 31, None), 3);
+        assert_eq!(g.world.item_count(me, quest).unwrap(), 1);
+        let missing = (FormId(0x999), 2, fnv_sim::inventory::Extra { owner: Some(me), ..Default::default() });
+        g.coop_checked.get_mut(&locker).unwrap().push(missing);
+        assert_eq!(g.coop_check_out(locker), 3);
+        assert_eq!(g.snapshot().coop_checked[&locker], [missing]);
+        assert_eq!(g.coop_check_out(locker), 0);
+        assert_eq!(g.world.item_count(me, item).unwrap(), 3);
+        assert_eq!(g.coop_checked[&locker], [missing]);
     }
 
     #[test]

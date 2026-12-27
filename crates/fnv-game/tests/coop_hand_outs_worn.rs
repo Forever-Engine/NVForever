@@ -344,6 +344,23 @@ fn a_loan_does_not_cancel_an_equal_unclaimed_hand_out() {
 }
 
 #[test]
+fn spending_an_unclaimed_grant_without_a_loan_never_costs_personal_cells() {
+    let f = add_on();
+    for spend in [5, 25] {
+        let mut g = stripped_unsynced(&f);
+        g.world.add_item(ME, LENT_CELLS, 10).unwrap();
+        assert_eq!(g.coop_check_in(STRIP, -1, None), 10);
+        g.player.quest_sync.on = Some(true);
+        g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE + 2, line: None });
+        let gift = Gift { batch: 2, item: LENT_CELLS, count: 25, quest: Some(ADD_ON_QUEST), stage: Some(STAGE + 1) };
+        assert_eq!(take(&mut g, &[gift]), [25]);
+        g.world.remove_item(ME, LENT_CELLS, spend).unwrap();
+        assert_eq!(g.coop_check_out(STRIP), 11);
+        assert_eq!(saved(&g).sim.refs[&ME].inventory.as_ref().unwrap().count(LENT_CELLS), 10);
+    }
+}
+
+#[test]
 fn a_second_stages_earned_cells_survive_the_return_of_the_loan() {
     let f = add_on();
     for (load, spend, exit) in [(false, 0, 0), (true, 0, 0), (false, 0, 1), (true, 0, 2), (true, 5, 0), (false, 5, 1), (true, 5, 2)] {
@@ -448,6 +465,10 @@ fn a_guest_that_loads_inside_the_add_on_has_its_gear_once() {
         assert!(worn(&back, LENT_SUIT) && worn(&back, LENT_COLLAR));
         assert_eq!(back.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
         assert_eq!(back.coop_checkpoint_lent.is_empty(), shares);
+        let sibling = FormId(STRIP.0 + 1);
+        back.coop_checked.entry(sibling).or_default();
+        assert_eq!(back.coop_check_out(sibling), 0);
+        assert!(!back.coop_checkpoint_handed.is_empty());
         // The host's word, its story, and the stage played again by a host that loaded too.
         hears_done(&mut back, &[(ADD_ON_QUEST, STAGE)]);
         for _ in 0..3 {

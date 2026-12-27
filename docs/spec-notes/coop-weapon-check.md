@@ -10,6 +10,12 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   `weapon_checks_of` and `Game::coop_check_in` in crates/fnv-game/src/coop.rs].
 - Each guest gets its own weapons back on going outdoors after being inside. The
   host leaving does not arm a guest still inside [design].
+- [design] A return clears only the stacks the inventory accepts. A rejected stack
+  stays in the saved hold with its extra data for the next checkout. Quest items
+  stay with the guest at check-in. Typed deposits skip whole-gear strip containers.
+- [design] At the way out, remove a lent collar once. Limit the save's undo of
+  unclaimed grants to what remains before personal stacks return, even without
+  a loan. Returning a different locker must not repeat a paid stage.
 - A guest coming into a place with a weapon check on its own hands over at the door on the
   host's verdict: the host hears the guest's place change and decides from where its own player
   is or is travelling to [design].
@@ -146,7 +152,8 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   frame.
 - [design] Each guest gets its own back when the host's player opens the footlocker, or when it
   opens the footlocker itself, so a guest whose host never opens it is not stuck. The gear is
-  back before the container menu lists the player's items.
+  back before the container menu lists the player's items. Opening Dead Money's
+  locker does not bypass its story exit or collar removal.
 - [design] When a guest takes its place in the host's run, or its stream starts again, the host
   looks at the strip once for it. The host counts as stripped when this run saw the strip, or
   when VMS55 stage 1 or 2 is done and the container holds something. Then the guest gets its own
