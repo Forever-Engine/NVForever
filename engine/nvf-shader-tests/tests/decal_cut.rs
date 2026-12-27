@@ -5,7 +5,7 @@
 //! its lines by `the_mirror_copies_the_wesl_lines`) says where the mark shows. The rule from
 //! before ([`before`]) is run on the same rays, to show that the scenes have the fault.
 
-mod support;
+use crate::support;
 use glam::{vec2, Mat4, Quat, Vec2, Vec3};
 use support::Compiler;
 
