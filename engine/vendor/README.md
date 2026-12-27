@@ -2698,6 +2698,11 @@ origin and 1.0 for the last two); exclusive full screen on it becomes borderless
 window's own monitor [design]. Its refresh rate and video modes were none already. A valid
 handle answers as before. Drop it when winit handles these errors itself.
 
+## wasmtime-internal-fiber 51.0.2 (Apache-2.0 WITH LLVM-exception, Bytecode Alliance)
+
+Both workspaces use `vendor/wasmtime-internal-fiber` at the repository root so Windows
+fibers free the box holding each code mod call's closure. See its `README.nvforever.md`.
+
 ## rapier3d 0.36.1 (Apache-2.0, Dimforge)
 
 Vendored at the repository root (`vendor/rapier3d/`) and wired via `[patch.crates-io]`
