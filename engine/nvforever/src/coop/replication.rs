@@ -1646,7 +1646,7 @@ fn follow_marks(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<
             warn!("replication: the host's critical stage for {rf:#010X} is in this game's own numbers: dropped");
         } else if stage != 0 && !known(sim, rf) {
             r.stages_in.insert(rf, stage);
-        } else if nvf_play::script::with_world(rt, sim, |rt| rt.game.follow_critical_stage(FormId(rf), stage)) {
+        } else if nvf_play::script::with_world(rt, sim, |rt| rt.game.follow_critical_stage(FormId(rf), stage, FormId(GUEST_CREATED))) {
             info!("replication: {} {rf:#010X} is in critical stage {stage} as in the host's game{}", rt.game.data.name(FormId(rf)), if rt.game.culled(FormId(rf)) { ": culled" } else { "" });
             r.refreshed.push(rf);
         }
@@ -1750,7 +1750,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
                     let back = nvf_play::script::with_world(rt, sim, |rt| {
                         for &id in waiting.keys() {
-                            rt.game.follow_critical_stage(FormId(id), 0);
+                            rt.game.follow_critical_stage(FormId(id), 0, FormId(GUEST_CREATED));
                         }
                         rt.game.put_back_critical_marks(FormId(GUEST_CREATED))
                     });
@@ -3512,7 +3512,7 @@ mod tests {
         coop.repl.inbox.push(Event::RelReset { id: 0 });
         let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
         let game = &mut script.rt.as_mut().unwrap().game;
-        assert!(game.follow_critical_stage(FormId(0x401), 4) && game.culled(FormId(0x401)));
+        assert!(game.follow_critical_stage(FormId(0x401), 4, FormId(GUEST_CREATED)) && game.culled(FormId(0x401)));
         let mut world = bevy::prelude::World::new();
         world.insert_resource(coop);
         world.insert_resource(shared_world());
@@ -3599,6 +3599,24 @@ mod tests {
 
     fn state(world: &bevy::prelude::World, id: FormId) -> Option<&fnv_sim::world::RefState> {
         world.resource::<nvf_play::sim::SimState>().world.peek(id)
+    }
+
+    #[test]
+    fn clearing_a_host_stage_leaves_the_guests_pile_linked() {
+        let own = FormId(GUEST_CREATED);
+        for reset in [false, true] {
+            let mut world = guest_of_an_older_run(&[(TWICE, PERSON), (own, PILE)]);
+            hear(&mut world, false, says(TWICE, &[Value::Critical { stage: 4 }]));
+            let game = &mut world.resource_mut::<nvf_play::script::ScriptState>().into_inner().rt.as_mut().unwrap().game;
+            game.extra.entry(TWICE).or_default().ash_pile = Some(own);
+            game.extra.entry(own).or_default().ash_pile_source = Some(TWICE);
+            world.resource_mut::<Coop>().repl.stages_in.insert(TWICE.0, 0);
+            hear(&mut world, reset, Vec::new());
+            let game = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+            assert!(!game.culled(TWICE));
+            assert!(!state(&world, own).unwrap().deleted());
+            assert_eq!(game.ash_pile_source(own), Some(TWICE));
+        }
     }
 
     /// #6000: the host loaded a save and gave an ash pile's number to something else. The

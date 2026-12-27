@@ -217,6 +217,7 @@ fn the_default_pile_is_ash() {
 }
 
 const SET_CRITICAL_STAGE: u16 = 0x1212;
+const GUEST_CREATED: FormId = FormId(0xFF80_0000);
 
 /// Co-op: the host's critical stage and pile link reach a guest's game under the host's
 /// numbers, and the guest's body is culled and its pile searches that body, as on the host.
@@ -243,8 +244,8 @@ fn a_guest_follows_the_hosts_critical_stage_and_pile_link() {
     assert_eq!(guest.follow_ash_pile(pile, RAIDER_REF), PileLink::Wait, "the pile is not made here yet");
     guest.world.place_as(pile, FormId(ASH), Some(FormId(CELL)), [100.0, 200.0, 10.0], [0.0; 3]).unwrap();
     assert_eq!(guest.ash_pile_source(pile), None, "made, not yet linked: searching it opens nothing");
-    assert!(guest.follow_critical_stage(RAIDER_REF, 4));
-    assert!(!guest.follow_critical_stage(RAIDER_REF, 4), "the same stage again changes nothing");
+    assert!(guest.follow_critical_stage(RAIDER_REF, 4, GUEST_CREATED));
+    assert!(!guest.follow_critical_stage(RAIDER_REF, 4, GUEST_CREATED), "the same stage again changes nothing");
     assert_eq!(guest.script_looks.critical_changed, vec![RAIDER_REF], "the engine is told to hide the body once");
     assert!(guest.culled(RAIDER_REF));
     assert_eq!(guest.follow_ash_pile(pile, RAIDER_REF), PileLink::Linked(true));
@@ -259,13 +260,13 @@ fn a_guest_follows_the_hosts_critical_stage_and_pile_link() {
     host.resurrect(RAIDER_REF, false);
     assert!(host.critical_marks().is_empty(), "the index drops both references");
     assert!(guest.script_looks.play(RAIDER_REF, FormId(0x850), None, |_| None));
-    assert!(guest.follow_critical_stage(RAIDER_REF, 0));
+    assert!(guest.follow_critical_stage(RAIDER_REF, 0, GUEST_CREATED));
     assert!(!guest.culled(RAIDER_REF));
     assert!(guest.script_looks.shaders.is_empty(), "an indefinite dissolve must not hide the resurrected actor");
     assert!(guest.world.peek(pile).unwrap().deleted());
     assert_eq!(guest.follow_ash_pile(pile, RAIDER_REF), PileLink::Wait, "no link to a pile that is gone");
     assert_eq!(guest.extra[&RAIDER_REF].ash_pile, None);
-    assert!(!guest.follow_critical_stage(RAIDER_REF, 0), "none again changes nothing");
+    assert!(!guest.follow_critical_stage(RAIDER_REF, 0, GUEST_CREATED), "none again changes nothing");
 }
 
 /// Piles never resolve to a body they do not belong to: a link from a number this world
@@ -312,7 +313,12 @@ fn a_reset_does_not_remove_a_guest_pile_through_a_placed_actor() {
     guest.world.place_as(own, FormId(GOO), Some(FormId(CELL)), [0.0; 3], [0.0; 3]).unwrap();
     guest.extra.entry(own).or_default().ash_pile_source = Some(RAIDER_REF);
     guest.extra.entry(RAIDER_REF).or_default().ash_pile = Some(own);
-    assert!(guest.follow_critical_stage(RAIDER_REF, 4));
+    assert!(guest.follow_critical_stage(RAIDER_REF, 4, GUEST_CREATED));
+    assert!(guest.follow_critical_stage(RAIDER_REF, 0, own));
+    assert!(!guest.world.peek(own).unwrap().deleted());
+    assert_eq!(guest.ash_pile_source(own), Some(RAIDER_REF));
+    assert_eq!(guest.extra[&RAIDER_REF].ash_pile, Some(own));
+    assert!(guest.follow_critical_stage(RAIDER_REF, 4, own));
     assert_eq!(guest.put_back_critical_marks(own), [RAIDER_REF]);
     assert!(!guest.culled(RAIDER_REF));
     assert!(!guest.world.peek(own).unwrap().deleted());
@@ -333,7 +339,7 @@ fn a_stream_started_again_puts_the_hosts_stages_and_piles_back() {
     for (id, base) in [(pile, ASH), (bare_pile, GOO), (own_pile, ASH)] {
         guest.world.place_as(id, FormId(base), Some(FormId(CELL)), [0.0; 3], [0.0; 3]).unwrap();
     }
-    assert!(guest.follow_critical_stage(RAIDER_REF, 4));
+    assert!(guest.follow_critical_stage(RAIDER_REF, 4, GUEST_CREATED));
     assert_eq!(guest.follow_ash_pile(pile, RAIDER_REF), PileLink::Linked(true));
     // A pile of an actor in no stage, and one of this game's own.
     guest.extra.entry(bare_pile).or_default().ash_pile_source = Some(P);
@@ -354,7 +360,7 @@ fn a_stream_started_again_puts_the_hosts_stages_and_piles_back() {
     assert!(guest.put_back_critical_marks(OWN).is_empty(), "once");
 
     // The host still has both: the link can come before the word that the pile is there.
-    assert!(guest.follow_critical_stage(RAIDER_REF, 4));
+    assert!(guest.follow_critical_stage(RAIDER_REF, 4, GUEST_CREATED));
     assert_eq!(guest.follow_ash_pile(pile, RAIDER_REF), PileLink::Wait);
     guest.world.set_deleted(pile, false).unwrap();
     assert_eq!(guest.follow_ash_pile(pile, RAIDER_REF), PileLink::Linked(true));
@@ -368,7 +374,7 @@ fn a_stage_that_is_over_stops_its_shaders_though_it_never_got_here() {
     let f = fixture();
     let mut guest = game(&f);
     assert!(guest.script_looks.play(RAIDER_REF, FormId(0x850), None, |_| None));
-    assert!(!guest.follow_critical_stage(RAIDER_REF, 0));
+    assert!(!guest.follow_critical_stage(RAIDER_REF, 0, GUEST_CREATED));
     assert!(guest.script_looks.shaders.is_empty());
 }
 
@@ -381,9 +387,9 @@ fn a_guest_can_search_a_goo_pile_when_the_dynamic_body_arrives_last() {
     guest.world.place_as(pile, FormId(GOO), Some(FormId(CELL)), [0.0; 3], [0.0; 3]).unwrap();
     assert_eq!(guest.follow_ash_pile(pile, body), PileLink::Wait);
     guest.world.place_as(body, FormId(RAIDER), Some(FormId(CELL)), [0.0; 3], [0.0; 3]).unwrap();
-    assert!(guest.follow_critical_stage(body, 1));
+    assert!(guest.follow_critical_stage(body, 1, GUEST_CREATED));
     assert!(!guest.culled(body));
-    assert!(guest.follow_critical_stage(body, 2));
+    assert!(guest.follow_critical_stage(body, 2, GUEST_CREATED));
     assert!(guest.culled(body));
     assert_eq!(guest.follow_ash_pile(pile, body), PileLink::Linked(true));
     let done = guest.default_activation_by_hand(pile).unwrap().unwrap();

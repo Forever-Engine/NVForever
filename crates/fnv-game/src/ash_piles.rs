@@ -159,15 +159,19 @@ impl Game<'_> {
     /// here too (`Game::culled`) and `script_looks.critical_changed` names it for the
     /// engine to hide or draw again. Back to none (the host resurrected the actor) takes
     /// its pile link away as `ResurrectActor` does, and stops the stage's shaders even when
-    /// the stage itself never got here. Whether the stage changed.
-    pub fn follow_critical_stage(&mut self, actor: FormId, stage: u16) -> bool {
+    /// the stage itself never got here. A guest's own references start at `own`
+    /// and are left alone. Whether the stage changed.
+    pub fn follow_critical_stage(&mut self, actor: FormId, stage: u16, own: FormId) -> bool {
+        if actor >= own {
+            return false;
+        }
         if stage == 0 {
             self.script_looks.stop_all(actor);
         }
         if !self.change_critical_stage(actor, stage) {
             return false;
         }
-        if stage == 0 {
+        if stage == 0 && self.extra.get(&actor).and_then(|e| e.ash_pile).is_some_and(|pile| pile < own) {
             self.remove_ash_pile(actor);
         }
         true
