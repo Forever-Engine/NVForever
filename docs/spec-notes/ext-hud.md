@@ -144,4 +144,9 @@ Plain-language notes for `crates/fnv-extender/src/nvse_hud.rs` and the control f
 - NVForever changes IsWeaponOut 12 frames after a scripted draw or holster, a figure that fits
   all three traces [hypothesis: the real length is the animation's]. With the engine running,
   the engine's animation tells the state instead; the engine takes the player's asks as it
-  takes ToggleFirstPerson's.
+  takes ToggleFirstPerson's. Between a script's change and the body following it, the
+  body's old state is not told back, so IsWeaponOut does not flip and each change runs its
+  ShowOff handler once; after 5 seconds, or once the player's controls ask otherwise, the
+  body's word counts again [design, #10037].
+- `HolsterWeapon` on an NPC puts its weapon away; one that still wants it out (fighting, or
+  held by `SetWeaponOut 1`) draws it again [hypothesis: as the player's].
