@@ -462,7 +462,7 @@ detachref3d	nvse_vheyes	partial	For a placed non-player reference, forgets its g
 dialogresponseaddrelatedtopic	nvse_dialogue	partial	Adds a topic to a line's Link From or Choices session list at the given position, which dialogue reads, but type 2 Follow Ups adds nothing.
 dialogresponserelatedgetall	nvse_dialogue	review	Returns a line's Link From, Choices or Follow Ups list in order through the dialogue view, but omitting the type defaults to Link From on a hypothesis because the original compiler refuses the call without a type.
 disablealt	nvse_showoff4	review	Disables ignoring enable parent via keep_own_enable and fires enable-change events. Own-flag lifetime until SetEnableParent and save/load persistence are [hypothesis]/session-only.
-disablebutton	nvse_jip2	partial	Sets the script-visible disabled button mask. The controller input path does not use this mask.
+disablebutton	nvse_jip2	implemented	Sets bits in the disabled gamepad button mask, which the controller input path passes to script_closes_pad to block bound controls and script queries read back via IsButtonDisabled.
 disablecontrol	script_input	implemented	Disables the specified control until enabled again.
 disablecrouching	nvse_itr1	implemented	Blocks or allows crouching on the calling actor through the sneaking rule that script checks, the combat AI and the engine stance all read.
 disableifyoudidntnotice	script	stub	Shared fallback returns 0 without reading arguments or changing state.
@@ -561,7 +561,7 @@ ejectcasing	nvse_jg10	partial	The player throws a casing from ShellCasingNode on
 ejectweapon	nvse_unlisted2	stub	Returns 0 without applying the requested animation action.
 ek	script	implemented	Re-enables the key and clears its extended disable masks.
 enablealt	nvse_showoff4	review	Enables ignoring enable parent via keep_own_enable and fires enable-change events. Own-flag lifetime until SetEnableParent and save/load persistence are [hypothesis]/session-only.
-enablebutton	nvse_jip2	partial	Clears bits in the script-visible disabled button mask. The controller input path does not use this mask.
+enablebutton	nvse_jip2	implemented	Clears bits in the disabled gamepad button mask read by IsButtonDisabled and the controller input path's script_closes_pad check.
 enablecontrol	script_input	implemented	Clears the control's disabled flag. A separately disabled key stays disabled.
 enableifyoudidntnotice	script	stub	Shared fallback returns 0 without reading arguments or changing state.
 enableimprovedrecipemenu	nvse_unlisted2	implemented	Sets the session flag the recipe menu reads: per-category filter and selection are remembered across re-opens and the quantity prompt is skipped when only one item can be crafted. Returns 0.

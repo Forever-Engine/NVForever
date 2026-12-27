@@ -162,8 +162,8 @@ The denominator excludes 23 commands already classified before the first pass.
 
 Of the 641 remaining commands in the scan, 22 appeared in at least seven
 plugin entries. Combining them with the top 20 by source references gave
-38 commands and 12 aliases. This pass covered 1,351 references, with 32
-commands classified as implemented and six as partial.
+38 commands and 12 aliases. This pass covered 1,351 references, with 33
+commands classified as implemented and five as partial.
 
 The five passes cover 190 commands and 48 aliases, accounting for 55,211
 of the original 59,789 references (92.34%). This includes partial commands.
@@ -176,7 +176,6 @@ The remaining 603 commands in the scan account for 4,578 references.
 | IsInWater | The [motion query](../../crates/fnv-extender/src/nvse_jip2.rs) uses the swimming flag. The [motion test](../../crates/fnv-game/tests/is_in_air.rs) covers swimming, but shallow water can go undetected. |
 | IsAnimPlayingAlt | The [group check](../../crates/fnv-extender/src/nvse_anim.rs) sees one locomotion group and the [player's Pip-Boy sequence](../../crates/fnv-game/tests/first_person_menu_clock.rs). Concurrent groups can be missed. |
 | RemoveMeIRAlt | The [inventory handler](../../crates/fnv-extender/src/nvse_jip3.rs) removes a base item count and optionally adds that count to a target. It ignores the ownership argument and loses per-stack data. |
-| EnableButton | [Script queries](../../crates/fnv-extender/src/nvse_jip2.rs) see the changed mask. The [input path](../../engine/nvf-play/src/script_input.rs) does not consult it. |
 | SetAttackDamage | The [field override](../../crates/fnv-extender/src/nvse.rs) reaches [calculated damage](../../crates/fnv-extender/src/nvse_gaps.rs). The [simulation override path](../../crates/fnv-game/src/armor_overrides.rs) does not update the [loaded base damage](../../crates/fnv-sim/src/forms.rs). |
 | SetHair | The [setter](../../crates/fnv-extender/src/nvse_amata.rs) writes the NPC base HNAM override. GetHair reads it back, but the setter does not request a head refresh. |
 
@@ -189,7 +188,7 @@ The remaining 603 commands in the scan account for 4,578 references.
 | GetPerkModifier, IsInAir, IsPlayerSwimming | [Perk tests](../../crates/fnv-game/tests/w6d_jip_lutana_parity.rs) check target conditions. [Motion tests](../../crates/fnv-game/tests/is_in_air.rs) and [player state tests](../../crates/fnv-game/tests/critical_player_state.rs) distinguish actor and player state. |
 | GetNthEffectBase, GetNumEffects, AuxiliaryVariableGetRef | [Effect tests](../../crates/fnv-game/tests/jip14.rs) check indexing and clone isolation. [Auxiliary references](../../crates/fnv-game/tests/jip12.rs) exercise stored form values. |
 | GetCalculatedWeaponDamage, GetWeaponFlags1, GetWeaponSightFOV | [Damage tests](../../crates/fnv-extender/src/w6d_nvse_gaps_parity_tests.rs), [weapon flags](../../crates/fnv-game/tests/showoff3.rs) and [sight tests](../../crates/fnv-extender/src/nvse.rs) cover calculated values and field overrides. |
-| GetEquipmentBipedMask, SetEquipmentBipedMask, DisableKey, TapControl | [Armor tests](../../crates/fnv-game/tests/armo_overrides.rs) exercise class, power armor and playability flags. [Input tests](../../crates/fnv-game/src/script_input.rs) check disabled keys and remapped taps. |
+| GetEquipmentBipedMask, SetEquipmentBipedMask, DisableKey, TapControl, EnableButton | [Armor tests](../../crates/fnv-game/tests/armo_overrides.rs) exercise class, power armor and playability flags. [Input tests](../../crates/fnv-game/src/script_input.rs) check disabled keys and remapped taps, and [script_input.rs](../../engine/nvf-play/src/script_input.rs) passes the disabled gamepad button mask to `script_closes_pad` in [bindings.rs](../../engine/nvf-play/src/bindings.rs). |
 | Floor, Goto, LogicalAnd, fmod | [Compiler tests](../../crates/fnv-script/tests/compile.rs), [VM tests](../../crates/fnv-script/src/vm.rs) and [numeric parity tests](../../crates/fnv-script/tests/w6d_vm_parity.rs) cover rounding, label jumps, unsigned results and signed divisors. |
 | MessageEx, ModExtraMiscStat, GetUIString, TogglePipBoyLight, GetPipBoyMode | [Synthetic scripts](../../crates/fnv-game/tests/synthetic.rs) check message formatting and stat updates. [UI tests](../../crates/fnv-game/src/w6d13_ui_hud_parity_tests.rs) and [mode transitions](../../engine/nvf-play/src/pipboy/mode_transition_tests.rs) cover trait types, previous light state and published mode. |
 
@@ -197,8 +196,8 @@ The remaining 603 commands in the scan account for 4,578 references.
 
 The 21 remaining commands used by at least six plugin entries and the top
 20 by source references overlapped on four commands. Their union covered
-37 commands, nine aliases and 950 references. Of these commands, 33 have
-behavior tests supporting the stated implementation and four have limitations.
+37 commands, nine aliases and 950 references. Of these commands, 34 have
+behavior tests supporting the stated implementation and three have limitations.
 
 Through six passes, 227 commands and 57 aliases cover 56,161 of the original
 59,789 references (93.93%), including partial implementations. The 566
@@ -210,7 +209,6 @@ remaining commands in the scan account for 3,628 references.
 | --- | --- |
 | GetWeaponRefModFlags | [Tests](../../crates/fnv-game/tests/showoff5.rs) read back mod bits on a temporary reference. The [lookup](../../crates/fnv-extender/src/nvse_jip.rs) takes the first group matching the base item and returns zero outside temporary inventory references. |
 | GetPlayerCurrentAmmo | The [script query](../../crates/fnv-extender/src/nvse_items.rs) selects the first carried compatible type or the first listed type. [Combat](../../engine/nvf-play/src/combat.rs) can remember a different choice. |
-| DisableButton | The [mask test](../../crates/fnv-game/tests/jip8.rs) checks script readback. As with EnableButton, the [engine input path](../../engine/nvf-play/src/script_input.rs) does not consult that mask. |
 | PlayAnimSequence | The [animation handler](../../crates/fnv-game/src/anims.rs) requests an object sequence by name. It ignores the node parameter and cannot play actor KF paths or door sequences. |
 
 ### Other behavior checks
@@ -222,7 +220,7 @@ remaining commands in the scan account for 3,628 references.
 | GetArmorArmorRating, GetEquippedItemRef, GetEquippedCurrentHealth, GetEquipType | [Armor](../../crates/fnv-game/tests/armo_overrides.rs), [condition](../../crates/fnv-extender/src/w6d_nvse_items_rest_parity_tests.rs) and [equipment](../../crates/fnv-game/tests/jg5.rs) tests check empty slots, the equipped reference owner and base, damaged armor health before and after a scripted change, and item data. |
 | IsIdlePlayingEx, GetCreatureType, IsInKillCam, SetHardcoreStageThreshold | [Idles](../../crates/fnv-game/tests/idles.rs), [actor templates](../../crates/fnv-game/tests/actor_base_flags.rs), [camera state](../../crates/fnv-game/tests/is_in_kill_cam.rs) and [need stages](../../crates/fnv-game/tests/aid.rs) cover runtime state changes. |
 | RemoveEventHandler, CallWhen, SetOnKeyUpEventHandler, SetOnQuestStageEventHandler, DispatchEvent, DispatchEventAlt, DebugPrint, GetGlobalVariable | [Synthetic scripts](../../crates/fnv-game/tests/synthetic.rs) check handler filters, delayed calls, dispatch arguments, debug output and global reads. |
-| SetOnHitEventHandler, GetLeftTrigger | [Callback identity](../../crates/fnv-game/tests/callable_identity.rs) and [trigger tests](../../crates/fnv-game/tests/jip_target_and_trigger_events.rs) cover registration and published input. |
+| SetOnHitEventHandler, GetLeftTrigger, DisableButton | [Callback identity](../../crates/fnv-game/tests/callable_identity.rs), [trigger tests](../../crates/fnv-game/tests/jip_target_and_trigger_events.rs), and [JIP button mask tests](../../crates/fnv-game/tests/jip8.rs) cover registration, published input, and disabled button mask readback (wired into `script_closes_pad` via [script_input.rs](../../engine/nvf-play/src/script_input.rs)). |
 | Label, Sv_Replace, IsPluginInstalled, SetFormDescription | [Compiler and VM tests](../../crates/fnv-script/tests/compile.rs) and [formatted descriptions](../../crates/fnv-game/tests/set_class.rs) check control flow, replacement, plugin names and formatting arguments. |
 | RefreshItemsList, ReloadEquippedModels | [Menu synchronization](../../engine/nvf-play/src/menu/model/tests.rs) and [equipment reloads](../../crates/fnv-game/tests/unlisted.rs) exercise transient requests and slot masks. |
 
