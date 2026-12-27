@@ -570,6 +570,9 @@ pub enum AiEvent {
     EscortWaits { package: FormId, target: FormId, away: Option<f32> },
     /// The one it leads has come up: it goes on.
     EscortOn { package: FormId, target: FormId },
+    /// The furniture its package gives it is `away` units off, out of reach from where it
+    /// stands: it walks there first (`way` units), or, with no way, leaves it (#10115).
+    FurnitureFar { furniture: FormId, away: f32, way: Option<f32> },
     /// An Escort package's place has no complete way yet: the actor keeps the package,
     /// goes as far as `end` (`None`: it stands where it is) and looks again now and then
     /// ([`Ai::escort_no_way`], #10114).
@@ -728,6 +731,12 @@ const REPLAN_SECONDS: f64 = 0.5;
 /// hold ([`Ai::look_for_freed_seat`]): as long as one the engine refused waits
 /// (`fnv_actor::furniture_retry::BUSY_RETRY_SECONDS`) [design, #8204].
 const SEAT_LOOK_SECONDS: f64 = 5.0;
+
+/// Furniture its package gives an actor within this distance is used from where it stands,
+/// game units ([`Ai::go_to_furniture`]) [design: the engine moves an actor up to 400 units
+/// to an entry point in a straight line, and an entry point can lie farther off than the
+/// furniture's origin measured here; the same as [`RESTRAINED_REACH`]].
+const FURNITURE_REACH: f32 = RESTRAINED_REACH;
 
 /// A walking actor is asked by the next door of its way when that door is within this
 /// many units beyond the step it takes (`fnv_game::npc_doors`) [design].
@@ -2224,7 +2233,7 @@ impl Ai {
                 // [observed: AI observer 2026-11-10, issue #2013].
                 _ if free => {
                     self.log(game, actor, AiEvent::Resettles { package });
-                    self.settle(game, actor);
+                    self.settle(game, Some(nav), actor);
                 }
                 _ => {}
             }
@@ -2739,7 +2748,7 @@ impl Ai {
                 } else if self.agents[&actor].sandbox.is_some() && self.awake(game, actor) && !game.woken(actor) {
                     self.sandbox_step(game, nav, actor);
                 } else {
-                    self.look_for_freed_seat(game, actor);
+                    self.look_for_freed_seat(game, nav, actor);
                 }
             }
             _ => {}
@@ -3383,7 +3392,7 @@ impl Ai {
                 let a = self.agents.get_mut(&actor).expect("listed");
                 a.talk = Some(Talking::Waiting);
                 a.activity = Activity::There;
-                self.settle(game, actor);
+                self.settle(game, Some(nav), actor);
             }
         }
     }
@@ -3731,8 +3740,9 @@ impl Ai {
     /// The actor is where its package wants it: a Sandbox or Wander package starts its
     /// sandbox there; another package may give it furniture
     /// ([`goal::package_furniture`]); a Guard whose location has a radius wanders within
-    /// it ([`guard_wander_radius`], [`Sandbox::guard`]).
-    fn settle(&mut self, game: &mut Game, actor: FormId) {
+    /// it ([`guard_wander_radius`], [`Sandbox::guard`]). Furniture out of reach is walked to
+    /// first ([`Ai::go_to_furniture`]), but not without `nav` (a restrained actor).
+    fn settle(&mut self, game: &mut Game, nav: Option<&NavGraph>, actor: FormId) {
         self.seat_waits.remove(&actor);
         let a = &self.agents[&actor];
         let Some(package) = a.package else { return };
@@ -3745,6 +3755,24 @@ impl Ai {
             }
             return;
         }
+        // At the furniture it was sent to from farther off ([`Ai::go_to_furniture`]): taken
+        // if it is still the package's choice, by the package's own place and radius. If
+        // not (someone sat down meanwhile), the package goes on from its own place.
+        let furniture = |r: &FormId| game.world.placed.get(*r).is_some_and(|p| game.data.furniture.contains_key(&p.base));
+        if let (Some(nav), Some(f)) = (nav, sent_to(a.goal.as_ref()).filter(furniture)) {
+            let own = goal::resolve(game, nav, actor, def);
+            if goal::package_furniture_at_goal(game, &self.held(game, actor), actor, def, at, Some(&own), &mut self.furniture) == Some(f) {
+                self.set_using(game, actor, Some(f));
+                return;
+            }
+            // Its package's own place, the furniture itself (or its marker, `bedside`)?
+            // Then that stays the goal.
+            if sent_to(Some(&own)) != Some(f) {
+                self.release(actor);
+                self.agents.get_mut(&actor).expect("listed").goal = Some(own);
+            }
+        }
+        let a = &self.agents[&actor];
         // A guard wanders round its location's place; "near current location" and the
         // other places without one, round where it settled [design, #2027].
         let guard = guard_wander_radius(def).map(|radius| (if let Some(Goal::Near { place, .. }) = &a.goal { *place } else { at }, radius));
@@ -3752,7 +3780,10 @@ impl Ai {
         if matches!(def.ty, PackageType::Sandbox | PackageType::Wander) {
             sandbox = Some(Sandbox::start(game, actor, package, def, a.goal.as_ref().unwrap_or(&Goal::Here), at));
         } else if let Some(f) = goal::package_furniture_at_goal(game, &self.held(game, actor), actor, def, at, a.goal.as_ref(), &mut self.furniture) {
-            self.set_using(game, actor, Some(f));
+            if !self.go_to_furniture(game, nav, actor, package, at, f) {
+                self.set_using(game, actor, Some(f));
+            }
+            return;
         } else if let Some((centre, radius)) = guard {
             sandbox = Some(Sandbox::guard(game, actor, package, def, centre, radius));
         } else if let Some(heading) = marker_heading(game, actor, def, a.goal.as_ref()) {
@@ -3781,12 +3812,45 @@ impl Ai {
         }
     }
 
+    /// The furniture `f` its package gives `actor`, there already at `at`, is farther than
+    /// the engine walks an actor to an entry point ([`FURNITURE_REACH`]): it goes there
+    /// first, and takes it on arrival. A package's place is reached anywhere within its
+    /// radius, or anywhere in an "in cell" location's cell, and the furniture was then used
+    /// from wherever that was: the engine refused it and the actor stood for good (#10115)
+    /// [design]. The furniture becomes the package's goal, so an actor taken off its way (a
+    /// fight, a push) goes on to it, and it is kept for the actor meanwhile.
+    ///
+    /// With no way there it is left alone: the actor stays where it is and looks no more.
+    /// False when the furniture is within reach, or is where the actor was sent already
+    /// (never sent twice).
+    fn go_to_furniture(&mut self, game: &mut Game, nav: Option<&NavGraph>, actor: FormId, package: FormId, at: Place, f: FormId) -> bool {
+        let (Some(nav), Some(place)) = (nav, goal::place_of_ref(game, f)) else { return false };
+        let a = &self.agents[&actor];
+        let sent = sent_to(a.goal.as_ref()) == Some(f);
+        let own = matches!(a.goal, Some(Goal::Here | Goal::Near { .. } | Goal::Inside { .. }));
+        let away = goal::dist(at.pos, place.pos);
+        if sent || !own || (at.space == place.space && away <= FURNITURE_REACH) {
+            return false;
+        }
+        // A bed is walked to at its entry marker, round the frame ([`Ai::bedside`]).
+        let place = Some(f).filter(|f| is_bed(game, *f)).and_then(|f| self.bed_marker(game, nav, actor, f, place)).unwrap_or(place);
+        let params = self.path_params(game, actor);
+        let way = nav.find_path(at, place, &params).ok().filter(|p| p.goal_snap <= FURNITURE_REACH).map(|p| p.length);
+        self.log(game, actor, AiEvent::FurnitureFar { furniture: f, away, way });
+        if way.is_some() {
+            self.reserve(actor, f);
+            self.agents.get_mut(&actor).expect("listed").goal = Some(Goal::Near { place, radius: goal::SEAT_REACH, reference: Some(f) });
+            self.plan(game, nav, actor, package, place, None);
+        }
+        true
+    }
+
     /// An actor that found its package's furniture held by others when it settled looks
     /// again every [`SEAT_LOOK_SECONDS`] and takes it once it is free, as one the engine
     /// refused does (furniture.md §7, #1506) [design]. Since #5544 what others hold is
     /// left out when it settles, so no refusal came any more and it stood beside the free
     /// chair for good (#8204).
-    fn look_for_freed_seat(&mut self, game: &mut Game, actor: FormId) {
+    fn look_for_freed_seat(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
         let Some(&(package, at)) = self.seat_waits.get(&actor) else { return };
         let a = &self.agents[&actor];
         if a.package != Some(package) || a.using.is_some() || a.held_seat.is_some() || a.sandbox.is_some() || a.seat.is_some() {
@@ -3802,7 +3866,9 @@ impl Ai {
         if let Some(f) = goal::package_furniture_at_goal(game, &held, actor, def, feet, a.goal.as_ref(), &mut self.furniture) {
             self.seat_waits.remove(&actor);
             self.agents.get_mut(&actor).expect("listed").face_to = None;
-            self.set_using(game, actor, Some(f));
+            if !self.go_to_furniture(game, Some(nav), actor, package, feet, f) {
+                self.set_using(game, actor, Some(f));
+            }
         } else {
             self.seat_waits.insert(actor, (package, game.time + SEAT_LOOK_SECONDS));
         }
@@ -4149,7 +4215,7 @@ impl Ai {
             a.agents.get_mut(&actor).expect("listed").activity = Activity::There;
             a.log(game, actor, AiEvent::AlreadyThere { package });
             reached(game, actor);
-            a.settle(game, actor);
+            a.settle(game, Some(nav), actor);
         };
         match &goal {
             Goal::Here => there(self, game),
@@ -4215,23 +4281,31 @@ impl Ai {
         if def.ty != PackageType::Sleep || a.seat.is_some() || named != Some(bed) || !is_bed(game, bed) || radius > self.cfg.arrive || self.within(feet, bed_at, radius) {
             return goal;
         }
+        self.bed_marker(game, nav, actor, bed, bed_at).map_or(goal, |place| Goal::Near { place, radius, reference: Some(bed) })
+    }
+
+    /// The entry marker of the bed `bed` (its origin at `bed_at`) that `actor` has the
+    /// shortest way to, chosen as [`Ai::bedside`] says; none known or in reach: `None`.
+    fn bed_marker(&self, game: &mut Game, nav: &NavGraph, actor: FormId, bed: FormId, bed_at: Place) -> Option<Place> {
+        let a = &self.agents[&actor];
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
         let mut entries = self.furniture.free_entries(game, bed, &self.at_bed(game, actor, bed, bed_at));
         if entries.is_empty() {
             entries = self.furniture.free_entries(game, bed, &[]);
         }
         if entries.is_empty() {
-            return goal;
+            return None;
         }
         let params = self.path_params(game, actor);
-        let nearest = entries
+        entries
             .into_iter()
             .filter_map(|pos| {
                 let place = Place { space: bed_at.space, pos };
                 let path = nav.find_path(feet, place, &params).ok().filter(|p| p.goal_snap <= goal::SEAT_REACH)?;
                 Some((path.goal_snap > self.cfg.arrive, path.length + path.goal_snap, place))
             })
-            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        nearest.map_or(goal, |(_, _, place)| Goal::Near { place, radius, reference: Some(bed) })
+            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+            .map(|(_, _, place)| place)
     }
 
     /// Where the others who have the bed `bed` (its origin at `bed_at`) get into it from:
@@ -4286,7 +4360,7 @@ impl Ai {
             (a.talk, a.activity) = (Some(if had { Talking::Done } else { Talking::Waiting }), Activity::There);
             a.goal = Some(goal);
             if settle {
-                self.settle(game, actor);
+                self.settle(game, None, actor);
             }
             return;
         }
@@ -4303,7 +4377,7 @@ impl Ai {
             self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
             self.log(game, actor, AiEvent::AlreadyThere { package });
             reached(game, actor);
-            self.settle(game, actor);
+            self.settle(game, None, actor);
         } else {
             self.agents.get_mut(&actor).expect("listed").activity = Activity::Staying;
             self.log(game, actor, AiEvent::NotCarriedOut { package, why: "restrained: it does not move to the package's place" });
@@ -5021,7 +5095,7 @@ impl Ai {
             if phase == Talking::ToWait {
                 a.talk = Some(Talking::Waiting);
                 self.log(game, actor, AiEvent::Arrived { package, seconds, travelled, patrol_point: None });
-                self.settle(game, actor);
+                self.settle(game, Some(nav), actor);
             }
             return;
         }
@@ -5119,7 +5193,7 @@ impl Ai {
         }
         self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
         reached(game, actor);
-        self.settle(game, actor);
+        self.settle(game, Some(nav), actor);
     }
 
     /// From the patrol point just reached (and waited at) to the next: along the chain;
@@ -5293,6 +5367,15 @@ fn is_heading_marker(game: &Game, reference: FormId) -> bool {
 /// Whether `reference` is an idle marker (its base an IDLM).
 fn is_idle_marker(game: &Game, reference: FormId) -> bool {
     fnv_game::functions::base_of(game, reference).is_some_and(|b| game.data.idle_markers.contains_key(&b))
+}
+
+/// The reference a walk goes up to: the furniture [`Ai::go_to_furniture`] sent an actor to,
+/// or a package's own place with as small a radius.
+fn sent_to(goal: Option<&Goal>) -> Option<FormId> {
+    match goal {
+        Some(Goal::Near { reference, radius, .. }) if *radius <= goal::SEAT_REACH => *reference,
+        _ => None,
+    }
 }
 
 /// Whether a furniture reference is one to sleep on (FURN marker flags).

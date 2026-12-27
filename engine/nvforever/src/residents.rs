@@ -4707,6 +4707,7 @@ impl Core {
                         | AiEvent::EscortWaits { .. }
                         | AiEvent::EscortOn { .. }
                         | AiEvent::EscortNoWay { .. }
+                        | AiEvent::FurnitureFar { .. }
                         | AiEvent::FindGoes { .. }
                         | AiEvent::Found { .. }
                         | AiEvent::Bought { .. }
@@ -5236,6 +5237,8 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             n(package)
         ),
         AiEvent::EscortOn { target, .. } => format!("escorts {}: goes on", n(target)),
+        AiEvent::FurnitureFar { furniture, away, way: Some(way) } => format!("its furniture {} is {away:.0} units off: walks there first, {way:.0} units", n(furniture)),
+        AiEvent::FurnitureFar { furniture, away, way: None } => format!("its furniture {} is {away:.0} units off with no way there: left alone", n(furniture)),
         AiEvent::EscortNoWay { package, why, end } => format!(
             "keeps its escort {} with no complete way yet ({why}); {}",
             n(package),
