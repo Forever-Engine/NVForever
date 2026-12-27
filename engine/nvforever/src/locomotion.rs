@@ -2069,6 +2069,49 @@ mod tests {
         (c.tracks, c.held_frames, c.finished_sampled_frames, c.dead_tracks)
     }
 
+    /// An actor (reference 7) killed without a hit, by KillActor or the console, has the
+    /// bones of its death pose's end by the end of that frame, where its ragdoll starts from
+    /// (`ragdoll::start`, in PostUpdate): not those it stood in (#10151). One that is drawn
+    /// dead has them in its first frame.
+    #[test]
+    fn one_killed_without_a_hit_is_in_its_death_pose_before_its_ragdoll_starts() {
+        use nvf_play::script::ScriptState;
+        let dead = |app: &mut App| {
+            let mut s = app.world_mut().resource_mut::<ScriptState>();
+            s.rt.as_mut().unwrap().game.extra.entry(fnv_sim::FormId(7)).or_default().dead = true;
+        };
+        for drawn_dead in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Time>().init_resource::<ActorAnimCost>()
+                .init_resource::<crate::ragdoll::Ragdolls>()
+                .insert_resource(ScriptState::over_plugins(&[]))
+                .add_message::<nvf_play::combat::ActorHit>()
+                .add_message::<nvf_play::combat::ForcedHitReaction>()
+                .add_message::<nvf_play::dismember::Dismembered>()
+                .add_systems(Update, (walk_test, drive).chain())
+                .add_plugins(crate::deaths::DeathsPlugin);
+            let mut clips = (*set()).clone();
+            clips.death = vec![death_clip(9.0)];
+            let bone = app.world_mut().spawn(Transform::IDENTITY).id();
+            let rig = crate::limbs::ActorRig { reference: 7, base: 8, body: 8, skeleton: String::new(), skel: default(), nodes: vec![bone], base_scale: 1.0 };
+            let player = BlendPlayer::new(vec![bone], Arc::new(vec![Transform::IDENTITY]));
+            if drawn_dead {
+                dead(&mut app);
+            }
+            let actor = app.world_mut().spawn((rig, nvf_play::RefVisual(7), Transform::IDENTITY, GlobalTransform::IDENTITY, Locomotion::new(Arc::new(clips), 0.0), player)).id();
+            let frame = |app: &mut App| {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+                app.update();
+                (app.world().get::<Dying>(actor).is_some(), app.world().get::<Transform>(bone).unwrap().translation.x)
+            };
+            if !drawn_dead {
+                assert_eq!(frame(&mut app), (false, 0.0), "alive");
+                dead(&mut app);
+            }
+            assert_eq!(frame(&mut app), (true, 9.0), "drawn dead: {drawn_dead}");
+        }
+    }
+
     #[test]
     fn a_finished_death_pose_is_not_sampled_again() {
         let clip = death_clip(9.0);
