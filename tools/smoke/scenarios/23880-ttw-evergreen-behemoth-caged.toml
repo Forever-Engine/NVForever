@@ -10,7 +10,7 @@ args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldW
 timeout = 900
 run_seconds = 100
 expect = [
-  { re = 'EvergreenMillsBehemoth01REF: .*walked (?P<n>\d+) units, 0 doors opened', range = [0, 1500], label = "it stays in its cage" },
+  { re = 'EvergreenMillsBehemoth01REF: [^;]*walked (?P<n>\d+) units, 0 doors opened', range = [0, 200], label = "it stays in its cage" },
 ]
 forbid = [
   { re = 'actor 0A028FEC has door 0A07D376 opened', label = "it opens the gate itself" },
