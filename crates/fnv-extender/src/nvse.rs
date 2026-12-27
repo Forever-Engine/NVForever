@@ -769,14 +769,14 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
             // Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9 with the 10 official base
             // masters, clean-room script probe `core_16_set_weapon_crit_damage_edge`:
             // `SetWeaponCritDamage -5` -> `65531.0`; no DLL or source consulted].
-            let stored = if name == "setweaponcritdamage" {
-                match v {
-                    XVal::Num(n) if n.is_finite() => XVal::Num(f64::from(n.trunc() as i64 as u16)),
-                    XVal::Num(_) => XVal::Num(0.0),
-                    other => other.clone(),
-                }
-            } else {
-                v.clone()
+            let stored = match (name, v) {
+                ("setweaponcritdamage", XVal::Num(n)) if n.is_finite() => XVal::Num(f64::from(n.trunc() as i64 as u16)),
+                ("setweaponcritdamage", XVal::Num(_)) => XVal::Num(0.0),
+                // The numbers their getters answer [observed: mods' scripts give attack
+                // animations 1 to 16 and grip 0, which are no codes of the record's].
+                ("setweaponattackanimation", XVal::Num(n)) => XVal::Num(attack_animation_code(*n)),
+                ("setweaponhandgrip", XVal::Num(n)) => XVal::Num(hand_grip_code(*n)),
+                _ => v.clone(),
             };
             g.field_overrides.insert((f, format!("{sub}/{path}")), stored.clone());
             g.sync_item_field_override(f, sub, path, &stored);
@@ -1253,8 +1253,30 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
 /// GetWeaponAttackAnimation's index of a WEAP DNAM attack-animation code [documented:
 /// GetWeaponAttackAnimation's list; the codes are the schema's, WeaponDNAM].
 fn attack_animation_index(code: i64) -> f64 {
-    let order: [i64; 23] = [255, 38, 44, 50, 56, 62, 68, 26, 74, 32, 80, 86, 114, 120, 126, 132, 138, 102, 108, 144, 150, 156, 162];
-    order.iter().position(|&c| c == code).map_or(0.0, |i| i as f64)
+    ATTACK_ANIMATIONS.iter().position(|&c| c == code).map_or(0.0, |i| i as f64)
+}
+
+/// The WEAP DNAM attack-animation codes in the order of GetWeaponAttackAnimation's list.
+const ATTACK_ANIMATIONS: [i64; 23] = [255, 38, 44, 50, 56, 62, 68, 26, 74, 32, 80, 86, 114, 120, 126, 132, 138, 102, 108, 144, 150, 156, 162];
+
+/// The record's code for the number a script gives SetWeaponAttackAnimation: its place in
+/// the getter's list. No code of the record is that small, so a code stands for itself
+/// [design].
+fn attack_animation_code(n: f64) -> f64 {
+    if n < 0.0 {
+        return n;
+    }
+    ATTACK_ANIMATIONS.get(n as usize).map_or(n, |&c| c as f64)
+}
+
+/// The record's code for the number a script gives SetWeaponHandGrip: 0 its default, 1-6
+/// HandGrip1-6, as the getter answers; a code of the record stands for itself [design].
+fn hand_grip_code(n: f64) -> f64 {
+    match n.trunc() {
+        0.0 => 255.0,
+        g if (1.0..=6.0).contains(&g) => g + 229.0,
+        _ => n,
+    }
 }
 
 #[cfg(test)]

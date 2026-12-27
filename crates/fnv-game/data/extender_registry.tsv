@@ -2681,7 +2681,7 @@ setarmorclass	nvse_jip7	implemented	BMDT Medium/Heavy flags for classes 1-3. Wor
 setarmorconditionpenalty	nvse_jip7	partial	Returns the prior value and the script armor_condition_mult follows it. Engine target armor still uses the tweak penalty only
 setarmordt	call	partial	Changes script-visible armor DT. Worn armor calculations and Pip-Boy displays use static values.
 setarmorrct	nvse_jip7	partial	GetArmorRCT reads BMCT. Engine ragdoll templates still load the ESM BMCT path
-setattackanim	script	partial	Stores the weapon's attack-animation code for this session so GetWeaponAttackAnimation reads it back as an index, but the attack animation actually played still comes from the authored weapon record.
+setattackanim	script	implemented	Alias of SetWeaponAttackAnimation. Sets the attack animation for this session by its place in the getter's list or by the record code. The attack clip played follows it, for the player and NPCs.
 setattackdamage	call	partial	Updates the weapon damage field for script queries and calculated damage. The simulation's base damage is unchanged.
 setautomove	nvse_jg9	implemented	Sets the player's auto move for the engine controls and reads back through GetAutoMove in the same frame. A non-integer argument returns 0.
 setavalt	nvse_jg6	implemented	Alias of SetActorValueAlt: sets the coded actor value's base via the watched vanilla SetAV handler and records the pre-first-set base for UnsetAV. Out-of-range codes are rejected without change.
@@ -2893,7 +2893,7 @@ sethaircolor	nvse_amata	partial	Changes the NPC's packed RGB fields for script r
 sethaircoloralt	nvse_itr1	partial	Writes the hair colour channel overrides that the hair colour getters read back, but drawn hair still comes from the loaded NPC record so visible colour is unchanged.
 sethairflags	nvse_other	partial	Writes the HAIR DATA flags override read by GetHairFlags/LNIsPlayable. Creator/barber hair pools still use authored DATA flags.
 sethairlength	call	partial	Stores the hair length for this session with no NPC record check, so GetHairLength reads it back. Hair rendering keeps using the authored length.
-sethandgrip	script	partial	Alias of SetWeaponHandGrip. Stores the grip value raw in DNAM/grip_animation, but the getter only maps record codes 230 to 235 onto 1 to 6, so a script value of 1 to 6 reads back 0 and no animation consumer uses the override.
+sethandgrip	script	implemented	Alias of SetWeaponHandGrip. Sets the grip for this session: 0 the default, 1 to 6 HandGrip1 to 6 as the getter answers, or the record code. The first person grip follows it.
 sethardcorestageeffect	nvse_jip11	review	Known stage only, SPEL only, omitted effect arg clears. Applied at the next stage change, persistence unverified hypothesis.
 sethardcorestagethreshold	nvse_jip2	implemented	Updates a known hardcore stage threshold and immediately reevaluates the corresponding need.
 sethealth	script	implemented	Updates the object's base health used for condition and item value calculations.
@@ -3214,7 +3214,7 @@ setrefzone	nvse_jg2	implemented	Alias of SetRefEncounterZone: sets or clears the
 setregionmapname	nvse_jg5	review	Creates or replaces region map name read by getter, location name and HUD region name, tested. Priority 0 for a region gaining map data is hypothesis
 setregionweatheroverride	nvse_jg4	partial	Sets or clears weather-block flags bit 0 in the session block read by the getter, tested. Sky selection reads load-order flags and priority and ignores it.
 setregionweatherpriority	nvse_jg4	partial	Sets priority only within 0-100 in the session block read by the getter, tested including 300 and negative refusals. Sky selection reads load-order priority and ignores it.
-setreloadanim	script	partial	Alias of SetWeaponReloadAnim. Stores the DNAM reload animation read by the getter and the jam sequence-group offset, but the reload animation actually played comes from the authored weapon stats.
+setreloadanim	script	implemented	Alias of SetWeaponReloadAnim. Sets the DNAM reload animation for this session. The reload and jam clips played and their times follow it, for the player and NPCs.
 setrepairlist	nvse_plugins	implemented	Changes the item's repair list used by equipment queries.
 setreqskill	script	implemented	Overrides the required skill level on the specified base record for script queries.
 setreqstr	script	partial	Alias of SetWeaponRequiredStrength. Stores the DNAM strength requirement read by the getter, the script spread calculations and the weapon-requirements equip check, but live weapon stats keep the authored requirement for combat penalties.
@@ -3314,7 +3314,7 @@ setweaponanimjamtime	call	partial	Stores DNAM jam_time for this session so the g
 setweaponanimmult	call	partial	Stores DNAM animation_multiplier for this session so the getter reads it back. Animation timing in combat keeps using the authored multiplier.
 setweaponanimreloadtime	call	partial	Stores DNAM reload_time for this session so the getter reads it back. Reload pacing keeps using the authored reload time and animation lengths.
 setweaponanimshotspersec	call	partial	Stores DNAM attack_shots_per_sec for this session. The calculated DPS query reads it live, but the firing cycle keeps using the authored rate.
-setweaponattackanimation	call	partial	Stores the weapon's attack-animation code for this session so GetWeaponAttackAnimation reads it back as an index, but the attack animation actually played still comes from the authored weapon record.
+setweaponattackanimation	call	implemented	Sets the attack animation for this session by its place in the getter's list or by the record code. The attack clip played follows it, for the player and NPCs.
 setweaponbasevatschance	call	partial	Stores DNAM base_vats_to_hit_chance for this session so the getter reads it back. VATS chance to hit this weapon in other hands keeps using the authored value.
 setweaponcliprounds	call	partial	Stores DATA clip_size for this session. The RefillAmmo command reads it live, but the loaded magazine in combat keeps using the authored clip size.
 setweaponcritchance	call	partial	Stores CRDT crit_percent_mult for this session. The calculated DPS query reads it live, but critical chance in combat keeps using the authored multiplier.
@@ -3330,7 +3330,7 @@ setweaponfirerate	call	partial	Stores DNAM fire_rate for this session. The calcu
 setweaponflag	nvse_gaps	partial	Scope flags reach gameplay, but some checks such as whether an item can be dropped use static flags.
 setweaponflags1	call	implemented	Replaces the weapon's DNAM flags1 bitmask for this session. GetWeaponFlags1 reads it back and scope, automatic-fire and weapon DPS calculations use the new bits immediately.
 setweaponflags2	call	partial	Sets a weapon's DNAM flags2 bitmask for the session, read by getters and scope checks. Combat traits built from the authored flags2 keep their original values.
-setweaponhandgrip	call	partial	Stores the DNAM grip code for this session, and the getter converts it to a grip number. First person grip animations keep using the authored grip.
+setweaponhandgrip	call	implemented	Sets the grip for this session: 0 the default, 1 to 6 HandGrip1 to 6 as the getter answers, or the record code. The first person grip follows it.
 setweaponhasflag	nvse_gaps	partial	Scope flags reach gameplay, but some checks such as whether an item can be dropped use static flags.
 setweaponimpulsedistance	nvse_lutana	partial	Stores the impulse distance for this session so record getters read it back, but combat still uses the weapon record value.
 setweaponisautomatic	call	partial	Sets flags1 bit 1 for this session so the getter and the automatic helper read it back. The firing cycle keeps using the authored automatic flag.
@@ -3346,7 +3346,7 @@ setweaponmaxrange	call	partial	Stores DNAM max_range for this session so the get
 setweaponminrange	call	partial	Stores DNAM min_range for this session so the getter reads it back. Range checks in combat keep using the authored minimum range.
 setweaponminspread	call	partial	Stores DNAM min_spread for this session. The calculated spread query reads it live, but shot spread in combat keeps using the authored minimum spread.
 setweaponmodel	nvse_jip8	implemented	Sets WEAP model paths (0 MODL, 1-7 MWD1-7) for the session, applied to the renderer through weapon_model_changes.
-setweaponmodreloadanim	nvse_jip8	partial	Sets the WEAP DNAM reload_animation_mod (0-22) for the session, read by GetWeaponModReloadAnim. Reload animation selection keeps the authored value.
+setweaponmodreloadanim	nvse_jip8	implemented	Sets the WEAP DNAM reload_animation_mod (0-22) for the session, read by GetWeaponModReloadAnim. The reload with a clip mod on follows it.
 setweaponnumprojectiles	call	partial	Stores DNAM projectile_count for this session so the getter reads it back. Projectiles fired per shot keep using the authored count.
 setweapononhitsetting	nvse_jip8	implemented	Sets the WEAP DNAM on_hit setting (0-3) for the session, applied to every hit through weapon_on_hit_override in engine combat.
 setweaponout	nvse_hud	implemented	Requests that the actor draw or holster the weapon.
@@ -3354,7 +3354,7 @@ setweaponprojectile	call	partial	Overrides the projectile used for launch withou
 setweaponreach	call	partial	Stores DNAM reach for this session so the getter reads it back. Melee reach keeps using the authored reach, and the pilot walkthrough reads the record field directly, bypassing the override.
 setweaponrefmodflags	nvse_gaps	implemented	On an inventory reference, sets that unit's mod flags bitmask (0-7) and returns 1. Out-of-range values or a non-inventory reference return 0 and change nothing.
 setweaponregenrate	call	partial	Stores DNAM regen_rate for this session. The RefillAmmo command reads it live, but ammo regeneration in combat keeps using the authored rate.
-setweaponreloadanim	call	partial	Stores the DNAM reload animation code for this session so the getter reads it back. Reload animation selection in play keeps using the authored reload animation.
+setweaponreloadanim	call	implemented	Sets the DNAM reload animation for this session. The reload and jam clips played and their times follow it, for the player and NPCs.
 setweaponrequiredskill	call	implemented	Overrides the required skill level on the specified base record for script queries.
 setweaponrequiredstrength	call	partial	Stores DNAM strength_req for this session so the getter reads it back. The strength spread penalty keeps using the authored requirement.
 setweaponresist	script	partial	Alias of SetWeaponResistType. Stores the DNAM resistance type read by the getter (with -1 read as unsigned), but live damage uses the authored resistance type in weapon stats.
@@ -3372,7 +3372,7 @@ setweaponsightusage	call	partial	Stores DNAM sight_usage for this session so the
 setweaponskill	call	implemented	Overrides the skill code on the specified base record for script queries.
 setweaponsound	nvse_gaps	implemented	Changes the selected weapon sound.
 setweaponspread	call	partial	Stores DNAM spread for this session so the getter reads it back. Combat spread uses min_spread, and the authored spread field is unused in New Vegas.
-setweapontype	call	partial	Stores the DNAM animation type code for this session. Script type queries read it live, but played animations and combat keep using the authored animation type.
+setweapontype	call	implemented	Sets the DNAM animation type for this session. The stance, the draw, aim, attack and reload clips and combat follow it, for the player and NPCs.
 setweaponvatseffect	nvse_lutana	review	Stores a spell effect for this session so its getter reads it back, while combat still uses the record effect and the null and omitted argument handling is unprobed.
 setweaponvatstraitnumeric	nvse_jg2	partial	Writes the raw VATS trait override read back by the getter. Combat reads the authored VATS skill, damage multiplier and AP at load and silent/mod-required have no combat consumer, so VATS behavior is unchanged.
 setweaponworldmodelpath	nvse_jg1	partial	Writes the WEAP MOD4 session override through the unclone-aware check, returns 1, and isolates TempCloneForm weapons as tested, but the drawn held weapon model consumer reads MODL and MWD slots rather than MOD4 so the held model does not change.

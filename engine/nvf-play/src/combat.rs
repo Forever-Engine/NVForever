@@ -274,6 +274,15 @@ pub struct WeaponAnim {
     pub ejects: u32,
 }
 
+impl WeaponAnim {
+    /// The clips of a weapon with the stats `w`: its attack, reload and jam.
+    fn name_clips(&mut self, w: &WeaponStats) {
+        self.attack = w.attack_anim.clone();
+        self.reload = w.reload_anim.clone();
+        self.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    }
+}
+
 /// The player fired a shot this frame: the PROJ it fires. The renderer shows the
 /// PROJ's muzzle flash at the weapon's muzzle (nvforever `shot_fx`).
 #[derive(Message, Clone, Copy, Debug)]
@@ -4250,9 +4259,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
             }
         }
     }
-    anim.attack = w.attack_anim.clone();
-    anim.reload = w.reload_anim.clone();
-    anim.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    anim.name_clips(&w);
     info!(
         "combat: weapon {} ({id}), ammo {}, magazine {}/{}, {} projectile(s) per shot",
         w.edid.as_deref().unwrap_or("?"),
