@@ -255,7 +255,8 @@ fn dads_death_plays_to_its_last_pose_though_his_next_package_walks() {
     assert!(s.held());
     s.run(1.0, true);
     let (idle, t) = s.plays().expect("the walk does not cut it");
-    assert!(idle == DEATH && (1.4..1.6).contains(&t), "{t}");
+    // His clip begins once the idle has faded in, 0.2 s after it (#10179).
+    assert!(idle == DEATH && (1.2..1.4).contains(&t), "{t}");
     s.run(13.1, true);
     assert_eq!(s.plays(), Some((DEATH, 8.0)), "lying in the last pose when the timer kills him");
     assert!(s.held(), "and not walked away");

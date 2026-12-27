@@ -1214,7 +1214,7 @@ these two, whose one key, `Blend: 20` and `blend: 15`, gives both fades [observe
 `fnvtool nif decode`]), as three more idles by `PlayIdle` show [observed:
 p98e_idle_length_and_fades_9506, p98f_idle_length_and_fades_9506]. Of the five only
 `VCG01DocWhoaThere` has two different fades and tells this from twice the one or the other.
-Ours last 2.2 and 1.9 s. As it holds for every idle measured, it is built in #10179, not here.
+Ours last as long since #10179 (§3).
 
 **The rules here:**
 
