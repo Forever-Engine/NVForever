@@ -5946,7 +5946,6 @@ version = "0.10.1"
 dependencies = [
  "arboard",
  "bevy",
- "bevy_egui",
  "bevy_winit",
  "directories",
  "fnv-actor",
@@ -6064,6 +6063,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-tool-kit"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_egui",
+ "fnv-util",
+ "nvf-play",
+ "workspace-hack",
+]
+
+[[package]]
 name = "nvf-viewer"
 version = "0.10.1"
 dependencies = [
@@ -6132,6 +6142,7 @@ dependencies = [
  "nvf-shader-types",
  "nvf-signal",
  "nvf-signal-server",
+ "nvf-tool-kit",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "objc2-metal-fx",
@@ -10203,6 +10214,7 @@ dependencies = [
  "digest 0.11.3",
  "dispatch2",
  "either",
+ "fixedbitset",
  "foldhash 0.2.0",
  "getrandom 0.4.3",
  "half",
@@ -10223,12 +10235,15 @@ dependencies = [
  "potential_utf",
  "proc-macro2",
  "quote",
+ "raw-window-handle",
+ "read-fonts",
  "regex-automata",
  "regex-syntax",
  "rustix 1.1.6",
  "serde",
  "serde_core",
  "serde_json",
+ "skrifa",
  "smallvec",
  "stable_deref_trait",
  "syn 2.0.119",
@@ -10237,7 +10252,10 @@ dependencies = [
  "toml",
  "toml_datetime",
  "toml_parser",
+ "tracing",
  "tracing-core",
+ "tracing-log",
+ "tracing-subscriber",
  "typenum",
  "uuid",
  "windows",

@@ -532,6 +532,11 @@ pub struct RefExtra {
     pub woken_until: Option<f64>,
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub unconscious: bool,
+    /// A code mod holds it down ([`Game::set_codemod_hold`]), apart from `unconscious` so
+    /// that neither ends or keeps the other. Read both with [`RefExtra::set_unconscious`].
+    /// In no save.
+    #[serde(skip)]
+    pub codemod_held: bool,
     /// Its own OnLoad block set `unconscious` (SetUnconscious 1), until it is cleared: an
     /// actor whose package is a Sleep on furniture beside it then lies on that furniture
     /// (`fnv_ai`, docs/spec-notes/unconscious.md §5.2 rule 6a, #9541).
@@ -2791,6 +2796,10 @@ pub struct Game<'a> {
     /// The settings row "Light campfires" (`crate::campfire`): while it is off,
     /// [`Game::light_campfire`] does nothing. Off by default; the engine sets it.
     pub light_campfires: bool,
+    /// The premade characters code mods registered for split screen, beside the engine's
+    /// four (`crate::split_premade::offered`, Code Mods 0.4 `split-premades-v04`). Not
+    /// part of a save: the mods register them again each session.
+    pub split_premades: Vec<crate::split_premade::Premade>,
     /// What scripts asked of the engine's combat (`crate::combat::CombatRequest`), for
     /// the engine to take.
     pub combat_requests: Vec<crate::combat::CombatRequest>,
@@ -2812,6 +2821,10 @@ pub struct Game<'a> {
     /// Knockouts and getting up since the engine last took them
     /// (`crate::unconscious::News`): actor, cause, `true` when it got up.
     pub knockout_news: Vec<crate::unconscious::News>,
+    /// The newest throw each actor but the player got since they were last taken, for the
+    /// other players' games; `None`: nobody to tell, and none is kept
+    /// ([`Game::take_throws`]). Not saved.
+    pub throws: Option<std::collections::BTreeMap<FormId, [f32; 3]>>,
     /// The actors that died in play (`Game::kill`, a hit's death) since the engine last took
     /// them ([`Game::take_deaths`]); not corpses laid out by a new game. Not saved.
     pub deaths: Vec<FormId>,
@@ -3460,6 +3473,10 @@ pub struct Game<'a> {
     pub loading: bool,
     /// Button state for message forms, modeless boxes, and older snapshots.
     pub message_box: Option<MessageBox>,
+    /// The numbers `ShowMessage` formatted into the text of the box it last left waiting
+    /// ([`Game::message_box`]), so Party mode can send them with the box to the guest it
+    /// was shown for (`crate::coop_party_menu`, #8621). Not saved.
+    pub(crate) message_box_vars: Vec<f64>,
     /// Unread answers to queued form-less boxes, ordered by showing.
     unread_box_replies: BTreeMap<u64, BoxReply>,
     /// Message boxes shown and not yet closed, in the order they were shown; the first
@@ -4953,6 +4970,7 @@ impl<'a> Game<'a> {
             difficulty_request: None,
             tweaks,
             light_campfires: false,
+            split_premades: Vec::new(),
             combat_requests: Vec::new(),
             fire_waiting: Vec::new(),
             pending_scripted_kills: Vec::new(),
@@ -4960,6 +4978,7 @@ impl<'a> Game<'a> {
             due_children: Vec::new(),
             swing_traps: Default::default(),
             knockout_news: Vec::new(),
+            throws: None,
             deaths: Vec::new(),
             magic_news: Vec::new(),
             idle_requests: Vec::new(),
@@ -5154,6 +5173,7 @@ impl<'a> Game<'a> {
             book_serial: 0,
             loading: false,
             message_box: None,
+            message_box_vars: Vec::new(),
             unread_box_replies: BTreeMap::new(),
             boxes: Vec::new(),
             queued: Vec::new(),
@@ -9517,7 +9537,7 @@ impl<'a> Game<'a> {
     ///
     /// Which line: [`Game::select_line`] (who can say a line: [`Game::can_say`]), with
     /// the listener as the conditions' target (the player for Say): lines of
-    /// higher-priority quests first, then the stored order, the first line the speaker
+    /// higher-priority quests first, then the topic's order, the first line the speaker
     /// can say, Random stacks apart [observed: Doc Mitchell's SayTo VCG01Intro took the
     /// next unsaid line each time, also the first line of the topic when it had never
     /// been said (stage 60 without 55), layer5-captures.md §10.3]. A speaker already
@@ -12406,7 +12426,7 @@ impl<'a> Game<'a> {
                     InstKey::Ref { reference } | InstKey::Item { holder: reference, .. } => !self.world.is_transient_reference(reference),
                     _ => true,
                 }).map(|(k, v)| (*k, v.clone())).collect(),
-            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(&id, e)| (id, e.clone())).collect(),
+            extra: self.extra.refs.iter().filter(|(id, _)| !omitted_misc.contains(*id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(&id, e)| (id, RefExtra { codemod_held: false, ..e.clone() })).collect(),
             player: self.player.clone(),
             form_lists: self.form_lists.clone(),
             loaded_cells: self.loaded_cells.clone(),

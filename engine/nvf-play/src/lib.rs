@@ -43,6 +43,7 @@ pub mod bindings;
 pub mod blocking;
 pub mod bullet_snap;
 pub mod campfire;
+pub mod codemod_second_action;
 pub mod chargen;
 pub mod clutter_pose;
 pub mod collision_view;
@@ -141,7 +142,6 @@ pub mod photo_path;
 pub mod photo_path_tab;
 pub mod photo_mode;
 pub mod live_tool;
-pub mod tool_kit;
 pub mod shake;
 pub mod sprint;
 pub mod game_start;
@@ -603,7 +603,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(script_texture_filter::ScriptTextureFilterPlugin)
             .add_plugins((chargen::ChargenPlugin, creator::CreatorPlugin, fade::FadePlugin))
             .add_plugins((levelup::LevelUpPlugin, sneak_gauges::SneakGaugesPlugin, sound_cover::SoundCoverPlugin))
-            .add_plugins((campfire::CampfirePlugin, seamless::SeamlessPlugin, door_handoff::ChildWorldHandoffPlugin))
+            .add_plugins((campfire::CampfirePlugin, codemod_second_action::SecondActionPlugin, seamless::SeamlessPlugin, door_handoff::ChildWorldHandoffPlugin))
             .add_plugins(perk_marks::PerkMarksPlugin)
             .add_plugins(softlock::SoftlockPlugin)
             .add_plugins(sup_screen::SupScreenPlugin)

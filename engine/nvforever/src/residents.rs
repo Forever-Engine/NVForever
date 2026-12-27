@@ -4706,6 +4706,8 @@ impl Core {
                         | AiEvent::WeaponUseOver
                         | AiEvent::EscortWaits { .. }
                         | AiEvent::EscortOn { .. }
+                        | AiEvent::EscortNoWay { .. }
+                        | AiEvent::FurnitureFar { .. }
                         | AiEvent::FindGoes { .. }
                         | AiEvent::Found { .. }
                         | AiEvent::Bought { .. }
@@ -4848,7 +4850,7 @@ impl Core {
             let extra = game.extra.get(&r.actor);
             let fallen = extra.is_some_and(|e| e.fallen());
             r.wants = agent.using.filter(|_| agent.activity == Activity::There && !self.scripted.contains_key(&r.actor.0) && !fallen).map(|f| f.0);
-            r.seat = seat_out_cold(r.seat, r.wants, extra.is_some_and(|e| e.unconscious));
+            r.seat = seat_out_cold(r.seat, r.wants, extra.is_some_and(|e| e.set_unconscious()));
             if agent.restarts != r.restarts {
                 r.restarts = agent.restarts;
                 r.restart = true;
@@ -5235,6 +5237,13 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             n(package)
         ),
         AiEvent::EscortOn { target, .. } => format!("escorts {}: goes on", n(target)),
+        AiEvent::FurnitureFar { furniture, away, way: Some(way) } => format!("its furniture {} is {away:.0} units off: walks there first, {way:.0} units", n(furniture)),
+        AiEvent::FurnitureFar { furniture, away, way: None } => format!("its furniture {} is {away:.0} units off with no way there: left alone", n(furniture)),
+        AiEvent::EscortNoWay { package, why, end } => format!(
+            "keeps its escort {} with no complete way yet ({why}); {}",
+            n(package),
+            end.map_or("stands and looks again".to_string(), |e| format!("goes as far as ({:.0}, {:.0}, {:.0}) and looks again", e.pos[0], e.pos[1], e.pos[2]))
+        ),
         AiEvent::FindGoes { package, object, length } => format!("finds {}: goes to it, {length:.0} units ({})", n(object), n(package)),
         AiEvent::Found { package, object, act } => format!("found {}: {} ({})", n(object), serde_json::to_value(act).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), n(package)),
         AiEvent::Bought { package, vendor, item, price } => format!("buys {} from {} for {price} caps ({})", n(item), n(vendor), n(package)),
@@ -7777,7 +7786,7 @@ pub(crate) mod tests {
             Some((tp.door.0, tp.pos, tp.rot[2], space))
         });
         graph.place_doors(|door| refs.get(FormId(door)).map(|p| p.pos));
-        let mut nav = NavState::build(&empty_world_data(), &[], 100.0, false, false, false).unwrap();
+        let mut nav = NavState::build(&empty_world_data(), None, &[], 100.0, false, false, false).unwrap();
         nav.graph = graph.into();
 
         let mut streamer = Streamer {
