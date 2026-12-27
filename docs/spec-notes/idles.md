@@ -487,15 +487,25 @@ words, with where ours stands:
   - **The clip's `Bip01 NonAccum`** [observed: `fnvtool nif decode`]: the eating clip
     holds `Bip01 NonAccum` at a constant 36.8 units up, turned by the quaternion
     (w 0.627, x 0.318, y −0.287, z 0.651). The meal's root rotation is exactly that
-    turn's inverse: under `Bip01 NonAccum` the plate lies flat, 41.5 units in front of
-    the actor's feet point and 92.4 above it.
+    turn's inverse: with that turn the plate lies flat, 41.5 units in front of the
+    actor's feet point.
+  - **Its height is the object's own, without the clip's** (#8593) [hypothesis for the
+    rule]. The model holds the plate 55.6 above its root. The table tops stand 55.2 above
+    the floor at the Prospector Saloon's booths (0x001083A6 to 0x001083A9) and 56.5 in the
+    Hoover Dam mess hall (0x00137BF2, 0x00137C79) [observed: `fnvtool phys cell --ray`].
+    With the node's 36.8 added, as ours did until 2026-12-27, it came to 92.4: a plate at
+    head height over every table (three player reports). What a lift of the body would add
+    is taken off with the pose of each frame, so the seat's height does not matter; the
+    turn, and any shift across the ground, stay (`OnRoot`, `keep_height`). The log gives
+    the height once the pose has come to rest: `anim object: …'s …aogenericmeal.nif lies
+    55.… above the root`. The exam paper has the same root and comes to 55.6 too; the height
+    of a school desk was not measured.
   - **Ours** (`hang_node`) [hypothesis: the object was linked to the biped's root in the
     authoring tool, whose pose the game splits into `Bip01` and `Bip01 NonAccum`]: an
     object whose `Prn` is the playing clip's accumulation root hangs from that root's
     `NonAccum` child (`<root> NonAccum`), else from the root. The log names the node:
     `anim object: … holds meshes\animobjects\aogenericmeal.nif on Bip01 NonAccum`.
-    Seen in NVForever, 2026-12-08: Easy Pete's plate lies flat on his booth table in
-    front of him (smoke `meal-flat-on-table`).
+    Smoke `meal-flat-on-table`, `meal-after-talk`, `mess-hall-meals-on-tables`.
   - Mr House's `Bip01 NonAccum` is the identity throughout `WakeUp.kf` (its keys are
     all zero), so the chamber effects do not move.
 
