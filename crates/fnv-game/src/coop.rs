@@ -2638,10 +2638,14 @@ impl Game<'_> {
     /// Give this player back what checkpoint `container` holds of its; how many. The
     /// checkpoint's gear it was handed meanwhile goes first ([`Game::coop_checkpoint_of`]).
     pub fn coop_check_out(&mut self, container: FormId) -> i32 {
+        self.coop_settle_grants(container, true);
+        self.coop_finish_check_out(container)
+    }
+
+    fn coop_finish_check_out(&mut self, container: FormId) -> i32 {
         let me = FormId::PLAYER_REF;
         // What the checkpoint's story handed this player and the host's story did not take
         // back is its own now, as the original leaves it with the host.
-        self.coop_settle_grants(container, true);
         let gear = self.coop_checkpoint_gear.remove(&container).unwrap_or_default();
         for &(item, n) in &gear {
             // Only lent: this player does not share the quest that handed it out.
@@ -2713,16 +2717,18 @@ impl Game<'_> {
     /// fnvtool script decompile, 2026-12-24]), and nothing runs
     /// that script for a guest. A guest that holds nothing there keeps what it has.
     pub fn coop_check_out_at_way_out(&mut self, container: FormId) -> i32 {
+        // Settle a mixed loan first so only its granted collar remains. A pure
+        // loan stays marked for the ordinary return below.
+        self.coop_settle_grants(container, true);
         if self.coop_checked.contains_key(&container) && self.coop_dead_money_strip() == Some(container) {
             if let Some(collar) = self.data.by_edid("NVDLC01ExplosiveCollar") {
-                // A loan already comes off in coop_check_out. Charge the collar only once.
                 if !self.coop_checkpoint_lent.contains(&collar) {
                     self.coop_take_gear_back(collar, 1, true);
                 }
                 self.coop_story_kept.remove(&collar);
             }
         }
-        self.coop_check_out(container)
+        self.coop_finish_check_out(container)
     }
 }
 
