@@ -1446,14 +1446,19 @@ listed record data the engine ignored. What each piece means, and what is built:
     `EvergreenMillsBehemoth` has the flag, and in our game opened the gate of its own cage
     half a second after it was loaded. The gate's OnActivate block refuses only the player,
     so the script does not hold the creature back; the flag has to.
-  - Its way out in the data leads through that shut gate: a Travel package goes to a marker
-    outside, and a trigger before the gate opens it when the behemoth walks in. So a shut
+  - It has two ways out in TTW's data [observed: `fnvtool script decompile`, the TTW load order]. **The
+    switch by the gate** is enough: it disables the marker of the fence's power (0x0A01B464),
+    at which TTW's version of the behemoth's script (0x0A01B308) wakes it (Fallout3.esm's
+    waits for the generator's end). Its Travel package 0x0A054F2D then leads to a spot inside
+    the cage, some 200 units before the gate, and that package's end script opens the gate.
+    In two runs here the gate opened about 1.6 s after the marker went, and the behemoth
+    opened no door itself. **The generator destroyed** is the other: a trigger before the gate
+    (0x0A04C682) opens it when the behemoth walks in. For that one a shut
     gate that a trigger's OnTriggerEnter block opens for the creature by name (doors.md
     §5.5) is open to its planning. It
     walks up to the gate, and is turned back if the trigger did not open it [design]. The
-    cage's trigger opens the gate only once the generator is destroyed
-    [observed: the trigger's script, read for #10238], so there is no way for the behemoth
-    before that.
+    trigger opens the gate only once the generator is destroyed [observed: its script], so
+    before that no way is planned through the gate; with the power on as well it stays caged.
   - The rule is held where a door is opened, for every movement: the package's walk, a
     chase, a search, a post in a fight, a flight. The creature is held at a shut door on
     its way and turned back on its next step, whatever its way was planned on
