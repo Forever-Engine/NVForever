@@ -573,7 +573,7 @@ impl Plugin for RagdollPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ragdolls>()
             .add_systems(Update, (move_bodies, pose).chain().after(nvf_play::PlaySet::Physics).run_if(resource_exists::<PhysState>))
-            .add_systems(Update, lie_still.after(crate::deaths::show_hits_and_deaths).after(crate::residents::drive).after(crate::locomotion::drive).after(pose))
+            .add_systems(Update, lie_still.after(crate::residents::drive).after(crate::locomotion::drive).after(pose))
             .add_systems(PostUpdate, start.after(bevy::transform::TransformSystems::Propagate).run_if(resource_exists::<PhysState>))
             .add_systems(Last, report);
         nvf_play::save::add_save_hook(app, saved::SAVE_HOOK);

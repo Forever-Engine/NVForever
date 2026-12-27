@@ -46,10 +46,21 @@ impl Plugin for DeathsPlugin {
     fn build(&self, app: &mut App) {
         // [design, #2531] Consume test kills this frame so PostUpdate can start their
         // ragdolls before the next Physics volume sync and Activation dismemberment.
-        // After the residents: one drawn dead is shown dead in the frame it is spawned in,
-        // not standing for that frame (#10151).
+        // Before the actors are posed: one killed without a hit (KillActor, the console) is
+        // put at the end of its death pose, and `ragdoll::start` reads the bones there at
+        // the frame's end. Unposed, its ragdoll started standing, and stayed up (#10151).
         app.add_message::<HitReacted>();
-        app.add_systems(Update, show_hits_and_deaths.after(nvf_play::PlaySet::Activation).after(nvf_play::knockouts::TestHitSet).after(crate::residents::drive));
+        app.add_systems(
+            Update,
+            (
+                show_hits_and_deaths.after(nvf_play::PlaySet::Activation).after(nvf_play::knockouts::TestHitSet).before(crate::residents::drive),
+                // Those the residents just drew dead lie from their first frame, not
+                // standing for it (#10151).
+                show_drawn_dead.after(show_hits_and_deaths).after(crate::residents::drive),
+            )
+                .before(crate::locomotion::walk_test)
+                .before(crate::locomotion::drive),
+        );
     }
 }
 
@@ -127,7 +138,7 @@ type Living = (
 );
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn show_hits_and_deaths(
+fn show_hits_and_deaths(
     time: Res<Time>,
     combat: Option<Res<Combat>>,
     mut commands: Commands,
@@ -137,7 +148,7 @@ pub(crate) fn show_hits_and_deaths(
     phys: Option<Res<PhysState>>,
     mut ragdolls: ResMut<Ragdolls>,
     mut actors: Query<Living, Without<Dying>>,
-    (world, parents, globals): (Option<Res<WorldData>>, Query<&'static ChildOf>, Query<&'static GlobalTransform>),
+    world: Option<Res<WorldData>>,
     actor_world: Option<Res<crate::actors::ActorWorld>>,
     mut motion: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
     (vats, kill_cam, mut dismembered): (Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::kill_cam::KillCam>>, MessageReader<nvf_play::dismember::Dismembered>),
@@ -157,10 +168,6 @@ pub(crate) fn show_hits_and_deaths(
     for (e, r, rig, lo, flinch, mut t, gt, dressed, held, idle) in &mut actors {
         let dead = is_dead(script.as_deref(), r.0);
         if dead {
-            // One spawned this frame has no place in the world of its own yet: its parent's
-            // (its cell's, the residents' root) and its transform give it.
-            let placed = parents.get(e).ok().and_then(|p| globals.get(p.parent()).ok()).map(|p| p.mul_transform(*t));
-            let gt = placed.as_ref().unwrap_or(gt);
             // Held: the mod's until the hold ends, then a corpse falling as the rig moved.
             let mut released = None;
             if let Some(h) = held {
@@ -214,17 +221,10 @@ pub(crate) fn show_hits_and_deaths(
                 }
                 info!("knockout: {:08X} thrown at ({:.0}, {:.0}, {:.0}) units/s as it dies{}", r.0, v[0], v[1], v[2], if falls { "" } else { " (no ragdoll here: the shove is lost)" });
             }
-            // Laid out by a new game, with the pose its designer left it in: at rest in it.
-            if let (false, Some(c), Some(w)) = (died_now, corpse.as_ref(), world.as_deref()) {
+            let (clip, lies) = if falls { (None, false) } else { laid(&mut ragdolls, script.as_deref(), world.as_deref(), corpse.as_ref(), rig, lo, &mut t, gt, died_now) };
+            // Thrown by a script from the pose its designer left it in.
+            if let (true, false, Some(c), Some(w)) = (falls, died_now, corpse.as_ref(), world.as_deref()) {
                 authored(&mut ragdolls, script.as_deref(), w, c, rig, gt);
-            }
-            // Dead when drawn, where it lay before: in that pose at once, its ragdoll put
-            // back when the physics there is in (`ragdoll::lie_still`, #10151).
-            let lies = !falls && !died_now && corpse.as_ref().is_some_and(|c| ragdolls.lies_at(r.0, c.body_bones().len()).is_some());
-            // The death pose varies by reference [design].
-            let clip = death_clip(lo.filter(|_| !falls && !lies), r.0);
-            if clip.is_none() && !falls && !lies {
-                lay_on_back(&mut t);
             }
             // Killed where its ragdoll cannot start (no physics under it yet, #9144).
             if died_now && !falls && corpse.is_some() {
@@ -286,6 +286,77 @@ pub(crate) fn show_hits_and_deaths(
     }
     if let Some(m) = motion.as_deref_mut() {
         m.death_held = held_now;
+    }
+}
+
+/// How an actor shown dead without falling lies: the death pose it is given, if any, and
+/// whether it lies in a resting pose of its own instead, put there at once
+/// (`ragdoll::lie_still`, #10151) until its ragdoll is put back. With neither it is laid on
+/// its back. `gt`: where it stands.
+#[allow(clippy::too_many_arguments)]
+fn laid(ragdolls: &mut Ragdolls, script: Option<&ScriptState>, world: Option<&WorldData>, corpse: Option<&crate::ragdoll::Corpse>, rig: &ActorRig, lo: Option<&Locomotion>, t: &mut Transform, gt: &GlobalTransform, died_now: bool) -> (Option<std::sync::Arc<nvf_assets::anim_play::BoundClip>>, bool) {
+    // Laid out by a new game, with the pose its designer left it in: at rest in it.
+    if let (false, Some(c), Some(w)) = (died_now, corpse, world) {
+        authored(ragdolls, script, w, c, rig, gt);
+    }
+    let lies = !died_now && corpse.is_some_and(|c| ragdolls.lies_at(rig.reference, c.body_bones().len()).is_some());
+    // The death pose varies by reference [design].
+    let clip = death_clip(lo.filter(|_| !lies), rig.reference);
+    if clip.is_none() && !lies {
+        lay_on_back(t);
+    }
+    (clip, lies)
+}
+
+/// What [`show_drawn_dead`] reads of an actor.
+type JustDrawn = (Entity, &'static ActorRig, Option<&'static Locomotion>, &'static mut Transform, &'static GlobalTransform, Option<&'static ChildOf>, Option<&'static crate::outfits::Dressed>);
+
+/// Drawn this frame, not shown dead yet.
+type NotShownDead = (Added<ActorRig>, Without<Dying>, Without<DeathHeld>);
+
+/// Show the dead drawn this frame lying: those [`show_hits_and_deaths`], which ran before
+/// them, would find in the next. One a hit killed or a script threw this frame is left to
+/// it, as are the held.
+#[allow(clippy::too_many_arguments)]
+fn show_drawn_dead(
+    mut commands: Commands,
+    script: Option<Res<ScriptState>>,
+    mut hits: MessageReader<ActorHit>,
+    data: Option<Res<GameData>>,
+    mut ragdolls: ResMut<Ragdolls>,
+    mut actors: Query<JustDrawn, NotShownDead>,
+    globals: Query<&GlobalTransform>,
+    world: Option<Res<WorldData>>,
+    actor_world: Option<Res<crate::actors::ActorWorld>>,
+) {
+    let fresh: Vec<ActorHit> = hits.read().copied().collect();
+    let thrown = |r: u32| {
+        let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+        game.and_then(|g| g.extra.get(&fnv_sim::FormId(r))).and_then(|e| e.knocked_out.as_ref()).is_some_and(|k| k.shove.is_some())
+    };
+    for (e, rig, lo, mut t, gt, parent, dressed) in &mut actors {
+        let r = rig.reference;
+        if !is_dead(script.as_deref(), r) || died_this_frame(&fresh, r) || thrown(r) {
+            continue;
+        }
+        let templates = crate::ragdoll::worn_templates(actor_world.as_deref(), dressed.map_or(&[][..], |d| &d.worn));
+        let corpse = data.as_deref().and_then(|d| ragdolls.corpse(d, rig, &templates));
+        if lo.is_none() && corpse.is_none() {
+            continue;
+        }
+        // It has no place in the world of its own yet: its parent's (its cell's, the
+        // residents' root) and its transform give it.
+        let gt = parent.and_then(|p| globals.get(p.parent()).ok()).map_or(*gt, |p| p.mul_transform(*t));
+        let (clip, lies) = laid(&mut ragdolls, script.as_deref(), world.as_deref(), corpse.as_ref(), rig, lo, &mut t, &gt, false);
+        let mut ec = commands.entity(e);
+        ec.insert(Dying { clip, t: END });
+        if let Some(mut c) = corpse {
+            c.laid_out = true;
+            if lies {
+                c.lies_as_it_lay();
+            }
+            ec.insert(c);
+        }
     }
 }
 
@@ -383,6 +454,25 @@ mod tests {
         let mut post = app.world_mut().resource_mut::<Schedules>().remove(PostUpdate).unwrap();
         post.initialize(app.world_mut()).unwrap();
         assert!(post.systems().unwrap().any(|(_, s)| s.name().ends_with("ragdoll::start")));
+    }
+
+    /// A kill's steps run in main's order (#10151): shown dead before the residents, posed
+    /// after it, so that the ragdoll starts from the death pose; the dead the residents
+    /// just drew have a step of their own between the two.
+    #[test]
+    fn a_kill_is_shown_before_the_residents_and_before_the_actors_are_posed() {
+        use bevy::ecs::schedule::Schedules;
+        let mut app = App::new();
+        app.add_plugins((DeathsPlugin, crate::ragdoll::RagdollPlugin));
+        let mut update = app.world_mut().resource_mut::<Schedules>().remove(Update).unwrap();
+        // As main.rs adds them, but in the order that would run them first.
+        update.add_systems((crate::locomotion::walk_test, crate::locomotion::drive).chain());
+        update.add_systems(crate::residents::drive.after(nvf_play::PlaySet::Scripts));
+        update.initialize(app.world_mut()).unwrap();
+        let names: Vec<_> = update.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
+        let at = |suffix: &str| names.iter().position(|n| n.ends_with(suffix)).unwrap_or_else(|| panic!("{suffix}: {names:?}"));
+        let order = ["deaths::show_hits_and_deaths", "residents::drive", "deaths::show_drawn_dead", "locomotion::walk_test", "locomotion::drive", "ragdoll::lie_still"].map(at);
+        assert!(order.is_sorted(), "{order:?} of {names:?}");
     }
 
     fn hit(form_id: u32, died: bool) -> ActorHit {
