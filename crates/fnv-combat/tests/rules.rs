@@ -6,7 +6,7 @@ use fnv_combat::attack::{ClipTiming, Cycle, Event, Input, Phase, RoundReload, Ti
 use fnv_combat::damage::{self, Attacker, HitInput, HitPart, NoPerks, Target};
 use fnv_combat::data::{AmmoEffect, ExplosionStats, ProjectileStats, WeaponStats};
 use fnv_combat::melee::NextAttack;
-use fnv_combat::projectile::{blast, swing, swing_reaching, ActorId, CombatWorld, ProjEvent, Projectile, WorldHit};
+use fnv_combat::projectile::{blast, primary_swing_target, swing, swing_reaching, ActorId, CombatWorld, ProjEvent, Projectile, WorldHit};
 use fnv_combat::shot::{self, Seen};
 use fnv_combat::spread::{self, Kick, Stance};
 use fnv_combat::vec::{self, V3};
@@ -1746,6 +1746,34 @@ fn melee_swing_and_blast() {
     // A wall still shields the pack behind it.
     let behind = Toy { wall: Some(100.0), ..pack };
     assert_eq!(blast(&behind, &t, &e, [0.0, 0.0, 30.0], None).iter().map(|b| b.actor).collect::<Vec<_>>(), vec![7]);
+}
+
+#[test]
+fn ordinary_melee_primary_target_selects_one_for_centered_and_aimed_swings() {
+    let t = CombatTuning::default();
+    let eye = [0.0, 0.0, 104.0];
+    let reach = 133.75; // default reach * 1.25 (lead pipe)
+    // Centered swings across paired layouts and target radii select exactly one target (#10187).
+    for (left_id, right_id, offset) in [(10u64, 20u64, 32.0f32), (10, 20, 48.0), (20, 10, 32.0), (10, 20, 25.0)] {
+        for radius in [12.0f32, 18.0, 22.0] {
+            let world = Toy { actors: vec![(left_id, [100.0, -offset, 88.0], radius), (right_id, [100.0, offset, 88.0], radius)], fence: false, wall: None };
+            let hits = swing_reaching(&world, &t, eye, 0.0, [1.0, 0.0, 0.0], reach, 1);
+            assert_eq!(hits.len(), 2, "raw swing_reaching still sees both candidates");
+            let chosen = primary_swing_target(eye, [1.0, 0.0, 0.0], hits).expect("one target selected");
+            assert_eq!(chosen.0, left_id.min(right_id), "centered tie breaks deterministically");
+        }
+    }
+    // Aiming directly toward either actor picks that actor.
+    let paired = Toy { actors: vec![(10, [100.0, -32.0, 88.0], 18.0), (20, [100.0, 32.0, 88.0], 18.0)], fence: false, wall: None };
+    let aim_left = [(-18.0f32).to_radians().cos(), (-18.0f32).to_radians().sin(), 0.0];
+    let aim_right = [18.0f32.to_radians().cos(), 18.0f32.to_radians().sin(), 0.0];
+    assert_eq!(primary_swing_target(eye, aim_left, swing_reaching(&paired, &t, eye, 0.0, aim_left, reach, 1)).map(|h| h.0), Some(10));
+    assert_eq!(primary_swing_target(eye, aim_right, swing_reaching(&paired, &t, eye, 0.0, aim_right, reach, 1)).map(|h| h.0), Some(20));
+    // Existing obstruction and low-creature ground fallback behavior are preserved.
+    let walled = Toy { actors: vec![(10, [120.0, 0.0, 88.0], 18.0), (20, [70.0, 20.0, 88.0], 18.0)], fence: false, wall: Some(90.0) };
+    assert_eq!(primary_swing_target(eye, [1.0, 0.0, 0.0], swing_reaching(&walled, &t, eye, 0.0, [1.0, 0.0, 0.0], reach, 1)).map(|h| h.0), Some(20));
+    let low = Toy { actors: vec![(7, [70.0, 10.0, 15.0], 15.0)], fence: false, wall: None };
+    assert_eq!(primary_swing_target(eye, [1.0, 0.0, 0.0], swing_reaching(&low, &t, eye, 0.0, [1.0, 0.0, 0.0], 120.0, 1)).map(|h| h.0), Some(7));
 }
 
 #[test]

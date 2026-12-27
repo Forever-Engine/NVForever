@@ -569,6 +569,38 @@ pub fn swing_reaching(world: &dyn CombatWorld, t: &CombatTuning, eye: V3, feet_z
     out
 }
 
+/// Select the single primary target from a melee swing's eligible hits: most aligned with
+/// `forward` from `eye`, breaking ties by nearest `WorldHit::distance`, then deterministic
+/// `ActorId` order [observed: 2026-12-26, #10187, Fallout: New Vegas 1.4.0.525 + xNVSE
+/// 6.4.9 + JIP LN 57.30, 18 standing lead-pipe swings against two restrained actors in
+/// `GSGasStation` each produced one `OnHit` and damaged one actor; design: alignment-first,
+/// then nearest distance, then `ActorId` tie-break].
+pub fn primary_swing_target(eye: V3, forward: V3, hits: Vec<(ActorId, WorldHit)>) -> Option<(ActorId, WorldHit)> {
+    if hits.len() <= 1 {
+        return hits.into_iter().next();
+    }
+    let has_fwd = vec::len(forward) > 1e-6;
+    let fwd = if has_fwd { vec::normalize(forward) } else { [0.0; 3] };
+    let align = |h: &WorldHit| -> f32 {
+        if !has_fwd {
+            return 0.0;
+        }
+        let to = vec::sub(h.point, eye);
+        let len = vec::len(to);
+        if len > 1e-6 {
+            vec::dot(vec::scale(to, 1.0 / len), fwd).clamp(-1.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    hits.into_iter().min_by(|(a_id, a_hit), (b_id, b_hit)| {
+        align(b_hit)
+            .total_cmp(&align(a_hit))
+            .then_with(|| a_hit.distance.total_cmp(&b_hit.distance))
+            .then_with(|| a_id.cmp(b_id))
+    })
+}
+
 /// One actor caught in a blast.
 #[derive(Debug, Clone, Serialize)]
 pub struct BlastHit {
