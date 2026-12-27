@@ -31,7 +31,7 @@ shots are aimed from the eyes and drawn from the weapon's muzzle (§9).
   hit volume of its own, so a hit counts as the torso [design]. The player's own shots
   and other rays (blasts, picks) pass it as before.
 - Damage goes through `Game::hit` on the player's Health; armour the player wears counts.
-- At 0 health the player dies: every control is held (`ScriptState::locks`), the screen
+- With less than 1 health left the player dies: every control is held (`ScriptState::locks`), the screen
   says "You are dead." The death camera (`engine/nvforever/src/death_cam.rs`, owner
   request 2026-10-16) [design, every constant]: the body drops as a ragdoll; in first
   person the view stays fixed to its head, in third person the camera keeps its place
