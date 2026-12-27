@@ -6987,9 +6987,9 @@ mod tests {
                 assert!(v.kill_end.is_none());
                 assert_eq!(shot(&mut v), Some(VolleyEvent::Shot { mark: k, round: 0 }), "alive: shot {k} is played");
             }
-            // An actor with no record has 1 Health; the third leaves it a fraction (#10011).
-            let r = script.rt.as_mut().unwrap().game.hit(TARGET, 0.75, fnv_game::combat::HitInfo::default());
-            assert!(r.died && r.health == 0.25, "{r:?}");
+            // An actor with no record has 100 Health; the third leaves it a fraction (#10011).
+            let r = script.rt.as_mut().unwrap().game.hit(TARGET, 99.25, fnv_game::combat::HitInfo::default());
+            assert!(r.died && r.health == 0.75, "{r:?}");
             drop_dead_marks(&mut v, &combat, Some(&script), &sim, None, &parts);
             if other_last {
                 assert!(v.kill_end.is_none(), "one is left to play");
