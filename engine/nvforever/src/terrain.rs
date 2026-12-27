@@ -2688,7 +2688,7 @@ enum MeshMaterialAny {
 use crate::decals::bc5_fixture;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
     use fnv_world::land::SPACING;
@@ -5113,7 +5113,7 @@ mod tests {
     }
 
     /// A 4x4 BC1 DDS header and one block (terrain_surface.rs tests' synthetic texture).
-    fn synthetic_dds() -> Vec<u8> {
+    pub(crate) fn synthetic_dds() -> Vec<u8> {
         let mut dds = vec![0u8; 136];
         dds[..4].copy_from_slice(b"DDS ");
         for (at, value) in [(4, 124u32), (8, 0x1007), (12, 4), (16, 4), (28, 1), (76, 32), (80, 4), (108, 0x1000)] { dds[at..at + 4].copy_from_slice(&value.to_le_bytes()); }

@@ -229,6 +229,9 @@ pub use nvf_platform::quality_probe::WorldRoot;
 #[derive(Component)]
 pub struct StagedRoot;
 
+/// The root of either place, the current one's or the staged one's.
+pub(crate) type EitherRoot = Or<(With<WorldRoot>, With<StagedRoot>)>;
+
 /// [design, #5771] What tells the staged place's entities from the current place's: the
 /// staged root while it holds anything, and the links up to it ([`in_staged_place`]).
 pub(crate) type StagedHold<'w, 's> = (Query<'w, 's, Entity, (With<StagedRoot>, With<Children>)>, Query<'w, 's, &'static ChildOf>);
