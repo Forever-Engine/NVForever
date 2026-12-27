@@ -753,7 +753,12 @@ fn find_coop_shared_triggers(g: &Game) -> BTreeSet<FormId> {
     let mut setup: BTreeSet<FormId> = facts
         .iter()
         .filter(|(s, f)| f.world_only && !f.guest_misses && !loud.contains(*s) && !f.packages.iter().any(talk) && f.sets_on.is_disjoint(&story.told))
-        .filter(|(_, f)| !f.refs.iter().any(|r| story.told_by_package(g, r) || data.script_of_base(*r).is_some_and(|s| loud.contains(&s))))
+        .filter(|(_, f)| !f.refs.iter().any(|r| {
+            story.told_by_package(g, r)
+                || data.script_of_base(*r).is_some_and(|s| loud.contains(&s))
+                // A spawned actor has no placed reference to inspect below.
+                || (data.actors.contains_key(r) && data.base_package_list(*r, *r).iter().any(|p| story.told_by_package(g, p)))
+        }))
         .map(|(s, _)| *s)
         .collect();
     // A script that sets a variable for one that fails the tests fails them itself, and so
