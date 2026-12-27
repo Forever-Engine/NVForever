@@ -14,6 +14,8 @@
 //!   first person too), and a first-person view comes back once the player stands. The held
 //!   controls put the player's own view in first person every frame, so the outside view is
 //!   told apart from it (`PlayerControl::knockdown_cam`).
+//!   A co-op duel's loser is followed instead, from the winner's side, through the fall and
+//!   the getting up, as a revived player is [design, #5983].
 //! - **Controls**: all held from the fall until the get-up clip is over
 //!   (`nvf_play::script::ScriptState::locks`).
 //! - **Lying**: the side the body lies on (the knocked-out NPCs' rule, `knockouts.rs`) is
@@ -90,7 +92,8 @@ impl PlayerKnockdown {
         self.revive_lying() || self.down.as_ref().is_some_and(|d| d.phase.lies())
     }
 
-    /// The body lies as a ragdoll: `player_body.rs` leaves it alone.
+    /// The ragdoll keeps the body until the get-up clip shows in full, including
+    /// under a duel's following camera (#5983).
     pub fn ragdolled(&self) -> bool {
         self.down.as_ref().is_some_and(|d| d.phase.lies() && d.body.is_some())
     }
@@ -106,7 +109,7 @@ impl PlayerKnockdown {
         self.down.as_ref().is_some_and(|d| d.outside || d.body.is_some())
     }
 
-    /// A co-op revive: the camera follows the body from outside while it lies and gets up
+    /// A co-op revive or duel: the camera follows the body from outside while it lies and gets up
     /// ([`follow`]), whatever the player's own view. The controls held while the player is
     /// down (`ScriptState::locks`) keep that view in first person, so `player_body.rs`
     /// asks this too: the body is seen from outside, never the first-person arms at its
@@ -117,7 +120,7 @@ impl PlayerKnockdown {
     }
 
     /// Whether the camera shows the player from outside this frame: the player's own view
-    /// (`PlayerControl::third_person_view`) or a revive's following camera
+    /// (`PlayerControl::third_person_view`) or a revive's or duel's following camera
     /// ([`Self::camera_outside`]).
     pub fn third_person_view(&self, control: &PlayerControl) -> bool {
         control.third_person_view() || self.camera_outside()
@@ -137,8 +140,8 @@ struct Down {
     real: f32,
     /// The camera as it was when the player fell: it stays there while the body lies.
     held: Option<Transform>,
-    /// A co-op revive: the camera follows the body from this side (game space, flat,
-    /// unit), and its last place.
+    /// A co-op revive or a duel's throw: the camera follows the body from this side (game
+    /// space, flat, unit), and its last place.
     chase: Option<(Vec2, Option<Transform>)>,
     /// The side the body was seen lying on.
     face_up: Option<bool>,
@@ -155,6 +158,13 @@ impl Down {
             control.pov = Pov::Third;
         }
     }
+}
+
+/// The side a duel's winner is on (game space, flat, unit): the knockdown's `shove` is the
+/// throw the duel noted (`coop_social::Social::thrown`), away from them.
+fn winner_side(thrown: Option<[f32; 3]>, shove: Option<[f32; 3]>) -> Option<Vec2> {
+    let [x, y, _] = thrown.filter(|v| Some(*v) == shove)?;
+    Vec2::new(-x, -y).try_normalize()
 }
 
 enum Phase {
@@ -306,8 +316,10 @@ fn watch(
     mut pushes: MessageWriter<nvf_play::combat::ActorPush>,
     actor_world: Option<Res<crate::actors::ActorWorld>>,
     idles: Option<Res<crate::idles::PlayerIdles>>,
+    mut social: Option<ResMut<nvf_play::coop_social::Social>>,
 ) {
     let me = FormId::PLAYER_REF;
+    let thrown = social.as_deref_mut().and_then(|s| s.thrown.take());
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let kd = &mut *kd;
     // Revived in co-op: down again at once, in the pose the body lies in (no shove), to
@@ -342,7 +354,7 @@ fn watch(
         // The player's own view, not a dialogue close-up's (`talk_camera`), which reads as
         // first person past its close point: a knockdown there gets up in the view the
         // player chose.
-        kd.outside_before = PlayerControl { talk_camera: 0.0, ..*control }.third_person_view();
+        kd.outside_before = control.own_third_person();
         return;
     };
     if rt.game.is_dead(me) || death.down() {
@@ -390,9 +402,14 @@ fn watch(
             let (c, p) = (space::to_game(held?.translation), space::to_game(pelvis));
             Some(Vec2::new(c[0] - p[0], c[1] - p[1]))
         };
-        let chase = reviving.then(from_camera).flatten().or(reviving.then_some(Vec2::NEG_Y)).filter(|_| body.is_some()).map(|back| (back.try_normalize().unwrap_or(Vec2::NEG_Y), None));
-        if chase.is_some() {
-            info!("player knockdown: a revive: the camera follows the body");
+        let side = if reviving { Some(from_camera().unwrap_or(Vec2::NEG_Y)) } else { winner_side(thrown, shove) };
+        let chase = side.filter(|_| body.is_some()).map(|back| (back.try_normalize().unwrap_or(Vec2::NEG_Y), None));
+        if let Some((back, _)) = chase {
+            if reviving {
+                info!("player knockdown: a revive: the camera follows the body");
+            } else {
+                info!("player knockdown: a duel's throw: the camera follows the body from the winner's side ({:.2}, {:.2})", back.x, back.y);
+            }
         }
         kd.down = Some(Down { was_first: was_first && body.is_some(), outside: !was_first, body, phase: Phase::Lying, real: 0.0, held, chase, face_up: None, revive: reviving });
         return;
@@ -473,11 +490,11 @@ const CHASE_RATE: f32 = 5.0;
 
 /// While the body lies, hold the camera where it was when the player fell, up to the frame the
 /// get-up clip is laid over it ([`lay_clip`], after this); while the player gets up leave it
-/// to the third-person camera; a co-op revive is followed throughout (see the module notes).
+/// to the third-person camera. A co-op revive and a duel's throw are followed throughout.
 pub(crate) fn follow(real: Res<Time<Real>>, mut kd: ResMut<PlayerKnockdown>, mut phys: ResMut<PhysState>, globals: Query<&GlobalTransform>, mut cams: Query<&mut Transform, With<PlayerCamera>>) {
     let Some(d) = kd.down.as_mut() else { return };
     let Ok(mut t) = cams.single_mut() else { return };
-    // A co-op revive is followed through the getting up too.
+    // Followed through the getting up too.
     if let Some((back, last)) = d.chase.as_mut() {
         // Between the pelvis and the head: on the ground while the body lies, the chest
         // once it stands.
@@ -610,6 +627,33 @@ mod tests {
         PlayerKnockdown { down: Some(Down { was_first: true, outside: false, body: None, phase, real: 0.0, held: None, chase, face_up: None, revive }), ..default() }
     }
 
+    /// Only the knockdown the duel noted is followed, from the winner's side.
+    #[test]
+    fn a_duels_throw_is_followed_from_the_winners_side() {
+        let v = Some([-226.0, 226.0, 180.0]);
+        assert_eq!(winner_side(None, v), None);
+        assert_eq!(winner_side(v, Some([0.0; 3])), None);
+        let back = winner_side(v, v).unwrap();
+        assert!((back - Vec2::new(1.0, -1.0).normalize()).length() < 1e-5);
+    }
+
+    /// The loser is seen from outside throughout, and lies until the get-up clip shows in
+    /// full instead of standing first.
+    #[test]
+    fn a_duels_loser_lies_until_the_getup_clip_shows_in_full() {
+        let back = Vec2::NEG_Y;
+        let held = PlayerControl { pov: Pov::First, ..default() };
+        let mut kd = down(Some((back, None)), Phase::Lying);
+        kd.down.as_mut().unwrap().revive = false;
+        assert!(kd.third_person_view(&held) && !kd.revive_lying());
+        kd.down.as_mut().unwrap().body = Some((Entity::PLACEHOLDER, player_rig()));
+        assert!(kd.lying() && kd.ragdolled());
+        kd.down.as_mut().unwrap().phase = Phase::Asked { idle: None, face_down: false, since: 0.0 };
+        assert!(kd.third_person_view(&held) && kd.lying() && kd.ragdolled());
+        kd.down.as_mut().unwrap().phase = Phase::Rising { idle: None, lay: None, aligned: false, shows: true, since: 0.0, seen: true };
+        assert!(kd.third_person_view(&held) && !kd.lying() && !kd.ragdolled());
+    }
+
     /// Revived from first person: the held controls keep the player's own view in first
     /// person (`ControlLocks::ALL` sets `Pov::First` every frame), yet the camera follows
     /// the body from outside while it lies and gets up, so the body is drawn as from
@@ -701,13 +745,8 @@ mod tests {
         assert!(getup_heading(pelvis, [pelvis[0], pelvis[1], 60.0], true).is_none());
     }
 
-    /// Fallen in first person with a ragdoll: seen from outside until up, whatever the held
-    /// controls do to the player's own view, and first person again after it.
-    #[test]
-    fn a_first_person_fall_is_seen_from_outside_and_ends_in_first_person() {
-        use nvf_play::control::ControlLocks;
-        let mut intent = nvf_play::player::MoveIntent::default();
-        let rig = ActorRig {
+    fn player_rig() -> ActorRig {
+        ActorRig {
             reference: FormId::PLAYER_REF.0,
             base: 0,
             body: 0,
@@ -715,7 +754,15 @@ mod tests {
             skel: std::sync::Arc::new(nvf_assets::actor::PreparedSkeleton::default()),
             nodes: vec![],
             base_scale: 1.0,
-        };
+        }
+    }
+
+    /// Fallen in first person with a ragdoll: seen from outside until up, whatever the held
+    /// controls do to the player's own view, and first person again after it.
+    #[test]
+    fn a_first_person_fall_is_seen_from_outside_and_ends_in_first_person() {
+        use nvf_play::control::{ApplyLocks, ControlLocks};
+        let mut intent = nvf_play::player::MoveIntent::default();
         let phases = [
             Phase::Lying,
             Phase::Asked { idle: None, face_down: false, since: 0.0 },
@@ -724,7 +771,7 @@ mod tests {
         for phase in phases {
             let lies = phase.lies();
             let mut kd = down(None, phase);
-            kd.down.as_mut().unwrap().body = Some((Entity::PLACEHOLDER, rig.clone()));
+            kd.down.as_mut().unwrap().body = Some((Entity::PLACEHOLDER, player_rig()));
             let mut control = PlayerControl { knockdown_cam: kd.seen_from_outside(), ..default() };
             ControlLocks::ALL.apply(&mut intent, &mut control);
             assert!(control.pov == Pov::First && control.third_person_view() && !kd.camera_outside());
@@ -737,7 +784,7 @@ mod tests {
 
     /// The real systems over a game without data (so without a body): the player's view while
     /// down, and the one they have in the frame they are up, the controls still held in it.
-    fn views(pov: Pov) -> (PlayerControl, PlayerControl) {
+    fn views(pov: Pov, scene_cam: bool) -> (PlayerControl, PlayerControl) {
         use fnv_game::unconscious::{Cause, KnockOut};
         use nvf_play::control::{enforce_locks, ControlLocks, LockStats};
         let me = FormId::PLAYER_REF;
@@ -753,7 +800,7 @@ mod tests {
             .init_resource::<PlayerBody>()
             .init_resource::<Ragdolls>()
             .init_resource::<crate::death_cam::DeathCam>()
-            .insert_resource(PlayerControl { pov, ..default() })
+            .insert_resource(PlayerControl { pov, scene_cam, ..default() })
             .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
             .insert_resource(ScriptState::over_plugins(&[]));
         app.update();
@@ -763,6 +810,7 @@ mod tests {
             script.rt.as_mut().unwrap().game.extra.entry(me).or_default().knocked_out = Some(knocked);
         };
         knock(&mut app, None);
+        app.world_mut().resource_mut::<PlayerControl>().scene_cam = false;
         *app.world_mut().resource_mut::<ControlLocks>() = ControlLocks::ALL;
         app.update();
         app.update();
@@ -777,11 +825,13 @@ mod tests {
 
     #[test]
     fn the_view_before_the_fall_comes_back_in_a_frame_that_still_holds_the_controls() {
-        let (lying, up) = views(Pov::Third);
+        let (lying, up) = views(Pov::Third, false);
         assert!(lying.pov == Pov::First && lying.knockdown_cam && lying.third_person_view(), "{lying:?}");
         assert!(up.pov == Pov::Third && !up.knockdown_cam, "{up:?}");
-        let (_, up) = views(Pov::First);
-        assert!(up.pov == Pov::First && !up.third_person_view(), "{up:?}");
+        for scene_cam in [false, true] {
+            let (_, up) = views(Pov::First, scene_cam);
+            assert!(up.pov == Pov::First && !up.third_person_view(), "{up:?}");
+        }
     }
 
     #[test]
