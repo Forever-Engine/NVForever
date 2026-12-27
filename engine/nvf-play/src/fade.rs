@@ -686,6 +686,7 @@ mod tests {
     /// what is drawn after the fade.
     #[test]
         fn an_animated_model_bound_while_it_fades_in_keeps_its_own_material_moving() {
+        use bevy::camera::visibility::ViewVisibility;
         use fnv_nif::anim::{Channel, Key, KeyKind, Keys, ValueTrack};
         use nvf_assets::anim_play::{Clip, MaterialTarget, MaterialTrack, Playing};
         use nvf_assets::material_anim::{animate_rig_materials, bind_rig_materials, MaterialSlot, RigMaterials};
@@ -700,7 +701,8 @@ mod tests {
             .add_plugins(FadePlugin)
             .add_systems(Update, (bind_rig_materials, animate_rig_materials).chain().after(step));
         let original = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(nvf_assets::nif_material::nif_material(StandardMaterial::default()));
-        let mesh = app.world_mut().spawn((RefVisual(ID), MeshMaterial3d(original.clone()), Visibility::Inherited)).id();
+        // The shape is drawn (the test has no visibility plugin to mark it).
+        let mesh = app.world_mut().spawn((RefVisual(ID), MeshMaterial3d(original.clone()), Visibility::Inherited, ViewVisibility::VISIBLE)).id();
         let worn = |app: &App| app.world().get::<MeshMaterial3d<NifMaterial>>(mesh).unwrap().0.clone();
         let look = |app: &App, h: &Handle<NifMaterial>| {
             let m = app.world().resource::<Assets<NifMaterial>>().get(h).unwrap();
