@@ -3698,6 +3698,11 @@ impl RowX {
 /// What is cut is only what is drawn: the search, the log and the hidden texts the aids read
 /// keep the full words [design: #2377].
 pub(crate) fn fit_text(width_of: impl Fn(&str) -> f32, text: &str, room: f32) -> String {
+    fit_measured_text(&width_of, text, room)
+}
+
+#[inline(never)]
+fn fit_measured_text(width_of: &dyn Fn(&str) -> f32, text: &str, room: f32) -> String {
     let room = room + 0.01;
     if width_of(text) <= room {
         return text.to_string();

@@ -751,7 +751,7 @@ pub fn spread_frame(anchor: Vec2) -> Option<Node> {
 pub fn in_spread_frame(p: &mut ChildSpawnerCommands, anchor: Vec2, content: impl FnOnce(&mut ChildSpawnerCommands)) {
     match spread_frame(anchor) {
         Some(frame) => {
-            p.spawn((frame, Pickable::IGNORE)).with_children(content);
+            passive_node(p, frame).with_children(content);
         }
         None => content(p),
     }
@@ -775,7 +775,7 @@ pub fn over_spread_view(node: Node, anchor: Vec2, across: bool) -> Node {
 pub fn in_menu_frame(p: &mut ChildSpawnerCommands, anchor: Vec2, content: impl FnOnce(&mut ChildSpawnerCommands)) {
     match menu_frame(anchor) {
         Some(frame) => {
-            p.spawn((frame, Pickable::IGNORE)).with_children(content);
+            passive_node(p, frame).with_children(content);
         }
         None => content(p),
     }
@@ -862,6 +862,23 @@ pub fn fit_centered_box(
 
 pub fn at(left: f32, top: f32, width: f32, height: f32) -> Node {
     Node { position_type: PositionType::Absolute, left: u(left), top: u(top), width: u(width), height: u(height), ..default() }
+}
+
+// Only bare decorative children use these bundles. Keep observers and
+// menu-specific markers on their original spawn paths.
+#[inline(never)]
+pub(crate) fn passive_node<'a>(p: &'a mut ChildSpawnerCommands, node: Node) -> bevy::ecs::system::EntityCommands<'a> {
+    p.spawn((node, Pickable::IGNORE))
+}
+
+#[inline(never)]
+pub(crate) fn passive_fill(p: &mut ChildSpawnerCommands, node: Node, fill: BackgroundColor) -> Entity {
+    p.spawn((node, fill, Pickable::IGNORE)).id()
+}
+
+#[inline(never)]
+pub(crate) fn passive_image(p: &mut ChildSpawnerCommands, node: Node, image: ImageNode) -> Entity {
+    p.spawn((node, image, Pickable::IGNORE)).id()
 }
 
 /// [design: fonts.md §3.2, #1221] A zero-size anchor at a text line's baseline. Its
@@ -1502,26 +1519,37 @@ fn set_bitmap_line(
     fallback_halo: bool,
 ) {
     if !needs_cjk_line(face, line) {
-        draw_marked(p, face, line, x, base, scale, color, mark, false);
+        draw_marked(p, face, line, x, base, scale, color, &mut repeat_ink(&mark), false);
         return;
     }
-    let advance: Vec<_> = line.glyphs.iter().map(|g| face.font.glyph_of(g.ch).advance()).collect();
+    let advance = line_advances(face, line);
     let unit_scale = unit_scale();
     let mut anchor = p.spawn(at(0.0, 0.0, 0.0, 0.0));
-    anchor.with_children(|p| draw_marked(p, face, line, x, base, scale, color, mark.clone(), fallback_halo));
+    anchor.with_children(|p| draw_marked(p, face, line, x, base, scale, color, &mut repeat_ink(&mark), fallback_halo));
     let face = face.clone();
     let line = line.clone();
     anchor.insert(CjkLine(Box::new(move |p| {
         let _units = units_at(unit_scale);
-        let mut line = line.clone();
-        let mut delta = 0.0;
-        for (glyph, &old_advance) in line.glyphs.iter_mut().zip(&advance) {
-            glyph.x += delta;
-            delta += face.font.glyph_of(glyph.ch).advance() - old_advance;
-        }
-        line.width += delta;
-        draw_marked(p, &face, &line, x, base, scale, color, mark.clone(), fallback_halo);
+        let line = reflow_line(&face, &line, &advance);
+        draw_marked(p, &face, &line, x, base, scale, color, &mut repeat_ink(&mark), fallback_halo);
     })));
+}
+
+#[inline(never)]
+fn line_advances(face: &Face, line: &Line) -> Vec<f32> {
+    line.glyphs.iter().map(|g| face.font.glyph_of(g.ch).advance()).collect()
+}
+
+#[inline(never)]
+fn reflow_line(face: &Face, line: &Line, advance: &[f32]) -> Line {
+    let mut line = line.clone();
+    let mut delta = 0.0;
+    for (glyph, &old_advance) in line.glyphs.iter_mut().zip(advance) {
+        glyph.x += delta;
+        delta += face.font.glyph_of(glyph.ch).advance() - old_advance;
+    }
+    line.width += delta;
+    line
 }
 
 pub(crate) fn needs_cjk_line(face: &Face, line: &Line) -> bool {
@@ -1537,7 +1565,68 @@ fn outline(face: &Face, placed: &fnv_font::Placed) -> Option<(crate::cjk_font::G
     crate::cjk_font::lookup(face.font.placed_outline(placed)?, face.font.size, face.font.bold_outlines())
 }
 
+type LineLayout = (bevy::text::LineHeight, TextLayout);
+type LineShadow = (TextGlow, bevy::ui::widget::TextShadow);
+
+// Only the final spawn depends on the caller's bundle. Keep the marker in
+// the initial bundle so observers see it on the original archetype.
+trait InkSpawner {
+    fn text(&mut self, p: &mut ChildSpawnerCommands, text: Text, font: TextFont, color: TextColor, layout: Option<LineLayout>, shadow: Option<LineShadow>);
+    fn bitmap(&mut self, p: &mut ChildSpawnerCommands, node: Node, image: ImageNode);
+    fn outline(&mut self, p: &mut ChildSpawnerCommands, node: Node) -> Entity;
+}
+
+fn repeat_ink<M: Bundle + Clone>(mark: &M) -> impl InkSpawner + '_ {
+    move || mark.clone()
+}
+
+impl<M: Bundle, F: FnMut() -> M> InkSpawner for F {
+    fn text(&mut self, p: &mut ChildSpawnerCommands, text: Text, font: TextFont, color: TextColor, layout: Option<LineLayout>, shadow: Option<LineShadow>) {
+        let mark = self();
+        match (layout, shadow) {
+            (Some(layout), Some(shadow)) => p.spawn((text, font, layout, color, shadow, mark)),
+            (Some(layout), None) => p.spawn((text, font, layout, color, mark)),
+            (None, _) => p.spawn((text, font, color, mark)),
+        };
+    }
+
+    fn bitmap(&mut self, p: &mut ChildSpawnerCommands, node: Node, image: ImageNode) {
+        p.spawn((node, image, LayoutConfig { use_rounding: false }, self()));
+    }
+
+    fn outline(&mut self, p: &mut ChildSpawnerCommands, node: Node) -> Entity {
+        p.spawn((node, LayoutConfig { use_rounding: false }, self())).id()
+    }
+}
+
+fn text_shadow(part: Vec2, alpha: f32) -> LineShadow {
+    (TextGlow(part), bevy::ui::widget::TextShadow { offset: Vec2::ZERO, color: Color::BLACK.with_alpha(alpha) })
+}
+
+#[inline(never)]
+fn spawn_glow(n: &mut ChildSpawnerCommands, text: &str, font: &TextFont, layout: LineLayout, em: f32, ink: f32) {
+    // The glow (module notes of `GLOW_RINGS`): each copy off one way, its shadow the
+    // other way; the outer ring first, under the inner.
+    for (r, alpha) in GLOW_RINGS.into_iter().rev() {
+        let d = r * std::f32::consts::FRAC_1_SQRT_2;
+        let dark = Color::BLACK.with_alpha(alpha * ink);
+        for at in [Vec2::new(-r, 0.0), Vec2::new(0.0, -r), Vec2::new(-d, -d), Vec2::new(d, -d)] {
+            n.spawn((
+                Node { position_type: PositionType::Absolute, left: u(at.x * em), top: u(at.y * em), ..default() },
+                Text::new(text.to_owned()),
+                font.clone(),
+                layout,
+                TextColor(dark),
+                text_shadow(-2.0 * at, alpha * ink),
+                Halo(alpha),
+                Pickable::IGNORE,
+            ));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn draw_marked(
     p: &mut ChildSpawnerCommands,
     face: &Face,
@@ -1546,13 +1635,13 @@ fn draw_marked(
     base: f32,
     scale: f32,
     color: Color,
-    mark: impl Bundle + Clone,
+    mark: &mut dyn InkSpawner,
     fallback_halo: bool,
 ) {
     // The layer is first among the line's children so neighbouring halos cannot
     // darken primary or fallback ink. It is removed together with the line.
     let halo_layer = |p: &mut ChildSpawnerCommands| {
-        fallback_halo.then(|| p.spawn((at(0.0, 0.0, 0.0, 0.0), Pickable::IGNORE)).id())
+        fallback_halo.then(|| passive_node(p, at(0.0, 0.0, 0.0, 0.0)).id())
     };
     if face.image.is_some() && face.vector.is_none() {
         // [observed: #1221] Snap the shared baseline once, keeping each glyph's
@@ -1560,7 +1649,7 @@ fn draw_marked(
         p.spawn(line_anchor(base)).with_children(|p| {
             let halo = halo_layer(p);
             for placed in &line.glyphs {
-                set_bitmap_glyph(p, face, placed, x + placed.x * scale, 0.0, scale, color, mark.clone(), halo);
+                set_bitmap_glyph(p, face, placed, x + placed.x * scale, 0.0, scale, color, mark, halo);
             }
         });
         return;
@@ -1574,7 +1663,7 @@ fn draw_marked(
     let halo = halo_layer(p);
     let mut run = Line::default();
     let mut start = 0.0;
-    let flush = |p: &mut ChildSpawnerCommands, run: &mut Line, start: f32| {
+    let flush = |p: &mut ChildSpawnerCommands, run: &mut Line, start: f32, mark: &mut dyn InkSpawner| {
         if !run.glyphs.is_empty() {
             set_bevy_line(
                 p,
@@ -1583,7 +1672,7 @@ fn draw_marked(
                 x + start,
                 base,
                 color,
-                mark.clone(),
+                mark,
             );
             run.glyphs.clear();
         }
@@ -1593,9 +1682,9 @@ fn draw_marked(
     for &placed in &line.glyphs {
         let mut native = placed;
         if let Some((key, glyph)) = outline(face, &placed) {
-            flush(p, &mut run, start);
+            flush(p, &mut run, start, mark);
             let place = face.font.outline_place(placed.ch, glyph.metrics);
-            set_cjk_glyph(p, key, glyph, place, x + shift + placed.x, base, 1.0, color, mark.clone(), halo);
+            set_cjk_glyph(p, key, glyph, place, x + shift + placed.x, base, 1.0, color, mark, halo);
             continue;
         }
         if face.font.needs_cjk_fallback(placed.ch) {
@@ -1607,9 +1696,10 @@ fn draw_marked(
         native.x -= start;
         run.glyphs.push(native);
     }
-    flush(p, &mut run, start);
+    flush(p, &mut run, start, mark);
 }
 
+#[inline(never)]
 fn set_bevy_line(
     p: &mut ChildSpawnerCommands,
     face: &Face,
@@ -1617,7 +1707,7 @@ fn set_bevy_line(
     x: f32,
     base: f32,
     color: Color,
-    mark: impl Bundle,
+    mark: &mut dyn InkSpawner,
 ) {
     if let Some(v) = &face.vector {
         let text = if v.caps { text.to_uppercase() } else { text };
@@ -1626,38 +1716,20 @@ fn set_bevy_line(
         // measured it (`crate::vector_font`), in one line.
         let font = TextFont { font_size: font_units(v.em), weight: bevy::text::FontWeight(v.weight), font_features: crate::vector_font::features(), ..TextFont::default().with_font(v.font.clone()) };
         let layout = (bevy::text::LineHeight::RelativeToFont(1.0), TextLayout::new(Justify::Left, LineBreak::NoWrap));
-        let shadow = |part: Vec2, alpha: f32| (TextGlow(part), bevy::ui::widget::TextShadow { offset: Vec2::ZERO, color: Color::BLACK.with_alpha(alpha) });
         let ink = color.alpha();
         p.spawn((Node { position_type: PositionType::Absolute, left: u(x + v.shift), top: u(base - v.base), ..default() }, Pickable::IGNORE, GlowInk(ink))).with_children(|n| {
             // Dark words (black on a lit bar) have no dark glow round them.
             if dark_ink(color) {
-                n.spawn((Text::new(text), font, layout, TextColor(color), mark));
+                mark.text(n, Text::new(text), font, TextColor(color), Some(layout), None);
                 return;
             }
-            // The glow (module notes of `GLOW_RINGS`): each copy off one way, its shadow the
-            // other way; the outer ring first, under the inner.
-            for (r, alpha) in GLOW_RINGS.into_iter().rev() {
-                let d = r * std::f32::consts::FRAC_1_SQRT_2;
-                let dark = Color::BLACK.with_alpha(alpha * ink);
-                for at in [Vec2::new(-r, 0.0), Vec2::new(0.0, -r), Vec2::new(-d, -d), Vec2::new(d, -d)] {
-                    n.spawn((
-                        Node { position_type: PositionType::Absolute, left: u(at.x * v.em), top: u(at.y * v.em), ..default() },
-                        Text::new(text.clone()),
-                        font.clone(),
-                        layout,
-                        TextColor(dark),
-                        shadow(-2.0 * at, alpha * ink),
-                        Halo(alpha),
-                        Pickable::IGNORE,
-                    ));
-                }
-            }
-            n.spawn((Text::new(text), font, layout, TextColor(color), shadow(DROP, DROP_ALPHA * ink), mark));
+            spawn_glow(n, &text, &font, layout, v.em, ink);
+            mark.text(n, Text::new(text), font, TextColor(color), Some(layout), Some(text_shadow(DROP, DROP_ALPHA * ink)));
         });
     } else {
         let size = face.font.size * 0.75;
         p.spawn(Node { position_type: PositionType::Absolute, left: u(x), top: u(base - size), ..default() }).with_children(|n| {
-            n.spawn((Text::new(text), TextFont { font_size: font_units(size), ..default() }, TextColor(color), mark));
+            mark.text(n, Text::new(text), TextFont { font_size: font_units(size), ..default() }, TextColor(color), None, None);
         });
     }
 }
@@ -1683,10 +1755,12 @@ pub fn set_glyph(
     color: Color,
     mark: impl Bundle,
 ) {
-    set_bitmap_glyph(p, face, placed, x, base, scale, color, mark, None);
+    let mut mark = Some(mark);
+    set_bitmap_glyph(p, face, placed, x, base, scale, color, &mut || mark.take().expect("one glyph"), None);
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn set_bitmap_glyph(
     p: &mut ChildSpawnerCommands,
     face: &Face,
@@ -1695,7 +1769,7 @@ fn set_bitmap_glyph(
     base: f32,
     scale: f32,
     color: Color,
-    mark: impl Bundle,
+    mark: &mut dyn InkSpawner,
     halo: Option<Entity>,
 ) {
     if let Some((key, glyph)) = outline(face, placed) {
@@ -1716,7 +1790,7 @@ fn set_bitmap_glyph(
         glyph.uv[2] * size.x,
         glyph.uv[3] * size.y,
     );
-    p.spawn((
+    mark.bitmap(p,
         at(
             x + glyph.before * scale,
             base - glyph.ascent * scale,
@@ -1729,14 +1803,11 @@ fn set_bitmap_glyph(
             image_mode: NodeImageMode::Stretch,
             ..ImageNode::new(image.clone())
         },
-        LayoutConfig {
-            use_rounding: false,
-        },
-        mark,
-    ));
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn set_cjk_glyph(
     p: &mut ChildSpawnerCommands,
     key: crate::cjk_font::GlyphKey,
@@ -1746,7 +1817,7 @@ fn set_cjk_glyph(
     base: f32,
     scale: f32,
     color: Color,
-    mark: impl Bundle,
+    mark: &mut dyn InkSpawner,
     halo: Option<Entity>,
 ) {
     if !g.drawn() {
@@ -1762,15 +1833,7 @@ fn set_cjk_glyph(
         let pad = crate::cjk_font::halo_padding() * scale;
         (parent, at(left - pad, top - pad, width + 2.0 * pad, height + 2.0 * pad))
     });
-    let entity = p
-        .spawn((
-            at(left, top, width, height),
-            LayoutConfig {
-                use_rounding: false,
-            },
-            mark,
-        ))
-        .id();
+    let entity = mark.outline(p, at(left, top, width, height));
     p.commands().queue(move |world: &mut World| {
         if let Some(image) = crate::cjk_font::image_node(world, key, &raster, color) {
             let Ok(mut ink) = world.get_entity_mut(entity) else { return };

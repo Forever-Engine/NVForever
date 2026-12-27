@@ -471,7 +471,7 @@ fn outline(p: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32, h: f32, t: f32,
 /// a scope the units are the menus' (`crate::interface::menu_scale`), and the picture and
 /// its node came out at that size where the two differ (Android).
 fn vector(p: &mut ChildSpawnerCommands, d: crate::vector_menu::Drawing, x: f32, y: f32, color: Color) {
-    let node = p.spawn((at(x, y, d.size.x, d.size.y), Pickable::IGNORE)).id();
+    let node = crate::interface::passive_node(p, at(x, y, d.size.x, d.size.y)).id();
     let scale = crate::interface::unit_scale();
     p.commands().queue(move |world: &mut World| {
         let made = world.try_resource_scope(|world, mut images: Mut<Assets<Image>>| {

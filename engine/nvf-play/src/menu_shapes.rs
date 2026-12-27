@@ -148,16 +148,16 @@ impl Shapes {
 pub fn shape(p: &mut ChildSpawnerCommands, shapes: Option<&Shapes>, kind: Kind, dir: Dir, centre: Vec2, size: Vec2, color: Color) {
     let Some((sharp, glow)) = shapes.and_then(|s| s.get(kind, dir)) else {
         let c = centre - size / 2.0;
-        p.spawn((at(c.x, c.y, size.x, size.y), BackgroundColor(color.with_alpha(color.alpha() * 0.5)), Pickable::IGNORE));
+        crate::interface::passive_fill(p, at(c.x, c.y, size.x, size.y), BackgroundColor(color.with_alpha(color.alpha() * 0.5)));
         return;
     };
     // The picture is twice the shape's box (the glow round it).
     let canvas = |c: Vec2| at(c.x - size.x, c.y - size.y, 2.0 * size.x, 2.0 * size.y);
     let ink = color.alpha();
     let image = |h: &Handle<Image>, tint: Color| ImageNode { color: tint, image_mode: NodeImageMode::Stretch, ..ImageNode::new(h.clone()) };
-    p.spawn((canvas(centre), image(glow, Color::BLACK.with_alpha(ink)), Pickable::IGNORE));
-    p.spawn((canvas(centre + DROP * ENTRY_EM), image(sharp, Color::BLACK.with_alpha(DROP_ALPHA * ink)), Pickable::IGNORE));
-    p.spawn((canvas(centre), image(sharp, color), Pickable::IGNORE));
+    crate::interface::passive_image(p, canvas(centre), image(glow, Color::BLACK.with_alpha(ink)));
+    crate::interface::passive_image(p, canvas(centre + DROP * ENTRY_EM), image(sharp, Color::BLACK.with_alpha(DROP_ALPHA * ink)));
+    crate::interface::passive_image(p, canvas(centre), image(sharp, color));
 }
 
 /// A node at `x`, `y` in its parent, `w` × `h`.

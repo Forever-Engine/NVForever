@@ -165,7 +165,7 @@ fn spawn(commands:&mut Commands,key:&Key,art:&classic::LoadedArt,face:&Face) {
     commands.spawn((ClassicRoot,PaletteRoot,Pickable::IGNORE,GlobalZIndex(2400),UiTargetCamera(key.camera),root_node))
         .with_children(|root| {
             for rect in layout.wells {
-                root.spawn((Pickable::IGNORE,node(rect,scale),BackgroundColor(crate::terminal::screen::screen_color())));
+                crate::interface::passive_fill(root, node(rect,scale), BackgroundColor(crate::terminal::screen::screen_color()));
             }
             // Real supplied housing is opaque, independent of the legacy frame slider.
             art.spawn(root,layout,scale,1.0);
@@ -175,7 +175,7 @@ fn spawn(commands:&mut Commands,key:&Key,art:&classic::LoadedArt,face:&Face) {
                 let text=caps.to_string();
                 // Glyphs follow the counter opening's height; the layout widened the
                 // opening for this value, so nothing is shrunk or truncated.
-                root.spawn((Pickable::IGNORE,node(layout.caps,scale))).with_children(|p| {
+                crate::interface::passive_node(root, node(layout.caps,scale)).with_children(|p| {
                     let units = 960.0 / surface.size.y;
                     let face = native::scaled_face(face, layout.caps_size * units / face.font.size);
                     let line = &face.font.lines(&text, None)[0];
@@ -200,7 +200,7 @@ fn speech(root:&mut ChildSpawnerCommands,key:&Key,face:&Face) {
     let mut n=node(rect,scale);n.overflow=Overflow::scroll_y();n.flex_direction=FlexDirection::Column;
     root.spawn((Viewport,ScrollPosition::default(),n)).with_children(|p| {
         let content=Node {width:percent(100.0),min_height:px(48.0/scale),flex_shrink:0.0,flex_direction:FlexDirection::Column,..default()};
-        let mut child=p.spawn((Pickable::IGNORE,content));
+        let mut child=crate::interface::passive_node(p, content);
         if key.speaking {child.insert((Button,native_skip(key.list.clone())));}
         child.with_children(|p| {
             if !key.view.speaker.trim().is_empty() {
@@ -217,7 +217,7 @@ fn responses(root:&mut ChildSpawnerCommands,key:&Key,face:&Face) {
     let rect=key.surface.layout.responses;let scale=key.surface.ui_scale;
     let factor=TouchDialogue::theme_text_factor(appearance::Theme::ClassicGlass);
     let mut n=node(rect,scale);n.overflow=Overflow::clip();n.flex_direction=FlexDirection::Column;
-    root.spawn((Pickable::IGNORE,n)).with_children(|p| {
+    crate::interface::passive_node(root, n).with_children(|p| {
         if key.view.choices.is_empty() {
             if !key.speaking {return;}
             p.spawn((Button,native_skip(key.list.clone()),Node {width:percent(100.0),min_height:px(48.0/scale),

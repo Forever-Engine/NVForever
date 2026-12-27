@@ -379,7 +379,7 @@ pub(crate) fn box_lines(f: &mut ChildSpawnerCommands, colour: Color) {
         edge(zero, zero, auto, auto, t, full),
         edge(auto, zero, zero, auto, t, full),
     ] {
-        f.spawn((node, BackgroundColor(colour), Pickable::IGNORE));
+        crate::interface::passive_fill(f, node, BackgroundColor(colour));
     }
 }
 
@@ -397,7 +397,7 @@ fn outline(b: &mut ChildSpawnerCommands, l: &Layout, bright: Color, images: &mut
         d = d.hline(x, x + len, 0.0);
     }
     d = d.vline(0.0, 0.0, CORNER).vline_left(l.width, 0.0, CORNER).vline(0.0, h - CORNER, h).vline_left(l.width, h - CORNER, h).fill(0.0, 0.0, l.width, h);
-    b.spawn((frame, Pickable::IGNORE)).with_children(|f| {
+    crate::interface::passive_node(b, frame).with_children(|f| {
         crate::vector_menu::spawn(f, &d, 0.0, 0.0, bright, images);
     });
 }
@@ -497,8 +497,8 @@ fn spawn_box(
             }
             if let Some(bar) = l.bar {
                 // The track faint, the handle bright, as the frame's fill and line.
-                b.spawn((at(bar.x - THICK / 2.0, bar.top, THICK, bar.height), BackgroundColor(amber(128.0)), Pickable::IGNORE));
-                b.spawn((at(bar.x - BAR_HANDLE / 2.0, bar.handle_top, BAR_HANDLE, bar.handle_height), BackgroundColor(bright), Pickable::IGNORE));
+                crate::interface::passive_fill(b, at(bar.x - THICK / 2.0, bar.top, THICK, bar.height), BackgroundColor(amber(128.0)));
+                crate::interface::passive_fill(b, at(bar.x - BAR_HANDLE / 2.0, bar.handle_top, BAR_HANDLE, bar.handle_height), BackgroundColor(bright));
             }
             let (frame_x, frame_w) = l.frame;
             for row in &l.buttons {

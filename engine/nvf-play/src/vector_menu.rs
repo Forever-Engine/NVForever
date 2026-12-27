@@ -330,10 +330,10 @@ pub fn spawn_shaded(p: &mut ChildSpawnerCommands, d: &Drawing, x: f32, y: f32, c
     let node = picture_node(d, x, y);
     if !d.fills.is_empty() {
         let back = backing_picture(d, images);
-        p.spawn((node.clone(), ImageNode { color: shade, ..backing_node(back) }, Pickable::IGNORE));
+        crate::interface::passive_image(p, node.clone(), ImageNode { color: shade, ..backing_node(back) });
     }
     let image = picture(d, images);
-    p.spawn((node, ImageNode { color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image) }, Pickable::IGNORE)).id()
+    crate::interface::passive_image(p, node, ImageNode { color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image) })
 }
 
 /// `d`'s backing alone ([`Drawing::fill`]) at `x, y`, on the pixels `d`'s lines take: for a
@@ -341,7 +341,7 @@ pub fn spawn_shaded(p: &mut ChildSpawnerCommands, d: &Drawing, x: f32, y: f32, c
 /// [`Drawing::without_fills`]).
 pub fn spawn_backing(p: &mut ChildSpawnerCommands, d: &Drawing, x: f32, y: f32, images: &mut Assets<Image>) -> Entity {
     let back = backing_picture(d, images);
-    p.spawn((picture_node(d, x, y), backing_node(back), Pickable::IGNORE)).id()
+    crate::interface::passive_image(p, picture_node(d, x, y), backing_node(back))
 }
 
 /// The node `d`'s pictures stand in with its top left at `x, y`: the glow's reach larger on
@@ -371,7 +371,7 @@ fn backing_node(image: Handle<Image>) -> ImageNode {
 /// A box's backing: plain black at the Box Background row's darkness, sharp-edged, over the
 /// box only.
 pub fn backing(p: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32, h: f32) -> Entity {
-    p.spawn((at(x, y, w, h), BackgroundColor(box_shade()), Pickable::IGNORE)).id()
+    crate::interface::passive_fill(p, at(x, y, w, h), BackgroundColor(box_shade()))
 }
 
 /// A scroll bar `w` wide and `h` high: a triangle pointing up at its top and down at its

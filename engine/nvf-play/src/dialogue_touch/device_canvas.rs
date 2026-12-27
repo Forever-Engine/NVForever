@@ -111,9 +111,9 @@ pub(super) fn label_on(parent: &mut ChildSpawnerCommands, text: &str, source: &F
     let lines = face.font.lines(text,Some(width.max(size)*units));
     let line_height = line_height(&face);
     let baseline = crate::interface::line_base(&face);
-    parent.spawn((Pickable::IGNORE,Node {width:percent(100.0),
+    crate::interface::passive_node(parent, Node {width:percent(100.0),
         height:px(line_height * lines.len().max(1) as f32 / units / ui_scale),
-        flex_shrink:0.0,..default()})).with_children(|p| {
+        flex_shrink:0.0,..default()}).with_children(|p| {
         let _units = crate::interface::original_units();
         for (index,line) in lines.iter().enumerate() {
             crate::interface::set_line(p,&face,line,0.0,baseline+line_height*index as f32,color);
