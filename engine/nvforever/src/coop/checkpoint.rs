@@ -618,7 +618,7 @@ pub(super) fn guest_checkout(
         *over_since = None;
         return;
     }
-    let in_hosts_game = agreed == Some(true) && solo.as_deref().is_some_and(|s| s.0.is_some()) && !coop.host_lost;
+    let in_hosts_game = solo.as_deref().is_some_and(|s| s.0.is_some()) && !coop.host_lost;
     let host_at = coop.host_place.filter(|_| in_hosts_game).map(|(Place::Interior(at) | Place::Exterior(at), _)| FormId(at));
     let run = &coop.story.host_run;
     let over = host_at.and_then(|at| rt.game.coop_strip_over(at, run.all_heard(), |quest| run.heard(quest)));
