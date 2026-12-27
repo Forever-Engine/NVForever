@@ -193,7 +193,8 @@ impl Ai {
 
     /// The other places somebody may be looking at: the surroundings of co-op guests away
     /// from the host, and the far side of a seamless door loaded ahead. A locked door there
-    /// keeps its lock against an actor, as one in the loaded area does ([`Ai::door_unseen`]).
+    /// keeps its lock against an actor, as one in the loaded area does ([`Ai::door_unseen`]),
+    /// and nobody is put at its first package's place from or to there ([`Ai::start_at_place`]).
     pub fn set_also_loaded(&mut self, areas: Vec<LoadedArea>) {
         self.also_loaded = areas;
     }
@@ -211,6 +212,12 @@ impl Ai {
     pub(crate) fn door_unseen(&self, game: &Game, door: FormId) -> bool {
         let Some(loaded) = self.loaded.as_ref() else { return false };
         in_place_at(game, door).is_some_and(|(space, pos)| !std::iter::once(loaded).chain(&self.also_loaded).any(|l| l.holds(space, pos)))
+    }
+
+    /// Every place somebody may be looking at: the loaded area, then those of
+    /// [`Ai::set_also_loaded`]. `None` while nothing was said to be loaded.
+    pub(crate) fn watched(&self) -> Option<Vec<LoadedArea>> {
+        self.loaded.as_ref().map(|l| std::iter::once(l).chain(&self.also_loaded).cloned().collect())
     }
 
     /// The loaded area last given by [`Ai::set_loaded`].
