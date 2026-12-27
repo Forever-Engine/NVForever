@@ -83,7 +83,7 @@ pub enum MenuThen {
     /// The script showed a message box: the guest picks one of its `buttons`; `hidden` are the
     /// ones whose conditions failed for the guest; `vars` are the numbers `ShowMessage` gave
     /// for the text's `%` codes, which the guest's game formats as the host's did (#8621: a
-    /// trap's "(Repair %.0f or higher required)" showed its raw code). At most [`VARS_MAX`].
+    /// trap's refusal, whose text takes the skill needed, showed its raw code). At most [`VARS_MAX`].
     Shown { message: FormId, buttons: u8, hidden: Vec<u8>, vars: Vec<f64> },
     /// Nothing more to pick.
     Done,

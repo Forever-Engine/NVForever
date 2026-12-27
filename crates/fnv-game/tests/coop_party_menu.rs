@@ -83,7 +83,7 @@ fn plugin_bytes() -> Vec<u8> {
     );
     // A box with no choices (OK only), shown after button 2, its text taking a number as a
     // trap's refusal does (#8621).
-    let done = record(b"MESG", 0, DONE_MSG, &[sub(b"EDID", z("TestRadioDoneMsg")), sub(b"DESC", z("(Repair %.0f or higher required)")), sub(b"DNAM", u32s(&[1]))]);
+    let done = record(b"MESG", 0, DONE_MSG, &[sub(b"EDID", z("TestRadioDoneMsg")), sub(b"DESC", z("Needs %.0f of something.")), sub(b"DNAM", u32s(&[1]))]);
     let misc = record(b"MISC", 0, SCRAP, &[sub(b"EDID", z("TestScrap"))]);
     // The player's base: the player's inventory (`World::inventory`).
     let npc = record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]);
@@ -236,7 +236,7 @@ fn the_guests_game_asks_the_host_shows_its_box_and_sends_the_button() {
         EventKind::MessageShown { message, text, .. } if *message == FormId(DONE_MSG) => text.clone(),
         _ => None,
     });
-    assert_eq!(text.as_deref(), Some("(Repair 28 or higher required)"), "formatted with the host's number (#8621)");
+    assert_eq!(text.as_deref(), Some("Needs 28 of something."), "formatted with the host's number (#8621)");
     assert_eq!(count(&mut g, SCRAP), 1, "the scrap the host's script gave the guest");
     assert_eq!(g.boxes, vec![FormId(DONE_MSG)], "the box with only OK is on the guest's screen");
     g.press_button(0).unwrap();

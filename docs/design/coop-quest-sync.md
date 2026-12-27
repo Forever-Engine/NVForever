@@ -246,7 +246,8 @@ Off, everything above and the guest's limits are as they were.
    that negotiated optional feature `8621` (`engine/nvf-coop/features/party-box-vars.wire`),
    in a box of its own kind (`MENU_SHOWN_VARS = 3`); the guest's game formats the message's
    text with them. Another guest gets the box as revision 1 sends it and shows the text's raw
-   `%` codes, e.g. a trap's "(Repair %.0f or higher required)", as before #8621 [design].
+   `%` codes, e.g. in a trap's refusal, whose text takes the skill needed as a number, as before
+   #8621 [design].
 2. **Items are the guest's.** For one request the host's game seats the guest's items in the
    player's place: a condition on the player's items is asked of what that guest carries, a script's
    RemoveItem and AddItem change the guest's items, and the change goes back to the guest in the
