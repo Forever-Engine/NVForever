@@ -382,6 +382,25 @@ fn a_later_reset_retires_the_killing_stage_result() {
 }
 
 #[test]
+fn resetting_after_revive_releases_the_old_stage_entry() {
+    let mut f = fixture_with_result(SOURCE, "if SynthNear == 1\nplayer.KillActor\nendif\n");
+    f.data.quests.get_mut(&QUEST).unwrap().flags |= fnv_game::quest::ALLOW_REPEATED_STAGES;
+    let mut g = game(&f, true);
+    g.world.set_global(NEAR, 1.0).unwrap();
+    assert!(g.set_stage(QUEST, 10));
+    assert!(g.is_dead(FormId::PLAYER_REF));
+    g.resurrect_coop_player();
+    g.run_source("ResetQuest SynthFuseQuest", Default::default()).unwrap();
+    // The first request is safe. Only the repeat would consult a stale hold.
+    g.world.set_global(NEAR, 0.0).unwrap();
+    assert!(g.set_stage(QUEST, 10));
+    assert!(!g.is_dead(FormId::PLAYER_REF));
+    g.world.set_global(NEAR, 1.0).unwrap();
+    assert!(g.set_stage(QUEST, 10));
+    assert!(g.is_dead(FormId::PLAYER_REF));
+}
+
+#[test]
 fn a_reset_inside_the_killing_stage_is_undone_on_revive() {
     let mut f = fixture_with_result(SOURCE, "player.KillActor\nStopQuest SynthFuseQuest\nResetQuest SynthFuseQuest\n");
     f.data.quests.get_mut(&QUEST).unwrap().flags = fnv_game::quest::ALLOW_REPEATED_STAGES;
@@ -434,7 +453,7 @@ fn a_finished_effect_stays_gone_after_revive() {
     g.effects.push(fnv_game::game::ActiveEffect {
         id, target: FormId(0x902), source: FormId(0x903), effect: FormId(0x904), index: 0,
         magnitude: 1, duration: 1.0, elapsed: 1.0, permanent: false, caster: None,
-        script: Some(SCRIPT), change: None, usage: 0.0, worn: None, inactive: false, aid_state: Default::default(),
+        script: Some(SCRIPT), change: None, usage: 0.0, worn: None, inactive: false, scripted: false, aid_state: Default::default(),
     });
     g.finish_effect(id, true);
     assert!(g.is_dead(FormId::PLAYER_REF));
@@ -516,6 +535,9 @@ fn a_respawn_does_the_same_and_it_is_given_back_once() {
     // Nothing is kept for a second return.
     assert!(!g.restore_scripted_death());
     assert!(g.scripted_death.is_none());
+    assert_eq!(g.take_resurrections().len(), 1);
+    g.resurrect_coop_player();
+    assert!(g.take_resurrections().is_empty(), "a duplicate revive cannot raise a live player");
 }
 
 #[test]
@@ -691,6 +713,20 @@ fn reviving_a_second_death_keeps_the_first_scripts_hold() {
     assert!(!g.is_dead(FormId::PLAYER_REF));
 }
 
+#[test]
+fn a_fresh_instance_on_the_same_key_does_not_inherit_the_hold() {
+    let f = fixture();
+    let mut g = game(&f, true);
+    play_to_the_blast(&mut g);
+    revive(&mut g);
+    let key = InstKey::Quest { quest: QUEST };
+    g.instances.remove(&key);
+    g.world.set_global(NEAR, 0.0).unwrap();
+    let ctx = RunCtx { quest: Some(QUEST), ..Default::default() };
+    assert!(g.run_event(key, SCRIPT, event::GAME_MODE, None, ctx));
+    assert!(!g.scripted_holds.contains_key(&key));
+}
+
 /// Play until the script has killed the player.
 fn play_until_dead(g: &mut Game<'_>) {
     g.world.set_global(NEAR, 1.0).unwrap();
@@ -856,6 +892,26 @@ fn a_revive_during_the_scripts_wait_undoes_its_work_and_drops_the_rest() {
 }
 
 #[test]
+fn revive_undoes_only_the_killing_runs_first_objective_touch() {
+    let f = fixture_of(WAITING);
+    for later in [false, true] {
+        let mut g = game(&f, true);
+        let previous = g.other.last_current_objective;
+        play_until_dead(&mut g);
+        assert_eq!(g.other.last_current_objective, 1);
+        if later {
+            // A first touch counts even when it leaves both flags false.
+            assert!(g.set_objective(QUEST, 2, Some(false), None));
+        }
+        g.resurrect_coop_player();
+        assert_eq!(g.other.last_current_objective, if later { 2 } else { previous });
+        let state = g.quest_state(QUEST);
+        assert!(!state.objectives.contains_key(&1));
+        assert_eq!(state.objectives.contains_key(&2), later);
+    }
+}
+
+#[test]
 fn resetting_a_waiting_killer_drops_its_continuation() {
     let f = fixture_of(WAITING);
     let mut g = game(&f, true);
@@ -972,4 +1028,54 @@ Begin OnActivate\nset done to 1\nEnd\n",
     play(&mut g, 1.5);
     revive(&mut g);
     assert_eq!(var(&g, 3), 1.0);
+}
+
+#[test]
+fn an_item_hold_blocks_menu_ticks_but_allows_activation() {
+    let f = fixture_of(
+        "scn SynthFuseScript\nint left\nBegin MenuMode\nset left to 3\nplayer.KillActor\nset left to 0\nEnd\n\
+Begin OnActivate\nset left to 7\nEnd\n",
+    );
+    let mut g = game(&f, true);
+    let key = InstKey::Item { holder: FormId::PLAYER_REF, item: FormId(0x902) };
+    let ctx = RunCtx { self_ref: Some(FormId::PLAYER_REF), ..Default::default() };
+    assert!(g.run_event(key, SCRIPT, event::MENU_MODE, None, ctx));
+    assert!(g.is_dead(FormId::PLAYER_REF));
+    g.resurrect_coop_player();
+    assert_eq!(g.var(key, 1), Value::Num(3.0));
+    assert!(!g.run_event(key, SCRIPT, event::MENU_MODE, None, ctx));
+    assert!(g.run_event(key, SCRIPT, event::ON_ACTIVATE, None, ctx));
+    assert_eq!(g.var(key, 1), Value::Num(7.0));
+    assert!(!g.is_dead(FormId::PLAYER_REF));
+}
+
+#[test]
+fn loading_while_down_cannot_restore_the_previous_games_kill() {
+    let f = fixture();
+    let mut g = game(&f, true);
+    play_to_the_blast(&mut g);
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut loaded = fnv_extender::restore(&f.data, world, GameConfig::default(), &g.snapshot()).unwrap();
+    loaded.set_coop_game(true);
+    assert!(loaded.scripted_death.is_none());
+    loaded.resurrect_coop_player();
+    assert!(!loaded.quest_state(QUEST).running);
+    assert_eq!(left(&loaded), 0.0);
+    assert!(loaded.scripted_holds.is_empty());
+}
+
+#[test]
+fn a_later_quest_delay_wins_over_the_killing_runs_change() {
+    let f = fixture_with_result(SOURCE, "player.KillActor\nSetQuestDelay SynthFuseQuest 4\n");
+    for later in [None, Some(7.0)] {
+        let mut g = game(&f, true);
+        g.quest(QUEST).delay = Some(2.0);
+        assert!(g.set_stage(QUEST, 10));
+        assert_eq!(g.quest_state(QUEST).delay, Some(4.0));
+        if let Some(delay) = later {
+            g.quest(QUEST).delay = Some(delay);
+        }
+        g.resurrect_coop_player();
+        assert_eq!(g.quest_state(QUEST).delay, later.or(Some(2.0)));
+    }
 }

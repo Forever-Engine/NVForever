@@ -152,6 +152,8 @@ pub struct ScriptedDeath {
     result: Option<crate::data::UnitId>,
     /// The instance's current ScriptWait belongs to the killing run.
     waits: bool,
+    /// GetCurrentObjective before this run first touched one of its own objectives.
+    previous_objective: Option<i32>,
 }
 
 impl ScriptedDeath {
@@ -212,7 +214,7 @@ fn settle_quest(before: &mut QuestState, after: &QuestState, now: &QuestState) {
     stages_done.retain(|s| now.stages_done.contains(s) || !after.stages_done.contains(s));
     for i in after.objectives.keys().chain(now.objectives.keys()) {
         let (a, n) = (after.objectives.get(i).copied().unwrap_or_default(), now.objectives.get(i).copied().unwrap_or_default());
-        if a != n {
+        if a != n || (!after.objectives.contains_key(i) && now.objectives.contains_key(i)) {
             let o = objectives.entry(*i).or_default();
             settle_one(&mut o.displayed, a.displayed, n.displayed);
             settle_one(&mut o.completed, a.completed, n.completed);
@@ -275,7 +277,10 @@ impl Game<'_> {
 
     /// Bring the local player back through the co-op revive or respawn path.
     pub fn resurrect_coop_player(&mut self) {
-        if self.coop_game && self.is_dead(FormId::PLAYER_REF) {
+        if !self.is_dead(FormId::PLAYER_REF) {
+            return;
+        }
+        if self.coop_game {
             self.restore_scripted_death();
         }
         self.resurrect(FormId::PLAYER_REF, false);
@@ -483,7 +488,7 @@ impl Game<'_> {
         }
         let result = ctx.quest.and_then(|_| self.data.unit_by_key.get(ctx.unit.as_ref()).copied())
             .filter(|&u| matches!(self.data.unit(u).unit.owner, fnv_script::UnitOwner::QuestStage { .. }));
-        Some(ScriptedDeath { quest, instance, after: None, owner: self.script_runs, result, waits: false })
+        Some(ScriptedDeath { quest, instance, after: None, owner: self.script_runs, result, waits: false, previous_objective: None })
     }
 
     /// A run that can kill the player begins: a script's statements, all blocks of an event,
@@ -520,6 +525,7 @@ impl Game<'_> {
     pub(crate) fn scripted_quest_reset(&mut self, q: FormId) {
         let key = InstKey::Quest { quest: q };
         self.scripted_holds.remove(&key);
+        self.scripted_stage_holds.retain(|&unit, _| self.data.unit(unit).unit.owner.form() != q.0);
         if let Some(d) = self.scripted_death.as_ref().filter(|d| {
             let stage = d.result.is_some() && d.quest.as_ref().is_some_and(|(id, _)| *id == q);
             d.after.is_some() && (d.owns(key) || stage)
@@ -581,6 +587,18 @@ impl Game<'_> {
         }
     }
 
+    /// The current objective is shared across quests. A later first touch,
+    /// even of the same index in another quest, supersedes our change.
+    pub(crate) fn scripted_objective_touched(&mut self, q: FormId) {
+        if let Some(d) = self.scripted_death.as_mut() {
+            if d.after.is_none() && d.quest.as_ref().is_some_and(|(id, _)| *id == q) {
+                d.previous_objective.get_or_insert(self.other.last_current_objective);
+            } else {
+                d.previous_objective = None;
+            }
+        }
+    }
+
     /// [design] A later stage owns its outcome even if the killing run
     /// already set the same bit. Its stage number survives the revive too.
     pub(crate) fn scripted_stage_outcome(&mut self, q: FormId, failed: bool) {
@@ -602,6 +620,9 @@ impl Game<'_> {
         kept.settle(&was, &vars);
         if let Some((q, state)) = kept.quest {
             *self.quest(q) = state;
+            if let Some(index) = kept.previous_objective {
+                self.other.last_current_objective = index;
+            }
             let key = InstKey::Quest { quest: q };
             if !was.running && self.quest_state(q).running && kept.instance.as_ref().is_none_or(|(k, _)| *k != key) {
                 // Running again, its clock starts now (as `Game::start_quest` does).
@@ -638,8 +659,8 @@ impl Game<'_> {
             if kept.waits {
                 self.jip.waits.remove(&k);
             }
-            self.scripted_holds.retain(|_, until| self.time < *until);
-            self.scripted_holds.insert(k, self.time + SCRIPTED_DEATH_HOLD);
+            self.scripted_holds.retain(|_, (_, until)| now < *until);
+            self.scripted_holds.insert(k, (before.script, now + SCRIPTED_DEATH_HOLD));
         }
         true
     }
@@ -647,13 +668,17 @@ impl Game<'_> {
     /// Whether `key`'s block for `event` is held: the per-frame blocks of the script that
     /// killed the player, for [`SCRIPTED_DEATH_HOLD`] seconds after the player was brought
     /// back (module notes, "A script's own death"). Forgets the hold once it is over.
-    pub(crate) fn scripted_death_holds(&mut self, key: InstKey, event: u16) -> bool {
-        let Some(&until) = self.scripted_holds.get(&key) else { return false };
+    pub(crate) fn scripted_death_holds(&mut self, key: InstKey, script: FormId, event: u16) -> bool {
+        let Some(&(held, until)) = self.scripted_holds.get(&key) else { return false };
+        if self.instances.get(&key).is_none_or(|i| i.script != held) {
+            self.scripted_holds.remove(&key);
+            return false;
+        }
         if self.time >= until {
             tracing::info!("resurrect: the script that killed the player ({}) runs again", key.label());
             self.scripted_holds.remove(&key);
             return false;
         }
-        per_frame(event)
+        held.is_none_or(|s| s == script) && per_frame(event)
     }
 }

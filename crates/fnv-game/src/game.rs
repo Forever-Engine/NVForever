@@ -3140,8 +3140,8 @@ pub struct Game<'a> {
     pub scripted_death: Option<crate::resurrect::ScriptedDeath>,
     /// Script runs going on, one inside the other (`Game::script_run_begins`).
     pub(crate) script_runs: u32,
-    /// Per-instance deadlines for the holds after a co-op revive or respawn. Not saved.
-    pub scripted_holds: BTreeMap<InstKey, f64>,
+    /// Script and deadline for each instance held after a co-op revive or respawn. Not saved.
+    pub scripted_holds: BTreeMap<InstKey, (Option<FormId>, f64)>,
     /// Repeatable stage entries have a result unit but no persistent instance.
     pub(crate) scripted_stage_holds: BTreeMap<UnitId, f64>,
     /// A co-op game in which another player is still in play: a menu or conversation of this
@@ -5768,6 +5768,7 @@ impl<'a> Game<'a> {
         let (d1, c1) = (o.displayed, o.completed);
         if first_touch {
             // the objective first touched most recently [hypothesis: #9930]
+            self.scripted_objective_touched(q);
             self.other.last_current_objective = index;
         }
         if displayed.is_some() && d0 != d1 {
@@ -7933,7 +7934,7 @@ impl<'a> Game<'a> {
             return false;
         }
         // The script that killed the player, just after the player came back (`crate::resurrect`).
-        if self.scripted_death_holds(key, event) {
+        if self.scripted_death_holds(key, script, event) {
             return false;
         }
         self.script_run_begins();
