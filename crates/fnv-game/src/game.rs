@@ -7977,11 +7977,12 @@ impl<'a> Game<'a> {
         // walked in must not do it to the host's player.
         let trigger_event = matches!(event, crate::game::event::ON_TRIGGER_ENTER | crate::game::event::ON_TRIGGER);
         let perk_trigger = trigger_event && self.coop_perk_trigger(r);
-        let shared_trigger = (trigger_event || event == crate::game::event::ON_TRIGGER_LEAVE) && self.coop_shared_trigger(r);
+        let volume_event = trigger_event || event == crate::game::event::ON_TRIGGER_LEAVE;
+        let shared_trigger = volume_event && self.coop_shared_trigger(r);
         let for_guest = perk_trigger || shared_trigger;
         let mut acting = None;
         // In Party mode a guest's hit or kill counts as the player's on any world actor.
-        if (self.coop_encounter(r) && !trigger_event) || for_guest || self.party_hit_counts(event) {
+        if (self.coop_encounter(r) && !volume_event) || for_guest || self.party_hit_counts(event) {
             if let Some(Value::Ref(a)) = subject {
                 if self.is_coop_actor(FormId(a)) {
                     if for_guest {

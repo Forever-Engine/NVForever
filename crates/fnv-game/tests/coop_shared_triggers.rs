@@ -61,6 +61,7 @@ const TELLS_READ: u32 = 23;
 const SHOWS_BOX: u32 = 24;
 const SHOWS_BUTTONS: u32 = 25;
 const SHOWS_COUNT: u32 = 26;
+const PERK_AMBUSH: u32 = 27;
 const BOX: u32 = 0x332;
 const BUTTONS: u32 = 0x333;
 const COUNTS: u32 = 0x334;
@@ -78,7 +79,7 @@ const R_CHAIN: u32 = 0x3E7;
 const B_MARKER: u32 = 0x3E8;
 
 /// Each trigger's editor ID stem and source. `iRuns` counts its runs, `iOuts` its leaves.
-const TRIGGERS: [(&str, &str); 27] = [
+const TRIGGERS: [(&str, &str); 28] = [
     ("Setup", "begin OnTriggerEnter player\nset iRuns to iRuns + 1\nTestSpawnRef.Enable\nShowMessage TestMessage\nend\nbegin OnTriggerLeave player\nset iOuts to iOuts + 1\nend\n"),
     ("Story", "begin OnTriggerEnter player\nset iRuns to iRuns + 1\nTestSpawnRef.Enable\nSetStage TestQuest 10\nend\n"),
     ("MovesPlayer", "begin OnTriggerEnter player\nset iRuns to iRuns + 1\nplayer.MoveTo TestSpawnRef\nend\n"),
@@ -106,6 +107,7 @@ const TRIGGERS: [(&str, &str); 27] = [
     ("ShowsBox", "begin OnTriggerEnter player\nShowMessage TestBox\nDisable\nend\n"),
     ("ShowsButtons", "begin OnTriggerEnter player\nShowMessage TestButtons\nDisable\nend\n"),
     ("ShowsCount", "begin OnTriggerEnter player\nShowMessage TestCounts iRuns\nDisable\nend\n"),
+    ("PerkAmbush", "begin OnTriggerEnter player\nif player.HasPerk TestTrait\nTestSpawnRef.Enable\nTestWalkerRef.Enable\nendif\nend\nbegin OnTriggerLeave player\nset iOuts to iOuts + 1\nend\n"),
 ];
 
 /// A script compiled from its source at load (it declares a string variable, which makes
@@ -256,6 +258,20 @@ fn player_cell(g: &Game) -> Option<FormId> {
 }
 
 #[test]
+fn a_perk_ambush_does_not_turn_a_guest_exit_into_the_hosts() {
+    let f = fixture();
+    let (mut g, guest) = host_game(&f);
+    let t = FormId(R + PERK_AMBUSH);
+    assert!(g.coop_encounter(t) && g.coop_perk_trigger(t));
+    assert!(g.trigger_admits(t, guest, false) && !g.coop_shared_trigger(t));
+    steps(&mut g, PERK_AMBUSH, event::ON_TRIGGER_ENTER, guest);
+    steps(&mut g, PERK_AMBUSH, event::ON_TRIGGER_LEAVE, guest);
+    assert_eq!(count(&g, PERK_AMBUSH, "iOuts"), 0.0);
+    steps(&mut g, PERK_AMBUSH, event::ON_TRIGGER_LEAVE, FormId::PLAYER_REF);
+    assert_eq!(count(&g, PERK_AMBUSH, "iOuts"), 1.0);
+}
+
+#[test]
 fn the_triggers_any_player_sets_off_are_picked_by_what_their_scripts_do() {
     let f = fixture();
     let (g, guest) = host_game(&f);
@@ -311,6 +327,26 @@ fn editing_a_link_rechecks_the_target_of_a_guest_trigger() {
         g.trigger_links_changed();
         assert!(g.trigger_admits(t, guest, false));
     }
+}
+
+#[test]
+fn repeating_a_link_keeps_the_trigger_cache_until_a_target_changes() {
+    let f = fixture();
+    let (mut g, guest) = host_game(&f);
+    let t = FormId(R + LINKED);
+    let set = |g: &mut Game, target: &str| {
+        let query = format!("Begin Function {{}}\nTestSetupRef.SetLinkedReference {target}\nEnd\n");
+        g.run_query(&query, fnv_game::game::RunCtx::default()).unwrap();
+    };
+    set(&mut g, "TestSpawnRef");
+    assert_eq!(g.linked_ref(FormId(R + SETUP)), Some(FormId(R_SPAWN)));
+    assert!(g.trigger_admits(t, guest, false));
+    // A separate link changed behind the cache's back makes a rebuild observable.
+    g.jip2.links.insert(t, FormId(R_STORY_PERSON));
+    set(&mut g, "TestSpawnRef");
+    assert!(g.trigger_admits(t, guest, false));
+    set(&mut g, "TestChainRef");
+    assert!(!g.trigger_admits(t, guest, false));
 }
 
 /// #6200: the guest comes first. What the trigger brings in is there, once, and the message
