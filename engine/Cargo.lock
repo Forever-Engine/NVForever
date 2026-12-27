@@ -5903,6 +5903,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-coop-voice"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-collide",
+ "fnv-phys",
+ "fnv-util",
+ "nvf-play",
+ "opus-rs",
+ "proptest",
+ "rodio",
+]
+
+[[package]]
 name = "nvf-dlss-files"
 version = "0.10.1"
 dependencies = [
@@ -5973,7 +5987,6 @@ dependencies = [
  "nvf-build",
  "nvf-coop",
  "nvf-settings-layout",
- "opus-rs",
  "png",
  "proptest",
  "rand_chacha",
@@ -6128,6 +6141,7 @@ dependencies = [
  "nvf-assets",
  "nvf-build",
  "nvf-coop",
+ "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
  "nvf-rtgi",
