@@ -397,12 +397,6 @@ fn glow_mask_supported(is_glow_map: bool, probe: TextureProbe) -> bool {
     !(is_glow_map && matches!(probe, TextureProbe::Unsupported))
 }
 
-/// Whether an effect shape (`unlit`) is not drawn because the texture it names is missing,
-/// so it casts no light either (#9218, `nif_spawn::blank_when_missing`).
-fn effect_undrawn(unlit: bool, named: bool, probe: TextureProbe) -> bool {
-    unlit && named && matches!(probe, TextureProbe::Missing)
-}
-
 fn texture_probe(bytes: &[u8]) -> TextureProbe {
     // A PNG stored under a .dds name is converted first, as main's texture_look does (#6272).
     let Ok(bytes) = fnv_dds::normalize_dds(bytes) else { return TextureProbe::Missing };
@@ -581,12 +575,10 @@ fn read_glow(data: &GameData, path: &str) -> Option<ModelGlow> {
         let is_glow_map = glow_map.is_some();
         let raw = glow_map.or(props.textures.first().map(String::as_str));
         let probe = raw.filter(|r| !r.is_empty()).map_or(TextureProbe::Missing, |r| {
-            // An effect shape's: the file the renderer draws (its PC form or `1stperson` twin),
-            // so that it is missing here only when it is missing there.
-            let p = if traits.unlit { crate::texture::resolved_path(r, |p| data.vfs.exists(p)) } else { fnv_vfs::texture_path(r) };
+            let p = fnv_vfs::texture_path(r);
             *textures.entry(p.clone()).or_insert_with(|| data.read(&p).map_or(TextureProbe::Missing, |b| texture_probe(&b)))
         });
-        if !glow_mask_supported(is_glow_map, probe) || effect_undrawn(traits.unlit, raw.is_some_and(|r| !r.is_empty()), probe) {
+        if !glow_mask_supported(is_glow_map, probe) {
             continue;
         }
         let look = match probe {
@@ -915,16 +907,6 @@ mod tests {
         assert!(!glow_mask_supported(true, TextureProbe::Unsupported));
         assert!(glow_mask_supported(false, TextureProbe::Unsupported));
         assert!(glow_mask_supported(true, TextureProbe::Missing));
-    }
-
-    /// #9218: an effect shape that is not drawn for want of its texture casts no light; one
-    /// that names none does, and so does a lit shape whose glow map is missing.
-    #[test]
-    fn an_undrawn_effect_casts_no_light() {
-        assert!(effect_undrawn(true, true, TextureProbe::Missing));
-        assert!(!effect_undrawn(true, false, TextureProbe::Missing));
-        assert!(!effect_undrawn(false, true, TextureProbe::Missing));
-        assert!(!effect_undrawn(true, true, TextureProbe::Unsupported));
     }
 
     /// Model glow intensity preserves brightness hierarchy from dim porch cards to hot neon.
