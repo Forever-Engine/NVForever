@@ -355,9 +355,13 @@ def _probe_windows_known_folders(child_env: dict[str, str]) -> dict[str, str]:
     return out
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def verify_isolated_known_folders(profile_dir: Path, child_env: dict[str, str]) -> dict[str, Path]:
     """Verify Windows Known Folders stay strictly inside `profile_dir` (fail closed)."""
-    if os.name != "nt":
+    if not _is_windows():
         return {}
     raw = _probe_windows_known_folders(child_env)
     prof = profile_dir.resolve()

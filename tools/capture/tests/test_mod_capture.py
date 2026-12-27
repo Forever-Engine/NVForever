@@ -268,7 +268,7 @@ class ModCaptureTests(unittest.TestCase):
                 "LocalAppData": str((iso_prof / "AppData" / "Local").resolve()),
             }
             child_env, _, _ = mod_capture.build_isolated_child_env(iso_prof)
-            with mock.patch.object(mod_capture.os, "name", "nt"), mock.patch.object(
+            with mock.patch.object(mod_capture, "_is_windows", return_value=True), mock.patch.object(
                 mod_capture, "_probe_windows_known_folders", return_value=redirected_kf
             ):
                 with self.assertRaises(RuntimeError) as ctx:
@@ -294,7 +294,7 @@ class ModCaptureTests(unittest.TestCase):
 
             # Probe failure itself must also fail closed (never silently pass).
             failed_proc = mock.MagicMock(returncode=1, stdout="", stderr="SHGetKnownFolderPath(Documents) failed")
-            with mock.patch.object(mod_capture.os, "name", "nt"), mock.patch.object(
+            with mock.patch.object(mod_capture, "_is_windows", return_value=True), mock.patch.object(
                 mod_capture.subprocess, "run", return_value=failed_proc
             ):
                 with self.assertRaises(RuntimeError) as ctx2:
