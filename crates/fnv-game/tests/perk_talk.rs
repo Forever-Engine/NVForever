@@ -63,6 +63,7 @@ const T_OWN: u32 = 0x933;
 const T_AS: u32 = 0x934;
 const L_AS_BENNY: u32 = 0x935;
 const L_AS_OWN: u32 = 0x936;
+const L_AS_NPC: u32 = 0x937;
 const G_BEGIN: u32 = 0x940;
 const G_END: u32 = 0x941;
 const T_DAD: u32 = 0x950;
@@ -258,10 +259,12 @@ fn plugin_bytes() -> Vec<u8> {
         record_talking_through(G_END),
     );
     let own_lines = topic_line(L_SAY_OWN, "Feedback, static and a long electric hum.", vec![ctda(EQ, 1.0, GET_IS_ID, SPEAKER)]);
-    // A topic whose lines tell who says them by GetIsID: Benny's first, then the loudspeaker's (#10224).
+    // A topic whose lines tell who says them by GetIsID: Benny's first, then the loudspeaker's
+    // and another NPC's (#10224).
     let as_lines = [
         topic_line(L_AS_BENNY, "The lamps are lit upstairs.", vec![ctda(EQ, 1.0, GET_IS_ID, BENNY)]),
         topic_line(L_AS_OWN, "A tone, then nothing.", vec![ctda(EQ, 1.0, GET_IS_ID, SPEAKER)]),
+        topic_line(L_AS_NPC, "Somebody moved my ladder.", vec![ctda(EQ, 1.0, GET_IS_ID, NPC)]),
     ]
     .concat();
     let glob = |id: u32, edid: &str| record(b"GLOB", 0, id, &[sub(b"EDID", z(edid)), sub(b"FNAM", vec![b'f']), sub(b"FLTV", (-1f32).to_le_bytes().to_vec())]);
@@ -1082,7 +1085,7 @@ fn the_runner_stays_in_a_trigger_for_frames() {
     assert!(steps[0].get("error").is_none() && steps[2]["error"].as_str().is_some_and(|e| e.contains("inside")), "{steps:?}");
 }
 
-/// #10224: Say's Actor argument has the caller speak as another actor: the line's
+/// #10224: Say's Actor argument has a talking activator speak as another actor: the line's
 /// conditions are tested on the actor base it names, and the line lasts as long as that
 /// actor's voice file, while the caller stays the speaker, where it is heard and where
 /// SayToDone runs. Without the argument, with the caller's own base, or with an actor that
@@ -1135,4 +1138,41 @@ fn say_speaks_as_the_actor_its_argument_names() {
         let (_, s) = said(&args);
         assert_eq!((s.info, s.speaks_as), (FormId(L_AS_OWN), None), "{args:?}");
     }
+}
+
+/// #10224: a plain activator speaks as the actor Say names, as a talking one does; it has no
+/// line of its own, so with nobody named it says nothing.
+#[test]
+fn a_plain_activator_says_the_named_actors_line() {
+    let form = |id: u32| ArgValue::Value(Value::Ref(id));
+    let trigger = FormId(TRIGGER_REF);
+    let f = fixture();
+    let mut g = game(&f);
+    call(&mut g, trigger, 0x1033, &[form(T_AS)]);
+    assert!(g.speech.is_empty(), "nobody named");
+    call(&mut g, trigger, 0x1033, &[form(T_AS), ArgValue::Value(Value::Num(1.0)), form(BENNY)]);
+    no_errors(&g);
+    let s = g.speech.last().expect("Benny's line is said");
+    assert_eq!((s.info, s.speaks_as, s.speaker, s.place()), (FormId(L_AS_BENNY), Some(FormId(BENNY)), trigger, trigger));
+}
+
+/// #10224: an actor's Say ignores the argument: its own line, in its own voice, whoever is
+/// named; and one with no line of the topic says nothing for the name.
+#[test]
+fn an_actors_say_ignores_the_actor_named() {
+    let form = |id: u32| ArgValue::Value(Value::Ref(id));
+    let one = ArgValue::Value(Value::Num(1.0));
+    let npc = FormId(VICTIM_REF);
+    let f = fixture();
+    for args in [vec![form(T_AS)], vec![form(T_AS), one.clone(), form(BENNY)], vec![form(T_AS), one.clone(), form(BENNY_REF)]] {
+        let mut g = game(&f);
+        call(&mut g, npc, 0x1033, &args);
+        no_errors(&g);
+        let s = g.speech.last().cloned().expect("its own line is said");
+        assert_eq!((s.info, s.speaks_as, s.speaker), (FormId(L_AS_NPC), None, npc), "{args:?}");
+        assert_eq!(g.speech_bases(&s).0, Some(FormId(NPC)));
+    }
+    let mut g = game(&f);
+    call(&mut g, FormId(CHRIS_REF), 0x1033, &[form(T_AS), one, form(BENNY)]);
+    assert!(g.speech.is_empty(), "no line of its own");
 }

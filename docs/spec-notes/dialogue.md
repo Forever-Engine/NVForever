@@ -712,15 +712,25 @@ A speaker **can say** a line when:
     script functions do this: combat barks, package and patrol topics keep the check,
     so an actor with no Hit line does not say Mobius's. Calls whose speaker is the
     script's own reference (no reference before the dot) were not surveyed;
-  - **Say's Actor argument** names an actor base the caller speaks as: this check, the
-    conditions on the speaker (GetIsID, faction, voice type) and the voice are that base's,
-    while the sound, the result scripts and the SayToDone blocks stay the caller's
-    (`Game::say_by_script_as`, `Speech::speaks_as`) [hypothesis, #10224: Tale of Two
-    Wastelands' hallucination scripts, SCPT 0A0107AF and 0A0107B0 to 0A0107B3, have an
-    activator say lines naming DLC04MisterBurke, one of which (INFO 0A01072C) tests GetIsID
-    on him, observed; observer check 10224-say-as-another-actor]. The caller's own base, as
-    Old World Blues' calls pass, changes nothing; an actor with no line of the topic leaves
-    the call as it is without the argument [design].
+  - **Say's Actor argument** (`Game::say_by_script_as`, `Speech::speaks_as`, #10224) names an
+    actor base, and what it does depends on the caller:
+    - *An NPC or a creature:* nothing. It says its own line for as long as that lasts,
+      whoever is named [observed: capture p123b_say_as_another_actor_10224 and its second
+      round, two people with a line each].
+    - *A talking activator:* the named actor's line is said, and its result script runs at
+      once; with nobody named nothing is said and no script runs [observed: capture
+      p134_say_from_a_talking_activator_10224, 2 of 2 each, with Tale of Two Wastelands: the
+      speaker DLC04TheBrainHoloREF, a line that only the named NPC has].
+    - *A plain activator:* the same as a talking one [hypothesis, capture p135 under way:
+      Tale of Two Wastelands' hallucination scripts, SCPT 0A0107AF and 0A0107B0 to 0A0107B3,
+      have one say lines naming DLC04MisterBurke, one of which (INFO 0A01072C) tests GetIsID
+      on him, observed; the scene itself was not heard, its quest probably not running;
+      observer check 10224-say-as-another-actor].
+
+    For an activator this check, the conditions on the speaker (GetIsID, faction, voice type)
+    and the voice are the named base's, while the sound, the result scripts and the
+    SayToDone blocks stay the caller's [hypothesis]. A named actor with no line of the topic
+    leaves the call as it is without the argument [design].
 - the line's quest is running **and the quest's own conditions pass**
   [owner statement 2026-10-10: "every actor has the line as long as the quest is active
   and the conditions are met on both the topic and the quest itself"; not yet captured;

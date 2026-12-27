@@ -322,9 +322,9 @@ pub fn say_to(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
 /// wherever the player is (`Speech::force_subtitles`, `Speech::two_d`, read by
 /// `nvf_play::voice` and `script_hud`) [hypothesis: what the names mean; the
 /// base game's calls pass ForceSubtitles 1 and nothing after it,
-/// docs/design/script-function-params.md §3]. Actor names an actor base the caller speaks
-/// as: its lines, in its voice, heard at the caller ([`Game::say_by_script_as`])
-/// [hypothesis, #10224]. isVoice is not read: no page says what it does and no shipped
+/// docs/design/script-function-params.md §3]. Actor names an actor base an activator
+/// speaks as: its lines, in its voice, heard at the caller; for an actor it changes nothing
+/// ([`Game::say_by_script_as`], #10224, with the evidence). isVoice is not read: no page says what it does and no shipped
 /// script passes it.
 pub fn say(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let speaker = ctx.subject()?;
