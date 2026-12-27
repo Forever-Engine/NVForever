@@ -861,7 +861,7 @@ pub(super) fn replicate(
         }
         // The link is gone with pickups still waiting for the host: nothing will answer
         // them, the units go back in the inventory before the state is dropped.
-        if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty() || !coop.repl.drop_copies.is_empty()) {
+        if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty() || !coop.repl.host_items.is_empty()) {
             leave_drops(s, &mut coop.repl);
             for id in coop.repl.freed.drain(..) {
                 if let Some(p) = phys.as_deref_mut() {
@@ -870,7 +870,7 @@ pub(super) fn replicate(
                 changed.write(nvf_play::RefChanged::new(id));
             }
         }
-        if coop.repl.held.is_empty() && coop.repl.drop_copies.is_empty() && (!coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || coop.repl.drop_floor != 0 || coop.repl.held_for_solo) {
+        if coop.repl.held.is_empty() && coop.repl.host_items.is_empty() && (!coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || coop.repl.drop_floor != 0 || coop.repl.held_for_solo) {
             coop.repl = Repl::default();
         }
         if let Some(p) = phys.as_deref_mut().filter(|p| !p.follow_only.is_empty()) {
@@ -2397,13 +2397,17 @@ fn took_here_first(sim: &nvf_play::sim::SimState, c: &repl::Change) -> bool {
     matches!(c.value, Value::Enabled { deleted: true, .. }) && sim.world.peek(FormId(c.reference)).is_some_and(|s| s.deleted())
 }
 
-/// Return unanswered pickups and remove mapped copies even if leaving
-/// keeps this world open because the autosave failed.
+/// Return unanswered pickups and remove every copy of a host drop, even if
+/// this world stays open (a lost connection, a failed autosave). A copy left
+/// behind would look like this player's own item on the next join, and the
+/// host's drop would come a second time.
 fn leave_drops(sim: &mut nvf_play::sim::SimState, r: &mut Repl) -> i32 {
     let returned = r.held.drain().map(|(_, held)| settle_pickup(sim, held, true)).sum();
-    for id in std::mem::take(&mut r.drop_copies).into_values() {
+    for id in r.host_items.clone() {
         retire_host_drop(sim, r, id);
     }
+    r.host_items.clear();
+    r.drop_copies.clear();
     returned
 }
 
@@ -4705,6 +4709,42 @@ mod tests {
         assert!(coop.repl.drop_copies.is_empty() && guest.world.peek(copy).is_none());
         assert_eq!(guest.world.peek(saved).unwrap().count, 2);
         assert_eq!(gun_groups(&guest), [(damaged(0.5), 1)]);
+    }
+
+    #[test]
+    fn a_lost_connection_leaves_no_host_drop_behind_for_the_next_join() {
+        let mut guest = gun_world();
+        // This player's own gun lies there too, and one host drop has its number.
+        let saved = guest.world.place(FormId(GUN), None, [8.0; 3], [0.0; 3], 1).unwrap();
+        guest.world.number_created_from(GUEST_CREATED);
+        let plain = FormId(saved.0 + 1);
+        let item = Value::Item { base: GUN, count: 2, cell: 0, pos: [3.0; 3], rot: [0.0; 3], data: ItemData::default() };
+        let live = Value::Enabled { enabled: true, deleted: false };
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(drop_link());
+        for id in [plain, saved] {
+            hear_drop(&mut coop, &mut guest, id, &[item.clone(), live.clone()]);
+        }
+        let guns = |w: &fnv_sim::World| {
+            w.created().filter(|(k, s)| w.present(*k) && s.base == FormId(GUN)).map(|(k, _)| k).collect::<Vec<_>>()
+        };
+        assert_eq!(guns(&guest.world).len(), 3);
+
+        coop.link = None;
+        let mut app = App::new();
+        app.init_resource::<Time>().add_message::<nvf_play::RefRepose>().add_message::<nvf_play::RefChanged>();
+        app.insert_resource(coop).insert_resource(guest).add_systems(Update, replicate);
+        app.update();
+        let mut guest = app.world_mut().remove_resource::<nvf_play::sim::SimState>().unwrap();
+        let mut coop = app.world_mut().remove_resource::<Coop>().unwrap();
+        assert_eq!(guns(&guest.world), [saved], "only this player's own gun stays");
+        assert!(coop.repl.host_items.is_empty() && coop.repl.drop_copies.is_empty() && coop.repl.slow.is_empty());
+
+        coop.link = Some(drop_link());
+        hear_drop(&mut coop, &mut guest, plain, &[item, live]);
+        assert_eq!(guns(&guest.world).len(), 2, "the host's drop is there once");
+        assert_eq!(guest.world.peek(plain).unwrap().count, 2);
+        assert!(!coop.repl.item_conflicts.contains(&plain.0));
     }
 
     #[test]

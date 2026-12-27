@@ -110,7 +110,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     no pickup, pending send or copy needs it. A live saved item keeps its
     number even if the drop has the same base. The guest uses its sent copy
     or makes a fresh local copy and uses the host's number on the wire.
-    On disconnect the guest removes mapped copies by their local numbers.
+    On disconnect the guest removes every copy of a host drop, mapped or not.
     This protection covers drops only. A host-made mine or activator can
     still change a saved item at the same number. After a load the host
     can reuse a drop number in either range. A replacement retires the
