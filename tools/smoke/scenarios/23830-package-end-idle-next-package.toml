@@ -21,6 +21,7 @@ order = [[
 ]]
 expect = [
   { gap = ["test aid calls RemoveScriptPackage on 0xFF000000", "0xFF000000 (FF000000) may walk again"], range = [0.8, 3], label = "it stands for the rest of the idle" },
+  { gap = ["idle: 0xFF000000 plays LooseWaveHello", "0xFF000000 (FF000000) may walk again"], range = [3.25, 3.6], label = "3.37 s in all, the clip and both fades (#10179); 3.35 to 3.42 s in the original" },
   { gap = ["0xFF000001 (FF000001) does not play its package", "0xFF000001 (FF000001) may walk again"], range = [0, 0.5], label = "the second one walks at once" },
 ]
 forbid = [
