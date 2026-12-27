@@ -1474,6 +1474,11 @@ fn nif_fragment(
     // the view-angle falloff out): the PREPASS_COVERAGE drop below must agree with the
     // samples the prepass wrote.
     @if(PREPASS_COVERAGE) let prepass_alpha = pbr_input.material.base_color.a;
+    // A blended particle system that tests alpha as well: its whole alpha counts twice
+    // (NifSurface::emissive_rule.y below 0; particles.md §2, #10052).
+    @if(!PREPASS_PIPELINE) if surface.emissive_rule.y < 0.0 {
+        pbr_input.material.base_color.a *= pbr_input.material.base_color.a;
+    }
     pbr_input.material.base_color.a *= falloff;
     if pbr_input.material.base_color.a < surface.alpha_cut {
         discard;

@@ -72,7 +72,9 @@ Survey of the 76 files under `meshes\effects\` whose names hold "explosion", "im
 - **How long the model stays** [hypothesis]: an explosion's model stays for its clip's
   length (5.03 s for the frag grenade), else 5 s [design]; its particles live on in the
   world (particles.md §2). An impact's model stays for its IPCT's effect duration
-  [documented: xEdit IPCT "Effect - Duration"].
+  [documented: xEdit IPCT "Effect - Duration"], one whose puff comes from add-on nodes for
+  its own animation's length [observed: p97b_impact_dirt_still_10052 and two more jobs,
+  particles.md §2].
 - **Not played**: `NiGeomMorpherController` (`explosionsplash.nif`). Played since
   2026-10-20 (particles.md §6): `NiPSysGravityStrengthCtlr`, `NiPSysEmitterSpeedCtlr`,
   `NiPSysEmitterInitialRadiusCtlr` and the other emitter float controllers, keyed birth

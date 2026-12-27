@@ -111,35 +111,101 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   which the stack comes to what a blend in display values gives (nif.md §6 "Alpha blend of
   unlit shapes").
 - **Alpha counted twice** (#10052) [hypothesis]. A blended system that tests alpha as well
-  (`NiAlphaProperty` bit 9) has the simple colour modifier's alpha, fades included,
-  squared (`SimpleColor::alpha_twice`); one without the test has it once. From five effects:
-  the swamp gas, an ashtray's smoke and a missile's fire have the test and come near the
-  original's frames only when squared; a chimney's and a missile launcher's smoke have
-  none, and squared they come out too faint or vanish. No other field compared (emissive
-  colour, material alpha, shader flags) separates the two groups. Why the test should do
-  this is not known. The share of the ground hidden at the thickest place (median) and how
-  much brighter the smoke makes the picture there (display values, lowest and highest of
-  the frames), the original [observed: p67a_thin_smoke_10052] beside NVForever:
+  (`NiAlphaProperty` bit 9) has its whole alpha squared: the texture's, the colour
+  modifier's with its fades, and the emitter's (`particles::count_alpha_twice`, squared in
+  `nif_material.wesl` before the soft fade). One without the test has it once, and so has
+  every additive or cut-out system: the light they add is as before. It explains the
+  numbers below; nobody has seen why the original should do it.
+  - With the test: a bullet's dirt dust, the swamp gas, an ashtray's smoke, a missile's
+    fire. Their fades alone were squared before; the dirt dust, whose modifier alpha is 1,
+    came out more than twice too dark and about twice too wide, the others a little too thick.
+  - Without: a bullet's concrete dust, a chimney's and a missile launcher's smoke. Squared,
+    the last two come out too faint or vanish; the concrete dust fits as it is.
+  - No other field compared (emissive colour, material alpha, shader flags) separates the
+    two groups.
+  - Reach in `Fallout - Meshes.bsa`: 252 systems in 63 of the 307 models with particles
+    [observed, counted with `fnvtool nif decode`], 129 of them in two models. By kind:
+    explosions 13 models (all three systems of the missile's; of the frag grenade's only the
+    shrapnel), dust and gas, small smokes, gore and spit, snow globes. By file name no
+    muzzle flash, steam or placed fire.
+  - **What would refute it:** a blended system with the test that is right with its alpha
+    once and too thin with it squared, or one without the test that is only right squared.
+    A frame of the original with one square alone over a plain wall would settle it.
 
-  | view | original | NVForever |
-  |---|---|---|
-  | swamp gas, 12:00 | 25 %, 13-23 | 28 %, 16-37 |
-  | swamp gas from above, 12:00 | 28 %, 11-27 | 32 %, 14-26 |
-  | swamp gas, 23:00 | 20 %, 7-12 | 24 %, 5-20 |
-  | ashtray, close | 6 %, 2-4 | 9 %, 4-6 |
-  | chimney from above, 12:00 | 46 %, 74-95 | 36 %, 58-83 |
+  The share of the ground hidden at the thickest place (median) and how much brighter the
+  smoke makes the picture there (display values, lowest and highest of the frames), the
+  original [observed: p67a_thin_smoke_10052], NVForever with only the fades squared and
+  with the whole alpha squared:
+
+  | view | original | fades squared | whole alpha squared |
+  |---|---|---|---|
+  | swamp gas, 12:00 | 25 %, 13-23 | 31 %, 13-27 | 27 %, 11-29 |
+  | swamp gas from above, 12:00 | 28 %, 11-27 | 32 %, 14-27 | 30 %, 15-31 |
+  | swamp gas, 23:00 | 20 %, 7-12 | 32 %, 7-23 | 24 %, 4-20 |
+  | ashtray, close | 6 %, 2-4 | 10 %, 4-6 | 7 %, 3-5 |
+  | chimney from above, 12:00 (no test) | 46 %, 74-95 | 36 %, 55-66 | 40 %, 54-75 |
+
+  The chimney's two columns are the same rule and show how much one run differs from
+  another.
+
+  The missile's smoke says the same, and more clearly, once its alpha no longer follows the
+  colours' times (#10200, a test build; before that the smoke is gone too early to judge).
+  Darkest part below the empty sky, three blasts each; the original's camera shakes, so it
+  has no numbers here [observed by eye: p95b_explosion_size_in_the_air_10168]:
+
+  | age | original | alpha once | alpha twice |
+  |---|---|---|---|
+  | 1.05 s | a thin grey haze | 74-76 %, a dense dark ball | 27-34 %, a thin haze |
+  | 1.55 s | almost gone | 66-70 % | 16-20 % |
+
+  The frag grenade's smoke has no test and is the same in both builds (60-65 % at 1 s;
+  the original 65-70 % [observed: p108d_frag_smoke_fade_10052]).
 
   Open: the chimney's smoke hides too little, and the launcher's puff is fainter and
   shorter than the original's.
-- **How many particles a shot gives** (#10052), open. A pistol shot into dirt gives birth
-  here to 22 squares of dust and 52 flecks: the emitters' rates over the impact record's
-  effect duration, which is how long the effect's model stays [design]. That dust hides
-  about 95 % of what is behind it where all the squares overlap; the original's hides about
-  30 %, with 2 or 3 flecks [observed, one shot]. In the original the amount does not follow
-  that duration: the same model from a record with about a quarter of it gives as many flecks,
-  gone as soon, and four times the duration gives no longer puff [observed:
-  p84a_sword_impact_dust_10052, the records set on a bullet's impact]. What ends the births
-  is not known: observer check 10052-particles-per-shot.
+- **How many particles a shot gives** (#10052). An impact model whose puff comes from its
+  add-on nodes emits for the length of its own animation, at the emitters' own rates
+  [observed: p97b_impact_dirt_still_10052, p97c_impact_con_still_10052,
+  p97d_impact_wood_still_10052; three shots each at a tenth of the speed, the camera still,
+  flecks counted by eye, times to about 0.01 s]:
+
+  | ground | animation | last new fleck | flecks |
+  |---|---|---|---|
+  | dirt | 0.100 s | 0.10, 0.10-0.11, 0.10 s | about 15 to 18, about 2 in each 0.009 s |
+  | wood | 0.133 s | 0.10, 0.12, 0.11 s | 3, 4, 4, one each 0.035 s or so |
+  | concrete | 0.267 s | 0.23, 0.23, 0.23 s | 7, 8, 8, one each 0.035 s or so |
+
+  On wood and concrete the next fleck was due at the animation's end and never came. So it is
+  neither a fixed time nor one burst, nor the impact record's effect duration, which
+  p84a_sword_impact_dust_10052 had ruled out (next entry). NVForever takes the model away
+  at that time too [design]. An impact model with particle systems of its own stays for
+  the record's duration [documented: xEdit IPCT "Effect - Duration"].
+
+  The same shots in NVForever (the same slabs, camera and shooter, one shot per ground):
+  22 flecks in dirt, 4 in wood, 8 in concrete.
+- **How a bullet's dust fades** (#10052) [observed: p100a_dust_fade_dirt_10052,
+  p100b_dust_fade_con_10052, p100c_dust_fade_far_10052]. From 250 units, the view 14 degrees
+  up, noon, clear. The dirt's dust gets wider and paler in patches, has faint traces at 1.3 s
+  and is gone at 1.7 s, near the 1.5 s its file gives a square; the concrete's is still there
+  at 2.1 s. Darkening of the sky at the thickest place and the width over 5 % of it in units,
+  both games' pictures measured the same way with the flecks filtered out:
+
+  | | 0.08 s | 0.19 s | 0.29 s | 0.5 s | 0.71 s | 0.81 s | 1.02 s |
+  |---|---|---|---|---|---|---|---|
+  | dirt, original, slowed to 0.1 (1 shot) | 14 %, 23 | 20 %, 29 | 22 %, 35 | 16 %, 46 | 15 %, 59 | 13 %, 68 | 10 %, 59 |
+  | dirt, NVForever (2 shots) | 22-25 %, 26-29 | 23-27 %, 29-33 | 24-26 %, 31-34 | 19-24 %, 37-39 | 10-14 %, 27-35 | 9 %, 20-34 | 5 % |
+  | concrete, original, slowed (2 shots) | 26-29 %, 22-23 | 33-36 %, 25-26 | 35-38 %, 23-25 | 31-35 %, 30-31 | 25-33 %, 37-40 | 22-32 %, 40-44 | 22-31 %, 46-53 |
+  | concrete, NVForever (2 shots) | 22-27 %, 20-22 | 29-30 %, 23 | 33-38 %, 24-25 | 33-40 %, 32-33 | 31-38 %, 38-39 | 30-37 %, 40-42 | 29-35 %, 46-47 |
+
+  Single pictures of the original's dirt at normal speed: 15 to 23 % between 0.06 and 0.5 s,
+  16 % at 0.64 s, 11 % at 0.78 s. The dirt's last third is still a little paler and
+  narrower here. The clouds move, so readings under about 9 % after 1 s are not the dust's.
+- **A puff's depth** [design]: the depth its squares are blended for (nif.md §6
+  `stacked_blend`) counts only what the emitter gives in the time the model stays, the
+  mean over the time the puff is in the air (`ParticleSystemDef::puff_deep`). Puffs of one
+  length share a system and a material of their own (`AddonEmitter::puff`). Shots that raise
+  dust on one spot faster than it settles lie deeper than that. Only impacts say how long
+  they stay; muzzle flashes and explosions are blended as emitters that go on.
 
 - **An impact's duration does not decide how much dust it raises** [observed:
   p84a_sword_impact_dust_10052]. The sword's and the 10mm pistol's dirt impacts name one model,
