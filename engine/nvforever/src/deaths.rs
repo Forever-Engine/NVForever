@@ -46,8 +46,10 @@ impl Plugin for DeathsPlugin {
     fn build(&self, app: &mut App) {
         // [design, #2531] Consume test kills this frame so PostUpdate can start their
         // ragdolls before the next Physics volume sync and Activation dismemberment.
+        // After the residents: one drawn dead is shown dead in the frame it is spawned in,
+        // not standing for that frame (#10151).
         app.add_message::<HitReacted>();
-        app.add_systems(Update, show_hits_and_deaths.after(nvf_play::PlaySet::Activation).after(nvf_play::knockouts::TestHitSet));
+        app.add_systems(Update, show_hits_and_deaths.after(nvf_play::PlaySet::Activation).after(nvf_play::knockouts::TestHitSet).after(crate::residents::drive));
     }
 }
 
@@ -125,7 +127,7 @@ type Living = (
 );
 
 #[allow(clippy::too_many_arguments)]
-fn show_hits_and_deaths(
+pub(crate) fn show_hits_and_deaths(
     time: Res<Time>,
     combat: Option<Res<Combat>>,
     mut commands: Commands,
@@ -135,7 +137,7 @@ fn show_hits_and_deaths(
     phys: Option<Res<PhysState>>,
     mut ragdolls: ResMut<Ragdolls>,
     mut actors: Query<Living, Without<Dying>>,
-    world: Option<Res<WorldData>>,
+    (world, parents, globals): (Option<Res<WorldData>>, Query<&'static ChildOf>, Query<&'static GlobalTransform>),
     actor_world: Option<Res<crate::actors::ActorWorld>>,
     mut motion: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
     (vats, kill_cam, mut dismembered): (Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::kill_cam::KillCam>>, MessageReader<nvf_play::dismember::Dismembered>),
@@ -155,6 +157,10 @@ fn show_hits_and_deaths(
     for (e, r, rig, lo, flinch, mut t, gt, dressed, held, idle) in &mut actors {
         let dead = is_dead(script.as_deref(), r.0);
         if dead {
+            // One spawned this frame has no place in the world of its own yet: its parent's
+            // (its cell's, the residents' root) and its transform give it.
+            let placed = parents.get(e).ok().and_then(|p| globals.get(p.parent()).ok()).map(|p| p.mul_transform(*t));
+            let gt = placed.as_ref().unwrap_or(gt);
             // Held: the mod's until the hold ends, then a corpse falling as the rig moved.
             let mut released = None;
             if let Some(h) = held {
@@ -208,18 +214,21 @@ fn show_hits_and_deaths(
                 }
                 info!("knockout: {:08X} thrown at ({:.0}, {:.0}, {:.0}) units/s as it dies{}", r.0, v[0], v[1], v[2], if falls { "" } else { " (no ragdoll here: the shove is lost)" });
             }
+            // Laid out by a new game, with the pose its designer left it in: at rest in it.
+            if let (false, Some(c), Some(w)) = (died_now, corpse.as_ref(), world.as_deref()) {
+                authored(&mut ragdolls, script.as_deref(), w, c, rig, gt);
+            }
+            // Dead when drawn, where it lay before: in that pose at once, its ragdoll put
+            // back when the physics there is in (`ragdoll::lie_still`, #10151).
+            let lies = !falls && !died_now && corpse.as_ref().is_some_and(|c| ragdolls.lies_at(r.0, c.body_bones().len()).is_some());
             // The death pose varies by reference [design].
-            let clip = death_clip(lo.filter(|_| !falls), r.0);
-            if clip.is_none() && !falls {
+            let clip = death_clip(lo.filter(|_| !falls && !lies), r.0);
+            if clip.is_none() && !falls && !lies {
                 lay_on_back(&mut t);
             }
             // Killed where its ragdoll cannot start (no physics under it yet, #9144).
             if died_now && !falls && corpse.is_some() {
                 info!("death: {:08X} killed where physics is not loaded: {} until its ragdoll can start", r.0, if clip.is_some() { "its death pose" } else { "laid on its back" });
-            }
-            // Laid out by a new game, with the pose its designer left it in: at rest in it.
-            if let (false, Some(c), Some(w)) = (died_now, corpse.as_ref(), world.as_deref()) {
-                authored(&mut ragdolls, script.as_deref(), w, c, rig, gt);
             }
             let start = if died_now || (falls && (shove.is_some() || posed)) { 0.0 } else { END };
             let mut ec = commands.entity(e);
@@ -229,6 +238,9 @@ fn show_hits_and_deaths(
                 // Not falling, it is shown dead without its ragdoll already: a build that
                 // fails later leaves it so (`ragdoll::unbuilt`).
                 c.laid_out = !falls;
+                if lies {
+                    c.lies_as_it_lay();
+                }
                 ec.insert(c);
             }
         } else if let Some(lo) = lo.filter(|_| !mod_reacts(r.0)) {
@@ -312,6 +324,7 @@ fn authored(ragdolls: &mut Ragdolls, script: Option<&ScriptState>, world: &World
     match crate::authored_pose::pose(&names, &rig.skel, &bones, p.pos, p.rot, scale) {
         Ok(pose) => {
             ragdolls.rest.insert(r, pose);
+            ragdolls.designed.insert(r);
             ragdolls.authored += 1;
             if !crate::authored_pose::held_as_stored(&p.sig, names.first().copied().flatten()) {
                 ragdolls.settle_from_stored.insert(r);
