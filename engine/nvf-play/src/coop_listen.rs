@@ -325,6 +325,21 @@ struct Listening {
     joined: f32,
 }
 
+impl Listening {
+    fn refresh(&mut self, view: View, now: f32) {
+        // Match the speaker's start_list. A skill refresh can hide a vote
+        // temporarily, but tally will show it again if the choice returns.
+        if self.view.as_ref().is_none_or(|old| (old.actor, old.list) != (view.actor, view.list)) {
+            self.cursor = 0;
+            self.vote = None;
+        } else {
+            self.cursor = self.cursor.min(view.choices.len().saturating_sub(1));
+        }
+        self.view = Some(view);
+        self.heard = now;
+    }
+}
+
 /// Listen to Conversation's state, both ways.
 #[derive(Resource, Debug, Default)]
 pub struct Listen {
@@ -800,16 +815,10 @@ fn listen(
         }
         match m {
             Msg::View(v) => {
-                // A new list: the cursor to its top, the vote gone with the old list.
-                if l.view.as_ref().is_none_or(|o| o.actor != v.actor || o.list != v.list || o.choices.len() != v.choices.len()) {
-                    l.cursor = 0;
-                    l.vote = None;
-                }
                 if !v.choices.is_empty() && l.view.as_ref().is_none_or(|o| o.choices != v.choices) {
                     info!("co-op listen: {}'s choices: {}", tables.name(l.speaker), listed(&rt.game, &v.choices));
                 }
-                l.view = Some(v);
-                l.heard = now;
+                l.refresh(v, now);
             }
             Msg::End => ended = true,
             _ => {}
@@ -873,8 +882,11 @@ fn input(
     use KeyCode::*;
     let keys = &input.keys;
     let wheel = scroll.delta.y;
-    let up = keys.just_pressed(ArrowUp) || keys.just_pressed(KeyW) || wheel > 0.0;
-    let down = keys.just_pressed(ArrowDown) || keys.just_pressed(KeyS) || wheel < 0.0;
+    // Listening stays in Playing, where the menu does not supply arrow keys.
+    let sticks = input.stick_buttons();
+    let step = |button, dir| input.controller() && !input.suppressed() && (input.pads.iter().any(|p| p.just_pressed(button)) || sticks.is_some_and(|s| s.just_pressed(dir)));
+    let up = keys.just_pressed(ArrowUp) || keys.just_pressed(KeyW) || wheel > 0.0 || step(GamepadButton::DPadUp, crate::pad::StickDir::Up);
+    let down = keys.just_pressed(ArrowDown) || keys.just_pressed(KeyS) || wheel < 0.0 || step(GamepadButton::DPadDown, crate::pad::StickDir::Down);
     if up {
         l.cursor = l.cursor.saturating_sub(1);
     }
@@ -1268,6 +1280,35 @@ mod tests {
     }
 
     #[test]
+    fn a_listener_can_move_the_cursor_with_the_pad_while_playing() {
+        let view = View { choices: vec![choice(1, 2, ""), choice(3, 4, "")], ..Default::default() };
+        let listening = Listening { speaker: 0, since: 0.0, view: Some(view), heard: 0.0, cursor: 0, vote: None, joined: 0.0 };
+        let mut app = App::new();
+        app.insert_resource(Listen { listening: Some(listening), ..Default::default() })
+            .insert_resource(tables(1, false, true, &[0]))
+            .insert_resource(State::new(PlayState::Playing))
+            .init_resource::<crate::bindings::Bindings>()
+            .init_resource::<crate::control::PlayerControl>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<crate::pad::StickButtons>()
+            .add_systems(Update, (crate::pad::update_stick_buttons, input).chain());
+        app.world_mut().resource_mut::<crate::bindings::Bindings>().device = crate::bindings::InputDevice::Controller;
+        let mut pad = Gamepad::default();
+        pad.digital_mut().press(GamepadButton::DPadDown);
+        let id = app.world_mut().spawn(pad).id();
+        let cursor = |app: &App| app.world().resource::<Listen>().listening.as_ref().unwrap().cursor;
+        app.update();
+        assert_eq!(cursor(&app), 1);
+        let mut pad = app.world_mut().get_mut::<Gamepad>(id).unwrap();
+        pad.digital_mut().clear();
+        pad.analog_mut().set(GamepadAxis::LeftStickY, 1.0);
+        app.update();
+        assert_eq!(cursor(&app), 0);
+    }
+
+    #[test]
     fn the_lobby_rows_set_the_switch_and_the_skills_rule() {
         let mut st = Listen::default();
         let mut lobby = LobbySettings::default();
@@ -1337,6 +1378,22 @@ mod tests {
         assert!(!st.accepts_vote(3, 7));
         assert!(!st.accepts_vote(4, 8));
         assert!(st.accepts_vote(3, 8));
+    }
+
+    #[test]
+    fn a_skill_refresh_keeps_the_listeners_vote_until_the_list_changes() {
+        let mut l = Listening { speaker: 1, since: 0.0, view: None, heard: 0.0, cursor: 0, vote: None, joined: 0.0 };
+        let mut view = View { actor: 3, list: 7, choices: vec![choice(10, 11, ""), choice(20, 21, "")], ..Default::default() };
+        l.refresh(view.clone(), 1.0);
+        l.cursor = 1;
+        l.vote = Some((20, 21));
+        view.choices.remove(0);
+        l.refresh(view.clone(), 2.0);
+        assert_eq!(l.cursor, 0);
+        assert_eq!(l.vote, Some((20, 21)));
+        view.list += 1;
+        l.refresh(view, 3.0);
+        assert_eq!(l.vote, None);
     }
 
     #[test]
