@@ -48,7 +48,9 @@ trap models read with `fnvtool nif decode`, the placed references read from the 
 
   Mass (the heaviest weighs five times the lightest) and height made no difference, and an item that bounced off had set the trap off.
   That the layer is what the engine tests is [hypothesis]: it is what splits the seven.
-  Ours still lets items of layer 10 set traps off. Not seen: other layers, thrown or
+  Ours goes by the layer the item's own model gives its body, and leaves out layer 10 only
+  (`fnv_phys::trap_zones::layer_sets_off_traps`); every other layer sets traps off
+  [hypothesis for all but 4 and 5]. Not seen: other layers, thrown or
   grabbed items, disarmed traps, an item already lying there.
 - The plate's `justPressed` is back to 0 about 1 s after the Fat Man lands, though the gun
   still lies on it [observed: p75a].

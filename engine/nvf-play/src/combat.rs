@@ -111,7 +111,7 @@
 //!   game shows are kept for the other players' games ([`CombatStats::shared_impacts`], only
 //!   in a co-op session, bounded), and those another game sent are shown and sounded here
 //!   with no shooter ([`RemoteImpact`], [`remote_impacts`]).
-//! - **The player's death**: at 0 health the player dies (`Game::hit`); every control
+//! - **The player's death**: with less than 1 health left the player dies (`Game::hit`); every control
 //!   is held from then on (`ScriptState::locks`) and the screen says so; the death
 //!   camera (`nvforever` `death_cam.rs`) drops the body, slows the clock and blurs the
 //!   picture; `save::death_recovery` asks the existing loader for the newest eligible save. God mode ([`god_mode`]:
@@ -3873,10 +3873,18 @@ fn arm_sway_turn(amp: f32, t: f32, period: f32) -> [f32; 2] {
 
 /// Tell the script runtime whether the player's weapon is out (`IsWeaponOut`): drawn and
 /// in hand, as the body reports it [documented: the value changes when the weapon is
-/// attached to the weapon node, catalogue notes of IsWeaponOut].
-fn weapon_state(anim: Res<WeaponAnim>, mut script: Option<ResMut<ScriptState>>) {
+/// attached to the weapon node, catalogue notes of IsWeaponOut]. With the world in place:
+/// a change runs the draw and holster handlers, which read the weapon equipped (#10037).
+fn weapon_state(anim: Res<WeaponAnim>, control: Option<Res<PlayerControl>>, mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>) {
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-        rt.game.set_weapon_out(FormId::PLAYER_REF, anim.ready);
+        // A script's draw or holster the controls took and have dropped since (the player's
+        // own key, the weapon gone): the body will not follow it any more.
+        let hud = &mut rt.game.hud;
+        let taken = !hud.weapon_asks.iter().any(|a| a.0 == FormId::PLAYER_REF);
+        if taken && control.is_some_and(|c| hud.weapon_expect.get(&FormId::PLAYER_REF).is_some_and(|x| x.0 != c.weapon_out)) {
+            hud.weapon_expect.remove(&FormId::PLAYER_REF);
+        }
+        with_world(rt, &mut sim, |rt| rt.game.set_weapon_out(FormId::PLAYER_REF, anim.ready));
     }
 }
 
@@ -3945,6 +3953,7 @@ pub fn bridge_player_anim_state(
         action,
         moving,
         group,
+        jump: prev.jump,
         iron_sights,
         throwing: prev.throwing,
         mine: prev.mine,
@@ -6614,7 +6623,7 @@ fn remote_hit_items(c: &Combat, script: Option<&mut ScriptState>, sim: &mut SimS
     let more = hit.more;
     with_world(rt, sim, |rt| {
         if let Some(blast) = more.blast {
-            return blast_effect(&c.forms, hit.weapon, blast).into_iter().collect();
+            return blast_effect(&c.forms, Some(&rt.game), hit.weapon, blast).into_iter().collect();
         }
         let unarmed = hit.weapon.is_none() || hit.weapon == c.fists;
         let mut items = hit_effects::hit_items(&c.forms, &rt.game, Some(by), hit.weapon, unarmed, None, &mut stats.hit_effects);
@@ -6635,8 +6644,9 @@ fn remote_hit_items(c: &Combat, script: Option<&mut ScriptState>, sim: &mut SimS
 /// round has its own), or with none (a grenade, a mine, a charge). `None` for any other
 /// pair: a hit from another game gets a blast's effect only from a weapon that has that
 /// blast [design].
-pub(crate) fn blast_effect(forms: &CombatForms, weapon: Option<FormId>, blast: FormId) -> Option<FormId> {
-    forms.explosions.get(&blast).filter(|_| sets_off(forms, weapon, blast))?.enchantment
+pub(crate) fn blast_effect(forms: &CombatForms, game: Option<&fnv_game::Game<'_>>, weapon: Option<FormId>, blast: FormId) -> Option<FormId> {
+    let record = forms.explosions.get(&blast).filter(|_| sets_off(forms, weapon, blast))?.enchantment;
+    game.map_or(record, |g| g.object_effect_or(blast, record))
 }
 
 /// Whether `weapon` can set the explosion `blast` off ([`blast_effect`]).
@@ -7203,7 +7213,7 @@ pub fn set_god_mode(on: bool) {
 }
 
 /// Another actor hits the player (module notes): the player's health takes the damage
-/// through `Game::hit`, and at 0 the player dies.
+/// through `Game::hit`, and with less than 1 left the player dies.
 #[allow(clippy::too_many_arguments)]
 fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, info: HitInfo, stats: &mut CombatStats, hud: Option<&mut HudMessage>, effects: &[FormId], feedback: &mut HitFeedback, blast: &[LimbHit]) -> Option<HitResult> {
     let by = info.attacker.map_or("?".to_string(), |a| sim.ref_name(Some(&rt.game), a.0).map_or_else(|| a.to_string(), std::borrow::Cow::into_owned));
@@ -7641,7 +7651,7 @@ fn melee(
             if !sim.is_actor(r.0) && sim.present(r.0) {
                 let info = HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(id), location: -1, ..HitInfo::default() };
                 let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.hit_object(r, info)));
-                let items: Vec<FormId> = c.forms.weapons.get(&id).and_then(|w| w.enchantment).into_iter().collect();
+                let items: Vec<FormId> = hit_effects::object_effect(&c.forms, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game), id).into_iter().collect();
                 let ran = ran | script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.magic_effect_hits(r, &items, Some(FormId::PLAYER_REF))));
                 let a = attacker(script.as_deref_mut(), &mut sim, &c.rules, FormId::PLAYER_REF, &w, false);
                 let h = HitInput { weapon: &w, projectiles: 1, condition: weapon_condition, ammo_effects: &[], part: HitPart::default(), power: power_mult };
@@ -7929,7 +7939,7 @@ fn gas_hit(c: &Combat, sim: &mut SimState, script: Option<&mut ScriptState>, r: 
     let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return };
     let attacker = attacker.filter(|a| *a != FormId(0));
     let weapon = weapon.filter(|w| *w != FormId(0));
-    let items: Vec<FormId> = weapon.and_then(|w| c.forms.weapons.get(&w)).and_then(|w| w.enchantment).into_iter().collect();
+    let items: Vec<FormId> = weapon.and_then(|w| hit_effects::object_effect(&c.forms, Some(&rt.game), w)).into_iter().collect();
     let (ran, dummy) = with_world(rt, sim, |rt| {
         let info = HitInfo { attacker, weapon, location: -1, ..HitInfo::default() };
         let ran = rt.game.hit_object(r, info) | rt.game.magic_effect_hits(r, &items, attacker);
@@ -9144,6 +9154,10 @@ fn fly(
             }
             continue;
         };
+        // The blast's object effect as scripts changed it (`SetObjectEffect`, #9747).
+        if let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) {
+            x.enchantment = rt.game.object_effect_or(id, x.enchantment);
+        }
         let ground = phys.ground_below(at, EXPLOSION_GROUND_UP, EXPLOSION_GROUND_REACH);
         // Splash Damage's Adjust Explosion Radius, for the cause's blasts (the player's
         // and its teammates'; perk-entry-points.md §8).
@@ -9465,6 +9479,7 @@ fn fly(
         let Some(mut w) = w else { continue };
         script_weapon_critical_damage(game_ref, id, &mut w);
         script_weapon_on_hit(game_ref, id, &mut w);
+        w.enchantment = game_ref.map_or(w.enchantment, |g| g.object_effect_or(id, w.enchantment));
         if let Some(s) = &shot {
             w.base_damage = s.damage.round() as i32;
         }
@@ -9592,7 +9607,7 @@ fn fly(
                 let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.hit_object(r, info)));
                 // The weapon's object effect reaches the object: its OnMagicEffectHit
                 // blocks (the Vault 22 traps catch the flamer's burn this way).
-                let items: Vec<FormId> = c.forms.weapons.get(&id).and_then(|w| w.enchantment).into_iter().collect();
+                let items: Vec<FormId> = w.enchantment.into_iter().collect();
                 let ran = ran | script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.magic_effect_hits(r, &items, Some(shooter))));
                 // A destructible object takes the hit's damage (no armour) (step C7).
                 let (ap, _) = hit_perks(script.as_deref_mut(), &mut sim, shooter, id, None);

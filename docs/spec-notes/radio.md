@@ -426,7 +426,7 @@ No texts are printed.
   slides) [observed].
 - **A co-op guest** (#6188, `nvf-play` `coop_audio.rs`, feature 5462) [design]: which
   placed stations are enabled is the host's world's to say. The host sends the references
-  of all its enabled stations, wherever they stand, when the set changes and every 5 s; a
+  of up to 128 enabled transmitters, wherever they stand, on change and every 5 s. A
   guest lists and tunes by that set and by its own position, by the range rules above.
   Other references reach a guest by area, so a station placed in a cell no player enters
   would never be told of otherwise. Until the host has said, or with a host without the

@@ -2256,6 +2256,7 @@ mod tests {
         let set = |refs: &[u32]| refs.iter().copied().collect::<BTreeSet<u32>>();
 
         assert_eq!(pipboy_list(&sim, &places, None, &at(near), None), [0x10], "its own world: as the plugins place them");
+        assert!(pipboy_list(&sim, &places, Some(&set(&[])), &at(near), None).is_empty(), "the host has every station off");
         // The start of the game: the host has not enabled the others either.
         let start = set(&[0x110]);
         assert_eq!(pipboy_list(&sim, &places, Some(&start), &at(near), None), [0x10]);
