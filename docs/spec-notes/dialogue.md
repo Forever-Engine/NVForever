@@ -1271,7 +1271,8 @@ a five-line exchange at Nellis. 1,065 have Link From blank, so can start one
   [design: owner's playtest, #2156: NPCs "way too talkative", everyone in the Legion's
   Fort saying the same line, idle lines through walls, "the proximity cut down 33%"]:
   after one, nobody in the loaded area says another for 20 s and the same actor none
-  for 60 s; an actor the player comes up to during the area's wait has missed its hello;
+  for 60 s; an actor the player comes up to during the area's wait has missed its hello,
+  and so has one in a combat state with the player that close, whoever it fights;
   and a line said within the last 180 s is not said again by anyone
   (`Game::say_hello_fresh`): a Random pool picks among its other lines, and an actor
   whose plain line, or whose whole pool, was said of late says nothing rather than a
@@ -1345,6 +1346,7 @@ a five-line exchange at Nellis. 1,065 have Link From blank, so can start one
 | `GetTalkedToPCParam` | Same as `GetTalkedToPC`, taking the actor reference as parameter 0 instead of the calling / run-on reference. [hypothesis] Returns 0 for null, missing, non-actor, or base forms. `SayTo` does not count | [documented: [GECK wiki GetTalkedToPCParam](https://geckwiki.com/index.php?title=GetTalkedToPCParam); hypothesis on null, missing, non-actor, and base forms and SayTo] |
 | `GetDialogueEmotion` | the emotion type of the response being said, else 0 | [documented: GetDialogueEmotion for the codes] |
 | `StartConversation player [topic]` | starts the conversation at once; ignored while one runs or when the actor has no line; the walk to the player needs AI packages | [documented: StartConversation; stand-in for the walk] |
+| `player.StartConversation <target> [topic]` | the player's conversation with the target (an actor or a talking activator), which speaks first, as `target.StartConversation player` but with nobody walking up; before #9932 it was taken for two actors' talk and refused, the player having no line | [design; hypothesis: the original opens the same menu]. Arefu's Ewer door (SCPT 0x0605E8B8, Fallout3.esm in a TTW install) and one script of Point Lookout (0x0A009279) call it so; none in the New Vegas plugins do [observed: a search of the masters' script records, #9932] |
 | `StartConversation <npc> [topic]` | the two actors talk to each other in the world (§5.1): no menu, the player overhears; `IsTalking` is 1 for the one saying a line | [documented: StartConversation, Conversation Tab; hypotheses in §5.1] |
 | `AddTopic` | the topic joins the known topics (trace `topic_added`) | [documented: catalogue; hypothesis, §5] |
 | `GetIsCurrentPackage` | unchanged. Dialogue packages are carried out by `fnv_ai` for actors handed to it (docs/design/actor-behaviour.md §5.6): the actor goes up to the player and the conversation starts as with `StartConversation player` | [documented: GECK wiki, Dialogue Package] |
