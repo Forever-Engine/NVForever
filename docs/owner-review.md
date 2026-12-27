@@ -437,6 +437,15 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
+- **A package's end idle that ends in a held pose plays out before the next walk (#9506): an
+  exception to your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as
+  it has somewhere to go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end
+  idles of 15 s or less only: one whose clip ends in a held pose plays to it and holds it up
+  to 15 s [design]. Combat, a hit, a talk, a script's move or Disable still end it. Without
+  it, Dad stands up again before he dies. **Waiting, not built:** that the end idle of any
+  Must Complete package plays through once [documented: GECK wiki]. It reaches many more
+  NPCs and Dad does not need it, so it waits for observer check
+  9506-package-end-idle-walk ([idles §15.1](spec-notes/idles.md)).
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
@@ -1159,7 +1168,8 @@ the bullet and note the ruling in the spec it links to.
   the blend on (#9542), and they lose it as well unless they set the key. (3) The key: it is the
   ray-traced rows' `rt-ignore-known-crash`, so on a Radeon 780M it admits both.
   (4) Surface weather (#8632), left out of the shaders under the same rule: its loss was seen on
-  an RX 9070 XT alone, so the rule could name that card only.
+  an RX 9070 XT alone, so the rule could name that card only. (5) Subsurface scattering in a
+  multisampled view (#9948), the same: seen on that card alone.
   [graphics-enhanced](design/graphics-enhanced.md) §3.14 "The known-crash rule".
 
 - **Quick Loot on a scripted body: its OnActivate block runs at the first take, once per
