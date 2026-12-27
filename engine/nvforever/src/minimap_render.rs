@@ -61,7 +61,7 @@ const MIN_SETTLE_FRAMES: u8 = 3;
 /// staging render target into `RuntimeImages` and latching `_MapOriginX`/`_MapOriginY`
 /// [design].
 const QUIET_SETTLE_FRAMES: u8 = 2;
-/// Maximum active render frames before timing out without publishing an unsettled frame
+/// Maximum active frames before keeping the prior picture or showing the first attempt
 /// [design].
 const MAX_WAIT_FRAMES: u8 = 90;
 /// Main-world frames to keep `MinimapCamera` inactive after a timeout before retrying
@@ -84,6 +84,8 @@ struct MinimapImage {
     /// Last completed texture published to `RuntimeImages` (never overwritten in place
     /// while a new render is settling) [design].
     front: Handle<Image>,
+    /// The allocated front starts empty. Only a published picture can survive a timeout.
+    has_published: bool,
     /// Staging texture that `MinimapCamera` renders into until settlement completes, then
     /// swapped atomically with `front` alongside `_MapOriginX`/`_MapOriginY` [design].
     back: Handle<Image>,
@@ -256,7 +258,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, data: Option
         // The current seamless doors place's world layer (place_layers.rs).
         crate::place_layers::SlotAware,
     ));
-    commands.insert_resource(MinimapImage { front, back, size });
+    commands.insert_resource(MinimapImage { has_published: false, front, back, size });
 }
 
 fn publish_image(runtime: &mut nvf_play::tiles::runtime_images::RuntimeImages, image: &MinimapImage) -> String {
@@ -343,7 +345,7 @@ impl RenderSettle {
     /// Record one active `MinimapCamera` frame against an optional `(render_frame, busy)`
     /// sample from `PipelineGate`. Only fresh render-frame generations strictly after
     /// activation advance `quiet_frames`. Returns `Ready` once settled, `TimedOut` (with
-    /// bounded cooldown, without publishing) if still busy at `MAX_WAIT_FRAMES`, or
+    /// bounded cooldown) if still busy at `MAX_WAIT_FRAMES`, or
     /// `Waiting` otherwise [design].
     fn step(&mut self, gate_sample: Option<(u32, bool)>) -> SettleOutcome {
         self.active_frames = self.active_frames.saturating_add(1);
@@ -387,6 +389,7 @@ fn swap_and_publish(
     runtime: &mut nvf_play::tiles::runtime_images::RuntimeImages,
 ) -> String {
     std::mem::swap(&mut image.front, &mut image.back);
+    image.has_published = true;
     *target = RenderTarget::Image(image.back.clone().into());
     publish_image(runtime, image)
 }
@@ -456,9 +459,18 @@ fn update(
     let gate_sample = gate.as_deref().map(|g| (g.frames(), g.busy() > 0 || g.pending_uploads() > 0));
     match settle.step(gate_sample) {
         SettleOutcome::Waiting => {}
-        SettleOutcome::Ready => {
+        SettleOutcome::TimedOut if image.has_published => {
+            // Keep both the earlier picture and its matching origin during cooldown.
+            cam.is_active = false;
+        }
+        outcome @ (SettleOutcome::Ready | SettleOutcome::TimedOut) => {
+            let first = !image.has_published;
             let name = swap_and_publish(image, &mut target, &mut runtime);
             rendered(&mut rt.game.ui_tree, &captured_r, &name);
+            if first {
+                let reason = if outcome == SettleOutcome::Ready { "settled" } else { "first render timed out" };
+                info!("modern minimap: map picture published to front ({reason})");
+            }
             info!(
                 "modern minimap: map picture rendered round ({:.0}, {:.0}), {:.0} units each way (interior={}, offset={:.0})",
                 captured_r.centre[0],
@@ -467,9 +479,6 @@ fn update(
                 captured_interior,
                 if captured_interior { captured_r.offset.min(INTERIOR_MAX_OFFSET) } else { captured_r.offset },
             );
-            cam.is_active = false;
-        }
-        SettleOutcome::TimedOut => {
             cam.is_active = false;
         }
     }
@@ -627,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn render_settle_requires_fresh_render_frames_and_times_out_without_publishing() {
+    fn render_settle_requires_fresh_render_frames_and_cools_down_on_timeout() {
         // 1. Stale quiet samples (unchanged render_frame) must NOT satisfy quiet_frames.
         let mut stale = RenderSettle::default();
         assert_eq!(stale.step(Some((10, false))), SettleOutcome::Waiting);
@@ -661,13 +670,14 @@ mod tests {
         let front = alloc_target(&mut images, 512);
         let back = alloc_target(&mut images, 512);
         assert_ne!(front, back);
-        let mut res = MinimapImage { front: front.clone(), back: back.clone(), size: 512 };
+        let mut res = MinimapImage { has_published: false, front: front.clone(), back: back.clone(), size: 512 };
         let mut target = RenderTarget::Image(back.clone().into());
         let mut runtime = nvf_play::tiles::runtime_images::RuntimeImages::default();
 
         // First publication swaps back -> front; camera retargets to old front.
         let name1 = swap_and_publish(&mut res, &mut target, &mut runtime);
         let published1 = runtime.get(&name1).expect("first published").image.clone();
+        assert!(res.has_published);
         assert_eq!(published1, back);
         assert_eq!(res.front, back);
         assert_eq!(res.back, front);
@@ -705,8 +715,7 @@ mod tests {
         assert_eq!(settle.capture(moved, false), (moved, false));
     }
 
-    #[test]
-    fn update_publishes_captured_origin_with_swapped_front_and_retains_on_timeout() {
+    fn requesting_map() -> App {
         let mut app = App::new();
         app.init_resource::<Assets<Image>>()
             .init_resource::<nvf_play::tiles::runtime_images::RuntimeImages>()
@@ -732,6 +741,53 @@ mod tests {
             ui.update();
         }
 
+        app
+    }
+
+    #[test]
+    fn cold_mesh_pipelines_delay_publication_until_two_quiet_frames() {
+        let mut app = requesting_map();
+        let gate = |app: &App, busy| app.world().resource::<crate::pipeline_gate::PipelineGate>().set_busy_for_test(busy);
+        gate(&app, 0);
+        app.update();
+        let staging = app.world().resource::<MinimapImage>().back.clone();
+        // The camera's first draws request new pipelines after the initial quiet sample.
+        for busy in [4, 3, 2, 1, 0] {
+            gate(&app, busy);
+            app.update();
+            assert!(!app.world().resource::<MinimapImage>().has_published);
+        }
+        gate(&app, 0);
+        app.update();
+        let runtime = app.world().resource::<nvf_play::tiles::runtime_images::RuntimeImages>();
+        assert_eq!(runtime.get("nvf:modern_minimap").unwrap().image, staging);
+    }
+
+    #[test]
+    fn first_busy_capture_replaces_the_placeholder_at_the_wait_limit() {
+        let mut app = requesting_map();
+        for _ in 1..MAX_WAIT_FRAMES {
+            app.world().resource::<crate::pipeline_gate::PipelineGate>().set_busy_for_test(1);
+            app.update();
+        }
+        let staging = app.world().resource::<MinimapImage>().back.clone();
+        let tile = "HUDMainMenu/ModernMinimap/MapRender/filename";
+        let ui = &app.world().resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game.ui_tree;
+        assert!(ui.get_string(tile).unwrap().ends_with("solid.dds"));
+        app.world().resource::<crate::pipeline_gate::PipelineGate>().set_busy_for_test(1);
+        app.update();
+        let runtime = app.world().resource::<nvf_play::tiles::runtime_images::RuntimeImages>();
+        assert_eq!(runtime.get("nvf:modern_minimap").expect("first front").image, staging);
+        let ui = &app.world().resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game.ui_tree;
+        assert!(app.world().resource::<MinimapImage>().has_published);
+        assert_eq!(ui.get_string(tile).as_deref(), Some("nvf:modern_minimap"));
+        assert_eq!(ui.get_float("HUDMainMenu/ModernMinimap/_MapOriginX"), Some(100.0));
+        assert_eq!(ui.get_float("HUDMainMenu/ModernMinimap/_MapOriginY"), Some(200.0));
+    }
+
+    #[test]
+    fn update_publishes_captured_origin_with_swapped_front_and_retains_on_timeout() {
+        let mut app = requesting_map();
         // Frame 1 (startup + first PostUpdate at render frame 1): captures (100, 200), Waiting.
         app.world().resource::<crate::pipeline_gate::PipelineGate>().set_upload_state_for_test(1, 0);
         app.update();
@@ -889,7 +945,7 @@ mod tests {
         }
         let published = {
             let mut runtime = app.world_mut().resource_mut::<nvf_play::tiles::runtime_images::RuntimeImages>();
-            publish_image(&mut runtime, &MinimapImage { front: front.clone(), back: back.clone(), size })
+            publish_image(&mut runtime, &MinimapImage { has_published: false, front: front.clone(), back: back.clone(), size })
         };
         let entry = app.world().resource::<nvf_play::tiles::runtime_images::RuntimeImages>().get(&published).expect("runtime entry");
         assert_eq!(entry.size, Vec2::splat(512.0));

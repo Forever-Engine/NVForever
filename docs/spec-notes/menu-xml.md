@@ -1938,11 +1938,17 @@ serving the last completed `front` texture, and uses a bounded `RenderSettle` he
 (requiring at least 3 active frames and 2 consecutive fresh `PipelineGate::frames()` quiet
 samples with `busy == 0 && pending_uploads == 0`, or 3 main-world ticks when `PipelineGate`
 is absent) before swapping `back` into `front` and writing the captured
-`_MapOriginX`/`_MapOriginY`. If pipelines stay busy past 90 active frames, `RenderSettle`
-times out without publishing or updating `_MapOriginX`/`_MapOriginY`, deactivates the
-camera, preserves the last valid `front` image, and enters a 30-frame retry cooldown.
-This is a bounded engine heuristic; extreme async asset delays beyond the quiet window
-could still require a subsequent refresh.
+`_MapOriginX`/`_MapOriginY`. [design] At the 90-frame limit, if no picture has
+been published yet, swap in the latest staging image with its captured origin even
+if some draws may still be missing. Later timeouts keep the previous front and its
+origin together. Both timeouts deactivate the camera for a 30-frame retry cooldown.
+
+[observed: #2418, Windows Vulkan, FalloutNV.esm, cold pipeline cache, smoke-dev]
+In minimap-rooms the first minimap view requested 34 additional pipelines. The last
+mesh pipeline took 4.930 s to compile, longer than the original four seconds from
+scheduled request to screenshot. The HUD still showed the placeholder at capture.
+The scenario checks publication before the later screenshot. Inspect the floor
+plan separately since publication alone cannot establish that every room drew.
 Open: the plugin's exact look (classic mode's shading) and any other INI settings future
 versions may add are not read; the picture is the lit scene from above.
 
