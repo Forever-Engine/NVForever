@@ -382,6 +382,7 @@ mod shared_table_tests {
         ("vanity-camera-swing-y", "Gameplay"),
         ("vanity-camera-distance", "Gameplay"),
         ("gore-shake", "Gameplay"),
+        ("real-terminals", "Gameplay"),
         ("advanced-movement", "Gameplay"),
         ("movement-weight", "Gameplay"),
         ("movement-inertia", "Gameplay"),
@@ -1039,6 +1040,7 @@ mod shared_table_tests {
         assert_eq!(at("restart-prompt"), "Display > Interface", "#5091");
         assert_eq!(at("sneak-bounding-box"), "Gameplay > Rules", "#3845");
         assert_eq!(at("bed-lie-down"), "Gameplay > Rules", "#7423");
+        assert_eq!(at("real-terminals"), "Gameplay > Camera", "#10281");
         assert_eq!(at("volumetric-light"), "Graphics > Lighting and Effects", "with the other experimental effects (#3032)");
         assert_eq!(at("volumetric-light-strength"), "Graphics > Lighting and Effects", "right after its switch");
         // The strength is greyed while its switch is off; the volumetric rows run under
