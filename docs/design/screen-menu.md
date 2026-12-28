@@ -67,6 +67,11 @@ The inventory, and every other page, must not depend on a Pip-Boy being equipped
   BMDT]. It is chosen when the menus open and followed while they are up: taking the
   Pip-Boy off in ITEMS > Apparel moves the menus to the screen at once, putting it on (with
   the setting off) brings the arm up.
+- Furniture holding the player (seated, lying down, getting on or off) has the same effect
+  [design, #10435]: the view is the body's own there and the first-person arms are neither
+  posed nor drawn, so a raised device had nothing to come up on. The menus come up on the
+  screen at once, in the view the player had; standing again with them open, the arm comes
+  up. What the original does: observer check 10435-pipboy-while-seated.
 - So the player can unequip the Pip-Boy (from ITEMS > Apparel, a mod that removes or
   replaces it, or a script's `UnequipItem`) and Tab still opens the full inventory.
 - All pages work without it: STATS, ITEMS, and DATA with the maps, quests, notes and the

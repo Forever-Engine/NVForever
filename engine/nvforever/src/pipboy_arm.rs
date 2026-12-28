@@ -632,6 +632,11 @@ type PartVisibility<'a> = (
     Option<&'a crate::nif_mirror::NifHiddenRevision>,
 );
 
+/// Whether menus with nowhere to show are worth a warning: the arm is all the way up.
+fn nowhere_counts(pip: &PipBoy) -> bool {
+    pip.phase == Phase::Up && pip.clip_time >= nvf_play::pipboy::HOLD_SECONDS
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show_screen(
     mut commands: Commands,
@@ -706,10 +711,12 @@ pub(crate) fn show_screen(
         }
     }
     // Said once each time the Pip-Boy comes up when the menus have nowhere to show, so a
-    // player's log says why the arm came up blank or not at all (#1330).
+    // player's log says why the arm came up blank or not at all (#1330). Not on its way down:
+    // put away before the arm was drawn (in third person the arms come a frame or more after
+    // the key), it jumps to the clip's way down, which is past the hold (#10435).
     if !pip.on_arm() {
         swapped.warned = false;
-    } else if !swapped.warned && pip.clip_time >= nvf_play::pipboy::HOLD_SECONDS {
+    } else if !swapped.warned && nowhere_counts(&pip) {
         let why = if !body.first_person_drawn() {
             Some("the first-person arms are not drawn")
         } else if !model_has_screen {
@@ -1455,6 +1462,19 @@ pub(crate) mod tests {
         assert_eq!((pip.phase, pip.clip_time), (Phase::Raising, 0.0));
         app.update();
         assert!(app.world().resource::<PipBoy>().warming.is_none());
+    }
+
+    /// #10435: 32 of the warnings in the 0.10.2 logs came with the Pip-Boy going down.
+    #[test]
+    fn the_menus_with_nowhere_to_show_are_not_reported_on_the_way_down() {
+        let mut pip = PipBoy { frame: Frame::Device, ..default() };
+        pip.raise();
+        assert!(!nowhere_counts(&pip), "coming up");
+        pip.lower();
+        assert!(pip.on_arm() && pip.clip_time >= nvf_play::pipboy::HOLD_SECONDS, "straight to the way down");
+        assert!(!nowhere_counts(&pip), "going down");
+        (pip.phase, pip.clip_time) = (Phase::Up, nvf_play::pipboy::HOLD_SECONDS);
+        assert!(nowhere_counts(&pip));
     }
 
     #[test]

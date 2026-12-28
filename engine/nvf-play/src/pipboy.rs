@@ -364,13 +364,23 @@ pub const SETTING_KEY: &str = "UsePipBoy";
 const PIPBOY_GLOVE: u32 = 0x0002_5B83;
 const PIPBOY: u32 = 0x0001_5038;
 
-/// The frame the menus use: the screen when the setting says so or no Pip-Boy is worn.
-pub fn frame_for(on_screen: bool, wears_pipboy: bool) -> Frame {
-    if on_screen || !wears_pipboy {
+/// The frame the menus use: the screen when the setting says so, no Pip-Boy is worn or
+/// furniture holds the player. Seated or lying down the view is the body's own and the
+/// first-person arms are neither posed nor drawn (nvforever `player_body.rs`), so the device
+/// has nothing to come up on: raised all the same, it waited out its clip (and, the first time,
+/// the hold for the arm's pipelines) with nothing to see [design, #10435; the glance stays down
+/// for the same reason, `glance::allowed`].
+pub fn frame_for(on_screen: bool, wears_pipboy: bool, held: bool) -> Frame {
+    if on_screen || !wears_pipboy || held {
         Frame::Screen
     } else {
         Frame::Device
     }
+}
+
+/// Whether furniture (or anything that borrows its hold) has the player ([`frame_for`]).
+fn held(seat: Option<&crate::furniture::PlayerSeat>) -> bool {
+    seat.is_some_and(|s| s.hold.is_some())
 }
 
 /// The Pip-Boy's body slot among an armour's biped flags [documented: ARMO BMDT; the same
@@ -1138,7 +1148,7 @@ fn setup_screen(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 /// The Pip-Boy is up while the player's inventory is open, and in first person (on the
 /// arm; the screen menu leaves the view alone).
-fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>, tweaks: Option<Res<crate::tweaks::TweakSettings>>) {
+fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>, tweaks: Option<Res<crate::tweaks::TweakSettings>>, seat: Option<Res<crate::furniture::PlayerSeat>>) {
     if pip.manual_pose { return; }
     let inventory = active.0.as_ref().is_some_and(|m| m.mode == Mode::Inventory);
     if inventory && !matches!(pip.phase, Phase::Raising | Phase::Up) {
@@ -1152,8 +1162,9 @@ fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: Re
                 pip.page = page;
                 pip.tabs[page.index()] = tab;
             }
-            pip.frame = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy));
-            info!("pipboy: frame {:?}", pip.frame);
+            let held = held(seat.as_deref());
+            pip.frame = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy), held);
+            info!("pipboy: frame {:?}{}", pip.frame, if held { " (furniture holds the player)" } else { "" });
             if pip.frame == Frame::Device && !keeps_view(&pip, &control) {
                 pip.saved_pov = Some(control.pov);
             }
@@ -1182,15 +1193,15 @@ pub fn keeps_view(pip: &PipBoy, control: &PlayerControl) -> bool {
     pip.live && control.pov == Pov::Third
 }
 
-/// While the menus are up, follow the setting and the Pip-Boy being put on or taken off
-/// (ITEMS > Apparel): to the screen menu, the view goes back to what it was and the arm
+/// While the menus are up, follow the setting, the Pip-Boy being put on or taken off
+/// (ITEMS > Apparel) and furniture taking or leaving the player: to the screen menu, the view goes back to what it was and the arm
 /// is gone; to a warm device, the arm is up at once. A cold device raises from the
 /// bottom so the hidden hold can precede it [design: nvforever/pipboy_arm.rs, #1803].
-fn follow_frame(mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>) {
+fn follow_frame(mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>, seat: Option<Res<crate::furniture::PlayerSeat>>) {
     if pip.phase != Phase::Up {
         return;
     }
-    let want = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy));
+    let want = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy), held(seat.as_deref()));
     if want == pip.frame {
         return;
     }
@@ -2427,10 +2438,11 @@ mod tests {
 
     #[test]
     fn the_screen_menu_is_used_without_a_pipboy() {
-        assert_eq!(frame_for(false, true), Frame::Device);
-        assert_eq!(frame_for(true, true), Frame::Screen);
-        assert_eq!(frame_for(false, false), Frame::Screen);
-        assert_eq!(frame_for(true, false), Frame::Screen);
+        assert_eq!(frame_for(false, true, false), Frame::Device);
+        assert_eq!(frame_for(true, true, false), Frame::Screen);
+        assert_eq!(frame_for(false, false, false), Frame::Screen);
+        assert_eq!(frame_for(true, false, false), Frame::Screen);
+        assert_eq!(frame_for(false, true, true), Frame::Screen, "on furniture there is no arm to show it on (#10435)");
     }
 
     #[test]
