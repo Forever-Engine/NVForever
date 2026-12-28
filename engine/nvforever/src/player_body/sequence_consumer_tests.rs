@@ -168,6 +168,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         clip_info_by_path: HashMap::new(),
         variants: HashMap::new(),
         overrides: Arc::default(),
+        power_armor: false,
         active_clip: None,
         pipboy_clip: None,
         head: None,

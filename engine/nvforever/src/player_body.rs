@@ -600,6 +600,29 @@ pub(crate) fn arms_material(materials: &mut Assets<NifMaterial>, m: &Handle<NifM
     materials.add(copy)
 }
 
+fn transmitting_screen(part: Option<crate::pipboy_arm::PipBoyPart>, unbacked: bool) -> bool {
+    unbacked && part == Some(crate::pipboy_arm::PipBoyPart::Screen)
+}
+
+fn sharp_pipboy_blend(transmitting: bool, part: Option<crate::pipboy_arm::PipBoyPart>, pipboy_slot: bool, glow_layer: bool) -> bool {
+    use crate::pipboy_arm::PipBoyPart;
+    transmitting && !matches!(part, Some(PipBoyPart::Glare | PipBoyPart::Screen))
+        && (pipboy_slot || glow_layer || matches!(part, Some(PipBoyPart::Glow(_))))
+}
+
+/// On transmitting rigs, keep floating parts sharp in the background blur. A depth
+/// cut on a backed display would punch a hard circle through a soft glow [design].
+pub(crate) fn pipboy_arms_material(materials: &mut Assets<NifMaterial>, m: &Handle<NifMaterial>, sharp_blend: bool) -> Handle<NifMaterial> {
+    let Some(mut copy) = materials.get(m).cloned() else { return m.clone() };
+    copy.extension.shade_light = true;
+    copy.extension.first_person = true;
+    if sharp_blend && matches!(copy.base.alpha_mode, AlphaMode::Blend | AlphaMode::Add) && !copy.extension.refract {
+        copy.extension.depth_write = true;
+        copy.extension.alpha_cut = copy.extension.alpha_cut.max(nvf_assets::nif_spawn::BLEND_DEPTH_CUT);
+    }
+    materials.add(copy)
+}
+
 /// Depth bias for the first-person arms shade cascade (`ARMS_SHADE_REACH = 256` u,
 /// `texel_size ≈ 0.11–0.22` u): ~4 mm (~1.3–2.5 texels) so close-up fingers, iron sights,
 /// and weapon rails do not detach as they would under world-scale `SUN_DEPTH_BIAS` (#6216)
@@ -1180,6 +1203,9 @@ struct Rig {
     /// kNVSE's replacement files for this view ([`apply_anim_overrides`]): a clip's name, in
     /// lower case, to the paths under meshes of the files that could stand for it.
     overrides: Overrides,
+    /// The player wears power armour: a weapon clip's `pa*` form plays before it
+    /// (`fnv_actor::weapon::power_armor_clip`, [`follow_power_armor`]).
+    power_armor: bool,
     /// The rig's current main body clip path (under meshes) and clip metadata, updated
     /// each frame in [`pose_rig`] for `anim_state.rs` (`GetPlayingAnimSequencePaths`,
     /// `GetAnimationAttributes`, `GetPlayingAnimBySequenceType`) [design].
@@ -1887,6 +1913,8 @@ impl Rig {
             self.clips.insert(key, found.clone());
             return found;
         }
+        // In power armour each name after its `pa*` form.
+        let candidates = if self.power_armor { fnv_actor::weapon::power_armor_clips(key.candidates()) } else { key.candidates() };
         // A kNVSE replacement of a candidate's file comes first [documented:
         // SetActorAnimationPath, "the anim group that is overridden is specified in the
         // KF file"; hypothesis: a replacement file is named as the clip it replaces, as
@@ -1899,8 +1927,8 @@ impl Rig {
             let folder = format!("{}{}", self.folder, &c[..c.len() - name.len()]);
             pick_replacement(found, &c, |n| ctx.models.data.vfs.exists(&format!("{folder}{n}.kf"))).map(|p| format!("meshes\\{p}"))
         };
-        let replaced = key.candidates().into_iter().find_map(|c| replacement(&c));
-        let mut path = replaced.filter(|p| ctx.models.data.vfs.exists(p)).or_else(|| key.candidates().into_iter().map(|c| format!("{}{c}", self.folder)).find(|p| ctx.models.data.vfs.exists(p)));
+        let replaced = candidates.iter().find_map(|c| replacement(c));
+        let mut path = replaced.filter(|p| ctx.models.data.vfs.exists(p)).or_else(|| candidates.iter().map(|c| format!("{}{c}", self.folder)).find(|p| ctx.models.data.vfs.exists(p)));
         // A grip clip may carry the weapon's name after its number
         // (`2hrhandgrip3_combatshotgun.kf`): the folder's one for that prefix and number, or
         // its replacement.
@@ -2002,7 +2030,8 @@ impl Rig {
         } else {
             None
         };
-        let path = beside.or_else(|| exists(&key).then(|| key.clone()));
+        // A `pa*` clip without the form takes the one of the clip it is a form of.
+        let path = beside.or_else(|| exists(&key).then(|| key.clone())).or_else(|| fnv_actor::weapon::without_power_armor(&key).filter(|p| exists(p)));
         let found = path.and_then(|path| ctx.clip(&path).map(|clip| Arc::new(ClipInfo::new(path, clip, None))));
         debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, found.as_ref().map_or("none", |v| v.path.as_str()));
         self.variants.insert(key, found.clone());
@@ -2574,7 +2603,7 @@ impl PlayerBody {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -2697,7 +2726,7 @@ impl PlayerBody {
             Rig {
                 view, root, lens: None, folder: String::new(), skeleton: actor.skeleton,
                 animator: Animator::new(actor.skel, actor.nodes, None),
-                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
                 eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None, script_used: None, translate: None,
                 weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
                 weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(),
@@ -2983,7 +3012,7 @@ impl Plugin for PlayerBodyPlugin {
             .add_message::<crate::anim_sounds::PlayerFootstep>()
             .add_systems(Update, (collect_blows, collect_footsteps).in_set(nvf_play::player::BodySet).before(drive_body))
             .init_resource::<crate::script_sequences::PlayerSequences>()
-            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
+            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
             .add_systems(Update, toggle_iron_sights)
             .add_systems(PostUpdate, sync_dialogue_rig_visibility.before(VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, sync_hidden_biped_slots.after(crate::nif_mirror::MirrorSystems).before(VisibilitySystems::VisibilityPropagate))
@@ -3728,13 +3757,13 @@ fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut 
 fn select_upper_body_arms(u: &PartUse, meshes: &Assets<Mesh>, include_body: bool) -> (ArmsSource, Vec<Option<SplitMesh>>) {
     let part = &u.part;
     let n = part.shapes.len();
-    if part.shapes.iter().any(|s| s.name.as_deref().is_some_and(first_person::is_arms_shape)) {
+    if part.shapes.iter().any(|s| !s.is_initially_hidden() && s.name.as_deref().is_some_and(first_person::is_arms_shape)) {
         return (ArmsSource::ByName, vec![None; n]);
     }
     let mut by_part: Vec<Option<SplitMesh>> = Vec::with_capacity(n);
     let mut any_part = false;
     for (index, s) in part.shapes.iter().enumerate() {
-        let split = if !s.cap && s.name.as_deref().is_none_or(|nm| fnv_actor::mesh::pipboy_sleeve(nm).is_none()) {
+        let split = if !s.is_initially_hidden() && !s.cap && s.name.as_deref().is_none_or(|nm| fnv_actor::mesh::pipboy_sleeve(nm).is_none()) {
             nvf_assets::actor::split_mesh_by_partitions(part_mesh(u, index, meshes), &s.partitions, include_body, |p| first_person::is_arm_body_part(p.body_part))
         } else {
             None
@@ -3748,7 +3777,7 @@ fn select_upper_body_arms(u: &PartUse, meshes: &Assets<Mesh>, include_body: bool
     let mut by_weights: Vec<Option<SplitMesh>> = Vec::with_capacity(n);
     let mut any_weights = false;
     for (index, s) in part.shapes.iter().enumerate() {
-        let split = if !s.cap && s.name.as_deref().is_none_or(|nm| fnv_actor::mesh::pipboy_sleeve(nm).is_none()) {
+        let split = if !s.is_initially_hidden() && !s.cap && s.name.as_deref().is_none_or(|nm| fnv_actor::mesh::pipboy_sleeve(nm).is_none()) {
             s.skin
                 .as_ref()
                 .and_then(|(_, bones)| nvf_assets::actor::split_mesh_by_weights(part_mesh(u, index, meshes), bones, include_body, first_person::partition_arm_triangles))
@@ -3845,7 +3874,7 @@ fn prepare_first_person_upper_body(u: &mut PartUse, armour: bool, skel: &Prepare
                 nvf_assets::actor::drop_missing_skin_bones(&mut arm_mesh, bones, |b| skel.by_name.contains_key(b), first_person::is_arm_bone);
             }
             u.meshes[si] = Some(meshes.add(arm_mesh));
-            if !hidden_by_name {
+            if !hidden_by_name && !s.is_initially_hidden() {
                 kept += 1;
             }
         } else if keep_whole {
@@ -3857,7 +3886,7 @@ fn prepare_first_person_upper_body(u: &mut PartUse, armour: bool, skel: &Prepare
                     }
                 }
             }
-            if !hidden_by_name {
+            if !hidden_by_name && !s.is_initially_hidden() {
                 kept += 1;
             }
         } else if !u.hidden_indices.contains(&si) {
@@ -4338,10 +4367,56 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
     let (arm_shapes, extra_arm_part) = prepare_third_person_upper_body(
         view == View::Third && first_person_body, &mut uses, &mut hide, &mut arms, &body_shows, &mut part_index, &mut ctx.models.meshes,
     );
+    let mut glow_layers = std::collections::HashMap::new();
     if view == View::First {
         // The arms take no shadow from the unseen body they are in the middle of.
-        for u in &mut uses {
-            u.materials = (u.part.shapes.iter().enumerate()).map(|(i, s)| arms_material(&mut ctx.models.materials, u.materials.get(i).unwrap_or(&s.material))).collect();
+        // The screen and floating panels can be separate parts. Glow siblings,
+        // however, share a parent within one model.
+        let any_transmitting_display = uses.iter().flat_map(|u| u.part.shapes.iter()).any(|s| {
+            transmitting_screen(s.name.as_deref().and_then(crate::pipboy_arm::part), s.unbacked_display())
+        });
+        const PIPBOY_BIPED_SLOT: u32 = 1 << 6;
+        for (idx, u) in uses.iter_mut().enumerate() {
+            let is_pipboy_armor = biped_part_slots(&world.actors, &a.parts[part_index[idx]]) & PIPBOY_BIPED_SLOT != 0;
+            let displays = u.part.shapes.iter().filter(|display| {
+                display.name.as_deref().and_then(crate::pipboy_arm::part) == Some(crate::pipboy_arm::PipBoyPart::Screen)
+            }).collect::<Vec<_>>();
+            if displays.iter().any(|s| s.unbacked_display()) {
+                for glow in &u.part.shapes {
+                    let Some(crate::pipboy_arm::PipBoyPart::Glow(page)) = glow.name.as_deref().and_then(crate::pipboy_arm::part) else { continue };
+                    for (i, layer) in u.part.shapes.iter().enumerate() {
+                        if layer.name.as_deref().and_then(crate::pipboy_arm::part).is_none() && layer.visible_glow_sibling(glow) {
+                            glow_layers.insert((idx, i), page);
+                        }
+                    }
+                }
+            }
+            u.materials = (u.part.shapes.iter().enumerate())
+                .map(|(i, s)| {
+                    let pip_part = s.name.as_deref().and_then(crate::pipboy_arm::part);
+                    let glow_layer = glow_layers.contains_key(&(idx, i));
+                    let sharp_blend = sharp_pipboy_blend(any_transmitting_display, pip_part, is_pipboy_armor, glow_layer);
+                    let source = u.materials.get(i).unwrap_or(&s.material);
+                    let handle = pipboy_arms_material(&mut ctx.models.materials, source, sharp_blend);
+                    if glow_layer {
+                        if let Some(mut layer) = ctx.models.materials.get_mut(&handle) {
+                            nvf_assets::nif_material::keep_display_glow(&mut layer);
+                        }
+                    }
+                    // A separate shade stays under script visibility control. Keep it
+                    // out of the opaque scene copy sampled by the display.
+                    if displays.iter().any(|display| s.shades_display(display)) {
+                        if let Some(mut shade) = ctx.models.materials.get_mut(&handle) {
+                            if shade.base.alpha_mode == AlphaMode::Opaque {
+                                shade.base.alpha_mode = AlphaMode::Blend;
+                                shade.base.base_color.set_alpha(nvf_play::pipboy::device_screen::BACKGROUND_ALPHA);
+                                shade.extension.depth_write = false;
+                            }
+                        }
+                    }
+                    handle
+                })
+                .collect();
         }
     }
     // The first-person rig hangs under two nodes that can draw it bigger about the eye
@@ -4395,8 +4470,13 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         for e in &spawned.drawn {
             commands.entity(*e).insert((RenderLayers::layer(ARMS_LAYER), crate::pipboy_ready::PipBoyShape));
         }
+        // Keep auxiliary art out of pointer picking. Use the source node relation
+        // before the rigid and skinned attachment hierarchies are flattened.
         for ((&e, &p), &s) in spawned.drawn.iter().zip(&spawned.part_of).zip(&spawned.shape_of) {
             let shape = &uses[p].part.shapes[s];
+            if let Some(&page) = glow_layers.get(&(p, s)) {
+                commands.entity(e).insert((crate::pipboy_arm::PipBoyPart::GlowLayer(page), NoFrustumCulling));
+            }
             if let Some(part) = shape.name.as_deref().and_then(crate::pipboy_arm::part) {
                 // The CPU copy: the pointer is followed onto the posed shape
                 // (`pipboy_arm::follow_pointer`). Keep Pip-Boy glow quads unculled so tiny
@@ -4436,7 +4516,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         clips: HashMap::new(),
         clip_info_by_path: HashMap::new(),
         variants: HashMap::new(),
-        overrides: Arc::default(),
+        overrides: Arc::default(), power_armor: false,
         active_clip: None,
         pipboy_clip: None,
         head,
@@ -6415,6 +6495,20 @@ fn apply_anim_overrides(
     }
 }
 
+/// The player's rigs know whether power armour is worn ([`Rig::power_armor`]): a change
+/// makes each forget the clips it chose, as new replacement files do.
+fn follow_power_armor(sim: Option<Res<nvf_play::sim::SimState>>, mut state: ResMut<PlayerBody>) {
+    let Some(sim) = sim else { return };
+    let Some(body) = state.bypass_change_detection().body.as_mut() else { return };
+    let worn = nvf_play::tweaks::wears_power_armor(&sim.world, FormId::PLAYER_REF);
+    for rig in [Some(&mut body.third), body.first.as_mut()].into_iter().flatten().filter(|r| r.power_armor != worn) {
+        info!("player {:?} rig: {} power armour's weapon clips", rig.view, if worn { "takes" } else { "leaves" });
+        rig.power_armor = worn;
+        rig.clips.clear();
+        rig.variants.clear();
+    }
+}
+
 /// Bind `InsertNode` and `AttachModel` descendants of the player's rigs into each rig's
 /// `Animator` (`set_runtime_extra`) so KF clips can drive attachment points and attached
 /// item sub-parts (e.g. B42 Inject's `B42AttachPointL`, `##Needle_B42`, `##Stim_B42`,
@@ -7672,6 +7766,8 @@ fn drive_body(
         // From the feet without the drawn ground's share of the lift, as the eye.
         let base = feet[2] - ground_lift;
         let up = e.z - base;
+        // A lying head is too near the ground for the camera.
+        let up = if control.knockdown_cam { up.max(nvf_play::control::KNOCKDOWN_HEAD) } else { up };
         let up = if third_view { m.head.pivot_height(up, dt) } else { up };
         [feet[0], feet[1], base + up + 5.0 + body_motion.pivot_z]
     });
@@ -9113,7 +9209,7 @@ mod tests {
         let third_rig = Rig {
             view: View::Third, root: third_root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel, vec![third_root, bone], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -9128,7 +9224,7 @@ mod tests {
             animator,
             clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),
             clip_info_by_path: HashMap::new(),
-            variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -9226,7 +9322,7 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -9702,7 +9798,11 @@ mod tests {
     }
 
     pub(super) fn player_refresh_fixture() -> (App, crate::outfits::tests::TestFiles) {
-        let (mut app, files) = crate::outfits::tests::asset_fixture();
+        player_refresh_fixture_with(|_| {})
+    }
+
+    fn player_refresh_fixture_with(more: impl FnOnce(&std::path::Path)) -> (App, crate::outfits::tests::TestFiles) {
+        let (mut app, files) = crate::outfits::tests::asset_fixture_with(more);
         {
             let mut world = app.world_mut().resource_mut::<ActorWorld>();
             let mut npc = world.actors.npcs[&crate::outfits::tests::OTHER].clone();
@@ -9729,6 +9829,44 @@ mod tests {
             "player weapon model built"
         );
         (app, files)
+    }
+
+    /// In power armour the rig plays a weapon clip's `pa*` form, a mod's file for the clip
+    /// before the game's, and the clip itself where there is none; the armour off, the rig
+    /// forgets them.
+    #[test]
+    fn the_player_in_power_armour_plays_the_pa_clips() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, _files) = player_refresh_fixture_with(|dir| {
+            let meshes = dir.join("meshes");
+            std::fs::create_dir_all(meshes.join("m")).unwrap();
+            for f in ["1hpaim.kf", "pa1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "2hraim.kf", "pa2hraim.kf", "m\\2hraim.kf"] {
+                std::fs::copy(meshes.join("mtidle.kf"), meshes.join(f.replace('\\', "/"))).unwrap();
+            }
+        });
+        let play = |app: &mut App, armored: bool| {
+            app.world_mut()
+                .run_system_once(move |mut state: ResMut<PlayerBody>, mut parts: ResMut<ActorParts>, mut models: ModelCtx| {
+                    let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
+                    let rig = &mut state.body.as_mut().unwrap().third;
+                    rig.power_armor = armored;
+                    rig.overrides = Arc::new(by_clip_name(&["m\\2hrAim.kf".to_string()]));
+                    rig.clips.clear();
+                    rig.variants.clear();
+                    let aim = rig.clip(&mut ctx, ClipKey::Aim(Stance::Stand, "1hp", Aim::Level, false)).unwrap();
+                    let up = rig.variant(&mut ctx, &aim, Aim::Up).unwrap();
+                    let equip = rig.clip(&mut ctx, ClipKey::Equip(Stance::Sneak, "1hp", true)).unwrap();
+                    let rifle = rig.clip(&mut ctx, ClipKey::Aim(Stance::Stand, "2hr", Aim::Level, false)).unwrap();
+                    [&aim, &up, &equip, &rifle].map(|c| c.path.rsplit_once("meshes\\").unwrap().1.to_ascii_lowercase())
+                })
+                .unwrap()
+        };
+        assert_eq!(play(&mut app, false), ["1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "m\\2hraim.kf"]);
+        assert_eq!(play(&mut app, true), ["pa1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "m\\2hraim.kf"]);
+        // The player of the fixture wears none.
+        app.world_mut().run_system_once(follow_power_armor).unwrap();
+        let rig = &app.world().resource::<PlayerBody>().body.as_ref().unwrap().third;
+        assert!(!rig.power_armor && rig.clips.is_empty() && rig.variants.is_empty());
     }
 
     #[test]
@@ -10672,7 +10810,7 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -10854,6 +10992,158 @@ mod tests {
             (pos_live - expected_live_sight).length() < 1e-5,
             "live sight position must reflect ScriptTransformedNode parent ({expected_live_sight:?}), got {pos_live:?}"
         );
+    }
+
+    #[test]
+    fn pipboy_blend_depth_requires_a_transmitting_screen() {
+        use crate::pipboy_arm::{part, PipBoyPart};
+        let mut materials = Assets::<NifMaterial>::default();
+        for has_material in [true, false] {
+            let transmitting = transmitting_screen(part("PipBoyScreen:0"), !has_material);
+            assert_eq!(transmitting, !has_material);
+            for (role, slot, sibling, eligible) in [
+                (part("ItemsGlow:0"), false, false, true),
+                (None, true, false, true),
+                (None, false, true, true),
+                (None, false, false, false),
+                (Some(PipBoyPart::Glare), true, false, false),
+                (Some(PipBoyPart::Screen), true, false, false),
+            ] {
+                let sharp = sharp_pipboy_blend(transmitting, role, slot, sibling);
+                assert_eq!(sharp, !has_material && eligible);
+                for mode in [AlphaMode::Blend, AlphaMode::Add] {
+                    let mut source = NifMaterial::default();
+                    source.base.alpha_mode = mode;
+                    source.extension.depth_write = false;
+                    source.extension.alpha_cut = 0.01;
+                    let src = materials.add(source);
+                    let copy = pipboy_arms_material(&mut materials, &src, sharp);
+                    let ext = &materials.get(&copy).unwrap().extension;
+                    assert_eq!(ext.depth_write, sharp);
+                    assert_eq!(ext.alpha_cut, if sharp { nvf_assets::nif_spawn::BLEND_DEPTH_CUT } else { 0.01 });
+                }
+            }
+        }
+        assert!(!transmitting_screen(None, true));
+        assert!(!transmitting_screen(part("ItemsGlow:0"), true));
+    }
+
+    #[test]
+    fn pipboy_arms_material_enables_squeezed_depth_write_only_for_non_refracting_pipboy_blends() {
+        let mut materials = Assets::<NifMaterial>::default();
+        let mut make = |alpha_mode: AlphaMode, refract: bool| {
+            let mut m = NifMaterial::default();
+            m.base.alpha_mode = alpha_mode;
+            m.extension.refract = refract;
+            materials.add(m)
+        };
+        let add = make(AlphaMode::Add, false);
+        let blend = make(AlphaMode::Blend, false);
+        let opaque = make(AlphaMode::Opaque, false);
+        let refract = make(AlphaMode::Blend, true);
+
+        // Pip-Boy blended and additive shapes write squeezed first-person depth above BLEND_DEPTH_CUT.
+        for src in [&add, &blend] {
+            let h = pipboy_arms_material(&mut materials, src, true);
+            let m = materials.get(&h).unwrap();
+            assert!(m.extension.first_person && m.extension.shade_light);
+            assert!(m.extension.depth_write);
+            assert_eq!(m.extension.alpha_cut, nvf_assets::nif_spawn::BLEND_DEPTH_CUT);
+        }
+        // Lower pre-existing alpha_cut is raised to BLEND_DEPTH_CUT; higher threshold is preserved.
+        let low_cut = {
+            let mut m = NifMaterial::default();
+            m.base.alpha_mode = AlphaMode::Blend;
+            m.extension.alpha_cut = 0.02;
+            materials.add(m)
+        };
+        let high_cut = {
+            let mut m = NifMaterial::default();
+            m.base.alpha_mode = AlphaMode::Add;
+            m.extension.alpha_cut = 0.25;
+            materials.add(m)
+        };
+        let low_h = pipboy_arms_material(&mut materials, &low_cut, true);
+        let high_h = pipboy_arms_material(&mut materials, &high_cut, true);
+        assert_eq!(materials.get(&low_h).unwrap().extension.alpha_cut, nvf_assets::nif_spawn::BLEND_DEPTH_CUT);
+        assert_eq!(materials.get(&high_h).unwrap().extension.alpha_cut, 0.25);
+        // Non-Pip-Boy blended shapes (e.g. weapon sights/glare), opaque, and refracting shapes keep depth_write false.
+        for (src, sharp) in [(&add, false), (&blend, false), (&opaque, true), (&refract, true)] {
+            let h = pipboy_arms_material(&mut materials, src, sharp);
+            let m = materials.get(&h).unwrap();
+            assert!(m.extension.first_person && m.extension.shade_light);
+            assert!(!m.extension.depth_write);
+        }
+        // Glare copy explicitly clears depth_write even if built from a depth-writing material.
+        let glow_copy = pipboy_arms_material(&mut materials, &add, true);
+        let glare = crate::pipboy_arm::glare_material(materials.get(&glow_copy).unwrap());
+        assert!(!glare.extension.depth_write);
+        assert_eq!(glare.extension.alpha_cut, 0.0);
+    }
+
+    #[test]
+    fn select_upper_body_arms_skips_hidden_partition_shapes_in_favor_of_visible_weight_arms() {
+        let mut meshes = Assets::<Mesh>::default();
+        let make_tri = |bone_name: &str| {
+            let mut m = Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::default(),
+            );
+            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+            m.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, bevy::mesh::VertexAttributeValues::Uint16x4(vec![[0, 0, 0, 0]; 3]));
+            m.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[1.0, 0.0, 0.0, 0.0]; 3]);
+            m.insert_indices(bevy::mesh::Indices::U32(vec![0, 1, 2]));
+            (Arc::new(m), vec![bone_name.to_string()])
+        };
+        // Shape 0: ancestor-hidden partitioned arm shape (BP_LEFTARM = 3, BP_TORSO = 0).
+        let (m0, b0) = make_tri("Bip01 L Forearm");
+        let mut hidden_part = nvf_assets::actor::PartShape::skinned_cpu(
+            Some("HiddenPartMesh".into()),
+            m0,
+            b0,
+            vec![
+                nvf_assets::actor::Partition { body_part: 3, cap: false, indices: vec![0, 1, 2] },
+            ],
+        );
+        hidden_part.hidden_ancestors = vec![nvf_assets::actor::HiddenAncestor { block: 9, rigid_depth: None, name: Some("HiddenNode".into()) }];
+
+        // Shape 1: visible weight-only arm shape (no partitions, weighted to Bip01 L Forearm).
+        let (m1, b1) = make_tri("Bip01 L Forearm");
+        let visible_weight = nvf_assets::actor::PartShape::skinned_cpu(
+            Some("VisibleWeightArms".into()),
+            m1,
+            b1,
+            Vec::new(),
+        );
+
+        let mut u = PartUse {
+            part: Arc::new(nvf_assets::actor::PreparedPart {
+                shapes: vec![hidden_part, visible_weight],
+                ..Default::default()
+            }),
+            shaped: Vec::new(),
+            materials: Vec::new(),
+            meshes: Vec::new(),
+            layers: Vec::new(),
+            hidden_shapes: Vec::new(),
+            hidden_indices: Vec::new(),
+            allow_partial_skin: false,
+            by_ancestor: false,
+            no_shadow: false,
+        };
+        let (source, splits) = select_upper_body_arms(&u, &meshes, false);
+        assert_eq!(source, ArmsSource::ByWeights, "hidden partitioned shape must not block visible weight-only arms");
+        assert_eq!(splits.len(), 2, "vector indices preserved");
+        assert!(splits[0].is_none());
+        assert!(splits[1].is_some());
+
+        let mut skel = nvf_assets::actor::PreparedSkeleton::default();
+        skel.by_name.insert("Bip01 L Forearm".into(), 0);
+        let prep = prepare_first_person_upper_body(&mut u, true, &skel, &mut meshes);
+        assert_eq!(prep.source, ArmsSource::ByWeights);
+        assert_eq!(prep.kept, 1, "only visible arm shape counts toward kept");
+        assert!(u.hidden_indices.contains(&0));
+        assert!(!u.hidden_indices.contains(&1));
     }
 }
 
