@@ -3,6 +3,12 @@
 //! runs faster for Action Points; off ([`MovementInertia::sprint_on`] false) the player
 //! moves exactly as in the original.
 //!
+//! [design] These are the defaults. `sprint-speed` and `sprint-agility-bonus` tune speed.
+//! `sprint-ap-cost` sets AP per second and `sprint-min-ap` gates starting when spending AP.
+//! With `sprint-ap-combat-only`, exploration costs nothing and allows regeneration.
+//! Guests use the host's fighting or searching state. `sprint-while-reloading` and
+//! `sprint-while-swapping` independently allow sprinting through those actions.
+//!
 //! - **Speed** ([`sprint_velocity`]): a full sprint is [`SPRINT_SPEED`] × the speed the
 //!   player would have running, with every pace `crate::player::step` puts on a run
 //!   (crippled legs, `RunPace`'s two-handed weapon, `PerkSpeed`'s Modify Run Speed perks,
@@ -23,8 +29,8 @@
 //!   on the player's Action Points, as the tweaks' run cost and VATS do), never more than
 //!   the player has, so AP never goes under 0 (issue #2601), and AP's own perks and effects
 //!   (more most AP from Agility, chems and armour; the Action Point Regen perks) act on it.
-//!   While sprinting the AP does not come back (`crate::vats_mode`'s regeneration waits
-//!   for [`StanceMotion::sprinting`]). At 0 the sprint ends and does not start again
+//!   While spending AP on sprinting, AP does not come back (`crate::vats_mode`'s regeneration waits
+//!   for [`StanceMotion::sprint_draining_ap`]). At 0 the sprint ends and does not start again
 //!   until the control is let go and AP has come back. None is spent in god mode.
 //! - **What stops it** ([`Blocked`]): the control let go, aiming or blocking, the trigger
 //!   (an attack), a reload (`crate::combat::Combat::player_reloading`) [design, #3000], a
@@ -415,7 +421,7 @@ pub struct SprintInput {
     /// The player's AP; `None`: unlimited (god mode, no script runtime), nothing spent.
     pub ap: Option<Ap>,
     pub ap_per_second: f32,
-    /// Whether the player is currently in combat (`AfterCombat::fighting`).
+    /// Whether local combat or the host reports a fight for this player.
     pub in_combat: bool,
     /// Only drain AP while in combat (`sprint-ap-combat-only`).
     pub ap_combat_only: bool,
@@ -695,6 +701,13 @@ type SprintWorld<'w> = (
     Option<Res<'w, crate::after_combat::AfterCombat>>,
 );
 
+/// Guest NPCs have no local detection. Use the host's report for that player.
+fn sprint_combat(game: Option<&fnv_game::Game<'_>>, local: bool) -> bool {
+    let Some(game) = game.filter(|g| g.coop_guest) else { return local };
+    let seen = game.player_sneak_seen();
+    seen.fighting.is_some() || seen.searching.is_some()
+}
+
 /// The frame's sprint (after the keys and the walk rules, before the physics steps):
 /// [`StanceMotion::sprinting`], [`StanceMotion::sprint_share`] and
 /// [`StanceMotion::winded`], and the AP spent.
@@ -721,7 +734,10 @@ pub fn update(
         return;
     }
     let god = crate::combat::god_mode();
-    let in_combat = after.as_deref().is_some_and(|a| a.fighting);
+    let in_combat = tuning.ap_combat_only && sprint_combat(
+        script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game),
+        after.as_deref().is_some_and(|a| a.fighting),
+    );
     let ap_per_second = tuning.effective_ap_per_second();
     // Refresh effective sprint speed (honouring `sprint-speed` slider, `NVF_SPRINT_SPEED`
     // override, and optional `sprint-agility-bonus` scaling).
@@ -1371,6 +1387,21 @@ mod tests {
         // The notes: the two hidden stops only, each short.
         assert!(refusal_note(Blocked::Encumbered).is_some() && refusal_note(Blocked::OutOfAp).is_some());
         assert!(refusal_note(Blocked::Sneaking).is_none() && refusal_note(Blocked::Aiming).is_none());
+    }
+
+    #[test]
+    fn guest_sprint_uses_the_host_combat_report() {
+        let mut script = crate::script::ScriptState::over_plugins(&[]);
+        let game = &mut script.rt.as_mut().unwrap().game;
+        assert!(sprint_combat(Some(game), true));
+        game.coop_guest = true;
+        game.coop_sneak = Some(Default::default());
+        assert!(!sprint_combat(Some(game), true));
+        let foe = fnv_sim::FormId(0x810);
+        game.coop_sneak.as_mut().unwrap().fighting = Some(foe);
+        assert!(sprint_combat(Some(game), false));
+        game.coop_sneak = Some(fnv_game::coop_sneak::SneakSeen { searching: Some(foe), ..Default::default() });
+        assert!(sprint_combat(Some(game), false));
     }
 
     #[test]
