@@ -40,6 +40,9 @@ mod far_furniture;
 #[path = "carry/first_place.rs"]
 mod first_place;
 
+#[path = "carry/arrival_searches.rs"]
+mod arrival_searches;
+
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
 
