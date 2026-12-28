@@ -56,7 +56,18 @@ pub(crate) fn call_source(
         let [XVal::Ref(to)] = values else {
             return Err("DuplicateAllItems expects one target reference".into());
         };
-        duplicate_all_items(g, from, FormId(*to))?;
+        let to = FormId(*to);
+        let to_player = to == FormId::PLAYER_REF;
+        // As with AddItem, the player already received the items during live play.
+        if g.coop_replaying && to_player {
+            return Ok(XVal::Num(0.0));
+        }
+        no_hand_out(g, to_player, |g| {
+            story_items(g, ctx, |g| {
+                duplicate_all_items(g, from, to)?;
+                none()
+            })
+        })?;
         Ok(XVal::Num(0.0))
     })())
 }

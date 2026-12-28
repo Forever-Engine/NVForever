@@ -157,6 +157,48 @@ fn named_copy_preserves_groups_and_cold_reload() {
 }
 
 #[test]
+fn replay_skips_only_copies_to_the_player() {
+    let f = fixture(FormId(0x922), None);
+    let mut g = game(&f);
+    g.world.add_item(BOX, GUN, 2).unwrap();
+    let give = "SourceBox.DuplicateAllItems player";
+    query(&mut g, give, Some(OTHER)).unwrap();
+    assert_eq!(g.world.item_count(PLAYER, GUN).unwrap(), 2);
+    assert!(g.coop_story.items.is_empty());
+
+    g.coop_replaying = true;
+    query(&mut g, give, Some(OTHER)).unwrap();
+    assert_eq!(g.world.item_count(PLAYER, GUN).unwrap(), 2);
+    assert_eq!(changes(&g), [(PLAYER, GUN, 2)]);
+
+    query(&mut g, "player.DuplicateAllItems OtherBox", Some(PLAYER)).unwrap();
+    assert_eq!(g.world.item_count(OTHER, GUN).unwrap(), 2);
+    assert_eq!(changes(&g), [(PLAYER, GUN, 2), (OTHER, GUN, 2)]);
+}
+
+#[test]
+fn player_copy_records_guest_story_without_a_host_handout() {
+    let f = fixture(FormId(0x922), None);
+    let give = "SourceBox.DuplicateAllItems player";
+    let mut guest = game(&f);
+    guest.coop_guest = true;
+    guest.coop_story.console_counts = true;
+    let extra = Extra { mods: 1, ..Default::default() };
+    guest.world.add_item_extra(BOX, GUN, 2, extra).unwrap();
+    query(&mut guest, give, Some(BOX)).unwrap();
+    assert_eq!(guest.coop_story.items, [(GUN, extra, 2)]);
+
+    let mut host = game(&f);
+    host.coop_rewards.on = true;
+    assert!(host.coop_rewards.open_script(Some((FormId(0x930), None))));
+    host.world.add_item(BOX, GUN, 2).unwrap();
+    query(&mut host, give, Some(BOX)).unwrap();
+    assert_eq!(host.world.item_count(PLAYER, GUN).unwrap(), 2);
+    assert!(host.coop_rewards.on);
+    assert_eq!(host.coop_rewards.close_script(), 0);
+}
+
+#[test]
 fn self_copy_is_bounded_and_live_units_stay_reserved() {
     let f = fixture(FormId(0x922), None);
     let mut g = game(&f);
