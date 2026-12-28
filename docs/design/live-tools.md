@@ -1,7 +1,7 @@
 # Live in-game tools and the tool kit
 
 A live tool is a panel over the running game: the visual preset editor today
-(`engine/nvforever/src/preset_editor/`, #5831), Photo Mode and the other panels later
+(`engine/nvf-platform/src/preset_editor/`, #5831), Photo Mode and the other panels later
 (#6016). These are NVForever's additions, not the original game's [design].
 
 ## What a live tool is

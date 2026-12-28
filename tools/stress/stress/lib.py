@@ -325,7 +325,7 @@ class Crash:
 
 
 def parse_crash(text: str, path: str = "") -> Crash:
-    """A crash report (engine/nvforever/src/crash.rs report_text)."""
+    """A crash report (engine/nvf-platform/src/crash.rs report_text)."""
     message = location = ""
     frames: list[str] = []
     in_bt = False

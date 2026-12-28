@@ -33,21 +33,21 @@ pub const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 /// Lines the engine logs to its console (stderr) when the graphics device is lost: Bevy's
 /// own line, which the engine's crash handling notes, and the engine's two lines that end
-/// the run for it [our engine's words: `engine/nvforever/src/crash.rs` `LOST_LINE`,
+/// the run for it [our engine's words: `engine/nvf-platform/src/crash.rs` `LOST_LINE`,
 /// `set_hook` and `render_error`].
 pub const DEVICE_LOST_MARKERS: [&str; 3] = ["Caught DeviceLost error:", "render: the graphics device was lost", "render: DeviceLost GPU error"];
 
-/// Bevy's line for a failed GPU allocation (`engine/nvforever/src/crash.rs` `OOM_LINE`). A
+/// Bevy's line for a failed GPU allocation (`engine/nvf-platform/src/crash.rs` `OOM_LINE`). A
 /// device lost after it was lost to the memory, not to the driver (#9620).
 pub const OUT_OF_MEMORY_MARKER: &str = "Caught rendering error: Out of Memory";
 
 /// The message line of the engine's crash report for a lost device [our engine's words:
-/// `engine/nvforever/src/crash.rs` `lost_message`].
+/// `engine/nvf-platform/src/crash.rs` `lost_message`].
 pub const CRASH_REPORT_MARKER: &str = "message: graphics device lost:";
 
 /// The start of the engine's line for a native crash inside an overlay another program put
 /// into the game (ReShade, RivaTuner); which one and what to do follow it [our engine's
-/// words: `engine/nvforever/src/crash.rs` `OVERLAY_CRASH`, whose tests hold the two alike;
+/// words: `engine/nvf-platform/src/crash.rs` `OVERLAY_CRASH`, whose tests hold the two alike;
 /// #9767].
 pub const OVERLAY_MARKER: &str = "native crash inside an overlay another program puts into the game: ";
 

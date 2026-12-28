@@ -9,7 +9,7 @@ Cloudflare.
 
 What exists already and is reused, not rewritten:
 
-- [documented: `engine/nvforever/src/crash.rs`] The run log
+- [documented: `engine/nvf-platform/src/crash.rs`] The run log
   (`<home>\logs\nvforever-<UTC time>-<pid>.log`, last 10 kept), the `CLEAN_EXIT` line, the
   check at start for an earlier run that ended with no clean exit and no crash report (a
   native crash, a kill), crash reports for panics (`crash-<time>-<pid>.txt`: thread,
@@ -160,7 +160,7 @@ not link it, since its Apple CPU reader calls macOS-only symbols [observed: buil
 
 ### 3.2 Crash report (automatic when opted in)
 
-[documented: `engine/nvforever/src/crash.rs`] Local panic reports keep the established
+[documented: `engine/nvf-platform/src/crash.rs`] Local panic reports keep the established
 `crash-<UTC second>-<pid>.txt` name. Concurrent or successive panics using that same
 name preserve the first report and its recorder/snapshot sidecars. Each later panic
 still logs its own thread, message and location, and says that the earlier report was
@@ -192,7 +192,7 @@ collection is still attempted when writing the text fails.
   `nvforever.exe` from it; for ReShade, that it is not supported and how to remove it); the
   next start repeats that line as a warning, and the launcher shows it when the game ends
   (`crates/nvf-launcher/src/watch.rs` `OVERLAY_MARKER`) [documented:
-  `engine/nvforever/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` and ASUS GPU
+  `engine/nvf-platform/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` and ASUS GPU
   Tweak III's `GTIII-OSD64-VK.dll` (#4958), and ReShade's `reshade64.dll` (#9767) so far; more as the store shows them]. While the game
   runs, the log also names each of them once it is loaded, wherever from (`overlay loaded in
   the game: ReShade, in reshade64.dll. …`, `foreign_modules.rs`).
@@ -215,7 +215,7 @@ collection is still attempted when writing the text fails.
   code by design; it points at the `foreign modules` line only when that line was written
   in the run (#9503, `crash.rs` `GPU_DRIVER_MODULES`).
 
-  Linux [documented: `engine/nvforever/src/native_crash_unix.rs`, #2167]: there is no
+  Linux [documented: `engine/nvf-platform/src/native_crash_unix.rs`, #2167]: there is no
   minidump; a `sigaction` handler for `SIGSEGV`, `SIGBUS`, `SIGABRT`, `SIGFPE` and
   `SIGILL`, on a `sigaltstack` of its own (so a stack overflow is covered too), writes the
   evidence into the session's run log at the moment of the signal — a line, then the top

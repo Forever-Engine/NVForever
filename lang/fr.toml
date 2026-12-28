@@ -3088,7 +3088,7 @@ name = "Français"
 "{folder} is not writable" = "{folder} n'est pas accessible en écriture"
 "{folder} is not writable ({why})" = "{folder} n'est pas accessible en écriture ({why})"
 
-# [design, #5831; engine/nvforever/src/preset_editor/] The visual preset editor.
+# [design, #5831; engine/nvf-platform/src/preset_editor/] The visual preset editor.
 "Visual Preset Editor" = "Éditeur de préréglages visuels"
 "Presets" = "Préréglages"
 "Tone" = "Tons"

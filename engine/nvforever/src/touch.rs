@@ -35,8 +35,7 @@ pub(crate) mod pipboy_model;
 
 use layout::{Layout, Target};
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TouchInputSystems;
+pub(crate) use nvf_platform::seams::TouchInputSystems;
 
 /// Font size of touch button action captions in logical pixels.
 const CAPTION_FONT_SIZE_PX: f32 = 12.0;

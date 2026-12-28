@@ -147,14 +147,7 @@ pub const FSR_UPSCALING_CHOICES: [(&str, UpscalerChoice); 11] = [
     ("DLSS Ultra Performance", UpscalerChoice::Dlss(UpscaleQuality::UltraPerformance)),
 ];
 
-/// The look as a whole (`--graphics`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Preset {
-    /// The picture the parity and picture checks compare: nothing of this module.
-    Vanilla,
-    /// Every improvement of this module on.
-    Enhanced,
-}
+pub use nvf_platform::quality::Preset;
 
 /// The default of `--graphics` for normal play (test runs default to vanilla; see
 /// `main.rs` `graphics_preset`). Vanilla: on the owner's PC (GTX 1050) the enhanced look
@@ -924,12 +917,7 @@ pub fn set_aa_choice(world: &mut World, i: usize) {
     world.resource_mut::<Graphics>().screen_aa = aa;
 }
 
-/// The settings page's shadow-filter choices, in its order.
-pub const SHADOW_FILTERS: [(&str, ShadowFilteringMethod); 3] = [
-    ("Fast", ShadowFilteringMethod::Hardware2x2),
-    ("Smooth", ShadowFilteringMethod::Gaussian),
-    ("Temporal", ShadowFilteringMethod::Temporal),
-];
+pub use nvf_platform::quality::SHADOW_FILTERS;
 
 /// `--msaa`'s samples as a word for the log.
 fn msaa_name(m: Msaa) -> &'static str {

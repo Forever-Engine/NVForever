@@ -3089,7 +3089,7 @@ name = "Русский"
 "{folder} is not writable" = "Нет записи в {folder}"
 "{folder} is not writable ({why})" = "Нет записи в {folder} ({why})"
 
-# [design, #5831; engine/nvforever/src/preset_editor/] The visual preset editor.
+# [design, #5831; engine/nvf-platform/src/preset_editor/] The visual preset editor.
 "Visual Preset Editor" = "Редактор визуальных пресетов"
 "Presets" = "Пресеты"
 "Tone" = "Тон"
