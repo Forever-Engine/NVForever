@@ -2596,7 +2596,7 @@ impl Residents {
     pub fn redraw(&mut self, commands: &mut Commands, actor: u32) -> bool {
         let Some(r) = self.core.list.iter_mut().find(|r| r.actor.0 == actor) else { return false };
         if let Some(e) = r.root.take() {
-            commands.entity(e).despawn();
+            crate::stray_commands::despawn(commands, e, "residents::redraw");
         } else if r.spawned {
             // Diagnostic for #2461: a body spawned and not yet found is not taken away.
             warn!("ai: {} drawn anew before its body spawned earlier was found: that body is not taken away", r.label);
@@ -2638,7 +2638,7 @@ fn clear_other_place_body(
     if !roots.get(body).is_ok_and(|(_, _, p)| p.parent() == other) {
         return false;
     }
-    commands.entity(body).despawn();
+    crate::stray_commands::despawn(commands, body, "residents::clear_other_place_body");
     *spawned = false;
     *root = None;
     true

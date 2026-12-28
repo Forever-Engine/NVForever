@@ -1244,10 +1244,11 @@ pub(crate) fn arm_weapon(
     let bones = part.upb.clone();
     let held: Vec<&nvf_assets::anim_play::Clip> = [fnv_actor::weapon::EquipClip::Aim, fnv_actor::weapon::EquipClip::Equip].iter().filter_map(|c| stance.clips.get(c)).map(|c| &*c.clip).collect();
     let shapes = crate::weapons::spawn_model(commands, spawned, skel, stance.weapon_node, &part, &bones, &stance.holstered_off, &held);
+    // `try_`: with the body gone the shapes went with it (`weapons::attach`, #10440).
     for &e in &shapes.all {
-        commands.entity(e).insert(RefVisual(reference));
+        commands.entity(e).try_insert(RefVisual(reference));
         if let Some(weapon) = weapon {
-            commands.entity(e).insert(crate::weapons::HeldWeapon { reference, weapon });
+            commands.entity(e).try_insert(crate::weapons::HeldWeapon { reference, weapon });
         }
     }
     // Where its shots leave (`npc_combat`): the part's `ProjectileNode`.
