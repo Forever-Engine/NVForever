@@ -3353,7 +3353,7 @@ pub enum SpawnMode {
 }
 
 fn refresh_drawable(model: &PreparedModel, rig: Option<&nvf_assets::model::Rig>) -> bool {
-    rig.map_or_else(|| !model.shapes.is_empty(), |r| !r.shapes.is_empty())
+    rig.map_or(!model.shapes.is_empty(), |r| !r.shapes.is_empty())
         || model.particles
         || model.nodes.iter().any(|n| n.addon.is_some())
 }
