@@ -944,16 +944,18 @@ fn start(
     for (e, rig, hold, pose, dying, lo) in &mut rigs {
         let id = rig.reference;
         let pitch = fighters.pitch(id);
+        // `try_`: a fighter killed and disabled in one frame is gone when these apply
+        // (#10440: an eyebot); a pose left on nothing is no fault.
         if dying {
             if pose.is_some() {
-                commands.entity(e).remove::<CombatPose>();
+                commands.entity(e).try_remove::<CombatPose>();
             }
             continue;
         }
         let mine: Vec<&PlayAttack> = asked.iter().filter(|a| a.actor == id).collect();
         let Some(pitch) = pitch.or(pose.as_ref().filter(|p| p.attack.is_some()).map(|p| p.pitch)) else {
             if pose.is_some() {
-                commands.entity(e).remove::<CombatPose>();
+                commands.entity(e).try_remove::<CombatPose>();
             }
             continue;
         };
@@ -1246,7 +1248,7 @@ fn start(
             new_pose.lunge_last = 0.0;
         }
         if let Some(p) = fresh {
-            commands.entity(e).insert(p);
+            commands.entity(e).try_insert(p);
         }
     }
 }
