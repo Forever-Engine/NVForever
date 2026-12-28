@@ -56,7 +56,9 @@ The original in play answers that (§2), and it is not slight.
 [observed: original FNV 1.4.0.525 as Steam ships it, the ten base masters, xNVSE 6.4.8, JIP LN
 57.30, 2026-12-28: scripts opened The Tops' menus and pressed their buttons, bet 1, Luck set
 with `SetAV` before each table opened and read back; 79,440 rounds, sizes and tests fixed
-beforehand.] The share of rounds the player won:
+beforehand. The scripts, the plans and the printed counts:
+[tools/capture/casino_luck](../../tools/capture/casino_luck/README.md).] The share of rounds the
+player won:
 
 | Luck | Slots | Blackjack, doubling on every hand | Roulette, the 16/19 split |
 |---|---|---|---|
@@ -99,9 +101,11 @@ beforehand.] The share of rounds the player won:
   blackjack (-2.9 to +3.2); two levels below 10 are worth about 5 and 13.
 - **Limits of the count.** The game was run about 28 times as fast as normal (`iFPSClamp`); at normal
   pace only Luck 5 was checked (300 rounds each of slots and blackjack: no difference found, one of 5 to 8
-  points could be missed). It crashed in 228 blackjack stretches, none at Luck 5, which
-  were played again; were every hand so lost against the trend, Luck 10 would still win 50% and Luck
-  1 27%. Red and the other roulette bets were not tried, nor Luck raised by items, nor another
+  points could be missed). It crashed in 228 blackjack stretches of 40 hands, none at Luck 5, always
+  as cards were dealt after the 19th hand or later; they were played again. Hands 1 to 19, which no
+  crash took away, give the same shares: 14.5%, 30.4% and 59.9% at Luck 1, 5 and 10, and 18-hand
+  stretches 60.9% at 10. (The worst case, every hand not seen going against the trend: 27% at Luck
+  1, 50% at 10.) Counts by Luck: the README named above. Nobody else has repeated the count yet. Red and the other roulette bets were not tried, nor Luck raised by items, nor another
   casino than The Tops.
 
 ## 3. The level
