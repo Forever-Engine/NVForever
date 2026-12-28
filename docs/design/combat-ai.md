@@ -2159,7 +2159,10 @@ that review was not built, so an outfitted NPC kept its empty hands until a Comb
 made `style_weapon` arm it; in the gunfight she stood with her fists drawn [hypothesis:
 alerted but not in Combat]. Now AddItem on any actor but the player runs
 `fnv_sim::World::review_equipment` (the outfitting's own choice of best weapon and
-armour; OnEquip/OnUnequip run; log `equipment review: … equips …`). Smoke
+armour; OnEquip/OnUnequip run; log `equipment review: … equips …`). AddItemHealthPercent
+runs the same review (#10225: Tale of Two Wastelands' ferry package takes Nadine's outfit
+and gives her another with it, observed: script; whether the original reviews after this
+function too is [hypothesis], the wiki says it of AddItem only). Smoke
 `trudy-gunfight-armed`. Open: stage 70 run from outside (`stage:VMS16:70`) moved her out
 of the saloon by MoveTo and she was never drawn outside in that run (not chased).
 
@@ -2786,6 +2789,13 @@ target through every phase of the attack and fired only once turned to it
 - **Fire arc**: a gun fires only within 3° of straight ahead (`FIRE_FACING`, was 30°), or
   its weapon's Aim Arc when above 0. A scripted weapon use's shots have the same arc
   (`use_weapon::shot_facing`, issue #2725); its blows keep 30° (`USE_FACING`).
+- **Side-stepping out of the draw** (#10252): the unarmed moves play until the draw ends, and
+  the unarmed step to the left turns the body 76° or 90° (above). Cook-Cook, stepping aside
+  as he drew, fired in the frame his draw ended: his facing 0.1° off the player, `mtleft.kf`
+  showing in full, his flash 80° and 84° off the shot; standing (`mtidle.kf`), 4° [observed
+  in NVForever: smoke `npc-muzzle-flash-flamer`, 2026-12-27]. So a person's gun waits until
+  that step has faded out for the weapon's own (`Locomotion::unarmed_side_step_shows`)
+  [design: observer check 10252-side-step-while-drawing].
 - **Measured**: the `npc combat facing` line at exit (how far off its target a gunman faced
   at each shot, and a person the AI runs in each frame it was locked on); `battle-ncr-fiends`
   and `combat-violet` check it. Before: a 2-minute NCR–Fiend battle had 84 frames over 10°
@@ -2842,10 +2852,25 @@ fighter or a creature had no answer at all.
   walked). With one it drops its hiding post, logs `can reach … again: it closes in`, and
   chases as before. Another target ends it too.
 - **The look for a way** asks the walkable areas first (`NavGraph::can_reach`, cheap) and then
-  searches the way itself (`alert::finds_way`). The areas alone say nothing of ground closed
+  searches the way itself (`alert::find_way`). The areas alone say nothing of ground closed
   to a large body, a closed gate, deep water or a steep slope, so a behemoth could reach its
   target `again` every 2 s and had no way to it, twice, right after [observed: player reports,
   #10153; hypothesis: that this is why].
+- **A way not found is not searched for again while nothing has changed** (#10300,
+  `fnv_ai::lost_way`): a search that fails is the dear kind, and in a fight across a river
+  each fighter asked for the same one again and again, from the chase, the 2 s look, the
+  enemies it could turn to and the posts to flank or take cover at. Each fighter's last 12
+  failed searches of 1,000 triangles or more (`DEAR`) are kept, with their ends, what the path was allowed (the keys and open
+  doors that matter to the graph) and `NavGraph::ways_stamp`, a number that changes with the
+  navmeshes switched, the obstacles and any door's lock or presence. The same question gets
+  the same answer without a search, for at most 16 s (`LOST_WAY_SECONDS`): both ends within
+  128 units (`SAME_ENDS`) of where they were. So a gate that opens or a target that comes
+  over is found at the next look, as before.
+- **What one search may cost** (#10300): in a fight a leg gives up after 50,000 triangles
+  (`FIGHT_SEARCH_LIMIT`), one to a combat post after 20,000 (`POST_SEARCH_LIMIT`), instead
+  of a journey's 400,000. Two large banks parted by water, a slope or a gap the actor
+  cannot cross are told apart after 10,000 (navmesh.md, "Ground one kind of actor can
+  cross"), and after that at once for every fighter of that kind.
 - **Another enemy in reach** (#10227, #10153): a fighter that can neither reach its target nor
   strike it from where it stands (`OutOfReach::helpless`, set by `npc_combat` when
   `hides_out_of_reach`) looks, at the same 2 s, for an enemy it has a way to: of those it

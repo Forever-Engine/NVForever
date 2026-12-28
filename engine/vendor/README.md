@@ -1735,6 +1735,15 @@ envelope (`build_active_ortho_envelope`) when they support it.
 
 ## bevy_render 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
+[design] DX12 shader compiler (#10259), marked `NVForever patch (#10259)` in
+`src/settings.rs`: `WgpuSettings::default` takes `dxcompiler.dll` from the folder of the
+running exe (`std::env::current_exe`) and gives wgpu its full path, through the public
+`dx12_compiler_choice` and `dxc_beside`. Upstream looked for the file in the working
+folder, which is whatever folder the program starting the game chose, and passed wgpu the
+bare name. `WGPU_DX12_COMPILER` still comes first and the `statically-linked-dxc` feature
+second, as upstream; without the file it is FXC, as upstream. Tested in nvforever's
+`backend_note.rs` (this crate is no workspace member, so its own tests do not run).
+
 [design] Preserve the fourth global uniform word across Bevy upgrades.
 In `src/globals.rs`, `extract_time` copies the optional `SurfaceWeather` resource
 into the render world each frame. `GlobalsUniform::surface_weather` carries
