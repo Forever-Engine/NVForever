@@ -583,6 +583,10 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                             }
                             let form = json_str(vo.get("form")).filter(|s| !s.trim().is_empty());
                             let aux_var = json_str(vo.get("auxVar")).filter(|s| !s.trim().is_empty());
+                            let config_ini = json_str(vo.get("configINI")).filter(|s| !s.trim().is_empty());
+                            let ini_path = json_str(vo.get("iniPath")).filter(|s| !s.trim().is_empty());
+                            let global = json_str(vo.get("global")).filter(|s| !s.trim().is_empty());
+                            let ui_trait = json_str(vo.get("uiTrait")).filter(|s| !s.trim().is_empty());
                             let num_var = json_str(vo.get("numVar")).filter(|s| !s.trim().is_empty());
                             if (aux_var.is_some() || num_var.is_some()) && form.is_none() {
                                 tracing::warn!(
@@ -591,14 +595,26 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                                 invalid_var_key = true;
                                 break;
                             }
+                            if aux_var.is_none()
+                                && config_ini.is_none()
+                                && global.is_none()
+                                && ui_trait.is_none()
+                                && num_var.is_none()
+                            {
+                                tracing::warn!(
+                                    "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: empty vars[] entry with no binding destination"
+                                );
+                                invalid_var_key = true;
+                                break;
+                            }
                             vars.push(McmJsonVar {
                                 form,
                                 aux_var,
                                 key: raw_key as usize,
-                                config_ini: json_str(vo.get("configINI")),
-                                ini_path: json_str(vo.get("iniPath")),
-                                global: json_str(vo.get("global")),
-                                ui_trait: json_str(vo.get("uiTrait")),
+                                config_ini,
+                                ini_path,
+                                global,
+                                ui_trait,
                                 num_var,
                                 default: json_f64(vo.get("default"), 0.0),
                                 has_default: vo
@@ -1544,9 +1560,56 @@ struct VarWriteCtx<'a> {
     require_exact_int: bool,
 }
 
+/// Preflight whether `var` has at least one deterministic writable destination capable of
+/// accepting `value` before any multi-channel mutation is applied [design].
+fn can_write_single_var(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWriteCtx<'_>) -> bool {
+    if let (Some(form_s), Some(_)) = (&var.form, &var.aux_var) {
+        if resolve_form(g, form_s).is_some() && var.key <= MAX_VAR_KEY_INDEX {
+            return true;
+        }
+    }
+    if let Some(glob_s) = &var.global {
+        if let Some(fid) = resolve_form(g, glob_s) {
+            let exact_ok = !(ctx.require_exact_int && (f64::from(value as f32) - value).abs() > 0.5);
+            if exact_ok && g.world.global(fid).is_ok() {
+                return true;
+            }
+        }
+    }
+    if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
+        if resolve_numeric_var(g, form_s, num_var_name).is_ok() {
+            return true;
+        }
+    }
+    if let Some(trait_path) = &var.ui_trait {
+        if g.ui_tree.get(trait_path).is_some() {
+            return true;
+        }
+    }
+    if let (Some(dir), Some(ini_key)) = (ctx.config_dir, &var.config_ini) {
+        let valid_key = ini_key
+            .split_once(':')
+            .is_some_and(|(s, k)| !s.trim().is_empty() && !k.trim().is_empty());
+        if valid_key {
+            if let Some(path) = ini_target_path(dir, ctx.save_file, var) {
+                let game_root = crate::mod_files::data_dir().and_then(|d| d.parent().map(Path::to_path_buf));
+                let synthetic_game = game_root.as_deref().map(|r| fnv_install::GameInstall {
+                    root: r.to_path_buf(),
+                    data: r.join("Data"),
+                });
+                if fnv_install::guard_write(&path, synthetic_game.as_ref()).is_ok() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Write `value` into every configured binding of `var`.
-/// Returns `true` when `var` has no write bindings or at least one binding accepted the value;
-/// returns `false` when every attempted binding was rejected or failed [design].
+/// Returns `true` ONLY when at least one binding destination accepted the write (an empty
+/// `McmJsonVar` with no destination returns `false`; intentionally binding-free callback
+/// actions are handled by callers via `opt.vars.is_empty()`) [design].
 fn write_single_var_cached(
     g: &mut Game<'_>,
     var: &McmJsonVar,
@@ -1554,11 +1617,9 @@ fn write_single_var_cached(
     ctx: VarWriteCtx<'_>,
     cache: &mut IniCache,
 ) -> bool {
-    let mut attempted = 0usize;
     let mut succeeded = 0usize;
 
     if let Some(aux_name) = &var.aux_var {
-        attempted += 1;
         if let Some(form_s) = &var.form {
             if let Some(fid) = resolve_form(g, form_s) {
                 let Some(needed_len) = var
@@ -1585,7 +1646,6 @@ fn write_single_var_cached(
         }
     }
     if let Some(glob_s) = &var.global {
-        attempted += 1;
         if let Some(fid) = resolve_form(g, glob_s) {
             if ctx.require_exact_int && (f64::from(value as f32) - value).abs() > 0.5 {
                 tracing::warn!(
@@ -1597,7 +1657,6 @@ fn write_single_var_cached(
         }
     }
     if let Some(num_var_name) = &var.num_var {
-        attempted += 1;
         if let Some(form_s) = &var.form {
             if write_num_var(g, form_s, num_var_name, value) {
                 succeeded += 1;
@@ -1607,7 +1666,6 @@ fn write_single_var_cached(
         }
     }
     if let Some(trait_path) = &var.ui_trait {
-        attempted += 1;
         if g.ui_tree.set(trait_path, UiValue::Num(value)) {
             succeeded += 1;
         } else {
@@ -1615,7 +1673,6 @@ fn write_single_var_cached(
         }
     }
     if let Some(ini_key) = &var.config_ini {
-        attempted += 1;
         if let Some(dir) = ctx.config_dir {
             if let Some(path) = ini_target_path(dir, ctx.save_file, var) {
                 if let Err(e) = write_ini_f64(&path, ini_key, value, ctx.decimals) {
@@ -1629,7 +1686,7 @@ fn write_single_var_cached(
             tracing::warn!("native MCM JSON skipped configINI {ini_key:?}: no writable config_dir");
         }
     }
-    attempted == 0 || succeeded > 0
+    succeeded > 0
 }
 
 /// Write a new value to every binding in `opt.vars` and keep `cache` synchronized [design].
@@ -1773,8 +1830,15 @@ pub fn write_option_channels_cached(
     write_option_channels_cached_with_fallback(g, save_file, opt, values, mask, config_dir, None, cache)
 }
 
+/// Like [`write_option_channels_cached`], accepting `fallback_config_dir` (e.g. the game's
+/// read-only `Data/Config`) so seeding absent shared AuxVar sibling slots preserves installed
+/// fallback values instead of reverting them to JSON defaults [design].
+///
+/// Preflights every requested channel before mutating any state, and restores in-memory
+/// AuxVar/global state if an unexpected write failure occurs mid-commit so failed saves never
+/// leave partial changes behind [design].
 #[allow(clippy::too_many_arguments)]
-fn write_option_channels_cached_with_fallback(
+pub fn write_option_channels_cached_with_fallback(
     g: &mut Game<'_>,
     save_file: Option<&str>,
     opt: &McmJsonOption,
@@ -1794,6 +1858,22 @@ fn write_option_channels_cached_with_fallback(
                 values[2].clamp(0.0, 255.0).round() as u8,
             ];
             if opt.vars.len() == 3 {
+                let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: false };
+                let mut touched_any = false;
+                for (i, var) in opt.vars.iter().enumerate() {
+                    if !mask[i] {
+                        continue;
+                    }
+                    touched_any = true;
+                    if !can_write_single_var(g, var, f64::from(rgb[i]), ctx) {
+                        return false;
+                    }
+                }
+                if !touched_any {
+                    return true;
+                }
+                let prev_aux = snapshot_option_aux(g, opt);
+                let prev_globals = snapshot_option_globals(g, opt);
                 seed_missing_shared_aux_siblings(
                     g,
                     save_file,
@@ -1803,23 +1883,25 @@ fn write_option_channels_cached_with_fallback(
                     fallback_config_dir,
                     cache,
                 );
-                let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: false };
-                let mut touched_any = false;
                 for (i, var) in opt.vars.iter().enumerate() {
                     if !mask[i] {
                         continue;
                     }
-                    touched_any = true;
                     let ok = write_single_var_cached(g, var, f64::from(rgb[i]), ctx, cache);
                     all_ok &= ok;
                     any_ok |= ok;
                 }
-                if !touched_any {
-                    return true;
+                if !all_ok {
+                    restore_option_aux(g, prev_aux);
+                    restore_option_globals(g, prev_globals);
+                    return false;
                 }
             } else if opt.vars.len() == 1 {
                 let packed = encode_mcm_rgb(rgb[0], rgb[1], rgb[2]);
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: true };
+                if !can_write_single_var(g, &opt.vars[0], packed, ctx) {
+                    return false;
+                }
                 let ok = write_single_var_cached(g, &opt.vars[0], packed, ctx, cache);
                 all_ok = ok;
                 any_ok = ok;
@@ -1827,6 +1909,24 @@ fn write_option_channels_cached_with_fallback(
         }
         McmOptionType::MultiScale => {
             let count = opt.channel_count();
+            let mut touched_any = false;
+            for (i, var) in opt.vars.iter().take(count).enumerate() {
+                if !mask[i] {
+                    continue;
+                }
+                touched_any = true;
+                let dec = opt.scale_for_channel(i).decimals;
+                let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
+                let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
+                if !can_write_single_var(g, var, normalized, ctx) {
+                    return false;
+                }
+            }
+            if !touched_any {
+                return true;
+            }
+            let prev_aux = snapshot_option_aux(g, opt);
+            let prev_globals = snapshot_option_globals(g, opt);
             if !opt.vars.is_empty() {
                 seed_missing_shared_aux_siblings(
                     g,
@@ -1838,12 +1938,10 @@ fn write_option_channels_cached_with_fallback(
                     cache,
                 );
             }
-            let mut touched_any = false;
             for (i, var) in opt.vars.iter().take(count).enumerate() {
                 if !mask[i] {
                     continue;
                 }
-                touched_any = true;
                 let dec = opt.scale_for_channel(i).decimals;
                 let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
@@ -1851,8 +1949,10 @@ fn write_option_channels_cached_with_fallback(
                 all_ok &= ok;
                 any_ok |= ok;
             }
-            if !touched_any {
-                return true;
+            if !all_ok {
+                restore_option_aux(g, prev_aux);
+                restore_option_globals(g, prev_globals);
+                return false;
             }
         }
         _ => {
@@ -1869,6 +1969,61 @@ fn write_option_channels_cached_with_fallback(
         invoke_option_call(g, call);
     }
     true
+}
+
+type AuxSnapshot = Vec<(u32, String, Option<Vec<XVal>>)>;
+
+fn snapshot_option_aux(g: &Game<'_>, opt: &McmJsonOption) -> AuxSnapshot {
+    let mut out = Vec::new();
+    for var in &opt.vars {
+        if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
+            if let Some(fid) = resolve_form(g, form_s) {
+                let key = aux_name.to_ascii_lowercase();
+                if !out.iter().any(|(f, k, _): &(u32, String, _)| *f == fid.0 && k == &key) {
+                    let prev = g.ext.jip.aux.get(&fid.0).and_then(|m| m.get(&key)).cloned();
+                    out.push((fid.0, key, prev));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn restore_option_aux(g: &mut Game<'_>, snap: AuxSnapshot) {
+    for (fid, key, prev) in snap {
+        match prev {
+            Some(vals) => {
+                g.ext.jip.aux.entry(fid).or_default().insert(key, vals);
+            }
+            None => {
+                if let Some(m) = g.ext.jip.aux.get_mut(&fid) {
+                    m.remove(&key);
+                }
+            }
+        }
+    }
+}
+
+fn snapshot_option_globals(g: &Game<'_>, opt: &McmJsonOption) -> Vec<(FormId, f32)> {
+    let mut out = Vec::new();
+    for var in &opt.vars {
+        if let Some(glob_s) = &var.global {
+            if let Some(fid) = resolve_form(g, glob_s) {
+                if !out.iter().any(|(f, _)| *f == fid) {
+                    if let Ok(val) = g.world.global(fid) {
+                        out.push((fid, val));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn restore_option_globals(g: &mut Game<'_>, snap: Vec<(FormId, f32)>) {
+    for (fid, val) in snap {
+        let _ = g.world.set_global(fid, val);
+    }
 }
 
 /// Reset all enabled editable options with explicit defaults in `submenu` back to their

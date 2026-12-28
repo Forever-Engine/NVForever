@@ -1584,17 +1584,19 @@ fn commit_scale_draft(
     commands: &mut Commands,
 ) {
     let config_dir = cfg.config_dir();
+    let fallback_config_dir = cfg.fallback_config_dir();
     if let Some((ji, smi, oi)) = committed.json_target {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
                 let wrote = if committed.multi || opt.kind == McmOptionType::MultiScale {
-                    mcm_json::write_option_channels_cached(
+                    mcm_json::write_option_channels_cached_with_fallback(
                         g,
                         jm.save_file.as_deref(),
                         opt,
                         committed.values,
                         committed.dirty_channels,
                         config_dir.as_deref(),
+                        fallback_config_dir.as_deref(),
                         &mut state.ini_cache,
                     )
                 } else {
@@ -1609,7 +1611,7 @@ fn commit_scale_draft(
                 };
                 if !wrote {
                     warn!(
-                        "native mcm: scale option {:?} rejected write across all bindings; keeping modal open",
+                        "native mcm: scale option {:?} failed to write one or more requested channels/bindings; keeping modal open",
                         opt.title
                     );
                     state.status_message = Some(trf("Could not save {name}", &[("name", &opt.title)]));
@@ -1643,11 +1645,12 @@ fn commit_color_draft(
     game: Option<&mut fnv_game::Game<'_>>,
 ) {
     let config_dir = cfg.config_dir();
+    let fallback_config_dir = cfg.fallback_config_dir();
     if let Some((ji, smi, oi)) = committed.json_target {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
                 let mask = if opt.vars.len() == 3 { committed.dirty_channels } else { [true; 3] };
-                let wrote = mcm_json::write_option_channels_cached(
+                let wrote = mcm_json::write_option_channels_cached_with_fallback(
                     g,
                     jm.save_file.as_deref(),
                     opt,
@@ -1658,11 +1661,12 @@ fn commit_color_draft(
                     ],
                     mask,
                     config_dir.as_deref(),
+                    fallback_config_dir.as_deref(),
                     &mut state.ini_cache,
                 );
                 if !wrote {
                     warn!(
-                        "native mcm: color option {:?} rejected write across all bindings; keeping modal open",
+                        "native mcm: color option {:?} failed to write one or more requested channels/bindings; keeping modal open",
                         opt.title
                     );
                     state.status_message = Some(trf("Could not save {name}", &[("name", &opt.title)]));

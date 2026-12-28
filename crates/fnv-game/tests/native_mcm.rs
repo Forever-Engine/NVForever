@@ -1557,7 +1557,8 @@ fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_p
         ])
     );
 
-    // Partial channel failure: channel 0 succeeds, channel 1 fails -> returns false (NOT complete success).
+    // Partial channel failure: channel 0 writable AuxVar, channel 1 missing uiTrait -> preflight
+    // rejects before mutating channel 0, leaving *_fs_pf completely absent (atomic failure).
     assert!(!fnv_game::mcm_json::write_option_channels_cached(
         &mut g,
         fresh.save_file.as_deref(),
@@ -1567,6 +1568,114 @@ fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_p
         Some(&tmp),
         &mut cache,
     ));
+    assert!(
+        g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_fs_pf")).is_none(),
+        "failed multi-channel commit must not leave channel 0 mutated behind"
+    );
+
+    // 6. Fresh shared AuxVar with distinct installed fallback Data/Config INI values vs JSON
+    //    defaults: editing ONLY Y to 75 via write_option_channels_cached_with_fallback preserves
+    //    installed fallback X=35 and Z=85 in the AuxVar without writing X= or Z= into home INI!
+    let fb_dir = tmp.join("FallbackConfig");
+    let home_dir = tmp.join("HomeConfig");
+    std::fs::create_dir_all(&fb_dir).unwrap();
+    std::fs::create_dir_all(&home_dir).unwrap();
+    std::fs::write(
+        fb_dir.join("FreshFallback.ini"),
+        "[P]\nX=35\nY=45\nZ=85\n[C]\nR=10\nG=120\nB=200\n",
+    )
+    .unwrap();
+    let fb_json = r#"{
+        "modName": "FreshFallback",
+        "displayName": "Fresh Fallback",
+        "saveFile": "FreshFallback.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Main",
+                "options": {
+                    "1": {
+                        "title": "Fallback Multi",
+                        "type": 8,
+                        "scales": [
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FB_XYZ", "key": 0, "configINI": "P:X", "default": 20 },
+                            { "form": "00000014", "auxVar": "*_FB_XYZ", "key": 1, "configINI": "P:Y", "default": 40 },
+                            { "form": "00000014", "auxVar": "*_FB_XYZ", "key": 2, "configINI": "P:Z", "default": 60 }
+                        ]
+                    },
+                    "2": {
+                        "title": "Fallback RGB3",
+                        "type": 9,
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FB_RGB", "key": 0, "configINI": "C:R", "default": 255 },
+                            { "form": "00000014", "auxVar": "*_FB_RGB", "key": 1, "configINI": "C:G", "default": 182 },
+                            { "form": "00000014", "auxVar": "*_FB_RGB", "key": 2, "configINI": "C:B", "default": 66 }
+                        ]
+                    },
+                    "3": {
+                        "title": "Empty Var Entry",
+                        "type": 9,
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FB_E", "key": 0 },
+                            {},
+                            { "form": "00000014", "auxVar": "*_FB_E", "key": 2 }
+                        ]
+                    }
+                }
+            }
+        }
+    }"#;
+    let fb_mod = parse_mcm_json(fb_json, &BTreeMap::new()).expect("fallback mod");
+    // Option 3 (empty {} entry in vars[]) must be rejected during parsing.
+    assert_eq!(fb_mod.submenus[0].options.iter().map(|o| o.id).collect::<Vec<_>>(), vec![1, 2]);
+    let mut fb_cache = IniCache::default();
+    assert!(fnv_game::mcm_json::write_option_channels_cached_with_fallback(
+        &mut g,
+        fb_mod.save_file.as_deref(),
+        &fb_mod.submenus[0].options[0],
+        [35.0, 75.0, 85.0],
+        [false, true, false],
+        Some(&home_dir),
+        Some(&fb_dir),
+        &mut fb_cache,
+    ));
+    assert_eq!(
+        g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_fb_xyz")),
+        Some(&vec![
+            fnv_script::vm::XVal::Num(35.0),
+            fnv_script::vm::XVal::Num(75.0),
+            fnv_script::vm::XVal::Num(85.0),
+        ]),
+        "installed fallback Data/Config values (35, 85) must survive editing only Y"
+    );
+    let home_ini = std::fs::read_to_string(home_dir.join("FreshFallback.ini")).unwrap_or_default();
+    assert!(home_ini.contains("Y=75") && !home_ini.contains("X=") && !home_ini.contains("Z="));
+
+    // Same for fresh 3-var RGB: edit ONLY G to 180 -> AuxVar preserves fallback R=10 and B=200.
+    assert!(fnv_game::mcm_json::write_option_channels_cached_with_fallback(
+        &mut g,
+        fb_mod.save_file.as_deref(),
+        &fb_mod.submenus[0].options[1],
+        [10.0, 180.0, 200.0],
+        [false, true, false],
+        Some(&home_dir),
+        Some(&fb_dir),
+        &mut fb_cache,
+    ));
+    assert_eq!(
+        g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_fb_rgb")),
+        Some(&vec![
+            fnv_script::vm::XVal::Num(10.0),
+            fnv_script::vm::XVal::Num(180.0),
+            fnv_script::vm::XVal::Num(200.0),
+        ])
+    );
+    let home_ini2 = std::fs::read_to_string(home_dir.join("FreshFallback.ini")).unwrap_or_default();
+    assert!(home_ini2.contains("G=180") && !home_ini2.contains("R=") && !home_ini2.contains("B="));
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
