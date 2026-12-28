@@ -210,7 +210,7 @@ pub struct SceneMirror {
     /// same model is not given a second copy while the host has not shown the first, nor
     /// one a script took out of it; a model drawn anew gets the node again, told by its
     /// new identity or, without one, by a tree that showed the node and then lacked it.
-    inserted: HashMap<(FormId, ModelView, String), (Option<u64>, RuntimeNodeState, bool)>,
+    inserted: HashMap<InsertedNodeKey, InsertedNodeEntry>,
     /// The nodes of model files AttachModel attaches, as the engine read them from the
     /// files (by [`model_key`]): roots without a parent, the rest by index in the list.
     /// With them AttachModel shows the model's nodes in the mirror at once so scripts can
@@ -221,6 +221,12 @@ pub struct SceneMirror {
     /// attachment on [design].
     wanted_models: HashSet<String>,
 }
+
+/// Lookup key for [`SceneMirror::inserted`]: `(reference, player/ref view, lowercase node name)`.
+type InsertedNodeKey = (FormId, ModelView, String);
+
+/// Bookkeeping entry for [`SceneMirror::inserted`]: `(model identity, state, as_parent)`.
+type InsertedNodeEntry = (Option<u64>, RuntimeNodeState, bool);
 
 /// A runtime node in one drawn model ([`SceneMirror::inserted`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
