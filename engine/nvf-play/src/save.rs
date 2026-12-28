@@ -2663,7 +2663,7 @@ mod tests {
     #[test]
     fn a_save_name_or_a_path_is_taken() {
         let cfg = SaveConfig::with_dir(Some(PathBuf::from("saves")));
-        assert_eq!(cfg.path_of("Before Primm").unwrap(), PathBuf::from("saves").join("Before Primm.nvfsave"));
+        assert_eq!(cfg.path_of("Before Brack").unwrap(), PathBuf::from("saves").join("Before Brack.nvfsave"));
         assert_eq!(cfg.path_of("C:/x/y.nvfsave").unwrap(), PathBuf::from("C:/x/y.nvfsave"));
         assert!(cfg.path_of("bad:name").is_err());
     }

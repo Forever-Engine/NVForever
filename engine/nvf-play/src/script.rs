@@ -1269,7 +1269,7 @@ impl Runtime {
     /// The corner lines the events from index `from` on would show.
     #[cfg(test)]
     pub(crate) fn lines_since(&self, from: usize, sim: &SimState, index: &WorldIndex) -> Vec<String> {
-        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game, here: None };
         script_events::effects(&self.game.events[from..], &BTreeSet::new(), &ctx)
             .into_iter()
             .filter_map(|e| match e {

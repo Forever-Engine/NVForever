@@ -3411,21 +3411,21 @@ impl Core {
         // A far walk stops where it comes into the loaded area (`fnv_ai::process`).
         // Compare against `self.ai.loaded()` in place before allocating a new `LoadedArea`
         // (avoids per-frame `HashSet` allocation + hashing on steady frames) [design].
-        let loaded_same = match (self.ai.loaded(), streamer.interior) {
-            (Some(prev), Some(c)) => prev.space == Space::Interior(c) && prev.cells.is_empty(),
-            (Some(prev), None) => {
-                prev.space == Space::World(world.world)
-                    && prev.cells.len() == streamer.loaded.len()
-                    && streamer.loaded.keys().all(|k| prev.cells.contains(k))
-            }
-            (None, _) => false,
+        if !self.ai.loaded().is_some_and(|prev| is_area_of(prev, world, streamer)) {
+            self.ai.set_loaded(Some(area_of(world, streamer)));
+        }
+        // Locked doors count where a co-op guest is, and behind a seamless door loaded ahead,
+        // as they do here (#10201).
+        let staged_in = staged.filter(|s| s.interior.is_some() || !s.loaded.is_empty());
+        let guests = &streamer.coop_areas;
+        let same = {
+            let also = self.ai.also_loaded();
+            also.len() == guests.len() + usize::from(staged_in.is_some())
+                && also.starts_with(guests)
+                && staged_in.is_none_or(|s| is_area_of(&also[guests.len()], world, s))
         };
-        if !loaded_same {
-            let loaded = match streamer.interior {
-                Some(c) => fnv_ai::LoadedArea { space: Space::Interior(c), cells: Default::default() },
-                None => fnv_ai::LoadedArea { space: Space::World(world.world), cells: streamer.loaded.keys().copied().collect() },
-            };
-            self.ai.set_loaded(Some(loaded));
+        if !same {
+            self.ai.set_also_loaded(guests.iter().cloned().chain(staged_in.map(|s| area_of(world, s))).collect());
         }
         if let Ok(c) = game.world.calendar() {
             self.clock_hours = c.days_passed as f64 * 24.0;
@@ -5305,6 +5305,22 @@ fn drawn_in(world: &WorldData, streamer: &Streamer, staged: Option<&Streamer>, s
         Some(Root::Staged)
     } else {
         None
+    }
+}
+
+/// The cells `streamer` has loaded, as the AI keeps them.
+fn area_of(world: &WorldData, streamer: &Streamer) -> fnv_ai::LoadedArea {
+    match streamer.interior {
+        Some(c) => fnv_ai::LoadedArea { space: Space::Interior(c), cells: Default::default() },
+        None => fnv_ai::LoadedArea { space: Space::World(world.world), cells: streamer.loaded.keys().copied().collect() },
+    }
+}
+
+/// Whether `area` is still what [`area_of`] would give, without building it.
+fn is_area_of(area: &fnv_ai::LoadedArea, world: &WorldData, streamer: &Streamer) -> bool {
+    match streamer.interior {
+        Some(c) => area.space == Space::Interior(c) && area.cells.is_empty(),
+        None => area.space == Space::World(world.world) && area.cells.len() == streamer.loaded.len() && streamer.loaded.keys().all(|k| area.cells.contains(k)),
     }
 }
 
