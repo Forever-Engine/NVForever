@@ -713,9 +713,7 @@ fn guest_bets(d: &mut Darts, b: &crate::coop_tables::StakeView, owner: u8, me: u
         info!("darts: stake: this player has {} caps (sent)", st.funds);
     }
     if st.open() {
-        for (p, funds, offer) in b.seats.iter().filter(|s| s.0 != me) {
-            st.heard(*p, *funds, *offer, false);
-        }
+        b.update_offers(st);
     }
     if let (Some(v), true) = (b.agreed, st.open()) {
         if !st.offers.contains(&v) || v > st.max() {
@@ -735,9 +733,7 @@ fn guest_bets(d: &mut Darts, b: &crate::coop_tables::StakeView, owner: u8, me: u
             give_caps(rt, sim, -(v as i64));
         }
         (d.bets_taken, d.held, d.stake) = (true, v, v);
-        // The seats are set now: those the owner's view still has, of the players in the
-        // session.
-        st.keep(|p| d.players.contains(&p) && tables.as_deref().is_none_or(|t| t.names.contains_key(&p)));
+        b.keep_seats(st);
         // What an earlier match here ended as is not this one's end.
         if let Some(t) = tables {
             t.joined_stake(owner);
