@@ -824,9 +824,7 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
 
 /// A take from a container or a body notifies the extender's `OnActivate` handlers without
 /// firing `ShowOff:OnPreActivate` [design, #9036; `fnv_game::Game::quick_loot_activation`]:
-/// `ShowOff:OnPreActivate` is the container-opening hook (mods like B42 Interact veto it to
-/// play an open animation and then call `Activate` to open the full `ContainerMenu`), which
-/// belongs on `T`'s full-menu path, while item-take mods listen to `ShowOff:OnAdd`.
+/// T still uses the cancellable opening path. Mod hook choices remain a hypothesis.
 /// `false`: activation on the target is refused.
 /// A pocket's take sends none, as E's pickpocket menu sends none (`activate::activate` opens
 /// it before any script runs).
@@ -1664,10 +1662,8 @@ End");
         assert_eq!(plain, Some(Kind::Container));
     }
 
-    /// #9036: a take through the list is the player's activation of the container, so a
-    /// loot-animation mod's handlers (B42 Loot) hear it: the extender's OnActivate with the
-    /// container and the player, then ShowOff:OnPreActivate, whose veto stops the take. A
-    /// pocket's take sends neither, as E's pickpocket menu does not.
+    /// Ordinary list takes send OnActivate even with a veto handler installed.
+    /// A pocket take sends neither event.
     #[test]
     fn a_take_sends_the_players_activation_events() {
         use crate::script::ScriptState;
@@ -1685,18 +1681,18 @@ End");
         let XVal::Ref(trunk) = query(rt, &mut sim, "let r := player.PlaceAtMe QuickLootLootTrunk\nSetFunctionValue r") else { panic!("trunk") };
         let XVal::Ref(mark) = query(rt, &mut sim, "let r := player.PlaceAtMe QuickLootMark\nSetFunctionValue r") else { panic!("mark") };
         // The handlers a loot-animation mod would register (its idle stood in by a record).
-        query(rt, &mut sim, "SetEventHandler \"OnActivate\" (Begin Function {ref object, ref actor}\nSetModLocalData \"loot.object\" object\nSetModLocalData \"loot.actor\" actor\nSetModLocalData \"loot.heard\" ((GetModLocalData \"loot.heard\") + 1)\nEnd)\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetModLocalData \"loot.pre\" ThisAlt\nif ThisAlt == (GetModLocalData \"loot.veto\")\nSetFunctionValue 0\nendif\nEnd)");
+        query(rt, &mut sim, "SetEventHandler \"OnActivate\" (Begin Function {ref object, ref actor}\nSetModLocalData \"loot.object\" object\nSetModLocalData \"loot.actor\" actor\nSetModLocalData \"loot.heard\" ((GetModLocalData \"loot.heard\") + 1)\nEnd)\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetModLocalData \"loot.pre\" 1\nSetFunctionValue 0\nEnd)");
         let read = |rt: &mut crate::script::Runtime, sim: &mut SimState, key: &str| query(rt, sim, &format!("SetFunctionValue (GetModLocalData \"{key}\")"));
         assert!(take_allowed(Kind::Container, trunk, false, &mut sim, Some(&mut *rt)));
         assert_eq!(read(rt, &mut sim, "loot.object"), XVal::Ref(trunk));
         assert_eq!(read(rt, &mut sim, "loot.actor"), XVal::Ref(FormId::PLAYER_REF.0));
-        assert_eq!(read(rt, &mut sim, "loot.pre"), XVal::Ref(trunk));
+        assert_ne!(read(rt, &mut sim, "loot.pre"), XVal::Num(1.0));
         // A pocket's take sends nothing.
         assert!(take_allowed(Kind::Pocket, mark, false, &mut sim, Some(&mut *rt)));
         assert_eq!(read(rt, &mut sim, "loot.heard"), XVal::Num(1.0));
-        // A veto stops the take; the activation was still heard.
-        query(rt, &mut sim, "SetModLocalData \"loot.veto\" (GetModLocalData \"loot.pre\")");
-        assert!(!take_allowed(Kind::Body, trunk, false, &mut sim, Some(&mut *rt)));
+        // The unconditional veto must not run on a body either.
+        assert!(take_allowed(Kind::Body, trunk, false, &mut sim, Some(&mut *rt)));
+        assert_ne!(read(rt, &mut sim, "loot.pre"), XVal::Num(1.0));
         assert_eq!(read(rt, &mut sim, "loot.heard"), XVal::Num(2.0));
     }
 

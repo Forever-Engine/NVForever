@@ -727,9 +727,7 @@ End) 1::1"#,
 }
 
 /// #9036: a Quick Loot take notifies the extender's OnActivate handlers with the target
-/// and the player, without firing ShowOff:OnPreActivate (which container-opening animation
-/// mods like B42 Interact hook to veto activation and later call Activate to open the full
-/// ContainerMenu; T's full-menu path still fires ShowOff:OnPreActivate).
+/// and the player. Only the full-menu path here needs a cancellable opening event.
 #[test]
 fn quick_loot_take_sends_on_activate_without_pre_activate() {
     let f = fixture(false);
