@@ -935,7 +935,10 @@ use?"; Combat Package Flags "travel behavior on the way to the fire location, th
   p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793, one run each, the quest's
   variables set by script]. He read GetSitting 2 (getting on) and procedure 0 in all 113
   samples there, an idle playing in each [observed: p118a], so he never got as far as 3, on
-  it; that alone may be why his package was not done [hypothesis]. Ours reads 3 and 28
+  it; that alone may be why his package was not done [hypothesis]. Put at that furniture (a
+  climbing marker) again, he read 2 to the end: the climb plays once, about 37 s and
+  1,190 units up, and he holds its last pose there [observed:
+  p118c_montgomery_at_his_spot_9793, one run]. Ours reads 3 and 28
   there once he is on it. So here its end script and OnPackageDone do not run while the
   furniture is used (`Game::package_in_use`). Must Complete, Must Reach Location and a
   script package's hold let the actor go as at a met goal [design: not measured].
