@@ -287,7 +287,7 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
 /// or left of it, a mod showing the messages itself): the hand-built area is hidden then
 /// too, its clock running [design: 1000 units, well past any place on the screen].
 fn moved_away(g: &fnv_game::Game) -> bool {
-    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| v < -1000.0 || v > 10000.0))
+    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| !(-1000.0..=10000.0).contains(&v)))
 }
 
 // The area's root; the marker lives with the tile HUD's, which hides it while the HUD is
@@ -957,7 +957,7 @@ End)"#;
             rt.game.run_source(handler, fnv_game::game::RunCtx::default()).unwrap();
         }
         app.world_mut().resource_mut::<CornerMessages>().push(Note {
-            text: "Critical hit on Radroach's torso".into(),
+            text: "Critical hit on Mudroach's torso".into(),
             icon: Some("interface\\icons\\pain.dds".into()),
             seconds: Some(3.5),
             ..Note::default()
@@ -974,7 +974,7 @@ End)"#;
             }
         };
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"heard\")"), 1.0, "one message, one call");
-        assert_eq!(string(&mut app, "text"), "Critical hit on Radroach's torso");
+        assert_eq!(string(&mut app, "text"), "Critical hit on Mudroach's torso");
         assert_eq!(string(&mut app, "icon"), "interface\\icons\\pain.dds");
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"seconds\")"), 3.5);
 

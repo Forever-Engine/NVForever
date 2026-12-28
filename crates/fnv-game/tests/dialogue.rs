@@ -2629,6 +2629,7 @@ fn a_farewell_ending_inside_another_farewells_end_script_keeps_the_outer_hand_of
         end_ran: false,
         leads_on: false,
         through: None,
+        speaks_as: None,
     });
     for _ in 0..20_000 {
         if !g.speech.iter().any(|s| s.farewell && s.speaker == actor()) {
@@ -2685,6 +2686,7 @@ fn a_farewell_ending_inside_a_conversation_lines_end_script_leaves_the_conversat
         end_ran: false,
         leads_on: false,
         through: None,
+        speaks_as: None,
     });
     listen(&mut g);
     // ChatterREF's farewell ended as said inside the conversation's end script, its Add
@@ -4421,6 +4423,7 @@ fn the_hosts_lines_are_said_without_their_scripts() {
         target: None,
         leads_on: false,
         through: None,
+        speaks_as: None,
         topic: FormId(GREETING),
         info: FormId(A_BARK),
         remaining,
@@ -4466,6 +4469,7 @@ fn a_hosts_line_come_late_is_not_said_again() {
         target: None,
         leads_on: false,
         through: None,
+        speaks_as: None,
         topic: FormId(GREETING),
         info: FormId(A_BARK),
         remaining,
@@ -4568,6 +4572,130 @@ fn finish_speech(g: &mut Game) {
         g.tick();
     }
     panic!("speech never ended");
+}
+
+mod say_to_done_event {
+    use super::*;
+    use fnv_script::vm::XVal;
+
+    fn query(g: &mut Game, body: &str) -> XVal {
+        g.run_query(&format!("ref cb\nBegin Function {{}}\n{body}\nEnd"), Default::default()).unwrap()
+    }
+
+    fn watch(g: &mut Game) {
+        assert_eq!(query(g, r#"SetFunctionValue (ar_Size (GetEventHandlers "SayToDone"))"#), XVal::Num(0.0));
+        query(g, r#"SetEventHandler "SayToDone" (Begin Function {ref rWho, ref rTopic}
+            let TestGate := TestGate + 1
+            SetModLocalData "done.actor" rWho
+            SetModLocalData "done.topic" rTopic
+            SetModLocalData "done.self" (GetSelfAlt == 0)
+        End)"#);
+    }
+
+    fn check(g: &mut Game, calls: f32, speaker: u32, topic: u32) {
+        assert_eq!(g.world.global(FormId(G_GATE)).unwrap(), calls);
+        assert_eq!(query(g, r#"SetFunctionValue (GetModLocalData "done.self")"#), XVal::Num(1.0));
+        assert_eq!(query(g, r#"SetFunctionValue (GetModLocalData "done.actor")"#), XVal::Ref(speaker));
+        assert_eq!(query(g, r#"SetFunctionValue (GetModLocalData "done.topic")"#), XVal::Ref(topic));
+        assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::ScriptError { .. })));
+    }
+
+    #[test]
+    fn spoken_say_to_and_say_report_the_requested_topic_once() {
+        let f = fixture();
+        let mut g = game(&f);
+        watch(&mut g);
+        let cb = query(&mut g, r#"let cb := (Begin Function {ref rWho, ref rTopic}
+            let TestCount := TestCount + 1
+        End)
+        SetEventHandler "SayToDone" cb "first"::TalkerREF
+        SetEventHandler "SayToDone" (Begin Function {ref rWho, ref rTopic}
+            let TestCount := TestCount + 10
+        End) "second"::TopicAsk
+        SetFunctionValue cb"#);
+        for filter in [r#""first"::ChatterREF"#, r#""second"::LineB01"#, r#""second"::TopicHidden"#] {
+            let body = format!(r#"SetFunctionValue (SetEventHandler "SayToDone" (Begin Function {{ref rWho, ref rTopic}}
+                let TestOut := TestOut + 1
+            End) {filter})"#);
+            assert_eq!(query(&mut g, &body), XVal::Num(1.0));
+        }
+        assert_eq!(query(&mut g, r#"SetFunctionValue (SetEventHandler "SayToDone" (Begin Function {ref rWho}
+            let TestOut := TestOut + 1
+        End))"#), XVal::Num(1.0));
+
+        let topic = FormId(T_ASK);
+        assert_eq!(g.say_by_script(actor(), Some(FormId::PLAYER_REF), topic, true), Some(FormId(B_ASK)));
+        assert_eq!(g.world.global(FormId(G_GATE)).unwrap(), 0.0);
+        finish_speech(&mut g);
+        check(&mut g, 1.0, NPC1_REF, T_ASK);
+        assert_eq!(g.world.global(FormId(G_COUNT)).unwrap(), 11.0);
+        assert_eq!(out(&g), 0.0);
+
+        let remove = "ref cb\nBegin Function {cb}\nSetFunctionValue (RemoveEventHandler \"SayToDone\" cb)\nEnd";
+        assert_eq!(g.run_query_cached(remove, Default::default(), vec![cb]).unwrap(), XVal::Num(1.0));
+        assert_eq!(g.say_by_script(actor(), None, topic, false), Some(FormId(B_ASK)));
+        check(&mut g, 1.0, NPC1_REF, T_ASK);
+        finish_speech(&mut g);
+        g.tick();
+        check(&mut g, 2.0, NPC1_REF, T_ASK);
+        assert_eq!(g.world.global(FormId(G_COUNT)).unwrap(), 21.0);
+        assert_eq!(out(&g), 0.0);
+    }
+
+    #[test]
+    fn unsaid_say_to_reports_the_gated_topic_next_frame() {
+        let f = fixture();
+        let mut g = game(&f);
+        watch(&mut g);
+        query(&mut g, r#"SetEventHandler "SayToDone" (Begin Function {ref rWho, ref rTopic}
+            let TestCount := TestCount + 1
+        End) "second"::TopicHidden"#);
+        assert_eq!(g.say_by_script(actor(), Some(FormId::PLAYER_REF), FormId(T_HIDDEN), true), None);
+        assert_eq!(g.world.global(FormId(G_GATE)).unwrap(), 0.0);
+        g.tick();
+        check(&mut g, 1.0, NPC1_REF, T_HIDDEN);
+        g.tick();
+        check(&mut g, 1.0, NPC1_REF, T_HIDDEN);
+        assert_eq!(g.world.global(FormId(G_COUNT)).unwrap(), 1.0);
+    }
+
+    #[test]
+    fn a_menu_choice_does_not_complete_a_scripted_line() {
+        let f = fixture();
+        let mut g = game(&f);
+        watch(&mut g);
+        g.start_dialogue(actor(), None).unwrap();
+        listen(&mut g);
+        assert_eq!(pick(&mut g, T_ASK), FormId(B_ASK));
+        listen(&mut g);
+        assert_eq!(g.world.global(FormId(G_GATE)).unwrap(), 0.0);
+        // The same topic still produces the event when requested by script.
+        g.end_dialogue();
+        assert_eq!(g.say_by_script(actor(), None, FormId(T_ASK), false), Some(FormId(B_ASK)));
+        finish_speech(&mut g);
+        check(&mut g, 1.0, NPC1_REF, T_ASK);
+    }
+
+    #[test]
+    fn renamed_and_remapped_speakers_and_topics_follow_the_loaded_forms() {
+        for (speaker, base, actor_name, dial, name) in [
+            (NPC1_REF, NPC1, "TalkerREF", 0x4100, "TestSignal"),
+            (NPC2_REF, NPC2, "ChatterREF", 0x5200, "TestZeichen"),
+        ] {
+            let line = L { id: dial + 1, quest: QA, speaker: Some(base), responses: vec![(1, "Ready", 0)], ..L::default() };
+            let extra = topic(dial, name, name, topic_type::TOPIC, 0, 50.0, vec![line]);
+            let f = fixture_bytes(&[plugin_bytes(), top(b"DIAL", &extra)].concat());
+            let mut g = game(&f);
+            watch(&mut g);
+            query(&mut g, &format!(r#"SetEventHandler "SayToDone" (Begin Function {{ref rWho, ref rTopic}}
+                let TestCount := TestCount + 1
+            End) "first"::{actor_name} "second"::{name}"#));
+            assert_eq!(g.say_by_script(FormId(speaker), None, FormId(dial), false), Some(FormId(dial + 1)));
+            finish_speech(&mut g);
+            check(&mut g, 1.0, speaker, dial);
+            assert_eq!(g.world.global(FormId(G_COUNT)).unwrap(), 1.0);
+        }
+    }
 }
 
 fn closing_say_to_fixture(target: FormId, topic_id: u32, begin: bool, immediate: bool) -> Fixture {
