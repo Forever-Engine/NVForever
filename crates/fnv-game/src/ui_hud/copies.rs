@@ -287,6 +287,9 @@ pub fn build_named(ui: &mut Ui, word: &dyn Fn(&str, &'static str) -> String) {
     // The settings a localized install's language plugin defines for these words
     // [observed: the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956;
     // hypothesis: which setting is which word, by their names, as the menu file names none].
+    // The words themselves, the dashes and "VAL" and "WG", which no such setting is known
+    // for, are the original's [observed: its HUD's texts read in the running game,
+    // docs/spec-notes/hud.md §14.2, 2026-10-29].
     for (path, setting, text) in [
         ("HitPoints/justify_left_text", "sHitPointsShort", "HP"),
         ("ActionPoints/justify_right_text:0", "sStatsCNDAbbrev", "CND"),

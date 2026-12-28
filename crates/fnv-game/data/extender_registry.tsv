@@ -1472,10 +1472,10 @@ getocsettings	nvse_small	partial	Session map only. No Overcharge settings are lo
 getocweaponconfig	nvse_small	stub	Returns 0. Overcharge configuration files are never read.
 getocweaponstate	nvse_small	partial	Reads or writes per-actor session data. No Overcharge simulation updates it.
 getoncontactwatch	nvse_itr1	implemented	Returns 1 while a contact watch is set on the calling reference. The engine collects physics contacts for watched references and fires the contact events.
-getondamagecalcadditionalnumb	nvse_one111	partial	Reads additional[0-5] in-event (INT_MIN unset hypothesis), 0 outside observed. Engine never begins events, in play always 0
-getondamagecalcflag	nvse_one111	partial	Returns HitData flags in-event, -1 outside observed. Engine never begins events/dispatches One:On, in play always -1
-getondamagecalcnumb	nvse_one111	partial	Returns numbers[0-9] in-event, INT_MIN unset/outside. Engine never begins events, in play always INT_MIN
-getondamagecalcref	nvse_one111	partial	Returns refs[source,target,weapon,projectile] in-event, none outside. Engine never begins events, in play always none
+getondamagecalcadditionalnumb	nvse_one111	partial	Reads additional numbers 0-5 in the One:On damage events combat raises; INT_MIN when not known yet (hypothesis), 0 outside (observed). 4, the after-armour multiplier, always reads 1.
+getondamagecalcflag	nvse_one111	partial	HitData flags in the One:On damage events combat raises, -1 outside (observed). Bits 11, 12 and 30 are never set.
+getondamagecalcnumb	nvse_one111	partial	Numbers 0-9 in the One:On damage events combat raises, INT_MIN when not set and outside. 8 (shots in a VATS burst) is not filled.
+getondamagecalcref	nvse_one111	partial	Source, target, weapon and projectile in the One:On damage events combat raises, none outside.
 getopenkey	nvse_other	implemented	Returns the calling lockable reference's key (partner door's lock when it has none), or 0 (tested).
 getoptionalpatch	nvse_gaps	stub	Treats every patch as unknown. Returns 0 without reading or changing patch state.
 getoutgoingweather	nvse_small	review	Returns previous displayed weather (null before any change), retained after the fade settles. The settled original return is still open (observer check 5483)
@@ -1492,7 +1492,7 @@ getpackagelocationreference	script	review	Returns the package's first location r
 getpackagetargetcount	script	review	Returns the package target's count/distance value the setter writes. No behavior test was found.
 getpackagetargetdistance	call	implemented	Returns the target count or distance value of the given package, including SetPackageTargetDistance session changes, or 0 when the package has no target distance.
 getpackedplayerfov	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-getpaired	nvse_other	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
+getpaired	nvse_other	stub	Returns zero. Pair discovery is not implemented by the inventory token accessors.
 getparentcell	call	implemented	Returns the calling reference's current cell or a null reference.
 getparentcellowner	call	implemented	Returns the current owner of the calling reference's cell.
 getparentcellowningfactionrequiredrank	nvse_other	implemented	Returns the required owning-faction rank of the calling reference's parent cell, or 0 when the cell has no owner rank.
@@ -1758,8 +1758,8 @@ getthresholdav	script	implemented	Returns an actor value capped to the range the
 getthresholdedactorvalue	nvse_plugins	implemented	Returns an actor value capped to the range the game calculates with (S.P.E.C.I.A.L. 1-10, skills 0-100).
 gettimeplayed	nvse_jg5	implemented	Milliseconds, seconds or minutes since first Game creation (mark_launch), other units 0, tested
 gettimestamp	nvse_lutana	implemented	Returns the local computer time as an hour minute second string with dash separators between the fields.
-gettokenref	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
-gettokenvalue	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
+gettokenref	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
+gettokenvalue	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
 gettopicinfo	nvse_dialogue	implemented	Returns a topic's lines as a list in record order, filtered to the given quest's lines when an optional quest argument is supplied.
 gettopicprompt	nvse_pp	implemented	Returns the FULL name of the info's topic dialog, not the info's own RNAM prompt. Empty string when there is no topic or name.
 gettranslatedpos	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
@@ -2522,7 +2522,7 @@ releasebutton	nvse_jip2	partial	Clears the given bits from the script-held gamep
 releasecontrol	script_input	implemented	Lets go a control held with HoldControl from the next frame. The engine releases its bound key or mouse button.
 releasekey	script_input	implemented	Releases a script-held key.
 releasetrigger	nvse_jip2	partial	Clears the script held flag for the trigger seen by IsTriggerHeld, the trigger getters and trigger events. Real trigger actions do not follow that flag.
-reloadcharcontroller	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+reloadcharcontroller	nvse_unlisted2	partial	Clears actor fall readings and resets the fall origin without rebuilding the physics controller.
 reloadcloudtextures	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 reloadequippedmodels	nvse_gaps	implemented	Queues a model reload for one equipment slot or all slots on the calling reference.
 reloadinicache	mod_files	review	Re-reads the cache from the file and returns 1, 0 when the file is missing (documented and tested for both returns). That a missing file leaves the old cache untouched is [hypothesis] and untested.
@@ -2574,7 +2574,7 @@ replaceitemininventory	nvse_pp	review	On an inventory reference, replaces entrie
 replacerecipeinputform	nvse_lutana	partial	Replaces the item of the first matching entry in the session recipe input copy read by the recipe getters, but the crafting menu and recipe use still read the original record lists.
 replacerecipeoutputform	nvse_lutana	partial	Replaces the item of the first matching entry in the session recipe output copy read by the recipe getters, but the crafting menu and recipe use still read the original record lists.
 resetallvariables	nvse_items	implemented	Clears every script variable of the calling reference or quest instance, probed by setting a quest variable to 7, resetting it to 0 and reading 0 again the next frame.
-resetclouds	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+resetclouds	nvse_unlisted2	partial	Requests a sky layer refresh and preserves weather overrides. Original rendering details are unknown.
 resetfalltime	nvse_jip11	implemented	Queues the actor so the engine measures the fall again from the actor's current position.
 resetinterioralt	nvse_showoff4	review	Marks interior CELL in expired_cells_full for reset at next load with respawning dead recreated. Exterior-cell refusal is [hypothesis].
 restoreactorvaluealt	nvse_jg6	implemented	Restores the coded actor value via the watched vanilla RestoreAV handler. Out-of-range codes are rejected without change.
@@ -2713,8 +2713,8 @@ setbookflags	nvse_jg1	partial	Writes the BOOK DATA flags byte as a session overr
 setbookskill	nvse_jg1	partial	Accepts whole codes 32 to 46 or minus 1 and writes a session skill_code override read back by GetBookSkill, as probed, but reading the book still teaches the authored item skill and TempCloneForm books are rejected.
 setcameraangle	nvse_itr1	stub	Stores a camera angle override and clears it when disabled, but no camera code reads it and there is no getter so the view never changes.
 setcamerarotate	nvse_jg_nif	review	Sets or clears third-person camera axis angles, optional ref tracking, and axis -1 capture for the engine. Capture/clear semantics are hypothesis from mod scripts.
-setcamerashake	nvse_jg7	partial	Queues a CameraShake request with multiplier and seconds. No engine caller drains take_jg7_requests.
-setcamerashakenohudshudder	nvse_jip2	stub	Returns 0 without requesting a shake.
+setcamerashake	nvse_jg7	implemented	Shakes the view and the HUD for the seconds given (nvf-play shake.rs, #10355); the view's strength by the multiplier is a design choice.
+setcamerashakenohudshudder	nvse_jip2	implemented	Shakes the view alone for the seconds given (nvf-play shake.rs, #10355).
 setcamerashotflags	nvse_jg5	implemented	Stores flags in session CAMS copy read by getter and kill camera, tested
 setcamerashotimagespacemodifier	nvse_jg5	implemented	Stores IMAD or clears with none in session CAMS copy read by getter and kill camera. Non-IMAD rejected, tested
 setcamerashotpath	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
@@ -3093,7 +3093,7 @@ setoncrippledlimbeventhandler	script	implemented	Registers (or removes with 0) a
 setoncriticalhiteventhandler	script	implemented	Registers or removes a handler called with (source, weapon) on the struck actor when it takes a critical hit, with source and weapon filters (XMarker is a wildcard here).
 setoncrosshaireventhandler	script	implemented	Registers or removes a handler called with the reference when the crosshair comes onto it in activation reach, with optional form and form-type filters. Returns 0.
 setondamagecalcflag	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-setondamagecalcnumb	nvse_one111	partial	Writes numbers[id], 1 in-event hypothesis, 0 outside. Engine never begins events/dispatches One:On, in play no-op
+setondamagecalcnumb	nvse_one111	partial	In a One:On damage event changes the health, base, fatigue, limb or armour damage or the event's own value (0, 1, 3, 4, 6, 9); setting 2, 5, 7 or 8 has no effect. Returns 1 in an event (hypothesis), 0 outside.
 setondialogtopiceventhandler	script	implemented	Registers or removes a handler called with this set to the speaker when a dialogue line is spoken. An INFO-filtered handler receives the info form, and a topic-filtered, wildcard or unfiltered handler receives the topic form.
 setondyingeventhandler	script	implemented	Registers or removes a handler called with the dying actor when it dies, with an optional exact-reference or base-form filter (XMarker means any. A form list does not match). Returns 0.
 setonfailquesteventhandler	nvse_jg8	implemented	Alias of SetJohnnyOnFailQuestEventHandler: same shared registration, firing and tested quest filters. XMarker and 0 wildcard parity unverified [hypothesis].
@@ -3272,9 +3272,9 @@ settfcposex	nvse_sup3	implemented	Sets fly camera position on the shared pose th
 settfcrot	nvse_sup3	review	X in radians sets angle X as observed. Z setting angle Z in radians is by symmetry only and unverified.
 settfcrotex	nvse_sup3	implemented	Sets angle X and Z from radians on the shared pose. Observed round-trip with GetTFCRotEx and GetTFCAngleEx.
 settilescript	nvse_small	implemented	Registers one UDF per trait path (case-insensitive, replacing any existing), run each frame while the trait is nonzero, tested
-settokenref	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
-settokenvalue	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
-settokenvalueandref	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
+settokenref	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
+settokenvalue	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
+settokenvalueandref	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
 setuialphamap	nvse_itr1	implemented	Attaches the named texture as the tile alpha map for the tile renderer, refusing empty names, missing tiles and textures absent from the data when archives are known.
 setuifloat	ui_functions	implemented	Writes a numeric tile trait by path. Wildcard indices count from the first child.
 setuifloatalt	ui_functions	implemented	Writes a numeric tile trait by path. Wildcard indices count from the last child.
@@ -3411,7 +3411,7 @@ showbookmenu	nvse_small	implemented	Opens BookMenu 1026 for a BOOK subject/base/
 showingoffdisable	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 showingoffenable	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 showlevelupmenu	nvse_rest	implemented	Opens the level-up menu for the player's current level without advancing the player's level.
-showlevelupmenuex	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+showlevelupmenuex	nvse_unlisted2	implemented	Opens the current level with the supplied skill budget, clamped at zero, and normal perk eligibility.
 showpausemenu	nvse_showoff5	intentional	opens pause page by mode (1 load, 2 save, 3 settings). 4 opens main (no help page by design). Returns 0
 showperkmenu	nvse_showoff5	intentional	opens perks-only menu (1 observed while LevelUpMenu open). Refuses while another menu open by design, unprobed there
 showquantitymenu	nvse_jip12	partial	Opens the quantity prompt and calls back with the choice, but returns zero even on success.
@@ -3526,7 +3526,7 @@ togglemousemovement	nvse_jip9	implemented	Returns the previous axis flags and ke
 togglemuzzleflashlights	nvse_small	partial	Updates a switch in Game.small. No menu or lighting consumer reads that switch.
 togglenodecollision	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 togglenohealthreset	nvse_amata	partial	Toggles the no_health_reset flag. No code reads that flag to change health resets.
-togglenomovementcombat	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+togglenomovementcombat	nvse_unlisted2	partial	Queries or swaps the session flag and returns its previous value. Further gameplay effects are unknown.
 togglenozposreset	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 togglenthpipboylight	nvse_jg7	partial	Checks the button and stores a light state. No rendering code reads pipboy_lights.
 toggleobjectcollision	nvse_jip13	implemented	Switches every collider of the reference on or off through the engine.
