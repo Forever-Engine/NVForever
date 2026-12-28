@@ -2713,8 +2713,8 @@ setbookflags	nvse_jg1	partial	Writes the BOOK DATA flags byte as a session overr
 setbookskill	nvse_jg1	partial	Accepts whole codes 32 to 46 or minus 1 and writes a session skill_code override read back by GetBookSkill, as probed, but reading the book still teaches the authored item skill and TempCloneForm books are rejected.
 setcameraangle	nvse_itr1	stub	Stores a camera angle override and clears it when disabled, but no camera code reads it and there is no getter so the view never changes.
 setcamerarotate	nvse_jg_nif	review	Sets or clears third-person camera axis angles, optional ref tracking, and axis -1 capture for the engine. Capture/clear semantics are hypothesis from mod scripts.
-setcamerashake	nvse_jg7	partial	Queues a CameraShake request with multiplier and seconds. No engine caller drains take_jg7_requests.
-setcamerashakenohudshudder	nvse_jip2	stub	Returns 0 without requesting a shake.
+setcamerashake	nvse_jg7	implemented	Shakes the view and the HUD for the seconds given (nvf-play shake.rs, #10355); the view's strength by the multiplier is a design choice.
+setcamerashakenohudshudder	nvse_jip2	implemented	Shakes the view alone for the seconds given (nvf-play shake.rs, #10355).
 setcamerashotflags	nvse_jg5	implemented	Stores flags in session CAMS copy read by getter and kill camera, tested
 setcamerashotimagespacemodifier	nvse_jg5	implemented	Stores IMAD or clears with none in session CAMS copy read by getter and kill camera. Non-IMAD rejected, tested
 setcamerashotpath	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
