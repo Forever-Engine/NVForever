@@ -471,16 +471,18 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // `child.SynchronizePositionAlt [mode] [targetRef] [nodeName] [extra]`:
         // 0 args or `mode == 0` detaches and returns 1 if `child` was synced else 0;
         // non-zero `mode` with missing/null target returns 0 without detaching;
-        // non-zero `mode` (`1..=8` observed on loaded static XMarker refs) with a valid
-        // target immediately snaps `child` to `target`'s root position (preserving angle),
-        // tracks `nodeName` on subsequent ticks (falling back to `target`'s root when
-        // omitted, unresolved like `"NoSuchNodeXYZ"`, or non-string/array, preserving
-        // angle across all modes `1..=8` and `arg4` `0/1/10/50`), and returns 1
+        // with a valid target, `mode == 4` snaps immediately to `target`'s root position
+        // (preserving angle), modes `2`/`3`/`4` were observed moving a displaced child to
+        // `nodeName` on the next tick (falling back to `target`'s root when omitted,
+        // unresolved `"NoSuchNodeXYZ"`, or an array, preserving angle), and modes
+        // `1`/`5`/`6`/`7`/`8` kept sync/position/angle when set on a child already at the
+        // head with a stationary player (returning 1; `arg4` `0/1/10/50` showed `0.0` diff)
         // [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
         // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
         // (`jippp_04_sync_position_alt_and_degradation_cond` &
-        // `jippp_05_sync_modes_rotation_and_arg4`); hypothesis: any per-mode differences
-        // on unloaded/cross-cell refs and any non-zero arg4 semantics remain unobserved].
+        // `jippp_05_sync_modes_rotation_and_arg4`); hypothesis: same-tick snap and active
+        // movement for modes `1`/`5`/`6`/`7`/`8`, any per-mode differences on
+        // unloaded/cross-cell refs, and any non-zero arg4 semantics remain unobserved].
         "synchronizepositionalt" | "syncposalt" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
             if args.is_empty() || num(args, 0, 0.0) as i64 == 0 {
