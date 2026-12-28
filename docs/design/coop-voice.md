@@ -21,7 +21,7 @@ about audio devices or codecs: a frame is opaque bytes. [design]
   sees the missing `seq` and conceals it. A sender silent for `VOICE_RESYNC` (2 s) starts a
   new run: the next frame is taken whatever its `seq`. [design]
 - **Host relay:** a guest sends its frames to the host; the host checks them
-  (`nvforever::coop::voice`), then forwards each to every other player. The host's own
+  (`nvf_coop_host::coop::voice`), then forwards each to every other player. The host's own
   frames go to every guest. The `player` field of a guest's frame must be its own id; the
   host forwards it with that id. [design]
 - **Host checks** (a frame failing any is dropped and counted against the guest, never

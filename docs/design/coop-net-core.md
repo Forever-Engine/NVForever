@@ -1,6 +1,6 @@
 # Co-op: the network core
 
-Status: built (`engine/nvf-coop`, `engine/nvf-play/src/lobby.rs`, `engine/nvforever/src/coop.rs`).
+Status: built (`engine/nvf-coop`, `engine/nvf-play/src/lobby.rs`, `engine/nvf-coop-host/src/coop.rs`).
 It is the first part of co-op, and the layer #3910 builds on: #3910 (the internet transport, Noise,
 online codes, relays, join approval and Kick/Ban) goes on top of this part once it is merged. The
 protocol here stays; only the transport underneath is replaced by #3910's, through the transport
@@ -201,7 +201,7 @@ the host's detection (docs/design/detection.md §12).
 - **Online fallback:** `nvf-signal`'s `CreateLobby` and `LobbyInfo` carry an optional
   `#[serde(default)] plugins: Vec<String>` list alongside `load_order_hash`; when a matchmaking
   server or host omits `plugins`, the guest falls back to comparing `load_order_hash`.
-- **Modal popup (`engine/nvforever/src/coop/error_dialog.rs`):** failed joins keep
+- **Modal popup (`engine/nvf-coop-host/src/coop/error_dialog.rs`):** failed joins keep
   `Joining::Failed(summary)` and `#6312`'s in-world notification intact while opening a
   dismissible Bevy UI dialog (`FormOver` / `FORM_Z`) showing missing/extra/out-of-order plugins
   (capped at `DIFF_CAP = 8` per section), exact host/guest builds, and actionable connection hints.
@@ -216,7 +216,7 @@ the host's detection (docs/design/detection.md §12).
   The guard refuses one from a guest (`HostOnly`); a guest keeps only the newest
   (`newest_only`, plus a seq check that drops repeated and late copies). Links that did not
   negotiate it send nothing.
-- Host (`engine/nvforever/src/coop/out_cold.rs`): every 0.25 s, per guest, the living,
+- Host (`engine/nvf-coop-host/src/coop/out_cold.rs`): every 0.25 s, per guest, the living,
   present actors in that guest's area with a flag, the 64 nearest; a changed list goes at
   once `COPIES` times, an unchanged one once a second. Players' actors are left out.
 - Guest: listed unconscious actors get SetUnconscious's flag on its copy (no fidgets, no

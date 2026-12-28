@@ -162,7 +162,7 @@ pub struct Mines {
     /// Mines to set off at once (a failed disarm under the player's Disarm Requires
     /// Skill tweak) [design: docs/design/tweaks.md].
     pub set_off: Vec<FormId>,
-    /// Co-op (`nvforever::coop`): this game is a host with players in its world. Set by the
+    /// Co-op (`nvf_coop_host::coop`): this game is a host with players in its world. Set by the
     /// co-op side each frame; nothing below is kept without it.
     pub coop_host: bool,
     /// Co-op: the players' Friendly Fire is off (their mines spare each other).
@@ -523,7 +523,7 @@ pub(crate) fn tick(
         }
     }
 
-    // A co-op host's guests' areas have no physics there (`nvforever::coop::areas`): the
+    // A co-op host's guests' areas have no physics there (`nvf_coop_host::coop::areas`): the
     // mines of their loaded cells count all the same [design].
     // The cells come from `sim.world`: the script's `rt.game.world` is a stand-in with no
     // created references, so a thrown mine would never be found there.

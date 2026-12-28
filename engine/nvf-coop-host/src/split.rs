@@ -122,9 +122,9 @@ use fnv_util::words::{fill, tr};
 use bevy::window::{MonitorSelection, Monitor, PrimaryMonitor, PrimaryWindow, RawHandleWrapper, WindowMode};
 use nvf_play::split_screen::{SplitAtStart, SplitLayout, SplitScreen};
 
-pub(crate) mod backdrop;
-pub(crate) mod sound;
-pub(crate) mod view;
+pub mod backdrop;
+pub mod sound;
+pub mod view;
 
 /// How the screen is split [design: a setting, top and bottom by default].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -390,9 +390,12 @@ impl Plugin for SplitPlugin {
                 .add_systems(PreUpdate, p1_count_input.run_if(resource_exists::<P1>).before(bevy::input::InputSystems))
                 .init_resource::<P2Reaper>()
                 .add_systems(Update, reap_p2.before(split_asks))
-                .add_systems(Last, p1_quits)
-                .add_systems(Update, (split_asks, p1_session.run_if(resource_exists::<P1>), p1_watch_focus.run_if(resource_exists::<P1>), split_ui, p1_backdrop.run_if(p1_or_just_ended), sound::p1_sound).chain().before(crate::window_mode::ApplyWindowMode));
+                .add_systems(Last, p1_quits.in_set(crate::seams::CoopSet::P1Quits))
+                .add_systems(Update, (split_asks, p1_session.run_if(resource_exists::<P1>), p1_watch_focus.run_if(resource_exists::<P1>), split_ui, p1_backdrop.run_if(p1_or_just_ended), sound::p1_sound).chain().in_set(crate::seams::CoopSet::BeforeWindowMode));
             test_pads::setup(app);
+        }
+        if let Some(h) = crate::seams::try_host() {
+            (h.register_split_systems)(app);
         }
     }
 }
@@ -725,7 +728,7 @@ fn bind_relay() -> std::io::Result<UdpSocket> {
 
 /// Whether this game is split screen's player 1: `NVF_SPLIT_P1` is `1` (set when split
 /// screen starts and kept across a load's new run). The one test every user of it makes.
-pub(crate) fn is_p1() -> bool {
+pub fn is_p1() -> bool {
     std::env::var_os(P1_ENV).is_some_and(|v| v == "1")
 }
 
@@ -804,14 +807,14 @@ const WAYLAND_RUN: &str = "Split screen needs an X11 window here: start it from 
 const NO_X11: &str = "Split screen needs X11 or XWayland, which this desktop doesn't have.";
 
 /// A lobby for this PC only as `p1.txt` names it: `127.0.0.1:<port>#<secret in hex>`.
-pub(crate) fn join_text(port: u16, secret: u64) -> String {
+pub fn join_text(port: u16, secret: u64) -> String {
     format!("127.0.0.1:{port}#{secret:x}")
 }
 
 /// The address and secret of a `join=` value ([`join_text`]); `None` for anything else, any
 /// address but 127.0.0.1 included (player 2's socket is IPv4 and bound there, so `[::1]` or
 /// 127.0.0.2 could never be reached from it).
-pub(crate) fn parse_join(text: &str) -> Option<(SocketAddr, u64)> {
+pub fn parse_join(text: &str) -> Option<(SocketAddr, u64)> {
     let (at, secret) = text.trim().split_once('#')?;
     let at: SocketAddr = at.parse().ok().filter(|a: &SocketAddr| a.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) && a.port() != 0)?;
     let secret = u64::from_str_radix(secret, 16).ok().filter(|s| *s != 0)?;
@@ -832,7 +835,7 @@ pub(crate) fn parse_join(text: &str) -> Option<(SocketAddr, u64)> {
 /// player 2's slot. The token tells the host nothing the Hello's proof does not already carry,
 /// and the host sees the same run's next process by its new loopback port (`Event::Restarted`),
 /// so it forgets the last run's trades and duels [design].
-pub(crate) fn p2_token(secret: u64) -> u64 {
+pub fn p2_token(secret: u64) -> u64 {
     // SplitMix64's finaliser over the secret and a constant of this use.
     let mut z = secret ^ 0x5049_4C41_5945_5232;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -841,7 +844,7 @@ pub(crate) fn p2_token(secret: u64) -> u64 {
 }
 
 /// The lobby player 2's game joins, from player 1's session file in `dir`.
-pub(crate) fn p2_join(dir: &Path) -> Option<(SocketAddr, u64)> {
+pub fn p2_join(dir: &Path) -> Option<(SocketAddr, u64)> {
     read_kv(&dir.join("p1.txt"), "join").and_then(|v| parse_join(&v))
 }
 
@@ -1003,12 +1006,12 @@ fn reap_now(child: &mut Option<(std::process::Child, std::time::Instant)>, withi
 /// [`P1_GONE`], and the game this one started is waited for and ended if it hangs
 /// ([`P2_QUIT_ON_EXIT`]). A load's restart (the handoff is leaving) keeps split screen: the
 /// new run takes it over.
-fn p1_quits(mut exit: MessageReader<AppExit>, p1: Option<ResMut<P1>>, mut reaper: ResMut<P2Reaper>, handoff: Option<Res<crate::handoff::Handoff>>) {
+fn p1_quits(mut exit: MessageReader<AppExit>, p1: Option<ResMut<P1>>, mut reaper: ResMut<P2Reaper>, handoff: Option<Res<crate::seams::HostHandoff>>) {
     if exit.read().last().is_none() {
         return;
     }
     if let Some(mut p1) = p1 {
-        if handoff.is_some_and(|h| h.leaving()) {
+        if handoff.is_some_and(|h| h.leaving) {
             info!("split: this run hands over to a new one: split screen goes on there");
             return;
         }
@@ -1362,7 +1365,7 @@ fn p1_session(
     (script, play, mut coop): GameParts,
     (mut split, mut save_asks, layout): (ResMut<SplitScreen>, MessageWriter<nvf_play::save::SaveRequest>, Res<SplitLayout>),
     mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>,
-    (reaper, handoff): (Res<P2Reaper>, Option<Res<crate::handoff::Handoff>>),
+    (reaper, handoff): (Res<P2Reaper>, Option<Res<crate::seams::HostHandoff>>),
 ) {
     let now = time.elapsed_secs();
     // A load hands this game over to a new run: from the moment it is started, player 2's
@@ -1370,8 +1373,8 @@ fn p1_session(
     // load however long its frames take, not for this one, which ends soon (#7090). This
     // run writes the file no more meanwhile; if the new run fails, this one goes on and
     // names itself again.
-    if handoff.as_deref().is_some_and(|h| h.leaving()) {
-        if let Some(pid) = handoff.as_deref().and_then(|h| h.new_run()).filter(|&pid| p1.handed_to != Some(pid)) {
+    if handoff.as_deref().is_some_and(|h| h.leaving) {
+        if let Some(pid) = handoff.as_deref().and_then(|h| h.new_run).filter(|&pid| p1.handed_to != Some(pid)) {
             p1.handed_to = Some(pid);
             name_in_p1_file(&p1.dir, pid);
             info!("split: player 2's game is told the new run's process ({pid}) for the load");
@@ -1502,7 +1505,7 @@ fn p1_session(
                             warn!("split: player 2's game not started: {}", e.why);
                             if let Some(c) = corner.as_mut() {
                                 let home = p1.dir.parent().unwrap_or(&p1.dir);
-                                let text = p2_not_started_text(e.kind, &crate::crash::redact(&home.display().to_string()));
+                                let text = p2_not_started_text(e.kind, &crate::seams::redact(&home.display().to_string()));
                                 // Long enough to read the folder and what to allow.
                                 c.push(nvf_play::script_events::Note { text, seconds: Some(P2_REFUSED_SECONDS), ..Default::default() });
                             }
@@ -1677,7 +1680,7 @@ fn start_p2(dir: &Path, (at, size): (IVec2, UVec2), game: Option<&PremadeData>) 
         let _ = std::fs::copy(mine.plugins_file(), theirs.plugins_file());
     }
     let made = premade_saves(&mine.saves(), &home, game)?;
-    let args = p2_args(&crate::command_line(), dir, (at, size));
+    let args = p2_args(&crate::seams::command_line(), dir, (at, size));
     // What player 2's game writes before its log is up (a refused command line, a game
     // folder it cannot use) and its console after, where player 1's game can read it
     // ([`p2_ended`]): a game started from a shortcut has no console.
@@ -1802,8 +1805,8 @@ fn p2_not_started_text(kind: Option<std::io::ErrorKind>, folder: &str) -> String
 /// line, not on the one it was started with [design: the same
 /// command line refused with "the following required arguments were not provided: --play",
 /// exit code 2, before any log].
-fn p2_args(line: &[String], dir: &Path, (at, size): (IVec2, UVec2)) -> Vec<String> {
-    let mut args = crate::restart_args(line);
+pub fn p2_args(line: &[String], dir: &Path, (at, size): (IVec2, UVec2)) -> Vec<String> {
+    let mut args = crate::seams::restart_args(line);
     strip_coop_args(&mut args);
     if !args.iter().any(|a| a == "--play") {
         args.insert(0, "--play".into());
@@ -3310,27 +3313,6 @@ mod tests {
         let mut a: Vec<String> = ["--play", "--split", "--host", "47960", "--coop-name=Host", "--data", "D"].map(String::from).to_vec();
         strip_coop_args(&mut a);
         assert_eq!(a, ["--play", "--data", "D"]);
-    }
-
-    /// A game started with no arguments (a shortcut) has `--play` only on
-    /// its acted-on line; player 2's line must parse either way [design: `--menu` without `--play` refused].
-    #[test]
-    fn player_2s_command_line_parses_however_player_1_started() {
-        use clap::Parser;
-        let half = (IVec2::new(0, 720), UVec2::new(2560, 720));
-        let dir = Path::new(r"C:\home\split");
-        let parses = |line: Vec<String>| {
-            let args = p2_args(&line, dir, half);
-            let full: Vec<String> = std::iter::once("nvforever".to_string()).chain(args.iter().cloned()).collect();
-            crate::Args::try_parse_from(&full).map(|_| args).map_err(|e| e.to_string())
-        };
-        let owner = crate::with_default_mode(vec!["nvforever".into()])[1..].to_vec();
-        for line in [vec![], owner, ["--play", "--load", "x.nvfsave", "--split", "--host", "47960"].map(String::from).to_vec(), ["--data", "D", "--play", "--menu"].map(String::from).to_vec()] {
-            let args = parses(line.clone()).unwrap_or_else(|e| panic!("{line:?}: {e}"));
-            assert_eq!(args.iter().filter(|a| *a == "--play").count(), 1, "{args:?}");
-            assert_eq!(args.iter().filter(|a| *a == "--menu").count(), 1, "{args:?}");
-            assert!(!args.iter().any(|a| a == "--load" || a == "--split" || a == "--host"), "{args:?}");
-        }
     }
 
     #[test]

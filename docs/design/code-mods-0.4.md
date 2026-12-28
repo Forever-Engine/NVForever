@@ -391,7 +391,7 @@ The engine's revive is a plain Stimpak revive. This section is what that mod nee
 from the engine to do what the two perks say. Built as designed below (#9740); the
 mod itself is not written yet.
 
-**The revive today** (`engine/nvforever/src/coop.rs`, `coop/revive.rs`,
+**The revive today** (`engine/nvf-coop-host/src/coop.rs`, `coop/revive.rs`,
 `engine/nvf-play/src/coop_mates.rs`):
 
 1. While another player is down, the reviver's game picks what a revive would use
@@ -458,7 +458,7 @@ engine as it is on main.
   are as they are now.
 - The `perks` byte of the revive message stays on the wire, always 0, so the co-op
   version does not change.
-- Bridges beside the subsystem: `engine/nvforever/src/coop/` for the events,
+- Bridges beside the subsystem: `engine/nvf-coop-host/src/coop/` for the events,
   `engine/nvf-play/src/coop_mates.rs` for the claim; the claim is cleared on save
   load, restart and when the session ends.
 
@@ -470,7 +470,7 @@ item claim.
 (`engine/nvf-play/src/codemod_p2c.rs` `revive_item_claim`, `set_coop_downed_peers`; a
 `Phase2cCommand::SetReviveItem`, so a claim is retired with its mod);
 `coop_mates::revive_item_with_claim` is the one place the claim is read;
-`engine/nvforever/src/coop/codemod_revive.rs` sends the events
+`engine/nvf-coop-host/src/coop/codemod_revive.rs` sends the events
 (`Host::dispatch_coop_revive_event`). No mod owns one: every mod subscribed to its kind
 gets it.
 
@@ -580,7 +580,7 @@ row on) it keeps the prompt and the press, so the two never show at once.
   name of one of the four stands in its place, so the mod that registers the four
   offers none twice.
 - **What stays the engine's:** building player 2's saves from player 1's newest save
-  (`engine/nvforever/src/split.rs`), the start kit and Doc Mitchell's opening done. These
+  (`engine/nvf-coop-host/src/split.rs`), the start kit and Doc Mitchell's opening done. These
   follow the game's own opening and its data, and no code-mod API writes a save.
 - **API:** `register-premade(spec)` under `content.define`. The host checks the shape,
   and `fnv_game::split_premade::well_formed` what it is worth as a character (a name a

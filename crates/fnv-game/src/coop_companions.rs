@@ -1042,7 +1042,7 @@ impl Game<'_> {
         let lead = self.party_led_to(leader, actor, info).map_or(Lead::Unknown, Lead::Choice);
         let joined = self.coop_companion_run(leader, actor, lead, info)?;
         // The companion's reply is heard and read by the guest: said at its stand-in, the
-        // lines the host sends the guests (`nvforever::coop`) carry it.
+        // lines the host sends the guests (`nvf_coop_host::coop`) carry it.
         if let Some(topic) = self.dialogue_view().info(&info).and_then(|d| d.topic) {
             let to = self.coop_party.stand_ins.get(&leader).copied();
             self.say_line_heard(actor, to, topic, info, None);

@@ -500,7 +500,7 @@ networking was ported onto that seam [design]:
   `SharedSecret` for real games) lets in only the token of the key the sender's session
   proved (`Admission::admits_from`). Ban is by key (`Admission::ban`, `Session::kick`,
   `Msg::Kicked` kind 40). Protocol version 140 (main's 139 + 1).
-- The game side is on main's Co-op screens (`engine/nvforever/src/coop/connect.rs`,
+- The game side is on main's Co-op screens (`engine/nvf-coop-host/src/coop/connect.rs`,
   `engine/nvf-play/src/lobby.rs`: Let In / Turn Away, Kick, Ban) and the settings rows of
   the branch (the Co-op tab, `coop/net_settings.rs`).
 - Not ported in #4901, then ported in §17: the lobby browser, a host's online code kept
@@ -529,7 +529,7 @@ The follow-ups §16 listed, ported onto main's seam and Co-op screens [design]:
 
 - **The lobby browser** (docs/design/coop-lobby-browser.md, its "On main" note): the host's
   Visibility, Title and Password; the Join screen's Code and Browse tabs; favourites;
-  reports. Game side `engine/nvforever/src/coop/browse.rs`; screen `engine/nvf-play/src/lobby.rs`.
+  reports. Game side `engine/nvf-coop-host/src/coop/browse.rs`; screen `engine/nvf-play/src/lobby.rs`.
 - **The join password and the load order hash**: a host's online lobby is made with its
   listing, its password (hashed, `nvf_coop::online`) and the load order's hash
   (`coop/connect.rs` `set_load_order`, FNV-1a of the plugins' names in order); a guest's

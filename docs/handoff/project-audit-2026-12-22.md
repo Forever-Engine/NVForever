@@ -218,7 +218,7 @@ for: splitting the crate helps its tests most, and fewer test binaries (§3.4) f
 ### 3.4 State that outlives its use or its process
 
 - **`std::env::set_var` at run time in a process with about 90 thread spawns (read:
-  `engine/nvforever/src/split.rs`, `coop/leave.rs`, `coop/connect.rs`).** Racing a read on
+  `engine/nvf-coop-host/src/split.rs`, `coop/leave.rs`, `coop/connect.rs`).** Racing a read on
   another thread is undefined behaviour on Linux and Android. Carry the values in a struct
   and give them to the child with `Command::env`.
 - About 396 process-wide statics in the engine and several in `fnv-game` (`mod_files.rs`

@@ -857,7 +857,7 @@ what the game built. `read-game-clip`: §25. [design]
   each mod's newest round wins on the guest. [design; values hypothesis: about 45 KB/s
   for 20 actors at 20 Hz with 64-byte states]
 - **Host.** After each motion-prepare, the host keeps each mod's NPC results
-  (`MotionFrame::coop`); `nvforever::coop::motion_sync` sends them to every guest. The
+  (`MotionFrame::coop`); `nvf_coop_host::coop::motion_sync` sends them to every guest. The
   player's own motion is not sent: the players' states carry it. [design]
 - **Guest.** For an NPC the host's round named in the last 0.5 s, the guest's copy of
   the mod gets the host's state in place of its own and the `ragdolled` flag when the

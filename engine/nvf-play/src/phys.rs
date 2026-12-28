@@ -149,7 +149,7 @@ pub struct PhysState {
     /// this frame (for `crate::moved`).
     pub moved_now: Vec<u32>,
     /// Placed references whose pose another game owns: a co-op guest's copies of what the
-    /// host's world moves (`nvforever::coop::replication`). [`PhysState::settle_placed`]
+    /// host's world moves (`nvf_coop_host::coop::replication`). [`PhysState::settle_placed`]
     /// does not write them back, so this game's own simulation of them never overrides
     /// the host's pose; their collision is built again where the host puts them. Always
     /// empty outside co-op.

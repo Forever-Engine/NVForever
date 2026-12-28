@@ -186,7 +186,7 @@ impl CaravanMove {
 
     /// The move's numbers lie within the board: a card of the hand, one of the two sides,
     /// one of the tracks [design: the host's check of a guest's message,
-    /// `nvforever::coop::social`]. The place on a caravan (`on`) has no bound of its own:
+    /// `nvf_coop_host::coop::social`]. The place on a caravan (`on`) has no bound of its own:
     /// the rules set no longest caravan (a caravan holds cards until the deck runs out,
     /// and a deck is every card a player owns, in pages), so the host never drops a legal
     /// move for it; a place that does not exist is refused by the receiving game's rules

@@ -731,7 +731,7 @@ const FREE_AFTER: f32 = 3.0;
 pub(super) fn end_own_held_idle(
     time: Res<Time>,
     mut coop: ResMut<Coop>,
-    idles: Option<ResMut<crate::idles::PlayerIdles>>,
+    mut stop_idles: Option<ResMut<crate::seams::StopHeldPlayerIdles>>,
     solo: Option<Res<nvf_play::save::SoloBase>>,
     (mut script, mut sim): (Option<ResMut<nvf_play::script::ScriptState>>, Option<ResMut<nvf_play::sim::SimState>>),
 ) {
@@ -765,13 +765,8 @@ pub(super) fn end_own_held_idle(
             }
         }
     }
-    let Some(mut idles) = idles else { return };
-    let crate::idles::PlayerIdles { first, third, .. } = &mut *idles;
-    for (rig, slot) in [("first-person", first), ("third-person", third)] {
-        if let Some(c) = slot.cur.as_mut().filter(|c| c.holds && c.play.endless() && !c.play.ended()) {
-            info!("co-op: this guest's own idle {:#010X} on the {rig} rig held it in place without end after the host's scene let it go: ended (the scripts that end it run on the host)", c.idle);
-            c.play.stop();
-        }
+    if let Some(s) = stop_idles.as_deref_mut() {
+        s.0 = true;
     }
 }
 

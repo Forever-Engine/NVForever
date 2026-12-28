@@ -599,7 +599,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   2 below. Side by side: player 1 left, player 2 right. Changes at once.
 - A list of two, Top and bottom (the default) and Side by side; greyed while Co-op is off
   [design].
-- Registered in `engine/nvf-play/src/split_screen.rs` (player 1's game: `engine/nvforever/src/split.rs`)
+- Registered in `engine/nvf-play/src/split_screen.rs` (player 1's game: `engine/nvf-coop-host/src/split.rs`)
 
 ### `field-of-view`: Field of view
 
@@ -2739,21 +2739,21 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   port, and a relay through another player when no direct path is found. Direct only: the
   same, never through another player. LAN only: no matchmaking service, router port or relay.
 - More: docs/design/coop-networking.md
-- Registered in `engine/nvforever/src/coop/net_settings.rs`
+- Registered in `engine/nvf-coop-host/src/coop/net_settings.rs`
 
 ### `coop-router-port`: Open router port automatically
 
 - On the page: On: your router is asked to let co-op players in (UPnP, NAT-PMP or PCP), and
   the port closes when you leave. Applies to the next lobby or join.
 - Greyed with LAN only.
-- Registered in `engine/nvforever/src/coop/net_settings.rs`
+- Registered in `engine/nvf-coop-host/src/coop/net_settings.rs`
 
 ### `coop-relay`: Relay for other players
 
 - On the page: On: a player in your lobby who cannot reach the host may play through your
   game (at most 2, about 15 KB/s each). Their traffic stays encrypted.
 - Greyed with LAN only.
-- Registered in `engine/nvforever/src/coop/net_settings.rs`
+- Registered in `engine/nvf-coop-host/src/coop/net_settings.rs`
 
 ### `name-tags`: Player name tags
 

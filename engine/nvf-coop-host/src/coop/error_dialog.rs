@@ -154,7 +154,7 @@ pub(super) fn add(app: &mut App) {
         .add_systems(
             Update,
             (
-                open.after(connect::poll).after(super::take_events),
+                open.after(connect::poll).after(crate::seams::CoopSet::TakeEvents),
                 keys.run_if(resource_exists::<Messages<KeyboardInput>>)
                     .run_if(resource_exists::<ButtonInput<KeyCode>>),
                 wheel.run_if(resource_exists::<Messages<MouseWheel>>),

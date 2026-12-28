@@ -119,7 +119,7 @@ with no SDL mapping is `Driver` when its driver gives the layout (Windows Gaming
 `Gamepad` class and XInput, which report the nil UUID, and Linux evdev, whose default
 mapping reads the kernel's gamepad codes), else `None`. Such a device is noted by name,
 vendor and product, and `gilrs::connected_without_mapping` says whether one connected:
-split screen does not deal it to player 2 unasked (`engine/nvforever/src/split.rs`).
+split screen does not deal it to player 2 unasked (`engine/nvf-coop-host/src/split.rs`).
 Why: a keyboard's extra HID interface that called itself a game controller was dealt to
 player 2 ahead of a real pad (player report on #6303).
 

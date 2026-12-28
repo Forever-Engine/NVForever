@@ -52,23 +52,24 @@ pub(super) struct Areas {
 
 /// The host's side, each frame: the guests' surroundings join what it simulates.
 #[allow(clippy::type_complexity)]
-pub(super) fn coop_areas(
-    time: Res<Time>,
-    mut coop: ResMut<Coop>,
-    mut streamer: ResMut<Streamer>,
-    (mut script, mut residents, world, loc): (Option<ResMut<nvf_play::script::ScriptState>>, Option<ResMut<Residents>>, Option<Res<WorldData>>, Option<Res<Location>>),
+pub fn run_coop_areas<W: crate::seams::CoopWorld>(
+    time: &Time,
+    coop: &mut Coop,
+    script: Option<&mut nvf_play::script::ScriptState>,
+    world: Option<&W>,
+    loc: Option<&Location>,
+    host: &mut impl crate::seams::AreasHost<W>,
 ) {
-    let coop = &mut *coop;
     let hosting = coop.link.as_ref().is_some_and(|l| l.is_host());
-    let game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
+    let game = script.and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
     let (Some(game), Some(world), Some(loc), true) = (game, world, loc, hosting) else {
-        if !streamer.coop_areas.is_empty() {
-            streamer.coop_areas.clear();
+        if !host.coop_areas().is_empty() {
+            host.clear_coop_areas();
         }
         coop.areas.was.clear();
         return;
     };
-    let here = place_of(&loc);
+    let here = place_of(loc);
     let mut areas = Vec::new();
     let mut now_list = Vec::new();
     let mut cells = BTreeSet::new();
@@ -87,14 +88,14 @@ pub(super) fn coop_areas(
                 cells.insert(FormId(c));
             }
             Place::Exterior(w) => {
-                let same_world = here == s.place && w == world.world && streamer.interior.is_none();
+                let same_world = here == s.place && w == world.world_id() && host.interior().is_none();
                 // In the host's drawn cells: simulated there already.
-                if same_world && streamer.loaded.contains_key(&centre) {
+                if same_world && host.is_loaded(centre) {
                     continue;
                 }
                 let around: BTreeSet<_> = exterior_cells_within_reach(s.feet, super::replication::REACH)
                     .into_iter()
-                    .filter(|c| !same_world || !streamer.loaded.contains_key(c))
+                    .filter(|c| !same_world || !host.is_loaded(*c))
                     .collect();
                 if around.is_empty() {
                     continue;
@@ -111,16 +112,16 @@ pub(super) fn coop_areas(
         now_list.push((id, s.place, centre));
     }
     coop.areas.was = was;
-    if let (Some(res), false) = (residents.as_deref_mut(), came.is_empty()) {
+    if !came.is_empty() {
         let others: Vec<_> = areas.iter().enumerate().filter(|(i, _)| !came.contains(i)).map(|(_, a)| a.clone()).collect();
         for &i in &came {
-            res.guest_arrives(now_list[i].0, areas[i].clone(), others.clone());
+            host.guest_arrives(now_list[i].0, areas[i].clone(), others.clone());
         }
     }
     if now_list != coop.areas.last {
         for (id, place, centre) in &now_list {
             if !coop.areas.last.iter().any(|(i, p, c)| i == id && p == place && c == centre) {
-                info!("co-op areas: player {} is away from the host, in {}: its surroundings are simulated here", id + 1, place_name(&world, *place, *centre));
+                info!("co-op areas: player {} is away from the host, in {}: its surroundings are simulated here", id + 1, place_name(world, *place, *centre));
             }
         }
         for (id, ..) in coop.areas.last.iter().filter(|(i, ..)| !now_list.iter().any(|(j, ..)| j == i)) {
@@ -128,8 +129,8 @@ pub(super) fn coop_areas(
         }
         coop.areas.last = now_list;
     }
-    if streamer.coop_areas != areas {
-        streamer.coop_areas = areas;
+    if host.coop_areas() != areas.as_slice() {
+        host.set_coop_areas(areas);
     }
     game.set_coop_cells(cells);
     // The cost: frame time, the process's memory and each area's actors, now and then.
@@ -138,14 +139,14 @@ pub(super) fn coop_areas(
     a.frame_secs += time.delta_secs();
     let now = time.elapsed_secs();
     if now - a.last_log >= LOG_EVERY {
-        let undrawn = residents.as_deref().map(|r| r.simulated_undrawn(&world, &streamer)).unwrap_or_default();
-        let per: Vec<String> = streamer
-            .coop_areas
+        let undrawn = host.simulated_undrawn(world);
+        let per: Vec<String> = host
+            .coop_areas()
             .iter()
             .zip(&a.last)
             .map(|(area, (id, place, centre))| {
                 let n = undrawn.iter().filter(|x| area.holds(x.2, x.3)).count();
-                format!("player {} in {}: {n} actors simulated undrawn", id + 1, place_name(&world, *place, *centre))
+                format!("player {} in {}: {n} actors simulated undrawn", id + 1, place_name(world, *place, *centre))
             })
             .collect();
         info!(
@@ -160,7 +161,7 @@ pub(super) fn coop_areas(
         );
         // What of it these actors cost, for a before and after (#9598).
         let ms = |s: f64| 1000.0 * s / f64::from(a.frames.max(1));
-        let ai = residents.as_deref().map_or(0.0, |r| r.ai_seconds);
+        let ai = host.ai_seconds();
         info!(
             "co-op cost: per frame: residents' AI {:.3} ms, their poses {:.3} ms, NPC states {:.3} ms (poses included), far fights {:.3} ms; {} actors simulated undrawn",
             ms((ai - a.ai_secs).max(0.0)),
@@ -209,10 +210,10 @@ fn exterior_cells_within_reach(feet: [f32; 3], reach: f32) -> BTreeSet<(i32, i32
     cells
 }
 
-fn place_name(world: &WorldData, place: Place, centre: (i32, i32)) -> String {
+fn place_name<W: crate::seams::CoopWorld>(world: &W, place: Place, centre: (i32, i32)) -> String {
     match place {
-        Place::Interior(c) => crate::nav::space_name(world, Space::Interior(c)),
-        Place::Exterior(w) => format!("{} cell {:?}", crate::nav::space_name(world, Space::World(w)), centre),
+        Place::Interior(c) => world.space_name(Space::Interior(c)),
+        Place::Exterior(w) => format!("{} cell {:?}", world.space_name(Space::World(w)), centre),
     }
 }
 

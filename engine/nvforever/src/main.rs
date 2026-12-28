@@ -149,13 +149,14 @@ mod deferred_present;
 mod dismember;
 mod distant_lights;
 mod knockouts;
-mod coop;
+pub(crate) use nvf_coop_host::coop;
+mod coop_bridge;
 mod emote_play;
 mod end_idles;
 mod puppet_pipboy;
 mod puppet_use;
 mod mate_heads;
-mod split;
+pub(crate) use nvf_coop_host::split;
 mod player_knockdown;
 mod detection;
 mod dialogue_look;
@@ -789,6 +790,7 @@ fn door_prewarm_enabled(apple_metal: bool, value: Option<&str>) -> bool {
 }
 
 fn run_with_args(line: Vec<String>) -> AppExit {
+    coop_bridge::connect();
     let launched = std::time::Instant::now();
     let mut line = with_default_mode(line);
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {

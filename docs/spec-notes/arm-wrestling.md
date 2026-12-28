@@ -62,7 +62,7 @@ by play; this page records the rules and what they stand on. It adds no game dat
   [observed: `fnvtool esm decode --edid` on the IDLE records]; which idle reads as "beaten" is a choice, the base
   game has none named for losing [design].
 
-## 4. Co-op (`engine/nvf-play/src/armwrestle_coop.rs`, `engine/nvforever/src/coop/arm.rs`)
+## 4. Co-op (`engine/nvf-play/src/armwrestle_coop.rs`, `engine/nvf-coop-host/src/coop/arm.rs`)
 
 - **The host decides.** The host's game keeps the one match and sends it to every guest as a
   view on the players' actions (game byte 15): at once, up to ten a second, while it changes

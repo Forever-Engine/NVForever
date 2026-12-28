@@ -25,7 +25,7 @@
 //! The messages ride the players' actions ([`wire`], `crate::coop_tables`); nvforever
 //! `coop.rs` fills [`SocialMates`] with where the others are each frame. The loser's own
 //! game knocks it down and throws it (`Social::fall`); the other players see it lying
-//! through its ordinary state (`nvforever::coop`), its body thrown there with the velocity
+//! through its ordinary state (`nvf_coop_host::coop`), its body thrown there with the velocity
 //! [`wire::Msg::Thrown`] tells.
 //!
 //! An invitation is answered with Y or N (Enter and Esc too; on a controller Y and X),
@@ -156,10 +156,10 @@ pub fn caravan_seed(nonce: u16) -> u64 {
 pub struct Social {
     pub invites: Invites,
     /// A guest the host's story talk waits for: the host's name, while it is offered a
-    /// teleport to the host (set by `nvforever::coop::scene::story_offer`, only while this
+    /// teleport to the host (set by `nvf_coop_host::coop::scene::story_offer`, only while this
     /// player plays and the host waits for it; an invitation goes first). It ends with the wait.
     pub story: Option<String>,
-    /// The story offer's key was held long enough: taken by `nvforever::coop::scene::story_offer`.
+    /// The story offer's key was held long enough: taken by `nvf_coop_host::coop::scene::story_offer`.
     pub story_accepted: bool,
     /// Since when (real seconds) the story offer's key is held, while the offer shows.
     story_hold_since: Option<f32>,
@@ -179,7 +179,7 @@ pub struct Social {
     pub thrown: Option<[f32; 3]>,
     /// The others' throws heard ([`wire::Msg::Thrown`]), by player: when (real seconds) and
     /// the velocity. Each waits [`duel::OVER_SECONDS`] for that player's body to lie here,
-    /// which `nvforever::coop` takes it for; it knocks nobody down itself.
+    /// which `nvf_coop_host::coop` takes it for; it knocks nobody down itself.
     pub throws: std::collections::BTreeMap<u8, (f32, [f32; 3])>,
     /// Attacks begun by this player as last seen (`combat::WeaponAnim::attacks`).
     attacks: Option<u32>,

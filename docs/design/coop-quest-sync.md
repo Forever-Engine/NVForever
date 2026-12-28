@@ -10,7 +10,7 @@ Code: `crates/fnv-game/src/coop_questlines.rs` (the lines, the guest's choices, 
 `coop_joint.rs` (the host's offers), `engine/nvf-play/src/coop_progress.rs` (the guest's
 filter, the choices sent to the host), `engine/nvf-play/src/lobby.rs` (the menus),
 `engine/nvf-coop/src/progress.rs` (`Progress::JointChoice` carries the lines sat out),
-`engine/nvforever/src/coop.rs` (the lobby's player list).
+`engine/nvf-coop-host/src/coop.rs` (the lobby's player list).
 
 ## 1. What the guest chooses
 
@@ -214,7 +214,7 @@ quest. The guest compares each quest entry of the story pages (`StoryEntry::Ques
 had: the first shown objective gives "Quest added" and its objective, later changes give the
 objective lines. Quest completed / failed keep their own message (`Progress::QuestEnded`, sat-out
 lines excepted, §3). The quests heard before the story's first quest entry has come back unchanged twice (from its first return to its second is one full round of the host's pages, however long; the first may be a changed entry the host sent ahead of its round) are the host's old log and say nothing (`Shared::hear`); a host with no quest settles on its first entry coming back twice; the host's active quest keeps its own faster path (`QuestView`) and a memory of the lines shown (`story::untold`) keeps the two paths from
-telling one line twice. Code: `engine/nvforever/src/coop/story.rs`.
+telling one line twice. Code: `engine/nvf-coop-host/src/coop/story.rs`.
 A quest that ends or starts over (earlier stage, objectives gone) has its told lines forgotten, so
 a restart is told again. When a quest's last objective and its end come in one page, a quest that
 is not the host's active one shows only "Quest completed" [design].
@@ -293,7 +293,7 @@ Off, everything above and the guest's limits are as they were.
    A talking activator (an intercom, a Sink appliance) is talked to where it stands, while the
    actor that speaks through it may be rooms away. The request names that actor, as it always
    did, because a host's check on guests' messages drops one that names any other placed reference
-   (`engine/nvforever/src/coop/social.rs`, `Party`). The host then finds the activator
+   (`engine/nvf-coop-host/src/coop/social.rs`, `Party`). The host then finds the activator
    within reach of the guest that speaks for it (`Game::party_talked_to`), and the guest's game keeps the
    one its player used for the camera and the voice [design, #9917]. The host replays the lines
    at the resolved activator. Other guests listening in still use the speaker's position

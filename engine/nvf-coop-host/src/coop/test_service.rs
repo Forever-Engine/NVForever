@@ -434,7 +434,7 @@ mod tests {
             coop.joined_code = Some(code.into());
             coop.handed_off = true;
             let mut app = App::new();
-            app.insert_resource(coop).init_resource::<crate::handoff::Handoff>();
+            app.insert_resource(coop).init_resource::<crate::seams::HostHandoff>();
             app.world_mut().run_system_once(hand_over_on_load).unwrap();
 
             let coop = app.world().resource::<Coop>();
