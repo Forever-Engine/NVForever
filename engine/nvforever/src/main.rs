@@ -3600,6 +3600,9 @@ pub(crate) fn sky_follows_game(
     // run included, and before the sky follows it, so a roll the step makes reads this frame's.
     if let Ok(c) = sim.world.calendar() {
         sky.note_calendar(&c, sim.world.instance_id());
+        if args.new_game && shown.is_none() {
+            sky.begin_new_game_clock();
+        }
         if !set_by_hand {
             sky.follow_game_clock_with(c.hour, c.days_passed, step_transition);
         }
