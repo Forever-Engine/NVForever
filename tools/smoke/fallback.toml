@@ -284,6 +284,12 @@ none = "Shader unit tests only (its tests/ folder); cargo test runs them."
 dir = "engine/nvf-tool-kit"
 baseline = ["tool-panel", "preset-editor"]
 
+# nvforever contributes its baseline as a direct dependent. Keep the
+# Android launch check too, since fallback follows only one dependency edge.
+[[crate]]
+dir = "engine/nvf-touch"
+baseline = ["android-start-options"]
+
 [[crate]]
 dir = "engine/nvf-viewer"
 none = "The model viewer is a program of its own; no smoke scenario starts it."

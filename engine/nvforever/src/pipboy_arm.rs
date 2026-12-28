@@ -53,38 +53,29 @@
 
 use crate::player_body::{hidden_biped_mask, BipedShape, FrameBipedMask, PlayerBody};
 use crate::stealth_field::StealthField;
-use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
-use bevy::mesh::VertexAttributeValues;
+use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+pub use nvf_touch::projection::{PipBoyPart, PartMesh, Posed, UV_EXTENT, pointer_pose, DeviceVisibility, ModelScreenClaim};
+use nvf_touch::projection::{PointerParts, PointerPoseInputs, follow_pointer, live_visibility};
+#[cfg(test)]
+use nvf_touch::projection::{canvas_point, touch_canvas};
+#[cfg(test)]
+use nvf_touch::fixtures::{model_control_fixture, square};
+#[cfg(test)]
+use bevy::mesh::{VertexAttributeValues, skinning::SkinnedMesh};
 use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
+#[cfg(test)]
 use bevy::window::PrimaryWindow;
 use nvf_assets::nif_material::{Falloff, NifMaterial};
 use nvf_play::pipboy::device_screen::{GLARE_LINEAR_SCALE, SCREEN_TINT};
 use nvf_play::pipboy::transition::ScreenLook;
-use nvf_play::pipboy::{AidTarget, Frame, Page, Phase, PipBoy, PipBoyAid, PipBoyInput, PipBoyScreen, Warming, CANVAS, TARGET};
+#[cfg(test)]
+use nvf_play::pipboy::{AidTarget, PipBoyAid, PipBoyInput};
+use nvf_play::pipboy::{Frame, Page, Phase, PipBoy, PipBoyScreen, Warming, CANVAS, TARGET};
 use nvf_play::script::ScriptState;
 use nvf_play::PlayerCamera;
 use std::sync::Arc;
 
-/// The part of the screen's texture the canvas fills [observed, module docs].
-pub const UV_EXTENT: f32 = 0.8;
-
-/// A part of the Pip-Boy model the menus use.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum PipBoyPart {
-    Screen,
-    /// The lit copy of the screen (`ScreenLit:8`), hidden while the menus are on it.
-    ScreenLit,
-    /// The glare sheet (`glare:0`), drawn over the menus ([`glare_material`]).
-    Glare,
-    Glow(Page),
-    Button(Page),
-    /// The rad meter's needle (`RadNeedle:0`, `:1`), the tab knob and the scroll wheel
-    /// (`pipboy_controls.rs`).
-    Needle,
-    TabKnob,
-    ScrollKnob,
-}
 
 /// The part a shape of the Pip-Boy model is, by its name.
 pub fn part(name: &str) -> Option<PipBoyPart> {
@@ -109,13 +100,18 @@ pub fn part(name: &str) -> Option<PipBoyPart> {
     }
 }
 
-/// Where a spot of the screen's texture lies on the canvas.
-pub fn canvas_point(uv: Vec2) -> Option<Vec2> {
-    let p = uv / UV_EXTENT * CANVAS;
-    (p.x >= 0.0 && p.y >= 0.0 && p.x < CANVAS.x && p.y < CANVAS.y).then_some(p)
-}
-
 pub struct PipBoyArmPlugin;
+
+#[cfg(any(target_os = "android", test))]
+fn sync_touch_arm(
+    body: Option<Res<PlayerBody>>,
+    mut state: ResMut<nvf_touch::seams::ArmState>,
+) {
+    state.set_if_neq(nvf_touch::seams::ArmState {
+        root: body.as_deref().and_then(PlayerBody::first_person_root),
+        clip_missing: body.as_deref().is_some_and(PlayerBody::pipboy_clip_missing),
+    });
+}
 
 fn install_screen_and_pointer(app: &mut App) {
     app.init_resource::<FrameBipedMask>()
@@ -124,6 +120,9 @@ fn install_screen_and_pointer(app: &mut App) {
     let snapshot = snapshot_biped_mask.before(nvf_play::pipboy::TouchPointerSet);
     #[cfg(any(target_os = "android", test))]
     let snapshot = snapshot.before(crate::touch::TouchInputSystems);
+    #[cfg(any(target_os = "android", test))]
+    app.init_resource::<nvf_touch::seams::ArmState>()
+        .add_systems(PreUpdate, sync_touch_arm.before(crate::touch::TouchInputSystems));
     app.add_systems(PreUpdate, snapshot).add_systems(
         Update,
         (claim_screen, follow_pointer).chain()
@@ -143,7 +142,7 @@ impl Plugin for PipBoyArmPlugin {
             // The look after the frame's page change and its transition are decided, so the
             // new page never shows a frame under the last look (`upload_look`).
             .add_systems(Update, upload_look.after(nvf_play::pipboy::transition::run).after(show_screen))
-            .add_systems(Update, (show_screen, crate::pipboy_controls::turn_controls.run_if(|pip: Res<PipBoy>| pip.warming.is_none())).chain()
+            .add_systems(Update, (show_screen.in_set(nvf_touch::seams::ScreenShown), crate::pipboy_controls::turn_controls.run_if(|pip: Res<PipBoy>| pip.warming.is_none())).chain()
                 .after(follow_pointer).after(nvf_play::PlaySet::Scripts).before(nvf_play::PlaySet::Ui))
             .add_systems(Update, measure_raise.in_set(nvf_play::pipboy::WarmSet))
             .add_systems(Update, requeue_raise.after(show_screen).before(nvf_play::PlaySet::Ui));
@@ -571,9 +570,6 @@ fn snapshot_biped_mask(
     mask.set_if_neq(FrameBipedMask(next));
 }
 
-#[derive(Resource, Default, PartialEq)]
-pub(crate) struct ModelScreenClaim(pub(crate) Option<Entity>);
-
 /// Publish the display claim before either pointer producer runs.
 fn claim_screen(
     pip: Res<PipBoy>,
@@ -800,11 +796,6 @@ pub(crate) fn show_screen(
     }
 }
 
-/// A Pip-Boy part's mesh as loaded (positions, texture coordinates, joints), kept on the
-/// CPU: the drawn mesh lives on the GPU only, and Bevy's mesh ray casts do not skin.
-#[derive(Component, Clone)]
-pub struct PartMesh(pub Arc<Mesh>);
-
 /// The model a Pip-Boy part's shape is of, for the log ([`model_from`]).
 #[derive(Component, Clone)]
 pub struct PartModel(pub Arc<str>);
@@ -824,152 +815,6 @@ pub fn model_from(vfs: &fnv_vfs::Vfs, model: &str) -> String {
         None => model.to_string(),
     }
 }
-
-/// A shape posed in the world: its triangles' corners and texture coordinates.
-pub struct Posed {
-    pub points: Vec<Vec3>,
-    pub uvs: Vec<Vec2>,
-    pub triangles: Vec<[usize; 3]>,
-}
-
-impl Posed {
-    /// Pose `mesh`: skinned by `joints` (each joint's world matrix times its inverse bind
-    /// pose, as Bevy's skinning does), else placed by `world`.
-    pub fn new(mesh: &Mesh, joints: Option<&[Mat4]>, world: Mat4) -> Option<Posed> {
-        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return None };
-        let uvs: Vec<Vec2> = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
-            Some(VertexAttributeValues::Float32x2(uv)) => uv.iter().map(|u| Vec2::from_array(*u)).collect(),
-            _ => return None,
-        };
-        let skin = joints.and_then(|j| match (mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX), mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)) {
-            (Some(VertexAttributeValues::Uint16x4(ji)), Some(VertexAttributeValues::Float32x4(jw))) => Some((j, ji, jw)),
-            _ => None,
-        });
-        let points = pos
-            .iter()
-            .enumerate()
-            .map(|(v, p)| {
-                let p = Vec3::from_array(*p);
-                match skin {
-                    Some((j, ji, jw)) => {
-                        let mut m = Mat4::ZERO;
-                        for k in 0..4 {
-                            if let Some(joint) = j.get(ji[v][k] as usize) {
-                                m += *joint * jw[v][k];
-                            }
-                        }
-                        m.transform_point3(p)
-                    }
-                    None => world.transform_point3(p),
-                }
-            })
-            .collect();
-        let triangles = match mesh.indices() {
-            Some(i) => {
-                let i: Vec<usize> = i.iter().collect();
-                i.as_chunks::<3>().0.to_vec()
-            }
-            None => (0..pos.len() / 3).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect(),
-        };
-        Some(Posed { points, uvs, triangles })
-    }
-
-    /// The nearest triangle the ray meets, both faces: the distance along the ray and the
-    /// texture coordinates there.
-    pub fn hit(&self, origin: Vec3, dir: Vec3) -> Option<(f32, Vec2)> {
-        let mut best: Option<(f32, Vec2)> = None;
-        for &[a, b, c] in &self.triangles {
-            let (pa, pb, pc) = (self.points[a], self.points[b], self.points[c]);
-            let (e1, e2) = (pb - pa, pc - pa);
-            let h = dir.cross(e2);
-            let det = e1.dot(h);
-            if det.abs() < 1e-9 {
-                continue;
-            }
-            let s = origin - pa;
-            let u = s.dot(h) / det;
-            let q = s.cross(e1);
-            let v = dir.dot(q) / det;
-            let t = e2.dot(q) / det;
-            if u < 0.0 || v < 0.0 || u + v > 1.0 || t <= 0.0 || best.is_some_and(|(d, _)| d <= t) {
-                continue;
-            }
-            best = Some((t, self.uvs[a] * (1.0 - u - v) + self.uvs[b] * u + self.uvs[c] * v));
-        }
-        best
-    }
-
-    /// The point of the shape at texture coordinates `uv`, if some triangle covers them.
-    pub fn at_uv(&self, uv: Vec2) -> Option<Vec3> {
-        self.triangles.iter().find_map(|&[a, b, c]| {
-            // Widen before subtracting or multiplying finite UVs from mod meshes.
-            let (ta, tb, tc) = (self.uvs[a].as_dvec2(), self.uvs[b].as_dvec2(), self.uvs[c].as_dvec2());
-            let (e1, e2, p) = (tb - ta, tc - ta, uv.as_dvec2() - ta);
-            let det = e1.perp_dot(e2);
-            if det.abs() < 1e-12 {
-                return None;
-            }
-            let u = p.perp_dot(e2) / det;
-            let v = e1.perp_dot(p) / det;
-            (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| {
-                self.points[a] * (1.0 - u - v) as f32 + self.points[b] * u as f32 + self.points[c] * v as f32
-            })
-        })
-    }
-
-    /// The middle of the shape's corners.
-    /// The shape's normal: the sum of its triangles' normals (the areas weigh them), not unit length.
-    pub fn normal(&self) -> Vec3 {
-        self.triangles.iter().map(|&[a, b, c]| (self.points[b] - self.points[a]).cross(self.points[c] - self.points[a])).sum()
-    }
-
-    pub fn middle(&self) -> Option<Vec3> {
-        (!self.points.is_empty()).then(|| self.points.iter().sum::<Vec3>() / self.points.len() as f32)
-    }
-}
-
-/// Follow the window's pointer onto the model: where it lies on the screen goes to the
-/// menus (`PipBoyScreen::pointer`); a click on a button shows its page. The pointer on a
-/// button does nothing else: the button's light follows the page shown. The shapes are
-/// posed as the arm's bones hold them this frame. The test aid's target (`PipBoyAid`)
-/// stands in for the window's pointer. A window pointer asleep under the controller
-/// (`nvf_play::pad::pointer`, #2310) is on nothing.
-pub(crate) fn pointer_pose(mesh: &Mesh, joints: Option<&[Mat4]>, world: Mat4) -> Option<Posed> {
-    if mesh.primitive_topology()!=bevy::render::render_resource::PrimitiveTopology::TriangleList || !world.is_finite() || !world.row(3).abs_diff_eq(Vec4::W,1e-6) {return None;}
-    let Some(VertexAttributeValues::Float32x3(positions))=mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {return None};
-    let Some(VertexAttributeValues::Float32x2(uvs))=mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {return None};
-    if positions.is_empty() || positions.len()!=uvs.len() || !positions.iter().flatten().all(|v|v.is_finite()) || !uvs.iter().flatten().all(|v|v.is_finite()) {return None;}
-    if mesh.indices().is_some_and(|indices| !indices.len().is_multiple_of(3) || indices.iter().any(|i|i>=positions.len())) {return None;}
-    if let Some(joints)=joints {
-        let Some(VertexAttributeValues::Uint16x4(indices))=mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX) else {return None};
-        let Some(VertexAttributeValues::Float32x4(weights))=mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT) else {return None};
-        if indices.len()!=positions.len() || weights.len()!=positions.len() || !joints.iter().all(|m|m.is_finite()) {return None;}
-        if indices.iter().zip(weights).any(|(index,weight)|index.iter().zip(weight).any(|(i,w)|!w.is_finite() || (*w!=0.0 && usize::from(*i)>=joints.len()))) {return None;}
-        for (index,weight) in indices.iter().zip(weights) {
-            let mut matrix=Mat4::ZERO;
-            for k in 0..4 {if let Some(joint)=joints.get(usize::from(index[k])) {matrix+=*joint*weight[k];}}
-            if !matrix.is_finite() || !matrix.row(3).abs_diff_eq(Vec4::W,1e-6) {return None;}
-        }
-    }
-    let shape=Posed::new(mesh,joints,world)?;
-    shape.points.iter().all(|p|p.is_finite()).then_some(shape)
-}
-
-fn touch_canvas(cam:&Camera,at:&GlobalTransform,posed:&[(PipBoyPart,Posed,bool)],position:Vec2)->Option<Vec2> {
-    let ray=cam.viewport_to_world(at,position).ok()?;
-    let hit=posed.iter().filter(|(_,_,visible)|*visible).filter_map(|(part,mesh,_)|
-        mesh.hit(ray.origin,Vec3::from(ray.direction)).map(|(distance,uv)|(distance,*part,uv)))
-        .min_by(|a,b|a.0.total_cmp(&b.0));
-    match hit {Some((_,PipBoyPart::Screen,uv))=>canvas_point(uv),_=>None}
-}
-#[cfg(any(target_os="android",test))]
-type MapPublication<'w,'s> = (
-    Option<ResMut<'w,nvf_play::pipboy::data::touch_map::TouchMap>>,
-    Option<Res<'w,nvf_play::touch_safe_area::SafeInsets>>,Option<Res<'w,UiScale>>,
-    Option<Res<'w,nvf_play::pipboy::touch_presentation::PipBoySize>>,
-    Query<'w,'s,Entity,With<PrimaryWindow>>,
-    Query<'w,'s,(Entity,&'static PipBoyPart)>,
-);
 /// How far from the eye the live Pip-Boy's screen may be measured, units: the arm's screen is a forearm away; a
 /// screen farther than this is not yet posed (a rebuilt arm's first frame) and is not measured [design].
 const FACE_REACH: f32 = 256.0;
@@ -1009,57 +854,6 @@ impl FaceSettle {
     }
 }
 
-type PointerParts<'w, 's> = Query<'w, 's, (Entity, &'static PipBoyPart, &'static PartMesh, Ref<'static, GlobalTransform>, Option<&'static SkinnedMesh>, Option<&'static BipedShape>)>;
-
-// BodySet can rebuild or reveal the arm before PostUpdate propagates visibility.
-// A biped override still stores the underlying visibility until that same stage.
-fn live_visibility<'a>(
-    mut entity: Entity,
-    mask: u32,
-    get: impl Fn(Entity) -> Option<(Visibility, Option<&'a ChildOf>, Option<&'a BipedShape>)>,
-) -> bool {
-    while let Some((visibility, parent, shape)) = get(entity) {
-        if shape.is_some_and(|shape| shape.hidden(mask)) {
-            return false;
-        }
-        match shape.and_then(BipedShape::unmasked_visibility).unwrap_or(visibility) {
-            Visibility::Visible => return true,
-            Visibility::Hidden => return false,
-            Visibility::Inherited => match parent {
-                Some(parent) => entity = parent.parent(),
-                None => return true,
-            },
-        }
-    }
-    true
-}
-
-type DeviceShapeVisibility = (
-    &'static Visibility, Option<&'static ChildOf>, Option<&'static BipedShape>,
-);
-
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct DeviceVisibility<'w, 's> {
-    mask: Option<Res<'w, FrameBipedMask>>,
-    parts: Query<'w, 's, DeviceShapeVisibility>,
-}
-
-impl DeviceVisibility<'_, '_> {
-    pub(crate) fn visible_or_unmeasured(&self, entity: Entity) -> bool {
-        live_visibility(entity, self.mask(), |e| self.parts.get(e).ok().map(|(v, p, s)| (*v, p, s)))
-    }
-
-    fn mask(&self) -> u32 {
-        self.mask.as_deref().map_or(0, |mask| mask.0)
-    }
-
-    pub(crate) fn visible(&self, entity: Entity) -> bool {
-        self.parts.contains(entity) && self.visible_or_unmeasured(entity)
-    }
-}
-
-type PointerPoseInputs<'w, 's> = (Query<'w, 's, Ref<'static, GlobalTransform>>, DeviceVisibility<'w, 's>);
-type TouchPointerInput<'w> = (Option<Res<'w,nvf_play::pipboy::PointerPresentationChanged>>, Option<Res<'w,nvf_play::pad::pointer::PadPointer>>, Option<ResMut<'w,nvf_play::pipboy::touch_items::TouchItems>>, Option<Res<'w,nvf_play::ui_pointer::TouchUiCapture>>);
 
 /// A node's own transform and what it hangs from.
 type NodePlaces<'w, 's> = Query<'w, 's, (&'static Transform, Option<&'static ChildOf>)>;
@@ -1168,206 +962,12 @@ fn face_eye(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn follow_pointer(
-    (pip, app): (Res<PipBoy>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
-    glance: Option<Res<nvf_play::pipboy::glance::Glance>>,
-    screen: Option<ResMut<PipBoyScreen>>,
-    cams: Query<(Entity, &Camera, &GlobalTransform, &bevy::camera::RenderTarget), With<PlayerCamera>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    parts: PointerParts<'_, '_>,
-    (globals, visibility): PointerPoseInputs<'_, '_>,
-    binds: Res<Assets<SkinnedMeshInverseBindposes>>,
-    mouse: nvf_play::pad::ActionButtons<MouseButton>,
-    mut aid: ResMut<PipBoyAid>,
-    mut aid_over: Local<Option<Page>>,
-    claim: Option<Res<ModelScreenClaim>>,
-    mut out: MessageWriter<PipBoyInput>,
-    (changed, pad_pointer, mut touch, overlay): TouchPointerInput<'_>,
-    #[cfg(any(target_os = "android", test))] mut geometry: Option<ResMut<crate::touch::pipboy_model::Geometry>>,
-    #[cfg(any(target_os="android",test))] (mut map,map_safe,map_ui,map_size,map_windows,map_parts):MapPublication<'_,'_>,
-) {
-    #[cfg(any(target_os = "android", test))]
-    if let Some(geometry) = geometry.as_deref_mut() { *geometry = default(); }
-    let mask = visibility.mask();
-    let slot_hidden = |shape: Option<&BipedShape>| shape.is_some_and(|shape| shape.hidden(mask));
-    #[cfg(any(target_os="android",test))]
-    let map_active=pip.phase==nvf_play::pipboy::Phase::Up && pip.page==Page::Data && pip.tab()<=1
-        && screen.as_ref().is_some_and(|s|s.on_model && pip.frame==Frame::Device);
-    #[cfg(any(target_os="android",test))]
-    if screen.is_none() || (screen.as_ref().is_some_and(|s|nvf_play::pipboy::pointer_source(pip.frame,s.on_model)==nvf_play::pipboy::PointerSource::Device) && !map_active) {
-        if let Some(map)=map.as_deref_mut(){map.publish(None);}
-    }
-
-    let mouse = mouse.snapshot();
-    let Some(mut screen) = screen else { return };
-    let was_over = aid_over.take();
-    // The flat image has the pointer otherwise: never both (`pipboy::pointer_source`).
-    if nvf_play::pipboy::pointer_source(pip.frame, screen.on_model) != nvf_play::pipboy::PointerSource::Device {
-        return;
-    }
-    screen.pointer = None;
-    if !pip.live && app.is_some_and(|b| b.captured_owner(true).is_some()) {
-        return;
-    }
-    // The glance's screen takes the pointer as the full Pip-Boy's does.
-    if !pip.open() && !glance.as_deref().is_some_and(|g| g.open()) {
-        return;
-    }
-    let (Ok((camera_entity, cam, at, _map_target)), Ok(window)) = (cams.single(), windows.single()) else {
-        #[cfg(any(target_os="android",test))]
-        if let Some(map)=map.as_deref_mut(){map.publish(None);}
-        return;
-    };
-    #[cfg(any(target_os = "android", test))]
-    let mut admitted = Vec::new();
-    #[cfg(any(target_os = "android", test))]
-    let model_presented = map_windows.single().ok().is_some_and(|primary|
-        crate::touch::pipboy_model::Geometry::camera_presented(cam, _map_target, primary));
-    let owns_screen = |entity| claim.as_ref().is_none_or(|claim| claim.0 == Some(entity));
-    let posed: Vec<(PipBoyPart, Posed, bool)> = parts
-        .iter()
-        .filter(|(_, p, ..)| matches!(p, PipBoyPart::Screen | PipBoyPart::Button(_)) || (cfg!(any(target_os = "android", test)) && matches!(p, PipBoyPart::ScrollKnob)))
-        .filter(|(entity, part, _, _, _, shape)| {
-            !slot_hidden(*shape) && (**part != PipBoyPart::Screen || owns_screen(*entity))
-        })
-        .filter_map(|(entity, p, mesh, gt, skin, _)| {
-            #[cfg(any(target_os = "android", test))]
-            let shape = {
-                // Touch projection requires a complete pose for every skinned part.
-                let joints = if let Some(s) = skin {
-                    let inv = binds.get(&s.inverse_bindposes)?;
-                    if inv.len() != s.joints.len() || inv.is_empty() { return None; }
-                    let pose: Vec<Mat4> = s.joints.iter().zip(inv.iter()).map(|(j, ib)| globals.get(*j).ok().map(|g| g.to_matrix() * *ib)).collect::<Option<_>>()?;
-                    if !pose.iter().all(|m| m.is_finite()) { return None; }
-                    Some(pose)
-                } else { None };
-                pointer_pose(&mesh.0, joints.as_deref(), gt.to_matrix())?
-            };
-            #[cfg(not(any(target_os = "android", test)))]
-            let shape = {
-                let joints: Option<Vec<Mat4>> = skin.and_then(|s| {
-                    let inv = binds.get(&s.inverse_bindposes)?;
-                    s.joints.iter().zip(inv.iter()).map(|(j, ib)| globals.get(*j).ok().map(|g| g.to_matrix() * *ib)).collect()
-                });
-                Posed::new(&mesh.0, joints.as_deref(), gt.to_matrix())?
-            };
-            let touch_visible = cam.is_active && visibility.visible(entity);
-            #[cfg(any(target_os = "android", test))]
-            if touch_visible && model_presented {
-                if let Some(bounds) = crate::touch::pipboy_model::Geometry::projected_bounds(cam, at, &shape.points, window.resolution.size()) {
-                    let triangles = if *p == PipBoyPart::Screen {
-                        shape.triangles.iter().filter_map(|[a,b,c]| Some([
-                            cam.world_to_viewport(at, *shape.points.get(*a)?).ok()?,
-                            cam.world_to_viewport(at, *shape.points.get(*b)?).ok()?,
-                            cam.world_to_viewport(at, *shape.points.get(*c)?).ok()?,
-                        ])).collect()
-                    } else { Vec::new() };
-                    admitted.push((entity, *p, bounds, triangles));
-                }
-            }
-            #[cfg(not(any(target_os = "android", test)))]
-            let _ = camera_entity;
-            Some((*p, shape, touch_visible))
-        })
-        .collect();
-    #[cfg(any(target_os = "android", test))]
-    if let Some(geometry) = geometry.as_deref_mut() {
-        use crate::touch::pipboy_model::ButtonTarget;
-        geometry.size = window.resolution.size();
-        geometry.image = Some(screen.image.id());
-        geometry.page = Some(pip.page);
-        geometry.tab = pip.tab();
-        geometry.camera = Some(camera_entity);
-        for (entity, part, bounds, triangles) in admitted {
-            geometry.entities.push(entity);
-            match part {
-                PipBoyPart::Button(page) => {
-                    if let Some(old) = geometry.buttons.iter_mut().find(|b| b.page == page) {
-                        old.bounds = old.bounds.union(bounds);
-                    } else { geometry.buttons.push(ButtonTarget { page, bounds }); }
-                }
-                PipBoyPart::ScrollKnob => geometry.knob = Some(geometry.knob.map_or(bounds, |old| old.union(bounds))),
-                PipBoyPart::Screen => { geometry.screen = Some(geometry.screen.map_or(bounds, |old| old.union(bounds))); geometry.screen_triangles.extend(triangles); }
-                _ => {}
-            }
-        }
-        geometry.entities.sort_unstable();
-        geometry.entities.dedup();
-    }
-    // Where the pointer is: the test aid's target, else the window's pointer.
-    let target = aid.target.and_then(|t| {
-        let world = match t {
-            AidTarget::Button(page) => posed.iter().find(|(p, _, visible)| *visible && *p == PipBoyPart::Button(page)).and_then(|(_, s, _)| s.middle()),
-            AidTarget::Canvas(c) => posed.iter().find(|(p, _, visible)| *visible && *p == PipBoyPart::Screen).and_then(|(_, s, _)| s.at_uv(c / CANVAS * UV_EXTENT)),
-        }?;
-        cam.world_to_viewport(at, world).ok()
-    });
-    if aid.target.is_some() && target.is_none() {
-        warn!("test aid: pipboy target {:?} is not in view", aid.target);
-    }
-    if let Some(touch) = touch.as_deref_mut() {
-        touch.project(|position|touch_canvas(cam,at,&posed,position));
-    }
-    let sleeping = nvf_play::pad::pointer::asleep(pad_pointer.as_deref());
-    let cursor = if overlay.as_ref().is_some_and(|o| o.pointer_suppressed()) { None }
-        else if aid.target.is_some() { target } else { window.cursor_position().filter(|_| !sleeping) };
-    if let Some(ray) = cursor.and_then(|c| cam.viewport_to_world(at, c).ok()) {
-    let (origin, dir) = (ray.origin, Vec3::from(ray.direction));
-    let hit = posed.iter().filter(|(_, _, visible)| *visible).filter_map(|(p, s, _)| s.hit(origin, dir).map(|(t, uv)| (t, *p, uv))).min_by(|a, b| a.0.total_cmp(&b.0));
-    let clicked = !changed.as_ref().is_some_and(|changed| changed.0)
-        && (mouse.just_pressed(MouseButton::Left) || (aid.click == 3 && matches!(aid.target, Some(AidTarget::Button(_)))));
-    match hit {
-        Some((_, PipBoyPart::Screen, uv)) => screen.pointer = canvas_point(uv),
-        Some((_, PipBoyPart::Button(page), _)) => {
-            if aid.target.is_some() {
-                // What the hover-only smoke step needs said: the pointer did reach it.
-                if was_over != Some(page) {
-                    info!("test aid: the pointer on the {} button", page.log_title());
-                }
-                *aid_over = Some(page);
-            }
-            if clicked {
-                info!("pipboy: the {} button pressed", page.log_title());
-                out.write(PipBoyInput::Page(page));
-                if aid.click == 3 {
-                    aid.click = 0;
-                }
-            }
-        }
-        _ => {}
-    }
-    }
-    #[cfg(any(target_os="android",test))]
-    if let Some(map)=map.as_deref_mut() {
-        use nvf_play::pipboy::data::touch_map::{Presentation,Projection,ProjectionStamp};
-        let projection=(|| {
-            if pip.phase!=nvf_play::pipboy::Phase::Up || pip.page!=Page::Data || pip.tab()>1
-                || !posed.iter().any(|(part,_,visible)|*part==PipBoyPart::Screen && *visible) {return None;}
-            let live=geometry.as_deref()?;
-            if live.screen.is_none() || map_parts.iter().any(|(entity,part)|
-                matches!(part,PipBoyPart::Screen|PipBoyPart::Button(_)|PipBoyPart::ScrollKnob)
-                && (*part != PipBoyPart::Screen || owns_screen(entity))
-                && visibility.visible(entity) && !live.entities.contains(&entity)) {return None;}
-            let stamp=ProjectionStamp::new(map_windows.single().ok()?,window,&screen,true,Presentation {
-                safe:map_safe.as_deref().copied().unwrap_or_default(),menu:nvf_play::interface::unit_scale(),
-                ui:map_ui.as_deref().map_or(1.0,|s|s.0),size:map_size.as_deref().map_or(1.0,nvf_play::pipboy::touch_presentation::PipBoySize::ratio),
-            }).with_camera(camera_entity,cam,_map_target)?;
-            let camera=cam.clone();let at=*at;
-            // Existing CPU pose ownership moves once; no vertex/triangle clone
-            // and no retained projection history. Physical pointer ran above.
-            Projection::new(stamp,move|point|touch_canvas(&camera,&at,&posed,point))
-        })();
-        map.publish(projection);
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     /// Real CPU projection/show-screen ordering, excluding render warm-up proof.
     pub(crate) fn install_coupled_clip_projection(app: &mut App) {
         install_screen_and_pointer(app);
-        app.add_systems(Update, show_screen.after(follow_pointer)
+        app.add_systems(Update, show_screen.in_set(nvf_touch::seams::ScreenShown).after(follow_pointer)
             .after(nvf_play::PlaySet::Scripts).before(nvf_play::PlaySet::Ui));
     }
     use super::*;
@@ -1783,15 +1383,6 @@ pub(crate) mod tests {
         assert_eq!(worn(&app, glare), own_glare);
     }
 
-    /// A square 2 x 2 facing +Z about its origin, uv 0..1.
-    fn square() -> Arc<Mesh> {
-        let mut m = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
-        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]]);
-        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-        m.insert_indices(bevy::mesh::Indices::U16(vec![0, 1, 2, 0, 2, 3]));
-        Arc::new(m)
-    }
-
     /// Synthetic screen with the shared observed male and female stock UV extrema.
     fn stock_screen() -> Arc<Mesh> {
         let mut mesh = (*square()).clone();
@@ -1846,30 +1437,6 @@ pub(crate) mod tests {
         app.update();
     }
 
-    /// Projection/command fixture supplies an explicit on-model screen. It does
-    /// not run show_screen or claim first-person body/wear ownership coverage.
-    pub(crate) fn model_control_fixture() -> App {
-        let mut app=App::new();
-        let mut pip=PipBoy::default(); pip.phase=nvf_play::pipboy::Phase::Up; pip.page=Page::Items;
-        app.init_resource::<PipBoyAid>().init_resource::<Assets<SkinnedMeshInverseBindposes>>()
-            .init_resource::<ButtonInput<MouseButton>>().add_message::<PipBoyInput>()
-            .insert_resource(pip)
-            .insert_resource(PipBoyScreen {image:Handle::default(),camera:Entity::PLACEHOLDER,on_model:true,pointer:None,scale:1.0})
-            .add_systems(Update,follow_pointer.in_set(nvf_play::pipboy::PointerSet))
-            .add_systems(Update,(|mut input:MessageReader<PipBoyInput>,mut pip:ResMut<PipBoy>| {
-                for &command in input.read() {pip.apply(command);}
-            }).in_set(nvf_play::PlaySet::Ui));
-        app.world_mut().spawn((Window::default(),PrimaryWindow));
-        let mut camera=Camera::default();
-        camera.computed.clip_from_view=bevy::camera::CameraProjection::get_clip_from_view(&PerspectiveProjection::default());
-        camera.computed.target_info=Some(bevy::camera::RenderTargetInfo {physical_size:UVec2::new(1280,960),scale_factor:1.0});
-        app.world_mut().spawn((camera,GlobalTransform::IDENTITY,PlayerCamera));
-        for page in Page::ALL {
-            app.world_mut().spawn((PipBoyPart::Button(page),PartMesh(square()),GlobalTransform::from_translation(Vec3::new(page.index() as f32*3.0-3.0,-2.5,-10.0)),Visibility::Visible,InheritedVisibility::VISIBLE));
-        }
-        app.world_mut().spawn((PipBoyPart::Screen,PartMesh(square()),GlobalTransform::from(Transform::from_xyz(0.0,2.0,-10.0).with_scale(Vec3::new(3.0,2.0,1.0))),Visibility::Visible,InheritedVisibility::VISIBLE));
-        app
-    }
 
     #[test]
     fn at_uv_widens_large_finite_triangle_products() {

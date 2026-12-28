@@ -2,7 +2,7 @@
 // does not establish first-person body wear or show_screen ownership coverage.
 mod safety_regressions {
     use super::*;
-    use crate::pipboy_arm::{PartMesh,PipBoyPart};
+    use crate::projection::{PartMesh,PipBoyPart};
     use bevy::{asset::RenderAssetUsages,ecs::system::RunSystemOnce,mesh::{Indices,PrimitiveTopology,skinning::{SkinnedMesh,SkinnedMeshInverseBindposes}}};
     use std::sync::Arc;
     fn part(app:&mut App,wanted:PipBoyPart)->Entity {

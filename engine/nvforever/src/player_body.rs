@@ -4162,46 +4162,11 @@ fn biped_part_slots(actors: &fnv_actor::ActorForms, part: &fnv_actor::resolve::P
     }
 }
 
-/// Render visibility of a player mesh under the script's slot mask. The ordinary
-/// visibility remains writable by the NIF mirror and the Pip-Boy lights while masked.
-#[derive(Component)]
-pub(crate) struct BipedShape {
-    slots: u32,
-    unmasked: Option<Visibility>,
-}
-
-impl BipedShape {
-    pub(crate) fn new(slots: u32) -> Self {
-        Self { slots, unmasked: None }
-    }
-
-    pub(crate) fn hidden(&self, mask: u32) -> bool {
-        self.slots & mask != 0
-    }
-
-    pub(crate) fn unmasked_visibility(&self) -> Option<Visibility> {
-        self.unmasked
-    }
-
-    /// Save a visibility write while the slot mask owns the rendered component.
-    /// The caller writes Visibility directly when this returns false.
-    pub(crate) fn remember_visibility(&mut self, want: Visibility) -> bool {
-        if let Some(unmasked) = &mut self.unmasked {
-            *unmasked = want;
-            true
-        } else {
-            false
-        }
-    }
-}
+pub(crate) use nvf_touch::seams::{BipedShape, FrameBipedMask};
 
 pub(crate) fn hidden_biped_mask(script: Option<&ScriptState>) -> u32 {
     script.and_then(|s| s.rt.as_ref()).map_or(0, |rt| rt.game.hidden_biped_slots_mask())
 }
-
-/// The full slot mask sampled before input and used for the rest of the frame.
-#[derive(Resource, Default, PartialEq, Eq)]
-pub(crate) struct FrameBipedMask(pub(crate) u32);
 
 fn sync_hidden_biped_slots(
     script: Option<Res<ScriptState>>,

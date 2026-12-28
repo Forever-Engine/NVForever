@@ -6067,6 +6067,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-touch"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-game",
+ "fnv-install",
+ "fnv-phys",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-world",
+ "nvf-play",
+ "serde_json",
+ "tiny-skia",
+ "uuid",
+]
+
+[[package]]
 name = "nvf-viewer"
 version = "0.10.1"
 dependencies = [
@@ -6136,6 +6156,7 @@ dependencies = [
  "nvf-signal",
  "nvf-signal-server",
  "nvf-tool-kit",
+ "nvf-touch",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "objc2-metal-fx",
@@ -6149,7 +6170,6 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "texpresso",
- "tiny-skia",
  "toml",
  "tracy-client",
  "ureq",
