@@ -1843,7 +1843,7 @@ impl SkyState {
         }
         if why.is_none() && self.climate.volatility > 0 {
             if let Some((_, prev)) = self.hour_index.filter(|&(s, p)| s == source && idx > p) {
-                if self.interior.is_some() && std::mem::take(&mut self.new_game_clock_jump) {
+                if idx - prev > 1 && self.interior.is_some() && std::mem::take(&mut self.new_game_clock_jump) {
                     // The opening quest's first indoor clock jump sets the starting hour
                     // without rolling climate volatility [design, #9389].
                 } else {
@@ -5413,15 +5413,21 @@ mod tests {
         sky.note_calendar(&c0, world);
         sky.begin_new_game_clock();
         sky.follow_game_clock_with(c0.hour, c0.days_passed, None);
+        let before_tick = sky.rng;
+        let tick = cal(1.0, 0.0);
+        sky.note_calendar(&tick, world);
+        sky.follow_game_clock_with(tick.hour, tick.days_passed, None);
+        assert_ne!(sky.rng, before_tick, "a normal hour still rolls");
+        assert!(sky.new_game_clock_jump);
         let rng_after_start = sky.rng;
 
-        // Frame 2: opening quest jumps the clock indoors from 00:00 to 09:00.
+        // Opening quest jumps the clock indoors from 01:00 to 09:00.
         let c1 = cal(9.0, 0.0);
         sky.note_calendar(&c1, world);
         sky.follow_game_clock_with(c1.hour, c1.days_passed, None);
         assert_eq!(sky.rng, rng_after_start, "opening quest indoor clock jump skips volatility roll");
 
-        // Frame 3: a later indoor wait/sleep on day zero rolls normally.
+        // A later indoor wait/sleep on day zero rolls normally.
         let c2 = cal(15.0, 0.25);
         sky.note_calendar(&c2, world);
         sky.follow_game_clock_with(c2.hour, c2.days_passed, None);
