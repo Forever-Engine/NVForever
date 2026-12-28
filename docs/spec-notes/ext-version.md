@@ -207,8 +207,9 @@ low.
     `"MLF"` at `7`, `"ttw_nvse"` at `333`, `"Book Menu Restored"` at `1`, `"JIP PP LN"` at
     `57.55` (the standalone fork DLL was observed at `57.54`, while reporting `57.55`
     [design] satisfies `>= 57.54` dependents out of the box and avoids tripping
-    `> 57.30 && <= 57.54` incompatibility gates such as MCM Extender 1.6.3 without any
-    mod-specific branch; overridable via `[PluginVersions]` in `NVForever.ini`),
+    `> 57.30 && <= 57.54` incompatibility gates such as MCM Extender 1.6.3 (Nexus 91628,
+    `Data\NVSE\Plugins\Scripts\gr_MCMExtender.txt` line 34) without any mod-specific
+    branch; overridable via `[PluginVersions]` in `NVForever.ini`),
     `"Extensions for NVSE"` (NX v20) at `20`, `"Plugins+"`
     (`VanillaPluginsPlus.dll` v1.76) at `17600`, and `"CacheUI"` (`CacheUI.dll` v1.25;
     legacy wiki alias `"CUI"` kept at `120`) at `125` [observed: 2026-12-28, Fallout: New
@@ -229,8 +230,9 @@ low.
     when PN is not installed].
   - Zero `PresentUnversioned` (`9999`) placeholders remain in
     `fnv_script::vm::jip::PLUGINS` (every built-in entry reports an observed version except
-    the explicit `[design]` choices noted above: `"JIP PP LN"` at `57.55` and legacy wiki
-    alias `"CUI"` at `120`).
+    `"hNVSE"` at `120` [documented: GECK wiki, "added in 1.2" × 100] and the explicit
+    `[design]` choices noted above: `"JIP PP LN"` at `57.55` and legacy wiki alias `"CUI"`
+    at `120`).
   - `"UI Organizer Plugin"` at `230` [documented: §2a registered name `"UI Organizer
     Plugin"`; observed: 2026-12-27, Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE
     6.4.9 + UIO - User Interface Organizer v2.30
@@ -371,7 +373,12 @@ testing beyond the synthetic clean-room E2E suite.
 
 ## 6. Open (to observe)
 
-Observer check 119 is resolved for all built-in plugins. Additionally observed on
+Observer check 119 is resolved for the plugins captured in
+`tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`, while `GetPluginVersion`
+for `"hNVSE"` (`120` remains `[documented]` from wiki `"added in 1.2"`) and `IsDLLLoaded`
+for `ui_organizer`, `improved_console`, `hnvse`, `engineoptimizations`, `highreslocalmaps`,
+`nvse_stewie_tweaks`, and `yui` remain open (`[hypothesis]` in `nvse_plugins.rs`).
+Additionally observed on
 2026-12-28 (FNV 1.4.0.525 + xNVSE 6.4.9, 10 official base masters, isolated staging copy,
 probe `ext_ver_02_tail_extenders_and_jippp` in
 `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`, zero DLL/PDB/source
@@ -398,9 +405,13 @@ case-insensitively):
 - Non-negative value (`JIP PP LN = 57.54` or `57.55`): reports installed at that version.
 - Negative value (`ClimateControl = -1`): reports absent (`IsPluginInstalled == 0`,
   `GetPluginVersion == -1`).
+- Note: `[PluginVersions]` overrides affect `IsPluginInstalled`, `GetPluginVersion`, and
+  MCM JSON dependency checks only; they do **not** change `IsDLLLoaded`, so a plugin
+  overridden to `-1` still reads as loaded via `IsDLLLoaded`.
 
 By default `"JIP PP LN"` reports `57.55` [design] (observed standalone fork DLL: `57.54`),
 which satisfies `>= 57.54` dependents out of the box while naturally avoiding
-`> 57.30 && <= 57.54` incompatibility checks (e.g. MCM Extender 1.6.3) with zero
+`> 57.30 && <= 57.54` incompatibility checks (MCM Extender 1.6.3, Nexus 91628,
+`Data\NVSE\Plugins\Scripts\gr_MCMExtender.txt` line 34) with zero
 mod-specific code; users who prefer `57.3`, `57.54`, or `-1` (absent) can set
 `JIP PP LN = ...` under `[PluginVersions]` in `NVForever.ini`.

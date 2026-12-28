@@ -41,10 +41,16 @@ fn list(g: &mut Game, items: Vec<XVal>) -> XVal {
 }
 
 /// The script extender files NVForever stands in for, by name without `.dll`, without
-/// regard to case; a name with `.dll` is not found [observed: plugins1 and plugins2, and
-/// 2026-12-28 FNV 1.4.0.525 + xNVSE 6.4.9 + JohnnyGuitarNVSE 528 isolated staging probe:
-/// bare stems give 1, names with `.dll` suffix give 0; zero DLL or source consulted].
+/// regard to case; a name with `.dll` is not found [observed: plugins1, plugins2, and
+/// `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`: bare stems give
+/// 1, names with `.dll` suffix give 0; zero DLL or source consulted].
+///
+/// The first 16 entries below have committed `IsDLLLoaded` observations (plugins1/2 and
+/// `extender_plugin_versions_observed.json`); the final 6 entries are `[hypothesis]` from
+/// each plugin's shipped DLL filename pending dedicated `IsDLLLoaded` probes (observer
+/// check 119).
 const DLLS: [&str; 22] = [
+    // [observed: plugins1 and plugins2]
     "jip_nvse",
     "johnnyguitar",
     "showoffnvse",
@@ -52,21 +58,23 @@ const DLLS: [&str; 22] = [
     "mcm",
     "nvse_1_4",
     "nvse_steam_loader",
+    // [observed: tools/capture/nvse/catalogs/extender_plugin_versions_observed.json]
     "mlf",
     "supnvse",
     "anhnvse",
     "climatecontrol",
     "ttw_nvse",
     "bookmenurestored",
+    "nvse_extender",
+    "vanillapluginsplus",
+    "cacheui",
+    // [hypothesis: shipped DLL file stems; IsDLLLoaded not yet captured in tools/capture]
     "ui_organizer",
     "improved_console",
     "hnvse",
     "engineoptimizations",
     "highreslocalmaps",
     "nvse_stewie_tweaks",
-    "nvse_extender",
-    "vanillapluginsplus",
-    "cacheui",
 ];
 
 /// ShowOff's easing of `t` (0–1) by name and mode, 0 in, 1 out, 2 in-out, the Penner
@@ -277,6 +285,8 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         }
         "isdllloaded" => {
             let n = text(args, 0).to_ascii_lowercase();
+            // `"pn_nvse"` [observed: extender_plugin_versions_observed.json]; `"yui"`
+            // [hypothesis: shipped `yUI.dll` stem, IsDLLLoaded not yet captured].
             let loaded = DLLS.contains(&n.as_str())
                 || (n == "yui" && g.yui_installed())
                 || (n == "pn_nvse" && g.pn_nvse_installed());

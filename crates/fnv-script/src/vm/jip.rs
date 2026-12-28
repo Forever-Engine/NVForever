@@ -167,23 +167,27 @@ use PluginSupport::Versioned;
 ///
 /// - CacheUI (`"CacheUI"`, DLL `CacheUI.dll`) at `125.0` [observed: 2026-12-28, CacheUI
 ///   v1.25 (Nexus 96822), `GetPluginVersion "CacheUI" == 125`, while `"CUI"` returned
-///   `-1`]; legacy wiki alias `"CUI"` is kept at `120.0` for older scripts following the
-///   wiki category page. hNVSE reports `120.0` [observed].
+///   `-1`]; legacy wiki alias `"CUI"` is kept at `120.0` [design] for older scripts
+///   following the wiki category page. hNVSE reports `120.0` [documented: GECK wiki,
+///   "added in 1.2" * 100; observer check 119].
 /// - SUP NVSE (`"SUP NVSE Plugin"`) at `855.0`, AnhNVSE (`"AnhNVSE"`) at `131.0`,
 ///   Climate Control NVSE (`"ClimateControl"`) at `0.0`, FNV Mod Limit Fix (`"MLF"`) at
 ///   `7.0`, Book Menu Restored (`"Book Menu Restored"`) at `1.0`, JIP PP LN (`"JIP PP
 ///   LN"`) at `57.55` (the standalone fork DLL registers `57.54` [observed: 2026-12-28];
 ///   reporting `57.55` [design] satisfies `>= 57.54` dependents out of the box while
 ///   avoiding `> 57.30 && <= 57.54` incompatibility gates such as MCM Extender 1.6.3
-///   without any mod-specific branch; overridable via `[PluginVersions]` in
-///   `NVForever.ini`), NX (`"Extensions for NVSE"`) at `20.0`,
-///   and Plugins+ (`"Plugins+"`) at `17600.0` [observed: 2026-12-28, Fallout: New Vegas
-///   1.4.0.525 (040020D0) + xNVSE 6.4.9, 10 official base masters, isolated staging copy,
-///   `nvse.log` registrations and runtime `IsPluginInstalled` / `GetPluginVersion`
-///   queries; zero DLL, PDB, or source consulted].
+///   (Nexus 91628, `Data\NVSE\Plugins\Scripts\gr_MCMExtender.txt` line 34) without any
+///   mod-specific branch; overridable via `[PluginVersions]` in `NVForever.ini`), NX
+///   (`"Extensions for NVSE"`) at `20.0`, and Plugins+ (`"Plugins+"`) at `17600.0`
+///   [observed: 2026-12-28, Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9, 10
+///   official base masters, isolated staging copy,
+///   `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`, `nvse.log`
+///   registrations and runtime `IsPluginInstalled` / `GetPluginVersion` queries; zero
+///   DLL, PDB, or source consulted].
 /// - Zero `PresentUnversioned` (`9999`) placeholders remain in [`PLUGINS`] (all built-in
-///   entries carry observed versions except the explicit `[design]` choices noted above:
-///   `"JIP PP LN"` at `57.55` and legacy wiki alias `"CUI"` at `120.0`).
+///   entries carry observed versions except `"hNVSE"` at `120.0` [documented: wiki "added
+///   in 1.2"] and the explicit `[design]` choices noted above: `"JIP PP LN"` at `57.55`
+///   and legacy wiki alias `"CUI"` at `120.0`).
 /// - UI Organizer (`"UI Organizer Plugin"`) at `230.0` [documented: ext-version.md §2a
 ///   registered name `"UI Organizer Plugin"`; observed: 2026-12-27, Fallout: New Vegas
 ///   1.4.0.525 (040020D0) + xNVSE 6.4.9 + UIO - User Interface Organizer v2.30 (Nexus
@@ -252,8 +256,9 @@ pub const PLUGINS: &[(&str, &[&str], PluginSupport)] = &[
     // JIP PP LN v57.54 (Nexus 88687) [observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9
     // + JIP PP LN jip_nvse.dll, 10 official base masters, `GetPluginVersion "JIP PP LN"
     // == 57.54`]. Report `57.55` [design] so `>= 57.54` dependents pass out of the box
-    // while `> 57.30 && <= 57.54` incompatibility gates (e.g. MCM Extender 1.6.3) are not
-    // tripped without any mod-specific branch; overridable via `[PluginVersions]` in
+    // while `> 57.30 && <= 57.54` incompatibility gates (e.g. MCM Extender 1.6.3, Nexus
+    // 91628, `Data\NVSE\Plugins\Scripts\gr_MCMExtender.txt` line 34) are not tripped
+    // without any mod-specific branch; overridable via `[PluginVersions]` in
     // `NVForever.ini`.
     ("JIP PP LN", &[], Versioned(57.55)),
     // AnhNVSE v1.3.1 (Nexus 74012) [observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9,

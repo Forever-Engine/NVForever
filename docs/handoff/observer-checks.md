@@ -1993,21 +1993,24 @@ Fallout Behavior, Weapon Drawn, Continue During Combat).
 
 ## Added 2026-11-12 (the versions the built-in extender plugins report)
 
-119. **[RESOLVED 2026-12-28] What do GetPluginVersion and IsDLLLoaded answer for the
-    built-in extender plugins?** (P2; ext-version.md §5, §6.) All built-in plugins and
-    uncaptured tail plugins were observed live in isolated FNV 1.4.0.525 + xNVSE 6.4.9
-    staging runs (catalog `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`,
-    zero DLL/PDB/source consulted): `SUP NVSE Plugin` (855), `AnhNVSE`
-    (131), `ClimateControl` (0), `MLF` (7), `ttw_nvse` (333), `Book Menu Restored` (1),
-    `pn_nvse` (2), `UI Organizer Plugin` (230), `Improved Console` (3), `hNVSE` (120),
-    `Engine Optimizations` (100), `HighResLocalMaps` (12), `JIP PP LN` (observed `57.54`;
-    reported at `57.55` `[design]` to satisfy `>= 57.54` dependents while avoiding
-    `> 57.30 && <= 57.54` incompatibility gates, overridable via `[PluginVersions]` in
-    `NVForever.ini`), `Extensions for NVSE` (20), `Plugins+` (17600), `CacheUI` (125;
-    observed `"CUI"` `-1`, legacy wiki alias `"CUI"` retained at `120` `[design]`),
-    `One One One One` (120), and `vheyes-nvse` (22), plus all bare `IsDLLLoaded` stems
-    (`1` bare, `0` with `.dll`). Zero `9999` (`PresentUnversioned`) placeholders remain
-    in `PLUGINS`.
+119. **[PARTIALLY RESOLVED 2026-12-28] What do GetPluginVersion and IsDLLLoaded answer
+    for the built-in extender plugins?** (P2; ext-version.md §5, §6.) Observed live in
+    isolated FNV 1.4.0.525 + xNVSE 6.4.9 staging runs (catalog
+    `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`, zero
+    DLL/PDB/source consulted): `SUP NVSE Plugin` (855), `AnhNVSE` (131),
+    `ClimateControl` (0), `MLF` (7), `ttw_nvse` (333), `Book Menu Restored` (1),
+    `pn_nvse` (2), `JIP PP LN` (observed `57.54`; reported at `57.55` `[design]` to
+    satisfy `>= 57.54` dependents while avoiding `> 57.30 && <= 57.54` incompatibility
+    gates such as MCM Extender 1.6.3 `Data\NVSE\Plugins\Scripts\gr_MCMExtender.txt`
+    line 34, overridable via `[PluginVersions]` in `NVForever.ini`), `Extensions for
+    NVSE` (20), `Plugins+` (17600), `CacheUI` (125; observed `"CUI"` `-1`, legacy wiki
+    alias `"CUI"` retained at `120` `[design]`), `One One One One` (120), and
+    `vheyes-nvse` (22), plus bare `IsDLLLoaded` stems (`1` bare, `0` with `.dll`) for
+    each of those plugins. Zero `9999` (`PresentUnversioned`) placeholders remain in
+    `PLUGINS`. **Still open to observe:** `GetPluginVersion "hNVSE"` (`120` remains
+    `[documented]` from GECK wiki `"added in 1.2"`) and `IsDLLLoaded` for `ui_organizer`,
+    `improved_console`, `hnvse`, `engineoptimizations`, `highreslocalmaps`,
+    `nvse_stewie_tweaks`, and `yui` (tagged `[hypothesis]` in `nvse_plugins.rs`).
 
 ## Added 2026-11-12 (created actors' editor location, issue #2278)
 
