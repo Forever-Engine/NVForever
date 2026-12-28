@@ -10,7 +10,7 @@ bounce light) is the hard arm, its note saying that actors cast none yet [design
 go-ahead of 2026-11-28, "The settings rows" below].
 
 Slices, in order: **S1a** plumbing, **S1b** hard visibility, **S2** an effects structure with
-movables (all three below), S3 actors, S4 soft shadows, S5 the settings row. Code: `engine/nvforever/src/rt_shadows*`.
+movables (all three below), S3 actors, S4 soft shadows, S5 the settings row. Host: `engine/nvforever/src/rt_shadows*`. GPU pass and shaders: `engine/nvf-render-rt/src/rt_shadows*`.
 
 ## S1a: what is built
 

@@ -57,7 +57,7 @@ fn the_bit_keeps_its_place_and_the_packed_fields_hold() {
     // The skin's colour (sss/screen.rs) takes bit 31, the physical aerial LUT bit 32 and the RT
     // effects bit 34 (the slot table, #6214; 33 is held for #5963). Which flag is last (the
     // surface buffer's, 35, since #6151) is pinned by nvf-shader-tests `slot_table` and
-    // nvforever surface_buffer.rs; here every flag up to it lies below the fields.
+    // nvf-render-rt surface_buffer.rs; here every flag up to it lies below the fields.
     assert_eq!(MeshPipelineKey::NVF_SKIN_ALBEDO.bits(), BIT.bits() << 1);
     assert_eq!(MeshPipelineKey::NVF_AERIAL_LUT.bits(), BIT.bits() << 2);
     assert_eq!(MeshPipelineKey::NVF_RT_EFFECTS.bits(), BIT.bits() << 4);
@@ -157,7 +157,7 @@ fn the_bit_adds_three_bindings_and_nothing_else() {
 /// the share over all of it. The module is valid by itself, with four reads.
 #[test]
 fn the_light_is_the_approved_one() {
-    let source = unix_lines(include_str!("../rtgi_volume.wesl"));
+    let source = unix_lines(include_str!("../../../nvf-render-rt/src/rtgi_volume.wesl"));
     let contact = resolve_known(&source, &[("NVF_RT_BOUNCE_CONTACT", true)]);
     let guard = contact.find("&& any(bounce > vec3(0.0)) {").unwrap();
     let sample = contact.find("bounce *= nvf_overhead_visibility(p, g);").unwrap();
@@ -270,7 +270,7 @@ fn a_room_keeps_half_its_ambient() {
 /// share 0, else the floor and the bounce on the albedo in the light before the exposure.
 #[test]
 fn the_physical_light_is_the_designed_one() {
-    let source = unix_lines(include_str!("../rtgi_volume.wesl"));
+    let source = unix_lines(include_str!("../../../nvf-render-rt/src/rtgi_volume.wesl"));
     let wesl = resolve_known(&source, &[("NVF_RT_BOUNCE_CONTACT", false)]);
     let body = block_after(&wesl, "fn nvf_rtgi_physical(");
     let mut last = 0;
@@ -301,7 +301,7 @@ fn the_physical_light_is_the_designed_one() {
 /// uniform says so, a room's does not.
 #[test]
 fn the_physical_light_leaves_the_window_alone() {
-    let source = unix_lines(include_str!("../rtgi_volume.wesl"));
+    let source = unix_lines(include_str!("../../../nvf-render-rt/src/rtgi_volume.wesl"));
     let wesl = resolve_known(&source, &[("NVF_RT_BOUNCE_CONTACT", false)]);
     let body = block_after(&wesl, "fn nvf_rtgi_physical(");
     let guard = body.find("if nvf_rtgi.sky.x > 0.5 {
@@ -623,7 +623,7 @@ pub(super) fn modules(hook: bool) -> Vec<(String, String)> {
     let mut modules = vendored_modules();
     modules.iter_mut().find(|(p, _)| p == PBR_FUNCTIONS).expect("pbr_functions").1 = functions;
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (package, root) in [("nvf_assets", src.join("../nvf-assets/src")), ("nvforever", src.join("src"))] {
+    for (package, root) in [("nvf_assets", src.join("../nvf-assets/src")), ("nvforever", src.join("src")), ("nvforever", src.join("../nvf-render-rt/src"))] {
         sources(&root, package, &root, &mut modules);
     }
     if !hook {

@@ -49,6 +49,7 @@ nvf-coop-voice.workspace = true
 # vendored gilrs bevy_gilrs already builds (engine/vendor/README.md). Apache-2.0/MIT.
 gilrs = "0.11"
 # The bounce light volume the lighting reads, and its read on the CPU (rtgi_volume.rs, #3009).
+nvf-render-rt.workspace = true
 nvf-rtgi.workspace = true
 # The bounce light solved on the GPU with ray queries as a room is entered (rtgi_volume/entry.rs, #3009).
 nvf-rtgi-live.workspace = true
@@ -182,6 +183,7 @@ libc = "0.2"
 winresource = "0.1"
 
 [dev-dependencies]
+nvf-render-rt = { workspace = true, features = ["test-support"] }
 nvf-cli = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 wat = "=1.263.0"

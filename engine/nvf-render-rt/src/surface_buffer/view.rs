@@ -40,18 +40,18 @@ use std::num::NonZeroU64;
 /// The developer aid: `normal`, `roughness`, `mark`, `weight` or `bounce` shows that channel and
 /// says the count; `stats` says the count alone; unset, empty or `0` leaves the view off. Read once at the
 /// start.
-pub(crate) const AID: &str = "NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW";
+pub const AID: &str = "NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW";
 
 /// The main texture's format of an HDR view (the buffer is on HDR views alone; scope_view.rs
 /// takes the same), which the view's pipeline draws into.
 const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 /// Seconds between two counts said.
-pub(crate) const STATS_EVERY: f32 = 3.0;
+pub const STATS_EVERY: f32 = 3.0;
 
 /// What the view shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Channel {
+pub enum Channel {
     /// The count alone, no picture.
     Stats,
     Normal,
@@ -64,7 +64,7 @@ pub(crate) enum Channel {
 
 impl Channel {
     /// The view shader's def for the channel; none for the count alone.
-    pub(crate) fn def(self) -> Option<&'static str> {
+    pub fn def(self) -> Option<&'static str> {
         match self {
             Channel::Stats => None,
             Channel::Normal => Some("VIEW_NORMAL"),
@@ -78,7 +78,7 @@ impl Channel {
 
 /// The channel the aid's value asks for; `Err` with the warning for an unknown value (which
 /// leaves the view off).
-pub(crate) fn asked(value: Option<&str>) -> Result<Option<Channel>, String> {
+pub fn asked(value: Option<&str>) -> Result<Option<Channel>, String> {
     match value.map(str::trim) {
         None | Some("" | "0") => Ok(None),
         Some("stats") => Ok(Some(Channel::Stats)),
@@ -96,7 +96,7 @@ pub(crate) fn asked(value: Option<&str>) -> Result<Option<Channel>, String> {
 /// (surface_buffer_count.wesl `counts`; 0: the reflections do not run), and the pixels with bounce
 /// data and the foliage among them (#8634).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Stats {
+pub struct Stats {
     pub data: u32,
     pub under_0_3: u32,
     pub under_0_45: u32,
@@ -110,11 +110,11 @@ pub(crate) struct Stats {
 }
 
 /// The read-back buffer's bytes (ten little-endian u32s).
-pub(crate) const STATS_BYTES: usize = 40;
+pub const STATS_BYTES: usize = 40;
 
 impl Stats {
     /// The read-back buffer's ten little-endian u32s.
-    pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
         let word = |i: usize| bytes.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         Some(Stats {
             data: word(0)?,
@@ -131,7 +131,7 @@ impl Stats {
     }
 
     /// The line said every [`STATS_EVERY`] seconds: each share of the pixels counted.
-    pub(crate) fn line(self) -> String {
+    pub fn line(self) -> String {
         if self.pixels == 0 {
             return "surface buffer stats: no pixel counted this frame".to_string();
         }
@@ -187,7 +187,7 @@ pub(super) fn build_main(app: &mut App, channel: Channel) {
 
 /// The render world's part: the count after the resolve, and the picture after the
 /// post-processing.
-pub(super) fn build_render(render_app: &mut bevy::app::SubApp, channel: Channel) {
+pub(super) fn build_render<M>(render_app: &mut bevy::app::SubApp, channel: Channel, save: impl SystemSet, hdr: impl bevy::ecs::schedule::IntoSystemSet<M>) {
     render_app
         .insert_resource(ViewChannel(channel))
         .add_systems(RenderStartup, init)
@@ -206,8 +206,8 @@ pub(super) fn build_render(render_app: &mut bevy::app::SubApp, channel: Channel)
         render_app.add_systems(
             Core3d,
             draw.after(Core3dSystems::PostProcess)
-                .after(nvf_play::save::SaveShotSystems)
-                .before(crate::hdr::hdr_expand)
+                .after(save)
+                .before(hdr)
                 .before(bevy::ui_render::ui_pass),
         );
     }

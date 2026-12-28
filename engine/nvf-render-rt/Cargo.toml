@@ -1,0 +1,21 @@
+[package]
+name = "nvf-render-rt"
+description = "Ray-traced lighting, room beams and screen-space surface passes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bevy.workspace = true
+fnv-util.workspace = true
+fnv-nav.workspace = true
+fnv-sim.workspace = true
+nvf-assets.workspace = true
+nvf-rtgi.workspace = true
+nvf-rtgi-live.workspace = true
+half = "2"
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+
+[features]
+test-support = []

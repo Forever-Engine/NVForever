@@ -8,8 +8,8 @@ use super::super::Place;
 use std::time::{Duration, Instant};
 
 /// The request's revision of the empty texture that warms the readers, and of the solved one.
-pub(crate) const WARM: u64 = 1;
-pub(crate) const SOLVED: u64 = 2;
+pub const WARM: u64 = 1;
+pub const SOLVED: u64 = 2;
 /// The empty texture again, in place of a published volume ([`SOLVED`]) refused once the screen no
 /// longer covers the visit ([`Visit::stocked`], entry.rs `conclude`): newer than it, so it replaces
 /// it with no change of key bits ([design]: the view keeps its bindings, so nothing is specialised
@@ -22,10 +22,10 @@ pub(crate) const SOLVED: u64 = 2;
 /// stands in for the volume, at share 0, until the visit ends. A refusal in play before any
 /// publication keeps the warm texture ([`WARM`]) where it was asked for and asks for nothing. The
 /// exterior window's solved revisions start past it (rtgi_window/driver.rs `FIRST`).
-pub(crate) const GAVE_UP: u64 = 3;
+pub const GAVE_UP: u64 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Phase {
+pub enum Phase {
     /// Not armed yet: under the start's screen before its scripts are made and a save put back (the
     /// visit's game is not known for sure), or before the destination is loaded. Nothing runs and
     /// nothing is held.
@@ -50,25 +50,25 @@ pub(crate) enum Phase {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Visit {
-    pub(crate) place: Place,
-    pub(crate) phase: Phase,
-    pub(crate) armed: Option<Instant>,
+pub struct Visit {
+    pub place: Place,
+    pub phase: Phase,
+    pub armed: Option<Instant>,
     /// When the room was taken, and when the volume was published.
-    pub(crate) taken: Option<Instant>,
-    pub(crate) published: Option<Instant>,
+    pub taken: Option<Instant>,
+    pub published: Option<Instant>,
     /// When it stopped holding the screen.
-    pub(crate) ended: Option<Instant>,
+    pub ended: Option<Instant>,
     /// When the screen was let go while the room was still being solved (late admission).
-    pub(crate) lifted: Option<Instant>,
+    pub lifted: Option<Instant>,
     /// When a late volume was first drawn: its fade-in runs from here.
-    pub(crate) fade: Option<Instant>,
+    pub fade: Option<Instant>,
     warmed: bool,
 }
 
 /// What the stock light does with the visit's request ([`Visit::stocked`], entry.rs `conclude`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Stocked {
+pub enum Stocked {
     /// Under the screen, never let go: the request goes; the pipelines the view draws with then are
     /// the ones the screen waits for.
     Removed,
@@ -81,7 +81,7 @@ pub(crate) enum Stocked {
 }
 
 impl Visit {
-    pub(crate) fn done(&self) -> bool {
+    pub fn done(&self) -> bool {
         matches!(self.phase, Phase::Lit | Phase::Stock)
     }
 
@@ -94,7 +94,7 @@ impl Visit {
     /// pipeline key it draws, so the room's pipelines would be specialised again in front of the
     /// player (docs/design/rtgi-entry.md "Why the empty texture is bound first"): a published volume
     /// is replaced by an empty texture, else what is there stays.
-    pub(crate) fn stocked(&self, screen: bool) -> Stocked {
+    pub fn stocked(&self, screen: bool) -> Stocked {
         match (screen && self.lifted.is_none(), self.published) {
             (true, _) => Stocked::Removed,
             (false, Some(_)) => Stocked::Emptied,
@@ -103,7 +103,7 @@ impl Visit {
     }
 
     /// How long it held the screen.
-    pub(crate) fn held(&self) -> Duration {
+    pub fn held(&self) -> Duration {
         match (self.armed, self.ended) {
             (Some(a), Some(e)) => e.saturating_duration_since(a),
             _ => Duration::ZERO,
@@ -113,7 +113,7 @@ impl Visit {
 
 /// What the screen waits for of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Wait {
+pub enum Wait {
     Nothing,
     /// The bounce light itself, within the hold.
     Light,
@@ -123,33 +123,33 @@ pub(crate) enum Wait {
 
 /// What a frame brings.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Frame<'a> {
-    pub(crate) now: Instant,
-    pub(crate) here: Option<Place>,
+pub struct Frame<'a> {
+    pub now: Instant,
+    pub here: Option<Place>,
     /// Admission window for a start, travel, New Game or seamless swap. An ordinary
     /// cover never opens it. Only a start or travel waits for this visit (`entry::tell`).
-    pub(crate) screen: bool,
+    pub screen: bool,
     /// An admitted New Game or seamless arrival with no start's or travel's screen up: no screen
     /// waits for it, so the hold does not end it while it waits for its room; the give-up limit
     /// and the arrival's own window do (#8339).
-    pub(crate) arrival: bool,
+    pub arrival: bool,
     /// The scripts are made and a save put back, or there are none.
-    pub(crate) scripts: bool,
+    pub scripts: bool,
     /// The destination is loaded: its root is there and its streaming settled.
-    pub(crate) loaded: bool,
+    pub loaded: bool,
     /// Stage one's answer; none until the render world has asked.
-    pub(crate) device: Option<Result<(), &'a str>>,
+    pub device: Option<Result<(), &'a str>>,
     /// Loaded, nothing of it spawning, and the worker free.
-    pub(crate) room: bool,
+    pub room: bool,
     /// The last key a world camera drew with, its readers among what it drew.
-    pub(crate) acked: Option<(Place, u64)>,
+    pub acked: Option<(Place, u64)>,
     /// The visit whose light the render world ended, and why.
-    pub(crate) ended: Option<(Place, &'a str)>,
+    pub ended: Option<(Place, &'a str)>,
 }
 
 /// What the caller does.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Do {
+pub enum Do {
     /// Another visit or none: stop the worker, drop its result and the request.
     Forget,
     /// Ask for the empty texture of the visit, so that its readers are made under the screen.
@@ -167,7 +167,7 @@ pub(crate) enum Do {
 
 /// What [`Visits::solved`] decided of a worker's volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Admitted {
+pub enum Admitted {
     /// Within the hold: at full share, drawn under the screen before it lifts.
     InTime,
     /// After the hold: at share 0, faded in once drawn; `lifted` when the screen is let go in this
@@ -177,25 +177,25 @@ pub(crate) enum Admitted {
 
 /// The limits of a visit [design].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Limits {
+pub struct Limits {
     /// Real time from arming within which the volume is published for the screen to wait for it.
-    pub(crate) hold: Duration,
+    pub hold: Duration,
     /// Real time from arming after which a late solve is given up (never less than the hold).
-    pub(crate) give_up: Duration,
+    pub give_up: Duration,
     /// How long a late volume takes to fade in from its first draw.
-    pub(crate) fade: Duration,
+    pub fade: Duration,
 }
 
 /// The visit the player is in, and its limits.
 #[derive(Debug)]
-pub(crate) struct Visits {
+pub struct Visits {
     visit: Option<Visit>,
     limits: Limits,
 }
 
 /// Smoothstep from 0 to 1 over `length` [design]: no step in the light's rate at either end, so it
 /// neither jumps as it starts nor as it settles; 1 for a length of zero.
-pub(crate) fn ramp(elapsed: Duration, length: Duration) -> f32 {
+pub fn ramp(elapsed: Duration, length: Duration) -> f32 {
     if length.is_zero() {
         return 1.0;
     }
@@ -204,20 +204,20 @@ pub(crate) fn ramp(elapsed: Duration, length: Duration) -> f32 {
 }
 
 impl Visits {
-    pub(crate) fn new(limits: Limits) -> Visits {
+    pub fn new(limits: Limits) -> Visits {
         let give_up = limits.give_up.max(limits.hold);
         Visits { visit: None, limits: Limits { give_up, ..limits } }
     }
 
-    pub(crate) fn limits(&self) -> Limits {
+    pub fn limits(&self) -> Limits {
         self.limits
     }
 
-    pub(crate) fn visit(&self) -> Option<&Visit> {
+    pub fn visit(&self) -> Option<&Visit> {
         self.visit.as_ref()
     }
 
-    pub(crate) fn wait(&self) -> Wait {
+    pub fn wait(&self) -> Wait {
         match self.visit.map(|v| v.phase) {
             Some(Phase::Armed | Phase::Working) => Wait::Light,
             Some(Phase::Published) => Wait::Draw,
@@ -226,12 +226,12 @@ impl Visits {
     }
 
     /// When the screen stops waiting for the light.
-    pub(crate) fn hold_deadline(&self) -> Option<Instant> {
+    pub fn hold_deadline(&self) -> Option<Instant> {
         Some(self.visit?.armed? + self.limits.hold)
     }
 
     /// When a late solve is given up.
-    pub(crate) fn give_up_deadline(&self) -> Option<Instant> {
+    pub fn give_up_deadline(&self) -> Option<Instant> {
         Some(self.visit?.armed? + self.limits.give_up)
     }
 
@@ -242,14 +242,14 @@ impl Visits {
     /// publication, not from arming, so that a volume published just before the give-up limit has
     /// as long as any other. Not the screen's cap for pipelines: that counts frames under a screen,
     /// and there is none here. The test aid of the give-up limit shortens it too.
-    pub(crate) fn draw_deadline(&self) -> Option<Instant> {
+    pub fn draw_deadline(&self) -> Option<Instant> {
         let v = self.visit.filter(|v| v.phase == Phase::Arriving)?;
         Some(v.published? + self.limits.give_up)
     }
 
     /// The share of the solved light the visit's request is to have at `now`, before F8's: 0 while a
     /// late volume waits for its first draw, the ramp while it fades in, else all of it.
-    pub(crate) fn level(&self, now: Instant) -> f32 {
+    pub fn level(&self, now: Instant) -> f32 {
         match self.visit {
             Some(Visit { phase: Phase::Arriving, .. }) => 0.0,
             Some(Visit { phase: Phase::Lit, fade: Some(f), .. }) => ramp(now.saturating_duration_since(f), self.limits.fade),
@@ -281,7 +281,7 @@ impl Visits {
     }
 
     /// The frame's steps, in order.
-    pub(crate) fn frame(&mut self, f: &Frame) -> Vec<Do> {
+    pub fn frame(&mut self, f: &Frame) -> Vec<Do> {
         let mut out = Vec::new();
         if self.visit.map(|v| v.place) != f.here {
             if self.visit.take().is_some() {
@@ -379,7 +379,7 @@ impl Visits {
     /// is down, so the caller keeps the view's bindings ([`Visit::stocked`] with no screen): a
     /// volume published and not yet drawn gives way to the empty texture [`GAVE_UP`], the warm one
     /// stays. Nothing for a visit already late.
-    pub(crate) fn uncovered(&mut self, now: Instant) -> Option<Do> {
+    pub fn uncovered(&mut self, now: Instant) -> Option<Do> {
         let why = match self.visit.filter(|v| !v.done() && v.lifted.is_none())?.phase {
             Phase::Working => return self.lift(now, "as it came down first".into()),
             Phase::Published => "the screen came down before the volume was drawn under it",
@@ -392,7 +392,7 @@ impl Visits {
     /// to publish them, and how. Only the current visit's, while it is at work: within the hold, in
     /// time; after it (the screen let go in this look where it was still held) and before the give-up
     /// limit, late.
-    pub(crate) fn solved(&mut self, place: Place, now: Instant) -> Option<Admitted> {
+    pub fn solved(&mut self, place: Place, now: Instant) -> Option<Admitted> {
         let (hold, give_up) = (self.hold_deadline()?, self.give_up_deadline()?);
         let v = self.visit.filter(|v| v.place == place)?;
         match v.phase {
@@ -418,7 +418,7 @@ impl Visits {
     /// The capture, the worker or the publication refused the current visit. Before the room was
     /// taken past the hold, the hold is the reason; a solve stopped at the give-up limit has that
     /// limit as its reason, whatever stopped the worker first.
-    pub(crate) fn refused(&mut self, place: Place, now: Instant, why: impl Into<String>) -> Option<Do> {
+    pub fn refused(&mut self, place: Place, now: Instant, why: impl Into<String>) -> Option<Do> {
         let v = self.visit.filter(|v| v.place == place)?;
         if v.phase == Phase::Armed && self.hold_deadline().is_some_and(|d| now >= d) {
             let why = self.not_taken();

@@ -48,7 +48,7 @@ fn open_ground_sees_all_and_a_roof_none() {
 /// The shader's V is the twin's, word for word, and the window's light reads nothing of a room's fit.
 #[test]
 fn the_shader_has_the_twin_and_its_own_block() {
-    let source = unix_lines(include_str!("../rtgi_volume.wesl"));
+    let source = unix_lines(include_str!("../../../nvf-render-rt/src/rtgi_volume.wesl"));
     let wesl = resolve_known(&source, &[("NVF_RT_BOUNCE_CONTACT", false)]);
     let v = block_after(&wesl, "fn nvf_rtgi_sky_visibility(");
     assert!(v.contains("return clamp((s0 + s_up * n_up) / max(0.5 + 0.5 * n_up, 0.25), 0.0, 1.0);"), "{v}");

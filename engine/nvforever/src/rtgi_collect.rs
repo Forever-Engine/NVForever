@@ -24,11 +24,11 @@ use std::path::PathBuf;
 use std::time::Instant;
 use worker::{Polled, Worker};
 
-pub(crate) mod assemble;
+pub(crate) use nvf_render_rt::rtgi_collect::assemble;
 pub(crate) mod capture;
 mod dump;
 pub(crate) mod land;
-pub(crate) mod worker;
+pub(crate) use nvf_render_rt::rtgi_collect::worker;
 
 /// The aid's variable; its dump's folder.
 const AID: &str = "NVF_PLAY_DEBUG_RTGI_COLLECT";
@@ -67,6 +67,11 @@ impl Disk {
 }
 
 impl Files for Disk {
+    fn muted_reference(&self) -> Option<u32> {
+        let value = crate::dev_aids::var("NVF_PLAY_DEBUG_RTGI_MUTE_TRANSLUCENT_REF")?;
+        u32::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok()
+    }
+
     type File = Vec<u8>;
 
     fn model_file(&self, path: &str, max_bytes: usize) -> Result<Self::File, String> {

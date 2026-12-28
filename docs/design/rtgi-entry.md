@@ -13,7 +13,7 @@ of the device's stage one greys the row for the run. With it off
 nothing here runs: no capture, no worker, no thread, no request and no hold, and the loading screen
 and the light are as before.
 
-Code: nvforever `rtgi_volume/entry.rs` (the main world), `entry/visit.rs` (the visit's way, plain
+Code: nvforever `rtgi_volume/entry.rs` (the main world), `engine/nvf-render-rt/src/rtgi_volume/entry/visit.rs` (the visit's way, plain
 values), `entry/device.rs` (the render world); the room from [rtgi-collect](rtgi-collect.md); the
 solve from `engine/nvf-rtgi-live` (`enter_and_fit`, its budget); the binding from
 [rtgi-volume](rtgi-volume.md).

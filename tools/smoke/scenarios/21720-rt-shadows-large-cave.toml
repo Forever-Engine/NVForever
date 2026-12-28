@@ -5,7 +5,7 @@ note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids re
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvf-rtgi-live/src/accel.rs", "engine/nvf-rtgi-live/src/budget.rs", "engine/nvf-rtgi-live/src/entry/gpu.rs", "engine/nvforever/src/rt_shadows/effects.rs",
+  "engine/nvf-rtgi-live/src/accel.rs", "engine/nvf-rtgi-live/src/budget.rs", "engine/nvf-rtgi-live/src/entry/gpu.rs", "engine/nvf-render-rt/src/lamp_probe.rs", "engine/nvf-render-rt/src/rt_shadows/effects.rs",
 ]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "LakeMeadCaveINT", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]

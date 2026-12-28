@@ -726,6 +726,7 @@ mod tests {
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
+        sources(&root.join("../nvf-render-rt/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()
             .flat_map(|t| t.lines())

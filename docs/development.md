@@ -347,6 +347,7 @@ engine/         Bevy workspace (its own):
                 the pause clock, loading), below nvf-play and off wasmtime
   nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts
   nvf-shader-types  shared GPU uniform types
+  nvf-render-rt     ray-traced lighting, room beams and surface passes
   nvf-tool-kit      shared egui widgets for live tools
 schemas/fnv/    record layouts as data (fnv.schema/1)
 schemas/nif/    NIF block layouts as data (fnv.nif.schema/1)

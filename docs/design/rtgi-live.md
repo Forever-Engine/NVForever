@@ -12,8 +12,9 @@ the entry off nothing here exists; with `LIVE=0` nothing is kept, watched, made 
 entry, and its kernel is never made.
 
 Code: nvforever `rtgi_volume/entry/live.rs` (the main world), `live/watch.rs` (what starts a round,
-plain values), `live/rounds.rs`, `live/render.rs` (the render world), `live/check.rs` (the test
-aid's check); the light read by rtgi_collect `capture.rs` `Lighting`, the same as the entry's;
+plain values) and `live/render.rs` (the render world). The update schedule, frame guard, timestamps
+and test checks live in `engine/nvf-render-rt/src/rtgi_volume/entry/live/`. Both paths use the light
+read by rtgi_collect `capture.rs` `Lighting` and
 `nvf_rtgi_live`'s `Kept`, `Live::texture`, `Live::update_light`, `Live::set_order`.
 
 ## The device

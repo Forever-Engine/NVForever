@@ -23,45 +23,45 @@
 use super::rounds::BUDGET_MS;
 
 /// Episode frames of a window.
-pub(super) const WINDOW_FRAMES: usize = 64;
+pub const WINDOW_FRAMES: usize = 64;
 /// Frames each side of a window needs (with a batch, without) for the window to be conclusive.
-pub(super) const SIDE: usize = 6;
+pub const SIDE: usize = 6;
 /// At a batch a frame, every this many frames of an episode one is held back as a probe.
-pub(super) const PROBE_EVERY: u32 = 8;
+pub const PROBE_EVERY: u32 = 8;
 /// The most frames between two batches the guard paces to.
-pub(super) const MOST_PACE: u32 = 4;
+pub const MOST_PACE: u32 = 4;
 /// In a closing sweep, the guard holds no batch back once this many frames passed since the last.
-pub(super) const CLOSING_SPACING: u32 = 4;
+pub const CLOSING_SPACING: u32 = 4;
 /// Under this cost (half the budget), a window counts towards stepping the pace back.
-pub(super) const UNDER_MS: f32 = BUDGET_MS / 2.0;
+pub const UNDER_MS: f32 = BUDGET_MS / 2.0;
 /// Conclusive windows running: over the budget to pace up, under half of it to pace down, over it
 /// at the most pace to refuse.
-pub(super) const UP_WINDOWS: u32 = 2;
-pub(super) const DOWN_WINDOWS: u32 = 2;
-pub(super) const REFUSE_WINDOWS: u32 = 3;
+pub const UP_WINDOWS: u32 = 2;
+pub const DOWN_WINDOWS: u32 = 2;
+pub const REFUSE_WINDOWS: u32 = 3;
 
 /// A conclusive window: the medians of the frames with a batch and without, and how many each.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct WindowCost {
-    pub(super) batch_ms: f32,
-    pub(super) other_ms: f32,
-    pub(super) batches: usize,
-    pub(super) others: usize,
+pub struct WindowCost {
+    pub batch_ms: f32,
+    pub other_ms: f32,
+    pub batches: usize,
+    pub others: usize,
 }
 
 impl WindowCost {
     /// What a batch costs its frame.
-    pub(super) fn cost(&self) -> f32 {
+    pub fn cost(&self) -> f32 {
         self.batch_ms - self.other_ms
     }
 
     /// The cost spread over the window's frames: what the lane cost a frame on average.
-    pub(super) fn duty(&self) -> f32 {
+    pub fn duty(&self) -> f32 {
         let all = (self.batches + self.others).max(1) as f32;
         self.cost() * self.batches as f32 / all
     }
 
-    pub(super) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         format!(
             "frames with a batch {:.3} ms (median of {}), without {:.3} ms (median of {}): {:.3} ms a batch, {:.3} ms a frame duty-weighted",
             self.batch_ms,
@@ -88,7 +88,7 @@ fn median(mut v: Vec<f32>) -> f32 {
 
 /// A window's cost, of its frames' `d` (milliseconds) and whether each had a batch; none where a
 /// side has fewer than [`SIDE`] frames.
-pub(super) fn window_cost(frames: &[(f32, bool)]) -> Option<WindowCost> {
+pub fn window_cost(frames: &[(f32, bool)]) -> Option<WindowCost> {
     let side = |batch: bool| frames.iter().filter(|f| f.1 == batch).map(|f| f.0).collect::<Vec<f32>>();
     let (with, without) = (side(true), side(false));
     if with.len() < SIDE || without.len() < SIDE {
@@ -100,7 +100,7 @@ pub(super) fn window_cost(frames: &[(f32, bool)]) -> Option<WindowCost> {
 
 /// What a window asks of the lane.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Act {
+pub enum Act {
     Keep,
     /// Another pace (frames between two batches): the window that decided it.
     Pace { from: u32, to: u32, cost: WindowCost },
@@ -110,21 +110,21 @@ pub(super) enum Act {
 
 /// An episode's guard, frozen at its end (its closing, a travel, the lane refused).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct GuardSummary {
-    pub(super) frames: u32,
-    pub(super) windows: u32,
-    pub(super) conclusive: u32,
+pub struct GuardSummary {
+    pub frames: u32,
+    pub windows: u32,
+    pub conclusive: u32,
     /// Frames the guard held a batch back in.
-    pub(super) held: u32,
-    pub(super) ups: u32,
-    pub(super) downs: u32,
+    pub held: u32,
+    pub ups: u32,
+    pub downs: u32,
     /// The pace at its end.
-    pub(super) pace: u32,
-    pub(super) last: Option<WindowCost>,
+    pub pace: u32,
+    pub last: Option<WindowCost>,
 }
 
 impl GuardSummary {
-    pub(super) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let last = self.last.map_or_else(|| "no conclusive window".to_string(), |c| format!("the last conclusive window: {}", c.text()));
         format!(
             "{} frames, {} windows of {WINDOW_FRAMES} ({} conclusive), a batch every {} frames at its end ({} steps up, {} down), {} frames held back; {last}",
@@ -134,13 +134,13 @@ impl GuardSummary {
 }
 
 /// An episode's summary frozen at its end, with the lane epoch its samples were of.
-pub(super) type Frozen = (u32, GuardSummary);
+pub type Frozen = (u32, GuardSummary);
 
 /// The guard of a room's full lane: its pace, kept across the visit's episodes; the episode's window.
 #[derive(Clone, Debug)]
-pub(super) struct Guard {
+pub struct Guard {
     /// Frames between two batches: 1, 2 or [`MOST_PACE`].
-    pub(super) pace: u32,
+    pub pace: u32,
     /// Episode frames since the last batch (counted at each frame's sample).
     since: u32,
     /// At a batch a frame: a probe is due (taken at the next frame with a batch to hold back).
@@ -167,7 +167,7 @@ impl Guard {
     /// An episode (`closing` false) or a closing begins: its first batch is due, and never held
     /// back while that phase lasts. The lights within an episode (each turn of the Pip-Boy light)
     /// are not: the latest goes at the next frame the pace allows.
-    pub(super) fn begin(&mut self, closing: bool) {
+    pub fn begin(&mut self, closing: bool) {
         self.first_due = Some(closing);
     }
 
@@ -176,7 +176,7 @@ impl Guard {
     /// counts as held back): never a first batch due in this phase ([`Guard::begin`]), never in a closing
     /// (`closing`) once [`CLOSING_SPACING`] frames have passed since the last batch; paced, while
     /// fewer than `pace` frames have; at a batch a frame, a probe that is due.
-    pub(super) fn skip(&mut self, closing: bool) -> bool {
+    pub fn skip(&mut self, closing: bool) -> bool {
         if self.first_due == Some(closing) {
             return false;
         }
@@ -196,7 +196,7 @@ impl Guard {
     /// its time since the frame before (none: no frame before), and whether the lane dispatched a
     /// batch in it. What the window asks; and the summary of an earlier epoch's samples, frozen
     /// where this one is of another.
-    pub(super) fn sample(&mut self, epoch: u32, d: Option<f32>, dispatched: bool) -> (Act, Option<Frozen>) {
+    pub fn sample(&mut self, epoch: u32, d: Option<f32>, dispatched: bool) -> (Act, Option<Frozen>) {
         let frozen = if self.epoch.is_some_and(|e| e != epoch) { self.end() } else { None };
         self.epoch = Some(epoch);
         (self.step(d, dispatched), frozen)
@@ -251,15 +251,15 @@ impl Guard {
     }
 
     /// Frames of an episode counted since its last summary.
-    #[cfg(test)]
-    pub(super) fn counted(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn counted(&self) -> bool {
         self.epoch.is_some()
     }
 
     /// The episode over: its summary frozen with its epoch (none without a sample since the last);
     /// a window not full and the runs of windows forgotten, the pace kept for the visit's next
     /// episode, a first batch due kept.
-    pub(super) fn end(&mut self) -> Option<Frozen> {
+    pub fn end(&mut self) -> Option<Frozen> {
         let epoch = self.epoch.take()?;
         let s = GuardSummary { pace: self.pace, ..self.sum };
         (self.sum, self.over, self.under, self.since, self.probe_due) = (GuardSummary::default(), 0, 0, u32::MAX, false);
@@ -270,7 +270,7 @@ impl Guard {
 
 /// A frame's batch as offered to the guard.
 #[derive(Debug, PartialEq)]
-pub(super) enum Offer<R, E> {
+pub enum Offer<R, E> {
     /// Nothing to dispatch: an ordinary frame without a batch.
     Nothing,
     /// The upload's bytes not admitted: no batch this frame, and none held back.
@@ -284,7 +284,7 @@ pub(super) enum Offer<R, E> {
 /// The full lane's batch of a frame: where there is one to dispatch (`ready`), its order upload's
 /// bytes admitted first (`admit`), and only then the guard asked ([`Guard::skip`]): a frame whose
 /// batch could not go anyway neither takes a probe nor counts as held back.
-pub(super) fn offer<R, E>(guard: &mut Guard, ready: bool, closing: bool, admit: impl FnOnce() -> Result<R, E>) -> Offer<R, E> {
+pub fn offer<R, E>(guard: &mut Guard, ready: bool, closing: bool, admit: impl FnOnce() -> Result<R, E>) -> Offer<R, E> {
     if !ready {
         return Offer::Nothing;
     }

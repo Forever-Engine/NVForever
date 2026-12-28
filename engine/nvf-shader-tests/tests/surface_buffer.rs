@@ -383,7 +383,7 @@ fn writes(compiled: &Compiled) -> bool {
 
 /// Whether the writer's fog share (nvf_assets surface_buffer.wesl `nvf_surface_fog_share`, the
 /// post-lighting step's secant from black to white) is composed in. Only that it is there: its
-/// numbers are held by the CPU mirror's test (nvforever surface_buffer/reflect.rs `fog_share`).
+/// numbers are held by the CPU mirror's test (nvf-render-rt surface_buffer/reflect.rs `fog_share`).
 fn takes_the_fog_share(compiled: &Compiled) -> bool {
     has_function(compiled, "nvf_surface_fog_share")
 }
@@ -586,7 +586,7 @@ fn the_reflection_pass_composes() {
     let view = compiler.compile("nvforever/surface_reflections_view.wesl", &[]);
     assert!(view.module.entry_points.iter().any(|e| e.name == "view" && e.stage == naga::ShaderStage::Fragment));
     assert!(view.module.entry_points.iter().any(|e| e.name == "count" && e.stage == naga::ShaderStage::Compute));
-    let view_src = source("nvforever/src/surface_reflections_view.wesl");
+    let view_src = source("nvf-render-rt/src/surface_reflections_view.wesl");
     assert!(view_src.contains("textureLoad(shown, rect.zw + xy, 0)"), "developer view applies viewport origin");
     assert!(view_src.contains("textureLoad(shown, rect.zw + id.xy, 0)"), "developer view count applies viewport origin");
     let check = compiler.compile("nvforever/surface_reflections_check.wesl", &[]);

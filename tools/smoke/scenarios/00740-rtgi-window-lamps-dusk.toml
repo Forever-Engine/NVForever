@@ -2,7 +2,7 @@
 name = "rtgi-window-lamps-dusk"
 source = "[design, #3009] docs/design/rtgi-volume.md: the overhead lights at the Prospector Saloon change colour as dusk falls. A stationary exterior window picks up the new lamp values and keeps solving in the same scene."
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvf-rtgi-live/src/**"]
+paths = ["engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvf-render-rt/src/rtgi_window/**", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvf-rtgi-live/src/**"]
 env = { RUST_LOG = "info" }
 args = ["--play", "--cell", "Goodsprings", "--pos=-67200,3000,8600", "--heading", "300", "--pitch", "-5", "--hour", "16", "--time-scale", "0.18", "--weather", "NVWastelandClearNight", "--no-actors", "--no-voice", "--no-messages", "--graphics-only", "rt-bounce-light,rt-bounce-light-outdoors"]
 run_seconds = 37

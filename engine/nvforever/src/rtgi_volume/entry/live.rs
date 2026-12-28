@@ -30,12 +30,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use watch::{Change, Clock, Torch, TorchWatch, Watch};
 
-mod check;
+use nvf_render_rt::rtgi_volume::entry::live::check;
 mod frame_gpu;
-mod guard;
+use nvf_render_rt::rtgi_volume::entry::live::guard;
 mod render;
-mod rounds;
-mod stamps;
+use nvf_render_rt::rtgi_volume::entry::live::rounds;
+use nvf_render_rt::rtgi_volume::entry::live::stamps;
 mod watch;
 
 /// The live updates' switch (on with the entry's, `0` off); the test aids: the check, and a lamp

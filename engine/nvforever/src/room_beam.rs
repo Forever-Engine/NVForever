@@ -12,13 +12,12 @@ use bevy::camera::primitives::{Aabb, Frustum};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
-use bevy::render::render_resource::ShaderType;
+use bevy::render::extract_component::ExtractComponentPlugin;
+use nvf_render_rt::room_beam_pass::{GpuBeam, RoomBeamCamera};
 use bevy::tasks::{futures::check_ready, AsyncComputeTaskPool, Task, TaskPool};
 use nvf_assets::room_rays::{ray_shapes, RayBeam, RayShape};
 use nvf_assets::GameData;
 use std::collections::HashMap;
-use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 /// The fitted prototype look: separate shafts with no brightness boost.
@@ -71,37 +70,6 @@ pub(crate) fn eligible(beam: Result<RayBeam, &'static str>, source: Option<RoomR
         return Err("too short");
     }
     Ok(beam)
-}
-
-/// One beam on the GPU (room_beam.wesl `Beam`), in Bevy world space.
-#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
-pub struct GpuBeam {
-    /// xyz: the middle of the bright end; w: the length.
-    pub a: Vec4,
-    /// xyz: the section's first axis (unit); w: its half width.
-    pub u: Vec4,
-    /// xyz: the second axis (unit, u x v = axis); w: its half width.
-    pub v: Vec4,
-    /// xyz: the axis (unit, from the window into the room); w: 1 / the geometric mean of the
-    /// section's full widths.
-    pub axis: Vec4,
-    /// xy: how the end planes lean (distance along the axis per unit of u and v); z: the start
-    /// fade, a share of the length ([`START_FADE`]); w unused.
-    pub lean: Vec4,
-    /// rgb: the colour (display values) with the ambient hue mixed in; w unused.
-    pub colour: Vec4,
-}
-
-/// The frame's beams on the main camera (extracted to its view; empty: both passes skip).
-#[derive(Component, ExtractComponent, Clone, Debug, Default)]
-#[extract_app(bevy::render::RenderApp)]
-pub struct RoomBeamCamera {
-    pub beams: Vec<GpuBeam>,
-    /// Peak display addition, phase asymmetry, phase cap, and near fade in world units.
-    pub tune: Vec4,
-    pub physical: bool,
-    /// Each card owns a contiguous range of shafts in `beams`.
-    pub cards: Vec<(Entity, Range<usize>)>,
 }
 
 /// A section's half widths with its narrow side raised to `min_aspect` of its wide one.
@@ -282,7 +250,7 @@ impl Plugin for RoomBeamPlugin {
                 .after(bevy::transform::TransformSystems::Propagate)
                 .after(VisibilitySystems::UpdateFrusta)
                 .after(VisibilitySystems::VisibilityPropagate));
-        crate::room_beam_pass::build(app);
+        nvf_render_rt::room_beam_pass::build(app, crate::medium_air_compose::air_compose_pass);
     }
 }
 
@@ -585,7 +553,7 @@ mod tests {
     /// none adds nothing, and any number of overlapping shafts stays below 1 / (1 - e^-1) of it.
     #[test]
     fn the_union_bound_is_one_at_one_optical_depth() {
-        let norm = shader_numbers(include_str!("room_beam_compose.wesl"), "BEAM_UNION_NORM");
+        let norm = shader_numbers(include_str!("../../nvf-render-rt/src/room_beam_compose.wesl"), "BEAM_UNION_NORM");
         assert_eq!(norm.len(), 1);
         let norm = norm[0];
         assert!((norm - (1.0 - (-1.0f32).exp())).abs() < 1e-7, "{norm}");
@@ -667,7 +635,7 @@ mod tests {
     /// and weights, read from its text, number for number.
     #[test]
     fn the_mirror_uses_the_shader_rules() {
-        let source = include_str!("room_beam.wesl");
+        let source = include_str!("../../nvf-render-rt/src/room_beam.wesl");
         for (rule, x, w) in [(&G5[..], "BEAM_G5_X", "BEAM_G5_W"), (&G8[..], "BEAM_G8_X", "BEAM_G8_W")] {
             let nodes: Vec<f32> = rule.iter().map(|p| p.0).collect();
             let weights: Vec<f32> = rule.iter().map(|p| p.1).collect();

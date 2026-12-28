@@ -23,6 +23,7 @@ use nvf_play::pause::left_out_notice::{LeftOut, Why};
 use nvf_play::{RefVisual, RenderCell};
 use nvf_play::seamless::{PlaceSwap, StageEvent, StagedRender};
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
 use std::f32::consts::FRAC_PI_2;
 use std::path::{Path, PathBuf};
 
@@ -474,10 +475,8 @@ pub struct StreamStats {
     pub frames: u64,
 }
 
-/// Game space → Bevy space.
-pub fn game_to_bevy() -> Transform {
-    Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-}
+
+pub use nvf_render_rt::rtgi_collect::assemble::game_to_bevy;
 
 /// Bevy-space position → game-space position.
 pub fn bevy_to_game(p: Vec3) -> Vec3 {

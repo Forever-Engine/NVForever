@@ -4,7 +4,7 @@ source = "[design, #3009 RT look S1a, plan R1.2.3] docs/design/rt-shadows.md: th
 note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/nvforever/src/rtgi_volume/entry/live/render.rs"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvf-render-rt/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvf-render-rt/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/nvforever/src/rtgi_volume/entry/live/render.rs"]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "1", NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE = "room", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
 run_seconds = 14

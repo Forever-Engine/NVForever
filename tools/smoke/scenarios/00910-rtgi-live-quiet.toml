@@ -5,7 +5,7 @@ note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids re
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rtgi_volume/entry/live*", "engine/nvforever/src/rtgi_volume/entry/live/**", "engine/nvforever/src/rtgi_collect/capture.rs",
+  "engine/nvforever/src/rtgi_volume/entry/live*", "engine/nvforever/src/rtgi_volume/entry/live/**", "engine/nvf-render-rt/src/rtgi_volume/entry/live/**", "engine/nvforever/src/rtgi_collect/capture.rs",
   "engine/nvforever/src/lights.rs", "engine/nvforever/src/emittance.rs",
 ]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

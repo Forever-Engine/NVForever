@@ -4,7 +4,7 @@ source = "[design, #3009 RT look S1a, plan R1.2.3] docs/design/rt-shadows.md: th
 note = "needs NVF_SMOKE_DEV_AIDS; any GPU."
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvf-render-rt/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvf-render-rt/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs"]
 env = { NVF_PLAY_DEBUG_RT_SHADOWS = "spike", NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE = "rays", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
 run_seconds = 12

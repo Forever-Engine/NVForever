@@ -9,7 +9,7 @@ use bevy::prelude::*;
 
 /// Slots a view: four, one RGBA8 texel of visibility in S1b [design, plan §4; K per preset is
 /// still the user's to choose].
-pub(crate) const K: usize = 4;
+pub(crate) use nvf_render_rt::rt_shadows::K;
 /// A lamp in a slot keeps it against a candidate not this many times better (ALC's rule,
 /// light_shadows.rs `KEEP`).
 pub(crate) const KEEP: f32 = crate::light_shadows::KEEP;

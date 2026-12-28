@@ -18,7 +18,7 @@
 use super::gpu::RtgiGpu;
 use super::plan::Key;
 use super::{exterior_place, place, sky_strength, Did, Fit, Place, RtgiCounts, RtgiRequest, RtgiVolumeUniform};
-use bevy::asset::{load_internal_asset, uuid_handle};
+use bevy::asset::uuid_handle;
 use bevy::pbr::NvfRtgiVolumeBindings;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
@@ -400,7 +400,7 @@ impl Plugin for MadePlugin {
             return;
         }
         info!("rtgi: NVF_PLAY_DEBUG_RTGI_MADE: a volume made by hand in every interior, its read checked once on the GPU");
-        load_internal_asset!(app, SHADER, "../rtgi_readback.wesl", |s, _| Shader::from_wesl(s, "embedded://nvforever/rtgi_readback.wesl"));
+        nvf_render_rt::register_readback(app, SHADER);
         let told = Told::default();
         app.init_resource::<Aid>().insert_resource(told.clone()).add_systems(PostUpdate, (ask, follow).chain());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };

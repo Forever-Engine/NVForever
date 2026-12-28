@@ -142,7 +142,7 @@ fn the_item_split_keeps_every_item_whole() {
 #[test]
 fn the_effects_probe_parses_and_validates_with_ray_queries() {
     // nvforever rt_shadows/render.rs makes it on the device itself (no WESL, no Bevy cache).
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("nvforever/src/rt_shadows/probe.wgsl");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("nvf-render-rt/src/rt_shadows/probe.wgsl");
     let wgsl = std::fs::read_to_string(path).expect("the probe");
     let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default() | naga::valid::Capabilities::RAY_QUERY)

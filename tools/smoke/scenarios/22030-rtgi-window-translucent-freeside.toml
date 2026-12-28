@@ -3,8 +3,8 @@ name = "rtgi-window-translucent-freeside"
 source = "[design, #3009] docs/design/rtgi-volume.md: the Freeside North gate at 22:00 follows the ordinary game clock into its authored nighttime animation. The exterior window admits full-size translucent source samples for the gate and completes a sweep."
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_collect*",
-  "engine/nvforever/src/rtgi_collect/**", "engine/nvf-rtgi-live/src/**", "engine/nvf-rtgi/src/**",
+  "engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvf-render-rt/src/rtgi_window/**", "engine/nvforever/src/rtgi_collect*",
+  "engine/nvforever/src/rtgi_collect/**", "engine/nvf-render-rt/src/rtgi_collect/**", "engine/nvf-rtgi-live/src/**", "engine/nvf-rtgi/src/**",
 ]
 # Let scripts read the game clock. Fixed sky and accelerated time can leave GameHour at noon.
 env = { RUST_LOG = "info,nvforever::rtgi_collect::assemble::translucent=debug" }

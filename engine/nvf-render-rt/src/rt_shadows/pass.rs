@@ -5,41 +5,41 @@
 //! here; render.rs schedules it. Made on the device itself, never through Bevy's cache (as the bounce
 //! kernel's and the probe's).
 
-use super::choose::K;
+use super::K;
 use bevy::math::{Mat4, UVec2, Vec3, Vec4};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use bevy::math::{IVec2, Vec2};
 
 const SHADER: &str = include_str!("pass.wgsl");
 /// The end gap: a ray to a lamp ends this many units short of it (at most half its length), so that
 /// the lamp's own bulb or shade does not shadow it [design; small: a larger gap let light through
 /// walls (plan R1.2.5)].
-pub(crate) const END_GAP: u32 = 8;
+pub const END_GAP: u32 = 8;
 /// The lift off the surface a unit of view distance (plus half a unit), against acne where the
 /// captured triangles and the drawn depth differ [design].
-pub(crate) const LIFT: f32 = 0.002;
+pub const LIFT: f32 = 0.002;
 /// Bytes of the pass's counts: rays, alpha candidates, housings' candidates (and a word to spare).
-pub(crate) const COUNTS_BYTES: u64 = 16;
+pub const COUNTS_BYTES: u64 = 16;
 /// Bytes of the pass's uniform (`Pass` of pass.wgsl).
-pub(crate) const PARAMS_BYTES: u64 = 64 + 16 * 5 + 16 * 2 * K as u64;
+pub const PARAMS_BYTES: u64 = 64 + 16 * 5 + 16 * 2 * K as u64;
 /// Formats of the visibility and the distances (both read unfiltered by the main pass).
-pub(crate) const VISIBILITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-pub(crate) const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
-pub(crate) const CONTACT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+pub const VISIBILITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+pub const CONTACT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 
 /// The half-resolution size of a main pass of `main`: each texel two pixels wide, rounded up.
-pub(crate) fn half_size(main: UVec2) -> UVec2 {
+pub fn half_size(main: UVec2) -> UVec2 {
     (main + UVec2::ONE) / 2
 }
 
 /// Contact's extra channel fits in 8 MiB, and nine rays per texel over the
 /// 120-frame counter sample fit in u32. The cap applies to each target size.
-pub(crate) fn half_contact_at(enabled: bool, size: UVec2) -> bool {
+pub fn half_contact_at(enabled: bool, size: UVec2) -> bool {
     enabled && u64::from(size.x) * u64::from(size.y) <= 1920 * 1080
 }
 
 /// Whether `half` is a main pass of `main` halved, each side rounded up (the line the smoke reads).
-pub(crate) fn is_half(half: UVec2, main: UVec2) -> bool {
+pub fn is_half(half: UVec2, main: UVec2) -> bool {
     (half * 2).cmpge(main).all() && (half * 2).cmple(main + UVec2::ONE).all() && half.cmpgt(UVec2::ZERO).all()
 }
 
@@ -47,8 +47,8 @@ pub(crate) fn is_half(half: UVec2, main: UVec2) -> bool {
 /// origin): a fragment at `rel` (its frame coordinates less the origin, pixel centres at .5) lies at
 /// (rel - 0.5) / 2 in texels. The first of the four texels the upsample reads, and the fragment's
 /// part between it and the next (rt_shadows.wesl `nvf_rt_visibility`, the same arithmetic).
-#[cfg(test)]
-pub(crate) fn texel_at(rel: Vec2) -> (IVec2, Vec2) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn texel_at(rel: Vec2) -> (IVec2, Vec2) {
     let at = (rel - Vec2::splat(0.5)) * 0.5;
     (at.floor().as_ivec2(), at - at.floor())
 }
@@ -56,8 +56,8 @@ pub(crate) fn texel_at(rel: Vec2) -> (IVec2, Vec2) {
 /// Of a texel's two neighbours along an axis, the one whose view distance is nearer its own (the
 /// texel's surface across a silhouette): +1 or -1, 0 where neither holds a surface (pass.wgsl
 /// `nearer`, the same rule).
-#[cfg(test)]
-pub(crate) fn nearer_neighbour(dist: f32, minus: Option<f32>, plus: Option<f32>) -> i32 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn nearer_neighbour(dist: f32, minus: Option<f32>, plus: Option<f32>) -> i32 {
     match (minus, plus) {
         (None, None) => 0,
         (None, Some(_)) => 1,
@@ -74,16 +74,16 @@ pub(crate) fn nearer_neighbour(dist: f32, minus: Option<f32>, plus: Option<f32>)
 
 /// A slotted lamp as the pass takes it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct LampIn {
-    pub(crate) at: Vec3,
-    pub(crate) range: f32,
+pub struct LampIn {
+    pub at: Vec3,
+    pub range: f32,
     /// A spot light's direction and outer half angle (radians).
-    pub(crate) spot: Option<(Vec3, f32)>,
+    pub spot: Option<(Vec3, f32)>,
 }
 
 /// A slot's two words of the uniform: (position, reach; reach 0 for an empty slot), then (the spot's
 /// direction, the cosine of its outer half angle; -2 for a point light).
-pub(crate) fn lamp_words(lamp: Option<LampIn>) -> [Vec4; 2] {
+pub fn lamp_words(lamp: Option<LampIn>) -> [Vec4; 2] {
     match lamp {
         None => [Vec4::ZERO, Vec4::new(0.0, 0.0, 0.0, -2.0)],
         Some(l) if !(l.range > 0.0 && l.range.is_finite() && l.at.is_finite()) => [Vec4::ZERO, Vec4::new(0.0, 0.0, 0.0, -2.0)],
@@ -100,25 +100,25 @@ pub(crate) fn lamp_words(lamp: Option<LampIn>) -> [Vec4; 2] {
 /// The view as the pass takes it: `clip_from_view` the prepass's own, jittered as Bevy jitters it
 /// (render.rs `prepass_projection`), and the main pass's viewport origin in the depth texture.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ViewIn {
-    pub(crate) world_from_view: Mat4,
-    pub(crate) clip_from_view: Mat4,
-    pub(crate) origin: UVec2,
+pub struct ViewIn {
+    pub world_from_view: Mat4,
+    pub clip_from_view: Mat4,
+    pub origin: UVec2,
 }
 
 /// The room's counts the pass takes: the opaque geometry's triangles, and where the textures and the
 /// vertex colours begin in its data (nvf_rtgi_live `RoomView::starts`); the shadow rays' instance mask
 /// (effects.rs `SHADOW_MASK` in the effects' own structure, `ROOM_MASK` in the bounce light's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RoomIn {
-    pub(crate) opaque: u32,
-    pub(crate) textures_at: u32,
-    pub(crate) colors_at: u32,
-    pub(crate) mask: u32,
+pub struct RoomIn {
+    pub opaque: u32,
+    pub textures_at: u32,
+    pub colors_at: u32,
+    pub mask: u32,
 }
 
 /// The pass's uniform, as pass.wgsl `Pass` lays it out, in 32-bit words.
-pub(crate) fn params_words(view: ViewIn, half: UVec2, main: UVec2, room: RoomIn, lamps: &[Option<LampIn>; K]) -> Vec<u32> {
+pub fn params_words(view: ViewIn, half: UVec2, main: UVec2, room: RoomIn, lamps: &[Option<LampIn>; K]) -> Vec<u32> {
     let world_from_clip = view.world_from_view * view.clip_from_view.inverse();
     let view_from_world = view.world_from_view.inverse();
     let row_z = Vec4::new(view_from_world.x_axis.z, view_from_world.y_axis.z, view_from_world.z_axis.z, view_from_world.w_axis.z);
@@ -139,9 +139,9 @@ pub(crate) fn params_words(view: ViewIn, half: UVec2, main: UVec2, room: RoomIn,
 }
 
 /// The pass's pipeline and group layout of one kind of prepass depth (single or multisampled).
-pub(crate) struct PassPipeline {
-    pub(crate) layout: wgpu::BindGroupLayout,
-    pub(crate) pipeline: wgpu::ComputePipeline,
+pub struct PassPipeline {
+    pub layout: wgpu::BindGroupLayout,
+    pub pipeline: wgpu::ComputePipeline,
 }
 
 /// The comment lines around pass.wgsl's lamp block, and the block's slot line [design]: the block is
@@ -150,8 +150,8 @@ pub(crate) struct PassPipeline {
 /// of the lamp loop tried, and the same lines written once a slot ran (a diagnostic variant 18 of 18,
 /// then this text 14 of 14 on driver 26.11.2); [hypothesis] its compiler fails on something in the lamp loop's
 /// shape, which part not known.
-pub(crate) const SLOTS_BEGIN: &str = "// LAMP_SLOTS_BEGIN";
-pub(crate) const SLOTS_END: &str = "// LAMP_SLOTS_END";
+pub const SLOTS_BEGIN: &str = "// LAMP_SLOTS_BEGIN";
+pub const SLOTS_END: &str = "// LAMP_SLOTS_END";
 const SLOT_LINE: &str = "let k = 0u;";
 
 /// The start of the line holding byte `at` of `text`.
@@ -184,12 +184,12 @@ fn lamp_slots(text: &str) -> Result<String, String> {
 
 /// The shader's text for a kind of depth: pass.wgsl with its lamp block written once per slot (an
 /// error where the block's lines are not found, [`lamp_slots`]).
-pub(crate) fn shader_text(multisampled: bool) -> Result<String, String> {
+pub fn shader_text(multisampled: bool) -> Result<String, String> {
     Ok(lamp_slots(SHADER)?.replace("DEPTH_TEXTURE", if multisampled { "texture_depth_multisampled_2d" } else { "texture_depth_2d" }))
 }
 
 /// The optional kernel adds contact in depth G and uses the spare fourth counter.
-pub(crate) fn half_shader_text(multisampled: bool) -> Result<String, String> {
+pub fn half_shader_text(multisampled: bool) -> Result<String, String> {
     Ok(shader_text(multisampled)?
         .replace("// HALF_CONTACT_FUNCTIONS", include_str!("half_contact.wgsl"))
         .replace("// HALF: ", "")
@@ -199,7 +199,7 @@ pub(crate) fn half_shader_text(multisampled: bool) -> Result<String, String> {
 }
 
 impl PassPipeline {
-    pub(crate) fn new(device: &wgpu::Device, multisampled: bool, half_contact: bool) -> Result<PassPipeline, String> {
+    pub fn new(device: &wgpu::Device, multisampled: bool, half_contact: bool) -> Result<PassPipeline, String> {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
         let read = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None };
         let storage = |format| wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format, view_dimension: wgpu::TextureViewDimension::D2 };
@@ -228,20 +228,20 @@ impl PassPipeline {
 }
 
 /// The pass's two textures at a size, with the views the main pass binds (60, 61).
-pub(crate) struct Targets {
-    pub(crate) size: UVec2,
-    pub(crate) half_contact: bool,
-    pub(crate) visibility: bevy::render::render_resource::Texture,
-    pub(crate) visibility_view: bevy::render::render_resource::TextureView,
+pub struct Targets {
+    pub size: UVec2,
+    pub half_contact: bool,
+    pub visibility: bevy::render::render_resource::Texture,
+    pub visibility_view: bevy::render::render_resource::TextureView,
     /// Held with its view (the view alone is bound).
-    pub(crate) _distances: bevy::render::render_resource::Texture,
-    pub(crate) distances_view: bevy::render::render_resource::TextureView,
+    pub _distances: bevy::render::render_resource::Texture,
+    pub distances_view: bevy::render::render_resource::TextureView,
 }
 
 impl Targets {
     /// `storage`: the pass writes them (else the 1x1 stand-ins of the arms that trace nothing,
     /// written once: lit, no distance).
-    pub(crate) fn new(device: &bevy::render::renderer::RenderDevice, size: UVec2, storage: bool, half_contact: bool) -> Targets {
+    pub fn new(device: &bevy::render::renderer::RenderDevice, size: UVec2, storage: bool, half_contact: bool) -> Targets {
         let usage = if storage {
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT
         } else {

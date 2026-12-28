@@ -127,7 +127,7 @@ pub fn steps(key: &str) -> Option<Vec<String>> {
         // `parallax_contrast_slider`: the stored part is the contrast itself, #7403).
         "terrain-parallax-contrast" => Some((0..11).map(|i| format!("{}%", 10 * i)).collect()),
         // The screen-space reflections' reach, the perceptual roughness 0.30 to 0.90 in steps of
-        // 0.05, shown with two decimals (engine surface_buffer/reflect.rs `ReflectionReach`: the
+        // 0.05, shown with two decimals (nvf-render-rt surface_buffer/reflect.rs `ReflectionReach`: the
         // stored part is (reach - 0.30) / 0.60).
         "screen-space-reflections-reach" => Some((0..13).map(|i| format!("0.{:02}", 30 + 5 * i)).collect()),
         // The Custom difficulty's three: 50-300% in steps of 5 (nvf-play difficulty.rs).
@@ -481,8 +481,8 @@ mod tests {
         let reach = steps("screen-space-reflections-reach").unwrap();
         assert_eq!((reach.len(), reach[0].as_str(), reach[3].as_str(), reach[12].as_str()), (13, "0.30", "0.45", "0.90"));
         assert_eq!(reach[(0.5f64 * 12.0).round() as usize], "0.60");
-        let r = engine("surface_buffer/reflect.rs");
-        for c in ["pub(crate) const REACH_LEAST: f32 = 0.30;", "pub(crate) const REACH_MOST: f32 = 0.90;", "pub(crate) const REACH_STEP: f32 = 0.05;", "const STEPS: usize = 12;", "format!(\"{:.2}\", ReflectionReach::from_part(part).0)"] {
+        let r = include_str!("../../../engine/nvf-render-rt/src/surface_buffer/reflect.rs");
+        for c in ["pub const REACH_LEAST: f32 = 0.30;", "pub const REACH_MOST: f32 = 0.90;", "pub const REACH_STEP: f32 = 0.05;", "const STEPS: usize = 12;", "format!(\"{:.2}\", ReflectionReach::from_part(part).0)"] {
             assert!(r.contains(c), "surface_buffer/reflect.rs no longer has {c}");
         }
         assert_eq!(steps("pipboy-blue").unwrap().len(), 256);

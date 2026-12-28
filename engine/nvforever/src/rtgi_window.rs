@@ -32,7 +32,7 @@ mod driver;
 mod jobs;
 mod link;
 mod render;
-mod schedule;
+use nvf_render_rt::rtgi_window::schedule;
 
 const AID: &str = "NVF_PLAY_DEBUG_RTGI_WINDOW";
 const POINTS_AID: &str = "NVF_PLAY_DEBUG_RTGI_WINDOW_POINTS";

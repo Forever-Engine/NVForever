@@ -397,7 +397,7 @@ fn the_rt_bit_keeps_its_place_below_the_packed_fields() {
     assert!(skin.contains(MeshPipelineViewLayoutKey::NVF_SKIN_ALBEDO));
     assert!(!skin.contains(MeshPipelineViewLayoutKey::NVF_RT_EFFECTS));
     // Not the last flag since the surface buffer's bit 35 (#6151; pinned by nvf-shader-tests
-    // `slot_table` and nvforever surface_buffer.rs): below it, and so below the fields.
+    // `slot_table` and nvf-render-rt surface_buffer.rs): below it, and so below the fields.
     assert!(MeshPipelineKey::NVF_RT_EFFECTS.bits() < MeshPipelineKey::LAST_FLAG.bits());
     assert_eq!(MeshPipelineKey::NVF_RTGI_VOLUME.bits(), 1 << 30);
     assert_eq!(((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1) & MeshPipelineKey::ALL_RESERVED_BITS.bits(), 0, "flags below the fields");
@@ -611,7 +611,7 @@ mod hard {
 
     #[test]
     fn pass_and_half_contact_guard_non_finite_rays() {
-        let pass = include_str!("pass.wgsl");
+        let pass = include_str!("../../../nvf-render-rt/src/rt_shadows/pass.wgsl");
         assert!(pass.contains("if !(d > 1e-7) || first_person(d) {"));
         // One branch, as before #8340: the lamp block sits at the depth it was run at on the Radeon 780M
         // (pass.wgsl, the comment above LAMP_SLOTS_BEGIN), so its marker is 12 spaces in, under one `if`.
@@ -624,7 +624,7 @@ mod hard {
         assert!(!pass.contains("if raw_dist > 0.0"));
         assert!(pass.contains("n = select(vec3<f32>(0.0), normalize(n), ok);"));
         assert!(pass.contains("let ok = n2 > 1e-12 && n2 < 1e30;"));
-        let half = include_str!("half_contact.wgsl");
+        let half = include_str!("../../../nvf-render-rt/src/rt_shadows/half_contact.wgsl");
         assert!(half.contains("if !(dot(n, n) >= 1e-8 && dot(n, n) < 1e30 && abs(n.y) < 0.90) { return 0.0; }"));
         assert!(half.contains("if !(dir2 > 1e-12 && dir2 < 1e30 && reach > 0.15 && reach < 1e6 && all(abs(origin) < vec3<f32>(1e15)))"));
     }
@@ -642,7 +642,7 @@ mod hard {
         use super::super::choose::K;
         use super::super::pass::{SLOTS_BEGIN, SLOTS_END};
         use wgpu::naga;
-        let file = include_str!("pass.wgsl");
+        let file = include_str!("../../../nvf-render-rt/src/rt_shadows/pass.wgsl");
         assert!(file.contains(&format!("const K: u32 = {K}u;")), "pass.wgsl's K is choose::K");
         assert_eq!((file.matches(SLOTS_BEGIN).count(), file.matches(SLOTS_END).count()), (1, 1), "the lamp block's markers");
         assert_eq!(file.matches("rayQueryInitialize").count(), 1, "the block held once in the file");
