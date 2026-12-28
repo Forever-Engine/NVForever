@@ -2786,6 +2786,13 @@ target through every phase of the attack and fired only once turned to it
 - **Fire arc**: a gun fires only within 3° of straight ahead (`FIRE_FACING`, was 30°), or
   its weapon's Aim Arc when above 0. A scripted weapon use's shots have the same arc
   (`use_weapon::shot_facing`, issue #2725); its blows keep 30° (`USE_FACING`).
+- **Side-stepping out of the draw** (#10252): the unarmed moves play until the draw ends, and
+  the unarmed step to the left turns the body 76° or 90° (above). Cook-Cook, stepping aside
+  as he drew, fired in the frame his draw ended: his facing 0.1° off the player, `mtleft.kf`
+  showing in full, his flash 80° and 84° off the shot; standing (`mtidle.kf`), 4° [observed
+  in NVForever: smoke `npc-muzzle-flash-flamer`, 2026-12-27]. So a person's gun waits until
+  that step has faded out for the weapon's own (`Locomotion::unarmed_side_step_shows`)
+  [design: observer check 10252-side-step-while-drawing].
 - **Measured**: the `npc combat facing` line at exit (how far off its target a gunman faced
   at each shot, and a person the AI runs in each frame it was locked on); `battle-ncr-fiends`
   and `combat-violet` check it. Before: a 2-minute NCR–Fiend battle had 84 frames over 10°
