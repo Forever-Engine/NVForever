@@ -455,6 +455,7 @@ impl ScriptState {
         // A save loaded later keeps the game's configuration (`Runtime::restore_save`).
         rt.game.cfg.answer_ok_boxes = self.no_messages;
         rt.game.cfg.fast_silent_voice = fast_silent;
+        rt.game.set_plugin_version_overrides(self.start.plugin_version_overrides.clone());
         rt.start = self.start.clone();
         rt
     }
@@ -1342,6 +1343,7 @@ impl Runtime {
         // calling `GetCursorPos` / `SetCursorPos` (`nvse_jip9::window`) see the current
         // window bounds immediately before the next frame's refresh [design].
         restored.other.jip9.window = self.game.other.jip9.window;
+        restored.set_plugin_version_overrides(self.game.plugin_version_overrides.clone());
         self.game = restored;
         self.pause_message_input = false;
         // Saves an earlier build left where the game's scripts would hold the player for

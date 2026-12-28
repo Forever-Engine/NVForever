@@ -564,20 +564,33 @@ fn native_mcm_json_requirements_resolve_supported_dlls_and_reject_unknown() {
     // Missing plugin must be rejected.
     assert!(!requirements_met(&g, None, &[McmJsonRequirement::Plugin("Absent.esp".into())]));
 
-    // Unversioned supported plugins (SUP, ClimateControl, AnhNVSE):
-    // presence-only requirements pass, while versioned requirements are rejected cleanly.
-    for dll in ["supnvse", "climatecontrol", "anhnvse"] {
+    // Presence-only and versioned requirements for observed built-in plugins pass at
+    // their exact observed version and reject higher minimums cleanly.
+    for (dll, ver, too_high) in [
+        ("Plugins+", "17600", "17601"),
+        ("JIP PP LN", "57.55", "57.56"),
+        ("Extensions for NVSE", "20", "21"),
+        ("CacheUI", "125", "126"),
+    ] {
         assert!(
             requirements_met(&g, None, &[McmJsonRequirement::Dll { file: dll.into(), min_version: None }]),
             "presence-only requirement for {dll} should pass",
         );
         assert!(
+            requirements_met(
+                &g,
+                None,
+                &[McmJsonRequirement::Dll { file: dll.into(), min_version: Some(ver.into()) }],
+            ),
+            "observed version {ver} for {dll} should pass",
+        );
+        assert!(
             !requirements_met(
                 &g,
                 None,
-                &[McmJsonRequirement::Dll { file: dll.into(), min_version: Some("1.0".into()) }],
+                &[McmJsonRequirement::Dll { file: dll.into(), min_version: Some(too_high.into()) }],
             ),
-            "versioned requirement for unversioned plugin {dll} must be rejected",
+            "version {too_high} above observed {ver} for {dll} must be rejected",
         );
     }
 }
@@ -597,9 +610,18 @@ fn native_mcm_json_registered_names_and_stems_share_bounds() {
         ("UI Organizer Plugin", r"NVSE\Plugins\UI_Organizer.dLl", "230", "231"),
         ("lStewieAl's Tweaks", "NVSE/Plugins/nvse_stewie_tweaks.dll", "960", "976"),
         ("JIP NVSE Plugin", "JIP_NVSE", "57.30", "57.301"),
-        ("Engine Optimizations", "nvse_engine_optimizations", "100", "101"),
+        ("Engine Optimizations", "EngineOptimizations", "100", "101"),
         ("JohnnyGuitarNVSE", "JohnnyGuitar", "528", "529"),
-        ("Improved Console", "ImprovedConsole", "3", "4"),
+        ("Improved Console", "improved_console", "3", "4"),
+        ("SUP NVSE Plugin", "supnvse.dll", "855", "856"),
+        ("AnhNVSE", "AnhNVSE.dll", "131", "132"),
+        ("ClimateControl", "ClimateControl.dll", "0", "1"),
+        ("MLF", "mlf.dll", "7", "8"),
+        ("ttw_nvse", "ttw_nvse.dll", "333", "334"),
+        ("Book Menu Restored", "BookMenuRestored.dll", "1", "2"),
+        ("Plugins+", "VanillaPluginsPlus.dll", "17600", "17601"),
+        ("Extensions for NVSE", "nvse_extender.dll", "20", "21"),
+        ("CacheUI", "CacheUI.dll", "125", "126"),
     ] {
         for name in [registered, alias, &registered.to_ascii_uppercase()] {
             assert!(accepts(name, floor), "{name} {floor}");
@@ -610,19 +632,76 @@ fn native_mcm_json_registered_names_and_stems_share_bounds() {
     assert!(accepts("uio", "230"));
     assert!(!accepts("uio", "231"));
     assert!(accepts("JIP LN NVSE", "v57.3"));
+    assert!(!accepts("JIP LN NVSE", "57.54"));
+    assert!(accepts("JIP PP LN", "57.54"));
+    assert!(accepts("JIP PP LN", "57.55"));
+    assert!(!accepts("JIP PP LN", "57.56"));
     for bad in ["", " ", "-1", "NaN", "inf", "vv1", "1e1", "1..0", "57.3x"] {
         assert!(!accepts("JIP NVSE Plugin", bad), "{bad:?}");
     }
-    for name in ["SUP NVSE Plugin", "Plugins+", "ClimateControl", "AnhNVSE", "MLF", "mlf.dll"] {
-        assert!(requirements_met(&g, None, &[McmJsonRequirement::Dll { file: name.into(), min_version: None }]));
-        assert!(!accepts(name, "230"));
-        assert!(!accepts(name, "0"));
-    }
-    // Script lookups still accept only registered names and retain their observed/legacy versions.
+    // Script lookups still accept only registered names and retain their observed versions.
     assert_eq!(fnv_script::vm::plugin_version("ui organizer plugin"), Some(230.0));
-    assert_eq!(fnv_script::vm::plugin_version("sup nvse plugin"), Some(9999.0));
+    assert_eq!(fnv_script::vm::plugin_version("sup nvse plugin"), Some(855.0));
+    assert_eq!(fnv_script::vm::plugin_version("anhnvse"), Some(131.0));
+    assert_eq!(fnv_script::vm::plugin_version("climatecontrol"), Some(0.0));
+    assert_eq!(fnv_script::vm::plugin_version("mlf"), Some(7.0));
+    assert_eq!(fnv_script::vm::plugin_version("ttw_nvse"), Some(333.0));
+    assert_eq!(fnv_script::vm::plugin_version("book menu restored"), Some(1.0));
+    assert_eq!(fnv_script::vm::plugin_version("jip pp ln"), Some(57.55));
+    assert_eq!(fnv_script::vm::plugin_version("extensions for nvse"), Some(20.0));
+    assert_eq!(fnv_script::vm::plugin_version("plugins+"), Some(17600.0));
+    assert_eq!(fnv_script::vm::plugin_version("cacheui"), Some(125.0));
     assert_eq!(fnv_script::vm::plugin_version("uio"), None);
     assert_eq!(fnv_script::vm::plugin_version("jip_nvse.dll"), None);
+}
+
+#[test]
+fn plugin_version_overrides_ini_and_runtime_override_builtins_and_hide_plugins() {
+    let f = fixture();
+    // Includes UTF-8 BOM, inline comments on section headers, malformed header,
+    // duplicate key, and repeated [PluginVersions] section.
+    let ini = "\u{FEFF}[PluginVersions] ; first block
+; override JIP PP LN to 57.3, hide SUP by registered name, add a custom plugin
+JIP PP LN = 57.3 ; inline comment
+SUP NVSE Plugin = -1
+ClimateControl = -1
+CustomModPlugin = 10
+BadValue = nope
+[Other] ; commented section header must exit PluginVersions
+JIP PP LN = 1.0
+LeakedKey = 99
+[Unclosed
+StillIgnored = 88
+[PluginVersions]
+CustomModPlugin = 42.5
+";
+    let overrides = fnv_game::game::parse_plugin_version_overrides(ini);
+    assert_eq!(overrides.get("jip pp ln"), Some(&57.3));
+    assert_eq!(overrides.get("sup nvse plugin"), Some(&-1.0));
+    assert_eq!(overrides.get("climatecontrol"), Some(&-1.0));
+    assert_eq!(overrides.get("custommodplugin"), Some(&42.5));
+    assert!(!overrides.contains_key("badvalue"));
+    assert!(!overrides.contains_key("leakedkey"));
+    assert!(!overrides.contains_key("stillignored"));
+
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    g.set_plugin_version_overrides(overrides);
+    let eval = |g: &mut fnv_game::game::Game, body: &str| {
+        let src = format!("Begin Function {{ }}\n{body}\nEnd\n");
+        g.run_query(&src, Default::default()).unwrap()
+    };
+    assert_eq!(eval(&mut g, "SetFunctionValue (GetPluginVersion \"JIP PP LN\")"), fnv_script::vm::XVal::Num(57.3));
+    assert_eq!(eval(&mut g, "SetFunctionValue (IsPluginInstalled \"JIP PP LN\")"), fnv_script::vm::XVal::Num(1.0));
+    assert_eq!(eval(&mut g, "SetFunctionValue (IsPluginInstalled \"ClimateControl\")"), fnv_script::vm::XVal::Num(0.0));
+    assert_eq!(eval(&mut g, "SetFunctionValue (GetPluginVersion \"ClimateControl\")"), fnv_script::vm::XVal::Num(-1.0));
+    assert_eq!(eval(&mut g, "SetFunctionValue (IsPluginInstalled \"CustomModPlugin\")"), fnv_script::vm::XVal::Num(1.0));
+    assert_eq!(eval(&mut g, "SetFunctionValue (GetPluginVersion \"CustomModPlugin\")"), fnv_script::vm::XVal::Num(42.5));
+    // MCM JSON requirements respect the same generic overrides, including DLL aliases.
+    assert!(requirements_met(&g, None, &[McmJsonRequirement::Dll { file: "JIP PP LN".into(), min_version: Some("57.3".into()) }]));
+    assert!(!requirements_met(&g, None, &[McmJsonRequirement::Dll { file: "JIP PP LN".into(), min_version: Some("57.54".into()) }]));
+    assert!(!requirements_met(&g, None, &[McmJsonRequirement::Dll { file: "ClimateControl".into(), min_version: None }]));
+    assert!(!requirements_met(&g, None, &[McmJsonRequirement::Dll { file: "NVSE\\Plugins\\supnvse.dll".into(), min_version: None }]));
+    assert!(requirements_met(&g, None, &[McmJsonRequirement::Dll { file: "CustomModPlugin".into(), min_version: Some("42".into()) }]));
 }
 
 #[test]
@@ -638,6 +717,15 @@ fn native_mcm_json_conditional_plugins_follow_game_state() {
         assert!(!requirements_met(&g, None, &yui));
         g.set_yui_config(Some(fnv_game::yui_ini::YuiConfig::parse(b"")));
         assert!(requirements_met(&g, None, &yui));
+        let pn = [McmJsonRequirement::Dll { file: "NVSE/Plugins/pn_nvse.dll".into(), min_version: Some("2".into()) }];
+        assert!(!requirements_met(&g, None, &pn));
+        assert!(g.mod_files.write_bytes("NVSE/Plugins/pn_nvse.dll", b""));
+        assert!(requirements_met(&g, None, &pn));
+        assert!(!requirements_met(
+            &g,
+            None,
+            &[McmJsonRequirement::Dll { file: "pn_nvse".into(), min_version: Some("3".into()) }],
+        ));
     }
 }
 
@@ -658,7 +746,10 @@ fn native_mcm_json_parsed_requirements_fail_closed() {
     assert!(accepts(serde_json::json!({"type":"dll","name":"UI Organizer Plugin"})));
     assert!(accepts(serde_json::json!({"type":"dll","name":"UI Organizer Plugin","version":230})));
     assert!(!accepts(serde_json::json!({"type":"dll","name":"UI Organizer Plugin","version":231})));
-    assert!(!accepts(serde_json::json!({"type":"dll","name":"SUP NVSE Plugin","version":1})));
+    assert!(accepts(serde_json::json!({"type":"dll","name":"SUP NVSE Plugin","version":855})));
+    assert!(!accepts(serde_json::json!({"type":"dll","name":"SUP NVSE Plugin","version":856})));
+    assert!(accepts(serde_json::json!({"type":"dll","name":"Plugins+","version":17600})));
+    assert!(!accepts(serde_json::json!({"type":"dll","name":"Plugins+","version":17601})));
     assert!(!accepts(serde_json::json!({"type":"dll","name":"Unknown Plugin"})));
     for bad in serde_json::json!([null, false, {}, [], "", "  ", -1, 185]).as_array().unwrap() {
         assert!(!accepts(serde_json::json!({"type":"dll","name":"ShowOffNVSE Plugin","version":bad})));
