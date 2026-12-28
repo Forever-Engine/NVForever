@@ -8070,7 +8070,7 @@ mod tests {
             let first = body.first.as_mut().unwrap();
             first.shown = Some(true);
             for rig in [first, &mut body.third] {
-                let holder = world.spawn((Visibility::Inherited, crate::particles::ModelEmitter::held("own\\torch.nif".into()))).id();
+                let holder = world.spawn((Visibility::Inherited, crate::particles::ModelEmitter::held("own\\torch.nif"))).id();
                 (rig.weapon_node, rig.weapon_parent) = (Some(2), Some(1));
                 (rig.weapon_model, rig.weapon_emitter) = (Some(holder), Some((holder, vec!["OwnSparks".into()])));
                 (rig.muzzle, rig.sighting) = (Some(vec![(None, Transform::from_xyz(30.0, 0.0, 2.0))]), Some(vec![(None, Transform::from_xyz(5.0, 0.0, 4.0))]));
