@@ -510,7 +510,11 @@ the most any one body needs to be 20 over what stands there (`fallen_parts`, `ri
   of it under the ground at …`), at most three times a corpse. The corpse is not built again,
   no lift of it is counted and its time limit runs on: a part that still falls after that is
   left alone, and the limit holds it with the rest. Not while the player holds the corpse.
-- A severed part under the ground of a corpse at rest stays there.
+- A severed part under the ground of a corpse at rest stays there, also when the corpse is
+  put back at rest where its ground loaded again: lifted, it would start the whole corpse
+  awake. It comes up only when the corpse starts awake for its trunk's sake (lifted, or
+  nothing left under it; a severed part carries nothing). After a load the cuts are not known
+  yet and the corpse is measured as one part (#10272).
 - A corpse at rest is measured once, in the pose it came to rest in or was put back in, when the
   cells all its bodies lie in are loaded; and again when something moves it.
 - What stands on the terrain is the ground for every body, also one over the terrain but
@@ -565,7 +569,8 @@ Tests: fnv-phys `a_severed_part_is_told_from_the_trunk`,
 `a_corpse_at_rest_over_a_cell_not_loaded_is_measured_when_it_is`,
 `a_corpse_put_back_where_it_lay_stuck_in_a_deck_comes_out_on_top`,
 `a_severed_head_that_keeps_falling_is_given_up_and_the_corpse_comes_to_rest`,
-`a_severed_head_is_not_raised_while_the_corpse_is_held_or_at_rest`.
+`a_severed_head_is_not_raised_while_the_corpse_is_held_or_at_rest`,
+`a_corpse_put_back_at_rest_is_not_woken_by_its_severed_head_under_the_ground`.
 
 **Without its ragdoll** (#2347). A corpse whose ragdoll will not be built (bad data that
 breaks the build or makes no body) or that falls through the terrain a fourth time is never
