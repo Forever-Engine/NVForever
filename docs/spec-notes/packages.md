@@ -407,6 +407,11 @@ location, in cell (radius ignored), near reference; the radius is editable.
     is a chain of one-point patrols to `XMarkerHeading` references 0x0A03A557-0x0A03A55A
     [observed: `fnvtool world refs`]; she gave each stop's talk with her back to the
     visitor. At a point it walks on from without waiting it does not stop to turn.
+    Whoever says a line to someone meanwhile, or is turned by a script's Look, turns to
+    that one first; the marker's heading (an idle marker's too) waits, and after a line it
+    is taken again while the actor still stands there (`Ai::face_listeners`, #10468)
+    [design]. After StopLook a heading already reached is not taken again: nothing turned
+    the body back in the original [observed: RingoRef, campaign `knockdown_look`].
     [design, #2526: `fnv_ai::goal::location_reference`, `carry::marker_heading`]
     Near reference, near linked reference, near object ID and near object type share
     the destination-reference resolver. `Goal::Near` retains the selected reference

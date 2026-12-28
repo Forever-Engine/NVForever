@@ -2284,3 +2284,88 @@ fn a_dialogue_trigger_box_greets_when_player_capsule_grazes_outer_edge() {
     assert_eq!(near.talks(), 1, "near target grazing outer edge must greet immediately: {:?}", near.events());
     assert_eq!(near.game.dialogue.as_ref().map(|c| c.actor), Some(FormId(R_HOLD)));
 }
+
+/// Who says a line to someone while it stands at an xMarkerHeading turns to that one, and
+/// takes the marker's heading again afterwards (#10468: the two turns undid each other, so
+/// the speaker kept its back turned). `settled`: whether it had reached the heading before
+/// the line, or was still turning to it.
+fn speaks_at_a_heading_marker(settled: bool) {
+    use fnv_nav::follow::heading_delta;
+    let mut f = fixture();
+    let marker = f.refs.refs.get_mut(&FormId(MARK_WAIT)).unwrap();
+    marker.base = FormId(0x34);
+    marker.rot[2] = MARKED;
+    let at = marker.pos;
+    const MARKED: f32 = 2.0;
+    f.data.package_defs.get_mut(&FormId(P_STAND)).unwrap().location.as_mut().unwrap().kind = fnv_game::package::LocationKind::NearReference(Some(FormId(MARK_WAIT)));
+    // The player stands behind it, seen from the marker's heading.
+    let ahead = fnv_nav::follow::dir_of(MARKED);
+    let player = [at[0] - 150.0 * ahead[0], at[1] - 150.0 * ahead[1], at[2]];
+    let mut s = sim(&f, R_STAND, player);
+    let actor = FormId(R_STAND);
+    let heading = |s: &Sim| s.agent(R_STAND).walker.heading;
+    for _ in 0..240 {
+        s.run_social(0.25);
+        if s.agent(R_STAND).face_to == Some(MARKED) {
+            break;
+        }
+    }
+    assert_eq!(s.agent(R_STAND).face_to, Some(MARKED), "it arrives and turns to the marker's heading");
+    if settled {
+        s.run_social(5.0);
+        assert!(heading_delta(heading(&s), MARKED).abs() < 1e-3);
+        assert_eq!(s.agent(R_STAND).face_to, None);
+    }
+    let feet = s.agent(R_STAND).walker.feet;
+    let want = fnv_nav::follow::heading_of([player[0] - feet[0], player[1] - feet[1]]);
+    assert!(heading_delta(want, MARKED).abs() > 2.0, "the player is behind it");
+
+    let mut nearest = f32::MAX;
+    s.game.say(actor, Some(FormId(PLAYER)), FormId(T_SAY), true).expect("a line");
+    for _ in 0..200 {
+        if !s.game.is_talking(actor) {
+            break;
+        }
+        s.run_social(0.25);
+        nearest = nearest.min(heading_delta(heading(&s), want).abs());
+    }
+    assert!(!s.game.is_talking(actor));
+    assert!(nearest < 0.05, "it turns to whom it speaks to: {nearest} off");
+    s.run_social(5.0);
+    assert!(heading_delta(heading(&s), MARKED).abs() < 1e-3, "and back to the marker's heading: {}", heading(&s));
+    assert_eq!(s.agent(R_STAND).walker.feet, feet);
+}
+
+#[test]
+fn a_speaker_at_a_heading_marker_turns_to_its_listener_and_back() {
+    speaks_at_a_heading_marker(true);
+}
+
+#[test]
+fn a_line_said_while_turning_to_the_markers_heading_turns_the_speaker_first() {
+    speaks_at_a_heading_marker(false);
+}
+
+/// A script's Look that turns the body wins over the heading of the marker the actor
+/// stands at, for as long as it lasts (#10468).
+#[test]
+fn a_look_at_a_heading_marker_keeps_the_body_on_its_target() {
+    use fnv_game::functions::senses::Look;
+    use fnv_nav::follow::heading_delta;
+    let f = fixture();
+    let mut s = sim(&f, R_STAND, [CORNER[0] + 300.0, CORNER[1], 0.0]);
+    s.run_social(1.0);
+    let feet = s.agent(R_STAND).walker.feet;
+    let want = fnv_nav::follow::heading_of([CORNER[0] + 300.0 - feet[0], CORNER[1] - feet[1]]);
+    s.game.senses.looks.insert(FormId(R_STAND), Look { target: FormId(PLAYER), rotate_body: true });
+    s.ai.agents.get_mut(&FormId(R_STAND)).unwrap().face_to = Some(want + 2.5);
+    // Frame by frame, as in the game: the two turns are of like size there.
+    let frame = 1.0 / 60.0;
+    for _ in 0..300 {
+        s.ai.update(&mut s.game, &s.nav, frame);
+        s.ai.social(&mut s.game, &s.nav, frame);
+    }
+    s.ai.update(&mut s.game, &s.nav, frame);
+    let heading = s.agent(R_STAND).walker.heading;
+    assert!(heading_delta(heading, want).abs() < 0.03, "{heading} against {want}");
+}
