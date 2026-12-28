@@ -4912,6 +4912,19 @@ fn ease_back(player: &mut Player, goal: &mut [f32; 2], back: &mut [crate::ease::
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+/// Queue an AnimGroupOverride refresh for the player only when there are animation
+/// override folders to re-evaluate (#10006 review): a forced refresh skips the "no
+/// overrides" early return in `apply_anim_overrides`, so queueing one per shot with no
+/// folders installed would clear both rigs' clips and write two log lines per shot.
+fn queue_player_anim_refresh_if_overridden(rt: &mut crate::script::Runtime) {
+    let has_folders = !rt.game.anim_paths.actor.is_empty()
+        || !rt.game.anim_paths.weapon.is_empty()
+        || !rt.game.anim_folders.active.is_empty();
+    if has_folders {
+        rt.game.other.unlisted.queue_anim_refresh(FormId::PLAYER_REF);
+    }
+}
+
 pub(crate) fn fire(
     time: Res<Time>,
     mut c: ResMut<Combat>,
@@ -5278,7 +5291,7 @@ pub(crate) fn fire(
                 // pick rather than up to 15 frames later (#10006). The refresh is
                 // consumed by apply_anim_overrides.
                 if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-                    rt.game.other.unlisted.queue_anim_refresh(FormId::PLAYER_REF);
+                    queue_player_anim_refresh_if_overridden(rt);
                 }
                 if rounds > 0 && !god {
                     if let Some(a) = c.ammo {
@@ -5633,7 +5646,7 @@ pub(crate) fn fire(
                 // the loaded ammo re-evaluate immediately rather than up to 15 frames
                 // later (#10006). The refresh is consumed by apply_anim_overrides.
                 if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-                    rt.game.other.unlisted.queue_anim_refresh(FormId::PLAYER_REF);
+                    queue_player_anim_refresh_if_overridden(rt);
                 }
                 info!("combat: reloaded {taken}, magazine {}", cycle.magazine);
             }
