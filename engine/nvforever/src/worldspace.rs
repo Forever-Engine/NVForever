@@ -153,7 +153,7 @@ pub fn switch(
     sky_entities: Query<Entity, SkyEntity>,
     game: Res<GameData>,
     args: Res<Args>,
-    mut start_sky: Option<ResMut<crate::pilot::batch::StartSky>>,
+    mut start_sky: Option<ResMut<crate::pilot_bridge::StartSky>>,
 ) {
     let drawn = world.world;
     let Some(to) = msgs.read().last().and_then(|t| t.world).filter(|&w| w != drawn) else { return };

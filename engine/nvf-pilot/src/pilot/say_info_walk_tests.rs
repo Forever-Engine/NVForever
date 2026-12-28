@@ -79,16 +79,16 @@ fn line_fixture() -> fnv_esm::Plugin {
     fnv_esm::Plugin::parse(&bytes, "SayInfoTest.esm".into()).unwrap()
 }
 
-fn with_speaker(closed: bool, test: impl for<'a, 'w> FnOnce(&mut Pilot, &mut Hands<'a, 'w>, &'a crate::nav::NavState)) {
+fn with_speaker(closed: bool, test: impl for<'a, 'w> FnOnce(&mut Pilot, &mut Hands<'a, 'w>, &'a crate::seams::NavView)) {
     with_speaker_on_mesh(closed, None, test);
 }
 
-fn with_speaker_on_mesh(closed: bool, mesh: Option<NavMeshRecord>, test: impl for<'a, 'w> FnOnce(&mut Pilot, &mut Hands<'a, 'w>, &'a crate::nav::NavState)) {
+fn with_speaker_on_mesh(closed: bool, mesh: Option<NavMeshRecord>, test: impl for<'a, 'w> FnOnce(&mut Pilot, &mut Hands<'a, 'w>, &'a crate::seams::NavView)) {
     let mut script = nvf_play::script::fixtures::over_plugins(&[line_fixture()]);
     let game = &mut script.rt.as_mut().unwrap().game;
     game.world.get(FormId::PLAYER_REF).unwrap().cell = Some(CELL);
     game.player_entered(Some(CELL));
-    let mut world = crate::outfits::tests::empty_world_data();
+    let mut world = crate::seams::test_fixtures::empty_world_data();
     let mut index = fnv_world::WorldIndex::default();
     index.cells.insert(CELL.0, fnv_world::index::Cell { form_id: CELL.0, data_flags: 1, ..Default::default() });
     world.index = Box::leak(Box::new(index));
@@ -98,9 +98,9 @@ fn with_speaker_on_mesh(closed: bool, mesh: Option<NavMeshRecord>, test: impl fo
         triangles: vec![Triangle { v: [0, 1, 2], edges: [-1; 3], flags: 0, cover: 0 }],
         ..Default::default()
     });
-    let mut nav = crate::nav::NavState::without_graph();
+    let mut nav = crate::seams::NavView::without_graph();
     nav.graph = std::sync::Arc::new(fnv_nav::NavGraph::assemble(&[(&mesh, Some(CELL.0), Some(SPACE))]));
-    let mut closed_nav = crate::nav::NavState::without_graph();
+    let mut closed_nav = crate::seams::NavView::without_graph();
     let island = NavMeshRecord {
         form_id: 0x80A,
         vertices: vec![[-20.0, -20.0, 0.0], [20.0, -20.0, 0.0], [0.0, 40.0, 0.0]],

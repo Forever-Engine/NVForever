@@ -261,6 +261,10 @@ dir = "engine/nvf-base"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "save-load", "pipboy-menu-pause"]
 
 [[crate]]
+dir = "engine/nvf-pilot"
+baseline = ["pilot-goodsprings-fight"]
+
+[[crate]]
 dir = "engine/nvf-play"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load", "pause-mods-page"]
 

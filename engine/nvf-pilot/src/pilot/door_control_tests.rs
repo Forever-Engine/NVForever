@@ -195,8 +195,8 @@ fn with_panel(pod: [f32; 3], feet: [f32; 3], mesh: Option<fnv_nav::record::NavMe
     });
 }
 
-fn indexed_world() -> crate::world::WorldData {
-    let mut world = crate::outfits::tests::empty_world_data();
+fn indexed_world() -> crate::seams::PilotWorld {
+    let mut world = crate::seams::test_fixtures::empty_world_data();
     let mut index = fnv_world::WorldIndex::default();
     for form_id in [PERSISTENT, ADJACENT] {
         index.cells.insert(form_id, fnv_world::index::Cell { form_id, world: Some(WORLD), ..Default::default() });
@@ -226,7 +226,7 @@ fn with_control(mut script: ScriptState, feet: [f32; 3], mesh: Option<fnv_nav::r
         triangles: vec![fnv_nav::record::Triangle { v: [0, 1, 2], edges: [-1; 3], flags: 0, cover: 0 }],
         ..Default::default()
     });
-    let mut nav = crate::nav::NavState::without_graph();
+    let mut nav = crate::seams::NavView::without_graph();
     nav.graph = std::sync::Arc::new(fnv_nav::NavGraph::assemble(&[(&mesh, Some(ADJACENT), Some(space))]));
 
     let mut app = App::new();

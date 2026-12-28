@@ -193,7 +193,7 @@ fn verify_caravan_retry(named: bool, nested: bool, through: Option<FormId>) {
             distance: 0.0, source: nvf_play::activate::pick::Source::Collision, crime: false, empty: false, through: None,
         })),
         nav: None,
-        world: &crate::outfits::tests::empty_world_data(),
+        world: &crate::seams::test_fixtures::empty_world_data(),
         doors: &nvf_play::doors::Doors::default(),
         in_menu: false,
         wait_menu: &nvf_play::wait::WaitMenu::default(),
