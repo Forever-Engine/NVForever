@@ -1682,7 +1682,8 @@ fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_p
 
 #[test]
 fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache() {
-    // Build a synthetic plugin with a QUST/SCPT (for numVar + auxVar) and a GLOB (for global).
+    // Build a synthetic plugin with a QUST/SCPT (with a previously-absent numVar + auxVar)
+    // and an un-overridden GLOB (42.0 inherited from plugin, absent from runtime globals map).
     const RB_GLOB: u32 = 0x0100_0B00;
     let bytes = script(&[(0, None, st(0x7FFF, &le16(0)))]);
     let mut subs = unit(1, &bytes, &[(1, "iToggle", 1)], &[]);
@@ -1737,29 +1738,44 @@ fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache()
     g.ui_tree.load_menu(&src, "menus\\options\\start_menu.xml").unwrap();
     McmDriver::open(&mut g);
 
-    // Seed initial states across every mutable binding destination:
-    // - Quest numVar iToggle (var idx 1) = 3.0
-    // - Global RbGlobal = 42.0
-    // - uiTrait StartMenu/MCM/_Value = 17.0
-    // - AuxVar *_RB_Aux[0] on RbQuest (QUEST) = 21.0
-    // - Writable existing INI Ok.ini with Main:Ch0=11
-    // - Channel 1 targets BadDir.ini (existing directory -> passes preflight, fails real I/O!)
+    // Deliberately leave `RbGlobal` un-overridden in `World::globals` and `RbQuest.iToggle`
+    // un-materialized in `Game::instances` so we can verify exact save-snapshot equivalence
+    // (no phantom overrides or newly materialized script instances/vars after failed saves).
     let qkey = InstKey::Quest { quest: FormId(QUEST) };
-    g.store(qkey, Some(FormId(SCRIPT)), 1, fnv_script::vm::Value::Num(3.0), "test", false);
     g.ui_tree.set("StartMenu/MCM/_Value", fnv_ui::Value::Num(17.0));
     g.ui_tree.update_values();
     g.ext.jip.aux.entry(QUEST).or_default().insert("*_rb_aux".into(), vec![fnv_script::vm::XVal::Num(21.0)]);
+
+    let before_snap = g.snapshot();
+    assert!(
+        !before_snap.sim.globals.contains_key(&FormId(RB_GLOB)),
+        "RbGlobal must start inherited without a runtime override"
+    );
+    assert!(
+        !before_snap.instances.iter().any(|(k, _)| *k == qkey),
+        "RbQuest script instance must start absent before any edit"
+    );
+    let before_snap_json = serde_json::to_string(&before_snap).unwrap();
 
     let tmp = std::env::temp_dir().join(format!("nvf-mcm-rollback-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let ok_ini = tmp.join("Ok.ini");
     let bad_dir_ini = tmp.join("BadDir.ini");
+    let ro_ini = tmp.join("ReadOnly.ini");
+    let unreached_ini = tmp.join("Unreached.ini");
     std::fs::create_dir_all(&bad_dir_ini).unwrap();
     let orig_bytes = b"; keep verbatim\n[Main]\nCh0=11\n";
+    let unreached_bytes = b"; must stay untouched\n[Color]\nB=9\n";
     std::fs::write(&ok_ini, orig_bytes).unwrap();
+    std::fs::write(&unreached_ini, unreached_bytes).unwrap();
+    std::fs::write(&ro_ini, b"[Color]\nG=22\n").unwrap();
+    let mut ro_perms = std::fs::metadata(&ro_ini).unwrap().permissions();
+    ro_perms.set_readonly(true);
+    std::fs::set_permissions(&ro_ini, ro_perms).unwrap();
 
     let mut cache = IniCache::default();
     assert_eq!(cache.read_f64(&ok_ini, "Main:Ch0"), Some(11.0));
+    let loads_before = cache.load_count();
 
     let json = r#"{
         "modName": "RollbackMod",
@@ -1770,7 +1786,7 @@ fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache()
                 "listTitle": "Main",
                 "options": {
                     "1": {
-                        "title": "Mid-Commit Fail Multi",
+                        "title": "Read-Stage Fail Multi",
                         "type": 8,
                         "scales": [
                             { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
@@ -1793,7 +1809,7 @@ fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache()
                         ]
                     },
                     "2": {
-                        "title": "New File Rollback RGB",
+                        "title": "Mid-Flush Write Fail RGB",
                         "type": 9,
                         "vars": [
                             {
@@ -1801,12 +1817,33 @@ fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache()
                                 "configINI": "Color:R"
                             },
                             {
-                                "iniPath": "BadDir.ini",
+                                "iniPath": "ReadOnly.ini",
                                 "configINI": "Color:G"
                             },
                             {
-                                "iniPath": "Ok.ini",
+                                "form": "RbQuest",
+                                "numVar": "iToggle",
+                                "global": "RbGlobal",
+                                "iniPath": "Unreached.ini",
                                 "configINI": "Color:B"
+                            }
+                        ]
+                    },
+                    "3": {
+                        "title": "Mid-Flush Existing INI Rollback Multi",
+                        "type": 8,
+                        "scales": [
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 }
+                        ],
+                        "vars": [
+                            {
+                                "iniPath": "Ok.ini",
+                                "configINI": "Main:Ch0"
+                            },
+                            {
+                                "iniPath": "ReadOnly.ini",
+                                "configINI": "Color:G"
                             }
                         ]
                     }
@@ -1815,49 +1852,75 @@ fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache()
         }
     }"#;
     let parsed = parse_mcm_json(json, &BTreeMap::new()).expect("valid rollback mod");
-    let opt = &parsed.submenus[0].options[0];
-    // Channel 0 mutates numVar, global, auxVar, uiTrait, Ok.ini, and cache; Channel 1 fails on BadDir.ini I/O.
+    let opts = &parsed.submenus[0].options;
+
+    // 1. Read-stage I/O failure (`BadDir.ini` is an existing directory):
+    //    fails before mutating any in-memory state, save snapshot, cache, or disk file.
     assert!(!fnv_game::mcm_json::write_option_channels_cached_with_fallback(
         &mut g,
         parsed.save_file.as_deref(),
-        opt,
+        &opts[0],
         [88.0, 99.0, 0.0],
         [true, true, false],
         Some(&tmp),
         None,
         &mut cache,
     ));
-
-    // Every single binding destination and cache must be restored verbatim!
-    assert_eq!(g.var(qkey, 1).num(), 3.0, "numVar must roll back to 3.0");
-    assert_eq!(g.world.global(FormId(RB_GLOB)).unwrap(), 42.0, "global must roll back to 42.0");
-    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(17.0), "uiTrait must roll back to 17.0");
+    assert_eq!(serde_json::to_string(&g.snapshot()).unwrap(), before_snap_json);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(17.0));
     assert_eq!(
         g.ext.jip.aux.get(&QUEST).and_then(|m| m.get("*_rb_aux")),
         Some(&vec![fnv_script::vm::XVal::Num(21.0)]),
-        "auxVar on RbQuest must roll back to [21.0]"
     );
-    assert_eq!(std::fs::read(&ok_ini).unwrap(), orig_bytes, "Ok.ini bytes must roll back verbatim");
-    assert_eq!(cache.read_f64(&ok_ini, "Main:Ch0"), Some(11.0), "IniCache must roll back to 11.0");
+    assert_eq!(std::fs::read(&ok_ini).unwrap(), orig_bytes);
+    assert_eq!(cache.read_f64(&ok_ini, "Main:Ch0"), Some(11.0));
+    assert_eq!(cache.load_count(), loads_before);
 
-    // 3-channel RGB: newly created nested INI file & parent dir on Channel 0 must be removed
-    // when Channel 1 fails I/O, and Channel 2 (Ok.ini) must remain untouched!
-    let new_dir = tmp.join("Nested");
-    let new_ini = new_dir.join("NewlyCreated.ini");
-    assert!(!new_ini.exists());
-    assert!(!fnv_game::mcm_json::write_option_channels_cached_with_fallback(
-        &mut g,
-        parsed.save_file.as_deref(),
-        &parsed.submenus[0].options[1],
-        [50.0, 60.0, 70.0],
-        [true, true, true],
-        Some(&tmp),
-        None,
-        &mut cache,
-    ));
-    assert!(!new_ini.exists(), "newly created INI file must be removed on mid-commit rollback");
-    assert!(!new_dir.exists(), "newly created empty INI parent dir must be removed on rollback");
-    assert_eq!(std::fs::read(&ok_ini).unwrap(), orig_bytes, "Ok.ini must remain untouched");
+    // 2. Actual mid-flush `fs::write` failure (`ReadOnly.ini` passes read staging, fails write):
+    //    Channel 0 writes `Ok.ini` (or creates `Nested/NewlyCreated.ini`), Channel 1 fails on
+    //    `ReadOnly.ini`, and Channel 2 (`Unreached.ini`) is never touched.
+    if std::fs::OpenOptions::new().write(true).open(&ro_ini).is_err() {
+        let new_dir = tmp.join("Nested");
+        let new_ini = new_dir.join("NewlyCreated.ini");
+        assert!(!new_ini.exists());
+        assert!(!fnv_game::mcm_json::write_option_channels_cached_with_fallback(
+            &mut g,
+            parsed.save_file.as_deref(),
+            &opts[1],
+            [50.0, 60.0, 70.0],
+            [true, true, true],
+            Some(&tmp),
+            None,
+            &mut cache,
+        ));
+        assert!(!new_ini.exists(), "newly created INI file must be removed on mid-flush rollback");
+        assert!(!new_dir.exists(), "newly created empty parent dir must be removed on rollback");
+        assert_eq!(std::fs::read(&unreached_ini).unwrap(), unreached_bytes);
+        assert_eq!(
+            serde_json::to_string(&g.snapshot()).unwrap(),
+            before_snap_json,
+            "failed mid-flush commit must not materialize global overrides or script instances"
+        );
 
+        // Existing `Ok.ini` written on Channel 0 must roll back verbatim when Channel 1 fails write.
+        assert!(!fnv_game::mcm_json::write_option_channels_cached_with_fallback(
+            &mut g,
+            parsed.save_file.as_deref(),
+            &opts[2],
+            [77.0, 88.0, 0.0],
+            [true, true, false],
+            Some(&tmp),
+            None,
+            &mut cache,
+        ));
+        assert_eq!(std::fs::read(&ok_ini).unwrap(), orig_bytes);
+        assert_eq!(cache.read_f64(&ok_ini, "Main:Ch0"), Some(11.0));
+        assert_eq!(serde_json::to_string(&g.snapshot()).unwrap(), before_snap_json);
+    }
+
+    let mut rw_perms = std::fs::metadata(&ro_ini).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    rw_perms.set_readonly(false);
+    let _ = std::fs::set_permissions(&ro_ini, rw_perms);
     let _ = std::fs::remove_dir_all(&tmp);
 }

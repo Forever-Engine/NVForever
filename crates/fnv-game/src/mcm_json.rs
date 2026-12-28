@@ -1146,16 +1146,32 @@ pub fn write_ini_f64(path: &Path, section_key: &str, value: f64, decimals: u8) -
     write_ini_f64_checked(path, section_key, value, decimals, game_root.as_deref())
 }
 
-/// Write or update a numeric INI setting, refusing writes inside `game_root` (in addition to
-/// any remembered game install or original user folder) via [`fnv_install::guard_write`] so
-/// `..` segments and Windows case differences are checked consistently [design].
-pub(crate) fn write_ini_f64_checked(
+fn guard_ini_path(
     path: &Path,
+    config_dir: Option<&Path>,
+    game_root: Option<&Path>,
+) -> std::io::Result<()> {
+    if let Some(root) = config_dir {
+        if confined_under_root(root, path).is_none() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("INI path {} escapes config root {}", path.display(), root.display()),
+            ));
+        }
+    }
+    let synthetic_game = game_root.map(|r| fnv_install::GameInstall {
+        root: r.to_path_buf(),
+        data: r.join("Data"),
+    });
+    fnv_install::guard_write(path, synthetic_game.as_ref()).map_err(std::io::Error::other)
+}
+
+fn patch_ini_bytes(
+    existing: &[u8],
     section_key: &str,
     value: f64,
     decimals: u8,
-    game_root: Option<&Path>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<u8>> {
     let Some((section, key)) = section_key.split_once(':') else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -1170,20 +1186,10 @@ pub(crate) fn write_ini_f64_checked(
             format!("empty configINI section or key in {section_key:?}"),
         ));
     }
-    let synthetic_game = game_root.map(|r| fnv_install::GameInstall {
-        root: r.to_path_buf(),
-        data: r.join("Data"),
-    });
-    fnv_install::guard_write(path, synthetic_game.as_ref()).map_err(std::io::Error::other)?;
     let formatted = if decimals == 0 && (value - value.round()).abs() < 1e-6 {
         format!("{}", value.round() as i64)
     } else {
         format!("{:.*}", decimals as usize, value)
-    };
-    let existing = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(e),
     };
     let newline: &[u8] = if existing.windows(2).any(|w| w == b"\r\n") {
         b"\r\n"
@@ -1281,15 +1287,35 @@ pub(crate) fn write_ini_f64_checked(
         }
     }
 
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
     let total_len: usize = lines.iter().map(Vec::len).sum();
     let mut out = Vec::with_capacity(total_len);
     for line in lines {
         out.extend_from_slice(&line);
+    }
+    Ok(out)
+}
+
+/// Write or update a numeric INI setting, refusing writes inside `game_root` (in addition to
+/// any remembered game install or original user folder) via [`fnv_install::guard_write`] so
+/// `..` segments and Windows case differences are checked consistently [design].
+pub(crate) fn write_ini_f64_checked(
+    path: &Path,
+    section_key: &str,
+    value: f64,
+    decimals: u8,
+    game_root: Option<&Path>,
+) -> std::io::Result<()> {
+    guard_ini_path(path, None, game_root)?;
+    let existing = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    let out = patch_ini_bytes(&existing, section_key, value, decimals)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
     }
     std::fs::write(path, out)?;
     crate::mod_files::files_changed();
@@ -1560,9 +1586,9 @@ struct VarWriteCtx<'a> {
     require_exact_int: bool,
 }
 
-/// Preflight whether `var` has at least one deterministic writable destination capable of
-/// accepting `value` before any multi-channel mutation is applied [design].
-fn can_write_single_var(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWriteCtx<'_>) -> bool {
+/// Whether `var` has at least one deterministic in-memory destination (`auxVar`, `global`,
+/// `numVar`, or `uiTrait`) capable of accepting `value` infallibly [design].
+fn has_writable_memory_dest(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWriteCtx<'_>) -> bool {
     if let (Some(form_s), Some(_)) = (&var.form, &var.aux_var) {
         if resolve_form(g, form_s).is_some() && var.key <= MAX_VAR_KEY_INDEX {
             return true;
@@ -1586,6 +1612,15 @@ fn can_write_single_var(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWrit
             return true;
         }
     }
+    false
+}
+
+/// Preflight whether `var` has at least one deterministic writable destination capable of
+/// accepting `value` before any mutation is applied [design].
+fn can_write_single_var(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWriteCtx<'_>) -> bool {
+    if has_writable_memory_dest(g, var, value, ctx) {
+        return true;
+    }
     if let (Some(dir), Some(ini_key)) = (ctx.config_dir, &var.config_ini) {
         let valid_key = ini_key
             .split_once(':')
@@ -1593,11 +1628,7 @@ fn can_write_single_var(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWrit
         if valid_key {
             if let Some(path) = ini_target_path(dir, ctx.save_file, var) {
                 let game_root = crate::mod_files::data_dir().and_then(|d| d.parent().map(Path::to_path_buf));
-                let synthetic_game = game_root.as_deref().map(|r| fnv_install::GameInstall {
-                    root: r.to_path_buf(),
-                    data: r.join("Data"),
-                });
-                if fnv_install::guard_write(&path, synthetic_game.as_ref()).is_ok() {
+                if guard_ini_path(&path, Some(dir), game_root.as_deref()).is_ok() {
                     return true;
                 }
             }
@@ -1606,17 +1637,14 @@ fn can_write_single_var(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWrit
     false
 }
 
-/// Write `value` into every configured binding of `var`.
-/// Returns `true` ONLY when at least one binding destination accepted the write (an empty
-/// `McmJsonVar` with no destination returns `false`; intentionally binding-free callback
-/// actions are handled by callers via `opt.vars.is_empty()`) [design].
-fn write_single_var_cached(
+/// Apply all in-memory destinations (`auxVar`, `global`, `numVar`, `uiTrait`) of `var`.
+/// Returns how many in-memory destinations accepted the write.
+fn write_single_var_memory_only(
     g: &mut Game<'_>,
     var: &McmJsonVar,
     value: f64,
     ctx: VarWriteCtx<'_>,
-    cache: &mut IniCache,
-) -> bool {
+) -> usize {
     let mut succeeded = 0usize;
 
     if let Some(aux_name) = &var.aux_var {
@@ -1631,7 +1659,7 @@ fn write_single_var_cached(
                         "native MCM JSON skipped out-of-range AuxVar key {} (max {MAX_VAR_KEY_INDEX})",
                         var.key
                     );
-                    return false;
+                    return 0;
                 };
                 let key = aux_name.to_ascii_lowercase();
                 let elems = g.ext.jip.aux.entry(fid.0).or_default().entry(key).or_default();
@@ -1672,6 +1700,31 @@ fn write_single_var_cached(
             tracing::warn!("native MCM JSON uiTrait write skipped: missing trait {trait_path:?}");
         }
     }
+    succeeded
+}
+
+/// Write `value` into every configured binding of `var`.
+/// Returns `true` ONLY when at least one binding destination accepted the write (an empty
+/// `McmJsonVar` with no destination returns `false`; intentionally binding-free callback
+/// actions are handled by callers via `opt.vars.is_empty()`) [design].
+fn write_single_var_cached(
+    g: &mut Game<'_>,
+    var: &McmJsonVar,
+    value: f64,
+    ctx: VarWriteCtx<'_>,
+    cache: &mut IniCache,
+) -> bool {
+    if var.aux_var.is_some()
+        && var.form.as_deref().and_then(|f| resolve_form(g, f)).is_some()
+        && var.key > MAX_VAR_KEY_INDEX
+    {
+        tracing::warn!(
+            "native MCM JSON skipped out-of-range AuxVar key {} (max {MAX_VAR_KEY_INDEX})",
+            var.key
+        );
+        return false;
+    }
+    let mut succeeded = write_single_var_memory_only(g, var, value, ctx);
     if let Some(ini_key) = &var.config_ini {
         if let Some(dir) = ctx.config_dir {
             if let Some(path) = ini_target_path(dir, ctx.save_file, var) {
@@ -1719,19 +1772,25 @@ pub fn write_option_value_cached(
     true
 }
 
-/// Before growing an uninitialized or shorter shared AuxVar vector for a masked channel
-/// write, initialize any absent sibling slots belonging to `opt` from their current
-/// effective values (without normalizing them or writing untouched INI/global bindings).
-/// Existing AuxVar slots are preserved verbatim [design].
-fn seed_missing_shared_aux_siblings(
-    g: &mut Game<'_>,
+struct AuxSiblingSeedPlan {
+    fid: u32,
+    aux_key: String,
+    needed_len: usize,
+    sibling_slots: Vec<(usize, f64)>,
+}
+
+/// Compute absent shared AuxVar sibling slots to seed before growing a shared AuxVar vector
+/// for a masked channel write, without mutating `g` or `cache` [design].
+/// Existing AuxVar slots are preserved verbatim.
+fn plan_missing_shared_aux_siblings(
+    g: &Game<'_>,
     save_file: Option<&str>,
     opt: &McmJsonOption,
     mask: [bool; 3],
     config_dir: Option<&Path>,
     fallback_config_dir: Option<&Path>,
-    cache: &mut IniCache,
-) {
+    cache: &IniCache,
+) -> Vec<AuxSiblingSeedPlan> {
     let count = opt.channel_count().min(opt.vars.len());
     // Identify `(fid, aux_key)` groups touched by at least one masked channel.
     let mut touched_groups: Vec<(u32, String)> = Vec::new();
@@ -1748,6 +1807,11 @@ fn seed_missing_shared_aux_siblings(
             }
         }
     }
+    if touched_groups.is_empty() {
+        return Vec::new();
+    }
+    let mut scratch_cache = cache.clone();
+    let mut plans = Vec::new();
     for (fid, aux_key) in touched_groups {
         let mut sibling_slots: Vec<(usize, f64)> = Vec::new();
         let mut max_key = 0usize;
@@ -1774,21 +1838,32 @@ fn seed_missing_shared_aux_siblings(
                         false,
                         config_dir,
                         fallback_config_dir,
-                        cache,
+                        &mut scratch_cache,
                     );
                     sibling_slots.push((var.key, eff));
                 }
             }
         }
         if !sibling_slots.is_empty() {
-            let needed_len = max_key + 1;
-            let elems = g.ext.jip.aux.entry(fid).or_default().entry(aux_key).or_default();
-            if elems.len() < needed_len {
-                elems.resize(needed_len, XVal::Num(0.0));
-            }
-            for (slot_idx, eff_val) in sibling_slots {
-                elems[slot_idx] = XVal::Num(eff_val);
-            }
+            plans.push(AuxSiblingSeedPlan {
+                fid,
+                aux_key,
+                needed_len: max_key + 1,
+                sibling_slots,
+            });
+        }
+    }
+    plans
+}
+
+fn apply_shared_aux_sibling_plan(g: &mut Game<'_>, plans: Vec<AuxSiblingSeedPlan>) {
+    for plan in plans {
+        let elems = g.ext.jip.aux.entry(plan.fid).or_default().entry(plan.aux_key).or_default();
+        if elems.len() < plan.needed_len {
+            elems.resize(plan.needed_len, XVal::Num(0.0));
+        }
+        for (slot_idx, eff_val) in plan.sibling_slots {
+            elems[slot_idx] = XVal::Num(eff_val);
         }
     }
 }
@@ -1834,10 +1909,11 @@ pub fn write_option_channels_cached(
 /// read-only `Data/Config`) so seeding absent shared AuxVar sibling slots preserves installed
 /// fallback values instead of reverting them to JSON defaults [design].
 ///
-/// Preflights every requested channel before mutating any state, and snapshots/restores all
-/// mutable binding destinations (AuxVars, globals, script `numVar`s, UI traits, INI file
-/// bytes, and `IniCache`) if an unexpected mid-commit write failure occurs so failed saves
-/// never leave partial changes behind [design].
+/// Uses two-phase staging for multi-channel writes: fallible INI reads and disk flushes
+/// complete first (with transaction-owned, confinement- and `guard_write`-validated rollback
+/// and external-modification detection) before any in-memory state (`auxVar`, `global`,
+/// `numVar`, `uiTrait`, `IniCache`) is mutated, so failed saves never materialize persistent
+/// overrides or disturb unattempted files [design].
 #[allow(clippy::too_many_arguments)]
 pub fn write_option_channels_cached_with_fallback(
     g: &mut Game<'_>,
@@ -1860,44 +1936,29 @@ pub fn write_option_channels_cached_with_fallback(
             ];
             if opt.vars.len() == 3 {
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: false };
-                let mut touched_any = false;
-                for (i, var) in opt.vars.iter().enumerate() {
-                    if !mask[i] {
-                        continue;
-                    }
-                    touched_any = true;
-                    if !can_write_single_var(g, var, f64::from(rgb[i]), ctx) {
-                        return false;
-                    }
-                }
-                if !touched_any {
+                let channels: Vec<ChannelWrite<'_>> = opt
+                    .vars
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| mask[*i])
+                    .map(|(i, var)| ChannelWrite { var, value: f64::from(rgb[i]), ctx })
+                    .collect();
+                if channels.is_empty() {
                     return true;
                 }
-                let rollback = snapshot_option_state(g, save_file, opt, mask, config_dir, cache);
-                seed_missing_shared_aux_siblings(
+                if !commit_multichannel_writes(
                     g,
                     save_file,
                     opt,
                     mask,
+                    &channels,
                     config_dir,
                     fallback_config_dir,
                     cache,
-                );
-                for (i, var) in opt.vars.iter().enumerate() {
-                    if !mask[i] {
-                        continue;
-                    }
-                    let ok = write_single_var_cached(g, var, f64::from(rgb[i]), ctx, cache);
-                    all_ok &= ok;
-                    any_ok |= ok;
-                    if !ok {
-                        break;
-                    }
-                }
-                if !all_ok {
-                    restore_option_state(g, rollback, cache);
+                ) {
                     return false;
                 }
+                any_ok = true;
             } else if opt.vars.len() == 1 {
                 let packed = encode_mcm_rgb(rgb[0], rgb[1], rgb[2]);
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: true };
@@ -1911,52 +1972,35 @@ pub fn write_option_channels_cached_with_fallback(
         }
         McmOptionType::MultiScale => {
             let count = opt.channel_count();
-            let mut touched_any = false;
-            for (i, var) in opt.vars.iter().take(count).enumerate() {
-                if !mask[i] {
-                    continue;
-                }
-                touched_any = true;
-                let dec = opt.scale_for_channel(i).decimals;
-                let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
-                let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
-                if !can_write_single_var(g, var, normalized, ctx) {
-                    return false;
-                }
-            }
-            if !touched_any {
+            let channels: Vec<ChannelWrite<'_>> = opt
+                .vars
+                .iter()
+                .take(count)
+                .enumerate()
+                .filter(|(i, _)| mask[*i])
+                .map(|(i, var)| {
+                    let dec = opt.scale_for_channel(i).decimals;
+                    let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
+                    let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
+                    ChannelWrite { var, value: normalized, ctx }
+                })
+                .collect();
+            if channels.is_empty() {
                 return true;
             }
-            let rollback = snapshot_option_state(g, save_file, opt, mask, config_dir, cache);
-            if !opt.vars.is_empty() {
-                seed_missing_shared_aux_siblings(
-                    g,
-                    save_file,
-                    opt,
-                    mask,
-                    config_dir,
-                    fallback_config_dir,
-                    cache,
-                );
-            }
-            for (i, var) in opt.vars.iter().take(count).enumerate() {
-                if !mask[i] {
-                    continue;
-                }
-                let dec = opt.scale_for_channel(i).decimals;
-                let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
-                let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
-                let ok = write_single_var_cached(g, var, normalized, ctx, cache);
-                all_ok &= ok;
-                any_ok |= ok;
-                if !ok {
-                    break;
-                }
-            }
-            if !all_ok {
-                restore_option_state(g, rollback, cache);
+            if !commit_multichannel_writes(
+                g,
+                save_file,
+                opt,
+                mask,
+                &channels,
+                config_dir,
+                fallback_config_dir,
+                cache,
+            ) {
                 return false;
             }
+            any_ok = true;
         }
         _ => {
             return write_option_value_cached(g, save_file, opt, values[0], config_dir, cache);
@@ -1974,173 +2018,284 @@ pub fn write_option_channels_cached_with_fallback(
     true
 }
 
-type AuxSnapshot = Vec<(u32, String, Option<Vec<XVal>>)>;
-
-struct OptionWriteRollback {
-    aux: AuxSnapshot,
-    globals: Vec<(FormId, f32)>,
-    num_vars: Vec<(crate::game::InstKey, FormId, u16, ScriptValue)>,
-    ui_traits: Vec<(String, UiValue)>,
-    ini_files: Vec<(PathBuf, Option<Vec<u8>>)>,
-    missing_dirs: Vec<PathBuf>,
-    ini_cache: IniCache,
+struct ChannelWrite<'a> {
+    var: &'a McmJsonVar,
+    value: f64,
+    ctx: VarWriteCtx<'a>,
 }
 
-fn snapshot_option_state(
-    g: &Game<'_>,
+struct StagedIniFile {
+    path: PathBuf,
+    orig_bytes: Option<Vec<u8>>,
+    staged_bytes: Vec<u8>,
+    required_by_channel: bool,
+}
+
+struct WrittenIniRecord {
+    path: PathBuf,
+    orig_bytes: Option<Vec<u8>>,
+    written_bytes: Vec<u8>,
+}
+
+fn same_ini_path(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+struct StagedIniBatch<'a> {
+    config_dir: Option<&'a Path>,
+    game_root: Option<&'a Path>,
+    files: Vec<StagedIniFile>,
+    cache_updates: Vec<(PathBuf, String, f64)>,
+}
+
+impl<'a> StagedIniBatch<'a> {
+    fn new(config_dir: Option<&'a Path>, game_root: Option<&'a Path>) -> Self {
+        Self {
+            config_dir,
+            game_root,
+            files: Vec::new(),
+            cache_updates: Vec::new(),
+        }
+    }
+
+    fn stage_write(
+        &mut self,
+        path: &Path,
+        section_key: &str,
+        value: f64,
+        decimals: u8,
+        required: bool,
+    ) -> std::io::Result<()> {
+        guard_ini_path(path, self.config_dir, self.game_root)?;
+        if let Some(entry) = self.files.iter_mut().find(|f| same_ini_path(&f.path, path)) {
+            entry.staged_bytes = patch_ini_bytes(&entry.staged_bytes, section_key, value, decimals)?;
+            entry.required_by_channel |= required;
+            self.cache_updates.push((entry.path.clone(), section_key.to_string(), value));
+            return Ok(());
+        }
+        let orig_bytes = match std::fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let staged_bytes = patch_ini_bytes(orig_bytes.as_deref().unwrap_or(&[]), section_key, value, decimals)?;
+        self.files.push(StagedIniFile {
+            path: path.to_path_buf(),
+            orig_bytes,
+            staged_bytes,
+            required_by_channel: required,
+        });
+        self.cache_updates.push((path.to_path_buf(), section_key.to_string(), value));
+        Ok(())
+    }
+
+    fn commit(mut self) -> Result<Vec<(PathBuf, String, f64)>, ()> {
+        // Flush required files before optional mirror files so a required I/O failure aborts
+        // before touching optional destinations.
+        self.files.sort_by_key(|f| !f.required_by_channel);
+
+        let mut tx_written: Vec<WrittenIniRecord> = Vec::new();
+        let mut tx_created_dirs: Vec<PathBuf> = Vec::new();
+        let mut committed_paths: Vec<PathBuf> = Vec::new();
+
+        for file in self.files {
+            if let Err(e) = guard_ini_path(&file.path, self.config_dir, self.game_root) {
+                tracing::warn!("native MCM JSON refused writing {}: {e}", file.path.display());
+                if file.required_by_channel {
+                    rollback_ini_tx(self.config_dir, self.game_root, &tx_written, &tx_created_dirs);
+                    return Err(());
+                }
+                continue;
+            }
+            let mut missing_before: Vec<PathBuf> = Vec::new();
+            if let (Some(root), Some(parent)) = (self.config_dir, file.path.parent()) {
+                let mut cur = Some(parent);
+                while let Some(d) = cur {
+                    if d == root || !d.starts_with(root) || d.exists() {
+                        break;
+                    }
+                    missing_before.push(d.to_path_buf());
+                    cur = d.parent();
+                }
+            }
+            if let Some(parent) = file.path.parent() {
+                if !parent.as_os_str().is_empty() && !parent.exists() {
+                    let dir_res = std::fs::create_dir_all(parent);
+                    for d in &missing_before {
+                        if d.is_dir() && !tx_created_dirs.iter().any(|p| same_ini_path(p, d)) {
+                            tx_created_dirs.push(d.clone());
+                        }
+                    }
+                    if let Err(e) = dir_res {
+                        tracing::warn!("native MCM JSON failed creating directory {}: {e}", parent.display());
+                        if file.required_by_channel {
+                            rollback_ini_tx(self.config_dir, self.game_root, &tx_written, &tx_created_dirs);
+                            return Err(());
+                        }
+                        continue;
+                    }
+                }
+            }
+            match std::fs::write(&file.path, &file.staged_bytes) {
+                Ok(()) => {
+                    committed_paths.push(file.path.clone());
+                    tx_written.push(WrittenIniRecord {
+                        path: file.path,
+                        orig_bytes: file.orig_bytes,
+                        written_bytes: file.staged_bytes,
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!("native MCM JSON failed writing {}: {e}", file.path.display());
+                    if file.required_by_channel {
+                        rollback_ini_tx(self.config_dir, self.game_root, &tx_written, &tx_created_dirs);
+                        return Err(());
+                    }
+                }
+            }
+        }
+
+        if !tx_written.is_empty() {
+            crate::mod_files::files_changed();
+        }
+        let updates = self
+            .cache_updates
+            .into_iter()
+            .filter(|(p, _, _)| committed_paths.iter().any(|c| same_ini_path(c, p)))
+            .collect();
+        Ok(updates)
+    }
+}
+
+/// Roll back ONLY files and directories actually written or created by a failed INI transaction.
+/// Re-validates confinement and `guard_write` before every rollback mutation and refuses to
+/// overwrite or remove a file whose current bytes no longer match what this transaction wrote
+/// (preventing clobbering of concurrent external modifications) [design].
+fn rollback_ini_tx(
+    config_dir: Option<&Path>,
+    game_root: Option<&Path>,
+    written: &[WrittenIniRecord],
+    created_dirs: &[PathBuf],
+) {
+    let mut touched = false;
+    for rec in written.iter().rev() {
+        if let Err(e) = guard_ini_path(&rec.path, config_dir, game_root) {
+            tracing::warn!("native MCM JSON rollback refused touching {}: {e}", rec.path.display());
+            continue;
+        }
+        match std::fs::read(&rec.path) {
+            Ok(current) if current == rec.written_bytes => match &rec.orig_bytes {
+                Some(orig) => {
+                    if let Err(e) = std::fs::write(&rec.path, orig) {
+                        tracing::warn!("native MCM JSON rollback failed restoring {}: {e}", rec.path.display());
+                    } else {
+                        touched = true;
+                    }
+                }
+                None => {
+                    if let Err(e) = std::fs::remove_file(&rec.path) {
+                        tracing::warn!("native MCM JSON rollback failed removing {}: {e}", rec.path.display());
+                    } else {
+                        touched = true;
+                    }
+                }
+            },
+            Ok(_) => {
+                tracing::warn!(
+                    "native MCM JSON rollback skipped {}: file changed externally after write",
+                    rec.path.display()
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "native MCM JSON rollback skipped {}: unable to verify contents ({e})",
+                    rec.path.display()
+                );
+            }
+        }
+    }
+
+    let mut dirs = created_dirs.to_vec();
+    dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir in dirs {
+        if let Err(e) = guard_ini_path(&dir, config_dir, game_root) {
+            tracing::warn!("native MCM JSON rollback refused removing dir {}: {e}", dir.display());
+            continue;
+        }
+        if dir.is_dir() && std::fs::remove_dir(&dir).is_ok() {
+            touched = true;
+        }
+    }
+    if touched {
+        crate::mod_files::files_changed();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_multichannel_writes(
+    g: &mut Game<'_>,
     save_file: Option<&str>,
     opt: &McmJsonOption,
     mask: [bool; 3],
+    channels: &[ChannelWrite<'_>],
     config_dir: Option<&Path>,
-    cache: &IniCache,
-) -> OptionWriteRollback {
-    let mut aux = Vec::new();
-    let mut globals = Vec::new();
-    let mut num_vars = Vec::new();
-    let mut ui_traits = Vec::new();
-    let mut ini_files: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
-    let mut missing_dirs: Vec<PathBuf> = Vec::new();
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> bool {
+    let game_root = crate::mod_files::data_dir().and_then(|d| d.parent().map(Path::to_path_buf));
+    let mut staged = StagedIniBatch::new(config_dir, game_root.as_deref());
 
-    for (i, var) in opt.vars.iter().enumerate() {
-        // Snapshot AuxVars across all channels because `seed_missing_shared_aux_siblings`
-        // may initialize absent sibling slots even for untouched channels.
-        if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
-            if let Some(fid) = resolve_form(g, form_s) {
-                let key = aux_name.to_ascii_lowercase();
-                if !aux.iter().any(|(f, k, _): &(u32, String, _)| *f == fid.0 && k == &key) {
-                    let prev = g.ext.jip.aux.get(&fid.0).and_then(|m| m.get(&key)).cloned();
-                    aux.push((fid.0, key, prev));
-                }
-            }
-        }
-        if !mask.get(i).copied().unwrap_or(false) {
-            continue;
-        }
-        if let Some(glob_s) = &var.global {
-            if let Some(fid) = resolve_form(g, glob_s) {
-                if !globals.iter().any(|(f, _)| *f == fid) {
-                    if let Ok(val) = g.world.global(fid) {
-                        globals.push((fid, val));
-                    }
-                }
-            }
-        }
-        if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
-            if let Ok((inst_key, script_id, idx)) = resolve_numeric_var(g, form_s, num_var_name) {
-                if !num_vars
-                    .iter()
-                    .any(|(k, s, i, _)| *k == inst_key && *s == script_id && *i == idx)
-                {
-                    num_vars.push((inst_key, script_id, idx, g.var(inst_key, idx)));
-                }
-            }
-        }
-        if let Some(trait_path) = &var.ui_trait {
-            if !ui_traits.iter().any(|(p, _)| p == trait_path) {
-                if let Some(prev) = g.ui_tree.get(trait_path) {
-                    ui_traits.push((trait_path.clone(), prev.clone()));
-                }
-            }
-        }
-        if let (Some(dir), Some(_)) = (config_dir, &var.config_ini) {
-            if let Some(path) = ini_target_path(dir, save_file, var) {
-                if !ini_files.iter().any(|(p, _)| p == &path) {
-                    match std::fs::read(&path) {
-                        Ok(bytes) => ini_files.push((path, Some(bytes))),
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                            let mut cur = path.parent();
-                            while let Some(d) = cur {
-                                if d == dir || d.exists() {
-                                    break;
-                                }
-                                if !missing_dirs.iter().any(|p| p == d) {
-                                    missing_dirs.push(d.to_path_buf());
-                                }
-                                cur = d.parent();
-                            }
-                            ini_files.push((path, None));
+    // Phase 1a: preflight every channel and stage INI edits in memory (zero mutations).
+    for ch in channels {
+        let mem_ok = has_writable_memory_dest(g, ch.var, ch.value, ch.ctx);
+        let mut ini_ok = false;
+        if let Some(ini_key) = &ch.var.config_ini {
+            if let Some(dir) = ch.ctx.config_dir {
+                if let Some(path) = ini_target_path(dir, ch.ctx.save_file, ch.var) {
+                    match staged.stage_write(&path, ini_key, ch.value, ch.ctx.decimals, !mem_ok) {
+                        Ok(()) => ini_ok = true,
+                        Err(e) => {
+                            tracing::warn!("native MCM JSON failed staging {}: {e}", path.display());
                         }
-                        Err(_) => {}
                     }
                 }
+            } else {
+                tracing::warn!("native MCM JSON skipped configINI {ini_key:?}: no writable config_dir");
             }
+        }
+        if !mem_ok && !ini_ok {
+            return false;
         }
     }
 
-    OptionWriteRollback {
-        aux,
-        globals,
-        num_vars,
-        ui_traits,
-        ini_files,
-        missing_dirs,
-        ini_cache: cache.clone(),
-    }
-}
+    // Read-only sibling AuxVar seed plan (zero mutations to `g` or `cache`).
+    let aux_seeds = if !opt.vars.is_empty() {
+        plan_missing_shared_aux_siblings(g, save_file, opt, mask, config_dir, fallback_config_dir, cache)
+    } else {
+        Vec::new()
+    };
 
-fn restore_option_state(g: &mut Game<'_>, snap: OptionWriteRollback, cache: &mut IniCache) {
-    for (fid, key, prev) in snap.aux {
-        match prev {
-            Some(vals) => {
-                g.ext.jip.aux.entry(fid).or_default().insert(key, vals);
-            }
-            None => {
-                if let Some(m) = g.ext.jip.aux.get_mut(&fid) {
-                    m.remove(&key);
-                    if m.is_empty() {
-                        g.ext.jip.aux.remove(&fid);
-                    }
-                }
-            }
-        }
+    // Phase 1b: flush all staged INI files before mutating any in-memory game/UI/cache state.
+    let Ok(committed_cache_updates) = staged.commit() else {
+        return false;
+    };
+
+    // Phase 2: apply infallible in-memory mutations and cache updates.
+    apply_shared_aux_sibling_plan(g, aux_seeds);
+    for ch in channels {
+        write_single_var_memory_only(g, ch.var, ch.value, ch.ctx);
     }
-    for (fid, val) in snap.globals {
-        let _ = g.world.set_global(fid, val);
+    for (path, ini_key, value) in committed_cache_updates {
+        cache.record_write(&path, &ini_key, value);
     }
-    for (inst_key, script_id, idx, val) in snap.num_vars {
-        g.store_raw(inst_key, Some(script_id), idx, val);
-    }
-    let restored_traits = !snap.ui_traits.is_empty();
-    for (trait_path, prev) in snap.ui_traits {
-        g.ui_tree.set(&trait_path, prev);
-    }
-    if restored_traits {
-        g.ui_tree.update_values();
-    }
-    let mut touched_files = false;
-    for (path, prev_bytes) in snap.ini_files {
-        match prev_bytes {
-            Some(bytes) => {
-                if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
-                    if let Err(e) = std::fs::write(&path, bytes) {
-                        tracing::warn!("native MCM JSON rollback failed restoring {}: {e}", path.display());
-                    } else {
-                        touched_files = true;
-                    }
-                }
-            }
-            None => {
-                if path.is_file() {
-                    if let Err(e) = std::fs::remove_file(&path) {
-                        tracing::warn!("native MCM JSON rollback failed removing {}: {e}", path.display());
-                    } else {
-                        touched_files = true;
-                    }
-                }
-            }
-        }
-    }
-    let mut dirs = snap.missing_dirs;
-    dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
-    for dir in dirs {
-        if dir.is_dir() && std::fs::remove_dir(&dir).is_ok() {
-            touched_files = true;
-        }
-    }
-    if touched_files {
-        crate::mod_files::files_changed();
-    }
-    *cache = snap.ini_cache;
+    true
 }
 
 /// Reset all enabled editable options with explicit defaults in `submenu` back to their
@@ -2652,6 +2807,77 @@ mod tests {
                 "rejected winning override must fail closed before lower-priority copy or archive"
             );
         }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rollback_ini_tx_respects_guard_and_preserves_external_changes() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-tx-rb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("Config");
+        let protected_game = tmp.join("GameInstall");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(protected_game.join("Data")).unwrap();
+
+        // 1. Transaction-owned existing file whose bytes still match `written_bytes` rolls back.
+        let owned_existing = root.join("OwnedExisting.ini");
+        std::fs::write(&owned_existing, b"[Main]\nX=99\n").unwrap();
+        // 2. Transaction-owned newly created file inside a created subdir rolls back + prunes dir.
+        let created_dir = root.join("CreatedSub");
+        std::fs::create_dir_all(&created_dir).unwrap();
+        let owned_new = created_dir.join("OwnedNew.ini");
+        std::fs::write(&owned_new, b"[Main]\nY=50\n").unwrap();
+        // 3. Externally modified file must NOT be overwritten or removed by rollback!
+        let external_mod = root.join("ExternalChanged.ini");
+        std::fs::write(&external_mod, b"[Main]\nZ=external\n").unwrap();
+        // 4. File inside protected game install must be refused by guard_ini_path on rollback!
+        let guarded_file = protected_game.join("Data").join("Guarded.ini");
+        std::fs::write(&guarded_file, b"[Main]\nG=1\n").unwrap();
+
+        let written = vec![
+            WrittenIniRecord {
+                path: owned_existing.clone(),
+                orig_bytes: Some(b"[Main]\nX=11\n".to_vec()),
+                written_bytes: b"[Main]\nX=99\n".to_vec(),
+            },
+            WrittenIniRecord {
+                path: owned_new.clone(),
+                orig_bytes: None,
+                written_bytes: b"[Main]\nY=50\n".to_vec(),
+            },
+            WrittenIniRecord {
+                path: external_mod.clone(),
+                orig_bytes: None,
+                written_bytes: b"[Main]\nZ=tx_bytes\n".to_vec(),
+            },
+            WrittenIniRecord {
+                path: guarded_file.clone(),
+                orig_bytes: None,
+                written_bytes: b"[Main]\nG=1\n".to_vec(),
+            },
+        ];
+
+        rollback_ini_tx(
+            Some(&root),
+            Some(&protected_game),
+            &written,
+            std::slice::from_ref(&created_dir),
+        );
+
+        assert_eq!(std::fs::read(&owned_existing).unwrap(), b"[Main]\nX=11\n");
+        assert!(!owned_new.exists(), "owned newly created file must be removed");
+        assert!(!created_dir.exists(), "owned created empty dir must be removed");
+        assert_eq!(
+            std::fs::read(&external_mod).unwrap(),
+            b"[Main]\nZ=external\n",
+            "externally modified file must never be deleted or overwritten by rollback"
+        );
+        assert_eq!(
+            std::fs::read(&guarded_file).unwrap(),
+            b"[Main]\nG=1\n",
+            "rollback must obey confinement and guard_write"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
