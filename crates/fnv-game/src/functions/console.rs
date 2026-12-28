@@ -162,10 +162,12 @@ pub fn registry() -> &'static [(&'static str, ConsoleImpl)] {
         ("PersistentRefCount", persistent_ref_count),
         ("TestRaceSexTerimnal", test_race_sex_terminal),
         ("ClearScreenBlood", clear_screen_blood),
+        ("DuplicateAllItems", duplicate_all_items),
         ("SetDefaultOpen", set_default_open),
         ("ModScale", mod_scale),
         ("SetRigidBodyMass", set_rigid_body_mass),
         ("SkipAnim", skip_anim),
+        ("DuplicateNPCStats", duplicate_npc_stats),
     ]
 }
 
@@ -1052,6 +1054,14 @@ pub fn has_expression_operator(line: &str) -> bool {
     })
 }
 
+fn duplicate_all_items(g: &mut Game, ctx: &ConsoleCtx, args: &[String]) -> Result<Vec<String>, String> {
+    let from = ctx.on.ok_or("DuplicateAllItems requires a calling reference")?;
+    let [target] = args else { return Err("DuplicateAllItems expects one target reference".into()) };
+    let to = form(g, target)?;
+    super::items::duplicate_all_items(g, from, to)?;
+    Ok(Vec::new())
+}
+
 /// `ref.SetDefaultOpen defaultOpen`: set the calling reference's default open state
 /// [documented: GECK wiki SetDefaultOpen].
 pub fn set_default_open(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
@@ -1090,6 +1100,14 @@ pub fn mod_scale(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<Str
     let arg = [fnv_script::vm::ArgValue::Value(Value::Num(delta))];
     super::objects::mod_scale(g, &call_ctx, &super::Args(&arg))?;
     Ok(vec![format!("ModScale >> {r} scale = {:.2}", super::objects::scale_of(g, r))])
+}
+
+fn duplicate_npc_stats(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
+    let receiver = ctx.on.ok_or("DuplicateNPCStats requires a calling reference")?;
+    let [word] = a else { return Err("DuplicateNPCStats expects one actor reference".into()) };
+    let source = form(g, word)?;
+    super::actor::duplicate_npc_stats(g, receiver, source);
+    Ok(Vec::new())
 }
 
 /// `ref.SkipAnim`: skip the calling reference's current animation
@@ -1201,6 +1219,7 @@ unhandled other vanilla functions: {other:?}");
             "SameFactionAsPC",
             "SameRace",
             "SameRaceAsPC",
+            "DuplicateNPCStats",
             "GetPCIsClass",
             "SetRigidBodyMass",
             "LoopGroup",
@@ -1208,7 +1227,7 @@ unhandled other vanilla functions: {other:?}");
             .into_iter()
             .filter(|name| super::super::lookup_name(name).is_some() || lookup(name).is_some())
             .count();
-        assert_eq!((console.len(), other.len()), (33, 74 - implemented), "docs/design/console.md, What the console does not handle, sorts them");
+        assert_eq!((console.len(), other.len()), (33, 73 - implemented), "docs/design/console.md, What the console does not handle, sorts them");
         // `killall` reaches KillAllActors by its alias.
         assert_eq!(lookup_word(&t, "killall").map(|r| r.0).as_deref(), Some("KillAllActors"));
         assert_eq!(lookup_word(&t, "cam").map(|r| r.0).as_deref(), Some("CloseAllMenus"));
