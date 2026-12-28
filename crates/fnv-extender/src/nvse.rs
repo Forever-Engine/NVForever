@@ -702,6 +702,13 @@ pub(crate) fn gameplay_call(g: &mut Game, name: &str, subject: Option<FormId>, a
         .or_else(|| crate::nvse_leveled::call(g, name, args))
 }
 
+pub(crate) fn actor_receiver(g: &Game, r: FormId) -> bool {
+    r == FormId::PLAYER_REF
+        || (g.world.peek(r).is_none_or(|s| !s.deleted())
+            && g.world.deleted_base(r).is_none()
+            && fnv_game::functions::base_of(g, r).is_some_and(|base| g.template_source_id(g.unclone(base), r, |_| false).is_some()))
+}
+
 pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let subject = on.or(ctx.self_ref);
     // The registry's dispatcher for the name, else the one it last went to; a miss (an

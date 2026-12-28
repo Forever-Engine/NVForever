@@ -30,6 +30,11 @@ pub fn get_pc_is_race(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, Strin
     yes(g.actor_race(FormId::PLAYER_REF) == Some(a.form(0)?))
 }
 
+/// Report the request even when the actor is stationary.
+pub fn get_force_run(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    yes(g.force_run(ctx.subject()?))
+}
+
 /// `actor.GetForceSneak`: SetForceSneak's flag on the caller [documented: catalogue
 /// summary].
 pub fn get_force_sneak(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {

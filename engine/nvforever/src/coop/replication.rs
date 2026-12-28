@@ -68,6 +68,12 @@
 //!   play session on 2026-12-06]. Every destroyed reference goes to every guest whatever
 //!   its place ([`destroyed_changes`]), so a guest that joins, or comes back, has them all;
 //!   one the host makes whole again goes as not destroyed.
+//! - **Destruction stages are the host's [design]** (#5574, required feature 5574). A guest's own hits on cars, barrels and gas clouds go to the
+//!   host, whose world alone damages them; the stage each has reached goes to the guests near
+//!   it ([`Value::Destruction`], [`stage_changes`]), and a guest draws it ([`follow_stages`]).
+//!   The stage's own blast goes with it ([`blasts_out`]). What the guest's own game had damaged
+//!   or destroyed is forgotten when it starts to follow, and when the host's stream starts
+//!   again (it loaded another save): the host tells all of its own.
 //! - **Perf.** Every [`PERF_EVERY`] a `replication perf:` line on each side.
 //!
 //! Solo: every system returns at once without a lobby (R1).
@@ -76,7 +82,7 @@ use nvf_play::sim::RefNames as _;
 use super::*;
 use fnv_game::ext_state::nvse_data::is_clone_alias;
 use nvf_coop::repl::{self, comp, ActorPose, Blast, Change, Digest, Effect, Impact, ItemData, Loose, PoseBone, Shadow, Shot, ShotGate, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 use bevy::text::FontSize;
 
@@ -156,10 +162,47 @@ pub(super) fn solo_perf() -> bool {
 }
 
 impl Repl {
+    fn hear_stage(&mut self, reference: u32, stage: i16, fresh: bool) {
+        // A digest can resend this same stage before we have shown its debris.
+        let pending = self.destruction_in.entry(reference).or_insert((stage, false));
+        *pending = (stage, fresh || *pending == (stage, true));
+    }
+
     /// A guest's digest goes on its next frame (the syncing screen's ask follows it on
     /// the same stream, so what its own save changed in its area is sent back first).
     pub(super) fn digest_now(&mut self) {
         self.last_digest = f32::MIN;
+    }
+
+    /// The host's game starts again for a load: what its old run said of its world and is
+    /// not applied yet goes (the new run sends its own whole), what it did to this player
+    /// (`repl::Effect`) stays.
+    pub(super) fn drop_old_world(&mut self) {
+        self.dismembered.clear();
+        self.inbox.retain_mut(|e| match e {
+            Event::Actors { .. } => false,
+            Event::Reliable { item, .. } => {
+                let Some(mut effects) = repl::unpack_effects(item) else {
+                    return repl::unpack_changes(item).is_none();
+                };
+                // One packet can hold both script effects and the old world's limb losses.
+                let before = effects.len();
+                effects.retain(|e| !matches!(e, Effect::Dismember { .. }));
+                if effects.len() != before {
+                    let Some(kept) = repl::pack_effects(&effects, usize::MAX).pop() else { return false };
+                    *item = kept;
+                }
+                true
+            }
+            _ => true,
+        });
+    }
+
+    /// The host's new run: its first poses are not read with the old run's look, place and
+    /// life of an actor, nor a body laid down as the old run had it.
+    pub(super) fn forget_host_actors(&mut self) {
+        self.slow.clear();
+        self.poses_in.clear();
     }
 
     fn refresh_actor_area(&mut self, id: u8, place: Place, feet: [f32; 3]) {
@@ -237,6 +280,15 @@ pub(super) fn vitals_reading(dead: bool, was_hurt: bool, cur: f32, full: f32) ->
     }
 }
 
+/// An explosion the host sends on: the guest whose game made it, the guest whose stand-in
+/// caused it here, and the destructible whose stage set it off.
+struct OwnBlast {
+    from: Option<u8>,
+    by: Option<u8>,
+    emitter: Option<FormId>,
+    blast: Blast,
+}
+
 #[derive(Default)]
 pub(super) struct Repl {
     /// A guest's: where the host's script moved the host's player (interior cell or 0,
@@ -285,7 +337,13 @@ pub(super) struct Repl {
     dismembered: Vec<Effect>,
     /// The host's: explosions to send on, with the guest each came from (None: this
     /// game's own) so it is not sent back; a guest's: none ([`blasts_out`] sends at once).
-    blasts: Vec<(Option<u8>, Option<u8>, Blast)>,
+    blasts: Vec<OwnBlast>,
+    /// The host's: the destruction stages at its last tick, to tell what a guest sees happen
+    /// from what it finds there ([`stage_changes`]); `None` while no guest is told them.
+    stages_was: Option<BTreeMap<u32, i16>>,
+    /// A guest's: stages the host sent, with whether each is fresh, until their references
+    /// are here ([`follow_stages`]).
+    destruction_in: BTreeMap<u32, (i16, bool)>,
     /// Explosions the other players' games sent, to show and sound here ([`blasts_in`]).
     blasts_in: Vec<Blast>,
     /// The host's: impacts to send on, with the guest each came from (None: this game's
@@ -323,9 +381,21 @@ pub(super) struct Repl {
     /// ([`corpses_out`]); a guest's: those the host sent, to lay down here ([`corpses_in`]).
     host_rest: HashMap<u32, Value>,
     poses_in: Vec<(u32, Vec<Option<PoseBone>>)>,
+    /// The host's: per guest, the actors it was sent a critical stage of and not yet that
+    /// the stage is over (kept through a wiped shadow, which no longer says so).
+    stages_held: HashMap<u8, BTreeSet<u32>>,
+    /// Guest changes waiting for the host's created references to arrive.
+    stages_in: std::collections::BTreeMap<u32, u16>,
+    piles_in: std::collections::BTreeMap<u32, u32>,
     /// References changed by replication on either side, for
     /// their visuals and collision to follow ([`nvf_play::RefChanged`]).
     refreshed: Vec<u32>,
+    /// A guest's: the host's created references this world held when the stream started
+    /// again and the host has not told of since ([`number_reused`]).
+    untold: BTreeSet<u32>,
+    /// A guest's: created references taken away because the host gave their number to
+    /// another ([`free_number`]), for their collision to go.
+    freed: Vec<u32>,
     // The host's.
     shadows: HashMap<u8, Shadow>,
     scenes: HashMap<u8, SceneShadow>,
@@ -794,7 +864,7 @@ fn shared_destroyed(world: &fnv_sim::World, refs: impl IntoIterator<Item = FormI
 /// of it too when the guest gets there.
 fn destroyed_changes(shadow: &mut Shadow, destroyed: &BTreeSet<u32>) -> Vec<Change> {
     let mut changes = Vec::new();
-    let restored: Vec<u32> = shadow.holding(comp::DESTROYED).filter(|(r, v)| **v == Value::Destroyed(true) && !destroyed.contains(r)).map(|(r, _)| r).collect();
+    let restored: Vec<u32> = shadow.told(comp::DESTROYED).filter(|(r, v)| **v == Value::Destroyed(true) && !destroyed.contains(r)).map(|(r, _)| r).collect();
     for reference in restored {
         let value = Value::Destroyed(false);
         if shadow.take(reference, &value) {
@@ -808,6 +878,77 @@ fn destroyed_changes(shadow: &mut Shadow, destroyed: &BTreeSet<u32>) -> Vec<Chan
         }
     }
     changes
+}
+
+/// The stages of `now` that `was`, the host's last tick, did not have yet: they happened just
+/// now. None at the first look (`was` is `None`): what stands there then is old.
+fn fresh_stages(was: Option<&BTreeMap<u32, i16>>, now: Option<&BTreeMap<u32, i16>>) -> BTreeSet<u32> {
+    let (Some(was), Some(now)) = (was, now) else { return BTreeSet::new() };
+    now.iter().filter(|(rf, stage)| was.get(*rf) != Some(*stage)).map(|(rf, _)| *rf).collect()
+}
+
+/// The host's destruction stages one guest was not sent yet: of the damaged destructibles
+/// (`stages`) the ones `near` it, and as whole each it was told of that is whole again,
+/// wherever that is. A stage in `fresh` goes as one that happened just now; the shadow keeps
+/// the stage alone, so a stage the guest holds never goes twice.
+fn stage_changes(shadow: &mut Shadow, stages: &BTreeMap<u32, i16>, fresh: &BTreeSet<u32>, near: impl Fn(FormId) -> bool) -> Vec<Change> {
+    let whole: Vec<u32> = shadow.told(comp::DESTRUCTION).map(|(rf, _)| rf).filter(|rf| !stages.contains_key(rf)).collect();
+    let now = stages.iter().filter(|(rf, _)| near(FormId(**rf))).map(|(rf, stage)| (*rf, *stage));
+    let mut changes = Vec::new();
+    for (reference, stage) in whole.into_iter().map(|rf| (rf, -1)).chain(now) {
+        if shadow.take(reference, &Value::Destruction { stage, fresh: false }) {
+            changes.push(Change { reference, value: Value::Destruction { stage, fresh: fresh.contains(&reference) } });
+        }
+    }
+    changes
+}
+
+/// Take over before reading any destroyed flags from the new host.
+fn start_destruction(sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>) {
+    let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return };
+    if !rt.game.coop_host_destruction {
+        info!("co-op: destruction stages are the host's");
+        take_over_destruction(rt, sim);
+    }
+}
+
+/// Apply the stages after this frame's resets and creations, while debris is still fresh.
+fn follow_stages(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>) {
+    let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return };
+    for (reference, (stage, fresh)) in std::mem::take(&mut r.destruction_in) {
+        if reference >= GUEST_CREATED {
+            warn!("replication: the host's destruction stage for {reference:#010X} is in this game's own numbers: dropped");
+        } else if sim.base_of(reference).is_none() {
+            // Late by the time it is here: its debris has flown.
+            if r.destruction_in.len() < WAITING_STAGES {
+                r.destruction_in.insert(reference, (stage, false));
+            }
+        } else if nvf_play::script::with_world(rt, sim, |rt| rt.game.follow_destruction_stage(FormId(reference), i32::from(stage), fresh)) {
+            info!("replication: {reference:#010X} is at destruction stage {stage} as in the host's world{}", if fresh { "" } else { " (reached before)" });
+        }
+    }
+}
+
+/// [design] Bound retries for creations that never arrive, including during loading.
+const WAITING_STAGES: usize = 1024;
+
+/// This game's destructibles follow the host's from here on, starting from nothing damaged
+/// and nothing destroyed: the host tells all that is, in its world.
+fn take_over_destruction(rt: &mut nvf_play::script::Runtime, sim: &mut nvf_play::sim::SimState) {
+    rt.game.coop_host_destruction = true;
+    let own = nvf_play::script::with_world(rt, sim, |rt| rt.game.forget_destruction(FormId(GUEST_CREATED)));
+    if !own.is_empty() {
+        info!("replication: {} reference(s) this game had damaged or destroyed are whole until the host says otherwise", own.len());
+    }
+}
+
+/// The host's stream started again on a guest (a new game of the host's, another save of
+/// its): what it said of its destruction is over, and it says all of it again behind this.
+fn destruction_restarts(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>) {
+    r.destruction_in.clear();
+    if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
+        take_over_destruction(rt, sim);
+    }
 }
 
 /// Whether reference `r` belongs to the area of a player at `place`, `feet`: it is in it,
@@ -1076,6 +1217,12 @@ pub(super) fn replicate(
     // Their enable children with them (bottles that follow a marker: the stream enabled
     // the marker, the bottles were drawn with no collision body, and a guest's shots went
     // through them [observed: buckallobill, in game, FNV 1.4.0.525]).
+    let freed = std::mem::take(&mut coop.repl.freed);
+    if let Some(p) = phys.as_deref_mut() {
+        for id in freed {
+            p.forget_created(id);
+        }
+    }
     let refreshed = std::mem::take(&mut coop.repl.refreshed);
     if !refreshed.is_empty() {
         for r in super::with_enable_children(sim.refs, refreshed.into_iter().map(FormId).collect()) {
@@ -1156,6 +1303,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     let settled = settled_guests(&guests, &r.summoned, &r.summon_arrived, now);
     let game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
     if guests.is_empty() {
+        r.stages_was = None;
         sim.world.set_tracking(false);
         r.dirty.clear();
         r.blasts.clear();
@@ -1188,6 +1336,8 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 fnv_game::sound::CoopEffect::Music(m) => Some(Effect::Music { music: m.0 }),
                 fnv_game::sound::CoopEffect::Anim { on, group, flag } => Some(Effect::Anim { on: on.0, group, flag: flag.clamp(0, 2) as u8, settled: false }),
                 fnv_game::sound::CoopEffect::AnimReset(on) => Some(Effect::AnimReset { on: on.0 }),
+                fnv_game::sound::CoopEffect::Shader { on, shader, millis } => Some(Effect::Shader { on: on.0, shader: shader.0, millis }),
+                fnv_game::sound::CoopEffect::ShaderStop { on, shader } => Some(Effect::ShaderStop { on: on.0, shader: shader.0 }),
                 fnv_game::sound::CoopEffect::PlayerMoved => {
                     // Where the script put the host's player.
                     let s = sim.world.peek(FormId::PLAYER_REF)?;
@@ -1287,6 +1437,25 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         }
         // The body parts gone on the host.
         effects.append(&mut r.dismembered);
+        // The shaders of a critical stage, behind the stage itself, to the guests that hold
+        // it: one far from the body is told neither, and the stage's end, which stops the
+        // shaders there, goes to every guest that holds it wherever it is by then.
+        let (shaders, effects) = pile_effects(effects);
+        if !shaders.is_empty() {
+            let marks = g.critical_marks();
+            for &(id, place, feet, _) in &guests {
+                let held = r.stages_held.entry(id).or_default();
+                let changes = critical_changes(&sim.world, r.shadows.entry(id).or_default(), held, &marks, |rf| in_area(&sim.world, rf, place, feet));
+                let shown = shaders_for(held, &shaders);
+                r.effects_sent += shown.len() as u64;
+                *r.changes_sent.entry(id).or_default() += changes.len() as u64;
+                r.sent_at.entry(id).or_default().extend(changes.iter().map(|c| (c.reference, now)));
+                // A full stream refuses it; the stream starts again and resends the whole state.
+                for item in repl::pack_changes(&changes, ITEM).into_iter().chain(repl::pack_effects(&shown, ITEM)) {
+                    let _ = link.send_reliable(Some(id), item);
+                }
+            }
+        }
         if !effects.is_empty() {
             r.effects_sent += effects.len() as u64;
             for item in repl::pack_effects(&effects, ITEM) {
@@ -1374,6 +1543,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 r.shadows.remove(&id);
                 r.scenes.remove(&id);
                 r.last_sweep = f32::MIN;
+                r.stages_held.remove(&id);
                 r.sent_at.remove(&id);
                 r.poses.remove(&id);
                 r.states_sent.remove(&id);
@@ -1446,7 +1616,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     if from.zip(r.host_was).is_some_and(|(at, (here, feet))| at == here && near_blast(&b, feet)) {
                         r.blasts_in.push(b);
                     }
-                    r.blasts.push((Some(id), None, b));
+                    r.blasts.push(OwnBlast { from: Some(id), by: None, emitter: None, blast: b });
                 } else if let Some(i) = repl::unpack_impact(&item) {
                     // A guest's impact: as its explosion, to the other guests in sight of
                     // it, and shown here when the host is (its damage came as hits).
@@ -1470,7 +1640,10 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                                 continue;
                             }
                             info!("replication: player {} asks to be synced ({serial}): its whole area goes again", id + 1);
-                            r.shadows.remove(&id);
+                            // Its stream goes on: what it was told as destroyed it holds.
+                            if let Some(shadow) = r.shadows.get_mut(&id) {
+                                shadow.forget_all();
+                            }
                             r.scenes.remove(&id);
                             r.sent_at.remove(&id);
                             r.poses.remove(&id);
@@ -1487,8 +1660,12 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         }
     }
     // The explosions of this game and of the guests, to the other guests in sight of them.
-    for (from, by, b) in std::mem::take(&mut r.blasts) {
-        let at = blast_place(from, by, r.host_was.map(|(p, _)| p), &guests);
+    for OwnBlast { from, by, emitter, blast: b } in std::mem::take(&mut r.blasts) {
+        // A destructible's stage blast goes off where the destructible is.
+        let at = match emitter {
+            Some(e) => place_of_ref(&sim.world, e),
+            None => blast_place(from, by, r.host_was.map(|(p, _)| p), &guests),
+        };
         let to = blast_audience(&b, from, at, &guests);
         if to.is_empty() {
             continue;
@@ -1539,6 +1716,16 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         r.last_sweep = now;
     }
     note_attacks(&mut r.attack_seen, &r.host_npcs, now);
+    // How far the host's destructibles are destroyed, and which stages are new since the last
+    // tick, while there is a guest to tell.
+    let stages: Option<BTreeMap<u32, i16>> = script.as_deref_mut().and_then(|s| s.rt.as_mut()).filter(|_| !guests.is_empty()).map(|rt| {
+        let now = nvf_play::script::with_world(rt, sim, |rt| rt.game.destruction_stages());
+        let shared = shared_destroyed(&sim.world, now.keys().copied());
+        now.into_iter().filter(|(rf, _)| shared.contains(&rf.0)).filter_map(|(rf, stage)| Some((rf.0, i16::try_from(stage).ok()?))).collect()
+    });
+    let fresh_stages = fresh_stages(r.stages_was.as_ref(), stages.as_ref());
+    r.stages_was = stages;
+    let marks = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| rt.game.critical_marks());
     let dead = |x: FormId| script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(x));
     // What the host's game has destroyed (`SetDestroyed`, a destruction stage): the guests
     // must refuse it too (module notes).
@@ -1582,6 +1769,13 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             changes.extend(r.scenes.entry(id).or_default().changes(&area, sweep, |rf| describe_scene(&sim.world, rf, game)));
         }
         changes.extend(destroyed_changes(shadow, &destroyed));
+        if let Some(stages) = &r.stages_was {
+            changes.extend(stage_changes(shadow, stages, &fresh_stages, |rf| in_area(&sim.world, rf, place, feet)));
+        }
+        if let Some(marks) = &marks {
+            let held = r.stages_held.entry(id).or_default();
+            changes.extend(critical_changes(&sim.world, shadow, held, marks, |rf| in_area(&sim.world, rf, place, feet)));
+        }
         // Life and Anim each tick, Look on a sweep or on entry.
         for &(n, _) in &scoped {
             let rf = FormId(n.reference);
@@ -1723,6 +1917,100 @@ where
     Some(item)
 }
 
+/// The shaders of a critical stage taken out of the host's `effects` (they go to the guests
+/// that hold the stage, [`shaders_for`]), and the effects every guest is sent.
+fn pile_effects(effects: Vec<Effect>) -> (Vec<Effect>, Vec<Effect>) {
+    effects.into_iter().partition(|e| matches!(e, Effect::Shader { .. } | Effect::ShaderStop { .. }))
+}
+
+/// Those of `shaders` for a guest that holds the stages of `held`.
+fn shaders_for(held: &BTreeSet<u32>, shaders: &[Effect]) -> Vec<Effect> {
+    shaders.iter().filter(|e| matches!(e, Effect::Shader { on, .. } | Effect::ShaderStop { on, .. } if held.contains(on))).cloned().collect()
+}
+
+/// The critical stages and pile links (`marks`) one guest was not sent yet, of those `near`
+/// it. The actor can have left the host's draw list before a guest arrives. Make its
+/// dynamic reference under the host's number so a pile can still open its inventory.
+fn critical_changes(world: &fnv_sim::World, shadow: &mut Shadow, held: &mut BTreeSet<u32>, marks: &[fnv_game::ash_piles::CriticalMark], near: impl Fn(FormId) -> bool) -> Vec<Change> {
+    // The index lists active marks in FormId order. Send a reset only to a guest
+    // that saw a nonzero stage (`held`), even if it has since left the area.
+    let over = |id: &u32| !marks.binary_search_by_key(&FormId(*id), |m| m.reference).is_ok_and(|i| (1..=repl::MAX_CRITICAL_STAGE).contains(&marks[i].stage));
+    let restored: Vec<u32> = held.iter().copied().filter(over).collect();
+    let made: HashSet<u32> = shadow.told(comp::EXISTS).map(|(id, _)| id).collect();
+    let mut changes = Vec::new();
+    let mut send = |reference, value| {
+        if shadow.take(reference, &value) {
+            changes.push(Change { reference, value });
+        }
+    };
+    for id in restored {
+        held.remove(&id);
+        send(id, Value::Critical { stage: 0 });
+    }
+    // A temporary clone is this game's own, its body and its pile's link with it
+    // ([`world_values`]).
+    let own = |m: &fnv_game::ash_piles::CriticalMark| local_clone_ref(world, m.reference.0) || m.source.is_some_and(|s| local_clone_ref(world, s.0));
+    for m in marks.iter().filter(|m| near(m.reference) && !own(m)) {
+        let rf = m.reference;
+        let body = m.source.or_else(|| fnv_game::functions::critical_stage_culls(m.stage).then_some(rf));
+        if let Some((id, st)) = body.filter(|id| id.is_dynamic()).and_then(|id| world.peek(id).map(|st| (id, st))) {
+            if world.forms.get(st.base).is_some_and(|b| matches!(b.data, fnv_sim::forms::BaseData::Actor(_))) {
+                // Once: the guest makes it once, and a body still falling is somewhere else each tick.
+                if !made.contains(&id.0) {
+                    send(id.0, Value::Exists { base: st.base.0, cell: st.cell.map_or(0, |c| c.0), pos: st.pos, rot: st.rot });
+                }
+            }
+        }
+        if (1..=repl::MAX_CRITICAL_STAGE).contains(&m.stage) {
+            held.insert(rf.0);
+            send(rf.0, Value::Critical { stage: m.stage });
+        }
+        if let Some(source) = m.source {
+            send(rf.0, Value::Pile { source: source.0 });
+        }
+    }
+    changes
+}
+
+/// A guest: the host's critical stages and pile links heard, applied as far as the
+/// references exist here (a body or pile the host made arrives by its own `Exists`);
+/// the rest wait for the next frame. A number in this game's own created range is not the
+/// host's and is dropped, as is a link that names no pile here.
+fn follow_marks(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>) {
+    if r.stages_in.is_empty() && r.piles_in.is_empty() {
+        return;
+    }
+    let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return };
+    let known = |sim: &nvf_play::sim::SimState, x: u32| sim.world.peek(FormId(x)).is_some() || sim.world.placed.get(FormId(x)).is_some();
+    for (rf, stage) in std::mem::take(&mut r.stages_in) {
+        if rf >= GUEST_CREATED {
+            warn!("replication: the host's critical stage for {rf:#010X} is in this game's own numbers: dropped");
+        } else if stage != 0 && !known(sim, rf) {
+            r.stages_in.insert(rf, stage);
+        } else if nvf_play::script::with_world(rt, sim, |rt| rt.game.follow_critical_stage(FormId(rf), stage, FormId(GUEST_CREATED))) {
+            info!("replication: {} {rf:#010X} is in critical stage {stage} as in the host's game{}", rt.game.data.name(FormId(rf)), if rt.game.culled(FormId(rf)) { ": culled" } else { "" });
+            r.refreshed.push(rf);
+        }
+        if stage == 0 {
+            r.piles_in.retain(|_, source| *source != rf);
+        }
+    }
+    for (pile, source) in std::mem::take(&mut r.piles_in) {
+        if pile >= GUEST_CREATED || source >= GUEST_CREATED {
+            warn!("replication: the host's pile {pile:#010X} of {source:#010X} is in this game's own numbers: dropped");
+            continue;
+        }
+        match nvf_play::script::with_world(rt, sim, |rt| rt.game.follow_ash_pile(FormId(pile), FormId(source))) {
+            fnv_game::ash_piles::PileLink::Linked(true) => info!("replication: the host's pile {pile:#010X} is searched as {source:#010X} here too"),
+            fnv_game::ash_piles::PileLink::Linked(false) => {}
+            fnv_game::ash_piles::PileLink::Wait => {
+                r.piles_in.insert(pile, source);
+            }
+            fnv_game::ash_piles::PileLink::Refused(why) => warn!("replication: the host's pile {pile:#010X} of {source:#010X} is not linked: {why}"),
+        }
+    }
+}
+
 /// How long an NPC counts as in a fight after its attack counter moves (seconds, as a
 /// guest holds its aim after an attack: `coop::AIM_AFTER_ATTACK`) [design].
 const FIGHT_HOLD: f32 = 1.5;
@@ -1768,6 +2056,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
     let shared_items = r.shared_items;
     // Drops and pickups a full stream refused go first, in order.
     r.loose_out.flush(|to, item| link.send_reliable(to, item));
+    start_destruction(sim, script.as_deref_mut());
     for e in std::mem::take(&mut r.inbox) {
         match e {
             // What its NPCs did, in its place among their poses.
@@ -1785,10 +2074,29 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             Event::RelReset { .. } => {
                 info!("replication: the host's stream starts again");
                 r.hit_companions_in = None;
+                // A host that loaded a save numbers what it creates from there again.
+                r.untold = sim.world.created().map(|(k, _)| k.0).take_while(|k| *k < GUEST_CREATED).collect();
                 r.early_acts.clear();
+                // Before what it says next, in this same inbox.
+                destruction_restarts(r, sim, script.as_deref_mut());
                 // Its NPCs' attack counts may start again with it.
                 for t in coop.npcs.values_mut() {
                     t.acts = acts::CopyActs::default();
+                }
+                // Its new run says which bodies are ash or goo now, not which no longer are.
+                let waiting = std::mem::take(&mut r.stages_in);
+                r.piles_in.clear();
+                if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                    let back = nvf_play::script::with_world(rt, sim, |rt| {
+                        for &id in waiting.keys() {
+                            rt.game.follow_critical_stage(FormId(id), 0, FormId(GUEST_CREATED));
+                        }
+                        rt.game.put_back_critical_marks(FormId(GUEST_CREATED))
+                    });
+                    if !back.is_empty() {
+                        info!("replication: {} bodies and piles are as if never burnt until the host tells of them again", back.len());
+                    }
+                    r.refreshed.extend(back.into_iter().map(|id| id.0));
                 }
                 // What it said of its hurt actors is said again.
                 if let Some(g) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) {
@@ -1842,14 +2150,24 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         // [observed: buckallobill, in game, FNV 1.4.0.525]).
                         if let Value::Enabled { enabled, deleted } = c.value {
                             r.enabled_heard.insert(c.reference, now);
-                            if enabled && !deleted {
-                                coop.host_disabled.remove(&c.reference);
-                            } else if coop.host_disabled.insert(c.reference) && coop.npcs.remove(&c.reference).is_some() {
+                            if coop.host_disabled.hear(&mut coop.npcs, c.reference, enabled && !deleted) {
                                 info!("replication: the host disabled {:#010X}: not followed here any more", c.reference);
                             }
                         }
                         if let Value::Pose { bones } = &c.value {
                             r.poses_in.push((c.reference, bones.clone()));
+                        }
+                        if let Value::Destruction { stage, fresh } = c.value {
+                            r.hear_stage(c.reference, stage, fresh);
+                        }
+                        match c.value {
+                            Value::Critical { stage } => {
+                                r.stages_in.insert(c.reference, stage);
+                            }
+                            Value::Pile { source } => {
+                                r.piles_in.insert(c.reference, source);
+                            }
+                            _ => {}
                         }
                         // The host's destroyed door or activator stays unusable here too.
                         if let (Value::Destroyed(on), Some(g)) = (&c.value, script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game)) {
@@ -1858,6 +2176,15 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                 *r.corrected.entry((c.reference, comp::DESTROYED)).or_default() += 1;
                                 info!("replication: {:#010X} is {} in the host's world: here too", c.reference, if *on { "destroyed" } else { "not destroyed" });
                             }
+                        }
+                        // The number was another reference's in the host's last run.
+                        let freed = number_reused(&sim.world, &r.untold, &c);
+                        if freed {
+                            free_number(r, sim, script.as_deref_mut(), c.reference);
+                            coop.presence_was.remove(&FormId(c.reference));
+                        }
+                        if matches!(c.value, Value::Exists { .. } | Value::Item { .. }) {
+                            r.untold.remove(&c.reference);
                         }
                         // This player's own pickup of the item, in this very frame, before the
                         // host's word that it took it: both took it, and the host's player has
@@ -1876,6 +2203,10 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         let applied = apply_heard(sim, r, &c, residents.as_deref_mut(), commands);
                         if dressing {
                             super::loot::resync(&mut r.loot, sim, c.reference);
+                        }
+                        // Nothing was made in its place: what was drawn there goes.
+                        if freed && !applied {
+                            r.refreshed.push(c.reference);
                         }
                         if applied {
                             if !followed {
@@ -1938,6 +2269,12 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         info!("replication: the host put {} {rf} down at {:?}", sim.ref_name(None, rf.0).as_deref().unwrap_or("?"), c.pos);
                     }
                 } else if let Some(l) = repl::unpack_loose(&item) {
+                    // The host just made it: what an older run left under the number goes.
+                    if let Loose::Made { host, .. } = &l {
+                        if r.untold.contains(host) && replaceable(&sim.world, FormId(*host)) {
+                            free_number(r, sim, script.as_deref_mut(), *host);
+                        }
+                    }
                     guest_loose(link, r, sim, l, &mut moved);
                 } else if let Some(l) = nvf_coop::loot::unpack_loot(&item) {
                     r.loot_in.push((0, l));
@@ -1973,10 +2310,20 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                             g.anims.show_asked(FormId(on), group, name);
                                         }
                                     } else {
-                                        g.ask_anim(fnv_game::anims::AnimRequest { on: FormId(on), group, name, start: fnv_game::anims::Start::from_flag(i32::from(flag)) });
+                                        g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on: FormId(on), group, name, start: fnv_game::anims::Start::from_flag(i32::from(flag)) });
                                     }
                                 }
                                 Effect::AnimReset { on } => g.anims.reset(FormId(on)),
+                                // The disintegration and goo shaders, from the host's stage
+                                // change on: drawn here by the same effect-shader system,
+                                // timed by the host's own call.
+                                Effect::Shader { on, .. } | Effect::ShaderStop { on, .. } if on >= GUEST_CREATED => continue,
+                                Effect::Shader { on, shader, millis } => {
+                                    let data = g.data;
+                                    let duration = (millis != 0).then(|| f64::from(millis) / 1000.0);
+                                    g.script_looks.play(FormId(on), FormId(shader), duration, |s| fnv_game::functions::misc::hologram_colour(&data.load_order, data.edid_of.get(&s).map(String::as_str), s));
+                                }
+                                Effect::ShaderStop { on, shader } => g.script_looks.stop(FormId(on), FormId(shader)),
                                 // A checkpoint's hand-over is the progress side's (piece 3):
                                 // the host sends none.
                                 Effect::Checkpoint { .. } => {}
@@ -2034,7 +2381,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 r.lag.push(snapshot_lag(&mut r.lag_floor, here_ms, ms));
                 r.poses_heard += poses.len() as u64;
                 for p in poses {
-                    if coop.host_disabled.contains(&p.reference) || local_clone_ref(&sim.world, p.reference) {
+                    if coop.host_disabled.current.contains(&p.reference) || local_clone_ref(&sim.world, p.reference) {
                         continue;
                     }
                     let Some(s) = r.slow.get(&p.reference).filter(|s| s.space != 0) else { continue };
@@ -2076,8 +2423,20 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             _ => {}
         }
     }
+    follow_stages(r, sim, script.as_deref_mut());
     r.early_acts.retain(|(_, at)| now - at < acts::WAIT);
+    follow_marks(r, sim, script.as_deref_mut());
     guest_drops(link, r, sim, phys, now);
+    if script.as_ref().is_none_or(|s| s.rt.is_none()) {
+        while r.destruction_in.len() > WAITING_STAGES {
+            r.destruction_in.pop_last();
+        }
+    }
+    // Waiting for references that never come (out of the host's area): bounded.
+    if r.stages_in.len() + r.piles_in.len() > 1024 {
+        r.stages_in.clear();
+        r.piles_in.clear();
+    }
     // The perks and traits of this game's character, for the host's scripts that run for
     // it (a perk trigger it walks into that asks `player.HasPerk`).
     if let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) {
@@ -2126,6 +2485,67 @@ fn place_here(sim: &nvf_play::sim::SimState, rf: u32) -> Option<Value> {
 /// put right.
 fn followed_place(heard: &HashMap<u32, Value>, sim: &nvf_play::sim::SimState, c: &Change) -> bool {
     matches!(c.value, Value::Place { .. }) && heard.get(&c.reference).is_some_and(|h| place_here(sim, c.reference).as_ref() == Some(h))
+}
+
+/// Whether what this guest's world has under `rf` can give way to the host's: a created
+/// reference with a host's number, not this game's own. Not an actor: its body is a
+/// resident's, which keeps its base for good (`residents.rs`). Nor a temporary clone of
+/// this game's while it is there ([`local_clone_ref`]).
+fn replaceable(world: &fnv_sim::World, rf: FormId) -> bool {
+    rf.is_dynamic() && rf.0 < GUEST_CREATED && world.peek(rf).is_some_and(|s| !fnv_game::ai::is_actor_base(world.forms, s.base) && (s.deleted() || !is_clone_alias(s.base)))
+}
+
+/// Whether the host's change `c` is of another reference than the one this world has under
+/// that number. A host that loaded a save numbers what it creates from there again, so its
+/// number for this player's stand-in was an ash pile's in its last run, and the stand-in's
+/// `Enabled` brought the pile back (#6000). `Exists` and `Item` name the base. The host sends
+/// neither for an actor, but sends one of them first for a reference of the kind that stands
+/// here ([`world_values`]): an `Enabled` for one still in `untold` is of something else. A lost
+/// link that comes back tells of the same references with the same bases, and all stay.
+fn number_reused(world: &fnv_sim::World, untold: &BTreeSet<u32>, c: &Change) -> bool {
+    let rf = FormId(c.reference);
+    if !replaceable(world, rf) {
+        return false;
+    }
+    match &c.value {
+        Value::Exists { base, .. } | Value::Item { base, .. } => world.peek(rf).is_some_and(|s| s.base.0 != *base),
+        Value::Enabled { .. } => untold.contains(&c.reference) && world_values(world, rf, false).is_some_and(|v| matches!(v.first(), Some(Value::Exists { .. } | Value::Item { .. }))),
+        _ => false,
+    }
+}
+
+/// A guest: the created reference `id` of the host's last run goes whole, with what is kept
+/// here by its number, for the host's new one to be made as if the number was never used.
+fn free_number(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<&mut nvf_play::script::ScriptState>, id: u32) {
+    let rf = FormId(id);
+    let name = sim.ref_name(None, id).as_deref().unwrap_or("?").to_string();
+    // A pickup of it the last run never answered: the units go back.
+    if let Some(held) = r.held.remove(&id) {
+        let _ = settle_pickup(sim, held, true);
+    }
+    match script.and_then(|s| s.rt.as_mut()) {
+        Some(rt) => nvf_play::script::with_world(rt, sim, |rt| {
+            // The reset cleared the old flags. A global destroyed flag can reach
+            // us in the new stream before its creation comes into range.
+            let destroyed = r.untold.contains(&id) && rt.game.extra.get(&rf).is_some_and(|e| e.destroyed);
+            let removed = rt.game.free_created_number(rf);
+            if destroyed {
+                rt.game.follow_host_destroyed(rf, true);
+            }
+            removed
+        }),
+        None => sim.world.remove_created(rf),
+    };
+    r.untold.remove(&id);
+    r.shared.remove(&id);
+    r.host_took.remove(&id);
+    r.host_items.remove(&id);
+    r.heard_place.remove(&id);
+    if r.carrying.is_some_and(|(c, _)| c == id) {
+        r.carrying = None;
+    }
+    r.freed.push(id);
+    info!("replication: {name} {rf} is gone: the host's world has another reference under its number");
 }
 
 /// A guest: apply one of the host's changes here ([`apply`]); whether it changed anything.
@@ -2290,10 +2710,11 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
             s.hostile = *hostile;
             changed
         }
-        // Laid down by [`corpses_in`].
-        Value::Pose { .. } => false,
+        // Laid down by [`corpses_in`]; the critical stage and the pile's source are the
+        // game's own (`follow_marks`), which needs more than the world.
+        Value::Pose { .. } | Value::Critical { .. } | Value::Pile { .. } => false,
         // Taken into the game's own state by [`guest_side`].
-        Value::Destroyed(_) | Value::Scene(_) | Value::SceneGone => false,
+        Value::Destroyed(_) | Value::Destruction { .. } | Value::Scene(_) | Value::SceneGone => false,
         // Kept by `guest_side` in `Game::coop_vitals`, not in the world.
         Value::Health { .. } => false,
         Value::Look { base, level, all_levels, rolls, worn } => {
@@ -2900,7 +3321,8 @@ pub(super) fn dismember_in(mut coop: ResMut<Coop>, mut script: Option<ResMut<nvf
     }
 }
 
-/// A blast this game's simulation makes (`shared`: any but a destructible's stage blast)
+/// A blast this game's simulation makes (`shared`: any but a destructible's stage blast,
+/// which the host sends to the guests that follow its stages, [`Repl::blasts`])
 /// is shown and heard in the other players' games too, caused or not, a placed mine's
 /// included (it goes off in the host's world alone). A
 /// projectile exists only in its shooter's game (the others see the muzzle flash alone), and
@@ -2909,8 +3331,9 @@ pub(super) fn dismember_in(mut coop: ResMut<Coop>, mut script: Option<ResMut<nvf
 /// The host sends all of its own (its player's, its NPCs' and its scripts') to the guests
 /// ([`Repl::blasts`]); a guest sends those its own player caused to the host, which shows
 /// them and passes them on to the other guests, never back to the sender. Their damage
-/// already reaches the host as hits, so only the look and the sound go. What each game
-/// sets off by itself as before (a destructible's stage blast, gas) does not go,
+/// already reaches the host as hits, so only the look and the sound go. What a guest that
+/// does not follow the host's stages sets off by itself (a destructible's stage blast) does
+/// not go to it,
 /// and neither does the blast of a limb blown off or cut (`crate::dismember` sends it not
 /// `shared`: it goes as its part does, `Effect::Dismember`) or one [`blasts_in`] showed
 /// (`remote`). A body part's blast the simulation set off (a script's)
@@ -2923,20 +3346,20 @@ pub(super) fn blasts_out(mut coop: ResMut<Coop>, mut booms: MessageReader<nvf_pl
     let host = link.is_host();
     // With the guest whose stand-in caused it, if one did (a guest's Meltdown): the blast
     // follows that guest's place, and goes to it too.
-    let sent: Vec<(Option<u8>, Blast)> = booms
+    let sent: Vec<(Option<u8>, Option<FormId>, Blast)> = booms
         .read()
-        .filter(|b| blast_goes(host, b.remote, b.shared, b.own))
-        .map(|b| (b.cause.and_then(|c| coop.peers.iter().find(|(_, p)| p.actor == Some(c)).map(|(&id, _)| id)), Blast { explosion: b.explosion.0, pos: b.point, look: wire_look(b.look), turn: b.turn }))
+        .filter(|b| blast_goes(host, b.remote, b.shared || (host && b.emitter.is_some()), b.own))
+        .map(|b| (b.cause.and_then(|c| coop.peers.iter().find(|(_, p)| p.actor == Some(c)).map(|(&id, _)| id)), b.emitter, Blast { explosion: b.explosion.0, pos: b.point, look: wire_look(b.look), turn: b.turn }))
         .collect();
     if sent.is_empty() {
         return;
     }
     if host {
         if coop.peers.values().any(|p| !p.lost) {
-            coop.repl.blasts.extend(sent.into_iter().map(|(by, b)| (None, by, b)));
+            coop.repl.blasts.extend(sent.into_iter().map(|(by, emitter, blast)| OwnBlast { from: None, by, emitter, blast }));
         }
     } else if let Some(link) = coop.link.as_ref() {
-        for (_, b) in sent {
+        for (_, _, b) in sent {
             let _ = link.send_reliable(None, repl::pack_blast(&b));
         }
     }
@@ -3080,7 +3503,7 @@ fn shown_blast(b: &Blast, forms: Option<&fnv_combat::CombatForms>) -> nvf_play::
     };
     let id = FormId(b.explosion);
     let gore = forms.is_some_and(|f| f.body_part_blast(id));
-    nvf_play::combat::ExplosionFx { explosion: id, point: b.pos, cause: None, normal: None, turn: b.turn, look, gore, shared: false, own: false, remote: true, stump: None }
+    nvf_play::combat::ExplosionFx { explosion: id, point: b.pos, cause: None, normal: None, turn: b.turn, look, gore, shared: false, own: false, emitter: None, remote: true, stump: None }
 }
 
 /// Shots waiting to be drawn here at most (a guest's); the rest are not kept [design].
@@ -3253,6 +3676,10 @@ fn comp_name(c: u8) -> &'static str {
         comp::ITEM => "item",
         comp::DESTROYED => "destroyed",
         comp::HEALTH => "health",
+        comp::POSE => "pose",
+        comp::CRITICAL => "critical",
+        comp::PILE => "pile",
+        comp::DESTRUCTION => "destruction stage",
         _ => "?",
     }
 }
@@ -3278,6 +3705,15 @@ fn blast_place(from: Option<u8>, by: Option<u8>, host_at: Option<Place>, guests:
         Some(g) => guests.iter().find(|x| x.0 == g).map(|x| x.1),
         None => host_at,
     }
+}
+
+/// Where a reference is in the host's world, as a guest's place is told.
+fn place_of_ref(world: &fnv_sim::World, r: FormId) -> Option<Place> {
+    let cell = match world.peek(r) {
+        Some(s) => s.cell,
+        None => world.placed.get(r)?.cell,
+    }?;
+    Some(world.placed.world_of(cell).map_or(Place::Interior(cell.0), |w| Place::Exterior(w.0)))
 }
 
 /// The guests an explosion `b` that went off in `at` (the sender's place; None: not
@@ -3430,6 +3866,339 @@ mod tests {
         assert!(seen.is_empty());
     }
 
+    /// The effects every guest is sent hold none of a stage's shaders, and keep their order.
+    #[test]
+    fn a_critical_stages_shaders_travel_apart_from_the_effects_every_guest_is_sent() {
+        let play = Effect::Shader { on: 1, shader: 2, millis: 1800 };
+        let stop = Effect::ShaderStop { on: 1, shader: 2 };
+        let (music, rules) = (Effect::Music { music: 3 }, Effect::Rules { friendly_fire: true });
+        let (shaders, rest) = pile_effects(vec![music.clone(), play.clone(), rules.clone(), stop.clone()]);
+        assert_eq!((shaders, rest), (vec![play, stop], vec![music, rules]));
+    }
+
+    /// A body still falling is somewhere else each tick: it is made once.
+    #[test]
+    fn a_moving_body_is_made_once_for_a_guest() {
+        use fnv_game::ash_piles::CriticalMark;
+        use fnv_sim::forms::{ActorBase, BaseData, BaseForm};
+        let (base, body, pile) = (FormId(0x400), FormId(0xFF00_0001), FormId(0xFF00_0040));
+        let mut forms = fnv_sim::FormStore::default();
+        forms.bases.insert(base, BaseForm { id: base, sig: *b"NPC_", edid: None, name: None, script: None, prompt: None, voice_filter: false, data: BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None }) });
+        forms.sigs.insert(base, *b"NPC_");
+        let refs = fnv_sim::RefTable::default();
+        let mut world = fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default());
+        world.place_as(body, base, None, [0.0; 3], [0.0; 3]).unwrap();
+        let marks = [CriticalMark { reference: body, stage: 3, source: None }, CriticalMark { reference: pile, stage: 0, source: Some(body) }];
+        let (mut shadow, mut held) = (Shadow::default(), BTreeSet::new());
+        assert_eq!(critical_changes(&world, &mut shadow, &mut held, &marks, |_| true).len(), 3);
+        world.get(body).unwrap().pos = [0.0, 0.0, -40.0];
+        assert!(critical_changes(&world, &mut shadow, &mut held, &marks, |_| true).is_empty());
+    }
+
+    /// A guest far from the body is told neither its stage nor its shaders; one that heard
+    /// the stage and walked away, or asked to be synced since, still hears the shaders' stop
+    /// and that the stage is over.
+    #[test]
+    fn a_stages_shaders_go_only_to_a_guest_that_holds_the_stage() {
+        use fnv_game::ash_piles::CriticalMark;
+        let (forms, refs) = (fnv_sim::FormStore::default(), fnv_sim::RefTable::default());
+        let world = fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default());
+        let marks = [CriticalMark { reference: FormId(5), stage: 3, source: None }];
+        let shaders = [Effect::Shader { on: 5, shader: 2, millis: 0 }, Effect::Shader { on: 6, shader: 2, millis: 0 }];
+        let (mut shadow, mut held) = (Shadow::default(), BTreeSet::new());
+        assert!(critical_changes(&world, &mut shadow, &mut held, &marks, |_| false).is_empty());
+        assert!(shaders_for(&held, &shaders).is_empty(), "far away");
+        assert_eq!(critical_changes(&world, &mut shadow, &mut held, &marks, |_| true).len(), 1);
+        assert_eq!(shaders_for(&held, &shaders), shaders[..1]);
+        shadow.clear();
+        assert!(critical_changes(&world, &mut shadow, &mut held, &marks, |_| false).is_empty());
+        let stop = [Effect::ShaderStop { on: 5, shader: 2 }];
+        assert_eq!(shaders_for(&held, &stop), stop);
+        assert_eq!(critical_changes(&world, &mut shadow, &mut held, &[], |_| false), [Change { reference: 5, value: Value::Critical { stage: 0 } }]);
+        assert!(held.is_empty());
+    }
+
+    /// The host loaded a save from before a kill, so its new stream says nothing of the
+    /// body: the guest's game draws it again at once, whatever the stream says next.
+    #[test]
+    fn a_stream_started_again_shows_the_bodies_the_host_has_not_told_of_yet() {
+        use bevy::ecs::system::RunSystemOnce;
+        let session = net::Session::join_on(Box::new(super::super::tests::NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()), &["127.0.0.1:7777".parse().unwrap()], 0, "Guest", 9);
+        let mut coop = Coop::new("Guest".into());
+        coop.link = Some(Link::new(session).unwrap());
+        coop.repl.stages_in.insert(0xFF00_0009, 4);
+        coop.repl.piles_in.insert(0xFF00_0040, 0x401);
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let game = &mut script.rt.as_mut().unwrap().game;
+        assert!(game.follow_critical_stage(FormId(0x401), 4, FormId(GUEST_CREATED)) && game.culled(FormId(0x401)));
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(coop);
+        world.insert_resource(shared_world());
+        world.insert_resource(script);
+        let refreshed = world
+            .run_system_once(|mut commands: Commands, mut coop: ResMut<Coop>, mut sim: ResMut<nvf_play::sim::SimState>, mut script: ResMut<nvf_play::script::ScriptState>| {
+                guest_side(&mut commands, &mut coop, &mut sim, Some(&mut script), None, (None, None, None), 1.0);
+                assert!(coop.repl.stages_in.is_empty() && coop.repl.piles_in.is_empty());
+                std::mem::take(&mut coop.repl.refreshed)
+            })
+            .unwrap();
+        assert_eq!(refreshed, [0x401]);
+        assert!(!world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game.culled(FormId(0x401)));
+    }
+
+    /// The bases of the reused number tests: two activators, two items and a person.
+    const PILE: u32 = 0x1B;
+    const BOX: u32 = 0x31;
+    const CUP: u32 = 0x30;
+    const BOOK: u32 = 0x32;
+    const PERSON: u32 = 0x400;
+    /// The number the host gives twice.
+    const TWICE: FormId = FormId(0xFF00_0001);
+
+    /// A guest whose world holds `here` (number, base), the last run's.
+    fn guest_of_an_older_run(here: &[(FormId, u32)]) -> bevy::prelude::World {
+        use fnv_sim::forms::{ActorBase, BaseData};
+        let mut forms = fnv_sim::FormStore::default();
+        let known = shared_world();
+        let person = BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None });
+        for (id, sig, data) in [
+            (PILE, *b"ACTI", BaseData::Activator),
+            (BOX, *b"ACTI", BaseData::Activator),
+            (CUP, *b"MISC", known.forms.bases[&FormId(0x30)].data.clone()),
+            (BOOK, *b"MISC", known.forms.bases[&FormId(0x30)].data.clone()),
+            (PERSON, *b"NPC_", person),
+        ] {
+            forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
+            forms.sigs.insert(FormId(id), sig);
+        }
+        let (forms, refs) = (Box::leak(Box::new(forms)), Box::leak(Box::new(fnv_sim::RefTable::default())));
+        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+        sim.world.number_created_from(GUEST_CREATED + 0x100);
+        for &(id, base) in here {
+            sim.world.place_as(id, FormId(base), None, [1.0; 3], [0.0; 3]).unwrap();
+        }
+        let session = net::Session::join_on(Box::new(super::super::tests::NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()), &["127.0.0.1:7777".parse().unwrap()], 0, "Guest", 9);
+        let mut coop = Coop::new("Guest".into());
+        coop.link = Some(Link::new(session).unwrap());
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(coop);
+        world.insert_resource(sim);
+        world.insert_resource(nvf_play::script::ScriptState::over_plugins(&[]));
+        world
+    }
+
+    /// The guest hears `items` in one frame, on a stream that starts again when `again`.
+    fn hear(world: &mut bevy::prelude::World, again: bool, items: Vec<Vec<u8>>) {
+        use bevy::ecs::system::RunSystemOnce;
+        {
+            let mut coop = world.resource_mut::<Coop>();
+            if again {
+                coop.repl.inbox.push(Event::RelReset { id: 0 });
+            }
+            coop.repl.inbox.extend(items.into_iter().map(|item| Event::Reliable { id: 0, item }));
+        }
+        world
+            .run_system_once(|mut commands: Commands, mut coop: ResMut<Coop>, mut sim: ResMut<nvf_play::sim::SimState>, mut script: ResMut<nvf_play::script::ScriptState>| {
+                guest_side(&mut commands, &mut coop, &mut sim, Some(&mut script), None, (None, None, None), 1.0);
+            })
+            .unwrap();
+    }
+
+    fn says(reference: FormId, values: &[Value]) -> Vec<Vec<u8>> {
+        let changes: Vec<Change> = values.iter().map(|v| Change { reference: reference.0, value: v.clone() }).collect();
+        repl::pack_changes(&changes, ITEM)
+    }
+
+    fn made(base: u32) -> Value {
+        Value::Exists { base, cell: 0, pos: [5.0; 3], rot: [0.0; 3] }
+    }
+
+    const THERE: Value = Value::Enabled { enabled: true, deleted: false };
+
+    fn state(world: &bevy::prelude::World, id: FormId) -> Option<&fnv_sim::world::RefState> {
+        world.resource::<nvf_play::sim::SimState>().world.peek(id)
+    }
+
+    #[test]
+    fn clearing_a_host_stage_leaves_the_guests_pile_linked() {
+        let own = FormId(GUEST_CREATED);
+        for reset in [false, true] {
+            let mut world = guest_of_an_older_run(&[(TWICE, PERSON), (own, PILE)]);
+            hear(&mut world, false, says(TWICE, &[Value::Critical { stage: 4 }]));
+            let game = &mut world.resource_mut::<nvf_play::script::ScriptState>().into_inner().rt.as_mut().unwrap().game;
+            game.extra.entry(TWICE).or_default().ash_pile = Some(own);
+            game.extra.entry(own).or_default().ash_pile_source = Some(TWICE);
+            world.resource_mut::<Coop>().repl.stages_in.insert(TWICE.0, 0);
+            hear(&mut world, reset, Vec::new());
+            let game = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+            assert!(!game.culled(TWICE));
+            assert!(!state(&world, own).unwrap().deleted());
+            assert_eq!(game.ash_pile_source(own), Some(TWICE));
+        }
+    }
+
+    /// #6000: the host loaded a save and gave an ash pile's number to something else. The
+    /// guest has the new one, whichever of its values comes first, and no pile.
+    #[test]
+    fn a_number_the_host_gives_again_is_the_new_reference_here() {
+        for values in [[made(BOX), THERE], [THERE, made(BOX)], [made(PERSON), THERE]] {
+            let base = values.iter().find_map(|v| if let Value::Exists { base, .. } = v { Some(*base) } else { None }).unwrap();
+            let mut world = guest_of_an_older_run(&[(TWICE, PILE)]);
+            hear(&mut world, true, says(TWICE, &values));
+            let s = state(&world, TWICE).unwrap();
+            assert_eq!((s.base.0, s.pos), (base, [5.0; 3]), "{values:?}");
+            assert!(s.enabled() && !s.deleted());
+            let r = &world.resource::<Coop>().repl;
+            assert_eq!(r.freed, [TWICE.0], "the pile's collision goes");
+            assert!(r.untold.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_new_streams_destroyed_flag_can_arrive_before_its_creation() {
+        let mut world = guest_of_an_older_run(&[(TWICE, PILE)]);
+        hear(&mut world, true, says(TWICE, &[Value::Destroyed(true)]));
+        hear(&mut world, false, says(TWICE, &[made(BOX), THERE]));
+        assert_eq!(state(&world, TWICE).unwrap().base.0, BOX);
+        let game = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+        assert!(game.extra.get(&TWICE).is_some_and(|e| e.destroyed));
+    }
+
+    /// The pile's link goes from both ends with the pile, though no stream started again.
+    #[test]
+    fn a_pile_whose_number_is_given_again_is_no_ones_pile() {
+        let body = FormId(0x401);
+        let mut world = guest_of_an_older_run(&[(TWICE, PILE)]);
+        let extra = &mut world.resource_mut::<nvf_play::script::ScriptState>().into_inner().rt.as_mut().unwrap().game.extra;
+        extra.entry(TWICE).or_default().ash_pile_source = Some(body);
+        extra.entry(body).or_default().ash_pile = Some(TWICE);
+        hear(&mut world, false, says(TWICE, &[made(BOX), THERE]));
+        assert_eq!(state(&world, TWICE).unwrap().base.0, BOX);
+        let game = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+        assert_eq!((game.ash_pile_source(TWICE), game.extra[&body].ash_pile), (None, None));
+    }
+
+    /// The case of the report: the host's new reference is this player's stand-in. The host
+    /// sends no `Exists` for an actor, only that it is there, and the guest makes none, as in
+    /// a run where the number was free. The old pile must not come back for it.
+    #[test]
+    fn the_hosts_word_on_a_stand_in_does_not_bring_an_old_pile_back() {
+        let mut world = guest_of_an_older_run(&[(TWICE, PILE)]);
+        world.resource_mut::<nvf_play::sim::SimState>().world.set_deleted(TWICE, true).unwrap();
+        hear(&mut world, true, says(TWICE, &[THERE]));
+        assert!(state(&world, TWICE).is_none());
+        let r = &world.resource::<Coop>().repl;
+        assert_eq!((&r.freed[..], &r.refreshed[..]), (&[TWICE.0][..], &[TWICE.0][..]), "its collision and drawing go");
+    }
+
+    /// A lost link came back and the host's world is the same: a reference keeps what it has
+    /// here, and so does an item the host only says is there. One told with another base
+    /// beside them is replaced.
+    #[test]
+    fn the_same_references_told_again_stay_as_they_are() {
+        let (kept, item) = (FormId(0xFF00_0002), FormId(0xFF00_0003));
+        let mut world = guest_of_an_older_run(&[(TWICE, PILE), (kept, BOX), (item, CUP)]);
+        {
+            let mut sim = world.resource_mut::<nvf_play::sim::SimState>();
+            sim.world.get(kept).unwrap().open = true;
+            sim.world.get(item).unwrap().count = 7;
+        }
+        let told = [says(TWICE, &[made(BOX), THERE]), says(kept, &[made(BOX), THERE]), says(item, &[THERE])].concat();
+        hear(&mut world, true, told);
+        assert_eq!(world.resource::<Coop>().repl.freed, [TWICE.0]);
+        let s = state(&world, kept).unwrap();
+        assert!(s.open && s.pos == [1.0; 3], "not made again");
+        assert_eq!(state(&world, item).unwrap().count, 7);
+        // Told of already, so a later word that it is there is of the same one.
+        hear(&mut world, false, says(kept, &[Value::Enabled { enabled: false, deleted: false }]));
+        assert!(state(&world, kept).is_some_and(|s| s.open && !s.enabled()));
+    }
+
+    /// This game's own created references, numbered above the host's, are never replaced.
+    #[test]
+    fn a_reference_with_a_guests_number_is_never_replaced() {
+        let own = FormId(GUEST_CREATED + 1);
+        let mut world = guest_of_an_older_run(&[(TWICE, PILE), (own, PILE)]);
+        hear(&mut world, true, [says(TWICE, &[made(BOX), THERE]), says(own, &[THERE, made(BOX)])].concat());
+        assert_eq!(state(&world, TWICE).unwrap().base.0, BOX);
+        assert_eq!(state(&world, own).unwrap().base.0, PILE);
+        assert_eq!(world.resource::<Coop>().repl.freed, [TWICE.0]);
+    }
+
+    /// A player's drop under a number the last run gave to another drop: the new item lies
+    /// here, and the old one going is not this player's pickup of it.
+    #[test]
+    fn a_drop_under_a_reused_number_is_the_new_item() {
+        let mut world = guest_of_an_older_run(&[(TWICE, CUP)]);
+        world.resource_mut::<nvf_play::sim::SimState>().world.get(TWICE).unwrap().player_drop = true;
+        world.resource_mut::<Coop>().repl.shared.insert(TWICE.0, (CUP, 1));
+        let item = Value::Item { base: BOOK, count: 2, cell: 0, pos: [5.0; 3], rot: [0.0; 3], data: ItemData::default() };
+        hear(&mut world, true, says(TWICE, &[item, THERE]));
+        let s = state(&world, TWICE).unwrap();
+        assert_eq!((s.base.0, s.count, s.pos), (BOOK, 2, [5.0; 3]));
+        assert!(s.player_drop && !s.deleted());
+        let r = &world.resource::<Coop>().repl;
+        assert_eq!(r.shared.get(&TWICE.0), Some(&(BOOK, 2)));
+        assert_eq!(r.loose, 0, "no pickup is asked of the host");
+    }
+
+    /// This player's own drop takes a number the last run gave to something else: it lies
+    /// here under it. Before, the old one stood for it, and gone as it was it counted as
+    /// this player's pickup, which took the drop away for everyone.
+    #[test]
+    fn a_guests_drop_takes_a_reused_number() {
+        let local = FormId(GUEST_CREATED + 1);
+        let mut world = guest_of_an_older_run(&[(TWICE, PILE), (local, CUP)]);
+        {
+            let mut sim = world.resource_mut::<nvf_play::sim::SimState>();
+            sim.world.set_deleted(TWICE, true).unwrap();
+            sim.world.get(local).unwrap().player_drop = true;
+        }
+        hear(&mut world, true, vec![repl::pack_loose(&Loose::Made { local: local.0, host: TWICE.0 })]);
+        let s = state(&world, TWICE).unwrap();
+        assert_eq!(s.base.0, CUP);
+        assert!(s.player_drop && !s.deleted());
+        assert!(state(&world, local).unwrap().deleted());
+        assert_eq!(world.resource::<Coop>().repl.loose, 1, "the host's answer, and no pickup");
+    }
+
+    #[test]
+    fn critical_changes_make_the_missing_body_once_for_each_guest_and_clear_on_resurrection() {
+        use fnv_game::ash_piles::CriticalMark;
+        use fnv_sim::forms::{ActorBase, BaseData, BaseForm};
+        let (base, body, pile) = (FormId(0x400), FormId(0xFF00_0001), FormId(0xFF00_0040));
+        let mut forms = fnv_sim::FormStore::default();
+        let data = BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None });
+        forms.bases.insert(base, BaseForm { id: base, sig: *b"NPC_", edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
+        forms.sigs.insert(base, *b"NPC_");
+        let refs = fnv_sim::RefTable::default();
+        let mut world = fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default());
+        world.place_as(body, base, None, [0.0; 3], [0.0; 3]).unwrap();
+        for stage in [2, 4] {
+            let marks = [CriticalMark { reference: body, stage, source: None }, CriticalMark { reference: pile, stage: 0, source: Some(body) }];
+            let mut early = Shadow::default();
+            let mut late = Shadow::default();
+            let mut held = [BTreeSet::new(), BTreeSet::new()];
+            let start = [CriticalMark { reference: body, stage: stage - 1, source: None }];
+            assert_eq!(critical_changes(&world, &mut early, &mut held[0], &start, |_| true), [Change { reference: body.0, value: Value::Critical { stage: stage - 1 } }]);
+            assert!(critical_changes(&world, &mut late, &mut held[1], &marks, |_| false).is_empty());
+            for (shadow, held) in [&mut early, &mut late].into_iter().zip(&mut held) {
+                let sent = critical_changes(&world, shadow, held, &marks, |_| true);
+                assert_eq!(sent, [
+                    Change { reference: body.0, value: Value::Exists { base: base.0, cell: 0, pos: [0.0; 3], rot: [0.0; 3] } },
+                    Change { reference: body.0, value: Value::Critical { stage } },
+                    Change { reference: pile.0, value: Value::Pile { source: body.0 } },
+                ]);
+                assert!(critical_changes(&world, shadow, held, &marks, |_| true).is_empty());
+                shadow.clear();
+                assert_eq!(critical_changes(&world, shadow, held, &marks, |_| true), sent);
+                assert_eq!(critical_changes(&world, shadow, held, &[], |_| false), [Change { reference: body.0, value: Value::Critical { stage: 0 } }]);
+                assert!(critical_changes(&world, shadow, held, &[], |_| true).is_empty());
+            }
+        }
+    }
+
     #[test]
     fn an_actor_near_a_far_guest_is_in_its_area() {
         let place = Place::Exterior(1);
@@ -3437,6 +4206,34 @@ mod tests {
         assert!(actor_in_area(1, pos, place, [80_000.0, 0.0, 0.0]));
         assert!(!actor_in_area(1, pos, place, [0.0; 3]));
         assert!(!actor_in_area(1, pos, Place::Interior(2), pos));
+    }
+
+    /// The host loads a save: its old run's world goes, unapplied or cached, and what it
+    /// gave this player is still taken.
+    #[test]
+    fn a_host_load_drops_the_old_runs_world_and_keeps_its_effects() {
+        const NPC: u32 = 0x0200_0001;
+        let mut r = Repl::default();
+        let change = Change { reference: NPC, value: Value::Enabled { enabled: false, deleted: false } };
+        let effect = repl::pack_effects(&[Effect::Shown { message: 7 }], ITEM).remove(0);
+        r.inbox.push(Event::RelReset { id: 0 });
+        r.inbox.push(Event::Reliable { id: 0, item: repl::pack_changes(&[change], ITEM).remove(0) });
+        r.inbox.push(Event::Actors { ms: 10, here_ms: 20, poses: Vec::new() });
+        let lost = Effect::Dismember { actor: NPC, data: 1, part: 1, location: 1, exploded: false, point: [0.0; 3], dir: [0.0; 3] };
+        let mixed = repl::pack_effects(&[Effect::Shown { message: 7 }, lost], ITEM).remove(0);
+        r.inbox.push(Event::Reliable { id: 0, item: mixed });
+        r.drop_old_world();
+        assert_eq!(r.inbox.len(), 2);
+        assert!(matches!(r.inbox[0], Event::RelReset { id: 0 }));
+        assert!(matches!(&r.inbox[1], Event::Reliable { item, .. } if *item == effect));
+
+        r.slow.insert(NPC, Slow { space: 1, dead: true, ..Slow::default() });
+        r.poses_in.push((NPC, Vec::new()));
+        let mut coop = Coop::new(String::new());
+        coop.repl = r;
+        let _ = coop.host_event(&Event::HostRestarting);
+        let _ = coop.host_event(&Event::HostBack);
+        assert!(coop.repl.slow.is_empty() && coop.repl.poses_in.is_empty());
     }
 
     #[test]
@@ -5878,6 +6675,29 @@ mod tests {
         assert_eq!(receive_hit_companion(&mut roster, 0, true), Some(BTreeSet::new()), "all companions dismissed");
     }
 
+    #[test]
+    fn destruction_follows_this_inbox_after_the_last_reset() {
+        use bevy::ecs::system::RunSystemOnce;
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 7777));
+        let session = Session::join_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(Link::new(session).unwrap());
+        let stage = |reference| Change { reference, value: Value::Destruction { stage: 1, fresh: true } };
+        let heard = |changes: &[Change]| Event::Reliable { id: 0, item: repl::pack_changes(changes, ITEM).remove(0) };
+        coop.repl.inbox.push(heard(&[stage(7)]));
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        coop.repl.inbox.push(heard(&[stage(CRATE_REF), stage(8), Change { reference: CRATE_REF, value: Value::Destroyed(true) }]));
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(coop);
+        world.insert_resource(shared_world());
+        world.insert_resource(nvf_play::script::ScriptState::over_plugins(&[]));
+        world.run_system_once(|mut commands: Commands, mut coop: ResMut<Coop>, mut sim: ResMut<nvf_play::sim::SimState>, mut script: ResMut<nvf_play::script::ScriptState>| {
+            guest_side(&mut commands, &mut coop, &mut sim, Some(&mut script), None, (None, None, None), 1.0);
+            assert_eq!(coop.repl.destruction_in, BTreeMap::from([(8, (1, false))]));
+            assert!(script.rt.as_mut().unwrap().game.destroyed_refs().contains(&FormId(CRATE_REF)));
+        }).unwrap();
+    }
+
     /// The host's destroyed references reach a guest once, and every one of them reaches
     /// a guest that joins (an empty shadow); one made whole goes as not destroyed.
     #[test]
@@ -5902,6 +6722,126 @@ mod tests {
         // Destroyed again: it goes again.
         now.insert(0x0013_3881);
         assert_eq!(destroyed_changes(&mut early, &now), vec![Change { reference: 0x0013_3881, value: Value::Destroyed(true) }]);
+    }
+
+    #[test]
+    fn the_host_forgets_its_stage_snapshot_while_nobody_is_watching() {
+        let session = Session::host_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()));
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(Link::new(session).unwrap());
+        coop.repl.stages_was = Some(BTreeMap::new());
+        let mut sim = shared_world();
+        let _ = host_side(&mut coop, &mut sim, None, (None, None), None, 1.0);
+        assert!(coop.repl.stages_was.is_none());
+    }
+
+    /// #5574: a stage goes to each guest near it once, as fresh to the one that sees it
+    /// happen and as old to one that comes by later, and whole again wherever the guest is.
+    #[test]
+    fn a_destruction_stage_goes_once_and_is_fresh_only_as_it_happens() {
+        const CAR: u32 = 0x0010_2233;
+        let tell = |stage: i16, fresh: bool| vec![Change { reference: CAR, value: Value::Destruction { stage, fresh } }];
+        let at = |stage: i16| BTreeMap::from([(CAR, stage)]);
+        let (near, far) = (|_: FormId| true, |_: FormId| false);
+        // The first look finds the car damaged long ago.
+        assert!(fresh_stages(None, Some(&at(2))).is_empty());
+        let fresh = fresh_stages(Some(&at(2)), Some(&at(5)));
+        assert_eq!(fresh, BTreeSet::from([CAR]));
+        assert!(fresh_stages(Some(&at(5)), Some(&at(5))).is_empty());
+
+        let (mut here, mut away) = (Shadow::default(), Shadow::default());
+        assert_eq!(stage_changes(&mut here, &at(2), &BTreeSet::new(), near), tell(2, false));
+        assert_eq!(stage_changes(&mut here, &at(5), &fresh, near), tell(5, true));
+        assert!(stage_changes(&mut here, &at(5), &BTreeSet::new(), near).is_empty(), "no longer fresh is no change");
+        assert!(stage_changes(&mut away, &at(5), &fresh, far).is_empty());
+        assert_eq!(stage_changes(&mut away, &at(5), &BTreeSet::new(), near), tell(5, false), "it came by afterwards");
+        // Whole again: told to those that hold it, near or not, once.
+        assert_eq!(stage_changes(&mut here, &BTreeMap::new(), &BTreeSet::new(), far), tell(-1, false));
+        assert!(stage_changes(&mut here, &BTreeMap::new(), &BTreeSet::new(), near).is_empty());
+        assert!(stage_changes(&mut Shadow::default(), &BTreeMap::new(), &BTreeSet::new(), near).is_empty());
+    }
+
+    #[test]
+    fn a_resend_keeps_debris_only_for_the_same_pending_stage() {
+        let mut r = Repl::default();
+        r.hear_stage(7, 2, true);
+        r.hear_stage(7, 2, false);
+        assert_eq!(r.destruction_in[&7], (2, true));
+        r.hear_stage(7, 3, false);
+        assert_eq!(r.destruction_in[&7], (3, false));
+        r.hear_stage(7, 3, true);
+        assert_eq!(r.destruction_in[&7], (3, true));
+    }
+
+    /// #5574: a car made whole again just as the guest asks to be synced, or as a digest has
+    /// it sent again, is still told as whole, near or not; so is the destroyed flag.
+    #[test]
+    fn whole_again_is_told_after_a_sync_or_a_resend() {
+        const CAR: u32 = 0x0010_2233;
+        let far = |_: FormId| false;
+        for sync in [false, true] {
+            let mut shadow = Shadow::default();
+            assert_eq!(stage_changes(&mut shadow, &BTreeMap::from([(CAR, 5)]), &BTreeSet::new(), |_| true).len(), 1);
+            assert_eq!(destroyed_changes(&mut shadow, &BTreeSet::from([CAR])).len(), 1);
+            if sync { shadow.forget_all() } else { shadow.forget(CAR) }
+            assert_eq!(stage_changes(&mut shadow, &BTreeMap::new(), &BTreeSet::new(), far), [Change { reference: CAR, value: Value::Destruction { stage: -1, fresh: false } }]);
+            assert_eq!(destroyed_changes(&mut shadow, &BTreeSet::new()), [Change { reference: CAR, value: Value::Destroyed(false) }]);
+            // Still a wreck, it goes again as it is.
+            let mut wreck = Shadow::default();
+            let _ = (stage_changes(&mut wreck, &BTreeMap::from([(CAR, 5)]), &BTreeSet::new(), |_| true), destroyed_changes(&mut wreck, &BTreeSet::from([CAR])));
+            if sync { wreck.forget_all() } else { wreck.forget(CAR) }
+            assert_eq!(stage_changes(&mut wreck, &BTreeMap::from([(CAR, 5)]), &BTreeSet::new(), |_| true), [Change { reference: CAR, value: Value::Destruction { stage: 5, fresh: false } }]);
+            assert_eq!(destroyed_changes(&mut wreck, &BTreeSet::from([CAR])), [Change { reference: CAR, value: Value::Destroyed(true) }]);
+        }
+    }
+
+    #[test]
+    fn missing_destruction_targets_have_bounded_retries() {
+        let mut sim = shared_world();
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let mut r = Repl::default();
+        for id in 1..=WAITING_STAGES as u32 + 1 {
+            r.destruction_in.insert(id, (1, true));
+        }
+        r.destruction_in.insert(CRATE_REF, (2, true));
+        follow_stages(&mut r, &mut sim, Some(&mut script));
+        assert_eq!(r.destruction_in.len(), WAITING_STAGES);
+        assert!(!r.destruction_in.contains_key(&CRATE_REF));
+        assert!(r.destruction_in.values().all(|&v| v == (1, false)));
+    }
+
+    /// #5574: a guest that starts to follow, and one whose host loads an earlier save, holds
+    /// nothing destroyed but what the host says from there on: a gas cloud its own game had
+    /// burnt can be set alight again. The host never says it is whole (its new shadow holds
+    /// nothing of it).
+    #[test]
+    fn a_guest_forgets_what_was_destroyed_when_the_hosts_stream_starts_again() {
+        const CLOUD: FormId = FormId(0x000F_0908);
+        const DOOR: FormId = FormId(0x0013_3881);
+        assert!(destroyed_changes(&mut Shadow::default(), &BTreeSet::new()).is_empty());
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let game = &script.rt.as_ref().unwrap().game;
+        let (forms, refs) = (game.world.forms, game.world.placed);
+        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let mut r = Repl::default();
+        let game = |s: &mut nvf_play::script::ScriptState| s.rt.as_mut().unwrap().game.destroyed_refs();
+        // Destroyed in the guest's own save, before it joined.
+        script.rt.as_mut().unwrap().game.follow_host_destroyed(CLOUD, true);
+        start_destruction(&mut sim, Some(&mut script));
+        assert!(script.rt.as_ref().unwrap().game.coop_host_destruction);
+        assert!(game(&mut script).is_empty());
+        // Told by the host, it stays, until the host starts again from another save.
+        script.rt.as_mut().unwrap().game.follow_host_destroyed(CLOUD, true);
+        start_destruction(&mut sim, Some(&mut script));
+        follow_stages(&mut r, &mut sim, Some(&mut script));
+        assert_eq!(game(&mut script), HashSet::from([CLOUD]));
+        r.destruction_in.insert(CLOUD.0, (2, false));
+        destruction_restarts(&mut r, &mut sim, Some(&mut script));
+        assert!(game(&mut script).is_empty() && r.destruction_in.is_empty());
+        // What it says behind that holds.
+        script.rt.as_mut().unwrap().game.follow_host_destroyed(DOOR, true);
+        follow_stages(&mut r, &mut sim, Some(&mut script));
+        assert_eq!(game(&mut script), HashSet::from([DOOR]));
     }
 
     /// A guest tells the host its perks when they change, when the stream starts again
