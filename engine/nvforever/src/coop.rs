@@ -7812,9 +7812,15 @@ mod tests {
     fn refused_hits_are_counted_and_their_log_is_gated_per_reason() {
         let mut coop = Coop::new("Host".into());
         let hit = net::HitView { target: 1, dealt: 1.0, weapon: 2, location: 1, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0, poison: 0, at: None };
+        let mut logged = 0;
         for i in 0..5 {
-            refused_hit(&mut coop, 1, &hit, "out of reach", i as f32 * 0.1);
+            let numbers = || {
+                logged += 1;
+                String::new()
+            };
+            refused_hit(&mut coop, 1, &hit, "out of reach", numbers, i as f32 * 0.1);
         }
+        assert_eq!(logged, 1, "the numbers are worked out only for a line that is logged");
         assert_eq!(coop.checks.total(), 5);
         assert_eq!(coop.checks.bad.len(), 5);
         // Past a second the same reason logs again.
