@@ -12,9 +12,9 @@
 //!   capability checking, `IniCache`, and live `configINI`/`auxVar`/`global`/`uiTrait`
 //!   binding are NVForever engineering choices [design: `docs/spec-notes/mcm.md` §7.2].
 
-use crate::mcm_driver::McmOptionType;
+use crate::mcm_driver::{decode_mcm_rgb, encode_mcm_rgb, McmOptionType};
 use crate::Game;
-use fnv_script::vm::XVal;
+use fnv_script::vm::{Value as ScriptValue, XVal};
 use fnv_sim::FormId;
 use fnv_ui::Value as UiValue;
 use serde_json::Value as Json;
@@ -120,10 +120,15 @@ pub struct McmJsonOption {
     pub title: String,
     pub mouse: String,
     pub kind: McmOptionType,
+    /// True when `enable == 1` (interactive). False for `enable == 0` or `enable == 2` (greyed).
     pub enabled: bool,
+    /// True when `enable == 2` (shown greyed-out and non-interactive) [design].
+    pub visible_disabled: bool,
     pub indent: u8,
     pub suffix: String,
     pub scale: Option<McmJsonScale>,
+    /// Multi-channel scale definitions (`type == 8` / `scales` array or `scale1..3`) [hypothesis].
+    pub scales: Vec<McmJsonScale>,
     pub strings: Vec<String>,
     pub vars: Vec<McmJsonVar>,
     pub call: Option<McmJsonCall>,
@@ -136,6 +141,68 @@ impl McmJsonOption {
             .first()
             .filter(|v| v.has_default && v.default.is_finite())
             .map(|v| v.default)
+    }
+
+    /// Number of channels for multi-scale (`type == 8`, `1..=3`) or color (`type == 9`, `3`) options.
+    pub fn channel_count(&self) -> usize {
+        match self.kind {
+            McmOptionType::Color => 3,
+            McmOptionType::MultiScale => self.scales.len().max(self.vars.len()).clamp(1, 3),
+            _ => 1,
+        }
+    }
+
+    /// Explicit finite numeric defaults for multi-channel options (`MultiScale` / `Color`),
+    /// if at least one bound variable declares an explicit default [design].
+    pub fn explicit_channel_defaults(&self) -> Option<[f64; 3]> {
+        match self.kind {
+            McmOptionType::Color => {
+                if self.vars.len() >= 3 {
+                    if !self.vars[..3].iter().any(|v| v.has_default && v.default.is_finite()) {
+                        return None;
+                    }
+                    Some([
+                        self.vars[0].default.clamp(0.0, 255.0),
+                        self.vars[1].default.clamp(0.0, 255.0),
+                        self.vars[2].default.clamp(0.0, 255.0),
+                    ])
+                } else {
+                    let raw = self.explicit_default()?;
+                    if let Some((r, g, b)) = decode_mcm_rgb(raw) {
+                        Some([f64::from(r), f64::from(g), f64::from(b)])
+                    } else if raw == 0.0 {
+                        Some([0.0, 0.0, 0.0])
+                    } else {
+                        None
+                    }
+                }
+            }
+            McmOptionType::MultiScale => {
+                let count = self.channel_count();
+                if !self.vars.iter().take(count).any(|v| v.has_default && v.default.is_finite()) {
+                    return None;
+                }
+                let mut out = [0.0; 3];
+                for (i, slot) in out.iter_mut().enumerate().take(count) {
+                    *slot = self.vars.get(i).or_else(|| self.vars.first()).map_or(0.0, |v| v.default);
+                }
+                Some(out)
+            }
+            _ => self.explicit_default().map(|d| [d, 0.0, 0.0]),
+        }
+    }
+
+    /// Resolved scale metadata for channel `idx` (`0..3`) [design].
+    pub fn scale_for_channel(&self, idx: usize) -> McmJsonScale {
+        if self.kind == McmOptionType::Color {
+            return McmJsonScale { min: 0.0, max: 255.0, increment: 1.0, decimals: 0 };
+        }
+        self.scales
+            .get(idx)
+            .or_else(|| self.scales.first())
+            .or(self.scale.as_ref())
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -215,6 +282,34 @@ fn json_version_str(v: Option<&Json>) -> Result<Option<String>, String> {
 
 fn json_str(v: Option<&Json>) -> Option<String> {
     v.and_then(Json::as_str).map(str::to_owned)
+}
+
+fn parse_scale_object(sc_val: &Json, mod_name: &str, opt_id: u32, title: &str) -> Option<McmJsonScale> {
+    let Some(sc) = sc_val.as_object() else {
+        tracing::warn!(
+            "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: non-object scale"
+        );
+        return None;
+    };
+    let raw_min = json_f64_raw(sc.get("valueMin"), 0.0);
+    let raw_max = json_f64_raw(sc.get("valueMax"), 100.0);
+    let raw_inc = json_f64_raw(sc.get("valueIncrement"), 1.0);
+    let raw_dec = json_f64_raw(sc.get("valueDecimal"), 0.0);
+    let dec = if raw_dec.is_finite() {
+        raw_dec.clamp(0.0, 4.0) as u8
+    } else {
+        tracing::warn!(
+            "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: non-finite valueDecimal"
+        );
+        return None;
+    };
+    let Some(valid_scale) = McmJsonScale::validated(raw_min, raw_max, raw_inc, dec) else {
+        tracing::warn!(
+            "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: invalid scale bounds ({raw_min}..={raw_max}, step {raw_inc})"
+        );
+        return None;
+    };
+    Some(valid_scale)
 }
 
 /// Parse one `Data/MCM/<mod>.json` payload with optional translation table.
@@ -299,41 +394,60 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                         .map(|s| translate(&s, translations))
                         .unwrap_or_default();
                     let kind = McmOptionType::from_mcm_float(json_f64(opt_obj.get("type"), 0.0));
-                    let opt_enabled = json_f64(opt_obj.get("enable"), 1.0) != 0.0;
+                    let raw_enable = json_f64(opt_obj.get("enable"), 1.0).round() as i32;
+                    let opt_enabled = raw_enable == 1;
+                    let visible_disabled = raw_enable == 2;
                     let indent = json_f64(opt_obj.get("indent"), 0.0).clamp(0.0, 10.0) as u8;
                     let suffix = json_str(opt_obj.get("suffix"))
                         .map(|s| translate(&s, translations))
                         .unwrap_or_default();
 
                     let scale = if let Some(sc_val) = opt_obj.get("scale") {
-                        let Some(sc) = sc_val.as_object() else {
-                            tracing::warn!(
-                                "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: non-object scale"
-                            );
-                            continue;
-                        };
-                        let raw_min = json_f64_raw(sc.get("valueMin"), 0.0);
-                        let raw_max = json_f64_raw(sc.get("valueMax"), 100.0);
-                        let raw_inc = json_f64_raw(sc.get("valueIncrement"), 1.0);
-                        let raw_dec = json_f64_raw(sc.get("valueDecimal"), 0.0);
-                        let dec = if raw_dec.is_finite() {
-                            raw_dec.clamp(0.0, 4.0) as u8
-                        } else {
-                            tracing::warn!(
-                                "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: non-finite valueDecimal"
-                            );
-                            continue;
-                        };
-                        let Some(valid_scale) = McmJsonScale::validated(raw_min, raw_max, raw_inc, dec) else {
-                            tracing::warn!(
-                                "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: invalid scale bounds ({raw_min}..={raw_max}, step {raw_inc})"
-                            );
+                        let Some(valid_scale) = parse_scale_object(sc_val, &mod_name, opt_id, &title) else {
                             continue;
                         };
                         Some(valid_scale)
                     } else {
                         None
                     };
+
+                    let mut scales = Vec::new();
+                    let mut invalid_multi_scale = false;
+                    if let Some(arr_val) = opt_obj.get("scales") {
+                        let Some(arr) = arr_val.as_array() else {
+                            tracing::warn!(
+                                "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: non-array scales"
+                            );
+                            continue;
+                        };
+                        for item in arr.iter().take(3) {
+                            if let Some(sc) = parse_scale_object(item, &mod_name, opt_id, &title) {
+                                scales.push(sc);
+                            } else {
+                                invalid_multi_scale = true;
+                                break;
+                            }
+                        }
+                    } else {
+                        for key_name in ["scale1", "scale2", "scale3"] {
+                            if let Some(sc_val) = opt_obj.get(key_name) {
+                                if let Some(sc) = parse_scale_object(sc_val, &mod_name, opt_id, &title) {
+                                    scales.push(sc);
+                                } else {
+                                    invalid_multi_scale = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if invalid_multi_scale {
+                        continue;
+                    }
+                    if scales.is_empty() && kind == McmOptionType::MultiScale {
+                        if let Some(sc) = &scale {
+                            scales.push(sc.clone());
+                        }
+                    }
 
                     let mut strings = Vec::new();
                     if let Some(arr) = opt_obj.get("strings").and_then(Json::as_array) {
@@ -397,9 +511,11 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                         mouse,
                         kind,
                         enabled: opt_enabled,
+                        visible_disabled,
                         indent,
                         suffix,
                         scale,
+                        scales,
                         strings,
                         vars,
                         call,
@@ -643,7 +759,7 @@ fn resolve_form(g: &Game<'_>, spec: &str) -> Option<FormId> {
     if s.is_empty() {
         return None;
     }
-    if let Some(id) = g.world.forms.by_edid(s) {
+    if let Some(id) = g.world.forms.by_edid(s).or_else(|| g.data.by_edid(s)) {
         return Some(id);
     }
     if let Some((plugin, hex)) = s.split_once(':') {
@@ -959,20 +1075,45 @@ pub fn read_option_value_cached(
     read_option_value_cached_with_fallback(g, save_file, opt, config_dir, None, cache)
 }
 
-/// Read the current value of an MCM Extender JSON option, checking NVForever's writable
-/// `config_dir` first and falling back read-only to `fallback_config_dir` (e.g. the game's
-/// `Data/Config`) when no override exists yet [design: `docs/design/install-layout.md`].
-pub fn read_option_value_cached_with_fallback(
+fn read_num_var(g: &Game<'_>, form_s: &str, var_name: &str) -> Option<f64> {
+    let fid = resolve_form(g, form_s)?;
+    let (key, script) = g.instance_of(fid)?;
+    let idx = g
+        .data
+        .enabled_script(script)
+        .or_else(|| g.data.script(script))?
+        .var_index(var_name.trim())?;
+    let val = g.var(key, idx).num();
+    val.is_finite().then_some(val)
+}
+
+fn write_num_var(g: &mut Game<'_>, form_s: &str, var_name: &str, value: f64) -> bool {
+    let Some(fid) = resolve_form(g, form_s) else {
+        return false;
+    };
+    let Some((key, script)) = g.instance_of(fid) else {
+        return false;
+    };
+    let Some(idx) = g
+        .data
+        .enabled_script(script)
+        .or_else(|| g.data.script(script))
+        .and_then(|s| s.var_index(var_name.trim()))
+    else {
+        return false;
+    };
+    g.store(key, Some(script), idx, ScriptValue::Num(value), "mcm_json", false);
+    true
+}
+
+fn read_single_var_cached_with_fallback(
     g: &Game<'_>,
     save_file: Option<&str>,
-    opt: &McmJsonOption,
+    var: &McmJsonVar,
     config_dir: Option<&Path>,
     fallback_config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> f64 {
-    let Some(var) = opt.vars.first() else {
-        return 0.0;
-    };
     if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
         if let Some(fid) = resolve_form(g, form_s) {
             let key = aux_name.to_ascii_lowercase();
@@ -990,6 +1131,11 @@ pub fn read_option_value_cached_with_fallback(
             }
         }
     }
+    if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
+        if let Some(v) = read_num_var(g, form_s, num_var_name) {
+            return v;
+        }
+    }
     if let Some(ini_key) = &var.config_ini {
         for dir in [config_dir, fallback_config_dir].into_iter().flatten() {
             if let Some(path) = ini_target_path(dir, save_file, var) {
@@ -999,7 +1145,7 @@ pub fn read_option_value_cached_with_fallback(
             }
         }
     }
-    if var.aux_var.is_none() && var.config_ini.is_none() {
+    if var.aux_var.is_none() && var.config_ini.is_none() && var.num_var.is_none() {
         if let Some(trait_path) = &var.ui_trait {
             if let Some(v) = g.ui_tree.get_float(trait_path) {
                 return v;
@@ -1007,6 +1153,63 @@ pub fn read_option_value_cached_with_fallback(
         }
     }
     var.default
+}
+
+/// Read the current value of an MCM Extender JSON option, checking NVForever's writable
+/// `config_dir` first and falling back read-only to `fallback_config_dir` (e.g. the game's
+/// `Data/Config`) when no override exists yet [design: `docs/design/install-layout.md`].
+pub fn read_option_value_cached_with_fallback(
+    g: &Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> f64 {
+    let Some(var) = opt.vars.first() else {
+        return 0.0;
+    };
+    read_single_var_cached_with_fallback(g, save_file, var, config_dir, fallback_config_dir, cache)
+}
+
+/// Read multi-channel values for `MultiScale` (`1..=3`) or `Color` (`[r, g, b]`) JSON options
+/// [design]. For single-channel options returns `[read_option_value_cached_with_fallback, 0, 0]`.
+pub fn read_option_values_cached_with_fallback(
+    g: &Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> [f64; 3] {
+    match opt.kind {
+        McmOptionType::Color => {
+            if opt.vars.len() >= 3 {
+                let r = read_single_var_cached_with_fallback(g, save_file, &opt.vars[0], config_dir, fallback_config_dir, cache);
+                let gr = read_single_var_cached_with_fallback(g, save_file, &opt.vars[1], config_dir, fallback_config_dir, cache);
+                let b = read_single_var_cached_with_fallback(g, save_file, &opt.vars[2], config_dir, fallback_config_dir, cache);
+                [r.clamp(0.0, 255.0), gr.clamp(0.0, 255.0), b.clamp(0.0, 255.0)]
+            } else {
+                let raw = read_option_value_cached_with_fallback(g, save_file, opt, config_dir, fallback_config_dir, cache);
+                if let Some((r, gr, b)) = decode_mcm_rgb(raw) {
+                    [f64::from(r), f64::from(gr), f64::from(b)]
+                } else {
+                    [0.0, 0.0, 0.0]
+                }
+            }
+        }
+        McmOptionType::MultiScale => {
+            let count = opt.channel_count();
+            let mut out = [0.0; 3];
+            for (i, slot) in out.iter_mut().enumerate().take(count) {
+                if let Some(var) = opt.vars.get(i).or_else(|| opt.vars.first()) {
+                    *slot = read_single_var_cached_with_fallback(g, save_file, var, config_dir, fallback_config_dir, cache);
+                }
+            }
+            out
+        }
+        _ => [read_option_value_cached_with_fallback(g, save_file, opt, config_dir, fallback_config_dir, cache), 0.0, 0.0],
+    }
 }
 
 /// Invoke an MCM Extender JSON option's post-change `call` callback (`udf` or `file`)
@@ -1051,6 +1254,58 @@ pub fn write_option_value(
     write_option_value_cached(g, save_file, opt, value, config_dir, &mut scratch);
 }
 
+fn write_single_var_cached(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    var: &McmJsonVar,
+    value: f64,
+    decimals: u8,
+    config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) {
+    if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
+        if let Some(fid) = resolve_form(g, form_s) {
+            let Some(needed_len) = var
+                .key
+                .checked_add(1)
+                .filter(|_| var.key <= MAX_VAR_KEY_INDEX)
+            else {
+                tracing::warn!(
+                    "native MCM JSON skipped out-of-range AuxVar key {} (max {MAX_VAR_KEY_INDEX})",
+                    var.key
+                );
+                return;
+            };
+            let key = aux_name.to_ascii_lowercase();
+            let elems = g.ext.jip.aux.entry(fid.0).or_default().entry(key).or_default();
+            if elems.len() < needed_len {
+                elems.resize(needed_len, XVal::Num(0.0));
+            }
+            elems[var.key] = XVal::Num(value);
+        }
+    }
+    if let Some(glob_s) = &var.global {
+        if let Some(fid) = resolve_form(g, glob_s) {
+            let _ = g.world.set_global(fid, value as f32);
+        }
+    }
+    if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
+        write_num_var(g, form_s, num_var_name, value);
+    }
+    if let Some(trait_path) = &var.ui_trait {
+        g.ui_tree.set(trait_path, UiValue::Num(value));
+    }
+    if let (Some(dir), Some(ini_key)) = (config_dir, &var.config_ini) {
+        if let Some(path) = ini_target_path(dir, save_file, var) {
+            if let Err(e) = write_ini_f64(&path, ini_key, value, decimals) {
+                tracing::warn!("native MCM JSON failed writing {}: {e}", path.display());
+            } else {
+                cache.record_write(&path, ini_key, value);
+            }
+        }
+    }
+}
+
 /// Write a new value to every binding in `opt.vars` and keep `cache` synchronized [design].
 pub fn write_option_value_cached(
     g: &mut Game<'_>,
@@ -1062,49 +1317,99 @@ pub fn write_option_value_cached(
 ) {
     let decimals = opt.scale.as_ref().map_or(0, |s| s.decimals);
     for var in &opt.vars {
-        if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
-            if let Some(fid) = resolve_form(g, form_s) {
-                let Some(needed_len) = var
-                    .key
-                    .checked_add(1)
-                    .filter(|_| var.key <= MAX_VAR_KEY_INDEX)
-                else {
-                    tracing::warn!(
-                        "native MCM JSON skipped out-of-range AuxVar key {} (max {MAX_VAR_KEY_INDEX})",
-                        var.key
-                    );
-                    continue;
-                };
-                let key = aux_name.to_ascii_lowercase();
-                let elems = g.ext.jip.aux.entry(fid.0).or_default().entry(key).or_default();
-                if elems.len() < needed_len {
-                    elems.resize(needed_len, XVal::Num(0.0));
+        write_single_var_cached(g, save_file, var, value, decimals, config_dir, cache);
+    }
+    g.ui_tree.update_values();
+    if let Some(call) = &opt.call {
+        invoke_option_call(g, call);
+    }
+}
+
+/// Write multi-channel values for `MultiScale` (`1..=3`) or `Color` (`[r, g, b]`) JSON options,
+/// syncing all bindings and invoking `opt.call` once [design].
+pub fn write_option_values_cached(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    values: [f64; 3],
+    config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) {
+    match opt.kind {
+        McmOptionType::Color => {
+            let rgb = [
+                values[0].clamp(0.0, 255.0).round() as u8,
+                values[1].clamp(0.0, 255.0).round() as u8,
+                values[2].clamp(0.0, 255.0).round() as u8,
+            ];
+            if opt.vars.len() >= 3 {
+                for (i, var) in opt.vars.iter().take(3).enumerate() {
+                    write_single_var_cached(g, save_file, var, f64::from(rgb[i]), 0, config_dir, cache);
                 }
-                elems[var.key] = XVal::Num(value);
-            }
-        }
-        if let Some(glob_s) = &var.global {
-            if let Some(fid) = resolve_form(g, glob_s) {
-                let _ = g.world.set_global(fid, value as f32);
-            }
-        }
-        if let Some(trait_path) = &var.ui_trait {
-            g.ui_tree.set(trait_path, UiValue::Num(value));
-        }
-        if let (Some(dir), Some(ini_key)) = (config_dir, &var.config_ini) {
-            if let Some(path) = ini_target_path(dir, save_file, var) {
-                if let Err(e) = write_ini_f64(&path, ini_key, value, decimals) {
-                    tracing::warn!("native MCM JSON failed writing {}: {e}", path.display());
-                } else {
-                    cache.record_write(&path, ini_key, value);
+            } else {
+                let packed = encode_mcm_rgb(rgb[0], rgb[1], rgb[2]);
+                for var in &opt.vars {
+                    write_single_var_cached(g, save_file, var, packed, 0, config_dir, cache);
                 }
             }
+        }
+        McmOptionType::MultiScale => {
+            let count = opt.channel_count();
+            if opt.vars.len() >= count {
+                for (i, var) in opt.vars.iter().take(count).enumerate() {
+                    let dec = opt.scale_for_channel(i).decimals;
+                    write_single_var_cached(g, save_file, var, values[i], dec, config_dir, cache);
+                }
+            } else {
+                let dec = opt.scale_for_channel(0).decimals;
+                for var in &opt.vars {
+                    write_single_var_cached(g, save_file, var, values[0], dec, config_dir, cache);
+                }
+            }
+        }
+        _ => {
+            write_option_value_cached(g, save_file, opt, values[0], config_dir, cache);
+            return;
         }
     }
     g.ui_tree.update_values();
     if let Some(call) = &opt.call {
         invoke_option_call(g, call);
     }
+}
+
+/// Reset all enabled editable options with explicit defaults in `submenu` back to their
+/// declared defaults, syncing bindings and invoking each option's `call` [design].
+/// Returns the number of options reset.
+pub fn reset_submenu_defaults(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    submenu: &McmJsonSubmenu,
+    config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> usize {
+    let mut reset_count = 0;
+    for opt in &submenu.options {
+        if !opt.enabled {
+            continue;
+        }
+        match opt.kind {
+            McmOptionType::Header | McmOptionType::Spacer | McmOptionType::Action => continue,
+            McmOptionType::Color | McmOptionType::MultiScale => {
+                if let Some(defaults) = opt.explicit_channel_defaults() {
+                    write_option_values_cached(g, save_file, opt, defaults, config_dir, cache);
+                    reset_count += 1;
+                }
+            }
+            _ => {
+                if let Some(default) = opt.explicit_default() {
+                    write_option_value_cached(g, save_file, opt, default, config_dir, cache);
+                    reset_count += 1;
+                }
+            }
+        }
+    }
+    reset_count
 }
 
 #[cfg(test)]

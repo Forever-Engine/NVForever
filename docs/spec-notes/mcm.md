@@ -320,3 +320,72 @@ without running external `.gek` scripts. No extender DLL or source code was cons
   override exists yet (`mcm_json::read_option_value_cached_with_fallback`); home writes are
   suppressed during benchmarks (#5421) and unattended runs without `NVFOREVER_HOME`,
   matching `script.rs`.
+
+### 7.3 Full Native MCM & MCM Extender widget, binding, and custom-XML tile parity [design]
+
+Extending §7.1–§7.2 while keeping `[UI] NativeMCM` off by default (zero behavior change
+for unmodded vanilla or baseline external-XML sessions):
+
+- **Legacy MCM protocol parity (`crates/fnv-game/src/mcm_driver.rs`):**
+  - `_ActiveMenu` receives the selected mod entry's `_modIndex2` (not `_ActiveSubMenu`),
+    matching §2.2 ("Multiple Menus") [documented: §2.2].
+  - `_enable == 2` is preserved as visible-but-greyed (`visible: true`, `enabled: false`),
+    matching §2.3, so greyed-out options render dimmed and refuse activation [documented: §2.3].
+  - Option text readback reads `Option{i}/value/text/string` (`*:1/*:N/value/*:1/string`)
+    when `_value` is empty, and reads `Option{i}/_prefix` alongside `_suffix`/`_suffixText`,
+    matching §2.1 and §2.3 [documented: §2.1, §2.3].
+  - Color options (`_type == 9`) read `_value1`–`_value3` (`0..=255` RGB) with fallback to
+    9-digit `_RGB` (`RRRGGGBBB`) [documented: §2.3, §2.4]. Activating a `_type == 9` row
+    seeds `_Value1`–`_Value3`, marks `MCM_RGB/visible = 1`, and sets `_ShowScale = 1` so
+    mods that respond to `_ShowScale` can customize/reset while mods that expect direct RGB
+    editing also open the native visual color picker immediately [design]. Accepting writes
+    `_Value1`–`_Value3`, packed `RRRGGGBBB` to `_Value`, clears `MCM_RGB/visible` /
+    `_ShowScale` / `_ShowMultiScale` / `_DefaultScale`, and sets `_NewValue = 1`
+    [documented: §1, §2.4; packed `_Value` mirror `[design]`].
+  - `McmDriver::snapshot` also captures `Option{i}/image` and `MCM_ModTitle/ModTitle1|2/image`
+    visibility/filenames when populated by mod scripts [design].
+- **MCM Extender JSON parity (`crates/fnv-game/src/mcm_json.rs`):**
+  - `vars[].numVar` reads and writes live quest/object script variables via
+    `Game::instance_of` / `Game::var` / `Game::store` alongside `auxVar`, `global`,
+    `configINI`/`iniPath`, and `uiTrait` [hypothesis: JSON `numVar` schema; binding order
+    and write-through `[design]`].
+  - Multi-channel scale/color options (`type` `8` and `9`): parse optional `scales` array
+    or `scale1`–`scale3` objects (falling back to single `scale` or RGB `0..=255`), read
+    and write 1..=3 channels via `read_option_values_cached_with_fallback` /
+    `write_option_values_cached` (mapping channel `i` to `vars[i]` when `vars.len() >= scales`,
+    or packing/unpacking `RRRGGGBBB` for single-var `type == 9` color bindings) [hypothesis:
+    JSON multi-scale/color schema; packing fallback and bounds validation `[design]`].
+  - `enable == 2` in JSON options renders visible-but-greyed and non-interactive [design].
+  - JSON `Action` (`type == 6`), `MultiScale` (`type == 8`), `Color` (`type == 9`), `Text`
+    (`type == 7` with optional `strings` cycling), and per-submenu `Defaults` reset are
+    wired in `mods_native.rs` (`Action` invokes `write_option_value_cached` with `1.0` so
+    both `vars`-backed and `call`-only actions execute; `Defaults` resets all editable
+    options with explicit defaults in the active submenu and triggers each option's `call`)
+    [design].
+- **Native Bevy Mods UI (`engine/nvf-play/src/pause/mods_native.rs`):**
+  - **Graphical mouse-draggable sliders & multi-sliders:** visual slider tracks with
+    proportional fill bars (`RelativeCursorPosition` click & drag), `[-]`/`[+]` step
+    buttons, `Shift+Left/Right` 10x fast stepping, clickable channel rows on multi-sliders,
+    and clickable `Default` / `Accept` / `Cancel` buttons [design].
+  - **Visual RGB Color Picker modal (`ColorModal`):** live large color preview swatch,
+    `#RRGGBB` + `R/G/B` readout, clickable preset color swatches, 3 interactive draggable
+    R/G/B slider tracks, inline color swatches on option rows, and `R: Default` / `Accept`
+    / `Cancel` buttons [design].
+  - **Keybind UX:** human-readable key names via `fnv_script::keys::key_name`, plus mouse
+    button capture (`MouseButton::Left..Forward` -> DX scancodes `256..=260`) and wheel
+    scroll (`264`/`265`) [documented: §2.3 `GetMouseButtonPress` / `264`/`265`; Bevy mapping
+    `[design]`].
+  - **2-column option layout (`columns == 2`), scrollable sub-menu tabs (all 10+ tabs),
+    live mod search bar (`/` or click), and clickable `Defaults` / `Back` controls**
+    [design].
+- **Custom mod-injected XML tiles in Native MCM (`crates/fnv-ui/src/mcm_virtual.rs`,
+  `engine/nvf-play/src/tiles/draw.rs`, `engine/nvf-play/src/tiles/mod.rs`):**
+  - When Native MCM is active, `tiles::draw::mods_page` suppresses only the virtual
+    headless standard MCM chrome tiles (`_nvf_virtual_mcm == 1` standard children other than
+    `MCM_Images` and visible `ModTitle*/image` / `Option*/image`), while allowing custom
+    mod-injected XML tiles (`StartMenu/MCM/MCM_Images/**`, extra non-standard child tiles
+    injected under `StartMenu/MCM`, and non-MCM mod-added `StartMenu` siblings) to draw
+    natively at `MODS_Z` and receive tile input when visible [design].
+  - `ensure_virtual_mcm` preserves any non-MCM `StartMenu` mod tiles untouched, and
+    `tiles::mod.rs` keeps `LegacyModsAvailable` aware of non-MCM custom `StartMenu` tiles
+    even when Native MCM is enabled [design].

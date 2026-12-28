@@ -2456,6 +2456,11 @@ fn mods_page(commands: &mut Commands, script: &ScriptState, on: bool, z: i32, ki
             if let Some(trigger) = ui.find_tile(super::mods::MCM_TRIGGER) {
                 drawn.retain(|p| !under(ui, p.tile, &[trigger]));
             }
+            // In opt-in Native MCM mode, suppress only virtual headless MCM chrome tiles
+            // while letting custom mod-injected XML tiles (MCM_Images/**, extra non-standard
+            // MCM children, visible ModTitle*/Option* images, and non-MCM StartMenu overlays)
+            // draw natively at MODS_Z [design].
+            drawn.retain(|p| !fnv_ui::mcm_virtual::is_virtual_mcm_chrome(ui, p.tile));
             (drawn, roots)
         }
         None => (Vec::new(), 0),

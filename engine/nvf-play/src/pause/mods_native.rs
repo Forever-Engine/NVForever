@@ -141,6 +141,7 @@ pub struct LegacyModsAvailable(pub bool);
 pub enum ModSource {
     LegacyMcm {
         mod_index: u32,
+        mod_index2: i32,
         name: String,
     },
     McmJson {
@@ -173,11 +174,86 @@ impl ModSource {
 pub enum NativeMcmFocus {
     #[default]
     ModRail,
+    Search,
     Options,
     ScaleModal,
+    ColorModal,
     ListModal,
     KeybindModal,
     TextModal,
+}
+
+/// Curated high-contrast preset swatches for the visual RGB color picker modal [design].
+pub const COLOR_PRESETS: [(&str, [u8; 3]); 12] = [
+    ("Amber", [255, 182, 66]),
+    ("Green", [26, 255, 128]),
+    ("Blue", [46, 207, 255]),
+    ("White", [240, 240, 240]),
+    ("Red", [255, 64, 64]),
+    ("Cyan", [0, 229, 255]),
+    ("Gold", [255, 215, 0]),
+    ("Orange", [255, 128, 32]),
+    ("Violet", [180, 110, 255]),
+    ("Mint", [110, 255, 200]),
+    ("Pink", [255, 110, 190]),
+    ("Black", [0, 0, 0]),
+];
+
+/// Modal RGB color picker draft for Legacy MCM (`_type == 9`) and MCM Extender JSON (`type: 9`) [design].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColorDraft {
+    pub title: String,
+    pub rgb: [u8; 3],
+    pub active_channel: usize,
+    pub default_rgb: Option<[u8; 3]>,
+    pub json_target: Option<(usize, usize, usize)>,
+    pub awaiting_default: bool,
+}
+
+impl ColorDraft {
+    pub fn has_default(&self) -> bool {
+        self.default_rgb.is_some() || self.json_target.is_none()
+    }
+
+    pub fn step(&mut self, delta: i32) {
+        let ch = self.active_channel.min(2);
+        let next = (i32::from(self.rgb[ch]) + delta).clamp(0, 255) as u8;
+        self.rgb[ch] = next;
+    }
+
+    pub fn step_channel(&mut self, ch: usize, delta: i32) {
+        let ch = ch.min(2);
+        self.active_channel = ch;
+        self.step(delta);
+    }
+
+    pub fn set_channel_fraction(&mut self, ch: usize, frac: f32) {
+        let ch = ch.min(2);
+        if !frac.is_finite() {
+            return;
+        }
+        self.active_channel = ch;
+        self.rgb[ch] = (frac.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+
+    pub fn set_preset(&mut self, preset_idx: usize) {
+        if let Some((_, rgb)) = COLOR_PRESETS.get(preset_idx) {
+            self.rgb = *rgb;
+            self.awaiting_default = false;
+        }
+    }
+
+    pub fn reset_to_default(&mut self) -> bool {
+        let Some(def) = self.default_rgb else {
+            return false;
+        };
+        self.rgb = def;
+        true
+    }
+
+    pub fn hex(&self) -> String {
+        format!("#{:02X}{:02X}{:02X}", self.rgb[0], self.rgb[1], self.rgb[2])
+    }
 }
 
 /// Target metadata when [`ScaleDraft`] edits a bounded numeric WASM Code Mod setting [design].
@@ -217,6 +293,8 @@ pub struct ScaleDraft {
     /// Default value to reset the active slider to when pressing `R` (JSON / Code Mod sliders).
     /// Always `None` for Legacy MCM sliders, which query the mod script via `_DefaultScale`.
     pub default_value: Option<f64>,
+    /// Per-channel default values for multi-channel JSON sliders (`type == 8`).
+    pub default_values: Option<[f64; 3]>,
     /// True after `McmDriver::default_scale` has been sent and before the MCM script replies.
     pub awaiting_default: bool,
 }
@@ -224,7 +302,9 @@ pub struct ScaleDraft {
 impl ScaleDraft {
     /// Whether pressing `R` in the slider modal can reset to a default.
     pub fn has_default(&self) -> bool {
-        self.default_value.is_some() || (self.json_target.is_none() && self.codemod_target.is_none())
+        self.default_value.is_some()
+            || self.default_values.is_some()
+            || (self.json_target.is_none() && self.codemod_target.is_none())
     }
 
     /// Clamp and snap `raw` to `[min, max]` and the active slider's step and decimals.
@@ -245,9 +325,44 @@ impl ScaleDraft {
         safe_clamp(rounded, lo, hi)
     }
 
-    /// Reset the active slider to `default_value`, clamped and snapped to bounds/step.
+    /// Set channel `idx` directly from a normalized `[0.0, 1.0]` pointer position on its track.
+    pub fn set_fraction(&mut self, idx: usize, frac: f32) {
+        let idx = idx.min(usize::from(self.scales.saturating_sub(1)).min(2));
+        if !frac.is_finite() {
+            return;
+        }
+        let lo = self.mins[idx];
+        let hi = self.maxs[idx];
+        if !lo.is_finite() || !hi.is_finite() || lo > hi {
+            return;
+        }
+        self.active_slider = idx;
+        let raw = lo + f64::from(frac.clamp(0.0, 1.0)) * (hi - lo);
+        if let Some(snapped) = self.snap_value(idx, raw) {
+            self.values[idx] = snapped;
+        }
+    }
+
+    /// Step channel `idx` safely.
+    pub fn step_channel(&mut self, idx: usize, dir: f64) {
+        self.active_slider = idx.min(usize::from(self.scales.saturating_sub(1)).min(2));
+        self.step(dir);
+    }
+
+    /// Reset the active slider (or all channels for `default_values`) to default, clamped and snapped.
     /// Returns `true` if a default was applied.
     pub fn reset_to_default(&mut self) -> bool {
+        if let Some(defs) = self.default_values {
+            let count = usize::from(self.scales.clamp(1, 3));
+            let mut any = false;
+            for (i, &raw) in defs.iter().enumerate().take(count) {
+                if let Some(val) = self.snap_value(i, raw) {
+                    self.values[i] = val;
+                    any = true;
+                }
+            }
+            return any;
+        }
         let Some(raw) = self.default_value else {
             return false;
         };
@@ -320,6 +435,59 @@ impl ScaleDraft {
             json_target: Some(target),
             codemod_target: None,
             default_value: default_value.filter(|v| v.is_finite()),
+            default_values: None,
+            awaiting_default: false,
+        })
+    }
+
+    /// Build a validated multi-channel [`ScaleDraft`] for a JSON `MultiScale` (`type == 8`) option [design].
+    pub fn try_from_json_multi(
+        opt: &McmJsonOption,
+        current: [f64; 3],
+        target: (usize, usize, usize),
+    ) -> Option<Self> {
+        let count = opt.channel_count().clamp(1, 3);
+        let mut labels = [String::new(), String::new(), String::new()];
+        let mut values = [0.0; 3];
+        let mut mins = [0.0; 3];
+        let mut maxs = [100.0; 3];
+        let mut increments = [1.0; 3];
+        let mut decimals = [0u8; 3];
+        for i in 0..count {
+            let sc = opt.scale_for_channel(i);
+            if !sc.is_valid() {
+                return None;
+            }
+            let val = safe_clamp(current[i], sc.min, sc.max)?;
+            labels[i] = opt
+                .strings
+                .get(i)
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or_else(|| format!("{} {}", opt.title, i + 1));
+            values[i] = val;
+            mins[i] = sc.min;
+            maxs[i] = sc.max;
+            increments[i] = sc.increment;
+            decimals[i] = sc.decimals.min(4);
+        }
+        let defaults = opt.explicit_channel_defaults();
+        Some(Self {
+            title: opt.title.clone(),
+            multi: count > 1,
+            scales: count as u8,
+            active_slider: 0,
+            labels,
+            values,
+            mins,
+            maxs,
+            increments,
+            decimals,
+            suffix: opt.suffix.clone(),
+            json_target: Some(target),
+            codemod_target: None,
+            default_value: defaults.map(|d| d[0]),
+            default_values: defaults,
             awaiting_default: false,
         })
     }
@@ -374,6 +542,7 @@ impl ScaleDraft {
                 is_int,
             }),
             default_value: default_val.is_finite().then_some(default_val),
+            default_values: None,
             awaiting_default: false,
         })
     }
@@ -416,6 +585,17 @@ pub enum NativeMcmButton {
     SubMenuTab(usize),
     OptionRow(usize),
     ListPick(usize),
+    SearchBox,
+    Defaults,
+    Back,
+    ScaleTrack(usize),
+    ScaleStep(usize, i32),
+    ColorTrack(usize),
+    ColorStep(usize, i32),
+    ColorPreset(usize),
+    ModalAccept,
+    ModalDefault,
+    ModalCancel,
 }
 
 /// Keep `scroll` in range so `selected` is always visible inside a viewport of `visible_rows` [design].
@@ -479,13 +659,17 @@ pub struct NativeMcmState {
     pub focus: NativeMcmFocus,
     pub legacy_snapshot: McmSnapshot,
     pub active_json_values: Vec<(usize, f64)>,
+    pub active_json_multi: Vec<(usize, [f64; 3])>,
     pub ini_cache: IniCache,
     pub scale_draft: Option<ScaleDraft>,
+    pub color_draft: Option<ColorDraft>,
     pub list_draft: Option<ListDraft>,
     pub text_draft: Option<TextDraft>,
     pub awaiting_keybind_json: Option<(usize, usize, usize)>,
     /// Pending WASM Code Mod keybind capture: `(mod_id, key, store_numeric_scancode)`.
     pub awaiting_keybind_codemod: Option<(String, String, bool)>,
+    /// Active slider channel being mouse-dragged in `ScaleModal` or `ColorModal` [design].
+    pub dragging_slider: Option<usize>,
     pub search: String,
     pub was_open: bool,
     /// Last observed `(runtime_id, session_epoch)` so runtime replacement / new-game /
@@ -516,12 +700,15 @@ impl NativeMcmState {
         self.focus = NativeMcmFocus::ModRail;
         self.legacy_snapshot = McmSnapshot::default();
         self.active_json_values.clear();
+        self.active_json_multi.clear();
         self.ini_cache.clear();
         self.scale_draft = None;
+        self.color_draft = None;
         self.list_draft = None;
         self.text_draft = None;
         self.awaiting_keybind_json = None;
         self.awaiting_keybind_codemod = None;
+        self.dragging_slider = None;
         self.was_open = false;
         self.last_session = None;
     }
@@ -529,11 +716,14 @@ impl NativeMcmState {
     /// Clear transient modal / keybind / INI cache state when leaving `Page::Mods` [design].
     pub fn clear_transient_page_state(&mut self) {
         self.scale_draft = None;
+        self.color_draft = None;
         self.list_draft = None;
         self.text_draft = None;
         self.awaiting_keybind_json = None;
         self.awaiting_keybind_codemod = None;
+        self.dragging_slider = None;
         self.active_json_values.clear();
+        self.active_json_multi.clear();
         self.ini_cache.clear();
         self.focus = NativeMcmFocus::ModRail;
     }
@@ -553,10 +743,24 @@ impl NativeMcmState {
         matches!(
             self.focus,
             NativeMcmFocus::ScaleModal
+                | NativeMcmFocus::ColorModal
                 | NativeMcmFocus::ListModal
                 | NativeMcmFocus::KeybindModal
                 | NativeMcmFocus::TextModal
         )
+    }
+
+    /// Number of columns for the currently selected mod / submenu (`1` or `2`).
+    pub fn active_columns(&self) -> usize {
+        match self.mods.get(self.selected_mod) {
+            Some(ModSource::LegacyMcm { .. }) => usize::from(self.legacy_snapshot.columns.clamp(1, 2)),
+            Some(ModSource::McmJson { json_index, .. }) => self
+                .json_mods
+                .get(*json_index)
+                .and_then(|jm| active_json_submenu(jm, self.selected_submenu))
+                .map_or(1, |(_, sm)| usize::from(sm.columns.clamp(1, 2))),
+            _ => 1,
+        }
     }
 
     /// Visible option row count for the currently active mod (1 row fewer when submenu tabs show).
@@ -601,8 +805,12 @@ impl NativeMcmState {
             return;
         }
         self.selected_option = self.selected_option.min(total - 1);
-        let vis = self.visible_option_rows();
-        adjust_scroll(&mut self.option_scroll, self.selected_option, total, vis);
+        let cols = self.active_columns();
+        let vis_slots = self.visible_option_rows() * cols;
+        adjust_scroll(&mut self.option_scroll, self.selected_option, total, vis_slots);
+        if cols > 1 {
+            self.option_scroll = (self.option_scroll / cols) * cols;
+        }
     }
 
     /// Rebuild the unified mod rail from Legacy MCM, MCM Extender JSON, and Code Mods.
@@ -612,6 +820,7 @@ impl NativeMcmState {
         for m in &self.legacy_snapshot.mods {
             list.push(ModSource::LegacyMcm {
                 mod_index: m.mod_index,
+                mod_index2: m.mod_index2,
                 name: m.name.clone(),
             });
         }
@@ -730,13 +939,54 @@ pub fn keycode_to_dx_scancode(code: KeyCode) -> Option<u32> {
     })
 }
 
-fn format_json_value(opt: &McmJsonOption, val: f64) -> String {
+/// Map a Bevy `MouseButton` to its DirectInput/NVSE keybind scancode (`256..=260`)
+/// [documented: `docs/spec-notes/mcm.md` §2.3].
+pub fn mouse_button_to_dx_scancode(btn: MouseButton) -> Option<u32> {
+    Some(match btn {
+        MouseButton::Left => 256,
+        MouseButton::Right => 257,
+        MouseButton::Middle => 258,
+        MouseButton::Back => 259,
+        MouseButton::Forward => 260,
+        _ => return None,
+    })
+}
+
+/// Format a DirectInput/NVSE keybind scancode as a human-readable key name using NVForever's
+/// `fnv_script::keys::key_name` table, with friendly fallbacks for mouse/wheel codes [design].
+pub fn format_dx_key(code: u32) -> String {
+    if code == 0 {
+        return "-".into();
+    }
+    let known = fnv_script::keys::key_name(i64::from(code));
+    if !known.is_empty() {
+        return known.to_owned();
+    }
+    match code {
+        256 => "Mouse 1".into(),
+        257 => "Mouse 2".into(),
+        258 => "Mouse 3".into(),
+        259 => "Mouse 4".into(),
+        260 => "Mouse 5".into(),
+        264 => "Wheel Up".into(),
+        265 => "Wheel Down".into(),
+        _ => format!("DX 0x{code:02X}"),
+    }
+}
+
+fn format_json_value(opt: &McmJsonOption, val: f64, multi: Option<[f64; 3]>) -> String {
     match opt.kind {
         McmOptionType::Toggle => tr(if val != 0.0 { "On" } else { "Off" }).to_owned(),
         McmOptionType::Checkbox => if val != 0.0 { "[X]".into() } else { "[ ]".into() },
-        McmOptionType::ChoiceList => {
-            let idx = val.round() as usize;
-            opt.strings.get(idx).cloned().unwrap_or_else(|| format!("{idx}"))
+        McmOptionType::ChoiceList | McmOptionType::Text => {
+            if !opt.strings.is_empty() {
+                let idx = val.round().max(0.0) as usize;
+                opt.strings.get(idx).cloned().unwrap_or_else(|| format!("{idx}"))
+            } else if opt.kind == McmOptionType::Text {
+                String::new()
+            } else {
+                format!("{}", val.round() as i64)
+            }
         }
         McmOptionType::ScaleInt | McmOptionType::ScaleFloat => {
             let dec = opt.scale.as_ref().map_or(0, |s| s.decimals);
@@ -747,11 +997,46 @@ fn format_json_value(opt: &McmJsonOption, val: f64) -> String {
             };
             if opt.suffix.is_empty() { s } else { format!("{s}{}", opt.suffix) }
         }
-        McmOptionType::Keybind => format!("DX 0x{:02X}", val.round() as u32),
+        McmOptionType::MultiScale => {
+            let vals = multi.unwrap_or([val, 0.0, 0.0]);
+            let count = opt.channel_count();
+            let parts: Vec<String> = (0..count)
+                .map(|i| {
+                    let dec = opt.scale_for_channel(i).decimals;
+                    if dec == 0 {
+                        format!("{}", vals[i].round() as i64)
+                    } else {
+                        format!("{:.*}", dec as usize, vals[i])
+                    }
+                })
+                .collect();
+            let joined = parts.join(" / ");
+            if opt.suffix.is_empty() { joined } else { format!("{joined}{}", opt.suffix) }
+        }
+        McmOptionType::Color => {
+            let rgb = json_option_rgb(opt, val, multi);
+            format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+        }
+        McmOptionType::Keybind => format_dx_key(val.round().max(0.0) as u32),
         McmOptionType::Action => format!("[{}]", tr("Activate")),
         McmOptionType::Header | McmOptionType::Spacer => String::new(),
-        _ => format!("{val}"),
     }
+}
+
+fn json_option_rgb(opt: &McmJsonOption, val: f64, multi: Option<[f64; 3]>) -> [u8; 3] {
+    if let Some(m) = multi {
+        return [
+            m[0].clamp(0.0, 255.0).round() as u8,
+            m[1].clamp(0.0, 255.0).round() as u8,
+            m[2].clamp(0.0, 255.0).round() as u8,
+        ];
+    }
+    if opt.vars.len() < 3 {
+        if let Some((r, g, b)) = fnv_game::mcm_driver::decode_mcm_rgb(val) {
+            return [r, g, b];
+        }
+    }
+    [0, 0, 0]
 }
 
 /// Shared selection helper used by both keyboard and pointer handlers [design].
@@ -766,9 +1051,9 @@ fn select_mod_at(state: &mut NativeMcmState, idx: usize, game: Option<&mut fnv_g
     let visible_mods = state.filtered_mod_indices();
     let sel_pos = visible_mods.iter().position(|&i| i == idx).unwrap_or(0);
     adjust_scroll(&mut state.mod_scroll, sel_pos, visible_mods.len(), MAX_VISIBLE_ROWS);
-    if let Some(ModSource::LegacyMcm { mod_index, .. }) = state.mods.get(idx) {
+    if let Some(ModSource::LegacyMcm { mod_index, mod_index2, .. }) = state.mods.get(idx) {
         if let Some(g) = game {
-            McmDriver::select_mod(g, *mod_index, 0);
+            McmDriver::select_mod_menu(g, *mod_index, *mod_index2, 0);
         }
     }
 }
@@ -778,12 +1063,61 @@ fn select_submenu_at(state: &mut NativeMcmState, tab_idx: usize, game: Option<&m
     state.selected_submenu = tab_idx;
     state.selected_option = 0;
     state.option_scroll = 0;
-    if let Some(ModSource::LegacyMcm { mod_index, .. }) = state.mods.get(state.selected_mod) {
+    if let Some(ModSource::LegacyMcm { mod_index, mod_index2, .. }) = state.mods.get(state.selected_mod) {
         if let Some(sm) = state.legacy_snapshot.sub_menus.get(tab_idx) {
             if let Some(g) = game {
-                McmDriver::select_mod(g, *mod_index, sm.id);
+                McmDriver::select_mod_menu(g, *mod_index, *mod_index2, sm.id);
             }
         }
+    }
+}
+
+/// Reset the active mod/submenu to defaults across all three backends (Legacy MCM, JSON, Code Mod) [design].
+fn reset_active_defaults(
+    cfg: &NativeMcmConfig,
+    state: &mut NativeMcmState,
+    launch: Option<&Launch>,
+    game: Option<&mut fnv_game::Game<'_>>,
+    commands: &mut Commands,
+) {
+    match state.mods.get(state.selected_mod).cloned() {
+        Some(ModSource::LegacyMcm { .. }) => {
+            if let Some(g) = game {
+                McmDriver::request_defaults(g);
+            }
+        }
+        Some(ModSource::McmJson { json_index, .. }) => {
+            let config_dir = cfg.config_dir();
+            if let (Some(g), Some(jm)) = (game, state.json_mods.get(json_index).cloned()) {
+                if let Some((_, sm)) = active_json_submenu(&jm, state.selected_submenu) {
+                    mcm_json::reset_submenu_defaults(
+                        g,
+                        jm.save_file.as_deref(),
+                        sm,
+                        config_dir.as_deref(),
+                        &mut state.ini_cache,
+                    );
+                }
+            }
+        }
+        Some(ModSource::CodeMod { id, .. }) => {
+            if let Some(launch) = launch {
+                if launch.can_configure(&id) {
+                    if let Some(schema) = launch.schema(&id) {
+                        for (key, setting) in &schema.keys {
+                            let val = match &setting.default {
+                                ConfigValue::Bool(b) => b.to_string(),
+                                ConfigValue::Int(i) => i.to_string(),
+                                ConfigValue::Float(f) => f.to_string(),
+                                ConfigValue::Text(s) => s.clone(),
+                            };
+                            codemod_settings::queue_config(commands, id.clone(), key.clone(), val);
+                        }
+                    }
+                }
+            }
+        }
+        None => {}
     }
 }
 
@@ -803,6 +1137,9 @@ pub(super) fn activate_selected_option(
     match active {
         Some(ModSource::LegacyMcm { .. }) => {
             if let Some(opt) = state.legacy_snapshot.options.get(state.selected_option) {
+                if !opt.enabled {
+                    return;
+                }
                 if let Some(g) = game {
                     McmDriver::hover_option(g, opt.id);
                     McmDriver::activate_option(g, opt.id);
@@ -843,6 +1180,18 @@ pub(super) fn activate_selected_option(
                                     );
                                 }
                             }
+                            McmOptionType::Action => {
+                                if let Some(g) = game {
+                                    mcm_json::write_option_value_cached(
+                                        g,
+                                        jm.save_file.as_deref(),
+                                        opt,
+                                        1.0,
+                                        config_dir.as_deref(),
+                                        &mut state.ini_cache,
+                                    );
+                                }
+                            }
                             McmOptionType::ScaleInt | McmOptionType::ScaleFloat => {
                                 let sc = opt.scale.clone().unwrap_or_default();
                                 if let Some(draft) = ScaleDraft::try_from_json_with_default(
@@ -857,6 +1206,62 @@ pub(super) fn activate_selected_option(
                                     state.focus = NativeMcmFocus::ScaleModal;
                                 }
                             }
+                            McmOptionType::MultiScale => {
+                                let cur_vals = game
+                                    .as_deref()
+                                    .map(|g| {
+                                        mcm_json::read_option_values_cached_with_fallback(
+                                            g,
+                                            jm.save_file.as_deref(),
+                                            opt,
+                                            config_dir.as_deref(),
+                                            fallback_config_dir.as_deref(),
+                                            &mut state.ini_cache,
+                                        )
+                                    })
+                                    .unwrap_or([cur, 0.0, 0.0]);
+                                if let Some(draft) = ScaleDraft::try_from_json_multi(
+                                    opt,
+                                    cur_vals,
+                                    (json_index, sm_idx, state.selected_option),
+                                ) {
+                                    state.scale_draft = Some(draft);
+                                    state.focus = NativeMcmFocus::ScaleModal;
+                                }
+                            }
+                            McmOptionType::Color => {
+                                let cur_vals = game
+                                    .as_deref()
+                                    .map(|g| {
+                                        mcm_json::read_option_values_cached_with_fallback(
+                                            g,
+                                            jm.save_file.as_deref(),
+                                            opt,
+                                            config_dir.as_deref(),
+                                            fallback_config_dir.as_deref(),
+                                            &mut state.ini_cache,
+                                        )
+                                    })
+                                    .unwrap_or([255.0, 182.0, 66.0]);
+                                let default_rgb = opt.explicit_channel_defaults().map(|d| [
+                                    d[0].clamp(0.0, 255.0).round() as u8,
+                                    d[1].clamp(0.0, 255.0).round() as u8,
+                                    d[2].clamp(0.0, 255.0).round() as u8,
+                                ]);
+                                state.color_draft = Some(ColorDraft {
+                                    title: opt.title.clone(),
+                                    rgb: [
+                                        cur_vals[0].clamp(0.0, 255.0).round() as u8,
+                                        cur_vals[1].clamp(0.0, 255.0).round() as u8,
+                                        cur_vals[2].clamp(0.0, 255.0).round() as u8,
+                                    ],
+                                    active_channel: 0,
+                                    default_rgb,
+                                    json_target: Some((json_index, sm_idx, state.selected_option)),
+                                    awaiting_default: false,
+                                });
+                                state.focus = NativeMcmFocus::ColorModal;
+                            }
                             McmOptionType::ChoiceList => {
                                 if opt.strings.is_empty() {
                                     return;
@@ -867,7 +1272,7 @@ pub(super) fn activate_selected_option(
                                     .enumerate()
                                     .map(|(i, s)| ((i + 1) as u8, s.clone(), true))
                                     .collect();
-                                let cursor = (cur.round() as usize).min(items.len().saturating_sub(1));
+                                let cursor = (cur.round().max(0.0) as usize).min(items.len().saturating_sub(1));
                                 let mut scroll = 0;
                                 adjust_scroll(&mut scroll, cursor, items.len(), MAX_LIST_ROWS);
                                 state.list_draft = Some(ListDraft {
@@ -880,12 +1285,57 @@ pub(super) fn activate_selected_option(
                                 });
                                 state.focus = NativeMcmFocus::ListModal;
                             }
+                            McmOptionType::Text => {
+                                if opt.strings.len() == 2 {
+                                    let next = if cur.round() as usize == 0 { 1.0 } else { 0.0 };
+                                    if let Some(g) = game {
+                                        mcm_json::write_option_value_cached(
+                                            g,
+                                            jm.save_file.as_deref(),
+                                            opt,
+                                            next,
+                                            config_dir.as_deref(),
+                                            &mut state.ini_cache,
+                                        );
+                                    }
+                                } else if opt.strings.len() > 2 {
+                                    let items: Vec<_> = opt
+                                        .strings
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(i, s)| ((i + 1) as u8, s.clone(), true))
+                                        .collect();
+                                    let cursor = (cur.round().max(0.0) as usize).min(items.len().saturating_sub(1));
+                                    let mut scroll = 0;
+                                    adjust_scroll(&mut scroll, cursor, items.len(), MAX_LIST_ROWS);
+                                    state.list_draft = Some(ListDraft {
+                                        title: opt.title.clone(),
+                                        items,
+                                        cursor,
+                                        scroll,
+                                        json_target: Some((json_index, sm_idx, state.selected_option)),
+                                        codemod_target: None,
+                                    });
+                                    state.focus = NativeMcmFocus::ListModal;
+                                } else if opt.call.is_some() {
+                                    if let Some(g) = game {
+                                        mcm_json::write_option_value_cached(
+                                            g,
+                                            jm.save_file.as_deref(),
+                                            opt,
+                                            cur,
+                                            config_dir.as_deref(),
+                                            &mut state.ini_cache,
+                                        );
+                                    }
+                                }
+                            }
                             McmOptionType::Keybind => {
                                 state.awaiting_keybind_json =
                                     Some((json_index, sm_idx, state.selected_option));
                                 state.focus = NativeMcmFocus::KeybindModal;
                             }
-                            _ => {}
+                            McmOptionType::Header | McmOptionType::Spacer => {}
                         }
                     }
                 }
@@ -950,6 +1400,177 @@ pub(super) fn activate_selected_option(
     }
 }
 
+/// Commit the currently open [`ScaleDraft`] across all three backends [design].
+fn commit_scale_draft(
+    cfg: &NativeMcmConfig,
+    state: &mut NativeMcmState,
+    committed: ScaleDraft,
+    game: Option<&mut fnv_game::Game<'_>>,
+    commands: &mut Commands,
+) {
+    let config_dir = cfg.config_dir();
+    if let Some((ji, smi, oi)) = committed.json_target {
+        if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
+            if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
+                if committed.multi || opt.kind == McmOptionType::MultiScale {
+                    mcm_json::write_option_values_cached(
+                        g,
+                        jm.save_file.as_deref(),
+                        opt,
+                        committed.values,
+                        config_dir.as_deref(),
+                        &mut state.ini_cache,
+                    );
+                } else {
+                    mcm_json::write_option_value_cached(
+                        g,
+                        jm.save_file.as_deref(),
+                        opt,
+                        committed.values[0],
+                        config_dir.as_deref(),
+                        &mut state.ini_cache,
+                    );
+                }
+            }
+        }
+    } else if let Some(target) = committed.codemod_target {
+        let formatted = if target.is_int {
+            format!("{}", committed.values[0].round() as i64)
+        } else {
+            format!("{:.*}", usize::from(committed.decimals[0]), committed.values[0])
+        };
+        codemod_settings::queue_config(commands, target.id, target.key, formatted);
+    } else if let Some(g) = game {
+        McmDriver::commit_scale(g, committed.values, committed.multi);
+    }
+    state.dragging_slider = None;
+    state.focus = NativeMcmFocus::Options;
+}
+
+/// Commit the currently open [`ColorDraft`] across Legacy MCM and JSON Extender [design].
+fn commit_color_draft(
+    cfg: &NativeMcmConfig,
+    state: &mut NativeMcmState,
+    committed: ColorDraft,
+    game: Option<&mut fnv_game::Game<'_>>,
+) {
+    let config_dir = cfg.config_dir();
+    if let Some((ji, smi, oi)) = committed.json_target {
+        if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
+            if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
+                mcm_json::write_option_values_cached(
+                    g,
+                    jm.save_file.as_deref(),
+                    opt,
+                    [
+                        f64::from(committed.rgb[0]),
+                        f64::from(committed.rgb[1]),
+                        f64::from(committed.rgb[2]),
+                    ],
+                    config_dir.as_deref(),
+                    &mut state.ini_cache,
+                );
+            }
+        }
+    } else if let Some(g) = game {
+        McmDriver::commit_color(g, committed.rgb);
+    }
+    state.dragging_slider = None;
+    state.focus = NativeMcmFocus::Options;
+}
+
+/// Commit a captured DirectInput key/mouse/wheel scancode across all three backends [design].
+fn commit_keybind_scancode(
+    cfg: &NativeMcmConfig,
+    state: &mut NativeMcmState,
+    dx: u32,
+    game: Option<&mut fnv_game::Game<'_>>,
+    commands: &mut Commands,
+) {
+    let config_dir = cfg.config_dir();
+    if let Some((ji, smi, oi)) = state.awaiting_keybind_json.take() {
+        if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
+            if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
+                mcm_json::write_option_value_cached(
+                    g,
+                    jm.save_file.as_deref(),
+                    opt,
+                    f64::from(dx),
+                    config_dir.as_deref(),
+                    &mut state.ini_cache,
+                );
+            }
+        }
+    } else if let Some((id, key, numeric)) = state.awaiting_keybind_codemod.take() {
+        let val = if numeric {
+            dx.to_string()
+        } else {
+            format!("0x{dx:02X}")
+        };
+        codemod_settings::queue_config(commands, id, key, val);
+    } else if let Some(g) = game {
+        McmDriver::commit_keybind(g, dx);
+    }
+    state.focus = NativeMcmFocus::Options;
+}
+
+/// Cancel whichever modal is currently open without committing changes [design].
+fn cancel_active_modal(state: &mut NativeMcmState, game: Option<&mut fnv_game::Game<'_>>) {
+    state.dragging_slider = None;
+    match state.focus {
+        NativeMcmFocus::ScaleModal => {
+            if state
+                .scale_draft
+                .as_ref()
+                .is_some_and(|d| d.json_target.is_none() && d.codemod_target.is_none())
+            {
+                if let Some(g) = game {
+                    McmDriver::cancel_scale(g);
+                }
+            }
+            state.scale_draft = None;
+            state.focus = NativeMcmFocus::Options;
+        }
+        NativeMcmFocus::ColorModal => {
+            if state.color_draft.as_ref().is_some_and(|d| d.json_target.is_none()) {
+                if let Some(g) = game {
+                    McmDriver::cancel_color(g);
+                }
+            }
+            state.color_draft = None;
+            state.focus = NativeMcmFocus::Options;
+        }
+        NativeMcmFocus::ListModal => {
+            if state
+                .list_draft
+                .as_ref()
+                .is_some_and(|d| d.json_target.is_none() && d.codemod_target.is_none())
+            {
+                if let Some(g) = game {
+                    McmDriver::cancel_list(g);
+                }
+            }
+            state.list_draft = None;
+            state.focus = NativeMcmFocus::Options;
+        }
+        NativeMcmFocus::KeybindModal => {
+            if state.awaiting_keybind_json.is_none() && state.awaiting_keybind_codemod.is_none() {
+                if let Some(g) = game {
+                    McmDriver::cancel_keybind(g);
+                }
+            }
+            state.awaiting_keybind_json = None;
+            state.awaiting_keybind_codemod = None;
+            state.focus = NativeMcmFocus::Options;
+        }
+        NativeMcmFocus::TextModal => {
+            state.text_draft = None;
+            state.focus = NativeMcmFocus::Options;
+        }
+        _ => {}
+    }
+}
+
 /// Commit the currently open [`ListDraft`] at `draft.cursor` across all three backends [design].
 fn commit_list_draft(
     cfg: &NativeMcmConfig,
@@ -982,6 +1603,88 @@ fn commit_list_draft(
     state.focus = NativeMcmFocus::Options;
 }
 
+/// Spawn a compact scrollable submenu tab strip centered around `active_tab` so all 10+
+/// submenus remain reachable by mouse and keyboard [design].
+fn draw_submenu_tabs(
+    root: &mut ChildSpawnerCommands,
+    f: &Faces,
+    pane_left: f32,
+    top: f32,
+    pane_w: f32,
+    titles: &[String],
+    active_tab: usize,
+) {
+    if titles.len() <= 1 {
+        return;
+    }
+    let widths: Vec<f32> = titles
+        .iter()
+        .map(|t| (f.small.font.width(t) + 20.0).clamp(64.0, 175.0))
+        .collect();
+    // Pick a contiguous window containing `active_tab` that fits inside `pane_w`.
+    let active = active_tab.min(titles.len() - 1);
+    let mut start = active;
+    let mut end = active + 1;
+    let mut used = widths[active];
+    loop {
+        let mut expanded = false;
+        if end < titles.len() && used + 8.0 + widths[end] <= pane_w {
+            used += 8.0 + widths[end];
+            end += 1;
+            expanded = true;
+        }
+        if start > 0 && used + 8.0 + widths[start - 1] <= pane_w {
+            start -= 1;
+            used += 8.0 + widths[start];
+            expanded = true;
+        }
+        if !expanded {
+            break;
+        }
+    }
+    let mut x = pane_left;
+    for tab_i in start..end {
+        let tw = widths[tab_i];
+        let is_active = tab_i == active;
+        let label = fit_text(|t| f.small.font.width(t), &titles[tab_i], (tw - 14.0).max(1.0));
+        root.spawn((
+            Button,
+            NativeMcmButton::SubMenuTab(tab_i),
+            boxed(from_middle(x, top, tw, OPTION_ROW - 4.0), is_active),
+        ))
+        .with_children(|r| {
+            sm_text(
+                r,
+                &f.small,
+                &label,
+                8.0,
+                BASE - 4.0,
+                color(if is_active { Shade::Bright } else { Shade::Dim }),
+            );
+        });
+        x += tw + 8.0;
+    }
+}
+
+/// Spawn an inline bordered RGB color swatch inside an option row [design].
+fn spawn_inline_swatch(r: &mut ChildSpawnerCommands, x: f32, rgb: [u8; 3]) {
+    let (border, _) = highlight_colors();
+    r.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: u(x),
+            top: u((OPTION_ROW - 20.0) / 2.0),
+            width: u(22.0),
+            height: u(20.0),
+            border: UiRect::all(u(1.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgb_u8(rgb[0], rgb[1], rgb[2])),
+        BorderColor::all(border),
+        Pickable::IGNORE,
+    ));
+}
+
 /// Render the native two-pane Mods page (`Page::Mods`) when `NativeMcmConfig::enabled == true`.
 pub(super) fn draw(
     root: &mut ChildSpawnerCommands,
@@ -997,26 +1700,75 @@ pub(super) fn draw(
     let pane_w = (lb.width - rail_w - gap).max(200.0);
     let top = 72.0;
 
-    // Header
+    // Header bar with title + clickable [Defaults] and [Back] buttons
+    let back_w = (f.small.font.width(tr("Back")) + 24.0).clamp(72.0, 140.0);
+    let def_w = (f.small.font.width(tr("Defaults")) + 24.0).clamp(88.0, 170.0);
+    let back_x = lb.left + lb.width - back_w;
+    let def_x = back_x - def_w - 10.0;
     root.spawn(from_middle(lb.left, 24.0, lb.width, 40.0)).with_children(|r| {
         let count_str = state.mods.len().to_string();
         let heading = trf("Mod Configuration ({count})", &[("count", &count_str)]);
-        sm_text(r, &f.title, &heading, 8.0, crate::start_menu::entry_base(&f.title), color(Shade::Bright));
+        let clipped = fit_text(|t| f.title.font.width(t), &heading, (def_x - lb.left - 16.0).max(120.0));
+        sm_text(r, &f.title, &clipped, 8.0, crate::start_menu::entry_base(&f.title), color(Shade::Bright));
+    });
+    if !state.mods.is_empty() {
+        root.spawn((
+            Button,
+            NativeMcmButton::Defaults,
+            boxed(from_middle(def_x, 26.0, def_w, 34.0), false),
+        ))
+        .with_children(|r| {
+            let lbl = tr("Defaults");
+            let tw = f.small.font.width(lbl);
+            sm_text(r, &f.small, lbl, (def_w - tw) / 2.0, 23.0, color(Shade::Bright));
+        });
+    }
+    root.spawn((
+        Button,
+        NativeMcmButton::Back,
+        boxed(from_middle(back_x, 26.0, back_w, 34.0), false),
+    ))
+    .with_children(|r| {
+        let lbl = tr("Back");
+        let tw = f.small.font.width(lbl);
+        sm_text(r, &f.small, lbl, (back_w - tw) / 2.0, 23.0, color(Shade::Bright));
+    });
+
+    // Left rail search bar (click or press `/` to filter mods live)
+    let search_active = state.focus == NativeMcmFocus::Search;
+    let search_text = if state.search.is_empty() && !search_active {
+        format!("/ {}", tr("Search"))
+    } else if search_active {
+        format!("{}|", state.search)
+    } else {
+        state.search.clone()
+    };
+    root.spawn((
+        Button,
+        NativeMcmButton::SearchBox,
+        boxed(from_middle(lb.left, top, rail_w, OPTION_ROW - 4.0), search_active),
+    ))
+    .with_children(|r| {
+        let shade = if search_active || !state.search.is_empty() { Shade::Bright } else { Shade::Dim };
+        let clipped = fit_text(|t| f.small.font.width(t), &search_text, (rail_w - 16.0).max(1.0));
+        sm_text(r, &f.small, &clipped, 8.0, BASE - 4.0, color(shade));
     });
 
     // Left rail: unified list of Legacy MCM + MCM Extender JSON + Code Mods
+    let rail_top = top + OPTION_ROW + 2.0;
+    let rail_visible = MAX_VISIBLE_ROWS.saturating_sub(1);
     let visible_mods = state.filtered_mod_indices();
     let mod_scroll = state
         .mod_scroll
-        .min(visible_mods.len().saturating_sub(MAX_VISIBLE_ROWS));
+        .min(visible_mods.len().saturating_sub(rail_visible));
     for (row_idx, &mod_i) in visible_mods
         .iter()
         .skip(mod_scroll)
-        .take(MAX_VISIBLE_ROWS)
+        .take(rail_visible)
         .enumerate()
     {
         let m = &state.mods[mod_i];
-        let y = top + row_idx as f32 * OPTION_ROW;
+        let y = rail_top + row_idx as f32 * OPTION_ROW;
         let selected = mod_i == state.selected_mod;
         let lit = selected && state.focus == NativeMcmFocus::ModRail;
         let label = fit_text(|t| f.entry.font.width(t), m.display_name(), rail_w - 86.0);
@@ -1030,7 +1782,7 @@ pub(super) fn draw(
             });
     }
 
-    // Right pane: options for the currently selected mod (with viewport scrolling)
+    // Right pane: options for the currently selected mod (1- or 2-column layout with scrolling)
     let mut info_line = String::new();
     let vis_opt_rows = state.visible_option_rows();
     if let Some(active) = state.mods.get(state.selected_mod) {
@@ -1039,36 +1791,41 @@ pub(super) fn draw(
                 info_line = state.legacy_snapshot.info_text.clone();
                 let mut opts_top = top;
                 if state.legacy_snapshot.sub_menus.len() > 1 {
-                    let mut x = pane_left;
-                    for (tab_i, sm) in state.legacy_snapshot.sub_menus.iter().take(6).enumerate() {
-                        let title = if sm.title.is_empty() { format!("#{}", sm.id) } else { sm.title.clone() };
-                        let tw = (f.small.font.width(&title) + 20.0).clamp(72.0, 180.0);
-                        let active = state.legacy_snapshot.active_sub_menu == sm.id;
-                        root.spawn((
-                            Button,
-                            NativeMcmButton::SubMenuTab(tab_i),
-                            boxed(from_middle(x, top, tw, OPTION_ROW - 4.0), active),
-                        ))
-                        .with_children(|r| {
-                            sm_text(r, &f.small, &title, 8.0, BASE - 4.0, color(if active { Shade::Bright } else { Shade::Dim }));
-                        });
-                        x += tw + 8.0;
-                    }
+                    let tab_titles: Vec<String> = state
+                        .legacy_snapshot
+                        .sub_menus
+                        .iter()
+                        .map(|sm| if sm.title.is_empty() { format!("#{}", sm.id) } else { sm.title.clone() })
+                        .collect();
+                    let active_tab = state
+                        .legacy_snapshot
+                        .sub_menus
+                        .iter()
+                        .position(|sm| sm.id == state.legacy_snapshot.active_sub_menu)
+                        .unwrap_or(state.selected_submenu);
+                    draw_submenu_tabs(root, f, pane_left, top, pane_w, &tab_titles, active_tab);
                     opts_top = top + OPTION_ROW + 6.0;
                 }
+                let cols = usize::from(state.legacy_snapshot.columns.clamp(1, 2));
+                let col_gap = 12.0;
+                let col_w = if cols == 2 { (pane_w - col_gap) / 2.0 } else { pane_w };
+                let vis_slots = vis_opt_rows * cols;
                 let scroll = state
                     .option_scroll
-                    .min(state.legacy_snapshot.options.len().saturating_sub(vis_opt_rows));
+                    .min(state.legacy_snapshot.options.len().saturating_sub(vis_slots));
                 for (vis_idx, (i, opt)) in state
                     .legacy_snapshot
                     .options
                     .iter()
                     .enumerate()
                     .skip(scroll)
-                    .take(vis_opt_rows)
+                    .take(vis_slots)
                     .enumerate()
                 {
-                    let y = opts_top + vis_idx as f32 * OPTION_ROW;
+                    let col = vis_idx % cols;
+                    let row = vis_idx / cols;
+                    let x = pane_left + col as f32 * (col_w + col_gap);
+                    let y = opts_top + row as f32 * OPTION_ROW;
                     let selected = state.focus == NativeMcmFocus::Options && i == state.selected_option;
                     let value = match opt.kind {
                         McmOptionType::Header | McmOptionType::Spacer => String::new(),
@@ -1078,23 +1835,45 @@ pub(super) fn draw(
                         McmOptionType::Checkbox => {
                             if opt.value_num != 0.0 { "[X]".into() } else { "[ ]".into() }
                         }
-                        _ => {
-                            if !opt.value_text.is_empty() {
-                                format!("{}{}", opt.value_text, opt.suffix)
+                        McmOptionType::Keybind => {
+                            if !opt.value_text.is_empty() && opt.value_text.trim().parse::<f64>().is_err() {
+                                opt.value_text.clone()
                             } else {
-                                format!("{}{}", opt.value_num, opt.suffix)
+                                format_dx_key(opt.value_num.round().max(0.0) as u32)
                             }
                         }
+                        McmOptionType::Color => {
+                            let rgb = opt.color_values.unwrap_or([255, 182, 66]);
+                            format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+                        }
+                        _ => {
+                            let core = if !opt.value_text.is_empty() {
+                                opt.value_text.clone()
+                            } else {
+                                format!("{}", opt.value_num)
+                            };
+                            format!("{}{}{}", opt.prefix, core, opt.suffix)
+                        }
                     };
-                    let shade = if opt.enabled { Shade::Bright } else { Shade::Dim };
-                    let indent = f32::from(opt.indent) * 16.0;
-                    let label = fit_text(|t| f.entry.font.width(t), &opt.title, pane_w * 0.78 - indent);
-                    root.spawn((Button, NativeMcmButton::OptionRow(i), boxed(from_middle(pane_left, y, pane_w, OPTION_ROW), selected)))
+                    let swatch_rgb = (opt.kind == McmOptionType::Color).then(|| {
+                        opt.color_values.unwrap_or_else(|| {
+                            opt.rgb.map_or([255, 182, 66], |(r, g, b)| [r, g, b])
+                        })
+                    });
+                    let shade = if opt.enabled && !opt.visible_disabled { Shade::Bright } else { Shade::Dim };
+                    let indent = f32::from(opt.indent) * 14.0;
+                    let val_reserve = if swatch_rgb.is_some() { 116.0 } else { col_w * 0.28 };
+                    let label = fit_text(|t| f.entry.font.width(t), &opt.title, (col_w - val_reserve - indent - 16.0).max(40.0));
+                    root.spawn((Button, NativeMcmButton::OptionRow(i), boxed(from_middle(x, y, col_w, OPTION_ROW), selected)))
                         .with_children(|r| {
                             sm_text(r, &f.entry, &label, 10.0 + indent, BASE, color(shade));
+                            if let Some(rgb) = swatch_rgb {
+                                let vw = f.entry.font.width(&value);
+                                spawn_inline_swatch(r, col_w - vw - 40.0, rgb);
+                            }
                             if !value.is_empty() {
                                 let vw = f.entry.font.width(&value);
-                                sm_text(r, &f.entry, &value, pane_w - vw - 10.0, BASE, color(shade));
+                                sm_text(r, &f.entry, &value, col_w - vw - 10.0, BASE, color(shade));
                             }
                         });
                 }
@@ -1105,54 +1884,63 @@ pub(super) fn draw(
                     let active_tab = state.selected_submenu.min(tabs.len().saturating_sub(1));
                     let mut opts_top = top;
                     if tabs.len() > 1 {
-                        let mut x = pane_left;
-                        for (tab_i, (_, sm)) in tabs.iter().enumerate() {
-                            let title = if sm.list_title.is_empty() { format!("#{}", tab_i + 1) } else { sm.list_title.clone() };
-                            let tw = (f.small.font.width(&title) + 20.0).clamp(64.0, 175.0);
-                            if x + tw > pane_left + pane_w {
-                                break;
-                            }
-                            let active = tab_i == active_tab;
-                            root.spawn((
-                                Button,
-                                NativeMcmButton::SubMenuTab(tab_i),
-                                boxed(from_middle(x, top, tw, OPTION_ROW - 4.0), active),
-                            ))
-                            .with_children(|r| {
-                                sm_text(r, &f.small, &title, 8.0, BASE - 4.0, color(if active { Shade::Bright } else { Shade::Dim }));
-                            });
-                            x += tw + 8.0;
-                        }
+                        let tab_titles: Vec<String> = tabs
+                            .iter()
+                            .enumerate()
+                            .map(|(tab_i, (_, sm))| {
+                                if sm.list_title.is_empty() {
+                                    format!("#{}", tab_i + 1)
+                                } else {
+                                    sm.list_title.clone()
+                                }
+                            })
+                            .collect();
+                        draw_submenu_tabs(root, f, pane_left, top, pane_w, &tab_titles, active_tab);
                         opts_top = top + OPTION_ROW + 6.0;
                     }
                     if let Some((_, sm)) = tabs.get(active_tab) {
                         if let Some(opt) = sm.options.get(state.selected_option) {
                             info_line = opt.mouse.clone();
                         }
+                        let cols = usize::from(sm.columns.clamp(1, 2));
+                        let col_gap = 12.0;
+                        let col_w = if cols == 2 { (pane_w - col_gap) / 2.0 } else { pane_w };
+                        let vis_slots = vis_opt_rows * cols;
                         let scroll = state
                             .option_scroll
-                            .min(sm.options.len().saturating_sub(vis_opt_rows));
+                            .min(sm.options.len().saturating_sub(vis_slots));
                         for (vis_idx, (i, opt)) in sm
                             .options
                             .iter()
                             .enumerate()
                             .skip(scroll)
-                            .take(vis_opt_rows)
+                            .take(vis_slots)
                             .enumerate()
                         {
-                            let y = opts_top + vis_idx as f32 * OPTION_ROW;
+                            let col = vis_idx % cols;
+                            let row = vis_idx / cols;
+                            let x = pane_left + col as f32 * (col_w + col_gap);
+                            let y = opts_top + row as f32 * OPTION_ROW;
                             let selected = state.focus == NativeMcmFocus::Options && i == state.selected_option;
                             let val = json_values.iter().find(|(k, _)| *k == i).map_or(0.0, |(_, v)| *v);
-                            let value = format_json_value(opt, val);
-                            let shade = if opt.enabled { Shade::Bright } else { Shade::Dim };
-                            let indent = f32::from(opt.indent) * 16.0;
-                            let label = fit_text(|t| f.entry.font.width(t), &opt.title, pane_w * 0.78 - indent);
-                            root.spawn((Button, NativeMcmButton::OptionRow(i), boxed(from_middle(pane_left, y, pane_w, OPTION_ROW), selected)))
+                            let multi = state.active_json_multi.iter().find(|(k, _)| *k == i).map(|(_, v)| *v);
+                            let value = format_json_value(opt, val, multi);
+                            let swatch_rgb = (opt.kind == McmOptionType::Color)
+                                .then(|| json_option_rgb(opt, val, multi));
+                            let shade = if opt.enabled && !opt.visible_disabled { Shade::Bright } else { Shade::Dim };
+                            let indent = f32::from(opt.indent) * 14.0;
+                            let val_reserve = if swatch_rgb.is_some() { 116.0 } else { col_w * 0.28 };
+                            let label = fit_text(|t| f.entry.font.width(t), &opt.title, (col_w - val_reserve - indent - 16.0).max(40.0));
+                            root.spawn((Button, NativeMcmButton::OptionRow(i), boxed(from_middle(x, y, col_w, OPTION_ROW), selected)))
                                 .with_children(|r| {
                                     sm_text(r, &f.entry, &label, 10.0 + indent, BASE, color(shade));
+                                    if let Some(rgb) = swatch_rgb {
+                                        let vw = f.entry.font.width(&value);
+                                        spawn_inline_swatch(r, col_w - vw - 40.0, rgb);
+                                    }
                                     if !value.is_empty() {
                                         let vw = f.entry.font.width(&value);
-                                        sm_text(r, &f.entry, &value, pane_w - vw - 10.0, BASE, color(shade));
+                                        sm_text(r, &f.entry, &value, col_w - vw - 10.0, BASE, color(shade));
                                     }
                                 });
                         }
@@ -1192,6 +1980,15 @@ pub(super) fn draw(
                                 (ConfigValue::Bool(_), _) => {
                                     tr(if raw_val == "true" { "On" } else { "Off" }).to_owned()
                                 }
+                                (_, Some(ConfigWidget::Keybind)) => {
+                                    let parsed = raw_val
+                                        .trim()
+                                        .strip_prefix("0x")
+                                        .or_else(|| raw_val.trim().strip_prefix("0X"))
+                                        .and_then(|h| u32::from_str_radix(h, 16).ok())
+                                        .or_else(|| raw_val.trim().parse::<u32>().ok());
+                                    parsed.map_or(raw_val, format_dx_key)
+                                }
                                 (_, Some(ConfigWidget::Slider { suffix: Some(sfx), .. })) => {
                                     format!("{raw_val}{sfx}")
                                 }
@@ -1220,15 +2017,98 @@ pub(super) fn draw(
         });
     }
 
-    // Active modals (Scale, List, Keybind, Text)
+    // Active modals (Scale, Color, List, Keybind, Text)
     if let Some(scale) = &state.scale_draft {
         draw_scale_modal(root, f, lb, scale);
+    } else if let Some(col) = &state.color_draft {
+        draw_color_modal(root, f, lb, col);
     } else if let Some(list) = &state.list_draft {
         draw_list_modal(root, f, lb, list);
     } else if let Some(text) = &state.text_draft {
         draw_text_modal(root, f, lb, text);
     } else if state.focus == NativeMcmFocus::KeybindModal {
         draw_keybind_modal(root, f, lb);
+    }
+}
+
+/// Spawn clickable `[Default]`, `[Accept]`, `[Cancel]` footer buttons inside a modal [design].
+fn spawn_modal_footer(
+    box_root: &mut ChildSpawnerCommands,
+    f: &Faces,
+    width: f32,
+    y: f32,
+    show_default: bool,
+) {
+    let btn_h = 32.0;
+    let cancel_w = (f.small.font.width(tr("Cancel")) + 24.0).clamp(80.0, 140.0);
+    let accept_w = (f.small.font.width(tr("Accept")) + 24.0).clamp(80.0, 140.0);
+    let def_w = (f.small.font.width(tr("Default")) + 24.0).clamp(80.0, 140.0);
+    let mut rx = width - 18.0 - cancel_w;
+    box_root
+        .spawn((
+            Button,
+            NativeMcmButton::ModalCancel,
+            boxed(
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: u(rx),
+                    top: u(y),
+                    width: u(cancel_w),
+                    height: u(btn_h),
+                    ..default()
+                },
+                false,
+            ),
+        ))
+        .with_children(|r| {
+            let lbl = tr("Cancel");
+            let tw = f.small.font.width(lbl);
+            sm_text(r, &f.small, lbl, (cancel_w - tw) / 2.0, 22.0, color(Shade::Bright));
+        });
+    rx -= accept_w + 10.0;
+    box_root
+        .spawn((
+            Button,
+            NativeMcmButton::ModalAccept,
+            boxed(
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: u(rx),
+                    top: u(y),
+                    width: u(accept_w),
+                    height: u(btn_h),
+                    ..default()
+                },
+                true,
+            ),
+        ))
+        .with_children(|r| {
+            let lbl = tr("Accept");
+            let tw = f.small.font.width(lbl);
+            sm_text(r, &f.small, lbl, (accept_w - tw) / 2.0, 22.0, color(Shade::Bright));
+        });
+    if show_default {
+        box_root
+            .spawn((
+                Button,
+                NativeMcmButton::ModalDefault,
+                boxed(
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: u(18.0),
+                        top: u(y),
+                        width: u(def_w),
+                        height: u(btn_h),
+                        ..default()
+                    },
+                    false,
+                ),
+            ))
+            .with_children(|r| {
+                let lbl = tr("Default");
+                let tw = f.small.font.width(lbl);
+                sm_text(r, &f.small, lbl, (def_w - tw) / 2.0, 22.0, color(Shade::Bright));
+            });
     }
 }
 
@@ -1267,11 +2147,13 @@ fn draw_scale_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, sca
     let needed_w = (f.small.font.width(hint) + 36.0)
         .max(f.title.font.width(&scale.title) + 36.0)
         .max(max_val_w + 36.0);
-    let width = 540.0_f32.max(needed_w).min(lb.width);
+    let width = 580.0_f32.max(needed_w).min(lb.width);
     let left = lb.left + (lb.width - width) / 2.0;
-    let height = 210.0 + f32::from(scale.scales.saturating_sub(1)) * 46.0;
+    let row_h = 68.0;
+    let height = 164.0 + count as f32 * row_h;
     let top = (page_h() - height) / 2.0;
     let (border, _) = highlight_colors();
+    let bright = color(Shade::Bright);
     root.spawn((
         Node {
             border: UiRect::all(u(LINE)),
@@ -1284,15 +2166,307 @@ fn draw_scale_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, sca
     ))
     .with_children(|box_root| {
         let title_clipped = fit_text(|t| f.title.font.width(t), &scale.title, width - 36.0);
-        sm_text(box_root, &f.title, &title_clipped, 18.0, 42.0, color(Shade::Bright));
+        sm_text(box_root, &f.title, &title_clipped, 18.0, 42.0, bright);
+        let step_w = 34.0;
+        let track_left = 18.0 + step_w + 10.0;
+        let track_w = (width - 36.0 - 2.0 * (step_w + 10.0)).max(120.0);
         for (i, val_str) in val_lines.iter().enumerate() {
-            let y = 66.0 + i as f32 * 44.0;
-            let shade = if i == scale.active_slider { Shade::Bright } else { Shade::Dim };
+            let y = 62.0 + i as f32 * row_h;
+            let active = i == scale.active_slider;
+            let shade = if active { Shade::Bright } else { Shade::Dim };
             let val_clipped = fit_text(|t| f.entry.font.width(t), val_str, width - 36.0);
-            sm_text(box_root, &f.entry, &val_clipped, 18.0, y + 26.0, color(shade));
+            sm_text(box_root, &f.entry, &val_clipped, 18.0, y + 22.0, color(shade));
+
+            let bar_y = y + 34.0;
+            let bar_h = 22.0;
+            // Minus step button
+            box_root
+                .spawn((
+                    Button,
+                    NativeMcmButton::ScaleStep(i, -1),
+                    boxed(
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: u(18.0),
+                            top: u(bar_y),
+                            width: u(step_w),
+                            height: u(bar_h),
+                            ..default()
+                        },
+                        false,
+                    ),
+                ))
+                .with_children(|r| {
+                    sm_text(r, &f.small, "-", 12.0, 17.0, bright);
+                });
+
+            // Graphical interactive slider track + proportional fill bar + thumb
+            let span = scale.maxs[i] - scale.mins[i];
+            let frac = if span.is_finite() && span > 0.0 {
+                ((scale.values[i] - scale.mins[i]) / span).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let fill_color = if active { bright } else { color(Shade::Dim) };
+            box_root
+                .spawn((
+                    Button,
+                    NativeMcmButton::ScaleTrack(i),
+                    RelativeCursorPosition::default(),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: u(track_left),
+                        top: u(bar_y),
+                        width: u(track_w),
+                        height: u(bar_h),
+                        border: UiRect::all(u(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(fill_color.with_alpha(0.20)),
+                    BorderColor::all(if active { border } else { fill_color.with_alpha(0.5) }),
+                ))
+                .with_children(|tr_node| {
+                    let fill_w = (track_w * frac).max(0.0);
+                    if fill_w > 0.5 {
+                        tr_node.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: u(0.0),
+                                top: u(0.0),
+                                width: u(fill_w),
+                                height: u(bar_h - 2.0),
+                                ..default()
+                            },
+                            BackgroundColor(fill_color),
+                            Pickable::IGNORE,
+                        ));
+                    }
+                    let thumb_x = (track_w * frac - 3.0).clamp(0.0, (track_w - 6.0).max(0.0));
+                    tr_node.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: u(thumb_x),
+                            top: u(-2.0),
+                            width: u(6.0),
+                            height: u(bar_h + 2.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::WHITE),
+                        Pickable::IGNORE,
+                    ));
+                });
+
+            // Plus step button
+            box_root
+                .spawn((
+                    Button,
+                    NativeMcmButton::ScaleStep(i, 1),
+                    boxed(
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: u(track_left + track_w + 10.0),
+                            top: u(bar_y),
+                            width: u(step_w),
+                            height: u(bar_h),
+                            ..default()
+                        },
+                        false,
+                    ),
+                ))
+                .with_children(|r| {
+                    sm_text(r, &f.small, "+", 11.0, 17.0, bright);
+                });
         }
+        spawn_modal_footer(box_root, f, width, height - 74.0, scale.has_default());
         let hint_clipped = fit_text(|t| f.small.font.width(t), hint, width - 36.0);
-        sm_text(box_root, &f.small, &hint_clipped, 18.0, height - 20.0, color(Shade::Dim));
+        sm_text(box_root, &f.small, &hint_clipped, 18.0, height - 18.0, color(Shade::Dim));
+    });
+}
+
+fn draw_color_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, col: &ColorDraft) {
+    let hint = if col.has_default() {
+        tr("Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel")
+    } else {
+        tr("Left/Right: Adjust   Enter: Accept   Esc: Cancel")
+    };
+    let width = 600.0_f32.min(lb.width);
+    let left = lb.left + (lb.width - width) / 2.0;
+    let height = 430.0;
+    let top = (page_h() - height) / 2.0;
+    let (border, _) = highlight_colors();
+    let bright = color(Shade::Bright);
+
+    root.spawn((
+        Node {
+            border: UiRect::all(u(LINE)),
+            ..from_middle(left, top, width, height)
+        },
+        BackgroundColor(Color::BLACK),
+        BorderColor::all(border),
+        bevy::ui::FocusPolicy::Block,
+        GlobalZIndex(114),
+    ))
+    .with_children(|box_root| {
+        let title_clipped = fit_text(|t| f.title.font.width(t), &col.title, width - 36.0);
+        sm_text(box_root, &f.title, &title_clipped, 18.0, 40.0, bright);
+
+        // Live color preview swatch + Hex & RGB readout
+        box_root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: u(18.0),
+                top: u(56.0),
+                width: u(96.0),
+                height: u(48.0),
+                border: UiRect::all(u(LINE)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb_u8(col.rgb[0], col.rgb[1], col.rgb[2])),
+            BorderColor::all(border),
+            Pickable::IGNORE,
+        ));
+        let readout = format!(
+            "{}   R:{}  G:{}  B:{}",
+            col.hex(),
+            col.rgb[0],
+            col.rgb[1],
+            col.rgb[2]
+        );
+        sm_text(box_root, &f.entry, &readout, 128.0, 88.0, bright);
+
+        // 12 clickable preset swatches
+        let swatch_w = ((width - 36.0 - 11.0 * 6.0) / 12.0).max(24.0);
+        for (idx, &(_, rgb)) in COLOR_PRESETS.iter().enumerate() {
+            let sx = 18.0 + idx as f32 * (swatch_w + 6.0);
+            let is_match = col.rgb == rgb;
+            box_root.spawn((
+                Button,
+                NativeMcmButton::ColorPreset(idx),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: u(sx),
+                    top: u(116.0),
+                    width: u(swatch_w),
+                    height: u(26.0),
+                    border: UiRect::all(u(if is_match { 2.0 } else { 1.0 })),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb_u8(rgb[0], rgb[1], rgb[2])),
+                BorderColor::all(if is_match { Color::WHITE } else { border }),
+            ));
+        }
+
+        // 3 interactive R / G / B visual slider bars
+        let channels = [
+            (tr("Red"), Color::srgb_u8(235, 64, 64)),
+            (tr("Green"), Color::srgb_u8(64, 220, 96)),
+            (tr("Blue"), Color::srgb_u8(72, 160, 255)),
+        ];
+        let step_w = 34.0;
+        let track_left = 18.0 + step_w + 10.0;
+        let track_w = (width - 36.0 - 2.0 * (step_w + 10.0)).max(120.0);
+        for (ch, (ch_label, ch_color)) in channels.into_iter().enumerate() {
+            let y = 156.0 + ch as f32 * 64.0;
+            let active = ch == col.active_channel;
+            let shade = if active { Shade::Bright } else { Shade::Dim };
+            let line = format!("{ch_label}: {}  [0 .. 255]", col.rgb[ch]);
+            sm_text(box_root, &f.entry, &line, 18.0, y + 20.0, color(shade));
+
+            let bar_y = y + 30.0;
+            let bar_h = 22.0;
+            box_root
+                .spawn((
+                    Button,
+                    NativeMcmButton::ColorStep(ch, -1),
+                    boxed(
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: u(18.0),
+                            top: u(bar_y),
+                            width: u(step_w),
+                            height: u(bar_h),
+                            ..default()
+                        },
+                        false,
+                    ),
+                ))
+                .with_children(|r| {
+                    sm_text(r, &f.small, "-", 12.0, 17.0, bright);
+                });
+
+            let frac = f32::from(col.rgb[ch]) / 255.0;
+            box_root
+                .spawn((
+                    Button,
+                    NativeMcmButton::ColorTrack(ch),
+                    RelativeCursorPosition::default(),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: u(track_left),
+                        top: u(bar_y),
+                        width: u(track_w),
+                        height: u(bar_h),
+                        border: UiRect::all(u(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(ch_color.with_alpha(0.22)),
+                    BorderColor::all(if active { border } else { ch_color.with_alpha(0.55) }),
+                ))
+                .with_children(|tr_node| {
+                    let fill_w = (track_w * frac).max(0.0);
+                    if fill_w > 0.5 {
+                        tr_node.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: u(0.0),
+                                top: u(0.0),
+                                width: u(fill_w),
+                                height: u(bar_h - 2.0),
+                                ..default()
+                            },
+                            BackgroundColor(ch_color),
+                            Pickable::IGNORE,
+                        ));
+                    }
+                    let thumb_x = (track_w * frac - 3.0).clamp(0.0, (track_w - 6.0).max(0.0));
+                    tr_node.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: u(thumb_x),
+                            top: u(-2.0),
+                            width: u(6.0),
+                            height: u(bar_h + 2.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::WHITE),
+                        Pickable::IGNORE,
+                    ));
+                });
+
+            box_root
+                .spawn((
+                    Button,
+                    NativeMcmButton::ColorStep(ch, 1),
+                    boxed(
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: u(track_left + track_w + 10.0),
+                            top: u(bar_y),
+                            width: u(step_w),
+                            height: u(bar_h),
+                            ..default()
+                        },
+                        false,
+                    ),
+                ))
+                .with_children(|r| {
+                    sm_text(r, &f.small, "+", 11.0, 17.0, bright);
+                });
+        }
+
+        spawn_modal_footer(box_root, f, width, height - 74.0, col.has_default());
+        let hint_clipped = fit_text(|t| f.small.font.width(t), hint, width - 36.0);
+        sm_text(box_root, &f.small, &hint_clipped, 18.0, height - 18.0, color(Shade::Dim));
     });
 }
 
@@ -1501,9 +2675,9 @@ pub(super) fn sync_native_mcm(
     state.clamp_option_cursor(launch.as_deref());
 
     if just_opened {
-        if let Some(ModSource::LegacyMcm { mod_index, .. }) = state.mods.get(state.selected_mod) {
+        if let Some(ModSource::LegacyMcm { mod_index, mod_index2, .. }) = state.mods.get(state.selected_mod) {
             if let Some(g) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) {
-                McmDriver::select_mod(g, *mod_index, 0);
+                McmDriver::select_mod_menu(g, *mod_index, *mod_index2, 0);
             }
         }
         info!(
@@ -1517,6 +2691,7 @@ pub(super) fn sync_native_mcm(
 
     // Refresh cached JSON option values for the currently selected submenu (zero per-frame INI reopens).
     state.active_json_values.clear();
+    state.active_json_multi.clear();
     if let Some(ModSource::McmJson { json_index, .. }) = state.mods.get(state.selected_mod).cloned() {
         if let (Some(jm), Some(g)) = (
             state.json_mods.get(json_index).cloned(),
@@ -1535,13 +2710,45 @@ pub(super) fn sync_native_mcm(
                         &mut state.ini_cache,
                     );
                     state.active_json_values.push((i, v));
+                    if matches!(opt.kind, McmOptionType::MultiScale | McmOptionType::Color) {
+                        let mv = mcm_json::read_option_values_cached_with_fallback(
+                            g,
+                            jm.save_file.as_deref(),
+                            opt,
+                            config_dir.as_deref(),
+                            fallback_config_dir.as_deref(),
+                            &mut state.ini_cache,
+                        );
+                        state.active_json_multi.push((i, mv));
+                    }
                 }
             }
         }
     }
 
-    // Sync legacy modals opened by a mod script (_ShowScale == 2 / _ShowList == 2)
+    // Sync legacy modals opened by a mod script (MCM_RGB / _ShowScale == 2 / _ShowList == 2)
     let st = &mut *state;
+    if let Some(cm) = &st.legacy_snapshot.color_modal {
+        if let Some(draft) = st.color_draft.as_mut() {
+            if draft.awaiting_default
+                && draft.json_target.is_none()
+                && !st.legacy_snapshot.default_scale_pending
+            {
+                draft.rgb = cm.rgb;
+                draft.awaiting_default = false;
+            }
+        } else {
+            st.color_draft = Some(ColorDraft {
+                title: cm.title.clone(),
+                rgb: cm.rgb,
+                active_channel: 0,
+                default_rgb: None,
+                json_target: None,
+                awaiting_default: false,
+            });
+            st.focus = NativeMcmFocus::ColorModal;
+        }
+    }
     if let Some(sm) = &st.legacy_snapshot.scale_modal {
         if let Some(draft) = st.scale_draft.as_mut() {
             if draft.awaiting_default
@@ -1568,6 +2775,7 @@ pub(super) fn sync_native_mcm(
                 json_target: None,
                 codemod_target: None,
                 default_value: None,
+                default_values: None,
                 awaiting_default: false,
             });
             st.focus = NativeMcmFocus::ScaleModal;
@@ -1609,47 +2817,17 @@ pub(super) fn handle_input(
     commands: &mut Commands,
 ) -> bool {
     let mut game = script.and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
-    let config_dir = cfg.config_dir();
+    let fast_step = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
 
     // 1. Keybind capture modal (Legacy MCM, JSON Extender, or WASM Code Mod)
     if state.focus == NativeMcmFocus::KeybindModal {
         if keys.just_pressed(KeyCode::Escape) {
-            if state.awaiting_keybind_json.is_none() && state.awaiting_keybind_codemod.is_none() {
-                if let Some(g) = game.as_deref_mut() {
-                    McmDriver::cancel_keybind(g);
-                }
-            }
-            state.awaiting_keybind_json = None;
-            state.awaiting_keybind_codemod = None;
-            state.focus = NativeMcmFocus::Options;
+            cancel_active_modal(state, game.as_deref_mut());
             return false;
         }
         for &k in keys.get_just_pressed() {
             if let Some(dx) = keycode_to_dx_scancode(k) {
-                if let Some((ji, smi, oi)) = state.awaiting_keybind_json.take() {
-                    if let (Some(g), Some(jm)) = (game.as_deref_mut(), state.json_mods.get(ji)) {
-                        if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                            mcm_json::write_option_value_cached(
-                                g,
-                                jm.save_file.as_deref(),
-                                opt,
-                                f64::from(dx),
-                                config_dir.as_deref(),
-                                &mut state.ini_cache,
-                            );
-                        }
-                    }
-                } else if let Some((id, key, numeric)) = state.awaiting_keybind_codemod.take() {
-                    let val = if numeric {
-                        dx.to_string()
-                    } else {
-                        format!("0x{dx:02X}")
-                    };
-                    codemod_settings::queue_config(commands, id, key, val);
-                } else if let Some(g) = game.as_deref_mut() {
-                    McmDriver::commit_keybind(g, dx);
-                }
-                state.focus = NativeMcmFocus::Options;
+                commit_keybind_scancode(cfg, state, dx, game.as_deref_mut(), commands);
                 return false;
             }
         }
@@ -1659,8 +2837,7 @@ pub(super) fn handle_input(
     // 2. Text / unbounded numeric modal (WASM Code Mods)
     if state.focus == NativeMcmFocus::TextModal {
         if keys.just_pressed(KeyCode::Escape) || typed.contains(&SearchKey::Escape) {
-            state.text_draft = None;
-            state.focus = NativeMcmFocus::Options;
+            cancel_active_modal(state, game.as_deref_mut());
             return false;
         }
         if let Some(draft) = state.text_draft.as_mut() {
@@ -1686,29 +2863,102 @@ pub(super) fn handle_input(
         return false;
     }
 
-    // 3. Scale / multi-scale modal (Legacy MCM, JSON Extender, or WASM Code Mod)
-    if state.focus == NativeMcmFocus::ScaleModal {
-        if keys.just_pressed(KeyCode::Escape) {
-            if state
-                .scale_draft
-                .as_ref()
-                .is_some_and(|d| d.json_target.is_none() && d.codemod_target.is_none())
-            {
-                if let Some(g) = game.as_deref_mut() {
-                    McmDriver::cancel_scale(g);
+    // 2b. Live mod search box
+    if state.focus == NativeMcmFocus::Search {
+        if keys.just_pressed(KeyCode::Escape) || typed.contains(&SearchKey::Escape) {
+            if !state.search.is_empty() {
+                state.search.clear();
+                state.mod_scroll = 0;
+            }
+            state.focus = NativeMcmFocus::ModRail;
+            return false;
+        }
+        if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::ArrowDown])
+            || typed.contains(&SearchKey::Enter)
+        {
+            let vis = state.filtered_mod_indices();
+            if let Some(&first) = vis.first() {
+                if !vis.contains(&state.selected_mod) {
+                    select_mod_at(state, first, game.as_deref_mut());
                 }
             }
-            state.scale_draft = None;
-            state.focus = NativeMcmFocus::Options;
+            state.focus = NativeMcmFocus::ModRail;
+            return false;
+        }
+        for k in typed {
+            match k {
+                SearchKey::Text(t) if state.search.len() + t.len() <= 128 => {
+                    state.search.push_str(t);
+                    state.mod_scroll = 0;
+                }
+                SearchKey::Backspace => {
+                    state.search.pop();
+                    state.mod_scroll = 0;
+                }
+                _ => {}
+            }
+        }
+        let vis = state.filtered_mod_indices();
+        if let Some(&first) = vis.first() {
+            if !vis.contains(&state.selected_mod) {
+                select_mod_at(state, first, game.as_deref_mut());
+            }
+        }
+        return false;
+    }
+
+    // 3. Visual RGB Color Picker modal (Legacy MCM `_type == 9` or JSON Extender `type: 9`)
+    if state.focus == NativeMcmFocus::ColorModal {
+        if keys.just_pressed(KeyCode::Escape) {
+            cancel_active_modal(state, game.as_deref_mut());
+            return false;
+        }
+        if let Some(draft) = state.color_draft.as_mut() {
+            let delta = if fast_step { 10 } else { 1 };
+            if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
+                draft.awaiting_default = false;
+                draft.step(-delta);
+            } else if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
+                draft.awaiting_default = false;
+                draft.step(delta);
+            } else if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) {
+                draft.active_channel = draft.active_channel.saturating_sub(1);
+            } else if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) {
+                draft.active_channel = (draft.active_channel + 1).min(2);
+            } else if keys.just_pressed(KeyCode::KeyR) {
+                if draft.json_target.is_none() {
+                    if let Some(g) = game.as_deref_mut() {
+                        McmDriver::default_scale(g);
+                        draft.awaiting_default = true;
+                    }
+                } else {
+                    draft.reset_to_default();
+                }
+            } else if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space]) {
+                if draft.awaiting_default {
+                    return false;
+                }
+                let committed = state.color_draft.take().unwrap();
+                commit_color_draft(cfg, state, committed, game.as_deref_mut());
+            }
+        }
+        return false;
+    }
+
+    // 3b. Scale / multi-scale modal (Legacy MCM, JSON Extender, or WASM Code Mod)
+    if state.focus == NativeMcmFocus::ScaleModal {
+        if keys.just_pressed(KeyCode::Escape) {
+            cancel_active_modal(state, game.as_deref_mut());
             return false;
         }
         if let Some(draft) = state.scale_draft.as_mut() {
+            let mult = if fast_step { 10.0 } else { 1.0 };
             if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
                 draft.awaiting_default = false;
-                draft.step(-1.0);
+                draft.step(-mult);
             } else if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
                 draft.awaiting_default = false;
-                draft.step(1.0);
+                draft.step(mult);
             } else if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) && draft.scales > 1 {
                 draft.active_slider = draft.active_slider.saturating_sub(1);
             } else if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) && draft.scales > 1 {
@@ -1728,30 +2978,7 @@ pub(super) fn handle_input(
                     return false;
                 }
                 let committed = state.scale_draft.take().unwrap();
-                if let Some((ji, smi, oi)) = committed.json_target {
-                    if let (Some(g), Some(jm)) = (game.as_deref_mut(), state.json_mods.get(ji)) {
-                        if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                            mcm_json::write_option_value_cached(
-                                g,
-                                jm.save_file.as_deref(),
-                                opt,
-                                committed.values[0],
-                                config_dir.as_deref(),
-                                &mut state.ini_cache,
-                            );
-                        }
-                    }
-                } else if let Some(target) = committed.codemod_target {
-                    let formatted = if target.is_int {
-                        format!("{}", committed.values[0].round() as i64)
-                    } else {
-                        format!("{:.*}", usize::from(committed.decimals[0]), committed.values[0])
-                    };
-                    codemod_settings::queue_config(commands, target.id, target.key, formatted);
-                } else if let Some(g) = game.as_deref_mut() {
-                    McmDriver::commit_scale(g, committed.values, committed.multi);
-                }
-                state.focus = NativeMcmFocus::Options;
+                commit_scale_draft(cfg, state, committed, game.as_deref_mut(), commands);
             }
         }
         return false;
@@ -1760,17 +2987,7 @@ pub(super) fn handle_input(
     // 4. Choice list modal (Legacy MCM, JSON Extender, or WASM Code Mod)
     if state.focus == NativeMcmFocus::ListModal {
         if keys.just_pressed(KeyCode::Escape) {
-            if state
-                .list_draft
-                .as_ref()
-                .is_some_and(|d| d.json_target.is_none() && d.codemod_target.is_none())
-            {
-                if let Some(g) = game.as_deref_mut() {
-                    McmDriver::cancel_list(g);
-                }
-            }
-            state.list_draft = None;
-            state.focus = NativeMcmFocus::Options;
+            cancel_active_modal(state, game.as_deref_mut());
             return false;
         }
         if let Some(draft) = state.list_draft.as_mut() {
@@ -1797,6 +3014,12 @@ pub(super) fn handle_input(
         return true;
     }
 
+    // 5b. Press `/` to jump straight into mod list search
+    if keys.just_pressed(KeyCode::Slash) {
+        state.focus = NativeMcmFocus::Search;
+        return false;
+    }
+
     // 6. Switch between ModRail and Options
     if keys.just_pressed(KeyCode::Tab) {
         state.focus = match state.focus {
@@ -1808,20 +3031,23 @@ pub(super) fn handle_input(
 
     match state.focus {
         NativeMcmFocus::ModRail => {
-            if !state.mods.is_empty() {
-                let mut next_mod = state.selected_mod;
+            let visible = state.filtered_mod_indices();
+            if !visible.is_empty() {
+                let cur_pos = visible.iter().position(|&i| i == state.selected_mod).unwrap_or(0);
+                let mut next_pos = cur_pos;
                 if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) {
-                    next_mod = next_mod.saturating_sub(1);
+                    next_pos = next_pos.saturating_sub(1);
                 } else if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) {
-                    next_mod = (next_mod + 1).min(state.mods.len() - 1);
+                    next_pos = (next_pos + 1).min(visible.len() - 1);
                 }
+                let next_mod = visible[next_pos];
                 if next_mod != state.selected_mod {
                     select_mod_at(state, next_mod, game.as_deref_mut());
                 }
                 if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::ArrowRight, KeyCode::KeyD]) {
-                    if let Some(ModSource::LegacyMcm { mod_index, .. }) = state.mods.get(state.selected_mod) {
+                    if let Some(ModSource::LegacyMcm { mod_index, mod_index2, .. }) = state.mods.get(state.selected_mod) {
                         if let Some(g) = game.as_deref_mut() {
-                            McmDriver::select_mod(g, *mod_index, 0);
+                            McmDriver::select_mod_menu(g, *mod_index, *mod_index2, 0);
                         }
                     }
                     state.focus = NativeMcmFocus::Options;
@@ -1829,16 +3055,26 @@ pub(super) fn handle_input(
             }
         }
         NativeMcmFocus::Options => {
+            let cols = state.active_columns();
+            let count = state.active_option_count(launch);
             if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
-                state.focus = NativeMcmFocus::ModRail;
+                if cols == 2 && state.selected_option % 2 == 1 {
+                    state.selected_option = state.selected_option.saturating_sub(1);
+                    state.clamp_option_cursor(launch);
+                } else {
+                    state.focus = NativeMcmFocus::ModRail;
+                }
+                return false;
+            }
+            if cols == 2 && keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
+                if state.selected_option % 2 == 0 && state.selected_option + 1 < count {
+                    state.selected_option += 1;
+                    state.clamp_option_cursor(launch);
+                }
                 return false;
             }
             if keys.just_pressed(KeyCode::KeyR) {
-                if let Some(ModSource::LegacyMcm { .. }) = state.mods.get(state.selected_mod) {
-                    if let Some(g) = game.as_deref_mut() {
-                        McmDriver::request_defaults(g);
-                    }
-                }
+                reset_active_defaults(cfg, state, launch, game.as_deref_mut(), commands);
                 return false;
             }
             // Submenu switching via PageUp/PageDown or [ / ]
@@ -1861,12 +3097,12 @@ pub(super) fn handle_input(
                 }
             }
 
-            let count = state.active_option_count(launch);
             if count > 0 {
+                let row_step = cols;
                 if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) {
-                    state.selected_option = state.selected_option.saturating_sub(1);
+                    state.selected_option = state.selected_option.saturating_sub(row_step);
                 } else if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) {
-                    state.selected_option = (state.selected_option + 1).min(count - 1);
+                    state.selected_option = (state.selected_option + row_step).min(count - 1);
                 }
                 state.clamp_option_cursor(launch);
                 if let Some(ModSource::LegacyMcm { .. }) = &active {
@@ -1897,16 +3133,22 @@ pub(super) fn native_mods_input_system(
     paused: Res<Paused>,
     mut page: ResMut<Page>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    scroll: Option<Res<AccumulatedMouseScroll>>,
     search_keys: Option<Res<SearchKeys>>,
     mut state: ResMut<NativeMcmState>,
     launch: Option<Res<Launch>>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
     clicks: Query<(&PointerState, &NativeMcmButton), Changed<PointerState>>,
+    tracks: Query<(&NativeMcmButton, &RelativeCursorPosition)>,
     mut commands: Commands,
 ) {
     if !cfg.enabled || !paused.0 || *page != Page::Mods {
         return;
     }
+
+    let mut close_page = false;
+    let mut click_handled = false;
 
     // Handle pointer clicks via the exact same shared helpers as keyboard input.
     for (pointer, btn) in &clicks {
@@ -1956,12 +3198,204 @@ pub(super) fn native_mods_input_system(
                     commit_list_draft(&cfg, &mut state, draft, game, &mut commands);
                 }
             }
+            NativeMcmButton::SearchBox => {
+                if state.modal_open() {
+                    continue;
+                }
+                state.focus = NativeMcmFocus::Search;
+            }
+            NativeMcmButton::Defaults => {
+                if state.modal_open() {
+                    continue;
+                }
+                reset_active_defaults(&cfg, &mut state, launch.as_deref(), game.as_deref_mut(), &mut commands);
+            }
+            NativeMcmButton::Back => {
+                if state.modal_open() {
+                    cancel_active_modal(&mut state, game.as_deref_mut());
+                } else {
+                    close_page = true;
+                }
+            }
+            NativeMcmButton::ScaleTrack(ch) => {
+                let st = &mut *state;
+                if let Some(draft) = st.scale_draft.as_mut() {
+                    draft.awaiting_default = false;
+                    st.dragging_slider = Some(ch);
+                    if let Some(pos) = tracks
+                        .iter()
+                        .find(|(b, _)| **b == NativeMcmButton::ScaleTrack(ch))
+                        .and_then(|(_, rel)| rel.normalized)
+                    {
+                        draft.set_fraction(ch, pos.x + 0.5);
+                    }
+                }
+            }
+            NativeMcmButton::ScaleStep(ch, dir) => {
+                if let Some(draft) = state.scale_draft.as_mut() {
+                    draft.awaiting_default = false;
+                    let mult = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 10.0 } else { 1.0 };
+                    draft.step_channel(ch, f64::from(dir) * mult);
+                }
+            }
+            NativeMcmButton::ColorTrack(ch) => {
+                let st = &mut *state;
+                if let Some(draft) = st.color_draft.as_mut() {
+                    draft.awaiting_default = false;
+                    st.dragging_slider = Some(ch);
+                    if let Some(pos) = tracks
+                        .iter()
+                        .find(|(b, _)| **b == NativeMcmButton::ColorTrack(ch))
+                        .and_then(|(_, rel)| rel.normalized)
+                    {
+                        draft.set_channel_fraction(ch, pos.x + 0.5);
+                    }
+                }
+            }
+            NativeMcmButton::ColorStep(ch, dir) => {
+                if let Some(draft) = state.color_draft.as_mut() {
+                    draft.awaiting_default = false;
+                    let mult = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 10 } else { 1 };
+                    draft.step_channel(ch, dir * mult);
+                }
+            }
+            NativeMcmButton::ColorPreset(idx) => {
+                if let Some(draft) = state.color_draft.as_mut() {
+                    draft.set_preset(idx);
+                }
+            }
+            NativeMcmButton::ModalAccept => match state.focus {
+                NativeMcmFocus::ScaleModal => {
+                    if state.scale_draft.as_ref().is_some_and(|d| !d.awaiting_default) {
+                        if let Some(committed) = state.scale_draft.take() {
+                            commit_scale_draft(&cfg, &mut state, committed, game.as_deref_mut(), &mut commands);
+                        }
+                    }
+                }
+                NativeMcmFocus::ColorModal => {
+                    if state.color_draft.as_ref().is_some_and(|d| !d.awaiting_default) {
+                        if let Some(committed) = state.color_draft.take() {
+                            commit_color_draft(&cfg, &mut state, committed, game.as_deref_mut());
+                        }
+                    }
+                }
+                NativeMcmFocus::TextModal => {
+                    if let Some(committed) = state.text_draft.take() {
+                        codemod_settings::queue_config(&mut commands, committed.id, committed.key, committed.value);
+                        state.focus = NativeMcmFocus::Options;
+                    }
+                }
+                NativeMcmFocus::ListModal => {
+                    if let Some(committed) = state.list_draft.take() {
+                        commit_list_draft(&cfg, &mut state, committed, game.as_deref_mut(), &mut commands);
+                    }
+                }
+                _ => {}
+            },
+            NativeMcmButton::ModalDefault => match state.focus {
+                NativeMcmFocus::ScaleModal => {
+                    if let Some(draft) = state.scale_draft.as_mut() {
+                        if draft.json_target.is_none() && draft.codemod_target.is_none() {
+                            if let Some(g) = game.as_deref_mut() {
+                                McmDriver::default_scale(g);
+                                draft.awaiting_default = true;
+                            }
+                        } else {
+                            draft.reset_to_default();
+                        }
+                    }
+                }
+                NativeMcmFocus::ColorModal => {
+                    if let Some(draft) = state.color_draft.as_mut() {
+                        if draft.json_target.is_none() {
+                            if let Some(g) = game.as_deref_mut() {
+                                McmDriver::default_scale(g);
+                                draft.awaiting_default = true;
+                            }
+                        } else {
+                            draft.reset_to_default();
+                        }
+                    }
+                }
+                _ => {}
+            },
+            NativeMcmButton::ModalCancel => {
+                cancel_active_modal(&mut state, game);
+            }
         }
+        click_handled = true;
         break;
     }
 
+    // Continuous mouse drag on graphical slider tracks (ScaleModal & ColorModal)
+    if let Some(ch) = state.dragging_slider {
+        let held = mouse.as_deref().is_some_and(|m| m.pressed(MouseButton::Left));
+        if !held {
+            state.dragging_slider = None;
+        } else if state.focus == NativeMcmFocus::ScaleModal {
+            if let Some(pos) = tracks
+                .iter()
+                .find(|(b, _)| **b == NativeMcmButton::ScaleTrack(ch))
+                .and_then(|(_, rel)| rel.normalized)
+            {
+                if let Some(draft) = state.scale_draft.as_mut() {
+                    draft.awaiting_default = false;
+                    draft.set_fraction(ch, pos.x + 0.5);
+                }
+            }
+        } else if state.focus == NativeMcmFocus::ColorModal {
+            if let Some(pos) = tracks
+                .iter()
+                .find(|(b, _)| **b == NativeMcmButton::ColorTrack(ch))
+                .and_then(|(_, rel)| rel.normalized)
+            {
+                if let Some(draft) = state.color_draft.as_mut() {
+                    draft.awaiting_default = false;
+                    draft.set_channel_fraction(ch, pos.x + 0.5);
+                }
+            }
+        } else {
+            state.dragging_slider = None;
+        }
+    }
+
+    // Capture mouse button (256..=260) and wheel (264/265) scancodes while KeybindModal is open
+    if !click_handled && state.focus == NativeMcmFocus::KeybindModal {
+        let mut captured_dx = None;
+        if let Some(m) = mouse.as_deref() {
+            for &mb in m.get_just_pressed() {
+                if let Some(dx) = mouse_button_to_dx_scancode(mb) {
+                    captured_dx = Some(dx);
+                    break;
+                }
+            }
+        }
+        if captured_dx.is_none() {
+            if let Some(sc) = scroll.as_deref() {
+                if sc.delta.y > 0.0 {
+                    captured_dx = Some(264);
+                } else if sc.delta.y < 0.0 {
+                    captured_dx = Some(265);
+                }
+            }
+        }
+        if let Some(dx) = captured_dx {
+            let game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
+            commit_keybind_scancode(&cfg, &mut state, dx, game, &mut commands);
+            return;
+        }
+    }
+
+    if close_page {
+        info!("pause menu: native mods page closed");
+        *page = Page::Main;
+        keys.clear_just_pressed(KeyCode::Escape);
+        keys.clear_just_pressed(KeyCode::Backspace);
+        return;
+    }
+
     let typed: &[SearchKey] = search_keys.as_deref().map_or(&[], |k| k.0.as_slice());
-    let was_modal_or_opts = state.modal_open() || state.focus == NativeMcmFocus::Options;
+    let was_modal_or_opts = state.modal_open() || matches!(state.focus, NativeMcmFocus::Options | NativeMcmFocus::Search);
     if handle_input(
         &cfg,
         &keys,
@@ -2251,6 +3685,7 @@ mod tests {
             json_target: None,
             codemod_target: None,
             default_value: None,
+            default_values: None,
             awaiting_default: false,
         };
         malformed.step(1.0);
@@ -2686,14 +4121,18 @@ widget = "keybind"
                 title: format!("Option {i}"),
                 kind: McmOptionType::Toggle,
                 enabled: true,
+                visible_disabled: false,
                 value_text: String::new(),
                 value_num: 0.0,
                 indent: 0,
                 highlight: true,
+                prefix: String::new(),
                 text_on: "ON".into(),
                 text_off: "OFF".into(),
                 suffix: String::new(),
                 rgb: None,
+                color_values: None,
+                image: None,
             });
         }
         st.rebuild_mod_list(None);
@@ -3369,6 +4808,7 @@ choices = ["Low", "Medium", "High"]
                         json_target: None,
                         codemod_target: None,
                         default_value: None,
+                        default_values: None,
                         awaiting_default: false,
                     }),
                     ..default()
@@ -3867,6 +5307,7 @@ step = 5
                 is_int: true,
             }),
             default_value: Some(25.0),
+            default_values: None,
             awaiting_default: false,
         };
         let list = ListDraft {
@@ -3985,6 +5426,322 @@ step = 5
         assert!(
             rendered_w <= max_label_w + 0.01,
             "rendered label width {rendered_w} must fit within {max_label_w}"
+        );
+    }
+
+    #[test]
+    fn native_mcm_graphical_sliders_color_picker_json_actions_2col_search_and_mouse_keybinds() {
+        // 1. JSON mod exercising MultiScale (type 8), Color (type 9), Action (type 6),
+        //    Text cycling (type 7), Keybind (type 3), enable==2 greyed row, 2-column layout,
+        //    and Defaults reset.
+        let tmp = tempfile::tempdir().unwrap();
+        let mcm_dir = tmp.path().join("MCM");
+        std::fs::create_dir_all(&mcm_dir).unwrap();
+        std::fs::write(
+            mcm_dir.join("AdvancedMod.json"),
+            r#"{
+  "modName": "AdvancedMod",
+  "displayName": "Advanced Suite",
+  "saveFile": "AdvancedMod.ini",
+  "submenus": {
+    "0": {
+      "listTitle": "Controls",
+      "columns": 2,
+      "enable": 1,
+      "options": {
+        "0": {
+          "title": "Action Trigger",
+          "type": 6,
+          "enable": 1,
+          "vars": [ { "form": "00000014", "auxVar": "*_Adv_Act", "key": 0 } ]
+        },
+        "1": {
+          "title": "XYZ Offsets",
+          "type": 8,
+          "enable": 1,
+          "strings": ["X", "Y", "Z"],
+          "scales": [
+            { "valueMin": 0, "valueMax": 100, "valueIncrement": 5, "valueDecimal": 0 },
+            { "valueMin": 0, "valueMax": 100, "valueIncrement": 5, "valueDecimal": 0 },
+            { "valueMin": 0, "valueMax": 100, "valueIncrement": 5, "valueDecimal": 0 }
+          ],
+          "vars": [
+            { "form": "00000014", "auxVar": "*_Adv_XYZ", "key": 0, "default": 20 },
+            { "form": "00000014", "auxVar": "*_Adv_XYZ", "key": 1, "default": 40 },
+            { "form": "00000014", "auxVar": "*_Adv_XYZ", "key": 2, "default": 60 }
+          ]
+        },
+        "2": {
+          "title": "HUD Accent",
+          "type": 9,
+          "enable": 1,
+          "vars": [
+            { "form": "00000014", "auxVar": "*_Adv_RGB", "key": 0, "default": 255 },
+            { "form": "00000014", "auxVar": "*_Adv_RGB", "key": 1, "default": 182 },
+            { "form": "00000014", "auxVar": "*_Adv_RGB", "key": 2, "default": 66 }
+          ]
+        },
+        "3": {
+          "title": "Mode Cycle",
+          "type": 7,
+          "enable": 1,
+          "strings": ["Normal", "Compact"],
+          "vars": [ { "form": "00000014", "auxVar": "*_Adv_Mode", "key": 0, "default": 0 } ]
+        },
+        "4": {
+          "title": "Mouse Hotkey",
+          "type": 3,
+          "enable": 1,
+          "vars": [ { "form": "00000014", "auxVar": "*_Adv_Key", "key": 0, "default": 18 } ]
+        },
+        "5": {
+          "title": "Locked Option",
+          "type": 5,
+          "enable": 2,
+          "vars": [ { "form": "00000014", "auxVar": "*_Adv_Lock", "key": 0, "default": 0 } ]
+        }
+      }
+    }
+  }
+}"#,
+        )
+        .unwrap();
+
+        let base = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+        let script = make_runtime_from_plugins(&[base], true);
+
+        let mut app = App::new();
+        app.insert_resource(NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(tmp.path().to_path_buf()),
+            config_dir: None,
+            allow_home_writes: false,
+        })
+        .insert_resource(Paused(true))
+        .insert_resource(Page::Mods)
+        .init_resource::<ModsEntry>()
+        .init_resource::<LegacyModsAvailable>()
+        .init_resource::<NativeMcmState>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<AccumulatedMouseScroll>()
+        .init_resource::<SearchKeys>()
+        .insert_resource(script);
+
+        app.world_mut().run_system_once(sync_native_mcm).unwrap();
+        assert_eq!(app.world().resource::<NativeMcmState>().active_columns(), 2);
+
+        // 2-column navigation: focus Options, ArrowRight moves 0 -> 1, ArrowLeft moves 1 -> 0, ArrowLeft again -> ModRail.
+        app.world_mut().resource_mut::<NativeMcmState>().focus = NativeMcmFocus::Options;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ArrowRight);
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().selected_option, 1);
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ArrowLeft);
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().selected_option, 0);
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::Options);
+
+        // Option 0 (JSON Action, type 6): activating writes 1.0.
+        let b_act = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(0), PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(b_act);
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_act")).and_then(|v| v.first()),
+                Some(&XVal::Num(1.0))
+            );
+        }
+
+        // Option 1 (JSON MultiScale, type 8): click opens ScaleModal with 3 channels; drag channel 1 track to 75% (75.0) and accept via ModalAccept.
+        let b_ms = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(1), PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(b_ms);
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ScaleModal);
+        assert_eq!(app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().scales, 3);
+
+        let track1 = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::ScaleTrack(1),
+                PointerState::Pressed,
+                RelativeCursorPosition { cursor_over: true, normalized: Some(Vec2::new(0.25, 0.0)) },
+            ))
+            .id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(track1);
+        assert_eq!(app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().values[1], 75.0);
+
+        let accept_ms = app.world_mut().spawn((Button, NativeMcmButton::ModalAccept, PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(accept_ms);
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_xyz")),
+                Some(&vec![XVal::Num(20.0), XVal::Num(75.0), XVal::Num(60.0)])
+            );
+        }
+
+        // Option 2 (JSON Color, type 9): click opens ColorModal; pick preset 4 ("Red": [255, 64, 64]) and adjust blue channel via ColorTrack, then ModalAccept.
+        let b_col = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(2), PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(b_col);
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ColorModal);
+
+        let preset = app.world_mut().spawn((Button, NativeMcmButton::ColorPreset(4), PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(preset);
+        assert_eq!(app.world().resource::<NativeMcmState>().color_draft.as_ref().unwrap().rgb, [255, 64, 64]);
+
+        let ctrack = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::ColorTrack(2),
+                PointerState::Pressed,
+                RelativeCursorPosition { cursor_over: true, normalized: Some(Vec2::new(0.5, 0.0)) },
+            ))
+            .id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(ctrack);
+        assert_eq!(app.world().resource::<NativeMcmState>().color_draft.as_ref().unwrap().rgb, [255, 64, 255]);
+
+        let accept_col = app.world_mut().spawn((Button, NativeMcmButton::ModalAccept, PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(accept_col);
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_rgb")),
+                Some(&vec![XVal::Num(255.0), XVal::Num(64.0), XVal::Num(255.0)])
+            );
+        }
+
+        // Option 3 (JSON Text, type 7 with 2 strings): clicking cycles 0 -> 1.
+        let b_txt = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(3), PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(b_txt);
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_mode")).and_then(|v| v.first()),
+                Some(&XVal::Num(1.0))
+            );
+        }
+
+        // Option 4 (JSON Keybind, type 3): captures MouseButton::Right -> DX 257 and formats nicely.
+        let b_key = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(4), PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(b_key);
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::KeybindModal);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::Options);
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_key")).and_then(|v| v.first()),
+                Some(&XVal::Num(257.0))
+            );
+        }
+        assert_eq!(format_dx_key(0x12), "E");
+        assert_eq!(format_dx_key(257), "Mouse2");
+
+        // Option 5 (enable == 2 greyed): clicking does NOT write anything.
+        let b_dis = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(5), PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(b_dis);
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert!(g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_lock")).is_none());
+        }
+
+        // Click [Defaults] button -> resets MultiScale, Color, Mode, and Keybind back to JSON defaults.
+        let b_def = app.world_mut().spawn((Button, NativeMcmButton::Defaults, PointerState::Pressed)).id();
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().despawn(b_def);
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_xyz")),
+                Some(&vec![XVal::Num(20.0), XVal::Num(40.0), XVal::Num(60.0)])
+            );
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_rgb")),
+                Some(&vec![XVal::Num(255.0), XVal::Num(182.0), XVal::Num(66.0)])
+            );
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_adv_key")).and_then(|v| v.first()),
+                Some(&XVal::Num(18.0))
+            );
+        }
+
+        // Live mod search: press `/` -> Search focus -> type filter -> Esc clears & returns to ModRail.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Slash);
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::Search);
+        app.world_mut().resource_mut::<SearchKeys>().0 = vec![SearchKey::Text("Adv".into())];
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<SearchKeys>().0.clear();
+        assert_eq!(app.world().resource::<NativeMcmState>().search, "Adv");
+        assert_eq!(app.world().resource::<NativeMcmState>().filtered_mod_indices().len(), 1);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().search, "");
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ModRail);
+
+        // Draw ColorModal and verify preset swatches and 3 RGB tracks spawn cleanly.
+        let look = PauseLook::plain();
+        let lb = ListBox { left: -560.0, width: 920.0 };
+        let col = ColorDraft {
+            title: "HUD Accent".into(),
+            rgb: [255, 182, 66],
+            active_channel: 0,
+            default_rgb: Some([255, 182, 66]),
+            json_target: Some((0, 0, 2)),
+            awaiting_default: false,
+        };
+        let mut draw_world = World::new();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        {
+            let mut cmds = Commands::new(&mut queue, &draw_world);
+            cmds.spawn(Node::default()).with_children(|r| {
+                draw_color_modal(r, &look.faces, lb, &col);
+            });
+        }
+        queue.apply(&mut draw_world);
+        let mut btn_q = draw_world.query::<&NativeMcmButton>();
+        let btns: Vec<NativeMcmButton> = btn_q.iter(&draw_world).copied().collect();
+        assert_eq!(btns.iter().filter(|b| matches!(b, NativeMcmButton::ColorPreset(_))).count(), 12);
+        assert_eq!(btns.iter().filter(|b| matches!(b, NativeMcmButton::ColorTrack(_))).count(), 3);
+        assert!(btns.contains(&NativeMcmButton::ModalAccept));
+        assert!(btns.contains(&NativeMcmButton::ModalDefault));
+        assert!(btns.contains(&NativeMcmButton::ModalCancel));
+
+        // Scrollable submenu tabs: 10 submenus with active_tab = 9 renders tab #10 (index 9).
+        let ten_titles: Vec<String> = (1..=10).map(|i| format!("Submenu {i}")).collect();
+        let mut tab_world = World::new();
+        let mut tab_queue = bevy::ecs::world::CommandQueue::default();
+        {
+            let mut cmds = Commands::new(&mut tab_queue, &tab_world);
+            cmds.spawn(Node::default()).with_children(|r| {
+                draw_submenu_tabs(r, &look.faces, -250.0, 72.0, 580.0, &ten_titles, 9);
+            });
+        }
+        tab_queue.apply(&mut tab_world);
+        let mut tab_q = tab_world.query::<&NativeMcmButton>();
+        let tab_btns: Vec<NativeMcmButton> = tab_q.iter(&tab_world).copied().collect();
+        assert!(
+            tab_btns.contains(&NativeMcmButton::SubMenuTab(9)),
+            "10th submenu tab must be rendered when selected; got {tab_btns:?}"
         );
     }
 }

@@ -16,6 +16,7 @@
 //! [design: `docs/spec-notes/mcm.md` §7].
 
 use crate::{MemSource, TileId, Ui};
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::sync::OnceLock;
 
@@ -249,7 +250,7 @@ fn build_virtual_mcm_xml() -> String {
 <hotrect name="MCM_Input"><visible>0</visible></hotrect>
 <hotrect name="MCM_Return"><visible>0</visible><_clicked>0</_clicked></hotrect>
 <rect name="MCM_Images"><visible>0</visible></rect>
-<rect name="MCM_RGB"><visible>0</visible></rect>
+<rect name="MCM_RGB"><visible>0</visible><_Value1>255</_Value1><_Value2>182</_Value2><_Value3>66</_Value3></rect>
 <text name="MCM_Version"><string>v1.50</string><visible>0</visible></text>
 </rect>
 "#,
@@ -297,6 +298,80 @@ pub fn ensure_virtual_mcm(ui: &mut Ui) -> Option<TileId> {
     ui.seed_code_trait(id, "_nvf_virtual_mcm", crate::Value::Num(1.0));
     ui.update_values();
     Some(id)
+}
+
+/// Whether `tile` belongs to the headless virtual `StartMenu/MCM` chrome that Native MCM
+/// replaces with its Bevy UI (`mods_native`) [design].
+///
+/// Returns `false` (allowing `tiles::draw::mods_page` to paint the tile natively) for:
+/// - Any tile outside the virtual `StartMenu/MCM` tree (e.g. non-MCM `StartMenu` mod overlays),
+/// - Any descendant injected into `StartMenu/MCM/MCM_Images` (`*:17`),
+/// - Any extra mod-injected child subtree under `StartMenu/MCM` outside the 19 standard names,
+/// - Visible mod-set `ModTitle1/image`, `ModTitle2/image`, or `Option*/image` tiles with a
+///   non-empty `filename`.
+pub fn is_virtual_mcm_chrome(ui: &Ui, tile: TileId) -> bool {
+    if !ui.is_live(tile) {
+        return false;
+    }
+    let mut chain = Vec::new();
+    let mut cur = Some(tile);
+    let mut mcm_pos = None;
+    while let Some(id) = cur {
+        chain.push(id);
+        if ui.tile(id).get("_nvf_virtual_mcm").is_some_and(|v| v.num() != 0.0) {
+            mcm_pos = Some(chain.len() - 1);
+            break;
+        }
+        cur = ui.tile(id).parent;
+    }
+    let Some(pos) = mcm_pos else {
+        return false;
+    };
+    if pos == 0 {
+        // The virtual `MCM` root container itself.
+        return true;
+    }
+    let top_child = chain[pos - 1];
+    let top_name = ui.tile(top_child).name.as_str();
+    // Descendants inside `MCM_Images` (*:17) are custom mod-injected XML/image content.
+    if top_name.eq_ignore_ascii_case("MCM_Images") {
+        if pos == 1 {
+            let t = ui.tile(tile);
+            let has_media = t.get("filename").is_some_and(|v| matches!(v, crate::Value::Str(s) if !s.is_empty()))
+                || t.get("string").is_some_and(|v| matches!(v, crate::Value::Str(s) if !s.is_empty()));
+            return !has_media;
+        }
+        return false;
+    }
+    // Any extra custom child injected directly under `StartMenu/MCM` outside MCM_CHILDREN.
+    if !MCM_CHILDREN.iter().any(|n| n.eq_ignore_ascii_case(top_name)) {
+        return false;
+    }
+    // Mod-populated banner or option preview images inside virtual MCM.
+    let leaf = ui.tile(tile);
+    !(leaf.kind.eq_ignore_ascii_case("image")
+        && leaf.name.eq_ignore_ascii_case("image")
+        && leaf.get("visible").is_some_and(|v| v.num() != 0.0)
+        && leaf.get("filename").is_some_and(|v| matches!(v, crate::Value::Str(s) if !s.is_empty())))
+}
+
+/// Whether `StartMenu` contains live mod-added tiles that are NOT virtual headless MCM chrome
+/// (such as non-MCM `StartMenu` overlays or custom XML tiles injected into `MCM_Images`) [design].
+pub fn has_custom_start_menu_tiles(ui: &Ui, vanilla: Option<&HashSet<String>>) -> bool {
+    let Some(menu) = ui.menu("StartMenu").filter(|&m| ui.has_mod_added_tiles(m)) else {
+        return false;
+    };
+    let mut stack = ui.mod_added_tiles(menu);
+    while let Some(t) = stack.pop() {
+        if !ui.tile(t).live {
+            continue;
+        }
+        if ui.mod_tile_drawn(t, vanilla) && !is_virtual_mcm_chrome(ui, t) {
+            return true;
+        }
+        stack.extend(ui.tile(t).children.iter().copied());
+    }
+    false
 }
 
 #[cfg(test)]
@@ -372,5 +447,57 @@ mod tests {
             .map(|c| ui.tile(c).name.clone())
             .collect();
         assert_eq!(children, MCM_CHILDREN);
+    }
+
+    #[test]
+    fn is_virtual_mcm_chrome_preserves_custom_xml_images_and_non_mcm_overlays() {
+        let mut ui = Ui::new();
+        let mcm = ensure_virtual_mcm(&mut ui).expect("virtual MCM mounted");
+        let empty = MemSource::default();
+
+        // Standard virtual chrome tiles are suppressed, and plain virtual MCM reports no custom tiles.
+        let opt1 = ui.find_tile("StartMenu/MCM/MCM_Options/Option1").unwrap();
+        let opt1_title = ui.find_tile("StartMenu/MCM/MCM_Options/Option1/title").unwrap();
+        assert!(is_virtual_mcm_chrome(&ui, mcm));
+        assert!(is_virtual_mcm_chrome(&ui, opt1));
+        assert!(is_virtual_mcm_chrome(&ui, opt1_title));
+        assert!(!has_custom_start_menu_tiles(&ui, None));
+
+        // 1. Custom XML injected inside StartMenu/MCM/MCM_Images (*:17) is NOT chrome.
+        assert!(ui.inject_text(
+            &empty,
+            "StartMenu/MCM/MCM_Images",
+            r#"<image name="CustomPreview"><visible>1</visible><filename>textures\demo.dds</filename></image>"#,
+        ));
+        let custom_img = ui.find_tile("StartMenu/MCM/MCM_Images/CustomPreview").unwrap();
+        assert!(!is_virtual_mcm_chrome(&ui, custom_img));
+        assert!(has_custom_start_menu_tiles(&ui, None));
+
+        // 2. Extra non-standard child injected directly under StartMenu/MCM is NOT chrome.
+        assert!(ui.inject_text(
+            &empty,
+            "StartMenu/MCM",
+            r#"<rect name="CustomWidget"><visible>1</visible><text name="Label"><string>Hi</string></text></rect>"#,
+        ));
+        let custom_widget = ui.find_tile("StartMenu/MCM/CustomWidget").unwrap();
+        let custom_label = ui.find_tile("StartMenu/MCM/CustomWidget/Label").unwrap();
+        assert!(!is_virtual_mcm_chrome(&ui, custom_widget));
+        assert!(!is_virtual_mcm_chrome(&ui, custom_label));
+
+        // 3. Mod-populated visible Option1/image or ModTitle1/image with filename is NOT chrome.
+        let opt1_img = ui.find_tile("StartMenu/MCM/MCM_Options/Option1/image").unwrap();
+        assert!(is_virtual_mcm_chrome(&ui, opt1_img), "hidden empty image stays chrome");
+        ui.set("StartMenu/MCM/MCM_Options/Option1/image/visible", crate::Value::Num(1.0));
+        ui.set("StartMenu/MCM/MCM_Options/Option1/image/filename", crate::Value::Str("icons\\mod.dds".into()));
+        assert!(!is_virtual_mcm_chrome(&ui, opt1_img));
+
+        // 4. Non-MCM sibling injected under StartMenu is NOT chrome.
+        assert!(ui.inject_text(
+            &empty,
+            "StartMenu",
+            r#"<rect name="CustomHelpOverlay"><visible>1</visible></rect>"#,
+        ));
+        let sibling = ui.find_tile("StartMenu/CustomHelpOverlay").unwrap();
+        assert!(!is_virtual_mcm_chrome(&ui, sibling));
     }
 }

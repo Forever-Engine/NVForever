@@ -435,9 +435,11 @@ fn native_mcm_json_rejects_and_guards_out_of_range_var_keys() {
             mouse: String::new(),
             kind: McmOptionType::ScaleInt,
             enabled: true,
+            visible_disabled: false,
             indent: 0,
             suffix: String::new(),
             scale: None,
+            scales: Vec::new(),
             strings: Vec::new(),
             vars: vec![McmJsonVar {
                 form: Some("00000014".into()),
@@ -834,4 +836,207 @@ fn real_mcm_xml_is_preserved_when_off_and_unloaded_when_on() {
     assert_eq!(children, fnv_ui::mcm_virtual::MCM_CHILDREN);
     g_on.frames(2);
     assert_eq!(g_on.var(key, 1).num(), 0.0);
+}
+
+#[test]
+fn native_mcm_legacy_color_enable2_prefix_value_text_and_active_menu() {
+    let f = fixture();
+    let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), cfg);
+    g.new_game();
+    g.menu = Some(menus::START);
+    McmDriver::open(&mut g);
+
+    // Multi-menu selection writes _ActiveMenu = mod_index2 (not sub_menu).
+    McmDriver::select_mod_menu(&mut g, 7, 42, 3);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ActiveMod"), Some(7.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ActiveMenu"), Some(42.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ActiveSubMenu"), Some(3.0));
+
+    // Populate Option1 as Color (_type == 9, _value1..3 = 12, 180, 240),
+    // Option2 as greyed-out (_enable == 2),
+    // Option3 with _prefix + value/text/string (*:1/*:3/value/*:1/string) fallback.
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_enable", fnv_ui::Value::Num(1.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_type", fnv_ui::Value::Num(9.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_title", fnv_ui::Value::Str("HUD Accent".into()));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_value1", fnv_ui::Value::Num(12.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_value2", fnv_ui::Value::Num(180.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_value3", fnv_ui::Value::Num(240.0));
+
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_enable", fnv_ui::Value::Num(2.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_type", fnv_ui::Value::Num(5.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_title", fnv_ui::Value::Str("Locked Toggle".into()));
+
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_enable", fnv_ui::Value::Num(1.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_type", fnv_ui::Value::Num(2.5));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_title", fnv_ui::Value::Str("Speed Mult".into()));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_prefix", fnv_ui::Value::Str("x".into()));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/value/text/string", fnv_ui::Value::Str("1.50".into()));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_suffix", fnv_ui::Value::Num(1.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_suffixText", fnv_ui::Value::Str("x".into()));
+    g.ui_tree.update_values();
+
+    let snap = McmDriver::snapshot(&g);
+    assert_eq!(snap.options.len(), 3);
+    assert_eq!(snap.options[0].kind, McmOptionType::Color);
+    assert_eq!(snap.options[0].color_values, Some([12, 180, 240]));
+    assert!(!snap.options[1].enabled);
+    assert!(snap.options[1].visible_disabled);
+    assert_eq!(snap.options[2].prefix, "x");
+    assert_eq!(snap.options[2].value_text, "1.50");
+    assert_eq!(snap.options[2].suffix, "x");
+
+    // Negative control: _enable == 2 option refuses activation.
+    McmDriver::activate_option(&mut g, 2);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_NewValue"), Some(0.0));
+
+    // Activating Option1 (_type == 9) opens color_modal seeded with [12, 180, 240] and signals _ShowScale = 1.
+    McmDriver::activate_option(&mut g, 1);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ShowScale"), Some(1.0));
+    let snap = McmDriver::snapshot(&g);
+    let cm = snap.color_modal.expect("color_modal must open for _type == 9");
+    assert_eq!(cm.title, "HUD Accent");
+    assert_eq!(cm.rgb, [12, 180, 240]);
+    assert!(snap.scale_modal.is_none());
+
+    // Committing a new RGB color writes _Value1..3, packed _Value, clears modals, and sets _NewValue = 1.
+    McmDriver::commit_color(&mut g, [255, 64, 128]);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value1"), Some(255.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value2"), Some(64.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value3"), Some(128.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(255_064_128.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_NewValue"), Some(1.0));
+    assert!(McmDriver::snapshot(&g).color_modal.is_none());
+}
+
+#[test]
+fn native_mcm_json_numvar_multiscale_color_action_and_defaults() {
+    let f = fixture();
+    let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), cfg);
+    g.new_game();
+
+    let json = r#"{
+        "modName": "FullExt",
+        "displayName": "Full Extender Demo",
+        "saveFile": "FullExt.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Main",
+                "columns": 2,
+                "enable": 1,
+                "options": {
+                    "1": {
+                        "title": "Quest Toggle (numVar)",
+                        "type": 5,
+                        "enable": 1,
+                        "vars": [ { "form": "NativeMcmProbeQuest", "numVar": "iToggle", "default": 1 } ]
+                    },
+                    "2": {
+                        "title": "Offsets (MultiScale)",
+                        "type": 8,
+                        "enable": 1,
+                        "strings": ["X", "Y", "Z"],
+                        "scales": [
+                            { "valueMin": -10, "valueMax": 10, "valueIncrement": 1, "valueDecimal": 0 },
+                            { "valueMin": -20, "valueMax": 20, "valueIncrement": 0.5, "valueDecimal": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 5, "valueDecimal": 0 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FE_Off", "key": 0, "configINI": "Pos:X", "default": 2 },
+                            { "form": "00000014", "auxVar": "*_FE_Off", "key": 1, "configINI": "Pos:Y", "default": -3.5 },
+                            { "form": "00000014", "auxVar": "*_FE_Off", "key": 2, "configINI": "Pos:Z", "default": 50 }
+                        ]
+                    },
+                    "3": {
+                        "title": "Packed RGB Color",
+                        "type": 9,
+                        "enable": 1,
+                        "vars": [ { "form": "00000014", "auxVar": "*_FE_Color", "key": 0, "configINI": "Color:Packed", "default": 255182066 } ]
+                    },
+                    "4": {
+                        "title": "3-Var RGB Color",
+                        "type": 9,
+                        "enable": 1,
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FE_RGB", "key": 0, "default": 10 },
+                            { "form": "00000014", "auxVar": "*_FE_RGB", "key": 1, "default": 20 },
+                            { "form": "00000014", "auxVar": "*_FE_RGB", "key": 2, "default": 30 }
+                        ]
+                    },
+                    "5": {
+                        "title": "Disabled Row",
+                        "type": 5,
+                        "enable": 2,
+                        "vars": [ { "form": "00000014", "auxVar": "*_FE_Dis", "key": 0, "default": 1 } ]
+                    },
+                    "6": {
+                        "title": "Trigger Action",
+                        "type": 6,
+                        "enable": 1,
+                        "vars": [ { "form": "00000014", "auxVar": "*_FE_Act", "key": 0 } ]
+                    }
+                }
+            }
+        }
+    }"#;
+
+    let parsed = parse_mcm_json(json, &BTreeMap::new()).expect("valid full JSON");
+    let sm = &parsed.submenus[0];
+    assert_eq!(sm.columns, 2);
+    assert_eq!(sm.options.len(), 6);
+    assert!(sm.options[4].visible_disabled && !sm.options[4].enabled);
+
+    let tmp = std::env::temp_dir().join(format!("nvf-mcm-json-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mut cache = IniCache::default();
+
+    // 1. numVar writes & reads directly through the live Quest script variable `iToggle`.
+    let qkey = InstKey::Quest { quest: FormId(QUEST) };
+    assert_eq!(g.var(qkey, 2).num(), 0.0);
+    write_option_value_cached(&mut g, parsed.save_file.as_deref(), &sm.options[0], 1.0, Some(&tmp), &mut cache);
+    assert_eq!(g.var(qkey, 2).num(), 1.0);
+    assert_eq!(read_option_value_cached(&g, parsed.save_file.as_deref(), &sm.options[0], Some(&tmp), &mut cache), 1.0);
+
+    // 2. MultiScale writes & reads all 3 channels into AuxVars and INI.
+    fnv_game::mcm_json::write_option_values_cached(&mut g, parsed.save_file.as_deref(), &sm.options[1], [4.0, -7.5, 85.0], Some(&tmp), &mut cache);
+    let got_multi = fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, parsed.save_file.as_deref(), &sm.options[1], Some(&tmp), None, &mut cache);
+    assert_eq!(got_multi, [4.0, -7.5, 85.0]);
+
+    // 3. Packed RGB Color (single var) round-trips RRRGGGBBB cleanly.
+    fnv_game::mcm_json::write_option_values_cached(&mut g, parsed.save_file.as_deref(), &sm.options[2], [12.0, 34.0, 56.0], Some(&tmp), &mut cache);
+    let got_packed = fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, parsed.save_file.as_deref(), &sm.options[2], Some(&tmp), None, &mut cache);
+    assert_eq!(got_packed, [12.0, 34.0, 56.0]);
+    assert_eq!(read_option_value_cached(&g, parsed.save_file.as_deref(), &sm.options[2], Some(&tmp), &mut cache), 12_034_056.0);
+
+    // 4. 3-var RGB Color writes all 3 AuxVar slots independently.
+    fnv_game::mcm_json::write_option_values_cached(&mut g, parsed.save_file.as_deref(), &sm.options[3], [99.0, 150.0, 210.0], Some(&tmp), &mut cache);
+    let got_rgb3 = fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, parsed.save_file.as_deref(), &sm.options[3], Some(&tmp), None, &mut cache);
+    assert_eq!(got_rgb3, [99.0, 150.0, 210.0]);
+
+    // 5. Action writes 1.0 to its bound var.
+    write_option_value_cached(&mut g, parsed.save_file.as_deref(), &sm.options[5], 1.0, Some(&tmp), &mut cache);
+    assert_eq!(read_option_value_cached(&g, parsed.save_file.as_deref(), &sm.options[5], Some(&tmp), &mut cache), 1.0);
+
+    // 6. reset_submenu_defaults resets enabled options (1, 2, 3, 4) and skips enable==2 (5) & Action (6).
+    write_option_value_cached(&mut g, parsed.save_file.as_deref(), &sm.options[0], 0.0, Some(&tmp), &mut cache);
+    let reset_count = fnv_game::mcm_json::reset_submenu_defaults(&mut g, parsed.save_file.as_deref(), sm, Some(&tmp), &mut cache);
+    assert_eq!(reset_count, 4);
+    assert_eq!(g.var(qkey, 2).num(), 1.0);
+    assert_eq!(
+        fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, parsed.save_file.as_deref(), &sm.options[1], Some(&tmp), None, &mut cache),
+        [2.0, -3.5, 50.0]
+    );
+    assert_eq!(
+        fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, parsed.save_file.as_deref(), &sm.options[2], Some(&tmp), None, &mut cache),
+        [255.0, 182.0, 66.0]
+    );
+    assert_eq!(
+        fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, parsed.save_file.as_deref(), &sm.options[3], Some(&tmp), None, &mut cache),
+        [10.0, 20.0, 30.0]
+    );
+    // Disabled option (enable == 2) was NOT touched by reset_submenu_defaults.
+    assert!(g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_fe_dis")).is_none());
+    let _ = std::fs::remove_dir_all(&tmp);
 }
