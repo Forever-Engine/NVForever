@@ -4082,6 +4082,12 @@ fn split_shape(u: &mut PartUse, meshes: &mut Assets<Mesh>, si: usize, split: &[b
     u.meshes[si] = None;
     u.meshes.push(None);
     u.materials.push(u.materials[si].clone());
+    // The blend drawn over a solid core goes with both halves (`ActorCtx::worn_cores`):
+    // `layers` is empty or ends at the last shape that has one.
+    if let Some(layer) = u.layers.get(si).cloned().flatten() {
+        u.layers.resize(u.part.shapes.len(), None);
+        *u.layers.last_mut().expect("the moved shape's") = Some(layer);
+    }
 }
 
 /// The body part and cap flag of each partition of `s`, for the headless rules.
@@ -8617,6 +8623,33 @@ mod tests {
 
     fn body_parts_of(u: &PartUse, si: usize) -> Vec<u16> {
         u.part.shapes[si].partitions.iter().map(|p| p.body_part).collect()
+    }
+
+    /// A split shape drawn over a solid core keeps its blend on both halves, whether the
+    /// arms or the hood were split off; a shape without a core gets no layer.
+    #[test]
+    fn a_split_shape_keeps_its_blend_over_the_core_on_both_halves() {
+        let (mut meshes, mut materials) = (Assets::<Mesh>::default(), Assets::<nvf_assets::NifMaterial>::default());
+        let (core, blend) = (materials.add(nvf_assets::NifMaterial::default()), materials.add(nvf_assets::NifMaterial::default()));
+        let shapes: &[(&str, &[u16], &str)] = &[("Legs:0", &[7], "Bip01 Pelvis"), ("UpperBody:0", &[0, 5], "Bip01 Spine2"), ("Belt:0", &[0], "Bip01 Pelvis")];
+        let mut u = fixture_part(shapes);
+        u.materials[1] = core.clone();
+        u.layers = vec![None, Some(blend.clone()), None];
+        assert_eq!(body_arm_shapes(&mut u, &mut meshes, Some(Show::Arms), true), [false, false, false, true]);
+        assert_eq!(u.materials[1], core);
+        assert_eq!(u.materials[3], core);
+        assert_eq!(u.layers, [None, Some(blend.clone()), None, Some(blend.clone())]);
+
+        let mut hooded = fixture_part(&[("UpperBody:0", &[0, 1], "Bip01 Spine2")]);
+        hooded.materials[0] = core.clone();
+        hooded.layers = vec![Some(blend.clone())];
+        assert_eq!(body_head_shapes(&mut hooded, &mut meshes, false, true), [false, true]);
+        assert_eq!(hooded.materials, [core.clone(), core]);
+        assert_eq!(hooded.layers, [Some(blend.clone()), Some(blend)]);
+
+        let mut plain = fixture_part(shapes);
+        body_arm_shapes(&mut plain, &mut meshes, Some(Show::Arms), true);
+        assert!(plain.layers.iter().all(Option::is_none));
     }
 
     /// #5863: while the arms rig's arms are up the third-person body hides every arm of the
