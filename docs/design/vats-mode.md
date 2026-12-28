@@ -815,7 +815,7 @@ wanted.
      mark. No power attacks and no chained swings [design: one plain swing a mark].
 - `AFTER_LAST` after the last swing the mode ends, as for shots. The player stays where
   the last teleport put them.
-- Log: `vats mode: teleported to <name> <ref> (<part>), <d> units away, now <s>`, then
+- Log: `vats mode: teleported to <name> <ref> (<part>), <d> units away, now <s>; feet <h> in height` (the feet's change in height, #10424), then
   `vats mode: swing <k> of <n> at <name> <ref> (<part>), <d> units across, <cost> AP
   spent`; at the strike `combat: vats mode blow on <ref> (<part>): <d> units across,
   struck` before combat's own hit line.

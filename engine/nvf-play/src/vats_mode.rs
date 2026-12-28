@@ -206,7 +206,7 @@ const UNDER_CEILING: f32 = 2.0;
 /// nearer, and only when nothing (a wall) stands between the mark and that point. A
 /// hovering target's mark is a body part well above the floor; in a low room (Old World
 /// Blues' X-8) a ray from 150 units over it started above the ceiling and put the player
-/// on top of the room [observed: player report R-2YJVE32P]. `None` when there is no such
+/// on top of the room (in our game, player report R-2YJVE32P). `None` when there is no such
 /// place (a wall in the way, no ground): the player stays where they are [design].
 pub fn melee_feet(phys: &mut PhysState, mark: [f32; 3], spot: [f32; 3]) -> Option<[f32; 3]> {
     let solid = || fnv_phys::Filter { no_actors: true, no_dynamic: true, exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
@@ -4903,9 +4903,10 @@ fn melee_step(v: &mut VatsMode, dt: f32, combat: &Combat, mut script: Option<&mu
                     Some(feet) => {
                         // From just above the ground found: the same ground, the body's
                         // rest gap over it.
+                        let was = player.feet[2];
                         phys.place_player([feet[0], feet[1], feet[2] + 1.0], 1.0, 8.0);
                         player.feet = phys.prev_feet;
-                        info!("vats mode: teleported to {} {} ({}), {across:.0} units away, now {:.0}", s.name, v.queue.marks()[i].target, s.part, stand_off(reach));
+                        info!("vats mode: teleported to {} {} ({}), {across:.0} units away, now {:.0}; feet {:+.0} in height", s.name, v.queue.marks()[i].target, s.part, stand_off(reach), player.feet[2] - was);
                     }
                     None => info!("vats mode: no free place beside {} {} ({}), {across:.0} units away: the player stays", s.name, v.queue.marks()[i].target, s.part),
                 }
