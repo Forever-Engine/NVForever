@@ -220,20 +220,28 @@ pub fn edited_model<'a>(game: &'a fnv_game::Game<'_>, r: FormId) -> Option<&'a s
     }
 }
 
-pub fn collect_refreshes(mut batch: ResMut<ModelRefresh>, mut script: Option<ResMut<ScriptState>>) {
+pub fn collect_refreshes(mut batch: ResMut<ModelRefresh>, mut script: Option<ResMut<ScriptState>>, sim: Option<ResMut<SimState>>) {
     use fnv_extender::traits::*;
     batch.requests.clear();
     batch.replaced.clear();
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
-    let game = &mut rt.game;
-    for r in game.take_rebuild_3d() {
-        if r == FormId::PLAYER_REF || !game.present(r) || game.culled(r) {
-            continue;
-        }
-        // Leave ordinary model selection (ground models, weapon mods) to its owner.
-        let path = game.ref_model(r).flatten().or_else(|| game.destruction_model(r)).or_else(|| edited_model(game, r));
-        batch.requests.insert(r.0, path.and_then(fnv_world::placed::archive_path));
+    let Some(mut sim) = sim else { return };
+    let queued = rt.game.take_rebuild_3d();
+    if queued.is_empty() {
+        return;
     }
+    // Between script turns the game's stand-in world lacks created references and live enable states.
+    crate::script::with_world(rt, &mut sim, |rt| {
+        let game = &rt.game;
+        for r in queued {
+            if r == FormId::PLAYER_REF || !game.present(r) || game.culled(r) {
+                continue;
+            }
+            // Leave ordinary model selection (ground models, weapon mods) to its owner.
+            let path = game.ref_model(r).flatten().or_else(|| game.destruction_model(r)).or_else(|| edited_model(game, r));
+            batch.requests.insert(r.0, path.and_then(fnv_world::placed::archive_path));
+        }
+    });
 }
 
 pub struct ScriptDrawPlugin;
@@ -510,16 +518,15 @@ pub(crate) mod tests {
 
     #[test]
     fn update3d_drains_once_revalidates_and_prefers_the_reference_override() {
-        let sim = SimState::over_placed([crate::sim::placed_ref(701), crate::sim::placed_ref(702), crate::sim::placed_ref(703)]);
+        let mut sim = SimState::over_placed([crate::sim::placed_ref(701), crate::sim::placed_ref(702), crate::sim::placed_ref(703)]);
         let mut script = ScriptState::over_plugins(&[]);
         let game = &mut script.rt.as_mut().unwrap().game;
-        game.world = sim.world;
         game.field_overrides.insert((FormId(0x100), "MODL/".into()), fnv_script::vm::XVal::Str("new.nif".into()));
         game.other.jip14.ref_models.insert(FormId(701), Some("own.nif".into()));
         game.vheyes.rebuild.extend([FormId(701), FormId(702), FormId(703), FormId(998), FormId::PLAYER_REF]);
-        game.world.set_enabled(FormId(703), false).unwrap();
+        sim.world.set_enabled(FormId(703), false).unwrap();
         let mut app = App::new();
-        app.insert_resource(script).init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes);
+        app.insert_resource(sim).insert_resource(script).init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes);
         app.update();
         let batch = app.world().resource::<ModelRefresh>();
         assert_eq!(batch.ids().collect::<Vec<_>>(), [701, 702]);
@@ -527,6 +534,30 @@ pub(crate) mod tests {
         assert_eq!(batch.path(702), Some(r"meshes\new.nif"));
         app.update();
         assert!(app.world().resource::<ModelRefresh>().ids().next().is_none());
+    }
+
+    #[test]
+    fn update3d_revalidates_created_references_in_the_played_world() {
+        let base = FormId(0x812);
+        let play = play_over(&[top(b"MISC", &record(b"MISC", 0, base.0, &[sub(b"EDID", b"TestPart\0".to_vec())]))]);
+        let mut script = ScriptState::over_plugins(play.lo.plugins);
+        let rt = script.rt.as_mut().unwrap();
+        let (forms, refs) = (rt.game.world.forms, rt.game.world.placed);
+        let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let id = sim.world.place(base, None, [0.0; 3], [0.0; 3], 1).unwrap();
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game.run_query("Begin Function {}\nUpdate3D\nEnd", fnv_game::game::RunCtx { self_ref: Some(id), ..Default::default() }).unwrap();
+        });
+        assert_eq!(rt.game.vheyes.rebuild, [id]);
+        assert!(!rt.game.present(id));
+        rt.game.field_overrides.insert((base, "MODL/".into()), fnv_script::vm::XVal::Str("part.nif".into()));
+
+        let mut app = App::new();
+        app.insert_resource(sim).insert_resource(script).init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes);
+        app.update();
+        assert_eq!(app.world().resource::<ModelRefresh>().path(id.0), Some(r"meshes\part.nif"));
+        app.update();
+        assert!(!app.world().resource::<ModelRefresh>().requested(id.0));
     }
 
     #[test]
