@@ -2481,6 +2481,7 @@ pub(crate) fn feed(
     let at = pointer.map(|p| (f64::from(p.x), f64::from(p.y)));
     let mut input = fnv_ui::input::Input {
         at,
+        held,
         press: mobile.press() || aid_press || devices.mouse.just_pressed(MouseButton::Left),
         shift: devices.keys.pressed(KeyCode::ShiftLeft) || devices.keys.pressed(KeyCode::ShiftRight),
         ..Default::default()

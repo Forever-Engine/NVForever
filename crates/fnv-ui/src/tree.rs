@@ -1443,6 +1443,7 @@ impl Ui {
                 self.put_trait(src, tile, e);
             }
         }
+        crate::input::init_drag_traits(self, tile);
     }
 
     /// A template's content with its includes spliced in, so that tiles made from it
@@ -2728,6 +2729,7 @@ impl Ui {
                 CompiledNode::Trait(compiled) => self.write_compiled_trait(parent, compiled),
             }
         }
+        crate::input::init_drag_traits(self, parent);
     }
 
     fn add_template_under(&mut self, src: &dyn Source, parent: TileId, template: &str, name: Option<&str>, origin: Origin) -> Option<TileId> {

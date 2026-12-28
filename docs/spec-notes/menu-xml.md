@@ -888,7 +888,27 @@ Shiftclicked, Ref, Input, Hotrect, Wheelmoved pages and "Tutorial: Understanding
   a ref to another trait is reported, not followed [design].
 - [documented: ClickMenuButton, SetOnMenuClickEventHandler] `Menu#<id>` names the tile
   of that `<id>` in the menu. [hypothesis] The first in file order when two share one.
-- [documented] Wheelmoved, Draggable (`dragx` …), Repeathorizontal: not built (T8 left
+- [observed] 2026-12-27, observer check 90(f). Fallout: New Vegas 1.4.0.525,
+  xNVSE 6.4.9, JIP LN NVSE 57.30, ten official masters, GSProspectorSaloonInterior,
+  1280×720 windowed. Isolated staging copy, GetUIFloat reads and SetCursorPos x y 1
+  in XML units with left-button drags. No install or save writes, DLL, PDB or source inspection.
+  Tuples give drag start, drag position, grab offset and local position on the tested axis.
+  - TraitMenu (1084), scrollbar_vert_marker, parent Y 80 + 60 + 16 = 156.
+    Before (-1, 0, 0, 0), press at 179 (179, 23, 23, 0), move to 269
+    (179, 113, 23, 90), release retained 113 and 23 and reset the start to -1.
+  - SleepWaitMenu (1012), scrollbar_horiz_marker, parent X 423.3 + 112.5 = 535.8.
+    Before (-1, 0, 0, 0), requested X 552.8 (552, 17, 17, 0), move by 140
+    (552, 157, 17, 140), release retained 157 and 17 and reset the start to -1. All three Y reads returned -999.
+  - mousedown returned -999 before, during and after the press on both the hovered
+    TraitMenu LUM_ResetButton (mouseover 1) and the dragged SleepWaitMenu horizontal marker.
+- [design] Capture the draggable event target on press. For each declared or locally
+  referenced axis, dragstartx/y holds the screen coordinate and dragoffsetx/y the
+  distance from the tile origin at press. Only dragx/y follows the cursor relative
+  to the parent. XML computes movement, e.g. dragy minus dragoffsety. Use the supplied
+  XML coordinates directly. Release, loss of eligibility or menu closure resets only
+  the starts to -1. Leave mousedown alone. [hypothesis] A drag operand with a trait
+  and no src reads the tile itself. Referenced positions and offsets start at zero.
+- [documented] Wheelmoved, Repeathorizontal: not built (T8 left
   them; `wheelable` is the next step for lists).
 - [design] NVForever: `fnv_ui::input::hit` (the tile under a pointer in interface units,
   960 to the view's height as the tile renderer draws), `Pointer::step` (one frame:

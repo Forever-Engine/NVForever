@@ -1432,8 +1432,15 @@ The numbers above stay put so links to them hold; each item here gives its own p
     (c) what does
     `CNDArrows` (`repair_meter_pips.dds`) show at a weapon's and armour's condition, and does it
     move with it? (d) keys: do the arrow keys and W/S move a row, A the Take All only?
-    (e) the wheel: does `_wheelmoved` move the list and not the selection, and by what? (f)
-    the marker's drag: `dragstarty`, `dragy` and `dragoffsety` through a drag and after it.
+    (e) the wheel: does `_wheelmoved` move the list and not the selection, and by what?
+    (f) **Answered** [observed] 2026-12-27, original New Vegas 1.4.0.525,
+    isolated GetUIFloat / SetCursorPos left drags (menu-xml.md §3.2). In order
+    (dragstart, drag position, drag offset), before / press / move / release:
+    TraitMenu vertical (-1,0,0) / (179,23,23) / (179,113,23) / (-1,113,23),
+    SleepWaitMenu horizontal (-1,0,0) / (552,17,17) / (552,157,17) / (-1,157,17).
+    Horizontal marker Y traits were absent. Both that marker and the hovered
+    LUM_ResetButton read mousedown -999 before, during and after the press.
+    These probes establish the shared marker behavior in those two menus.
     (g) how dark is the backing at 193.8 compared with NVForever's at that value?
 
 ## Added 2026-11-06 (the trait menu from its file, issue #1519)
