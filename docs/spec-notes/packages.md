@@ -633,7 +633,16 @@ location, in cell (radius ignored), near reference; the radius is editable.
     moves Ramos and the player to HiddenValley02 and gives the controls back only
     while the player is inside the box; the box ends 218 units from Ramos's wait
     marker, so a player greeted at 296 units stood outside it for good (issue #2453)
-    [observed: the scripts, `fnvtool script decompile --form 15E57A`]. **No
+    [observed: the scripts, `fnvtool script decompile --form 15E57A`]. The same holds
+    for an actor already on its way: a player who steps into the trigger location and
+    out of it again (through a room's opening, not a load door) before the actor gets
+    there is not talked to outside it; the actor goes back to its wait location and
+    waits for the trigger location again (`AiEvent::TalkTargetOutOfTrigger`), the rule
+    above applying whenever the talk is due (cases 1 and 2 with the flag off). A player
+    who sneaked past Ramos into his office was talked to there, and agreeing to follow
+    him left the controls off for good (issue #10422) [observed: player report
+    R-7F4XTH23; hypothesis: that the original gives up rather than waits where it
+    stands or talks anyway; observer check 10422-dialogue-target-leaves-the-trigger]. **No
     HeadTracking**: speaker and target "will not be forced to look at each other by the
     package". FOV: the dialogue menu's zoom when the target is the player. Topic: the
     first topic of a conversation between two NPCs, or the Say To line.

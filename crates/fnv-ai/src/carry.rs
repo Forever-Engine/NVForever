@@ -449,6 +449,10 @@ pub enum AiEvent {
     /// it goes back to its wait location and waits for the trigger again
     /// ([`Ai::talk_target_left`]).
     TalkTargetLeft { package: FormId, target: FormId },
+    /// It came up to the player, who had left its trigger location on the way, `away`
+    /// units off: its talk is due only there, so it goes back to its wait location and
+    /// waits for the trigger again (#10422).
+    TalkTargetOutOfTrigger { package: FormId, target: FormId, away: f32 },
     /// A script's StartConversation sent it to the player (`Game::walk_up_greet`): it sets
     /// off, `away` units from the player, a way of `length` units.
     WalkUp { away: Option<f32>, length: f32 },
@@ -3007,8 +3011,7 @@ impl Ai {
                 // activate distance of 1200 his package, taken up afresh, greeted again
                 // every time the player stepped back in: he talks where the player
                 // stands, once (its end script then holds the doorway's evp).
-                let recent = self.talk_ended.get(&actor).is_some_and(|&t| game.time - t < TRIGGER_AGAIN_SECONDS);
-                let awaits = on_the_spot && talk.control_target && talk.target == FormId::PLAYER_REF && talk.trigger.has_room(game) && !recent;
+                let awaits = on_the_spot && self.talk_needs_trigger(game, actor, &talk);
                 if near && (triggered || (on_the_spot && !awaits)) {
                     self.awaiting_trigger.remove(&actor);
                     self.talk_start(game, actor, package, &talk, away);
@@ -3035,6 +3038,21 @@ impl Ai {
                 let short = talk.target != FormId::PLAYER_REF && away > talk.distance.max(self.cfg.arrive) + fnv_nav::path::SNAP_RADIUS;
                 if !near && !travelling && !moved && short {
                     self.fell_short(game, actor, package, &talk, away);
+                } else if (near || (!travelling && !moved)) && talk.target == FormId::PLAYER_REF && self.talk_needs_trigger(game, actor, &talk) && !talk.trigger.holds_actor(game, feet, talk.target, target) {
+                    // Up to the player, who has left its trigger location on the way
+                    // (#10422): the talk is due only there, as it is for one that waits
+                    // (`Talking::Waiting`), so it goes back to wait for the trigger again.
+                    // Ramos's "Follow me" (INFO 000A3CE0) leaves the escort to an
+                    // OnTrigger block of the trigger location (HVRamosTargetDialogTrigger),
+                    // which never runs with the player outside it: talked to in his office,
+                    // the player kept no controls [observed: player report R-7F4XTH23].
+                    // Giving up rather than talking where the player is [hypothesis:
+                    // observer check 10422-dialogue-target-leaves-the-trigger].
+                    let a = self.agents.get_mut(&actor).expect("listed");
+                    a.walker.follower = None;
+                    a.activity = Activity::There;
+                    self.log(game, actor, AiEvent::TalkTargetOutOfTrigger { package, target: talk.target, away });
+                    self.talk_to_wait(game, nav, actor, package, &talk, feet);
                 } else if near || (!travelling && !moved) {
                     // Near enough, or as near as the navmesh lets it get.
                     self.talk_start(game, actor, package, &talk, away);
@@ -3048,6 +3066,23 @@ impl Ai {
             }
             _ => {}
         }
+    }
+
+    /// Whether a Dialogue package's talk with the player is due only with the player in
+    /// its trigger location (`Talking::Waiting`'s rules): a trigger location with a wait
+    /// location of some radius (case 1), or on the spot (case 2) with the player's movement
+    /// controlled, a trigger location with room in it and no conversation with the actor
+    /// just over (#3464). A target that is not the player: whether it has a trigger location.
+    fn talk_needs_trigger(&self, game: &Game, actor: FormId, talk: &Talk) -> bool {
+        if talk.trigger == goal::Trigger::None {
+            return false;
+        }
+        let on_the_spot = talk.wait_radius == 0.0;
+        if !on_the_spot {
+            return true;
+        }
+        let recent = self.talk_ended.get(&actor).is_some_and(|&t| game.time - t < TRIGGER_AGAIN_SECONDS);
+        talk.control_target && talk.target == FormId::PLAYER_REF && talk.trigger.has_room(game) && !recent
     }
 
     /// A Dialogue package out of the high process ([`crate::process`]): the actor
