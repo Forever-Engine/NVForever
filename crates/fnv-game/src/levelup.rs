@@ -572,6 +572,6 @@ mod tests {
 Ranks: 3
 
 More XP.");
-        assert_eq!((perk_row("Swift Learner", 1), perk_row("Hunter", 0)), ("Swift Learner (2)".to_string(), "Hunter".to_string()));
+        assert_eq!((perk_row("Quick Whittler", 1), perk_row("Hunter", 0)), ("Quick Whittler (2)".to_string(), "Hunter".to_string()));
     }
 }

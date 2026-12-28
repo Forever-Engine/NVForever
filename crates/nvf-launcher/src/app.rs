@@ -11213,12 +11213,12 @@ mod tests {
 
     #[test]
     fn only_real_place_names_are_shown() {
-        assert_eq!(shown_place("The Tops Presidential Suite"), Some("The Tops Presidential Suite"));
+        assert_eq!(shown_place("The Kegs Presidential Suite"), Some("The Kegs Presidential Suite"));
         assert_eq!(shown_place("Goodsprings"), None);
         assert_eq!(shown_place("StripFSGate"), None);
         assert_eq!(shown_place("WastelandNV (-15, -13)"), None);
         assert_eq!(shown_place(""), None);
-        assert_eq!(shown_place("Prospector Saloon"), Some("Prospector Saloon"));
+        assert_eq!(shown_place("Pathfinder Saloon"), Some("Pathfinder Saloon"));
     }
 
     #[test]

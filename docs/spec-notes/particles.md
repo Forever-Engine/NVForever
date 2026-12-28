@@ -66,10 +66,20 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   points. For [observed]: the sparks' gravity object is turned so the axis points down
   (strength 360); the flame's is named `Wind…` and points up (900: fire rises); the
   smoke trail's drifts sideways and up (9). `force_type` 1 pulls towards the object.
+  The direction does not turn with the effect: the flame's fire rises whichever way the
+  flamer points, and turned with it the same pull would drive the fire along or down
+  [hypothesis]. Open: a sideways pull in an effect turned about the vertical, and what
+  `world_aligned` changes (nif-engine-gap-audit.md, row 23).
 - **Drag.** The share `percentage` of the speed along `drag_axis` is lost 30 times a
   second (`DRAG_STEPS_PER_SECOND`). The rate is fitted, not read: the flame is thrown
   at 2,700 units/s with 0.14 on each axis, and at 30 steps a second it travels about
   600 units, near its projectile's range of 640.
+  The axis is the drag object's in the file and turns with the effect (rotation only, not
+  its scale) [hypothesis: as the bombs' axes and the colliders' do; #10168]. Until
+  2026-12-26 it was taken in the world's axes, which only an effect standing turned shows:
+  Megaton's cloud, turned with its marker, braked along its width instead of its thin side
+  and hardly spread, while the original's grows for 45 s [observed: #10168]. The flame's
+  three equal drags brake the same whichever way it points.
 - **Grow and fade.** Size goes from `base_scale` to 1 times the radius over
   `grow_time`, and back to `base_scale` over `fade_time` before death.
 - **Simple colour.** Three colours over the life: the first until "color 1 end", a
@@ -284,6 +294,23 @@ names [hypothesis] unless tagged otherwise.
   a flamer's 640-unit reach.
 - The flame model is a projectile model: its own systems are emitted while the
   projectile is drawn (`ModelEmitter` on projectiles, §3), as its add-on node 36 is.
+
+**The flamer in the original** (#10206), from the side at 1,000 units, at 01:00; distances
+along the flight from the muzzle, the picture ending at about 877 units [observed:
+p120a_flame_single_shot_10206, three shots at `sgtm 0.1`, times in game seconds;
+p120b_flame_burst_10206, six bursts of ten at normal speed]:
+- **Births**: new small puffs appear within about 30 units of the muzzle until 0.31 s after
+  a single shot, in all three.
+- **Speed**: the foremost puff slows from about 3,500 to 4,300 units/s to about 2,800 to
+  3,000 in the first 0.23 s; the first strip from about 2,700 to about 2,000. Most of the
+  light is slower and lies between 200 and 600 units at 0.4 s.
+- **End**: the light is brightest at 0.46 to 0.49 s; little is left at 0.75 s.
+- **A burst** reaches 655 to 876 units (middle value 776). 82 % of the light it adds lies
+  between 200 and 600 units, about 8 % beyond 600. It is gone about 0.8 s after the last shot.
+- **Strips** last about 0.2 to 0.25 s each. At normal speed the clear ones near the muzzle
+  are nearly level, about 100 to 150 units long and 10 to 30 high (by eye). At a tenth of the
+  speed they are upright streaks, 8 to 20 units long and 40 to 120 high. So the trail is
+  recorded in real time, not in game time [hypothesis, from the two lengths].
 
 ### 6.3 Bomb modifier (`NiPSysBombModifier`, 8 models)
 
