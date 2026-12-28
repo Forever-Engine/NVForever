@@ -7763,6 +7763,14 @@ impl<'a> Game<'a> {
         self.handled("itr:onentrypoint") && !self.event_names.iter().any(|event| event.eq_ignore_ascii_case("ITR:OnEntryPoint"))
     }
 
+    /// [observed: ext-showoff.md §15] Action on the live lockpick menu, before
+    /// JIP menu close. A practice lock has no calling reference.
+    pub fn dispatch_showoff_lockpick_menu_close(&mut self, target: Option<FormId>, code: i32) {
+        if self.menu == Some(menus::LOCKPICK) {
+            self.dispatch_event("ShowOff:OnLockpickMenuClose", vec![fnv_script::vm::XVal::Num(f64::from(code))], target);
+        }
+    }
+
     /// Run every handler registered for `event` whose filters match, highest priority
     /// first, ties in registration order [documented: SetEventHandler; Event Handler
     /// Priority System]. A handler may take fewer parameters than the event sends
