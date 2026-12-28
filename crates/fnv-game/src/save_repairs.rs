@@ -28,6 +28,13 @@
 //!   so the cards of Ringo's Caravan Deck stayed in the inventory, and a save made then
 //!   lists each as a barter and Misc row. On load every card item the player carries goes
 //!   into `PlayerState::caravan.cards`, one entry per card form, and the items go.
+//! - **Sergeant Montgomery, gone from the cliffs** (#9793) [design]. An earlier build
+//!   ended his package DLC02MontgomeryInitiallyLeaves as he reached its furniture. Its end
+//!   script disables him and sets DLC02OA2's `OA2MontgomeryLeaves` to 2; in the original it
+//!   does not run then [observed: p118a_montgomery_leaves_9793, activators.md], and no
+//!   script enables him again [observed: every script of Tale of Two Wastelands' plugins
+//!   that names him, `fnvtool script decompile`]. A save with both, the quest still
+//!   running, gets him enabled and the variable back at 1, as the original has them.
 
 use crate::game::{Game, InstKey};
 use fnv_script::vm::Value;
@@ -46,6 +53,10 @@ pub fn after_restore(g: &mut Game) -> Vec<FormId> {
     }
     if let Some(line) = carried_caravan_cards(g) {
         tracing::info!("save repair: {line}");
+    }
+    if let Some((r, line)) = montgomery_gone(g) {
+        tracing::info!("save repair: {line}");
+        changed.push(r);
     }
     changed
 }
@@ -90,6 +101,28 @@ fn stopped_mcm_quest(g: &mut Game) -> Option<String> {
     Some(format!(
         "restarted stopped start-enabled MCM quest {mcm}: an earlier build could leave The Mod Configuration Menu stopped on restore (#3916, #6261, #6455)"
     ))
+}
+
+/// Sergeant Montgomery disabled by his package's end script, see the module notes. `None`
+/// without Operation Anchorage's quest and reference, or when the save needs nothing.
+fn montgomery_gone(g: &mut Game) -> Option<(FormId, String)> {
+    let data = g.data;
+    let quest = data.by_edid("DLC02OA2")?;
+    let who = data.by_edid("DLC02MontgomeryRef")?;
+    if !g.quest_state(quest).running || g.world.is_enabled(who).ok()? {
+        return None;
+    }
+    let script = data.quests.get(&quest)?.script;
+    let index = data.script(script?)?.var_index("OA2MontgomeryLeaves")?;
+    let key = InstKey::Quest { quest };
+    if g.var(key, index).num() != 2.0 {
+        return None;
+    }
+    crate::functions::refs::enable_ref(g, who, false).ok()?;
+    g.store(key, script, index, Value::Num(1.0), "save repair", false);
+    Some((who, format!(
+        "Sergeant Montgomery {who} enabled and DLC02OA2.OA2MontgomeryLeaves back at 1: an earlier build ended his package as he reached the cliff, whose end script took him away for good (#9793)"
+    )))
 }
 
 /// The Lucky 38's outer door, see the module notes. `None` when the load order has no

@@ -1266,6 +1266,19 @@ impl Runtime {
             .collect()
     }
 
+    /// The corner lines the events from index `from` on would show.
+    #[cfg(test)]
+    pub(crate) fn lines_since(&self, from: usize, sim: &SimState, index: &WorldIndex) -> Vec<String> {
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        script_events::effects(&self.game.events[from..], &BTreeSet::new(), &ctx)
+            .into_iter()
+            .filter_map(|e| match e {
+                ScriptEffect::Notify(n) => Some(n.text),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Put a save's game state in place of the new game's (`crate::save`): the
     /// simulation's world and the game's own state. The random numbers start from a
     /// fresh position unless `NVF_PLAY_TEST_SAVE_SAME_ROLLS=1` (docs/design/save-load.md
@@ -1752,6 +1765,19 @@ impl Runtime {
         r
     }
 
+    /// The player's own hand is on an actor that is no longer where the player is
+    /// ([`Game::left_the_player`], #10267): nothing is activated, so no OnActivate block
+    /// runs, no conversation starts, and a co-op guest asks its host nothing. Not asked of
+    /// the test aids, which activate "wherever the crosshair is"
+    /// ([`Runtime::activate_as_player`]), nor of a script's `Activate`.
+    fn out_of_hand(&self, target: FormId) -> bool {
+        let gone = self.game.left_the_player(target);
+        if gone {
+            info!("activate: {} is no longer in the player's place: not activated, no conversation", self.game.data.name(target));
+        }
+        gone
+    }
+
     /// The player talks to `actor` through bars or a fence (#3233,
     /// `crate::activate::see_through`): only the conversation opens (`Game::start_dialogue`).
     /// Not an activation: no OnActivate block, perks' choices, companion wheel or default
@@ -1904,6 +1930,11 @@ impl Runtime {
         }
         g.wake_talk = None;
         let request = self.wake_talk_request.take();
+        // It left, or the player did, before it was up (#10267).
+        if g.left_the_player(actor) {
+            info!("dialogue: {} is no longer in the player's place: no conversation", g.data.name(actor));
+            return;
+        }
         match g.start_dialogue_with_serial(actor, None) {
             Ok((info, serial)) if g.dialogue.is_some() => {
                 self.wake_talk_opened = serial.filter(|&id| id == g.dialogue_serial).zip(request).map(|(id, request)| (request, id));
@@ -2250,7 +2281,7 @@ pub const WAKE_TALK_SECONDS: f64 = 8.0;
 /// the conversation opens. Without the scripts there is none.
 pub fn talk_by_hand(script: Option<&mut ScriptState>, sim: &mut SimState, target: u32) -> Result<ByHand, String> {
     match script.and_then(|s| s.rt.as_mut()) {
-        Some(rt) => with_world(rt, sim, |rt| rt.talk_only(FormId(target))),
+        Some(rt) => with_world(rt, sim, |rt| if rt.out_of_hand(FormId(target)) { Ok(ByHand::Refused) } else { rt.talk_only(FormId(target)) }),
         None => Err("the scripts are not running".into()),
     }
 }
@@ -2289,7 +2320,7 @@ pub fn activate_by_hand_deferred(script: Option<&mut ScriptState>, sim: &mut Sim
 /// [`activate_by_hand`]; `defer_door` as in [`activate_by_hand_deferred`].
 fn hand(script: Option<&mut ScriptState>, sim: &mut SimState, target: u32, defer_door: bool) -> Result<ByHand, String> {
     match script.and_then(|s| s.rt.as_mut()) {
-        Some(rt) => with_world(rt, sim, |rt| rt.by_hand_with(FormId(target), defer_door)),
+        Some(rt) => with_world(rt, sim, |rt| if rt.out_of_hand(FormId(target)) { Ok(ByHand::Refused) } else { rt.by_hand_with(FormId(target), defer_door) }),
         None => {
             let opts = ActivateOpts { scripted: false, defer_teleport: defer_door };
             sim.world.activate_with(FormId::PLAYER_REF, FormId(target), opts).map(ByHand::Default).map_err(|e| e.to_string())
@@ -2435,7 +2466,11 @@ impl EffectCtx for PlayCtx<'_> {
     }
 
     fn activation_effects(&self, a: &Activation, target: FormId) -> Vec<Effect> {
-        outcome::effects(a, target.0, &self.display(target), self.index, |id| self.display(id))
+        let mut effects = outcome::effects(a, target.0, &self.display(target), self.index, |id| self.display(id));
+        if outcome::did_something(self.game, &self.sim.world, a, target) {
+            outcome::not_nothing(&mut effects);
+        }
+        effects
     }
 
     fn is_furniture(&self, r: FormId) -> bool {
