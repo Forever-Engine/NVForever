@@ -1772,6 +1772,25 @@ impl SkyState {
         }
     }
 
+    /// A gating global's value as last read from the simulation.
+    pub fn live_global(&self, id: u32) -> Option<f32> {
+        self.live_globals.get(&id).copied()
+    }
+
+    /// Several gating globals as one frame of the simulation has them; the lists are
+    /// looked at once after all of them. Desert Natural Weathers zeroes some fifty
+    /// globals and sets its own back in one handler, and one roll per global showed
+    /// forty weathers in a frame [observed: Nuclear Sunset, 2026-12-03].
+    pub fn set_live_globals(&mut self, values: impl IntoIterator<Item = (u32, f32)>) {
+        let mut changed = false;
+        for (id, v) in values {
+            changed |= self.live_globals.insert(id, v) != Some(v);
+        }
+        if changed {
+            self.follow_climate(!self.clock_seen);
+        }
+    }
+
     /// The list followed now: the region's or the climate's, and its name.
     fn list(&self) -> (&[Choice], String) {
         match self.followed_source() {
@@ -8638,5 +8657,38 @@ mod tests {
         assert_eq!(lit.real_sun_dir_game(), day_sun_dir, "real_sun_dir_game stays at real hour");
         assert_ne!(lit.sun_dir_game(), day_sun_dir, "visual sun_dir_game moves to preview hour");
         assert_eq!(lit.color_bytes(ColorType::Fog), day_fog, "color_bytes stays at real hour");
+    }
+
+    #[test]
+    fn set_live_globals_applies_batch_before_rolling_weather() {
+        const G1: u32 = 101;
+        const G2: u32 = 102;
+        const G3: u32 = 103;
+        let mut sky = SkyState {
+            climate: Climate { volatility: 0, ..Default::default() },
+            weather: Weather { form_id: 1, ..Default::default() },
+            hour: 12.0,
+            days_passed: 1.0,
+            choices: vec![
+                Choice { weather: Weather { form_id: 1, ..Default::default() }, chance: 50, global: Some(Gate { id: G1, edid: None, stored: Some(1.0) }) },
+                Choice { weather: Weather { form_id: 2, ..Default::default() }, chance: 50, global: Some(Gate { id: G2, edid: None, stored: Some(0.0) }) },
+                Choice { weather: Weather { form_id: 3, ..Default::default() }, chance: 50, global: Some(Gate { id: G3, edid: None, stored: Some(0.0) }) },
+            ],
+            pick: 1,
+            rng: DEFAULT_WEATHER_SEED,
+            ..Default::default()
+        };
+        sky.place(Some(None), true);
+        let rolls_before = sky.rolls;
+        // Updating G1/G2/G3 together triggers at most one roll, even though intermediate
+        // single-global states would each differ from the previous eligible set.
+        sky.set_live_globals([(G1, 0.0), (G2, 1.0), (G3, 1.0)]);
+        assert_eq!(sky.live_global(G1), Some(0.0));
+        assert_eq!(sky.live_global(G2), Some(1.0));
+        assert_eq!(sky.live_global(G3), Some(1.0));
+        assert_eq!(sky.rolls, rolls_before + 1);
+        // Repeating the same values does not roll again.
+        sky.set_live_globals([(G1, 0.0), (G2, 1.0), (G3, 1.0)]);
+        assert_eq!(sky.rolls, rolls_before + 1);
     }
 }
