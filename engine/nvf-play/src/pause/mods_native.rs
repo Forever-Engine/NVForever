@@ -2879,20 +2879,6 @@ fn draw_keybind_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox) {
     });
 }
 
-/// Synchronize `NativeMcmState` and `ModsEntry` when opt-in Native MCM is enabled.
-///
-/// Design guarantees:
-/// - **Single driver lifecycle owner:** `tiles::mods::tick` / `tiles::mods::close` own
-///   `McmDriver::open` / `McmDriver::close` and `page_menu_event`; this system never opens
-///   or closes `McmDriver`.
-/// - **Single `ModsEntry` owner:** when `cfg.enabled` is true, this system (ordered after
-///   `crate::tiles::write`) is the sole writer of `ModsEntry`, setting it `true` or `false`
-///   from lightweight availability (Legacy MCM + JSON + Code Mods + `LegacyModsAvailable`).
-/// - **Deferred discovery & session reset:** `json_loaded` is never latched while `script.rt`
-///   is `None`; runtime replacement or save-load resets discovery, scroll, selection, caches,
-///   and modal drafts.
-/// - **Zero off-page snapshot / per-frame INI disk churn:** full `McmDriver::snapshot` and
-///   cached JSON reads run only while `Page::Mods` is open.
 /// Borrow `rt.game` against the real played `SimState::world` (via [`crate::script::with_world`])
 /// whenever `SimState` is present so live JSON globals, dynamic `numVar` instances, and
 /// world-dependent callbacks operate on the played world rather than the stand-in world [design].
@@ -2908,6 +2894,20 @@ fn with_live_game<R>(
     }
 }
 
+/// Synchronize `NativeMcmState` and `ModsEntry` when opt-in Native MCM is enabled.
+///
+/// Design guarantees:
+/// - **Single driver lifecycle owner:** `tiles::mods::tick` / `tiles::mods::close` own
+///   `McmDriver::open` / `McmDriver::close` and `page_menu_event`; this system never opens
+///   or closes `McmDriver`.
+/// - **Single `ModsEntry` owner:** when `cfg.enabled` is true, this system (ordered after
+///   `crate::tiles::write`) is the sole writer of `ModsEntry`, setting it `true` or `false`
+///   from lightweight availability (Legacy MCM + JSON + Code Mods + `LegacyModsAvailable`).
+/// - **Deferred discovery & session reset:** `json_loaded` is never latched while `script.rt`
+///   is `None`; runtime replacement or save-load resets discovery, scroll, selection, caches,
+///   and modal drafts.
+/// - **Zero off-page snapshot / per-frame INI disk churn:** full `McmDriver::snapshot` and
+///   cached JSON reads run only while `Page::Mods` is open.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_native_mcm(
     cfg: Res<NativeMcmConfig>,
@@ -3194,7 +3194,7 @@ pub(super) fn sync_native_mcm(
             }
         }
         if clear_default_req {
-            if let Some(g) = game.as_deref_mut() {
+            if let Some(g) = game {
                 McmDriver::clear_default_scale(g);
             }
         }
@@ -4022,6 +4022,13 @@ pub(super) fn native_mods_input_system(
 /// and resolves legacy MCM option/banner textures through [`crate::interface::Pictures`]
 /// (supporting `textures\`-relative paths and texture atlases), invalidating the cache on
 /// runtime/session replacement [design].
+#[derive(Default)]
+pub(super) struct NativeMcmPictureCache {
+    session: Option<(u64, u64)>,
+    loaded: bool,
+    pictures: crate::interface::Pictures,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_native_mods_overlay(
     cfg: Res<NativeMcmConfig>,
@@ -4033,7 +4040,7 @@ pub(super) fn draw_native_mods_overlay(
     data: Option<Res<nvf_assets::GameData>>,
     mut images: Option<ResMut<Assets<Image>>>,
     bc: Option<Res<bevy::image::CompressedImageFormatSupport>>,
-    mut pics: Local<(Option<(u64, u64)>, bool, crate::interface::Pictures)>,
+    mut pics: Local<NativeMcmPictureCache>,
     existing: Query<Entity, With<NativeModsRoot>>,
     mut commands: Commands,
 ) {
@@ -4046,10 +4053,10 @@ pub(super) fn draw_native_mods_overlay(
     let Some(look) = look.as_deref() else {
         return;
     };
-    if !pics.1 || pics.0 != state.last_session {
-        pics.0 = state.last_session;
-        pics.1 = true;
-        pics.2 = crate::interface::Pictures::load(data.as_deref());
+    if !pics.loaded || pics.session != state.last_session {
+        pics.session = state.last_session;
+        pics.loaded = true;
+        pics.pictures = crate::interface::Pictures::load(data.as_deref());
     }
     let mut textures = std::collections::HashMap::new();
     let bc_ok = crate::interface::bc_supported(bc.as_deref());
@@ -4059,7 +4066,7 @@ pub(super) fn draw_native_mods_overlay(
             if textures.contains_key(&norm) {
                 return;
             }
-            if let Some(pic) = pics.2.picture(&norm, data.as_deref(), imgs, bc_ok) {
+            if let Some(pic) = pics.pictures.picture(&norm, data.as_deref(), imgs, bc_ok) {
                 textures.insert(norm, pic);
             }
         };
@@ -6891,8 +6898,10 @@ step = 5
 
         // Single enabled legacy submenu produces 2 tabs (0 Main + 1 Submenu), disabled submenu
         // is excluded, and switching updates _ActiveSubMenu cleanly.
-        let mut sub_st = NativeMcmState::default();
-        sub_st.mods = vec![ModSource::LegacyMcm { mod_index: 3, mod_index2: 0, name: "SoloSub".into() }];
+        let mut sub_st = NativeMcmState {
+            mods: vec![ModSource::LegacyMcm { mod_index: 3, mod_index2: 0, name: "SoloSub".into() }],
+            ..Default::default()
+        };
         sub_st.legacy_snapshot.sub_menus = vec![
             fnv_game::mcm_driver::McmSubMenu {
                 id: 1,
@@ -6944,8 +6953,10 @@ step = 5
         // native option & banner images spawn real Bevy ImageNodes when Pictures resolve.
         let look = PauseLook::plain();
         let lb = ListBox { left: -560.0, width: 920.0 };
-        let mut img_st = NativeMcmState::default();
-        img_st.mods = vec![ModSource::LegacyMcm { mod_index: 1, mod_index2: 0, name: "ArtMod".into() }];
+        let mut img_st = NativeMcmState {
+            mods: vec![ModSource::LegacyMcm { mod_index: 1, mod_index2: 0, name: "ArtMod".into() }],
+            ..Default::default()
+        };
         img_st.legacy_snapshot.banner_image = Some("interface\\art\\banner.dds".into());
         img_st.legacy_snapshot.options = vec![
             fnv_game::mcm_driver::McmOptionRow {
