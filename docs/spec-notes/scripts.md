@@ -186,11 +186,11 @@ the unknown opcode 0x127C) decodes with values only [observed]. The functions an
   carry these codes in source order; no shipped unit names them]; 44 Attack4, 47
   Attack4IS, 50 Attack5, 62 Attack7, 201 JamB, 223 Stagger [observed: the PlayGroup calls
   of Project Nevada 2.5's and Unofficial Patch NVSE Plus 1.7.3's compiled scripts beside
-  their source, each name with one code in every unit that has it]; 167 PipBoy, 178
-  PipBoyChild [documented: xEdit wbDefinitionsCommon.pas wbAttackAnimationEnum], matching
-  `schemas/fnv/gameplay.json`'s `AttackAnimation`; 229 JumpLand, 236–239 JumpLoopForward,
-  Backward, Left and Right, 241–244 JumpLandForward, Backward, Left and Right
-  [documented: https://geckwiki.com/index.php?title=AnimGroups]).
+  their source, each name with one code in every unit that has it]; all 245 codes
+  [documented: https://geckwiki.com/index.php?title=AnimGroups], which every code above
+  agrees with. PipBoy is 226 and PipBoyChild 240 there; 167 and 178 are xEdit's codes for
+  them in the attack animation field of records (`schemas/fnv/gameplay.json`'s
+  `AttackAnimation`), and `AttackThrow8ISDown` and `ReloadB` here).
 - **enum, form type**: GetIsObjectType's parameter, stored as an animation group is
   (xEdit's `ptFormType`). 27 Container [observed: Project Nevada - Core.esm 2.5,
   `obj.GetIsObjectType Container` compiled to `B1 11 04 00 01 00 1B 00`; no shipped unit
@@ -765,7 +765,18 @@ in the 5C captures (layer5-captures.md §5) unless tagged:
   7 at 3.22 s of 3.25, 70 at 0.96 of 1.0, 95, 100 and 105 at 0.96–0.98 of 1.0,
   layer5-captures.md §10.7; `Game::mark_run`]. Round 3 counted the time since the last
   call, which made the walk-through's 85 → 90 countdown expire at once; that rule is
-  gone. **A trigger's OnTrigger** is its per-frame run when the script has no GameMode
+  gone. **A cell that loads again** starts the clocks of its references' scripts again
+  (`Game::restart_clocks_in`): the first run counts the time since the load, not the time the
+  reference was away, whether or not its OnLoad runs [observed so far: capture
+  p123c_seconds_passed_after_a_load_10226, incomplete: 0.015-0.016 s, one frame, after 60 s
+  away, when OnLoad ran again, and after 20 s away, when it did not; #10226], as StartQuest
+  does for a quest's script [observed: layer5-captures.md §5.4]. After PurgeCellBuffers the
+  original is not read yet (observer check 10226-seconds-passed-after-a-cell-load). The
+  Lucky 38 penthouse scene needs it: its script (SCPT 00175D8D) sets its timer to 0 in OnLoad
+  and adds GetSecondsPassed in GameMode [observed], and the time since the last visit took it
+  past all its steps at once. A reference moved or enabled into cells already
+  loaded, and a trigger nobody stood in for a while, still count the time since they last ran.
+  **A trigger's OnTrigger** is its per-frame run when the script has no GameMode
   block (`Game::trigger_frame`); it runs once for each actor inside, and only the
   first run of a frame gets the frame's time, the later ones 0 (`Game::trigger_again`)
   [documented: the GECK wiki's "time since the script last ran"; hypothesis: that the
@@ -1605,8 +1616,8 @@ Round 3 of the contract (layer5-captures.md §9.2), frames as there:
 | `go_to_cell` | the player moves to the cell's COCMarkerHeading reference, else (outdoors) the middle of the cell at height 0, and the cells around it load [hypothesis: where `coc` puts the player matters here only for the cells it loads; the Goodsprings exterior cell has no COC marker]; no loading-screen frames |
 | `sample_jumps` | every read once per frame after the frame's scripts ran; a jump is a change of at least `min_step` from the previous sample |
 
-`given` kinds `reputation` (SetReputation) and `actor_value` (the current value, with no
-damage). Actor values are named by their script name (`encodings.json`, e.g. `NightEye`)
+`given` kinds `reputation` (SetReputation), `actor_value` (the current value, with no
+damage) and `player_sex` (`female`: as character creation leaves it). Actor values are named by their script name (`encodings.json`, e.g. `NightEye`)
 or xEdit name, ignoring case and spaces (`Nighteye`). Codes shipped source never spells
 take their AVIF Editor ID without `AV` (`PoisonResist` 19, `CritChance` 14, `FireResist`
 52, `EnergyResist` 60, `DetectLifeRange` 51) [observed: FalloutNV.esm AVIF; the original

@@ -1008,7 +1008,8 @@ pub struct NifSurface {
     /// negative for down (module notes, "Fire refraction"); 0: it does not move.
     pub fire_period: f32,
     /// Unlit emissive rules: x 1 skips the image-space scale; y holds each light channel
-    /// to that value on the soft path (0: no hold); z 1: the vertex colours are display
+    /// to that value on the soft path (0: no hold), below 0 a blended particle system whose
+    /// whole alpha counts twice (`crate::particles`, #10052); z 1: the vertex colours are display
     /// values, made linear per fragment (`nif_spawn::unlit_vertex_colors`), z 2 the same of an
     /// additive shape, by the power [`add_display`] takes back (#9699), z below 0 a
     /// blended particle system, its colours linear already, with how
@@ -1039,6 +1040,9 @@ pub struct NifSurface {
     /// Pip-Boy's glare over the menus (nvforever `pipboy_arm.rs`), which has to stay on the
     /// arms' squeezed depth, so Bevy's own unlit additive material cannot draw it [design].
     pub add_linear: bool,
+    /// An unlit source with neither a material nor an alpha property. Only a
+    /// first-person display binding uses this hint. World geometry is unchanged.
+    pub unbacked: bool,
     /// The Pip-Boy's screen (nvforever `pipboy_arm.rs`): red stops at a ceiling after the
     /// tint, so the scanlines dim green and blue and leave bright red where it is, and its
     /// pixels are marked in alpha so the image-space grade leaves them alone
@@ -1055,7 +1059,7 @@ pub struct NifSurface {
     /// The Pip-Boy's screen, the static part: x the softening's reach in the view's pixels
     /// (0 none), y the noise's reach in display values (0–1, triangular, new every frame; 0
     /// none), z the canvas's share of the texture's width (the taps are read inside the
-    /// canvas, `pipboy_a`'s w its height); w unused.
+    /// canvas, `pipboy_a`'s w its height). The w lane carries the scene blur radius on a transmitting display.
     pub pipboy_b: Vec4,
     /// A blended shape that draws the same as a cut-out (`nif_spawn::blended_cutout`): its
     /// alpha is a texture's cut-out mask and nothing else. Where [`BlendedCutouts`] is on
@@ -1350,8 +1354,22 @@ pub fn soft_intersections(alpha_mode: AlphaMode, unlit: bool, refracts: bool, bu
     unlit && !refracts && !burning && matches!(alpha_mode, AlphaMode::Add | AlphaMode::Blend | AlphaMode::Premultiplied)
 }
 
+/// Page art is attached at arm's length. The near-eye fade for crossing
+/// a world beam would extinguish a dim card even when fully visible.
+pub fn keep_display_glow(m: &mut NifMaterial) {
+    if m.extension.first_person && !m.extension.refract && m.base.alpha_mode == AlphaMode::Add {
+        m.extension.soft = Vec4::ZERO;
+    }
+}
+
 /// [`NifSurface::holes`] of a shape with no holes.
 pub const NO_HOLES: Vec4 = Vec4::new(-1.0, 0.0, 0.0, 0.0);
+
+/// Shared by material key construction and forward pipeline specialization.
+/// Keep the cut available even when the surface currently has a zero threshold.
+pub(crate) fn first_person_depth_cut_eligible(first_person: bool, depth_write: bool, refract: bool) -> bool {
+    first_person && depth_write && !refract
+}
 
 /// Whether the NIF shader's own alpha-cut or holes tests can discard a fragment. Mirrors
 /// the runtime conditions in `nif_material.wesl` so opaque shapes without either compile
@@ -1376,6 +1394,7 @@ impl Default for NifSurface {
             depth_write: false,
             first_person: false,
             add_linear: false,
+            unbacked: false,
             pipboy_screen: false,
             pipboy_a: Vec4::ZERO,
             pipboy_b: Vec4::ZERO,
@@ -1450,8 +1469,8 @@ pub struct NifSurfaceKey {
     pub hdr: bool,
     /// Not culled in the shadow maps ([`NifSurface::shadow_both_sides`]).
     pub shadow_both_sides: bool,
-    /// The extension's own alpha-cut or holes test can discard: `specialize` adds
-    /// [`NIF_MAY_DISCARD_DEF`] to the main pass. Opaque shapes without either keep a
+    /// The extension's alpha, first-person depth or holes test can discard: `specialize` adds
+    /// [`NIF_MAY_DISCARD_DEF`] to the main pass. Other opaque shapes keep a
     /// discard-free fragment shader so hidden fragments retain hardware Early-Z.
     pub may_discard: bool,
 }
@@ -1486,7 +1505,8 @@ impl NifSurfaceKey {
             soft: surface.soft.x > 0.0,
             hdr,
             shadow_both_sides: surface.shadow_both_sides,
-            may_discard: may_discard(surface.alpha_cut, surface.holes),
+            may_discard: may_discard(surface.alpha_cut, surface.holes)
+                || first_person_depth_cut_eligible(surface.first_person, surface.depth_write, surface.refract),
         }
     }
 }
@@ -1569,6 +1589,9 @@ impl MaterialExtension for NifSurface {
         if key.bind_group_data.pipboy_screen && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push("PIPBOY_SCREEN".into());
+                if key.bind_group_data.first_person && key.bind_group_data.depth_write {
+                    transmitting_display(fragment);
+                }
             }
         }
         if key.bind_group_data.anti_tiling {
@@ -1591,6 +1614,11 @@ impl MaterialExtension for NifSurface {
         } else if key.bind_group_data.depth_write && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
                 depth_stencil.depth_write_enabled = Some(true);
+            }
+            if first_person_depth_cut_applies(descriptor, &key.bind_group_data) {
+                if let Some(fragment) = descriptor.fragment.as_mut() {
+                    push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(FIRST_PERSON_DEPTH_CUT_DEF));
+                }
             }
         }
         // A first-person shape writes its own depth, a refracting one is in no prepass.
@@ -1694,7 +1722,39 @@ pub fn refracts_after_water(surface: &NifSurface) -> bool {
     surface.refract && !surface.transmission_anchor
 }
 
-/// The pipeline of a refracting shape (module notes, "Refraction"): in the main pass the
+/// Draw the already composited scene and canvas before the other transparent
+/// layers. Canvas coverage and the grade marker are independent.
+fn transmitting_display(fragment: &mut FragmentState) {
+    if let Some(Some(target)) = fragment.targets.first_mut() {
+        target.blend = None;
+        fragment.shader_defs.push("TRANSMITTING_DISPLAY".into());
+    }
+}
+
+/// Shader def pushed on forward first-person depth-writing pipelines so additive depth
+/// cutoff runs post-lighting/emissive without altering ordinary world additive materials
+/// [design].
+const FIRST_PERSON_DEPTH_CUT_DEF: &str = "FIRST_PERSON_DEPTH_CUT";
+
+fn first_person_depth_cut_applies(
+    descriptor: &RenderPipelineDescriptor,
+    surface: &NifSurfaceKey,
+) -> bool {
+    first_person_depth_cut_eligible(surface.first_person, surface.depth_write, surface.refract)
+        && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
+}
+
+/// Pure CPU mirror of `nif_material.wesl`'s post-lighting additive depth-cut predicate
+/// for unit tests (`FIRST_PERSON_DEPTH_CUT` + `ALPHA_MODE_ADD`) [design].
+#[cfg(test)]
+fn first_person_add_depth_discard(shaded_rgb: [f32; 3], out_a: f32, falloff: f32, add_whole: f32, alpha_cut: f32) -> bool {
+    if alpha_cut <= 0.0 {
+        return false;
+    }
+    let add_a = if add_whole > 0.5 { falloff } else { out_a };
+    let peak = shaded_rgb[0].max(shaded_rgb[1]).max(shaded_rgb[2]);
+    peak.max(0.0).powf(1.0 / MULTIPLY_GAMMA) * add_a.clamp(0.0, 1.0) < alpha_cut
+}
 /// shader gets `REFRACT` and no depth is written; a depth-only pass (the shadow maps; Bevy
 /// leaves such materials out of the view's prepass) passes no fragment.
 fn refraction_pipeline(descriptor: &mut RenderPipelineDescriptor) {
@@ -3028,7 +3088,26 @@ mod tests {
     }
 
     #[test]
-    fn nif_may_discard_def_only_for_alpha_cut_or_holes_main_pass() {
+    fn solid_first_person_depth_cut_enables_may_discard_only_when_eligible() {
+        let def = ShaderDefVal::from(NIF_MAY_DISCARD_DEF);
+        for (first_person, depth_write, refract, expected) in [
+            (true, true, false, true),
+            (false, true, false, false),
+            (true, false, false, false),
+            (true, true, true, false),
+        ] {
+            let surface = NifSurface { first_person, depth_write, refract, alpha_cut: 0.0, holes: NO_HOLES, ..default() };
+            let key = NifSurfaceKey::from(&surface);
+            let mut main = RenderPipelineDescriptor { fragment: Some(FragmentState::default()), ..default() };
+            assert_eq!(first_person_depth_cut_applies(&main, &key), expected);
+            assert_eq!(key.may_discard, expected, "{surface:?}");
+            nif_may_discard_def(&mut main, &key);
+            assert_eq!(main.fragment.unwrap().shader_defs.contains(&def), expected);
+        }
+    }
+
+    #[test]
+    fn nif_may_discard_def_for_alpha_cut_or_holes_main_pass() {
         let def = ShaderDefVal::from(NIF_MAY_DISCARD_DEF);
         let plain = NifSurfaceKey::from(&NifSurface::default());
         assert!(!plain.may_discard);
@@ -3064,7 +3143,8 @@ mod tests {
 
         let shader = include_str!("nif_material.wesl").replace("\r\n", "\n");
         assert!(shader.contains("@if(NIF_MAY_DISCARD && VERTEX_UVS_A) if surface.holes.x >= 0.0"));
-        assert!(shader.contains("@if(NIF_MAY_DISCARD) if pbr_input.material.base_color.a < surface.alpha_cut"));
+        assert!(shader.contains("@if(NIF_MAY_DISCARD && !FIRST_PERSON_DEPTH_CUT) if pbr_input.material.base_color.a < surface.alpha_cut"));
+        assert!(shader.contains("@if(NIF_MAY_DISCARD && FIRST_PERSON_DEPTH_CUT) if (pbr_input.material.flags"));
     }
 
     #[test]
@@ -3172,7 +3252,40 @@ mod tests {
         assert_eq!(FIRST_PERSON_DEPTH_SHARE, 0.015625);
     }
 
-    /// The Pip-Boy screen's values reach the shaders: the last two fields of the uniform,
+    #[test]
+    fn display_glow_layer_keeps_coverage_at_the_eye() {
+        let mut m = NifMaterial::default();
+        m.base.alpha_mode = AlphaMode::Add;
+        m.base.base_color.set_alpha(0.6);
+        m.extension.soft = Vec4::X;
+        m.extension.alpha_cut = 0.05;
+        keep_display_glow(&mut m);
+        assert_eq!(m.extension.soft, Vec4::X, "world effects still fade");
+        m.extension.first_person = true;
+        m.extension.refract = true;
+        keep_display_glow(&mut m);
+        assert_eq!(m.extension.soft, Vec4::X);
+        m.extension.refract = false;
+        keep_display_glow(&mut m);
+        assert_eq!(m.extension.soft, Vec4::ZERO);
+        assert_eq!(m.base.base_color.alpha(), 0.6);
+        assert_eq!(m.extension.alpha_cut, 0.05);
+    }
+
+    #[test]
+    fn transmitting_display_replaces_scene_and_grade_marker_once() {
+        use bevy::render::render_resource::BlendState;
+        let mut pipeline = main_pipeline(1, Some(BlendState::ALPHA_BLENDING));
+        let fragment = pipeline.fragment.as_mut().unwrap();
+        transmitting_display(fragment);
+        assert_eq!(fragment.targets[0].as_ref().unwrap().blend, None);
+        let shader = include_str!("nif_material.wesl");
+        assert!(shader.contains("@if(TRANSMITTING_DISPLAY) let z = 0.0;"));
+        assert!(shader.contains("first_person_depth::squeeze(z)"));
+        assert!(fragment.shader_defs.contains(&ShaderDefVal::from("TRANSMITTING_DISPLAY")));
+    }
+
+    /// The Pip-Boy screen's values reach the shaders: two adjacent fields of the uniform,
     /// in the same order in the shaders' struct, read by the screen's picture; all zero
     /// on every other shape.
     #[test]
@@ -3661,6 +3774,9 @@ mod tests {
         let shader = include_str!("nif_material.wesl");
         assert!(shader.contains("let whole = pow(shown * kept + own * (1.0 - kept), vec3(2.2));"));
         assert!(shader.contains("out.color = stacked_blend(out.color.rgb, out.color.a, stack_behind, -surface.emissive_rule.z);"));
+        // The whole alpha, texture and vertex, counts twice where the mark says so, before
+        // the soft fade and in the main pass only.
+        assert!(shader.replace("\r\n", "\n").contains("@if(!PREPASS_PIPELINE) if surface.emissive_rule.y < 0.0 {\n        pbr_input.material.base_color.a *= pbr_input.material.base_color.a;\n    }\n    pbr_input.material.base_color.a *= falloff;"));
         // The single sheet's factor stays off a system's squares in both lighting orders.
         assert_eq!(shader.matches("!= 0u && surface.emissive_rule.z >= 0.0 {").count(), 2);
     }
@@ -3976,5 +4092,61 @@ mod tests {
         let sampling = include_str!("terrain_sampling.wesl").replace("\r\n", "\n");
         assert!(sampling.contains("fn terrain_world_uv(world: vec3<f32>, repeat: f32) -> vec2<f32> {\n    return vec2<f32>(world.x, -world.z) / repeat;\n}"), "linear in the position: no offset");
         assert!(gate_holds("!A && (B || (C && !D))", &["B"]) && !gate_holds("!A && (B || (C && !D))", &["A", "B"]) && !gate_holds("(C && !D)", &["C", "D"]));
+    }
+
+    #[test]
+    fn first_person_depth_cut_is_scoped_and_evaluates_post_lighting_add_contribution() {
+        let mut forward = RenderPipelineDescriptor {
+            label: None,
+            layout: Vec::new(),
+            immediate_size: 0,
+            vertex: bevy::render::render_resource::VertexState {
+                shader: Handle::default(),
+                shader_defs: Vec::new(),
+                entry_point: None,
+                buffers: Vec::new(),
+                constants: Default::default(),
+            },
+            primitive: default(),
+            depth_stencil: None,
+            multisample: default(),
+            fragment: None,
+            zero_initialize_workgroup_memory: false,
+        };
+        let mut fp_key = NifSurfaceKey::from(&NifSurface { first_person: true, depth_write: true, ..default() });
+        assert!(first_person_depth_cut_applies(&forward, &fp_key));
+        // Ordinary world depth-writing or non-depth-writing or refracting materials stay unaffected.
+        fp_key.first_person = false;
+        assert!(!first_person_depth_cut_applies(&forward, &fp_key));
+        fp_key.first_person = true;
+        fp_key.depth_write = false;
+        assert!(!first_person_depth_cut_applies(&forward, &fp_key));
+        fp_key.depth_write = true;
+        fp_key.refract = true;
+        assert!(!first_person_depth_cut_applies(&forward, &fp_key));
+        // Prepass pipelines never receive FIRST_PERSON_DEPTH_CUT.
+        fp_key.refract = false;
+        forward.vertex.shader_defs.push("PREPASS_PIPELINE".into());
+        assert!(!first_person_depth_cut_applies(&forward, &fp_key));
+
+        // Post-lighting additive contribution check:
+        // 1. Transparent corner (alpha=0, add_whole=0) discards.
+        assert!(first_person_add_depth_discard([1.0, 0.8, 0.2], 0.0, 1.0, 0.0, 0.08));
+        // 2. Black unlit corner with add_whole=1 discards.
+        assert!(first_person_add_depth_discard([0.0, 0.0, 0.0], 1.0, 1.0, 1.0, 0.08));
+        // 3. Dark base with bright emissive / specular highlight in out.color.rgb is preserved.
+        assert!(!first_person_add_depth_discard([0.4, 0.3, 0.05], 1.0, 1.0, 0.0, 0.08));
+        // 4. add_whole=1 uses falloff rather than base alpha, preserving lit/emissive glow even when out_a=0.
+        assert!(!first_person_add_depth_discard([0.5, 0.4, 0.1], 0.0, 1.0, 1.0, 0.08));
+        assert!(first_person_add_depth_discard([0.5, 0.4, 0.1], 1.0, 0.05, 1.0, 0.08));
+        // A dim, soft edge is still visible in the display-value sum.
+        assert!(!first_person_add_depth_discard([0.16, 0.1, 0.0], 0.18, 1.0, 0.0, 0.05));
+        assert!(first_person_add_depth_discard([0.01, 0.0, 0.0], 0.01, 1.0, 0.0, 0.05));
+        // 5. alpha_cut <= 0 never discards.
+        assert!(!first_person_add_depth_discard([0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0));
+
+        // Shader wires FIRST_PERSON_DEPTH_CUT strictly into the post-lighting ADD block.
+        let shader = include_str!("nif_material.wesl");
+        assert!(shader.contains("@if(NIF_MAY_DISCARD && FIRST_PERSON_DEPTH_CUT) if surface.alpha_cut > 0.0 {"));
     }
 }

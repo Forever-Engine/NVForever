@@ -35,6 +35,23 @@ sources leave a rule open, the launcher's choice is tagged `[design]`.
   install, and no outside program gets the archive after it [design; `extract_archive`]. A tar's
   `./` entry, as `tar -C folder -cf mod.tar .` writes it, is the mod's folder itself and is
   skipped [design; `unpack_tar`].
+- Where the outside programs are looked for (#10482; `archive_tools`). On Windows each
+  program is first looked for at its install place, then by bare name on `PATH` and beside
+  the launcher:
+  - 7-Zip: `7z.exe` in the folder that `HKLM` or `HKCU` `SOFTWARE\7-Zip` `Path64`/`Path`
+    names, then in `%ProgramFiles%\7-Zip` and `%ProgramFiles(x86)%\7-Zip` [observed: #10482,
+    Windows 10 with 7-Zip installed there and not on `PATH`];
+  - NanaZip: `NanaZipC.exe` in `%LOCALAPPDATA%\Microsoft\WindowsApps`, with 7-Zip's command
+    line [hypothesis: not checked with NanaZip installed];
+  - WinRAR: `UnRAR.exe` in the folder of `WinRAR.exe` as `SOFTWARE\WinRAR` `exe64`/`exe32`
+    names it, then in `%ProgramFiles%\WinRAR` and `%ProgramFiles(x86)%\WinRAR`, with
+    `unrar`'s command line [hypothesis: not checked with WinRAR installed].
+
+  Elsewhere they are looked for by name only (`7z`, `7zz`, `bsdtar`, `lsar`/`unar`, `unrar`),
+  as before. Only an absolute folder counts, and a program in the archive's own folder is
+  never run. The bare-name search does not include the current folder [documented: Rust's
+  `std::process::Command`]. The archive's path is passed as an argument, never through a
+  shell. When nothing is found, the message names what was looked for and where [design].
 - An outside program first lists the archive, and every name it lists must pass the
   launcher's path rule (`rel_path`) before it unpacks anything. Every listed entry must also be
   a file or a folder: a link, hard link, junction or device entry is refused before anything is

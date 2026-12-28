@@ -2902,6 +2902,12 @@ impl<'a> World<'a> {
             .unwrap_or_else(|| self.placed.get(id).is_some_and(|p| p.open_by_default))
     }
 
+    /// The references whose default open state a script has set to open
+    /// ([`World::set_default_open`]).
+    pub fn set_open_by_default(&self) -> impl Iterator<Item = FormId> + '_ {
+        self.default_open.iter().filter(|(_, open)| **open).map(|(id, _)| *id)
+    }
+
     /// Validated default-open query (`GetDefaultOpen`, `0x10D7`): checks that `id` is a live
     /// reference without materializing an untouched placement.
     pub fn check_default_open(&self, id: FormId) -> Result<bool, SimError> {
@@ -3153,6 +3159,37 @@ impl<'a> World<'a> {
         self.temporary_scene_ref_models.remove(&id);
         self.note_dynamic_touch(id, None);
         self.deleted_created.insert(id, base);
+        true
+    }
+
+    /// Take created reference `id` out of the world whole, as if it had never been made:
+    /// its number is free for [`World::place_as`]. A deleted one ([`World::set_deleted`])
+    /// keeps its number. For a co-op guest, whose host gives its numbers again after it
+    /// loaded a save [design]. Whether it was there.
+    pub fn remove_created(&mut self, id: FormId) -> bool {
+        if !id.is_dynamic() || self.refs.remove(&id).is_none() {
+            return false;
+        }
+        self.touch(id);
+        self.touched_refs.insert(id);
+        self.sorted_refs.remove(&id);
+        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.non_actor_created.remove(&id);
+        self.note_dynamic_touch(id, None);
+        // What is kept by reference beside its state.
+        self.temporary_scene_ref_models.remove(&id);
+        self.default_open.remove(&id);
+        self.carry_bonus.remove(&id);
+        self.weight_rules.remove(&id);
+        self.inventory_sources.remove(&id);
+        self.created_inventory_sources.remove(&id);
+        self.ref_levels.remove(&id);
+        self.death_items.remove(&id);
+        self.deleted_created.remove(&id);
+        self.transient_refs.remove(&id);
+        self.enable_parent_edits.remove(&id);
+        self.own_enable.remove(&id);
+        self.note_presence(Some(id));
         true
     }
 

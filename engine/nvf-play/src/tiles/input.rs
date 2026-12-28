@@ -851,7 +851,7 @@ pub(crate) fn check_wait_drawn(ui: &fnv_ui::Ui, check: &mut WaitSliderCheck) {
 
 /// The amount under the pointer on the prompt's meter: the part of the meter's length left
 /// of it, of the stack (`crate::menu::model::amount_at`, as the hand-built meter) [design:
-/// the file's own drag value reads a `dragx` whose units are not known].
+/// the command uses the whole meter, while XML `dragx` is relative to the marker's parent].
 fn amount_under(ui: &fnv_ui::Ui, at: Option<(f64, f64)>, most: i32) -> Option<i32> {
     let (x, _) = at?;
     let b = super::menus::meter_box(ui).filter(|b| b.width > 0.0)?;
@@ -1177,6 +1177,7 @@ pub(crate) fn feed(
     let at = (*inputs.normal_event).map(|n|to_menu_units(n.point,n.frame.size,anchor)).or(service_at).or_else(cursor);
     let mut input = Input {
         at,
+        held,
         press: inputs.normal_event.is_some() || inputs.service_event.is_some() || aid_click || devices.mouse.just_pressed(MouseButton::Left),
         shift: inputs.normal_event.is_none() && inputs.service_event.is_none() && (devices.keys.pressed(KeyCode::ShiftLeft) || devices.keys.pressed(KeyCode::ShiftRight)),
         ..Input::default()

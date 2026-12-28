@@ -478,6 +478,17 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   and `Update`, which calls the rule's own code]. Other blended shapes still write no depth (some have a core while the
   light in the air is drawn; observer check 6174-aer14-blend-writes-depth asks the original).
 
+  Worn shapes of that kind have a core as well. The placed shapes' cores leave everything under an actor's rig out,
+  so an outfit, hat or creature part that blends over a mostly solid texture wrote no depth and drew see-through: its far
+  side over its near side. An actor's part now gets its core when it is put on (`nif_spawn::worn_core`, nvforever
+  `actors.rs` `worn_cores`): the texels from 0.88 on as a cut-out, in the depth prepass and casting a shadow, and the shape's
+  own blend over it, as a hair model is drawn, so lenses and soft edges stay see-through [engineering choice; that the
+  original writes depth there is a hypothesis]. In the base game's archives such are Jason Bright's outfit
+  (`armor\jasonbright\brightbody.nif`) and the goggles of `goggleswastelandclothing03.nif`, both flags 4333, threshold 0, no
+  environment map [observed 2026-12-27: a survey with `blend_opaque_survey`'s rules]. An optimised mesh pack stores the same
+  property (flags 4845, threshold 0) on many more outfits [observed]. Not the Pip-Boy, whose screen layers have an
+  order of their own.
+
   One kind of shape is cut by alpha without a NiAlphaProperty: object LOD blocks, whose
   shader sets BSShaderFlags2 bit 2 "LOD_Building" [documented: nif.xml]. The renderers
   alpha-test those at alpha above 128 [hypothesis; evidence in world.md §7 "Objects"].
@@ -2139,7 +2150,49 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   window flag ("N shape(s) with an environment map, no window flag: …", model.rs); smoke
   `env-maps-saloon`, `env-maps-saloon-before`.
 
+### Initially hidden actor part shapes (`NiAVObject` flags bit 0)
+
+- [documented: nif.xml `NiAVObject` flags bit 0 = Hidden; GECK wiki `SetNifBlockFlag`]
+  Actor armor and equipment NIFs may include non-editor-marker shapes whose own or
+  ancestor `NiAVObject` flags have bit `0` (`Hidden`) set so scripts can reveal or hide
+  them at runtime.
+- [design] `nvf_assets::actor` separates editor-marker filtering (`is_editor_marker`)
+  from bit-0 hidden geometry: non-editor-marker hidden shapes are preserved with
+  `PartShape::initial_hidden` (when bit 0 is set on the shape block itself) and
+  `PartShape::hidden_ancestors` (`Vec<HiddenAncestor>`, retaining source NIF block index
+  and optional name, outermost first), excluded from all first-person upper-body arm
+  selection passes (`ByName`, `ByPartition`, `ByWeights`) and visible kept counts
+  (`player_body::select_upper_body_arms` / `prepare_first_person_upper_body` via
+  `PartShape::is_initially_hidden`), and spawned with `(NifHidden, Visibility::Hidden)`
+  on own-hidden shapes and/or `(Name?, Transform::IDENTITY, NifHidden, Visibility::Hidden)`
+  parent wrappers keyed by `(part_index, attachment_parent, source_block)` so duplicate-named
+  and unnamed hidden sibling `NiNode`s remain distinct entities while sibling shapes under
+  the same hidden block and attachment base share one wrapper. Each wrapper is recorded in
+  `SpawnedActor::hidden_wrappers` (so equipment removal/reload in `outfits.rs` despawns
+  owned wrappers alongside drawn shapes) and carries a unique per-spawn
+  `NifHiddenGroup { actor_root, part_instance, block }` so `nvforever::nif_mirror` `Flags`
+  / `ChildFlags` edits synchronize visibility across all replicas of one source block
+  spanning distinct bone attachment bases without ever colliding across incremental outfit
+  rebuilds.
+- [design] Named rigid ancestors own their hidden bit and group directly on the
+  transform chain so flag edits by name reach the node hiding the descendants.
+  Only ancestors absent from that chain need wrappers. When a severed part
+  falls without a ragdoll, omit meshes hidden by their own visibility or by
+  a live ancestor, including wrappers whose flags scripts can edit.
+
 ## 7. Coverage status
 
 Measured with `fnvtool nif coverage` (exact consumption of every block's stored size and
 byte-identical re-encoding). See `docs/design/layer2.md` for current numbers.
+
+### Shared actor material edits (#5474)
+
+- [documented: nif.xml, NiAVObject Properties and NiMaterialProperty]
+  Shapes reference property blocks independently of their textures.
+- [design] NVForever associates primary shapes referencing one material
+  block within a single spawned equipment part. A live material edit
+  updates those shapes together, keeping each draw's texture, shader,
+  blend state and fade ownership. A second instance of the part, an
+  extra layer, or a different property block is independent. Unlit
+  additive emission uses the authored color and multiplier in the
+  same display transfer as static emission.
