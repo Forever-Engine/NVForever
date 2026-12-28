@@ -60,9 +60,13 @@ this, a 10mm pistol set to type 5 read back 5 and still fired with `1hpattackrig
 
 - **The numbers.** Attack animation and grip are taken as their getters answer them: the
   place in `GetWeaponAttackAnimation`'s list (0 the default, 1 `Attack3`, 9 `AttackRight`),
-  and 0 for the default grip, 1-6 for HandGrip1-6 [observed: installed mods' scripts pass
-  attack animations 1, 6, 9, 14 and 16 and grip 0; hypothesis: not captured from the
-  original]. The record's own codes (from 26 and from 230) are taken too [design]. The type
+  and 0 for the default grip, 1-6 for HandGrip1-6 [observed: the numbers in mods' own
+  scripts, read 2026-12-28 as text, from the `nvse/plugins/scripts` files or the plugin's
+  script source (`SCTX`). Attack animation: 1 and 6 in Unofficial Patch NVSE Plus 1.5.3
+  (plugin), 9 in Nail Gun Semi Auto 1.0.0 (`gr_NailGunFixer.txt`), 14 and 16 in New Vegas
+  Animation Overhaul - Throwverhaul 1.1.0 (`gr_GrenadeThrow.txt`). Grip: 0 in Throwverhaul
+  1.1.0 (`gr_Dynamite.txt`)]. That the original takes them as the getters' numbers is not
+  captured [hypothesis]. The record's own codes (from 26 and from 230) are taken too [design]. The type
   is 0-13 and the reload 0-22, as in the record. A number that names nothing leaves the
   record's value.
 - **Two tables.** Combat's weapon has the type, the attack and the reload; the stance, the

@@ -779,8 +779,9 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
             let stored = match (name, v) {
                 ("setweaponcritdamage", XVal::Num(n)) if n.is_finite() => XVal::Num(f64::from(n.trunc() as i64 as u16)),
                 ("setweaponcritdamage", XVal::Num(_)) => XVal::Num(0.0),
-                // The numbers their getters answer [observed: mods' scripts give attack
-                // animations 1 to 16 and grip 0, which are no codes of the record's].
+                // The numbers their getters answer [hypothesis: not captured from the original].
+                // Mods' scripts pass such numbers, which are no codes of the record's; the mods
+                // and versions: docs/spec-notes/weapon-stat-bridge.md §4.
                 ("setweaponattackanimation", XVal::Num(n)) => XVal::Num(attack_animation_code(*n)),
                 ("setweaponhandgrip", XVal::Num(n)) => XVal::Num(hand_grip_code(*n)),
                 _ => v.clone(),
