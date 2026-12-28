@@ -10059,7 +10059,7 @@ mod tests {
         assert_eq!(aimed.len(), 1);
         assert_eq!(aimed[0].0, 2, "the aimed actor is struck");
         // A single candidate is returned as it is.
-        let one = swing_strike_one(&[ahead.clone()], eye, [1.0, 0.0, 0.0]);
+        let one = swing_strike_one(std::slice::from_ref(&ahead), eye, [1.0, 0.0, 0.0]);
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].0, 1);
     }
