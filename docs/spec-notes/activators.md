@@ -193,6 +193,15 @@ groups FalloutNV.esm's scripts play on which objects.
   the vault door control pod `CG04Vault101ControlPodScript` activates its linked
   `VaultGearDoor` (Open 25 s), whose script runs the default activation for anyone but
   the player]. Log: `activator: <ref> opens|closes (its Open|Close sequence)`.
+- **"Nothing happens"** (issue #10266) [design]: the corner line that follows an
+  activation without a script is NVForever's own. It is shown only when the activation did
+  nothing at all: not when it set off an activate child that is there (traps.md §2; the
+  child may go off a moment later), not for a radio receiver (switched on or off), not when
+  the drawn model has the Open or Close sequence just asked for, and not when the
+  activator has an activation sound (VNAM) and the player's hand plays it. A script's
+  activation goes by the same rule but for the sound, which only the hand plays. Whether
+  the original shows any such line is not known. (`activate::outcome::did_something`; a
+  drink shows none either, §9.)
 - **Enabled at run time** (issue #9139) [design]: a reference that starts disabled and
   is enabled by a script (`nvf_play::script_draw`) gets the same rig as one drawn from
   the start, by the same rule (`script_draw::rig_role`, nvforever `placed_rigs.rs`): an
@@ -258,8 +267,12 @@ script), and whether that base's model has a sequence named like the group.
   moved him (GetDistance 200) and left him disabled (GetDisabled 1 at once and after
   1 s and 2 s, not drawn), and `PlayIdle` right after the MoveTo did not show him either
   (IsAnimPlaying SpecialIdle 0 while disabled) [observed: o43b]. So MoveTo does not
-  enable an actor, as ours; what shows Montgomery in the vent is not known
-  [hypothesis].
+  enable an actor, as ours. Nothing has to show Montgomery in the vent: he is never
+  disabled (GetDisabled 0 in every sample from the cliffs to his jump), as the end script of
+  the package that takes him to the cliffs does not run [observed:
+  p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793; packages.md §3.1, Use Item
+  At]. Ours ran it on arrival until 0.10.2, and he was gone for good (#9793); a load brings
+  him back (`fnv_game::save_repairs`).
 - `LoopGroup <group> [flags]` loops a group a number of times on an actor, with the same
   flags [documented: GECK wiki LoopGroup]; no opcode is known for it and no shipped
   script calls it [observed: script-functions-catalogue.md has no opcode for it].

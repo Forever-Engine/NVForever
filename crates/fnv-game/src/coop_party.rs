@@ -1430,7 +1430,7 @@ impl Game<'_> {
         let Some(talk) = self.party.talks.remove(&guest) else { return false };
         // Its Dialogue package is done with the conversation, as when any player leaves one
         // (`Game::end_dialogue_as`, #6807).
-        self.let_go_talked_package(talk.conv.actor);
+        self.let_go_talked_package(talk.conv.actor, talk.conv.through);
         true
     }
 

@@ -146,3 +146,16 @@ fn a_stumps_add_on_nodes_bleed_from_the_bone_too() {
     let (t, parent, a) = world.query::<(&Transform, &ChildOf, &crate::particles::AddonEmitter)>().single(&world).unwrap();
     assert_eq!((t.translation, parent.parent(), a.index), (Vec3::Z * 7.0, emitter, 12));
 }
+
+/// #10052: an impact's puff from add-on nodes ends with its model's clip, whatever the
+/// record's duration; any other model stays for that duration.
+#[test]
+fn a_puff_lasts_as_long_as_its_models_clip() {
+    let node = |addon| nvf_assets::model::ModelNode { name: None, parent: None, local: Affine3A::IDENTITY, billboard: None, addon, damage_stages: None };
+    let model = |addon| PreparedModel { nodes: vec![node(None), node(addon)], ..Default::default() };
+    for duration in [0.05, 0.3, 4.0] {
+        assert_eq!(impact_secs(&model(Some(12)), 0.2, duration), 0.2);
+        assert_eq!(impact_secs(&model(Some(12)), 0.0, duration), duration);
+        assert_eq!(impact_secs(&model(None), 0.2, duration), duration);
+    }
+}
