@@ -3437,7 +3437,7 @@ stopidle	nvse_plugins	partial	Stops the actor's idles together even when a speci
 stopscriptwaiting	nvse_ttw	review	Drops waiting entry from g.jip.waits so the block runs from its start next cycle. Whether the original runs the rest of the block instead is [hypothesis] and unverified.
 stopsound	nvse_sound	implemented	Stops outstanding plays of the specified sound, leaving later requests unaffected.
 stopsound3dfrompath	nvse_jg9	review	Stops sounds played from a Data path at the calling ref with fade and returns 0. Returning 0 is observed only for prefix Data\sound\fx\ui\ (w6d3_39), [hypothesis] for other paths; no test in jg9.rs.
-stopsoundalt	nvse_sound	implemented	Stops script-played instances of a SOUN bound to the given source reference (with optional fadeTime) without stopping other references or 2D playings; returns 1 when a matching playing was stopped else 0.
+stopsoundalt	nvse_sound	implemented	Stops non-Loop (SNDD bit 4 / 0x0010 == 0) script-played instances of a SOUN bound to the given source reference (with per-source fadeTime) without stopping other references, 2D playings, or animation keys; returns 1 when stopped else 0, and returns 0 without stopping Loop-flagged SOUNs.
 stopsoundfile	nvse_jg9	implemented	Stops the sounds PlaySoundFile plays and returns 1 even when none is playing.
 stopsoundfrompath	nvse_jg9	implemented	Stops all synthetic sounds made for a Data file, fading out over the given time, and returns 0 even though it stops them.
 stopsoundlooping	nvse_jg9	partial	Stops what a script plays of the sound at once and returns 1 when one was playing. It does not trigger the sound's Loop End point for a gradual stop because the engine plays no loop points.

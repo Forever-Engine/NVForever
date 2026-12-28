@@ -95,7 +95,7 @@ fn named_animation_sound_visibility_is_isolated_from_other_sound_commands() {
     g.frame = 21;
     assert_player_array(&mut g);
     assert_eq!(stop_looping(&mut g), PLAYING);
-    assert_eq!(g.gaps.sounds.stops, [(SOUND, None, script_id)]);
+    assert_eq!(g.gaps.sounds.stops, [fnv_game::ext_state::nvse_sound::SoundStop { sound: SOUND, source: None, before_id: script_id, fade_secs: 0.0 }]);
     g.frame = 22;
     visible(&mut g, SILENT);
     assert_eq!(players(&mut g), SILENT);
@@ -110,20 +110,42 @@ fn named_animation_sound_visibility_is_isolated_from_other_sound_commands() {
     assert_eq!(players(&mut g), SILENT);
     assert_eq!(stop_looping(&mut g), SILENT);
 
-    // StopSoundAlt stops only the named source reference, leaving other references playing.
+    // Animation-key entry alone on player is skipped by StopSoundAlt (returns 0, stays visible).
     g.gaps.sounds.stops.clear();
+    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), SILENT);
+    assert!(g.gaps.sounds.stops.is_empty());
+    visible(&mut g, PLAYING);
+
+    // StopSoundAlt stops only the named source reference on non-Loop sounds, leaving other references playing.
     let other_ref = FormId(0x999);
     let _id_p = g.gaps.sounds.ask(SOUND, Some(PLAYER), g.frame);
     let id_o = g.gaps.sounds.ask(SOUND, Some(other_ref), g.frame);
     g.frame = 27;
     assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), PLAYING);
-    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), PLAYING);
-    assert_eq!(g.gaps.sounds.stops, [(SOUND, Some(PLAYER), id_o)]);
+    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player 0.05)"), PLAYING);
+    assert_eq!(g.gaps.sounds.stops, [fnv_game::ext_state::nvse_sound::SoundStop { sound: SOUND, source: Some(PLAYER), before_id: id_o, fade_secs: 0.05 }]);
     // Second StopSoundAlt on player returns 0.
     assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), SILENT);
     g.frame = 28;
-    g.gaps.sounds.tick(0.02, g.frame);
+    g.gaps.sounds.tick(0.6, g.frame);
     assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), SILENT);
     // Sound is still playing overall because other_ref was not stopped.
     assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound)"), PLAYING);
+
+    // Loop-flagged SOUN (SNDD bit 4 / 0x0010): StopSoundAlt returns 0 without stopping playback
+    // [observed: w6d10_33 & sa_03_stop_sound_alt_per_ref], while JIP StopSound stops it.
+    g.gaps.sounds.stops.clear();
+    query(&mut g, "SetSoundFlag TestSound 4 1");
+    let _id_loop = g.gaps.sounds.ask(SOUND, Some(PLAYER), g.frame);
+    g.frame = 30;
+    assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), PLAYING);
+    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), SILENT);
+    assert!(g.gaps.sounds.stops.is_empty());
+    g.frame = 31;
+    g.gaps.sounds.tick(0.02, g.frame);
+    assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), PLAYING);
+    query(&mut g, "StopSound TestSound");
+    g.frame = 32;
+    g.gaps.sounds.tick(0.02, g.frame);
+    assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), SILENT);
 }
