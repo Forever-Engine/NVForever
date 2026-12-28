@@ -396,7 +396,8 @@ fn a_runner_goes_round_a_low_arm_or_a_pole_at_once() {
             }
             let more = t - 410.0 / speed;
             println!("{what} at {speed}: {more:.2} s more, went round {went}, {most} detours, jump {jump:.1}, at {at:?}");
-            let limit = if speed > 200.0 { 1.0 } else { 2.0 };
+            // Under an arm it has to step back first.
+            let limit = if what == "pole" { 0.8 } else { 1.0 } * if speed > 200.0 { 1.0 } else { 2.0 };
             if (went, most) != (round, 0) || jump >= 12.0 || more >= limit {
                 wrong.push(format!("{what} at {speed}"));
             }

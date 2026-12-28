@@ -71,13 +71,13 @@ const REJOIN_SOLID: [f32; 2] = [160.0, 80.0];
 /// and how far to either side, game units, in body radii [design: past a post its middle
 /// stands off by the post's half width and its own radius; five radii is as far as a
 /// detour of the stuck rule brings a walker].
-const SOLID_ON: [f32; 3] = [-3.0, -1.6, 2.5];
+const SOLID_ON: [f32; 4] = [-3.0, -1.6, -0.5, 2.5];
 const SOLID_ASIDE: [f32; 3] = [1.6, 3.0, 5.0];
 /// Straight back the way it came, body radii [design: under a low arm there is no room to
 /// either side until it is out from under it].
 const SOLID_BACK: [f32; 2] = [1.6, 3.0];
 /// [`STRETCHES`] for a walk round a small solid [design: every way round a made-up arm on
-/// slopes was found within 60, in about a millisecond].
+/// slopes was found within 90, in under 2 ms].
 const STRETCHES_SOLID: usize = 96;
 /// A walk looked for and not found is told again only this far from the last, game units
 /// [design].
