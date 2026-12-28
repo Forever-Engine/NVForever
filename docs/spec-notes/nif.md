@@ -1503,6 +1503,30 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   not all the same (nvf-assets nif_spawn.rs `blended_vertex_fade`) [hypothesis: nothing else
   gives that blend an alpha; no frame of the original was compared]. How many shapes that is
   was not counted: `baked_shadow_survey.rs` lists them first.
+  The **additive light beams** (#8837) take it too: an unlit shape without the flag that adds
+  SRC_ALPHA / ONE, has a view-angle falloff (bit 6) and whose stored alphas are all numbers from
+  0 to 1 and not all the same (nvf-assets nif_spawn.rs `additive_beam_fade`); its texture is not
+  asked about. The case is a mesh replacer, MAC-10 15.0 (Nexus Mods, New Vegas, mod 83815)
+  [observed 2026-12-28, its files and the base game's decoded and compared, shape by shape]:
+  - in `meshes\scol\freesidelightbeam.nif` (the Freeside street lamps) and
+    `meshes\scol\scolstripmaplanter.nif` (the planter of #8837) the beam shapes have shader
+    flags 0xA0000140 where the base game's have 0xA2000148: bits 3 (Vertex_Alpha) and 25 are
+    clear. The NiAlphaProperty (0x100D), textures, falloff bit and vertex alphas (0 to 0.25) are
+    the base game's;
+  - with the alpha taken as 1 the Freeside beams were near-solid cones with a hard edge in
+    NVForever 0.10.2, and setting bit 3 alone in the file brought the fade back [observed: a
+    player's install, 2026-12].
+  That the original fades them with the flag clear is a [hypothesis]: the same player saw soft
+  beams in the original with the mod installed, but with other mods and extender plugins
+  running and no capture kept (observer check 8837-light-beam-without-vertex-alpha).
+  Census of the base game's and the add-ons' mesh archives [observed 2026-12-28, visible shapes]:
+  49 shapes meet the rule, none a lamp's beam: the electric and Tesla arcs, plasma bolts, missile
+  and artillery flames, and Lonesome Road's light cracks
+  (`meshes\nvdlc04\effects\nvdlc04lightcracks.nif`). They are drawn fainter towards their edges
+  than before. `baked_shadow_survey.rs` lists them second.
+  Left alone: the untextured beam-shaped shapes without a NiAlphaProperty in the same files
+  ("Unlit shapes faded by vertex alpha alone" below), which the replacer leaves without the flag
+  and which that rule therefore draws opaque.
 - **Normal maps** use DirectX-style green: +G points *down* the image (towards
   increasing v), +R to the right [observed]. Seven texture sets in `Fallout -
   Textures.bsa` ship a parallax height map (`_p`) beside the normal map (`_n`): McCarran
