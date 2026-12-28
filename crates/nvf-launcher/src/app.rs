@@ -10755,7 +10755,10 @@ impl App {
                     Ok(()) => self.close_self(ctx, WHY, true),
                     Err(e) => self.message = Some((format!("Rolled back to {}; start the launcher again ({e}).", shown_version(&v)), false)),
                 },
-                Place::Image(image) => self.start_image(image, &v, "--rolled-back", WHY),
+                Place::Image(image) => {
+                    self.start_image(image, &v, "--rolled-back", WHY);
+                    self.watch_start(ctx);
+                }
             },
             Err(e) => self.message = Some((format!("Roll back failed, nothing was changed: {e}"), true)),
         }

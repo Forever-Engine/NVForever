@@ -913,14 +913,11 @@ pub fn prepare(latest: &Latest, place: &Place, cache: &Path, game: Option<&GameI
     fs::create_dir_all(&staging.dir).map_err(|e| format!("{}: {e}", staging.dir.display()))?;
     let archive = staging.archive(&asset.name);
     let have = archive.is_file().then(|| sha256_file(&archive).ok()).flatten();
+    if let Place::Image(file) = place {
+        let check_staging = have != Some(want);
+        check_image_space(&staging.dir, file.dir(), asset.size, check_staging, appimage::free_space)?;
+    }
     if have != Some(want) {
-        // The file is a few hundred megabytes: said before they are fetched. On one file system
-        // the download and the new file are the same bytes, on two each needs its own.
-        if let Place::Image(file) = place {
-            for dir in [&staging.dir, file.dir()] {
-                appimage::room(dir, asset.size, appimage::free_space(dir))?;
-            }
-        }
         send(Msg::Phase(Phase::Downloading));
         let part = staging.part(&asset.name);
         let total = asset.size;
@@ -946,6 +943,21 @@ pub fn prepare(latest: &Latest, place: &Place, cache: &Path, game: Option<&GameI
     let payload = unpack(&archive, kind, &staging.unpacked())?;
     let files = list_files(&payload).map_err(|e| format!("{}: {e}", payload.display()))?;
     Ok(Ready { version: latest.version.clone(), payload, files, staging: staging.dir })
+}
+
+/// Check free space before an AppImage update: always for the AppImage's own folder (a retry
+/// with a cached download still copies it there), and for the staging folder when downloading.
+fn check_image_space(
+    staging: &Path,
+    dest: &Path,
+    needed: u64,
+    downloading: bool,
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Result<(), String> {
+    if downloading {
+        appimage::room(staging, needed, free(staging))?;
+    }
+    appimage::room(dest, needed, free(dest))
 }
 
 /// Swap `ready` into `install` (running version `current`); the staged copy is removed after.
@@ -1773,5 +1785,17 @@ mod tests {
         // A second first install is refused: updates go through install().
         assert!(install_new(&nightly, &ready, None).is_err());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn cached_appimage_retry_still_checks_destination_space() {
+        let staging = Path::new("/cache/nvf/staging");
+        let dest = Path::new("/apps");
+        // Downloading checks staging first, then destination.
+        assert!(check_image_space(staging, dest, 100, true, |p| Some(if p == staging { 50 } else { 200 })).unwrap_err().contains("/cache/nvf/staging"));
+        assert!(check_image_space(staging, dest, 100, true, |p| Some(if p == staging { 200 } else { 50 })).unwrap_err().contains("/apps"));
+        // Cached retry skips staging, but still rejects low space in destination.
+        assert_eq!(check_image_space(staging, dest, 100, false, |p| Some(if p == staging { 50 } else { 200 })), Ok(()));
+        assert!(check_image_space(staging, dest, 100, false, |p| Some(if p == staging { 200 } else { 50 })).unwrap_err().contains("/apps"));
     }
 }

@@ -193,6 +193,11 @@ the thing replaced (`update::Place`).
 - **Lock.** `flock` on the file's folder while files change, so that two launchers started from
   one AppImage do not do that together. It is on the folder and not in the home (R2's plan): two
   homes can share one AppImage. A file system without locks gives none, and the update goes on.
+- **Known limits.** `room()` checks for `asset.size` with no extra headroom, and when the cache
+  lies on another file system without hard links an update briefly needs room for a second copy
+  in the AppImage's folder (plus the download in the cache). Across chained updates, the new
+  launcher inherits the runtime's `fd 1023`, keeping the old mount alive until it closes (see
+  "Later" below).
 
 ## Later
 

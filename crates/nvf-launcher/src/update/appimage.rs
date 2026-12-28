@@ -72,8 +72,9 @@ impl ImageFile {
         let prefix = prefix.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let Ok(rd) = fs::read_dir(self.dir()) else { return Vec::new() };
         rd.flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
             .filter_map(|e| Some((e.file_name().to_string_lossy().strip_prefix(&prefix)?.to_string(), e.path())))
-            .filter(|(v, p)| safe_component(v) && p.is_file())
+            .filter(|(v, _)| safe_component(v))
             .collect()
     }
 
@@ -102,8 +103,8 @@ impl ImageFile {
         if !safe_component(current) || !safe_component(&ready.version) {
             return Err(format!("unusable version {current:?} or {:?}", ready.version));
         }
-        self.check(game)?;
         let _lock = self.lock()?;
+        self.check(game)?;
         let new = self.beside(NEW_SUFFIX);
         guard_write(&new, game).map_err(|e| e.to_string())?;
         let staged = copy_of(&ready.payload, &new)
@@ -127,8 +128,8 @@ impl ImageFile {
     /// Put the kept version back and keep `current` in its place, so a second roll back goes
     /// forward again.
     pub fn roll_back(&self, current: &str, game: Option<&GameInstall>) -> Result<String, String> {
-        self.check(game)?;
         let _lock = self.lock()?;
+        self.check(game)?;
         let (version, kept) = self.previous(current).ok_or("no previous version is kept")?;
         self.swap(&kept, current, game)?;
         Ok(version)
@@ -154,6 +155,10 @@ impl ImageFile {
         guard_write(&self.path, game).map_err(|e| e.to_string())?;
         let _lock = self.lock()?;
         let kept = self.kept_as(current);
+        guard_write(&kept, game).map_err(|e| e.to_string())?;
+        if !fs::symlink_metadata(&kept).is_ok_and(|m| m.is_file()) {
+            return Err(format!("{}: not a regular file", kept.display()));
+        }
         fs::rename(&kept, &self.path).map_err(|e| format!("{}: {e}", kept.display()))?;
         // The same file as before where it was kept as a hard link, else a copy of it.
         self.id = file_id(&self.path);
@@ -164,10 +169,10 @@ impl ImageFile {
     /// At the launcher's start: remove what a swap cut short before its rename left (the new
     /// file, and the running version kept beside itself). Not while another launcher works there.
     pub fn tidy(&self, current: &str, game: Option<&GameInstall>) {
+        let Ok(_lock) = self.lock() else { return };
         if self.check(game).is_err() {
             return;
         }
-        let Ok(_lock) = self.lock() else { return };
         for left in [self.beside(NEW_SUFFIX), self.kept_as(current)] {
             let _ = fs::remove_file(left);
         }
@@ -197,7 +202,7 @@ impl Drop for Held {
 
 /// Which file is at `path`: `None` when none is, or on a system with no AppImages.
 fn file_id(path: &Path) -> Option<(u64, u64)> {
-    let m = fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let m = fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -257,7 +262,7 @@ fn make_runnable(new: &Path, old: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(old)?.permissions().mode() & 0o777 | 0o500;
+        let mode = fs::symlink_metadata(old)?.permissions().mode() & 0o777 | 0o500;
         fs::set_permissions(new, fs::Permissions::from_mode(mode))
     }
     #[cfg(not(unix))]
@@ -594,5 +599,54 @@ mod tests {
         assert!(e.contains("/home/p/Applications") && e.contains("300.0 MB") && e.contains("100.0 MB"), "{e}");
         assert!(free_space(&std::env::temp_dir()).is_some_and(|b| b > 0));
         assert!(free_space(Path::new("/no/such/folder")).is_none());
+    }
+
+    #[test]
+    fn kept_file_id_and_put_back_never_follow_symlinks() {
+        let d = tmp("symlinks");
+        let dir = d.join("apps");
+        let file = dir.join(APPIMAGE_FILE);
+        image(&file, "1.1.0", "");
+        let target = d.join("outside.AppImage");
+        image(&target, "0.9.0", "");
+        let own = ImageFile::new(&file);
+        // A symlink named like a kept backup is ignored by kept() and refused by put_back().
+        let kept_link = own.kept_as("1.0.0");
+        symlink(&target, &kept_link).unwrap();
+        assert!(own.kept().is_empty(), "kept() must ignore symlinks");
+        assert!(own.previous("1.1.0").is_none());
+        let mut own_mut = own.clone();
+        assert!(own_mut.put_back("1.0.0", None).unwrap_err().contains("not a regular file"));
+        assert_eq!(is(&file), "1.1.0", "original file must remain untouched");
+        // file_id() must not follow symlinks either.
+        let file_link = dir.join("alias.AppImage");
+        symlink(&target, &file_link).unwrap();
+        assert!(file_id(&file_link).is_none());
+        assert!(file_id(&file).is_some());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lock_is_taken_before_check_in_install_and_roll_back() {
+        let d = tmp("lock-order");
+        let dir = d.join("apps");
+        let file = dir.join(APPIMAGE_FILE);
+        image(&file, "1.0.0", "");
+        let own = ImageFile::new(&file);
+        // Replace the file so check() would fail with "moved or replaced", then hold the lock:
+        // lock() must run first and report "another launcher is updating".
+        let replacement = dir.join("other");
+        image(&replacement, "2.0.0", "");
+        fs::rename(&replacement, &file).unwrap();
+        let holder = File::open(&dir).unwrap();
+        holder.try_lock().unwrap();
+        let r = ready(&d, "1.1.0", "");
+        assert!(own.install(&r, "1.0.0", None).unwrap_err().contains("another launcher"));
+        assert!(own.roll_back("1.0.0", None).unwrap_err().contains("another launcher"));
+        holder.unlock().unwrap();
+        // Once unlocked, check() runs and notices the replacement.
+        assert!(!own.install(&r, "1.0.0", None).unwrap_err().contains("another launcher"));
+        assert!(!own.roll_back("1.0.0", None).unwrap_err().contains("another launcher"));
+        let _ = fs::remove_dir_all(&d);
     }
 }
