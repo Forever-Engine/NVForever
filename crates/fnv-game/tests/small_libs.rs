@@ -602,14 +602,37 @@ fn jippp_runtime_nodes_effects_and_wear() {
     let wx = match q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchA\\SharedLeaf\" \"x\" 1)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let wy = match q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchA\\SharedLeaf\" \"y\" 1)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     assert!((wx - 0.0).abs() < 1e-3 && (wy - 20.0).abs() < 1e-3, "world=({wx}, {wy})");
-    // 8. Rotated target sync continuity: z_world stays vertical while ModSyncedPos rotates continuously.
-    q(&mut g, "TestBoxRef.SyncPosAlt 1 PlayerREF \"BranchA\" 5");
-    q(&mut g, "TestBoxRef.ModSyncedPos 0 0 0");
+    // 8. Rotated target sync: arg4 is ignored (z == 0), SyncPosAlt syncs pos+rot to BranchA
+    //    (90 deg Z), ModSyncedPos displaces in world axes while preserving rotation and
+    //    clearing IsSynchronized, a second ModSyncedPos without reattach is a no-op, and
+    //    an array arg3 syncs root position without rotating.
+    q(&mut g, "TestBoxRef.SetAngle Z 0");
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"BranchA\" 5)"), n(1.0));
+    g.jip13_tick();
     let z0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    q(&mut g, "TestBoxRef.ModSyncedPos 10 0 0");
+    let az0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    assert!(z0.abs() < 1e-3, "arg4 ignored: z0={z0}");
+    assert!((az0 - 90.0).abs() < 1e-2 || (az0 - 270.0).abs() < 1e-2 || (az0 + 90.0).abs() < 1e-2, "rot synced to BranchA: az0={az0}");
+    q(&mut g, "TestBoxRef.ModSyncedPos 10 0 0 0");
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
+    let x1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    let y1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Y)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let z1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    assert!((z0 - 5.0).abs() < 1e-3 && (z1 - 5.0).abs() < 1e-3, "z0={z0} z1={z1}");
-    q(&mut g, "TestBoxRef.SyncPosAlt");
+    let az1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    assert!((x1 - 10.0).abs() < 1e-3 && y1.abs() < 1e-3 && z1.abs() < 1e-3, "world-axis offset: ({x1}, {y1}, {z1})");
+    assert!((az1 - az0).abs() < 1e-2, "rotation preserved: az0={az0} az1={az1}");
+    // Second ModSyncedPos without reattaching is a no-op.
+    q(&mut g, "TestBoxRef.ModSyncedPos 20 0 0 0");
+    let x2 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    assert!((x2 - 10.0).abs() < 1e-3, "second ModSyncedPos must be no-op: x2={x2}");
+    // Array arg3 syncs root position without overwriting rotation.
+    q(&mut g, "TestBoxRef.SetAngle Z 33");
+    assert_eq!(q(&mut g, "array_var aOff\nlet aOff := ar_List 10, 20, 30\nSetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF aOff)"), n(1.0));
+    g.jip13_tick();
+    let x_arr = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    let az_arr = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    assert!(x_arr.abs() < 1e-3 && (az_arr - 33.0).abs() < 1e-2, "array arg3 root pos only: x={x_arr} az={az_arr}");
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(1.0));
     // A control's key and mouse button; a pad's is unbound.
     assert_eq!(q(&mut g, "SetFunctionValue (GetControlCodeByID 7 0)"), q(&mut g, "SetFunctionValue (GetControl 7 0)"));
     assert_eq!(q(&mut g, "SetFunctionValue (GetControlCodeByID 7 2)"), n(-1.0));
