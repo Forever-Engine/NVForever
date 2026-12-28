@@ -1217,6 +1217,10 @@ pub struct SkyState {
     /// freshly constructed authored sky so worldspace travel/return reapplies session
     /// climate overrides).
     pub applied_climate_refresh_gen: Option<u64>,
+    /// Last `(climate_id, refresh_gen)` whose rebuild failed on this `SkyState`, so a
+    /// failed rebuild is not retried every frame until a new refresh request or a fresh
+    /// `SkyState` (e.g. worldspace travel).
+    pub failed_climate_refresh: Option<(u32, u64)>,
     /// The worldspace's base image space (WRLD INAM); without one there is no grade.
     pub image_space: Option<Cinematic>,
     /// The FormID of the worldspace's base image space (WRLD INAM or parent's), so live
@@ -1557,6 +1561,7 @@ impl SkyState {
             look: Look::default(),
             choices,
             applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space,
             world_image_space_id,
             weather_fog_overrides: HashMap::new(),
@@ -5271,6 +5276,7 @@ mod tests {
             look: Look::default(),
             choices: vec![choice(SAVED), choice(2)],
             applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space: None,
             world_image_space_id: None,
             weather_fog_overrides: HashMap::new(),
@@ -5357,6 +5363,7 @@ mod tests {
             look: Look::default(),
             choices: vec![Choice { weather: weather(LISTED), chance: 100, global: None }, Choice { weather: weather(GATED), chance: 100, global: Some(gate) }],
             applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space: None,
             world_image_space_id: None,
             weather_fog_overrides: HashMap::new(),
