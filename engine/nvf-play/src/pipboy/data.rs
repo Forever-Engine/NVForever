@@ -1739,10 +1739,16 @@ pub(crate) fn restore_custom_marker(game: &mut fnv_game::Game, pending: Option<&
     let Some(p) = pending else { return };
     let Some(v) = p.0.extra.get(CUSTOM_MARKER_SAVE_HOOK.key) else { return };
     let m = marker_from_save(v, p.2.as_ref().map(|o| &o.remap));
-    game.other.jg8.custom_marker = m.map(CustomMarker::to_game);
     match m {
-        Some(c) => info!("pipboy map: custom marker back from the save at ({:.0}, {:.0}) in {}", c.pos[0], c.pos[1], FormId(c.space)),
-        None => info!("pipboy map: the save's custom marker was in a plugin no longer loaded"),
+        Some(c) => {
+            let (space, pos) = c.to_game();
+            game.set_custom_map_marker(space, pos);
+            info!("pipboy map: custom marker back from the save at ({:.0}, {:.0}) in {}", c.pos[0], c.pos[1], FormId(c.space));
+        }
+        None => {
+            game.clear_custom_map_marker();
+            info!("pipboy map: the save's custom marker was in a plugin no longer loaded");
+        }
     }
 }
 
@@ -2803,7 +2809,13 @@ fn answer_marker(st: &mut DataState, game: &mut Game, a: marker::MarkerAnswer) {
     let after = marker::apply(st.custom, a);
     st.custom = after;
     if let Some(rt) = game.script.as_mut().and_then(|s| s.rt.as_mut()) {
-        rt.game.other.jg8.custom_marker = after.map(CustomMarker::to_game);
+        match after {
+            Some(m) => {
+                let (space, pos) = m.to_game();
+                rt.game.set_custom_map_marker(space, pos);
+            }
+            None => rt.game.clear_custom_map_marker(),
+        }
     }
     match a {
         Placed(m) => info!("pipboy map: custom marker placed at ({:.0}, {:.0}) in {}", m.pos[0], m.pos[1], FormId(m.space)),

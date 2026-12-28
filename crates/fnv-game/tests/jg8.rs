@@ -532,3 +532,57 @@ fn quest_and_challenge_completion_handlers_register_separately() {
     assert!(handlers[0].2.is_some());
     assert_eq!(handlers[1].2, None);
 }
+
+fn ref_of(g: &mut Game, expr: &str) -> FormId {
+    match q(g, &format!("SetFunctionValue ({expr})")) {
+        XVal::Ref(r) => FormId(r),
+        XVal::Num(x) => FormId(x as u32),
+        v => panic!("{expr}: {v:?}"),
+    }
+}
+
+#[test]
+fn get_custom_map_marker_lifecycle_place_move_clear_and_reload() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    // 1. Unset: GetCustomMapMarker returns null (0).
+    assert_eq!(ref_of(&mut g, "GetCustomMapMarker"), FormId(0));
+
+    // Put the player in CELL_A so SetCustomMapMarker has a valid cell.
+    g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL_A));
+
+    // 2. Placed: SetCustomMapMarker creates a live transient reference at (120, 240, 360).
+    assert_eq!(n(&mut g, "SetCustomMapMarker 120 240 360"), 1.0);
+    let m1 = ref_of(&mut g, "GetCustomMapMarker");
+    assert_ne!(m1, FormId(0), "placed custom marker must return a non-null ref");
+    assert!(m1.is_dynamic(), "custom marker ref is dynamic: {m1}");
+    assert!(g.world.is_transient_reference(m1), "custom marker ref must be transient for save hook ownership");
+    assert_eq!(g.custom_map_marker(), Some((FormId(CELL_A), [120.0, 240.0, 360.0])));
+    let pos1 = g.world.peek(m1).expect("marker exists").pos;
+    assert_eq!(pos1, [120.0, 240.0, 360.0]);
+    assert_eq!(g.cell_of(m1), Some(FormId(CELL_A)));
+
+    // 3. Moved: calling SetCustomMapMarker again updates coordinates in place.
+    assert_eq!(n(&mut g, "SetCustomMapMarker 500 600 700"), 1.0);
+    let m2 = ref_of(&mut g, "GetCustomMapMarker");
+    assert_eq!(m2, m1, "moving custom marker reuses the live transient ref");
+    assert_eq!(g.world.peek(m2).expect("marker exists").pos, [500.0, 600.0, 700.0]);
+    assert_eq!(g.custom_map_marker(), Some((FormId(CELL_A), [500.0, 600.0, 700.0])));
+
+    // 4. Save/reload simulation: snapshot excludes the transient ref; restoring via
+    // set_custom_map_marker (as restore_custom_marker does) recreates a live ref.
+    let saved = g.custom_map_marker().expect("saved marker");
+    let mut reloaded = game(&f);
+    assert_eq!(ref_of(&mut reloaded, "GetCustomMapMarker"), FormId(0));
+    reloaded.set_custom_map_marker(saved.0, saved.1);
+    let m_reloaded = ref_of(&mut reloaded, "GetCustomMapMarker");
+    assert_ne!(m_reloaded, FormId(0), "reloaded game must expose restored custom marker ref");
+    assert_eq!(reloaded.world.peek(m_reloaded).unwrap().pos, [500.0, 600.0, 700.0]);
+
+    // 5. Cleared: ClearCustomMapMarker deletes the ref and GetCustomMapMarker returns 0.
+    assert_eq!(n(&mut g, "ClearCustomMapMarker"), 1.0);
+    assert_eq!(ref_of(&mut g, "GetCustomMapMarker"), FormId(0));
+    assert_eq!(g.custom_map_marker(), None);
+    assert!(g.world.peek(m1).is_some_and(|s| s.deleted()), "cleared marker ref must be marked deleted");
+}

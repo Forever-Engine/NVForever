@@ -58,13 +58,73 @@ pub struct Jg8State {
     pub handlers: Vec<Handler>,
     /// SetCustomMapMarker's place: the worldspace (or interior cell) and the point.
     pub custom_marker: Option<(FormId, [f64; 3])>,
+    /// Live transient dynamic reference representing the player's custom map marker
+    /// for JIP's `GetCustomMapMarker` (`0xFFxxxxxx`, excluded from generic snapshots
+    /// because `CUSTOM_MARKER_SAVE_HOOK` persists `custom_marker`).
+    pub custom_marker_ref: Option<FormId>,
     /// The wait menu was opened as a sleep (the engine sets it as it opens the menu).
     pub sleep_menu: bool,
     /// TuneRadioRef's stations, by radio reference.
     pub radio_tuned: HashMap<FormId, FormId>,
 }
 
+/// Built-in `MapMarker` static base form (`0x00000010`) [documented: GECK base forms].
+const MAP_MARKER_BASE: FormId = FormId(0x0000_0010);
+
 impl Game<'_> {
+    /// Place or move the player's custom map marker to `pos` in `space` (a worldspace or
+    /// interior cell), keeping a live transient dynamic reference for `GetCustomMapMarker`
+    /// [documented: GetCustomMapMarker; observed: `w6d3p2_21` returns a non-null ref while
+    /// set and `0` after `ClearCustomMapMarker`; reusing the transient ref on move is
+    /// hypothesis].
+    pub fn set_custom_map_marker(&mut self, space: FormId, pos: [f64; 3]) -> Option<FormId> {
+        self.other.jg8.custom_marker = Some((space, pos));
+        let pos32 = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
+        let cell = if self.data.sig(space) == Some(*b"WRLD") {
+            self.world
+                .placed
+                .world_cell_at(space, pos32)
+                .or_else(|| self.cell_of(FormId::PLAYER_REF).filter(|&c| self.world.placed.world_of(c) == Some(space)))
+        } else {
+            Some(space)
+        };
+        if let Some(r) = self.other.jg8.custom_marker_ref.filter(|&r| self.world.peek(r).is_some_and(|s| !s.deleted())) {
+            if let Ok(s) = self.world.get(r) {
+                s.cell = cell;
+                s.pos = pos32;
+            }
+            return Some(r);
+        }
+        let base = if self.world.forms.sig(MAP_MARKER_BASE).is_some() {
+            Some(MAP_MARKER_BASE)
+        } else {
+            self.data
+                .forms_of_type(32)
+                .into_iter()
+                .find(|&f| self.world.forms.sig(f).is_some())
+                .or_else(|| self.world.forms.sig(FormId::PLAYER_BASE).map(|_| FormId::PLAYER_BASE))
+        }?;
+        let r = self.world.place(base, cell, pos32, [0.0; 3], 1).ok()?;
+        let _ = self.world.mark_transient_reference(r);
+        self.other.jg8.custom_marker_ref = Some(r);
+        Some(r)
+    }
+
+    /// Clear the player's custom map marker and delete its transient dynamic reference.
+    pub fn clear_custom_map_marker(&mut self) {
+        self.other.jg8.custom_marker = None;
+        if let Some(r) = self.other.jg8.custom_marker_ref.take() {
+            let _ = self.world.set_deleted(r, true);
+        }
+    }
+
+    /// Live reference of the player's active custom map marker (`GetCustomMapMarker`),
+    /// or `None` when no custom marker is placed.
+    pub fn custom_map_marker_ref(&self) -> Option<FormId> {
+        self.other.jg8.custom_marker?;
+        self.other.jg8.custom_marker_ref.filter(|&r| self.world.peek(r).is_some_and(|s| !s.deleted()))
+    }
+
     /// Whether a handler of `ev` is set (to skip the work of an event no one hears).
     pub fn jg8_listening(&self, ev: Ev) -> bool {
         self.other.jg8.handlers.iter().any(|h| h.ev == ev)

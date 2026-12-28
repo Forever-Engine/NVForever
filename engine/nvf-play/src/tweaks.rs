@@ -2741,7 +2741,8 @@ fn place_marker_here(
     let Some((space, feet)) = player_spot(&state, loc.as_deref(), player.as_deref()) else { return };
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let m = crate::pipboy::data::marker::CustomMarker { space, pos: feet };
-    rt.game.other.jg8.custom_marker = Some(m.to_game());
+    let (marker_space, marker_pos) = m.to_game();
+    rt.game.set_custom_map_marker(marker_space, marker_pos);
     info!("tweaks: Place Marker Here at ({:.0}, {:.0}) in {}", feet[0], feet[1], fnv_sim::FormId(space));
     if tweaks.place_marker_here_says {
         if let Some(c) = corner.as_deref_mut() {
@@ -2911,7 +2912,7 @@ fn clear_near_marker(
     match armed.as_mut() {
         Some((was, far)) if *was == m => {
             if is_near && *far {
-                rt.game.other.jg8.custom_marker = None;
+                rt.game.clear_custom_map_marker();
                 *armed = None;
                 info!("tweaks: the custom map marker is cleared, the player is within {within:.0} of it");
             } else if !is_near {

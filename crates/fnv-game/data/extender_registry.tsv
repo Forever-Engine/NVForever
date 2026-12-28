@@ -1008,7 +1008,7 @@ getcurrentstablepackage	nvse_jip11	implemented	Returns the package Game::current
 getcurrentweather	nvse_jip2	implemented	Returns the requested weather or the currently displayed weather.
 getcursorpos	nvse_jip9	implemented	Reads cursor coordinates on the requested axis in screen or UI units.
 getcursortrait	nvse_sup6	implemented	Returns cursor traits 0-5 (alpha, width, height, red, green, blue), at rest 255, the arrow size and 255s, and 0 out of range. A gradual change reads its current value in a menu and its pre-change value out of menus.
-getcustommapmarker	nvse_gaps	stub	Always returns a null reference. The original observation covers an unset marker.
+getcustommapmarker	nvse_gaps	implemented	Returns the live transient reference of the player's active custom map marker, or a null reference when unset or cleared. Synced with SetCustomMapMarker, ClearCustomMapMarker, Pip-Boy map placement, tweaks, and save restore. Tested.
 getcustommapmarkericon	nvse_jg7	partial	Returns the custom icon path or the marker type icon path. A non-marker returns an empty string instead of the original invalid string.
 getdamage	script	implemented	Returns the form's base damage (DATA base_damage, including SetAttackDamage's session change). A creature reads 0.
 getdbmode	script	implemented	Returns 1 when debug mode is enabled for the calling script's plugin or the given plugin index, else 0.
