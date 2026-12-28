@@ -459,3 +459,45 @@ fn actor_velocity_first_question_is_answered_by_the_lent_physics_and_marks_the_a
     let y = fnv_game::phys_ask::with_phys(&PlayerMoving, || n(&mut g, "player.GetActorVelocity Y"));
     assert!((y - 20.0).abs() < 1e-4);
 }
+
+#[test]
+fn optional_patch_api_defaults_case_insensitive_coercion_unknown_and_live_tweaks() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    // Observed 2026-12-28 no-INI defaults.
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bIgnoreDTDRFix\""), 1.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bignoredtdrfix\""), 1.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bProjImpactDmgFix\""), 1.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bHardcoreNeedsFix\""), 1.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bEnableFO3Repair\""), 0.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bLocalizedDTDR\""), 0.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bNPCWeaponMods\""), 0.0);
+
+    // Toggle off and coerce non-boolean (2 -> 1); SetOptionalPatch always returns 0.
+    assert_eq!(n(&mut g, "SetOptionalPatch \"bIgnoreDTDRFix\" 0"), 0.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bIgnoreDTDRFix\""), 0.0);
+    assert_eq!(n(&mut g, "SetOptionalPatch \"BIGNOREDTDRFIX\" 2"), 0.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bIgnoreDTDRFix\""), 1.0);
+
+    // Unknown patch returns 0 and is never stored.
+    assert_eq!(n(&mut g, "GetOptionalPatch \"NoSuchPatchXYZ\""), 0.0);
+    assert_eq!(n(&mut g, "SetOptionalPatch \"NoSuchPatchXYZ\" 1"), 0.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"NoSuchPatchXYZ\""), 0.0);
+
+    // Live-wired Game::tweaks.npc_weapon_mods synchronization.
+    assert!(!g.tweaks.npc_weapon_mods);
+    assert_eq!(n(&mut g, "SetOptionalPatch \"bNPCWeaponMods\" 1"), 0.0);
+    assert!(g.tweaks.npc_weapon_mods);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bnpcweaponmods\""), 1.0);
+    g.tweaks.npc_weapon_mods = false;
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bNPCWeaponMods\""), 0.0);
+
+    // Engine setting sync vs script override precedence (e.g. bLocalizedDTDR).
+    g.sync_engine_optional_patch("bLocalizedDTDR", true);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bLocalizedDTDR\""), 1.0);
+    assert_eq!(g.optional_patch_override("bLocalizedDTDR"), None);
+    assert_eq!(n(&mut g, "SetOptionalPatch \"bLocalizedDTDR\" 0"), 0.0);
+    assert_eq!(g.optional_patch_override("bLocalizedDTDR"), Some(false));
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bLocalizedDTDR\""), 0.0);
+}

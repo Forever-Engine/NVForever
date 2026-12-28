@@ -93,6 +93,95 @@ pub struct GapsState {
     pub weapon_sounds: HashMap<(FormId, u8), Option<FormId>>,
     /// Transient one-shot `ReloadEquippedModels` slot masks by actor (not saved) [design].
     pub equipped_model_reloads: BTreeMap<FormId, u32>,
+    /// Script overrides set via `SetOptionalPatch`, keyed by canonical patch name.
+    pub optional_patches: HashMap<&'static str, bool>,
+    /// Live NVForever engine setting values for JIP optional patches synced from Bevy
+    /// resources (`bLocalizedDTDR`, `bSneakBoundingBoxFix`, `bLoadScreenFix`,
+    /// `bQttSelectShortKeys`), used when no script override is set.
+    pub engine_optional_patches: HashMap<&'static str, bool>,
+}
+
+/// Known JIP LN `[GamePatches]` optional patch names and their default values
+/// (`GetOptionalPatch` / `SetOptionalPatch`). Unknown names always return `0` and are not
+/// stored [observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30,
+/// `sb_04_optional_patch_get_and_set` (`bIgnoreDTDRFix=1`, `bProjImpactDmgFix=1`,
+/// `bHardcoreNeedsFix=1`, `bEnableFO3Repair=0`, `bLocalizedDTDR=0`, `bNPCWeaponMods=0`,
+/// unknown `"NoSuchPatchXYZ"` -> `0`); remaining documented `jip_nvse.ini` keys default to
+/// NVForever's off-by-default setting or `[documented: jip_nvse.ini]`].
+pub const OPTIONAL_PATCHES: &[(&str, bool)] = &[
+    // Live-wired NVForever gameplay consumers:
+    ("bLocalizedDTDR", false),
+    ("bNPCWeaponMods", false),
+    ("bSneakBoundingBoxFix", false),
+    ("bLoadScreenFix", false),
+    ("bQttSelectShortKeys", false),
+    // Observed 2026-12-28 no-INI defaults (session-stored):
+    ("bIgnoreDTDRFix", true),
+    ("bProjImpactDmgFix", true),
+    ("bHardcoreNeedsFix", true),
+    ("bEnableFO3Repair", false),
+    // Additional documented JIP LN [GamePatches] boolean keys (session-stored):
+    ("bEnableBigGuns", false),
+    ("bEnableImprovedRecipeMenu", false),
+    ("bNoMuzzleFlashCooldown", false),
+    ("bDisableMuzzleFlashLights", false),
+    ("bEnableFO3Crafting", false),
+    ("bEnableMinesOnNPCs", false),
+    ("bEnableRadioSubtitles", false),
+    ("bEnableHardcoreSleep", false),
+    ("bEnableCreatureVoices", false),
+    ("bEnableWaterLOD", false),
+    ("bEnableActorShadow", false),
+];
+
+/// Case-insensitive lookup in [`OPTIONAL_PATCHES`], returning `(canonical_name, default)`.
+pub fn lookup_optional_patch(name: &str) -> Option<(&'static str, bool)> {
+    let trimmed = name.trim();
+    OPTIONAL_PATCHES.iter().copied().find(|(k, _)| k.eq_ignore_ascii_case(trimmed))
+}
+
+impl Game<'_> {
+    /// Read a JIP LN optional patch (`GetOptionalPatch`), case-insensitive; unknown patch
+    /// names return `false` (`0`).
+    pub fn get_optional_patch(&self, name: &str) -> bool {
+        let Some((canonical, default)) = lookup_optional_patch(name) else {
+            return false;
+        };
+        if canonical == "bNPCWeaponMods" {
+            return self.tweaks.npc_weapon_mods;
+        }
+        if let Some(&v) = self.gaps.optional_patches.get(canonical) {
+            return v;
+        }
+        if let Some(&v) = self.gaps.engine_optional_patches.get(canonical) {
+            return v;
+        }
+        default
+    }
+
+    /// Update a JIP LN optional patch (`SetOptionalPatch`), case-insensitive; unknown
+    /// patch names are ignored.
+    pub fn set_optional_patch(&mut self, name: &str, enable: bool) {
+        let Some((canonical, _)) = lookup_optional_patch(name) else {
+            return;
+        };
+        if canonical == "bNPCWeaponMods" {
+            self.tweaks.npc_weapon_mods = enable;
+        }
+        self.gaps.optional_patches.insert(canonical, enable);
+    }
+
+    /// Script override set by `SetOptionalPatch` for a canonical patch name, if any.
+    pub fn optional_patch_override(&self, canonical: &str) -> Option<bool> {
+        self.gaps.optional_patches.get(canonical).copied()
+    }
+
+    /// Record the current NVForever engine setting value for a live-wired optional patch
+    /// so `GetOptionalPatch` reflects pause-menu/INI settings when no script override is
+    /// active.
+    pub fn sync_engine_optional_patch(&mut self, canonical: &'static str, enabled: bool) {
+        self.gaps.engine_optional_patches.insert(canonical, enabled);
+    }
 }
 
 /// A placed radio station, as the engine reads it.

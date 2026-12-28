@@ -2956,10 +2956,21 @@ pub struct VatsWeapon {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LocalizedDtDr(pub bool);
 
-/// Keep [`Combat::localized_dt_dr`] aligned with the live [`LocalizedDtDr`] setting so
-/// toggling it from the pause menu takes effect immediately.
-pub(crate) fn sync_localized_dt_dr(setting: Option<Res<LocalizedDtDr>>, mut combat: ResMut<Combat>) {
-    let want = setting.as_deref().is_some_and(|s| s.0);
+/// Keep [`Combat::localized_dt_dr`] aligned with the live [`LocalizedDtDr`] setting and
+/// any `SetOptionalPatch "bLocalizedDTDR"` script override so toggling either takes
+/// effect immediately.
+pub(crate) fn sync_localized_dt_dr(
+    setting: Option<Res<LocalizedDtDr>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+    mut combat: ResMut<Combat>,
+) {
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let want = if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        rt.game.sync_engine_optional_patch("bLocalizedDTDR", setting_on);
+        rt.game.optional_patch_override("bLocalizedDTDR").unwrap_or(setting_on)
+    } else {
+        setting_on
+    };
     if combat.localized_dt_dr != want {
         combat.localized_dt_dr = want;
     }

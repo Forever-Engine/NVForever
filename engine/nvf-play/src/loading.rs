@@ -217,9 +217,20 @@ fn end_arrival(mut commands: Commands, real: Res<Time<Real>>, dressing: Option<R
 pub struct LocationLoadScreens(pub bool);
 
 /// Keep [`Loading::prefer_location`] aligned with the live [`LocationLoadScreens`] setting
-/// so toggling it from the pause menu takes effect immediately.
-pub(crate) fn sync_location_load_screens(setting: Option<Res<LocationLoadScreens>>, mut loading: ResMut<Loading>) {
-    let want = setting.as_deref().is_some_and(|s| s.0);
+/// and any `SetOptionalPatch "bLoadScreenFix"` script override so toggling either takes
+/// effect immediately.
+pub(crate) fn sync_location_load_screens(
+    setting: Option<Res<LocationLoadScreens>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+    mut loading: ResMut<Loading>,
+) {
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let want = if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        rt.game.sync_engine_optional_patch("bLoadScreenFix", setting_on);
+        rt.game.optional_patch_override("bLoadScreenFix").unwrap_or(setting_on)
+    } else {
+        setting_on
+    };
     if loading.prefer_location != want {
         loading.prefer_location = want;
     }

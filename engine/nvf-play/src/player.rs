@@ -439,14 +439,21 @@ pub struct SneakBoundingBox(pub bool);
 
 /// Keep [`PhysState::sneak_bounding_box_fix`] and crouching human companions'
 /// [`crate::phys::NpcBody::sneak_crouch`] aligned with the live [`SneakBoundingBox`]
-/// setting so toggling it from the pause menu takes effect immediately.
+/// setting and any `SetOptionalPatch "bSneakBoundingBoxFix"` script override so toggling
+/// either takes effect immediately.
 pub(crate) fn sync_sneak_bounding_box(
     setting: Option<Res<SneakBoundingBox>>,
-    script: Option<Res<crate::script::ScriptState>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
     mut phys: Option<ResMut<PhysState>>,
 ) {
     let Some(p) = phys.as_deref_mut() else { return };
-    let enabled = setting.as_deref().is_some_and(|s| s.0);
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let enabled = if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        rt.game.sync_engine_optional_patch("bSneakBoundingBoxFix", setting_on);
+        rt.game.optional_patch_override("bSneakBoundingBoxFix").unwrap_or(setting_on)
+    } else {
+        setting_on
+    };
     if p.sneak_bounding_box_fix != enabled {
         p.sneak_bounding_box_fix = enabled;
     }
