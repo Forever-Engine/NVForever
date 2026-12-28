@@ -351,8 +351,11 @@ behavior remains observer check 214.
   right ahead of it: over corners up to five of its radii aside, to its path 160 or 80
   units further on, each stretch one its whole body can walk
   (`PhysWorld::character_way`), so a way free at the feet and too low for the head does not
-  count. An actor in the way is left to the detours, as is anything with no room on either
-  side; the next look is 1.5 s later. A held character (physics.md §6.4.1, #1797) also moves
+  count. It may step back first, up to three radii the way it came: under an arm there is
+  often no room to either side. An actor in the way is left to the detours, as is anything
+  with no room on either side; the next look is 1.5 s later. Both are logged: "walks round
+  …, which it ran into, on its left", or once a place "finds no walk round what stops it"
+  with what is ahead and on each side. A held character (physics.md §6.1, #1797) also moves
   at once when it is asked more than 30 degrees off the way it stuck on: the hold took up to
   a third of a second of each 0.6 s detour.
 - **Round an open leaf** (nvforever `residents/leaf_round.rs`) [design, #9287]. The navmesh

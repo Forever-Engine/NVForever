@@ -19,7 +19,8 @@
 //! a walk past either side of it, before the stuck rule's first detour. Whether its body
 //! passes is asked of the whole of it, head to feet.
 //!
-//! Log: `actor … walks round the open leaf of …`, `actor … walks round …, which it ran into`.
+//! Log: `actor … walks round the open leaf of …`, `actor … walks round …, which it ran into`,
+//! `actor … finds no walk round …`.
 
 use super::{unstuck, Advice, Unstuck};
 use bevy::log::info;
@@ -54,8 +55,8 @@ const GIVEN_UP: f32 = 10.0;
 /// A point of the walk counts as reached within this, game units [design].
 const REACHED: f32 = 8.0;
 
-/// Stopped on its way for this long, seconds, an actor looks for a walk round what stops it
-/// [design: long enough that a jump over something low comes first].
+/// Getting nowhere on its way over this long, seconds, an actor looks for a walk round what
+/// stops it [design: long enough that a jump over something low comes first].
 const STOPPED: f32 = 0.2;
 /// Less than this share of the way asked for is being stopped [design: the stuck rule's].
 const STOPPED_SHARE: f32 = 0.2;
@@ -70,8 +71,17 @@ const REJOIN_SOLID: [f32; 2] = [160.0, 80.0];
 /// and how far to either side, game units, in body radii [design: past a post its middle
 /// stands off by the post's half width and its own radius; five radii is as far as a
 /// detour of the stuck rule brings a walker].
-const SOLID_ON: [f32; 2] = [-0.5, 2.5];
+const SOLID_ON: [f32; 3] = [-3.0, -1.6, 2.5];
 const SOLID_ASIDE: [f32; 3] = [1.6, 3.0, 5.0];
+/// Straight back the way it came, body radii [design: under a low arm there is no room to
+/// either side until it is out from under it].
+const SOLID_BACK: [f32; 2] = [1.6, 3.0];
+/// [`STRETCHES`] for a walk round a small solid [design: every way round a made-up arm on
+/// slopes was found within 60, in about a millisecond].
+const STRETCHES_SOLID: usize = 96;
+/// A walk looked for and not found is told again only this far from the last, game units
+/// [design].
+const TOLD_APART: f32 = 64.0;
 
 /// A walk round an open leaf or a small solid under way.
 struct Round {
@@ -97,9 +107,10 @@ pub(super) struct LeafRounds {
     wait: HashMap<u32, f32>,
     /// The door an actor has just opened, its leaf to be looked at.
     opened: HashMap<u32, u32>,
-    /// Where each walking actor was at the last update, and for how many seconds it has got
-    /// nowhere on its way.
+    /// Where each walking actor was when its present [`STOPPED`] began, and the seconds since.
     stopped: HashMap<u32, ([f32; 3], f32)>,
+    /// Where an actor was last told to find no walk round a solid.
+    told: HashMap<u32, [f32; 3]>,
 }
 
 /// The actor asking, and where it is.
@@ -152,14 +163,23 @@ impl LeafRounds {
         None
     }
 
-    /// Whether `who`, facing its way `dir`, has now been stopped on it for [`STOPPED`].
+    /// Whether `who`, facing its way `dir`, has got nowhere on it in the [`STOPPED`] that ends
+    /// now. Judged over the whole of it: a body pressed into a corner twitches.
     fn stopped(&mut self, who: &Asks, dir: [f32; 2], dt: f32) -> bool {
         let s = self.stopped.entry(who.id).or_insert((who.feet, 0.0));
-        let on = (who.feet[0] - s.0[0]) * dir[0] + (who.feet[1] - s.0[1]) * dir[1];
+        s.1 += dt;
         let faces = fnv_nav::follow::heading_delta(who.walker.heading, fnv_nav::follow::heading_of(dir)).abs() < STOPPED_FACING;
-        let stopped = who.walker.moving && faces && on < STOPPED_SHARE * who.walker.moving_speed() * dt;
-        *s = (who.feet, if stopped { s.1 + dt } else { 0.0 });
-        s.1 >= STOPPED
+        if !who.walker.moving || !faces {
+            *s = (who.feet, 0.0);
+            return false;
+        }
+        if s.1 < STOPPED {
+            return false;
+        }
+        let on = (who.feet[0] - s.0[0]) * dir[0] + (who.feet[1] - s.0[1]) * dir[1];
+        let stopped = on < STOPPED_SHARE * who.walker.moving_speed() * s.1;
+        *s = (who.feet, 0.0);
+        stopped
     }
 
     /// What `rule` advises `who`, heading `dir`, with the walks round open leaves and small
@@ -186,8 +206,24 @@ impl LeafRounds {
         }
         self.wait.remove(&who.id);
         let solid = stuck || stopped;
-        let leaf = plan(who, f, nav, doors, phys, opened.filter(|_| !solid)).map(|r| (r, None));
-        let Some((r, by)) = leaf.or_else(|| solid.then(|| plan_solid(who, dir, f, nav, phys)).flatten().map(|(r, by)| (r, Some(by)))) else {
+        let mut by = None;
+        let found = plan(who, f, nav, doors, phys, opened.filter(|_| !solid)).or_else(|| {
+            let looked = solid.then(|| plan_solid(who, dir, f, nav, phys))?;
+            match looked {
+                Ok((r, what)) => {
+                    by = Some(what);
+                    Some(r)
+                }
+                Err(why) => {
+                    if self.told.get(&who.id).is_none_or(|&at| flat(at, who.feet) > TOLD_APART) {
+                        self.told.insert(who.id, who.feet);
+                        info!("actor {:08X} finds no walk round what stops it at ({:.0}, {:.0}, {:.0}): {why}", who.id, who.feet[0], who.feet[1], who.feet[2]);
+                    }
+                    None
+                }
+            }
+        });
+        let Some(r) = found else {
             if solid {
                 self.wait.insert(who.id, who.now + LOOK_AGAIN);
             }
@@ -196,7 +232,12 @@ impl LeafRounds {
         let length: f32 = r.points.windows(2).map(|w| flat(w[0], w[1])).sum();
         let what = match (r.door, by) {
             (Some(door), _) => format!("the open leaf of {door:08X}"),
-            (None, by) => format!("{:08X}, which it ran into,", by.unwrap_or(0)),
+            (None, by) => {
+                // The side of its way the walk's furthest corner lies on.
+                let off = |p: &[f32; 3]| dir[0] * (p[1] - who.feet[1]) - dir[1] * (p[0] - who.feet[0]);
+                let most = r.points[1..r.points.len() - 1].iter().map(off).fold(0.0f32, |a, b| if b.abs() > a.abs() { b } else { a });
+                format!("{:08X}, which it ran into, on its {}", by.unwrap_or(0), if most > 0.0 { "left" } else { "right" })
+            }
         };
         info!(
             "actor {:08X} walks round {what} from ({:.0}, {:.0}, {:.0}), {length:.0} units by {} corners",
@@ -247,7 +288,7 @@ fn plan(who: &Asks, f: &Follower, nav: &NavGraph, doors: &Doors, phys: &mut Phys
         for clear in CLEAR {
             let mut via: Vec<[f32; 2]> = near.iter().flat_map(|l| corners_off(l.2, radius + clear)).collect();
             via.extend(near.iter().filter_map(|l| nav.in_place.get(&l.1)).map(|d| d.centre()).map(|c| [c[0], c[1]]));
-            if let Some(points) = shortest(phys, who.id, feet, to, &via) {
+            if let Some(points) = shortest(phys, who.id, feet, to, &via, 0, STRETCHES) {
                 let length: f32 = points.windows(2).map(|w| flat(w[0], w[1])).sum();
                 let until = who.now + 2.0 + 3.0 * length / who.walker.moving_speed().max(1.0);
                 let corner = *leg.points.get(c.next)?;
@@ -259,40 +300,66 @@ fn plan(who: &Asks, f: &Follower, nav: &NavGraph, doors: &Doors, phys: &mut Phys
 }
 
 /// The walk for `who`, heading `dir`, round something solid right ahead of it that is no
-/// actor, and that reference; `None` when nothing such is there or neither side of it has
-/// room for its body.
-fn plan_solid(who: &Asks, dir: [f32; 2], f: &Follower, nav: &NavGraph, phys: &mut PhysState) -> Option<(Round, u32)> {
-    let leg = f.path.legs.get(f.leg).filter(|l| l.space == who.walker.space)?;
-    let (radius, standing) = phys.npcs.get(&who.id).map(|b| (b.ch.params.radius, b.ch.grounded && !b.ch.swimming))?;
+/// actor, and that reference; else why there is none, for the log.
+fn plan_solid(who: &Asks, dir: [f32; 2], f: &Follower, nav: &NavGraph, phys: &mut PhysState) -> Result<(Round, u32), String> {
+    let leg = f.path.legs.get(f.leg).filter(|l| l.space == who.walker.space).ok_or("its path is not in this space")?;
+    let (radius, standing) = phys.npcs.get(&who.id).map(|b| (b.ch.params.radius, b.ch.grounded && !b.ch.swimming)).ok_or("it has no character")?;
     if !standing {
-        return None;
+        return Err("it is in the air or swims".into());
     }
     let feet = who.feet;
-    let by = phys.npc_way(who.id, feet, [feet[0] + dir[0] * AHEAD, feet[1] + dir[1] * AHEAD, feet[2]]).err()?;
-    let by = by.iter().find_map(|o| match o {
+    let at = |on: f32, aside: f32| [feet[0] + dir[0] * on - dir[1] * aside, feet[1] + dir[1] * on + dir[0] * aside];
+    let say = |by: &[fnv_phys::world::Owner]| {
+        use fnv_phys::world::Owner;
+        let named = |o: &Owner| match o {
+            Owner::Ref { form_id, .. } => format!("{form_id:08X}"),
+            Owner::Terrain { .. } => "the ground".into(),
+            Owner::Character { id } | Owner::Actor { form_id: id, .. } => format!("actor {id:08X}"),
+        };
+        if by.is_empty() { "no floor or a step too high".into() } else { by.iter().map(named).collect::<Vec<_>>().join(" and ") }
+    };
+    let [x, y] = at(AHEAD, 0.0);
+    let by = match phys.npc_way(who.id, feet, [x, y, feet[2]]) {
+        Ok(_) => return Err("nothing solid is right ahead".into()),
+        Err(by) => by,
+    };
+    let Some(what) = by.iter().find_map(|o| match o {
         fnv_phys::world::Owner::Ref { form_id, .. } => Some(*form_id),
         _ => None,
-    })?;
-    let via: Vec<[f32; 2]> = SOLID_ASIDE
-        .into_iter()
-        .flat_map(|aside| [aside, -aside])
-        .flat_map(|aside| SOLID_ON.map(|on| [feet[0] + radius * (dir[0] * on - dir[1] * aside), feet[1] + radius * (dir[1] * on + dir[0] * aside)]))
-        .collect();
+    }) else {
+        return Err(format!("ahead is {}, which is not gone round", say(&by)));
+    };
+    let mut via: Vec<[f32; 2]> = SOLID_BACK.map(|b| at(-b * radius, 0.0)).into();
+    via.extend(SOLID_ASIDE.into_iter().flat_map(|aside| [aside, -aside]).flat_map(|aside| SOLID_ON.map(|on| at(on * radius, aside * radius))));
+    let mut joins = 0;
     for c in f.skip_candidates(feet, &REJOIN_SOLID).into_iter().filter(|c| c.along > 0.0) {
         let Some(to) = nav.skip_surface(leg, &c) else { continue };
-        if let Some(points) = shortest(phys, who.id, feet, to, &via) {
+        joins += 1;
+        if let Some(points) = shortest(phys, who.id, feet, to, &via, SOLID_BACK.len(), STRETCHES_SOLID) {
             let length: f32 = points.windows(2).map(|w| flat(w[0], w[1])).sum();
             let until = who.now + 2.0 + 3.0 * length / who.walker.moving_speed().max(1.0);
-            let corner = *leg.points.get(c.next)?;
-            return Some((Round { door: None, space: leg.space, points, at: 1, until, goal: f.destination(), then: (f.leg, c.next, corner) }, by));
+            let corner = *leg.points.get(c.next).ok_or("its path ends here")?;
+            return Ok((Round { door: None, space: leg.space, points, at: 1, until, goal: f.destination(), then: (f.leg, c.next, corner) }, what));
         }
     }
-    None
+    // What stops the body on each side, a step back first where it has room there.
+    let from = SOLID_BACK.iter().find_map(|b| { let [x, y] = at(-b * radius, 0.0); phys.npc_spot(who.id, [x, y, feet[2]]).ok() });
+    let aside = SOLID_ASIDE[1] * radius;
+    let [left, right] = [aside, -aside].map(|a| {
+        let start = from.unwrap_or(feet);
+        match phys.npc_way(who.id, start, [start[0] - dir[1] * a, start[1] + dir[0] * a, start[2]]) {
+            Ok(_) => "free at first".to_string(),
+            Err(by) => say(&by),
+        }
+    });
+    Err(format!("ahead is {}; {}; to its left {left}, to its right {right}; {joins} places to join its path", say(&by), if from.is_some() { "a step back it has room" } else { "no room a step back" }))
 }
 
 /// The shortest walk for actor `id` from `from` to `to` over any of `via`, each stretch
-/// one its body can walk; the first and last points are the ends.
-fn shortest(phys: &mut PhysState, id: u32, from: [f32; 3], to: [f32; 3], via: &[[f32; 2]]) -> Option<Vec<[f32; 3]>> {
+/// one its body can walk; the first and last points are the ends. The first `back` of `via`
+/// lie the way it came: from the start they need only room for it there, as the start itself
+/// may be a place it is wedged in. At most `most` stretches are tried.
+fn shortest(phys: &mut PhysState, id: u32, from: [f32; 3], to: [f32; 3], via: &[[f32; 2]], back: usize, most: usize) -> Option<Vec<[f32; 3]>> {
     // Places 0 (the start), then `via`, then the end; a place's height is where the way to
     // it ends.
     let mut at: Vec<[f32; 3]> = vec![from];
@@ -317,10 +384,12 @@ fn shortest(phys: &mut PhysState, id: u32, from: [f32; 3], to: [f32; 3], via: &[
                 continue;
             }
             tries += 1;
-            if tries > STRETCHES {
+            if tries > most {
                 return None;
             }
-            if let Ok(feet) = phys.npc_way(id, at[i], at[j]) {
+            let back = i == 0 && j <= back;
+            let there = if back { phys.npc_spot(id, at[j]).ok() } else { phys.npc_way(id, at[i], at[j]).ok() };
+            if let Some(feet) = there {
                 best[j] = (len, i);
                 at[j] = feet;
             }

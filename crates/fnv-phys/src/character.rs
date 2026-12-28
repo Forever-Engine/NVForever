@@ -628,8 +628,9 @@ const SPOT_DOWN: f32 = 96.0;
 const SPOT_RAYS: usize = 3;
 /// The heights over its support a body is tried at, in shares of `step_height` [design:
 /// a ray finds the support under the feet's middle; a cone that wide standing on a stair
-/// rests on the next step's edge, higher than that, as it does walking there].
-const SPOT_LIFTS: [f32; 3] = [0.0, 0.5, 1.0];
+/// rests on the next step's edge, higher than that, as it does walking there; on a slope it
+/// rests a unit or two up, and half a step more put its head into a low arm (#10285)].
+const SPOT_LIFTS: [f32; 5] = [0.0, 0.1, 0.25, 0.5, 1.0];
 /// A ray up from the landscape meets a skin laid on it at its top within this, game units
 /// ([`PhysWorld::character_spot`]) [design, #4826: the same triangle met from below].
 const SKIN_SAME: f32 = 0.5;
