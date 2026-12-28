@@ -1721,6 +1721,33 @@ impl PhysWorld {
             moved.grounded = more.grounded;
             moved.is_sliding_down_slope = more.is_sliding_down_slope;
         }
+        // Between a leaning face overhead and the ground the sweep slides from one to the other
+        // until it runs out of sweeps, and goes nowhere (issue #9495: a point hanging at
+        // head height over a mound). The way on is along the crease of the two.
+        if !two_phase && !wedged_now {
+            let want = Vector::new(horizontal[0], horizontal[1], 0.0) * k;
+            let along = |t: Vector| t.x * want.x + t.y * want.y;
+            let overhead = collisions.iter().map(|h| h.hit.normal1).find(|n| n.z < -GROUND_EDGE_MIN_Z);
+            let ground = collisions.iter().map(|h| h.hit.normal1).find(|n| n.z >= walkable);
+            if let Some((over, ground)) = overhead.zip(ground).filter(|_| along(moved.translation) < STEP_BLOCKED * want.length_squared()) {
+                let crease = over.cross(ground);
+                let length = crease.length();
+                if length > CREASE_MIN {
+                    let crease = crease / length;
+                    #[cfg(test)]
+                    let q = view!();
+                    let flat = KinematicCharacterController { autostep: None, ..kcc };
+                    step_hits.clear();
+                    let go = crease * want.dot(crease) + (over + ground) * (CREASE_CLEAR * k);
+                    let m = flat.move_shape(dt, &q, c.shape.as_ref(), &pos, go, |hit| step_hits.push(hit));
+                    if along(m.translation) > along(moved.translation) + 1e-3 * k * want.length() {
+                        touched_handles.extend(step_hits.iter().map(|h| h.handle));
+                        moved.translation = m.translation;
+                        moved.grounded = true;
+                    }
+                }
+            }
+        }
         // How far the sweep moved the feet up, before a step-up or the settle below
         // places them: where a fall met what stopped it.
         let swept_z = moved.translation.z / k;
@@ -2862,6 +2889,11 @@ impl StairClimb {
         self.run = self.run.map(|r| r - across).filter(|&r| r > 0.0);
     }
 }
+/// The least sine between an overhead face and the ground whose crease a character held
+/// between them follows, and how far it is kept off both on the way, game units
+/// [engineering choice: level under level has no crease; above the casts' rounding].
+const CREASE_MIN: f32 = 0.02;
+const CREASE_CLEAR: f32 = 0.01;
 /// How far past the gap kept from a riser a tall step goes at least, game units, and how
 /// far beyond a flight's first tread edge its next tread is looked for [design: past a
 /// tread as deep as [`STAIR_RUN`] allows for].

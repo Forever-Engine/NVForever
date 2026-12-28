@@ -3670,7 +3670,7 @@ what follows was found on synthetic shapes, and that the reported places are the
   from the foot of the stair). At a sprint (520) along a wall a step can sink the feet about 2.5
   into a floor without thickness, and the character then stalls [observed: 1 synthetic walk].
 
-### 6.9.8 Flights of tall risers, and the gap between a pillar and a ledge (issue #9495, 2026-12-28)
+### 6.9.8 Flights of tall risers, a pillar beside a ledge, a point overhead (issue #9495, 2026-12-28)
 
 The reported places were measured with game data [observed: walks in the game on main of
 2026-12-27, and `fnvtool phys cell` rays, reported on the issue's work]:
@@ -3682,7 +3682,9 @@ The reported places were measured with game data [observed: walks in the game on
   ledge about 21 high narrows to less than the character's width. It stood there, and did not
   step up onto the ledge.
 - **The gift shop's rubble** (`PPurity02`, 0x0A09C060): the walk stops where a slope of 24°
-  turns into one of 10°. **Not explained**, see Open.
+  turns into one of 10°. Over it hangs a static (0x0A09C07C) whose underside is a point,
+  its faces about 41° from level, lowest about 13 beside the way and some 128 above the
+  rubble: less than the character's height (128.9). The rubble lifts the head into it.
 
 **Causes** [observed: synthetic walks and debug traces, `CharacterParams::default()`]:
 
@@ -3699,6 +3701,9 @@ The reported places were measured with game data [observed: walks in the game on
   clearance met the pillar's face first and never reported the ledge's edge. Pressed against
   the pillar closer than the clearance, the cast up took the pillar for a ceiling: no headroom,
   no step.
+- Between the face overhead and the ground the controller's sweep slid from the one to the
+  other and back until its 20 sweeps were spent, and made no headway at all, though the way
+  along both was open.
 
 **Now** [design; what the original does at these places is not measured]:
 
@@ -3712,19 +3717,21 @@ The reported places were measured with game data [observed: walks in the game on
 - The step-up's cast with clearance starts as far off the walls the lifted shape slid along.
   A wedge that the lifted shape passes, coming down on the level it left, is passed on that
   level. A wall beside the shape is no ceiling (`headroom`).
+- A step held back that met a face overhead and walkable ground goes along the crease of the
+  two, as far as the asked motion points that way. The character is not made smaller; under
+  a level ceiling too low for it, and walking straight at a point, it still stops.
 
 **Checked**: `crates/fnv-phys/tests/low_lips.rs`, made-up shapes of those ratios, the player and
 an actor, 60 to 520 units/s: flights of four kinds and pillar gaps of sixteen kinds are walked
 with no hold over 0.25 s. Before, 75 of 140 of these walks for each were held longer than that,
 68 of them to the end. A ledge of 34 or more beside the pillar still holds the character, and
-risers of 37 and 44 stop a walk. The crate's other tests are unchanged. Not run on the
-machine that made the change: anything with game data.
+risers of 37 and 44 stop a walk. A mound under a hanging point 6 to 19 beside the way, with
+120 to 132 of room, is walked with no hold; of 1,540 such walks, straight at the point
+included, 506 were held before and 15 now, all 15 straight at it. The crate's other tests are
+unchanged. Not run on the machine that made the change: anything with game data.
 
-**Open**: the gift shop. The two measured slopes alone hold nobody (80 synthetic walks, and some
-10,000 over random gentle triangle heaps). With something overhead, a mound 14 high holds the
-character near its top when the room above it is about its height (130) or too little; whether
-anything hangs there is not measured [hypothesis]. At a run risers over 34 are climbed by the
-cone's perch on their edge, as before (§6.9.6). What the original does on the lab stairs:
+**Open**: whether the original's player passes the gift shop's rubble at all is not known.
+At a run risers over 34 are climbed by the cone's perch on their edge, as before (§6.9.6). What the original does on the lab stairs:
 observer check `9495-flight-of-tall-risers`.
 
 ### 6.10 Heavy bodies do not give way to characters (playtest list 7 item 37, 2026-10-23)

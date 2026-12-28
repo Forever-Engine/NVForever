@@ -358,3 +358,63 @@ fn between_a_pillar_and_a_ledge_higher_than_a_step_the_character_stays() {
         }
     }
 }
+
+/// A mound from x = 90: a slope of about 23°, then one of about 9° that also falls to one
+/// side; over it hangs a point, `side` off the way, `room` above the mound below it, whose
+/// four faces lean 41° from level.
+fn mound_under_a_point(w: &mut PhysWorld, room: f32, side: f32) {
+    let (n1, n2) = ([-0.38f32, 0.04, 0.924], [-0.08f32, -0.13, 0.988]);
+    let at_crease = [126.0f32, 0.0, 12.5];
+    let height = |n: [f32; 3], x: f32, y: f32| at_crease[2] - (n[0] * (x - at_crease[0]) + n[1] * (y - at_crease[1])) / n[2];
+    let line = [n1[1] * n2[2] - n1[2] * n2[1], n1[2] * n2[0] - n1[0] * n2[2]];
+    let long = line[0].hypot(line[1]);
+    let v = |n: [f32; 3], s: f32, x: f32| {
+        let p = [at_crease[0] + line[0] / long * s + x, line[1] / long * s];
+        [p[0], p[1], height(n, p[0], p[1])]
+    };
+    quads(w, 10, &[[v(n1, -90.0, -40.0), v(n1, 90.0, -40.0), v(n1, 90.0, 0.0), v(n1, -90.0, 0.0)], [v(n2, -90.0, 0.0), v(n2, 90.0, 0.0), v(n2, 90.0, 120.0), v(n2, -90.0, 120.0)]]);
+    let tip = [139.0, side, height(n2, 139.0, side) + room];
+    let faces = [[-0.57f32, -0.33], [0.36, -0.55], [0.57, 0.33], [-0.36, 0.55]];
+    let up = 60.0;
+    let mut vertices = vec![tip];
+    for i in 0..4 {
+        // Where two faces meet, `up` above the point.
+        let (a, b) = (faces[i], faces[(i + 1) % 4]);
+        let (det, r) = (a[0] * b[1] - a[1] * b[0], 0.75 * up);
+        vertices.push([tip[0] + r * (b[1] - a[1]) / det, tip[1] + r * (a[0] - b[0]) / det, tip[2] + up]);
+    }
+    w.add_ref(&at(11, [0.0; 3]), &[object(Shape::TriMesh { vertices, triangles: vec![[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1]], materials: vec![0; 4] })]);
+}
+
+#[test]
+fn a_point_hanging_at_head_height_over_a_mound_is_passed_beside_it() {
+    // Less room below the point than the character is tall: it goes round it.
+    for (who, p) in walkers() {
+        for room in [120.0f32, 123.0, 126.0, 128.0, 129.5, 132.0] {
+            for side in [-19.0f32, -12.0, -6.0, 6.0, 12.0, 19.0] {
+                for (speed, hz) in GAITS {
+                    let mut w = floor(hz);
+                    mound_under_a_point(&mut w, room, side);
+                    let (c, held) = walk_timed(&mut w, p, [30.0, 0.0], [speed, 0.0], 230.0 / speed + 0.5, hz);
+                    let case = format!("{who}: room {room}, {side} beside, speed {speed} at {hz} Hz");
+                    assert!(c.feet[0] > 200.0, "{case}: stopped at {:?}", c.feet);
+                    assert!(held <= NO_HOLD, "{case}: held for {held} s");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_level_ceiling_too_low_over_a_mound_still_stops_the_character() {
+    let p = CharacterParams::default();
+    for room in [112.0f32, 119.0] {
+        for (speed, hz) in GAITS {
+            let mut w = floor(hz);
+            extrude(&mut w, 10, &[[90.0, 0.0], [126.0, 13.0], [260.0, 15.0]], 300.0);
+            w.add_ref(&at(11, [300.0, 0.0, 15.0 + room + 20.0]), &[object(Shape::Box { half_extents: [160.0, 300.0, 20.0] })]);
+            let (c, _) = walk_timed(&mut w, p, [30.0, 0.0], [speed, 0.0], 230.0 / speed + 0.5, hz);
+            assert!(c.feet[0] < 160.0, "room {room}, speed {speed} at {hz} Hz: {:?}", c.feet);
+        }
+    }
+}
