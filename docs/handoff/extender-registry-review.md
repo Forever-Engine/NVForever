@@ -599,6 +599,11 @@ review. The new tests cover marker names, furniture use, arcsine clamping,
 inherited UI coordinates, light offsets and list iteration after edits.
 They exercise NVForever. Original-game comparisons rely on existing probes.
 
+After review, six spellings returned to `review`: the four unprobed NX aliases,
+`IsAmmoEquipped` and `GetAngularVelocityAlt`. This leaves 54 reclassified and
+329 awaiting evidence. The table below records the earlier scan before those
+corrections and subsequent changes on main.
+
 The table counts registry spellings separately from the October Talon and
 VNV scan. Nuclear Sunset is excluded from those two scan columns.
 

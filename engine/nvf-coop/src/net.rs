@@ -68,7 +68,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::acts::{self, Act, Receiver as ActsReceiver, Who};
-use crate::guard::{FormCheck, Guard, Kind, Rate, Reason, Rule, Stats, Verdict};
+use crate::guard::{FormCheck, Guard, Kind, Rate, Reason, Rule, Stats, Verdict, HIT_SEND};
 use crate::item_use::{self, ItemUse, Receiver as ItemUseReceiver, Sender as ItemUseSender};
 use crate::sneak::{self, Receiver as SneakReceiver, Sender as SneakSender, SneakView};
 use crate::stealth::{self, Cloaked, Fields as StealthFields, Receiver as StealthReceiver};
@@ -141,6 +141,8 @@ pub const CHAT_FEATURE: u32 = features::CHAT;
 pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 /// Negotiated optional early quest reward lane (`engine/nvf-coop/features/reward-early.wire`).
 pub const REWARD_EARLY_FEATURE: u32 = features::REWARD_EARLY;
+/// Temporary scene placements with guest-local base identities.
+pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
 
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;
@@ -212,6 +214,11 @@ const RESTARTED: u32 = 200;
 /// A reliable frame of a stream this few behind the guest's is one late on the way (each
 /// Hello the host hears starts one more); any other number is a new stream [design].
 const EPOCHS_LATE: u16 = 8;
+/// How far apart two numbers of a running host's streams with a guest can be: it counts up by
+/// one for each Hello, at most 240 in a whole [`GRACE`], and a frame of an old stream can come
+/// late. A host game started again begins at a random number; about one in 32 of those falls
+/// this near the old one, either way, and is not told from a running host.
+const EPOCHS_SAME_RUN: u16 = 1024;
 /// Worn items sent with a state, at most.
 pub const MAX_WORN: usize = 10;
 
@@ -336,6 +343,9 @@ pub const HITS_KEPT: usize = 64;
 /// back-to-back copies went down together; the hit's last copy comes within two tenths of a
 /// second, and [`HITS_KEPT`] ids cover the hits sent in that time many times over].
 pub const HIT_COPY_GAP: Duration = Duration::from_millis(40);
+/// A guest's hits that may wait for their turn ([`Session::send_hit`]) [design: some eight
+/// seconds of them, more than a blast reaches; past that the newest is dropped].
+pub const HITS_WAITING: usize = 256;
 /// The copies of one unlock, door or revive ([`COPIES`]) go in one burst: another the
 /// same within this long is one of them [design].
 pub const COPY_WINDOW: Duration = Duration::from_secs(1);
@@ -459,11 +469,17 @@ pub struct HitAt {
 pub mod hit_flag {
     /// A sneak attack (its damage is in the hit's own).
     pub const SNEAK: u8 = 1;
+    /// The hit is on a gas cloud ([`super::HitView::OBJECT`]): a shot through it, or a blast
+    /// that reached it (`blast`). Its scripts deal the damage, the hit none (required feature
+    /// 5574; [`crate::world::check_hit`]).
+    pub const GAS: u8 = 2;
+    /// The gas is set alight: a blast, or a gun fired inside the cloud.
+    pub const SPARK: u8 = 4;
     /// On the wire only: [`super::HitView::at`] follows.
     pub(super) const AT: u8 = 0x80;
     /// Every bit a game may set in [`super::HitView::flags`]; a hit with another does not
     /// parse.
-    pub const KNOWN: u8 = SNEAK;
+    pub const KNOWN: u8 = SNEAK | GAS | SPARK;
 }
 
 /// Wire bits of the [`HitView`] hit-kind byte: bit 0 = `critical`, bit 1 = `power`;
@@ -943,9 +959,14 @@ pub enum Event {
     /// a new stream from the host on a guest, id 0): what was sent on it before may be
     /// lost, so the layer above sends its whole state again.
     RelReset { id: u8 },
-    /// The host recognized a new run for guest `id` by a new token or a local
-    /// port handoff. The guest's counters start over.
+    /// The host recognized a new run for guest `id`: by a new token, by a local port handoff,
+    /// or by a known token whose states then count from the start, or that has no state yet.
+    /// The guest's counters start over. A known token coming back that counts on (the host
+    /// was silent a while) is not this: nothing of its was lost.
     Restarted { id: u8 },
+    /// The host's game started again (guests only): its stream with this guest has a number
+    /// a running host would not have come to. Before anything of the new stream.
+    HostNewRun,
     /// Some of the host's NPCs, as it draws them (guests only).
     Npcs(Vec<NpcState>),
     /// Player `id` hit something: on the host, guest `id`'s hit on its world (`by` 0);
@@ -1026,7 +1047,7 @@ impl Event {
         match self {
             Event::Welcomed(id) | Event::Lost(id) | Event::Back(id) | Event::Left(id) => Some(*id),
             Event::Joined { id, .. } | Event::State { id, .. } | Event::Look { id, .. } | Event::Named { id, .. } | Event::Reliable { id, .. } | Event::RelReset { id } | Event::Restarted { id } | Event::CodemodUnreliable { id, .. } => Some(*id),
-            Event::Incompatible(_) | Event::JoinRejected(_) | Event::WrongPassword | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
+            Event::Incompatible(_) | Event::JoinRejected(_) | Event::WrongPassword | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostNewRun | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
             Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) | Event::LockedOut { .. } | Event::OutCold(_) | Event::RewardEarly(_) => None,
         }
     }
@@ -1056,6 +1077,9 @@ struct Peer {
     token: u64,
     last_heard: Instant,
     last_seq: Option<u32>,
+    /// The newest state's number before its last Hello, until the next state (host only): a
+    /// game that started again counts from the start, one that only lost touch counts on.
+    seq_before: Option<u32>,
     lost: bool,
     look: Option<Vec<u8>>,
     /// Its name: the host's record of a guest's (its Hello), a guest's of another player's
@@ -1075,7 +1099,7 @@ struct Peer {
 
 impl Peer {
     fn new(id: u8, now: Instant) -> Self {
-        Self { agreed: None, id, addr: None, token: 0, last_heard: now, last_seq: None, lost: false, look: None, name: String::new(), rel: Reliable::new(), epoch: 0, hits: VecDeque::new(), copies: Copies::default(), block_hits: 0 }
+        Self { agreed: None, id, addr: None, token: 0, last_heard: now, last_seq: None, seq_before: None, lost: false, look: None, name: String::new(), rel: Reliable::new(), epoch: 0, hits: VecDeque::new(), copies: Copies::default(), block_hits: 0 }
     }
 
     /// Keep `look`; whether it is new.
@@ -1134,6 +1158,23 @@ struct HitCopies {
     due: Option<Instant>,
 }
 
+impl WorldWire {
+    /// Drop what is still to send of this game's hits: who they were for is not there.
+    fn forget_hits(&mut self) {
+        self.hit_copies.clear();
+        self.hits_waiting.clear();
+    }
+
+    /// Whether one more hit may go now (counted as gone when it may).
+    fn hit_may_go(&mut self) -> bool {
+        let goes = self.hits_spent + 1.0 <= HIT_SEND.burst;
+        if goes {
+            self.hits_spent += 1.0;
+        }
+        goes
+    }
+}
+
 /// What the host sends of its world, and what a guest heard of it (module notes).
 #[derive(Default)]
 struct WorldWire {
@@ -1149,6 +1190,13 @@ struct WorldWire {
     heard_hits: VecDeque<u16>,
     /// Hits whose later copies are still to go ([`HIT_COPY_GAP`]).
     hit_copies: Vec<HitCopies>,
+    /// A guest's hits that wait for their turn ([`crate::guard::HIT_SEND`]), at most
+    /// [`HITS_WAITING`].
+    hits_waiting: VecDeque<Msg>,
+    /// How much of the burst of [`crate::guard::HIT_SEND`] this guest has used, in hits, and
+    /// when that was last counted down.
+    hits_spent: f32,
+    hits_counted: Option<Instant>,
     /// The host's unlocks, doors and revives lately (guest only).
     heard_copies: Copies,
     /// The host's game clock now, and when it was last sent.
@@ -1214,6 +1262,8 @@ pub struct Session {
     /// A guest's reliable stream with the host, and the host's number for it once heard.
     rel: Reliable,
     host_epoch: Option<u16>,
+    /// The host's number for the stream before a Welcome, until the new stream is heard.
+    host_epoch_before: Option<u16>,
     /// Bytes sent to and heard from each address (the perf lines), at most
     /// [`TRAFFIC_ADDRS`] addresses.
     sent: RefCell<HashMap<SocketAddr, u64>>,
@@ -1303,6 +1353,7 @@ impl Session {
             events_dropped: 0,
             rel: Reliable::new(),
             host_epoch: None,
+            host_epoch_before: None,
             sent: RefCell::new(HashMap::new()),
             heard: HashMap::new(),
             guard: Guard::default(),
@@ -1346,7 +1397,7 @@ impl Session {
         self.sneak_in.clear();
         self.stealth_in.clear();
         self.out_cold_in.clear();
-        self.world.hit_copies.clear();
+        self.world.forget_hits();
         *candidates = vec![to];
         *host = Some(to);
         *asked = true;
@@ -1595,6 +1646,10 @@ impl Session {
     /// A guest's hit on the host's world, for the host to apply ([`COPIES`] times, the first
     /// at once and the others [`HIT_COPY_GAP`] apart on later ticks; nothing before the host
     /// answered, nor from the host).
+    ///
+    /// A guest damages no object of the host's world itself, so a hit the host's guard
+    /// drops is lost for good. A blast is a hit on each thing it reaches: those past what
+    /// the guard takes at once ([`HIT_SEND`]) wait here and go in order in the next ticks.
     pub fn send_hit(&mut self, hit: HitView) {
         let Role::Guest { host: Some(host), id: Some(_), .. } = &self.role else { return };
         if self.host_agreement.is_none() {
@@ -1603,7 +1658,27 @@ impl Session {
         let host = *host;
         self.world.hit_seq = self.world.hit_seq.wrapping_add(1);
         let msg = Msg::Hit { id: self.world.hit_seq, by: 0, hit };
-        self.send_hit_copies(msg, host);
+        if self.world.hits_waiting.is_empty() && self.world.hit_may_go() {
+            self.send_hit_copies(msg, host);
+        } else if self.world.hits_waiting.len() < HITS_WAITING {
+            self.world.hits_waiting.push_back(msg);
+        }
+    }
+
+    /// A guest's waiting hits whose turn it is ([`Session::send_hit`]).
+    fn send_waiting_hits(&mut self, now: Instant) {
+        let since = self.world.hits_counted.replace(now).map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f32());
+        self.world.hits_spent = (self.world.hits_spent - since * HIT_SEND.per_sec).max(0.0);
+        let Role::Guest { host: Some(host), host_lost: false, gone: false, .. } = &self.role else { return };
+        let host = *host;
+        if self.host_agreement.is_none() {
+            return;
+        }
+        while !self.world.hits_waiting.is_empty() && self.world.hit_may_go() {
+            if let Some(msg) = self.world.hits_waiting.pop_front() {
+                self.send_hit_copies(msg, host);
+            }
+        }
     }
 
     /// The first copy of a hit now, the rest queued for [`Session::tick`].
@@ -2011,10 +2086,9 @@ impl Session {
         }
         self.receive(now);
         self.check_peers(now);
-        self.send_due_hit_copies(now);
         if let Role::Guest { candidates, host, token, lobby, name, id, last_heard, last_hello, host_lost, asked, gone, .. } = &mut self.role {
             if *gone {
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 return;
             }
             let silent = now.saturating_duration_since(*last_heard);
@@ -2032,13 +2106,13 @@ impl Session {
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 self.events.push(Event::HostLost);
             }
             if silent >= GRACE {
                 self.pending_welcome = None;
                 *gone = true;
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 self.events.push(Event::HostGone);
                 return;
             }
@@ -2072,6 +2146,9 @@ impl Session {
                 return;
             }
         }
+        // A long frame may have cost us the host. Check that before draining the queue.
+        self.send_due_hit_copies(now);
+        self.send_waiting_hits(now);
         let due = self.last_send.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1) / SEND_HZ);
         if let (true, Some(id)) = (due, self.id()) {
             let msg = match self.state {
@@ -2491,7 +2568,9 @@ impl Session {
                     p.addr = Some(from);
                     p.last_heard = now;
                     // A game started again counts its states from the start.
-                    p.last_seq = None;
+                    // Its next state tells whether it did, when the token does not.
+                    let before = p.last_seq.take().or(p.seq_before);
+                    p.seq_before = before.filter(|_| !restarted);
                     p.name = name;
                     let id = p.id;
                     // A Hello starts the reliable stream again (the guest may have started
@@ -2570,12 +2649,16 @@ impl Session {
                 let id = p.id;
                 let block_hits = p.block_hits;
                 let back = std::mem::take(&mut p.lost);
+                let new_run = p.seq_before.take().is_some_and(|s| s.checked_sub(seq).is_some_and(|d| d > RESTARTED));
                 let stale = p.last_seq.is_some_and(|s| !fresh(seq, s));
                 if !stale {
                     p.last_seq = Some(seq);
                 }
                 if back {
                     self.push_event(Event::Back(id));
+                }
+                if new_run {
+                    self.push_event(Event::Restarted { id });
                 }
                 if stale {
                     return;
@@ -2595,8 +2678,13 @@ impl Session {
                 };
                 p.last_heard = now;
                 let id = p.id;
+                // A game in its world always has a state to send.
+                let new_run = p.seq_before.take().is_some();
                 if std::mem::take(&mut p.lost) {
                     self.push_event(Event::Back(id));
+                }
+                if new_run {
+                    self.push_event(Event::Restarted { id });
                 }
             }
             Msg::Look { look, .. } => {
@@ -2787,7 +2875,8 @@ impl Session {
     fn hear_anew(&mut self) {
         // Before any stream was heard (the first Welcome), what is queued keeps (as the
         // first stream keeps it, `Msg::Rel`).
-        if self.host_epoch.take().is_some() {
+        if let Some(e) = self.host_epoch.take() {
+            self.host_epoch_before = Some(e);
             self.rel = Reliable::new();
         }
         // A host started again numbers its rounds from 1; its hits from a new random
@@ -2872,7 +2961,7 @@ impl Session {
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 for p in std::mem::take(&mut self.peers) {
                     self.push_event(Event::Left(p.id));
                 }
@@ -2891,7 +2980,7 @@ impl Session {
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 for p in std::mem::take(&mut self.peers) {
                     self.push_event(Event::Left(p.id));
                 }
@@ -2922,7 +3011,7 @@ impl Session {
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 if id.is_some() {
                     *host_lost = true;
                     self.push_event(Event::HostRestarting);
@@ -2993,7 +3082,7 @@ impl Session {
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 *asked = true;
                 *last_hello = None;
             }
@@ -3085,7 +3174,12 @@ impl Session {
                             // A host started again counts its NPCs' acts from the start.
                             self.acts_in.forget_npcs(now);
                         }
+                        let before = was.or(self.host_epoch_before);
+                        self.host_epoch_before = None;
                         self.host_epoch = Some(epoch);
+                        if before.is_some_and(|b| new_host_run(b, epoch)) {
+                            self.push_event(Event::HostNewRun);
+                        }
                         self.push_event(Event::RelReset { id: 0 });
                     }
                 }
@@ -3304,7 +3398,7 @@ impl Session {
         };
         self.pending_welcome = None;
         self.host_agreement = None;
-        self.world.hit_copies.clear();
+        self.world.forget_hits();
         *id = None;
         *gone = true;
         for p in std::mem::take(&mut self.peers) {
@@ -3796,6 +3890,13 @@ impl Drop for Link {
 /// `a` is newer than `b`, allowing for the counter wrapping.
 fn newer(a: u32, b: u32) -> bool {
     a != b && a.wrapping_sub(b) < u32::MAX / 2
+}
+
+/// Whether the host's stream `epoch`, after `before`, is a host game started again: one still
+/// running counts up by one for each Hello it hears, and a frame of a stream before is only
+/// late, so the number is far from the last one both ways ([`EPOCHS_SAME_RUN`]).
+fn new_host_run(before: u16, epoch: u16) -> bool {
+    epoch.wrapping_sub(before) > EPOCHS_SAME_RUN && before.wrapping_sub(epoch) > EPOCHS_SAME_RUN
 }
 
 /// A state to take after `last`: newer, or so much older that its game started again
@@ -4765,6 +4866,7 @@ mod tests {
             Msg::Npcs { seq: u32::MAX, npcs: (0..NPCS_PER_PACKET as u32).map(npc).collect() },
             Msg::Hit { id: 65_000, by: 0, hit: hit(0x00AB_C104) },
             Msg::Hit { id: 1, by: 0x00AB_C105, hit: HitView { target: 7, dealt: 0.0, weapon: 0, location: HitView::OBJECT, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0x0001_540D, poison: 0, at: None } },
+            Msg::Hit { id: 1, by: 0, hit: HitView { target: 8, dealt: 0.0, weapon: 0, location: HitView::OBJECT, critical: false, power: false, limb: None, flags: hit_flag::GAS | hit_flag::SPARK, ammo: 0, blast: 0x0001_540D, poison: 0, at: None } },
             Msg::Hit { id: 2, by: 0x00AB_C106, hit: HitView { power: true, blast: 0x0001_540D, ..hit(0x00AB_C104) } },
             Msg::Unlock { reference: 0x0001_2345, terminal: true },
             Msg::Lockout { reference: 0x0001_2346 },
@@ -5533,6 +5635,50 @@ mod tests {
             heard += host.take_events().iter().filter(|e| matches!(e, Event::Hit { .. })).count();
         }
         assert_eq!(heard, 30);
+    }
+
+    /// #5574: a guest's blast on more objects than the host's guard takes at once: the rest
+    /// go in the next seconds, and the host takes each once, in order. Nothing waits for a
+    /// host that is lost.
+    #[test]
+    fn a_blast_on_many_objects_reaches_the_host_whole() {
+        const N: u32 = 100;
+        let (h, g) = pair(addr(1), addr(2));
+        let mut host = Session::host_on(Box::new(h), Box::new(secret()));
+        let mut a = Session::join_on(Box::new(g), Box::new(secret()), &[addr(1)], 0, "A", 1);
+        let mut clock = Instant::now();
+        run(&mut [&mut host, &mut a], &mut clock, Duration::from_millis(10), |seen| welcomed(&seen[1]));
+        for i in 0..N {
+            a.send_hit(hit(0x00AB_C100 + i));
+        }
+        assert_eq!(a.world.hit_copies.len(), HIT_SEND.burst as usize, "the burst at once");
+        let mut heard = Vec::new();
+        for _ in 0..300 {
+            clock += Duration::from_millis(10);
+            a.tick(clock);
+            host.tick(clock);
+            heard.extend(host.take_events().into_iter().filter_map(|e| match e {
+                Event::Hit { hit, .. } => Some(hit.target),
+                _ => None,
+            }));
+        }
+        assert_eq!(heard, (0..N).map(|i| 0x00AB_C100 + i).collect::<Vec<_>>());
+        // What the host sent last is read, so the silence below starts here.
+        a.tick(clock);
+        for i in 0..N {
+            a.send_hit(hit(i + 1));
+        }
+        assert!(!a.world.hits_waiting.is_empty());
+        // Drain the first burst without answering. Check the wire before the host's
+        // guard can discard any stragglers.
+        let mut buf = [0u8; 1500];
+        while host.transport.recv_from(&mut buf).unwrap().is_some() {}
+        clock += LOST_AFTER + Duration::from_secs(1);
+        a.tick(clock);
+        assert!(a.world.hits_waiting.is_empty());
+        while let Some((n, _)) = host.transport.recv_from(&mut buf).unwrap() {
+            assert!(!matches!(decode(&buf[..n]), Some(Msg::Hit { .. })), "no hits after losing the host");
+        }
     }
 
     /// A revive's reviver is its sender, whatever the message names, and its perks keep
@@ -6406,6 +6552,78 @@ mod tests {
         let items: Vec<Vec<u8>> = seen[1].iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item.clone()) } else { None }).collect();
         assert_eq!(items, (0..5u8).map(|i| vec![2, i]).collect::<Vec<_>>(), "the new host's items, once and in order");
         assert!(seen[1].iter().any(|e| matches!(e, Event::RelReset { id: 0 })), "the guest starts the host's stream again");
+    }
+
+    /// The same with the host's game really gone and hosting again: the guest finds the new run
+    /// by the stream's number, ahead of the stream's items. A host that was only quiet for a
+    /// while is the same run.
+    #[test]
+    fn a_guest_tells_a_new_host_run_from_a_quiet_host() {
+        assert!(!new_host_run(9, 9) && !new_host_run(9, 10) && !new_host_run(u16::MAX, 2) && !new_host_run(9, 249), "it went on");
+        assert!(!new_host_run(9, 8) && !new_host_run(2, u16::MAX), "a late frame of the stream before");
+        for now in [5_000u16, 3] {
+            for behind in [9, 300, 1_000] {
+                assert!(!new_host_run(now, now.wrapping_sub(behind)), "a late frame {behind} streams behind {now}");
+            }
+            assert!(!new_host_run(now, now.wrapping_add(240)), "a Hello every half second of a whole wait");
+        }
+        assert!(new_host_run(9, 5_000) && new_host_run(5_000, 9) && new_host_run(9, 1_034) && new_host_run(1_034, 9));
+        for restart in [false, true] {
+            let (mut host, mut g, addr) = host_and(1);
+            let mut a = g.pop().unwrap();
+            let mut clock = Instant::now();
+            let step = Duration::from_millis(10);
+            run(&mut [&mut host, &mut a], &mut clock, step, |seen| welcomed(&seen[1]));
+            let id = a.id().unwrap();
+            assert!(host.send_reliable(Some(id), vec![1]));
+            run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].iter().any(|e| matches!(e, Event::Reliable { .. })));
+            clock += LOST_AFTER + Duration::from_secs(1);
+            a.tick(clock);
+            assert!(a.take_events().contains(&Event::HostLost));
+            if restart {
+                drop(host);
+                host = Session::host(addr.port(), secret()).unwrap();
+            }
+            // Two runs' random numbers can be near each other: this one's is not.
+            let old = a.host_epoch.unwrap();
+            run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].contains(&Event::HostBack));
+            if restart {
+                host.peers[0].epoch = old.wrapping_add(20_000);
+            }
+            assert!(host.send_reliable(Some(id), vec![2]));
+            let seen = run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].contains(&Event::Reliable { id: 0, item: vec![2] }));
+            let new = seen[1].iter().position(|e| *e == Event::HostNewRun);
+            let item = seen[1].iter().position(|e| *e == Event::Reliable { id: 0, item: vec![2] });
+            assert_eq!(new.is_some(), restart, "{:?}", seen[1]);
+            assert!(new.is_none() || new < item, "ahead of what the new run says");
+        }
+    }
+
+    /// A network guest keeps its key, so its token, over a restart of its game, and may come
+    /// from the same address: its states tell. One that only lost touch counts on; one that
+    /// started again counts from the start, or has no state yet.
+    #[test]
+    fn a_guests_states_tell_a_new_run_with_its_old_token() {
+        let (hub, mut host, a, mut clock) = host_with_raw_guest();
+        let raw = hub.endpoint(addr(2));
+        let Role::Guest { token, .. } = &a.role else { panic!("a guest") };
+        let hello = encode(&Msg::Hello { token: *token, lobby: 0, proof: a.admission.hello(), name: "A".into(), offer: Default::default() });
+        let mut say = |msgs: &[Vec<u8>]| {
+            for m in msgs {
+                raw.send_to(m, addr(1)).unwrap();
+            }
+            clock += Duration::from_millis(10);
+            host.tick(clock);
+            host.take_events().iter().filter(|e| matches!(e, Event::Restarted { id: 1 })).count()
+        };
+        let at = |seq| encode(&Msg::State { id: 1, seq, state: state(1.0) });
+        assert_eq!(say(&[at(5_000)]), 0);
+        assert_eq!(say(&[hello.clone(), at(5_001)]), 0, "it lost touch and counts on");
+        assert_eq!(say(&[hello.clone(), hello.clone(), at(1)]), 1, "a new run, told once");
+        assert_eq!(say(&[at(2)]), 0);
+        assert_eq!(say(&[at(6_000)]), 0);
+        assert_eq!(say(&[hello, encode(&Msg::Ping)]), 1, "a new run still choosing its save");
+        assert_eq!(say(&[at(1)]), 0, "already told");
     }
 
     /// A host link set quiet (its game restarting for a load, split screen's lobby) goes

@@ -290,7 +290,11 @@ pub struct InPlace<'s> {
     sim: &'s SimState,
 }
 
-impl InPlace<'_> {
+impl<'s> InPlace<'s> {
+    pub fn new(here: crate::Location, sim: &'s SimState) -> InPlace<'s> {
+        InPlace { here, sim }
+    }
+
     /// Whether reference `id` stands in the current place (`pick::in_place`): by its cell in
     /// the simulation now (a reference moved or created in play), else where it was placed.
     pub fn holds(&self, id: u32) -> bool {
@@ -1254,17 +1258,24 @@ fn recipe_request_count(script: Option<&crate::script::ScriptState>) -> usize {
 fn log_refused_activation(target: &Targeted, script: Option<&mut crate::script::ScriptState>, sim: &mut SimState, recipes_before: usize) {
     let recipe_queued = recipe_request_count(script.as_deref()) > recipes_before;
     let id = FormId(target.form_id);
-    let (destroyed, intercepted) = script.and_then(|s| s.rt.as_mut()).map_or((false, false), |rt| {
+    let (left, destroyed, intercepted) = script.and_then(|s| s.rt.as_mut()).map_or((false, false, false), |rt| {
         crate::script::with_world(rt, sim, |rt| {
             let game = &rt.game;
+            // Said already, with why (`Runtime::out_of_hand`).
+            if game.left_the_player(id) {
+                return (true, false, false);
+            }
             let destroyed = game.activation_refused(id);
             // For a reference with an OnActivate block, the other refusal is a
             // pre-activation veto. The callback may replay Activate on a later frame.
             let intercepted = !destroyed && !game.parent_activate_only(id)
                 && game.ref_script(id).and_then(|s| game.data.script(s)).is_some_and(|u| u.has_block(fnv_game::game::event::ON_ACTIVATE));
-            (destroyed, intercepted)
+            (false, destroyed, intercepted)
         })
     });
+    if left {
+        return;
+    }
     if destroyed {
         info!("activate 0x{:08X} {}: destroyed or prevented, it cannot be activated", target.form_id, target.name);
         if recipe_queued {
@@ -1297,9 +1308,10 @@ pub(crate) fn activate(
     mut travel: MessageWriter<TravelRequest>,
     mut open: MessageWriter<OpenContainer>,
     mut changed: MessageWriter<RefChanged>,
-    (mut sit, mut sounds, mut terminals, mut lockpicks): (
+    (mut sit, mut sounds, world_sounds, mut terminals, mut lockpicks): (
         MessageWriter<crate::furniture::UseFurniture>,
         MessageWriter<crate::world_sounds::Activated>,
+        Option<Res<crate::world_sounds::WorldSounds>>,
         MessageWriter<crate::terminal::OpenTerminal>,
         MessageWriter<crate::lockpick::OpenLockpick>,
     ),
@@ -1759,6 +1771,11 @@ pub(crate) fn activate(
         }
     };
     info!("activate 0x{:08X} {} ({}): {:?}", t.form_id, t.name, t.action.label(), a);
+    // "Nothing happens" only when nothing did: no drink, nothing set off, no sequence of its
+    // own and no sound (`outcome::did_something`, #10266).
+    let did_something = t.action == Action::Drink
+        || world_sounds.as_deref().is_some_and(|ws| ws.activation_sounds(&sim, t.form_id))
+        || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| outcome::did_something(&rt.game, &sim.world, &a, FormId(t.form_id)));
     // Quick Use: a weapon taken goes in hand, an aid item is used, apparel but armour goes
     // on, as its hotkey would (`crate::hotkeys::use_slot`) [design: docs/design/tweaks.md].
     if let (true, Outcome::PickedUp { item, .. }) = (quick, &a.outcome) {
@@ -1807,8 +1824,8 @@ pub(crate) fn activate(
     }
     let name_of = |id: FormId| sim.name(id).map_or_else(|| id.to_string(), std::borrow::Cow::into_owned);
     let mut effects = outcome::effects(&a, t.form_id, &t.name, play.index, name_of);
-    if t.action == Action::Drink {
-        outcome::drank(&mut effects);
+    if did_something {
+        outcome::not_nothing(&mut effects);
     }
     // Deferred through a seamless door: the crossing moves the player, so no travel and
     // no loading screen, and the pose stays as it was until then.

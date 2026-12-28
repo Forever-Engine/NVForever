@@ -27,7 +27,7 @@
 
 use super::{base_of, none, yes, Args, Ctx};
 use crate::game::Game;
-use fnv_script::vm::Value;
+use fnv_script::vm::{ArgValue, Value, XVal};
 use fnv_sim::forms::SPECIAL;
 use fnv_sim::FormId;
 
@@ -979,6 +979,62 @@ pub fn add_to_faction(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String
     none()
 }
 
+pub(crate) fn handles_source(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ModFactionRank")
+}
+
+/// Vanilla source calls without a function catalogue opcode reach Exec::ext_call.
+pub(crate) fn call_source(
+    g: &mut Game,
+    ctx: &Ctx,
+    receiver: Option<Value>,
+    name: &str,
+    values: &[XVal],
+) -> Option<Result<XVal, String>> {
+    if !handles_source(name) {
+        return None;
+    }
+    Some((|| {
+        let r = match receiver {
+            Some(value) => value.as_form().map(FormId).ok_or("invalid calling reference")?,
+            None => ctx.self_ref.ok_or("ModFactionRank requires a calling reference")?,
+        };
+        let [XVal::Ref(faction), XVal::Num(delta)] = values else {
+            return Err("ModFactionRank expects a faction and a numeric delta".into());
+        };
+        if g.data.sig(g.unclone(FormId(*faction))) != Some(*b"FACT") || !delta.is_finite() {
+            return Err("ModFactionRank expects a faction and a finite delta".into());
+        }
+        let call_ctx = Ctx { on: Some(r), ..ctx.clone() };
+        let args = [ArgValue::Value(Value::Ref(*faction)), ArgValue::Value(Value::Num(*delta))];
+        mod_faction_rank(g, &call_ctx, &Args(&args))?;
+        Ok(XVal::Num(0.0))
+    })())
+}
+
+/// Apply the signed delta to the effective rank, including -1 for a nonmember.
+/// See docs/spec-notes/factions.md for the FNV observation and storage bounds.
+fn mod_faction_rank(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    let r = ctx.subject()?;
+    let f = a.form(0)?;
+    let delta = a.int(1)?;
+    let base = base_of(g, r).ok_or("unknown calling reference")?;
+    if !is_actor_base(g, base) {
+        return none();
+    }
+    let old = faction_rank(g, r, f);
+    let updated = old.saturating_add(delta);
+    if old < 0 && updated < 0 {
+        return none();
+    }
+    let rank = updated.clamp(0, i32::from(i8::MAX));
+    if rank != old {
+        g.extra.entry(r).or_default().factions.insert(f, rank as i8);
+        forget_factions(g, r);
+    }
+    none()
+}
+
 /// `SetFactionRank`: sets the calling actor's rank in the faction on both the reference
 /// (when called on a reference) and its base factions source (`FormChanges::base_faction_ranks`),
 /// so later actors spawned from that base inherit the rank across saves [documented:
@@ -1192,13 +1248,17 @@ pub fn get_unconscious(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Stri
 /// `SetUnconscious flag`. On a dead actor it brings it back first, with no get-up
 /// animation [documented: GECK wiki SetUnconscious notes, "Using this on dead actors will
 /// cause them to be resurrected, but will not cause them to play a "get up" animation"];
-/// that it then lies unconscious under a flag of 1 is [hypothesis]. Unconscious, it
-/// detects no one from this call on (`Game::forget_detected_by`). Set by the actor's own
-/// OnLoad block it is noted as such (`RefExtra::unconscious_on_load`, #9541); a later 1
-/// from elsewhere keeps the note, a 0 from anywhere ends it.
+/// a flag of 1 leaves it back and unconscious [observed: capture
+/// w6d7_40_set_unconscious_dead_and_get_life_state_all]. A flag of 0 leaves the dead dead:
+/// it changes nothing on them [observed: capture p123a_set_unconscious_0_on_the_dead_10223;
+/// #10223: Tale of Two Wastelands' lab Protectrons run it in every frame of a fight,
+/// observed: SCPT 0A00B855]. Unconscious, an actor detects no one from this call on
+/// (`Game::forget_detected_by`). Set by the actor's own OnLoad block it is noted as such
+/// (`RefExtra::unconscious_on_load`, #9541); a later 1 from elsewhere keeps the note, a 0
+/// from anywhere ends it.
 pub fn set_unconscious(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
-    if g.is_dead(r) {
+    if a.num_or(0, 1.0) != 0.0 && g.is_dead(r) {
         g.resurrect(r, false);
     }
     let done = set_unconscious_flag(g, ctx, a)?;
