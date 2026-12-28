@@ -145,12 +145,20 @@ below 30).
   record (script animation groups, emotes, the slot machine's and the arm wrestler's, a
   co-op player's Pip-Boy) keep their timing.
 
-  **Not measured, left as it was**: two idles that change how a fight plays, whose clip runs
-  from the first moment and whose `Blend:N` gives the fade in only. An NPC's stimpak: it heals
-  at a share of its clip. And the player's getting up after a knockdown (`GetUpFaceUp`,
-  `GetUpFaceDown`), which starts from the ragdoll's pose. [design] During the rise this
-  clip has no fade-in over the standing pose (unconscious.md §5.4). An NPC gets up on
-  a clip of its movement set, no idle here. Observer check
+  An NPC's stimpak idle lasts by the same rule and heals when it ends (#10288): 5.41 to
+  5.42 s from its start, four trials, the 5.0 s stempak clip with 0.2 s for each fade
+  [observed: p117c_npc_stimpak_10179; that it was that clip is read from its length].
+  Health and the number of stimpaks stay as they were until then and change at once, in the
+  sample in which the idle ends; the next attack begins 0.25 to 0.45 s later. An attack
+  already under way runs on for up to 1 s into the idle, and no new one begins before its
+  end. The original's NPC stops walking for it; ours keeps its legs (combat-ai.md §21)
+  [design: the owner's choice].
+
+  **Left as it was**: the player's getting up after a knockdown (`GetUpFaceUp`,
+  `GetUpFaceDown`), which starts from the ragdoll's pose: its clip runs from the first moment,
+  with no time for the fades around it, so it is about 0.2 s shorter than the original's.
+  [design] During the rise this clip has no fade-in over the standing pose (unconscious.md
+  §5.4). An NPC gets up on a clip of its movement set, no idle here. Observer check
   `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
 - **End**: `IsIdlePlaying` holds to the end of the fade-out [observed: as above], unless the
   idle is stopped. One stopped before its clip's end fades out over its `BlendOut:N`, or
@@ -1406,6 +1414,40 @@ own clock when Inspect is interrupted during the blend.
 
 [hypothesis] Original-game Inspect cancellation timing and blending remain
 unprobed and may differ for these three interruptions.
+
+## The held weapon under a script's first-person idle (#9284)
+
+- **The report** [observed: player report R-V7RL463Y, 0.10.1, a TTW install with B42 Loot,
+  Interact and Inject]: a frag mine held in first person shows through the hands while
+  those mods' idles play on the first-person rig.
+- **What the sources say.** A visibility track (`NiVisController`) shows and hides its node
+  and everything under it [documented: nif.xml; nif.md "Visibility controllers"], and the
+  held weapon hangs under the skeleton's `Weapon` node. No text key and no function page in
+  our notes says that an idle, or `ForcePlayIdle`, puts the weapon away or hides it.
+- **As built** (`player_body.rs` `show_weapon_parts`, both rigs): a playing clip whose
+  visibility track switches the `Weapon` node off hides the weapon's model while it does;
+  before #9284 such a track was read and dropped, and only the model's `##` nodes were
+  asked for (animation.md §9.7). With no playing clip speaking for the node the weapon is
+  shown [design: so an idle that ends hidden does not take the weapon away for good]. The
+  shapes on a bone of their own are not under the node and stay. The three mods' clips have
+  no such track (next point); whether a clip of the game's own has was not measured.
+- **What the three mods' clips do with the `Weapon` node** [observed: `fnvtool nif decode`
+  of their 320 first-person clips, add-on packs included, 2026-12-28]: about 120 scale it to
+  nothing (B42 Inject's stimpak among them), 13 only move it away, 136 keep it near the hand
+  at normal size (B42 Loot's basic clip) and 51 have no track for it (most of B42 Interact's
+  own). None switches it off; the only visibility tracks, on two plasma pistol clips, are on
+  a `##` node.
+- **Scaled to nothing** (`NO_WEAPON_SCALE`, under a hundredth of its size [design]) the
+  weapon counts as gone: its model is hidden, so its particles and shadow go too, and it has
+  no muzzle, casing or line of sights, so a shot then leaves from the eye as with no muzzle
+  known [design]. In first person the weapon of the third-person body, which casts the
+  player's shadow there, is hidden with the arms' [design].
+- **Not settled**: whether the original draws the weapon under a clip that keeps it in the
+  hand or says nothing of it (Loot's, Interact's). It stays drawn here, as before (observer check 9284-held-weapon-under-a-script-idle).
+- **Log**: `idle: <idle> says of the held weapon: …` when a script's idle starts on the
+  first-person rig (whether its clip moves the `Weapon` node, how small it scales it, which
+  nodes it switches off), and `player First rig: a clip hides the weapon in the hand` /
+  `… no longer hides …` when that changes.
 
 ## A first-person idle while sneaking (#8917)
 

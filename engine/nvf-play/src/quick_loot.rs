@@ -833,10 +833,10 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
     }
 }
 
-/// A take from a container or a body is the player's activation of it, without the menu:
-/// the extender's OnActivate and ShowOff:OnPreActivate run as for E's full menu, so a mod that
-/// plays a loot animation on them (B42 Loot) hears each take [design, #9036;
-/// `fnv_game::Game::quick_loot_activation`]. `false`: a pre-activation handler vetoed it.
+/// A take from a container or a body notifies the extender's `OnActivate` handlers without
+/// firing `ShowOff:OnPreActivate` [design, #9036; `fnv_game::Game::quick_loot_activation`]:
+/// T still uses the cancellable opening path. Mod hook choices remain a hypothesis.
+/// `false`: activation on the target is refused.
 /// A pocket's take sends none, as E's pickpocket menu sends none (`activate::activate` opens
 /// it before any script runs).
 ///
@@ -1455,12 +1455,12 @@ mod tests {
 
     fn rows() -> Vec<RowSpec> {
         vec![
-            row("10mm Pistol", 1, false),
-            row("10mm Round", 240, false),
-            row("Stimpak", 2, true),
-            row("Purified Water", 3, false),
-            row("Sunset Sarsaparilla Star Bottle Cap", 1057, false),
-            row("Scrap Metal", 1, false),
+            row("Test Pistol", 1, false),
+            row("Test Round", 240, false),
+            row("Bandage", 2, true),
+            row("Lukewarm Water", 3, false),
+            row("Meadow Raspberryade Star Bottle Lid", 1057, false),
+            row("Broken Tile", 1, false),
         ]
     }
 
@@ -1673,10 +1673,8 @@ End");
         assert_eq!(plain, Some(Kind::Container));
     }
 
-    /// #9036: a take through the list is the player's activation of the container, so a
-    /// loot-animation mod's handlers (B42 Loot) hear it: the extender's OnActivate with the
-    /// container and the player, then ShowOff:OnPreActivate, whose veto stops the take. A
-    /// pocket's take sends neither, as E's pickpocket menu does not.
+    /// Ordinary list takes send OnActivate even with a veto handler installed.
+    /// A pocket take sends neither event.
     #[test]
     fn a_take_sends_the_players_activation_events() {
         use crate::script::ScriptState;
@@ -1694,18 +1692,18 @@ End");
         let XVal::Ref(trunk) = query(rt, &mut sim, "let r := player.PlaceAtMe QuickLootLootTrunk\nSetFunctionValue r") else { panic!("trunk") };
         let XVal::Ref(mark) = query(rt, &mut sim, "let r := player.PlaceAtMe QuickLootMark\nSetFunctionValue r") else { panic!("mark") };
         // The handlers a loot-animation mod would register (its idle stood in by a record).
-        query(rt, &mut sim, "SetEventHandler \"OnActivate\" (Begin Function {ref object, ref actor}\nSetModLocalData \"loot.object\" object\nSetModLocalData \"loot.actor\" actor\nSetModLocalData \"loot.heard\" ((GetModLocalData \"loot.heard\") + 1)\nEnd)\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetModLocalData \"loot.pre\" ThisAlt\nif ThisAlt == (GetModLocalData \"loot.veto\")\nSetFunctionValue 0\nendif\nEnd)");
+        query(rt, &mut sim, "SetEventHandler \"OnActivate\" (Begin Function {ref object, ref actor}\nSetModLocalData \"loot.object\" object\nSetModLocalData \"loot.actor\" actor\nSetModLocalData \"loot.heard\" ((GetModLocalData \"loot.heard\") + 1)\nEnd)\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetModLocalData \"loot.pre\" 1\nSetFunctionValue 0\nEnd)");
         let read = |rt: &mut crate::script::Runtime, sim: &mut SimState, key: &str| query(rt, sim, &format!("SetFunctionValue (GetModLocalData \"{key}\")"));
         assert!(take_allowed(Kind::Container, trunk, false, &mut sim, Some(&mut *rt)));
         assert_eq!(read(rt, &mut sim, "loot.object"), XVal::Ref(trunk));
         assert_eq!(read(rt, &mut sim, "loot.actor"), XVal::Ref(FormId::PLAYER_REF.0));
-        assert_eq!(read(rt, &mut sim, "loot.pre"), XVal::Ref(trunk));
+        assert_ne!(read(rt, &mut sim, "loot.pre"), XVal::Num(1.0));
         // A pocket's take sends nothing.
         assert!(take_allowed(Kind::Pocket, mark, false, &mut sim, Some(&mut *rt)));
         assert_eq!(read(rt, &mut sim, "loot.heard"), XVal::Num(1.0));
-        // A veto stops the take; the activation was still heard.
-        query(rt, &mut sim, "SetModLocalData \"loot.veto\" (GetModLocalData \"loot.pre\")");
-        assert!(!take_allowed(Kind::Body, trunk, false, &mut sim, Some(&mut *rt)));
+        // The unconditional veto must not run on a body either.
+        assert!(take_allowed(Kind::Body, trunk, false, &mut sim, Some(&mut *rt)));
+        assert_ne!(read(rt, &mut sim, "loot.pre"), XVal::Num(1.0));
         assert_eq!(read(rt, &mut sim, "loot.heard"), XVal::Num(2.0));
     }
 
@@ -1875,7 +1873,7 @@ End");
                 let l = layout(&spec(c, rows()), &fonts, room());
                 assert_eq!(overlaps(&l, &fonts), Vec::<String>::new(), "{font}, {c:?}");
                 assert!(l.lines.iter().all(|r| (r.height() - LINE).abs() < 0.01), "{font}: every line {LINE} high");
-                let (title, place, row) = (find(&l, "Footlocker"), find(&l, "3/8"), find(&l, "10mm Pistol"));
+                let (title, place, row) = (find(&l, "Footlocker"), find(&l, "3/8"), find(&l, "Test Pistol"));
                 assert_eq!((title.which, place.which, row.which), (Which::Head, Which::Head, Which::Small), "{font}");
                 // Measured in the face it is drawn in (the bold's advances).
                 assert!((title.width - ink_width(&fonts.head, "Footlocker")).abs() < 0.01, "{font}");
@@ -1966,19 +1964,19 @@ End");
     fn a_long_container_name_widens_the_box() {
         for (font, fonts) in both_fonts() {
             let mut long = spec(Columns::default(), vec![row("Pen", 1, true)]);
-            long.title = "Vault 21 Overseer's Footlocker".into();
+            long.title = "Block 21 Overseer's Footlocker".into();
             let l = layout(&long, &fonts, room());
-            find(&l, "Vault 21 Overseer's Footlocker");
+            find(&l, "Block 21 Overseer's Footlocker");
             assert!(overlaps(&l, &fonts).is_empty(), "{font}: {:?}", overlaps(&l, &fonts));
         }
     }
 
-    /// #6229: a long container name ("Sunset Sarsaparilla Crate") and the weight column's
+    /// #6229: a long container name ("Meadow Raspberryade Crate") and the weight column's
     /// head stand on rows of their own, the rule between them, full or empty, in either font
     /// and with any columns; a name too long for the room gives way before the place.
     #[test]
     fn a_long_container_name_stays_clear_of_the_weight_head() {
-        let names = ["Sunset Sarsaparilla Crate", "Sunset Sarsaparilla Crate of the Mojave Wasteland's Longest Names"];
+        let names = ["Meadow Raspberryade Crate", "Meadow Raspberryade Crate of the Mojave Wasteland's Longest Names"];
         for (font, fonts) in both_fonts() {
             for name in names {
                 for bits in 0..16u8 {
@@ -2010,7 +2008,7 @@ End");
     fn the_item_head_stands_over_the_names() {
         for (font, fonts) in both_fonts() {
             let l = layout(&spec(ALL, rows()), &fonts, room());
-            let (head, name, wg) = (find(&l, ITEM), find(&l, "10mm Pistol"), find(&l, WG));
+            let (head, name, wg) = (find(&l, ITEM), find(&l, "Test Pistol"), find(&l, WG));
             assert!((head.x - name.x).abs() < 0.01, "{font}: the head where the names start");
             assert_eq!((head.base, head.which), (wg.base, Which::Head), "{font}: on the heads' line, in their face");
             assert_eq!((head.ink, wg.ink), (Ink::Head, Ink::Head), "{font}: the heads faint");
@@ -2032,12 +2030,12 @@ End");
             assert!(cut.text.ends_with("... (6)"), "{font}: {:?}", cut.text);
             assert_eq!(overlaps(&l, &fonts), Vec::<String>::new(), "{font}");
             let mut r = rows();
-            r[0].name = "Sunset Sarsaparilla".into();
+            r[0].name = "Meadow Raspberryade".into();
             r[0].count = 6;
             for px in [0.0, 960.0 / 1080.0, 960.0 / 1440.0, 960.0 / (2160.0 * 0.7), 960.0 / (1600.0 * 0.9), 960.0 / (1080.0 * 0.5)] {
                 let l = layout_on(&spec(ALL, r.clone()), &fonts, room(), px);
                 // Found whole: neither the name nor its count cut.
-                find(&l, "Sunset Sarsaparilla (6)");
+                find(&l, "Meadow Raspberryade (6)");
             }
         }
     }
@@ -2054,7 +2052,7 @@ End");
             assert!(l.pieces.iter().any(|p| p.text.contains("...")), "{font}: cut with the mark");
             assert_eq!(overlaps(&l, &fonts), Vec::<String>::new(), "{font}");
             let fits = layout(&spec(Columns::default(), rows()), &fonts, room());
-            for name in ["10mm Pistol", "Purified Water", "Scrap Metal"] {
+            for name in ["Test Pistol", "Lukewarm Water", "Broken Tile"] {
                 find(&fits, name);
             }
         }
@@ -2068,9 +2066,9 @@ End");
             assert_eq!(counts.len(), 4, "{font}: the four stacks' counts");
             let ends: Vec<f32> = counts.iter().map(|p| p.x + p.width).collect();
             assert!(ends.iter().all(|e| (e - ends[0]).abs() < 0.01), "{font}: the counts right-aligned: {ends:?}");
-            find(&l, "Stimpak");
+            find(&l, "Bandage");
             let with = layout(&spec(ALL, rows()), &fonts, room());
-            find(&with, "Stimpak (2)");
+            find(&with, "Bandage (2)");
             assert!(!with.pieces.iter().any(|p| p.text == "(2)"), "{font}: no count column");
             for h in [WG, VAL, PER_WG] {
                 let head = find(&with, h);

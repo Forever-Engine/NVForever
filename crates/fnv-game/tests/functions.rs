@@ -1194,12 +1194,8 @@ fn cap_damage_continues_after_each_saved_threshold_including_old_rounding() {
             }
             let damage = g.extra[&acti].damage;
             g = destruction_roundtrip(&f, &g);
-            // The save's JSON may read a float back one unit in the last place off
-            // (serde_json without its float_roundtrip feature), as a real save does: the
-            // stage must hold through that, so compare loosely and go on from what loaded.
-            let loaded = g.extra[&acti].damage;
-            assert!((loaded.unwrap() - damage.unwrap()).abs() <= 1e-12, "{loaded:?} vs {damage:?}");
-            let damage = loaded;
+            // Exactly: the save's JSON reads every float back as it was written (#9815).
+            assert_eq!(g.extra[&acti].damage, damage);
             assert_eq!(call(&mut g, 0x11D7, Some(ACTI_REF), &[]), stage as f64 + 1.0);
             if stage == 2 {
                 assert!(g.extra[&acti].destroyed);
@@ -1856,10 +1852,10 @@ fn set_actor_alpha_is_kept_below_one() {
 fn securitron_expression_swaps_the_screen() {
     let f = fixture();
     let mut g = game(&f);
-    call(&mut g, 0x1248, None, &[r(ADULT_REF), s("Victor"), s("Alert")]);
+    call(&mut g, 0x1248, None, &[r(ADULT_REF), s("Marlo"), s("Alert")]);
     assert_eq!(
         g.texture_swaps.by_ref[&FormId(ADULT_REF)],
-        vec![("screen01:0".to_string(), r"textures\creatures\securitron\victor_alert.dds".to_string())]
+        vec![("screen01:0".to_string(), r"textures\creatures\securitron\marlo_alert.dds".to_string())]
     );
 }
 
@@ -2627,7 +2623,7 @@ fn move_to_marker_with_fade_waits_for_the_fade() {
 fn securitron_expression_survives_a_load() {
     let f = fixture();
     let mut g = game(&f);
-    call(&mut g, 0x1248, None, &[r(ADULT_REF), s("Victor"), s("Alert")]);
+    call(&mut g, 0x1248, None, &[r(ADULT_REF), s("Marlo"), s("Alert")]);
     let snap = g.snapshot();
     let json = serde_json::to_string(&snap).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
@@ -2635,7 +2631,7 @@ fn securitron_expression_survives_a_load() {
     let h = fnv_extender::restore(&f.data, world, GameConfig::default(), &back).unwrap();
     assert_eq!(
         h.texture_swaps.by_ref[&FormId(ADULT_REF)],
-        vec![("screen01:0".to_string(), r"textures\creatures\securitron\victor_alert.dds".to_string())]
+        vec![("screen01:0".to_string(), r"textures\creatures\securitron\marlo_alert.dds".to_string())]
     );
     assert!(h.texture_swaps.generation > 0, "the engine sees the restored swap");
     // An old save without the field still loads.
