@@ -60,6 +60,21 @@ reputation change icons, the HUD visibility flags under DisablePlayerControls, t
 button lights, the queued cinematic and objective texts, and the requests (exit to the main
 menu, credits, the VATS camera, the camera shake, the HUD shudder).
 
+## Camera shake and HUD shudder in the original [observed 2026-12-28]
+
+First person, outdoors, 1280 x 720, 20 pictures a second for 2 s and the position values of
+`HUDMainMenu` [observed: p147_hud_shudder_with_control_10321]:
+- **`SetCameraShake 2 3`** shakes the view and the whole HUD. The HUD jumps to another place
+  all the time, in any direction, always 20.0 of its own units (about 15 pixels) from its rest
+  position, and `HUDMainMenu`'s `x` and `y` carry the offset. The distance does not fall in
+  the 2 s watched. How it depends on the multiplier was not checked (#10355).
+- **`SetCameraShakeNoHUDShudder 2 3`** shakes the view; the HUD stays still, as its page says.
+- **`TriggerHUDShudder`** (the game's own function) moved nothing: with no values, `2 2`, 20
+  for each of the four values in turn with 1 for the others, and 100 four times, each from a
+  script and from the console; zeros and negative values from the console only [observed: also
+  p145_hud_shudder_values_10321]. Not tried: third person, power armor, indoors, and after
+  SetHUDShudderPower.
+
 ## Observed 2026-11-08
 
 The first run in the original (save nvfairport, JohnnyGuitar 5.28, xNVSE 6.4.9): 6 of the 8

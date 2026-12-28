@@ -9,9 +9,9 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use super::{VoiceChat, VoiceStatus};
-use crate::coop_mates::SocialMates;
-use crate::interface::amber;
-use crate::{space, PlayState, PlayerCamera};
+use nvf_play::coop_mates::SocialMates;
+use nvf_play::interface::amber;
+use nvf_play::{space, PlayState, PlayerCamera};
 
 /// The bars' width and gaps (interface pixels) and their heights at rest and at full
 /// [design].
@@ -49,7 +49,7 @@ fn spawn(commands: &mut Commands, who: Option<u8>) -> Entity {
     let root = commands
         .spawn((
             SpeakingIcon(who),
-            crate::safe_zone::SafeZoneIgnore,
+            nvf_play::safe_zone::SafeZoneIgnore,
             Node { position_type: PositionType::Absolute, width: Val::Px(3.0 * BAR_W + 2.0 * GAP), height: Val::Px(BAR_MAX), ..default() },
             GlobalZIndex(3),
         ))
@@ -73,7 +73,7 @@ fn draw(
     chat: Res<VoiceChat>,
     status: Res<VoiceStatus>,
     mates: Res<SocialMates>,
-    heads: Option<Res<crate::emotes::MateHeads>>,
+    heads: Option<Res<nvf_play::emotes::MateHeads>>,
     state: Res<State<PlayState>>,
     cameras: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -133,7 +133,7 @@ fn draw(
 }
 
 pub fn build(app: &mut App) {
-    app.add_systems(Update, draw.in_set(crate::PlaySet::Ui).after(super::hear));
+    app.add_systems(Update, draw.in_set(nvf_play::PlaySet::Ui).after(super::hear));
 }
 
 #[cfg(test)]

@@ -287,7 +287,7 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
 /// or left of it, a mod showing the messages itself): the hand-built area is hidden then
 /// too, its clock running [design: 1000 units, well past any place on the screen].
 fn moved_away(g: &fnv_game::Game) -> bool {
-    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| v < -1000.0 || v > 10000.0))
+    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| !(-1000.0..=10000.0).contains(&v)))
 }
 
 // The area's root; the marker lives with the tile HUD's, which hides it while the HUD is
