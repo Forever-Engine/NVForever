@@ -422,6 +422,43 @@ pub struct GameConfig {
     pub native_mcm: bool,
 }
 
+/// Parse `[PluginVersions]` key=value overrides from `NVForever.ini` text (`Plugin=57.54`
+/// or `Plugin=-1` to report absent). Strips a leading UTF-8 BOM and inline comments
+/// (`;`, `#`) before section-header and value parsing, ignoring malformed lines and
+/// non-finite numbers [design].
+pub fn parse_plugin_version_overrides(ini_text: &str) -> BTreeMap<String, f64> {
+    let mut out = BTreeMap::new();
+    let mut in_section = false;
+    let body = ini_text.strip_prefix('\u{FEFF}').unwrap_or(ini_text);
+    for raw in body.lines() {
+        let stripped = raw.split([';', '#']).next().unwrap_or("").trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        if stripped.starts_with('[') {
+            in_section = stripped
+                .strip_suffix(']')
+                .is_some_and(|inner| inner[1..].trim().eq_ignore_ascii_case("PluginVersions"));
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let Some((k, v)) = stripped.split_once('=') else { continue };
+        let k = k.trim();
+        let v = v.trim();
+        if k.is_empty() {
+            continue;
+        }
+        if let Ok(num) = v.parse::<f64>() {
+            if num.is_finite() {
+                out.insert(k.to_ascii_lowercase(), num);
+            }
+        }
+    }
+    out
+}
+
 fn yes() -> bool {
     true
 }
@@ -2658,6 +2695,10 @@ pub struct Game<'a> {
     /// Test aid: what scripts asked about plugins and read, each question once
     /// (`crate::plugin_questions`); `None`, the default: not kept.
     pub plugin_questions: Option<crate::plugin_questions::Questions>,
+    /// Optional per-plugin version overrides for `IsPluginInstalled` / `GetPluginVersion`
+    /// (loaded from `[PluginVersions]` in `NVForever.ini`). Non-negative values report
+    /// installed at that version; negative values (e.g. `-1`) report absent [design].
+    pub plugin_version_overrides: BTreeMap<String, f64>,
     /// SetNthEffectTraitNumeric's changes: (form, entry, trait) -> value, the session's.
     pub effect_overrides: std::collections::HashMap<(FormId, usize, usize), f64>,
     /// JIP switches kept for the session (ToggleTeammateKillable, SetWheelDisabled,
@@ -4888,6 +4929,36 @@ fn canonical_save_event_name(name: &str) -> String {
 }
 
 impl<'a> Game<'a> {
+    /// Whether Project Nevada's NVSE plugin file (`NVSE\Plugins\pn_nvse.dll`) is present
+    /// in Data (or written in this session's in-memory overlay). Returns `false` in
+    /// unmodded vanilla sessions so mods gating on `IsPluginInstalled "pn_nvse"` do not
+    /// see Project Nevada when it is absent [design].
+    pub fn pn_nvse_installed(&self) -> bool {
+        const PN_NVSE_PATH: &str = "NVSE\\Plugins\\pn_nvse.dll";
+        self.mod_files.has_written(PN_NVSE_PATH) || crate::mod_files::exists(PN_NVSE_PATH)
+    }
+
+    pub fn set_plugin_version_overrides(&mut self, overrides: BTreeMap<String, f64>) {
+        self.plugin_version_overrides = overrides;
+    }
+
+    pub(crate) fn plugin_version_override(&self, name: &str) -> Option<Option<f64>> {
+        if self.plugin_version_overrides.is_empty() {
+            return None;
+        }
+        let found = self
+            .plugin_version_overrides
+            .get(&name.to_ascii_lowercase())
+            .copied()
+            .or_else(|| {
+                self.plugin_version_overrides
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, &v)| v)
+            })?;
+        Some((found >= 0.0).then_some(found))
+    }
+
     pub(crate) fn dynamic_plugin_version(&self, name: &str) -> Option<f64> {
         // Report `"yUI"` at `140.0` (matching yUI v1.4d [observed: probe
         // `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
@@ -4897,6 +4968,14 @@ impl<'a> Game<'a> {
         // unmodded vanilla installs at absent (`0` / `-1`) [design].
         if name.eq_ignore_ascii_case("yUI") && self.yui_installed() {
             return Some(140.0);
+        }
+        // Report `"pn_nvse"` at `2.0` (matching Project Nevada 2.5 [observed: 2026-12-13
+        // `wave_pn_nvse_probes.json` and 2026-12-28 isolated staging probe,
+        // `GetPluginVersion "pn_nvse" == 2`; zero DLL or source consulted]) ONLY when
+        // `NVSE\Plugins\pn_nvse.dll` is present in Data, keeping vanilla and non-PN
+        // load orders at absent (`0` / `-1`) [design].
+        if name.eq_ignore_ascii_case("pn_nvse") && self.pn_nvse_installed() {
+            return Some(2.0);
         }
         None
     }
@@ -4985,6 +5064,7 @@ impl<'a> Game<'a> {
             player_magazine: None,
             console_out: Vec::new(),
             plugin_questions: None,
+            plugin_version_overrides: BTreeMap::new(),
             effect_overrides: std::collections::HashMap::new(),
             jip_flags: std::collections::HashSet::new(),
             box_callback: None,
@@ -13939,6 +14019,10 @@ impl Host for Exec<'_, '_> {
         if let Some(q) = self.game.plugin_questions.as_mut() {
             q.record(function, name, answer, unit, plugin);
         }
+    }
+
+    fn plugin_version_override(&self, name: &str) -> Option<Option<f64>> {
+        self.game.plugin_version_override(name)
     }
 
     fn dynamic_plugin_version(&self, name: &str) -> Option<f64> {

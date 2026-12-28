@@ -1993,17 +1993,21 @@ Fallout Behavior, Weapon Drawn, Continue During Combat).
 
 ## Added 2026-11-12 (the versions the built-in extender plugins report)
 
-119. **What do GetPluginVersion and IsDLLLoaded answer for the plugins NVForever builds
-    but never read a version of?** (P2; ext-version.md §5, §6.) NVForever now reports SUP,
-    JIP PP LN, AnhNVSE, NX, CacheUI and hNVSE as installed, the first four at a
-    placeholder version (9999) because no page names one and none was read [design]. With
-    each plugin installed, one runtime query per name: `GetPluginVersion "SUP NVSE Plugin"`,
-    `"JIP PP LN"`, `"AnhNVSE"`, `"Extensions for NVSE"`, `"CUI"`,
-    `"hNVSE"`; and for the plugins whose registered name no page gives (ITR, One111,
-    ppNVSE, vheyes-nvse), the name each prints in `nvse.log` and its version. In the same
-    run `IsDLLLoaded` with each plugin's file name without `.dll`, for
-    `fnv_extender::nvse_plugins::DLLS`, which still lists only the five plugins of the first
-    probe install.
+119. **[RESOLVED 2026-12-28] What do GetPluginVersion and IsDLLLoaded answer for the
+    built-in extender plugins?** (P2; ext-version.md §5, §6.) All built-in plugins and
+    uncaptured tail plugins were observed live in isolated FNV 1.4.0.525 + xNVSE 6.4.9
+    staging runs (catalog `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`,
+    zero DLL/PDB/source consulted): `SUP NVSE Plugin` (855), `AnhNVSE`
+    (131), `ClimateControl` (0), `MLF` (7), `ttw_nvse` (333), `Book Menu Restored` (1),
+    `pn_nvse` (2), `UI Organizer Plugin` (230), `Improved Console` (3), `hNVSE` (120),
+    `Engine Optimizations` (100), `HighResLocalMaps` (12), `JIP PP LN` (observed `57.54`;
+    reported at `57.55` `[design]` to satisfy `>= 57.54` dependents while avoiding
+    `> 57.30 && <= 57.54` incompatibility gates, overridable via `[PluginVersions]` in
+    `NVForever.ini`), `Extensions for NVSE` (20), `Plugins+` (17600), `CacheUI` (125;
+    observed `"CUI"` `-1`, legacy wiki alias `"CUI"` retained at `120` `[design]`),
+    `One One One One` (120), and `vheyes-nvse` (22), plus all bare `IsDLLLoaded` stems
+    (`1` bare, `0` with `.dll`). Zero `9999` (`PresentUnversioned`) placeholders remain
+    in `PLUGINS`.
 
 ## Added 2026-11-12 (created actors' editor location, issue #2278)
 
