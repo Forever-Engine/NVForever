@@ -287,7 +287,13 @@ on screen).
 
 - **Corner message**: an essential knockout shows "<Name> is unconscious." at the top
   left (`sNoTalkUnConscious` after the name; "is unconscious." without the masters). A
-  fatigue knockout shows nothing [owner request]. One log line per knockout and per
+  fatigue knockout shows nothing [owner request]. Nor is anything shown for an essential
+  actor who is not in the player's place (the same interior, or outside in the same
+  worldspace), the place a script or a door is moving the player to when that happens at
+  the same moment: a door's script that downs the actors of a place as the player leaves
+  it showed the line for each of them [design, #10302; what the original shows for a
+  script's Kill, and for an actor elsewhere, is observer check
+  10302-unconscious-line-for-a-scripts-kill]. One log line per knockout and per
   getting up: `knockout: <name> <id> knocked out (essential|fatigue)`,
   `knockout: <name> <id> gets up`.
 - **Falling**: exactly as if it were killed: the same ragdoll drop as a death

@@ -1256,7 +1256,7 @@ impl Runtime {
             rt.game.run_source(source, fnv_game::game::RunCtx { self_ref: Some(on), ..Default::default() }).expect("the script runs");
             rt.game.events.split_off(from)
         });
-        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game, here: None };
         script_events::effects(&events, &BTreeSet::new(), &ctx)
             .into_iter()
             .filter_map(|e| match e {
@@ -2386,6 +2386,8 @@ struct PlayCtx<'a> {
     quests: &'a std::collections::BTreeMap<FormId, fnv_game::quest::QuestState>,
     /// The game, for what scripts changed of a form (SetMessageFlags, SetMessageDisplayTime).
     game: &'a Game<'static>,
+    /// The player's place as this frame's scripts found it.
+    here: Option<crate::Location>,
 }
 
 impl PlayCtx<'_> {
@@ -2471,6 +2473,12 @@ impl EffectCtx for PlayCtx<'_> {
             outcome::not_nothing(&mut effects);
         }
         effects
+    }
+
+    fn with_player(&self, actor: FormId, going: Option<Destination>) -> bool {
+        let Some(here) = self.here else { return true };
+        let here = going.map_or(here, |d| d.from_here(here));
+        crate::activate::InPlace::new(here, self.sim).holds(actor.0)
     }
 
     fn is_furniture(&self, r: FormId) -> bool {
@@ -4162,7 +4170,7 @@ pub(crate) fn run_scripts(
     // `activate::drawn`), and MoveToMarkerWithFade's fades (`fade`).
     let culled = std::mem::take(&mut rt.game.script_looks.critical_changed);
     let move_fades = std::mem::take(&mut rt.game.script_looks.fades);
-    let ctx = PlayCtx { sim: &sim, data: rt.game.data, index: play.index, children: &rt.children, quests: &rt.game.quests, game: &rt.game };
+    let ctx = PlayCtx { sim: &sim, data: rt.game.data, index: play.index, children: &rt.children, quests: &rt.game.quests, game: &rt.game, here: Some(*location) };
     let mut effects = script_events::effects_with_corner_clear(&events, &skip, corner_clear_at.unwrap_or(0), &ctx);
     if corner_cleared {
         let dropped = corner.clear();
