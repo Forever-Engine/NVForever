@@ -186,26 +186,25 @@ mod loaded, played the mod's scope fade (a fade from black) on the page change
 
 ## 3c. Confirming on the World Map (#10087)
 
-[documented: `engine/nvf-play/src/pad.rs`, `IN_MENUS` and `menu_taken_buttons`,
-`pipboy/data.rs` and `script_input.rs`, `sync_pad_state`] A (South) sends Enter on
-the World Map. It can select a marker and confirm travel. The shared-button rule
-in §3b leaves A visible to button queries. Once the menu closes a held A can also
-read as Activate to a script whose Activate binding uses A.
+A (South) sends Enter on the World Map (`engine/nvf-play/src/pad.rs`, `IN_MENUS` and
+`menu_taken_buttons`; `pipboy/data.rs`). It can select a marker and confirm travel.
+§3b leaves A readable by the button functions there, and a mod may read it on purpose.
+Once the menu closes, a held A can also read as Activate to a script whose Activate
+binding uses A (`script_input.rs`, `sync_pad_state`). What the original shows a script
+in this case is not known.
 
-[design, #10087] Make an exception for an A press that starts on the World Map.
-Keep the menu's Enter. Hide that press from the script button mask and from the
-pad controls bound to it through the return to play, until release. A fresh press
-in play counts immediately. Track each pad in this game separately. Forget its
-press on release, disconnect or a new press, and clear the list when leaving
-controller mode. A second game keeps its own list. A non-map A held by another
-pad must still reach the shared button mask. The normal menu rule in §3b still
-blocks Activate there. Leave other tabs, other buttons and keyboard input alone.
+[design, #10087] While a menu is open §3b stands: scripts see the button and the menu's
+own list blocks Activate. A script can ask MenuMode before it acts on the button. When
+play resumes, hide an A press that started on the World Map from the script button mask
+and from the pad controls bound to it, until release. A fresh press in play counts
+immediately. Track each pad in this game separately. Forget its press on release,
+disconnect or a new press, and clear the list when leaving controller mode. A second
+game keeps its own list. Leave other tabs, other buttons and keyboard input alone.
 
-[documented: `engine/nvf-play/src/pad/device.rs`, `ActionPads::iter`, and
-`script_input.rs`, `sync_pad_state`] A game can see several filtered pads.
-The button mask reports one bit per button across those pads. [design, #10087]
-Only add A to the map's hidden buttons if every A now down belongs to the map.
-Keep filtering on the map itself, since a script can poll the button there.
+A game can see several filtered pads (`engine/nvf-play/src/pad/device.rs`,
+`ActionPads::iter`), and the button mask reports one bit per button across them.
+[design, #10087] Hide A only if every A now down started on the map, so an A held on
+another pad still reaches the scripts.
 
 ## 4. Session tests
 
