@@ -1,8 +1,8 @@
 //! [design] A terminal used on its own screen: the view eases up to the placed
 //! terminal's glass, which shows the live picture (`nvf_play::terminal::TerminalImage`),
 //! in place of the close-up monitor model. Off by default: the settings row Use real
-//! terminals (experimental) turns it on ([`nvf_play::terminal::WorldScreen`]), and while it
-//! is off nothing here runs ([`in_use`]).
+//! terminal screens (experimental) turns it on ([`nvf_play::terminal::WorldScreen`]), and
+//! while it is off nothing here runs ([`in_use`]).
 //!
 //! - The glass is a shape of the terminal's own model, known by name ([`SCREENS`]): the
 //!   desk terminal's `TerminalDesk01base:1`, the wall terminals' `T01Screen01:1` and

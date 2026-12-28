@@ -503,9 +503,9 @@ original plugin.
 
 ## 11. Terminals used on their own screens (#10281)
 
-The settings row Use real terminals (experimental), off by default [design]: the view
-moves up to the glass of the terminal the player uses, which shows the live picture of
-§7, in place of the monitor model. NVForever's own; the original always draws the monitor
+The settings row Use real terminal screens (experimental), off by default [design]: the
+view moves up to the glass of the terminal the player uses, which shows the live picture
+of §7, in place of the monitor model. NVForever's own; the original always draws the monitor
 (§7). Built in `engine/nvforever/src/terminal_view/world.rs`.
 
 What the models hold [observed: `fnvtool esm inventory` and `fnvtool esm decode` for

@@ -429,7 +429,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   Scale Explosion Shake sizes that shake).
 - Registered in `engine/nvf-play/src/shake.rs`
 
-### `real-terminals`: Use real terminals (experimental)
+### `real-terminals`: Use real terminal screens (experimental)
 
 - On the page: On: using a terminal moves the view up to its own screen in the world. Off: a
   close-up monitor is shown, as in the original.

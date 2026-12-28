@@ -258,7 +258,7 @@ pub const REAL_TERMINALS_KEY: &str = "real-terminals";
 /// `terminal_view/world.rs`) and not on the close-up monitor.
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct WorldScreen {
-    /// The setting: Use real terminals (experimental). Off by default.
+    /// The setting: Use real terminal screens (experimental). Off by default.
     pub enabled: bool,
     pub state: WorldScreenState,
 }
@@ -281,7 +281,7 @@ fn register_world_screen(app: &mut App) {
         crate::settings::Setting {
             key: REAL_TERMINALS_KEY,
             group: crate::pause::GROUP_MENUS,
-            label: "Use real terminals (experimental)",
+            label: "Use real terminal screens (experimental)",
             note: "On: using a terminal moves the view up to its own screen in the world. Off: a close-up monitor is shown, as in the original.",
             switches: "",
             get: |w| w.resource::<WorldScreen>().enabled,
