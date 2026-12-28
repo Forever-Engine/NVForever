@@ -2469,6 +2469,62 @@ fn an_actor_whose_traits_come_from_a_leveled_list_speaks_with_the_picked_entrys_
 }
 
 #[test]
+fn the_records_own_voice_says_a_line_bound_to_it_that_the_picked_voice_lacks() {
+    // Issue #10439: a Freeside gambler's greeting is recorded in his record's own voice
+    // only, while his Traits come from a list. #1051 stays: the picked voice first, no
+    // stand-in for a bark, nor for an actor showing the other sex.
+    const LIST: u32 = 0x9F0;
+    const OWN: FormId = FormId(0x9F1);
+    const PICKED: FormId = FormId(0x9F2);
+    struct Sounds {
+        picked_too: bool,
+    }
+    impl fnv_game::voice::VoiceLengths for Sounds {
+        fn response_seconds(&self, info: FormId, _response: usize, speaker_base: Option<FormId>) -> Option<f64> {
+            (self.picked_too && info == FormId(INFO_A) && speaker_base == Some(FormId(NPC_AUTO))).then_some(0.75)
+        }
+        fn response_seconds_in_voice(&self, info: FormId, _response: usize, voice_type: FormId) -> Option<f64> {
+            (info == FormId(INFO_A) && voice_type == OWN).then_some(0.5)
+        }
+    }
+    let run = |bound: bool, by_id: bool, other_sex: bool, picked_too: bool| {
+        let mut f = fixture();
+        f.data.leveled_actors.insert(FormId(LIST), fnv_game::data::LeveledActorDef { entries: vec![(1, FormId(NPC_AUTO))], counts: vec![1], ..Default::default() });
+        let npc = f.data.actors.get_mut(&FormId(NPC)).unwrap();
+        npc.template = Some(FormId(LIST));
+        npc.template_traits = true;
+        npc.voice = Some(OWN);
+        let female = npc.female;
+        let entry = f.data.actors.get_mut(&FormId(NPC_AUTO)).unwrap();
+        entry.voice = Some(PICKED);
+        entry.female = female != other_sex;
+        let line = f.data.infos.get_mut(&FormId(INFO_A)).unwrap();
+        line.conditions.clear();
+        line.speaker = (bound && !by_id).then_some(FormId(NPC));
+        if bound && by_id {
+            line.conditions.push(fnv_game::cond::Condition {
+                cmp: fnv_game::cond::Cmp::Eq,
+                or: false,
+                run_on: fnv_game::cond::RunOn::Subject,
+                function: 0x48,
+                params: vec![fnv_script::vm::ArgValue::Value(fnv_script::vm::Value::Ref(NPC))],
+                rhs: fnv_game::cond::Operand::Value(1.0),
+            });
+        }
+        let mut g = game(&f);
+        g.new_game();
+        g.voice = Some(std::sync::Arc::new(Sounds { picked_too }));
+        g.response_seconds(FormId(NPC_REF), FormId(INFO_A), 0)
+    };
+    let silent = 1.7875;
+    assert_eq!(run(true, false, false, false), 0.5, "bound by ANAM");
+    assert_eq!(run(true, true, false, false), 0.5, "bound by GetIsID");
+    assert_eq!(run(true, false, false, true), 0.75, "the picked voice has a file: it wins");
+    assert_eq!(run(false, false, false, false), silent, "a line anyone can say");
+    assert_eq!(run(true, false, true, false), silent, "the actor shows the other sex");
+}
+
+#[test]
 fn a_templated_actors_combat_style_follows_the_traits_flag() {
     // Issue #2138: the combat style (ZNAM) is on the Traits tab [documented: GECK wiki
     // Traits Tab - NPC, Traits Tab - Creatures], so a templated actor takes it from its
