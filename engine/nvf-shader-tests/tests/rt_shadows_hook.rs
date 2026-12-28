@@ -317,18 +317,20 @@ fn faithful_keeps_its_composed_text() {
     // are made linear by the power 2.2 (`emissive_rule.z` 2),
     // and for #10052, whose only change to the composed text is `nif_material.wesl`'s `stacked_blend`, a particle
     // system's blended squares (`emissive_rule.z` below 0) kept from the single sheet's factor, and that factor in a view
-    // without the copy of the frame),
+    // without the copy of the frame, and again for its second part: the squared alpha of a blended system that tests
+    // alpha (`emissive_rule.y` below 0)),
     // and for #5883, whose first-person arms shade light adds the `NvfArmsShade` skip to
     // `pbr_functions.wesl` and its flag (bit 7) to `mesh_view_types.wesl` and `light.rs`, with
     // the four sets of definitions
     // below,
     // and for #10359, whose only change to the composed text is `nif_material.wesl`'s `glow_map_light`: a lit
-    // shape under an emittance source glows by its glow map alone (`emissive_rule.y` above 0). Sorting removes cache traversal order. Every mismatch is said at once, with the
+    // shape under an emittance source glows by its glow map alone (`emissive_rule.y` above 0).
+    // Sorting removes cache traversal order. Every mismatch is said at once, with the
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0xd49d_054b_91bf_6e55u64), (true, false, 0x6083_f1bb_d373_1ba7),
-        (false, true, 0xed97_af13_2a53_9b0b), (true, true, 0xc159_bc63_4a30_1015),
+        (false, false, 0x1ad5_6b12_ff23_a186u64), (true, false, 0x5828_7896_1ebd_39b0),
+        (false, true, 0x1beb_1775_6716_7ca0), (true, true, 0x6e5c_d1ed_3d84_6892),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }

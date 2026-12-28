@@ -337,3 +337,63 @@ fn a_sergeant_an_earlier_build_took_away_comes_back_once() {
     // Made once.
     assert!(save_repairs::after_restore(&mut g).is_empty());
 }
+
+const FLY_QUEST: FormId = FormId(0xB01);
+const CHRIS_BASE: FormId = FormId(0xB02);
+const CHRIS: FormId = FormId(0xB03);
+const LAB: FormId = FormId(0xB04);
+const CHRIS_PACKAGE: FormId = FormId(0xB05);
+const INTERCOM: FormId = FormId(0xB06);
+
+/// The records the repair names, by the Editor IDs FalloutNV.esm gives them.
+fn haversam_fixture() -> Fixture {
+    let player = record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))]);
+    let chris = record(b"NPC_", 0, CHRIS_BASE.0, &[sub(b"EDID", z("Chris"))]);
+    let quest = record(b"QUST", 0, FLY_QUEST.0, &[sub(b"EDID", z("VMS01")), sub(b"DATA", [vec![0, 50, 0, 0], 0f32.to_le_bytes().to_vec()].concat())]);
+    let package = record(b"PACK", 0, CHRIS_PACKAGE.0, &[sub(b"EDID", z("REPCONIntercomDialogPackage"))]);
+    let placed = record(b"ACHR", 0, CHRIS.0, &[sub(b"EDID", z("ChrisHaversamREF")), sub(b"NAME", CHRIS_BASE.0.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
+    let cell = record(b"CELL", 0, LAB.0, &[sub(b"EDID", z("Lab"))]);
+    let children = group(LAB.0.to_le_bytes(), 6, &group(LAB.0.to_le_bytes(), 9, &placed));
+    let bytes = [
+        tes4(),
+        top(b"NPC_", &[player, chris].concat()),
+        top(b"QUST", &quest),
+        top(b"PACK", &package),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
+    ]
+    .concat();
+    let plugins = vec![Plugin::parse(&bytes, "SaveRepairsHaversam.esm".into()).unwrap()];
+    let order = LoadOrder::new(&plugins).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(root.join("fnv")).unwrap();
+    let path = root.join("script/functions.json");
+    let catalogue = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let forms = FormStore::build(&order, &schema);
+    let refs = RefTable::build(&order, &schema);
+    let data = GameData::build(&order, &schema, FunctionTable::load(&path).unwrap(), &catalogue, &refs);
+    Fixture { data, forms, refs }
+}
+
+/// #10301: an earlier build took his Dialogue package for done after a talk through an
+/// intercom.
+#[test]
+fn a_package_an_intercom_used_up_may_be_chosen_again() {
+    let f = haversam_fixture();
+    let mut g = game(&f);
+    let mark = |g: &Game<'_>| g.extra.get(&CHRIS).and_then(|e| e.talked_package);
+    let used_up = |g: &mut Game<'_>| g.extra.entry(CHRIS).or_default().talked_package = Some(CHRIS_PACKAGE);
+    assert!(g.start_quest(FLY_QUEST));
+    // Talked to in person, no intercom given to him: the mark is right.
+    used_up(&mut g);
+    save_repairs::after_restore(&mut g);
+    assert_eq!(mark(&g), Some(CHRIS_PACKAGE));
+    // Through an intercom.
+    g.extra.entry(INTERCOM).or_default().talking_actor = Some(CHRIS);
+    assert!(save_repairs::after_restore(&mut g).is_empty(), "nothing to draw again");
+    assert_eq!(mark(&g), None);
+    // Past the greeting: left as it is.
+    used_up(&mut g);
+    g.quests.get_mut(&FLY_QUEST).unwrap().stages_done.insert(20);
+    save_repairs::after_restore(&mut g);
+    assert_eq!(mark(&g), Some(CHRIS_PACKAGE));
+}

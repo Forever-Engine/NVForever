@@ -1163,6 +1163,11 @@ pub(crate) fn projected_pieces(
 #[derive(Component)]
 struct TileRoot;
 
+/// Marks the [`TileRoot`] the HUD (HUDMainMenu) is drawn in, for a script's camera shake
+/// (`crate::shake`, #10355).
+#[derive(Component)]
+pub(crate) struct HudTiles;
+
 /// The compass strip of a [`Fit::Strip`] picture: its window baked into one image, or the
 /// doubled strip moved by the heading without its texels (`crate::compass_strip`),
 /// following the heading by [`scroll`].
@@ -1360,6 +1365,8 @@ impl HudCacheKey {
 #[derive(Default)]
 pub(crate) struct Drawn {
     root: Option<Entity>,
+    /// The root last marked [`HudTiles`] (the HUD's own `Drawn` only).
+    hud_marked: Option<Entity>,
     pieces: Vec<Piece>,
     /// Where the pieces were set out for: the camera, the area and the scale (the tiled
     /// pictures').
@@ -2469,6 +2476,12 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
     }
     // The HUD keeps the view's own frame: its places are written for the scaled view.
     paint(commands, drawn, pieces, Target::window(scale, TILES_Z), Brightness::File, heading, ui, kit, nodes, glyphs);
+    if drawn.root != drawn.hud_marked {
+        if let Some(root) = drawn.root {
+            commands.entity(root).try_insert(HudTiles);
+        }
+        drawn.hud_marked = drawn.root;
+    }
     if let Some(ui) = ui {
         let shape_key = (ui.instance_id(), ui.shape());
         for ((tile, _), slot) in &mut drawn.slots {

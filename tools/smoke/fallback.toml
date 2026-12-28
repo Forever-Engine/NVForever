@@ -75,6 +75,12 @@ paths = ["vendor/rapier3d/"]
 scenarios = ["nav-walks", "shoot-bottles", "ragdoll-floats", "physics-drawn-between-steps"]
 
 [[rule]]
+name = "vendored-wasmtime-fiber"
+why = "vendor/wasmtime-internal-fiber runs every call into a code mod (the [patch.crates-io] of both workspaces)."
+paths = ["vendor/wasmtime-internal-fiber/"]
+scenarios = ["codemod-hello", "codemod-hello-script"]
+
+[[rule]]
 name = "vendored-bevy"
 why = "engine/vendor holds patched copies of Bevy crates (engine/vendor/README.md), which every game run uses."
 paths = ["engine/vendor/"]
@@ -253,8 +259,16 @@ dir = "engine/nvf-assets"
 baseline = ["auto-fly", "pbr-authored-field", "placed-smoke-scroll"]
 
 [[crate]]
+dir = "engine/nvf-coop-voice"
+baseline = ["coop-voice-settings"]
+
+[[crate]]
 dir = "engine/nvf-coop"
 baseline = ["coop-online-local-duo-browse"]
+
+[[crate]]
+dir = "engine/nvf-cli"
+baseline = ["auto-fly", "codemod-hello"]
 
 [[crate]]
 dir = "engine/nvf-base"

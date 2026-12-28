@@ -2718,6 +2718,11 @@ origin and 1.0 for the last two); exclusive full screen on it becomes borderless
 window's own monitor [design]. Its refresh rate and video modes were none already. A valid
 handle answers as before. Drop it when winit handles these errors itself.
 
+## wasmtime-internal-fiber 51.0.2 (Apache-2.0 WITH LLVM-exception, Bytecode Alliance)
+
+Both workspaces use `vendor/wasmtime-internal-fiber` at the repository root so Windows
+fibers free the box holding each code mod call's closure. See its `README.nvforever.md`.
+
 ## rapier3d 0.36.1 (Apache-2.0, Dimforge)
 
 Vendored at the repository root (`vendor/rapier3d/`) and wired via `[patch.crates-io]`
@@ -2731,7 +2736,7 @@ rationale, and test notes are in `vendor/rapier3d/README.nvforever.md`.
 ## opus-rs 0.1.42+91f7e865 (BSD-3-Clause, restsend/opus-rs)
 
 Pure-Rust `#![forbid(unsafe_code)]` Opus audio codec used by co-op proximity voice chat
-(`engine/nvf-play/src/coop_voice/codec.rs`, #9995). Replaces `unsafe-libopus` 0.2.0
+(`engine/nvf-coop-voice/src/codec.rs`, #9995). Replaces `unsafe-libopus` 0.2.0
 (c2rust-transpiled libopus 1.3.1) so peer-supplied voice packets are decoded entirely in
 safe Rust without introducing a C toolchain or system library.
 
@@ -2739,7 +2744,7 @@ Vendored from `https://github.com/restsend/opus-rs` at commit
 `91f7e8651f6a758b8a2e892b8641b6b2f53a220c` (post-PR #119, which added
 `#![forbid(unsafe_code)]` and bit-for-bit parity fixes against libopus `f1afc4222a`;
 crates.io `0.1.42` predates PR #119 and `deny.toml` disallows git dependencies).
-`engine/Cargo.toml` excludes `vendor/opus-rs` and `engine/nvf-play/Cargo.toml` depends
+`engine/Cargo.toml` excludes `vendor/opus-rs` and `engine/nvf-coop-voice/Cargo.toml` depends
 on it by path (`opus-rs = { path = "../vendor/opus-rs" }`), matching the `wgpu-ffx`
 convention.
 
@@ -2750,5 +2755,5 @@ convention.
   `opusic-sys`) and `[[bench]]` (`benches/opus_bench.rs`), and the repository's non-library
   directories (`benches/`, `capi/`, `dnn-weights/`, `examples/`, `fixtures/`, `fuzz/`,
   `scripts/`, `tests/`) are omitted. Default features (`std`, `heap`) do not enable `dnn`.
-- Drop this vendor directory and switch `engine/nvf-play/Cargo.toml` to a crates.io
+- Drop this vendor directory and switch `engine/nvf-coop-voice/Cargo.toml` to a crates.io
   version once `restsend/opus-rs` publishes a post-`91f7e865` release (`0.1.43+`).
