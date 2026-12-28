@@ -384,8 +384,8 @@ pub(crate) fn produce_game(
 
 fn attached_arms_material(materials: &mut Assets<NifMaterial>, source: &Handle<NifMaterial>) -> Handle<NifMaterial> {
     let handle = crate::player_body::arms_material(materials, source);
-    if let Some(copy) = materials.get_mut(&handle) {
-        nvf_assets::nif_material::keep_display_glow(copy);
+    if let Some(mut copy) = materials.get_mut(&handle) {
+        nvf_assets::nif_material::keep_display_glow(&mut copy);
     }
     handle
 }

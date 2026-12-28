@@ -2818,9 +2818,9 @@ mod tests {
             .unwrap();
         values[7] = 0.25;
         let mut assets = world.resource_mut::<Assets<NifMaterial>>();
-        let m = assets.get_mut(&handle).unwrap();
+        let mut m = assets.get_mut(&handle).unwrap();
         let mut promoted = false;
-        set_material(m, &values, 7, &mut promoted);
+        set_material(&mut m, &values, 7, &mut promoted);
         assert_eq!(m.base.base_color.alpha(), 0.25);
         assert_eq!(m.base.emissive, emissive);
     }
