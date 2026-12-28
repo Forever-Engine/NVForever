@@ -45,7 +45,7 @@ const IMAD_WHITE: u32 = 0x881;
 const IMGS: u32 = 0x882;
 const WRLD: u32 = 0x900;
 const EXT_CELL: u32 = 0x910;
-/// A second worldspace and its cell, over a river from the first (#10423).
+/// A second worldspace and its cell (#10423).
 const WRLD_2: u32 = 0x901;
 const EXT_CELL_2: u32 = 0x911;
 const CELL: u32 = 0x200;
@@ -1044,12 +1044,16 @@ fn ownership_destruction_regions_challenges_and_calendar() {
     g.player_entered(Some(FormId(CELL)));
     g.player_entered(Some(FormId(EXT_CELL)));
     assert!(!g.player.fast_travel.travel_disabled);
-    // #10423 (the raft back from the Fort): from one worldspace's exterior to another's,
-    // with no interior between, the ban stays [hypothesis: only an interior → exterior
-    // change is documented as lifting it; the Fort's own triggers ban it again on the way
-    // out, so its quests count on it lasting; observer check
-    // 10423-fast-travel-after-a-worldspace-change].
+    // #10423: with no interior between, the ban stays [hypothesis: only an interior →
+    // exterior change is documented as lifting it; the Fort's own triggers ban it again
+    // on the way out, so its quests count on it lasting; observer check
+    // 10423-fast-travel-after-a-worldspace-change]. A script's move within one worldspace
+    // (the raft back from the Fort moves the player between two markers of WastelandNV,
+    // SCPT 001672C8 [observed: FalloutNV.esm, read by the observer session]) and a change
+    // of worldspace alike.
     call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(0.0)]);
+    g.player_entered(Some(FormId(EXT_CELL)));
+    assert!(g.player.fast_travel.travel_disabled, "moved within the worldspace: still banned");
     g.player_entered(Some(FormId(EXT_CELL_2)));
     assert!(g.player.fast_travel.travel_disabled, "across worldspaces: still banned");
     g.player_entered(Some(FormId(EXT_CELL)));
