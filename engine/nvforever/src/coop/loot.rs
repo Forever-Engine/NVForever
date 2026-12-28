@@ -823,6 +823,12 @@ pub(super) fn resync(st: &mut State, sim: &mut nvf_play::sim::SimState, referenc
     }
 }
 
+pub(super) fn before_leave_save(r: &mut replication::Repl, sim: &mut nvf_play::sim::SimState) {
+    if r.loot.out.get(&None).is_some_and(|q| q.iter().any(|w| matches!(w, Pending::Shared(Loot::Request { .. })))) {
+        r.finish_loot(sim);
+    }
+}
+
 /// Counts for the replication readout: moves the host applied and refused.
 pub(super) fn counts(st: &State) -> (u64, u64) {
     (st.applied, st.refused)
@@ -1197,6 +1203,33 @@ mod tests {
         assert!(matches!(&replies[..], [Loot::Stock { .. }, Loot::Delta { .. }, Loot::Result { .. }]));
         assert_eq!(replies[2], Loot::Result { reference: CAN, moves: vec![(STIMPAK, -2, 0)] });
         assert!(st.out.is_empty());
+    }
+
+    #[test]
+    fn a_leave_save_excludes_a_take_all_that_never_entered_the_stream() {
+        use nvf_play::save;
+        let mut coop = Coop::new(String::new());
+        coop.leaving = leave::Leaving::Left { since: 0.0, asked: false };
+        let mut sim = host_world();
+        let st = &mut coop.repl.loot;
+        guest_exchange(st, &mut sim, None, true, Some(CAN), vec![]);
+        let mut menu = nvf_play::menu::model::MenuModel::open_container(&mut sim.world, FormId(CAN)).unwrap();
+        assert!(menu.apply(&mut sim.world, nvf_play::menu::model::Command::TakeAll).close);
+        guest_exchange(st, &mut sim, None, true, None, vec![]);
+        let mut full = full_stream();
+        st.retry(|_, bytes| full.push(bytes));
+        assert_eq!(sim.world.item_count(FormId::PLAYER_REF, FormId(CAPS)).unwrap(), 100);
+        let mut app = App::new();
+        app.insert_resource(coop).insert_resource(sim)
+            .init_resource::<Time<Real>>().init_resource::<HoldLeave>()
+            .add_message::<save::LoadRequest>().add_message::<nvf_play::pause::MainMenuRequest>()
+            .add_message::<save::SaveRequest>().add_message::<save::SaveDone>()
+            .add_systems(Update, leave::guest_leaves);
+        app.update();
+        assert!(app.world().contains_resource::<save::LeaveSave>());
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        assert_eq!(sim.world.item_count(FormId::PLAYER_REF, FormId(CAPS)).unwrap(), 0);
+        assert_eq!(held(&mut sim, CAN)[&CAPS], 100);
     }
 
     #[test]

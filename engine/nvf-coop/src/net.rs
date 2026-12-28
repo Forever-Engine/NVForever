@@ -2406,10 +2406,18 @@ impl Session {
                 return;
             }
         }
-        // A reliable item is never dropped: frames are not taken while the events are full.
+        // [design] Never lose a change of stream or occupant behind a full
+        // inbox. While full, frames stop and repeated boundaries for a slot
+        // need only one marker of each kind after the last reliable item.
         if self.events.len() >= EVENTS_MAX && !matches!(e, Event::Reliable { .. }) {
-            self.events_dropped += 1;
-            return;
+            if matches!(e, Event::RelReset { .. } | Event::Restarted { .. } | Event::Left(_)) {
+                if self.events.iter().rev().take_while(|old| !matches!(old, Event::Reliable { .. })).any(|old| *old == e) {
+                    return;
+                }
+            } else {
+                self.events_dropped += 1;
+                return;
+            }
         }
         self.events.push(e);
     }
@@ -4968,6 +4976,24 @@ mod tests {
         a.set_state(state(1.0));
         run(&mut [&mut host, &mut a], &mut clock, Duration::from_millis(10), |seen| welcomed(&seen[1]) && seen[0].iter().any(|e| matches!(e, Event::State { id: 1, .. })));
         (hub, host, a, clock)
+    }
+
+    #[test]
+    fn a_full_inbox_keeps_the_change_of_private_copy_after_the_last_move() {
+        let (h, _) = pair(addr(1), addr(2));
+        let mut host = Session::host_on(Box::new(h), Box::new(secret()));
+        host.push_event(Event::RelReset { id: 1 });
+        for _ in 1..EVENTS_MAX {
+            host.push_event(Event::Reliable { id: 1, item: vec![6] });
+        }
+        for _ in 0..8 {
+            host.push_event(Event::RelReset { id: 1 });
+            host.push_event(Event::Restarted { id: 1 });
+            host.push_event(Event::Left(2));
+        }
+        assert_eq!(&host.events[EVENTS_MAX..], &[
+            Event::RelReset { id: 1 }, Event::Restarted { id: 1 }, Event::Left(2),
+        ]);
     }
 
     #[test]

@@ -162,7 +162,7 @@ pub(super) fn solo_perf() -> bool {
 impl Repl {
     // A disconnect can pre-empt guest_side while the solo snapshot is pending.
     // Only replies before the first boundary can settle this guest's old edits.
-    fn finish_loot(&mut self, sim: &mut nvf_play::sim::SimState) {
+    pub(super) fn finish_loot(&mut self, sim: &mut nvf_play::sim::SimState) {
         let mut replies = std::mem::take(&mut self.loot_in);
         let mut current = true;
         self.inbox.retain(|e| {
