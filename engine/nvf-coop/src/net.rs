@@ -2086,8 +2086,6 @@ impl Session {
         }
         self.receive(now);
         self.check_peers(now);
-        self.send_due_hit_copies(now);
-        self.send_waiting_hits(now);
         if let Role::Guest { candidates, host, token, lobby, name, id, last_heard, last_hello, host_lost, asked, gone, .. } = &mut self.role {
             if *gone {
                 self.world.forget_hits();
@@ -2148,6 +2146,9 @@ impl Session {
                 return;
             }
         }
+        // A long frame may have cost us the host. Check that before draining the queue.
+        self.send_due_hit_copies(now);
+        self.send_waiting_hits(now);
         let due = self.last_send.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1) / SEND_HZ);
         if let (true, Some(id)) = (due, self.id()) {
             let msg = match self.state {
@@ -5668,9 +5669,16 @@ mod tests {
             a.send_hit(hit(i + 1));
         }
         assert!(!a.world.hits_waiting.is_empty());
+        // Drain the first burst without answering. Check the wire before the host's
+        // guard can discard any stragglers.
+        let mut buf = [0u8; 1500];
+        while host.transport.recv_from(&mut buf).unwrap().is_some() {}
         clock += LOST_AFTER + Duration::from_secs(1);
         a.tick(clock);
         assert!(a.world.hits_waiting.is_empty());
+        while let Some((n, _)) = host.transport.recv_from(&mut buf).unwrap() {
+            assert!(!matches!(decode(&buf[..n]), Some(Msg::Hit { .. })), "no hits after losing the host");
+        }
     }
 
     /// A revive's reviver is its sender, whatever the message names, and its perks keep

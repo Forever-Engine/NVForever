@@ -6496,7 +6496,16 @@ fn remote_hits(
             let info = HitInfo { attacker: Some(by), weapon: hit.weapon, location: -1, ..HitInfo::default() };
             let r = hit.target;
             let before = scripted_changes(script.as_deref());
-            let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.hit_object(r, info)));
+            let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+                with_world(rt, &mut sim, |rt| {
+                    // The guest leaves a destructible's hit blocks to this world, including
+                    // those for the weapon's current object effect.
+                    let effect = combat.as_deref().filter(|_| rt.game.is_destructible(r)).and_then(|c| {
+                        hit.weapon.and_then(|w| hit_effects::object_effect(&c.forms, Some(&rt.game), w))
+                    });
+                    rt.game.hit_object(r, info) | effect.is_some_and(|e| rt.game.magic_effect_hits(r, &[e], Some(by)))
+                })
+            });
             if let Some(c) = combat.as_deref_mut() {
                 credit_scripted_changes(c, &sim, script.as_deref_mut(), before, cause);
                 damage_destructible(c, &mut sim, script.as_deref_mut(), r, hit.dealt, Some(cause));
@@ -7705,11 +7714,15 @@ fn melee(
             let r = FormId(obj as u32);
             if !sim.is_actor(r.0) && sim.present(r.0) {
                 let follows = follows_host_destruction(script.as_deref(), &sim, r);
-                let info = HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(id), location: -1, ..HitInfo::default() };
                 let before = scripted_changes(script.as_deref());
-                let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.hit_object(r, info)));
-                let items: Vec<FormId> = hit_effects::object_effect(&c.forms, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game), id).into_iter().collect();
-                let ran = ran | script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.magic_effect_hits(r, &items, Some(FormId::PLAYER_REF))));
+                let ran = !follows && script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+                    with_world(rt, &mut sim, |rt| {
+                        let info = HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(id), location: -1, ..HitInfo::default() };
+                        let ran = rt.game.hit_object(r, info);
+                        let effect = hit_effects::object_effect(&c.forms, Some(&rt.game), id);
+                        ran | effect.is_some_and(|e| rt.game.magic_effect_hits(r, &[e], Some(FormId::PLAYER_REF)))
+                    })
+                });
                 let a = attacker(script.as_deref_mut(), &mut sim, &c.rules, FormId::PLAYER_REF, &w, false);
                 let h = HitInput { weapon: &w, projectiles: 1, condition: weapon_condition, ammo_effects: &[], part: HitPart::default(), power: power_mult };
                 let roll = c.rng.next_f32();

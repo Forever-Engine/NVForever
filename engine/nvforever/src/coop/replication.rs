@@ -1254,6 +1254,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     let settled = settled_guests(&guests, &r.summoned, &r.summon_arrived, now);
     let game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
     if guests.is_empty() {
+        r.stages_was = None;
         sim.world.set_tracking(false);
         r.dirty.clear();
         r.blasts.clear();
@@ -6066,6 +6067,17 @@ mod tests {
         // Destroyed again: it goes again.
         now.insert(0x0013_3881);
         assert_eq!(destroyed_changes(&mut early, &now), vec![Change { reference: 0x0013_3881, value: Value::Destroyed(true) }]);
+    }
+
+    #[test]
+    fn the_host_forgets_its_stage_snapshot_while_nobody_is_watching() {
+        let session = Session::host_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()));
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(Link::new(session).unwrap());
+        coop.repl.stages_was = Some(BTreeMap::new());
+        let mut sim = shared_world();
+        let _ = host_side(&mut coop, &mut sim, None, (None, None), None, 1.0);
+        assert!(coop.repl.stages_was.is_none());
     }
 
     /// #5574: a stage goes to each guest near it once, as fresh to the one that sees it
