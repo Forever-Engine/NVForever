@@ -1605,8 +1605,8 @@ Round 3 of the contract (layer5-captures.md §9.2), frames as there:
 | `go_to_cell` | the player moves to the cell's COCMarkerHeading reference, else (outdoors) the middle of the cell at height 0, and the cells around it load [hypothesis: where `coc` puts the player matters here only for the cells it loads; the Goodsprings exterior cell has no COC marker]; no loading-screen frames |
 | `sample_jumps` | every read once per frame after the frame's scripts ran; a jump is a change of at least `min_step` from the previous sample |
 
-`given` kinds `reputation` (SetReputation) and `actor_value` (the current value, with no
-damage). Actor values are named by their script name (`encodings.json`, e.g. `NightEye`)
+`given` kinds `reputation` (SetReputation), `actor_value` (the current value, with no
+damage) and `player_sex` (`female`: as character creation leaves it). Actor values are named by their script name (`encodings.json`, e.g. `NightEye`)
 or xEdit name, ignoring case and spaces (`Nighteye`). Codes shipped source never spells
 take their AVIF Editor ID without `AV` (`PoisonResist` 19, `CritChance` 14, `FireResist`
 52, `EnergyResist` 60, `DetectLifeRange` 51) [observed: FalloutNV.esm AVIF; the original

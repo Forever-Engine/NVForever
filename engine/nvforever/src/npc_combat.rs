@@ -2884,6 +2884,10 @@ pub(crate) fn fight(
             };
             let gun_reaches = far.map(|far| GunShot { in_range: !far, blind_for: fighter.gun_blind_for });
             let unreachable = hides_out_of_reach(marked, gun_reaches);
+            // The AI looks for another enemy it can reach meanwhile (#10227).
+            if let Some(o) = g.awareness.tactics.out_of_reach.get_mut(&me).filter(|o| o.target == target) {
+                o.helpless = unreachable;
+            }
             if !unreachable && fighter.reach_hide.take().is_some() {
                 f.stats.reach_again += 1;
                 if marked {
@@ -3606,10 +3610,16 @@ pub(crate) fn fight(
             // Off its feet in a code mod's physical rig (`codemod_rig.rs`): no attack
             // until it stands again (code-mods-0.4-animation.md §6.5) [design].
             let rig_stunned = motion.as_deref().is_some_and(|m| m.stunned.contains(&id));
+            // Its body still turned aside by the unarmed step it drew its gun in: the shot
+            // waits the part of a second until the gun's own step has faded in (#10252)
+            // [design: what the original does with its legs during a draw is not measured;
+            // observer check 10252-side-step-while-drawing].
+            let turned_aside = person && matches!(arm, Arm::Gun(_)) && hold.zip(loco).is_some_and(|(h, l)| l.unarmed_side_step_shows(&h.stance.moves));
             let ready = sees
                 && !in_water_hold
                 && !rig_stunned
                 && facing
+                && !turned_aside
                 && !hold_fire
                 && staggering.is_none()
                 && !g.using_stimpak(me)
@@ -3866,6 +3876,10 @@ pub(crate) fn fight(
                                     fighter.opened_fire = true;
                                     let node = embedded.and(ws.embedded_node.as_deref()).map_or(String::new(), |n| format!(", shooting from its embedded weapon's node {n}"));
                                     __nvf_fast_log_info!("npc combat: {me_name} opens fire on {target_name} from {shot_distance:.0} units (reach {:.0}){node}", gun.and_then(|r| r.reach).unwrap_or(f32::INFINITY));
+                                    // What its body does in the frame of its first shot (#10252).
+                                    if let (Some(l), true) = (loco, person) {
+                                        __nvf_fast_log_info!("npc combat: {me_name} first shot: facing {:.1}° off {target_name}, {}, {}", off.to_degrees(), hold.map_or("no weapon model".to_string(), |h| format!("weapon {:?} for {:.2} s", h.anim.stage, h.anim.time)), l.pose_news());
+                                    }
                                 }
                                 let first = f.stats.from_muzzle + f.stats.from_eyes == 0 || fighter.firing_for <= dt;
                                 match muzzle {

@@ -744,12 +744,15 @@ fn loaded_space(space: Space, phys: &PhysState) -> bool {
     }
 }
 
-/// A door known here (drawn, with its animation) is opened and waited for.
-fn open_door(doors: &mut nvf_play::doors::Doors, door: u32) -> bool {
+/// A door known here (drawn, with its animation) is opened for actor `id` and waited for.
+/// Told apart in the log from one a script or an activation opened (#10153).
+fn open_door(doors: &mut nvf_play::doors::Doors, id: u32, door: u32) -> bool {
     if doors.get(door).is_none() {
         return true;
     }
-    doors.set_open(door, true);
+    if doors.set_open(door, true) {
+        info!("actor {id:08X} has door {door:08X} opened on its way");
+    }
     doors.is_open(door) == Some(true)
 }
 
@@ -763,8 +766,8 @@ fn stop_body(phys: Option<&mut PhysState>, id: u32) -> f32 {
 }
 
 impl Mover for PhysMover<'_> {
-    fn open(&mut self, _actor: FormId, door: u32) -> bool {
-        open_door(self.doors, door)
+    fn open(&mut self, actor: FormId, door: u32) -> bool {
+        open_door(self.doors, actor.0, door)
     }
 
     fn walk(&mut self, actor: FormId, walker: &mut Walker, nav: &NavGraph, dt: f32) -> Option<WalkEvent> {
@@ -850,7 +853,8 @@ impl Mover for PhysMover<'_> {
                 return Some(WalkEvent::Arrived);
             }
             Steer::OpenDoor { door, .. } => {
-                if open_door(self.doors, door) {
+                // One that opens no doors has none started for it (`Walker::only_open`, #10153).
+                if walker.may_pass(door) && open_door(self.doors, id, door) {
                     f.door_opened();
                     self.rounds.opened(id, door);
                     (WalkEvent::Moved, [0.0, 0.0])
@@ -2513,14 +2517,16 @@ impl Residents {
 }
 
 /// A resident went through a load door: the body it leaves at the door is let go (its
-/// `RefVisual` and `ActorRig` taken, so nothing takes it for the resident's any more) and
+/// `RefVisual` and `ActorRig` taken, so nothing takes it for the resident's any more; its
+/// drawn parts carry a `RefVisual` of their own, by which the crosshair went on naming the
+/// resident while the body faded, #10267) and
 /// fades out (`door_fade.rs` despawns it); the resident is drawn anew at the far side
 /// (`nav::show_actor`, which takes the new body as its root). The body faded, if one was
 /// drawn and known.
 fn hand_off_body(commands: &mut Commands, (spawned, root): (&mut bool, &mut Option<Entity>), now: f32) -> Option<Entity> {
     let faded = root.take().filter(|_| *spawned);
     if let Some(e) = faded {
-        commands.entity(e).remove::<(RefVisual, crate::limbs::ActorRig)>().insert(crate::door_fade::DoorFade { since: now, out: true });
+        commands.entity(e).remove_recursive::<Children, RefVisual>().remove::<crate::limbs::ActorRig>().insert(crate::door_fade::DoorFade { since: now, out: true });
     }
     *spawned = false;
     faded
@@ -4696,6 +4702,7 @@ impl Core {
                         | AiEvent::Cornered { .. }
                         | AiEvent::OutOfReach { .. }
                         | AiEvent::Reachable { .. }
+                        | AiEvent::TurnsTo { .. }
                         | AiEvent::SearchOver { .. }
                         | AiEvent::PackageHolds { .. }
                         | AiEvent::SearchBack { .. }
@@ -5195,6 +5202,10 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             "can reach {} again, {away:.0} units away: it closes in",
             if *target == FormId::PLAYER_REF { "the player".to_string() } else { n(target) }
         ),
+        AiEvent::TurnsTo { from, to, away, struck } => {
+            let who = |r: &FormId| if *r == FormId::PLAYER_REF { "the player".to_string() } else { n(r) };
+            format!("turns from {}, out of its reach, to {}, {away:.0} units away{}", who(from), who(to), if *struck { ", who is hitting it" } else { "" })
+        }
         AiEvent::SearchOver { why } => format!("stops searching: {why}"),
         AiEvent::PackageHolds { package, held: true } => format!("keeps to its package {} in the fight (Continue During Combat)", n(package)),
         AiEvent::PackageHolds { package, held: false } => format!("is let go by its package {} to fight (Continue During Combat)", n(package)),
@@ -7030,6 +7041,13 @@ pub(crate) mod tests {
             (app, world_root, files)
         }
 
+        /// How many entities under `body` name `BOYD` by a `RefVisual` of their own.
+        pub(super) fn marked_parts(app: &mut App, body: Entity) -> usize {
+            let w = app.world_mut();
+            let under: Vec<Entity> = w.query::<&Children>().query(w).iter_descendants(body).collect();
+            under.into_iter().filter(|&e| w.get::<RefVisual>(e).is_some_and(|v| v.0 == BOYD)).count()
+        }
+
         /// The bodies of `BOYD` (`ActorRig`) and those of them its `RefVisual` marks
         /// under the world root (the root scan's candidates).
         pub(super) fn bodies(app: &mut App, world_root: Entity) -> (Vec<Entity>, Vec<Entity>) {
@@ -7048,10 +7066,11 @@ pub(crate) mod tests {
     #[test]
     fn a_resident_handed_through_a_load_door_keeps_one_body() {
         use bevy::prelude::{Transform, Vec3};
-        use bodies::{app, bodies, frame};
+        use bodies::{app, bodies, frame, marked_parts};
         let (mut app, world_root, _files) = app();
         let state = frame(&mut app, world_root, (false, None), false, [470.0, 1499.0, 18672.0]);
         let (true, Some(first)) = state else { panic!("not drawn: {state:?}") };
+        assert!(marked_parts(&mut app, first) > 0, "its drawn parts name it too");
         let state = frame(&mut app, world_root, state, false, [471.0, 1490.0, 18672.0]);
         assert_eq!(state, (true, Some(first)), "drawn and placed by the same body");
         assert_eq!(bodies(&mut app, world_root), (vec![first], vec![first]));
@@ -7063,6 +7082,9 @@ pub(crate) mod tests {
         let w = app.world();
         assert!(w.get::<crate::door_fade::DoorFade>(first).is_some_and(|f| f.out), "the body left at the door fades out");
         assert!(w.get::<nvf_play::RefVisual>(first).is_none());
+        // Nor by its parts, whose boxes the crosshair picks by (#10267).
+        assert_eq!(marked_parts(&mut app, first), 0, "nothing of the fading body is the resident's");
+        assert!(marked_parts(&mut app, second) > 0, "the new body's parts are");
         // `door_fade.rs` despawns the faded body; the new one goes on being driven.
         app.world_mut().despawn(first);
         let state = frame(&mut app, world_root, state, false, [466.0, 1370.0, 18672.0]);
