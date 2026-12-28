@@ -49,6 +49,9 @@ Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 
 ## gilrs 0.11.2 (Apache-2.0 OR MIT, gilrs authors)
 
+The published crate carries no licence files; `LICENSE-APACHE` and `LICENSE-MIT` here are
+the gilrs repository's own, at the commit the crate was published from (07e286e2).
+
 Gamepad input under bevy_gilrs. One change (#3097), marked `NVForever patch` in
 `src/gamepad.rs` `Gilrs::next_event_priv`: a raw event for a pad id gilrs holds no data
 for (anything but the `Connected` that adds the next pad) is dropped, with one warning
@@ -476,6 +479,18 @@ surface's offset along the normal. Upstream fades both sides over `depth_fade_fa
 a body lying over a ground decal was painted with it. The game sets 3 units on world
 decals. Not upstream; keep it on an upgrade.
 
+Decal cut (#10155), marked `NVForever decal cut` in `src/decal/forward.rs` and
+`forward.wesl`: `get_forward_decal_info` carries the depth prepass's surface onto the
+decal's square and gives no strength outside UV 0..1 or where nothing is drawn. Upstream
+moves the UV on without an end, by a step that is right only for a decal not turned (it
+takes one turned vector as the scale of both axes), so a decal showed again, by the
+texture's repeat, on far surfaces near its plane; it also moved `world_position` towards the
+camera when the surface is behind the decal, which lit it from the wrong place.
+`ForwardDecalMaterialExt::facing_limit` (`false` by default, as upstream) also fades the
+decal out on surfaces 60 to 75 degrees from its plane, by the screen derivatives of the
+surface's place; the game sets it on world decals and the code mods' decals. Test:
+nvf-shader-tests `decal_cut.rs`. Not upstream; keep it on an upgrade.
+
 Both FSR changes are already in Bevy's `main`, written almost the same way: bevyengine/bevy#26235
 (transmission, merged 2026-10-26) and bevyengine/bevy#26236 (cluster lookup, merged
 2026-10-20). Neither is in a release yet; 0.20.1 is the latest. Drop those two with the first
@@ -856,7 +871,11 @@ marked `NVForever sun visibility`, for nvforever's `sun_visibility.rs`:
   sets `DirectionalLightFlags::NVF_PRIMARY_KEY` (bit 5; `mesh_view_types.wesl`
   `DIRECTIONAL_LIGHT_FLAGS_NVF_PRIMARY_KEY_BIT`) for the scene's primary key directional
   light (outdoor sun/moon or interior key light, never `ArmsShade` or auxiliary lights), so
-  screen-space contact shadows do not assume directional light index 0.
+  screen-space contact shadows do not assume directional light index 0. The companion
+  component `NvfArmsShade` (#5883) sets `DirectionalLightFlags::NVF_ARMS_SHADE` (bit 7;
+  `mesh_view_types.wesl` `DIRECTIONAL_LIGHT_FLAGS_NVF_ARMS_SHADE_BIT`) for the
+  `player_body::ArmsShade` light; `pbr_functions.wesl` skips that light before its shadow
+  fetch and lighting unless the material defines `SHADE_LIGHT`.
 - `src/render/mesh_view_bindings.rs`: the render-world view component
   `NvfSunVisibilityBindings` (a uniform buffer, a filterable float 2D texture for the
   clouds, an unfilterable float 2D texture for the terrain shadow-height map and a
@@ -1921,6 +1940,10 @@ driver checks `contains_resource`), so without it no timestamp is written, resol
 back. `nvforever/src/perf_overlay/split.rs` takes it out while the performance overlay's
 frame split, the only reader that added the render diagnostics, is not shown. With the
 recorder there (every run that does not take it out) the systems do what upstream does.
+
+`NVForever pass name` (`diagnostic/mod.rs`): `PassSpanGuard::end` drops the name before
+forgetting the guard. Otherwise each fullscreen material pass leaks its owned label even
+without a recorder. Remove this change when Bevy releases owned names on span completion.
 
 `NVForever recorded instant` (`diagnostic/internal.rs`, `diagnostic/mod.rs`): each frame's
 `FrameData` notes when it began recording, `RenderDiagnostics` carries that instant, and

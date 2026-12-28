@@ -285,6 +285,10 @@ dir = "engine/nvf-shader-tests"
 none = "Shader unit tests only (its tests/ folder); cargo test runs them."
 
 [[crate]]
+dir = "engine/nvf-ui"
+baseline = ["tiles-hud-hardcore", "tiles-container", "pause-mods-page"]
+
+[[crate]]
 dir = "engine/nvf-tool-kit"
 baseline = ["tool-panel", "preset-editor"]
 
