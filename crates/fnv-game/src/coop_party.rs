@@ -1410,6 +1410,11 @@ impl Game<'_> {
         let now = self.party.clock;
         let Some(talk) = self.party.guest.as_mut() else { return false };
         let shown = self.dialogue.as_ref().is_some_and(|c| c.line.is_none() && !c.ending && !c.choices.is_empty());
+        // A local service can still be offering its own choices after the line ends.
+        // Wait for the host's list to come back before asking to replace it.
+        if talk.home.is_some() {
+            return false;
+        }
         if !shown || now < self.party.next_ask.max(self.party.refresh_after) || talk.refreshing.is_some() || talk.waiting.is_some() || !talk.queue.is_empty() || talk.local.is_some() {
             return false;
         }

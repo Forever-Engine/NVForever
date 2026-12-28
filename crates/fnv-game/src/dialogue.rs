@@ -916,6 +916,9 @@ impl<'a> Game<'a> {
             let first = choices[0].info;
             self.dialogue_serial = self.dialogue_serial.wrapping_add(1);
             let serial = self.dialogue_serial;
+            // This guest opens on services, before any line has offered choices.
+            // A listener change must not replay a line from an earlier visit.
+            self.listen_offered = None;
             self.dialogue = Some(Conversation { actor, through, line: None, choices, topic_list: true, lines: 0, then: None, ending: false });
             self.force_greeter = None;
             self.consume_wake_talk(actor);
