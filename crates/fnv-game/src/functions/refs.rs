@@ -190,6 +190,16 @@ pub fn move_to(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let marker = a.form(0)?;
     move_ref(g, r, marker, move_offsets(a))?;
     note_player_mover(g, ctx, r, "MoveTo");
+    // A script's MoveTo of the player lifts EnableFastTravel's ban made without the keep
+    // flag, within one worldspace or into another: five of five in the original, where
+    // waiting, a walk of about 8,000 units, a short SetPos and coc/cow did not [observed:
+    // base game, capture p154_fast_travel_ban_10423]. With the keep flag the ban stays
+    // [documented: GECK wiki EnableFastTravel, keepOnCellChange]. A short MoveTo (in the
+    // same cell) is not measured yet; it lifts it too [hypothesis] (#10423,
+    // docs/spec-notes/fast-travel.md §2).
+    if r == FormId::PLAYER_REF && !g.player.fast_travel.keep {
+        g.player.fast_travel.travel_disabled = false;
+    }
     none()
 }
 

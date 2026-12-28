@@ -2,6 +2,9 @@
 
 Priority: P2
 
+Status: answered (capture p154_fast_travel_ban_10423); a short MoveTo and the keep flag
+are being measured (p154b).
+
 Needs: a save at the Fort with the platinum chip just given by Caesar (VMQ02 at stage 5,
 the bunker not done), or any save with the console; no screenshots.
 
@@ -29,3 +32,16 @@ In the original:
    thousand units). Does that lift the ban?
 
 Report: per case, whether fast travel was allowed and the message when refused.
+
+## Answer [observed: base game, capture p154_fast_travel_ban_10423]
+
+- After `EnableFastTravel 0`, `player.MoveTo` lifted the ban all 5 times, within one
+  worldspace and between worldspaces.
+- It was not lifted by waiting, by walking about 8,000 units, by a short SetPos, or by
+  coc/cow (also from an interior to outdoors).
+- Not tested: real load doors (they autosave), and the raft script's sleep-hours call.
+- Still being measured (p154b): a short MoveTo, and the keep flag.
+
+NVForever since (#10423): a script's MoveTo of the player lifts a ban made without the
+keep flag; coc and cow do not; a door from an interior out to an exterior still does
+(untested); with the keep flag the ban stays (documented).

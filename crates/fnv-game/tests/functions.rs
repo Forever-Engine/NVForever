@@ -1044,20 +1044,31 @@ fn ownership_destruction_regions_challenges_and_calendar() {
     g.player_entered(Some(FormId(CELL)));
     g.player_entered(Some(FormId(EXT_CELL)));
     assert!(!g.player.fast_travel.travel_disabled);
-    // #10423: with no interior between, the ban stays [hypothesis: only an interior →
-    // exterior change is documented as lifting it; the Fort's own triggers ban it again
-    // on the way out, so its quests count on it lasting; observer check
-    // 10423-fast-travel-after-a-worldspace-change]. A script's move within one worldspace
-    // (the raft back from the Fort moves the player between two markers of WastelandNV,
-    // SCPT 001672C8 [observed: FalloutNV.esm, read by the observer session]) and a change
-    // of worldspace alike.
+    // #10423 [observed: base game, capture p154_fast_travel_ban_10423]: a walk across
+    // exterior cells and the console's cow into another worldspace leave the ban; a
+    // script's MoveTo of the player lifts it, wherever it goes; coc from an interior to
+    // outdoors leaves it. The raft back from the Fort moves the player by a script.
     call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(0.0)]);
     g.player_entered(Some(FormId(EXT_CELL)));
-    assert!(g.player.fast_travel.travel_disabled, "moved within the worldspace: still banned");
+    assert!(g.player.fast_travel.travel_disabled, "walked within the worldspace: still banned");
+    g.other.console_cell_move = true;
     g.player_entered(Some(FormId(EXT_CELL_2)));
-    assert!(g.player.fast_travel.travel_disabled, "across worldspaces: still banned");
+    assert!(g.player.fast_travel.travel_disabled, "cow to another worldspace: still banned");
+    call(&mut g, 0x109E, Some(PLAYER), &[r(SECOND_ACTI_REF)]);
+    assert!(!g.player.fast_travel.travel_disabled, "MoveTo: allowed again");
+    // MoveTo into the interior and coc back outdoors: the ban set inside stays.
+    call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(0.0)]);
+    g.other.console_cell_move = true;
     g.player_entered(Some(FormId(EXT_CELL)));
-    assert!(g.player.fast_travel.travel_disabled, "and back: still banned");
+    assert!(g.player.fast_travel.travel_disabled, "coc from an interior: still banned");
+    assert!(!g.other.console_cell_move, "the mark is spent on that cell");
+    // With the keep flag MoveTo leaves it [documented: GECK wiki, keepOnCellChange].
+    call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(1.0)]);
+    call(&mut g, 0x109E, Some(PLAYER), &[r(ACTI_REF)]);
+    assert!(g.player.fast_travel.travel_disabled, "kept: MoveTo leaves it");
+    call(&mut g, 0x1111, None, &[n(1.0), n(1.0), n(0.0)]);
+    // Through a door, from the interior outdoors: allowed again (untested in the original).
+    call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(0.0)]);
     g.player_entered(Some(FormId(CELL)));
     g.player_entered(Some(FormId(EXT_CELL_2)));
     assert!(!g.player.fast_travel.travel_disabled, "out of an interior: allowed again");
