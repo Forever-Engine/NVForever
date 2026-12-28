@@ -441,11 +441,20 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // multipliers consumed by `fnv_game::perks::resolve`) [documented: GECK wiki
         // GetNthPerkEntryValue2 / SetNthPerkEntryValue2; hypothesis: two-value raw layout
         // and session write return value 0, since no base-master perk has a 2-value entry].
-        // Single-value entries (like Toughness), non-EntryPoint entries, and OOB indices
-        // return -1 and are not mutated [observed: plugins1, Toughness's first entry].
+        // Single-value entries (Toughness), OOB indices, and non-PERK forms return -1.0
+        // for GetNthPerkEntryValue2 and 0.0 (without mutating) for SetNthPerkEntryValue2
+        // [observed: plugins1, Toughness getter readback; observed: Fallout: New Vegas
+        // 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-12-28, isolated clean-room staging,
+        // `sa_01_nth_perk_entry_value2_controls`
+        // (`tools/capture/nvse/catalogs/stubs_a_nth_perk_entry_value2.json`):
+        // `v1=3.00->3.00|v2=-1.00->-1.00|sSingle=0.00|oob=-1.00/0.00|bad=-1.00/0.00`; zero
+        // DLL, PDB, or third-party source consulted]. Non-EntryPoint entries follow the
+        // same -1.0 getter / 0.0 setter no-op rule [hypothesis].
         "getnthperkentryvalue2" | "setnthperkentryvalue2" => {
-            let Some(p) = form(args, 0) else { return Some(Ok(XVal::Num(-1.0))) };
-            let Ok(i) = usize::try_from(num(args, 1, -1.0) as i64) else { return Some(Ok(XVal::Num(-1.0))) };
+            let get = name == "getnthperkentryvalue2";
+            let fail = if get { XVal::Num(-1.0) } else { XVal::Num(0.0) };
+            let Some(p) = form(args, 0) else { return Some(Ok(fail)) };
+            let Ok(i) = usize::try_from(num(args, 1, -1.0) as i64) else { return Some(Ok(fail)) };
             let is_two_val = |f: u8| {
                 matches!(
                     f,
@@ -463,10 +472,10 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 }
                 _ => None,
             });
-            match (name, rec) {
-                (_, None) => XVal::Num(-1.0),
-                ("getnthperkentryvalue2", Some(v)) => XVal::Num(f64::from(v)),
-                _ => {
+            match (get, rec) {
+                (_, None) => fail,
+                (true, Some(v)) => XVal::Num(f64::from(v)),
+                (false, Some(_)) => {
                     let v = num(args, 2, 0.0) as f32;
                     if let Some(e) = crate::nvse_lu3::perk_entry_mut(g, p, i as f64) {
                         if let fnv_game::data::PerkEffect::EntryPoint(ep) = &mut e.effect {

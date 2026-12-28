@@ -3065,7 +3065,7 @@ setnthperkentryform	nvse_lu3	partial	Changes an Ability entry's spell or a Quest
 setnthperkentryfunction	nvse_lu3	partial	Changes an entry-point entry's code in the session perk copy for getters and entry-point consumers, tested, but codes 74-255 are accepted although the documented table is 0-73.
 setnthperkentrystring	nvse_lu3	implemented	Sets an entry-point entry's button label in the session perk copy, read back by the getter and used by activate choices. Tested.
 setnthperkentryvalue1	nvse_jip2	implemented	Changes the first numeric value of a perk entry point for the session. An invalid index returns -1.
-setnthperkentryvalue2	nvse_jip2	implemented	Changes the second numeric value (EPFD[4..8]) of a two-value perk entry point for the session, propagating live into entry_point and GetPerkModifier. Returns -1 for single-value, non-EntryPoint, or invalid entries.
+setnthperkentryvalue2	nvse_jip2	implemented	Changes the second numeric value (EPFD[4..8]) of a two-value perk entry point for the session, propagating live into entry_point and GetPerkModifier. Returns 0 without mutating for single-value, non-EntryPoint, OOB, or non-PERK entries.
 setnumericgamesetting	nvse_misc	implemented	Changes a numeric game setting and reports success. Integer settings truncate fractional values.
 setnumericinisetting	nvse_settings	implemented	Updates an existing numeric INI setting for the session. Unknown keys fail and camera FOV keys are clamped.
 setnumproj	script	partial	Alias of SetWeaponNumProjectiles. Stores the DNAM projectile count read by the getter, but live shots use the authored projectile count in weapon stats.

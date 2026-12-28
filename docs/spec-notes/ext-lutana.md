@@ -264,10 +264,10 @@ PROBE|w6d6p3_35_combat_style_precedence|init(ref=0000003D,base=0000003D)|setR(re
 PROBE|w6d6p2_18_perk_entry_mutation_live|e0(t=5,fn=-1,v=-1.00)|e1(t=1,fn=0,v=1.05)|pm(0=105.00,noT=100.00,v2=200.00,fn2=200.00,fn1=200.00,r=105.00)
 ```
 
-### `GetNthPerkEntryValue2` / `SetNthPerkEntryValue2` [documented / hypothesis]
+### `GetNthPerkEntryValue2` / `SetNthPerkEntryValue2` [observed / hypothesis]
 
 - `GetNthPerkEntryValue2 perk index` and `SetNthPerkEntryValue2 perk index value` read and mutate the second 4-byte float parameter (`EPFD[4..8]`) of two-value entry point functions (`ADD_RANGE_TO_VALUE` upper bound and the four `*_ACTOR_VALUE_MULT` multipliers consumed by `fnv_game::perks::resolve`) on the perk's session copy (`Game::perk_def`) [documented: GECK wiki GetNthPerkEntryValue2 / SetNthPerkEntryValue2; hypothesis: two-value `EPFD[4..8]` mutation and `0` success return, as no base-master perk uses a two-value entry point].
-- Single-value entry points (e.g. Toughness), non-EntryPoint entries, and out-of-range indices return `-1` and leave the entry unchanged [observed: `plugins1`, Toughness's first entry; read-only probe catalog committed at `tools/capture/nvse/catalogs/stubs_a_nth_perk_entry_value2.json`].
+- Single-value entry points (Toughness entry 0), out-of-range indices (`99`), and non-PERK forms (`Stimpak`) return `-1.0` for `GetNthPerkEntryValue2` and `0.0` without mutating `value1` or `value2` for `SetNthPerkEntryValue2` [observed: `plugins1` (Toughness getter readback `-1`); observed: Fallout: New Vegas `1.4.0.525` (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30`, 2026-12-28, isolated clean-room staging, `sa_01_nth_perk_entry_value2_controls` (`tools/capture/nvse/catalogs/stubs_a_nth_perk_entry_value2.json`): `v1=3.00->3.00|v2=-1.00->-1.00|sSingle=0.00|oob=-1.00/0.00|bad=-1.00/0.00`; zero DLL, PDB, or third-party source consulted]. Non-EntryPoint entries follow the same `-1.0` getter / `0.0` setter no-op rule [hypothesis].
 
 ### Wave 6D-3 record, base-form, and leveled-item getters [observed]
 

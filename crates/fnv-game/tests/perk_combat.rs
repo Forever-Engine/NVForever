@@ -538,13 +538,16 @@ fn nth_perk_entry_value2_reads_and_mutates_two_value_entries_live() {
         v => panic!("{expr}: {v:?}"),
     };
 
-    // Single-value entries, OOB indices, and non-PERK forms return -1 and do not mutate.
+    // Single-value entries, OOB indices, and non-PERK forms return -1.0 for Get and 0.0 for Set without mutating
+    // [observed: sa_01_nth_perk_entry_value2_controls].
     assert_eq!(num(&mut g, "GetNthPerkEntryValue2 TravelLight 0"), -1.0);
-    assert_eq!(num(&mut g, "SetNthPerkEntryValue2 TravelLight 0 9.0"), -1.0);
+    assert_eq!(num(&mut g, "SetNthPerkEntryValue2 TravelLight 0 9.0"), 0.0);
     assert!((num(&mut g, "GetNthPerkEntryValue1 TravelLight 0") - 1.1).abs() < 1e-6);
+    assert_eq!(num(&mut g, "GetNthPerkEntryValue2 TravelLight 0"), -1.0);
     assert_eq!(num(&mut g, "GetNthPerkEntryValue2 SynAvMultPerk 99"), -1.0);
-    assert_eq!(num(&mut g, "SetNthPerkEntryValue2 SynAvMultPerk 99 1.0"), -1.0);
+    assert_eq!(num(&mut g, "SetNthPerkEntryValue2 SynAvMultPerk 99 1.0"), 0.0);
     assert_eq!(num(&mut g, "GetNthPerkEntryValue2 Player 0"), -1.0);
+    assert_eq!(num(&mut g, "SetNthPerkEntryValue2 Player 0 1.0"), 0.0);
 
     // Two-value ADD_ACTOR_VALUE_MULT reads 0.5 and applies Strength(5) * 0.5 = +2.5 to base 1.0 -> 3.5.
     let strength = num(&mut g, "Player.GetAV Strength");
