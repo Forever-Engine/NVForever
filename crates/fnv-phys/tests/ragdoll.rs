@@ -2017,3 +2017,27 @@ fn a_corpse_on_a_floor_is_freed_of_nothing() {
     }
     assert!(lowest(&w, &rag) > 59.0);
 }
+
+/// A resting pair keeps its last solver contacts (rapier count-clears only the pair's
+/// solver hint when the bodies sleep), so the stats must count only pairs with a
+/// dynamic awake side: asleep corpses add no solver load.
+#[test]
+fn stats_count_solver_contacts_of_awake_bodies_only() {
+    let mut w = ground();
+    let rag = figure();
+    let lean = Iso { translation: [100.0, 100.0, 6.0], rotation: { let (s, c) = 0.12f32.sin_cos(); [1.0, 0.0, 0.0, 0.0, c, -s, 0.0, s, c] } };
+    let poses: Vec<Iso> = rag.bodies.iter().map(|b| lean.compose(&b.rest())).collect();
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    let mut saw_awake = false;
+    for _ in 0..(20.0 * 60.0) as usize {
+        w.step();
+        saw_awake |= w.dynamic_bodies_awake() > 0 && w.stats().solver_contacts > 0;
+        if w.ragdoll_asleep(0x10) {
+            break;
+        }
+    }
+    assert!(saw_awake, "the falling figure reports its contacts");
+    assert!(w.ragdoll_asleep(0x10), "the figure comes to rest");
+    let s = w.stats();
+    assert_eq!((s.contact_pairs, s.manifolds, s.solver_contacts), (0, 0, 0), "an asleep pair holds no solver load");
+}

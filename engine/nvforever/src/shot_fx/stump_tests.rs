@@ -32,7 +32,7 @@ fn scene() -> (App, Entity, Entity, crate::outfits::tests::TestFiles) {
 fn play(app: &mut App, stump: Option<Entity>) {
     let world = app.world_mut();
     let point = [-62000.0, 13000.0, 10110.0];
-    world.write_message(ExplosionFx { explosion: BOOM, point, cause: None, normal: None, turn: None, look: ExplosionLook::Own, gore: true, shared: false, own: false, remote: false, stump });
+    world.write_message(ExplosionFx { explosion: BOOM, point, cause: None, normal: None, turn: None, look: ExplosionLook::Own, gore: true, shared: false, emitter: None, own: false, remote: false, stump });
     world.write_message(ImpactFx { impact: SPRAY, shooter: FormId(0), point, normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None, stump });
     world.run_system_once(explosions).unwrap();
     world.run_system_once(impacts).unwrap();
@@ -145,4 +145,17 @@ fn a_stumps_add_on_nodes_bleed_from_the_bone_too() {
     world.flush();
     let (t, parent, a) = world.query::<(&Transform, &ChildOf, &crate::particles::AddonEmitter)>().single(&world).unwrap();
     assert_eq!((t.translation, parent.parent(), a.index), (Vec3::Z * 7.0, emitter, 12));
+}
+
+/// #10052: an impact's puff from add-on nodes ends with its model's clip, whatever the
+/// record's duration; any other model stays for that duration.
+#[test]
+fn a_puff_lasts_as_long_as_its_models_clip() {
+    let node = |addon| nvf_assets::model::ModelNode { name: None, parent: None, local: Affine3A::IDENTITY, billboard: None, addon, damage_stages: None };
+    let model = |addon| PreparedModel { nodes: vec![node(None), node(addon)], ..Default::default() };
+    for duration in [0.05, 0.3, 4.0] {
+        assert_eq!(impact_secs(&model(Some(12)), 0.2, duration), 0.2);
+        assert_eq!(impact_secs(&model(Some(12)), 0.0, duration), duration);
+        assert_eq!(impact_secs(&model(None), 0.2, duration), duration);
+    }
 }
