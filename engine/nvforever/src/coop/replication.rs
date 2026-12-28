@@ -1370,6 +1370,13 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     let rolls = aw.and_then(|w| w.rolls.lock().ok().map(|m| m.clone())).unwrap_or_default();
     let children = super::enable_children(sim.world.placed);
     for &(id, place, feet, yaw) in &guests {
+        // A disable can remove the walker just as a border crossing clears
+        // its last pose. New arrivals force their own enablers below.
+        let enablers: BTreeSet<FormId> = if sweep || !r.dirty.is_empty() {
+            r.poses.get(&id).into_iter().flat_map(|sent| sent.keys()).filter_map(|&actor| actor_enabler(&sim.world, actor)).collect()
+        } else {
+            BTreeSet::new()
+        };
         r.refresh_actor_area(id, place, feet);
         let shadow = r.shadows.entry(id).or_default();
         let mut forced = r.forced.remove(&id).unwrap_or_default();
@@ -1391,13 +1398,6 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 scoped.push((n, Some(s.left.unwrap_or(now))));
             }
         }
-        // Keep following a distant flag even on the tick that turning it off
-        // removes the actor from the host's drawn list.
-        let enablers: BTreeSet<FormId> = if sweep || !r.dirty.is_empty() {
-            sent.keys().filter_map(|&actor| actor_enabler(&sim.world, actor)).collect()
-        } else {
-            BTreeSet::new()
-        };
         let relevant = |&k: &FormId| k != FormId::PLAYER_REF && (enablers.contains(&k) || in_area_or_enabling(&sim.world, &children, k, place, feet));
         let area: Vec<FormId> = if sweep {
             let refs: Vec<FormId> = sim.world.changed().map(|(k, _)| k).filter(relevant).collect();
@@ -3340,6 +3340,39 @@ mod tests {
         sim.world.keep_own_enable(edited);
         receive(&mut coop, &mut sim, None, &[flag(EDITED, false, false)], vec![ActorPose { reference: EDITED, ..late }], 1.4);
         assert!(!coop.npcs.contains_key(&EDITED), "an own-flag override wins over the parent");
+    }
+
+    #[test]
+    fn a_distant_parent_turns_off_as_the_guest_crosses_a_cell_border() {
+        let (child, parent) = (FormId(0x3100), FormId(0x3101));
+        let mut table = fnv_sim::RefTable::default();
+        let mut actor = placed_in(child.0, 1, true, Some(parent.0));
+        actor.sig = *b"ACHR";
+        table.refs.insert(child, actor);
+        table.refs.insert(parent, placed_in(parent.0, 1, true, None));
+        let refs = Box::leak(Box::new(table));
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
+        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        sim.world.set_enabled(parent, true).unwrap();
+        let mut host = Coop::new(String::new());
+        let session = Session::host_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()));
+        host.link = Some(Link::new(session).unwrap());
+        let at = |x| PlayerState::at(Place::Exterior(7), [x, 0.0, 0.0], 0.0);
+        host.peers.entry(1).or_default().samples.push_back((1.0, at(-1.0)));
+        host.repl.host_npcs.push(npc(child.0, 0, 0));
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.0);
+        assert!(host.repl.poses[&1].contains_key(&child.0));
+        let enabled = |h: &Coop| h.repl.shadows[&1].of(parent.0).find_map(|v| match v {
+            Value::Enabled { enabled, .. } => Some(*enabled),
+            _ => None,
+        });
+        assert_eq!(enabled(&host), Some(true));
+        sim.world.set_enabled(parent, false).unwrap();
+        host.repl.host_npcs.clear();
+        host.peers.get_mut(&1).unwrap().samples.push_back((1.1, at(1.0)));
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.1);
+        assert!(host.repl.poses[&1].is_empty());
+        assert_eq!(enabled(&host), Some(false), "the dirty flag went out between sweeps");
     }
 
     #[test]

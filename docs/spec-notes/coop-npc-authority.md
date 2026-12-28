@@ -23,7 +23,9 @@ its own enable state still block old poses (#10016).
 own-flag overrides and the fallback for missing or circular links. On actor
 entry, include the placed reference that controls its flag even if both
 stored placements are outside the guest's area. Keep sending flag changes
-while the guest has a recent pose, including when the actor disappears.
+while the guest has a recent pose, including when the actor disappears on
+the same tick the guest crosses a cell border. Both games must know the
+parent link. The update carries the flag alone.
 A restarted host stream
 needs fresh actor state before a pose can move the guest's copy.
 
