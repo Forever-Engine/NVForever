@@ -1834,9 +1834,10 @@ pub fn write_option_channels_cached(
 /// read-only `Data/Config`) so seeding absent shared AuxVar sibling slots preserves installed
 /// fallback values instead of reverting them to JSON defaults [design].
 ///
-/// Preflights every requested channel before mutating any state, and restores in-memory
-/// AuxVar/global state if an unexpected write failure occurs mid-commit so failed saves never
-/// leave partial changes behind [design].
+/// Preflights every requested channel before mutating any state, and snapshots/restores all
+/// mutable binding destinations (AuxVars, globals, script `numVar`s, UI traits, INI file
+/// bytes, and `IniCache`) if an unexpected mid-commit write failure occurs so failed saves
+/// never leave partial changes behind [design].
 #[allow(clippy::too_many_arguments)]
 pub fn write_option_channels_cached_with_fallback(
     g: &mut Game<'_>,
@@ -1872,8 +1873,7 @@ pub fn write_option_channels_cached_with_fallback(
                 if !touched_any {
                     return true;
                 }
-                let prev_aux = snapshot_option_aux(g, opt);
-                let prev_globals = snapshot_option_globals(g, opt);
+                let rollback = snapshot_option_state(g, save_file, opt, mask, config_dir, cache);
                 seed_missing_shared_aux_siblings(
                     g,
                     save_file,
@@ -1890,10 +1890,12 @@ pub fn write_option_channels_cached_with_fallback(
                     let ok = write_single_var_cached(g, var, f64::from(rgb[i]), ctx, cache);
                     all_ok &= ok;
                     any_ok |= ok;
+                    if !ok {
+                        break;
+                    }
                 }
                 if !all_ok {
-                    restore_option_aux(g, prev_aux);
-                    restore_option_globals(g, prev_globals);
+                    restore_option_state(g, rollback, cache);
                     return false;
                 }
             } else if opt.vars.len() == 1 {
@@ -1925,8 +1927,7 @@ pub fn write_option_channels_cached_with_fallback(
             if !touched_any {
                 return true;
             }
-            let prev_aux = snapshot_option_aux(g, opt);
-            let prev_globals = snapshot_option_globals(g, opt);
+            let rollback = snapshot_option_state(g, save_file, opt, mask, config_dir, cache);
             if !opt.vars.is_empty() {
                 seed_missing_shared_aux_siblings(
                     g,
@@ -1948,10 +1949,12 @@ pub fn write_option_channels_cached_with_fallback(
                 let ok = write_single_var_cached(g, var, normalized, ctx, cache);
                 all_ok &= ok;
                 any_ok |= ok;
+                if !ok {
+                    break;
+                }
             }
             if !all_ok {
-                restore_option_aux(g, prev_aux);
-                restore_option_globals(g, prev_globals);
+                restore_option_state(g, rollback, cache);
                 return false;
             }
         }
@@ -1973,24 +1976,110 @@ pub fn write_option_channels_cached_with_fallback(
 
 type AuxSnapshot = Vec<(u32, String, Option<Vec<XVal>>)>;
 
-fn snapshot_option_aux(g: &Game<'_>, opt: &McmJsonOption) -> AuxSnapshot {
-    let mut out = Vec::new();
-    for var in &opt.vars {
+struct OptionWriteRollback {
+    aux: AuxSnapshot,
+    globals: Vec<(FormId, f32)>,
+    num_vars: Vec<(crate::game::InstKey, FormId, u16, ScriptValue)>,
+    ui_traits: Vec<(String, UiValue)>,
+    ini_files: Vec<(PathBuf, Option<Vec<u8>>)>,
+    missing_dirs: Vec<PathBuf>,
+    ini_cache: IniCache,
+}
+
+fn snapshot_option_state(
+    g: &Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    mask: [bool; 3],
+    config_dir: Option<&Path>,
+    cache: &IniCache,
+) -> OptionWriteRollback {
+    let mut aux = Vec::new();
+    let mut globals = Vec::new();
+    let mut num_vars = Vec::new();
+    let mut ui_traits = Vec::new();
+    let mut ini_files: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let mut missing_dirs: Vec<PathBuf> = Vec::new();
+
+    for (i, var) in opt.vars.iter().enumerate() {
+        // Snapshot AuxVars across all channels because `seed_missing_shared_aux_siblings`
+        // may initialize absent sibling slots even for untouched channels.
         if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
             if let Some(fid) = resolve_form(g, form_s) {
                 let key = aux_name.to_ascii_lowercase();
-                if !out.iter().any(|(f, k, _): &(u32, String, _)| *f == fid.0 && k == &key) {
+                if !aux.iter().any(|(f, k, _): &(u32, String, _)| *f == fid.0 && k == &key) {
                     let prev = g.ext.jip.aux.get(&fid.0).and_then(|m| m.get(&key)).cloned();
-                    out.push((fid.0, key, prev));
+                    aux.push((fid.0, key, prev));
+                }
+            }
+        }
+        if !mask.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        if let Some(glob_s) = &var.global {
+            if let Some(fid) = resolve_form(g, glob_s) {
+                if !globals.iter().any(|(f, _)| *f == fid) {
+                    if let Ok(val) = g.world.global(fid) {
+                        globals.push((fid, val));
+                    }
+                }
+            }
+        }
+        if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
+            if let Ok((inst_key, script_id, idx)) = resolve_numeric_var(g, form_s, num_var_name) {
+                if !num_vars
+                    .iter()
+                    .any(|(k, s, i, _)| *k == inst_key && *s == script_id && *i == idx)
+                {
+                    num_vars.push((inst_key, script_id, idx, g.var(inst_key, idx)));
+                }
+            }
+        }
+        if let Some(trait_path) = &var.ui_trait {
+            if !ui_traits.iter().any(|(p, _)| p == trait_path) {
+                if let Some(prev) = g.ui_tree.get(trait_path) {
+                    ui_traits.push((trait_path.clone(), prev.clone()));
+                }
+            }
+        }
+        if let (Some(dir), Some(_)) = (config_dir, &var.config_ini) {
+            if let Some(path) = ini_target_path(dir, save_file, var) {
+                if !ini_files.iter().any(|(p, _)| p == &path) {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => ini_files.push((path, Some(bytes))),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            let mut cur = path.parent();
+                            while let Some(d) = cur {
+                                if d == dir || d.exists() {
+                                    break;
+                                }
+                                if !missing_dirs.iter().any(|p| p == d) {
+                                    missing_dirs.push(d.to_path_buf());
+                                }
+                                cur = d.parent();
+                            }
+                            ini_files.push((path, None));
+                        }
+                        Err(_) => {}
+                    }
                 }
             }
         }
     }
-    out
+
+    OptionWriteRollback {
+        aux,
+        globals,
+        num_vars,
+        ui_traits,
+        ini_files,
+        missing_dirs,
+        ini_cache: cache.clone(),
+    }
 }
 
-fn restore_option_aux(g: &mut Game<'_>, snap: AuxSnapshot) {
-    for (fid, key, prev) in snap {
+fn restore_option_state(g: &mut Game<'_>, snap: OptionWriteRollback, cache: &mut IniCache) {
+    for (fid, key, prev) in snap.aux {
         match prev {
             Some(vals) => {
                 g.ext.jip.aux.entry(fid).or_default().insert(key, vals);
@@ -1998,32 +2087,60 @@ fn restore_option_aux(g: &mut Game<'_>, snap: AuxSnapshot) {
             None => {
                 if let Some(m) = g.ext.jip.aux.get_mut(&fid) {
                     m.remove(&key);
-                }
-            }
-        }
-    }
-}
-
-fn snapshot_option_globals(g: &Game<'_>, opt: &McmJsonOption) -> Vec<(FormId, f32)> {
-    let mut out = Vec::new();
-    for var in &opt.vars {
-        if let Some(glob_s) = &var.global {
-            if let Some(fid) = resolve_form(g, glob_s) {
-                if !out.iter().any(|(f, _)| *f == fid) {
-                    if let Ok(val) = g.world.global(fid) {
-                        out.push((fid, val));
+                    if m.is_empty() {
+                        g.ext.jip.aux.remove(&fid);
                     }
                 }
             }
         }
     }
-    out
-}
-
-fn restore_option_globals(g: &mut Game<'_>, snap: Vec<(FormId, f32)>) {
-    for (fid, val) in snap {
+    for (fid, val) in snap.globals {
         let _ = g.world.set_global(fid, val);
     }
+    for (inst_key, script_id, idx, val) in snap.num_vars {
+        g.store_raw(inst_key, Some(script_id), idx, val);
+    }
+    let restored_traits = !snap.ui_traits.is_empty();
+    for (trait_path, prev) in snap.ui_traits {
+        g.ui_tree.set(&trait_path, prev);
+    }
+    if restored_traits {
+        g.ui_tree.update_values();
+    }
+    let mut touched_files = false;
+    for (path, prev_bytes) in snap.ini_files {
+        match prev_bytes {
+            Some(bytes) => {
+                if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
+                    if let Err(e) = std::fs::write(&path, bytes) {
+                        tracing::warn!("native MCM JSON rollback failed restoring {}: {e}", path.display());
+                    } else {
+                        touched_files = true;
+                    }
+                }
+            }
+            None => {
+                if path.is_file() {
+                    if let Err(e) = std::fs::remove_file(&path) {
+                        tracing::warn!("native MCM JSON rollback failed removing {}: {e}", path.display());
+                    } else {
+                        touched_files = true;
+                    }
+                }
+            }
+        }
+    }
+    let mut dirs = snap.missing_dirs;
+    dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir in dirs {
+        if dir.is_dir() && std::fs::remove_dir(&dir).is_ok() {
+            touched_files = true;
+        }
+    }
+    if touched_files {
+        crate::mod_files::files_changed();
+    }
+    *cache = snap.ini_cache;
 }
 
 /// Reset all enabled editable options with explicit defaults in `submenu` back to their

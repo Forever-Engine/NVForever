@@ -1679,3 +1679,185 @@ fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_p
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache() {
+    // Build a synthetic plugin with a QUST/SCPT (for numVar + auxVar) and a GLOB (for global).
+    const RB_GLOB: u32 = 0x0100_0B00;
+    let bytes = script(&[(0, None, st(0x7FFF, &le16(0)))]);
+    let mut subs = unit(1, &bytes, &[(1, "iToggle", 1)], &[]);
+    subs.push(sub(b"SCTX", b"scn RbScript\nshort iToggle\n".to_vec()));
+    let scpt = record(
+        b"SCPT",
+        0,
+        SCRIPT & 0xFF_FFFF,
+        &[vec![sub(b"EDID", z("RbScript"))], subs].concat(),
+    );
+    let qdata = sub(b"DATA", [vec![1u8, 0, 0, 0], 0.01f32.to_le_bytes().to_vec()].concat());
+    let qust = record(
+        b"QUST",
+        0,
+        QUEST & 0xFF_FFFF,
+        &[
+            sub(b"EDID", z("RbQuest")),
+            sub(b"SCRI", (SCRIPT & 0xFF_FFFF).to_le_bytes().to_vec()),
+            qdata,
+        ],
+    );
+    let glob = record(
+        b"GLOB",
+        0,
+        RB_GLOB & 0xFF_FFFF,
+        &[
+            sub(b"EDID", z("RbGlobal")),
+            sub(b"FNAM", vec![b'f']),
+            sub(b"FLTV", 42.0f32.to_le_bytes().to_vec()),
+        ],
+    );
+    let plugin = [tes4(), top(b"GLOB", &glob), top(b"SCPT", &scpt), top(b"QUST", &qust)].concat();
+    let plugins = vec![
+        Plugin::parse(&tes4(), "Base.esm".into()).unwrap(),
+        Plugin::parse(&plugin, "RollbackMod.esp".into()).unwrap(),
+    ];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, FunctionTable::load(&p).unwrap(), &j, &refs);
+
+    let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), cfg);
+    g.new_game();
+    let src = MemSource::default().with(
+        "menus\\options\\start_menu.xml",
+        r#"<menu name="StartMenu"><class>&StartMenu;</class><rect name="NOGLOW_BRANCH"><rect name="main_container"></rect></rect></menu>"#,
+    );
+    g.ui_tree.load_menu(&src, "menus\\options\\start_menu.xml").unwrap();
+    McmDriver::open(&mut g);
+
+    // Seed initial states across every mutable binding destination:
+    // - Quest numVar iToggle (var idx 1) = 3.0
+    // - Global RbGlobal = 42.0
+    // - uiTrait StartMenu/MCM/_Value = 17.0
+    // - AuxVar *_RB_Aux[0] on RbQuest (QUEST) = 21.0
+    // - Writable existing INI Ok.ini with Main:Ch0=11
+    // - Channel 1 targets BadDir.ini (existing directory -> passes preflight, fails real I/O!)
+    let qkey = InstKey::Quest { quest: FormId(QUEST) };
+    g.store(qkey, Some(FormId(SCRIPT)), 1, fnv_script::vm::Value::Num(3.0), "test", false);
+    g.ui_tree.set("StartMenu/MCM/_Value", fnv_ui::Value::Num(17.0));
+    g.ui_tree.update_values();
+    g.ext.jip.aux.entry(QUEST).or_default().insert("*_rb_aux".into(), vec![fnv_script::vm::XVal::Num(21.0)]);
+
+    let tmp = std::env::temp_dir().join(format!("nvf-mcm-rollback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let ok_ini = tmp.join("Ok.ini");
+    let bad_dir_ini = tmp.join("BadDir.ini");
+    std::fs::create_dir_all(&bad_dir_ini).unwrap();
+    let orig_bytes = b"; keep verbatim\n[Main]\nCh0=11\n";
+    std::fs::write(&ok_ini, orig_bytes).unwrap();
+
+    let mut cache = IniCache::default();
+    assert_eq!(cache.read_f64(&ok_ini, "Main:Ch0"), Some(11.0));
+
+    let json = r#"{
+        "modName": "RollbackMod",
+        "displayName": "Rollback Mod",
+        "saveFile": "Ok.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Main",
+                "options": {
+                    "1": {
+                        "title": "Mid-Commit Fail Multi",
+                        "type": 8,
+                        "scales": [
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 }
+                        ],
+                        "vars": [
+                            {
+                                "form": "RbQuest",
+                                "numVar": "iToggle",
+                                "global": "RbGlobal",
+                                "auxVar": "*_RB_Aux",
+                                "key": 0,
+                                "uiTrait": "StartMenu/MCM/_Value",
+                                "configINI": "Main:Ch0"
+                            },
+                            {
+                                "iniPath": "BadDir.ini",
+                                "configINI": "Main:Ch1"
+                            }
+                        ]
+                    },
+                    "2": {
+                        "title": "New File Rollback RGB",
+                        "type": 9,
+                        "vars": [
+                            {
+                                "iniPath": "Nested/NewlyCreated.ini",
+                                "configINI": "Color:R"
+                            },
+                            {
+                                "iniPath": "BadDir.ini",
+                                "configINI": "Color:G"
+                            },
+                            {
+                                "iniPath": "Ok.ini",
+                                "configINI": "Color:B"
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }"#;
+    let parsed = parse_mcm_json(json, &BTreeMap::new()).expect("valid rollback mod");
+    let opt = &parsed.submenus[0].options[0];
+    // Channel 0 mutates numVar, global, auxVar, uiTrait, Ok.ini, and cache; Channel 1 fails on BadDir.ini I/O.
+    assert!(!fnv_game::mcm_json::write_option_channels_cached_with_fallback(
+        &mut g,
+        parsed.save_file.as_deref(),
+        opt,
+        [88.0, 99.0, 0.0],
+        [true, true, false],
+        Some(&tmp),
+        None,
+        &mut cache,
+    ));
+
+    // Every single binding destination and cache must be restored verbatim!
+    assert_eq!(g.var(qkey, 1).num(), 3.0, "numVar must roll back to 3.0");
+    assert_eq!(g.world.global(FormId(RB_GLOB)).unwrap(), 42.0, "global must roll back to 42.0");
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(17.0), "uiTrait must roll back to 17.0");
+    assert_eq!(
+        g.ext.jip.aux.get(&QUEST).and_then(|m| m.get("*_rb_aux")),
+        Some(&vec![fnv_script::vm::XVal::Num(21.0)]),
+        "auxVar on RbQuest must roll back to [21.0]"
+    );
+    assert_eq!(std::fs::read(&ok_ini).unwrap(), orig_bytes, "Ok.ini bytes must roll back verbatim");
+    assert_eq!(cache.read_f64(&ok_ini, "Main:Ch0"), Some(11.0), "IniCache must roll back to 11.0");
+
+    // 3-channel RGB: newly created nested INI file & parent dir on Channel 0 must be removed
+    // when Channel 1 fails I/O, and Channel 2 (Ok.ini) must remain untouched!
+    let new_dir = tmp.join("Nested");
+    let new_ini = new_dir.join("NewlyCreated.ini");
+    assert!(!new_ini.exists());
+    assert!(!fnv_game::mcm_json::write_option_channels_cached_with_fallback(
+        &mut g,
+        parsed.save_file.as_deref(),
+        &parsed.submenus[0].options[1],
+        [50.0, 60.0, 70.0],
+        [true, true, true],
+        Some(&tmp),
+        None,
+        &mut cache,
+    ));
+    assert!(!new_ini.exists(), "newly created INI file must be removed on mid-commit rollback");
+    assert!(!new_dir.exists(), "newly created empty INI parent dir must be removed on rollback");
+    assert_eq!(std::fs::read(&ok_ini).unwrap(), orig_bytes, "Ok.ini must remain untouched");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
