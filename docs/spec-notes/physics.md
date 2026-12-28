@@ -1701,6 +1701,10 @@ input gets the same step from the controller, so the hold only differs when the 
 the world changed during the third of a second; the test shows the same steps held and
 not held in the groove, and none held walking up steps, along a wall, into a steep ramp
 and into a corner.
+The input did change under the stuck rule: its detours last 0.6 s and lost up to a third of
+a second each to the hold (issue #10285). So a held character asked to go more than 30
+degrees off the way it stuck on makes a full move at once [design]; asked to stand, or
+turning less, it stays held (test `a_held_character_moves_at_once_when_asked_another_way`).
 
 ### 6.2 Rest height after a teleport (arrival rule)
 
