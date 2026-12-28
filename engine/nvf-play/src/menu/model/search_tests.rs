@@ -13,7 +13,7 @@ fn filtering_and_clearing_never_activate_rows_but_explicit_transfer_still_does()
     let original = m.lists.clone();
     let before = w.snapshot();
     assert!(m.set_search(&mut w, "TiN").unwrap());
-    assert_eq!(names(m.list(Side::Container)), [("tin can", 2)]);
+    assert_eq!(names(m.list(Side::Container)), [("tin lid", 2)]);
     assert!(m.list(Side::Player).rows.is_empty());
     assert_eq!((m.search_hidden(Side::Container), m.search_hidden(Side::Player)), (3, 4));
     assert_eq!(m.filtered, [0, 0]);
@@ -22,7 +22,7 @@ fn filtering_and_clearing_never_activate_rows_but_explicit_transfer_still_does()
     assert!(m.apply(&mut w, Command::One).changed);
     assert_eq!((count(&mut w, BOX_REF, CAN), count(&mut w, 0x14, CAN)), (1, 1));
     assert_eq!(m.search_text(), "TiN");
-    assert_eq!(names(m.list(Side::Player)), [("tin can", 1)]);
+    assert_eq!(names(m.list(Side::Player)), [("tin lid", 1)]);
     let transferred = w.snapshot();
     assert!(m.set_search(&mut w, "").unwrap());
     assert_eq!(w.snapshot(), transferred, "clearing must not reselect/activate the row");
@@ -44,7 +44,7 @@ fn hidden_barter_offers_keep_quantities_balance_and_actual_acceptance() {
     assert_eq!(m.trade.as_ref().unwrap().offered, offered);
     assert_eq!(m.trade.as_ref().unwrap().balance, 90);
     assert_eq!(w.snapshot(), before, "offering or hiding is not a transfer");
-    select(&mut m, Side::Container, "tin can");
+    select(&mut m, Side::Container, "tin lid");
     m.apply(&mut w, Command::Stack);
     assert_eq!(m.trade.as_ref().unwrap().balance, 86);
     let offered = m.trade.as_ref().unwrap().offered.clone();
@@ -245,7 +245,7 @@ fn quantity_prompt_keeps_its_row_until_cancel_then_search_can_change() {
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
     let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
     m.set_search(&mut w, "cap").unwrap();
-    select(&mut m, Side::Container, "Bottle Cap");
+    select(&mut m, Side::Container, "Button Cap");
     m.apply(&mut w, Command::One);
     assert_eq!(m.quantity.unwrap().max, 200);
     let (before, rows, prompt) = (w.snapshot(), m.lists.clone(), m.quantity);

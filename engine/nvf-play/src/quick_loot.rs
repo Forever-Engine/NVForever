@@ -1955,9 +1955,9 @@ End");
     fn a_long_container_name_widens_the_box() {
         for (font, fonts) in both_fonts() {
             let mut long = spec(Columns::default(), vec![row("Pen", 1, true)]);
-            long.title = "Vault 21 Overseer's Footlocker".into();
+            long.title = "Block 21 Overseer's Footlocker".into();
             let l = layout(&long, &fonts, room());
-            find(&l, "Vault 21 Overseer's Footlocker");
+            find(&l, "Block 21 Overseer's Footlocker");
             assert!(overlaps(&l, &fonts).is_empty(), "{font}: {:?}", overlaps(&l, &fonts));
         }
     }

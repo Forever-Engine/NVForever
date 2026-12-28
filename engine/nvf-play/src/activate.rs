@@ -290,7 +290,11 @@ pub struct InPlace<'s> {
     sim: &'s SimState,
 }
 
-impl InPlace<'_> {
+impl<'s> InPlace<'s> {
+    pub fn new(here: crate::Location, sim: &'s SimState) -> InPlace<'s> {
+        InPlace { here, sim }
+    }
+
     /// Whether reference `id` stands in the current place (`pick::in_place`): by its cell in
     /// the simulation now (a reference moved or created in play), else where it was placed.
     pub fn holds(&self, id: u32) -> bool {

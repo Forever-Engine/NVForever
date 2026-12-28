@@ -1250,7 +1250,7 @@ impl Runtime {
             rt.game.run_source(source, fnv_game::game::RunCtx { self_ref: Some(on), ..Default::default() }).expect("the script runs");
             rt.game.events.split_off(from)
         });
-        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game, here: None };
         script_events::effects(&events, &BTreeSet::new(), &ctx)
             .into_iter()
             .filter_map(|e| match e {
@@ -1263,7 +1263,7 @@ impl Runtime {
     /// The corner lines the events from index `from` on would show.
     #[cfg(test)]
     pub(crate) fn lines_since(&self, from: usize, sim: &SimState, index: &WorldIndex) -> Vec<String> {
-        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game };
+        let ctx = PlayCtx { sim, data: self.game.data, index, children: &self.children, quests: &self.game.quests, game: &self.game, here: None };
         script_events::effects(&self.game.events[from..], &BTreeSet::new(), &ctx)
             .into_iter()
             .filter_map(|e| match e {
@@ -2380,6 +2380,8 @@ struct PlayCtx<'a> {
     quests: &'a std::collections::BTreeMap<FormId, fnv_game::quest::QuestState>,
     /// The game, for what scripts changed of a form (SetMessageFlags, SetMessageDisplayTime).
     game: &'a Game<'static>,
+    /// The player's place as this frame's scripts found it.
+    here: Option<crate::Location>,
 }
 
 impl PlayCtx<'_> {
@@ -2465,6 +2467,12 @@ impl EffectCtx for PlayCtx<'_> {
             outcome::not_nothing(&mut effects);
         }
         effects
+    }
+
+    fn with_player(&self, actor: FormId, going: Option<Destination>) -> bool {
+        let Some(here) = self.here else { return true };
+        let here = going.map_or(here, |d| d.from_here(here));
+        crate::activate::InPlace::new(here, self.sim).holds(actor.0)
     }
 
     fn is_furniture(&self, r: FormId) -> bool {
@@ -3392,6 +3400,12 @@ fn near_move(from: [f32; 3], to: [f32; 3]) -> NearMove {
     }
 }
 
+/// Whether script unit `unit` (`Game::player_moved_by`) is a line run as the console runs
+/// it. A script's own `Console "…"` has the same unit and counts too [design, #9615].
+fn at_the_console(unit: &str) -> bool {
+    unit == "console" || unit.starts_with("console|")
+}
+
 /// Put the player at `t` within the loaded interior they are in ([`NearMove::Within`]), as a
 /// travel puts them (`phys::travel`) without the reload: furniture holding them lets go
 /// (kept, the next step put them back on it, #9791), and the interior safety net counts the
@@ -3403,7 +3417,7 @@ fn move_within(phys: &mut PhysState, player: Option<&mut crate::player::Player>,
     }
     phys.arrive_player(t.feet);
     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
-    phys.placed_at = Some(at);
+    phys.put_by_game(at);
     phys.moved_within = true;
     if let Some(p) = player {
         p.feet = at;
@@ -3517,6 +3531,14 @@ mod script_move_tests {
         assert_eq!((seat.hold, seat.moved_away), (None, true));
         assert_eq!((at, player.feet, player.placed), (t.feet, t.feet, Some(t.feet)));
         assert_eq!((player.heading, player.pitch), (90f32.to_radians(), 0.0));
+    }
+
+    /// #9615: only a console line's unit is the console's.
+    #[test]
+    fn a_console_line_is_told_from_a_script() {
+        use super::at_the_console;
+        assert!(at_the_console("console") && at_the_console("console|CONS 00000000"));
+        assert!(!at_the_console("Test.esp|TestSCRIPT") && !at_the_console("consoles.esp|TestSCRIPT"));
     }
 
     /// Nobody seated: the holder is told nothing.
@@ -4116,7 +4138,7 @@ pub fn run_scripts(
     // `activate::drawn`), and MoveToMarkerWithFade's fades (`fade`).
     let culled = std::mem::take(&mut rt.game.script_looks.critical_changed);
     let move_fades = std::mem::take(&mut rt.game.script_looks.fades);
-    let ctx = PlayCtx { sim: &sim, data: rt.game.data, index: play.index, children: &rt.children, quests: &rt.game.quests, game: &rt.game };
+    let ctx = PlayCtx { sim: &sim, data: rt.game.data, index: play.index, children: &rt.children, quests: &rt.game.quests, game: &rt.game, here: Some(*location) };
     let mut effects = script_events::effects_with_corner_clear(&events, &skip, corner_clear_at.unwrap_or(0), &ctx);
     if corner_cleared {
         let dropped = corner.clear();
@@ -4191,6 +4213,7 @@ pub fn run_scripts(
         if let ScriptEffect::Travel(t) = &e {
             let by = mover.as_ref().map_or_else(|| "not a script's SetPos or MoveTo".to_string(), |(unit, function)| format!("{function} in {unit}"));
             phys.script_move = Some((by, t.feet));
+            phys.typed_move = mover.as_ref().is_some_and(|(unit, _)| at_the_console(unit)).then_some(t.feet);
         }
         // The player's own trip through a door, not a script's MoveTo (`Loading::arriving`).
         let door = match e {
@@ -4218,10 +4241,16 @@ pub fn run_scripts(
                 // the player is put there too, facing the marker, with no loading screen.
                 let near = script_move(*location, &t, feet, phys.ready_around(t.feet));
                 if near == NearMove::Here {
+                    if let Some(at) = feet.filter(|_| phys.typed_move.take().is_none()) {
+                        phys.put_by_game(at);
+                    }
                     info!("script: the player is moved to where they stand ({:?}); no travel", t.feet);
                 } else if near == NearMove::Step {
                     phys.arrive_player(t.feet);
                     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
+                    if phys.typed_move.take().is_none() {
+                        phys.put_by_game(at);
+                    }
                     info!("script: the player is moved a step to {:?} (asked {:?}); no travel", at, t.feet);
                 } else if near == NearMove::Within {
                     let at = move_within(&mut phys, player.as_deref_mut(), seat.as_deref_mut(), &t);
