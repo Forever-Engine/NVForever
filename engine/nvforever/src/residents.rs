@@ -1875,6 +1875,19 @@ struct Trip {
 }
 
 impl Trip {
+    /// Whether `actor`, not drawn yet, is kept from being drawn until this trip has looked at
+    /// it: the player is there, the place around it still loads, and the AI has the actor on
+    /// its furniture already (the low process brought it there). Drawn before the look, it
+    /// was told to walk up to its seat and then counted as on its way to it, so the look
+    /// left it to that (the Goodsprings settler's bar stool in the Prospector Saloon, #10399).
+    /// Only behind the loading screen, which the caller checks: with the screen gone nobody
+    /// is kept away [design]. Not one the trip leaves as it is ([`Trip::before`]).
+    fn looks_first(&self, actor: FormId, agent: &fnv_ai::Agent) -> bool {
+        self.travelled && agent.using.is_some() && agent.activity == Activity::There && !self.before.contains(&actor) && !self.seen.contains(&actor)
+    }
+}
+
+impl Trip {
     /// `label` took `ms` to look at ([`Trip::longest`]).
     fn took(&mut self, label: &str, ms: f64) {
         if self.longest.as_ref().is_none_or(|l| l.1 < ms) {
@@ -3628,7 +3641,8 @@ impl Core {
     /// dinosaur on a fast travel to Novac at 5am, Cass at the Mojave Outpost's bar on
     /// entering) [observed, owner; the placing itself: hypothesis]. They join the AI and
     /// are drawn under the screen, so the screen waits for their bodies
-    /// (`readahead::actors_waiting`). They are put once the cells around the player have
+    /// (`readahead::actors_waiting`); one already on its furniture is drawn only once it
+    /// was looked at here ([`Trip::looks_first`]). They are put once the cells around the player have
     /// all loaded (`Streamer::settled`, which the screen waits for too), each resident
     /// looked at once; the others are not touched (the low process keeps them). A
     /// resident a script moved this frame (MoveTo) stays where it was put. The trip ends
@@ -4465,7 +4479,7 @@ impl Core {
         if let Some(p) = phys.as_deref_mut() {
             self.fall(game, &nav.graph, p, now);
         }
-        self.tell_stalls(game, phys.as_deref(), &held, now);
+        self.tell_stalls(game, phys.as_deref_mut(), &held, dt);
         // No character is kept for an actor that is not on its way, nor for one that is
         // dead, restrained or out cold: the AI no longer walks it (`fnv_ai`), so its
         // character would go on at the velocity of its last step, the body drawn gliding
@@ -4691,8 +4705,9 @@ impl Core {
         }
     }
 
-    /// Log who is on its way and goes nowhere, with the reason (`walk_stall`, #9214).
-    fn tell_stalls(&mut self, game: &Game, phys: Option<&PhysState>, held: &HashSet<u32>, now: f32) {
+    /// Log who is on its way and goes nowhere, with the reason, and who of them gets on
+    /// (`walk_stall`, #9214, #10285).
+    fn tell_stalls(&mut self, game: &Game, mut phys: Option<&mut PhysState>, held: &HashSet<u32>, dt: f32) {
         let mut on_way = HashSet::new();
         for r in self.list.iter().filter(|r| r.joined && !r.failed && r.present && self.ai.is_high(r.actor)) {
             let Some(a) = self.ai.agents.get(&r.actor).filter(|a| a.activity == Activity::Travelling && a.walker.follower.is_some()) else { continue };
@@ -4701,10 +4716,17 @@ impl Core {
             }
             let (id, w) = (r.actor.0, &a.walker);
             on_way.insert(id);
-            if !self.stalls.step(id, w.feet, now) {
-                continue;
-            }
-            let why = walk_stall::reason(&walk_stall::Facts {
+            let doing = walk_stall::Doing::of(id, w, a.waiting_at, held.contains(&id), phys.as_deref());
+            let detours = self.unstuck.get(&id).map_or(0, |u| u.detours);
+            let stood = match self.stalls.step(id, w.feet, doing, detours, dt) {
+                None => continue,
+                Some(walk_stall::Tell::GoesOn(from, stood)) => {
+                    info!("ai [{}] {} {id:08X}: gets on after {:.1} s, from ({:.0}, {:.0}, {:.0}) where it came to a stop to ({:.0}, {:.0}, {:.0}): {}", self.clock_text, r.label, stood.seconds, from[0], from[1], from[2], w.feet[0], w.feet[1], w.feet[2], stood.spent());
+                    continue;
+                }
+                Some(walk_stall::Tell::Stands(stood)) => stood,
+            };
+            let holds = walk_stall::holds(&walk_stall::Facts {
                 line: game.in_say_to_between_actors(r.actor),
                 talk: held_by_talk(game, &self.ai, r.actor),
                 furniture: matches!(r.seat, Seat::Ordered(..) | Seat::GettingUp(_)),
@@ -4713,11 +4735,18 @@ impl Core {
                 idle: self.posed.contains(&id),
                 held: held.contains(&id),
                 speed: w.moving_speed(),
-                physics: phys.is_some_and(|p| in_loaded_space(w, p) && p.ready_at(w.feet)),
+                physics: phys.as_deref().is_some_and(|p| in_loaded_space(w, p) && p.ready_at(w.feet)),
             });
+            let why = holds.map_or_else(
+                || {
+                    let ahead = phys.as_deref_mut().zip(w.follower.as_ref()).and_then(|(p, f)| walk_stall::ahead(p, id, f, |who| walk_stall::ref_name(game, who)));
+                    stood.cause(ahead.as_deref())
+                },
+                String::from,
+            );
             let state = game.awareness.state(r.actor).name();
             let package = game.extra.get(&r.actor).and_then(|e| e.current_package).map_or("no package".to_string(), |p| game.data.name(p));
-            info!("ai [{}] {} {id:08X}: stands still on its way at ({:.0}, {:.0}, {:.0}), {state}, package {package}: {why}", self.clock_text, r.label, w.feet[0], w.feet[1], w.feet[2]);
+            info!("ai [{}] {} {id:08X}: stands still on its way at ({:.0}, {:.0}, {:.0}), {state}, package {package}: {why} ({})", self.clock_text, r.label, w.feet[0], w.feet[1], w.feet[2], stood.spent());
         }
         self.stalls.keep(&on_way);
     }
@@ -5801,6 +5830,7 @@ pub fn drive(
     // Reuse `core.on_furniture` already populated from `seated` above instead of allocating a duplicate HashSet [design].
     // Above 60 fps a frame gets the same share of itself (stream_pace.rs).
     let mut budget = pace.count(SPAWNS_PER_FRAME);
+    let behind_screen = screen.as_deref().is_some_and(|l| l.active());
     let lying: HashSet<u32> = knocked_out.iter().filter(|(_, k)| k.stays_put()).map(|(v, _)| v.0).collect();
     // Getting up where the ground under the body is not as high as where it will stand:
     // drawn this far over its feet's ground, less and less ([`KnockedOut::lift`]).
@@ -5878,6 +5908,11 @@ pub fn drive(
             (Some(Root::Staged), Some((e, _))) => e,
             _ => root,
         };
+        // On its furniture for the AI, and the arrival has not looked at it yet: drawn once
+        // it has, so on its seat at once ([`Trip::looks_first`]).
+        if visible && !r.spawned && behind_screen && core.trip.as_ref().is_some_and(|t| t.looks_first(r.actor, agent)) {
+            continue;
+        }
         if visible && !r.spawned && !r.at_once {
             if budget == 0 {
                 continue;
@@ -8040,3 +8075,7 @@ mod wait_door_tests;
 #[cfg(test)]
 #[path = "residents/moved_seat_tests.rs"]
 mod moved_seat_tests;
+
+#[cfg(test)]
+#[path = "residents/arrival_seat_tests.rs"]
+mod arrival_seat_tests;

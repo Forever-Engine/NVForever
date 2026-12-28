@@ -324,6 +324,15 @@ behavior remains observer check 214.
   one skip cost 7.4 s per 160 units otherwise (Boone just past his room's door, smoke
   follower-boone, 2026-10-17: 16.7 s to reach the player, against 9.5 s with the walker
   fallback before the skip).
+- **What the log says of a stand** (nvforever `residents/walk_stall.rs`) [design, #9214,
+  #10285]. The detours are not logged, and at a walk's full speed the first skip comes about
+  7 s after the actor met what blocks it, so one that its third or fourth detour frees stood
+  for 4 to 6 s with nothing said. An actor on its way that stays within 32 units for 5 s is told
+  once ("stands still on its way at …"): what holds it, or else what it did for most of the
+  time (walked into something, and into what, right ahead along its path; waited for a door;
+  turned on the spot; was asked for no movement; had no character), how the seconds went
+  and how many detours it made. When it gets on, "gets on after … s, from … to …" says how long it
+  stood in all. Only seconds of play count, not those a menu holds.
 - **On top of what covers the navmesh** (`PhysState::add_npc`, `on_what_covers`) [design,
   #10131]. The navmesh can run flat through a pile: in NellisTunnel it lies 70 units under a
   rubble pile's top and 40 over the floor [observed: `fnvtool nav near`, FalloutNV.esm;
