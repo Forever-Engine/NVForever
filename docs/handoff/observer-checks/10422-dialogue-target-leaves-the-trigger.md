@@ -2,12 +2,15 @@
 
 Priority: P2
 
+Status: answered for parts 1 and 3 (captures p153b, p153c, p153d); part 2 is being
+repeated (the original crashed).
+
 Needs: a save at Hidden Valley before VMS55 starts (Paladin Ramos not met), the
 bunker's entry room and Ramos's office; console only; no screenshots.
 
 Spec: #10422, `docs/spec-notes/packages.md` §2 (Dialogue packages, the trigger location).
 
-Ours [hypothesis]: Ramos (HVRamosEntryDialogPackage, trigger location
+Ours [observed: the answer below]: Ramos (HVRamosEntryDialogPackage, trigger location
 HVRamosTargetDialogTriggerREF 0x000A46CC) sets off once the player is in the box. If the
 player walks out of the box into the office before he gets there, he does not talk there:
 he goes back to his wait location and waits for the player to step into the box again.
@@ -26,3 +29,12 @@ In the original:
    there?
 
 Report: what Ramos does in each case, with times, and whether the controls came back.
+
+## Answer [observed: base game, captures p153b, p153c, p153d]
+
+- With the player out of the box (his office twice, the north hall once), Ramos came
+  within 40 units, turned round, walked back to his place and said nothing. There was no
+  second try in 80 s with the player outside.
+- When the player walked back towards him, the talk opened with him 216 units away.
+- Whether the controls come back afterwards is not known yet: the original crashed, and
+  the run is being repeated.

@@ -3046,9 +3046,11 @@ impl Ai {
                     // the escort to an OnTrigger block of the trigger location
                     // (HVRamosTargetDialogTrigger), which never runs with the player
                     // outside it: talked to in his office, the player kept no controls
-                    // (in our game, player report R-7F4XTH23).
-                    // Giving up rather than talking where the player is [hypothesis:
-                    // observer check 10422-dialogue-target-leaves-the-trigger].
+                    // (in our game, player report R-7F4XTH23). The original gives up so:
+                    // with the player out of the box Ramos came within 40 units, turned
+                    // round, walked back to his place and said nothing, with no second
+                    // try in 80 s; walking back towards him, the talk opened with him 216
+                    // units away [observed: captures p153b, p153c, p153d].
                     let a = self.agents.get_mut(&actor).expect("listed");
                     a.walker.follower = None;
                     a.activity = Activity::There;

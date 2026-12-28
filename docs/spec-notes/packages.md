@@ -641,8 +641,13 @@ location, in cell (radius ignored), near reference; the radius is editable.
     above applying whenever the talk is due (cases 1 and 2 with the flag off). A player
     who sneaked past Ramos into his office was talked to there, and agreeing to follow
     him left the controls off for good (issue #10422; in our game, player report
-    R-7F4XTH23) [hypothesis: that the original gives up rather than waits where it
-    stands or talks anyway; observer check 10422-dialogue-target-leaves-the-trigger]. **No
+    R-7F4XTH23). The original does the same: with the player out of the box (his
+    office twice, the north hall once) Ramos came within 40 units, turned round, walked
+    back to his place and said nothing, with no second try in 80 s; when the player
+    walked back towards him the talk opened with him 216 units away [observed: captures
+    p153b, p153c, p153d; observer check 10422-dialogue-target-leaves-the-trigger].
+    Whether the controls come back after that talk is still to be seen (the run
+    crashed; it is being repeated). **No
     HeadTracking**: speaker and target "will not be forced to look at each other by the
     package". FOV: the dialogue menu's zoom when the target is the player. Topic: the
     first topic of a conversation between two NPCs, or the Say To line.
