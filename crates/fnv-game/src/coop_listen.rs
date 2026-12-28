@@ -108,8 +108,9 @@ impl Game<'_> {
         let dv = self.dialogue_view();
         let Some(def) = dv.info(&info) else { return false };
         let choices = self.build_choices(actor, topic, def);
-        if choices.is_empty() {
-            return false;
+        // A Party refresh still adds the guest's services and returns the result via party_then.
+        if choices.is_empty() && self.party.acting.is_none() {
+            return self.end_dialogue_as(crate::dialogue::ended::NO_CHOICES);
         }
         match self.dialogue.as_mut() {
             Some(c) if c.choices != choices => {

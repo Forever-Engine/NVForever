@@ -178,6 +178,8 @@ copy. Only the speaker's choice is made. The listener's cursor is its own and is
 - When the boost changes, the offered list is rebuilt (`Game::refresh_listen_choices`, from
   the line that offered it; a guest in Party mode asks the host for it, §1). A check that now passes shows its pass line and its plain
   `[Speech 50]` tag; one that now fails shows its fail line and its red frame.
+- [design] If the last choice disappears, the local conversation ends. For a Party guest,
+  the host returns the remaining services or ends the talk without running a local follow-up.
 - Nothing else reads the boost. Result scripts, perks, XP, rewards and quest stages go to
   the speaker exactly as they would alone.
 

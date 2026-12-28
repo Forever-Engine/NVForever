@@ -1503,6 +1503,34 @@ fn the_hosts_listeners_lend_to_its_own_talk_and_not_to_a_guests() {
 }
 
 #[test]
+fn losing_the_only_listener_choice_ends_local_and_party_talks() {
+    let mut f = fixture_opts(Opts { no_repair: true, ..Opts::default() });
+    f.data.infos.get_mut(&FormId(I_HELLO)).unwrap().choices = vec![FormId(T_SPEECH)];
+    let (mut host, stand_in) = host_with_guest(&f, 100.0);
+    host.coop_listen_boost.insert(SPEECH as u16, 80.0);
+    host.start_dialogue(clerk(), None).unwrap();
+    host.skip_response();
+    assert_eq!(shown(&host), [FormId(I_SPEECH)]);
+    host.coop_listen_boost.clear();
+    assert!(host.refresh_listen_choices());
+    assert!(host.dialogue.is_none());
+    assert!(host.choose(0).is_err());
+
+    host.party_set_traits(1, &Told { stats: vec![(SPEECH as u16, 20.0)], ..Default::default() });
+    host.party_set_listeners(1, &[(SPEECH as u16, 80.0)]);
+    let mut guest = talking(&f, &mut host, stand_in);
+    assert_eq!(shown(&guest), [FormId(I_SPEECH)]);
+    assert!(guest.refresh_listen_choices());
+    host.party_set_traits(1, &guest.party_my_traits());
+    host.party_set_listeners(1, &guest.party_my_listeners());
+    let reply = host.party_refresh(1, Some(stand_in), &items(&[]));
+    assert_eq!(reply.then, Then::Ended);
+    assert!(!host.party.talks.contains_key(&1));
+    guest.party_refresh_reply(reply);
+    assert!(guest.dialogue.is_none());
+}
+
+#[test]
 fn a_guest_asks_for_its_choices_again_when_its_listeners_change() {
     let f = fixture_opts(Opts { speech_in_cell: true, ..Opts::default() });
     let (mut host, stand_in) = host_with_guest(&f, 100.0);
