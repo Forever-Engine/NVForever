@@ -43,6 +43,8 @@ mod first_place;
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
 
+#[path = "carry/unseen_doors.rs"]
+mod unseen_doors;
 #[path = "carry/turn_from_unreachable.rs"]
 mod turn_from_unreachable;
 #[path = "carry/two_banks.rs"]
