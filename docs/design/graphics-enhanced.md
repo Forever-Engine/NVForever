@@ -1130,6 +1130,13 @@ Settings rows that are not improvements and do not change the vanilla picture un
   hundredth of a frame's time at a time. Bevy has no limiter of its own (`bevy_framepace` is a
   separate crate); this plain one is enough to keep a fast GPU from drawing hundreds of
   frames a second in menus [engineering choice].
+- **Menu pacing** (`menu_pace.rs`, no row; #7873, #10478): the Pip-Boy, barter (over a
+  conversation too), containers, the other still menus, the pause menu and the main menu get
+  no more frames a second than play had over about the 5 seconds before, at least 30 and at
+  most the refresh rate. The 3 seconds after a loading screen are not counted, and a menu
+  opened before a second of play was counted after them is held to the refresh rate (60 when
+  it is not known). Conversations are not held: faces and the camera move in them. The log
+  says the cap and why; `NVF_MENU_PACE=0` turns it off [design].
 
 ### 3.11 Light glow (`glow`; on in vanilla too)
 
