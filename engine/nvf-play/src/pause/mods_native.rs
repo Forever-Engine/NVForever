@@ -6805,13 +6805,18 @@ step = 5
             });
         }
         lq.apply(&mut lworld);
-        let mut row_lefts = std::collections::HashMap::new();
+        let mut row_pos = std::collections::HashMap::new();
         for (btn, node) in lworld.query::<(&NativeMcmButton, &Node)>().iter(&lworld) {
             if let NativeMcmButton::OptionRow(idx) = *btn {
-                row_lefts.insert(idx, node.left);
+                // `from_middle(x, y, ..)` keeps `node.left == Percent(50%)` and places the
+                // column offset `x` in `node.margin.left`.
+                row_pos.insert(idx, (node.margin.left, node.top));
             }
         }
-        assert_ne!(row_lefts.get(&0), row_lefts.get(&1), "Option1 (odd) and Option4 (even) must render in different columns");
+        let (left0, top0) = row_pos.get(&0).copied().expect("Option1 (odd) must render");
+        let (left1, top1) = row_pos.get(&1).copied().expect("Option4 (even) must render");
+        assert_ne!(left0, left1, "Option1 (odd) and Option4 (even) must render in different columns");
+        assert_ne!(top0, top1, "Option1 (row 0) and Option4 (row 1) must render on different rows");
 
         // 3. 14-mod rail: selecting mod 13 scrolls against rail_visible_rows() (13) so ModRow(13) draws.
         let mut rail_st = NativeMcmState::default();
