@@ -1262,6 +1262,7 @@ pub fn convert_fos_with_cosave(
                     worn: None,
                     inactive,
                     scripted: false,
+                    flags: ae.flags,
                     aid_state: Default::default(),
                 });
                 inc_ok("player_active_effects");

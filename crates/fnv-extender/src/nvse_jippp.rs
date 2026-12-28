@@ -109,6 +109,29 @@ pub fn call_as(g: &mut Game, plugin: &str, name: &str, subject: Option<FormId>, 
     r
 }
 
+/// Split a runtime node `spec` into `(target, what)`. For `AttachModel` entries without
+/// `|`, target is empty and `what` is the trimmed model path.
+fn split_runtime_spec(spec: &str, attached: bool) -> Option<(&str, &str)> {
+    match spec.split_once('|') {
+        Some((t, w)) if !w.trim().is_empty() => Some((t.trim(), w.trim())),
+        None if attached && !spec.trim().is_empty() => Some(("", spec.trim())),
+        _ => None,
+    }
+}
+
+/// Apply one `RuntimeNode` entry to live drawn models / equipped-weapon replay (`mode`:
+/// `0`/`2` detach, `1`/`3` attach).
+fn apply_runtime_node(g: &mut Game, target_form: FormId, node: &RuntimeNode, mode: u8) {
+    let Some((target, what)) = split_runtime_spec(&node.spec, node.attached) else { return };
+    if node.attached {
+        g.apply_runtime_attachment(target_form, target, what, mode);
+    } else if (mode & 1) == 1 {
+        g.replay_runtime_insert(target_form, target, what);
+    } else {
+        g.remove_runtime_insert(target_form, what);
+    }
+}
+
 /// The functions of this file; `None` for any other name.
 pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let zero = XVal::Num(0.0);
@@ -116,48 +139,71 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // `target toAttach mode "node|suffix"`: the form's model (with its own runtime
         // nodes) under the target's node, its root without one; modes 1 and 3 attach, 0
         // and 2 remove, 2 and 3 at once on a drawn reference [documented: AttachFormModel].
-        // 1 on success: the form has a model (attaching) or was attached (removing). The
-        // suffix is kept in the entry [hypothesis: the engine does not rename the attached
-        // blocks yet, follow-up].
+        // 1 on success: the form has a model (attaching or removing) [observed: jipppln].
+        // Passes `[*suffix*]model` into `Game::apply_runtime_attachment` so engine block
+        // names receive the suffix and modes 0/2 detach drawn models cleanly.
         "attachformmodel" => {
             let (Some(target), Some(src)) = (form(args, 0), form(args, 1)) else { return Some(Ok(zero)) };
             let mode = num(args, 2, 0.0) as i64;
+            let mode_u8 = mode.clamp(0, 3) as u8;
             let spec = text(args, 3);
             let (node, suffix) = match spec.split_once('|') {
                 Some((n, s)) => (n.to_string(), s.trim_matches('*').chars().take(15).collect::<String>()),
                 None => (spec.clone(), String::new()),
             };
             let Some(model) = fnv_game::nif_blocks::model_of(g, src) else { return Some(Ok(zero)) };
-            let entry = format!("{node}|{model}");
+            let model_with_suffix = if suffix.is_empty() { model.clone() } else { format!("*{suffix}*{model}") };
+            // Canonical runtime-node entry includes `*suffix*` so two suffix variants on
+            // the same target do not collide and replay/copy/clear preserve suffix identity.
+            let entry = format!("{node}|{model_with_suffix}");
             let list = g.jippp.nodes.entry(target).or_default();
             list.retain(|n| !(n.attached && n.spec == entry));
             // A remove succeeds for a form with a model whether or not the entry was
             // there [observed: jipppln, a second remove gives 1 again].
             if mode & 1 == 0 {
+                g.apply_runtime_attachment(target, &node, &model_with_suffix, mode_u8);
                 return Some(Ok(XVal::Num(1.0)));
             }
             let plugin = g.other.plugin.clone();
             list.push(RuntimeNode { attached: true, spec: entry, plugin: plugin.clone() });
             let extra: Vec<RuntimeNode> = g.jippp.nodes.get(&src).cloned().unwrap_or_default();
-            let list = g.jippp.nodes.entry(target).or_default();
-            for mut n in extra {
-                if !suffix.is_empty() {
-                    n.spec = format!("{}*{suffix}*", n.spec);
-                }
-                n.plugin.clone_from(&plugin);
-                if !list.contains(&n) {
-                    list.push(n);
+            let mut added_extra = Vec::new();
+            {
+                let list = g.jippp.nodes.entry(target).or_default();
+                for mut n in extra {
+                    if !suffix.is_empty() {
+                        if n.attached {
+                            if let Some((t, w)) = split_runtime_spec(&n.spec, true) {
+                                // Compose inner + outer suffix cleanly so `attach_spec`
+                                // never sees nested `*Outer**Inner*path` prefixes.
+                                let (inner, path) = match w.strip_prefix('*').and_then(|rest| rest.split_once('*')) {
+                                    Some((i, p)) => (i, p),
+                                    None => ("", w),
+                                };
+                                let combined: String = format!("{inner}{suffix}").chars().take(15).collect();
+                                n.spec = format!("{t}|*{combined}*{path}");
+                            }
+                        } else {
+                            n.spec = format!("{}*{suffix}*", n.spec);
+                        }
+                    }
+                    n.plugin.clone_from(&plugin);
+                    if !list.contains(&n) {
+                        added_extra.push(n.clone());
+                        list.push(n);
+                    }
                 }
             }
-            if mode == 3 && fnv_game::functions::base_of(g, target).is_some() {
-                let at = (!node.is_empty()).then_some(node.as_str());
-                g.attach_model_now(target, at, &model);
+            g.apply_runtime_attachment(target, &node, &model_with_suffix, mode_u8);
+            for n in &added_extra {
+                apply_runtime_node(g, target, n, mode_u8);
             }
             XVal::Num(1.0)
         }
         // `to from [mode]`: 0 replaces the target's list with a copy of the source's, 1
         // appends it; 1 on success [documented: CopyRuntimeNodes; hypothesis: success is
-        // both forms being valid, an empty source too].
+        // both forms being valid, an empty source too]. Replays copied entries onto drawn
+        // targets and equipped weapons (and detaches replaced entries on mode 0).
         "copyruntimenodes" => {
             let (Some(to), Some(from)) = (form(args, 0), form(args, 1)) else { return Some(Ok(zero)) };
             // A script of no plugin (the console, a runtime-compiled script) copies
@@ -170,16 +216,26 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 return Some(Ok(zero));
             }
             let src = g.jippp.nodes.get(&from).cloned().unwrap_or_default();
-            let list = g.jippp.nodes.entry(to).or_default();
-            if num(args, 2, 0.0) as i64 != 1 {
-                list.clear();
+            let replace = num(args, 2, 0.0) as i64 != 1;
+            let removed: Vec<RuntimeNode> = if replace {
+                let list = g.jippp.nodes.entry(to).or_default();
+                std::mem::take(list)
+            } else {
+                Vec::new()
+            };
+            g.jippp.nodes.entry(to).or_default().extend(src.iter().cloned());
+            for old in &removed {
+                apply_runtime_node(g, to, old, 2);
             }
-            list.extend(src);
+            for copied in &src {
+                apply_runtime_node(g, to, copied, 1);
+            }
             XVal::Num(1.0)
         }
         // `object`: the calling plugin's entries dropped, other plugins' kept; the number
         // dropped [documented: ClearRuntimeNodes, "if ClearRuntimeNodes … > 0"]. On a
-        // drawn reference the inserted nodes go at once (see docs/spec-notes/ext-jippp.md §1).
+        // drawn reference or equipped weapon, both inserted nodes and attached models go
+        // at once (see docs/spec-notes/ext-jippp.md §1).
         "clearruntimenodes" => {
             let Some(f) = form(args, 0) else { return Some(Ok(zero)) };
             let plugin = g.other.plugin.clone();
@@ -192,19 +248,16 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let list = g.jippp.nodes.entry(f).or_default();
             let gone: Vec<RuntimeNode> = list.iter().filter(|n| n.plugin == plugin).cloned().collect();
             list.retain(|n| n.plugin != plugin);
-            for n in gone.iter().filter(|n| !n.attached) {
-                if let Some(nm) = added_name(&n.spec) {
-                    if fnv_game::functions::base_of(g, f).is_some() {
-                        g.remove_node_now(f, nm);
-                    }
-                }
+            for n in &gone {
+                apply_runtime_node(g, f, n, 2);
             }
             XVal::Num(gone.len() as f64)
         }
         // `object query [mode]`: 2 an AttachModel entry, 1 an InsertNode entry, of exactly
-        // that spec; 0 any entry whose target path (before `|`) holds the text [documented:
-        // HasRuntimeNode's modes, "nodes that contain this path"; observed: jipppln, the
-        // new node's name and "Bip01|" read 0; hypothesis: mode 0 by default, exact case].
+        // that spec (case-sensitive); 0 (default) matches an inserted node's name (the RHS
+        // after `|`, stripping optional `^`, exact case) [documented: HasRuntimeNode;
+        // observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probes r6 & hrn0:
+        // m1=1/m1L=0, att_full2=1, ins_rhs0=1, ins_full0=0, att_lhs0=0, att_rhs0=0].
         "hasruntimenode" => {
             let Some(f) = form(args, 0) else { return Some(Ok(zero)) };
             let q = text(args, 1);
@@ -213,7 +266,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let found = match mode {
                 2 => list.iter().any(|n| n.attached && n.spec == q),
                 1 => list.iter().any(|n| !n.attached && n.spec == q),
-                _ => !q.is_empty() && list.iter().any(|n| n.spec.split('|').next().unwrap_or("").contains(&q)),
+                _ => !q.is_empty() && list.iter().any(|n| !n.attached && added_name(&n.spec).is_some_and(|nm| nm.contains(&q))),
             };
             XVal::Num(f64::from(u8::from(found)))
         }
@@ -257,7 +310,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     (XKey::Str("Magnitude".into()), XVal::Num(f64::from(e.magnitude))),
                     (XKey::Str("TimeLeft".into()), XVal::Num(left)),
                     (XKey::Str("Duration".into()), XVal::Num(dur)),
-                    (XKey::Str("Flags".into()), XVal::Num(0.0)),
+                    (XKey::Str("Flags".into()), XVal::Num(f64::from(e.flags))),
                 ];
                 out.push((XKey::Num(i as f64), XVal::Array(g.ext.new_array(ArrayKind::StringMap, m))));
             }
@@ -282,7 +335,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     Some(XVal::Num(x)) => Some(*x),
                     _ => None,
                 };
-                let (Some(meta), mag, left, dur) = (get("MetaData"), get("Magnitude"), get("TimeLeft"), get("Duration")) else { continue };
+                let (Some(meta), mag, left, dur, fl) = (get("MetaData"), get("Magnitude"), get("TimeLeft"), get("Duration"), get("Flags")) else { continue };
                 let Some(e) = g.effects.iter_mut().find(|e| e.target == a && f64::from(e.id) == meta) else { continue };
                 if let Some(mag) = mag {
                     let new = mag.round().max(0.0) as u32;
@@ -301,21 +354,48 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                         e.elapsed = e.duration - l.clamp(0.0, e.duration);
                     }
                 }
+                if let Some(fl) = fl {
+                    e.flags = fl.round().clamp(0.0, f64::from(u32::MAX)) as u32;
+                }
             }
             zero
         }
-        // `[weapon] [ammo]` on an actor: the weapon given, else the one it holds; the
-        // ammunition given, else the one it uses, else the weapon's own [documented:
-        // GetCalculatedWeaponDegradation's examples].
+        // `[weapon] [ammo]` on an actor: explicit weapon (must be WEAP, else 0), else
+        // equipped weapon when omitted; explicit ammo (must be valid AMMO when passed,
+        // else 0), else ammo in use / weapon NAM0 default [documented:
+        // GetCalculatedWeaponDegradation; observed: 2026-12-28 JIP PP LN 57.54 probe r6:
+        // `w_noammo=0.20000`, `w_ammo=0.20000`, explicit null ammo `w_jsp=0.00000`,
+        // `shotgun=0.20000`].
         "getcalculatedweapondegradation" => {
             let a = subject.unwrap_or(FormId::PLAYER_REF);
-            let weapon = form(args, 0).map(|w| fnv_game::functions::base_of(g, w).unwrap_or(w)).filter(|w| g.data.sigs.get(w).is_some_and(|s| s == b"WEAP"));
-            let weapon = weapon.or_else(|| fnv_game::functions::items::equipped_weapon(g, a));
-            let Some(w) = weapon else { return Some(Ok(zero)) };
-            let ammo = form(args, 1).or_else(|| if form(args, 0).is_none() { g.ammo_in_use(a) } else { None }).or_else(|| match crate::nvse::record_value(g, w, "NAM0", "") {
-                Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
-                _ => None,
-            });
+            let w = if args.first().is_some() {
+                let Some(w) = form(args, 0)
+                    .map(|w| fnv_game::functions::base_of(g, w).unwrap_or(w))
+                    .filter(|w| g.data.sigs.get(w).is_some_and(|s| s == b"WEAP"))
+                else {
+                    return Some(Ok(zero));
+                };
+                w
+            } else {
+                let Some(w) = fnv_game::functions::items::equipped_weapon(g, a) else {
+                    return Some(Ok(zero));
+                };
+                w
+            };
+            let ammo = if args.get(1).is_some() {
+                let Some(am) = form(args, 1)
+                    .map(|am| fnv_game::functions::base_of(g, am).unwrap_or(am))
+                    .filter(|am| g.data.sigs.get(am).is_some_and(|s| s == b"AMMO"))
+                else {
+                    return Some(Ok(zero));
+                };
+                Some(am)
+            } else {
+                (args.first().is_none()).then(|| g.ammo_in_use(a)).flatten().or_else(|| match crate::nvse::record_value(g, w, "NAM0", "") {
+                    Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
+                    _ => None,
+                })
+            };
             XVal::Num(weapon_degradation(g, w, ammo))
         }
         // `control type`: 0 its key, 1 its mouse button (as GetControl gives it, 256 + n)
@@ -356,6 +436,120 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // [decision: NVForever reckons the carried weight afresh at each read
         // (`World::carried_weight`), so there is nothing to refresh].
         "refreshinventoryweight" => zero,
+        // `form`: StringMap of runtime node entries (`"\\<target><what>"` -> `3` for
+        // InsertNode, `2` for AttachModel), or `ar_Null` when none [observed: 2026-12-28
+        // FNV 1.4.0.525 + JIP PP LN 57.54, probe r2: `GRN_EMPTY|sz=-1`,
+        // `GRN2_KV|k=\Bip01 SpineTestGRN|v=3`, `k=\Bip01 Spine^ParentGRN|v=3`,
+        // `k=\Bip01 Spineweapons\1handmelee\combatknife.nif|v=2`].
+        "getruntimenodes" => {
+            let Some(f) = form(args, 0) else { return Some(Ok(XVal::Array(0))) };
+            let Some(list) = g.jippp.nodes.get(&f).filter(|l| !l.is_empty()) else {
+                return Some(Ok(XVal::Array(0)));
+            };
+            let mut entries = Vec::with_capacity(list.len());
+            for n in list {
+                let key = match split_runtime_spec(&n.spec, n.attached) {
+                    Some((target, what)) => format!("\\{target}{what}"),
+                    None => format!("\\{}", n.spec),
+                };
+                let kind = if n.attached { 2.0 } else { 3.0 };
+                entries.push((XKey::Str(key), XVal::Num(kind)));
+            }
+            XVal::Array(g.ext.new_array(ArrayKind::StringMap, entries))
+        }
+        // `child.SynchronizePositionAlt [flags] [targetRef] [nodeName] [zOffset]`:
+        // 0 args or flags == 0 or missing target detaches and returns 0; non-zero flags
+        // with a valid target registers the sync and returns 1 [observed: 2026-12-28
+        // FNV 1.4.0.525 + JIP PP LN 57.54, probe r6: `SPA_1|r=1|isO=1`, `SPA_F0|r=0|isO=0`].
+        "synchronizepositionalt" | "syncposalt" => {
+            let Some(r) = subject else { return Some(Ok(zero)) };
+            let flags = num(args, 0, 0.0) as i64;
+            let Some(target) = (flags != 0).then(|| form(args, 1)).flatten() else {
+                g.other.jip13.syncs.remove(&r);
+                return Some(Ok(zero));
+            };
+            let node = text(args, 2);
+            let node = if node.is_empty() { "Scene Root".to_string() } else { node };
+            let z = num(args, 3, 0.0) as f32;
+            g.other.jip13.syncs.insert(
+                r,
+                fnv_game::ext_state::nvse_jip13::Sync {
+                    target,
+                    node,
+                    rotation: (flags & 2) != 0,
+                    z_world: z,
+                    local_offset: [0.0; 3],
+                },
+            );
+            XVal::Num(1.0)
+        }
+        // `child.ModSynchronizedPosition x y z [flags]`: updates the synced child's 3D
+        // local offset and moves it immediately relative to the synced node [observed:
+        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r5 `T5_AFTER_MSP`].
+        "modsynchronizedposition" | "modsyncedpos" => {
+            let Some(r) = subject else { return Some(Ok(zero)) };
+            let offset = [num(args, 0, 0.0) as f32, num(args, 1, 0.0) as f32, num(args, 2, 0.0) as f32];
+            let Some(sync) = g.other.jip13.syncs.get_mut(&r) else { return Some(Ok(zero)) };
+            sync.local_offset = offset;
+            if args.get(3).is_some() {
+                sync.rotation = (num(args, 3, 0.0) as i64 & 1) != 0;
+            }
+            let snap = sync.clone();
+            g.apply_sync(r, &snap);
+            zero
+        }
+        // `ref.IsSynchronized`: 1 while `ref` is synced to a target, else 0 [observed:
+        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r2 `SYNC2_0/1/2` & r6 `SPA_1`].
+        "issynchronized" | "issynced" => {
+            let synced = subject.is_some_and(|r| g.other.jip13.syncs.contains_key(&r));
+            XVal::Num(f64::from(u8::from(synced)))
+        }
+        // `parent.GetSynchronizedChildren`: list of child references synced to `parent`,
+        // or `ar_Null` when none [design: backed by `Jip13State::syncs`].
+        "getsynchronizedchildren" | "getsyncedchildren" => {
+            let Some(parent) = subject else { return Some(Ok(XVal::Array(0))) };
+            let children: Vec<(XKey, XVal)> = g
+                .other
+                .jip13
+                .syncs
+                .iter()
+                .filter(|(_, s)| s.target == parent)
+                .enumerate()
+                .map(|(i, (child, _))| (XKey::Num(i as f64), XVal::Ref(child.0)))
+                .collect();
+            if children.is_empty() {
+                return Some(Ok(XVal::Array(0)));
+            }
+            XVal::Array(g.ext.new_array(ArrayKind::List, children))
+        }
+        // `ref.UpdateNifBlock blockName [pcModel] [flags]`: partial — checks `blockName`
+        // (including sparse paths and `pcModel`) on the caller's published tree and replays
+        // pending runtime nodes; full NIF block mesh reload is not yet wired [observed:
+        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r2 `UNB1/2|res=0`].
+        "updatenifblock" | "reloadnifblock" => {
+            let block = text(args, 0);
+            let pc_model = num(args, 1, 0.0) as i64;
+            if let Some(r) = subject {
+                if g.has_scene_block(r, &block, pc_model) {
+                    g.insert_runtime_nodes();
+                }
+            }
+            zero
+        }
+        // `UpdatePlayerScopeModel`: partial — 0 args; replays pending runtime nodes on
+        // player models; dedicated scope-overlay model reload is not yet wired [observed:
+        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r2 `UPS0|res=0`].
+        "updateplayerscopemodel" | "updatepcscope" => {
+            g.insert_runtime_nodes();
+            zero
+        }
+        // `actor.GetCalculatedWeaponDegradationCOND`: 0-arg condition-callable form of
+        // `GetCalculatedWeaponDegradation` for the actor's equipped weapon and current
+        // ammo [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r1
+        // `DEGC_0|d=0.20000`].
+        "getcalculatedweapondegradationcond" => {
+            return call(g, ctx, "getcalculatedweapondegradation", subject, &[]);
+        }
         _ => return None,
     };
     Some(Ok(v))

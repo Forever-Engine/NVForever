@@ -1378,3 +1378,128 @@ fn mirror_dirty_gate_evicts_hierarchical_cache_on_flat_path_and_rebuilds_on_reen
     app.update();
     assert_eq!(counts(&app), (2, 0));
 }
+
+#[test]
+fn sparse_path_pending_and_held_transforms_resolve_via_find_ref_across_duplicate_leaves() {
+    const R: u32 = 0x0012_555A;
+    let mut app = App::new();
+    app.init_resource::<Assets<NifMaterial>>();
+    app.init_resource::<Assets<Mesh>>();
+
+    let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
+    let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
+    let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+    game.scene.watch(FormId(R));
+    // Queue a sparse-path transform BEFORE the model is published (exercises pending_held -> find_ref).
+    game.scene.push_edit(SceneEdit::Translation {
+        r: FormId(R),
+        node: "BranchB\\SharedLeaf".into(),
+        v: [7.0, 8.0, 9.0],
+    });
+
+    app.insert_resource(CacheTestGame(game))
+        .insert_resource(CacheTestMemory::default())
+        .add_systems(Update, produce_with_cache);
+
+    // Frame 1: model not spawned yet -> sparse transform stays pending.
+    app.update();
+    assert_eq!(app.world().resource::<CacheTestMemory>().0.pending_held.len(), 1);
+
+    // Frame 2: spawn Root -> BranchA/SharedLeaf + BranchB/SharedLeaf; pending sparse hold resolves via find_ref.
+    let root = app
+        .world_mut()
+        .spawn((RefVisual(R), Name::new("Root"), Transform::IDENTITY, GlobalTransform::IDENTITY))
+        .id();
+    let branch_a = app
+        .world_mut()
+        .spawn((Name::new("BranchA"), Transform::IDENTITY, GlobalTransform::IDENTITY, ChildOf(root)))
+        .id();
+    let leaf_a = app
+        .world_mut()
+        .spawn((Name::new("SharedLeaf"), Transform::from_xyz(1.0, 0.0, 0.0), GlobalTransform::IDENTITY, ChildOf(branch_a)))
+        .id();
+    let branch_b = app
+        .world_mut()
+        .spawn((Name::new("BranchB"), Transform::IDENTITY, GlobalTransform::IDENTITY, ChildOf(root)))
+        .id();
+    let leaf_b = app
+        .world_mut()
+        .spawn((Name::new("SharedLeaf"), Transform::from_xyz(2.0, 0.0, 0.0), GlobalTransform::IDENTITY, ChildOf(branch_b)))
+        .id();
+
+    app.update();
+    assert!(app.world().resource::<CacheTestMemory>().0.pending_held.is_empty());
+    assert_eq!(app.world().get::<Transform>(leaf_a).unwrap().translation, Vec3::new(1.0, 0.0, 0.0));
+    assert_eq!(app.world().get::<Transform>(leaf_b).unwrap().translation, Vec3::new(7.0, 8.0, 9.0));
+
+    // Frame 3: subsequent sparse-path edit on BranchA\SharedLeaf leaves BranchB\SharedLeaf intact.
+    app.world_mut().resource_mut::<CacheTestGame>().0.scene.push_edit(SceneEdit::Translation {
+        r: FormId(R),
+        node: "brancha\\sharedleaf".into(),
+        v: [4.0, 5.0, 6.0],
+    });
+    app.update();
+    assert_eq!(app.world().get::<Transform>(leaf_a).unwrap().translation, Vec3::new(4.0, 5.0, 6.0));
+    assert_eq!(app.world().get::<Transform>(leaf_b).unwrap().translation, Vec3::new(7.0, 8.0, 9.0));
+}
+
+#[test]
+fn remove_inserted_unwraps_parent_helper_and_preserves_original_nodes() {
+    const R: u32 = 0x0012_555B;
+    let mut app = App::new();
+    app.init_resource::<Assets<NifMaterial>>();
+    app.init_resource::<Assets<Mesh>>();
+
+    let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
+    let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
+    let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+    game.scene.watch(FormId(R));
+
+    let root = app
+        .world_mut()
+        .spawn((RefVisual(R), Name::new("Root"), Transform::IDENTITY, GlobalTransform::IDENTITY))
+        .id();
+    let head = app
+        .world_mut()
+        .spawn((Name::new("Bip01 Head"), Transform::IDENTITY, GlobalTransform::IDENTITY, ChildOf(root)))
+        .id();
+    let preexisting = app
+        .world_mut()
+        .spawn((Name::new("PreExisting"), Transform::IDENTITY, GlobalTransform::IDENTITY, ChildOf(root)))
+        .id();
+
+    app.insert_resource(CacheTestGame(game))
+        .insert_resource(CacheTestMemory::default())
+        .add_systems(Update, produce_with_cache);
+
+    // Frame 1: initial publish.
+    app.update();
+    assert_eq!(app.world().get::<ChildOf>(head).map(|p| p.parent()), Some(root));
+
+    // Frame 2: insert parent helper `WeapParent` between `Root` and `Bip01 Head`.
+    app.world_mut().resource_mut::<CacheTestGame>().0.scene.push_edit(SceneEdit::Insert {
+        r: FormId(R),
+        target: "Bip01 Head".into(),
+        name: "WeapParent".into(),
+        as_parent: true,
+    });
+    app.update();
+    let parent_after_insert = app.world().get::<ChildOf>(head).map(|p| p.parent()).expect("head parented");
+    assert_ne!(parent_after_insert, root, "head must be reparented beneath WeapParent");
+    assert_eq!(app.world().get::<Name>(parent_after_insert).map(Name::as_str), Some("WeapParent"));
+    assert!(app.world().get::<InsertedNode>(parent_after_insert).is_some());
+    // Publish the inserted parent helper into the mirror before queuing RemoveInserted.
+    app.update();
+
+    // Frame 4: RemoveInserted unwraps WeapParent, restores Bip01 Head to Root, and ignores PreExisting.
+    {
+        let scene = &mut app.world_mut().resource_mut::<CacheTestGame>().0.scene;
+        scene.push_edit(SceneEdit::RemoveInserted { r: FormId(R), node: "WeapParent".into(), as_parent: true });
+        scene.push_edit(SceneEdit::RemoveInserted { r: FormId(R), node: "PreExisting".into(), as_parent: false });
+    }
+    app.update();
+    assert!(app.world().get_entity(parent_after_insert).is_err(), "WeapParent helper must be despawned");
+    assert!(app.world().get_entity(head).is_ok(), "original Bip01 Head must survive parent unwrap");
+    assert_eq!(app.world().get::<ChildOf>(head).map(|p| p.parent()), Some(root), "Bip01 Head must be restored to Root");
+    assert!(app.world().get_entity(preexisting).is_ok(), "pre-existing node without InsertedNode must never be despawned");
+}

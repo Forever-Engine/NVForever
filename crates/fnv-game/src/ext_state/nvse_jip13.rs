@@ -1,9 +1,7 @@
 //! What `nvse_jip13` and the rules share: plain data, apart from the functions that work
 //! on it (#9648).
 
-use crate::nif_blocks::Mat;
-use crate::nif_blocks::drawn_angles;
-use crate::nif_blocks::node_place;
+use crate::nif_blocks::{Mat, apply, drawn_angles, node_place};
 use crate::game::Game;
 use fnv_sim::FormId;
 use std::collections::BTreeMap;
@@ -65,13 +63,16 @@ pub enum PhysRequest {
     ActorVelocity { r: FormId, velocity: [Option<f32>; 3] },
 }
 
-/// SynchronizePosition's follow: the reference kept at the target's node.
+/// SynchronizePosition / SynchronizePositionAlt follow: the reference kept at the
+/// target's node plus vertical `z_world` (legacy Z offset) and rotated `local_offset`
+/// (`ModSynchronizedPosition`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sync {
     pub target: FormId,
     pub node: String,
     pub rotation: bool,
-    pub z: f32,
+    pub z_world: f32,
+    pub local_offset: [f32; 3],
 }
 
 #[derive(Debug, Default)]
@@ -123,6 +124,20 @@ pub fn angles_of(m: &Mat) -> [f32; 3] {
 }
 
 impl Game<'_> {
+    /// Apply one [`Sync`] entry immediately, moving `r` to `s.target`'s `s.node` plus
+    /// rotated `s.local_offset` and vertical `s.z_world` (continuous across zero/nonzero
+    /// local X/Y on tilted targets) [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54
+    /// `T5_AFTER_MSP`].
+    pub fn apply_sync(&mut self, r: FormId, s: &Sync) -> bool {
+        let Some((pos, rot)) = node_place(self, s.target, &s.node, true) else { return false };
+        let cell = self.cell_of(s.target);
+        let off = apply(&rot, s.local_offset);
+        let pos = [pos[0] + off[0], pos[1] + off[1], pos[2] + off[2] + s.z_world];
+        let angles = if s.rotation { Some(angles_of(&rot)) } else { None };
+        crate::functions::refs::put_ref(self, r, cell, pos, angles);
+        true
+    }
+
     /// Each frame (`Game::tick`): MoveToFadeDelay's moves come due, SynchronizePosition's
     /// references follow their nodes, the gravity of an interior left goes back.
     pub fn jip13_tick(&mut self) {
@@ -134,11 +149,7 @@ impl Game<'_> {
         }
         let syncs: Vec<(FormId, Sync)> = self.other.jip13.syncs.iter().map(|(r, s)| (*r, s.clone())).collect();
         for (r, s) in syncs {
-            let Some((pos, rot)) = node_place(self, s.target, &s.node, true) else { continue };
-            let cell = self.cell_of(s.target);
-            let pos = [pos[0], pos[1], pos[2] + s.z];
-            let angles = if s.rotation { Some(angles_of(&rot)) } else { None };
-            crate::functions::refs::put_ref(self, r, cell, pos, angles);
+            self.apply_sync(r, &s);
         }
         if let Some((_, Some(cell))) = self.other.jip13.gravity {
             if self.cell_of(FormId::PLAYER_REF) != Some(cell) {

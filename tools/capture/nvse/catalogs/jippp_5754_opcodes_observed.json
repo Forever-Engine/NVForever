@@ -1,0 +1,233 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "jippp_5754_opcodes_observed",
+  "description": "Isolated-staging console-only clean-room probes capturing JIP PP LN 57.54 runtime node queries, active effect fields and flags, sparse NIF block paths, SetNifBlockTranslation modes, position synchronization, weapon degradation condition form, and block/scope update return values (zero file writes or save mutations).",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "CaravanPack.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm"
+  ],
+  "extender_versions": {
+    "xNVSE": "6.4.9",
+    "JIP PP LN": "57.54"
+  },
+  "batches": [
+    {
+      "id": "jippp_5754_core_and_nif",
+      "title": "JIP PP LN 57.54 Opcodes, ActiveEffect Flags, Sparse NIF Paths, and Sync",
+      "extender": "xNVSE 6.4.9 + JIP PP LN 57.54",
+      "required_plugins": [
+        "jip_nvse.dll"
+      ],
+      "probes": [
+        {
+          "id": "jippp_01_has_and_get_runtime_nodes",
+          "bucket": "runtime_nodes",
+          "extender": "JIP PP LN 57.54",
+          "required_plugins": [
+            "jip_nvse.dll"
+          ],
+          "optional_extender": true,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ext-jippp.md",
+          "spec_line": 44,
+          "functions_tested": [
+            "InsertNode",
+            "AttachModel",
+            "HasRuntimeNode",
+            "GetRuntimeNodes"
+          ],
+          "claim": "Verify GetRuntimeNodes returns ar_Null when empty and a StringMap mapping \\<target><what> to 3 (InsertNode) or 2 (AttachModel), and verify HasRuntimeNode mode 0 matches inserted RHS node names (exact case) while modes 1 and 2 match exact InsertNode and AttachModel specs.",
+          "expected": "Empty GetRuntimeNodes yields ar_Size -1; populated map maps inserted keys to 3 and attached key to 2; HasRuntimeNode mode 1/2 match exact specs and mode 0 matches RHS inserted node name only.",
+          "script_lines": [
+            "array_var aEmpty = GetRuntimeNodes Player",
+            "int szEmpty = ar_Size aEmpty",
+            "InsertNode Player 1 \"Bip01 Spine|TestGRN\"",
+            "InsertNode Player 1 \"Bip01 Spine|^ParentGRN\"",
+            "AttachModel Player 1 \"Bip01 Spine|weapons\\1handmelee\\combatknife.nif\"",
+            "int m1 = HasRuntimeNode Player \"Bip01 Spine|TestGRN\" 1",
+            "int m1Lower = HasRuntimeNode Player \"bip01 spine|testgrn\" 1",
+            "int m2Att = HasRuntimeNode Player \"Bip01 Spine|weapons\\1handmelee\\combatknife.nif\" 2",
+            "int m0Rhs = HasRuntimeNode Player \"TestGRN\" 0",
+            "int m0Full = HasRuntimeNode Player \"Bip01 Spine|TestGRN\" 0",
+            "int m0AttLhs = HasRuntimeNode Player \"Bip01 Spine\" 0",
+            "int m0AttRhs = HasRuntimeNode Player \"weapons\\1handmelee\\combatknife.nif\" 0",
+            "array_var aPop = GetRuntimeNodes Player",
+            "int szPop = ar_Size aPop",
+            "int vIns = aPop[\"\\Bip01 SpineTestGRN\"]",
+            "int vPar = aPop[\"\\Bip01 Spine^ParentGRN\"]",
+            "int vAtt = aPop[\"\\Bip01 Spineweapons\\1handmelee\\combatknife.nif\"]",
+            "InsertNode Player 0 \"Bip01 Spine|TestGRN\"",
+            "InsertNode Player 0 \"Bip01 Spine|^ParentGRN\"",
+            "AttachModel Player 0 \"Bip01 Spine|weapons\\1handmelee\\combatknife.nif\"",
+            "PrintToConsole \"PROBE|jippp_01_has_and_get_runtime_nodes|empty=%g|pop=%g|v=%g/%g/%g\" szEmpty szPop vIns vPar vAtt",
+            "PrintToConsole \"PROBE|jippp_01_has_and_get_runtime_nodes|m1=%g/%g|m2=%g|m0=%g/%g/%g/%g\" m1 m1Lower m2Att m0Rhs m0Full m0AttLhs m0AttRhs"
+          ],
+          "wait_ticks_after": 1,
+          "extra_steps": []
+        },
+        {
+          "id": "jippp_02_active_effects_info_flags",
+          "bucket": "active_effects",
+          "extender": "JIP PP LN 57.54",
+          "required_plugins": [
+            "jip_nvse.dll"
+          ],
+          "optional_extender": true,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ext-jippp.md",
+          "spec_line": 65,
+          "functions_tested": [
+            "GetActiveEffectsInfo",
+            "SetActiveEffectsInfo"
+          ],
+          "claim": "Verify GetActiveEffectsInfo returns ar_Null when empty and round-trips Magnitude, Duration, TimeLeft (clamped to Duration), and 32-bit Flags through SetActiveEffectsInfo.",
+          "expected": "Empty filter queries return ar_Size -1; SetActiveEffectsInfo updates Magnitude, Duration, TimeLeft (clamped to Duration), and Flags read back by GetActiveEffectsInfo.",
+          "script_lines": [
+            "int f1 = ar_Size (Player.GetActiveEffectsInfo 1 2)",
+            "int f2 = ar_Size (Player.GetActiveEffectsInfo 2 2)",
+            "ref rAid = GetFormFromMod \"FalloutNV.esm\" \"00015164\"",
+            "Player.CIOS rAid",
+            "array_var aEff = Player.GetActiveEffectsInfo 0 1",
+            "int sz = ar_Size aEff",
+            "float oldMag = 0",
+            "float newMag = 0",
+            "int oldFlags = 0",
+            "int newFlags = 0",
+            "float newDur = 0",
+            "float newLeft = 0",
+            "if sz > 0",
+            "  let oldMag := aEff[0][\"Magnitude\"]",
+            "  let oldFlags := aEff[0][\"Flags\"]",
+            "  let aEff[0][\"Magnitude\"] := 8.0",
+            "  let aEff[0][\"Duration\"] := 50.0",
+            "  let aEff[0][\"TimeLeft\"] := 60.0",
+            "  let aEff[0][\"Flags\"] := 6",
+            "  Player.SetActiveEffectsInfo aEff",
+            "  array_var aAfter = Player.GetActiveEffectsInfo 0 1",
+            "  let newMag := aAfter[0][\"Magnitude\"]",
+            "  let newFlags := aAfter[0][\"Flags\"]",
+            "  let newDur := aAfter[0][\"Duration\"]",
+            "  let newLeft := aAfter[0][\"TimeLeft\"]",
+            "endif",
+            "PrintToConsole \"PROBE|jippp_02_active_effects_info_flags|f1=%g|f2=%g|sz=%g|mag=%.2f->%.2f|flags=%g->%g|dur=%.2f|left=%.2f\" f1 f2 sz oldMag newMag oldFlags newFlags newDur newLeft"
+          ],
+          "wait_ticks_after": 1,
+          "extra_steps": []
+        },
+        {
+          "id": "jippp_03_sparse_nif_paths_and_translation_modes",
+          "bucket": "nif_blocks",
+          "extender": "JIP PP LN 57.54",
+          "required_plugins": [
+            "jip_nvse.dll"
+          ],
+          "optional_extender": true,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ext-jippp.md",
+          "spec_line": 92,
+          "functions_tested": [
+            "ModelHasBlock",
+            "GetNifBlockTranslation",
+            "SetNifBlockTranslation",
+            "UpdateNifBlock",
+            "UpdatePlayerScopeModel"
+          ],
+          "claim": "Verify JIP PP LN sparse Ancestor\\Leaf paths in ModelHasBlock and Get/SetNifBlockTranslation, verify SetNifBlockTranslation 6th mode arg (0 local, 1 additive, 2 world), restore original XYZ translation, and verify UpdateNifBlock and UpdatePlayerScopeModel return 0.",
+          "expected": "Valid sparse path matches (1), bogus ancestor fails (0), mode 0 sets local coordinates, mode 1 adds delta, mode 2 sets world coordinates, and UpdateNifBlock / UpdatePlayerScopeModel return 0.",
+          "script_lines": [
+            "int mhbPlain = Player.ModelHasBlock \"Bip01 Head\"",
+            "int mhbSparse = Player.ModelHasBlock \"Bip01\\Bip01 Head\"",
+            "int mhbBad = Player.ModelHasBlock \"NoSuchParent\\Bip01 Head\"",
+            "float x0 = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"x\"",
+            "float y0 = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"y\"",
+            "float z0 = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"z\"",
+            "Player.SetNifBlockTranslation \"Bip01\\Bip01 Head\" 10 y0 z0 0 0",
+            "float xSet = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"x\"",
+            "Player.SetNifBlockTranslation \"Bip01\\Bip01 Head\" 5 0 0 0 1",
+            "float xAdd = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"x\"",
+            "float wx0 = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"x\" 1",
+            "float wy0 = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"y\" 1",
+            "float wz0 = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"z\" 1",
+            "Player.SetNifBlockTranslation \"Bip01\\Bip01 Head\" (wx0 + 10) wy0 wz0 0 2",
+            "float wxAfter = Player.GetNifBlockTranslation \"Bip01\\Bip01 Head\" \"x\" 1",
+            "Player.SetNifBlockTranslation \"Bip01\\Bip01 Head\" x0 y0 z0 0 0",
+            "int rUnb = Player.UpdateNifBlock \"Bip01 Head\" 1 0",
+            "int rUps = UpdatePlayerScopeModel",
+            "PrintToConsole \"PROBE|jippp_03_sparse_nif_paths_and_translation_modes|mhb=%g/%g/%g|x=%.2f/%.2f/%.2f|wx=%.2f->%.2f|unb=%g|ups=%g\" mhbPlain mhbSparse mhbBad x0 xSet xAdd wx0 wxAfter rUnb rUps"
+          ],
+          "wait_ticks_after": 1,
+          "extra_steps": []
+        },
+        {
+          "id": "jippp_04_sync_position_alt_and_degradation_cond",
+          "bucket": "sync_and_combat",
+          "extender": "JIP PP LN 57.54",
+          "required_plugins": [
+            "jip_nvse.dll"
+          ],
+          "optional_extender": true,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ext-jippp.md",
+          "spec_line": 95,
+          "functions_tested": [
+            "SynchronizePositionAlt",
+            "ModSynchronizedPosition",
+            "IsSynchronized",
+            "GetCalculatedWeaponDegradation",
+            "GetCalculatedWeaponDegradationCOND"
+          ],
+          "claim": "Verify SynchronizePositionAlt attach (1) and both flags=0 and zero-argument detach (0), IsSynchronized transitions, immediate position shift from ModSynchronizedPosition, and GetCalculatedWeaponDegradation / GetCalculatedWeaponDegradationCOND parity.",
+          "expected": "Sync attach returns 1 with IsSynchronized==1, ModSynchronizedPosition shifts child X immediately, both flags=0 and 0-arg detach return 0 with IsSynchronized==0, zero-arg GetCalculatedWeaponDegradationCOND equals zero-arg GetCalculatedWeaponDegradation, explicit weapon returns its degradation, and invalid explicit weapon returns 0.",
+          "script_lines": [
+            "ref rWeap = GetFormFromMod \"FalloutNV.esm\" \"0000434F\"",
+            "ref rMarker = GetFormFromMod \"FalloutNV.esm\" \"0000003B\"",
+            "float deg0 = Player.GetCalculatedWeaponDegradation",
+            "float degCond = Player.GetCalculatedWeaponDegradationCOND",
+            "float degExp = Player.GetCalculatedWeaponDegradation rWeap",
+            "float degBad = Player.GetCalculatedWeaponDegradation rMarker",
+            "ref rChild = Player.PlaceAtMe rMarker 1",
+            "int s0 = rChild.IsSynchronized",
+            "int rOn = rChild.SynchronizePositionAlt 1 Player \"Bip01 Head\" 10",
+            "int s1 = rChild.IsSynchronized",
+            "float pxBefore = rChild.GetPos X",
+            "rChild.ModSynchronizedPosition 25 0 0",
+            "float pxAfter = rChild.GetPos X",
+            "int rOffF0 = rChild.SynchronizePositionAlt 0 Player",
+            "int s2 = rChild.IsSynchronized",
+            "int rOn2 = rChild.SynchronizePositionAlt 1 Player \"Bip01 Head\" 10",
+            "int rOff0Arg = rChild.SynchronizePositionAlt",
+            "int s3 = rChild.IsSynchronized",
+            "rChild.Disable",
+            "rChild.MarkForDelete",
+            "PrintToConsole \"PROBE|jippp_04_sync_position_alt_and_degradation_cond|deg0=%.5f|cond=%.5f|exp=%.5f|bad=%.5f|dx=%.2f\" deg0 degCond degExp degBad (pxAfter - pxBefore)",
+            "PrintToConsole \"PROBE|jippp_04_sync_position_alt_and_degradation_cond|sync=%g/%g/%g/%g|ret=%g/%g/%g/%g\" s0 s1 s2 s3 rOn rOffF0 rOn2 rOff0Arg"
+          ],
+          "wait_ticks_after": 1,
+          "extra_steps": []
+        }
+      ]
+    }
+  ]
+}

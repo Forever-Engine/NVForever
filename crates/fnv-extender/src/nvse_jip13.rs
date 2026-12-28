@@ -666,7 +666,13 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             match form(args, 0) {
                 Some(t) => {
                     let node = text(args, 3).filter(|n| !n.is_empty()).unwrap_or_else(|| "Scene Root".into());
-                            g.other.jip13.syncs.insert(r, Sync { target: t, node, rotation: num(args, 1).unwrap_or(0.0) != 0.0, z: num(args, 2).unwrap_or(0.0) as f32 });
+                    g.other.jip13.syncs.insert(r, Sync {
+                        target: t,
+                        node,
+                        rotation: num(args, 1).unwrap_or(0.0) != 0.0,
+                        z_world: num(args, 2).unwrap_or(0.0) as f32,
+                        local_offset: [0.0; 3],
+                    });
                 }
                 None => {
                     g.other.jip13.syncs.remove(&r);

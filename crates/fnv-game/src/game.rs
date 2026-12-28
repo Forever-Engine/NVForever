@@ -1089,6 +1089,12 @@ pub struct ActiveEffect {
     /// magnitude, duration and base effect are its own (aid-items.md §13 item 10).
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub scripted: bool,
+    /// Raw 32-bit ActiveEffect flags (preserved from `.fos` saves and round-tripped via
+    /// JIP PP LN `GetActiveEffectsInfo` / `SetActiveEffectsInfo`) [observed: 2026-12-28
+    /// FNV 1.4.0.525 + JIP PP LN 57.54, probe `jippp_02_active_effects_info_flags` in
+    /// `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`].
+    #[serde(skip_serializing_if = "is_zero_u32", default)]
+    pub flags: u32,
     #[serde(skip)]
     pub aid_state: AidEffectState,
 }
@@ -11903,6 +11909,7 @@ impl<'a> Game<'a> {
                 scripted: data.effect_items.get(&self.unclone(source)).and_then(|own| own.get(index)).is_none_or(|own| {
                     (own.effect, own.magnitude, own.duration) != (e.effect, e.magnitude, e.duration)
                 }),
+                flags: 0,
                 aid_state: proof,
             });
             self.emit(EventKind::EffectStarted { id, target, source, effect: e.effect });
@@ -14401,6 +14408,7 @@ mod effect_lookup_tests {
             worn: None,
             inactive: false,
             scripted: false,
+            flags: 0,
             aid_state: Default::default(),
         }
     }
