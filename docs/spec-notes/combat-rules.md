@@ -469,6 +469,12 @@ between them in the original [observed: owner playtest, #2739].
     settles; a thrown grenade (a fuse, no proximity, not Detonates) rolls instead, below. It explodes when its timer runs out, or, when it has a proximity radius,
     once armed (after the timer) when an actor other than the thrower comes within
     the radius.
+  - **A hit that is not finite** [design, #10431]. A grenade that meets a surface whose
+    place or normal is no number stays where it last was and goes off there on its fuse; a
+    mine or a remote charge settles there; a round that goes off where it lands takes a
+    surface with only its normal missing as facing it, and otherwise goes off where it last
+    was. A blast at a place that is not finite reaches nobody and pushes nothing. The log
+    names the object and the surface of such a hit (`combat: a ray from … met …`).
   - **A thrown grenade rolls** (issue #1785; owner 2026-11-06: only thrown grenades
     roll, launcher rounds go off where they first land). At a contact the speed into the
     surface keeps `fGrenadeRestitution` of itself, out of it (0.01 in FalloutNV.esm

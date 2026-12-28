@@ -4512,6 +4512,14 @@ impl CombatWorld for PhysView<'_> {
             }
         }
         let h = physics.queries_for_ray(from, d, len, &f).ray(from, d, len, &f)?;
+        // A surface without a finite normal or place stops what rolls onto it
+        // (fnv-combat `Projectile::stop_at`): say which one it was (#10431).
+        if !(vec::finite(h.point) && vec::finite(h.normal) && h.distance.is_finite()) {
+            warn!(
+                "combat: a ray from {from:?} to {to:?} met {:?} (surface {:?}) with a hit that is not finite: point {:?}, normal {:?}, distance {}",
+                h.owner, h.material, h.point, h.normal, h.distance
+            );
+        }
         let player_hit = can_hit_player && self.player == Some(h.owner.key());
         Some(WorldHit {
             point: h.point,
@@ -9196,6 +9204,14 @@ fn fly(
         }
         // A mine's blast is shared like any other; its mark is only cleared here.
         take_mine_mark(&mut c.mine_blasts, id, at);
+        // A blast at no place reaches nothing and is not shown (#10431).
+        if !vec::finite(at) {
+            warn!("combat: explosion {id} at a place that is not finite {at:?} left out (cause {:?})", cause.map(|c| (c.actor, c.weapon)));
+            if let Some((r, rt)) = placed.zip(script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
+                with_world(rt, &mut sim, |rt| rt.game.remove_placed_explosion(r));
+            }
+            continue;
+        }
         stats.explosions += 1;
         let Some(mut x) = c.forms.explosions.get(&id).cloned() else {
             if let Some((r, rt)) = placed.zip(script.as_deref_mut().and_then(|s| s.rt.as_mut())) {

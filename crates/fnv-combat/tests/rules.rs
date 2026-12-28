@@ -1464,7 +1464,7 @@ fn proj(kind: &str, flags: &[&str], speed: f32, gravity: f32) -> ProjectileStats
     ProjectileStats { kind: Some(kind.into()), flags: flags.iter().map(|s| s.to_string()).collect(), speed, gravity, range: 10_000.0, ..ProjectileStats::default() }
 }
 
-fn fly(p: &mut Projectile, w: &Toy, seconds: f32) -> Vec<ProjEvent> {
+fn fly(p: &mut Projectile, w: &dyn CombatWorld, seconds: f32) -> Vec<ProjEvent> {
     let dt = 1.0 / 60.0;
     let mut out = Vec::new();
     for _ in 0..(seconds / dt) as usize {
@@ -1579,6 +1579,96 @@ fn lobbers_timer_proximity_detonation() {
         e => panic!("{e:?}"),
     }
     assert!(!c.alive && c.detonate().is_none());
+}
+
+/// A floor whose hit is broken from `x` on: its normal, or its point too, is no number.
+struct BrokenFloor {
+    x: f32,
+    point_too: bool,
+}
+
+impl CombatWorld for BrokenFloor {
+    fn ray(&self, from: V3, to: V3, ignore: &[ActorId]) -> Option<WorldHit> {
+        let mut h = Toy { actors: vec![], fence: false, wall: None }.ray(from, to, ignore)?;
+        if h.point[0] >= self.x {
+            h.normal = [f32::NAN; 3];
+            if self.point_too {
+                h.point = [f32::NAN; 3];
+                h.distance = f32::NAN;
+            }
+        }
+        Some(h)
+    }
+    fn actors_near(&self, _point: V3, _radius: f32) -> Vec<(ActorId, V3)> {
+        Vec::new()
+    }
+}
+
+/// #10431: a stick of dynamite that rolls onto a surface without a finite normal (or place)
+/// stays where it last was and goes off there on its fuse, at a place that is a number.
+#[test]
+fn a_thrown_stick_on_a_broken_surface_goes_off_where_it_last_was() {
+    let t = CombatTuning::default();
+    for point_too in [false, true] {
+        let stick = ProjectileStats { alt_trigger_timer: 2.5, ..proj("Lobber", &["Explosion", "Alt. Trigger"], 900.0, 1.0) };
+        let mut g = Projectile::spawn(&stick, Some(BOOM), [0.0, 0.0, 120.0], [1.0, 0.0, 0.0], Some(1), G, &t);
+        let floor = BrokenFloor { x: 700.0, point_too };
+        assert!(fly(&mut g, &floor, 2.0).is_empty(), "the fuse still burns");
+        assert!(g.alive && g.landed && g.rolling, "it rolled, then stopped");
+        assert!(vec::finite(g.pos) && vec::finite(g.vel), "{:?} {:?}", g.pos, g.vel);
+        assert!(g.pos[0] > 650.0 && g.pos[0] < 740.0 && g.pos[2] < 2.0, "by the bad surface: {:?}", g.pos);
+        match &fly(&mut g, &floor, 1.0)[..] {
+            [ProjEvent::Explode { point, normal: None, .. }] => assert_eq!(*point, g.pos),
+            e => panic!("{e:?}"),
+        }
+    }
+    // A mine settles there, so it is not lost.
+    let mine = ProjectileStats { alt_trigger_timer: 1.0, alt_trigger_proximity: 100.0, ..proj("Lobber", &["Explosion", "Alt. Trigger"], 0.0, 1.0) };
+    let mut m = Projectile::spawn(&mine, Some(BOOM), [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], Some(1), G, &t);
+    match &fly(&mut m, &BrokenFloor { x: -10.0, point_too: true }, 3.0)[..] {
+        [ProjEvent::Settled { point, normal }] => assert!(vec::finite(*point) && *normal == [0.0, 0.0, 1.0]),
+        e => panic!("{e:?}"),
+    }
+}
+
+/// #10431: a round that goes off where it lands still strikes a surface whose normal alone
+/// is broken (taken as facing it); where the place is broken too, it goes off where it was.
+#[test]
+fn a_round_on_a_broken_surface_goes_off_at_a_place() {
+    let t = CombatTuning::default();
+    let round = proj("Missile", &["Explosion"], 1750.0, 1.5);
+    for point_too in [false, true] {
+        let mut r = Projectile::spawn(&round, Some(BOOM), [0.0, 0.0, 110.0], [1.0, 0.0, 0.0], Some(1), G, &t);
+        let ev = fly(&mut r, &BrokenFloor { x: 0.0, point_too }, 2.0);
+        assert!(!r.alive);
+        match (&ev[..], point_too) {
+            ([ProjEvent::Hit { normal, .. }, ProjEvent::Explode { point, normal: Some(n), .. }], false) => {
+                assert!(vec::finite(*normal) && vec::finite(*n) && vec::finite(*point) && n[2] > 0.0, "{ev:?}")
+            }
+            ([ProjEvent::Explode { point, normal: None, .. }], true) => assert!(vec::finite(*point) && point[2] < 40.0, "{ev:?}"),
+            _ => panic!("{ev:?}"),
+        }
+    }
+}
+
+/// #10431: a flight that is itself no number stops before it moves.
+#[test]
+fn a_speed_that_is_no_number_does_not_move_a_grenade() {
+    let t = CombatTuning::default();
+    let stick = ProjectileStats { alt_trigger_timer: 2.5, ..proj("Lobber", &["Explosion", "Alt. Trigger"], 900.0, 1.0) };
+    let mut g = Projectile::spawn(&stick, Some(BOOM), [5.0, 6.0, 120.0], [1.0, 0.0, 0.0], Some(1), G, &t);
+    g.vel[1] = f32::NAN;
+    let floor = Toy { actors: vec![], fence: false, wall: None };
+    assert!(matches!(&fly(&mut g, &floor, 3.0)[..], [ProjEvent::Explode { point: [5.0, 6.0, 120.0], .. }]));
+}
+
+/// #10431: a blast at no place reaches nobody.
+#[test]
+fn a_blast_at_no_place_reaches_nobody() {
+    let t = CombatTuning::default();
+    let world = Toy { actors: vec![(7, [50.0, 0.0, 30.0], 30.0)], fence: false, wall: None };
+    let e = ExplosionStats { damage: 100.0, radius: 500.0, ..Default::default() };
+    assert!(blast(&world, &t, &e, [f32::NAN; 3], None).is_empty());
 }
 
 /// A thrown grenade (a lobber with a fuse) rolls on after it lands, slowing, and goes off
