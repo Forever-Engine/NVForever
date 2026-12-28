@@ -322,32 +322,35 @@ fn a_creature_held_up_as_it_wanders_ends_its_walk_there() {
     }
 }
 
-/// #10285: an actor wedged in a nook its navmesh knows nothing of, open only behind it on its
-/// right, or in one closed behind it by another actor, stands there through its first detours with nothing said until
-/// `walk_stall` tells what blocks its way.
+/// #10285: an actor wedged in a nook its navmesh knows nothing of, with a way out only behind
+/// it on its right. Its first three detours do not free it and the fourth does, after more
+/// than 5 s and before the stuck rule moves it on: of all that only `walk_stall` tells.
 #[test]
-fn a_stand_in_a_nook_is_told_with_what_blocks_it() {
+fn a_stand_only_the_last_detour_ends_is_told_with_what_blocks_it() {
     use super::super::walk_stall::{ahead, Doing, Stalls, Tell};
     let way = [[0.0, 40.0, 0.0], [0.0, -400.0, 0.0]];
-    // Ahead, on both sides, and a post behind it on its left (it walks south).
-    let nook: [Box3; 4] = [([0.0, 0.0, 60.0], [100.0, 10.0, 60.0]), ([40.0, 60.0, 60.0], [10.0, 60.0, 60.0]), ([-40.0, 60.0, 60.0], [10.0, 60.0, 60.0]), ([20.0, 75.0, 60.0], [12.0, 6.0, 60.0])];
+    // It walks south: a wall ahead, a long one on its left (east), a stub on its right.
+    let nook: [Box3; 3] = [([27.5, 0.0, 60.0], [72.5, 10.0, 60.0]), ([40.0, 70.0, 60.0], [10.0, 60.0, 60.0]), ([-37.5, 22.0, 60.0], [7.5, 13.0, 60.0])];
     let mut y = yard(&nook, None, &way, None);
     y.walker.speed = 350.0;
-    let (mut stalls, mut told) = (Stalls::default(), Vec::new());
-    for _ in 0..600 {
+    let (mut stalls, mut told, mut jump) = (Stalls::default(), Vec::new(), 0.0f32);
+    for _ in 0..480 {
+        let was = y.walker.feet;
         y.frame();
+        jump = jump.max((y.walker.feet[0] - was[0]).hypot(y.walker.feet[1] - was[1]));
         let detours = y.unstuck.get(&NPC.0).map_or(0, |u| u.detours);
         let doing = Doing::of(NPC.0, &y.walker, None, false, Some(&y.phys));
         if let Some(t) = stalls.step(NPC.0, y.walker.feet, doing, detours, DT) {
             let why = y.walker.follower.as_ref().and_then(|f| ahead(&mut y.phys, NPC.0, f, |id| format!("name of {id}")));
-            println!("{t:?} {why:?} at {:?} {:.1}", y.walker.feet, y.now);
             told.push((t, why));
         }
     }
-    let [(Tell::Stands(stood), Some(why)), (Tell::GoesOn(_, on), _), ..] = &told[..] else { panic!("{told:?}") };
-    assert!(stood.detours >= 2 && stood.cause(Some(why)).contains("asked to walk at 350 units/s"), "{stood:?}");
-    assert!(why.starts_with("blocked by 00000901 (name of "), "{why}");
-    assert!(on.seconds < 8.0 && on.detours > stood.detours, "{on:?}");
+    println!("{told:?}, longest step {jump}, at {:?}", y.walker.feet);
+    let [(Tell::Stands(stood), Some(why)), (Tell::GoesOn(_, on), _)] = &told[..] else { panic!("{told:?}") };
+    assert!(stood.detours == 3 && stood.cause(Some(why)).contains("asked to walk at 350 units/s"), "{stood:?}");
+    assert!(why.starts_with("blocked by 00000900 (name of "), "{why}");
+    assert!(on.detours == 4 && on.seconds < 7.0, "{on:?}");
+    assert!(jump < 30.0 && y.walker.feet[1] < -50.0, "walked out, not moved: {jump}, {:?}", y.walker.feet);
 }
 
 /// The same for another actor in its way, a shut door and a free way.
