@@ -291,10 +291,9 @@ on screen).
   actor who is not in the player's place (the same interior, or outside in the same
   worldspace), the place a script or a door is moving the player to when that happens at
   the same moment: a door's script that downs the actors of a place as the player leaves
-  it showed the line for each of them [design, #10302; what the original shows for a
-  script's Kill, and for an actor elsewhere, is observer check
-  10302-unconscious-line-for-a-scripts-kill]. One log line per knockout and per
-  getting up: `knockout: <name> <id> knocked out (essential|fatigue)`,
+  it showed the line for each of them [design, #10302]. **The original does show the line
+  in these cases** (§4.1), so leaving it out is a choice of ours. One log line per knockout
+  and per getting up: `knockout: <name> <id> knocked out (essential|fatigue)`,
   `knockout: <name> <id> gets up`.
 - **Falling**: exactly as if it were killed: the same ragdoll drop as a death
   (ragdoll.md; `engine/nvforever/src/ragdoll.rs`, the `Corpse` deaths.rs gives a dead
@@ -325,6 +324,37 @@ on screen).
   clip [observed: this engine at ddbd3c1662, 2026-12-24]. From 48 units on it lies on another level and takes up its package afresh
   (#7421). With no ground found it keeps the height it stood at. A co-op guest draws it
   where the host does.
+
+### 4.1 The corner line in the original [observed 2026-12-28]
+
+An NPC (`NobarkNoonan`, 0x0008CD23) made essential with SetEssential was downed in several
+ways; the text of the corner message and whether it was visible were read every few frames
+[observed: p140_unconscious_line_free_actors_10302, p142_unconscious_line_other_cell_10302,
+p144_seven_unconscious_lines_10302].
+
+| How | Line, trials | On screen, game seconds |
+|---|---|---|
+| script's `Kill`, beside the player | 2 of 2 | 2.8 |
+| the player's punches | 2 of 2 | 1.4 |
+| `Kill player` (credited to the player) | 2 of 2 | 1.4 |
+| `DamageAV Health 9999` | 2 of 2 | 2.8 |
+| `Kill`, 2,850 units behind the player | 2 of 2 | 2.8 |
+| `Kill`, the player moved to another cell in the same script step | 2 of 2 | 2.6 to 2.8 |
+| `Kill` in a cell the player is not in, been there before or not (0x0008CD24, 0x00104C80) | 4 of 4 | 2.8 |
+| `Kill` on seven of the same name in one step | one line, 2 of 2 | 2.8 |
+
+- An item's pickup message read the same way stayed 2.8 s too. That the two short ones come
+  from the slow motion after a player's kill is a [hypothesis].
+- Beside the player the downed NPC reads GetKnockedState 1, GetLifeState 6, GetDead 0 and
+  GetUnconscious 0. In another cell GetLifeState is 6 and GetKnockedState stays 0.
+- `GetAV Health` did not change in any of these ways, also not under
+  `DamageAV Health 9999` or the punches.
+- GetKnockedState went back to 0 about 10 s after the knockout (4 trials: twice after
+  punches, twice after `Kill`). The two after `Kill` were watched on: they stood about 2 s
+  later.
+- With `SetRestrained 1` the same `Kill` did not down the NPC: health fell and no line came,
+  2 of 2 [observed: p138_unconscious_line_10302].
+- Not checked: an actor essential by its record, and several of different names at once.
 
 ## 5. Knockdowns: PushActorAway, explosions and SetUnconscious
 
