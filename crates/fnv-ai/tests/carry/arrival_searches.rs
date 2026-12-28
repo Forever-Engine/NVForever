@@ -49,8 +49,8 @@ fn a_way_not_found_is_not_looked_for_again_at_once() {
     let mut s = sim(&f, &[R_TRAVEL]);
     assert!(s.game.keeps_out_of_water(ACTOR));
     let mut a = grid(1, [0.0, 0.0], 4, 0.0);
-    for t in 16..24 {
-        a.triangles[t].flags |= tri_flags::WATER;
+    for t in &mut a.triangles[16..24] {
+        t.flags |= tri_flags::WATER;
     }
     let mut b = grid(2, [5000.0, 5000.0], 3, 50.0);
     let a_out = a.triangles.len() - 2;
