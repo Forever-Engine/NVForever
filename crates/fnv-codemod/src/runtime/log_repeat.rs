@@ -48,16 +48,14 @@ impl RepeatLog {
     /// What to write for `msg`, a warning or error when `serious`, from the mod `id` that
     /// declares API `api`. Marks the mod as failing when it comes to that.
     pub(super) fn note(&mut self, id: &str, api: &str, msg: &str, serious: bool) -> Write {
-        let n = match self.seen.get_mut(msg) {
-            Some(n) => {
-                *n += 1;
-                *n
-            }
-            None if self.seen.len() < TRACKED => {
-                self.seen.insert(msg.to_string(), 1);
-                1
-            }
-            None => return Write::Line(None),
+        let n = if let Some(n) = self.seen.get_mut(msg) {
+            *n += 1;
+            *n
+        } else if self.seen.len() < TRACKED {
+            self.seen.insert(msg.to_string(), 1);
+            1
+        } else {
+            return Write::Line(None);
         };
         if serious && n == FAILING_AT && !self.failing {
             self.failing = true;
