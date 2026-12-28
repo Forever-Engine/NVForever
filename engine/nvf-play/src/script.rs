@@ -3374,6 +3374,17 @@ fn near_move(from: [f32; 3], to: [f32; 3]) -> NearMove {
     }
 }
 
+/// Put the player down at `feet` without resetting the physics step clock: a script's
+/// per-frame `SyncPos` / `SetPos` of a target that stands still would otherwise restart
+/// the clock every frame, and above 60 fps it would never reach a full step, freezing
+/// all physics (#9267 review). The arrival rule's clock restart is kept for door travel
+/// and the staged arrival (`phys.rs`); a script's own move keeps the clock.
+fn arrive_player_keeping_clock(phys: &mut PhysState, feet: [f32; 3]) {
+    let clock = phys.stepper;
+    phys.arrive_player(feet);
+    phys.stepper = clock;
+}
+
 /// Put the player at `t` within the loaded interior they are in ([`NearMove::Within`]), as a
 /// travel puts them (`phys::travel`) without the reload: furniture holding them lets go
 /// (kept, the next step put them back on it, #9791), and the interior safety net counts the
@@ -4260,11 +4271,11 @@ pub(crate) fn run_scripts(
                     // On the spot moves the character too: the player rests a little above
                     // the floor a marker sits on, so a script's own nudge has to move it
                     // (#9267: under a unit across and the shell's height used to do nothing).
-                    phys.arrive_player(t.feet);
+                    arrive_player_keeping_clock(&mut phys, t.feet);
                     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
                     info!("script: the player is moved to where they stand ({:?}); no travel", at);
                 } else if near == NearMove::Step {
-                    phys.arrive_player(t.feet);
+                    arrive_player_keeping_clock(&mut phys, t.feet);
                     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
                     info!("script: the player is moved a step to {:?} (asked {:?}); no travel", at, t.feet);
                 } else if near == NearMove::Within {
