@@ -1388,7 +1388,7 @@ loaded but not played: the death camera is the owner's own design (`death_cam.rs
   <n> skipped, <n> off`
 - Unit: `fnv-game` `camera_paths` (tree order, shot data, hit shots) and the
   `camera_paths` test file (the choice on a synthetic tree; the masters' tree with
-  `FNVLAB_DATA_DIR`), `nvf-assets` `camera_shot`, `nvf-play` `kill_cam` (frame, look
+  `FNVLAB_DATA_DIR`), `nvf-assets` `camera_shot`, `nvf-play-photo` `kill_cam` (frame, look
   point, length, the setting's names, the held requests).
 - Smoke: `vats-kill-cam` (one mark on a Goodsprings dog left with 1 health, the Fiends
   about it killed first: the shot kills it, a path and its shots play, the HUD goes and
