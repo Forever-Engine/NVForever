@@ -95,16 +95,10 @@ impl Game<'_> {
             }
             return Some(r);
         }
-        let base = if self.world.forms.sig(MAP_MARKER_BASE).is_some() {
-            Some(MAP_MARKER_BASE)
-        } else {
-            self.data
-                .forms_of_type(32)
-                .into_iter()
-                .find(|&f| self.world.forms.sig(f).is_some())
-                .or_else(|| self.world.forms.sig(FormId::PLAYER_BASE).map(|_| FormId::PLAYER_BASE))
-        }?;
-        let r = self.world.place(base, cell, pos32, [0.0; 3], 1).ok()?;
+        if self.world.forms.sig(MAP_MARKER_BASE) != Some(*b"STAT") {
+            return None;
+        }
+        let r = self.world.place(MAP_MARKER_BASE, cell, pos32, [0.0; 3], 1).ok()?;
         let _ = self.world.mark_transient_reference(r);
         self.other.jg8.custom_marker_ref = Some(r);
         Some(r)

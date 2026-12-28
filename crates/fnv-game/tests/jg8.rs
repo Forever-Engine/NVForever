@@ -15,6 +15,7 @@ use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 use serde_json::Value as Json;
 
+const MAP_MARKER: u32 = 0x10;
 const XMARKER: u32 = 0x3B;
 const GLOB: u32 = 0x900;
 const QUST: u32 = 0x901;
@@ -45,7 +46,7 @@ fn placed_obj(id: FormId, edid: &str, base: u32) -> Vec<u8> {
     record(b"REFR", 0, id.0, &[sub(b"EDID", z(edid)), sub(b"NAME", base.to_le_bytes().to_vec()), sub(b"DATA", data)])
 }
 
-fn plugin_bytes() -> Vec<u8> {
+fn plugin_bytes(include_map_marker: bool) -> Vec<u8> {
     let glob = record(b"GLOB", 0, GLOB, &[sub(b"EDID", z("TestGlobal")), sub(b"FNAM", vec![b'f']), sub(b"FLTV", 0f32.to_le_bytes().to_vec())]);
     let flst_qp = record(
         b"FLST",
@@ -71,10 +72,15 @@ fn plugin_bytes() -> Vec<u8> {
         group(CELL_ID.to_le_bytes(), 6, &group(CELL_ID.to_le_bytes(), 8, &npc_ref)),
     ]
     .concat();
+    let stats = if include_map_marker {
+        [edid(b"STAT", MAP_MARKER, "MapMarker"), edid(b"STAT", XMARKER, "XMarker")].concat()
+    } else {
+        edid(b"STAT", XMARKER, "XMarker")
+    };
     [
         tes4(),
         top(b"NPC_", &[edid(b"NPC_", 0x7, "Player"), edid(b"NPC_", NPC_BASE, "TestNpcBase"), edid(b"NPC_", NPC_OTHER, "OtherNpcBase")].concat()),
-        top(b"STAT", &edid(b"STAT", XMARKER, "XMarker")),
+        top(b"STAT", &stats),
         top(b"ACTI", &edid(b"ACTI", ACTI_TRAP, "TestTrap")),
         top(b"GLOB", &glob),
         top(b"QUST", &[edid(b"QUST", QUST, "TestQuest"), edid(b"QUST", QUST_OTHER, "OtherQuest")].concat()),
@@ -94,8 +100,8 @@ struct Fixture {
     refs: RefTable,
 }
 
-fn fixture() -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(), "Jg8.esm".into()).unwrap()];
+fn fixture_with(include_map_marker: bool) -> Fixture {
+    let plugins = vec![Plugin::parse(&plugin_bytes(include_map_marker), "Jg8.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
@@ -105,6 +111,10 @@ fn fixture() -> Fixture {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     Fixture { data, forms, refs }
+}
+
+fn fixture() -> Fixture {
+    fixture_with(true)
 }
 
 fn game(f: &Fixture) -> Game<'_> {
@@ -558,6 +568,7 @@ fn get_custom_map_marker_lifecycle_place_move_clear_and_reload() {
     assert_ne!(m1, FormId(0), "placed custom marker must return a non-null ref");
     assert!(m1.is_dynamic(), "custom marker ref is dynamic: {m1}");
     assert!(g.world.is_transient_reference(m1), "custom marker ref must be transient for save hook ownership");
+    assert_eq!(g.world.peek(m1).expect("marker exists").base, FormId(MAP_MARKER), "custom marker ref must use MapMarker STAT base");
     assert_eq!(g.custom_map_marker(), Some((FormId(CELL_A), [120.0, 240.0, 360.0])));
     let pos1 = g.world.peek(m1).expect("marker exists").pos;
     assert_eq!(pos1, [120.0, 240.0, 360.0]);
@@ -585,4 +596,18 @@ fn get_custom_map_marker_lifecycle_place_move_clear_and_reload() {
     assert_eq!(ref_of(&mut g, "GetCustomMapMarker"), FormId(0));
     assert_eq!(g.custom_map_marker(), None);
     assert!(g.world.peek(m1).is_some_and(|s| s.deleted()), "cleared marker ref must be marked deleted");
+}
+
+#[test]
+fn get_custom_map_marker_absent_base_does_not_coopt_other_forms() {
+    // Negative control: plugin has XMarker STAT (0x3B) and PLAYER_BASE (0x7), but no
+    // MapMarker STAT (0x10). SetCustomMapMarker still records the marker coordinates, but
+    // must NOT co-opt XMarker or PLAYER_BASE to fabricate a reference.
+    let f = fixture_with(false);
+    let mut g = game(&f);
+    g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL_A));
+    assert_eq!(n(&mut g, "SetCustomMapMarker 120 240 360"), 1.0);
+    assert_eq!(g.custom_map_marker(), Some((FormId(CELL_A), [120.0, 240.0, 360.0])));
+    assert_eq!(g.other.jg8.custom_marker_ref, None);
+    assert_eq!(ref_of(&mut g, "GetCustomMapMarker"), FormId(0));
 }

@@ -68,7 +68,8 @@
             "float fZ2 = rM2.GetPos Z",
             "int iClr = ClearCustomMapMarker",
             "ref rM3 = GetCustomMapMarker",
-            "PrintToConsole \"PROBE|stubs_b_01_get_custom_map_marker_lifecycle|m0Z=%g|set1=%g,m1Z=%g,m1v=%g,x1=%.1f,y1=%.1f,z1=%.1f|set2=%g,m2Z=%g,x2=%.1f,y2=%.1f,z2=%.1f|clr=%g,m3Z=%g\" (rM0 == 0) iSet1 (rM1 == 0) iM1V fX1 fY1 fZ1 iSet2 (rM2 == 0) fX2 fY2 fZ2 iClr (rM3 == 0)"
+            "PrintToConsole \"PROBE|stubs_b_01_get_custom_map_marker_lifecycle|m0Z=%g|set1=%g,m1Z=%g,m1v=%g,x1=%.1f,y1=%.1f,z1=%.1f\" (rM0 == 0) iSet1 (rM1 == 0) iM1V fX1 fY1 fZ1",
+            "PrintToConsole \"PROBE|stubs_b_01_get_custom_map_marker_move_clear|set2=%g,m2Z=%g,x2=%.1f,y2=%.1f,z2=%.1f|clr=%g,m3Z=%g\" iSet2 (rM2 == 0) fX2 fY2 fZ2 iClr (rM3 == 0)"
           ]
         }
       ]
