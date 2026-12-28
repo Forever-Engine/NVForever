@@ -11,6 +11,8 @@ comes from the skipped contact.
 Guests use the host's companion roster and lobby rule for presentation. Blasts,
 weapon area effects and lingering fire or radiation skip protected recipients
 when the engine has an attacking actor. The blast itself still plays.
+A protected ragdoll also stays out of the blast's physics pass, even if
+it has already settled. The shooter can still be caught by their own blast.
 
 [design] With friendly fire on, a refused blast forwarded to another player
 keeps its bounded damage but loses the weapon along with the blast and round.

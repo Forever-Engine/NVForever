@@ -9444,7 +9444,10 @@ fn fly(
         }
         // The player's tweak: things that can be taken stay where they lie [design: docs/design/tweaks.md].
         let keep_items = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.blasts_spare_items);
-        let spared = |form: u32| keep_items && sim.base_of(form).is_some_and(|b| sim.forms.item(b).is_some());
+        let spared = |form: u32| {
+            coop_blocks_hit(script.as_deref(), source_actor, FormId(form))
+                || (keep_items && sim.base_of(form).is_some_and(|b| sim.forms.item(b).is_some()))
+        };
         let pushed = stats.push_blast(&mut phys, at, &x, own, &spared);
         c.marks.push(Mark::at(at, 0.6, MarkKind::Impact));
         info!(
@@ -11016,7 +11019,7 @@ mod tests {
     /// A corpse lying along x at rest (its ragdoll held, so no ground is needed): a trunk,
     /// body part 0, centred at (100, 0, 10), and a head, part 1, at (140, 0, 10); with
     /// `stale`, the hit volume its ragdoll has not yet taken over from this frame.
-    fn corpse_world(id: u32, stale: bool) -> PhysState {
+    pub(super) fn corpse_world(id: u32, stale: bool) -> PhysState {
         bodies_world(id, stale, false)
     }
 

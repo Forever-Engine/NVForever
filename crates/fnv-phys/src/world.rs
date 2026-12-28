@@ -1144,7 +1144,9 @@ impl PhysWorld {
         let r = (radius * k).max(1e-4);
         // Corpses lying at rest in the blast are thrown too.
         for id in self.ragdolls_at_rest_near(center, radius) {
-            self.rouse_ragdoll(id);
+            if !spared(id) {
+                self.rouse_ragdoll(id);
+            }
         }
         let mut n = 0;
         let mut struck_ragdolls = Vec::new();
@@ -1152,7 +1154,7 @@ impl PhysWorld {
             if !b.is_dynamic() {
                 continue;
             }
-            if matches!(Owner::decode(b.user_data), Some(Owner::Ref { form_id, .. }) if spared(form_id)) {
+            if matches!(Owner::decode(b.user_data), Some(Owner::Ref { form_id, .. } | Owner::Actor { form_id, .. }) if spared(form_id)) {
                 continue;
             }
             let d = b.position().translation - c;
