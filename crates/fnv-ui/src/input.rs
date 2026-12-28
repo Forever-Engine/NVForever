@@ -1058,6 +1058,52 @@ mod tests {
     }
 
     #[test]
+    fn menu_writes_survive_a_drag_expression_until_the_next_source_change() {
+        let xml = r#"<menu name="Panel">
+          <rect name="Bar">
+            <_current_value><copy src="child(Grip)" trait="_drag"/></_current_value>
+            <_SetInCode><copy src="child(Grip)" trait="_drag"/></_SetInCode>
+            <hotrect name="Grip"><target>1</target><draggable>2</draggable>
+              <width>30</width><height>30</height>
+              <dragstartx>-1</dragstartx>
+              <_drag><copy trait="dragx"/><sub><copy src="me()" trait="dragoffsetx"/></sub></_drag>
+              <x><copy src="parent()" trait="_current_value"/></x>
+            </hotrect>
+          </rect>
+        </menu>"#;
+        let src = MemSource::default().with("menus\\panel.xml", xml);
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&src, "menus\\panel.xml").unwrap();
+        ui.update();
+        let bar = id(&ui, "Panel/Bar");
+        let grip = id(&ui, "Panel/Bar/Grip");
+        let mut pointer = Pointer::default();
+        // The model snaps to steps. A later pass computes _drag from this
+        // frame's input, even when the snapped value hasn't changed.
+        for (press, x, snapped) in [(true, 7.0, 0.0), (false, 31.0, 20.0), (false, 34.0, 20.0)] {
+            let input = Input { press, held: true, ..at(x, 10.0) };
+            pointer.step(&mut ui, &[menu], &input, &no_measure);
+            ui.set_trait_for_update(bar, "_current_value", Value::Num(snapped));
+            ui.set_trait_for_update(bar, "_SetInCode", Value::Num(1.0));
+            ui.update();
+            assert_eq!(ui.tile(grip).get("dragoffsetx"), Some(&Value::Num(7.0)));
+            assert_eq!(ui.tile(grip).get("_drag"), Some(&Value::Num(x - 7.0)));
+            assert_eq!(ui.tile(grip).get("x"), Some(&Value::Num(snapped)));
+            assert_eq!(ui.tile(bar).get("_current_value"), Some(&Value::Num(snapped)));
+            assert_eq!(ui.tile(bar).get("_SetInCode"), Some(&Value::Num(1.0)));
+        }
+        // A later setter supersedes the menu write, even at the same value.
+        ui.set_trait_for_update(bar, "_current_value", Value::Num(20.0));
+        ui.set_trait(bar, "_current_value", Value::Num(20.0));
+        // With no hold left, a fresh drag sample drives both expressions again.
+        let input = Input { held: true, ..at(46.0, 10.0) };
+        pointer.step(&mut ui, &[menu], &input, &no_measure);
+        ui.update();
+        assert_eq!(ui.tile(grip).get("x"), Some(&Value::Num(39.0)));
+        assert_eq!(ui.tile(bar).get("_SetInCode"), Some(&Value::Num(39.0)));
+    }
+
+    #[test]
     fn horizontal_drag_keeps_the_last_position_and_grab() {
         check_drag("x", "y", 67.0, 17.0, 140.0);
     }

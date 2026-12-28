@@ -1315,8 +1315,7 @@ fn write_geometry(ui: &mut Ui, p: &Paths, list: TileId, rows: &[MadeRow], g: &Ge
 /// The model's scroll over the file's own count of the clicks, as the prefab asks of code that
 /// sets the value [observed: pipboy.md §5.1.1; design: as `super::tutorial_menu::write_scroll`].
 pub fn write_scroll(ui: &mut Ui, bar: TileId, steps: usize) {
-    ui.set_trait(bar, "_current_value", Value::Num(steps as f64));
-    ui.set_trait(bar, "_SetInCode", Value::Num(1.0));
+    list::write_bar_value(ui, bar, steps as f64);
 }
 
 /// Whether a rectangle has a size and lies wholly on the canvas.
