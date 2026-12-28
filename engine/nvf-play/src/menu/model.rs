@@ -355,6 +355,38 @@ pub fn plain_error(world: &World<'_>, e: &SimError) -> String {
     }
 }
 
+/// What a row is, to find it again in a list read anew: its units, whether they are the
+/// other side's put up in a trade, its folder, and whether they are live.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RowId {
+    units: Units,
+    bartered: bool,
+    folder: Option<FolderRow>,
+    live: bool,
+}
+
+impl RowId {
+    fn of(r: &Row) -> RowId {
+        RowId { units: r.units(), bartered: r.bartered, folder: r.folder, live: r.live }
+    }
+}
+
+/// Where the selection goes when its row (`selected` in the list as it was, `before`) is not in
+/// the list read anew (`rows`) (#10129): onto the same item under another row, one the old list
+/// did not have (repaired, modded, bought: its condition, mods or trade mark changed), its units
+/// the same first; else the stack is gone and the next row that was after it and still is there
+/// takes it, else the nearest before it. By what the rows are, not by their place: a use or a
+/// trade may add and take other rows above it, and a list is sorted again after it is read
+/// (`MenuModel::apply_ysi_options`), so the same place could be any other item.
+fn selection_after(before: &[RowId], selected: usize, rows: &[Row]) -> Option<usize> {
+    let was = before.get(selected)?;
+    let new = |r: &Row| r.folder.is_none() && r.item == was.units.0 && !before.contains(&RowId::of(r));
+    let at = |id: &RowId| rows.iter().position(|r| RowId::of(r) == *id);
+    (was.folder.is_none().then(|| rows.iter().position(|r| r.units() == was.units && new(r)).or_else(|| rows.iter().position(new))).flatten())
+        .or_else(|| before[selected + 1..].iter().find_map(at))
+        .or_else(|| before[..selected].iter().rev().find_map(at))
+}
+
 /// What tells a row's units apart: the item, the condition's bits (a condition is never
 /// negative, so the bits order as the numbers do) and the mod flags.
 pub type Units = (FormId, Option<u32>, u8);
@@ -1045,6 +1077,8 @@ pub struct MenuModel {
     pub focus: Side,
     /// Selected row per column, indexed by `Side as usize`.
     pub selected: [usize; 2],
+    /// The categories and the folder the lists were last read for ([`Self::refresh`]).
+    read_for: ([Category; 2], Option<Folder>),
     /// First visible row per column.
     pub scroll: [usize; 2],
     /// The selection was last moved by the pointer coming onto a row: the lists stay
@@ -1336,12 +1370,18 @@ pub fn owned_shop(world: &World<'_>, merchant: FormId) -> Option<FormId> {
 /// - owned by one of `factions` (the merchant's factions with the Allow Sell flag)
 ///   [documented: GECK Category:Factions, Allow Sell, "vendors of the faction may sell
 ///   items the faction owns" (docs/spec-notes/actor-behaviour.md §3)]; or
-/// - owned by the merchant (its base or its reference) and in a cell other than the one
-///   the plugin places them in: a script moved them there (MoveTo), as Gun Runners'
-///   Arsenal moves Mick's chest (`NVDLC05VendorContainerMickAndRalphREF`, owned by
-///   VFSMick, placed in the holding cell `NVDLC05VendorChestsCell`) to his shop
-///   [observed: fnvtool on the owner's GunRunnersArsenal.esm, 2026-12-06]. The cell now
-///   is the reference's saved state, so it holds after a save and load; or
+/// - owned by the merchant (its base or its reference) and either in a cell other than
+///   the one the plugin places them in — a script moved them there (MoveTo), as Gun
+///   Runners' Arsenal moves Mick's chest (`NVDLC05VendorContainerMickAndRalphREF`, owned
+///   by VFSMick, placed in the holding cell `NVDLC05VendorChestsCell`) to his shop
+///   [observed: fnvtool on the owner's GunRunnersArsenal.esm, 2026-12-06] — or given to
+///   the merchant at run time by a script's SetOwnership (`extra.owner` differs from the
+///   plugin's XOWN), as Fallout 3's `HD01QuestScript` gives `MD01MerchRef` (REFR
+///   0x0007C2D7) and `MD01MerchThemeRef` (REFR 0x0007C2D8) to `MoiraBrown` (NPC_
+///   0x0002D3C0) in place (#8955) [observed: Fallout3.esm, SCPT 0x0007C2D6 read with
+///   fnvtool script decompile, REFR 0x0007C2D7 and 0x0007C2D8 with fnvtool esm decode,
+///   2026-12-24]. The cell and owner now are the reference's saved state, so this holds
+///   after a save and load; or
 /// - owned by the merchant and still where the plugin places them, when the merchant's own
 ///   container is authored empty and they respawn ([`stock_authored_empty`], #9608)
 ///   [hypothesis: the shop's goods can then only be in what it owns]. So the Sink CIU of Old
@@ -1373,10 +1413,13 @@ pub fn owned_stock(world: &World<'_>, merchant: FormId, stock: FormId, factions:
         if r == stock || r == merchant {
             return false;
         }
-        let (item, gone, owner) = match world.peek(r) {
-            Some(s) => (s.base, s.deleted(), s.extra.owner),
+        let (item, gone, owner, runtime_owned) = match world.peek(r) {
+            Some(s) => {
+                let authored = placed.get(r).and_then(|p| p.owner);
+                (s.base, s.deleted(), s.extra.owner, s.extra.owner != authored)
+            }
             None => match placed.get(r) {
-                Some(p) => (p.base, false, p.owner),
+                Some(p) => (p.base, false, p.owner, false),
                 None => return false,
             },
         };
@@ -1384,7 +1427,9 @@ pub fn owned_stock(world: &World<'_>, merchant: FormId, stock: FormId, factions:
         let moved = placed.get(r).is_some_and(|p| p.cell != Some(cell));
         // In place, but the shop's goods: its merchant container has none of its own (#9608).
         let shop_goods = empty_stock && world.container_respawns(item);
-        let sold = owner.is_some_and(|o| factions.contains(&o) || ((moved || shop_goods) && (o == base || o == merchant)));
+        let sold = owner.is_some_and(|o| {
+            factions.contains(&o) || ((moved || runtime_owned || shop_goods) && (o == base || o == merchant))
+        });
         sold && !gone && world.forms.sig(item) == Some(*b"CONT") && world.is_enabled(r).unwrap_or(false)
     });
     here
@@ -1708,6 +1753,7 @@ impl MenuModel {
             search: Default::default(),
             focus: Side::Player,
             selected: [0; 2],
+            read_for: ([Category::All; 2], None),
             scroll: [0; 2],
             pointer_pick: false,
             navigated: 0,
@@ -1799,9 +1845,12 @@ impl MenuModel {
     }
 
     /// Re-read the inventories from the simulation, keeping each column's selection on
-    /// the same row when it is still there (else on the same position).
+    /// the same item when it is still there, else on the row after it ([`selection_after`]);
+    /// in another category or folder than before, else on the same position.
     pub fn refresh(&mut self, world: &mut World<'_>) -> Result<(), SimError> {
-        let keep = [Side::Container, Side::Player].map(|s| self.selected_row(s).map(|r| (r.units(), r.bartered, r.folder, r.live)));
+        let keep = [Side::Container, Side::Player].map(|s| self.selected_row(s).map(RowId::of));
+        let same_list = std::mem::replace(&mut self.read_for, (self.category, self.folder)) == (self.category, self.folder);
+        let before = [Side::Container, Side::Player].map(|s| if same_list { self.lists[s as usize].rows.iter().map(RowId::of).collect() } else { Vec::new() });
         let search_keep = [Side::Container, Side::Player].map(|s| self.search.capture(self, s));
         if self.trade.is_some() {
             self.refresh_trade(world)?;
@@ -1893,8 +1942,9 @@ impl MenuModel {
             let rows = &self.lists[i].rows;
             let at = match search_keep[i] {
                 Some(key) => key.find(rows),
-                None => keep[i].and_then(|k| rows.iter().position(|r| (r.units(), r.bartered, r.folder, r.live) == k)),
-            };
+                None => keep[i].and_then(|k| rows.iter().position(|r| RowId::of(r) == k)),
+            }
+            .or_else(|| selection_after(&before[i], self.selected[i], rows));
             self.selected[i] = at.unwrap_or(self.selected[i]).min(rows.len().saturating_sub(1));
             self.ensure_visible(side);
         }

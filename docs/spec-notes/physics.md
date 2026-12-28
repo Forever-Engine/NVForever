@@ -1590,7 +1590,16 @@ first, and the character waits while its cell is not loaded; the start drops the
 character on whatever a downward ray from the start eye finds (outdoors from far above if
 nothing; indoors the start moves to a door arrival, §6.7), on the hit's contact shell (§6.2); `Travel` puts the character where the arrival rule of
 §6.2 says (`PhysState::arrive_player` → `PhysWorld::arrival`); a character more than 1,000 units below the
-terrain is put back on the ground (logged as a warning); indoors, §6.7.
+terrain is put back on the ground (logged as a warning), unless the game itself put it
+there (a script's `MoveTo` or `SetPos`, a door, a co-op summons to a host moved so): then it
+is left there while it stands or swims, and for 30 s in the air (`fall_check`, #9615); water
+under the land counts, so in WastelandNV, where whoever sinks far enough ends in the
+worldspace's water (surface z -2300) [observed: NVForever's own run of smoke
+`put-under-the-land-by-a-script`, 2026-12-28], the 30 s do not end such a stay
+[hypothesis: scripts park the player far under the map for a scene, and the original has no
+such check]. A save made there keeps it (`player_put_there`): the load puts the player back
+there, not on the land above; a co-op guest whose host leaves meanwhile has the same 30 s,
+and its save is its own game's place [design]. A move typed at the console is caught at once; indoors, §6.7.
 
 References get collision by the same rule as `fnvtool phys cell`
 (`fnv_phys::ref_collision`); whether one is in the world is the simulation's: not
@@ -3433,6 +3442,20 @@ sideways where the original walks straight.
 - **Open**: a creature that passes under something lower than itself on its way (129 to its
   own height) still sticks through it as it passes. What the original does is not known
   [hypothesis: a larger shape, or its pathing].
+- **Also** (#9931, 2026-12-26: Wadsworth, a hovering Mr. Handy, stood in a cabinet of the
+  Megaton house [observed: player report R-59LTAVA8, 0.10.2, which was released before the
+  rule above]) [design]: a creature whose size the engine measured (`fnv_ai::NavBody`) picks its wander spots where
+  its radius (10..40) is clear of the navmesh's edge (`Sandbox::set_body`,
+  `NavGraph::room_at`), and with no such spot the one with the most room: its paths kept
+  clear of the outline but ended at a triangle's centre, however thin the triangle. One
+  stuck on its way to a wander spot ends its walk there; it was put past what held it, or
+  left for 8 s to the navmesh walker, which could take it through furniture the navmesh does
+  not know (theme pieces enabled later [hypothesis]). Held up again within 64 units
+  of that place, it is moved on as before, so that a boxed-in one gets out. Hovering changes
+  nothing here: its character collides as a walking creature's does. Log lines
+  `sandbox: wanders, N units away, R of the B units of room its body wants there` and
+  `actor <id> stuck at .. as it wanders, .. its walk ends there`. That this was what
+  held Wadsworth is a hypothesis: the report does not show how he got in.
 - **Checked**: `crates/fnv-phys/tests/drawn_room.rs` and nvf-play's
   `a_body_drawn_larger_than_its_character_needs_room_of_its_own`, on synthetic shapes. Not
   run in the reported cell (no game data).

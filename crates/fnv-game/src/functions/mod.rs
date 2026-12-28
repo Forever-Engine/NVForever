@@ -769,7 +769,7 @@ pub fn registry() -> &'static [(u16, &'static str, Kind)] {
             (0x11A7, "PipBoyRadio", Impl(crate::radio::pipboy_radio)),
             (0x11C4, "SetNPCRadio", Impl(crate::radio::set_npc_radio)),
             (0x11FB, "SetRumble", NoOp("controller rumble: no controller rumble on the PC version")),
-            (0x1189, "PurgeCellBuffers", NoOp("memory: the original's cell buffers; cells here load and unload by distance")),
+            (0x1189, "PurgeCellBuffers", Impl(fo3::purge_cell_buffers)),
             (0x1163, "PreloadMagicEffect", NoOp("loading: effect particles load when drawn")),
             (0x1223, "ForceTerminalBack", Impl(ui::force_terminal_back)),
             // The console's camera (camera.rs; opcodes of our own, fnv_script::table::CONSOLE_OPCODE_BASE).
@@ -999,6 +999,10 @@ pub fn health_and_whole(g: &mut Game, actor: FormId) -> Result<(f64, f64), Strin
 /// conditions (IsWeaponSkillType, IsInList) on the weapon itself, not on a reference
 /// (docs/spec-notes/perk-entry-points.md §3) [hypothesis].
 pub fn base_of(g: &Game, r: FormId) -> Option<FormId> {
+    // A reference Say has speak as another actor, while its line is chosen (#10224).
+    if let Some((_, base)) = g.speaking_as.filter(|(who, _)| *who == r) {
+        return Some(base);
+    }
     if let Some((_, item)) = g.temp_item(r) {
         return Some(item);
     }

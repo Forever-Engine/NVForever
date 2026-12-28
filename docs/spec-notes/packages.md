@@ -787,6 +787,20 @@ not work" on Escort]:
   player standing still 352 units away, not on which side. A rerun with the player
   placed between the settler and the Atrium would settle it.
   The target's own count / distance (256, 800) is not used [hypothesis: unknown meaning].
+- **No complete way to its place yet** (#10114): the package is chosen and walked all the
+  same. Tale of Two Wastelands in the original, a fresh game with Rivet City's bridge never
+  extended, MQ05 set to stage 10 by script: Dad had his escort package 0x0CA77B at once,
+  walked it, stood 804 units ahead of a player left behind for some two minutes with the
+  package still his, and walked on with the player beside him [observed:
+  p82a_dad_leaves_the_pod_10114, the AI observer, 2026-12-26]. Not seen: him leaving the
+  vault, or whether the bridge's navmeshes were off. So how far he goes, and that he waits
+  there for the way, is [hypothesis]. Ours keeps the package, goes to the front of the first closed
+  door on the way, or else to the dry ground it can reach nearest the place (nearest a
+  load door that leads on to the place, for a place in another space;
+  `NavGraph::towards`), stands there, and looks again after 2 seconds, doubled at
+  each failure up to 16: for the whole way, or for how much farther it can go now
+  [design]. A place off the navmesh is no reason to set it aside either. Travel, Sandbox, Sleep, chair and the other packages
+  are set aside as before (§11).
 - **Joining the target's fights** (since 2026-10-20 for Escort, since 2026-11-16 for
   Follow and Accompany too, #2793; `Game::escorts_assist` in `fnv_game::provocation`,
   called with `Game::call_allies`) [documented: Category:Packages, Defensive Combat, "The
@@ -913,7 +927,21 @@ use?"; Combat Package Flags "travel behavior on the way to the fire location, th
   ingestible (the Stealth Boys of Lonesome Road) it uses from its inventory where it
   stands, if it carries one. It goes there and uses it: furniture it sits or lies on (the
   engine's furniture code); anything else (a marker) it stands at, facing the way the
-  object faces. Its goal is met [hypothesis for all of this].
+  object faces, and its goal is met [hypothesis for all of this].
+- **On furniture the package is under way, not done** (#9793): the actors on theirs read
+  procedure 28 (or 2), never 17 (§4) [observed], and an end script does not run on arrival:
+  Montgomery under DLC02MontgomeryInitiallyLeaves stood at its furniture for 61 s, and
+  neither then nor after his next package had come had it run [observed:
+  p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793, one run each, the quest's
+  variables set by script]. He read GetSitting 2 (getting on) and procedure 0 in all 113
+  samples there, an idle playing in each [observed: p118a], so he never got as far as 3, on
+  it; that alone may be why his package was not done [hypothesis]. Put at that furniture (a
+  climbing marker) again, he read 2 to the end: the climb plays once, about 37 s and
+  1,190 units up, and he holds its last pose there [observed:
+  p118c_montgomery_at_his_spot_9793, one run]. Ours reads 3 and 28
+  there once he is on it. So here its end script and OnPackageDone do not run while the
+  furniture is used (`Game::package_in_use`). Must Complete, Must Reach Location and a
+  script package's hold let the actor go as at a met goal [design: not measured].
 - **Sit Down** [hypothesis: only furniture to sit on is chosen; the masters set it on
   HVMcNamaraWaitingPackage but not on HVMcNamaraDeskPackage, which name the same chair,
   so it may mean more].
@@ -1279,7 +1307,11 @@ the package differences); outdoors "the same cell" also holds within 1,024 units
 whether the place the package sends it to can be reached from where the actor is placed
 (`verdicts`, `by_package_type`, `doors_on_reachable_routes`, `most_doors`, `examples`
 of each kind of failure). Doors and locks as authored; schedules, conditions and quest
-state are ignored.
+state are ignored. A way closed by nothing but locked doors that open in place has a verdict
+of its own ("only past a locked door that opens in place"), as such a door keeps an actor out
+only while a player is there [observed: #10201]; `closed_by_door_in_place` names the doors
+(#10219). A locked load door keeps the verdict "only through a locked door the actor has no
+key for", also where both kinds close the way.
 
 In the engine: `nvforever --npc-packages ACTOR[,ACTOR…] [--npc-timescale T]
 [--follow-npc]` (docs/design/actor-behaviour.md §5.4).
@@ -1420,11 +1452,36 @@ listed record data the engine ignored. What each piece means, and what is built:
 - The wiki says no more than the name. What it means for a path [hypothesis]: such a
   creature goes through no teleport door (load doors): its paths stay in its own space,
   and a place only a load door leads to is unreachable to it, as behind a locked door it
-  has no key for. Doors that open in place (hinged doors and gates without XTEL) are left
-  as they were: the owner saw a Novac pack brahmin (flag set) expected to follow its
-  merchant through the chain-link gate by the motel (smoke `novac-brahmin-gate`), so
-  whether such a creature waits at a shut hinged door, goes round it, or passes one
-  someone else opened is open; not built.
+  has no key for.
+- Doors that open in place (hinged doors and gates without XTEL) [design, #10153; observer
+  check 10153-flagged-creature-at-a-shut-gate]: such a creature never opens a shut one,
+  locked or not, and a shut one is no way for its paths. One that stands open (as placed,
+  or opened by a script, the player or another actor) it passes: a Novac pack brahmin
+  (flag set) follows its merchant through the chain-link gate by the motel (smoke
+  `novac-brahmin-gate`). A package set aside because of a shut gate comes back when the
+  gate opens.
+  - The case [observed: two player reports' logs and `fnvtool`, issue #10153]: TTW's
+    `EvergreenMillsBehemoth` has the flag, and in our game opened the gate of its own cage
+    half a second after it was loaded. The gate's OnActivate block refuses only the player,
+    so the script does not hold the creature back; the flag has to.
+  - It has two ways out in TTW's data [observed: `fnvtool script decompile`, the TTW load order]. **The
+    switch by the gate** is enough: it disables the marker of the fence's power (0x0A01B464),
+    at which TTW's version of the behemoth's script (0x0A01B308) wakes it (Fallout3.esm's
+    waits for the generator's end). Its Travel package 0x0A054F2D then leads to a spot inside
+    the cage, some 200 units before the gate, and that package's end script opens the gate.
+    In two runs here the gate opened about 1.6 s after the marker went, and the behemoth
+    opened no door itself. **The generator destroyed** is the other: a trigger before the gate
+    (0x0A04C682) opens it when the behemoth walks in. For that one a shut
+    gate that a trigger's OnTriggerEnter block opens for the creature by name (doors.md
+    §5.5) is open to its planning. It
+    walks up to the gate, and is turned back if the trigger did not open it [design]. The
+    trigger opens the gate only once the generator is destroyed [observed: its script], so
+    before that no way is planned through the gate; with the power on as well it stays caged.
+  - The rule is held where a door is opened, for every movement: the package's walk, a
+    chase, a search, a post in a fight, a flight. The creature is held at a shut door on
+    its way and turned back on its next step, whatever its way was planned on
+    [design: before, the door was asked only from near the place where the path stops for
+    it, and a chase whose path began further from the feet had it opened unasked].
 - The flag is read from the definition supplying the creature's base data (ACBS
   template flag "Base Data") [hypothesis: the wiki's list of flags Base Data leaves out
   does not name it].
@@ -1747,6 +1804,42 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   whether a short fast travel inside the loaded area moves anybody (ours: nobody,
   [design]); whether the hours a fast travel passes matter beyond choosing the package.
 
+### 8.1 An actor nobody has seen yet (issue #10008)
+
+- **The case**: §8 covers a trip behind a loading screen. A player who walks up to a town, or
+  is moved there by a script, has none. TTW's Shorty (0x06028029) is placed in a house of Big
+  Town, and his packages take him to a police station far off until he is rescued [observed:
+  `fnvtool esm decode`, on the issue]. Ours walked him there, out through the street the
+  player was in. Outdoors he chose again and stood near enough to the town's marker for his
+  homecoming package 0x0602907E, which was done at once, so his quest took him for rescued
+  [hypothesis: the report's log has him outdoors in the town with the quest at its end; the
+  steps between are from the code].
+- **What the original shows** [observed: ai-observer.md §7]: an unloaded actor (EasyPeteRef)
+  was at its new package's place in the sample that package began. An actor that walked out
+  of the loaded area took about an hour, and one called from far away came in hourly jumps
+  (§13 there).
+- **What is built** [hypothesis: that the first package is taken up as Easy Pete's was]: an
+  actor's first update of all, when it is out of the loaded area and stands where it was
+  placed, puts it at its package's place by §8's rules, if neither end of the walk is in the
+  loaded area (`fnv_ai::Ai::start_at_place`; log "starts at the place of ..., out of sight").
+  The way between may cross the loaded area: it is not walked, so a locked door on it does
+  not matter either [design]: Red (0x06025252) belongs behind one, and without this she
+  stayed in her clinic at work [observed in NVForever, TTW run on pull request 10104]. A walk
+  that is really walked finds locked doors closed as ever. The loaded area decides, not the
+  process level, as an actor's first update comes before it is sorted into one. A walk that starts or ends in
+  the loaded area, one of an actor that is somewhere else (a save made on its way, a script's
+  MoveTo) and every later package are walked as before.
+- **What a player may notice**: people indoors whose first package takes them to another
+  building no longer cross the street as the player walks up; they are there already.
+- **Seen in the original** [observed: job `p74a_ttw_unseen_actors_10008`, TTW, the player in
+  Goodsprings]: for the first 64 s none of eleven people of the Capital Wasteland had a
+  package, and all stood where they are placed. Once a script had set the hour, all had one
+  within 0.7 s and those whose package is elsewhere were there in the same reading: Shorty
+  and Red in the police station, Birch (0x0602A2C5) outside the Oasis gate, in another
+  worldspace. None was read on the way.
+- **Open**: the first package without an hour jump (expected within the Low level's 120 s,
+  §9.1 [hypothesis]), and the player walking up to the town.
+
 ## 9. A script moving the clock (issue #2353)
 
 - **The case** [documented: `fnvtool script decompile`, FalloutNV.esm]: Doc Mitchell's last
@@ -1762,9 +1855,13 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   (`fnv_sim::World::set_global`); before #2353 nobody chose again until its periodic turn
   (§3, up to 10 s on) and then walked from its night place [hypothesis from the code:
   the issue's chain, not seen in a run; players reported Easy Pete out of place].
-- **What the original does**: not known. The GECK wiki's "How Are Packages Evaluated"
-  lists the periodic choice, EvaluatePackage, ResetAI and the end of a wait, and says
-  nothing about a script setting GameHour [documented: GECK wiki]. Observer check 132.
+- **What the original does** [observed: job `p71a_low_process_interval_9141`]: everyone far
+  away chooses at once. After `set GameHour` twelve indoor actors out of the loaded area
+  changed package within 0.7 s, and those of process level 3 were at the new package's
+  place in the same moment. The GECK wiki's "How Are Packages Evaluated" lists the periodic
+  choice, EvaluatePackage, ResetAI and the end of a wait, and says nothing about a script
+  setting GameHour [documented: GECK wiki]. Residents in view were not looked at (observer
+  check 132).
 - **What is built** [design, #2353]: a script's write to GameHour (`set GameHour to`, the
   console's `set`, JIP's SetGameHour) that moves the clock face by more than
   `fnv_game::ai::SCRIPT_HOUR_JUMP` (1 game hour; 23:00 to 01:00 is 2) is noted for the
@@ -1822,6 +1919,23 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
      out-of-schedule current package of an actor a script relocated since the package was
      chosen (`RefExtra::package_relocated`); the actor has no package until one of its
      list is in its hours again. Smoke `stalkers-past-midnight`.]
+
+### 9.1 How often an actor out of the loaded area chooses (#9141)
+
+Five people of the Mojave read every 0.5 s with the player indoors far away [observed: jobs
+`p71c_natural_hour_crossing_9141`, `p71d_package_interval_long_9141`]:
+
+| Level (JIP GetActorProcessingLevel) | Between two choices at TimeScale 30 | Seen |
+|---|---|---|
+| 2, Mid-Low | 0.30 game hours, 36 s | 8 of 8 |
+| 3, Low | 1.0 game hour, 120 s | 5 of 5 |
+
+- The Low level's 120 s is the GECK wiki's figure; it calls Mid-Low's unknown [documented].
+  Mid-High (18 s) was not measured.
+- At a fast clock neither period holds: at TimeScale 600 the new package came 0.02 to 0.14
+  game hours after its hour at level 3 and up to 0.30 at level 2, and at 150 within 0.05
+  [observed: the same jobs, p71a]. What shortens it is open.
+- Ours has no Mid-Low level: such an actor goes by the Low level's 120 s [design].
 
 ## 10. A Find package for the player: Cachino in Gomorrah (issue #2473)
 

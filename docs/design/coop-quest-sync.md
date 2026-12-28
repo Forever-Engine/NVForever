@@ -17,8 +17,19 @@ filter, the choices sent to the host), `engine/nvf-play/src/lobby.rs` (the menus
 - **Quest Sync** (On/Off), in the guest's Co-op screen (pause menu › Co-op). It is the
   join question's answer (`coop_progress::CoopProgress::joint_ask`) kept: once a character
   has answered either way, the question is not asked again and the toggle changes it at
-  any time, also mid-session. Until the screen that asks the question lands, the toggle
-  (or `NVF_COOP_JOINT`) is how a guest answers.
+  any time, also mid-session.
+- **The question [design, #10222]** is a message box like the game's own (Not now, Yes, No), so
+  the keyboard, the mouse and the controller work it. It opens once the guest stands in the
+  host's world: the syncing screen is down, no menu, conversation or other box is up, the
+  lobby screen it joined from is closed, and the guest is not down. An answer is kept as the toggle's is. "Not now", which is framed when
+  the box opens and is what a box closed from outside answers, decides nothing: the question
+  is asked again at the next join. A load that restarts the guest's game is a new join.
+  `NVF_COOP_JOINT` (test runs) answers without the box.
+- **While the question is open** nothing is shared, and the host already has the guest's
+  character: `Progress::JointChoice` goes with sharing off, then again with the answer when that is
+  yes. So what needs only the character (companions in Party mode) does not
+  wait for the answer, and the host's player list says "not sharing quests" meanwhile. No wire
+  change.
 - **Per host [design].** A guest that joined by online code has the host's proven key
   (the one the matchmaking service gave and the host answered with). The choice made with
   that host is kept under that key (`QuestSync::by_host`, hex, at most 64 hosts), and
@@ -164,6 +175,37 @@ change what the guest sees there:
   out House for three stages is told the host went on without it and the quest stays its
   own (the existing "unshared" notice).
 
+### 6.1 A device the host unlocked
+
+[design, #9917] A device can keep "unlocked" in a variable of its own instead of a quest's: the
+Sink's Central Intelligence Unit and its two light switches do, set when the player who holds the
+holotape uses them [observed: `fnvtool script decompile`, OldWorldBlues.esm SCPT 0x0100F075,
+0x0100F073, 0x0100F074]. The host sends such a variable when another script reads it by name
+(`StoryReads`), but a guest's own use of the device read the guest's copy, and the guest was told
+the device was locked. Now, on a guest:
+
+- The OnActivate block of an object **its player activates by hand** reads the host's value of the
+  object's own variables (`Game::guest_hand_value`). Nothing is written into the guest's copy.
+- Not in any other block or a script's `Activate` (a flag that says "in use" on the host does not run
+  the guest's screen), not for an actor (what an NPC gave the host once it has not given the guest),
+  not for a variable the host did not send.
+- What the object's own script wrote in the guest's game counts from then on, until the host's value
+  is another than it was at that write; from then on the host's counts, also if it goes back
+  (`Game::coop_apply_story_pages`). The guest compares after each received story page, even
+  when several arrive in one frame. With nothing heard from the host yet, the value before the
+  guest's first write stands for the host's. Leaving and loading a save forget these notes.
+- Otherwise the host's value counts, 0 too: the guest plays the host's world, so a device only its own
+  save had unlocked is locked there.
+
+A guest gets the use of what the host has installed; installing is the host's for now, and the
+holotapes are not handed out to guests.
+
+**Known limit**: a guest that has a holotape of its own and puts it in unlocks the device in its own game
+only. The host and the other guests still find it locked, and the wares an upgrade adds are added to the
+guest's copy of the stock. Without Party mode this holds for every such device; with it the devices whose
+script reads a story box's button already run on the host (§8). Scripts that open a screen
+menu such as a workbench stay local.
+
 ## 7. The quest lines on a guest
 
 [design] A guest shows "Quest added" and the objective-shown / objective-done lines for **every**
@@ -241,7 +283,23 @@ Off, everything above and the guest's limits are as they were.
    chosen button (`Button`, `T_BUTTON = 7`), which the host passes straight to the object's
    `GameMode` block under `party_swap`. Declared as required wire feature `8122` revision `1`
    in `engine/nvf-coop/features/party-guest-menu.wire`, so builds that differ on it do not
-   join [design].
+   join [design]. The numbers `ShowMessage` gave for the box's text (`MenuThen::Shown::vars`,
+   at most 9, each as its 64 bits, a number that is not finite sent as 0) go only to a guest
+   that negotiated optional feature `8621` (`engine/nvf-coop/features/party-box-vars.wire`),
+   in a box of its own kind (`MENU_SHOWN_VARS = 3`); the guest's game formats the message's
+   text with them. Another guest gets the box as revision 1 sends it and shows the text's raw
+   `%` codes, e.g. in a trap's refusal, whose text takes the skill needed as a number, as before
+   #8621 [design].
+   A talking activator (an intercom, a Sink appliance) is talked to where it stands, while the
+   actor that speaks through it may be rooms away. The request names that actor, as it always
+   did, because a host's check on guests' messages drops one that names any other placed reference
+   (`engine/nvforever/src/coop/social.rs`, `Party`). The host then finds the activator
+   within reach of the guest that speaks for it (`Game::party_talked_to`), and the guest's game keeps the
+   one its player used for the camera and the voice [design, #9917]. The host replays the lines
+   at the resolved activator. Other guests listening in still use the speaker's position
+   for playback, since the speech message has no activator. No message changed: a host
+   without this still refuses such a talk as too far, and a guest without it gets the talk
+   with its view on the speaking actor.
 2. **Items are the guest's.** For one request the host's game seats the guest's items in the
    player's place: a condition on the player's items is asked of what that guest carries, a script's
    RemoveItem and AddItem change the guest's items, and the change goes back to the guest in the

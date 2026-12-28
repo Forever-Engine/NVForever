@@ -7,7 +7,7 @@
 //! 0, bindings 59-61); without it, its composed items are those of a `pbr_functions` without the hook
 //! (the hook is made only in a run with the aid's hard arm; even then, without the def, nothing).
 
-mod support;
+use crate::support;
 use support::{Compiled, Compiler};
 
 const NIF: &str = "nvf_assets/nif_material.wesl";
@@ -314,13 +314,19 @@ fn faithful_keeps_its_composed_text() {
     // by `blended_discard.rs`),
     // and for #8996, whose `DIRECTIONAL_LIGHT_FLAGS_NVF_FAR_FADE_BIT` in vendored `mesh_view_types.wesl` and last-cascade fade in `shadows.wesl` change the composed text,
     // and for #9699, whose only change to the composed text is `nif_material.wesl`'s vertex colours: an additive shape's
-    // are made linear by the power 2.2 (`emissive_rule.z` 2)), with the four sets of definitions
+    // are made linear by the power 2.2 (`emissive_rule.z` 2),
+    // and for #10052, whose only change to the composed text is `nif_material.wesl`'s `stacked_blend`, a particle
+    // system's blended squares (`emissive_rule.z` below 0) kept from the single sheet's factor, and that factor in a view
+    // without the copy of the frame),
+    // and for #5883, whose first-person arms shade light adds the `NvfArmsShade` skip to
+    // `pbr_functions.wesl` and its flag (bit 7) to `mesh_view_types.wesl` and `light.rs`, with
+    // the four sets of definitions
     // below. Sorting removes cache traversal order. Every mismatch is said at once, with the
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0xb1c3_fce2_2312_94c9u64), (true, false, 0xd197_c6c7_2024_a64d),
-        (false, true, 0x4ec6_d7b8_d6a9_e4d1), (true, true, 0x81df_186c_230f_c78d),
+        (false, false, 0xdffa_6d2e_f0ef_ee7fu64), (true, false, 0x71a4_805b_c9b9_9015),
+        (false, true, 0xc063_55da_0250_71f3), (true, true, 0x2e53_67df_9b9e_dd55),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }
@@ -332,6 +338,21 @@ fn faithful_keeps_its_composed_text() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Compose the first-person variants separately from the pinned world shader.
+#[test]
+fn rt_shadows_hook_first_person_display_variants() {
+    let mut compiler = Compiler::with_rt_shadows_hook();
+    for defs in [
+        &["FIRST_PERSON_DEPTH", "PIPBOY_SCREEN"][..],
+        &["FIRST_PERSON_DEPTH", "PIPBOY_SCREEN", "TRANSMITTING_DISPLAY", "NIF_MAY_DISCARD", "FIRST_PERSON_DEPTH_CUT", "VIEW_TRANSMISSION_TEXTURE"],
+        &["FIRST_PERSON_DEPTH", "NIF_MAY_DISCARD", "FIRST_PERSON_DEPTH_CUT", "PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA", "VIEW_TRANSMISSION_TEXTURE"],
+    ] {
+        let shader = compiler.compile(NIF, defs);
+        assert_eq!(shader.wgsl.contains("display_scene"), defs.contains(&"TRANSMITTING_DISPLAY"));
+        assert_eq!(shader.wgsl.contains("add_peak"), defs.contains(&"BLEND_PREMULTIPLIED_ALPHA"));
+    }
 }
 
 #[test]

@@ -5,6 +5,7 @@
 
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
+use fnv_game::combat_group::OutOfReach;
 use fnv_game::awareness::{Cause, State, Timers};
 use fnv_game::detection::{Band, Detection, Pair, Settings, Situation, SneakState};
 use fnv_game::experience::hunters;
@@ -192,9 +193,9 @@ fn an_enemy_called_about_the_players_companion_is_in_the_fight() {
     assert_eq!(g.awareness.state(SECOND), State::Alert);
     assert!(!g.hunts_player(SECOND) && g.in_players_fight(SECOND));
     assert_ne!(g.player_sneak_state(), (SneakState::Caution, Some(SECOND)));
-    // Beyond the alarms' reach it holds nothing.
+    // Too far from the player it holds nothing.
     let at = g.world.get(SECOND).unwrap().pos;
-    g.world.get(SECOND).unwrap().pos = [100.0 + fnv_game::combat_group::ALARM_RADIUS + 1.0, 0.0, 0.0];
+    g.world.get(SECOND).unwrap().pos = [100.0 + fnv_game::combat_group::FAR_ALARM_RADIUS + 1.0, 0.0, 0.0];
     assert!(!g.in_players_fight(SECOND));
     g.world.get(SECOND).unwrap().pos = at;
     assert!(g.in_players_fight(SECOND));
@@ -661,4 +662,158 @@ fn a_comrade_left_out_attacks_a_player_it_never_loses_after_a_while() {
         assert!(g.time - killed <= Timers::default().alarm + 0.5);
     }
     assert!(g.time - killed >= Timers::default().alarm - 0.5);
+}
+
+/// The player's place in [`round`].
+const AT: [f32; 3] = [100.0, 0.0, 0.0];
+
+/// #10122: a hit an unaware enemy lives through has it in Combat with whoever hit it at once,
+/// undetected; it knows of them for a while, a further hit renews that, and it searches in
+/// the end.
+#[test]
+fn a_hit_starts_a_fight_before_the_shooter_is_detected() {
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Hidden)]);
+    assert_eq!(g.awareness.state(FIRST), State::Normal);
+    g.attacked_by(FIRST, PLAYER);
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    let c = *g.awareness.changes.last().unwrap();
+    assert_eq!((c.actor, c.from, c.about, c.cause), (FIRST, State::Normal, Some(PLAYER), Some(Cause::Hurt)));
+    let foe = |g: &Game| g.awareness.get(FIRST).unwrap().combat_target().map(|(t, x)| (t, x.at));
+    let hidden = |g: &mut Game, seconds: usize| (0..seconds * 4).for_each(|_| round(g, 0.25, &[(FIRST, PLAYER, Band::Hidden)]));
+    hidden(&mut g, 8);
+    assert_eq!((g.awareness.state(FIRST), foe(&g)), (State::Combat, Some((PLAYER, AT))));
+    // Hit again from elsewhere: it knows that place, for as long again.
+    let moved = [100.0, 400.0, 0.0];
+    assert!(g.hurt_by(FIRST, PLAYER, moved));
+    hidden(&mut g, 8);
+    assert_eq!(foe(&g), Some((PLAYER, moved)));
+    hidden(&mut g, 8);
+    assert_eq!((g.awareness.state(FIRST), foe(&g)), (State::Lost, None), "nothing since: it searches");
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    assert_eq!((g.awareness.state(FIRST), foe(&g)), (State::Combat, Some((PLAYER, AT))));
+}
+
+/// #10122: a hit on one that detects the shooter already leaves it detected.
+#[test]
+fn a_hit_keeps_a_detected_foe_detected() {
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Detected)]);
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    let (t, x) = g.awareness.get(FIRST).unwrap().combat_target().unwrap();
+    assert_eq!((t, x.band, x.hidden_since), (PLAYER, Band::Detected, None));
+    // A fighter that knows of its foe does not turn to another that hits it.
+    assert!(g.would_attack(FIRST, GUEST) || g.attacked_by(FIRST, GUEST));
+    g.hurt_by(FIRST, GUEST, [150.0, 0.0, 0.0]);
+    assert_eq!(g.awareness.get(FIRST).unwrap().combat_target().unwrap().0, PLAYER);
+}
+
+/// #10227: a fighter that can neither reach nor strike the foe it has learns of another that
+/// hits it, detected or not, and once it has turned to that one it passes the first over for
+/// as long as it knows of the new one.
+#[test]
+fn a_fighter_out_of_reach_of_its_foe_learns_of_one_that_hits_it() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(g.would_attack(FIRST, GUEST) || g.attacked_by(FIRST, GUEST));
+    let foes = [(FIRST, GUEST, Band::Detected), (FIRST, PLAYER, Band::Hidden)];
+    round(&mut g, 0.25, &foes);
+    let target = |g: &Game| g.awareness.get(FIRST).unwrap().combat_target().map(|(t, _)| t);
+    assert_eq!(target(&g), Some(GUEST));
+    // It can strike it: a hit of another changes nothing.
+    let mark = OutOfReach { target: GUEST, since: g.time, probe_at: g.time, helpless: false };
+    g.awareness.tactics.out_of_reach.insert(FIRST, mark);
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    assert!(!g.awareness.get(FIRST).unwrap().held.contains(&PLAYER));
+    // It cannot: it knows now where the one that hits it is, and keeps its target until the
+    // AI has found a way to the other.
+    g.awareness.tactics.out_of_reach.insert(FIRST, OutOfReach { helpless: true, ..mark });
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    let a = g.awareness.get(FIRST).unwrap();
+    assert!(a.held.contains(&PLAYER) && a.struck_lately(PLAYER, g.time));
+    assert_eq!(target(&g), Some(GUEST));
+    let now = g.time;
+    g.awareness.actors.get_mut(&FIRST).unwrap().turn_from(GUEST, PLAYER, now);
+    for _ in 0..8 {
+        round(&mut g, 1.0, &foes);
+        assert_eq!(target(&g), Some(PLAYER), "still known of, though only the other is detected");
+    }
+    // Lost for good: the other is better than none.
+    for _ in 0..4 {
+        round(&mut g, 1.0, &foes);
+    }
+    assert_eq!(target(&g), Some(GUEST));
+}
+
+/// #10122: one the records would leave the shooter alone turns on it as before: it searches,
+/// and fights once it detects it.
+#[test]
+fn a_neutral_that_is_hit_searches_first() {
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(BYSTANDER, PLAYER, Band::Hidden)]);
+    assert!(g.attacked_by(BYSTANDER, PLAYER), "a grudge");
+    assert!(g.hurt_by(BYSTANDER, PLAYER, AT));
+    round(&mut g, 0.25, &[(BYSTANDER, PLAYER, Band::Hidden)]);
+    assert_eq!(g.awareness.state(BYSTANDER), State::Alert);
+    assert!(!g.shot_landed_beside(BYSTANDER, PLAYER, AT, 50.0));
+    round(&mut g, 0.25, &[(BYSTANDER, PLAYER, Band::Detected)]);
+    assert_eq!(g.awareness.state(BYSTANDER), State::Combat);
+}
+
+/// #10122: a shot that lands beside an unaware enemy starts the fight, one farther off does
+/// not; a bystander lets it be, and under a cloak it stays a noise (#9881).
+#[test]
+fn a_shot_landing_beside_an_enemy_starts_a_fight() {
+    use fnv_game::awareness::{EventType, SHOT_LANDS_BESIDE};
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Hidden), (SECOND, PLAYER, Band::Hidden)]);
+    assert!(!g.shot_landed_beside(SECOND, PLAYER, AT, SHOT_LANDS_BESIDE + 1.0));
+    assert!(!g.shot_landed_beside(BYSTANDER, PLAYER, AT, 50.0));
+    assert!(g.shot_landed_beside(FIRST, PLAYER, AT, 150.0));
+    assert!(!g.shot_landed_beside(FIRST, PLAYER, AT, 150.0), "it fights already");
+    assert_eq!([FIRST, SECOND, BYSTANDER].map(|a| g.awareness.state(a)), [State::Combat, State::Normal, State::Normal]);
+    assert_eq!(g.awareness.changes.last().unwrap().cause, Some(Cause::Event(EventType::Bullet)));
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Hidden)]);
+    assert_eq!(g.awareness.get(FIRST).unwrap().combat_target().unwrap().0, PLAYER);
+    // The player unseen by the test aid, or cloaked.
+    let mut g = game(&f);
+    g.detection.measures_player = false;
+    assert!(!g.shot_landed_beside(FIRST, PLAYER, AT, 50.0));
+    let mut g = game(&f);
+    g.detection.measures_player = true;
+    g.run_source("player.SetActorValue Invisibility 100", Default::default()).unwrap();
+    assert!(!g.shot_landed_beside(FIRST, PLAYER, AT, 50.0));
+    assert_eq!(g.awareness.state(FIRST), State::Normal);
+}
+
+/// #10122: how much a shot adds to the detection value, against the original's readings
+/// (docs/design/detection.md §8): the level counts twice, by fSneakActionMult, and only once
+/// over that. Ten out of sight at a sneaking player's rest value reach no fight.
+#[test]
+fn a_shot_adds_what_it_adds_in_the_original() {
+    let s = Settings::default();
+    let adds = |level: &str, distance, exterior, line_of_sight| {
+        let quiet = Situation { distance, exterior, line_of_sight, sneaking: true, ..Default::default() };
+        s.evaluate(&Pair::default(), &Situation { action_sound: s.firing_sound(level), ..quiet }).value - s.evaluate(&Pair::default(), &quiet).value
+    };
+    for (level, distance, exterior, clear, read) in [
+        ("Normal", 1000.0, false, true, 60.0),
+        ("Normal", 2000.0, false, true, 7.0),
+        ("Normal", 3000.0, false, true, 0.0),
+        ("Loud", 1000.0, false, true, 112.0),
+        ("Loud", 2000.0, false, true, 12.0),
+        ("Normal", 500.0, true, false, 13.0),
+        ("Normal", 2000.0, true, false, 6.0),
+        ("Loud", 500.0, true, false, 26.0),
+        ("Loud", 2000.0, true, false, 12.0),
+        ("Loud", 500.0, false, false, 20.0),
+    ] {
+        let ours = adds(level, distance, exterior, clear);
+        assert!((ours - read).abs() < 4.0, "{level} at {distance}: {ours} against {read}");
+    }
 }

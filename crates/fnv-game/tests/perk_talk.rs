@@ -60,6 +60,10 @@ const T_SAY: u32 = 0x930;
 const L_SAY_BENNY: u32 = 0x931;
 const L_SAY_OWN: u32 = 0x932;
 const T_OWN: u32 = 0x933;
+const T_AS: u32 = 0x934;
+const L_AS_BENNY: u32 = 0x935;
+const L_AS_OWN: u32 = 0x936;
+const L_AS_NPC: u32 = 0x937;
 const G_BEGIN: u32 = 0x940;
 const G_END: u32 = 0x941;
 const T_DAD: u32 = 0x950;
@@ -255,6 +259,14 @@ fn plugin_bytes() -> Vec<u8> {
         record_talking_through(G_END),
     );
     let own_lines = topic_line(L_SAY_OWN, "Feedback, static and a long electric hum.", vec![ctda(EQ, 1.0, GET_IS_ID, SPEAKER)]);
+    // A topic whose lines tell who says them by GetIsID: Benny's first, then the loudspeaker's
+    // and another NPC's (#10224).
+    let as_lines = [
+        topic_line(L_AS_BENNY, "The lamps are lit upstairs.", vec![ctda(EQ, 1.0, GET_IS_ID, BENNY)]),
+        topic_line(L_AS_OWN, "A tone, then nothing.", vec![ctda(EQ, 1.0, GET_IS_ID, SPEAKER)]),
+        topic_line(L_AS_NPC, "Somebody moved my ladder.", vec![ctda(EQ, 1.0, GET_IS_ID, NPC)]),
+    ]
+    .concat();
     let glob = |id: u32, edid: &str| record(b"GLOB", 0, id, &[sub(b"EDID", z(edid)), sub(b"FNAM", vec![b'f']), sub(b"FLTV", (-1f32).to_le_bytes().to_vec())]);
     let globs = [glob(G_BEGIN, "ThroughAtBegin"), glob(G_END, "ThroughAtEnd")].concat();
     let dial = [
@@ -262,6 +274,8 @@ fn plugin_bytes() -> Vec<u8> {
         group(T_SAY.to_le_bytes(), 7, &say_lines),
         record(b"DIAL", 0, T_OWN, &[sub(b"EDID", z("SpeakerOwn")), sub(b"FULL", z("SpeakerOwn")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![0, 0])]),
         group(T_OWN.to_le_bytes(), 7, &own_lines),
+        record(b"DIAL", 0, T_AS, &[sub(b"EDID", z("SpeakerAsAnother")), sub(b"FULL", z("SpeakerAsAnother")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![0, 0])]),
+        group(T_AS.to_le_bytes(), 7, &as_lines),
         record(b"DIAL", 0, T_INTERCOM, &[sub(b"EDID", z("IntercomExchange")), sub(b"FULL", z("IntercomExchange")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![1, 0])]),
         group(T_INTERCOM.to_le_bytes(), 7, &intercom_lines),
         record(b"DIAL", 0, T_DAD, &[sub(b"EDID", z("IntercomConv")), sub(b"FULL", z("IntercomConv")), sub(b"PNAM", 50f32.to_le_bytes().to_vec()), sub(b"DATA", vec![1, 0])]),
@@ -574,6 +588,43 @@ fn a_talking_activator_with_no_actor_set_speaks_for_the_actor_its_script_names()
     // Cleared by script: the activator's own voice, not the scripted actor again.
     call(&mut g, bunker, OP_SET_TALKING_ACTOR, &[]);
     assert_eq!(g.talker(bunker), (bunker, Some(bunker)));
+    no_errors(&g);
+}
+
+/// StartConversation called on the player, with a talking activator or an actor as the
+/// target, is the player's conversation with it, the target speaking (#9932: a house door
+/// in Arefu, TTW, has the player start one with the talker beside it). It was taken for a
+/// chat between two actors, for which the player has no line, and nothing happened.
+#[test]
+fn a_conversation_started_on_the_player_is_the_players_talk_with_the_target() {
+    let f = fixture();
+    let mut g = game(&f);
+    let (intercom, benny) = (FormId(INTERCOM_REF), FormId(BENNY_REF));
+    let start = g.data.table.by_name("StartConversation").unwrap();
+    let with = |r: u32| [ArgValue::Value(Value::Ref(r))];
+    // Through a talking activator: its talking actor speaks.
+    call(&mut g, intercom, OP_SET_TALKING_ACTOR, &with(BENNY_REF));
+    call(&mut g, P, start, &with(INTERCOM_REF));
+    let c = g.dialogue.clone().expect("the player's conversation is open");
+    assert_eq!((c.actor, c.through), (benny, Some(intercom)));
+    assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { speaker, info, .. } if speaker == benny && info == FormId(LINE_BENNY))));
+    assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::ActorConversationStarted { .. } | EventKind::NoLine { .. })));
+    // While it runs another is refused, and it goes on.
+    call(&mut g, P, start, &with(VICTIM_REF));
+    assert_eq!(g.dialogue.as_ref().map(|c| c.actor), Some(benny));
+    g.end_dialogue();
+    // Without a talking actor the activator speaks for itself.
+    call(&mut g, intercom, OP_SET_TALKING_ACTOR, &[]);
+    call(&mut g, P, start, &with(INTERCOM_REF));
+    assert_eq!(g.dialogue.as_ref().map(|c| (c.actor, c.through)), Some((intercom, Some(intercom))));
+    g.end_dialogue();
+    // An actor.
+    call(&mut g, P, start, &with(VICTIM_REF));
+    assert_eq!(g.dialogue.as_ref().map(|c| (c.actor, c.through)), Some((FormId(VICTIM_REF), None)));
+    g.end_dialogue();
+    // One with nothing to say to the player: refused, no error of the script.
+    call(&mut g, P, start, &with(BENNY_REF));
+    assert!(g.dialogue.is_none());
     no_errors(&g);
 }
 
@@ -1032,4 +1083,96 @@ fn the_runner_stays_in_a_trigger_for_frames() {
     assert_eq!(inside["value"], 30.0);
     let steps = t["steps"].as_array().unwrap();
     assert!(steps[0].get("error").is_none() && steps[2]["error"].as_str().is_some_and(|e| e.contains("inside")), "{steps:?}");
+}
+
+/// #10224: Say's Actor argument has a talking activator speak as another actor: the line's
+/// conditions are tested on the actor base it names, and the line lasts as long as that
+/// actor's voice file, while the caller stays the speaker, where it is heard and where
+/// SayToDone runs. Without the argument, with the caller's own base, or with an actor that
+/// has no line, the caller says its own line as before.
+#[test]
+fn say_speaks_as_the_actor_its_argument_names() {
+    const OP_SAY: u16 = 0x1033;
+    const BENNYS_FILE: f64 = 7.25;
+    struct Sounds;
+    impl fnv_game::voice::VoiceLengths for Sounds {
+        fn response_seconds(&self, info: FormId, _: usize, speaker_base: Option<FormId>) -> Option<f64> {
+            (info == FormId(L_AS_BENNY) && speaker_base == Some(FormId(BENNY))).then_some(BENNYS_FILE)
+        }
+    }
+    let form = |id: u32| ArgValue::Value(Value::Ref(id));
+    let num = |x: f64| ArgValue::Value(Value::Num(x));
+    let speaker = FormId(SPEAKER_REF);
+    let f = fixture();
+    let said = |args: &[ArgValue]| {
+        let mut g = game(&f);
+        g.voice = Some(std::sync::Arc::new(Sounds));
+        call(&mut g, speaker, OP_SAY, args);
+        no_errors(&g);
+        let s = g.speech.last().cloned().expect("a line is said");
+        assert_eq!((s.speaker, s.place(), s.through), (speaker, speaker, None), "the caller says it, where it is");
+        (g, s)
+    };
+    // Named by his base, as the scripts do, or by his reference.
+    for actor in [BENNY, BENNY_REF] {
+        let (mut g, s) = said(&[form(T_AS), num(1.0), form(actor), num(1.0)]);
+        assert_eq!((s.info, s.speaks_as), (FormId(L_AS_BENNY), Some(FormId(BENNY))));
+        assert_eq!(s.remaining, BENNYS_FILE, "as long as his voice file");
+        assert_eq!(g.speech_bases(&s), (Some(FormId(BENNY)), Some(FormId(BENNY))));
+        assert!(s.force_subtitles && s.two_d, "the other arguments still count");
+        // Only while the line is chosen and timed: the caller is itself again.
+        assert_eq!(call(&mut g, speaker, 0x1048, &[form(SPEAKER)]), 1.0);
+        assert_eq!(call(&mut g, speaker, 0x1048, &[form(BENNY)]), 0.0);
+        // Said again while it plays, it goes on.
+        call(&mut g, speaker, OP_SAY, &[form(T_AS), num(1.0), form(actor)]);
+        assert_eq!(g.speech.len(), 1);
+        let done = |g: &Game| g.events.iter().filter(|e| matches!(&e.kind, EventKind::BlockRun { block, on: Some(r), .. } if block == "SayToDone" && *r == speaker)).count();
+        let before = done(&g);
+        for _ in 0..((BENNYS_FILE * 60.0) as usize + 5) {
+            g.tick();
+        }
+        assert!(g.speech.is_empty(), "the line ends");
+        assert_eq!(done(&g), before + 1, "and the caller's SayToDone runs");
+    }
+    for args in [vec![form(T_AS)], vec![form(T_AS), num(1.0), form(SPEAKER)], vec![form(T_AS), num(1.0), form(CHRIS)]] {
+        let (_, s) = said(&args);
+        assert_eq!((s.info, s.speaks_as), (FormId(L_AS_OWN), None), "{args:?}");
+    }
+}
+
+/// #10224: a plain activator speaks as the actor Say names, as a talking one does; it has no
+/// line of its own, so with nobody named it says nothing.
+#[test]
+fn a_plain_activator_says_the_named_actors_line() {
+    let form = |id: u32| ArgValue::Value(Value::Ref(id));
+    let trigger = FormId(TRIGGER_REF);
+    let f = fixture();
+    let mut g = game(&f);
+    call(&mut g, trigger, 0x1033, &[form(T_AS)]);
+    assert!(g.speech.is_empty(), "nobody named");
+    call(&mut g, trigger, 0x1033, &[form(T_AS), ArgValue::Value(Value::Num(1.0)), form(BENNY)]);
+    no_errors(&g);
+    let s = g.speech.last().expect("Benny's line is said");
+    assert_eq!((s.info, s.speaks_as, s.speaker, s.place()), (FormId(L_AS_BENNY), Some(FormId(BENNY)), trigger, trigger));
+}
+
+/// #10224: an actor's Say ignores the argument: its own line, in its own voice, whoever is
+/// named; and one with no line of the topic says nothing for the name.
+#[test]
+fn an_actors_say_ignores_the_actor_named() {
+    let form = |id: u32| ArgValue::Value(Value::Ref(id));
+    let one = ArgValue::Value(Value::Num(1.0));
+    let npc = FormId(VICTIM_REF);
+    let f = fixture();
+    for args in [vec![form(T_AS)], vec![form(T_AS), one.clone(), form(BENNY)], vec![form(T_AS), one.clone(), form(BENNY_REF)]] {
+        let mut g = game(&f);
+        call(&mut g, npc, 0x1033, &args);
+        no_errors(&g);
+        let s = g.speech.last().cloned().expect("its own line is said");
+        assert_eq!((s.info, s.speaks_as, s.speaker), (FormId(L_AS_NPC), None, npc), "{args:?}");
+        assert_eq!(g.speech_bases(&s).0, Some(FormId(NPC)));
+    }
+    let mut g = game(&f);
+    call(&mut g, FormId(CHRIS_REF), 0x1033, &[form(T_AS), one, form(BENNY)]);
+    assert!(g.speech.is_empty(), "no line of its own");
 }

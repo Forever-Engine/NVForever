@@ -2202,9 +2202,13 @@ heading 75) with NVFExtProbe.esp loaded, as the jip-probes sets run.
      `setstage VMS15 20` from the console; walk out and back. Does the shelling stop, at
      once, on leaving, or never? And does a save and load inside the field reset it?
      Also, before Pearl: fast travel out of the field while shelled and back. Does the
-     trigger run its OnTriggerLeave for a player who travels away (ours does since #2449,
-     engine/nvf-play/src/script_trigger.rs `leave_reported`, [design]): does the barrage
-     start afresh on the return, or never stop?
+     trigger run its OnTriggerLeave for a player who travels away (ours did from #2449
+     to #10248, [design]): does the barrage start afresh on the return, or never stop?
+     **Partly answered, 2026-12-27** [observed: p129a_leave_of_a_box_in_another_cell_10248,
+     ordinary boxes, not the field]: no Leave while away; on the return a Leave if the
+     player comes back outside the box, nothing if back inside it. The engine does so
+     since #10248 (docs/spec-notes/trigger-occupancy.md §5). The field itself is open:
+     observer check 10248-player-away-from-a-trigger.
 
 ## Added 2026-11-14 (OnTrigger timing, #2455)
 
@@ -3543,26 +3547,6 @@ already talking takes over at once, same topic or another; nothing is queued or 
      and without Microfusion Breeder rounds carried: count the beams (a video at 30 fps
      does it), watch for a reload, and read the ammo count before and after.
 
-## Added 2026-11-21 (greetings of two quests at equal priority, #3199, #3061)
-
-248. **Which greeting does an actor say when two quests of the same priority both have
-     one it can say?** (P1: All or Nothing cannot be finished on House's path without the
-     answer; #3199, #3061, dialogue.md §7 item A.) The runtime takes the one stored first
-     (rule 2, an owner statement of 2026-10-10). Two cases where the shipped quest needs
-     the later one [observed: records]:
-     - On House's path, install the override chip in the Hoover Dam control room
-       (VHDControlOverrideBoxSCRIPT runs `VHDMainControlPanel1REF.StartConversation
-       Player, Greeting`). Does the panel say 0x001554D8 (his welcome at the dam;
-       VHDHouseBattle, Say Once) or House's generic Lucky 38 greeting 0x00125EBD (about
-       the Legion's coming assault; VDialogueMrHouse)? Both quests are priority 55; the generic line is stored first.
-     - In Fallout 3 (or TTW), talk to Doctor Zimmer in Rivet City before The Replicated
-       Man starts: the hire line 0x0002026A (MS08, Say Once) or MS08Fin's goodbye
-       0x000C84FF ("Our dealings are done...")? Both priority 50; the goodbye is stored first.
-     Our [hypothesis]: at equal priority a Say Once line of one quest wins over another
-     quest's plain line. If both come out as the quests need, any further pair that tells
-     "Say Once first" from "later quest first" (the second case has the earlier quest win)
-     is worth a frame.
-
 ## Added 2026-11-15 (the Camp McCarran observation window, #2462)
 
 249. **How does the observation window at Camp McCarran look from each side?** (P3;
@@ -3606,6 +3590,14 @@ already talking takes over at once, same topic or another; nothing is queued or 
      the bars (`player.drop` then nudge it in, or one placed there with `PlaceAtMe`), is it
      offered? A screenshot of each prompt answers it; `GetCrosshairRef` printed at the
      bars says which reference the crosshair holds.
+     **Evidence for activators (#8964, 2026-12-19)**: Fallout 3's Harold's Heart
+     (`MS10HaroldsHeartNoDD`, ref 0x00076EE5, `OasisCave01`) is enclosed by `Haroldroots`
+     (ref 0x000AB4EF, one body on layer 3), and MS10 ends by activating the heart, so the
+     original's crosshair reaches at least an activator through layer 3 [hypothesis, from
+     the data; the scene was played through in the original]. Ours now lets activators
+     (ACTI, TACT) through as well as Talk (simulation.md §5). To check: in TTW or Fallout 3,
+     stand against the roots and look at the heart: does the prompt show, and does
+     `GetCrosshairRef` name the heart or the roots?
 
 ## Added 2026-11-21 (GetMapMarkerVisible on a marker authored Visible, #3268)
 
@@ -3741,7 +3733,7 @@ already talking takes over at once, same topic or another; nothing is queued or 
      (press and release within 6 units) away from any marker does what X does (the same
      question box, or under the No Place Marker Popup tweak an answer at once), of the place
      under the highlight box; a click with a World Map marker under the box asks to travel;
-     a right click does nothing. On the World Map at 1280x720, click once an
+     a right click does what X does even on a marker (#10133, a player's report). On the World Map at 1280x720, click once an
      empty spot well away from any marker, once a spot about 20 px from one (inside the
      highlight box's reach), and once with the right button; repeat on the Local Map, once
      on a door icon. Screenshot each result: whether a box asks (and its words) or the
@@ -4285,8 +4277,9 @@ capture setup, so every part of a check that needs an interior is still open.
 
 290. **Where is the plate of a table eating idle?** (P3; #3610, idles.md §10 "Objects
      hung from the accumulation root".) Ours [hypothesis, #6944]: `aogenericmeal.nif`
-     hangs from `Bip01 NonAccum` as the eating clip poses it, so the plate lies flat about
-     41 units in front of the seated actor and 92 above the floor. In Primm's NCR tent (cell PrimmTentsHayes), when Lt.
+     takes the turn of `Bip01 NonAccum` as the eating clip poses it, not its height
+     (#8593), so the plate lies flat about 41 units in front of the seated actor and 56
+     above the floor. In Primm's NCR tent (cell PrimmTentsHayes), when Lt.
      Hayes (PrimmHayesREF) sits at the table and plays `SitTableChairEatB` (or
      `PrimmHayesREF.PlayIdle SitTableChairEatB` once he is seated), say whether a plate
      of food appears on the table in front of him, and roughly where it sits relative to

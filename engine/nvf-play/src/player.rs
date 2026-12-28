@@ -38,12 +38,12 @@ use crate::control::PlayerControl;
 use crate::phys::cells::Space;
 use crate::phys::PhysState;
 use crate::sim::SimState;
-use crate::{space, PlaySet, PlayState, PlayWorld, Travel};
+use crate::{PlaySet, PlayState, PlayWorld, Travel};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use fnv_phys::{CharacterInput, CharacterStep, Owner, Stroke};
+use fnv_phys::{CharacterInput, CharacterStep, Owner, RayHit, Stroke};
 use fnv_sim::FormId;
 use fnv_world::cell_of;
 use std::collections::BTreeSet;
@@ -95,47 +95,10 @@ pub struct IosMouseCapture(pub bool);
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NoClip(pub bool);
 
-/// The player's pose in game space.
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct Player {
-    /// Compass heading, radians (0 north, π/2 east).
-    pub heading: f32,
-    /// Pitch, radians (negative looks down).
-    pub pitch: f32,
-    pub eye_height: f32,
-    /// Feet position, game space (interpolated between fixed steps: where the camera
-    /// shows the player; `PhysState::player` holds the stepped position).
-    pub feet: [f32; 3],
-    /// The eye of the player's body this frame (game space), when a body is drawn
-    /// (nvforever's player body writes it in [`BodySet`]): its head, crouching and
-    /// swaying with the animation.
-    pub body_eye: Option<[f32; 3]>,
-    /// The rotation of the first-person view this frame (game space, of a node looking
-    /// along its +Y with +Z up), when the body's animation turns the view (an idle that
-    /// drives the camera node, a body lying on a bed); the heading and pitch give it
-    /// otherwise. A conversation's close-up eases all but an idle's out as it comes in,
-    /// and back as it goes (nvforever's `player_body::TalkZoom`,
-    /// docs/design/dialogue-play.md §8.8).
-    pub body_view: Option<Quat>,
-    /// Where the game last put the player (the start of a game, a door, a script's
-    /// move), until the player moves by themselves. The collision may have pushed the
-    /// character away from it since (a start marker in a bed): a scripted scene plays
-    /// where the game put the player, not where the collision left them.
-    pub placed: Option<[f32; 3]>,
-}
 
-impl Player {
-    /// Eye position, game space: the body's when one is drawn, else `eye_height` above
-    /// the feet.
-    pub fn eye(&self) -> [f32; 3] {
-        self.body_eye.unwrap_or([self.feet[0], self.feet[1], self.feet[2] + self.eye_height])
-    }
 
-    /// Unit view direction, game space.
-    pub fn look_dir(&self) -> [f32; 3] {
-        space::look_dir(self.heading, self.pitch)
-    }
-}
+// In `nvf-base` (#9334), under its old name here.
+pub use nvf_base::player::Player;
 
 /// Movement speeds, game units per second.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -623,6 +586,7 @@ impl Plugin for PlayerPlugin {
                     .after(crate::phys::PhysSystems),
             )
             .add_systems(Update, crate::control::place_camera.in_set(PlaySet::Physics).after(log_status));
+        crate::save::add_save_hook(app, PUT_THERE_HOOK);
         app.init_resource::<crate::inertia::MovementInertia>().add_systems(Update, (crate::inertia::follow_weapon.after(PlaySet::Sync).after(crate::combat::draw_marks), crate::inertia::log_switches));
         // Sprint's shared state and the bindings kept on its switch.
         app.add_plugins(crate::stance::StancePlugin);
@@ -637,7 +601,7 @@ impl Plugin for PlayerPlugin {
             switch(
                 "advanced-movement",
                 "Global Toggle",
-                "On: the movement switches below act. Off: they don't, as in the original, and each keeps its own choice. Weapon Inertia and Advanced Recoil go by their own switches alone.",
+                "On: the movement switches below act. Off: they don't, as in the original, but keep their choices. Weapon Inertia and Advanced Recoil are separate.",
                 "--no-advanced-movement",
                 |w| w.resource::<Inertia>().advanced,
                 |w, on| w.resource_mut::<Inertia>().advanced = on,
@@ -1704,7 +1668,7 @@ const STICK_LOOK_RADIANS: f32 = 0.001;
 /// from far above (a start under the terrain). Indoors with nothing below, the start moves to the nearest door arrival into
 /// the cell ([`safe`]). With the `NVF_PLAY_TEST_NEAR` aid, a standing spot next to its
 /// reference replaces the start.
-fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut near: ResMut<NearAid>, sim: Res<SimState>) {
+fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut near: ResMut<NearAid>, sim: Res<SimState>, save: Option<Res<crate::save::PendingEngine>>) {
     if phys.player.is_some() || !phys.ready_around(player.feet) {
         return;
     }
@@ -1739,12 +1703,14 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
         }
     }
     let start = player.feet;
-    let mut hit = phys.place_player(start, player.eye_height, 100_000.0);
-    if hit.is_none() {
+    // The save's own word when its engine part waits yet, else what its hook put back.
+    let meant = save.and_then(|s| s.0.extra.get(PUT_THERE_HOOK.key).and_then(PutThere::read)).or(phys.put_there);
+    let mut hit = if meant.is_some() { place_as_saved(&mut phys, start, player.eye_height) } else { phys.place_player(start, player.eye_height, 100_000.0) };
+    if hit.is_none() && meant.is_none() {
         if let Space::Interior(cell) = phys.space {
             if let Some((spot, feet)) = rescue(&mut phys, &sim, cell, start, "the start has nothing under it") {
                 (player.feet, player.heading) = (feet, spot.heading);
-                phys.placed_at = Some(feet);
+                phys.put_by_game(feet);
                 return;
             }
         } else {
@@ -1769,7 +1735,10 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
     let feet = phys.player.as_ref().expect("placed").feet;
     player.feet = feet;
     player.placed = Some(feet);
-    phys.placed_at = Some(feet);
+    phys.put_by_game(feet);
+    if meant.is_some() {
+        phys.put_there = meant;
+    }
     info!(
         "player placed: feet ({:.0}, {:.0}, {:.1}), ground {}, terrain z {}",
         feet[0],
@@ -2006,6 +1975,82 @@ pub(crate) fn fall_rule(feet: [f32; 3], terrain: Option<f32>, placed: Option<[f3
         return FallRule::BackToPlaced(placed, t);
     }
     FallRule::Ground(t)
+}
+
+/// How long a player the game put under the land may stay in the air there before they
+/// count as falling [design, #9615: the original has no such check that we know of, and a
+/// script that parks the player for a scene moves them back itself; this ends the fall when
+/// none does].
+pub(crate) const PUT_THERE_AIR: f32 = 30.0;
+
+/// The player as the game put them (`PhysState::put_there`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct PutThere {
+    /// Seconds in the air under the land since then, or since they last stood or swam.
+    air: f32,
+    /// The log has said that they are left there.
+    told: bool,
+}
+
+impl PutThere {
+    /// A save's value of [`PUT_THERE_HOOK`]: the seconds in the air so far.
+    fn read(v: &serde_json::Value) -> Option<PutThere> {
+        let air = v.as_f64().map(|a| a as f32).filter(|a| (0.0..=PUT_THERE_AIR).contains(a))?;
+        Some(PutThere { air, told: false })
+    }
+}
+
+/// A save made while the game has the player under the land says so (#9615), so the load
+/// leaves them there too instead of putting them on the land over it. A co-op guest's save
+/// is its own game's (`crate::save`), and has none of a place the host's script chose.
+pub(crate) const PUT_THERE_HOOK: crate::save::SaveHook = crate::save::SaveHook {
+    key: "player_put_there",
+    save: |w| w.get_resource::<PhysState>()?.put_there.filter(|p| p.told).map(|p| p.air.into()),
+    load: |w, v| {
+        if let (Some(put), Some(mut phys)) = (PutThere::read(v), w.get_resource_mut::<PhysState>()) {
+            phys.put_there = Some(put);
+        }
+    },
+    remap: None,
+};
+
+/// The start of a save made where the game had put the player under the land: on the floor
+/// at their feet, or in the air where they were.
+pub(crate) fn place_as_saved(phys: &mut PhysState, start: [f32; 3], eye_height: f32) -> Option<RayHit> {
+    phys.place_player(start, eye_height, 200.0)
+}
+
+/// The fall-through rule for the player this frame, `dt` seconds after the last. A player
+/// the game itself put under the land (a script's MoveTo or SetPos, a door, a co-op
+/// summons) has not fallen: they are left there, for as long as they stand or swim, and
+/// for [`PUT_THERE_AIR`] in the air (#9615: the rule took a script's holding place far
+/// under the map for a fall and pulled the player out of it on the next frame). Once they
+/// have been over the rule's depth, a fall is a fall.
+pub(crate) fn fall_check(phys: &mut PhysState, dt: f32) -> FallRule {
+    let Some((feet, held_up)) = phys.player.as_ref().map(|c| (c.feet, c.grounded || c.swimming)) else { return FallRule::Stay };
+    let terrain = phys.terrain_z(feet[0], feet[1]);
+    let rule = fall_rule(feet, terrain, phys.placed_at);
+    match rule {
+        FallRule::Stay => {
+            if terrain.is_some_and(|t| feet[2] >= t - FELL_THROUGH) {
+                phys.put_there = None;
+            }
+            return rule;
+        }
+        FallRule::BackToPlaced(..) => return rule,
+        FallRule::Ground(_) => {}
+    }
+    let Some(put) = phys.put_there.as_mut() else { return rule };
+    put.air = if held_up { 0.0 } else { put.air + dt };
+    if put.air > PUT_THERE_AIR {
+        phys.put_there = None;
+        return rule;
+    }
+    if !std::mem::replace(&mut put.told, true) {
+        let by = script_move_text(phys.script_move.as_ref());
+        info!("player put under the land at ({:.0}, {:.0}, {:.0}) by the game: left there{by}", feet[0], feet[1], feet[2]);
+    }
+    FallRule::Stay
 }
 
 /// What the fall-through warning says of the last move of the player by a script, so a fall
@@ -2278,7 +2323,7 @@ fn step(
         clear_npc_script_vel(&mut phys.npcs);
         return;
     }
-    match fall_rule(feet, phys.terrain_z(feet[0], feet[1]), phys.placed_at) {
+    match fall_check(&mut phys, time.delta_secs()) {
         FallRule::Stay => {}
         FallRule::Ground(t) => {
             warn!("player fell through at ({:.0}, {:.0}, {:.0}), terrain z {t:.0}: back on the ground{}", feet[0], feet[1], feet[2], script_move_text(phys.script_move.as_ref()));
@@ -3799,11 +3844,47 @@ mod tests {
             assert!((turn.1 / (sight * 0.5).tan() - hip_vel_y).abs() < 1e-5);
         }
 
+        // One mouse count at the default sensitivity, on a picture 1,000 pixels high: through a
+        // scope it moves the picture several pixels, the smallest step there is, with the match
+        // on no further than unzoomed (#8269; docs/spec-notes/weapon-scopes.md §5a).
+        let sight = vertical_fov(20.0);
+        let pixels = |turn: f32, fov: f32| turn / 80.0 * 500.0 / (fov * 0.5).tan();
+        let scope = crate::aim_zoom::AimZoom::down_the_sights(base, sight);
+        let unzoomed = pixels(hip.0, base);
+        assert!(unzoomed < 2.0, "{unzoomed}");
+        assert!(pixels(turned(false, 1.0, scope).0, sight) > 4.0 * unzoomed);
+        assert!((pixels(turned(true, 1.0, scope).0, sight) - unzoomed).abs() < 1e-3);
+
         // Turning Pixel Velocity Match off reverts to manual Aim Sensitivity (2.5x).
         let sight = vertical_fov(20.0);
         let manual = turned(false, 2.5, crate::aim_zoom::AimZoom::down_the_sights(base, sight));
         assert!((manual.0 - hip.0 * 2.5).abs() < 1e-6);
         assert!((manual.1 - hip.1 * 2.5).abs() < 1e-6);
+    }
+
+    /// Through a scope the view turns by the same angle for every mouse count, whatever the
+    /// frame's length and however many counts it got, all of them in that frame: the look adds
+    /// no uneven steps to the frame pacing's own (#8269).
+    #[test]
+    fn a_scoped_look_follows_the_mouse_evenly_at_uneven_frame_times() {
+        let zoom = crate::aim_zoom::AimZoom::down_the_sights(crate::free_cam::vertical_fov(75.0), crate::free_cam::vertical_fov(20.0));
+        for matched in [false, true] {
+            let mut app = gyro_look_app();
+            app.world_mut().remove_resource::<GyroLook>();
+            app.world_mut().resource_mut::<Bindings>().aim_pixel_velocity = [matched, false];
+            app.insert_resource(zoom);
+            let per_count = crate::bindings::MOUSE_SENSITIVITY * if matched { zoom.pixel_velocity_scale() } else { 1.0 };
+            // A mouse moved at a steady 1,000 counts a second, frames of one to three refreshes.
+            for ms in [17_u64, 33, 17, 50, 33, 17, 0, 50] {
+                let counts = ms as f32;
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(ms));
+                app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(counts, 0.0);
+                let before = app.world().resource::<Player>().heading;
+                app.update();
+                let turned = app.world().resource::<Player>().heading - before;
+                assert!((turned - counts * per_count).abs() < 1e-6, "match {matched}, {ms} ms: {turned}");
+            }
+        }
     }
 
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {

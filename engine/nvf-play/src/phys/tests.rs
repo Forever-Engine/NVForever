@@ -1312,6 +1312,26 @@ fn a_body_drawn_larger_than_its_character_needs_room_of_its_own() {
     assert!(p.drawn_body_fits(8, at), "no character: not told");
 }
 
+/// The ground a body gets up on is the terrain it lies on, not a character that stands
+/// there (its own, left where it fell, among them); its feet stand the contact shell above.
+#[test]
+fn the_ground_to_get_up_on_leaves_characters_out() {
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let mut p = PhysState { fake: Some(fake_cell), loader: loader::Loader::manual(), ..Default::default() };
+    let start = centre(0, 0);
+    p.stream(&ctx, start, CELLS_PER_FRAME);
+    let at = [start[0] + 200.0, start[1] + 200.0];
+    let ground = p.terrain_z(at[0], at[1]).expect("terrain");
+    let lying = [at[0], at[1], ground + 17.0];
+    let bare = p.standing_ground(lying, 100.0).expect("the terrain");
+    assert!((bare.bare - ground).abs() < 0.5 && (bare.drawn - bare.bare).abs() < 0.01, "{bare:?} on {ground}");
+    assert!((bare.feet - bare.bare - fnv_phys::TERRAIN_SHELL).abs() < 0.01, "{bare:?}");
+    assert!(p.add_npc(7, [at[0], at[1], ground + 1.0]));
+    let with_character = p.standing_ground(lying, 100.0).expect("the terrain under the character");
+    assert!((with_character.bare - bare.bare).abs() < 0.01, "{with_character:?} against {bare:?}");
+}
+
 /// #5397: adding an actor read the drawn ground under it with a ray after the character had
 /// joined the world, and that ray rebuilt the whole broad and narrow phase for a ground it
 /// leaves characters out of. The ray now comes first, and the body sits where it did.
@@ -1822,6 +1842,104 @@ fn a_character_at_the_origin_waits_for_the_placement() {
     let start = centre(0, 0);
     p.placed_at = Some(start);
     assert_eq!(fall_rule(feet, p.terrain_z(feet[0], feet[1]), p.placed_at), FallRule::BackToPlaced(start, t));
+}
+
+/// #9615: a player the game puts far under the land is left there, pulled up only after
+/// [`PUT_THERE_AIR`] with nothing to stand on; a player who fell there is pulled up at once.
+#[test]
+fn a_place_under_the_land_the_game_chose_is_no_fall() {
+    use crate::player::{fall_check, FallRule, PUT_THERE_AIR};
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let mut p = state(false);
+    p.load(&ctx, PhysCell::Exterior(0, 0));
+    let [x, y, _] = centre(0, 0);
+    let t = p.terrain_z(x, y).expect("terrain");
+    let deep = [x, y, t - 30_000.0];
+    let put = |p: &mut PhysState, at: [f32; 3]| {
+        p.arrive_player(at);
+        p.player.as_ref().expect("a character").feet
+    };
+
+    // Fallen there: the last placement was on the land, and they have stood on it since.
+    let at = put(&mut p, [x, y, t + 1.0]);
+    p.put_by_game(at);
+    assert_eq!(fall_check(&mut p, 0.1), FallRule::Stay);
+    put(&mut p, deep);
+    assert_eq!(fall_check(&mut p, 0.1), FallRule::Ground(t), "a real fall");
+
+    // Put there, with nothing under them: left until the time is up, then a fall.
+    let at = put(&mut p, deep);
+    p.put_by_game(at);
+    let mut left = 0.0;
+    while fall_check(&mut p, 0.5) == FallRule::Stay {
+        left += 0.5;
+        assert!(left <= PUT_THERE_AIR, "a fall does not go on for ever");
+    }
+    assert_eq!(left, PUT_THERE_AIR);
+    assert_eq!(fall_check(&mut p, 0.5), FallRule::Ground(t), "and stays one");
+
+    // Moved again by the script meanwhile: the time starts again.
+    p.put_by_game(at);
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+    p.put_by_game(at);
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+
+    // On a floor there (a room under the map): left for good; off its edge, a fall.
+    p.player.as_mut().unwrap().grounded = true;
+    for _ in 0..10 {
+        assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+    }
+    p.player.as_mut().unwrap().grounded = false;
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+    assert_eq!(fall_check(&mut p, 0.1), FallRule::Ground(t));
+}
+
+/// #9615: a save made while a script has the player under the land leaves them there when
+/// it is loaded, with the seconds in the air they had; one made on the land says nothing.
+#[test]
+fn a_save_made_under_the_land_loads_there() {
+    use crate::player::{fall_check, place_as_saved, FallRule, PUT_THERE_AIR, PUT_THERE_HOOK};
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let world_with = |feet: [f32; 3]| {
+        let mut p = state(false);
+        p.load(&ctx, PhysCell::Exterior(0, 0));
+        p.arrive_player(feet);
+        let at = p.player.as_ref().unwrap().feet;
+        p.put_by_game(at);
+        fall_check(&mut p, 20.0);
+        let mut w = bevy::prelude::World::new();
+        w.insert_resource(p);
+        w
+    };
+    let [x, y, _] = centre(0, 0);
+    assert_eq!((PUT_THERE_HOOK.save)(&world_with([x, y, 5000.0])), None, "over the land");
+    let deep = [x, y, -30_000.0];
+    let saved = (PUT_THERE_HOOK.save)(&world_with(deep)).expect("under it");
+
+    // The new run: its physics is fresh, and the save's part comes back.
+    let mut w = bevy::prelude::World::new();
+    let mut p = state(false);
+    p.load(&ctx, PhysCell::Exterior(0, 0));
+    w.insert_resource(p);
+    (PUT_THERE_HOOK.load)(&mut w, &saved);
+    let mut p = w.resource_mut::<PhysState>();
+    let kept = p.put_there;
+    assert!(place_as_saved(&mut p, deep, 120.0).is_none());
+    assert_eq!(p.player.as_ref().unwrap().feet, deep, "not on the land over it");
+    p.put_by_game(deep);
+    p.put_there = kept;
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR - 20.0), FallRule::Stay);
+    assert!(matches!(fall_check(&mut p, 0.5), FallRule::Ground(_)), "the time goes on from the save's");
+
+    // A value no save of ours has is left alone.
+    let mut w = bevy::prelude::World::new();
+    w.insert_resource(state(false));
+    for bad in [serde_json::json!("x"), serde_json::json!(-1.0), serde_json::json!(1e9)] {
+        (PUT_THERE_HOOK.load)(&mut w, &bad);
+        assert!(w.resource::<PhysState>().put_there.is_none());
+    }
 }
 
 /// The panic of #6655, as it happened: an index past the end of a node array of 32767

@@ -784,6 +784,43 @@ fn karma_stops_at_the_original_limits() {
     assert_eq!(g.change_karma(-5.0, "a theft"), 995.0);
 }
 
+/// #10123: a change at the limit does nothing and is noted all the same, with what it would
+/// have been: the original shows its corner message (a kill at 1000).
+#[test]
+fn a_change_at_the_karma_limit_is_still_noted() {
+    let f = fixture();
+    let mut g = game(&f);
+    for (to, by) in [(1000.0, 60.0), (-2000.0, -7.0)] {
+        g.change_karma(to, "a test");
+        g.crimes.take_notes();
+        let held = karma(&mut g);
+        assert_eq!(g.change_karma(by, "a kill"), held);
+        assert!(matches!(g.crimes.take_notes().as_slice(), [Note::Karma { change, asked, now, .. }] if *change == 0.0 && *asked == by && *now == held));
+    }
+}
+
+/// #10123: a script's or the console's SetActorValue, ForceActorValue, ModActorValue,
+/// DamageActorValue and RestoreActorValue do nothing to the player's karma, and still work
+/// on another actor's and on the player's other values.
+#[test]
+fn scripts_do_not_write_the_players_karma() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.change_karma(400.0, "a test");
+    g.crimes.take_notes();
+    const AGGRESSION: u16 = 0;
+    for (function, v) in [(0x100F, 90.0), (0x110E, 80.0), (0x1010, 7.0), (0x1181, 6.0), (0x1182, 5.0)] {
+        call(&mut g, function, Some(0x14), &[ArgValue::Enum(KARMA), ArgValue::Value(Value::Num(v))]);
+        assert_eq!(karma(&mut g), 400.0, "{function:04X}");
+    }
+    assert!(g.crimes.take_notes().is_empty());
+    call(&mut g, 0x100F, Some(0x14), &[ArgValue::Enum(AGGRESSION), ArgValue::Value(Value::Num(3.0))]);
+    assert_eq!(call(&mut g, GET_AV, Some(0x14), &[ArgValue::Enum(AGGRESSION)]), 3.0);
+    g.player_entered(Some(FormId(LAB)));
+    call(&mut g, 0x100F, Some(LAB_TROOPER_REF), &[ArgValue::Enum(KARMA), ArgValue::Value(Value::Num(90.0))]);
+    assert_eq!(call(&mut g, GET_AV, Some(LAB_TROOPER_REF), &[ArgValue::Enum(KARMA)]), 90.0);
+}
+
 /// #9148: the load order's iKarmaMin and iKarmaMax win over the defaults, and a script's
 /// change of them over both.
 #[test]
@@ -1282,6 +1319,9 @@ fn an_assault_alarm_without_a_faction_turns_the_caller() {
 fn an_assault_alarm_after_the_factions_members_were_killed_turns_nobody() {
     let f = fixture();
     let mut g = game(&f);
+    let count = eval_num(&mut g, "GetNumRefs 200 0");
+    assert!(count > 0.0);
+    assert_eq!(eval_num(&mut g, "Ar_Size (GetRefs 200 0)"), count);
     let script = "Begin Function { }\nref rActor\nint iKilled\nlet rActor := GetFirstRef 200 0\nwhile rActor\n  if rActor.GetInFaction Gang\n    rActor.Kill\n    let iKilled += 1\n  endif\n  let rActor := GetNextRef\nloop\nSetFunctionValue iKilled\nEnd\n";
     let killed = g.run_query(script, Default::default());
     assert_eq!(killed, Ok(fnv_script::vm::XVal::Num(1.0)), "{:?}", g.events);
@@ -1447,6 +1487,8 @@ fn live_ownership_edits_flow_to_get_owner_is_owned_and_get_owner_of_cell() {
     // Baseline authored ownership.
     assert_eq!(eval_ref(&mut g, "GangTrinketRef.GetOwner"), GANG);
     assert_eq!(eval_ref(&mut g, "TrinketRef.GetOwner"), 0);
+    assert_eq!(eval_num(&mut g, "TrinketRef.IsCrimeOrEnemy"), 1.0);
+    assert_eq!(eval_ref(&mut g, "TrinketRef.GetParentCellOwner"), SHOPKEEPER);
     assert_eq!(eval_ref(&mut g, "GetOwnerOfCell Shop"), SHOPKEEPER);
     assert_eq!(eval_num(&mut g, "TrinketRef.IsOwned ShopkeeperRef"), 1.0);
     assert_eq!(eval_num(&mut g, "ShopkeeperRef.HasOwnership TrinketRef"), 1.0);
@@ -1476,6 +1518,7 @@ fn live_ownership_edits_flow_to_get_owner_is_owned_and_get_owner_of_cell() {
 
     // SetCellOwnership flows to GetOwnerOfCell and inherited reference ownership.
     run_stmt(&mut g, "SetCellOwnership Shop Town");
+    assert_eq!(eval_ref(&mut g, "TrinketRef.GetParentCellOwner"), TOWN);
     assert_eq!(eval_ref(&mut g, "GetOwnerOfCell Shop"), TOWN);
     assert_eq!(eval_num(&mut g, "GangTrinketRef.IsOwned TownsmanRef"), 1.0);
     assert_eq!(eval_num(&mut g, "TownsmanRef.HasOwnership GangTrinketRef"), 1.0);
