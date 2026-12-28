@@ -1055,6 +1055,26 @@ fn fragment(
     return nif_fragment(in, is_front);
 }
 
+// The colour of a shape at a fragment on its edge, for a texture that is black where it is
+// clear (nif_material.rs `NifSurface::clear_black`, #10198). The filtered texel there is part
+// black, and all black at most of what a soft edge adds past the cutoff: it drew a dark ring
+// round every cut-out. The colour is `colour`'s divided by the texel's alpha; where the texel
+// holds little or none of the shape, that of the shape's texels around it, from coarser and
+// coarser mip levels, each blurred over more of them. Those weigh so little that a texel
+// above the cutoff keeps its own sharp colour.
+// `colour`: the base colour, `factor` x texel (material colour x vertex colour); its alpha
+// the texel's. `width`: how far `uv` moves in a pixel.
+@if((SOFT_EDGES || PREPASS_COVERAGE) && VERTEX_UVS_A)
+fn edge_own_colour(instance_index: u32, colour: vec4<f32>, factor: vec3<f32>, uv: vec2<f32>, width: vec2<f32>) -> vec3<f32> {
+    let texels = width * vec2<f32>(base_color_size(instance_index));
+    let level = max(log2(max(max(texels.x, texels.y), 0.0001)), 0.0);
+    var around = 0.05 * base_color_texel_level(instance_index, uv, level + 1.0);
+    around += 0.01 * base_color_texel_level(instance_index, uv, level + 2.0);
+    around += 0.002 * base_color_texel_level(instance_index, uv, level + 4.0);
+    let sum = colour + vec4(factor * around.rgb, around.a);
+    return sum.rgb / max(sum.a, 0.00001);
+}
+
 fn nif_fragment(
     in: VertexOutput,
     is_front: bool,
@@ -1514,6 +1534,8 @@ fn nif_fragment(
     // the view-angle falloff out): the PREPASS_COVERAGE drop below must agree with the
     // samples the prepass wrote.
     @if(PREPASS_COVERAGE) let prepass_alpha = pbr_input.material.base_color.a;
+    // The texel's own alpha, for `edge_own_colour` (its shapes have no vertex alpha).
+    @if((SOFT_EDGES || PREPASS_COVERAGE) && VERTEX_UVS_A) let edge_texel_alpha = pbr_input.material.base_color.a / max(standard_material(in.instance_index).base_color.a, 0.001);
     // A blended particle system that tests alpha as well: its whole alpha counts twice
     // (NifSurface::emissive_rule.y below 0; particles.md §2, #10052).
     @if(!PREPASS_PIPELINE) if surface.emissive_rule.y < 0.0 {
@@ -1528,6 +1550,13 @@ fn nif_fragment(
     {
         discard;
     }
+    // For `edge_own_colour`: where the base colour was read, how far that moves in a pixel,
+    // and what the texel is multiplied by (material colour x vertex colour). Taken here, in
+    // front of the branches, for the derivatives.
+    @if((SOFT_EDGES || PREPASS_COVERAGE) && VERTEX_UVS_A) let edge_uv = (standard_material(in.instance_index).uv_transform * vec3(vin.uv, 1.0)).xy;
+    @if((SOFT_EDGES || PREPASS_COVERAGE) && VERTEX_UVS_A) let edge_width = fwidth(edge_uv);
+    @if((SOFT_EDGES || PREPASS_COVERAGE) && VERTEX_UVS_A) var edge_factor = standard_material(in.instance_index).base_color.rgb;
+    @if((SOFT_EDGES || PREPASS_COVERAGE) && VERTEX_UVS_A && VERTEX_COLORS) edge_factor *= vin.color.rgb;
     // Alpha-tested shape in a multisampled view (nif_material.rs `soft_edges`): the share
     // of the pixel's samples the shape covers, 1 at the cutoff and above, falling to 0
     // within a pixel outside it.
@@ -1535,6 +1564,10 @@ fn nif_fragment(
     @if(SOFT_EDGES) let edge = saturate((edge_alpha - pbr_input.material.alpha_cutoff) / max(fwidth(edge_alpha), 0.0001) + 1.0);
     @if(SOFT_EDGES) if edge <= 0.0 {
         discard;
+    }
+    // Black clear texels (`NifSurface::clear_black`, soft.w): see `edge_own_colour`.
+    @if(SOFT_EDGES && VERTEX_UVS_A) if surface.soft.w > 0.0 && edge_texel_alpha < 1.0 {
+        pbr_input.material.base_color = vec4(edge_own_colour(in.instance_index, vec4(pbr_input.material.base_color.rgb, edge_texel_alpha), edge_factor, edge_uv, edge_width), 1.0);
     }
     @if(SOFT_EDGES) pbr_input.material.base_color.a = 1.0;
     // PREPASS_COVERAGE (nif_material.rs `soft_edges`): the depth prepass has written the
@@ -1546,6 +1579,9 @@ fn nif_fragment(
     // tested is the one before the falloff, as in the prepass.
     @if(PREPASS_COVERAGE) if sample_mask(edge_share(prepass_alpha, pbr_input.material.alpha_cutoff), in.position.xy) == 0u {
         discard;
+    }
+    @if(PREPASS_COVERAGE && VERTEX_UVS_A) if surface.soft.w > 0.0 && edge_texel_alpha < 1.0 {
+        pbr_input.material.base_color = vec4(edge_own_colour(in.instance_index, vec4(pbr_input.material.base_color.rgb, edge_texel_alpha), edge_factor, edge_uv, edge_width), 1.0);
     }
     @if(PREPASS_COVERAGE) pbr_input.material.base_color.a = 1.0;
     @if(!SOFT_EDGES && !PREPASS_COVERAGE) pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
