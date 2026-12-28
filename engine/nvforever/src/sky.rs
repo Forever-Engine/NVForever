@@ -1780,7 +1780,7 @@ impl SkyState {
     /// Several gating globals as one frame of the simulation has them; the lists are
     /// looked at once after all of them. Desert Natural Weathers zeroes some fifty
     /// globals and sets its own back in one handler, and one roll per global showed
-    /// forty weathers in a frame [observed: Nuclear Sunset, 2026-12-03].
+    /// forty weathers in a frame [hypothesis].
     pub fn set_live_globals(&mut self, values: impl IntoIterator<Item = (u32, f32)>) {
         let mut changed = false;
         for (id, v) in values {
