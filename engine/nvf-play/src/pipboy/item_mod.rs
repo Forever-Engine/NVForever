@@ -746,7 +746,7 @@ mod tests {
         let cmp = |selected: usize| compare(&Session { offer: offer.clone(), first: 0, selected }, &pistol());
         let weapon = cmp(0);
         assert_eq!((weapon.now.map(|f| f.1), weapon.after, weapon.gain, weapon.condition), (Some("22".to_string()), None, None, 1.0));
-        let mags = cmp(at("Mags"));
+        let mags = cmp(at("Magazine"));
         assert_eq!((mags.now.map(|f| f.1), mags.after.flatten().map(|f| f.1), mags.gain.as_deref()), (Some("12".into()), Some("16".into()), Some("+4")));
         let sight = cmp(at("Sight"));
         assert_eq!((sight.now.map(|f| f.1), sight.after.flatten().map(|f| f.1), sight.gain.as_deref()), (Some("0.80".into()), Some("0.40".into()), Some("-0.40")));

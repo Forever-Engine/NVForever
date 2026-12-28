@@ -272,7 +272,7 @@ fn carried_non_alch_dobj_radaway_shows_zero_and_refuses_without_consuming() {
     let snap = app.world().resource::<Prepared>().snap.as_ref().unwrap();
     assert_eq!(snap.hints.counts[model::RADAWAY], 0);
     assert!(!snap.hints.lit[model::RADAWAY]);
-    assert_eq!(snap.hints.texts[model::RADAWAY], "Raygone");
+    assert_eq!(snap.hints.texts[model::RADAWAY], "RadAway");
 
     press_key(&mut app, KeyCode::KeyA);
     assert!(app.world_mut().resource_mut::<Messages<crate::ItemUsed>>().drain().next().is_none());
@@ -288,7 +288,7 @@ fn missing_or_unmapped_dobj_radaway_shows_zero_and_does_not_fall_back_to_vanilla
         let snap = app.world().resource::<Prepared>().snap.as_ref().unwrap();
         assert_eq!(snap.hints.counts[model::RADAWAY], 0, "bad DOBJ {bad_id:?}");
         assert!(!snap.hints.lit[model::RADAWAY], "bad DOBJ {bad_id:?}");
-        assert_eq!(snap.hints.texts[model::RADAWAY], "Raygone", "bad DOBJ {bad_id:?}");
+        assert_eq!(snap.hints.texts[model::RADAWAY], "RadAway", "bad DOBJ {bad_id:?}");
 
         press_key(&mut app, KeyCode::KeyA);
         assert!(app.world_mut().resource_mut::<Messages<crate::ItemUsed>>().drain().next().is_none(), "bad DOBJ {bad_id:?}");
