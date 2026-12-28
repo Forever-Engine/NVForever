@@ -2041,11 +2041,12 @@ menu layouts.
 
 - [documented] The GECK wiki [UI index](https://geckwiki.com/index.php/Category:User_Interface)
   lists `pagecount`, `dragoffsetx` and `dragoffsety`. An XML read alone does not
-  establish a producer. [observed: FNV, Fallout - Misc.bsa, XML structure only,
-  installed TTW profile, archive revision unknown] Book navigation compares against
-  a paginated body text tile's count. Both scrollbar axes subtract an offset from
-  a drag coordinate. The button prefab reads parent `mousedown` into a separate
-  custom `_mousedown`. This is not evidence that the two names are aliases.
+  establish a producer. [observed: Python BSA archive reader, FNV,
+  `Fallout - Misc.bsa`, XML structure only, installed TTW profile, archive
+  revision unknown] Book navigation compares against a paginated body text tile's
+  count. Both scrollbar axes subtract an offset from a drag coordinate. The button
+  prefab reads parent `mousedown` into a separate custom `_mousedown`. This is not
+  evidence that the two names are aliases.
 - [design] The viewer already paginates the loaded body. Its script-phase sync
   lacked that result. Publish the measured number of individual pages on text
   with `pagenum` copying the root body directly into `string`, regardless of
