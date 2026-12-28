@@ -2,7 +2,7 @@
 name = "benchmark-tops-casino"
 source = "[design, #5421] docs/design/benchmark-mode.md: the stock heavy interior, the Tops casino floor"
 areas = ["benchmark", "rendering"]
-paths = ["engine/nvforever/src/benchmark/**"]
+paths = ["engine/nvf-diagnostics/src/benchmark/**"]
 args = ["--benchmark", "tops-casino", "--size", "960x540"]
 run_seconds = 40
 ends = "benchmark complete:"

@@ -1,8 +1,8 @@
 [[scenario]]
 name = "reports-off-in-smoke-runs"
-source = "#2055, docs/design/player-reports.md section 2.1: never asked and nothing sent in a scripted run (engine/nvforever/src/reports/)"
+source = "#2055, docs/design/player-reports.md section 2.1: never asked and nothing sent in a scripted run (engine/nvf-diagnostics/src/reports/)"
 areas = ["reports"]
-paths = ["engine/nvforever/src/reports/mod.rs", "crates/fnv-install/src/reports.rs"]
+paths = ["engine/nvf-diagnostics/src/reports/mod.rs", "crates/fnv-install/src/reports.rs"]
 env = { NVFOREVER_HOME = "reports-off-home" }
 args = ["--cell", "Goodsprings"]
 run_seconds = 12

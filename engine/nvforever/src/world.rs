@@ -23,6 +23,7 @@ use nvf_play::pause::left_out_notice::{LeftOut, Why};
 use nvf_play::{RefVisual, RenderCell};
 use nvf_play::seamless::{PlaceSwap, StageEvent, StagedRender};
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
 use std::f32::consts::FRAC_PI_2;
 use std::path::{Path, PathBuf};
 
@@ -474,15 +475,7 @@ pub struct StreamStats {
     pub frames: u64,
 }
 
-/// Game space → Bevy space.
-pub fn game_to_bevy() -> Transform {
-    Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-}
-
-/// Bevy-space position → game-space position.
-pub fn bevy_to_game(p: Vec3) -> Vec3 {
-    Vec3::new(p.x, -p.z, p.y)
-}
+pub use nvf_diagnostics::world::{bevy_to_game, game_to_bevy};
 
 /// `World`, with a parent above it (issue #1387). Bevy assigns the `GlobalTransform` of a root
 /// whose tree is dirty, which marks it changed even with the same value, and then has to

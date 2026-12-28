@@ -172,7 +172,7 @@ this branch. Test fixtures use synthetic inputs, not game data.
 | `engine/nvforever/src/fly.rs:33, 34` | `ActionButtons` / `ActionPads` (filtered). |
 | `engine/nvforever/src/main.rs:2070` | `ActionButtons` / `ActionPads` (filtered). |
 | `engine/nvforever/src/pipboy_arm.rs:645` | `ActionButtons` / `ActionPads` (filtered). |
-| `engine/nvforever/src/reports/form.rs:481` | `ActionButtons` / `ActionPads` (filtered). |
+| `engine/nvf-diagnostics/src/reports/form.rs:481` | `ActionButtons` / `ActionPads` (filtered). |
 | `engine/nvforever/src/sky.rs:1766` | `ActionButtons` / `ActionPads` (filtered). |
 | `engine/nvforever/src/terminal_view.rs:244` | `ActionButtons` / `ActionPads` (filtered). |
 
@@ -201,7 +201,7 @@ and the setter's press cancellation rather than reading hardware independently.
 | `engine/nvf-play/src/wait.rs:458` | Mouse state producer for UI tests, not an action reader. |
 | `engine/nvf-play/src/pause.rs:2448` | Raw keyboard messages use `SwitchingInput::allows`; held modifiers use `ActionButtons`. |
 | `engine/nvf-play/src/pipboy.rs:1009` | Raw mouse/window events use `SwitchingInput::allows_mouse`; releases pass. |
-| `engine/nvforever/src/reports/form.rs:481` | Raw keyboard messages use public `SwitchingInput::allows`; held modifiers use `ActionButtons`. |
+| `engine/nvf-diagnostics/src/reports/form.rs:481` | Raw keyboard messages use public `SwitchingInput::allows`; held modifiers use `ActionButtons`. |
 | `engine/nvf-play/src/rumble.rs:120` | Connected-entity query only sends rumble output; no input action. |
 | `engine/nvf-play/src/pause.rs:2628` | Raw stick history is used only while rebinding (`Listening`), when automatic switching is disabled; other buttons/pads use filtered parameters. |
 | `engine/nvf-play/src/pad.rs:1165` | Pure helper receives a filtered keyboard view and filtered raw messages from its action callers. |

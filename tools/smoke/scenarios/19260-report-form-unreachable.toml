@@ -1,8 +1,8 @@
 [[scenario]]
 name = "report-form-unreachable"
-source = "#2151, docs/design/player-reports.md section 3.3: Report a bug at the pause menu's bottom left opens the form for a player who has not opted in; it takes the screenshot, writes a save for the report and, with no server answering, says so and keeps the form (engine/nvforever/src/reports/form.rs)"
+source = "#2151, docs/design/player-reports.md section 3.3: Report a bug at the pause menu's bottom left opens the form for a player who has not opted in; it takes the screenshot, writes a save for the report and, with no server answering, says so and keeps the form (engine/nvf-diagnostics/src/reports/form.rs)"
 areas = ["reports", "pause"]
-paths = ["engine/nvforever/src/reports/form.rs", "engine/nvforever/src/reports/upload.rs", "engine/nvf-play/src/pause.rs"]
+paths = ["engine/nvf-diagnostics/src/reports/form.rs", "engine/nvf-diagnostics/src/reports/upload.rs", "engine/nvf-play/src/pause.rs"]
 # Port 9 on this machine refuses connections: never the project's server. No NVF_REPORTS:
 # the form needs no opt-in. The pause comes after the start's DLC message boxes, which
 # hold saves.

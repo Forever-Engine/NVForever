@@ -6,17 +6,12 @@
 //! has never run starts out at exactly that age (`FunctionSystem::initialize`), so the first
 //! check already warns for each one, although no change is that old yet. Split screen's
 //! systems and other switched-off parts never run, which made it hundreds of lines after
-//! 15 to 90 minutes of play [observed: 0.10.x logs]. [`LOG_DIRECTIVE`] turns those lines
+//! 15 to 90 minutes of play [observed: 0.10.x logs]. [`nvf_diagnostics::seams::LOG_DIRECTIVE`] turns those lines
 //! off, and [`report`] gives the rate of the ticks, which would show a real rise.
 
 use bevy::diagnostic::FrameCount;
 use bevy::ecs::change_detection::CheckChangeTicks;
 use bevy::prelude::*;
-
-/// The log directive for Bevy's warning per idle system, the only line of that module
-/// [documented: bevy_ecs 0.20.1 `system/system.rs`]. It stands before the `[Log]` levels, so
-/// `bevy_ecs::system::system=warn` there brings the lines back.
-pub const LOG_DIRECTIVE: &str = "bevy_ecs::system::system=error";
 
 pub struct ChangeTicksPlugin;
 

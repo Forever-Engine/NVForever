@@ -1934,7 +1934,7 @@ without it. Upstream they require it, so taking it out of the render world stops
 (a missing resource fails the systems' parameter check). Every pass already records only
 while the recorder is there (`RenderContext::diagnostic_recorder` is optional; the camera
 driver checks `contains_resource`), so without it no timestamp is written, resolved or read
-back. `nvforever/src/perf_overlay/split.rs` takes it out while the performance overlay's
+back. `nvf-diagnostics/src/perf_overlay/split.rs` takes it out while the performance overlay's
 frame split, the only reader that added the render diagnostics, is not shown. With the
 recorder there (every run that does not take it out) the systems do what upstream does.
 
@@ -1947,7 +1947,7 @@ without a recorder. Remove this change when Bevy releases owned names on span co
 `sync_diagnostics` keeps the last pair (the import time its measurements carry in the store,
 the frame's recording time) in a new main-world resource, `RenderDiagnosticsRecorded`. The
 store's measurements keep upstream's import time (frame telemetry exports it as such,
-docs/design/frame-telemetry.md). `nvforever/src/perf_overlay/split.rs` uses the pairs to
+docs/design/frame-telemetry.md). `nvf-diagnostics/src/perf_overlay/split.rs` uses the pairs to
 read only the measurements of frames recorded in its window and since its row began to show.
 
 Another change (a measuring aid, docs/design/frame-rate-audit.md §9), in

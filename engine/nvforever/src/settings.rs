@@ -830,10 +830,7 @@ fn register_phys_step_off_chain(app: &mut App) {
 /// The Frame rate counter switch's note.
 pub(crate) const FPS_COUNTER_NOTE: &str = "On: a panel of performance readings at the top right; the Counter rows below choose what it shows. Not in the original.";
 
-/// The Frame rate counter switch's command-line switch (`--fps`): it decides with the INI
-/// whether the frame split takes GPU timestamps from the start
-/// (`perf_overlay::split::timestamps_wanted`), as `nvf_play::settings::apply_stored` reads it.
-pub(crate) const FPS_COUNTER_SWITCHES: &str = "--fps";
+pub use nvf_diagnostics::settings::*;
 
 /// The upscaling row's note (#2242), NVForever's own words [design].
 /// The version row's note (#5092).
@@ -842,9 +839,6 @@ pub(crate) const FPS_UPSCALING_NOTE: &str = "The upscaler drawing now: its name 
 
 /// The frame split row's note.
 pub(crate) const FPS_SPLIT_NOTE: &str = "What a frame took on the main thread, the render thread (its wait for the window in brackets) and the GPU. The GPU part needs this row on at the start.";
-
-/// The frame split row's command-line switches: none, so the INI's state always applies.
-pub(crate) const FPS_SPLIT_SWITCHES: &str = "";
 
 /// The Tree distance row's note [design: our own words, #3016].
 const TREE_DISTANCE_NOTE: &str = "How far from you trees beyond the loaded cells are drawn as flat pictures, at most as far as distant objects are drawn. Farther runs slower.";
@@ -1139,117 +1133,6 @@ pub(crate) fn read_ini_in_benchmark() {
     BENCHMARK_READS_INI.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The rows of the settings page's Graphics and Display tabs a benchmark run with
-/// `--benchmark-settings stored` does not read, and why (docs/design/benchmark-mode.md,
-/// "Stored settings"). Every other row of those two tabs it registers and reads.
-pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
-    ("quality", "it reads the rows it covers and sets none at the start; its Steam Deck first start writes the INI"),
-    (crate::quality_governor::KEY, "a benchmark measures fixed settings, which the governor would lower while it measures"),
-    (crate::texture_streaming::KEY, "a benchmark measures fixed settings, and streaming changes the textures loaded while it measures"),
-    ("monitor", "the window is the benchmark's own (--size)"),
-    (nvf_play::settings_layout::gpu::KEY, "not a row there: the start reads the saved GPU itself (gpu_choice.rs), as a play run does"),
-    ("resolution", "the window is the benchmark's own (--size)"),
-    ("borderless", "the window is the benchmark's own (--size)"),
-    ("split-layout", "the window is the benchmark's own (--size)"),
-    ("field-of-view", "a benchmark keeps the command line's (--fov)"),
-    ("viewmodel-field-of-view", "a benchmark draws no weapon in the hands"),
-    ("hdr-output", "the window's output is the benchmark's own"),
-    ("display-sync", "every benchmark presents its frames uncapped"),
-    ("frame-cap", "every benchmark presents its frames uncapped"),
-    ("physics-rate", "the play mode's physics, which a benchmark does not run"),
-    (FRAME_GENERATION_KEY, "every benchmark draws without generated frames"),
-    (FRAMES_KEY, "every benchmark draws without generated frames"),
-    ("language", "the game's interface, which a benchmark does not draw"),
-    ("menu-font", "the game's interface, which a benchmark does not draw"),
-    ("box-background", "the game's interface, which a benchmark does not draw"),
-    ("dialogue-subtitles", "the game's interface, which a benchmark does not draw"),
-    ("general-subtitles", "the game's interface, which a benchmark does not draw"),
-    ("dialogue-goodbye-hint", "the game's interface, which a benchmark does not draw"),
-    ("UsePipBoy", "the game's interface, which a benchmark does not draw"),
-    ("quantity-select-short-keys", "the game's interface, which a benchmark does not draw"),
-    ("restart-prompt", "the game's interface, which a benchmark does not draw"),
-    ("subtitle-position", "the game's interface, which a benchmark does not draw"),
-    ("settings-view", "the pause menu's settings page, which a benchmark does not draw"),
-    ("sneak-gauges", "the game's interface, which a benchmark does not draw"),
-    ("caravan-tips", "the game's interface, which a benchmark does not draw"),
-    ("dynamic-crosshair", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-style", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-size", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-thickness", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-gap", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-colour", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-own-opacity", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-opacity", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-first-person", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-third-person", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-aim-first-person", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-aim-third-person", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-scoped", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-no-gun", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-spread-shows", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-spread-limit", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-spread-speed", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-spread-scale", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-shotguns", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-shotgun-style", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-outline", "the game's interface, which a benchmark does not draw"),
-    ("crosshair-aim-no-sights", "the game's interface, which a benchmark does not draw"),
-    ("location-load-screens", "the game's interface, which a benchmark does not draw"),
-    ("ui-scale", "the game's interface, which a benchmark does not draw"),
-    ("menu-scale", "the game's interface, which a benchmark does not draw"),
-    ("hud-colour", "the game's interface, which a benchmark does not draw"),
-    ("hud-red", "the game's interface, which a benchmark does not draw"),
-    ("hud-green", "the game's interface, which a benchmark does not draw"),
-    ("hud-blue", "the game's interface, which a benchmark does not draw"),
-    ("pipboy-colour", "the game's interface, which a benchmark does not draw"),
-    ("pipboy-red", "the game's interface, which a benchmark does not draw"),
-    ("pipboy-green", "the game's interface, which a benchmark does not draw"),
-    ("pipboy-blue", "the game's interface, which a benchmark does not draw"),
-    ("fps-counter", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-fps", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-graph", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-split", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-cpu", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-gpu", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-vram", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-ram", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-loaded", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-upscaling", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-version", "a benchmark draws its own performance overlay, whatever this row says"),
-    ("fps-counter-low", "a benchmark draws its own performance overlay, whatever this row says"),
-];
-
-/// The rows of another tab a benchmark with stored settings reads all the same: how its
-/// frames reach the window, on Debug since #9746.
-const BENCHMARK_ELSEWHERE: &[&str] = &[DEFERRED_PRESENT_KEY];
-
-/// Whether a benchmark run with stored settings reads the row `key` (any case): a row the
-/// settings page shows on its Graphics or Display tab (`nvf_play::settings_layout::SECTIONS`)
-/// and not one of [`BENCHMARK_ABSENT`], or one of [`BENCHMARK_ELSEWHERE`].
-pub(crate) fn benchmark_reads(key: &str) -> bool {
-    let tab = nvf_play::settings_layout::SECTIONS.iter().find(|s| s.keys.iter().any(|k| k.eq_ignore_ascii_case(key))).map(|s| s.placement.tab);
-    BENCHMARK_ELSEWHERE.iter().any(|k| k.eq_ignore_ascii_case(key)) || matches!(tab, Some("Graphics" | "Display")) && !BENCHMARK_ABSENT.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
-}
-
-/// How many of the rows a benchmark run reads ([`benchmark_rows_only`]'s lines) `text` holds:
-/// 0 for no file (empty text), an empty one, or one without them, as a fresh install's.
-pub(crate) fn benchmark_rows_stored(text: &str) -> usize {
-    fnv_install::ini_pairs(&benchmark_rows_only(text), nvf_play::settings::SECTION).len()
-}
-
-/// The INI's text as a benchmark run reads it (an INI migration, run before the rows read
-/// it): `[Settings]`'s lines of the rows it reads ([`benchmark_reads`]) and of the Upscaler
-/// row's older key, in the file's order; nothing else, so no other row registered in the
-/// run (the player reports' own, HDR output) takes a stored value.
-fn benchmark_rows_only(text: &str) -> String {
-    use std::fmt::Write as _;
-    let section = nvf_play::settings::SECTION;
-    fnv_install::ini_pairs(text, section).into_iter().filter(|(k, _)| k.eq_ignore_ascii_case(LEGACY_KEY) || benchmark_reads(k)).fold(format!("[{section}]\n"), |mut out, (k, v)| {
-        let _ = writeln!(out, "{k}={v}");
-        out
-    })
-}
-
 /// The switches a benchmark run was given: they keep their state over the INI's, as in any
 /// measured run (`given_switches`, #1382).
 pub(crate) fn benchmark_given(args: &Args, line: &[String]) -> nvf_play::settings::GivenSwitches {
@@ -1294,12 +1177,6 @@ fn register_benchmark_rows(app: &mut App) {
     register_distances(app);
     register_graphics_rows(app, false);
     register_pipeline_waits(app);
-}
-
-/// The rows a benchmark run read ([`benchmark_reads`]) as the INI keeps them now, for its
-/// report: key and text.
-pub(crate) fn benchmark_texts(world: &World) -> std::collections::BTreeMap<String, String> {
-    nvf_play::settings::texts_now(world).into_iter().filter(|(k, _)| benchmark_reads(k)).map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 /// The display sync of this name (or INI text, `DisplaySync::parse`); false: not one.
@@ -1484,14 +1361,7 @@ fn register_distances(app: &mut App) {
 /// was too long for its box [design: the user's, 2026-11-12]. The second row was labelled
 /// Upscaling quality at first; renamed to keep it apart from the Quality preset row (the
 /// user's, 2026-11-12), its key kept.
-pub(crate) const UPSCALER_KEY: &str = "upscaler";
 pub(crate) const QUALITY_KEY: &str = "upscaler-quality";
-
-/// The one row the two took over from, under the name it had when FSR 3.1 was its only
-/// upscaler: still read from an INI that lacks `upscaler` (`set_older_key`) and still taken by
-/// the test aids (`set_list_alias`), by its eleven names (`graphics::FSR_UPSCALING_CHOICES`)
-/// and the early slider build's numbers.
-pub(crate) const LEGACY_KEY: &str = "fsr-upscaling";
 
 /// The two rows' notes.
 pub(crate) const UPSCALER_NOTE: &str = "SGSR 2, FSR 3.1 and DLSS rebuild the world at display resolution; Bilinear only stretches it, for weak GPUs. DLSS needs an RTX card.";
@@ -2748,13 +2618,6 @@ fn model_dimmed(world: &World) -> Option<&'static str> {
     crate::upscaler::effective(world).dlss().is_none().then_some("DLSS only")
 }
 
-/// The Upscaler row's choices by the names the INI, the log and the test aids use (the page
-/// shows them by [`upscaler_label`]).
-/// Bilinear (#2414, `upscaler/scale.rs`) is in reach on every GPU. MetalFX is listed last on every
-/// platform; off macOS or off the Metal renderer it is held out of reach with its reason
-/// ([`upscaler_unavailable`]), as DLSS and SGSR 2 are, and a Mac's INI still loads.
-const UPSCALERS: [(&str, Upscaler); 6] = [("Off", Upscaler::Off), ("FSR 3.1", Upscaler::Fsr), ("DLSS", Upscaler::Dlss), ("SGSR 2", Upscaler::Sgsr2), ("Bilinear", Upscaler::Bilinear), ("MetalFX", Upscaler::MetalFx)];
-
 /// The quality the Upscaling mode row holds while the upscaler is Off, when the request
 /// (`Graphics::upscaler`) has none: an upscaler chosen again takes it up.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2791,11 +2654,6 @@ fn with_quality((choice, _): RowsState, q: UpscaleQuality) -> RowsState {
 /// The whole of `choice` chosen (the older row's choices).
 fn with_choice(state: RowsState, choice: UpscalerChoice) -> RowsState {
     (choice, choice.quality().unwrap_or(shown_quality(state)))
-}
-
-/// The Upscaler row's choice of this name (any case).
-pub(crate) fn upscaler_named(name: &str) -> Option<Upscaler> {
-    UPSCALERS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name.trim())).map(|(_, u)| *u)
 }
 
 /// The quality of this name (any case).
@@ -3210,7 +3068,6 @@ pub(crate) fn upscaler_after_ini(command_line: UpscalerChoice, ini: Option<&Upsc
 }
 
 /// The Frame generation row's key and note (#2317).
-pub(crate) const FRAME_GENERATION_KEY: &str = "frame-generation";
 pub(crate) const FRAME_GENERATION_NOTE: &str = "Frames made between the real ones: smoother motion, input a little later. FSR 3.1 needs FSR 3.1 or DLSS upscaling; DLSS an RTX 40 or newer. Not in the original.";
 
 /// The Frame generation row's command-line switch: a test run that gives it keeps the row at
@@ -3225,14 +3082,11 @@ pub(crate) const PIPBOY_NATIVE_RES_NOTE: &str = "On: with the Pip-Boy up, the wo
 /// thread of its own hands the finished frame to the window. Desktop only (the Android loading
 /// screen presents the window itself and would not draw while it is deferred).
 #[cfg(not(target_os = "android"))]
-pub(crate) const DEFERRED_PRESENT_KEY: &str = "deferred-present";
-#[cfg(not(target_os = "android"))]
 pub(crate) const DEFERRED_PRESENT_NOTE: &str = "On: a thread of its own hands each finished frame to the window, so the renderer does not wait for a free image. Up to one frame of delay.";
 
 /// The Generated frames row (#2317): DLSS Frame Generation's frames per real frame
 /// (`frame_gen::DlssgFrames`), dimmed unless DLSS is the Frame generation choice; 3x and 4x only
 /// where the GPU offers them (`dlss::frame_generation_max`, `DLSSGState::numFramesToGenerateMax`).
-pub(crate) const FRAMES_KEY: &str = "frame-generation-frames";
 pub(crate) const FRAMES_NOTE: &str = "How many frames DLSS frame generation makes per real frame: 2x one, 3x two, 4x three (3x and 4x on RTX 50 series). Not in the original.";
 const FRAMES_CHOICES: [&str; 3] = ["2x", "3x", "4x"];
 

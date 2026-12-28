@@ -1,5 +1,5 @@
 # A made-up scene for the benchmark-scene-folder smoke scenario: a short Goodsprings route
-# (keys shortened from the stock goodsprings-day route, engine/nvforever/src/benchmark/vanilla.toml).
+# (keys shortened from the stock goodsprings-day route, engine/nvf-diagnostics/src/benchmark/vanilla.toml).
 schema_version = 1
 
 [[scenes]]

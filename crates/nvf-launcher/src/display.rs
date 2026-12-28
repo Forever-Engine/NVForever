@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn lists_match_the_games_words_and_values() {
-        let src = engine("frame_pace.rs");
+        let src = engine("frame_pace.rs") + &diagnostics("frame_pace.rs");
         for c in sync_choices() {
             assert!(src.contains(&format!("=> \"{}\"", c.label)), "Display sync: {} is not a name in frame_pace.rs", c.label);
             assert!(src.contains(&format!("=> \"{}\"", c.stored)), "Display sync: {} is not stored by frame_pace.rs", c.stored);
@@ -399,6 +399,10 @@ mod tests {
         assert!(wm.contains("format!(\"{};{full}\""), "resolution_save changed");
     }
 
+    fn diagnostics(file: &str) -> String {
+        std::fs::read_to_string(format!("{}/../../engine/nvf-diagnostics/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
     fn play(file: &str) -> String {
         std::fs::read_to_string(format!("{}/../../engine/nvf-play/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()
     }
@@ -408,7 +412,7 @@ mod tests {
         let p = play("phys_rate.rs");
         assert!(p.contains("pub const LISTED: [RateChoice; 5] = [RateChoice::Fixed(60), RateChoice::Fixed(120), RateChoice::Fixed(144), RateChoice::Fixed(160), RateChoice::Fps];"));
         assert!(p.contains("RateChoice::Fixed(hz) => format!(\"{hz} Hz\")") && p.contains("RateChoice::Fps => \"Match FPS\"") && p.contains("RateChoice::Fps => \"fps\""));
-        let r = engine("perf_overlay/readings.rs");
+        let r = diagnostics("perf_overlay/readings.rs");
         for c in counter_low_choices() {
             assert!(r.contains(&format!("=> \"{}\"", c.label)) && r.contains(&format!("=> \"{}\"", c.stored)), "{c:?}");
         }
@@ -451,7 +455,7 @@ mod tests {
         assert!(i.contains("pub const UI_SCALE_CHOICES: usize = 21;") && i.contains("pub const UI_SCALE_RANGE: (f32, f32) = (0.5, 1.5);"));
         let m = play("menu_scale.rs");
         assert!(m.contains("const CHOICES: usize = 11;") && m.contains("scale.clamp(0.5, 1.0)"));
-        let st = engine("settings.rs");
+        let st = engine("settings.rs") + &diagnostics("settings.rs");
         for c in ["const FOV_MIN: f32 = 50.0;", "const FOV_MAX: f32 = 110.0;", "const FOV_CHOICES: usize = 13;", "const VIEWMODEL_FOV_MIN: f32 = 30.0;", "const VIEWMODEL_FOV_MAX: f32 = 90.0;", "const VIEWMODEL_FOV_CHOICES: usize = 13;"] {
             assert!(st.contains(c), "settings.rs no longer has {c}");
         }
@@ -495,29 +499,29 @@ mod tests {
             assert!(pad.contains(&format!("ButtonStyle::{} => \"{}\"", c.label.replace(' ', ""), c.label)), "{c:?}");
         }
         assert!(pad.contains("save: |w| w.resource::<ButtonStyle>().name().to_string()"));
-        let st = engine("settings.rs");
+        let st = engine("settings.rs") + &diagnostics("settings.rs");
         assert!(st.contains("const UPSCALERS: [(&str, Upscaler); 6] = [(\"Off\", Upscaler::Off), (\"FSR 3.1\", Upscaler::Fsr), (\"DLSS\", Upscaler::Dlss), (\"SGSR 2\", Upscaler::Sgsr2), (\"Bilinear\", Upscaler::Bilinear), (\"MetalFX\", Upscaler::MetalFx)];"));
         assert!(st.contains("save: upscaler_chosen,") && st.contains("save: quality_chosen,") && st.contains("save: model_chosen,"));
         assert!(st.contains("const FSR_LIBRARY_BUILT_IN: &str = \"Built-in\";") && st.contains("const FSR_LIBRARY_FOLDER: &str = \"Game folder\";"));
         assert!(st.contains("const FRAMES_CHOICES: [&str; 3] = [\"2x\", \"3x\", \"4x\"];"));
-        let up = engine("upscaler.rs");
+        let up = diagnostics("upscaler.rs");
         for key in ["upscaler-quality", "dlss-model"] {
             for c in named_choices(key).unwrap() {
                 assert!(up.contains(&format!("=> \"{}\"", c.label)), "{key}: {c:?}");
             }
         }
-        let fg = engine("frame_gen.rs");
+        let fg = diagnostics("frame_gen.rs");
         for c in frame_gen_choices() {
             assert!(fg.contains(&format!("=> \"{}\"", c.label)) && fg.contains(&format!("=> \"{}\"", c.stored)), "{c:?}");
         }
-        let gr = engine("graphics.rs");
+        let gr = engine("graphics.rs") + &diagnostics("graphics.rs");
         for w in steps("anti-aliasing").unwrap().iter().chain(steps("shadow-filter").unwrap().iter()).chain(steps("shadow-resolution").unwrap().iter()) {
             assert!(gr.contains(&format!("(\"{w}\", ")), "graphics.rs: {w}");
         }
         assert!(engine("shadow_rate.rs").contains("pub const SUN_SHADOW_CHOICES: [&str; 3] = [\"Off\", \"Performance\", \"Quality\"];"));
         assert!(gr.contains("pub const AA_CHOICES: [(&str, ScreenAa, Msaa); 7]") && gr.contains("pub const SHADOW_FILTERS: [(&str, ShadowFilteringMethod); 3]"));
         assert!(gr.contains("pub const SHADOW_RESOLUTIONS: [(&str, usize); 2]"));
-        assert!(engine("light_shadows.rs").contains("pub const CHOICES: [&str; 3] = [\"Off\", \"Performance\", \"Quality\"];"));
+        assert!(diagnostics("light_shadows.rs").contains("pub const CHOICES: [&str; 3] = [\"Off\", \"Performance\", \"Quality\"];"));
         let fd = engine("full_detail.rs");
         for w in steps("full-detail").unwrap() {
             assert!(fd.contains(&format!("(\"{w}\", FullDetail::")), "full_detail.rs: {w}");
@@ -538,7 +542,7 @@ mod tests {
             let w = format!("(\"{n}\", ");
             at += line[at..].find(&w).unwrap_or_else(|| panic!("cloud_height.rs `CHOICES`: {n} after the one before it: {line}")) + w.len();
         }
-        assert!(st.contains("pub(crate) const LEGACY_KEY: &str = \"fsr-upscaling\";") && st.contains("set_older_key(app, UPSCALER_KEY, LEGACY_KEY)"));
+        assert!(st.contains("pub const LEGACY_KEY: &str = \"fsr-upscaling\";") && st.contains("set_older_key(app, UPSCALER_KEY, LEGACY_KEY)"));
         assert!(st.contains("if fnv_install::ini_get(&text, section, \"display-sync\").is_some() {") && st.contains("let Some(old) = fnv_install::ini_get(&text, section, \"vsync\")"), "the old vsync key is read only without display-sync");
         let q = engine("quality.rs");
         assert!(q.contains("fn load_quality(_world: &mut World, text: &str) -> bool") && !q.contains("fn load_enhanced("), "the preset's INI word is read only to check it; no Enhanced row (#2803)");

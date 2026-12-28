@@ -3,7 +3,7 @@ name = "benchmark-scene-folder"
 source = "[design, #5088] docs/design/benchmark-mode.md (Scene files): --benchmark custom runs the scene folder's valid scenes and skips a broken file and a built-in id, one warning each"
 note = "The fixture home's benchmark-scenes/ holds a short made-up Goodsprings route (a-folder-view.toml), a file without most fields (b-broken.toml) and one reusing goodsprings-day (c-clash.toml). Its reports pile up under the fixture's benchmarks/ (ignored)"
 areas = ["benchmark"]
-paths = ["engine/nvforever/src/benchmark/**", "tools/smoke/fixtures/benchmark-scene-folder-home/**"]
+paths = ["engine/nvf-diagnostics/src/benchmark/**", "tools/smoke/fixtures/benchmark-scene-folder-home/**"]
 env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-scene-folder-home" }
 args = ["--benchmark", "custom", "--size", "960x540"]
 run_seconds = 30

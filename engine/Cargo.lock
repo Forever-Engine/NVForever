@@ -5903,6 +5903,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-diagnostics"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "clap",
+ "core-foundation-sys",
+ "flate2",
+ "fnv-actor",
+ "fnv-esm",
+ "fnv-font",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nav",
+ "fnv-save",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-vfs",
+ "fnv-world",
+ "libc",
+ "libloading",
+ "nvf-assets",
+ "nvf-build",
+ "nvf-play",
+ "png",
+ "rapier3d",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "toml",
+ "ureq",
+ "uuid",
+ "wat",
+ "wgpu",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "nvf-dlss-files"
 version = "0.10.1"
 dependencies = [
@@ -6095,8 +6135,6 @@ dependencies = [
  "bevy_egui",
  "bevy_winit",
  "clap",
- "core-foundation-sys",
- "flate2",
  "fnv-actor",
  "fnv-ai",
  "fnv-collide",
@@ -6123,11 +6161,11 @@ dependencies = [
  "half",
  "jni 0.21.1",
  "libc",
- "libloading",
  "mimalloc",
  "nvf-assets",
  "nvf-build",
  "nvf-coop",
+ "nvf-diagnostics",
  "nvf-dlss-files",
  "nvf-play",
  "nvf-rtgi",
@@ -6146,13 +6184,11 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
- "sysinfo",
  "tempfile",
  "texpresso",
  "tiny-skia",
  "toml",
  "tracy-client",
- "ureq",
  "uuid",
  "wat",
  "wgpu",

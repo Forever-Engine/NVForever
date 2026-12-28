@@ -527,7 +527,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - On the page: After each session: build, hardware, settings, mod list, how it ran and the
   log; no personal details, no saves. From the next start
 - More: docs/design/player-reports.md
-- Registered in `engine/nvforever/src/reports/mod.rs`
+- Registered in `engine/nvf-diagnostics/src/reports/mod.rs`
 
 ### `reports-delete`: Reports already sent
 
@@ -537,7 +537,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: Delete them now asks the server to delete every report this PC sent (done within
   7 days) and drops the ones not sent yet; later reports, this session's too, get a new ID
 - More: docs/design/player-reports.md
-- Registered in `engine/nvforever/src/reports/delete.rs`
+- Registered in `engine/nvf-diagnostics/src/reports/delete.rs`
 
 ## Display › Screen
 

@@ -2,7 +2,7 @@
 # scenario): LvlNCRTrooper's template is the leveled list VarNCRTrooper with every template
 # flag set [observed: fnvtool esm decode --edid LvlNCRTrooper, FalloutNV.esm], so a strict
 # staging refuses it before anything is placed. Route and spots as the stock
-# battle-goodsprings scene's (engine/nvforever/src/benchmark/vanilla.toml), shortened.
+# battle-goodsprings scene's (engine/nvf-diagnostics/src/benchmark/vanilla.toml), shortened.
 schema_version = 1
 
 [[scenes]]

@@ -929,7 +929,7 @@ an example of both kinds: [Scene files](#scene-files).
 [design, #5421, #5088] A reference for writing your own benchmark scenes: a route for the
 camera to fly, and if you like a battle for it to watch. A scene file is a camera-path
 schema 1 file, `.toml` or `.json`, the same format as the stock scenes
-(`engine/nvforever/src/benchmark/vanilla.toml`).
+(`engine/nvf-diagnostics/src/benchmark/vanilla.toml`).
 
 ### Where they go and how to run them
 

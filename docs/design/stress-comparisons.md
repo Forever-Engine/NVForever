@@ -15,7 +15,7 @@ trend over its samples. See the coverage table below for what each case establis
 
 [design] Run from the repository root with Python 3.11 or later and two already built executables.
 Use absolute paths supplied by the main session. Both builds need the frame telemetry exporter
-(`engine/nvforever/src/frame_telemetry/`); older builds remain readable but cannot supply percentiles.
+(`engine/nvf-diagnostics/src/frame_telemetry/`); older builds remain readable but cannot supply percentiles.
 Use the same supplied INI for both sides, and choose a fresh output name for each attempt
 (`tools/stress/stress/lib.py:new_folder`, `cli.py:main`).
 
@@ -109,7 +109,7 @@ Memory remains contextual and receives no new release gate (`comparison.py:scena
 `soak.py:outcomes`, `tour.py:growth`, `tour.py:not_released`).
 
 [design] Capture is bounded to the first 60 real seconds, including startup. It cannot restart later
-in the same process (`engine/nvforever/src/frame_telemetry/mod.rs`, `plugin.rs`). The default selected
+in the same process (`engine/nvf-diagnostics/src/frame_telemetry/mod.rs`, `plugin.rs`). The default selected
 window begins ten seconds after entry into uninterrupted gameplay and lasts thirty seconds. A loading
 transition restarts settling; the first complete window is selected. A frame and its preceding frame
 must both be inside the window. First gameplay transition frames are reported separately; slow frames
@@ -134,7 +134,7 @@ placement. The campaign stays the single definition of its scenarios.
 ## Capture contract and current log inputs
 
 [design] The consumer follows PR #1306's schema 1, including subsequent provenance and shutdown
-changes. The implementation reference is `engine/nvforever/src/frame_telemetry/records.rs`,
+changes. The implementation reference is `engine/nvf-diagnostics/src/frame_telemetry/records.rs`,
 `stats.rs`, `plugin.rs` and `git_paths.rs`; the contract is [frame telemetry](frame-telemetry.md).
 `telemetry.py` validates UTF-8 JSONL, required fields, bounded records, finite values, sequence and
 collection-time ordering, phase markers, counters, byte cuts and recomputed phase statistics.
@@ -163,7 +163,7 @@ not observations of a running engine:
 `NVF_PLAY_TEST_BATTLE`, `NVF_PLAY_TEST_GOD`, `NVF_PLAY_TEST_UNSEEN`, `NVF_PLAY_TEST_SCRIPT_MENUS`,
 `NVF_PLAY_TEST_STRESS` and `NVF_PLAY_TEST_MUTE`. Soak's clock aid is `NVF_PLAY_AIDS_FROM_SCRIPTS`, without `TEST`, and
 its events use `NVF_PLAY_TEST_SCRIPT` and `NVF_PLAY_TEST_KEYS` (`engine/nvf-play/src/test_aid.rs`,
-`pause.rs`, `stress.rs`; `engine/nvforever/src/frame_telemetry/mod.rs`, `stress_sample.rs`, `profile.rs`).
+`pause.rs`, `stress.rs`; `engine/nvf-diagnostics/src/frame_telemetry/mod.rs`, `stress_sample.rs`, `profile.rs`).
 The launcher still uses `--data`, `--play`, `--no-messages`, `--run-seconds`, `--cell`, `--pos`,
 `--heading` and `--hour` (`engine/nvforever/src/main.rs`).
 The route/event helpers still use `fnvtool world list`, `world cells --world`, `world refs --world`,
@@ -195,7 +195,7 @@ the launch, not just the selected frame window (`lib.py:CpuLoad`, `machine_load`
 excluded counts. Headline p99 is the median of per-run p99 values; there is no pooled percentile.
 Quantiles use nearest rank; hitch thresholds are strict `>` at 33/50/100/250 ms. Legacy `1% low` remains
 the mean of the slowest `max(1, floor(N/100))` durations and is not p99 (`telemetry.py:statistics`,
-`engine/nvforever/src/stress_sample.rs:frame_stats`).
+`engine/nvf-diagnostics/src/stress_sample.rs:frame_stats`).
 
 [design] Descriptive comparison rules require three eligible measurements per side. A change exceeds
 `max(relative_threshold * abs(base_median), base_spread, candidate_spread, absolute_floor)`; equality

@@ -76,7 +76,7 @@ moves to it (all found on `main`, 2026-12-10):
 |---|---|
 | `crates/fnv-save` `SaveHeader` | add an optional `build` field next to `nvforever_version` (optional fields keep the format version) so a save says it came from a nightly (§6) |
 | `engine/nvf-coop/src/online.rs` `build` | **must** include the build id: a guest checks only the co-op protocol number, which a day's changes need not bump. A nightly joins only the very same nightly; two stable builds go by the protocol number as before |
-| `engine/nvforever/src/reports/` (`mod.rs`, `summary.rs`, `form.rs`) | dashboard per build and per channel (§8) |
+| `engine/nvf-diagnostics/src/reports/` (`mod.rs`, `summary.rs`, `form.rs`) | dashboard per build and per channel (§8) |
 | `engine/nvforever/src/crash.rs` | crash reports name the build |
 | `engine/nvf-play/src/pause.rs` version line | the player sees which build runs |
 | `engine/nvf-play/src/settings_menu.rs` / launcher `catalog.rs` | the catalogue is keyed by version + layout stamp; add the build id so two builds of "0.9.2" never share one |

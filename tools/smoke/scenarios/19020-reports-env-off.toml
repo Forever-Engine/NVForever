@@ -2,7 +2,7 @@
 name = "reports-env-off"
 source = "#2055, docs/design/player-reports.md section 2.2: NVF_REPORTS=0 forces reports off for any run"
 areas = ["reports"]
-paths = ["engine/nvforever/src/reports/mod.rs"]
+paths = ["engine/nvf-diagnostics/src/reports/mod.rs"]
 env = { NVFOREVER_HOME = "reports-env-off-home", NVF_REPORTS = "0" }
 args = ["--cell", "Goodsprings"]
 run_seconds = 12

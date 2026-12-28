@@ -783,7 +783,7 @@ never the game folder. Code and tests: `engine/nvf-play/src/pause/restart_prompt
 
 ## Performance usage availability (#2249)
 
-[design, #2249: `engine/nvforever/src/perf_overlay/{usage,readings,mod}.rs`,
+[design, #2249: `engine/nvf-diagnostics/src/perf_overlay/{usage,readings,mod}.rs`,
 `engine/nvforever/src/settings.rs`] The existing switches and defaults stay the same.
 CPU and GPU rows each say **Not available** when their reading is missing, including
 while an initial rate awaits its second sample. A CPU row can still show the game's

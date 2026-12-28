@@ -918,7 +918,7 @@ mod tests {
         for flag in ["benchmark: Option<String>", "#[arg(long = \"mod-layer\")]\n    mod_layers: Vec<PathBuf>","window: window_mode::WindowChoice,", "benchmark_presets: Vec<graphics::Preset>", "benchmark_out: Option<PathBuf>", "benchmark_settings: Option<benchmark::SettingsSource>", "#[arg(long, default_value = \"1280x800\")]"] {
             assert!(main.contains(flag), "main.rs: {flag}");
         }
-        let bench = read("nvforever/src/benchmark/mod.rs");
+        let bench = read("nvf-diagnostics/src/benchmark/mod.rs");
         for s in [
             "Preset::Vanilla => \"vanilla\"",
             "Preset::Enhanced => \"enhanced\"",
@@ -936,24 +936,24 @@ mod tests {
         ] {
             assert!(bench.contains(s), "benchmark/mod.rs: {s}");
         }
-        assert!(read("nvforever/src/benchmark/path.rs").contains("matches!(selection, \"default\" | \"all\" | \"torture\")"));
-        assert!(read("nvforever/src/benchmark/report.rs").contains("File::open(path).map_err(|e| format!(\"{}: {e}\", path.display()))"));
+        assert!(read("nvf-diagnostics/src/benchmark/path.rs").contains("matches!(selection, \"default\" | \"all\" | \"torture\")"));
+        assert!(read("nvf-diagnostics/src/benchmark/report.rs").contains("File::open(path).map_err(|e| format!(\"{}: {e}\", path.display()))"));
         assert!(bench.contains("report::read_json(&scene.report)?") && bench.contains("report: out.join(format!(\".{}.json\", stem(scene)))"));
         // --benchmark-upload, after the summary, and its one line.
         assert!(main.contains("benchmark_upload: bool"));
         let after = bench.split_once("eprintln!(\"benchmark complete: {}\", out.display())").map(|(_, a)| a).unwrap_or_default();
         assert!(after.contains("if args.benchmark_upload {"));
-        let upload = read("nvforever/src/benchmark/upload.rs");
+        let upload = read("nvf-diagnostics/src/benchmark/upload.rs");
         assert!(upload.contains("eprintln!(\"{}\", upload(report") && upload.contains("format!(\"benchmark upload: not sent: {why}\")"));
-        let line = read("nvforever/src/reports/bench_upload.rs");
+        let line = read("nvf-diagnostics/src/reports/bench_upload.rs");
         assert!(line.contains("format!(\"benchmark upload: sent to {endpoint}, reference {r}\")") && line.contains("format!(\"benchmark upload: not sent to {endpoint} ({})\", a.why)"));
         assert_eq!(UPLOAD_PREFIX, "benchmark upload: ");
-        assert!(read("nvforever/src/benchmark/runtime.rs").contains("eprintln!(\"benchmark: {e}\")"));
+        assert!(read("nvf-diagnostics/src/benchmark/runtime.rs").contains("eprintln!(\"benchmark: {e}\")"));
         for (file, suite) in [("vanilla.toml", Suite::NewVegas), ("ttw.toml", Suite::Ttw)] {
-            let text = read(&format!("nvforever/src/benchmark/{file}"));
+            let text = read(&format!("nvf-diagnostics/src/benchmark/{file}"));
             assert_eq!(text.lines().filter(|l| l.trim() == "[[scenes]]").count(), suite.scenes(), "{file}");
         }
-        let settings = read("nvforever/src/settings.rs");
+        let settings = read("nvf-diagnostics/src/settings.rs") + &read("nvforever/src/settings.rs");
         for row in ["(\"resolution\", \"the window is the benchmark's own (--size)\")", "(\"borderless\", \"the window is the benchmark's own (--size)\")"] {
             assert!(settings.contains(row), "settings.rs: {row}");
         }
@@ -978,8 +978,8 @@ mod tests {
         let engine = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/");
         let read = |p: &str| std::fs::read_to_string(format!("{engine}{p}")).unwrap_or_else(|e| panic!("{p}: {e}")).replace("\r\n", "\n");
         assert!(read("nvforever/src/main.rs").contains("benchmark_quality: Option<benchmark::QualityArg>,"));
-        let bench = read("nvforever/src/benchmark/mod.rs");
-        assert!(bench.contains("#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]\npub(crate) enum QualityArg {"));
+        let bench = read("nvf-diagnostics/src/benchmark/mod.rs");
+        assert!(bench.contains("#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]\npub enum QualityArg {"));
         for (i, t) in Tier::ALL.into_iter().enumerate() {
             let variant = format!("{t:?}");
             assert!(bench.contains(&format!("Self::{variant} => \"{}\",", t.arg())), "QualityArg::arg: {variant}");
@@ -987,7 +987,7 @@ mod tests {
         }
         assert!(bench.contains("\"benchmark: quality preset {} from {}\","));
         assert!(bench.contains("&crate::quality::preset_folder(&install.root),"));
-        let quality = read("nvforever/src/quality.rs");
+        let quality = read("nvf-diagnostics/src/quality.rs");
         let presets: Vec<String> = Tier::ALL.iter().map(|t| format!("(\"{}\", \"{}\")", t.label(), t.file())).collect();
         assert!(quality.contains(&format!("pub const PRESETS: [(&str, &str); 4] = [{}];", presets.join(", "))), "quality.rs PRESETS");
         assert!(quality.contains(&format!("pub const PRESETS_ENV: &str = \"{QUALITY_ENV}\";")));

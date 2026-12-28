@@ -46,7 +46,7 @@ mod texture_size;
 #[cfg(apple_metal)]
 mod apple;
 mod fos_start;
-mod reports;
+use nvf_diagnostics::reports;
 mod native_crash;
 mod exit_watch;
 mod log_queue;
@@ -186,9 +186,12 @@ mod nv_low_latency;
 mod frame_pace;
 mod frame_parts;
 mod menu_pace;
-mod frame_telemetry;
+use nvf_diagnostics::frame_telemetry;
 mod blit_warm;
-mod benchmark;
+use nvf_diagnostics::benchmark;
+mod diagnostics_bridge;
+#[cfg(test)]
+mod benchmark_cli_tests;
 mod handoff;
 mod distant_objects;
 mod full_detail;
@@ -366,7 +369,7 @@ mod stress_sample;
 mod texture_swap_aid;
 mod texture_streaming;
 mod profile;
-mod perf_overlay;
+use nvf_diagnostics::perf_overlay;
 mod place_layers;
 mod placed_rigs;
 mod occlusion;
@@ -1740,6 +1743,7 @@ fn door_prewarm_enabled(apple_metal: bool, value: Option<&str>) -> bool {
 }
 
 fn run_with_args(line: Vec<String>) -> AppExit {
+    diagnostics_bridge::connect();
     let launched = std::time::Instant::now();
     let mut line = with_default_mode(line);
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {
@@ -1783,11 +1787,11 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         return benchmark::exit_status(Err("--benchmark-sweep-plan, --benchmark-sweep-baseline and --benchmark-sweep-rows need --benchmark-sweep".into()));
     }
     if args.benchmark_sweep.is_some() && !args.benchmark_job {
-        return benchmark::exit_status(benchmark::sweep::run(&args, &line));
+        return benchmark::exit_status(benchmark::sweep::run(&(&args).into(), &line));
     }
     let mut benchmark = match (args.benchmark.as_deref(), args.benchmark_job) {
-        (Some(selection), false) => return benchmark::exit_status(benchmark::run(&args, selection, &line)),
-        (Some(_), true) => match benchmark::Job::receive(&mut args) {
+        (Some(selection), false) => return benchmark::exit_status(benchmark::run(&(&args).into(), selection, &line)),
+        (Some(_), true) => match diagnostics_bridge::receive(&mut args) {
             Ok(job) => Some(job),
             Err(e) => return benchmark::exit_status(Err(e)),
         },
@@ -2589,6 +2593,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         cap: args.frame_cap.unwrap_or(if pace_pilot { pilot_frame::FRAME_CAP } else { 0 }),
     };
     let mut app = App::new();
+    diagnostics_bridge::register(&mut app);
     if reuse_pilot {
         app.insert_resource(pilot::batch::StartSky::new(sky_state.clone()));
     }
@@ -3808,7 +3813,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     }
     app.add_plugins(SingleThreadedSchedulesPlugin(ScheduleExecutorMode::from_env()));
     if let Some(job) = benchmark {
-        benchmark::install(&mut app, job, launched);
+        app.insert_resource(nvf_diagnostics::seams::BenchmarkArgs::from(&args));
+        benchmark::install::<graphics::Graphics, sky::SkyState, pipeline_gate::PipelineGate>(&mut app, job, launched);
     }
     #[cfg(not(target_os = "android"))]
     deferred_present::install(&mut app);
@@ -4160,10 +4166,7 @@ fn install_code_mods(
 /// the sky's, which a save's day overrides. A save's day stays out of the start clock, which
 /// only a new game takes (`Core::prepare` in residents.rs); a save that cannot be restored
 /// plays no game at all, it opens the main menu [owner 2026-11-01, #1357].
-fn start_days(day: Option<f32>, sky_day: Option<f32>, plugins: Option<f32>) -> (f32, f32) {
-    let game = day.or(plugins).unwrap_or(0.0).floor();
-    (game, sky_day.map_or(game, f32::floor))
-}
+use nvf_diagnostics::seams::start_days;
 
 /// The arguments handed to the next run (handoff.rs). Drop flags chosen by the save or
 /// the window, and one-time lobby requests (with the co-op follower). An active host carries its lobby separately.

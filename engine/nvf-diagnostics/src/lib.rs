@@ -1,0 +1,21 @@
+//! Runtime diagnostics, performance measurements and opt-in reports.
+pub mod frame_pace;
+pub mod frame_gen;
+pub mod graphics;
+pub mod shadow_rate;
+pub mod upscaler;
+pub mod benchmark;
+pub mod frame_telemetry;
+pub mod perf_overlay;
+pub mod reports;
+pub mod seams;
+use seams::BenchmarkArgs as Args;
+pub mod crash;
+pub mod frame_parts;
+pub mod light_shadows;
+pub mod quality;
+pub mod settings;
+pub mod start_times;
+pub mod stress_sample;
+pub mod fly;
+pub mod world;
