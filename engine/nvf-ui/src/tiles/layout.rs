@@ -261,7 +261,7 @@ fn is_condition_run(tile: &Tile) -> bool {
 /// then writes its own mark; written once, guarded like that mark).
 /// `menus::write_text_sizes_of` calls this every frame before reading [`text_scale`], so
 /// the drawing reads the mark already written, as `clips_window_by_clips` does.
-pub(super) fn mark_zoom_scaled_texts(ui: &mut Ui, texts: &[TileId]) {
+pub fn mark_zoom_scaled_texts(ui: &mut Ui, texts: &[TileId]) {
     for &t in texts {
         if zoom_scaled_text(ui.tile(t)) {
             continue;
@@ -287,7 +287,7 @@ pub(super) fn mark_zoom_scaled_texts(ui: &mut Ui, texts: &[TileId]) {
 /// in. For TrueCondition's three side-by-side runs inside ConditionInfo, also clamp the
 /// group uniformly to the ConditionMeter backing width so the last glyph stays inside
 /// the meter [design].
-pub(super) fn text_scale(ui: &Ui, id: TileId, measure: &Measure<'_>) -> f64 {
+pub fn text_scale(ui: &Ui, id: TileId, measure: &Measure<'_>) -> f64 {
     let tile = ui.tile(id);
     if !zoom_scaled_text(tile) {
         return 1.0;
@@ -493,7 +493,7 @@ pub fn layout_by_locus_visible(ui: &Ui, root: TileId, measure: &Measure<'_>, t15
 
 /// [design] The HUD mod overlay keeps additive placement unless a tile explicitly
 /// turns off its locus. Its children then use the same origin as that tile.
-pub(super) fn layout_hud_overlay(ui: &Ui, root: TileId, measure: &Measure<'_>, t15: bool) -> Vec<DrawItem> {
+pub fn layout_hud_overlay(ui: &Ui, root: TileId, measure: &Measure<'_>, t15: bool) -> Vec<DrawItem> {
     layout_in(ui, root, measure, Context { t15, locus: Locus::ExplicitFalse, ..Default::default() }, true)
 }
 
@@ -525,7 +525,7 @@ pub fn tile_box(ui: &Ui, root: TileId, measure: &Measure<'_>, t15: bool) -> Opti
 
 /// [design] [`tile_box`] as [`layout_hud_overlay`] places a HUD mod tile (a tile's
 /// `<locus> &false;` kept): where the drawing puts it.
-pub(super) fn hud_overlay_box(ui: &Ui, root: TileId, measure: &Measure<'_>) -> Option<TileBox> {
+pub fn hud_overlay_box(ui: &Ui, root: TileId, measure: &Measure<'_>) -> Option<TileBox> {
     tile_box_in(ui, root, measure, Context { locus: Locus::ExplicitFalse, ..Default::default() })
 }
 
