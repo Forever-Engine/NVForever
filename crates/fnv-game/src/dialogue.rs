@@ -1072,8 +1072,10 @@ impl<'a> Game<'a> {
         // A response's SOUN substitutes for recorded dialogue. Otherwise mirror
         // playback's own-then-fixed-speaker lookup, including the voice override.
         let voice_path = self.voice.as_ref().filter(|_| line.sound.is_none()).and_then(|voice| {
-            let placed = crate::functions::base_of(self, speaker);
-            let base = self.speaker_voice_base(speaker);
+            let (placed, base) = match self.speech.iter().find(|s| s.speaker == speaker && s.info == info) {
+                Some(s) => self.speech_bases(s),
+                None => (crate::functions::base_of(self, speaker), self.speaker_voice_base(speaker)),
+            };
             let own = match self.voice_override(base) {
                 Some(vt) => voice.response_path_in_voice(info, response, vt),
                 None => voice.response_path(info, response, base),
@@ -2158,6 +2160,7 @@ impl<'a> Game<'a> {
             response: line.response,
             force_subtitles: false,
             two_d: false,
+            speaks_as: None,
             end_ran: def.has(info_flag::RUN_IMMEDIATELY),
             remote: false,
             leads_on: false,
@@ -2276,8 +2279,9 @@ impl<'a> Game<'a> {
         }
         self.emit(EventKind::DialogueEnded { actor: c.actor, reason, lines: c.lines });
         self.jip_menu_event("menuclose", crate::game::menus::DIALOGUE);
-        // Its Dialogue package is done with the conversation (#6807).
-        self.let_go_talked_package(c.actor);
+        // Its Dialogue package is done with the conversation (#6807), unless that went
+        // through a talking activator (#10301).
+        self.let_go_talked_package(c.actor, c.through);
         // A force greet held by the last line's end script ([`Game::hold_force_greet`]),
         // only when that line closed the conversation: not when the end script itself ended
         // it some other way (a ForceFlee after the StartConversation) [design]. Refusals (the

@@ -287,8 +287,13 @@ on screen).
 
 - **Corner message**: an essential knockout shows "<Name> is unconscious." at the top
   left (`sNoTalkUnConscious` after the name; "is unconscious." without the masters). A
-  fatigue knockout shows nothing [owner request]. One log line per knockout and per
-  getting up: `knockout: <name> <id> knocked out (essential|fatigue)`,
+  fatigue knockout shows nothing [owner request]. Nor is anything shown for an essential
+  actor who is not in the player's place (the same interior, or outside in the same
+  worldspace), the place a script or a door is moving the player to when that happens at
+  the same moment: a door's script that downs the actors of a place as the player leaves
+  it showed the line for each of them [design, #10302]. **The original does show the line
+  in these cases** (§4.1), so leaving it out is a choice of ours. One log line per knockout
+  and per getting up: `knockout: <name> <id> knocked out (essential|fatigue)`,
   `knockout: <name> <id> gets up`.
 - **Falling**: exactly as if it were killed: the same ragdoll drop as a death
   (ragdoll.md; `engine/nvforever/src/ragdoll.rs`, the `Corpse` deaths.rs gives a dead
@@ -319,6 +324,37 @@ on screen).
   clip [observed: this engine at ddbd3c1662, 2026-12-24]. From 48 units on it lies on another level and takes up its package afresh
   (#7421). With no ground found it keeps the height it stood at. A co-op guest draws it
   where the host does.
+
+### 4.1 The corner line in the original [observed 2026-12-28]
+
+An NPC (`NobarkNoonan`, 0x0008CD23) made essential with SetEssential was downed in several
+ways; the text of the corner message and whether it was visible were read every few frames
+[observed: p140_unconscious_line_free_actors_10302, p142_unconscious_line_other_cell_10302,
+p144_seven_unconscious_lines_10302].
+
+| How | Line, trials | On screen, game seconds |
+|---|---|---|
+| script's `Kill`, beside the player | 2 of 2 | 2.8 |
+| the player's punches | 2 of 2 | 1.4 |
+| `Kill player` (credited to the player) | 2 of 2 | 1.4 |
+| `DamageAV Health 9999` | 2 of 2 | 2.8 |
+| `Kill`, 2,850 units behind the player | 2 of 2 | 2.8 |
+| `Kill`, the player moved to another cell in the same script step | 2 of 2 | 2.6 to 2.8 |
+| `Kill` in a cell the player is not in, been there before or not (0x0008CD24, 0x00104C80) | 4 of 4 | 2.8 |
+| `Kill` on seven of the same name in one step | one line, 2 of 2 | 2.8 |
+
+- An item's pickup message read the same way stayed 2.8 s too. That the two short ones come
+  from the slow motion after a player's kill is a [hypothesis].
+- Beside the player the downed NPC reads GetKnockedState 1, GetLifeState 6, GetDead 0 and
+  GetUnconscious 0. In another cell GetLifeState is 6 and GetKnockedState stays 0.
+- `GetAV Health` did not change in any of these ways, also not under
+  `DamageAV Health 9999` or the punches.
+- GetKnockedState went back to 0 about 10 s after the knockout (4 trials: twice after
+  punches, twice after `Kill`). The two after `Kill` were watched on: they stood about 2 s
+  later.
+- With `SetRestrained 1` the same `Kill` did not down the NPC: health fell and no line came,
+  2 of 2 [observed: p138_unconscious_line_10302].
+- Not checked: an actor essential by its record, and several of different names at once.
 
 ## 5. Knockdowns: PushActorAway, explosions and SetUnconscious
 
@@ -579,6 +615,13 @@ Five pushes: force 10 three times (the session restarted twice for a plugin faul
 
 ### Wave 6D-7 Live Observation (2026-11-25)
 - **`GetLifeState` and `SetUnconscious 1` on dead actors** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 528`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging, catalog `tools/capture/nvse/catalogs/wave6d7_actors_avs_aid_slots_observed.json`, probe `w6d7_40_set_unconscious_dead_and_get_life_state_all`]: `GetLifeState` returns `0` alive, `2` dead, and `3` unconscious; calling `SetUnconscious 1` on a dead actor transitions it into unconscious state and `Resurrect 0` restores alive state (`ls(init=0,u=3/1,a=0,d=2,td=0.0000,dU=1/3,res=0/0/d=0)`).
+  - **`SetUnconscious 0` on a dead actor leaves it dead** and changes nothing else
+    [observed: capture p123a_set_unconscious_0_on_the_dead_10223, two actors in each of four
+    cases: an ordinary actor, one unconscious when killed, a robot, and a robot on which it
+    was called in every frame; #10223]. The GECK wiki's note ("Using this on dead actors will
+    cause them to be resurrected") names no flag, and holds for 1. Tale of Two Wastelands' lab Protectrons run `SetUnconscious 0` in every GameMode
+    frame while they fight [observed: SCPT 0A00B855]; brought back by it, none of them could
+    be killed.
 
 ## Wave 6D-8 Live Observation (2026-11-25)
 
