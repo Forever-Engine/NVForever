@@ -1296,7 +1296,9 @@ Jason Bright remains open in observer check 8646-jason-bright-player-below.
   9508-package-talk-outlasts-its-condition asks the original. Not held: a side that
   fights, or that a script moved. What a script asks for outright (EvaluatePackage,
   AddScriptPackage, ResetAI) is obeyed at once, as before [documented for EvaluatePackage:
-  GECK wiki; design: the others]. The hold is read from the lines being said, so whatever
+  GECK wiki; design: the others]. Asked for by the end script of the talk's last line (a
+  Goodbye line that leads nowhere), the talk is over: the package is done first and its end
+  script runs [hypothesis]. The hold is read from the lines being said, so whatever
   cuts them (above, and **Cut**) ends it. A Say To line that leads on is the start of such
   a talk: its package lasts until the talk is over [hypothesis; before, for its own line
   only].

@@ -3559,6 +3559,9 @@ pub struct Game<'a> {
     /// package it is (`crate::package_talk`, #9508); not saved: after a load the package
     /// finds its talk going on ([`Game::begin_package_talk`]).
     pub(crate) package_talks: BTreeMap<FormId, crate::package_talk::PackageTalk>,
+    /// The end script of a talk's last line runs now ([`Game::end_line`]): a choice it asks
+    /// for finds the talk over ([`Game::evaluate_package`]). Not saved.
+    pub(crate) last_line_ending: bool,
     /// Co-op: the actors in a conversation with any player now (the engine sets it each
     /// frame, nvf-play `coop_talk`; empty outside a session). Only the players' hits
     /// hurt them meanwhile, or nobody's ([`Game::coop_talk_kill`]; `combat::talk_guard`).
@@ -5263,6 +5266,7 @@ impl<'a> Game<'a> {
             moving_talkers: BTreeSet::new(),
             ai_talkers: BTreeSet::new(),
             package_talks: BTreeMap::new(),
+            last_line_ending: false,
             coop_talking: BTreeSet::new(),
             coop_host_talks: BTreeMap::new(),
             conversation_held: BTreeMap::new(),
@@ -10301,7 +10305,9 @@ impl<'a> Game<'a> {
                     None => self.talking_through,
                 };
                 let conversation_line = s.conversation.and(s.target).map(|target| [speaker, target, s.topic]);
+                let outer_last = std::mem::replace(&mut self.last_line_ending, crate::package_talk::ends_the_talk(&s, def));
                 self.run_speech_result(u, speaker, def.quest, conversation_line);
+                self.last_line_ending = outer_last;
                 self.talking_through = outer_through;
                 then = self.farewell_then.take().filter(|_| s.farewell);
                 (self.farewell_ending, self.farewell_then) = outer;
