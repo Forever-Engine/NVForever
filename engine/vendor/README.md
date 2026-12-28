@@ -2123,6 +2123,12 @@ each part marked by a comment starting `NVForever`:
   not on the async compute pool (at most 4 threads, shared with the game's loading). On a
   driver cache that has none of the pipelines (each 0.6-0.8 s), a Novac start's screen waited
   6.1 s for them on the async compute pool and 5.3 s on this pool.
+- `NVForever compile order` (#10436): the tasks of the compile pool wait in a queue of ours
+  (`NvfCompileQueue`), and each turn on the pool runs the first of it, so
+  `PipelineCache::nvf_compile_first(ids)` puts pipelines before the backlog, those already
+  waiting too. nvforever's `pipboy_ready.rs` does so while the first raise of the Pip-Boy is
+  held for its own. With none named the order is the one asked, as upstream. The crate depends
+  on `async-task` for it, which `bevy_tasks::Task` is from (already in the build).
 - `NVForever modules off the lock`: the pipeline tasks take their shader modules from
   bevy_shader's `ShaderCache::prepare` (below) under the lock, then make the ones left to them
   without it (`nvf_modules`: naga's parse, validation and SPIR-V, and `vkCreateShaderModule`)
