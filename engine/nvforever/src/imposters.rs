@@ -13,7 +13,7 @@
 //! camera is the player's eye; the free-fly camera has no player].
 //!
 //! The drawn references' scripts run while they are drawn (`fnv_game::Game::imposter_refs`):
-//! Lucky 38 Exterior Remastered places a day and a night tower imposter at one spot and
+//! [hypothesis] Lucky 38 Exterior Remastered places a day and a night tower imposter at one spot and
 //! each hides itself by its own GameMode block at the other time of day; with neither
 //! running, both stood there and z-fought (white, red and dark tubes by view angle). Their
 //! Disable and Enable reach the drawn entities through `RefVisual` sync (nvf-play).

@@ -3362,7 +3362,7 @@ pub struct Game<'a> {
     /// imposter region the camera stands in, drawn at any distance). Their per-frame blocks
     /// run as those of references in loaded cells do ([`Game::active_refs`]) [hypothesis:
     /// the original runs an object script while its reference's 3D is loaded, and an
-    /// imposter's is; Lucky 38 Exterior Remastered swaps its day and night tower imposters
+    /// imposter's is; [hypothesis] Lucky 38 Exterior Remastered swaps its day and night tower imposters
     /// by their own GameMode blocks, and without them both stood at one spot and
     /// z-fought]. Set by the engine whenever the drawn set changes; not saved.
     pub imposter_refs: BTreeSet<FormId>,
