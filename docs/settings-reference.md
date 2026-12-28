@@ -189,7 +189,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: When a VATS shot kills its last mark, a cinematic camera can show the kill. Last
   enemy: only when no other enemy is still fighting you. Every kill: whoever is left. Off:
   never.
-- Registered in `engine/nvf-play/src/kill_cam.rs`
+- Registered in `engine/nvf-play-photo/src/kill_cam.rs`
 
 ## Gameplay › Camera
 

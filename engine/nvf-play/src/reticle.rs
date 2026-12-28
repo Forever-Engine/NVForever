@@ -868,7 +868,7 @@ fn draw(
         Option<Res<crate::aim_zoom::TrueSights>>,
         Option<Res<crate::aim_zoom::Scope>>,
         Option<Res<crate::player::ViewDriven>>,
-        Option<Res<crate::kill_cam::KillCam>>,
+        Option<Res<crate::camera_hooks::KillCamState>>,
         Option<Res<crate::tweaks::TweakSettings>>,
         Option<Res<crate::vats_mode::VatsMode>>,
     ),
@@ -911,7 +911,7 @@ fn draw(
     // (the opening's wake-up, `crate::player::ViewDriven`): only subtitles then [owner
     // 2026-10-24: "E) Talk Doc Mitchell" showed in the starting bed sequence].
     let held = driven.is_some_and(|d| d.0);
-    // Nor while a kill camera plays (`crate::kill_cam`) [owner's playtest request #1034],
+    // Nor while a kill camera plays (`nvf_play_photo::kill_cam`) [owner's playtest request #1034],
     // nor under the weapon wheel (docs/design/weapon-wheel.md §7).
     let killcam = kill_cam.is_some_and(|k| k.active());
     // Nor while the classic VATS style chooses targets: the pointer and the target screen

@@ -1424,7 +1424,7 @@ fn goto_and_look(
     mut player: ResMut<Player>,
     (locks, crossing, idle_hold): (Res<crate::control::ControlLocks>, Option<Res<crate::seamless::fade::Held>>, Option<Res<crate::control::IdleHold>>),
     mut stats: ResMut<crate::control::LockStats>,
-    (driven, kill_cam): (Option<Res<crate::player::ViewDriven>>, Option<Res<crate::kill_cam::KillCam>>),
+    (driven, kill_cam): (Option<Res<crate::player::ViewDriven>>, Option<Res<crate::camera_hooks::KillCamState>>),
     (state, zoom): (Res<State<crate::PlayState>>, Option<Res<crate::dialogue_zoom::DialogueZoom>>),
     mut turned: Option<ResMut<crate::player::LookTurn>>,
 ) {
@@ -1473,7 +1473,7 @@ fn goto_and_look(
             info!("test aid: look heading {:.1} pitch {:.1} ignored: an animation drives the view", h.to_degrees(), p.to_degrees());
             continue;
         }
-        // As the mouse, held while a kill camera plays (`crate::kill_cam`).
+        // As the mouse, held while a kill camera plays (`nvf_play_photo::kill_cam`).
         if kill_cam.as_deref().is_some_and(|k| k.active()) {
             info!("test aid: look heading {:.1} pitch {:.1} ignored: the kill camera has the view", h.to_degrees(), p.to_degrees());
             continue;

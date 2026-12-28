@@ -151,7 +151,7 @@ fn show_hits_and_deaths(
     world: Option<Res<WorldData>>,
     actor_world: Option<Res<crate::actors::ActorWorld>>,
     mut motion: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
-    (vats, kill_cam, mut dismembered): (Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::kill_cam::KillCam>>, MessageReader<nvf_play::dismember::Dismembered>),
+    (vats, kill_cam, mut dismembered): (Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play_photo::kill_cam::KillCam>>, MessageReader<nvf_play::dismember::Dismembered>),
 ) {
     // Actors whose code mod's rig reacts to hits in place of the engine (`codemod_rig.rs`),
     // and those whose mod plays their deaths on it, for how long.

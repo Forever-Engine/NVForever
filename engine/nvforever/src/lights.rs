@@ -189,9 +189,9 @@ impl Plugin for LightsPlugin {
                     patch_display_sum,
                     dropped_lights,
                     sync_script_lights,
-                    animate_lights.run_if(nvf_play::photo_mode::view_live),
+                    animate_lights.run_if(nvf_play_photo::photo_mode::view_live),
                     bind_model_lights,
-                    animate_model_lights.run_if(nvf_play::photo_mode::view_live),
+                    animate_model_lights.run_if(nvf_play_photo::photo_mode::view_live),
                 )
                     .chain()
                     .after(nvf_play::PlaySet::Sync),

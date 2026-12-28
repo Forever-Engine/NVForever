@@ -63,7 +63,7 @@
 
 pub mod marker;
 pub mod touch_map;
-pub(crate) mod model;
+pub mod model;
 pub(crate) mod outline;
 pub(crate) mod read;
 

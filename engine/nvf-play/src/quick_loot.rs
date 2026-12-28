@@ -849,7 +849,7 @@ type Overlays<'w> = (
     Option<Res<'w, crate::vats_mode::VatsMode>>,
     Option<Res<'w, crate::creator::CreatorMenu>>,
     Option<Res<'w, crate::player::ViewDriven>>,
-    Option<Res<'w, crate::kill_cam::KillCam>>,
+    Option<Res<'w, crate::camera_hooks::KillCamState>>,
     Option<Res<'w, crate::control::ControlLocks>>,
     Option<Res<'w, crate::hud::HudHidden>>,
 );

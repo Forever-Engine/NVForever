@@ -282,7 +282,7 @@ pub struct HudView {
     pub detected_by: Option<String>,
     /// The body armour's condition, 0 to 1, under the Armor Condition tweak.
     pub armor: Option<f32>,
-    /// A kill camera has the view, which hides the HUD (`crate::kill_cam`).
+    /// A kill camera has the view, which hides the HUD (`nvf_play_photo::kill_cam`).
     pub kill_cam: bool,
     /// Why the HUD is not shown, in words for the log (`crate::xp_meter`'s level-up wait,
     /// #3882); `None` while it is shown.
@@ -577,7 +577,7 @@ fn gather(
     mut view: ResMut<HudView>,
     (vats, wheel): (Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::weapon_wheel::WeaponWheel>>),
     driven: Option<Res<crate::player::ViewDriven>>,
-    kill_cam: Option<Res<crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     arm: Option<Res<crate::armwrestle_coop::ArmSeat>>,
 ) {
@@ -593,7 +593,7 @@ fn gather(
     // wheel is open (docs/design/weapon-wheel.md §7) [design].
     let posed = driven.is_some_and(|d| d.0);
     let wheel_open = wheel.is_some_and(|w| w.is_open());
-    // Nor while a kill camera plays (`crate::kill_cam`) [owner's playtest request #1034].
+    // Nor while a kill camera plays (`nvf_play_photo::kill_cam`) [owner's playtest request #1034].
     // Nor while the classic VATS style plays its queued attacks (`VatsMode::playing_back`).
     let playback = vats.as_ref().is_some_and(|v| v.playing_back());
     let camera = kill_cam.as_deref().is_some_and(|k| k.active());

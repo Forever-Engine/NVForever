@@ -22,7 +22,7 @@
 //! photo is graded as the screen is. Every option goes back to its default when photo mode
 //! closes.
 //!
-//! **Opening and closing.** Photo Mode (`crate::bindings::Control::PhotoMode`, the one
+//! **Opening and closing.** Photo Mode (`nvf_play::bindings::Control::PhotoMode`, the one
 //! binding photo mode has; unbound by default, no key and no controller button, #3634)
 //! opens it in the world with no menu, console or loading screen up; the pause menu's
 //! Photo Mode entry does too, which is how it opens until the player binds it.
@@ -31,7 +31,7 @@
 //!
 //! **The game pauses** while it is open: the world stands still as under a menu
 //! (`PlayState::Menu`) and so does the picture (the virtual clock,
-//! `crate::pause::freeze_picture`).
+//! `nvf_play::pause::freeze_picture`).
 //!
 //! **The picture** ([`take`]): the panel, the corner messages and every other piece of the
 //! interface are hidden for one frame and the window is captured at its full size, then
@@ -40,7 +40,7 @@
 //! the local date and time and the place ([`photo_file_name`]): "NVForever 2026-11-10
 //! 01-23-45 Goodsprings.png". "Photo saved" is photo mode's own notice then, low in the
 //! middle of the view ([`NOTICE_SECONDS`]), the file's full path on a line below it (#6642); the corner messages wait, hidden and with their
-//! clocks stopped, until photo mode closes, as behind a menu (`crate::corner_messages`)
+//! clocks stopped, until photo mode closes, as behind a menu (`nvf_play::corner_messages`)
 //! [design: they are part of the HUD, which photo mode hides].
 //!
 //! **Controls** [design]. Photo mode's keys and buttons are its own and fixed, but for
@@ -87,20 +87,20 @@
 //! free camera's range is brought back within it. While the console is over Photo Mode (in
 //! co-op, where it can open) the replay holds still and no key stops it.
 
-use crate::bindings::{Bindings, Control, InputDevice};
-use crate::pad::PadInput;
+use nvf_play::bindings::{Bindings, Control, InputDevice};
+use nvf_play::pad::PadInput;
 use bevy::ecs::system::SystemParam;
-use crate::control::{BodyView, PlayerControl, Pov};
-use crate::interface::{amber, at, u};
-use crate::lockpick::screen::{Ctx, FontKind, Kit};
-use crate::phys::PhysState;
+use nvf_play::control::{BodyView, PlayerControl, Pov};
+use nvf_play::interface::{amber, at, u};
+use nvf_play::lockpick::screen::{Ctx, FontKind, Kit};
+use nvf_play::phys::PhysState;
 use crate::photo_folder::{self, Chose, FolderRow, SaveTo, Typed, Typing};
 use crate::photo_lights::{CameraHold, Inputs, PhotoLights, Route, Row};
 use crate::photo_path::{self, Here};
 use crate::photo_path_tab::{self, Added, Lens, PathEdit, PathPlay, PathRow};
-use crate::player::Player;
+use nvf_play::player::Player;
 use fnv_util::words::{self, tr, tr_str, trf};
-use crate::{space, PlaySet, PlayState, PlayerCamera};
+use nvf_play::{space, PlaySet, PlayState, PlayerCamera};
 use bevy::image::CompressedImageFormatSupport;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -510,7 +510,7 @@ impl PhotoSettings {
             Setting::Focus => match focus_units(self.get(s)) {
                 None => "Auto".into(),
                 Some(u) => {
-                    let m = u / crate::pipboy::data::model::UNITS_PER_METRE;
+                    let m = u / nvf_play::pipboy::data::model::UNITS_PER_METRE;
                     if m < 10.0 {
                         format!("{m:.1} m")
                     } else {
@@ -552,7 +552,7 @@ impl Default for PhotoSettings {
 }
 
 /// The game's field of view (degrees across 4:3) a vertical angle in radians stands for:
-/// the inverse of `crate::free_cam::vertical_fov`.
+/// the inverse of `nvf_play::free_cam::vertical_fov`.
 pub fn game_fov(vertical: f32) -> f32 {
     (2.0 * ((vertical / 2.0).tan() * 4.0 / 3.0).atan()).to_degrees()
 }
@@ -600,24 +600,13 @@ pub fn unique_path(dir: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> Pat
 }
 
 /// The captured window (`w`×`h`) as tight 8-bit sRGB RGB rows (alpha dropped), from its
-/// texture format; the HDR window's fp16 too (`crate::window_shot`, #8616).
-pub fn rgb_rows(data: &[u8], w: u32, h: u32, format: bevy::render::render_resource::TextureFormat, hdr: crate::window_shot::HdrScale) -> Result<Vec<u8>, String> {
-    crate::window_shot::rgb8(data, w, h, format, hdr)
+/// texture format; the HDR window's fp16 too (`nvf_play::window_shot`, #8616).
+pub fn rgb_rows(data: &[u8], w: u32, h: u32, format: bevy::render::render_resource::TextureFormat, hdr: nvf_play::window_shot::HdrScale) -> Result<Vec<u8>, String> {
+    nvf_play::window_shot::rgb8(data, w, h, format, hdr)
 }
 
 /// `rgb` (tight 8-bit RGB rows) as a PNG at `path`, its folder made.
-pub fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    enc.set_color(png::ColorType::Rgb);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut w = enc.write_header().map_err(|e| e.to_string())?;
-    w.write_image_data(rgb).map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())
-}
+pub use nvf_play::window_shot::write_png;
 
 // ---- the state -----------------------------------------------------------------------
 
@@ -749,7 +738,7 @@ impl PhotoMode {
         let s = &self.settings;
         let n = f_number(s.get(Setting::Aperture));
         let n = n.filter(|_| self.on)?;
-        let strength = blur_strength(n, crate::free_cam::vertical_fov(s.fov));
+        let strength = blur_strength(n, nvf_play::free_cam::vertical_fov(s.fov));
         let focus = focus_units(s.get(Setting::Focus)).unwrap_or(self.auto_focus).max(1.0);
         let sharp = (focus * DOF_SHARP.0 + DOF_SHARP.1) * sharp_scale(n);
         Some(PhotoDof { strength, sharp, full: sharp + focus * DOF_RAMP.0 + DOF_RAMP.1, focus })
@@ -1102,8 +1091,15 @@ pub struct PhotoDof {
 }
 
 /// Asked to open photo mode on the next frame in the world (the pause menu's entry).
-#[derive(Resource, Default)]
-pub struct PhotoRequest(pub bool);
+pub use nvf_play::camera_hooks::PhotoRequest;
+
+fn sync_photo_state(photo: &PhotoMode, state: Option<&mut nvf_play::camera_hooks::PhotoModeState>) {
+    if let Some(s) = state {
+        s.on = photo.on;
+        s.active = photo.active;
+        s.coop = photo.coop;
+    }
+}
 
 /// Photo mode's keys and buttons: fixed, but for its opener, the Photo Mode binding
 /// ([`Control::PhotoMode`]: unbound by default, #3634) [design].
@@ -1173,12 +1169,12 @@ impl PhotoKey {
 pub struct PhotoInput<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
-    pads: crate::pad::ActionPads<'w, 's>,
+    pads: nvf_play::pad::ActionPads<'w, 's>,
     bindings: Res<'w, Bindings>,
-    sticks: Option<Res<'w, crate::pad::StickButtons>>,
-    /// A live tool holding the controls (`crate::live_tool`) and a text field with the keys:
+    sticks: Option<Res<'w, nvf_play::pad::StickButtons>>,
+    /// A live tool holding the controls (`nvf_play::live_tool`) and a text field with the keys:
     /// the Photo Mode binding is not read while either holds.
-    holds: (Option<Res<'w, crate::live_tool::LiveTool>>, Option<Res<'w, crate::bindings::KeyboardCapture>>),
+    holds: (Option<Res<'w, nvf_play::live_tool::LiveTool>>, Option<Res<'w, nvf_play::bindings::KeyboardCapture>>),
 }
 
 impl PhotoInput<'_, '_> {
@@ -1297,7 +1293,7 @@ pub fn view_live(photo: Option<Res<PhotoMode>>) -> bool {
 
 /// Whether the player is in a co-op game with someone else (the lobby lists this player
 /// too, so alone in an open lobby the game pauses as it does without co-op).
-fn in_coop(lobby: Option<&crate::lobby::LobbyState>) -> bool {
+fn in_coop(lobby: Option<&nvf_play::lobby::LobbyState>) -> bool {
     lobby.is_some_and(|l| l.players.len() > 1)
 }
 
@@ -1335,6 +1331,7 @@ impl Plugin for PhotoModePlugin {
             Err(_) => Vec::new(),
         };
         app.init_resource::<PhotoMode>()
+            .init_resource::<nvf_play::camera_hooks::PhotoModeState>()
             .init_resource::<PhotoRequest>()
             .init_resource::<Darkroom>()
             .init_resource::<HeldView>()
@@ -1344,10 +1341,10 @@ impl Plugin for PhotoModePlugin {
             .add_systems(Update, toggle.after(PlaySet::Scripts).before(PlaySet::Ui))
             .add_systems(Update, stop_path.after(PlaySet::Scripts).before(toggle))
             .add_systems(Update, hold_world.in_set(PlaySet::Sync))
-            .add_systems(Update, place.in_set(PlaySet::Physics).after(crate::control::place_camera).after(crate::free_cam::fly))
+            .add_systems(Update, place.in_set(PlaySet::Physics).after(nvf_play::control::place_camera).after(nvf_play::free_cam::fly))
             .add_systems(Update, (adjust, folder_work, count_notice, developed, draw).chain().in_set(PlaySet::Ui))
-            .add_systems(Update, lift.in_set(PlaySet::Sync).before(crate::aim_zoom::zoom).before(crate::dialogue_zoom::apply))
-            .add_systems(Update, zoom.in_set(PlaySet::Sync).after(crate::aim_zoom::zoom).after(crate::dialogue_zoom::apply))
+            .add_systems(Update, lift.in_set(PlaySet::Sync).before(nvf_play::aim_zoom::zoom).before(nvf_play::dialogue_zoom::apply))
+            .add_systems(Update, zoom.in_set(PlaySet::Sync).after(nvf_play::aim_zoom::zoom).after(nvf_play::dialogue_zoom::apply))
             .add_systems(
                 PostUpdate,
                 (
@@ -1377,25 +1374,26 @@ fn due(aid: &mut PhotoAid, now: f32) -> Vec<String> {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn toggle(
     input: PhotoInput,
-    time: crate::pause::AidTime,
+    time: nvf_play::pause::AidTime,
     mut aid: ResMut<PhotoAid>,
     mut request: ResMut<PhotoRequest>,
-    mut photo: ResMut<PhotoMode>,
+    (mut photo, mut photo_state): (ResMut<PhotoMode>, Option<ResMut<nvf_play::camera_hooks::PhotoModeState>>),
     mut control: ResMut<PlayerControl>,
     (state, console, paused, menu, loading, free_cam, kill_cam): (
         Res<State<PlayState>>,
-        Res<crate::console::Console>,
-        Res<crate::pause::Paused>,
-        Res<crate::menu::ActiveMenu>,
-        Res<crate::loading::Loading>,
-        Option<Res<crate::free_cam::FreeCam>>,
+        Res<nvf_play::console::Console>,
+        Res<nvf_play::pause::Paused>,
+        Res<nvf_play::menu::ActiveMenu>,
+        Res<nvf_play::loading::Loading>,
+        Option<Res<nvf_play::free_cam::FreeCam>>,
         Option<Res<crate::kill_cam::KillCam>>,
     ),
-    (player, body, lobby): (Option<Res<Player>>, Res<BodyView>, Option<Res<crate::lobby::LobbyState>>),
+    (player, body, lobby): (Option<Res<Player>>, Res<BodyView>, Option<Res<nvf_play::lobby::LobbyState>>),
     mut next: ResMut<NextState<PlayState>>,
     cams: Query<(&Transform, &Projection), With<PlayerCamera>>,
     mut aid_actions: Local<Vec<String>>,
 ) {
+    (|| {
     // `open`, `open-coop` and `close` are this system's; the rest go on to `adjust`, in
     // their order.
     let (mine, rest): (Vec<String>, Vec<String>) = due(&mut aid, time.elapsed_secs()).into_iter().partition(|a| a == "open" || a == "open-coop" || a == "close");
@@ -1439,7 +1437,7 @@ fn toggle(
         return;
     }
     // The pause menu's entry asks while the menu is still up: the request waits for play
-    // to resume (`crate::graphics_resume` can hold the resume a few frames).
+    // to resume (`nvf_play::graphics_resume` can hold the resume a few frames).
     let resuming = request.0 && (paused.0 || *state.get() != PlayState::Playing);
     if resuming {
         return;
@@ -1459,7 +1457,7 @@ fn toggle(
     }
     let vfov = match proj {
         Projection::Perspective(p) => p.fov,
-        _ => crate::free_cam::vertical_fov(75.0),
+        _ => nvf_play::free_cam::vertical_fov(75.0),
     };
     let coop = in_coop(lobby.as_deref()) || as_coop;
     let pivot = body.pivot.unwrap_or(p.eye());
@@ -1491,6 +1489,8 @@ fn toggle(
     }
     let what = if coop { "co-op: the view holds, the world goes on" } else { "the game pauses" };
     info!("photo mode: open ({what}), zoom {:.0}°", f.settings.fov);
+    })();
+    sync_photo_state(&photo, photo_state.as_deref_mut());
 }
 
 fn close_photo(photo: &mut PhotoMode, control: &mut PlayerControl, next: &mut NextState<PlayState>) {
@@ -1523,10 +1523,10 @@ fn close_photo(photo: &mut PhotoMode, control: &mut PlayerControl, next: &mut Ne
 fn stop_path(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    pads: crate::pad::ActionPads,
+    pads: nvf_play::pad::ActionPads,
     mut photo: ResMut<PhotoMode>,
     mut aid: ResMut<PathAid>,
-    (console, bindings): (Option<Res<crate::console::Console>>, Option<Res<Bindings>>),
+    (console, bindings): (Option<Res<nvf_play::console::Console>>, Option<Res<Bindings>>),
 ) {
     if photo.path_swallow {
         photo.path_swallow = false;
@@ -1534,7 +1534,7 @@ fn stop_path(
     if photo.path_play.is_none() || !photo.active || console.is_some_and(|c| c.open) {
         return;
     }
-    if photo.coop && crate::bindings::binding_just_pressed(bindings.as_deref(), Control::Console, |k| keys.just_pressed(k), |m| mouse.just_pressed(m)) {
+    if photo.coop && nvf_play::bindings::binding_just_pressed(bindings.as_deref(), Control::Console, |k| keys.just_pressed(k), |m| mouse.just_pressed(m)) {
         return;
     }
     let key = keys.get_just_pressed().any(|&k| photo_path_tab::stops_replay(k));
@@ -1546,7 +1546,7 @@ fn stop_path(
 }
 
 /// The world stays held while photo mode is open (as the free camera's mode 1).
-fn hold_world(photo: Res<PhotoMode>, console: Res<crate::console::Console>, paused: Res<crate::pause::Paused>, menu: Res<crate::menu::ActiveMenu>, mut next: ResMut<NextState<PlayState>>, state: Res<State<PlayState>>) {
+fn hold_world(photo: Res<PhotoMode>, console: Res<nvf_play::console::Console>, paused: Res<nvf_play::pause::Paused>, menu: Res<nvf_play::menu::ActiveMenu>, mut next: ResMut<NextState<PlayState>>, state: Res<State<PlayState>>) {
     if photo.holds_world() && !console.open && !paused.0 && menu.0.is_none() && matches!(*state.get(), PlayState::Playing | PlayState::Menu) {
         NextState::set_if_different(&mut *next, PlayState::Menu);
     }
@@ -1565,7 +1565,7 @@ fn within_range(at: [f32; 3], pivot: [f32; 3]) -> [f32; 3] {
 }
 
 /// The left and right triggers' pull, 0 to 1.
-fn trigger(pads: &crate::pad::ActionPads, b: GamepadButton) -> f32 {
+fn trigger(pads: &nvf_play::pad::ActionPads, b: GamepadButton) -> f32 {
     pads.iter().filter_map(|g| g.get(b)).fold(0.0, f32::max)
 }
 
@@ -1575,13 +1575,13 @@ fn place(
     real: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
     (motion, scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
-    pads: crate::pad::ActionPads,
+    pads: nvf_play::pad::ActionPads,
     player: Option<Res<Player>>,
     body: Res<BodyView>,
     mut phys: ResMut<PhysState>,
     mut photo: ResMut<PhotoMode>,
     mut cams: Query<&mut Transform, With<PlayerCamera>>,
-    time: crate::pause::AidTime,
+    time: nvf_play::pause::AidTime,
     mut aid: Local<Option<Vec<(f32, String)>>>,
     mut path_aid: ResMut<PathAid>,
 ) {
@@ -1714,8 +1714,8 @@ fn place(
         info!("photo mode: the camera is {}", if f.locked { "locked" } else { "free again" });
     }
     if !replaying && f.active && !f.capturing() {
-        let stick_r = crate::pad::stick(&pads, false);
-        let stick_l = crate::pad::stick(&pads, true);
+        let stick_r = nvf_play::pad::stick(&pads, false);
+        let stick_l = nvf_play::pad::stick(&pads, true);
         // Alt (or the left stick's click) is the fine-tune modifier: the fly speed and the look slow down.
         let slow = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) || pads.iter().any(|g| g.get(GamepadButton::LeftThumb).is_some_and(|v| v > 0.5));
         let raw = Vec2::new(motion.delta.x * LOOK_PER_PIXEL + stick_r.x * STICK_TURN * dt, -motion.delta.y * LOOK_PER_PIXEL + stick_r.y * STICK_TURN * dt) * if slow { SLOW } else { 1.0 };
@@ -1825,7 +1825,7 @@ fn place(
     let dir = space::look_dir(f.heading, f.pitch);
     let centre = phys.ray(out, dir, FOCUS_FAR, Filter::default()).map_or(FOCUS_FAR, |h| h.distance);
     let shown = !f.settings.hide_player();
-    f.auto_focus = auto_focus(out, dir, pivot, crate::free_cam::vertical_fov(f.settings.fov), shown, centre);
+    f.auto_focus = auto_focus(out, dir, pivot, nvf_play::free_cam::vertical_fov(f.settings.fov), shown, centre);
     f.cam_at = out;
     // Pinned lights ride the camera.
     for l in f.lights.lights.iter_mut().filter(|l| l.pinned) {
@@ -1858,11 +1858,16 @@ fn replay_frame(f: &mut PhotoMode, aid: &mut PathAid, play: PathPlay, step: phot
 }
 
 /// Take photo mode's zoom off the camera: what lies under it goes back before the game's
-/// writers of the field of view read it (`crate::aim_zoom::zoom`,
-/// `crate::dialogue_zoom::apply`, which take whatever they did not write for the unzoomed
+/// writers of the field of view read it (`nvf_play::aim_zoom::zoom`,
+/// `nvf_play::dialogue_zoom::apply`, which take whatever they did not write for the unzoomed
 /// view). Something else that wrote since (the settings, the console) is the view under
 /// now. After a close it stays there: photo mode never saves its zoom anywhere.
-fn lift(mut photo: ResMut<PhotoMode>, mut cams: Query<&mut Projection, With<PlayerCamera>>) {
+fn lift(
+    mut photo: ResMut<PhotoMode>,
+    mut photo_state: Option<ResMut<nvf_play::camera_hooks::PhotoModeState>>,
+    mut cams: Query<&mut Projection, With<PlayerCamera>>,
+) {
+    sync_photo_state(&photo, photo_state.as_deref_mut());
     let Some(applied) = photo.applied.take() else { return };
     let Ok(mut proj) = cams.single_mut() else { return };
     let Projection::Perspective(p) = &mut *proj else { return };
@@ -1884,7 +1889,7 @@ fn zoom(mut photo: ResMut<PhotoMode>, mut cams: Query<&mut Projection, With<Play
     }
     let Ok(mut proj) = cams.single_mut() else { return };
     let Projection::Perspective(p) = &mut *proj else { return };
-    let want = crate::free_cam::vertical_fov(photo.settings.fov);
+    let want = nvf_play::free_cam::vertical_fov(photo.settings.fov);
     photo.vfov = p.fov;
     p.fov = want;
     photo.applied = Some(want);
@@ -1925,7 +1930,7 @@ fn light_row_press(f: &mut PhotoMode, row: Row, dir: f32) {
 /// The names of where the player is, as a path records them: outside the worldspace's
 /// editor ID; inside the cell's editor ID, else its name. A record with neither is named by
 /// its FormID.
-fn place_names(world: Option<&crate::PlayWorld>, loc: Option<&crate::Location>) -> (Option<String>, Option<String>) {
+fn place_names(world: Option<&nvf_play::PlayWorld>, loc: Option<&nvf_play::Location>) -> (Option<String>, Option<String>) {
     let (Some(w), Some(l)) = (world, loc) else { return (None, None) };
     let index = &w.0.index;
     match l.interior {
@@ -1935,7 +1940,7 @@ fn place_names(world: Option<&crate::PlayWorld>, loc: Option<&crate::Location>) 
 }
 
 /// What `adjust` reads of where the player is, for the Path tab.
-type PlaceParams<'w> = (Option<Res<'w, crate::PlayWorld>>, Option<Res<'w, crate::Location>>, Option<Res<'w, Player>>, Option<Res<'w, BodyView>>);
+type PlaceParams<'w> = (Option<Res<'w, nvf_play::PlayWorld>>, Option<Res<'w, nvf_play::Location>>, Option<Res<'w, Player>>, Option<Res<'w, BodyView>>);
 
 impl PhotoMode {
     /// The test aid's due actions this frame (`adjust`), in their order. The `path=`
@@ -2022,7 +2027,7 @@ fn adjust(
     real: Res<Time<Real>>,
     keys: PhotoInput,
     scroll: Res<AccumulatedMouseScroll>,
-    time: crate::pause::AidTime,
+    time: nvf_play::pause::AidTime,
     mut aid: ResMut<PhotoAid>,
     mut photo: ResMut<PhotoMode>,
     mut commands: Commands,
@@ -2411,8 +2416,8 @@ fn count_notice(real: Res<Time<Real>>, mut photo: ResMut<PhotoMode>) {
 fn developed(
     mut room: ResMut<Darkroom>,
     mut photo: ResMut<PhotoMode>,
-    world: Option<Res<crate::PlayWorld>>,
-    loc: Option<Res<crate::Location>>,
+    world: Option<Res<nvf_play::PlayWorld>>,
+    loc: Option<Res<nvf_play::Location>>,
     player: Option<Res<Player>>,
 ) {
     let answers: Vec<_> = room.done.lock().map(|r| r.try_iter().collect()).unwrap_or_default();
@@ -2432,7 +2437,7 @@ fn developed(
     let Some(image) = room.picture.take() else { return };
     photo.shot = Shot::Idle;
     let place = match (world.as_deref(), loc.as_deref()) {
-        (Some(w), Some(l)) => crate::pipboy::data::read::place_name(w.0.lo, w.0.schema, w.0.index, l.world, l.interior, player.as_deref().map_or([0.0; 3], |p| p.feet)),
+        (Some(w), Some(l)) => nvf_play::pipboy::data::read::place_name(w.0.lo, w.0.schema, w.0.index, l.world, l.interior, player.as_deref().map_or([0.0; 3], |p| p.feet)),
         _ => String::new(),
     };
     let send = room.send.clone();
@@ -2461,7 +2466,7 @@ fn developed(
     let (w, h) = (image.width(), image.height());
     let format = image.texture_descriptor.format;
     let data = image.data.unwrap_or_default();
-    let hdr = crate::window_shot::HdrScale::now();
+    let hdr = nvf_play::window_shot::HdrScale::now();
     info!("photo mode: captured {w}x{h}, writing {}", path.display());
     std::thread::spawn(move || {
         let r = fnv_install::guard_write(&path, None).map_err(|e| e.to_string()).and_then(|_| rgb_rows(&data, w, h, format, hdr)).and_then(|rgb| write_png(&path, w, h, &rgb)).map(|_| (path, fell_back));
@@ -2471,11 +2476,11 @@ fn developed(
 
 /// While open, every piece of the interface but the panel, the grid and photo mode's
 /// notice is hidden; for the picture, all of it. What was hidden comes back when photo
-/// mode closes. The corner messages wait, hidden, until it closes (`crate::corner_messages`).
+/// mode closes. The corner messages wait, hidden, until it closes (`nvf_play::corner_messages`).
 #[allow(clippy::type_complexity)]
 fn hide_interface(
     mut photo: ResMut<PhotoMode>,
-    mut roots: Query<(Entity, &mut Visibility, Has<PhotoRoot>, Has<crate::corner_messages::AreaRoot>, Has<GridRoot>, Has<NoticeRoot>), (With<Node>, Without<ChildOf>)>,
+    mut roots: Query<(Entity, &mut Visibility, Has<PhotoRoot>, Has<nvf_play::corner_messages::AreaRoot>, Has<GridRoot>, Has<NoticeRoot>), (With<Node>, Without<ChildOf>)>,
 ) {
     let f = &mut *photo;
     if !f.on {
@@ -2501,7 +2506,7 @@ fn hide_interface(
             continue;
         }
         // The corner messages hide and wait themselves while photo mode is open
-        // (`crate::corner_messages`).
+        // (`nvf_play::corner_messages`).
         if corner {
             continue;
         }
@@ -2571,10 +2576,10 @@ fn restore_live(mut held: ResMut<HeldView>, mut q: Query<&mut GlobalTransform>) 
 const SOFT: Handle<Image> = bevy::asset::uuid_handle!("8a4f1c2e-6b3d-4e7a-9c15-2d7e0b6f4a91");
 const SOFT_SIDE: u32 = 66;
 const SOFT_EDGE: f32 = 32.0;
-/// As dark as the menus drawn over the world (`crate::interface::TOP_MENU_SHADE`), so the
+/// As dark as the menus drawn over the world (`nvf_play::interface::TOP_MENU_SHADE`), so the
 /// amber reads over a bright sky or ground too [design; observed: buckallobill, in game: at
 /// 0.8, fading in under the text, the backing was nearly gone over bright ground].
-const SOFT_ALPHA: f32 = crate::interface::TOP_MENU_SHADE;
+const SOFT_ALPHA: f32 = nvf_play::interface::TOP_MENU_SHADE;
 /// The fade is drawn up to this many times its picture's size, so it stays soft on a
 /// large screen.
 const SOFT_SCALE: f32 = 3.0;
@@ -2666,13 +2671,13 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     roots: Query<Entity, OwnRoots>,
-    (mut kit, mut shown, glyphs): (Local<crate::interface::Kept<Kit>>, Local<Option<String>>, Res<crate::pad::PadGlyphs>),
+    (mut kit, mut shown, glyphs): (Local<nvf_play::interface::Kept<Kit>>, Local<Option<String>>, Res<nvf_play::pad::PadGlyphs>),
 ) {
     let controller = bindings.device == InputDevice::Controller;
     // With Sharp, the view's pixels and the letters too: its lines are baked for them
-    // (`crate::vector_menu::DrawnFor`).
-    let key = view_key(&photo, controller).map(|k| if crate::vector_menu::on() { format!("{k}:{:?}", crate::vector_menu::drawn_for()) } else { k });
-    // New letters (`crate::vector_font::screen_face`): drawn again.
+    // (`nvf_play::vector_menu::DrawnFor`).
+    let key = view_key(&photo, controller).map(|k| if nvf_play::vector_menu::on() { format!("{k}:{:?}", nvf_play::vector_menu::drawn_for()) } else { k });
+    // New letters (`nvf_play::vector_font::screen_face`): drawn again.
     if key == *shown && !(key.is_some() && kit.stale()) {
         return;
     }
@@ -2683,7 +2688,7 @@ fn draw(
     if !photo.on {
         return;
     }
-    let bc = crate::interface::bc_supported(formats.as_deref());
+    let bc = nvf_play::interface::bc_supported(formats.as_deref());
     let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
     let mut c = Ctx { kit, data: data.as_deref(), images: &mut images, bc, glyphs: &glyphs };
     spawn_panel(&mut commands, &mut c, &photo, controller);
@@ -2769,8 +2774,8 @@ fn spawn_grid(commands: &mut Commands) {
 }
 
 /// A line `w` long with Sharp on: the kit's, square-ended with the dark glow.
-fn sharp_rule(w: f32) -> crate::vector_menu::Drawing {
-    crate::vector_menu::Drawing::new(w, crate::vector_menu::LINE).hline(0.0, w, 0.0)
+fn sharp_rule(w: f32) -> nvf_play::vector_menu::Drawing {
+    nvf_play::vector_menu::Drawing::new(w, nvf_play::vector_menu::LINE).hline(0.0, w, 0.0)
 }
 
 /// The slider's knob, the pictures' 6 by 18, its middle on the track's.
@@ -2783,17 +2788,17 @@ const KNOB: Vec2 = Vec2::new(6.0, 18.0);
 /// have their Sharp font version"].
 fn sharp_slider(p: &mut ChildSpawnerCommands, c: &mut Ctx, x: f32, ty: f32, w: f32, share: f32, colours: (Color, Color)) {
     let mid = ty + 1.0;
-    crate::vector_menu::spawn(p, &sharp_rule(w), x, mid - crate::vector_menu::LINE / 2.0, colours.0, c.images);
-    crate::vector_menu::spawn(p, &sharp_slider_lit(w, share), x - KNOB.x / 2.0, mid - KNOB.y / 2.0, colours.1, c.images);
+    nvf_play::vector_menu::spawn(p, &sharp_rule(w), x, mid - nvf_play::vector_menu::LINE / 2.0, colours.0, c.images);
+    nvf_play::vector_menu::spawn(p, &sharp_slider_lit(w, share), x - KNOB.x / 2.0, mid - KNOB.y / 2.0, colours.1, c.images);
 }
 
 /// The lit part of [`sharp_slider`]'s track `w` long, in a box the knob's height (its middle
 /// the track's) from half the knob before the track's start: the line from the start to
 /// `share` of it and the knob centred on that end.
-fn sharp_slider_lit(w: f32, share: f32) -> crate::vector_menu::Drawing {
-    let (line, half, end) = (crate::vector_menu::LINE, KNOB.x / 2.0, w * share.clamp(0.0, 1.0));
+fn sharp_slider_lit(w: f32, share: f32) -> nvf_play::vector_menu::Drawing {
+    let (line, half, end) = (nvf_play::vector_menu::LINE, KNOB.x / 2.0, w * share.clamp(0.0, 1.0));
     let mid = KNOB.y / 2.0;
-    let d = crate::vector_menu::Drawing::new(w + KNOB.x, KNOB.y).block(end, 0.0, end + KNOB.x, KNOB.y);
+    let d = nvf_play::vector_menu::Drawing::new(w + KNOB.x, KNOB.y).block(end, 0.0, end + KNOB.x, KNOB.y);
     if end > 0.0 {
         d.block(half, mid - line / 2.0, half + end, mid + line / 2.0)
     } else {
@@ -2920,7 +2925,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
     // Sharp: the tab's underline, the line under the tabs and the sliders in vector, square
     // ended with the dark glow ([`sharp_rule`], [`sharp_slider`]); the game's font keeps
     // upstream's pictures.
-    let sharp = crate::vector_menu::on();
+    let sharp = nvf_play::vector_menu::on();
     let dim = amber(DIM);
     let tab = f.tab();
     let rows = tab.settings();
@@ -2956,7 +2961,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
                 c.text_in(p, FontKind::Menu, t.label(), x, y - 6.0, false, if on { bright } else { dim });
                 if on {
                     if sharp {
-                        crate::vector_menu::spawn(p, &sharp_rule(w), x, y + 28.0, bright, c.images);
+                        nvf_play::vector_menu::spawn(p, &sharp_rule(w), x, y + 28.0, bright, c.images);
                     } else {
                         c.image(p, "interface\\shared\\line\\solid.dds", at(x, y + 28.0, w, 3.0), bright);
                     }
@@ -2965,7 +2970,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
             }
             y += tabs_h;
             if sharp {
-                crate::vector_menu::spawn(p, &sharp_rule(panel_w - 2.0 * PAD), PAD, y - 12.0 + 1.0 - crate::vector_menu::LINE / 2.0, dim, c.images);
+                nvf_play::vector_menu::spawn(p, &sharp_rule(panel_w - 2.0 * PAD), PAD, y - 12.0 + 1.0 - nvf_play::vector_menu::LINE / 2.0, dim, c.images);
             } else {
                 c.image(p, "interface\\shared\\line\\solid.dds", at(PAD, y - 12.0, panel_w - 2.0 * PAD, 2.0), dim);
             }
@@ -3101,9 +3106,9 @@ mod tests {
 
     #[test]
     fn the_sharp_sliders_lit_line_ends_under_its_knob() {
-        use crate::vector_menu::LINE;
-        let rect = |p: &crate::vector_hud::Part| match &p.form {
-            crate::vector_hud::Form::Rect(r) => *r,
+        use nvf_play::vector_menu::LINE;
+        let rect = |p: &nvf_play::vector_hud::Part| match &p.form {
+            nvf_play::vector_hud::Form::Rect(r) => *r,
             _ => panic!("a block is a rectangle"),
         };
         // Drawn from half a knob before the track: the track's start at KNOB.x / 2.
@@ -3126,13 +3131,13 @@ mod tests {
         assert!(!f.holds_world() && f.holds_view());
         f.on = false;
         assert!(!f.holds_world() && !f.holds_view());
-        let lobby = crate::lobby::LobbyState { players: vec!["a (host)".into(), "b".into()], ..Default::default() };
-        assert!(in_coop(Some(&lobby)) && !in_coop(Some(&crate::lobby::LobbyState::default())) && !in_coop(None));
+        let lobby = nvf_play::lobby::LobbyState { players: vec!["a (host)".into(), "b".into()], ..Default::default() };
+        assert!(in_coop(Some(&lobby)) && !in_coop(Some(&nvf_play::lobby::LobbyState::default())) && !in_coop(None));
     }
 
     /// The field of view `vertical_fov(110)` (93.9° vertical), a wide gameplay setting.
     fn gameplay() -> f32 {
-        crate::free_cam::vertical_fov(110.0)
+        nvf_play::free_cam::vertical_fov(110.0)
     }
 
     /// The camera and the writers of its field of view in a frame's order: photo mode's
@@ -3142,13 +3147,14 @@ mod tests {
         app.insert_resource(Time::<bevy::time::Real>::default())
             .insert_resource(State::new(PlayState::Playing))
             .init_resource::<PlayerControl>()
-            .init_resource::<crate::combat::WeaponAnim>()
-            .init_resource::<crate::aim_zoom::AimZoom>()
-            .init_resource::<crate::aim_zoom::Scope>()
-            .init_resource::<crate::aim_zoom::Scope3d>()
-            .init_resource::<crate::dialogue_zoom::DialogueZoom>()
+            .init_resource::<nvf_play::combat::WeaponAnim>()
+            .init_resource::<nvf_play::aim_zoom::AimZoom>()
+            .init_resource::<nvf_play::aim_zoom::Scope>()
+            .init_resource::<nvf_play::aim_zoom::Scope3d>()
+            .init_resource::<nvf_play::dialogue_zoom::DialogueZoom>()
             .init_resource::<PhotoMode>()
-            .add_systems(Update, (lift, crate::aim_zoom::zoom, crate::dialogue_zoom::apply, zoom).chain());
+            .init_resource::<nvf_play::camera_hooks::PhotoModeState>()
+            .add_systems(Update, (lift, nvf_play::aim_zoom::zoom, nvf_play::dialogue_zoom::apply, zoom).chain());
         app.world_mut().spawn((PlayerCamera, Projection::Perspective(PerspectiveProjection { fov, ..default() })));
         app
     }
@@ -3201,7 +3207,7 @@ mod tests {
     /// A conversation's zoom eased in towards `target` (or out, none) over `n` frames.
     fn talk(app: &mut App, target: Option<f32>, n: usize) {
         for _ in 0..n {
-            app.world_mut().resource_mut::<crate::dialogue_zoom::DialogueZoom>().test_step(target, 0.05);
+            app.world_mut().resource_mut::<nvf_play::dialogue_zoom::DialogueZoom>().test_step(target, 0.05);
             app.update();
         }
     }
@@ -3216,7 +3222,7 @@ mod tests {
         open(&mut app);
         photo_zoom(&mut app, 17.0);
         frames(&mut app, 5);
-        assert!((fov(&mut app) - crate::free_cam::vertical_fov(17.0)).abs() < 1e-5, "photo mode's zoom is on the camera while open");
+        assert!((fov(&mut app) - nvf_play::free_cam::vertical_fov(17.0)).abs() < 1e-5, "photo mode's zoom is on the camera while open");
         close(&mut app);
         frames(&mut app, 3);
         assert_eq!(fov(&mut app), gameplay(), "the field of view it opened on");
@@ -3247,7 +3253,7 @@ mod tests {
         for target in [Some(0.22), None] {
             for _ in 0..40 {
                 talk(&mut app, target, 1);
-                assert!((fov(&mut app) - crate::free_cam::vertical_fov(40.0)).abs() < 1e-5, "photo mode's zoom stays on top");
+                assert!((fov(&mut app) - nvf_play::free_cam::vertical_fov(40.0)).abs() < 1e-5, "photo mode's zoom stays on top");
             }
         }
         close(&mut app);
@@ -3259,9 +3265,9 @@ mod tests {
     /// gives back the zoomed view it opened on.
     #[test]
     fn the_sights_zoom_is_given_back_as_it_was() {
-        let sight = crate::free_cam::vertical_fov(45.0);
+        let sight = nvf_play::free_cam::vertical_fov(45.0);
         let mut app = camera_app(sight);
-        app.insert_resource(crate::aim_zoom::AimZoom::down_the_sights(gameplay(), sight));
+        app.insert_resource(nvf_play::aim_zoom::AimZoom::down_the_sights(gameplay(), sight));
         frames(&mut app, 2);
         // The sights' zoom as it writes it (`zoomed_fov` at a blend of 1, within a rounding).
         let before = fov(&mut app);
@@ -3272,7 +3278,7 @@ mod tests {
         close(&mut app);
         frames(&mut app, 1);
         assert_eq!(fov(&mut app), before);
-        assert_eq!(app.world().resource::<crate::aim_zoom::AimZoom>().blend, 1.0);
+        assert_eq!(app.world().resource::<nvf_play::aim_zoom::AimZoom>().blend, 1.0);
     }
 
     /// A field of view set while open (the settings, the console) is the one the close
@@ -3284,7 +3290,7 @@ mod tests {
         open(&mut app);
         photo_zoom(&mut app, 30.0);
         frames(&mut app, 3);
-        let wider = crate::free_cam::vertical_fov(120.0);
+        let wider = nvf_play::free_cam::vertical_fov(120.0);
         set_fov(&mut app, wider);
         frames(&mut app, 3);
         close(&mut app);
@@ -3399,13 +3405,13 @@ mod tests {
 
     #[test]
     fn a_wide_aperture_blurs_more_and_keeps_a_thinner_slice_sharp() {
-        let v = crate::free_cam::vertical_fov(60.0);
+        let v = nvf_play::free_cam::vertical_fov(60.0);
         let (wide, narrow) = (f_number(1.0).unwrap(), f_number(8.0).unwrap());
         assert_eq!((wide, narrow, f_number(0.0)), (1.4, 16.0, None));
         assert!(blur_strength(wide, v) > blur_strength(narrow, v));
         assert!(sharp_scale(wide) < sharp_scale(narrow));
         // A longer lens (a narrower view) blurs more at the same aperture.
-        assert!(blur_strength(2.8, crate::free_cam::vertical_fov(30.0)) > blur_strength(2.8, crate::free_cam::vertical_fov(90.0)));
+        assert!(blur_strength(2.8, nvf_play::free_cam::vertical_fov(30.0)) > blur_strength(2.8, nvf_play::free_cam::vertical_fov(90.0)));
         assert!((0.0..=1.0).contains(&blur_strength(1.4, 0.05)));
         // The panel shows it as a lens does, and the same focus sharpens less at f/16.
         let mut f = PhotoMode { on: true, auto_focus: 500.0, ..Default::default() };
@@ -3473,7 +3479,7 @@ mod tests {
     #[test]
     fn the_field_of_view_converts_both_ways() {
         for deg in [10.0, 55.0, 75.0, 90.0, 120.0] {
-            assert!((game_fov(crate::free_cam::vertical_fov(deg)) - deg).abs() < 1e-3, "{deg}");
+            assert!((game_fov(nvf_play::free_cam::vertical_fov(deg)) - deg).abs() < 1e-3, "{deg}");
         }
     }
 
@@ -3507,7 +3513,7 @@ mod tests {
     fn the_capture_turns_into_rgb_whatever_its_order() {
         use bevy::render::render_resource::TextureFormat as F;
         let px = [10, 20, 30, 255, 40, 50, 60, 255];
-        let s = crate::window_shot::HdrScale::default();
+        let s = nvf_play::window_shot::HdrScale::default();
         assert_eq!(rgb_rows(&px, 2, 1, F::Rgba8UnormSrgb, s).unwrap(), vec![10, 20, 30, 40, 50, 60]);
         assert_eq!(rgb_rows(&px, 2, 1, F::Bgra8UnormSrgb, s).unwrap(), vec![30, 20, 10, 60, 50, 40]);
         // The HDR window's fp16 (one pixel here) is read too (#8616).
@@ -3727,12 +3733,12 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>().init_resource::<PathAid>().insert_resource(with_path()).add_systems(Update, stop_path);
         app.world_mut().resource_mut::<PhotoMode>().start_replay(true, HERE);
-        app.init_resource::<crate::console::Console>();
-        app.world_mut().resource_mut::<crate::console::Console>().open = true;
+        app.init_resource::<nvf_play::console::Console>();
+        app.world_mut().resource_mut::<nvf_play::console::Console>().open = true;
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyA);
         app.update();
         assert!(app.world().resource::<PhotoMode>().path_play.is_some(), "typing in the console leaves the replay");
-        app.world_mut().resource_mut::<crate::console::Console>().open = false;
+        app.world_mut().resource_mut::<nvf_play::console::Console>().open = false;
         app.world_mut().resource_mut::<PhotoMode>().active = false;
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
@@ -3777,21 +3783,21 @@ mod tests {
     #[test]
     fn the_photo_mode_binding_waits_for_a_live_tool_and_a_text_field() {
         let mut app = App::new();
-        app.init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>().init_resource::<Bindings>().init_resource::<crate::live_tool::LiveTool>();
-        app.world_mut().resource_mut::<Bindings>().rebind(Control::PhotoMode, crate::bindings::Input::Key(KeyCode::F7));
+        app.init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>().init_resource::<Bindings>().init_resource::<nvf_play::live_tool::LiveTool>();
+        app.world_mut().resource_mut::<Bindings>().rebind(Control::PhotoMode, nvf_play::bindings::Input::Key(KeyCode::F7));
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F7);
         let mut sys = bevy::ecs::system::SystemState::<PhotoInput>::new(app.world_mut());
         assert!(sys.get(app.world()).unwrap().just_pressed(PhotoKey::Open));
-        app.world_mut().resource_mut::<crate::live_tool::LiveTool>().open("test");
+        app.world_mut().resource_mut::<nvf_play::live_tool::LiveTool>().open("test");
         assert!(!sys.get(app.world()).unwrap().just_pressed(PhotoKey::Open), "not over a live tool");
         // Closed: the closing frame still holds (its Esc opens nothing), the next lets go.
-        app.world_mut().resource_mut::<crate::live_tool::LiveTool>().close();
+        app.world_mut().resource_mut::<nvf_play::live_tool::LiveTool>().close();
         assert!(!sys.get(app.world()).unwrap().just_pressed(PhotoKey::Open), "not on the closing frame");
-        bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), crate::live_tool::settle).unwrap();
+        bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), nvf_play::live_tool::settle).unwrap();
         assert!(sys.get(app.world()).unwrap().just_pressed(PhotoKey::Open), "after the closing frame");
-        app.insert_resource(crate::bindings::KeyboardCapture(true));
+        app.insert_resource(nvf_play::bindings::KeyboardCapture(true));
         assert!(!sys.get(app.world()).unwrap().just_pressed(PhotoKey::Open), "not a typed key");
-        app.insert_resource(crate::bindings::KeyboardCapture(false));
+        app.insert_resource(nvf_play::bindings::KeyboardCapture(false));
         assert!(sys.get(app.world()).unwrap().just_pressed(PhotoKey::Open));
     }
 }

@@ -5993,6 +5993,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-play-photo"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nif",
+ "fnv-phys",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-vfs",
+ "jiff",
+ "nvf-assets",
+ "nvf-play",
+ "png",
+ "rand_core 0.9.5",
+ "rfd",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "nvf-rtgi"
 version = "0.10.1"
 
@@ -6130,6 +6157,7 @@ dependencies = [
  "nvf-coop",
  "nvf-dlss-files",
  "nvf-play",
+ "nvf-play-photo",
  "nvf-rtgi",
  "nvf-rtgi-live",
  "nvf-shader-types",

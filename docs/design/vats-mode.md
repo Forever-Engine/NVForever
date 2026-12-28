@@ -1300,7 +1300,7 @@ on the player with the target as target, while:
   `fKillCameraCooldown`; 15 the player's death; design: #6910].
 - A GetDistance naming no reference measures to the target [hypothesis].
 - The area functions read the room measured by rays at the moment of the kill
-  (`nvf_play::kill_cam::measure_room`): AreaFree, how far the way is free from the
+  (`nvf_play_photo::kill_cam::measure_room`): AreaFree, how far the way is free from the
   attacker's middle to its right, left, back and front of the level line from the
   attacker to the target; TargetVisible, the same from the target's middle (up to 1024
   units) [hypothesis: from the names; the paths pick a side camera only where these
@@ -1312,7 +1312,7 @@ landed, so its Shoot and Fly shots have passed].
 
 ### 19.4 Playing a shot
 
-`nvf_play::kill_cam`:
+`nvf_play_photo::kill_cam`:
 
 - It plays for its Max Time in real seconds (0.5 to 10, plus `CLASSIC_HOLD + KILL_HOLD`
   on the last shot of a kill camera) [hypothesis: with nothing to cut to sooner, the most
