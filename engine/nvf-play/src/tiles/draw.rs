@@ -543,9 +543,9 @@ impl FontKit<'_> {
     }
 
     /// The widths of the text tiles mods add to the HUD (`fnv_game::ui_hud::unmeasured_texts`),
-    /// measured in their own font and wrap. Eligible injected text, runtime rows and the
+    /// measured in their own font and wrap. Eligible injected and loose-file text, runtime rows and the
     /// texts inside HUD copies ([`in_hud_copy`]) also publish intrinsic height for XML
-    /// expressions. `late`: only injected texts and those inside copies. The original sets every text tile's
+    /// expressions. `late`: injected, loose-file and copied texts. The original sets every text tile's
     /// `width` to its measured size. A mod that centres a text by its own width read 0 here,
     /// so MAPMO's HUD clock (x = (dial
     /// width − text width) / 2 from its place) ran off the right edge of the view

@@ -570,11 +570,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   `draw::measure` gives that height (`tallest_glyph` + (lines - 1) × `line_pitch`; until
   this change lines × the font's size); the layout uses it for a text tile without its
   own `height` (§3.1.1). In the HUD's mod text sizing pass, the code publishes
-  height for clipped runtime template rows and for injected text with no clipping
-  ancestor [design: #5471 and #5803, hud.md]. When an ancestor enables clipping,
-  remove the injected text's engine-owned height, preserving authored and script-owned
-  heights. Measure an absent height again once no ancestor clips. The HUD checks
-  injected sizing after scripts settle and evaluates dependent expressions before
+  height for clipped runtime template rows and unclipped injected text [design:
+  #5471 and #5803, hud.md]. [design] Text from loose HUD files, including a replacement
+  `hud_main_menu.xml`, also gets a measured height when unclipped or directly under a
+  clipping parent. When clipping makes injected or loose text ineligible, remove only
+  the engine-owned height. Keep authored and script-owned heights. Measure again when
+  eligible. The HUD checks sizing after scripts settle and evaluates dependencies before
   drawing if sizing changed.
 - [hypothesis] Colour: a tile's own `systemcolor`; else its own non-black
   `red`/`green`/`blue` when it sets any; else the nearest tile above's `systemcolor` (so
