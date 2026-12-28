@@ -1860,6 +1860,11 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   within 0.7 s and those whose package is elsewhere were there in the same reading: Shorty
   and Red in the police station, Birch (0x0602A2C5) outside the Oasis gate, in another
   worldspace. None was read on the way.
+- **In co-op, and behind a seamless door** [design, #10218]: for this rule the loaded area
+  takes in the surroundings of every guest away from the host and the far side of a seamless
+  door loaded ahead, at both ends of the walk. An actor beside a guest walks, and nobody
+  appears beside one. Behind the seamless door the arrival of §8 puts the actors at their
+  places instead.
 - **Locked doors and an actor nobody sees** (issue #10201) [observed: base game, a Travel
   package to a goal behind the door; load door 0x00158428 in runs p109b, p109c, p110b and
   p113b, door 0x000CE892, which opens in place, in p114b and p115a; the whole table is on the

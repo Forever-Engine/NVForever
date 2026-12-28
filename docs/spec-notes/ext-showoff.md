@@ -88,8 +88,13 @@ this section).
   - NVForever runs the first from `Game::projectile_fired`, for each projectile of a shot,
     after `ShowOff:OnFireWeapon` [hypothesis: the order], and the second from
     `Game::projectile_gone` and `retire_deleted_projectile` while the shot's getters still
-    read (#10037). The page says a projectile made with `PlaceAtMe` runs the first too,
-    with no owner; NVForever runs neither for one [gap left].
+    read (#10037).
+  - `PlaceAtMe` also runs `OnProjectileCreate` without an owner [documented: GECK
+    wiki ShowOff:OnProjectileCreate]. NVForever raises it once per placed `PROJ`
+    reference with owner and weapon both `0` [design]. `MarkForDelete` raises
+    `OnProjectileDestroy` with the same arguments before deleting a live non-shot
+    `PROJ` reference [design]. `Disable` is reversible. Creation through
+    `PlaceAtReticle` remains unprobed and does not raise the event.
 - **`ShowOff:OnPreProjectileExplode`** [documented: GECK wiki
   ShowOff:OnPreProjectileExplode, ShowOff 1.70]: runs when a projectile is about to
   explode. The calling reference is the projectile; the arguments are its owner and
