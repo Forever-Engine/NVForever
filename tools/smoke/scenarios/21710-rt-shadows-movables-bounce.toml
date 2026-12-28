@@ -5,7 +5,7 @@ note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids re
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/live.rs", "engine/nvforever/src/rtgi_volume/entry/live/render.rs", "engine/nvf-rtgi/src/trace.rs",
+  "engine/nvforever/src/rt_shadows*", "engine/nvf-render-rt/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvf-render-rt/src/rt_shadows/**", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvf-render-rt/src/rtgi_collect/assemble.rs", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/live.rs", "engine/nvforever/src/rtgi_volume/entry/live/render.rs", "engine/nvf-rtgi/src/trace.rs",
 ]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_CHECK = "1", NVF_PLAY_DEBUG_RTGI_LIVE_LAMP = "10:18", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]

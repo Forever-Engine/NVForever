@@ -4,7 +4,7 @@ source = "[design, #3009 exterior S4] docs/design/rtgi-volume.md \"The exterior 
 note = "needs NVF_SMOKE_DEV_AIDS: the counts line is written by an nvforever built with --features dev-aids."
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rt_settings.rs"]
+paths = ["engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvf-render-rt/src/rtgi_window/**", "engine/nvforever/src/rtgi_volume.rs", "engine/nvf-render-rt/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rt_settings.rs"]
 # The entry's switch said off, as rtgi-off-interior, so that the run is the player's whatever the environment has.
 env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_ENTRY = "0" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]

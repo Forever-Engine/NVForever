@@ -1576,12 +1576,12 @@ fn apply(
         // tonemapping (medium.rs, volumetric_clouds.rs), so its row keeps the view HDR whatever
         // the glow and the upscaler say [design, #3032 decision 10]; the light in the air of
         // stage 3 likewise.
-        // The Interior light beams row (room_beam_pass.rs) composes its shafts into the HDR
+        // The Interior light beams row (nvf-render-rt room_beam_pass.rs) composes its shafts into the HDR
         // picture; on High it keeps the view HDR indoors and outdoors alike, so the camera is
         // not reconfigured at every door [design, #4698; docs/design/room-beams.md].
         // Physical lighting works on linear light up to the tonemapper (§3.25).
         // The screen-space reflections (#6151) read the surface buffer, which HDR views alone get
-        // (surface_buffer.rs `decide`), and add to the picture in linear light.
+        // (nvf-render-rt surface_buffer.rs `decide`), and add to the picture in linear light.
         if temporal || g.volumetric_clouds || scale.is_some() || bilinear.is_some() || hdr || air || g.interior_beams || nvf_assets::authored::physical_pbr() || crate::ssgi::effective_enabled(g.ssgi) || crate::surface_buffer::reflect::running() {
             e.insert(bevy::camera::Hdr);
         }

@@ -4,7 +4,7 @@ Part 6 of [the solver's plan](rtgi-solver.md): what the solver takes (meshes and
 data) out of the running game. All of it is home-grown, none of it a claim about the original game.
 **Built: the reader**, the arrays of a drawn mesh and the texels of a drawn texture that light rays
 read; **the capture** of what a room draws in one frame; **the putting together** of it into the
-solver's input on **one worker** (nvforever `rtgi_collect`). **Nothing in the game calls it**: a
+solver's input on **one worker** (`nvforever` captures the scene, `nvf-render-rt` assembles it in `rtgi_collect/assemble.rs`). **Nothing in the game calls it**: a
 developer aid collects each interior once and says one line. Solving it under the loading screen is
 slice 7's.
 
@@ -110,7 +110,7 @@ rooms. Its time is measured (a target of
 
 ## The worker
 
-`rtgi_collect/worker.rs`: one thread at a time with a cancel flag, keyed by the visit (cell,
+`engine/nvf-render-rt/src/rtgi_collect/worker.rs`: one thread at a time with a cancel flag, keyed by the visit (cell,
 travels, game: rtgi_volume.rs `Place`), looked at once a frame with `is_finished`, **never joined on
 a frame**. Another visit cancels it; what it gives after that is dropped, then the current visit is
 looked at. No queue: slice 7's job coalesces requests. A panic in the work is its result. On it run

@@ -5,7 +5,7 @@ note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids re
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs",
+  "engine/nvforever/src/rt_shadows*", "engine/nvf-render-rt/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvf-render-rt/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs",
   "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/nif_material.rs", "engine/vendor/bevy_render/src/render_resource/pipeline_cache.rs",
 ]
 env = { NVF_PLAY_DEBUG_RT_SHADOWS = "spike", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

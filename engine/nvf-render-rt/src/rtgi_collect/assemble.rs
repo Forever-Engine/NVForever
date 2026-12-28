@@ -16,7 +16,7 @@ mod translucent;
 
 /// What a room drew in one frame, as plain data; indices are into its own lists.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Observed {
+pub struct Observed {
     pub instances: Vec<Seen>,
     /// Emissive blended shapes. These never become ray geometry or RT-effect parts.
     pub emissive_blends: Vec<Seen>,
@@ -35,7 +35,7 @@ pub(crate) struct Observed {
 /// A drawn shape: its reference, mesh, material and place, and what the capture saw of it beside
 /// (its entity, whether it is a light's fixture, what may move it).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Seen {
+pub struct Seen {
     pub reference: u32,
     pub mesh: usize,
     pub material: usize,
@@ -48,7 +48,7 @@ pub(crate) struct Seen {
 /// (rt_shadows/split.rs) [design]. The bounce light's room takes every shape alike: none of this
 /// changes its scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Moves {
+pub enum Moves {
     #[default]
     No,
     /// Under a door that opens in place (doors.rs `DoorRig`: a DOOR reference without XTEL whose
@@ -67,7 +67,7 @@ pub(crate) enum Moves {
 
 /// What the capture saw of a shape beside its surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PartSeen {
+pub struct PartSeen {
     pub entity: bevy::prelude::Entity,
     pub reference: u32,
     /// A light fixture's shape (light_shadows.rs `LightFixture`: a lamp's model or a light's own).
@@ -86,7 +86,7 @@ impl Default for PartSeen {
 /// What may move a shape, as the capture sees it: a rig above it first, then physics (one dynamic
 /// body), then a reference made while the game runs (its FormID from `fnv_sim::FormId::FIRST_DYNAMIC`,
 /// a dropped or placed item that has no placement record and may be taken; nvf_play dropped.rs).
-pub(crate) fn moves_of(rig: Moves, physics: bool, reference: u32) -> Moves {
+pub fn moves_of(rig: Moves, physics: bool, reference: u32) -> Moves {
     if rig != Moves::No {
         rig
     } else if physics {
@@ -101,7 +101,7 @@ pub(crate) fn moves_of(rig: Moves, physics: bool, reference: u32) -> Moves {
 /// A shape of the room as the RT effects take it, one an instance of the scene, in its order: what
 /// the capture saw ([`PartSeen`]; an item by its record), where it was then, and its mesh's box.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Part {
+pub struct Part {
     pub seen: PartSeen,
     pub world_from_local: [[f32; 4]; 3],
     /// The mesh's corners' box in its own space (none for a mesh without corners).
@@ -110,7 +110,7 @@ pub(crate) struct Part {
 
 /// Where a drawn mesh's arrays are had from.
 #[derive(Clone, Debug)]
-pub(crate) enum MeshSeen {
+pub enum MeshSeen {
     /// A shape of a model's file, read again by its block; its box as drawn.
     Block { source: MeshSource, drawn: Option<Aabb3d> },
     /// Arrays the main world still had in the frame (a morph, a private copy), copied then.
@@ -121,7 +121,7 @@ pub(crate) enum MeshSeen {
 
 /// A drawn base colour or glow texture: its file as drawn, or why it is not had.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum TextureSeen {
+pub enum TextureSeen {
     File(ImageSource, Drawn),
     Lost(String),
 }
@@ -137,7 +137,7 @@ impl TextureSeen {
 
 /// A lamp that shines, in display values; a spot's direction (unit) and half angles (radians).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct LampSeen {
+pub struct LampSeen {
     pub position: [f32; 3],
     pub display: [f32; 3],
     pub range: f32,
@@ -145,7 +145,12 @@ pub(crate) struct LampSeen {
 }
 
 /// The files of the game as the assembly reads them.
-pub(crate) trait Files {
+pub trait Files {
+    /// Optional developer attribution filter, supplied by the host.
+    fn muted_reference(&self) -> Option<u32> {
+        None
+    }
+
     type File: AsRef<[u8]>;
     fn model_file(&self, path: &str, max_bytes: usize) -> Result<Self::File, String>;
     fn texture_file(&self, path: &str) -> Result<Self::File, Lost>;
@@ -168,7 +173,7 @@ pub(crate) trait Files {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum SamplerBudget {
+pub enum SamplerBudget {
     /// The sampler gets one eighth of the time left before the visit gives up.
     Entry(Instant),
     Window(Duration),
@@ -177,12 +182,12 @@ pub(crate) enum SamplerBudget {
 /// Outdoor workers have no loading-screen deadline. Allow one source-watch poll (500 ms)
 /// from sampler start. A new window proceeds without glow cards on expiry. An in-place
 /// relight keeps the installed samples until the driver's next retry.
-pub(crate) const WINDOW_SAMPLING: SamplerBudget = SamplerBudget::Window(Duration::from_millis(500));
+pub const WINDOW_SAMPLING: SamplerBudget = SamplerBudget::Window(Duration::from_millis(500));
 
 /// [design] The most of what is put together, each looked at before the work it bounds; the
 /// capture has its own (capture.rs).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Limits {
+pub struct Limits {
     pub sampling: Option<SamplerBudget>,
     pub instances: usize,
     pub files: usize,
@@ -206,7 +211,7 @@ impl Default for Limits {
 
 /// Why there is no result: asked to stop, or a reason for the stock light.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Stop {
+pub enum Stop {
     Cancelled,
     Refused(String),
 }
@@ -225,7 +230,7 @@ fn stop(f: Failed) -> Stop {
 
 /// What the putting together found, for the aid's line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Tally {
+pub struct Tally {
     /// Instances left out as an actor's by their reference's record.
     pub actors: usize,
     pub files: usize,
@@ -269,7 +274,7 @@ impl Tally {
 
 /// The solver's input for one visit (`nvf_rtgi::prepare`, `solve`, `fit`).
 #[derive(Clone, Debug)]
-pub(crate) struct Collected {
+pub struct Collected {
     pub scene: SceneInput,
     /// Alpha-weighted surface emission in the same world space as the captured shapes.
     pub emission_samples: Vec<nvf_rtgi::EmissionSample>,
@@ -353,7 +358,7 @@ fn named(items: &[String]) -> String {
 /// Actors are left out by their records first; then a surface that is not had, a file that is not,
 /// a texture that is not had where a surface tests its alpha, and any limit refuse the visit.
 /// `cancel` is asked before every file and texture and every 256 references or items.
-pub(crate) fn assemble(seen: Observed, floor: Vec<[V3; 3]>, files: &impl Files, limits: &Limits, cancel: Cancel) -> Result<Collected, Stop> {
+pub fn assemble(seen: Observed, floor: Vec<[V3; 3]>, files: &impl Files, limits: &Limits, cancel: Cancel) -> Result<Collected, Stop> {
     let mut tally = Tally::default();
     most("instances", seen.instances.len(), limits.instances)?;
     most("lamps", seen.lamps.len() + seen.directionals.len(), limits.lamps)?;
@@ -570,7 +575,7 @@ pub(crate) fn assemble(seen: Observed, floor: Vec<[V3; 3]>, files: &impl Files, 
 }
 
 /// A source-only worker has no ordinary scene pass to seed its file cache.
-pub(crate) fn sample_sources(seen: &Observed, files: &impl Files, budget: SamplerBudget, cancel: Cancel) -> Result<Vec<nvf_rtgi::EmissionSample>, Stop> {
+pub fn sample_sources(seen: &Observed, files: &impl Files, budget: SamplerBudget, cancel: Cancel) -> Result<Vec<nvf_rtgi::EmissionSample>, Stop> {
     let mut tally = Tally::default();
     let emission_samples = translucent::sample(seen, files, translucent::Shared::default(), &mut tally, Some(budget), cancel)?;
     if tally.translucent_timed_out {
@@ -606,7 +611,7 @@ fn parts_of(instances: &[(u32, Instance, PartSeen)], meshes: &[Mesh], seen: &[Me
 }
 
 /// The box of a mesh's corners in its own space; none without corners or with one that is no number.
-pub(crate) fn local_box(m: &Mesh) -> Option<([f32; 3], [f32; 3])> {
+pub fn local_box(m: &Mesh) -> Option<([f32; 3], [f32; 3])> {
     let first = *m.positions.first()?;
     let (mut lo, mut hi) = (first, first);
     for p in &m.positions {
@@ -622,7 +627,7 @@ pub(crate) fn local_box(m: &Mesh) -> Option<([f32; 3], [f32; 3])> {
 /// in: the lamps and the directionals each by all that the solver sees of them, equal ones both
 /// kept; and the lamps as seen in that order. The entry's light and the live updates' are made
 /// here alike, so that the same lamps give the same light.
-pub(crate) fn light_of(ambient: [f32; 3], mut lamps: Vec<LampSeen>, mut directionals: Vec<Directional>) -> (LightState, Vec<LampSeen>) {
+pub fn light_of(ambient: [f32; 3], mut lamps: Vec<LampSeen>, mut directionals: Vec<Directional>) -> (LightState, Vec<LampSeen>) {
     lamps.sort_by_key(|l| {
         let cone = l.cone.map(|(d, inner, outer)| (all_bits(&d), bits(inner), bits(outer)));
         (all_bits(&l.position), all_bits(&l.display), bits(l.range), cone)
@@ -635,7 +640,7 @@ pub(crate) fn light_of(ambient: [f32; 3], mut lamps: Vec<LampSeen>, mut directio
 /// A texture's order: its file, usage, colour space, both wrap axes and its levels, the texels
 /// borrowed from the texture (#8341).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct TextureKey<'a> {
+pub struct TextureKey<'a> {
     path: &'a str,
     usage: u8,
     srgb: bool,
@@ -644,20 +649,20 @@ pub(super) struct TextureKey<'a> {
 }
 
 impl<'a> TextureKey<'a> {
-    pub(super) fn of(path: &'a str, usage: u8, t: &'a Texture) -> TextureKey<'a> {
+    pub fn of(path: &'a str, usage: u8, t: &'a Texture) -> TextureKey<'a> {
         let levels = t.levels.iter().map(|l| (l.width, l.height, l.texels.as_slice())).collect();
         TextureKey { path, usage, srgb: t.srgb, wrap: t.wrap.map(|w| w as u8), levels }
     }
 }
 
 /// The scene's numbers of the textures seen: equal keys one number, in the keys' order.
-pub(super) struct TextureNumbers {
-    pub(super) of: BTreeMap<usize, usize>,
-    pub(super) count: usize,
+pub struct TextureNumbers {
+    pub of: BTreeMap<usize, usize>,
+    pub count: usize,
 }
 
 /// [`TextureNumbers`] of the textures seen (by their number as seen) with their keys.
-pub(super) fn texture_numbers<'a>(keyed: impl Iterator<Item = (usize, TextureKey<'a>)>) -> TextureNumbers {
+pub fn texture_numbers<'a>(keyed: impl Iterator<Item = (usize, TextureKey<'a>)>) -> TextureNumbers {
     let keyed: Vec<(usize, TextureKey<'a>)> = keyed.collect();
     let mut keys: Vec<&TextureKey<'a>> = keyed.iter().map(|(_, k)| k).collect();
     keys.sort();
@@ -692,8 +697,8 @@ impl MaterialKey {
 /// winners left out) whose own DATA names the cell, wherever they are stored, but those initially
 /// disabled, in FormID and record order as they are stored [documented: docs/spec-notes/navmesh.md
 /// §2]. A triangle with a corner that is not there refuses the floor.
-pub(crate) fn walked(navmeshes: &BTreeMap<u32, NavMeshRecord>, cell: u32) -> Result<Vec<[V3; 3]>, String> {
-    let to_world = crate::world::game_to_bevy();
+pub fn walked(navmeshes: &BTreeMap<u32, NavMeshRecord>, cell: u32) -> Result<Vec<[V3; 3]>, String> {
+    let to_world = game_to_bevy();
     let mut out = Vec::new();
     for n in navmeshes.values().filter(|n| n.cell == Some(cell) && !n.initially_disabled()) {
         for t in &n.triangles {
@@ -704,4 +709,9 @@ pub(crate) fn walked(navmeshes: &BTreeMap<u32, NavMeshRecord>, cell: u32) -> Res
         }
     }
     Ok(out)
+}
+
+/// Game space → Bevy space.
+pub fn game_to_bevy() -> bevy::prelude::Transform {
+    bevy::prelude::Transform::from_rotation(bevy::prelude::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
 }

@@ -48,6 +48,9 @@ and additional shape families.
 
 ## Rendering on High
 
+The host selects the beams in `engine/nvforever/src/room_beam.rs`. The GPU passes and their
+shaders live in `engine/nvf-render-rt/src/` beside `room_beam_pass.rs`.
+
 The replacement uses the approved prototype look [design]. It draws separate shafts
 when the fit finds them, with peak strength 0.20 and no per-shaft boost. From each shape
 it reads the original card's weather-driven colour. It mixes 30% of the ambient hue at

@@ -1272,7 +1272,7 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     // #2981: the reflections act only on authored materials, so the row greys while they are off.
     ("authored-reflections", "authored-materials", "Needs Authored materials."),
     // #6151: the screen-space reflections replace the cube's reflection on authored materials, so
-    // they need both rows (the run's cube, surface_buffer/reflect.rs `running`).
+    // they need both rows (the run's cube, nvf-render-rt surface_buffer/reflect.rs `running`).
     ("screen-space-reflections", "authored-materials", "Needs Authored materials."),
     ("screen-space-reflections", "authored-reflections", "Needs Reflections on authored materials."),
     // Its reach applies only where it draws, so it greys as the row does, then while the row is off.

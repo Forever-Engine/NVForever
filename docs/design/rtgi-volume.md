@@ -309,7 +309,7 @@ texture. It is not there by default. A place is a visit: the interior, the trave
 running game, so a travel into the same cell or a load is another one. The empty texture is one
 point that does not count, with the stock light's uniform (b 1, g 0, pull 0, share 0, thin 0.25).
 
-Each extraction makes a plan of it (`rtgi_volume/plan.rs`, a pure function) and carries it out
+Each extraction makes a plan of it (`engine/nvf-render-rt/src/rtgi_volume/plan.rs`, a pure function) and carries it out
 (`gpu.rs`), before anything is specialised:
 
 - **First bind** of a visit: only under the loading screen of a start or a travel, until it first
@@ -480,7 +480,7 @@ checks a window instead). Smoke scenario `rtgi-made-sky`.
 (`rt-bounce-light` with `rt-bounce-light-outdoors`, off in every preset, read at the start:
 engine/nvforever/src/rt_settings.rs), or in builds with the developer aids
 `NVF_PLAY_DEBUG_RTGI_WINDOW=1`, which wins where it is set (engine/nvforever/src/rtgi_window/:
-driver.rs, jobs.rs, link.rs, render.rs, schedule.rs). The outdoors row is opt-in: turning the
+driver.rs, jobs.rs, link.rs, render.rs and engine/nvf-render-rt/src/rtgi_window/schedule.rs). The outdoors row is opt-in: turning the
 bounce light on leaves it off until the player turns it on, so the bounce light alone acts indoors
 only [design: owner decision 2026-12-11 on #4992: outdoor bounce light is opt-in]. Off, no
 resource, system, thread or request exists and nothing changes. A refusal of the device greys the

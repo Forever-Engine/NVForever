@@ -392,6 +392,8 @@ pub struct LightFixture;
 /// The words in a model's file name that make it a light fixture [engineering choice from
 /// the census in [`LightFixture`]: `offrmlight01`, `lightceilingvaultr02on`,
 /// `shackhanginglight02`, `lamplightlamp`, `neoclassicalsconce`, …].
+pub use nvf_render_rt::rt_shadows::{fixture_gap, FIXTURE_MARGIN};
+
 const FIXTURE_WORDS: [&str; 7] = ["light", "lamp", "lantern", "chandelier", "sconce", "bulb", "candle"];
 
 /// Whether a model (a path under `meshes\`) is a light fixture: its file name holds one of
@@ -401,15 +403,6 @@ pub fn is_fixture_model(path: &str) -> bool {
     FIXTURE_WORDS.iter().any(|w| file.contains(w))
 }
 
-/// A shape not named as a fixture is one for a light that lies within this far of its box
-/// (game units, about 23 cm): a bulb or shade of another name the light sits
-/// in [engineering choice].
-pub const FIXTURE_MARGIN: f32 = 16.0;
-
-/// Such a shape's bounding sphere is no larger than this (game units, about 1.8 m), so a
-/// wall, floor, ceiling or room piece next to a light is never one [engineering choice: the
-/// interior kits' pieces are 256 units and more].
-pub const FIXTURE_RADIUS: f32 = 128.0;
 
 /// A shape of any size is a slab for [`edge_on_slab`] when its thinnest side is no more
 /// than this (game units, about 0.9 m) [engineering choice: the Lucky 38's ceiling ring,
@@ -1715,26 +1708,6 @@ fn reaches(light: Vec3, range: f32, sphere: &Sphere) -> bool {
     Vec3::from(sphere.center).distance_squared(light) <= (range + sphere.radius) * (range + sphere.radius)
 }
 
-/// How far `light` lies outside the box `aabb` placed by `to_world` (game units, 0 inside),
-/// when the box is small enough to be a fixture ([`FIXTURE_RADIUS`]); `None` for a larger one.
-pub fn fixture_gap(light: Vec3, to_world: &bevy::math::Affine3A, aabb: &Aabb) -> Option<f32> {
-    let m = to_world.matrix3;
-    let scale = Vec3::new(m.x_axis.length(), m.y_axis.length(), m.z_axis.length());
-    let half = Vec3::from(aabb.half_extents) * scale;
-    let radius = half.length();
-    if radius > FIXTURE_RADIUS {
-        return None;
-    }
-    let centre = Vec3::from(to_world.transform_point3a(aabb.center));
-    // Far from its sphere: no need for the box.
-    let far = centre.distance(light) - radius;
-    if far > FIXTURE_MARGIN {
-        return Some(far);
-    }
-    let local = Vec3::from(to_world.inverse().transform_point3a(light.into()) - aabb.center);
-    let outside = (local.abs() * scale - half).max(Vec3::ZERO);
-    Some(outside.length())
-}
 
 /// `NVF_LIGHT_SHADOW_FIXTURES=1` (a test aid): log, once for each light when it starts
 /// casting, the shapes taken as its fixture and the small ones near it that are not.
@@ -3071,7 +3044,7 @@ pub fn moving_caster(dynamic: bool, skinned: bool) -> bool {
 
 /// Take the light fixtures out of the shapes Bevy found for each casting light's maps this
 /// frame: every shape marked [`LightFixture`], and a small shape the light sits in or
-/// against ([`FIXTURE_MARGIN`], [`FIXTURE_RADIUS`]). Runs after Bevy's culling of the
+/// against ([`FIXTURE_MARGIN`], `FIXTURE_RADIUS`). Runs after Bevy's culling of the
 /// lights' maps. Only the lights drawing this frame (maps switched on) are filtered: the
 /// others' lists are last draw's, which no one reads, and touching them marked them changed,
 /// so Bevy extracted every casting light again every frame. Also takes out the casters

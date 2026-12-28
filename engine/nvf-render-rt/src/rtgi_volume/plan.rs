@@ -6,16 +6,16 @@ use bevy::render::render_resource::CachedPipelineState;
 
 /// Which texture a view has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Key {
-    pub(super) place: Place,
-    pub(super) revision: u64,
+pub struct Key {
+    pub place: Place,
+    pub revision: u64,
     /// Not the empty one.
-    pub(super) solved: bool,
+    pub solved: bool,
 }
 
 /// What the device says to it (admit.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Admission {
+pub enum Admission {
     /// It cannot be asked yet: asked again in the next frame.
     Deferred,
     Refused,
@@ -24,26 +24,26 @@ pub(super) enum Admission {
 
 /// What [`plan`] goes by beside the request and what is bound.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Now {
-    pub(super) here: Option<Place>,
-    pub(super) hook: HookState,
-    pub(super) admission: Admission,
+pub struct Now {
+    pub here: Option<Place>,
+    pub hook: HookState,
+    pub admission: Admission,
     /// A view may get the bindings now ([`Latch`]).
-    pub(super) open: bool,
+    pub open: bool,
     /// The visit a texture was last bound for under its screen, its pipelines waited for then: one
     /// of the same visit asked for again later (the exterior window's request taken away and asked
     /// for again after its pause, #8341) is bound at any time, as the first binding's keys are the
     /// same [hypothesis: the pipelines made under the screen stay in the cache for the visit].
-    pub(super) bound_before: Option<Place>,
+    pub bound_before: Option<Place>,
     /// A world camera's view is drawn in this frame.
-    pub(super) views: bool,
+    pub views: bool,
     /// The visit that has the stock light to its end.
-    pub(super) ended: Option<(Place, Why)>,
+    pub ended: Option<(Place, Why)>,
 }
 
 /// Why the light is the stock one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Why {
+pub enum Why {
     /// Nothing is asked for.
     Nothing,
     /// Asked for another cell, travel or game than the player is in, or outdoors.
@@ -59,13 +59,13 @@ pub(super) enum Why {
 
 impl Why {
     /// Whether it is so to the end of the visit, whatever is asked for later in it.
-    pub(super) fn ends_visit(self) -> bool {
+    pub fn ends_visit(self) -> bool {
         matches!(self, Why::Hook | Why::Failed | Why::Refused | Why::Late)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Plan {
+pub enum Plan {
     /// No view has the bindings and nothing is held.
     Stock(Why),
     /// An older result than what is bound: what is bound stays.
@@ -75,14 +75,14 @@ pub(super) enum Plan {
 }
 
 /// Whether a request is an older result of the place than what is bound: that one stays.
-pub(super) fn older(want: Key, held: Key) -> bool {
+pub fn older(want: Key, held: Key) -> bool {
     want.place == held.place && want.revision < held.revision
 }
 
 /// A first binding requires an open loading screen latch or a matching New Game or
 /// seamless arrival (`gpu::extract`), or the visit's last binding let go; another texture of the
 /// same visit at any time, as it changes no key.
-pub(super) fn plan(request: Option<Key>, now: &Now, held: Option<Key>) -> Plan {
+pub fn plan(request: Option<Key>, now: &Now, held: Option<Key>) -> Plan {
     let Some(want) = request else { return Plan::Stock(Why::Nothing) };
     if now.here != Some(want.place) {
         return Plan::Stock(Why::Elsewhere);
@@ -113,13 +113,13 @@ pub(super) fn plan(request: Option<Key>, now: &Now, held: Option<Key>) -> Plan {
 /// settles (as `pipeline_prewarm`'s `released`), so that their pipelines are waited for. Another
 /// destination under the same screen (a travel that replaces one that was settling) opens it again.
 #[derive(Debug, Default)]
-pub(super) struct Latch {
+pub struct Latch {
     released: bool,
     at: Option<Place>,
 }
 
 impl Latch {
-    pub(super) fn step(&mut self, screen: bool, settling: bool, here: Option<Place>) -> bool {
+    pub fn step(&mut self, screen: bool, settling: bool, here: Option<Place>) -> bool {
         if std::mem::replace(&mut self.at, here) != here {
             self.released = false;
         }
@@ -130,19 +130,23 @@ impl Latch {
 
 /// The pipelines whose fragment reads the volume.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Pipelines {
-    pub(super) there: usize,
-    pub(super) waiting: usize,
+pub struct Pipelines {
+    pub there: usize,
+    pub waiting: usize,
     /// With an error that is not tried again.
-    pub(super) failed: usize,
+    pub failed: usize,
 }
 
 impl Pipelines {
-    pub(super) fn count(&mut self, state: &CachedPipelineState) {
+    pub fn count(&mut self, state: &CachedPipelineState) {
         match state {
             CachedPipelineState::Ok(_) => self.there += 1,
-            CachedPipelineState::Err(e) if !crate::pipeline_gate::retried(e) => self.failed += 1,
+            CachedPipelineState::Err(e) if !retried(e) => self.failed += 1,
             CachedPipelineState::Err(_) | CachedPipelineState::Queued | CachedPipelineState::Creating(_) => self.waiting += 1,
         }
     }
+}
+
+pub fn retried(e: &bevy::shader::ShaderCacheError) -> bool {
+    matches!(e, bevy::shader::ShaderCacheError::ShaderNotLoaded(_) | bevy::shader::ShaderCacheError::ShaderImportNotYetAvailable)
 }

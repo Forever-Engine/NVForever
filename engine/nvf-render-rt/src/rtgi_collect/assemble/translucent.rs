@@ -881,10 +881,7 @@ fn collect<D: Files>(seen: &Observed, files: &D, shared: &mut Shared<'_, D::File
     let mut kept_shapes = 0;
     // Source attribution in paired captures. Keep the same allocation, animation observation
     // and ray scene in both arms, so neighboring sources retain exactly the same samples.
-    let muted = crate::dev_aids::var("NVF_PLAY_DEBUG_RTGI_MUTE_TRANSLUCENT_REF").and_then(|s| {
-        let hex = s.trim();
-        u32::from_str_radix(hex.trim_start_matches("0x"), 16).ok()
-    });
+    let muted = files.muted_reference();
     for (PlacedRows { id, shapes, .. }, assigned) in ranked.into_iter().zip(quota) {
         still(cancel)?;
         let start = output.len();

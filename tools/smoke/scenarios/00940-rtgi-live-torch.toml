@@ -5,8 +5,8 @@ note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids re
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
-  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvf-rtgi-live/src/**",
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvf-render-rt/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvf-render-rt/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvf-render-rt/src/rtgi_collect/assemble.rs", "engine/nvf-rtgi-live/src/**",
   "engine/nvforever/src/flashlight.rs", "engine/nvf-play/src/flashlight.rs",
 ]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_CHECK = "1", NVF_PLAY_DEBUG_RTGI_LIVE_LINES = "1", NVF_PLAY_DEBUG_RTGI_LIVE_TRANSIENT = "1", NVF_PLAY_DEBUG_RTGI_LIVE_TORCH = "6:14", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

@@ -4,9 +4,9 @@ source = "[design, #3009] docs/design/rtgi-entry.md: with the entry's switch on,
 note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The line's times are said, not judged: machines differ."
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
-paths = [
-  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
-  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**",
+paths = ["engine/nvf-render-rt/Cargo.toml", "engine/nvf-render-rt/src/lib.rs", "engine/nvf-render-rt/tests/no_host.rs",
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvf-render-rt/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvf-render-rt/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvf-render-rt/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**", "engine/nvf-render-rt/src/rtgi_collect/**",
   "engine/nvf-rtgi-live/src/**", "engine/nvf-play/src/loading.rs", "engine/nvf-base/src/loading.rs",
 ]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

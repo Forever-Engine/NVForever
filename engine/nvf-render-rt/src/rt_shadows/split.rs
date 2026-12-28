@@ -10,7 +10,7 @@
 //! (`Tables` puts the primitives without an alpha test first, each kind in the scene's order), so a
 //! shape's primitives are one run of each kind at the most.
 
-use crate::light_shadows::FIXTURE_RADIUS;
+use crate::rt_shadows::FIXTURE_RADIUS;
 use crate::rtgi_collect::assemble::{Moves, Part};
 use crate::rtgi_volume::Place;
 use bevy::math::Vec3;
@@ -22,80 +22,80 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// [design] The most shapes that are placed on their own. Past it the effects' structure is refused
 /// (the lamps go back to ALC): every shape that may move past it counts, a fixture's too (which stays
 /// classed among the fixtures), whatever the shapes' order.
-pub(crate) const MOST_MOVABLES: usize = 4096;
+pub const MOST_MOVABLES: usize = 4096;
 
 /// Primitives `first..first + count` of the room's tables, all of one kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Run {
-    pub(crate) first: u32,
-    pub(crate) count: u32,
+pub struct Run {
+    pub first: u32,
+    pub count: u32,
     /// Alpha-tested (the second kind of the tables).
-    pub(crate) alpha: bool,
+    pub alpha: bool,
 }
 
 /// A shape of the room (a scene instance with triangles): its entity and reference in the main world,
 /// what may move it, whether it is a fixture's, a DOOR's, a housing beside a lamp; its runs; where it
 /// was when the room was captured and its mesh's box.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Shape {
-    pub(crate) entity: Entity,
-    pub(crate) reference: u32,
-    pub(crate) moves: Moves,
-    pub(crate) fixture: bool,
+pub struct Shape {
+    pub entity: Entity,
+    pub reference: u32,
+    pub moves: Moves,
+    pub fixture: bool,
     /// Its reference's base is a DOOR record (the door check probes these alone).
-    pub(crate) door: bool,
+    pub door: bool,
     /// Small (ALC's size test: its bounding sphere no larger than `FIXTURE_RADIUS`), unmarked and
     /// static: it may be a housing of any lamp, at the capture or later (ALC's per-lamp rule,
     /// light_shadows.rs `skip_fixtures`): the shader passes it for a ray toward a lamp within
     /// `FIXTURE_MARGIN` of its box, wherever that lamp is then; other lamps' rays meet it.
-    pub(crate) housing: bool,
-    pub(crate) runs: Vec<Run>,
-    pub(crate) then: [[f32; 4]; 3],
-    pub(crate) local_box: Option<([f32; 3], [f32; 3])>,
+    pub housing: bool,
+    pub runs: Vec<Run>,
+    pub then: [[f32; 4]; 3],
+    pub local_box: Option<([f32; 3], [f32; 3])>,
 }
 
 impl Shape {
     /// Whether it may move: by what the capture saw, or its reference repositioned since.
-    pub(crate) fn may_move(&self, promoted: &BTreeSet<u32>) -> bool {
+    pub fn may_move(&self, promoted: &BTreeSet<u32>) -> bool {
         self.moves != Moves::No || promoted.contains(&self.reference)
     }
 }
 
 /// The room as the effects' structure takes it: its shapes in the scene's order.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct RoomParts {
-    pub(crate) shapes: Vec<Shape>,
+pub struct RoomParts {
+    pub shapes: Vec<Shape>,
     /// All the room's primitives.
-    pub(crate) primitives: u32,
+    pub primitives: u32,
     /// Of each reference its shapes' numbers.
-    pub(crate) by_reference: std::collections::BTreeMap<u32, Vec<usize>>,
+    pub by_reference: std::collections::BTreeMap<u32, Vec<usize>>,
 }
 
 /// Which shapes go where in one structure.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Classes {
+pub struct Classes {
     /// The static copy: every primitive of a shape that does not move and is neither a fixture's nor
     /// a housing, as runs in the tables' order (those without an alpha test first).
-    pub(crate) statics: Vec<Run>,
+    pub statics: Vec<Run>,
     /// The light fixtures' shapes that do not move (and any fixture past the most).
-    pub(crate) fixtures: Vec<Run>,
+    pub fixtures: Vec<Run>,
     /// The housings' shapes, each placed on its own (their numbers in `shapes`).
-    pub(crate) housings: Vec<usize>,
+    pub housings: Vec<usize>,
     /// The shapes that may move, each placed on its own (their numbers in `shapes`).
-    pub(crate) movables: Vec<usize>,
+    pub movables: Vec<usize>,
     /// Shapes that may move past [`MOST_MOVABLES`], fixtures' among them: the structure is refused.
-    pub(crate) left: usize,
+    pub left: usize,
 }
 
 impl RoomParts {
     /// Primitives in runs of these.
-    pub(crate) fn count(runs: &[Run]) -> u32 {
+    pub fn count(runs: &[Run]) -> u32 {
         runs.iter().map(|r| r.count).sum()
     }
 
     /// The shapes' places in one structure: those whose reference is `promoted` (repositioned since
     /// the capture) may move too; at most `most` are placed on their own.
-    pub(crate) fn classes(&self, promoted: &BTreeSet<u32>, most: usize) -> Classes {
+    pub fn classes(&self, promoted: &BTreeSet<u32>, most: usize) -> Classes {
         let mut out = Classes::default();
         let (mut statics, mut fixtures) = (Vec::new(), Vec::new());
         for (i, s) in self.shapes.iter().enumerate() {
@@ -137,7 +137,7 @@ impl RoomParts {
 
     /// The shapes placed on their own by what may move them: doors, other rigs, physics, items, and
     /// those repositioned since.
-    pub(crate) fn kinds(&self, c: &Classes) -> [usize; 5] {
+    pub fn kinds(&self, c: &Classes) -> [usize; 5] {
         let n = |m: Moves| c.movables.iter().filter(|i| self.shapes[**i].moves == m).count();
         [n(Moves::Door), n(Moves::Rig), n(Moves::Physics), n(Moves::Item), n(Moves::No)]
     }
@@ -168,7 +168,7 @@ fn push(runs: &mut Vec<Run>, p: u32, alpha: bool) {
 /// test for a shape not marked as a fixture (light_shadows.rs `fixture_gap`: its box's half sides,
 /// scaled, no longer than `FIXTURE_RADIUS`). Whether a lamp is within the margin of it is the shader's
 /// to judge, against the lamp where it is then.
-pub(crate) fn is_small(then: &[[f32; 4]; 3], local_box: Option<([f32; 3], [f32; 3])>) -> bool {
+pub fn is_small(then: &[[f32; 4]; 3], local_box: Option<([f32; 3], [f32; 3])>) -> bool {
     let Some((lo, hi)) = local_box else { return false };
     let to_world = super::effects::affine(then);
     if !to_world.is_finite() || to_world.matrix3.determinant().abs() < 1e-12 {
@@ -185,13 +185,13 @@ pub(crate) fn is_small(then: &[[f32; 4]; 3], local_box: Option<([f32; 3], [f32; 
 /// primitive in the tables (nvf_rtgi_live `Kept::primitive`), `opaque` the tables' primitives without
 /// an alpha test, `parts` each instance's shape in the scene's order (rtgi_collect `Collected::parts`).
 /// Refused where these do not agree.
-#[cfg(test)]
-pub(crate) fn split(firsts: &[u32], primitive: &[u32], opaque: u32, parts: &[Part]) -> Result<RoomParts, String> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn split(firsts: &[u32], primitive: &[u32], opaque: u32, parts: &[Part]) -> Result<RoomParts, String> {
     split_until(firsts, primitive, opaque, parts, &|| false)
 }
 
 /// [`split`], given up once `cancel` says so (looked at every 64 Ki primitives).
-pub(crate) fn split_until(firsts: &[u32], primitive: &[u32], opaque: u32, parts: &[Part], cancel: &dyn Fn() -> bool) -> Result<RoomParts, String> {
+pub fn split_until(firsts: &[u32], primitive: &[u32], opaque: u32, parts: &[Part], cancel: &dyn Fn() -> bool) -> Result<RoomParts, String> {
     let given_up = |i: usize| i.is_multiple_of(1 << 16) && cancel();
     let n = primitive.len();
     if firsts.len() != parts.len() + 1 {
@@ -238,21 +238,21 @@ pub(crate) fn split_until(firsts: &[u32], primitive: &[u32], opaque: u32, parts:
 }
 
 /// The room's parts as their thread hands them on (none yet: still at work; then the parts or why not).
-pub(crate) type PartsSlot = Arc<Mutex<Option<Result<Arc<RoomParts>, String>>>>;
+pub type PartsSlot = Arc<Mutex<Option<Result<Arc<RoomParts>, String>>>>;
 
 /// What the room is taken apart from, beside its kept room: shared with the entry's worker, never
 /// copied (its instances' first triangles taken out of the prepared scene, its parts moved).
 #[derive(Clone)]
-pub(crate) struct PartsInputs {
-    pub(crate) place: Place,
-    pub(crate) firsts: Arc<Vec<u32>>,
-    pub(crate) parts: Arc<Vec<Part>>,
+pub struct PartsInputs {
+    pub place: Place,
+    pub firsts: Arc<Vec<u32>>,
+    pub parts: Arc<Vec<Part>>,
 }
 
 /// A taking apart under way (or done): its slot, and the flag that stops it, set when this is let go
 /// with its room (a visit left: an obsolete scan stops; its result was its room's alone anyway).
-pub(crate) struct PartsWork {
-    pub(crate) slot: PartsSlot,
+pub struct PartsWork {
+    pub slot: PartsSlot,
     cancel: Arc<AtomicBool>,
 }
 
@@ -265,7 +265,7 @@ impl Drop for PartsWork {
 /// The room taken apart on a thread of its own (started by the render world once it took the kept
 /// room, after the entry's result was handed on), from `inputs` and the kept room's per-triangle map
 /// (`primitive`, shared) and opaque count; one line when done.
-pub(crate) fn start(inputs: PartsInputs, primitive: Arc<Vec<u32>>, opaque: u32) -> PartsWork {
+pub fn start(inputs: PartsInputs, primitive: Arc<Vec<u32>>, opaque: u32) -> PartsWork {
     let slot = PartsSlot::default();
     let cancel = Arc::new(AtomicBool::new(false));
     let (into, stop) = (slot.clone(), cancel.clone());
@@ -305,7 +305,7 @@ pub(crate) fn start(inputs: PartsInputs, primitive: Arc<Vec<u32>>, opaque: u32) 
 
 /// The references repositioned since the capture (`moved`) that make the structure anew: those of a
 /// shape that does not move yet. The promoted set with them, where there are any.
-pub(crate) fn promote(parts: &RoomParts, promoted: &BTreeSet<u32>, moved: impl IntoIterator<Item = u32>) -> Option<BTreeSet<u32>> {
+pub fn promote(parts: &RoomParts, promoted: &BTreeSet<u32>, moved: impl IntoIterator<Item = u32>) -> Option<BTreeSet<u32>> {
     let mut next = promoted.clone();
     for r in moved {
         let still = |i: &usize| parts.shapes.get(*i).is_some_and(|s| !s.runs.is_empty() && !s.may_move(promoted));

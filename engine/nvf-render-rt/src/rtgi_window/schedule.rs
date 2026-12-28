@@ -13,51 +13,51 @@ use nvf_rtgi::{Directional, V3};
 use std::ops::Range;
 
 /// A window's place, as `nvf_rtgi::Place`: multiples of the spacing.
-pub(crate) type Place = [i32; 3];
+pub type Place = [i32; 3];
 
 /// [design] The camera may stray this many spacings from the window's anchor across (x or z) before
 /// the window moves, and this many up or down.
-pub(crate) const STRAY_ACROSS: i32 = 8;
-pub(crate) const STRAY_UP: i32 = 4;
+pub const STRAY_ACROSS: i32 = 8;
+pub const STRAY_UP: i32 = 4;
 /// [design] The window moves in steps of this many spacings.
-pub(crate) const STEP: i32 = 8;
+pub const STEP: i32 = 8;
 /// [design] Spacings the camera moves before the points not solved yet are ordered again, nearest
 /// first.
-pub(crate) const REORDER: f32 = 4.0;
+pub const REORDER: f32 = 4.0;
 
 /// The number of the point at `at` in a window of `dims` points from `low`; none outside.
-pub(crate) fn index(low: Place, dims: [u32; 3], at: Place) -> Option<usize> {
+pub fn index(low: Place, dims: [u32; 3], at: Place) -> Option<usize> {
     let o: [Option<u32>; 3] = std::array::from_fn(|k| u32::try_from(i64::from(at[k]) - i64::from(low[k])).ok().filter(|o| *o < dims[k]));
     let [Some(x), Some(y), Some(z)] = o else { return None };
     Some(x as usize + dims[0] as usize * (y as usize + dims[1] as usize * z as usize))
 }
 
 /// The place of point number `i` of a window of `dims` points from `low`.
-pub(crate) fn place(low: Place, dims: [u32; 3], i: usize) -> Place {
+pub fn place(low: Place, dims: [u32; 3], i: usize) -> Place {
     let (dx, dy) = (dims[0] as usize, dims[1] as usize);
     let (x, y, z) = (i % dx, (i / dx) % dy, i / (dx * dy));
     [low[0] + x as i32, low[1] + y as i32, low[2] + z as i32]
 }
 
 /// Every place of the window, in their numbers' order.
-pub(crate) fn places(low: Place, dims: [u32; 3]) -> Vec<Place> {
+pub fn places(low: Place, dims: [u32; 3]) -> Vec<Place> {
     let n = dims.iter().map(|d| *d as usize).product();
     (0..n).map(|i| place(low, dims, i)).collect()
 }
 
 /// The point nearest to `p` (Bevy's world), in spacings.
-pub(crate) fn point_of(p: Vec3, spacing: f32) -> Place {
+pub fn point_of(p: Vec3, spacing: f32) -> Place {
     std::array::from_fn(|k| (p[k] / spacing).round() as i32)
 }
 
 /// The world position (Bevy's) of the place `p`: each part times the spacing.
-pub(crate) fn world_of(p: Place, spacing: f32) -> Vec3 {
+pub fn world_of(p: Place, spacing: f32) -> Vec3 {
     Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * spacing
 }
 
 /// Where the camera stands in a window from `low`: the middle across, `below` points above the
 /// bottom (the window's shape puts the camera there, `WindowShape::low_point`).
-pub(crate) fn anchor(low: Place, dims: [u32; 3], below: i32) -> Place {
+pub fn anchor(low: Place, dims: [u32; 3], below: i32) -> Place {
     [low[0] + (dims[0] / 2) as i32, low[1] + below, low[2] + (dims[2] / 2) as i32]
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn anchor(low: Place, dims: [u32; 3], below: i32) -> Place {
 /// [`STRAY_ACROSS`] of the anchor across (each of x and z) and [`STRAY_UP`] up or down; else the
 /// window moved by whole [`STEP`]s on each axis the camera strayed on, nearest to the camera
 /// (which then stands within half a step of the anchor on that axis).
-pub(crate) fn recentre(low: Place, dims: [u32; 3], below: i32, camera: Place) -> Option<Place> {
+pub fn recentre(low: Place, dims: [u32; 3], below: i32, camera: Place) -> Option<Place> {
     let at = anchor(low, dims, below);
     let mut out = low;
     let mut moved = false;
@@ -84,14 +84,14 @@ pub(crate) fn recentre(low: Place, dims: [u32; 3], below: i32, camera: Place) ->
 /// The part two windows of the same dimensions share, as texels: where it starts in the old
 /// window's texture and in the new one's (in a slab, past its shell), and its size, in points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Overlap {
+pub struct Overlap {
     pub from: [u32; 3],
     pub to: [u32; 3],
     pub size: [u32; 3],
 }
 
 /// What windows of `dims` points from `old` and from `new` share; none where they meet nowhere.
-pub(crate) fn overlap(old: Place, new: Place, dims: [u32; 3]) -> Option<Overlap> {
+pub fn overlap(old: Place, new: Place, dims: [u32; 3]) -> Option<Overlap> {
     let mut o = Overlap { from: [0; 3], to: [0; 3], size: [0; 3] };
     for k in 0..3 {
         let (lo, hi) = (old[k].max(new[k]), (i64::from(old[k]) + i64::from(dims[k])).min(i64::from(new[k]) + i64::from(dims[k])));
@@ -109,14 +109,14 @@ pub(crate) fn overlap(old: Place, new: Place, dims: [u32; 3]) -> Option<Overlap>
 
 /// The four copies of an overlap, one a slab: their origins in the old texture and the new one and
 /// their size, in texels of the atlas (slabs one after another along z, `dims[2] + 2` apart).
-pub(crate) fn slab_copies(o: &Overlap, dims: [u32; 3], slabs: u32) -> Vec<([u32; 3], [u32; 3], [u32; 3])> {
+pub fn slab_copies(o: &Overlap, dims: [u32; 3], slabs: u32) -> Vec<([u32; 3], [u32; 3], [u32; 3])> {
     let step = dims[2] + 2;
     (0..slabs).map(|s| ([o.from[0], o.from[1], o.from[2] + s * step], [o.to[0], o.to[1], o.to[2] + s * step], o.size)).collect()
 }
 
 /// What a point's texels are of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum State {
+pub enum State {
     /// Never solved: its texels are 0 (the stock light).
     Never,
     /// Solved in an earlier scene: kept until it is solved again.
@@ -134,7 +134,7 @@ pub(crate) enum State {
 /// (made while every point was in one state) and the camera within [`REORDER`] of where it was made
 /// keeps it: the same order, not made or written again, so a player who stands costs no order.
 #[derive(Clone, Debug)]
-pub(crate) struct Schedule {
+pub struct Schedule {
     pub low: Place,
     pub dims: [u32; 3],
     pub state: Vec<State>,
@@ -154,22 +154,22 @@ pub(crate) struct Schedule {
 
 /// [design] The order's steps of nearness a spacing (a quarter of one each), and the most of them:
 /// a point further off than that counts as that far.
-pub(crate) const BUCKETS: f32 = 4.0;
+pub const BUCKETS: f32 = 4.0;
 const MOST_BUCKETS: usize = 1 << 14;
 
 impl Schedule {
-    pub(crate) fn new(low: Place, dims: [u32; 3]) -> Schedule {
+    pub fn new(low: Place, dims: [u32; 3]) -> Schedule {
         let n = dims.iter().map(|d| *d as usize).product();
         Schedule { low, dims, state: vec![State::Never; n], order: Vec::new(), next: 0, from: None, written: false, plain: false, passes: 0 }
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.state.len()
     }
 
     /// The same points' states in a window from `low`: those of the places both have kept (their
     /// texels are copied over), the others never solved; a pass starts again.
-    pub(crate) fn moved(&self, low: Place) -> Schedule {
+    pub fn moved(&self, low: Place) -> Schedule {
         let mut out = Schedule::new(low, self.dims);
         for (i, s) in out.state.iter_mut().enumerate() {
             if let Some(j) = index(self.low, self.dims, place(low, self.dims, i)) {
@@ -181,7 +181,7 @@ impl Schedule {
     }
 
     /// Another scene: what was solved is stale; a pass starts again.
-    pub(crate) fn stale_all(&mut self) {
+    pub fn stale_all(&mut self) {
         for s in self.state.iter_mut().filter(|s| **s == State::Fresh) {
             *s = State::Stale;
         }
@@ -189,7 +189,7 @@ impl Schedule {
     }
 
     /// How many points are in each state: never, stale, fresh.
-    pub(crate) fn counts(&self) -> [usize; 3] {
+    pub fn counts(&self) -> [usize; 3] {
         let mut c = [0; 3];
         for s in &self.state {
             c[*s as usize] += 1;
@@ -198,7 +198,7 @@ impl Schedule {
     }
 
     /// The share of the pass done, 0..1.
-    pub(crate) fn sweep(&self) -> f32 {
+    pub fn sweep(&self) -> f32 {
         if self.order.is_empty() {
             return 0.0;
         }
@@ -260,7 +260,7 @@ impl Schedule {
     /// an order made again, comes first where it is due ([`Schedule::written`] then false: the
     /// device is to have it before these batches). Nothing is counted solved here:
     /// [`Schedule::solved`] does that once the batches go to the device with the order written.
-    pub(crate) fn due(&mut self, eye: Vec3, batch: u32, count: u32) -> Range<u32> {
+    pub fn due(&mut self, eye: Vec3, batch: u32, count: u32) -> Range<u32> {
         let batch = batch.max(1);
         let len = self.len() as u32;
         if self.order.len() != self.len() || self.next >= len {
@@ -282,7 +282,7 @@ impl Schedule {
 
     /// The points of `batches` (of `batch` points each) counted solved: fresh, and the pass on past
     /// them.
-    pub(crate) fn solved(&mut self, batches: Range<u32>, batch: u32) {
+    pub fn solved(&mut self, batches: Range<u32>, batch: u32) {
         let (batch, len) = (batch.max(1), self.len() as u32);
         for b in batches.clone() {
             let (lo, hi) = ((b * batch).min(len) as usize, ((b + 1) * batch).min(len) as usize);
@@ -296,8 +296,8 @@ impl Schedule {
     }
 
     /// [`Schedule::due`] and [`Schedule::solved`] at once: this frame's batches, counted solved.
-    #[cfg(test)]
-    pub(crate) fn take(&mut self, eye: Vec3, batch: u32, count: u32) -> Range<u32> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take(&mut self, eye: Vec3, batch: u32, count: u32) -> Range<u32> {
         let batches = self.due(eye, batch, count);
         self.solved(batches.clone(), batch);
         batches
@@ -309,11 +309,11 @@ impl Schedule {
 /// directional's direction, a part that moved by more than this times (1 + the larger of the two's
 /// largest part). The sun turns about 0.1 degree a second at the game's default speed, so its
 /// direction passes the step about every second; a lightning flash passes it at once.
-pub(crate) const SKY_STEP: f32 = 1e-3;
+pub const SKY_STEP: f32 = 1e-3;
 
 /// Whether the exterior's light moved from `was` to `now` (each its ambient and its directionals)
 /// past [`SKY_STEP`]: another number of directionals always has.
-pub(crate) fn sky_moved(was: (V3, &[Directional]), now: (V3, &[Directional])) -> bool {
+pub fn sky_moved(was: (V3, &[Directional]), now: (V3, &[Directional])) -> bool {
     let far = |a: V3, b: V3| (a - b).max_abs() > SKY_STEP * (1.0 + a.max_abs().max(b.max_abs()));
     was.1.len() != now.1.len() || far(was.0, now.0) || was.1.iter().zip(now.1).any(|(a, b)| far(a.display, b.display) || far(a.to_source, b.to_source))
 }

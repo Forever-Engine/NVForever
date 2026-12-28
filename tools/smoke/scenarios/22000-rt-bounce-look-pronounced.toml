@@ -4,7 +4,7 @@ source = "[design, #3009] engine/nvforever/src/rt_settings.rs `LOOKS`, docs/desi
 note = "needs a GPU with ray queries. No developer aid: it runs on a build with or without --features dev-aids. The contact line is the one the play test's Pronounced launcher logged on 2026-11-28."
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rt_settings.rs", "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/live.rs",
+  "engine/nvforever/src/rt_settings.rs", "engine/nvforever/src/rt_shadows*", "engine/nvf-render-rt/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvf-render-rt/src/rt_shadows/**", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/live.rs",
   "engine/nvf-assets/src/nif_material.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

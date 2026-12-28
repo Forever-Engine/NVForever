@@ -203,7 +203,7 @@ mod rigid_head_probe;
 mod idles;
 mod light_shadow_casters;
 mod anim_probe;
-mod lamp_probe;
+use nvf_render_rt::lamp_probe;
 mod light_shadow_detail;
 mod light_shadows;
 mod lights;
@@ -371,6 +371,7 @@ mod place_layers;
 mod placed_rigs;
 mod occlusion;
 mod room_beam;
+#[cfg(test)]
 mod room_beam_pass;
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
 mod room_beam_census;

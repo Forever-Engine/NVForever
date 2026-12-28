@@ -29,7 +29,7 @@
 //! (`accel.rs` `allowance`) with [`ALLOWANCE_BLAS_BYTES`] a structure (#3009 S6); the driver's with
 //! [`DRIVER_SLACK_BYTES`] a structure.
 
-use super::choose::K;
+use super::K;
 use super::split::{Classes, RoomParts, Run, Shape};
 use crate::rtgi_collect::assemble::Moves;
 use bevy::camera::primitives::Aabb;
@@ -41,35 +41,35 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Instance masks of the effects' structure: the static copy (its housings in it), the fixtures, the
 /// movables; a slot's bit (`MASK_SLOT << k`), carried by a movable that is a housing of other slots'
 /// lamps only.
-pub(crate) const MASK_STATIC: u8 = 0x01;
-pub(crate) const MASK_FIXTURE: u8 = 0x02;
-pub(crate) const MASK_MOVABLE: u8 = 0x04;
+pub const MASK_STATIC: u8 = 0x01;
+pub const MASK_FIXTURE: u8 = 0x02;
+pub const MASK_MOVABLE: u8 = 0x04;
 // Only the half-resolution contact ray sees an otherwise masked-out instance.
 const MASK_CONTACT_ONLY: u8 = 0x08;
-pub(crate) const MASK_SLOT: u8 = 0x10;
+pub const MASK_SLOT: u8 = 0x10;
 /// All four slots' bits.
-pub(crate) const MASK_SLOTS: u8 = 0xF0;
+pub const MASK_SLOTS: u8 = 0xF0;
 /// What every shadow ray meets: the static copy and the movables; a ray toward slot `k`'s lamp adds
 /// `MASK_SLOT << k` (pass.wgsl), never the fixtures.
-pub(crate) const SHADOW_MASK: u32 = (MASK_STATIC | MASK_MOVABLE) as u32;
+pub const SHADOW_MASK: u32 = (MASK_STATIC | MASK_MOVABLE) as u32;
 /// The door check's rays: everything a shadow ray of any slot meets.
-pub(crate) const CHECK_MASK: u32 = (MASK_STATIC | MASK_MOVABLE | MASK_SLOTS) as u32;
+pub const CHECK_MASK: u32 = (MASK_STATIC | MASK_MOVABLE | MASK_SLOTS) as u32;
 /// The bounce light's structure (one instance, mask 0xff) traced as it is: the comparison's arm alone
 /// (`NVF_PLAY_DEBUG_RT_SHADOWS_SCENE=room`).
-pub(crate) const ROOM_MASK: u32 = 0xff;
+pub const ROOM_MASK: u32 = 0xff;
 /// The bit of the static copy's custom data that says its segment holds housings.
-pub(crate) const HOUSING_BIT: u32 = 1 << 23;
+pub const HOUSING_BIT: u32 = 1 << 23;
 /// No housing (a geometry of the static copy's own).
 const NO_HOUSING: u32 = u32::MAX;
 
 const FLAGS: wgpu::AccelerationStructureFlags = wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE;
-pub(crate) const SAME: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+pub const SAME: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 /// Where the driver did not give a bottom level structure's sizes (nvf-rtgi-live's allowance, 256 bytes
 /// a triangle for each of the structure and its scratch): an allowance for each structure's allocation
 /// on top [hypothesis: the driver's granularity and a small structure's fixed part, not known without
 /// the driver; kept as S2 had it for every structure]. With the driver's sizes [`DRIVER_SLACK_BYTES`]
 /// is added instead.
-pub(crate) const ALLOWANCE_BLAS_BYTES: u64 = 64 << 10;
+pub const ALLOWANCE_BLAS_BYTES: u64 = 64 << 10;
 /// Where the driver gave a structure's sizes (each bottom level one and the top level one): bytes
 /// charged beyond them. The driver's size is the structure's buffer as wgpu-core asks for it,
 /// rounded up to nvf-rtgi-live's `ROUND` (4 KiB); the memory the backend binds to that buffer may be
@@ -81,17 +81,17 @@ pub(crate) const ALLOWANCE_BLAS_BYTES: u64 = 64 << 10;
 /// observed 2026-11-28: 32,399,520 kept with the tables, 15,691,776 of first build scratch, 102,592
 /// kept for builds again) are charged 9,486,336 more: 57,680,224 in all (55.0 MiB) beside the
 /// 115.7 MiB the entry held and the 64 MiB headroom, within the 512 MiB ceiling.
-pub(crate) const DRIVER_SLACK_BYTES: u64 = 16 << 10;
+pub const DRIVER_SLACK_BYTES: u64 = 16 << 10;
 /// [design] What the bounce light's budget keeps free beyond the effects' structure, for the live
 /// updates' later reservations (a light's buffers, its uploads).
-pub(crate) const HEADROOM: u64 = 64 << 20;
+pub const HEADROOM: u64 = 64 << 20;
 /// Floats of a housing's row of the housing table: world-to-local rows (3), its box's centre, its
 /// transform's scale, its box's half sides scaled (each a vec4).
-pub(crate) const HOUSING_FLOATS: usize = 24;
+pub const HOUSING_FLOATS: usize = 24;
 
 /// The mask of a shape placed on its own; `housed`: the slots (bit k) whose lamps it is a housing of
 /// now.
-pub(crate) fn mask_of(s: &Shape, housed: u8) -> u8 {
+pub fn mask_of(s: &Shape, housed: u8) -> u8 {
     if s.fixture {
         MASK_FIXTURE
     } else if housed & 0x0F != 0 {
@@ -113,22 +113,22 @@ fn contact_instance_mask(mask: u8, half_contact: bool) -> u8 {
 /// primitives (its own runs, then each housing's), then each geometry's housing ([`NO_HOUSING`] for its
 /// own), its custom data with [`HOUSING_BIT`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Layout {
-    pub(crate) firsts: Vec<u32>,
-    pub(crate) statics: u32,
-    pub(crate) fixtures: u32,
-    pub(crate) movables: Vec<u32>,
+pub struct Layout {
+    pub firsts: Vec<u32>,
+    pub statics: u32,
+    pub fixtures: u32,
+    pub movables: Vec<u32>,
 }
 
 /// The static copy's geometries: its runs, then each housing's, with the housing's number (none for
 /// its own) and whether every primitive is a candidate.
-pub(crate) fn static_geometries(parts: &RoomParts, c: &Classes) -> Vec<(Run, Option<u32>)> {
+pub fn static_geometries(parts: &RoomParts, c: &Classes) -> Vec<(Run, Option<u32>)> {
     let own = c.statics.iter().map(|r| (*r, None));
     let housed = c.housings.iter().enumerate().flat_map(|(h, i)| parts.shapes[*i].runs.iter().map(move |r| (*r, Some(h as u32))));
     own.chain(housed).collect()
 }
 
-pub(crate) fn layout(parts: &RoomParts, c: &Classes) -> Result<Layout, String> {
+pub fn layout(parts: &RoomParts, c: &Classes) -> Result<Layout, String> {
     let mut firsts = Vec::new();
     let geometries = static_geometries(parts, c);
     let statics = if c.housings.is_empty() {
@@ -156,7 +156,7 @@ pub(crate) fn layout(parts: &RoomParts, c: &Classes) -> Result<Layout, String> {
 /// The geometry table of the bounce light's own structure (accel.rs: its geometries are the opaque
 /// primitives, then the alpha-tested ones, each only where there are any; its instance's custom data
 /// 0).
-pub(crate) fn room_firsts(opaque: u32, primitives: u32) -> Vec<u32> {
+pub fn room_firsts(opaque: u32, primitives: u32) -> Vec<u32> {
     match (opaque > 0, opaque < primitives) {
         (true, true) => vec![0, opaque],
         _ => vec![0],
@@ -164,7 +164,7 @@ pub(crate) fn room_firsts(opaque: u32, primitives: u32) -> Vec<u32> {
 }
 
 /// A housing's row of the housing table (binding 10), as pass.wgsl `housing_gap` reads it.
-pub(crate) fn housing_row(s: &Shape) -> [f32; HOUSING_FLOATS] {
+pub fn housing_row(s: &Shape) -> [f32; HOUSING_FLOATS] {
     let mut out = [0.0; HOUSING_FLOATS];
     let Some((lo, hi)) = s.local_box else { return out };
     let to_world = affine(&s.then);
@@ -188,7 +188,7 @@ pub(crate) fn housing_row(s: &Shape) -> [f32; HOUSING_FLOATS] {
 /// box test, light_shadows.rs `fixture_gap`): a shadow ray toward the lamp passes the housing where it
 /// is at most light_shadows.rs `FIXTURE_MARGIN`. The shader's arithmetic, kept here for its tests.
 #[cfg(test)]
-pub(crate) fn housing_gap(row: &[f32; HOUSING_FLOATS], lamp: Vec3) -> f32 {
+pub fn housing_gap(row: &[f32; HOUSING_FLOATS], lamp: Vec3) -> f32 {
     let r = |k: usize| bevy::math::Vec4::from_slice(&row[4 * k..4 * k + 4]);
     let p = lamp.extend(1.0);
     let local = Vec3::new(r(0).dot(p), r(1).dot(p), r(2).dot(p)) - Vec3::from_slice(&row[12..15]);
@@ -198,20 +198,20 @@ pub(crate) fn housing_gap(row: &[f32; HOUSING_FLOATS], lamp: Vec3) -> f32 {
 
 /// Whether a ray toward `lamp` passes a housing.
 #[cfg(test)]
-pub(crate) fn housing_skips(row: &[f32; HOUSING_FLOATS], lamp: Vec3) -> bool {
-    housing_gap(row, lamp) <= crate::light_shadows::FIXTURE_MARGIN
+pub fn housing_skips(row: &[f32; HOUSING_FLOATS], lamp: Vec3) -> bool {
+    housing_gap(row, lamp) <= crate::rt_shadows::FIXTURE_MARGIN
 }
 
 /// The slots (bit k) whose lamps (`lamps`, where they are now) a shape that may move is a housing of
 /// where it is now (`now`: its instance's rows): ALC's rule (light_shadows.rs `fixture_gap`, its size
 /// and 16-unit box tests) at the current poses. None for a fixture's (skipped by every lamp anyway).
-pub(crate) fn housed_slots(s: &Shape, now: Option<[f32; 12]>, lamps: &[Option<Vec3>; K]) -> u8 {
+pub fn housed_slots(s: &Shape, now: Option<[f32; 12]>, lamps: &[Option<Vec3>; K]) -> u8 {
     let (Some(t), Some((lo, hi)), false) = (now, s.local_box, s.fixture) else { return 0 };
     let world = rows_affine(&t) * affine(&s.then);
     let aabb = Aabb::from_min_max(Vec3::from(lo), Vec3::from(hi));
     let mut out = 0;
     for (k, lamp) in lamps.iter().enumerate() {
-        if lamp.is_some_and(|l| crate::light_shadows::fixture_gap(l, &world, &aabb).is_some_and(|g| g <= crate::light_shadows::FIXTURE_MARGIN)) {
+        if lamp.is_some_and(|l| crate::rt_shadows::fixture_gap(l, &world, &aabb).is_some_and(|g| g <= crate::rt_shadows::FIXTURE_MARGIN)) {
             out |= 1 << k;
         }
     }
@@ -220,7 +220,7 @@ pub(crate) fn housed_slots(s: &Shape, now: Option<[f32; 12]>, lamps: &[Option<Ve
 
 /// Which structure an instance places.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Which {
+pub enum Which {
     Static,
     Fixtures,
     Movable(usize),
@@ -228,18 +228,18 @@ pub(crate) enum Which {
 
 /// An instance of the effects' structure.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Row {
-    pub(crate) which: Which,
-    pub(crate) transform: [f32; 12],
-    pub(crate) custom: u32,
-    pub(crate) mask: u8,
+pub struct Row {
+    pub which: Which,
+    pub transform: [f32; 12],
+    pub custom: u32,
+    pub mask: u8,
 }
 
 /// The instances, slot by slot: the static copy (with its housings), the fixtures (each none where it
 /// has nothing), then `count` movables' (all of them where none is asked; past their number, copies of
 /// them in turn, a measuring aid's), each at `now` (none: taken, hidden, or no invertible transform)
 /// under its mask (`housed`: the slots it is a housing of).
-pub(crate) fn rows(parts: &RoomParts, c: &Classes, layout: &Layout, now: &[Option<[f32; 12]>], housed: &[u8], count: Option<usize>) -> Vec<Option<Row>> {
+pub fn rows(parts: &RoomParts, c: &Classes, layout: &Layout, now: &[Option<[f32; 12]>], housed: &[u8], count: Option<usize>) -> Vec<Option<Row>> {
     let mut out = vec![
         (!c.statics.is_empty() || !c.housings.is_empty()).then_some(Row { which: Which::Static, transform: SAME, custom: layout.statics, mask: MASK_STATIC }),
         (!c.fixtures.is_empty()).then_some(Row { which: Which::Fixtures, transform: SAME, custom: layout.fixtures, mask: MASK_FIXTURE }),
@@ -255,7 +255,7 @@ pub(crate) fn rows(parts: &RoomParts, c: &Classes, layout: &Layout, now: &[Optio
 }
 
 /// An affine transform of three rows of four.
-pub(crate) fn affine(rows: &[[f32; 4]; 3]) -> Affine3A {
+pub fn affine(rows: &[[f32; 4]; 3]) -> Affine3A {
     let col = |c: usize| Vec3A::new(rows[0][c], rows[1][c], rows[2][c]);
     Affine3A { matrix3: Mat3A::from_cols(col(0), col(1), col(2)), translation: col(3) }
 }
@@ -267,7 +267,7 @@ const SINGULAR: f32 = 1e-12;
 /// its entity is now relative to where it was captured, `now` x `then`^-1 (its corners are in the room
 /// as captured); none where it has no place now, either is no number, or either is not invertible (a
 /// scale animated to zero: the instance comes back when the scale does).
-pub(crate) fn moved_rows(then: &[[f32; 4]; 3], now: Option<Affine3A>) -> Option<[f32; 12]> {
+pub fn moved_rows(then: &[[f32; 4]; 3], now: Option<Affine3A>) -> Option<[f32; 12]> {
     let then = affine(then);
     let now = now?;
     if !then.is_finite() || !now.is_finite() || then.matrix3.determinant().abs() < SINGULAR || now.matrix3.determinant().abs() < SINGULAR {
@@ -282,36 +282,36 @@ pub(crate) fn moved_rows(then: &[[f32; 4]; 3], now: Option<Affine3A>) -> Option<
 
 /// Whether an instance moved: any part of its transform by more than a ten-thousandth (of itself
 /// where it is larger than 1, a translation in game units).
-pub(crate) fn moved(a: &[f32; 12], b: &[f32; 12]) -> bool {
+pub fn moved(a: &[f32; 12], b: &[f32; 12]) -> bool {
     a.iter().zip(b).any(|(x, y)| (x - y).abs() > 1e-4 * (1.0 + y.abs()))
 }
 
 /// The affine transform of an instance's rows.
-pub(crate) fn rows_affine(t: &[f32; 12]) -> Affine3A {
+pub fn rows_affine(t: &[f32; 12]) -> Affine3A {
     affine(&[[t[0], t[1], t[2], t[3]], [t[4], t[5], t[6], t[7]], [t[8], t[9], t[10], t[11]]])
 }
 
 /// A ray through a door's leaf (the door check, a test aid's): from one side of its thinnest local
 /// axis to the other through its box's centre, `far` long.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Probe {
-    pub(crate) origin: Vec3,
-    pub(crate) dir: Vec3,
-    pub(crate) far: f32,
+pub struct Probe {
+    pub origin: Vec3,
+    pub dir: Vec3,
+    pub far: f32,
 }
 
 impl Probe {
-    pub(crate) fn centre(&self) -> Vec3 {
+    pub fn centre(&self) -> Vec3 {
         self.origin + self.dir * (0.5 * self.far)
     }
 }
 
 /// Units beyond each face of the plate the probe begins and ends [design].
-pub(crate) const PROBE_MARGIN: f32 = 2.0;
+pub const PROBE_MARGIN: f32 = 2.0;
 
 /// The probe of a leaf as captured; none for a shape that is no plate (its thinnest side not under
 /// half the others).
-pub(crate) fn door_probe(then: &[[f32; 4]; 3], local_box: Option<([f32; 3], [f32; 3])>) -> Option<Probe> {
+pub fn door_probe(then: &[[f32; 4]; 3], local_box: Option<([f32; 3], [f32; 3])>) -> Option<Probe> {
     let (lo, hi) = local_box?;
     let size = Vec3::from(hi) - Vec3::from(lo);
     let k = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b]))?;
@@ -334,7 +334,7 @@ pub(crate) fn door_probe(then: &[[f32; 4]; 3], local_box: Option<([f32; 3], [f32
 }
 
 /// The probe of a leaf where its instance places it now (`t`: its rows): through the same part of it.
-pub(crate) fn moved_probe(p: &Probe, t: &[f32; 12]) -> Probe {
+pub fn moved_probe(p: &Probe, t: &[f32; 12]) -> Probe {
     let a = rows_affine(t);
     let along = a.transform_vector3(p.dir);
     let scale = along.length().max(1e-6);
@@ -344,7 +344,7 @@ pub(crate) fn moved_probe(p: &Probe, t: &[f32; 12]) -> Probe {
 /// Whether a leaf left its opening between where its instance was at the opening and where it is now:
 /// its probe's centre moved by more than half the probe (out of the slab the probe crosses), or it is
 /// gone.
-pub(crate) fn left_opening(p: &Probe, at_open: Option<[f32; 12]>, now: Option<[f32; 12]>) -> bool {
+pub fn left_opening(p: &Probe, at_open: Option<[f32; 12]>, now: Option<[f32; 12]>) -> bool {
     match (at_open, now) {
         (Some(a), Some(b)) => rows_affine(&b).transform_point3(p.centre()).distance(rows_affine(&a).transform_point3(p.centre())) > 0.5 * p.far,
         (Some(_), None) => true,
@@ -358,21 +358,21 @@ pub(crate) fn left_opening(p: &Probe, at_open: Option<[f32; 12]>, now: Option<[f
 /// the top level's [documented: wgpu-core 30.0.1 `command/ray_tracing.rs`]), let go once the first
 /// build is done; a build again's scratch and its instances' staging, kept for its builds again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Bytes {
-    pub(crate) structures: u64,
-    pub(crate) bottom_scratch: u64,
-    pub(crate) top_scratch: u64,
+pub struct Bytes {
+    pub structures: u64,
+    pub bottom_scratch: u64,
+    pub top_scratch: u64,
     /// Driver where every size was the driver's.
-    pub(crate) measure: Measure,
+    pub measure: Measure,
     /// Of `structures`: the slack charged beyond the driver's sizes ([`DRIVER_SLACK_BYTES`] a
     /// structure the driver sized), said apart in the charge line.
-    pub(crate) slack: u64,
+    pub slack: u64,
 }
 
 impl Bytes {
     /// `bottoms` and the top level structure of `instances` slots as sized (nvf-rtgi-live `sizes`),
     /// with the tables' bytes.
-    pub(crate) fn of(bottoms: &[(BuildSizes, Measure)], top: (BuildSizes, Measure), instances: usize, table_bytes: u64) -> Bytes {
+    pub fn of(bottoms: &[(BuildSizes, Measure)], top: (BuildSizes, Measure), instances: usize, table_bytes: u64) -> Bytes {
         let allowance = |m: Measure| if m == Measure::Driver { DRIVER_SLACK_BYTES } else { ALLOWANCE_BLAS_BYTES };
         let slack = bottoms.iter().chain([&top]).filter(|(_, m)| *m == Measure::Driver).count() as u64 * DRIVER_SLACK_BYTES;
         let bottom: u64 = bottoms.iter().map(|(s, m)| s.structure + allowance(*m)).sum();
@@ -383,12 +383,12 @@ impl Bytes {
         Bytes { structures: bottom + top_structure + staged + table_bytes, bottom_scratch: bottom_scratch.max(top.0.scratch), top_scratch: top.0.scratch + staged, measure, slack }
     }
 
-    pub(crate) fn kept(&self) -> u64 {
+    pub fn kept(&self) -> u64 {
         self.structures + self.top_scratch
     }
 
     #[cfg(test)]
-    pub(crate) fn all(&self) -> u64 {
+    pub fn all(&self) -> u64 {
         self.kept() + self.bottom_scratch
     }
 }
@@ -441,7 +441,7 @@ fn plain(runs: &[Run]) -> Vec<(Run, bool)> {
 }
 
 /// Why a device cannot hold the effects' structure of a room.
-pub(crate) fn fits(limits: &wgpu::Limits, parts: &RoomParts, c: &Classes, instances: usize) -> Result<(), String> {
+pub fn fits(limits: &wgpu::Limits, parts: &RoomParts, c: &Classes, instances: usize) -> Result<(), String> {
     let statics = static_geometries(parts, c);
     let static_corners: u32 = statics.iter().map(|(r, _)| r.count).sum();
     let own = c.movables.iter().map(|i| &parts.shapes[*i].runs);
@@ -462,33 +462,33 @@ pub(crate) fn fits(limits: &wgpu::Limits, parts: &RoomParts, c: &Classes, instan
 /// The times of the top level's builds again over a visit: on the CPU (the instances written and the
 /// build recorded), and on the GPU where timestamps were read (diagnostic).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Rebuilds {
-    pub(crate) count: u32,
-    pub(crate) ms: f64,
-    pub(crate) most_ms: f64,
-    pub(crate) gpu_count: u32,
-    pub(crate) gpu_ms: f64,
+pub struct Rebuilds {
+    pub count: u32,
+    pub ms: f64,
+    pub most_ms: f64,
+    pub gpu_count: u32,
+    pub gpu_ms: f64,
 }
 
 impl Rebuilds {
-    pub(crate) fn add(&mut self, ms: f64) {
+    pub fn add(&mut self, ms: f64) {
         self.count += 1;
         self.ms += ms;
         self.most_ms = self.most_ms.max(ms);
     }
 
-    pub(crate) fn mean(&self) -> Option<f64> {
+    pub fn mean(&self) -> Option<f64> {
         (self.count > 0).then(|| self.ms / f64::from(self.count))
     }
 
-    pub(crate) fn gpu_mean(&self) -> Option<f64> {
+    pub fn gpu_mean(&self) -> Option<f64> {
         (self.gpu_count > 0).then(|| self.gpu_ms / f64::from(self.gpu_count))
     }
 }
 
 /// GPU timestamps around a build of the top level again (a device with timestamps inside encoders):
 /// one build timed at a time, its answer read without waiting.
-pub(crate) struct GpuTimer {
+pub struct GpuTimer {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
@@ -548,7 +548,7 @@ impl GpuTimer {
 /// the structures' bytes in all and a triangle, the first build's scratch; the shapes placed (the
 /// room's capture places each reference's own copy of its mesh: no structure is shared between
 /// references of one mesh, so the movables' structures are as many as the shapes placed on their own).
-pub(crate) fn bytes_line(parts: &RoomParts, c: &Classes, bottoms: usize, slots: usize, b: &Bytes) -> String {
+pub fn bytes_line(parts: &RoomParts, c: &Classes, bottoms: usize, slots: usize, b: &Bytes) -> String {
     let per = |n: u64| n as f64 / f64::from(parts.primitives.max(1));
     format!(
         "rt shadows: the effects' structure charged by {}: {} bytes kept with its tables ({:.1} a triangle), {} of first build scratch ({:.1} a triangle), {} kept for builds again, for {} primitives in {bottoms} bottom level structures ({} shapes placed on their own of {} shapes) and {slots} slots; of the bytes kept {} the slack of {DRIVER_SLACK_BYTES} a structure the driver sized",
@@ -566,83 +566,83 @@ pub(crate) fn bytes_line(parts: &RoomParts, c: &Classes, bottoms: usize, slots: 
 }
 
 /// The effects' structure of a visit on the device.
-pub(crate) struct Scene {
-    pub(crate) parts: Arc<RoomParts>,
+pub struct Scene {
+    pub parts: Arc<RoomParts>,
     /// References repositioned since the capture, placed on their own.
-    pub(crate) promoted: BTreeSet<u32>,
-    pub(crate) classes: Classes,
+    pub promoted: BTreeSet<u32>,
+    pub classes: Classes,
     layout: Layout,
     tlas: wgpu::Tlas,
     statics: Option<Bottom>,
     fixtures: Option<Bottom>,
     movables: Vec<Bottom>,
     /// The geometry table (binding 9 of the pass) and the housing table (binding 10).
-    pub(crate) firsts: wgpu::Buffer,
-    pub(crate) housing_table: wgpu::Buffer,
+    pub firsts: wgpu::Buffer,
+    pub housing_table: wgpu::Buffer,
     /// Each movable's transform now (none: taken, hidden or singular), by its place in `classes`.
-    pub(crate) now: Vec<Option<[f32; 12]>>,
+    pub now: Vec<Option<[f32; 12]>>,
     /// Each movable's slots it is a housing of now; the slotted lamps they were judged against; they
     /// are to be judged again (a movable moved).
     housed: Vec<u8>,
     housed_lamps: Option<[Option<Vec3>; K]>,
     housed_stale: bool,
-    pub(crate) half_contact: bool,
+    pub half_contact: bool,
     /// Movables asked of the measuring aid (none: all of them).
     count: Option<usize>,
     /// The instances last written; an instance changed since the last build.
     rows: Vec<Option<Row>>,
-    pub(crate) dirty: bool,
+    pub dirty: bool,
     /// Movables' instances changed, summed over the frames.
-    pub(crate) changes: u64,
-    pub(crate) rebuilds: Rebuilds,
+    pub changes: u64,
+    pub rebuilds: Rebuilds,
     /// CPU milliseconds of instance writes not yet counted with a build.
     pending_ms: f64,
     timer: Option<GpuTimer>,
     /// The first build's CPU time, and what it reserved.
-    pub(crate) built_ms: f64,
-    pub(crate) bytes: Bytes,
+    pub built_ms: f64,
+    pub bytes: Bytes,
     /// Frames of the pass since the structure was given (for the visit's line).
-    pub(crate) frames: u32,
-    pub(crate) said: bool,
+    pub frames: u32,
+    pub said: bool,
     held: Vec<Reservation>,
 }
 
 impl Scene {
     /// Instances of the top level structure.
-    pub(crate) fn instances(&self) -> usize {
+    pub fn instances(&self) -> usize {
         self.rows.iter().flatten().count()
     }
 
     /// Slots of the top level structure.
-    pub(crate) fn slots(&self) -> usize {
+    pub fn slots(&self) -> usize {
         self.rows.len()
     }
 
     /// Slots of movables (past the static copy's and the fixtures').
-    pub(crate) fn movable_slots(&self) -> usize {
+    pub fn movable_slots(&self) -> usize {
         self.rows.len().saturating_sub(2)
     }
 
     /// Movables now a housing of a slotted lamp.
-    pub(crate) fn housing_movables(&self) -> usize {
+    pub fn housing_movables(&self) -> usize {
         self.housed.iter().filter(|h| **h != 0).count()
     }
 
-    pub(crate) fn layout(&self) -> &Layout {
+    pub fn layout(&self) -> &Layout {
         &self.layout
     }
 
-    pub(crate) fn tlas(&self) -> &wgpu::Tlas {
+    pub fn tlas(&self) -> &wgpu::Tlas {
         &self.tlas
     }
 
     /// Whether GPU timestamps time its builds again.
-    pub(crate) fn timed(&self) -> bool {
+    pub fn timed(&self) -> bool {
         self.timer.is_some()
     }
 
     /// A shape's place among the movables.
-    pub(crate) fn slot_of(&self, shape: usize) -> Option<usize> {
+    pub fn slot_of(&self, shape: usize) -> Option<usize> {
         self.classes.movables.iter().position(|i| *i == shape)
     }
 
@@ -650,7 +650,7 @@ impl Scene {
     /// refused past the most movables. Its bytes reserved on `budget` under one lock where
     /// [`HEADROOM`] stays free beside them; the bottom level builds' scratch let go once that work is
     /// done. Every movable at its captured place.
-    pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, parts: Arc<RoomParts>, promoted: BTreeSet<u32>, budget: &Budget, count: Option<usize>) -> Result<Scene, String> {
+    pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, parts: Arc<RoomParts>, promoted: BTreeSet<u32>, budget: &Budget, count: Option<usize>) -> Result<Scene, String> {
         let start = std::time::Instant::now();
         let classes = parts.classes(&promoted, super::split::MOST_MOVABLES);
         if classes.left > 0 {
@@ -761,7 +761,7 @@ impl Scene {
     /// Each movable's place now (`at`: its entity's world transform, none where it is gone or not
     /// shown): an instance that changed is written and the structure marked to be built again; the
     /// writes' time counted with the next build.
-    pub(crate) fn follow(&mut self, at: impl Fn(bevy::prelude::Entity) -> Option<Affine3A>) -> usize {
+    pub fn follow(&mut self, at: impl Fn(bevy::prelude::Entity) -> Option<Affine3A>) -> usize {
         let start = std::time::Instant::now();
         let mut changed = 0;
         for (m, i) in self.classes.movables.iter().enumerate() {
@@ -789,7 +789,7 @@ impl Scene {
     /// The movables judged again against the slotted lamps where they are now (ALC's housing rule,
     /// [`housed_slots`]) where a movable or a lamp moved since; a movable whose housings changed gets
     /// its mask anew. How many changed.
-    pub(crate) fn house(&mut self, lamps: &[Option<Vec3>; K]) -> usize {
+    pub fn house(&mut self, lamps: &[Option<Vec3>; K]) -> usize {
         let same_lamps = self.housed_lamps.is_some_and(|was| was.iter().zip(lamps).all(|(a, b)| match (a, b) {
             (Some(a), Some(b)) => a.distance(*b) < 1e-3,
             (None, None) => true,
@@ -821,7 +821,7 @@ impl Scene {
     ///
     /// The flag returned is set once the queue is past the structure's work and its bytes have left
     /// the budget: a structure made again in their place waits for it (#8341).
-    pub(crate) fn retire(mut self, queue: &wgpu::Queue) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    pub fn retire(mut self, queue: &wgpu::Queue) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         let held = std::mem::take(&mut self.held);
         let drained = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let set = drained.clone();
@@ -835,7 +835,7 @@ impl Scene {
     /// The top level structure built again into `encoder` where an instance changed (or always, the
     /// measuring aid's): its CPU time (with the writes since the last) taken, and its GPU time where
     /// timestamps are free.
-    pub(crate) fn rebuild(&mut self, encoder: &mut wgpu::CommandEncoder, always: bool) {
+    pub fn rebuild(&mut self, encoder: &mut wgpu::CommandEncoder, always: bool) {
         if !(self.dirty || always) {
             return;
         }
@@ -857,7 +857,7 @@ impl Scene {
     }
 
     /// Cleanup: the GPU timer's answer, where one came.
-    pub(crate) fn heard(&mut self) {
+    pub fn heard(&mut self) {
         if let Some(ns) = self.timer.as_mut().and_then(GpuTimer::poll) {
             self.rebuilds.gpu_count += 1;
             self.rebuilds.gpu_ms += ns / 1e6;
@@ -870,20 +870,20 @@ impl Scene {
 /// through its leaf as captured meets that leaf; once the doors opened by the aid came to rest, the
 /// ray through the old opening meets nothing (no closed door left in the structure, in the static copy
 /// or elsewhere) and the ray through the leaf where it is now meets the leaf.
-pub(crate) const CHECK: &str = include_str!("check.wgsl");
+use super::CHECK;
 /// Rays of one check at most, and doors probed (two rays each after).
-pub(crate) const CHECK_RAYS: usize = 16;
-pub(crate) const CHECK_DOORS: usize = CHECK_RAYS / 2;
+pub const CHECK_RAYS: usize = 16;
+pub const CHECK_DOORS: usize = CHECK_RAYS / 2;
 /// Frames a moved door holds still before the check after; frames after the opening the check waits
 /// at the most (then it fails: no PASS without rest) [design].
-pub(crate) const REST_FRAMES: u32 = 60;
-pub(crate) const OPEN_FRAMES: u32 = 1200;
+pub const REST_FRAMES: u32 = 60;
+pub const OPEN_FRAMES: u32 = 1200;
 const CHECK_BYTES: u64 = 16 * CHECK_RAYS as u64;
 
 /// The probes of a room's DOOR leaves among its movables: of each shape of a DOOR record placed on its
 /// own (moved as a door, no fixture) that is a plate, its shape and ray, at most [`CHECK_DOORS`]: one
 /// leaf of each door first, so that as many doors as can be are covered, then more leaves of them.
-pub(crate) fn door_probes(parts: &RoomParts, c: &Classes) -> Vec<(usize, Probe)> {
+pub fn door_probes(parts: &RoomParts, c: &Classes) -> Vec<(usize, Probe)> {
     let all: Vec<(usize, Probe)> = c
         .movables
         .iter()
@@ -899,13 +899,13 @@ pub(crate) fn door_probes(parts: &RoomParts, c: &Classes) -> Vec<(usize, Probe)>
 /// Of the doors the aid opened (`opened`), how many have a probed leaf (`probe_refs`: each probe's
 /// door) whose every ray held (`held`: it left its opening, met its leaf before, its old opening clear
 /// after and the leaf met where it is now): every opened door must be covered.
-pub(crate) fn doors_covered(opened: &[u32], probe_refs: &[u32], held: &[bool]) -> usize {
+pub fn doors_covered(opened: &[u32], probe_refs: &[u32], held: &[bool]) -> usize {
     opened.iter().filter(|r| probe_refs.iter().zip(held).any(|(p, h)| p == *r && *h)).count()
 }
 
 /// The words of a check's uniform: the rays and the mask; per ray (origin, far), (direction, the
 /// custom data of the instance it is to meet, as bits).
-pub(crate) fn check_words(rays: &[(Probe, u32)], mask: u32) -> Vec<u32> {
+pub fn check_words(rays: &[(Probe, u32)], mask: u32) -> Vec<u32> {
     let mut out = Vec::with_capacity(8 * CHECK_RAYS + 4);
     out.extend([rays.len().min(CHECK_RAYS) as u32, mask, 0, 0]);
     for k in 0..CHECK_RAYS {
@@ -922,18 +922,18 @@ pub(crate) fn check_words(rays: &[(Probe, u32)], mask: u32) -> Vec<u32> {
 /// A door check's verdict: the probed leaves of the doors the aid opened, those that left their
 /// opening, met before, whose old opening is clear after and that are met where they are now, and
 /// whether they came to rest: every opened leaf must have left, all the rest hold, and rest came.
-pub(crate) fn check_verdict(opened: usize, left: usize, before: usize, clear: usize, met: usize, rested: bool) -> bool {
+pub fn check_verdict(opened: usize, left: usize, before: usize, clear: usize, met: usize, rested: bool) -> bool {
     opened > 0 && left == opened && before == opened && clear == opened && met == opened && rested
 }
 
 /// The check's pipeline (check.wgsl) and its group's layout.
-pub(crate) struct CheckPipeline {
+pub struct CheckPipeline {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
 }
 
 impl CheckPipeline {
-    pub(crate) fn new(device: &wgpu::Device) -> Result<CheckPipeline, String> {
+    pub fn new(device: &wgpu::Device) -> Result<CheckPipeline, String> {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
         let entries = [
             entry(0, wgpu::BindingType::AccelerationStructure { vertex_return: false }),
@@ -950,7 +950,7 @@ impl CheckPipeline {
     }
 
     /// The check dispatched into `encoder` against `tlas` and copied to `readback` (mapped later).
-    pub(crate) fn record(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, tlas: &wgpu::Tlas, words: &[u32], readback: &wgpu::Buffer) {
+    pub fn record(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, tlas: &wgpu::Tlas, words: &[u32], readback: &wgpu::Buffer) {
         use wgpu::util::DeviceExt;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt_effects_check_rays"), contents: &bytes, usage: wgpu::BufferUsages::UNIFORM });
@@ -970,14 +970,14 @@ impl CheckPipeline {
         encoder.copy_buffer_to_buffer(&out, 0, readback, 0, CHECK_BYTES);
     }
 
-    pub(crate) fn readback(device: &wgpu::Device) -> wgpu::Buffer {
+    pub fn readback(device: &wgpu::Device) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor { label: Some("rt_effects_check_readback"), size: CHECK_BYTES, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
     }
 }
 
 /// Of a check's answer (per ray: met the instance it is to meet, met another, the distance, 0), of each
 /// ray whether it met anything and whether it met its own.
-pub(crate) fn met(bytes: &[u8], rays: usize) -> Vec<(bool, bool)> {
+pub fn met(bytes: &[u8], rays: usize) -> Vec<(bool, bool)> {
     let words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
     (0..rays.min(CHECK_RAYS)).map(|k| (words.get(4 * k) == Some(&1) || words.get(4 * k + 1) == Some(&1), words.get(4 * k) == Some(&1))).collect()
 }
@@ -985,7 +985,7 @@ pub(crate) fn met(bytes: &[u8], rays: usize) -> Vec<(bool, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::light_shadows::{fixture_gap, FIXTURE_MARGIN};
+    use crate::rt_shadows::{fixture_gap, FIXTURE_MARGIN};
     use bevy::math::Quat;
     use bevy::prelude::Entity;
 

@@ -11,7 +11,7 @@ use crate::support;
 use support::{Compiled, Compiler};
 
 const NIF: &str = "nvf_assets/nif_material.wesl";
-const RT_SHADER: &str = include_str!("../../nvforever/src/rt_shadows.wesl");
+const RT_SHADER: &str = include_str!("../../nvf-render-rt/src/rt_shadows.wesl");
 
 fn expression<'a>(shader: &'a str, prefix: &str) -> &'a str {
     shader.lines().find_map(|l| l.trim().strip_prefix(prefix)?.strip_suffix(';')).unwrap_or_else(|| panic!("missing {prefix}"))
@@ -173,7 +173,7 @@ fn half_contact_requires_support_in_the_actual_bilinear_footprint() {
     let bilinear = expression(RT_SHADER, "@if(NVF_RT_HALF_CONTACT) let bilinear = ");
     let valid = expression(RT_SHADER, "@if(NVF_RT_HALF_CONTACT && NVF_RT_CONTACT_AO) let valid_contact = ");
     let supports = expression(RT_SHADER, "@if(NVF_RT_HALF_CONTACT) let supports_contact = ");
-    let half = include_str!("../../nvforever/src/rt_shadows/half_contact.wgsl");
+    let half = include_str!("../../nvf-render-rt/src/rt_shadows/half_contact.wgsl");
     let traced = expression(half.split_once("fn half_contact(").unwrap().1, "return ");
     let decoded = expression(RT_SHADER, "let blocked = ");
     for amount in [0.0, 0.25, 1.0] {
@@ -285,7 +285,7 @@ fn contact_and_rtgi_side_guard_non_finite_normals_and_rays() {
     assert!(RT_SHADER.contains("if !(dot(n, n) >= 1e-8 && dot(n, n) < 1e30) { return 0.0; }"));
     assert!(RT_SHADER.contains("if !(strength > 0.0) { return 1.0; }"));
     assert!(RT_SHADER.contains("if !(strength > 0.0 && nvf_half_coverage > 0.0) { return screen; }"));
-    let rtgi = include_str!("../../nvforever/src/rtgi_volume.wesl");
+    let rtgi = include_str!("../../nvf-render-rt/src/rtgi_volume.wesl");
     assert!(rtgi.contains("face2 > 1e-30 && face2 < 1e30"));
 }
 
@@ -394,7 +394,7 @@ fn without_the_def_the_hooked_text_composes_to_the_text_without_the_hook() {
 fn the_visibility_pass_validates_with_ray_queries_for_either_depth() {
     // The file as it stands: its lamp block for slot 0 alone. The game writes the block once per slot
     // (nvforever rt_shadows/pass.rs `shader_text`); that text is validated in rt_shadows/tests.rs.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("nvforever/src/rt_shadows/pass.wgsl");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("nvf-render-rt/src/rt_shadows/pass.wgsl");
     let source = std::fs::read_to_string(path).expect("the pass");
     for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
         let wgsl = source.replace("DEPTH_TEXTURE", depth);
@@ -409,7 +409,7 @@ fn the_visibility_pass_validates_with_ray_queries_for_either_depth() {
 #[test]
 fn the_effects_door_check_validates_with_ray_queries() {
     // nvforever rt_shadows/effects.rs makes it on the device itself (slice S2, a test aid's).
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("nvforever/src/rt_shadows/check.wgsl");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("nvf-render-rt/src/rt_shadows/check.wgsl");
     let wgsl = std::fs::read_to_string(path).expect("the door check");
     let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default() | naga::valid::Capabilities::RAY_QUERY)

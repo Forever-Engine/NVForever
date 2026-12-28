@@ -38,7 +38,7 @@ use visit::{Admitted, Do, Frame, Phase, Stocked, Visits, Wait, GAVE_UP, SOLVED, 
 mod device;
 mod live;
 pub(crate) mod lost;
-pub(crate) mod visit;
+pub(crate) use nvf_render_rt::rtgi_volume::entry::visit;
 
 /// The aid's variables: on; the limit in seconds (a test aid that forces it); stage one refused.
 const AID: &str = "NVF_PLAY_DEBUG_RTGI_ENTRY";

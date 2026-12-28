@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 
 /// What a look at the worker finds.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Polled<T> {
+pub enum Polled<T> {
     /// Nothing at work.
     Idle,
     Busy,
@@ -37,7 +37,7 @@ impl<T> Drop for Job<T> {
     }
 }
 
-pub(crate) struct Worker<T> {
+pub struct Worker<T> {
     job: Option<Job<T>>,
 }
 
@@ -48,13 +48,13 @@ impl<T> Default for Worker<T> {
 }
 
 impl<T: Send + 'static> Worker<T> {
-    pub(crate) fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         self.job.is_some()
     }
 
     /// `work` for `place` on a thread of its own, given a check that says whether to stop. Not
     /// while one is at work, a cancelled one too; an error where no thread is to be had.
-    pub(crate) fn start(&mut self, place: Place, work: impl FnOnce(&(dyn Fn() -> bool + Sync)) -> T + Send + 'static) -> Result<(), String> {
+    pub fn start(&mut self, place: Place, work: impl FnOnce(&(dyn Fn() -> bool + Sync)) -> T + Send + 'static) -> Result<(), String> {
         if self.busy() {
             return Err("the worker is busy".into());
         }
@@ -76,7 +76,7 @@ impl<T: Send + 'static> Worker<T> {
     }
 
     /// Ask the work at hand to stop: what it gives is dropped ([`Polled::Stale`]).
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -84,7 +84,7 @@ impl<T: Send + 'static> Worker<T> {
 
     /// Looked at with the visit of this frame: another one cancels the work; a finished one gives
     /// its result only to the visit it was for and that never cancelled it.
-    pub(crate) fn poll(&mut self, current: Option<Place>) -> Polled<T> {
+    pub fn poll(&mut self, current: Option<Place>) -> Polled<T> {
         let Some(job) = &self.job else { return Polled::Idle };
         if current != Some(job.place) {
             job.cancel.store(true, Ordering::Relaxed);

@@ -55,11 +55,12 @@ use std::sync::OnceLock;
 
 pub(crate) mod admit;
 pub(crate) mod choose;
-mod effects;
-mod pass;
-mod render;
+use nvf_render_rt::rt_shadows::effects;
+use nvf_render_rt::rt_shadows::pass;
 mod spike;
-pub(crate) mod split;
+pub(crate) use nvf_render_rt::rt_shadows::{FrameSizes, ViewBound};
+mod render;
+pub(crate) use nvf_render_rt::rt_shadows::split;
 
 pub(crate) use render::RoomShare;
 pub(crate) use render::{set_hook_state as set_shadows_hook_state, HookState as ShadowsHookState};
@@ -217,17 +218,6 @@ pub(crate) fn refuse_of(text: Option<&str>) -> Option<Refuse> {
     }
 }
 
-/// Whether the world view has the RT bindings in this frame: set by the render world's
-/// extraction, read by the spike's check, which counts colours only once they are bound.
-#[derive(Resource, Clone, Default)]
-pub(crate) struct ViewBound(pub(crate) std::sync::Arc<std::sync::atomic::AtomicBool>);
-
-/// The selected view's main-pass and output sizes as the render world last prepared them (the
-/// upscaler's override is the render world's), and how many times they changed: what the spike's
-/// check scales its squares by, and how it knows a frame between its asking and its picture had
-/// other sizes (a change and its reverse count twice).
-#[derive(Resource, Clone, Default)]
-pub(crate) struct FrameSizes(pub(crate) std::sync::Arc<std::sync::Mutex<(Option<[UVec2; 2]>, u64)>>);
 
 /// The hard arm's mode, cycled by [`KEY`] at once (no pipeline is made anew: the main pass reads it
 /// from the view's uniform).
@@ -484,7 +474,7 @@ pub(crate) fn add(app: &mut App) {
     // it (nvf_assets nif_material.wesl imports `nvf_contact_scene`), so it is registered for both:
     // without it the spike's NIF pipelines do not compile ("module not found") and nothing is drawn.
     if matches!(arm, Arm::Hard | Arm::Spike) {
-        bevy::asset::load_internal_asset!(app, SHADER, "rt_shadows.wesl", |s, _| bevy::shader::Shader::from_wesl(s, "embedded://nvforever/rt_shadows.wesl"));
+        nvf_render_rt::register_shadows(app, SHADER);
     }
     if arm == Arm::Hard {
         app.insert_resource(shared.mode.clone())

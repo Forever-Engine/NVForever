@@ -5,7 +5,7 @@ note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rtgi_*", "engine/nvforever/src/rtgi_volume/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvf-rtgi/src/volume.rs",
+  "engine/nvforever/src/rtgi_*", "engine/nvf-render-rt/src/rtgi_*", "engine/nvforever/src/rtgi_volume/**", "engine/nvf-render-rt/src/rtgi_volume/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvf-rtgi/src/volume.rs",
   "engine/nvf-assets/src/nif_material*", "engine/vendor/bevy_pbr/src/render/mesh*.rs",
 ]
 # No pipeline or composed shader of an earlier run, none kept for a later one; no scripts, so that the

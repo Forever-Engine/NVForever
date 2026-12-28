@@ -73,7 +73,7 @@ fn nif_surfaces_and_the_landscape_read_the_volume_with_the_def() {
 
 #[test]
 fn the_window_shades_only_the_ambient_before_adding_bounce() {
-    let shader = include_str!("../../nvforever/src/rtgi_volume.wesl");
+    let shader = include_str!("../../nvf-render-rt/src/rtgi_volume.wesl");
     let (_, window) = shader.split_once("fn nvf_rtgi_sky_light(").unwrap();
     let (window, _) = window.split_once("// End of the exterior sky block.").unwrap();
     for line in [
@@ -95,7 +95,7 @@ fn the_window_shades_only_the_ambient_before_adding_bounce() {
 /// moments, contract "As built" S2).
 #[test]
 fn the_shaders_v_is_one_on_open_ground_and_zero_under_a_roof() {
-    let shader = include_str!("../../nvforever/src/rtgi_volume.wesl");
+    let shader = include_str!("../../nvf-render-rt/src/rtgi_volume.wesl");
     let expression = shader
         .lines()
         .skip_while(|l| !l.contains("fn nvf_rtgi_sky_visibility("))

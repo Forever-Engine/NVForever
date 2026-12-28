@@ -6013,6 +6013,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-render-rt"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-nav",
+ "fnv-sim",
+ "fnv-util",
+ "half",
+ "nvf-assets",
+ "nvf-rtgi",
+ "nvf-rtgi-live",
+ "wgpu",
+]
+
+[[package]]
 name = "nvf-rtgi"
 version = "0.10.1"
 
@@ -6162,6 +6177,7 @@ dependencies = [
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
+ "nvf-render-rt",
  "nvf-rtgi",
  "nvf-rtgi-live",
  "nvf-shader-types",

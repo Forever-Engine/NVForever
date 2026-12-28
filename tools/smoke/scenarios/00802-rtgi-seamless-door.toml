@@ -5,7 +5,7 @@ note = "Requires ray queries. Based on seamless-door-instant with time to see th
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**",
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvf-render-rt/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvf-render-rt/src/rtgi_volume/entry/**",
   "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/place_layers.rs",
   "engine/nvf-play/src/intro.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**",
 ]

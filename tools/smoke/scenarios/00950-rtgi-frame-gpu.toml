@@ -5,7 +5,7 @@ note = "needs NVF_SMOKE_DEV_AIDS and a GPU with ray queries and timestamps; run 
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rtgi_volume/entry/live*", "engine/nvforever/src/rtgi_volume/entry/live/**", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/flashlight.rs",
+  "engine/nvforever/src/rtgi_volume/entry/live*", "engine/nvforever/src/rtgi_volume/entry/live/**", "engine/nvf-render-rt/src/rtgi_volume/entry/live/**", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/flashlight.rs",
 ]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_TORCH = "6:14", NVF_PLAY_DEBUG_RTGI_FRAME_GPU = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]

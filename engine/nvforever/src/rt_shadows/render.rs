@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The effects' probe (one ray from the eye along the view, against the room, its tables bound).
-const PROBE: &str = include_str!("probe.wgsl");
+use nvf_render_rt::rt_shadows::PROBE;
 /// Units the probe ray goes at the most.
 const PROBE_FAR: f32 = 16384.0;
 /// Bytes of the view's uniform (`NvfRtSlots` of rt_shadows.wesl): the slots' clustered-light

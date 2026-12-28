@@ -66,7 +66,9 @@ use bevy::render::render_asset::PrepareNextFrameAssets;
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache, PipelineDescriptor};
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::shader::{ShaderCacheError, ShaderDefVal};
+use bevy::shader::ShaderDefVal;
+#[cfg(test)]
+use bevy::shader::ShaderCacheError;
 use nvf_play::loading::PIPELINE_CAP_SECS;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::{Acquire, Relaxed, Release}};
@@ -187,9 +189,7 @@ fn waited_for(state: &CachedPipelineState) -> bool {
 }
 
 /// The errors Bevy tries again [design: bevy_render 0.20.1 `process_pipeline`].
-pub(crate) fn retried(e: &ShaderCacheError) -> bool {
-    matches!(e, ShaderCacheError::ShaderNotLoaded(_) | ShaderCacheError::ShaderImportNotYetAvailable)
-}
+pub(crate) use nvf_render_rt::rtgi_volume::plan::retried;
 
 /// Pipelines a loading screen needs to be seen: the interface's, and the blit that puts the
 /// view on the window, which the first frame blocks on [design: bevy_ui_render and

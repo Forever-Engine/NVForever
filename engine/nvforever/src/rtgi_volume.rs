@@ -17,7 +17,7 @@
 //! of a volume solved on the GPU as a room is entered comes from [`entry`], behind its own aid.
 
 use fnv_extender::traits::*;
-use bevy::asset::{load_internal_asset, uuid_handle};
+use bevy::asset::uuid_handle;
 use bevy::pbr::{NVF_RTGI_VIEW_BIND_GROUPS, NVF_RT_EFFECTS_VIEW_BIND_GROUPS, NVF_VIEW_BIND_GROUPS};
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
@@ -32,7 +32,8 @@ pub(crate) mod budget;
 pub(crate) mod entry;
 mod gpu;
 mod made;
-mod plan;
+use nvf_render_rt::rtgi_volume::plan;
+pub(crate) use nvf_render_rt::rtgi_volume::{light_source, HookState, Place};
 pub(crate) use gpu::{Held, RtgiGpu};
 pub(crate) use admit::{DriverRule, Override, KNOWN_CRASH_AID, KNOWN_CRASH_KEY, KNOWN_CRASH_WHY};
 #[cfg(test)]
@@ -48,15 +49,6 @@ pub(crate) fn admit_view_key() -> bevy::pbr::MeshPipelineViewLayoutKey {
     admit::view_key(true)
 }
 
-/// Whether lights.rs has put the hook into `pbr_functions`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HookState {
-    /// Bevy's `pbr_functions` has not loaded yet.
-    Pending,
-    Installed,
-    /// The source was not as expected: no view may get a volume.
-    Failed,
-}
 
 static HOOK_STATE: AtomicU8 = AtomicU8::new(HookState::Pending as u8);
 
@@ -74,18 +66,6 @@ pub(crate) fn hook_state() -> HookState {
     }
 }
 
-/// A visit of an interior, or of the exterior (the window's, [`exterior_place`]): what a volume is
-/// for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Place {
-    /// The interior cell's FormID; outdoors the worldspace's, which no cell has [design]: the two
-    /// kinds of visit never meet.
-    pub(crate) cell: u32,
-    /// `Streamer::travels`: a travel into the same cell is another visit.
-    pub(crate) travels: u64,
-    /// The running game's instance, another after a load; none before the scripts run.
-    pub(crate) game: Option<u64>,
-}
 
 /// The running game's instance (`Place::game`).
 fn game_of(script: Option<&nvf_play::script::ScriptState>) -> Option<u64> {
@@ -184,18 +164,6 @@ pub(crate) fn sky_view() -> f32 {
     made::sky_view()
 }
 
-/// How a room's bounce light is solved ([design], docs/design/rtgi-solver.md "The physical source"): under the
-/// Physical lighting row (`nvf_assets::authored::physical_pbr`, what lights.rs patches the light loop by) the lamps
-/// and the directional are lit as the physical light loop draws them, the light the physical hook
-/// (`nvf_rtgi_physical`) adds at gain 1; else the display-value sum's, which the display hook's fit scales. The
-/// entry's light and the live updates' take it alike (rtgi_collect/assemble.rs `light_of`).
-pub(crate) fn light_source() -> nvf_rtgi::Source {
-    if nvf_assets::authored::physical_pbr() {
-        nvf_rtgi::Source::Physical
-    } else {
-        nvf_rtgi::Source::Display
-    }
-}
 
 /// The developer aid of the window's strength (rtgi-volume.md "The exterior window").
 pub(crate) const SKY_STRENGTH_AID: &str = "NVF_PLAY_DEBUG_RTGI_SKY_STRENGTH";
@@ -685,7 +653,7 @@ pub struct RtgiVolumePlugin;
 
 impl Plugin for RtgiVolumePlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SHADER, "rtgi_volume.wesl", |s, _| Shader::from_wesl(s, "embedded://nvforever/rtgi_volume.wesl"));
+        nvf_render_rt::register_volume(app, SHADER);
         let counts = RtgiCounts::default();
         if crate::dev_aids::ON {
             app.insert_resource(counts.clone()).add_systems(Last, report);

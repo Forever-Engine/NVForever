@@ -1600,17 +1600,7 @@ fn prepare(
 /// frame the view turns HDR or back (the light glow switched, `graphics.rs`) the view's
 /// format and its main texture can disagree for a frame; a pipeline set on a pass of
 /// the other format is a validation error that ends the run, so the pass is skipped.
-pub(crate) fn format_matches(target: &ViewTarget, format: TextureFormat) -> bool {
-    target.main_texture_format() == format
-}
-
-/// Whether the view's depth prepass texture is multisampled this frame. Read from the
-/// texture itself: in the frame the multisampling changes (temporal anti-aliasing switched
-/// on or off, `graphics.rs`) the view's `Msaa` and its prepass texture may disagree, and a
-/// pass bound to the other kind of texture is a validation error that ends the run.
-pub(crate) fn depth_multisampled(prepass: &ViewPrepassTextures) -> Option<bool> {
-    prepass.depth.as_ref().map(|d| d.texture.texture.sample_count() > 1)
-}
+pub(crate) use nvf_render_rt::room_beam_pass::{depth_multisampled, format_matches};
 
 /// The depth the passes read this frame, `None` when they cannot run: the prepass's own, or,
 /// while the view resolves it ([`AoView::resolve`]), the prepass's multisampled depth
