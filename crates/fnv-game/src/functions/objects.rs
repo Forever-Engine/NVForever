@@ -112,7 +112,8 @@ pub fn place_at_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     // A placed explosion goes off where it is placed [observed: jip-hits and showoff1, a
     // MineFragExplosion PlaceAtMe'd at the player hit the player; hypothesis: that it is
     // nobody's blast]. Its reference is the blast's own and goes with it (#9550).
-    let explodes = g.data.sig(base) == Some(*b"EXPL");
+    let sig = g.data.sig(base);
+    let explodes = sig == Some(*b"EXPL");
     // Its model takes the caller's angles, as any other object placed here does (#10059)
     // [hypothesis: explosion-effects.md §10]. A caller that is not turned gives none: the
     // blast then follows the ground as one of a hit does [design].
@@ -129,6 +130,9 @@ pub fn place_at_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         let r = g.place_scene_base(base, cell, pos, rot, each)?;
         note_created(g, r);
         g.guest_tool_made(ctx.inst, r);
+        if sig == Some(*b"PROJ") {
+            (crate::ext_calls::EXTENDER.showoff_projectile_create)(g, r);
+        }
         if explodes {
             g.combat_requests.push(crate::combat::CombatRequest::Explode { explosion: base, at: pos, source: Some(at), placed: r, turn });
         }
