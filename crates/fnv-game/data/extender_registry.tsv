@@ -1492,7 +1492,7 @@ getpackagelocationreference	script	review	Returns the package's first location r
 getpackagetargetcount	script	review	Returns the package target's count/distance value the setter writes. No behavior test was found.
 getpackagetargetdistance	call	implemented	Returns the target count or distance value of the given package, including SetPackageTargetDistance session changes, or 0 when the package has no target distance.
 getpackedplayerfov	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-getpaired	nvse_other	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
+getpaired	nvse_other	stub	Returns zero. Pair discovery is not implemented by the inventory token accessors.
 getparentcell	call	implemented	Returns the calling reference's current cell or a null reference.
 getparentcellowner	call	implemented	Returns the current owner of the calling reference's cell.
 getparentcellowningfactionrequiredrank	nvse_other	implemented	Returns the required owning-faction rank of the calling reference's parent cell, or 0 when the cell has no owner rank.
@@ -1758,8 +1758,8 @@ getthresholdav	script	implemented	Returns an actor value capped to the range the
 getthresholdedactorvalue	nvse_plugins	implemented	Returns an actor value capped to the range the game calculates with (S.P.E.C.I.A.L. 1-10, skills 0-100).
 gettimeplayed	nvse_jg5	implemented	Milliseconds, seconds or minutes since first Game creation (mark_launch), other units 0, tested
 gettimestamp	nvse_lutana	implemented	Returns the local computer time as an hour minute second string with dash separators between the fields.
-gettokenref	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
-gettokenvalue	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
+gettokenref	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
+gettokenvalue	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
 gettopicinfo	nvse_dialogue	implemented	Returns a topic's lines as a list in record order, filtered to the given quest's lines when an optional quest argument is supplied.
 gettopicprompt	nvse_pp	implemented	Returns the FULL name of the info's topic dialog, not the info's own RNAM prompt. Empty string when there is no topic or name.
 gettranslatedpos	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
@@ -3272,9 +3272,9 @@ settfcposex	nvse_sup3	implemented	Sets fly camera position on the shared pose th
 settfcrot	nvse_sup3	review	X in radians sets angle X as observed. Z setting angle Z in radians is by symmetry only and unverified.
 settfcrotex	nvse_sup3	implemented	Sets angle X and Z from radians on the shared pose. Observed round-trip with GetTFCRotEx and GetTFCAngleEx.
 settilescript	nvse_small	implemented	Registers one UDF per trait path (case-insensitive, replacing any existing), run each frame while the trait is nonzero, tested
-settokenref	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
-settokenvalue	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
-settokenvalueandref	nvse_tokens	stub	No items are recognized as tokens. Reads return zero or null and writes do nothing.
+settokenref	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
+settokenvalue	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
+settokenvalueandref	nvse_tokens	partial	Saved number and form on a unique held actor item with effective health. Missing or duplicate tokens read zero/null and ignore writes.
 setuialphamap	nvse_itr1	implemented	Attaches the named texture as the tile alpha map for the tile renderer, refusing empty names, missing tiles and textures absent from the data when archives are known.
 setuifloat	ui_functions	implemented	Writes a numeric tile trait by path. Wildcard indices count from the first child.
 setuifloatalt	ui_functions	implemented	Writes a numeric tile trait by path. Wildcard indices count from the last child.

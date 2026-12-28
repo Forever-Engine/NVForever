@@ -589,3 +589,18 @@ are from other work. What stays open, by section: the CCC mod's effects
 (`ext-unlisted-commands.md` §5.5); the answers NVForever does not match (§8, §9); the
 shapes no pattern compiled (§8, §9); and the effects of the many commands whose answers
 are constants.
+
+### Inventory tokens
+
+- [documented: GECK wiki, NVSE 3.1, Category:Token Functions rev. 31751
+  (https://geckwiki.com/index.php?title=Tokens), SetTokenValueAndRef rev. 31749]
+  One token per inventory holds a number and a form. It must support health and
+  ownership. Slotless armor is an example. The combined setter takes token, number,
+  then form. GetTokenValue / GetTokenRef and SetTokenValue / SetTokenRef address
+  the two fields separately (schemas/script/functions.json).
+- [design] NVForever uses an actor's single held item with effective health
+  (inventory groups already support ownership). This preserves the carried
+  stimpak negative from nvse-sixth. Duplicate stacks hide the pair and ignore
+  writes until unique again. The pair lives on the saved stack independently of
+  condition and owner. Losing the stack discards it. Missing values read zero
+  or null, and invalid or non-finite writes leave both fields alone.
