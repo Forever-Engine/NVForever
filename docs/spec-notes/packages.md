@@ -325,6 +325,25 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
   observer check 10009-talked-package-after-a-door]. What asks for the talk again still
   has it: ResetAI, the package chosen anew, or added again (next). A talk going on as its
   actor is moved goes on, or is over if the move ended it [design].
+- **A talk through a talking activator is not the package's talk** (#10301). Chris Haversam
+  (0x000840C8) was in REPCONIntercomDialogPackage (0x000CD681: at the player, no conditions,
+  no trigger location, target distance 500) before the player's talks with him through the
+  two REPCONN intercoms and still after them. On the player's first entry of `RocketLabTop`
+  he opened a conversation about a second later, with the third of his opening lines (INFO
+  0x000CD87F; VMS01 then goes to stage 20), 371 units away behind a wall, from where he
+  stood. Without the intercoms he did the same with the first (0x000CD87D; the stage stays
+  at 15) and then kept the package without talking again by himself for the 45 s left
+  [observed: p146_chris_after_both_intercoms_10301, p139f_chris_without_the_intercom_10301;
+  the player put at the door's arrival point by a script]. So in ours the end of such a talk
+  leaves the speaker's Dialogue package as it was (`Game::let_go_talked_package`); before, he
+  was left in his sandbox for good. A talk in person still finishes it: he then takes another
+  package, where the original's stayed in the finished one, without a second talk either way.
+  Ours differs on the wall: a force greet needs a clear line [owner statement 2026-10-23,
+  actor-behaviour.md, "Sight and loading screens"], so he walks up until there is one and
+  greets then; owner-review.md, "An NPC's greeting through a wall". From farther than the
+  target distance, and by the real door: observer check 10301-greeting-behind-a-wall. A save
+  in which an earlier build had used the package up is repaired as it loads
+  (`fnv_game::save_repairs`).
 - The same package added again while it is still the actor's current one and its goal
   was met (no choice has dropped it yet) begins afresh: the goal is forgotten and the AI
   takes it up anew, as after ResetAI, and as a newly given package its schedule duration
@@ -1415,7 +1434,7 @@ packages, packages in no list, placed actors whose base lists packages).
   or does the conversation open from 343 units? Is the player held meanwhile ("Do Not
   Control Target Movement" off)? Also: what a stored distance of 0 means, how fast an
   actor goes up to its target, whether a package whose conversation is over starts
-  again while it stays valid (NVForever: the actor chooses again as the conversation
+  again while it stays valid (one held in person; through an activator, §3, #10301. NVForever: the actor chooses again as the conversation
   ends and leaves that list package out while its conditions pass, until ResetAI,
   `Game::let_go_talked_package` [hypothesis, from the data: Camp McCarran's
   V22AngelaWilliamsTalkTrigger, SCPT 0x0017B776, takes the controls every frame
