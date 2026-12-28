@@ -934,6 +934,13 @@ fn hit_time(c: &BoundClip, keys: &[(f32, String)]) -> Option<f32> {
 
 type Rigs<'w> = (Entity, &'w ActorRig, Option<&'w WeaponHold>, Option<&'w mut CombatPose>, Has<Dying>, Option<&'w crate::locomotion::Locomotion>);
 
+/// What changes which attack clip an actor plays: scripts' files, power armour, and edited text keys.
+type ClipChanges<'w> = (
+    Option<Res<'w, crate::anim_paths::ActorAnimFiles>>,
+    Option<Res<'w, crate::anim_paths::PowerArmorWearers>>,
+    Option<Res<'w, crate::clip_edits::KeyEdits>>,
+);
+
 /// Start the attacks asked for, and keep each fighting actor's pose (module notes).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start(
@@ -948,7 +955,7 @@ pub(crate) fn start(
     mut models: ModelCtx,
     mut rigs: Query<Rigs>,
     blocks: Option<ResMut<nvf_play::blocking::ActorBlocks>>,
-    (files, wearers, keys): (Option<Res<crate::anim_paths::ActorAnimFiles>>, Option<Res<crate::anim_paths::PowerArmorWearers>>, Option<Res<crate::clip_edits::KeyEdits>>),
+    (files, wearers, keys): ClipChanges,
     (mut script, mut sim): (Option<ResMut<nvf_play::script::ScriptState>>, Option<ResMut<nvf_play::sim::SimState>>),
 ) {
     if let Some(f) = files.filter(|f| f.is_changed()) {
