@@ -2,10 +2,9 @@
 
 Plain-language notes for `crates/fnv-extender/src/nvse_showoff.rs`. Sources: the GECK wiki
 pages of each function [documented] and the showoff1 probe set run in the original game on
-2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private). The pages of
-the ShowOff events themselves are not in the wiki dump, so their arguments come only from
-showoff1: each event had one handler taking no arguments and one taking two refs, and both
-ran.
+2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private). The ShowOff event
+pages are absent from the wiki dump. For events tested by showoff1, both the
+zero-argument and two-reference handlers ran. Later probes are cited separately.
 
 ## 1. ShowOff:OnAdd and GetAddedItemRefShowOff
 
@@ -577,3 +576,28 @@ RemoveAllItemsShowOff.
 - The mod moves its box half a row for each new message [hypothesis: the same mod's shift
   function]: its pictures and texts copy the box's `x` and `y` inside a box with `locus` on,
   so on screen the box's place counts twice. That is the layout's rule, not an error.
+
+## 13. `ShowOff:OnLockpickMenuClose`
+
+[observed: 2026-12-27, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, ShowOffNVSE
+Plugin 184, JIP LN NVSE 57.30, JohnnyGuitarNVSE 528, ten official base masters.
+Isolated copy, read-only script and event probes on the floor safe in
+GSProspectorSaloonInterior and a practice lock via `ShowLockPickMenu 1`.
+No game install or save writes, binary, symbol or third-party source inspection.]
+
+Both `SetEventHandlerAlt` and `SetEventHandler` registered. `GetSelfAlt` was the
+target reference (zero on practice Exit). The handler takes one integer, with
+`GetActiveMenuMode` still 1014. Each sequence ends with JIP `OnMenuClose(1014)`.
+
+- Manual pick: `OnLockpickSuccess`, then code 0 (unlocked).
+- Force success (3/3): code 1 (locked), `OnLockpickSuccess`, code 0 (unlocked).
+- Force failure (2/2): code 1 (locked), `OnLockBroken`, then menu close with
+  `GetLocked` 2. No second ShowOff event.
+- Exit (button 10): code 3 with pins remaining, after exhausting them, or on
+  practice Exit. The last pin breaking alone left the menu open without a code.
+- Scripted `CloseActiveMenu`: only the JIP close. Code 2 was never observed.
+
+[design] Emit at accepted Force input (also with the spare-lock tweak), successful
+opening and explicit Exit. Use the session target, never the object's identity.
+Practice uses a null caller throughout (only Exit probed). Generic teardown and
+unlocks outside the menu do not synthesize a ShowOff action.
