@@ -141,13 +141,14 @@ pub const MOBILE_SECTIONS: &[Section] = &[
 /// The rows the NVF Features tab may hold: only what the owner named there [design: owner
 /// 2026-11-15]. Adding a key needs the owner's word; a bigger gameplay change is offered to
 /// the owner for this tab, never moved here unasked (docs/design/settings-page.md).
-pub const NVF_FEATURES_KEYS: [&str; 32] = [
+pub const NVF_FEATURES_KEYS: [&str; 33] = [
     "advanced-movement",
     "movement-weight",
     "movement-inertia",
     "weapon-handling",
     "advanced-recoil",
     "sprint",
+    "sprint-ap-combat-only",
     "poker-tables",
     "PipBoyGlance",
     // The glance's two sizes beside its switch [owner 2026-12-23, #9746].
@@ -390,8 +391,8 @@ pub const SECTIONS: &[Section] = &[
     section(COOP_TAB, None, &["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]),
     // The owner's own layout of the movement work (tech/movement-inertia, 2026-11-15).
     section(NVF_FEATURES_TAB, Some("Advanced Movement"), &["advanced-movement", "movement-weight"]),
-    // Sprint after Advanced Recoil (#3000).
-    section(NVF_FEATURES_TAB, Some("Gameplay"), &["movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person"]),
+    // Sprint after Advanced Recoil (#3000), followed by its combat-only AP switch.
+    section(NVF_FEATURES_TAB, Some("Gameplay"), &["movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "sprint-ap-combat-only", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person"]),
     // Third-person body motion after Camera Motion: its main switch, the list, the switch,
     // then the sliders [owner 2026-12-07, #6536]. NPC diagonal movement last [owner 2026-12-23].
     section(NVF_FEATURES_TAB, Some("Visual Only"), &["weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement"]),
@@ -1238,9 +1239,11 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     // The door transition applies only with Seamless doors on (#8227).
     ("seamless-door-transition", "seamless-doors", "Needs Seamless doors."),
     ("aim-slowdown", "aim-assist", "Needs Aim Assist."),
-    // Sprint's Hold or Toggle (#6634): the Global Toggle first, then Sprint's own switch.
+    // Sprint's Hold or Toggle (#6634) and combat-only AP row: the Global Toggle first, then Sprint's own switch.
     ("sprint-mode", "advanced-movement", "Needs Global Toggle."),
     ("sprint-mode", "sprint", "Needs Sprint."),
+    ("sprint-ap-combat-only", "advanced-movement", "Needs Global Toggle."),
+    ("sprint-ap-combat-only", "sprint", "Needs Sprint."),
     ("aim-lock", "aim-assist", "Needs Aim Assist."),
     ("shadow-filter", "sun-shadows", "Needs Sun Shadows."),
     ("shadow-distance", "sun-shadows", "Needs Sun Shadows."),
