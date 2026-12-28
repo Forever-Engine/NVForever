@@ -262,14 +262,32 @@ pub fn exists(path: &str) -> bool {
     r.lookup.as_ref().is_some_and(|f| f(path) > 0) || r.disk_roots_for(path).into_iter().any(|root| on_disk(root, path).is_some_and(|p| p.is_file()) || find_file(root, path).is_some())
 }
 
-/// Whether a Data path exists in the host's archive/VFS index only (excluding loose disk roots) [design].
+/// Whether a Data path exists inside a loaded archive (`Lookup` result `2`, excluding loose
+/// files) [design].
 pub fn exists_in_archives(path: &str) -> bool {
-    roots().lookup.as_ref().is_some_and(|f| f(path) > 0)
+    roots().lookup.as_ref().is_some_and(|f| f(path) == 2)
+}
+
+/// Whether the host index reports a loose file for `path` (`Lookup` result `1`), e.g. under
+/// a hosted Mod Organizer 2 mod folder [design].
+pub fn exists_in_hosted_loose(path: &str) -> bool {
+    roots().lookup.as_ref().is_some_and(|f| f(path) == 1)
 }
 
 /// Registered physical disk read roots for `path` [design].
 pub fn disk_roots(path: &str) -> Vec<PathBuf> {
     roots().disk_roots_for(path).into_iter().cloned().collect()
+}
+
+/// All registered physical read roots, including hosted mod folders [design].
+pub fn all_read_roots() -> Vec<PathBuf> {
+    roots().read.clone()
+}
+
+/// Resolve a lexically safe relative path under `base`, matching directory/file names
+/// case-insensitively on disk when exact case does not exist [design].
+pub fn resolve_disk_any_case(base: &Path, rel: &str) -> Option<PathBuf> {
+    on_disk_any_case(base, rel)
 }
 
 /// Whether the host answers for the archives (the engine, once the game's Data is open):

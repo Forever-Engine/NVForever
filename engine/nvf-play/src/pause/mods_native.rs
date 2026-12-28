@@ -230,6 +230,8 @@ pub struct ColorDraft {
     pub user_edited: bool,
     pub awaiting_default: bool,
     pub default_wait_frames: u8,
+    /// Per-channel dirty mask so partial resets only persist edited/reset channels [design].
+    pub dirty_channels: [bool; 3],
 }
 
 impl ColorDraft {
@@ -252,6 +254,7 @@ impl ColorDraft {
         let ch = self.active_channel.min(2);
         let next = (i32::from(self.rgb[ch]) + delta).clamp(0, 255) as u8;
         self.rgb[ch] = next;
+        self.dirty_channels[ch] = true;
         self.user_edited = true;
         self.awaiting_init = false;
         self.init_wait_frames = 0;
@@ -272,6 +275,7 @@ impl ColorDraft {
         }
         self.active_channel = ch;
         self.rgb[ch] = (frac.clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.dirty_channels[ch] = true;
         self.user_edited = true;
         self.awaiting_init = false;
         self.init_wait_frames = 0;
@@ -282,6 +286,7 @@ impl ColorDraft {
     pub fn set_preset(&mut self, preset_idx: usize) {
         if let Some((_, rgb)) = COLOR_PRESETS.get(preset_idx) {
             self.rgb = *rgb;
+            self.dirty_channels = [true; 3];
             self.user_edited = true;
             self.awaiting_init = false;
             self.init_wait_frames = 0;
@@ -298,6 +303,7 @@ impl ColorDraft {
         for (i, slot) in defs.into_iter().enumerate() {
             if let Some(val) = slot {
                 self.rgb[i] = val;
+                self.dirty_channels[i] = true;
                 any = true;
             }
         }
@@ -359,6 +365,8 @@ pub struct ScaleDraft {
     /// True after `McmDriver::default_scale` has been sent and before the MCM script replies.
     pub awaiting_default: bool,
     pub default_wait_frames: u8,
+    /// Per-channel dirty mask so partial MultiScale resets/edits only persist modified channels [design].
+    pub dirty_channels: [bool; 3],
 }
 
 impl ScaleDraft {
@@ -399,6 +407,7 @@ impl ScaleDraft {
         let raw = lo + f64::from(frac.clamp(0.0, 1.0)) * (hi - lo);
         if let Some(snapped) = self.snap_value(idx, raw) {
             self.values[idx] = snapped;
+            self.dirty_channels[idx] = true;
         }
     }
 
@@ -419,6 +428,7 @@ impl ScaleDraft {
                 if let Some(raw) = slot {
                     if let Some(val) = self.snap_value(i, raw) {
                         self.values[i] = val;
+                        self.dirty_channels[i] = true;
                         any = true;
                     }
                 }
@@ -428,8 +438,10 @@ impl ScaleDraft {
         let Some(raw) = self.default_value else {
             return false;
         };
-        if let Some(val) = self.snap_value(self.active_slider, raw) {
-            self.values[self.active_slider.min(2)] = val;
+        let idx = self.active_slider.min(2);
+        if let Some(val) = self.snap_value(idx, raw) {
+            self.values[idx] = val;
+            self.dirty_channels[idx] = true;
             true
         } else {
             false
@@ -454,6 +466,7 @@ impl ScaleDraft {
         let rounded = (clamped * factor).round() / factor;
         if let Some(final_val) = safe_clamp(rounded, self.mins[idx], self.maxs[idx]) {
             self.values[idx] = final_val;
+            self.dirty_channels[idx] = true;
         }
     }
 
@@ -501,6 +514,7 @@ impl ScaleDraft {
             default_values: None,
             awaiting_default: false,
             default_wait_frames: 0,
+            dirty_channels: [false; 3],
         })
     }
 
@@ -555,6 +569,7 @@ impl ScaleDraft {
             default_values: defaults,
             awaiting_default: false,
             default_wait_frames: 0,
+            dirty_channels: [false; 3],
         })
     }
 
@@ -612,6 +627,7 @@ impl ScaleDraft {
             default_values: None,
             awaiting_default: false,
             default_wait_frames: 0,
+            dirty_channels: [false; 3],
         })
     }
 }
@@ -738,6 +754,11 @@ pub struct NativeMcmState {
     pub awaiting_keybind_codemod: Option<(String, String, bool)>,
     /// Active slider channel being mouse-dragged in `ScaleModal` or `ColorModal` [design].
     pub dragging_slider: Option<usize>,
+    /// Last option row hovered by the pointer so stationary pointers across overlay redraws
+    /// never overwrite keyboard hover and leaving all rows clears `_optionID` to `0` [design].
+    pub last_pointer_hover: Option<usize>,
+    /// Optional diagnostic status message (e.g. when every write binding rejects an edit) [design].
+    pub status_message: Option<String>,
     pub search: String,
     pub was_open: bool,
     /// Last observed `(runtime_id, session_epoch)` so runtime replacement / new-game /
@@ -778,6 +799,8 @@ impl NativeMcmState {
         self.awaiting_keybind_json = None;
         self.awaiting_keybind_codemod = None;
         self.dragging_slider = None;
+        self.last_pointer_hover = None;
+        self.status_message = None;
         self.search.clear();
         self.was_open = false;
         self.last_session = None;
@@ -792,6 +815,8 @@ impl NativeMcmState {
         self.awaiting_keybind_json = None;
         self.awaiting_keybind_codemod = None;
         self.dragging_slider = None;
+        self.last_pointer_hover = None;
+        self.status_message = None;
         self.active_json_values.clear();
         self.active_json_multi.clear();
         self.ini_cache.clear();
@@ -836,7 +861,7 @@ impl NativeMcmState {
     /// Visible option row count for the currently active mod (1 row fewer when submenu tabs show).
     pub fn visible_option_rows(&self) -> usize {
         let has_tabs = match self.mods.get(self.selected_mod) {
-            Some(ModSource::LegacyMcm { .. }) => !self.legacy_snapshot.sub_menus.is_empty(),
+            Some(ModSource::LegacyMcm { .. }) => self.legacy_snapshot.sub_menus.iter().any(|sm| sm.enabled),
             Some(ModSource::McmJson { json_index, .. }) => self
                 .json_mods
                 .get(*json_index)
@@ -1151,11 +1176,18 @@ fn select_mod_at(state: &mut NativeMcmState, idx: usize, game: Option<&mut fnv_g
 }
 
 /// Build the ordered `(sub_menu_id, label)` tab list for a legacy MCM mod.
-/// Whenever at least one submenu is registered (`SubMenu1..10`), Tab 0 explicitly represents
-/// the main page (`_ActiveSubMenu == 0`) followed by every registered submenu so even a sole
-/// submenu is reachable and the user can always return to the main page [design].
+/// Whenever at least one enabled submenu is registered (`SubMenu1..10`, `_enable != 0`),
+/// Tab 0 explicitly represents the main page (`_ActiveSubMenu == 0`) followed by every
+/// enabled submenu (preserving actual submenu IDs) so disabled submenus are never selectable
+/// while a sole enabled submenu stays reachable [design].
 pub fn legacy_submenu_tabs(state: &NativeMcmState) -> Vec<(u8, String)> {
-    if state.legacy_snapshot.sub_menus.is_empty() {
+    let enabled_subs: Vec<_> = state
+        .legacy_snapshot
+        .sub_menus
+        .iter()
+        .filter(|sm| sm.enabled)
+        .collect();
+    if enabled_subs.is_empty() {
         return Vec::new();
     }
     let main_title = state
@@ -1164,9 +1196,9 @@ pub fn legacy_submenu_tabs(state: &NativeMcmState) -> Vec<(u8, String)> {
         .map(|m| m.display_name().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "#0".into());
-    let mut tabs = Vec::with_capacity(state.legacy_snapshot.sub_menus.len() + 1);
+    let mut tabs = Vec::with_capacity(enabled_subs.len() + 1);
     tabs.push((0, main_title));
-    for sm in &state.legacy_snapshot.sub_menus {
+    for sm in enabled_subs {
         let label = if sm.title.is_empty() {
             format!("#{}", sm.id)
         } else {
@@ -1401,6 +1433,7 @@ pub(super) fn activate_selected_option(
                                     user_edited: false,
                                     awaiting_default: false,
                                     default_wait_frames: 0,
+                                    dirty_channels: [false; 3],
                                 });
                                 state.focus = NativeMcmFocus::ColorModal;
                             }
@@ -1554,15 +1587,16 @@ fn commit_scale_draft(
     if let Some((ji, smi, oi)) = committed.json_target {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                if committed.multi || opt.kind == McmOptionType::MultiScale {
-                    mcm_json::write_option_values_cached(
+                let wrote = if committed.multi || opt.kind == McmOptionType::MultiScale {
+                    mcm_json::write_option_channels_cached(
                         g,
                         jm.save_file.as_deref(),
                         opt,
                         committed.values,
+                        committed.dirty_channels,
                         config_dir.as_deref(),
                         &mut state.ini_cache,
-                    );
+                    )
                 } else {
                     mcm_json::write_option_value_cached(
                         g,
@@ -1571,7 +1605,18 @@ fn commit_scale_draft(
                         committed.values[0],
                         config_dir.as_deref(),
                         &mut state.ini_cache,
+                    )
+                };
+                if !wrote {
+                    warn!(
+                        "native mcm: scale option {:?} rejected write across all bindings; keeping modal open",
+                        opt.title
                     );
+                    state.status_message = Some(format!("Could not save {}", opt.title));
+                    state.dragging_slider = None;
+                    state.scale_draft = Some(committed);
+                    state.focus = NativeMcmFocus::ScaleModal;
+                    return;
                 }
             }
         }
@@ -1585,6 +1630,7 @@ fn commit_scale_draft(
     } else if let Some(g) = game {
         McmDriver::commit_scale(g, committed.values, committed.multi);
     }
+    state.status_message = None;
     state.dragging_slider = None;
     state.focus = NativeMcmFocus::Options;
 }
@@ -1600,7 +1646,8 @@ fn commit_color_draft(
     if let Some((ji, smi, oi)) = committed.json_target {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                let wrote = mcm_json::write_option_values_cached(
+                let mask = if opt.vars.len() == 3 { committed.dirty_channels } else { [true; 3] };
+                let wrote = mcm_json::write_option_channels_cached(
                     g,
                     jm.save_file.as_deref(),
                     opt,
@@ -1609,6 +1656,7 @@ fn commit_color_draft(
                         f64::from(committed.rgb[1]),
                         f64::from(committed.rgb[2]),
                     ],
+                    mask,
                     config_dir.as_deref(),
                     &mut state.ini_cache,
                 );
@@ -1617,6 +1665,7 @@ fn commit_color_draft(
                         "native mcm: color option {:?} rejected write across all bindings; keeping modal open",
                         opt.title
                     );
+                    state.status_message = Some(format!("Could not save {}", opt.title));
                     state.dragging_slider = None;
                     state.color_draft = Some(committed);
                     state.focus = NativeMcmFocus::ColorModal;
@@ -1627,6 +1676,7 @@ fn commit_color_draft(
     } else if let Some(g) = game {
         McmDriver::commit_color(g, committed.rgb);
     }
+    state.status_message = None;
     state.dragging_slider = None;
     state.focus = NativeMcmFocus::Options;
 }
@@ -1643,7 +1693,7 @@ fn commit_keybind_scancode(
     if let Some((ji, smi, oi)) = state.awaiting_keybind_json.take() {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                mcm_json::write_option_value_cached(
+                let wrote = mcm_json::write_option_value_cached(
                     g,
                     jm.save_file.as_deref(),
                     opt,
@@ -1651,6 +1701,16 @@ fn commit_keybind_scancode(
                     config_dir.as_deref(),
                     &mut state.ini_cache,
                 );
+                if !wrote {
+                    warn!(
+                        "native mcm: keybind option {:?} rejected write across all bindings; keeping modal open",
+                        opt.title
+                    );
+                    state.status_message = Some(format!("Could not save {}", opt.title));
+                    state.awaiting_keybind_json = Some((ji, smi, oi));
+                    state.focus = NativeMcmFocus::KeybindModal;
+                    return;
+                }
             }
         }
     } else if let Some((id, key, numeric)) = state.awaiting_keybind_codemod.take() {
@@ -1663,12 +1723,14 @@ fn commit_keybind_scancode(
     } else if let Some(g) = game {
         McmDriver::commit_keybind(g, dx);
     }
+    state.status_message = None;
     state.focus = NativeMcmFocus::Options;
 }
 
 /// Cancel whichever modal is currently open without committing changes [design].
 fn cancel_active_modal(state: &mut NativeMcmState, game: Option<&mut fnv_game::Game<'_>>) {
     state.dragging_slider = None;
+    state.status_message = None;
     match state.focus {
         NativeMcmFocus::ScaleModal => {
             if state
@@ -1736,7 +1798,7 @@ fn commit_list_draft(
             let config_dir = cfg.config_dir();
             if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
                 if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                    mcm_json::write_option_value_cached(
+                    let wrote = mcm_json::write_option_value_cached(
                         g,
                         jm.save_file.as_deref(),
                         opt,
@@ -1744,6 +1806,16 @@ fn commit_list_draft(
                         config_dir.as_deref(),
                         &mut state.ini_cache,
                     );
+                    if !wrote {
+                        warn!(
+                            "native mcm: list option {:?} rejected write across all bindings; keeping modal open",
+                            opt.title
+                        );
+                        state.status_message = Some(format!("Could not save {}", opt.title));
+                        state.list_draft = Some(draft);
+                        state.focus = NativeMcmFocus::ListModal;
+                        return;
+                    }
                 }
             }
         } else if let Some((id, key)) = draft.codemod_target {
@@ -1752,6 +1824,7 @@ fn commit_list_draft(
             McmDriver::commit_list(g, *item_id);
         }
     }
+    state.status_message = None;
     state.focus = NativeMcmFocus::Options;
 }
 
@@ -2226,10 +2299,11 @@ pub(super) fn draw(
         }
     }
 
-    // Bottom info / description bar
-    if !info_line.is_empty() {
+    // Bottom info / diagnostic status bar
+    let footer_text = state.status_message.as_deref().unwrap_or(info_line.as_str());
+    if !footer_text.is_empty() {
         let info_y = top + (MAX_VISIBLE_ROWS as f32 + 0.5) * OPTION_ROW;
-        let clipped = fit_text(|t| f.small.font.width(t), &info_line, lb.width - 16.0);
+        let clipped = fit_text(|t| f.small.font.width(t), footer_text, lb.width - 16.0);
         root.spawn(from_middle(lb.left, info_y, lb.width, 36.0)).with_children(|r| {
             sm_text(r, &f.small, &clipped, 8.0, 24.0, color(Shade::Bright));
         });
@@ -3040,6 +3114,7 @@ pub(super) fn sync_native_mcm(
                     user_edited: false,
                     awaiting_default: false,
                     default_wait_frames: 0,
+                    dirty_channels: [false; 3],
                 });
                 st.focus = NativeMcmFocus::ColorModal;
             }
@@ -3109,6 +3184,7 @@ pub(super) fn sync_native_mcm(
                     default_values: None,
                     awaiting_default: false,
                     default_wait_frames: 0,
+                    dirty_channels: [false; 3],
                 });
                 st.focus = NativeMcmFocus::ScaleModal;
             }
@@ -3435,6 +3511,9 @@ pub(super) fn handle_input(
                             {
                                 state.selected_option = left_idx;
                                 state.clamp_option_cursor(launch);
+                                if let Some(g) = game.as_deref_mut() {
+                                    McmDriver::hover_option(g, legacy_hover_id(state, state.selected_option));
+                                }
                                 return false;
                             }
                         }
@@ -3462,6 +3541,9 @@ pub(super) fn handle_input(
                             {
                                 state.selected_option = right_idx;
                                 state.clamp_option_cursor(launch);
+                                if let Some(g) = game.as_deref_mut() {
+                                    McmDriver::hover_option(g, legacy_hover_id(state, state.selected_option));
+                                }
                             }
                         }
                     }
@@ -3586,6 +3668,7 @@ pub(super) fn native_mods_input_system(
     mut script: Option<ResMut<crate::script::ScriptState>>,
     mut sim: Option<ResMut<crate::sim::SimState>>,
     clicks: Query<(&PointerState, &NativeMcmButton), Changed<PointerState>>,
+    all_buttons: Query<(&PointerState, &NativeMcmButton)>,
     tracks: Query<(&NativeMcmButton, &RelativeCursorPosition)>,
     mut commands: Commands,
 ) {
@@ -3597,19 +3680,21 @@ pub(super) fn native_mods_input_system(
         let mut close_page = false;
         let mut click_handled = false;
 
-        // Handle pointer hover transitions on legacy option rows so hovering a disabled row
-        // without clicking updates `_optionID` (publishing `0` for `_enable == 2` / headers) [design].
-        if !state.modal_open()
-            && matches!(state.mods.get(state.selected_mod), Some(ModSource::LegacyMcm { .. }))
-        {
-            for (pointer, btn) in &clicks {
-                if *pointer == PointerState::Hovered {
-                    if let NativeMcmButton::OptionRow(idx) = *btn {
-                        if let Some(g) = game.as_deref_mut() {
-                            McmDriver::hover_option(g, legacy_hover_id(&state, idx));
-                        }
-                        break;
-                    }
+        // Track actual pointer hover transitions across option rows (comparing against
+        // `last_pointer_hover` so stationary pointers across overlay redraws never overwrite
+        // keyboard hover, and leaving all option rows clears `_optionID` to `0`) [design].
+        let current_hover = all_buttons.iter().find_map(|(pointer, btn)| match (pointer, btn) {
+            (PointerState::Hovered | PointerState::Pressed, NativeMcmButton::OptionRow(idx)) => Some(*idx),
+            _ => None,
+        });
+        if current_hover != state.last_pointer_hover {
+            state.last_pointer_hover = current_hover;
+            if !state.modal_open()
+                && matches!(state.mods.get(state.selected_mod), Some(ModSource::LegacyMcm { .. }))
+            {
+                if let Some(g) = game.as_deref_mut() {
+                    let hover_id = current_hover.map_or(0, |idx| legacy_hover_id(&state, idx));
+                    McmDriver::hover_option(g, hover_id);
                 }
             }
         }
@@ -4235,6 +4320,7 @@ mod tests {
             default_values: None,
             awaiting_default: false,
             default_wait_frames: 0,
+            dirty_channels: [false; 3],
         };
         malformed.step(1.0);
         assert_eq!(malformed.values[0], 50.0);
@@ -5360,6 +5446,7 @@ choices = ["Low", "Medium", "High"]
                         default_values: None,
                         awaiting_default: false,
                         default_wait_frames: 0,
+                        dirty_channels: [false; 3],
                     }),
                     ..default()
                 },
@@ -5861,6 +5948,7 @@ step = 5
             default_values: None,
             awaiting_default: false,
             default_wait_frames: 0,
+            dirty_channels: [false; 3],
         };
         let list = ListDraft {
             title: "Style".into(),
@@ -6266,6 +6354,7 @@ step = 5
             user_edited: false,
             awaiting_default: false,
             default_wait_frames: 0,
+            dirty_channels: [false; 3],
         };
         let mut draw_world = World::new();
         let mut queue = bevy::ecs::world::CommandQueue::default();
@@ -6796,23 +6885,31 @@ step = 5
             Some(0.0)
         );
 
-        // Single legacy submenu produces 2 tabs (0 Main + 1 Submenu) and switches cleanly.
+        // Single enabled legacy submenu produces 2 tabs (0 Main + 1 Submenu), disabled submenu
+        // is excluded, and switching updates _ActiveSubMenu cleanly.
         let mut sub_st = NativeMcmState::default();
         sub_st.mods = vec![ModSource::LegacyMcm { mod_index: 3, mod_index2: 0, name: "SoloSub".into() }];
-        sub_st.legacy_snapshot.sub_menus = vec![fnv_game::mcm_driver::McmSubMenu {
-            id: 1,
-            title: "Extra".into(),
-            enabled: true,
-        }];
+        sub_st.legacy_snapshot.sub_menus = vec![
+            fnv_game::mcm_driver::McmSubMenu {
+                id: 1,
+                title: "Hidden Disabled".into(),
+                enabled: false,
+            },
+            fnv_game::mcm_driver::McmSubMenu {
+                id: 2,
+                title: "Extra".into(),
+                enabled: true,
+            },
+        ];
         assert_eq!(
             legacy_submenu_tabs(&sub_st),
-            vec![(0, "SoloSub".into()), (1, "Extra".into())]
+            vec![(0, "SoloSub".into()), (2, "Extra".into())]
         );
         {
             let mut sc = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut sc.rt.as_mut().unwrap().game;
             select_submenu_at(&mut sub_st, 1, Some(g));
-            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ActiveSubMenu"), Some(1.0));
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ActiveSubMenu"), Some(2.0));
             select_submenu_at(&mut sub_st, 0, Some(g));
             assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ActiveSubMenu"), Some(0.0));
         }
@@ -6826,7 +6923,7 @@ step = 5
             0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x20, 255, 182, 66, 255,
         ];
         std::fs::write(art_dir.join("icon.dds"), tga_1x1).unwrap();
-        let schema_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fnv");
+        let schema_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/nif");
         let game_data = nvf_assets::GameData::open(vfs_tmp.path(), &schema_dir).expect("synthetic VFS GameData");
         let mut images = Assets::<Image>::default();
         let mut pics = crate::interface::Pictures::load(Some(&game_data));
@@ -6956,5 +7053,209 @@ step = 5
         let kept_names: Vec<&str> = filtered.iter().map(|p| ui.tile(p.tile).name.as_str()).collect();
         assert!(kept_names.contains(&"ModPoster"), "custom MCM_Images tile must survive draw filter; got {kept_names:?}");
         assert!(!kept_names.contains(&"bg"), "virtual MCM chrome must be suppressed; got {kept_names:?}");
+    }
+
+    #[test]
+    fn modal_partial_multiscale_reset_failed_write_retention_and_redraw_stable_hover() {
+        let base = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+        let (mut script, sim) = make_runtime_and_sim(&[base], true);
+        let tmp = tempfile::tempdir().unwrap();
+        let mcm_dir = tmp.path().join("MCM");
+        let cfg_dir = tmp.path().join("Config");
+        std::fs::create_dir_all(&mcm_dir).unwrap();
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::write(
+            mcm_dir.join("ModalPartial.json"),
+            r#"{
+                "modName": "ModalPartial",
+                "displayName": "Modal Partial",
+                "saveFile": "ModalPartial.ini",
+                "submenus": {
+                    "0": {
+                        "listTitle": "Main",
+                        "options": {
+                            "1": {
+                                "title": "Partial Multi",
+                                "type": 8,
+                                "scales": [
+                                    { "valueMin": 0, "valueMax": 10, "valueIncrement": 1, "valueDecimal": 0 },
+                                    { "valueMin": 0, "valueMax": 10, "valueIncrement": 5, "valueDecimal": 0 }
+                                ],
+                                "vars": [
+                                    { "form": "00000014", "auxVar": "*_MP_MS", "key": 0, "configINI": "MS:Ch0", "default": 2 },
+                                    { "form": "00000014", "auxVar": "*_MP_MS", "key": 1, "configINI": "MS:Ch1" }
+                                ]
+                            },
+                            "2": {
+                                "title": "Missing Trait Slider",
+                                "type": 2,
+                                "scale": { "valueMin": 0, "valueMax": 10, "valueIncrement": 1, "valueDecimal": 0 },
+                                "vars": [ { "uiTrait": "StartMenu/DoesNotExist/_x" } ]
+                            },
+                            "3": {
+                                "title": "Missing Trait List",
+                                "type": 1,
+                                "strings": ["One", "Two"],
+                                "vars": [ { "uiTrait": "StartMenu/DoesNotExist/_y" } ]
+                            },
+                            "4": {
+                                "title": "Missing Trait Key",
+                                "type": 3,
+                                "vars": [ { "uiTrait": "StartMenu/DoesNotExist/_z" } ]
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        // Seed channel 1 to unnormalized 7.0 on step-5 scale.
+        script
+            .rt
+            .as_mut()
+            .unwrap()
+            .game
+            .ext
+            .jip
+            .aux
+            .entry(0x14)
+            .or_default()
+            .insert("*_mp_ms".into(), vec![XVal::Num(9.0), XVal::Num(7.0)]);
+
+        let mut app = App::new();
+        app.insert_resource(NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(tmp.path().to_path_buf()),
+            config_dir: Some(cfg_dir.clone()),
+            allow_home_writes: false,
+        })
+        .insert_resource(Paused(true))
+        .insert_resource(Page::Mods)
+        .init_resource::<ModsEntry>()
+        .init_resource::<LegacyModsAvailable>()
+        .init_resource::<NativeMcmState>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<SearchKeys>()
+        .insert_resource(script)
+        .insert_resource(sim)
+        .add_systems(Update, (sync_native_mcm, native_mods_input_system).chain());
+
+        app.update();
+        // 1. Open Partial MultiScale modal -> press R (resets ONLY channel 0) -> press Enter.
+        app.world_mut().resource_mut::<NativeMcmState>().focus = NativeMcmFocus::Options;
+        app.world_mut().resource_mut::<NativeMcmState>().selected_option = 0;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ScaleModal);
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().dirty_channels, [true, false, false]);
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::Options);
+        assert_eq!(
+            app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_mp_ms")),
+            Some(&vec![XVal::Num(2.0), XVal::Num(7.0)]),
+            "modal R+Accept must preserve untouched channel 1 at 7.0"
+        );
+        let ini_text = std::fs::read_to_string(cfg_dir.join("ModalPartial.ini")).unwrap_or_default();
+        assert!(ini_text.contains("Ch0=2"));
+        assert!(!ini_text.contains("Ch1"));
+
+        // 2. Failed JSON writes on Scale, List, and Keybind retain their modal + set status_message.
+        for (opt_idx, expected_focus) in [
+            (1usize, NativeMcmFocus::ScaleModal),
+            (2usize, NativeMcmFocus::ListModal),
+            (3usize, NativeMcmFocus::KeybindModal),
+        ] {
+            app.world_mut().resource_mut::<NativeMcmState>().selected_option = opt_idx;
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            assert_eq!(app.world().resource::<NativeMcmState>().focus, expected_focus);
+
+            let commit_key = if expected_focus == NativeMcmFocus::KeybindModal { KeyCode::KeyG } else { KeyCode::Enter };
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(commit_key);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            assert_eq!(
+                app.world().resource::<NativeMcmState>().focus,
+                expected_focus,
+                "failed write on option {opt_idx} must keep modal open"
+            );
+            assert!(app.world().resource::<NativeMcmState>().status_message.is_some());
+
+            // Esc cancels cleanly.
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::Options);
+        }
+
+        // 3. Persistent schedule hover lifecycle across overlay redraws + horizontal keyboard nav + leave.
+        let mut h_app = App::new();
+        let base2 = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+        let mut h_script = make_runtime_from_plugins(&[base2], true);
+        {
+            let g = &mut h_script.rt.as_mut().unwrap().game;
+            McmDriver::open(g);
+            g.ui_tree.set("StartMenu/MCM/MCM_Options/_columns", fnv_ui::Value::Num(2.0));
+            g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_enable", fnv_ui::Value::Num(1.0));
+            g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_type", fnv_ui::Value::Num(4.0));
+            g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_title", fnv_ui::Value::Str("Left1".into()));
+            g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_enable", fnv_ui::Value::Num(1.0));
+            g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_type", fnv_ui::Value::Num(4.0));
+            g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_title", fnv_ui::Value::Str("Right2".into()));
+            g.ui_tree.update_values();
+        }
+        let h_snap = McmDriver::snapshot(&h_script.rt.as_ref().unwrap().game);
+        h_app
+            .insert_resource(NativeMcmConfig { enabled: true, data_dir: None, config_dir: None, allow_home_writes: false })
+            .insert_resource(Paused(true))
+            .insert_resource(Page::Mods)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<SearchKeys>()
+            .insert_resource(NativeMcmState {
+                mods: vec![ModSource::LegacyMcm { mod_index: 1, mod_index2: 0, name: "L".into() }],
+                legacy_snapshot: h_snap,
+                focus: NativeMcmFocus::Options,
+                selected_option: 0,
+                ..default()
+            })
+            .insert_resource(h_script)
+            .add_systems(Update, native_mods_input_system);
+
+        // Pointer hovers OptionRow(0) -> publishes _optionID = 1.
+        let r0 = h_app.world_mut().spawn((NativeMcmButton::OptionRow(0), PointerState::Hovered)).id();
+        h_app.update();
+        assert_eq!(
+            h_app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.ui_tree.get_float("StartMenu/MCM/MCM_Options/_optionID"),
+            Some(1.0)
+        );
+        // Horizontal ArrowRight selects OptionRow(1) (id = 2) -> publishes _optionID = 2;
+        // redrawing a fresh OptionRow(0) under the stationary pointer does NOT overwrite _optionID = 2!
+        h_app.world_mut().entity_mut(r0).despawn();
+        let r0_redrawn = h_app.world_mut().spawn((NativeMcmButton::OptionRow(0), PointerState::Hovered)).id();
+        h_app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ArrowRight);
+        h_app.update();
+        h_app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(
+            h_app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.ui_tree.get_float("StartMenu/MCM/MCM_Options/_optionID"),
+            Some(2.0),
+            "horizontal ArrowRight must publish id=2 and stationary pointer redraw must not clobber it"
+        );
+        // Pointer leaves all option rows -> publishes _optionID = 0.
+        *h_app.world_mut().entity_mut(r0_redrawn).get_mut::<PointerState>().unwrap() = PointerState::None;
+        h_app.update();
+        assert_eq!(
+            h_app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.ui_tree.get_float("StartMenu/MCM/MCM_Options/_optionID"),
+            Some(0.0),
+            "leaving all option rows with pointer must clear _optionID to 0"
+        );
     }
 }

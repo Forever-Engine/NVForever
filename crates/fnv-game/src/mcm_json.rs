@@ -862,6 +862,16 @@ pub fn requirements_met(
                         physical_roots.push(r);
                     }
                 }
+                // Only inspect hosted MO2 mod folders on disk when the host's loose index
+                // reports a match, keeping misses O(1) while enforcing confinement on every
+                // physical candidate [design].
+                if crate::mod_files::exists_in_hosted_loose(&vfs_rel) {
+                    for r in crate::mod_files::all_read_roots() {
+                        if !physical_roots.iter().any(|existing| existing == &r) {
+                            physical_roots.push(r);
+                        }
+                    }
+                }
                 for root in &physical_roots {
                     let Some(candidate) = safe_join(root, rel) else {
                         return false;
@@ -874,6 +884,15 @@ pub fn requirements_met(
                     if confined.is_file() {
                         found_on_disk = true;
                         break;
+                    }
+                    if let Some(ci_path) = crate::mod_files::resolve_disk_any_case(root, rel) {
+                        let Some(ci_confined) = confined_under_root(root, &ci_path) else {
+                            return false;
+                        };
+                        if ci_confined.is_file() {
+                            found_on_disk = true;
+                            break;
+                        }
                     }
                 }
                 if !found_on_disk && !crate::mod_files::exists_in_archives(&vfs_rel) {
@@ -1103,15 +1122,24 @@ pub(crate) fn write_ini_f64_checked(
     game_root: Option<&Path>,
 ) -> std::io::Result<()> {
     let Some((section, key)) = section_key.split_once(':') else {
-        return Ok(());
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid configINI section:key {section_key:?}"),
+        ));
     };
+    let section = section.trim();
+    let key = key.trim();
+    if section.is_empty() || key.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("empty configINI section or key in {section_key:?}"),
+        ));
+    }
     let synthetic_game = game_root.map(|r| fnv_install::GameInstall {
         root: r.to_path_buf(),
         data: r.join("Data"),
     });
     fnv_install::guard_write(path, synthetic_game.as_ref()).map_err(std::io::Error::other)?;
-    let section = section.trim();
-    let key = key.trim();
     let formatted = if decimals == 0 && (value - value.round()).abs() < 1e-6 {
         format!("{}", value.round() as i64)
     } else {
@@ -1322,6 +1350,7 @@ fn read_single_var_cached_with_fallback(
     g: &Game<'_>,
     save_file: Option<&str>,
     var: &McmJsonVar,
+    prefer_exact_int: bool,
     config_dir: Option<&Path>,
     fallback_config_dir: Option<&Path>,
     cache: &mut IniCache,
@@ -1336,10 +1365,12 @@ fn read_single_var_cached_with_fallback(
             }
         }
     }
-    if let Some(glob_s) = &var.global {
-        if let Some(fid) = resolve_form(g, glob_s) {
-            if let Ok(v) = g.world.global(fid) {
-                return f64::from(v);
+    if !prefer_exact_int {
+        if let Some(glob_s) = &var.global {
+            if let Some(fid) = resolve_form(g, glob_s) {
+                if let Ok(v) = g.world.global(fid) {
+                    return f64::from(v);
+                }
             }
         }
     }
@@ -1353,6 +1384,15 @@ fn read_single_var_cached_with_fallback(
             if let Some(path) = ini_target_path(dir, save_file, var) {
                 if let Some(v) = cache.read_f64(&path, ini_key) {
                     return v;
+                }
+            }
+        }
+    }
+    if prefer_exact_int {
+        if let Some(glob_s) = &var.global {
+            if let Some(fid) = resolve_form(g, glob_s) {
+                if let Ok(v) = g.world.global(fid) {
+                    return f64::from(v);
                 }
             }
         }
@@ -1381,7 +1421,16 @@ pub fn read_option_value_cached_with_fallback(
     let Some(var) = opt.vars.first() else {
         return 0.0;
     };
-    read_single_var_cached_with_fallback(g, save_file, var, config_dir, fallback_config_dir, cache)
+    let prefer_exact_int = opt.kind == McmOptionType::Color && opt.vars.len() == 1;
+    read_single_var_cached_with_fallback(
+        g,
+        save_file,
+        var,
+        prefer_exact_int,
+        config_dir,
+        fallback_config_dir,
+        cache,
+    )
 }
 
 /// Read multi-channel values for `MultiScale` (`1..=3`) or `Color` (`[r, g, b]`) JSON options
@@ -1397,9 +1446,9 @@ pub fn read_option_values_cached_with_fallback(
     match opt.kind {
         McmOptionType::Color => {
             if opt.vars.len() == 3 {
-                let r = read_single_var_cached_with_fallback(g, save_file, &opt.vars[0], config_dir, fallback_config_dir, cache);
-                let gr = read_single_var_cached_with_fallback(g, save_file, &opt.vars[1], config_dir, fallback_config_dir, cache);
-                let b = read_single_var_cached_with_fallback(g, save_file, &opt.vars[2], config_dir, fallback_config_dir, cache);
+                let r = read_single_var_cached_with_fallback(g, save_file, &opt.vars[0], false, config_dir, fallback_config_dir, cache);
+                let gr = read_single_var_cached_with_fallback(g, save_file, &opt.vars[1], false, config_dir, fallback_config_dir, cache);
+                let b = read_single_var_cached_with_fallback(g, save_file, &opt.vars[2], false, config_dir, fallback_config_dir, cache);
                 [r.clamp(0.0, 255.0), gr.clamp(0.0, 255.0), b.clamp(0.0, 255.0)]
             } else if opt.vars.len() == 1 {
                 let raw = read_option_value_cached_with_fallback(g, save_file, opt, config_dir, fallback_config_dir, cache);
@@ -1417,7 +1466,7 @@ pub fn read_option_values_cached_with_fallback(
             let mut out = [0.0; 3];
             for (i, slot) in out.iter_mut().enumerate().take(count) {
                 if let Some(var) = opt.vars.get(i) {
-                    *slot = read_single_var_cached_with_fallback(g, save_file, var, config_dir, fallback_config_dir, cache);
+                    *slot = read_single_var_cached_with_fallback(g, save_file, var, false, config_dir, fallback_config_dir, cache);
                 }
             }
             out
@@ -1532,18 +1581,25 @@ fn write_single_var_cached(
     }
     if let Some(trait_path) = &var.ui_trait {
         attempted += 1;
-        g.ui_tree.set(trait_path, UiValue::Num(value));
-        succeeded += 1;
+        if g.ui_tree.set(trait_path, UiValue::Num(value)) {
+            succeeded += 1;
+        } else {
+            tracing::warn!("native MCM JSON uiTrait write skipped: missing trait {trait_path:?}");
+        }
     }
-    if let (Some(dir), Some(ini_key)) = (ctx.config_dir, &var.config_ini) {
+    if let Some(ini_key) = &var.config_ini {
         attempted += 1;
-        if let Some(path) = ini_target_path(dir, ctx.save_file, var) {
-            if let Err(e) = write_ini_f64(&path, ini_key, value, ctx.decimals) {
-                tracing::warn!("native MCM JSON failed writing {}: {e}", path.display());
-            } else {
-                cache.record_write(&path, ini_key, value);
-                succeeded += 1;
+        if let Some(dir) = ctx.config_dir {
+            if let Some(path) = ini_target_path(dir, ctx.save_file, var) {
+                if let Err(e) = write_ini_f64(&path, ini_key, value, ctx.decimals) {
+                    tracing::warn!("native MCM JSON failed writing {}: {e}", path.display());
+                } else {
+                    cache.record_write(&path, ini_key, value);
+                    succeeded += 1;
+                }
             }
+        } else {
+            tracing::warn!("native MCM JSON skipped configINI {ini_key:?}: no writable config_dir");
         }
     }
     attempted == 0 || succeeded > 0
@@ -1590,6 +1646,21 @@ pub fn write_option_values_cached(
     config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> bool {
+    write_option_channels_cached(g, save_file, opt, values, [true; 3], config_dir, cache)
+}
+
+/// Write only the selected `channels` (`mask[i] == true`) of a `MultiScale` option (or all
+/// channels for `Color` / single-channel options) so partial modal resets never normalize or
+/// persist untouched channels [design].
+pub fn write_option_channels_cached(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    values: [f64; 3],
+    mask: [bool; 3],
+    config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> bool {
     let mut any_ok = opt.vars.is_empty();
     match opt.kind {
         McmOptionType::Color => {
@@ -1600,8 +1671,16 @@ pub fn write_option_values_cached(
             ];
             if opt.vars.len() == 3 {
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: false };
+                let mut touched_any = false;
                 for (i, var) in opt.vars.iter().enumerate() {
+                    if !mask[i] {
+                        continue;
+                    }
+                    touched_any = true;
                     any_ok |= write_single_var_cached(g, var, f64::from(rgb[i]), ctx, cache);
+                }
+                if !touched_any {
+                    return true;
                 }
             } else if opt.vars.len() == 1 {
                 let packed = encode_mcm_rgb(rgb[0], rgb[1], rgb[2]);
@@ -1611,11 +1690,19 @@ pub fn write_option_values_cached(
         }
         McmOptionType::MultiScale => {
             let count = opt.channel_count();
+            let mut touched_any = false;
             for (i, var) in opt.vars.iter().take(count).enumerate() {
+                if !mask[i] {
+                    continue;
+                }
+                touched_any = true;
                 let dec = opt.scale_for_channel(i).decimals;
                 let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
                 any_ok |= write_single_var_cached(g, var, normalized, ctx, cache);
+            }
+            if !touched_any {
+                return true;
             }
         }
         _ => {

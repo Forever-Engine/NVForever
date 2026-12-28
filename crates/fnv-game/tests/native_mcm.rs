@@ -1337,3 +1337,125 @@ fn json_partial_defaults_cardinalities_normalization_numvar_types_and_packed_glo
     assert!(!fnv_game::mcm_json::write_option_values_cached(&mut g, save_file, &opts[5], [255.0, 182.0, 66.0], Some(&tmp), &mut cache));
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_precedence() {
+    use fnv_esm::raw::Subrecord;
+
+    let base = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+    let glob = record(
+        b"GLOB",
+        0,
+        0x0910,
+        &[
+            Subrecord { sig: *b"EDID", data: z("PackIniGlob"), extended: false },
+            Subrecord { sig: *b"FNAM", data: vec![b'f'], extended: false },
+            Subrecord { sig: *b"FLTV", data: 42.0f32.to_le_bytes().to_vec(), extended: false },
+        ],
+    );
+    let plugin = Plugin::parse(&[tes4(), top(b"GLOB", &glob)].concat(), "PackIni.esp".into()).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let schema = Schema::load_dir(root.join("schemas/fnv")).unwrap();
+    let functions_path = root.join("schemas/script/functions.json");
+    let functions_json: Json =
+        serde_json::from_str(&std::fs::read_to_string(&functions_path).unwrap()).unwrap();
+    let plugins = [base, plugin];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(
+        &lo,
+        &schema,
+        FunctionTable::load(&functions_path).unwrap(),
+        &functions_json,
+        &refs,
+    );
+    let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), cfg);
+    g.new_game();
+
+    let json = r#"{
+        "modName": "WriteContract",
+        "displayName": "Write Contract",
+        "saveFile": "WriteContract.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Main",
+                "options": {
+                    "1": {
+                        "title": "Missing Trait Only",
+                        "type": 2,
+                        "vars": [ { "uiTrait": "StartMenu/Missing/_val", "default": 5 } ]
+                    },
+                    "2": {
+                        "title": "Ini Only",
+                        "type": 2,
+                        "vars": [ { "configINI": "Main:Val", "default": 7 } ]
+                    },
+                    "3": {
+                        "title": "Malformed Ini Key",
+                        "type": 2,
+                        "vars": [ { "configINI": "MalformedNoColon", "default": 8 } ]
+                    },
+                    "4": {
+                        "title": "Packed Global Plus Ini",
+                        "type": 9,
+                        "vars": [ { "global": "PackIniGlob", "configINI": "Color:Packed", "default": 255182066 } ]
+                    }
+                }
+            }
+        }
+    }"#;
+    let parsed = parse_mcm_json(json, &BTreeMap::new()).expect("valid mod");
+    let sm = &parsed.submenus[0];
+    let tmp = std::env::temp_dir().join(format!("nvf-mcm-write-contract-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mut cache = IniCache::default();
+
+    // 1. Missing uiTrait-only binding returns false and is NOT counted by reset_submenu_defaults.
+    assert!(!write_option_value_cached(&mut g, parsed.save_file.as_deref(), &sm.options[0], 10.0, Some(&tmp), &mut cache));
+
+    // 2. configINI-only binding with config_dir = None returns false (not silent success).
+    assert!(!write_option_value_cached(&mut g, parsed.save_file.as_deref(), &sm.options[1], 10.0, None, &mut cache));
+
+    // 3. Malformed section:key without ':' returns Err / false (not silent Ok).
+    assert!(!write_option_value_cached(&mut g, parsed.save_file.as_deref(), &sm.options[2], 10.0, Some(&tmp), &mut cache));
+
+    // 4. Single-variable packed RGB with BOTH global and configINI writes exact 255_182_066 to INI
+    //    (skipping lossy f32 global) and reads back [255, 182, 66] from INI instead of stale global 42.0!
+    assert!(fnv_game::mcm_json::write_option_values_cached(
+        &mut g,
+        parsed.save_file.as_deref(),
+        &sm.options[3],
+        [255.0, 182.0, 66.0],
+        Some(&tmp),
+        &mut cache
+    ));
+    assert_eq!(g.world.global(FormId(0x0100_0910)).unwrap(), 42.0);
+    assert_eq!(
+        fnv_game::mcm_json::read_option_values_cached_with_fallback(
+            &g,
+            parsed.save_file.as_deref(),
+            &sm.options[3],
+            Some(&tmp),
+            None,
+            &mut cache
+        ),
+        [255.0, 182.0, 66.0]
+    );
+
+    // Submenu reset with config_dir = Some(&tmp) resets ONLY opts 2 (Ini Only) and 4 (Packed Global+Ini),
+    // NOT opt 1 (missing uiTrait) or opt 3 (malformed configINI).
+    let reset = fnv_game::mcm_json::reset_submenu_defaults_with_fallback(
+        &mut g,
+        parsed.save_file.as_deref(),
+        sm,
+        Some(&tmp),
+        None,
+        &mut cache,
+    );
+    assert_eq!(reset, 2);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
