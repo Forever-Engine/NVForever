@@ -369,18 +369,62 @@ def hash_directory_tree(root_dir: Path) -> str:
     return hasher.hexdigest()
 
 
+WINDOWS_RESERVED_DEVICE_NAMES = {
+    "CON",
+    "CONIN$",
+    "CONOUT$",
+    "PRN",
+    "AUX",
+    "NUL",
+    "COM0",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u00b9",
+    "COM\u00b2",
+    "COM\u00b3",
+    "LPT0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u00b9",
+    "LPT\u00b2",
+    "LPT\u00b3",
+}
+
+
+def _is_windows_reserved_device_name(name: str) -> bool:
+    """True for Windows DOS reserved device names, extension variants (e.g. `NUL.txt`), and superscripts."""
+    stem = name.split(".", 1)[0].rstrip(" ").upper()
+    return stem in WINDOWS_RESERVED_DEVICE_NAMES
+
+
 def _is_git_component(name: str) -> bool:
     """True for `.git` and Windows trailing-dot/space aliases (e.g. `.GIT`, `.git.`, `.git `)."""
     return name.rstrip(". ").lower() == ".git"
 
 
 def _is_unsafe_path_component(name: str) -> bool:
-    """Reject empty, traversal, NUL, colon/ADS, trailing dot/space, or Git-alias components."""
+    """Reject empty, traversal, NUL, colon/ADS, trailing dot/space, Git aliases, or DOS device names."""
     if not name or name in (".", "..") or "\0" in name or ":" in name:
         return True
     if name.rstrip(". ") != name:
         return True
     if _is_git_component(name):
+        return True
+    if os.name == "nt" and _is_windows_reserved_device_name(name):
         return True
     return False
 
@@ -694,18 +738,54 @@ def _resolve_repo_rel_path(repo_resolved: Path, rel_posix: str) -> Path | None:
     return cand
 
 
+def _unwrap_windows_verbatim_drive_path(raw_pstr: str) -> tuple[Path, list[str]] | None:
+    """Safely unwrap a Windows canonical `\\\\?\\<Drive>:\\...` verbatim path emitted by `fs::canonicalize`.
+
+    Only active on Windows (`os.name == "nt"`). Strictly requires an ASCII drive letter,
+    backslash-only canonical segments with no `.`, `..`, empty segments, trailing slash,
+    embedded colons, trailing dots/spaces, or Git aliases. All other namespace prefixes
+    (`\\\\.\\`, `\\\\?\\UNC\\`, `\\\\?\\Volume{...}`, `//?/`, etc.) return `None` so
+    the caller rejects them fail-closed.
+    """
+    if os.name != "nt" or not raw_pstr.startswith("\\\\?\\"):
+        return None
+    if len(raw_pstr) <= 7:
+        return None
+    drive = raw_pstr[4]
+    if not (drive.isascii() and drive.isalpha()) or raw_pstr[5:7] != ":\\":
+        return None
+    rest = raw_pstr[7:]
+    if "/" in raw_pstr or rest.endswith("\\") or "\\\\" in rest:
+        return None
+    parts = rest.split("\\")
+    if not parts or any(_is_unsafe_path_component(part) for part in parts):
+        return None
+    return Path(f"{drive}:\\"), parts
+
+
 def _resolve_dep_path_no_link_traversal(base: Path, raw_pstr: str) -> Path:
     """Walk raw path components before collapsing `..` so `symlink/..` and Git aliases cannot hide.
 
     Rejects NUL bytes, Windows drive-relative paths (`C:foo`), Windows device/UNC namespace
-    prefixes (`\\\\?\\`, `\\\\.\\`), NTFS alternate data streams / embedded colons, trailing
-    dots or spaces (e.g. `.git.`, `.git `), case-insensitive `.git` components, and any
-    existing symlink or NTFS junction encountered along the un-normalized path.
+    prefixes (`\\\\.\\`, `\\\\?\\UNC\\`, `//?/`, and non-canonical `\\\\?\\` forms), NTFS
+    alternate data streams / embedded colons, trailing dots or spaces (e.g. `.git.`, `.git `),
+    case-insensitive `.git` components, and any existing symlink or NTFS junction encountered
+    along the un-normalized path. On Windows, canonical `\\\\?\\<Drive>:\\...` paths emitted
+    by Rust's `fs::canonicalize()` (e.g. `wasmtime::component::bindgen!` WIT inputs) are
+    safely unwrapped and component-verified before containment checks.
     """
     if not raw_pstr or "\0" in raw_pstr:
         raise UncacheableCrateError(f"empty or invalid dependency path: {raw_pstr!r}")
     if raw_pstr.startswith(("\\\\?\\", "\\\\.\\", "//?/", "//./")):
-        raise UncacheableCrateError(f"unsupported device/namespace path: {raw_pstr!r}")
+        unwrapped = _unwrap_windows_verbatim_drive_path(raw_pstr)
+        if unwrapped is None:
+            raise UncacheableCrateError(f"unsupported device/namespace path: {raw_pstr!r}")
+        cur, parts = unwrapped
+        for part in parts:
+            cur = cur / part
+            if _path_exists_or_link(cur) and is_reparse_or_symlink(cur):
+                raise UncacheableCrateError(f"dependency traverses symlink/reparse point: {cur}")
+        return cur
 
     # Detect Windows drive-relative paths such as `C:foo` (drive without root separator).
     if len(raw_pstr) >= 2 and raw_pstr[1] == ":" and (len(raw_pstr) == 2 or raw_pstr[2] not in ("/", "\\")):
@@ -877,6 +957,8 @@ def collect_pkg_external_deps(
             raise UncacheableCrateError(f"resolved dependency hits unsafe/Git component: {resolved}")
 
         st = os.lstat(cand_lex)
+        if not (stat.S_ISREG(st.st_mode) or (allow_dir and stat.S_ISDIR(st.st_mode))):
+            raise UncacheableCrateError(f"unsupported dependency path kind: {cand_lex}")
         if cand_lex.is_relative_to(pkg_root):
             rel_pkg = cand_lex.relative_to(pkg_root)
             if rel_pkg.parts and rel_pkg.parts[0] == "target":

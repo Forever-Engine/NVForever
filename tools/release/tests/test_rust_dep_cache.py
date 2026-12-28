@@ -2021,12 +2021,131 @@ class WorkspaceLibCacheV3(unittest.TestCase):
                 with self.assertRaises(rdc.UncacheableCrateError):
                     rdc._resolve_dep_path_no_link_traversal(repo / "a" / "b", "../../.git.")
 
-            # Raw traversal validator rejects .GIT, .git., .git , ADS, C:foo, device paths, and link/.. before normpath (M5).
-            for bad in (".GIT/HEAD", ".git.", ".git ", "sub/.Git/config", "foo:bar", "C:foo", "\\\\?\\C:\\foo"):
-                with self.assertRaises(rdc.UncacheableCrateError):
+            # Raw traversal validator rejects .GIT, .git., .git , ADS, C:foo, non-canonical/device namespace paths, and link/.. before normpath (M5).
+            for bad in (
+                ".GIT/HEAD",
+                ".git.",
+                ".git ",
+                "sub/.Git/config",
+                "foo:bar",
+                "C:foo",
+                "\\\\.\\C:\\foo",
+                "\\\\?\\UNC\\server\\share\\foo",
+                "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\foo",
+                "\\\\?\\C:\\repo\\..\\real.rs",
+                "\\\\?\\C:\\repo\\.git.",
+                "\\\\?\\C:\\repo\\sub/real.rs",
+                "\\\\?\\C:foo",
+                "//?/C:/foo",
+            ):
+                with self.assertRaises(rdc.UncacheableCrateError, msg=f"should reject {bad!r}"):
                     rdc._resolve_dep_path_no_link_traversal(repo, bad)
 
-            # Symlink/junction followed by `..` must be caught before normalization erases it.
+            # Platform-independent lexical regression coverage for `_unwrap_windows_verbatim_drive_path`
+            # and Windows reserved DOS device names (patching `rdc.Path` to `PureWindowsPath` so
+            # this runs cleanly on POSIX Python 3.11 without raising `NotImplementedError`).
+            from pathlib import PureWindowsPath
+
+            with (
+                mock.patch.object(rdc.os, "name", "nt"),
+                mock.patch.object(rdc, "Path", PureWindowsPath),
+            ):
+                self.assertIsNotNone(
+                    rdc._unwrap_windows_verbatim_drive_path("\\\\?\\D:\\a\\NVForever\\schemas\\codemod\\wit\\world.wit")
+                )
+                for bad_lex in (
+                    "\\\\?\\D:\\a\\NUL",
+                    "\\\\?\\D:\\a\\nul.txt",
+                    "\\\\?\\D:\\a\\CONIN$",
+                    "\\\\?\\D:\\a\\conout$.txt",
+                    "\\\\?\\D:\\a\\COM\u00b9",
+                    "\\\\?\\D:\\a\\LPT\u00b3.wit",
+                    "\\\\?\\D:\\a\\AUX .txt",
+                    "\\\\?\\UNC\\server\\share\\world.wit",
+                    "\\\\.\\D:\\a\\world.wit",
+                    "\\\\?\\D:\\a\\..\\world.wit",
+                    "\\\\?\\D:\\a\\.git.\\HEAD",
+                ):
+                    self.assertIsNone(
+                        rdc._unwrap_windows_verbatim_drive_path(bad_lex),
+                        f"should reject lexical verbatim path {bad_lex!r}",
+                    )
+                for bad_dos in ("NUL", "CON.txt", "CONIN$", "conout$.rs", "COM1", "LPT\u00b2.rs"):
+                    self.assertTrue(
+                        rdc._is_unsafe_path_component(bad_dos),
+                        f"should reject Windows reserved device component {bad_dos!r}",
+                    )
+
+            # On POSIX, normal filenames like `aux.rs` remain valid while `\\?\` stays rejected.
+            with mock.patch.object(rdc.os, "name", "posix"):
+                self.assertFalse(rdc._is_unsafe_path_component("aux.rs"))
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    rdc._resolve_dep_path_no_link_traversal(repo, "\\\\?\\C:\\foo")
+
+            if os.name == "nt":
+                import struct
+
+                verbatim_real = f"\\\\?\\{repo.resolve()}\\real.rs"
+                self.assertEqual(
+                    rdc._resolve_dep_path_no_link_traversal(repo, verbatim_real),
+                    repo.resolve() / "real.rs",
+                )
+                # Verbatim path referencing `.git`, `.git.`, or reserved DOS devices must still fail closed.
+                for bad_verb in (
+                    f"\\\\?\\{repo.resolve()}\\.git",
+                    f"\\\\?\\{repo.resolve()}\\.git.",
+                    f"\\\\?\\{repo.resolve()}\\.GIT\\HEAD",
+                    f"\\\\?\\{repo.resolve()}\\NUL",
+                    f"\\\\?\\{repo.resolve()}\\CONIN$",
+                    f"\\\\?\\{repo.resolve()}\\conout$.txt",
+                    "NUL",
+                    "CONIN$",
+                ):
+                    with self.assertRaises(rdc.UncacheableCrateError):
+                        rdc._resolve_dep_path_no_link_traversal(repo, bad_verb)
+
+                # End-to-end `collect_pkg_external_deps` check with real binary `dep-lib-wit_demo`
+                # containing a verbatim Windows `\\?\<Drive>:\...` path inside `repo/schemas/wit.wit`
+                # (accepted into `extra_files`) vs outside `repo` (rejected fail-closed).
+                ws = repo / "engine"
+                pkg_dir = repo / "crates" / "wit_demo"
+                target = ws / "target"
+                write_file(pkg_dir / "Cargo.toml", '[package]\nname="wit_demo"\nversion="0.1.0"\n')
+                wit_file = repo / "schemas" / "wit.wit"
+                write_file(wit_file, "package demo:api;\n")
+                outside_file = Path(tmp) / "outside_secret.wit"
+                write_file(outside_file, "secret\n")
+                fp = target / "release" / "build" / "wit_demo" / "1111111111111111" / "fingerprint"
+                fp.mkdir(parents=True)
+                write_file(fp / "lib-wit_demo", "ok")
+                write_file(fp / "lib-wit_demo.json", "{}")
+                pkg = {"id": "wit_demo", "name": "wit_demo", "manifest_path": str(pkg_dir / "Cargo.toml"), "targets": []}
+
+                def write_dep_info_with_path(pstr: str) -> None:
+                    raw = pstr.encode("utf-8")
+                    (fp / "dep-lib-wit_demo").write_bytes(
+                        struct.pack("<IBBI", 1, 0xFF, 1, 1)
+                        + struct.pack("<BI", 1, len(raw))
+                        + raw
+                        + b"\x00"
+                        + struct.pack("<I", 0)
+                    )
+
+                write_dep_info_with_path(f"\\\\?\\{wit_file.resolve()}")
+                ex_f, ex_d, ab = rdc.collect_pkg_external_deps(target, pkg, ws, repo)
+                self.assertEqual(ex_f, {"schemas/wit.wit": rdc.hash_regular_file(wit_file)})
+                self.assertEqual((ex_d, ab), ({}, []))
+
+                write_dep_info_with_path(f"\\\\?\\{outside_file.resolve()}")
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    rdc.collect_pkg_external_deps(target, pkg, ws, repo)
+
+                # Native Windows in-package reserved DOS device (`\\?\<pkg_dir>\NUL`) must fail closed!
+                write_dep_info_with_path(f"\\\\?\\{pkg_dir.resolve()}\\NUL")
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    rdc.collect_pkg_external_deps(target, pkg, ws, repo)
+
+            # Symlink/junction followed by `..` (or inside a verbatim path) must be caught!
             target_dir = Path(tmp) / "outside"
             target_dir.mkdir()
             link_dir = repo / "link_sub"
@@ -2045,6 +2164,9 @@ class WorkspaceLibCacheV3(unittest.TestCase):
             if link_created:
                 with self.assertRaises(rdc.UncacheableCrateError):
                     rdc._resolve_dep_path_no_link_traversal(repo, "link_sub/../real.rs")
+                if os.name == "nt":
+                    with self.assertRaises(rdc.UncacheableCrateError):
+                        rdc._resolve_dep_path_no_link_traversal(repo, f"\\\\?\\{link_dir}\\file.rs")
 
     def test_legacy_lib_only_pruning_binds_to_fingerprint_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:
