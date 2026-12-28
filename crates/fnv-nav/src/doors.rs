@@ -333,6 +333,7 @@ impl NavGraph {
             self.in_place.insert(d.door, d);
         }
         self.stats.in_place_doors = self.in_place.len();
+        self.ways_changed();
     }
 
     /// [`NavGraph::set_in_place_doors`] with every DOOR reference without XTEL of the

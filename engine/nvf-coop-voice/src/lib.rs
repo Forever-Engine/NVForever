@@ -12,7 +12,7 @@
 //!   ([`jitter`]), 20 ms ticks decode what it releases (or conceal or recover what was lost)
 //!   into the speaker's [`stream::VoiceLine`]. A speaker who is talking and in range gets a
 //!   sound at their head: `sfx::Panned` over the line, so it is panned for the listener
-//!   and runs through the room's reverb ([`crate::reverb`]) like any world sound, its
+//!   and runs through the room's reverb ([`nvf_play::reverb`]) like any world sound, its
 //!   loudness the distance falloff to the host's Voice Range, times Voice Volume, nothing
 //!   when muted. A speaker in another place is not heard.
 //! - **Off by default**: Voice Chat starts off, every other row at a plain value, and
@@ -30,38 +30,27 @@ pub mod settings;
 pub mod stream;
 pub mod talk;
 
+
 use std::collections::{BTreeSet, HashMap};
 
 use bevy::prelude::*;
 
-use crate::audio_out::{stop_sound, AddAudioSource, KeepsSpeed, SoundCategory, StopReason};
-use crate::bindings::{keys_with_pad, pad_binding_held, Control, ControlInput};
-use crate::coop_mates::SocialMates;
-use crate::pad::{binding::PadBinding, PadInput};
-use crate::player::Player;
-use crate::sfx::{Panned, SecondListener, SoundAt};
+use nvf_play::audio_out::{stop_sound, AddAudioSource, KeepsSpeed, SoundCategory, StopReason};
+use nvf_play::bindings::{keys_with_pad, pad_binding_held, Control, ControlInput};
+use nvf_play::coop_mates::SocialMates;
+use nvf_play::pad::{binding::PadBinding, PadInput};
+use nvf_play::player::Player;
+use nvf_play::sfx::{Panned, SecondListener, SoundAt};
 use jitter::{JitterBuffer, Playout};
 use stream::{distance_gain, VoiceLine, VoiceStream};
-use talk::{Gate, Meter, TalkMode};
+use talk::{Gate, Meter};
 
 /// The most bytes an encoded frame may take on the lane (`nvf_coop::voice::VOICE_FRAME_MAX`).
 pub const VOICE_FRAME_MAX: usize = codec::MAX_PACKET;
 
-/// One encoded frame of the local player's microphone, for the lane to send.
-#[derive(Message, Clone, Debug)]
-pub struct VoiceOut {
-    pub data: Vec<u8>,
-}
+pub use nvf_play::coop_voice::{TalkMode, VoiceChat, VoiceIn, VoiceOut, VoiceStatus, DEFAULT_THRESHOLD};
 
-/// One frame the lane took from another player, in order, late ones already dropped.
-#[derive(Message, Clone, Debug)]
-pub struct VoiceIn {
-    pub player: u8,
-    pub seq: u16,
-    pub data: Vec<u8>,
-}
-
-/// The Lobby menu row that holds the range (`crate::lobby_settings`).
+/// The Lobby menu row that holds the range (`nvf_play::lobby_settings`).
 pub const ROW: &str = "coop-voice-range";
 
 /// How far a voice carries: the host's rule [design], a row of the Lobby menu. Game units (about 70 to the metre).
@@ -93,7 +82,7 @@ impl VoiceRange {
     }
 
     /// The range in use: the host's row of the Lobby menu (a guest's copy is the host's).
-    pub fn of(settings: Option<&crate::lobby_settings::LobbySettings>) -> VoiceRange {
+    pub fn of(settings: Option<&nvf_play::lobby_settings::LobbySettings>) -> VoiceRange {
         settings.map_or_else(VoiceRange::default, |s| VoiceRange::named(&s.choice(ROW)))
     }
 
@@ -105,72 +94,6 @@ impl VoiceRange {
             VoiceRange::Far => "Far",
         }
     }
-}
-
-/// The voice chat settings, this player's own and the host's rule as it stands here.
-#[derive(Resource, Clone, Debug)]
-pub struct VoiceChat {
-    /// Voice Chat: off until the player turns it on.
-    pub enabled: bool,
-    /// The microphone's name; empty: the system's default.
-    pub device: String,
-    /// The microphones as last listed (the first is the default).
-    pub devices: Vec<String>,
-    pub mode: TalkMode,
-    /// Open Mic's threshold, on the level meter's scale (0 to 1).
-    pub threshold: f32,
-    /// Mic Volume: a part of full, 0 to 1; the sound is multiplied by twice that (so a half
-    /// is as the device gives it).
-    pub mic_volume: f32,
-    /// Voice Volume: how loud the others are to this player (0 to 1).
-    pub voice_volume: f32,
-    /// Players muted by this player (their co-op ids), this game only.
-    pub muted: BTreeSet<u8>,
-}
-
-impl Default for VoiceChat {
-    fn default() -> Self {
-        VoiceChat {
-            enabled: false,
-            device: String::new(),
-            devices: Vec::new(),
-            mode: TalkMode::PushToTalk,
-            threshold: talk::DEFAULT_THRESHOLD,
-            mic_volume: 0.5,
-            voice_volume: 1.0,
-            muted: BTreeSet::new(),
-        }
-    }
-}
-
-impl VoiceChat {
-    /// The gain Mic Volume gives.
-    pub fn mic_gain(&self) -> f32 {
-        self.mic_volume.clamp(0.0, 1.0) * 2.0
-    }
-
-    pub fn toggle_mute(&mut self, player: u8) -> bool {
-        if !self.muted.remove(&player) {
-            self.muted.insert(player);
-            return true;
-        }
-        false
-    }
-}
-
-/// What the sending and hearing are doing now, for the settings page, the icons and the log.
-#[derive(Resource, Default, Debug, Clone)]
-pub struct VoiceStatus {
-    /// The input level, 0 to 1 on the meter's scale.
-    pub meter: f32,
-    /// Frames are being sent now.
-    pub sending: bool,
-    /// The players heard talking now (their ids).
-    pub speaking: BTreeSet<u8>,
-    /// The microphone that is open.
-    pub device: Option<String>,
-    /// Why no microphone is open.
-    pub error: Option<String>,
 }
 
 /// The speaker's head over its feet when its puppet's head is not known (game units).
@@ -252,7 +175,7 @@ struct Sender {
 
 /// Whether the Push to Talk control is down this frame, on the device in use: its key, or its
 /// controller binding as worked out (a press, a hold past the Hold time, a combo;
-/// `crate::pad::resolver`). Split screen's second player runs this in its own game, which
+/// `nvf_play::pad::resolver`). Split screen's second player runs this in its own game, which
 /// reads that player's own controller (relayed to it) and its own bindings.
 /// ([`ControlInput::held`] is something else: a screen or the kill camera holding the control
 /// back from the player, which is false for a player pressing the button.)
@@ -435,12 +358,12 @@ fn hear(
     time: Res<Time<Real>>,
     chat: Res<VoiceChat>,
     mates: Res<SocialMates>,
-    heads: Option<Res<crate::emotes::MateHeads>>,
+    heads: Option<Res<nvf_play::emotes::MateHeads>>,
     player: Option<Res<Player>>,
     second: Option<Res<SecondListener>>,
-    room: Option<Res<crate::reverb::RoomReverb>>,
-    sfx: Option<Res<crate::sfx::SfxSettings>>,
-    lobby: Option<Res<crate::lobby_settings::LobbySettings>>,
+    room: Option<Res<nvf_play::reverb::RoomReverb>>,
+    sfx: Option<Res<nvf_play::sfx::SfxSettings>>,
+    lobby: Option<Res<nvf_play::lobby_settings::LobbySettings>>,
     mut incoming: MessageReader<VoiceIn>,
     mut remotes: ResMut<Remotes>,
     mut status: ResMut<VoiceStatus>,
@@ -480,7 +403,7 @@ fn hear(
         let here = mate.is_some_and(|m| m.here && !m.lost);
         let gain = match (at, eye) {
             (Some(at), Some(eye)) if here && !muted && listening => {
-                let d = crate::sfx::heard_distance(eye, second.as_deref(), at);
+                let d = nvf_play::sfx::heard_distance(eye, second.as_deref(), at);
                 distance_gain(d, range) * chat.voice_volume.clamp(0.0, 1.0)
             }
             _ => 0.0,
@@ -526,7 +449,7 @@ fn hear(
             None if wanted => {
                 let (Some(at), Some(p)) = (at, player.as_deref()) else { continue };
                 let place = SoundAt::new(at, Some(p), second.as_deref());
-                let send = crate::reverb::for_voice(preset, reverb_on, true, true);
+                let send = nvf_play::reverb::for_voice(preset, reverb_on, true, true);
                 let handle = assets.add(Panned { inner: VoiceStream(r.line.clone()), pan: place.pan.clone(), reverb: send, voice_filter: false, intercom_eq: false });
                 let e = commands.spawn((AudioPlayer::<Panned<VoiceStream>>(handle), PlaybackSettings::DESPAWN, place, VoiceSound { player: id }, SoundCategory::Voice, KeepsSpeed)).id();
                 r.entity = Some(e);
@@ -535,7 +458,7 @@ fn hear(
                     info!(
                         "co-op voice: hearing player {id}{} at {:.0} units (range {:.0}), gain {gain:.2}, reverb {}",
                         mate.map(|m| format!(" ({})", m.name)).unwrap_or_default(),
-                        eye.map(|e| crate::sfx::heard_distance(e, second.as_deref(), at)).unwrap_or(0.0),
+                        eye.map(|e| nvf_play::sfx::heard_distance(e, second.as_deref(), at)).unwrap_or(0.0),
                         range,
                         room_name.unwrap_or("none")
                     );
@@ -585,7 +508,7 @@ impl Plugin for CoopVoicePlugin {
             .add_message::<VoiceOut>()
             .add_message::<VoiceIn>()
             .add_audio_source::<Panned<VoiceStream>>()
-            .add_systems(Update, (forget_left, send, hear).chain().in_set(crate::PlaySet::Ui));
+            .add_systems(Update, (forget_left, send, hear).chain().in_set(nvf_play::PlaySet::Ui));
         settings::register(app);
         icon::build(app);
     }
@@ -617,7 +540,7 @@ mod tests {
 
     #[test]
     fn a_mute_ends_when_the_player_leaves() {
-        use crate::coop_mates::Mate;
+        use nvf_play::coop_mates::Mate;
         let mut app = App::new();
         app.init_resource::<VoiceChat>().init_resource::<SocialMates>().add_systems(Update, forget_left);
         app.world_mut().resource_mut::<SocialMates>().me = Some(1);
@@ -636,7 +559,7 @@ mod tests {
     #[test]
     fn the_range_is_the_lobby_rows_choice() {
         assert_eq!(VoiceRange::of(None), VoiceRange::Normal);
-        let mut l = crate::lobby_settings::LobbySettings::default();
+        let mut l = nvf_play::lobby_settings::LobbySettings::default();
         assert_eq!(VoiceRange::of(Some(&l)), VoiceRange::Normal, "the row's default");
         l.set_host(Some(vec![(ROW.to_string(), "Far".to_string())]));
         assert_eq!(VoiceRange::of(Some(&l)), VoiceRange::Far, "a guest hears the host's range");
@@ -661,16 +584,16 @@ mod tests {
     }
 
     /// A game with the bindings `b` and one controller, as the voice's sender reads them.
-    fn talk_game(b: crate::bindings::Bindings) -> (App, Entity) {
+    fn talk_game(b: nvf_play::bindings::Bindings) -> (App, Entity) {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Time<Real>>()
             .insert_resource(b)
-            .init_resource::<crate::pad::StickButtons>()
-            .init_resource::<crate::pad::resolver::PadResolver>()
+            .init_resource::<nvf_play::pad::StickButtons>()
+            .init_resource::<nvf_play::pad::resolver::PadResolver>()
             .init_resource::<Talking>()
-            .add_systems(PreUpdate, crate::pad::resolver::resolve)
+            .add_systems(PreUpdate, nvf_play::pad::resolver::resolve)
             .add_systems(Update, read);
         let pad = app.world_mut().spawn(Gamepad::default()).id();
         app.update();
@@ -686,7 +609,7 @@ mod tests {
     /// hold on a control, so no button ever opened it).
     #[test]
     fn push_to_talk_is_down_while_its_controller_button_is_held() {
-        use crate::bindings::{Bindings, InputDevice};
+        use nvf_play::bindings::{Bindings, InputDevice};
         let mut b = Bindings::game_defaults();
         b.device = InputDevice::Controller;
         b.set_pad_binding(Control::VoicePushToTalk, Some(PadBinding::Press(PadInput::Button(GamepadButton::RightThumb))));
@@ -705,7 +628,7 @@ mod tests {
 
     #[test]
     fn push_to_talk_on_a_combo_modifier_sends_while_held() {
-        use crate::bindings::{Bindings, InputDevice};
+        use nvf_play::bindings::{Bindings, InputDevice};
         use GamepadButton::{LeftTrigger, RightThumb};
 
         let mut b = Bindings::game_defaults();
@@ -730,7 +653,7 @@ mod tests {
 
     #[test]
     fn push_to_talk_ignores_a_shared_press_pulse_on_release() {
-        use crate::bindings::{Bindings, InputDevice};
+        use nvf_play::bindings::{Bindings, InputDevice};
         use GamepadButton::Select;
 
         let mut b = Bindings::game_defaults();
@@ -751,7 +674,7 @@ mod tests {
 
     #[test]
     fn push_to_talk_combo_stops_when_either_button_is_released() {
-        use crate::bindings::{Bindings, InputDevice};
+        use nvf_play::bindings::{Bindings, InputDevice};
         use GamepadButton::{LeftTrigger, RightThumb};
 
         for released in [LeftTrigger, RightThumb] {
@@ -776,7 +699,7 @@ mod tests {
     /// The same on the keyboard (B at first), and a controller's other buttons do not open it.
     #[test]
     fn push_to_talk_is_down_while_its_key_is_held() {
-        use crate::bindings::Bindings;
+        use nvf_play::bindings::Bindings;
         let (mut app, pad) = talk_game(Bindings::game_defaults());
         assert!(!talking(&app));
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
@@ -796,11 +719,11 @@ mod tests {
     /// A received voice's playback asset follows its speaker and the Sound occlusion setting.
     #[test]
     fn a_voice_behind_a_wall_is_muffled_only_with_sound_occlusion_on() {
-        use crate::audio_decide::AudioPipeline;
-        use crate::coop_mates::Mate;
-        use crate::occlusion::{occlude, Occlusion};
-        use crate::phys::PhysState;
-        use crate::sfx::SfxSettings;
+        use nvf_play::audio_decide::AudioPipeline;
+        use nvf_play::coop_mates::Mate;
+        use nvf_play::occlusion::{occlude, Occlusion};
+        use nvf_play::phys::PhysState;
+        use nvf_play::sfx::SfxSettings;
         use fnv_collide::{CollisionObject, Iso, Motion, Shape};
         use fnv_phys::{layers, PhysParams, PhysWorld};
 

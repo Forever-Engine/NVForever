@@ -72,10 +72,6 @@ png = "0.18"
 # Photo mode names its pictures by the local date and time (photo_mode.rs); the version
 # fnv-game already builds (docs/design/dependencies.md), no second copy.
 jiff = "1"
-# Co-op proximity voice chat (coop_voice/, #5224, #9995): pure-Rust `#![forbid(unsafe_code)]`
-# Opus codec (vendored at restsend/opus-rs commit 91f7e865; BSD-3-Clause;
-# docs/design/dependencies.md, engine/vendor/README.md).
-opus-rs = { path = "../vendor/opus-rs" }
 
 # Reuse fnv-install's known-folder lookup dependency and the engine's tempfile
 # for atomic, no-replace publication of imported saves.

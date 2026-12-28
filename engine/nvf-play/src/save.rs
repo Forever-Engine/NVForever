@@ -2081,6 +2081,11 @@ mod tests {
         assert_eq!(e.extra["custom_map_marker"], solo.extra["custom_map_marker"], "the world's part is its own game's");
         assert_eq!((e.magazine, e.magazine_ammo), (Some((0xC, 7)), Some(0xD)), "the magazine and its ammo as one");
         assert_eq!(e.chosen_ammo, live.chosen_ammo);
+        // #9615: under the land by the host's script, and the host gone: the guest's save is
+        // its own game's place, so it says nothing of the other.
+        live.extra.insert("player_put_there".into(), serde_json::json!(4.0));
+        let e = guest_engine(&solo, &live, &mut Default::default(), &Default::default());
+        assert!(!e.extra.contains_key("player_put_there"));
         live.extra.remove("hotkeys");
         let e = guest_engine(&solo, &live, &mut Default::default(), &Default::default());
         assert!(!e.extra.contains_key("hotkeys"), "every slot emptied while visiting: none saved");
