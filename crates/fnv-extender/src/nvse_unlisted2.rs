@@ -325,7 +325,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let Some(group) = code else { return Some(Ok(XVal::Num(0.0))) };
             let flag = args.get(1).and_then(|v| if let XVal::Num(n) = v { Some(*n as i32) } else { None }).unwrap_or(0);
             let name = g.anim_group_name(group);
-            g.ask_anim(fnv_game::anims::AnimRequest { on, group, name, start: fnv_game::anims::Start::from_flag(flag) });
+            g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on, group, name, start: fnv_game::anims::Start::from_flag(flag) });
             XVal::Num(1.0)
         }
         // `pattern [n]`: the paths a wildcard pattern matches, folders and the `.` and
@@ -404,7 +404,33 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // The answers the original gave (§8), with what each is not known to change.
         "getweapadditionalfloat" | "hudbarsetforcehide" => XVal::Num(-1.0),
-        "getextraaccuracypenaltymult" | "setextraaccuracypenaltymult" | "removeextraaccuracypenaltymult" | "getcamerashotpath"
+        // [design] Session behavior and key limits: ext-unlisted-rest.md.
+        "getextraaccuracypenaltymult" | "setextraaccuracypenaltymult" | "removeextraaccuracypenaltymult" => {
+            let Some(actor) = subject.filter(|&r| crate::nvse::actor_receiver(g, r)) else { return Some(Ok(XVal::Num(1.0))) };
+            let set = name == "setextraaccuracypenaltymult";
+            let key = match args.get(usize::from(set)..) {
+                Some([]) => "",
+                Some([XVal::Str(key)]) => key.as_str(),
+                _ => return Some(Ok(XVal::Num(1.0))),
+            };
+            let values = &mut g.other.unlisted2.accuracy;
+            if name == "removeextraaccuracypenaltymult" {
+                if let Some(keys) = values.get_mut(&actor) {
+                    keys.remove(key);
+                    if keys.is_empty() {
+                        values.remove(&actor);
+                    }
+                }
+                XVal::Num(1.0)
+            } else {
+                let previous = values.get(&actor).and_then(|keys| keys.get(key)).copied().unwrap_or(1.0);
+                if let Some(mult) = num_arg(args, 0).filter(|n| set && n.is_finite()) {
+                    values.entry(actor).or_default().insert(key.to_owned(), mult);
+                }
+                XVal::Num(previous)
+            }
+        }
+        "getcamerashotpath"
         | "setcamerashotpath" | "setmusictypepath" | "setmedialocationcontrolleroverride" | "clearmedialocationcontrolleroverride" => XVal::Num(1.0),
         // `casino index path`: updates the casino deck texture returned by
         // GetCasinoDeckTexture for the session and returns 1 [observed: 2026-11-25,
@@ -562,13 +588,45 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             g.other.unlisted2.improved_recipe_menu = true;
             XVal::Num(0.0)
         }
+        // JIP session and menu probes (ext-unlisted-rest.md §9).
+        "showlevelupmenuex" => {
+            if let Some(points) = num_arg(args, 0) {
+                fnv_game::levelup::open_with_points(g, points as i32);
+            }
+            XVal::Num(0.0)
+        }
+        "togglenomovementcombat" => {
+            let prev = g.other.unlisted2.no_movement_combat;
+            if let Some(enable) = num_arg(args, 0) {
+                g.other.unlisted2.no_movement_combat = enable != 0.0;
+            }
+            XVal::Num(f64::from(u8::from(prev)))
+        }
+        "reloadcharcontroller" => {
+            if let Some(actor) = subject.filter(|&r| {
+                r == FormId::PLAYER_REF || fnv_game::functions::base_of(g, r).is_some_and(|base| g.data.actors.contains_key(&base))
+            }) {
+                g.other.jip11.fall_resets.insert(actor);
+                // Drop the direct reading and its kinematic fallback together.
+                g.set_fall_time_remaining(actor, None);
+                g.gaps.air_times.remove(&actor);
+                if let Some(motion) = g.senses.motion.get_mut(&actor) {
+                    motion.in_air = false;
+                }
+            }
+            XVal::Num(0.0)
+        }
+        "resetclouds" => {
+            g.other.unlisted2.reset_clouds = true;
+            XVal::Num(0.0)
+        }
         // The answers the original gave, effects not seen (§9).
         "getscriptblockdisabled" | "setscriptblockdisabled" | "calculateshotspersec" | "isattackqueued" | "getrecipemenunumsubcategories"
-        | "toggledepthclear" | "togglenomovementcombat" | "togglenozposreset" | "togglenodecollision"
+        | "toggledepthclear" | "togglenozposreset" | "togglenodecollision"
         | "suppressquestmessages" | "unlockrecipemenuquantity" | "setitemfilter" | "settexturetransformkey" | "clearmodelalttextures"
         | "initrockitlauncher" | "setwindspeedmult" | "swapobjectlod" | "scrollmousewheel"
-        | "inititemfilter" | "initminimap" | "updateminimap" | "reloadcharcontroller" | "reloadcloudtextures"
-        | "resetclouds" | "executescript" | "showlevelupmenuex" | "ccctaskpackageflags" | "gettranslatedpos"
+        | "inititemfilter" | "initminimap" | "updateminimap" | "reloadcloudtextures"
+        | "executescript" | "ccctaskpackageflags" | "gettranslatedpos"
         | "transformworldtolocal" => XVal::Num(0.0),
         // `ref.GetWorldMapPosMults fX fY`: returns 0 and writes the reference's normalized
         // world-map `(u, v)` (matching `WorldMap::uv`, `MAP_SPAN = 51/64`, `CELL = 4096.0`)

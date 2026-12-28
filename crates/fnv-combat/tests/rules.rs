@@ -6,7 +6,7 @@ use fnv_combat::attack::{ClipTiming, Cycle, Event, Input, Phase, RoundReload, Ti
 use fnv_combat::damage::{self, Attacker, HitInput, HitPart, NoPerks, Target};
 use fnv_combat::data::{AmmoEffect, ExplosionStats, ProjectileStats, WeaponStats};
 use fnv_combat::melee::NextAttack;
-use fnv_combat::projectile::{blast, swing, swing_reaching, ActorId, CombatWorld, ProjEvent, Projectile, WorldHit};
+use fnv_combat::projectile::{blast, primary_swing_target, swing, swing_reaching, ActorId, CombatWorld, ProjEvent, Projectile, WorldHit};
 use fnv_combat::shot::{self, Seen};
 use fnv_combat::spread::{self, Kick, Stance};
 use fnv_combat::vec::{self, V3};
@@ -1746,6 +1746,93 @@ fn melee_swing_and_blast() {
     // A wall still shields the pack behind it.
     let behind = Toy { wall: Some(100.0), ..pack };
     assert_eq!(blast(&behind, &t, &e, [0.0, 0.0, 30.0], None).iter().map(|b| b.actor).collect::<Vec<_>>(), vec![7]);
+}
+
+#[test]
+fn ordinary_melee_primary_target_selects_one_for_centered_and_aimed_swings() {
+    let t = CombatTuning::default();
+    let eye = [0.0, 0.0, 104.0];
+    let reach = 133.75; // default reach * 1.25 (1H lead pipe)
+    let all_living = |_| true;
+    let center_of = |w: &Toy, fwd: V3, r: f32| w.ray(eye, vec::add(eye, vec::scale(fwd, r)), &[1]).and_then(|h| h.actor);
+    // Centered swings across paired layouts and target radii select exactly one target (#10187).
+    for (left_id, right_id, offset) in [(10u64, 20u64, 32.0f32), (10, 20, 48.0), (20, 10, 32.0), (10, 20, 25.0)] {
+        for radius in [12.0f32, 18.0, 22.0] {
+            let world = Toy { actors: vec![(left_id, [100.0, -offset, 88.0], radius), (right_id, [100.0, offset, 88.0], radius)], fence: false, wall: None };
+            let fwd = [1.0, 0.0, 0.0];
+            let hits = swing_reaching(&world, &t, eye, 0.0, fwd, reach, 1);
+            assert_eq!(hits.len(), 2, "raw swing_reaching still sees both candidates");
+            let chosen = primary_swing_target(eye, fwd, center_of(&world, fwd, reach), hits, all_living).expect("one target selected");
+            assert_eq!(chosen.0, left_id.min(right_id), "centered tie breaks deterministically");
+        }
+    }
+    // Aiming directly toward either actor picks that actor.
+    let paired = Toy { actors: vec![(10, [100.0, -32.0, 88.0], 18.0), (20, [100.0, 32.0, 88.0], 18.0)], fence: false, wall: None };
+    let aim_left = [(-18.0f32).to_radians().cos(), (-18.0f32).to_radians().sin(), 0.0];
+    let aim_right = [(18.0f32).to_radians().cos(), (18.0f32).to_radians().sin(), 0.0];
+    assert_eq!(primary_swing_target(eye, aim_left, center_of(&paired, aim_left, reach), swing_reaching(&paired, &t, eye, 0.0, aim_left, reach, 1), all_living).map(|h| h.0), Some(10));
+    assert_eq!(primary_swing_target(eye, aim_right, center_of(&paired, aim_right, reach), swing_reaching(&paired, &t, eye, 0.0, aim_right, reach, 1), all_living).map(|h| h.0), Some(20));
+
+    // Straight-ahead crosshair actor wins even if a side ray meets them nearer than the center
+    // ray and another actor off to the side is nearer still.
+    let crosshair_vs_side = Toy {
+        actors: vec![
+            (10, [100.0, 15.0, 104.0], 18.0),  // under crosshair (y=0 intersects), nearer on +17.5 deg ray
+            (20, [80.0, -25.0, 104.0], 18.0),  // off crosshair, nearer overall
+        ],
+        fence: false,
+        wall: None,
+    };
+    let fwd = [1.0, 0.0, 0.0];
+    let c_hit = center_of(&crosshair_vs_side, fwd, reach);
+    assert_eq!(c_hit, Some(10), "straight-ahead ray meets actor 10");
+    let hits = swing_reaching(&crosshair_vs_side, &t, eye, 0.0, fwd, reach, 1);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(primary_swing_target(eye, fwd, c_hit, hits, all_living).map(|h| h.0), Some(10));
+
+    // Low creature straight ahead at the player's feet beats a standing actor off to the side
+    // (horizontal alignment across the ground, ignoring vertical pitch drop).
+    let low_vs_side = Toy {
+        actors: vec![
+            (7, [70.0, 0.0, 15.0], 15.0),    // straight ahead at feet (~52 deg below level view)
+            (20, [75.0, 35.0, 104.0], 18.0), // standing actor ~25 deg off to the side
+        ],
+        fence: false,
+        wall: None,
+    };
+    let hits = swing_reaching(&low_vs_side, &t, eye, 0.0, fwd, reach, 1);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(primary_swing_target(eye, fwd, center_of(&low_vs_side, fwd, reach), hits, all_living).map(|h| h.0), Some(7));
+
+    // Living actors come before dead bodies on the ground, even when the body is under the crosshair.
+    let dead_vs_living = Toy {
+        actors: vec![
+            (10, [85.0, 0.0, 104.0], 18.0),  // dead body directly under crosshair
+            (20, [95.0, 28.0, 104.0], 18.0), // living enemy beside it
+        ],
+        fence: false,
+        wall: None,
+    };
+    let hits = swing_reaching(&dead_vs_living, &t, eye, 0.0, fwd, reach, 1);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(primary_swing_target(eye, fwd, center_of(&dead_vs_living, fwd, reach), hits, |id| id != 10).map(|h| h.0), Some(20));
+
+    // Two-handed melee weapon reach (e.g. 1.5x default reach) also selects one primary target.
+    let two_handed_reach = 107.0 * 1.5;
+    let two_handed = Toy {
+        actors: vec![(10, [140.0, -36.0, 88.0], 18.0), (20, [140.0, 36.0, 88.0], 18.0)],
+        fence: false,
+        wall: None,
+    };
+    let hits = swing_reaching(&two_handed, &t, eye, 0.0, fwd, two_handed_reach, 1);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(primary_swing_target(eye, fwd, center_of(&two_handed, fwd, two_handed_reach), hits, all_living).map(|h| h.0), Some(10));
+
+    // Existing obstruction and single low-creature ground fallback behavior are preserved.
+    let walled = Toy { actors: vec![(10, [120.0, 0.0, 88.0], 18.0), (20, [70.0, 20.0, 88.0], 18.0)], fence: false, wall: Some(90.0) };
+    assert_eq!(primary_swing_target(eye, fwd, center_of(&walled, fwd, reach), swing_reaching(&walled, &t, eye, 0.0, fwd, reach, 1), all_living).map(|h| h.0), Some(20));
+    let low = Toy { actors: vec![(7, [70.0, 10.0, 15.0], 15.0)], fence: false, wall: None };
+    assert_eq!(primary_swing_target(eye, fwd, center_of(&low, fwd, 120.0), swing_reaching(&low, &t, eye, 0.0, fwd, 120.0, 1), all_living).map(|h| h.0), Some(7));
 }
 
 #[test]

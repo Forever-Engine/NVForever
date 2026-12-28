@@ -362,7 +362,7 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
 
 ### 3.1.1 Layout interpretation (T5 part A)
 
-- [design] `nvf-play/src/tiles/layout.rs` produces screen-unit rectangles without
+- [design] `nvf-ui/src/tiles/layout.rs` produces screen-unit rectangles without
   loading assets or drawing. A subtree root retains the contributions of all its
   ancestors. Hidden items remain in the result with `visible = false`.
 - [hypothesis] `x` and `y` add to the parent's top-left; missing values are zero.
@@ -398,7 +398,7 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
   yellow px, `mean_rgb [157.29, 157.29, 0.0]`) identically (`GetUIFloat` confirmed
   `alpha=0` on the three `alpha=0` parents). A parent `<rect>`'s `alpha` is not passed to
   its children regardless of `locus` or color traits. [design] In
-  `nvf-play/src/tiles/layout.rs`, apply this `<rect>` non-propagation in
+  `nvf-ui/src/tiles/layout.rs`, apply this `<rect>` non-propagation in
   `layout_hud_overlay` (`Locus::ExplicitFalse`, fixing HUD overlays such as Loot Menu for
   FNV, Nexus `#61723`, `menus\prefabs\lootmenu\text_box.xml`, no DLL or source consulted)
   while leaving standard `layout()` (`Locus::Additive`) and `layout_by_locus()`
@@ -521,10 +521,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   comparison over the test install (2026-10-29, overlays [observed]): vanilla 0 tiles,
   Clean Vanilla Hud's loose HUD 0, Vanilla UI Plus 5, its `VUI+` outline tiles in the
   prompt box.
-- [design] A `rect` draws a filled box only when it sets `red`, `green` or `blue`
-  itself; otherwise it only places its children. `nif`, `radial` and `window` tiles,
-  and empty pictures and strings, draw nothing in v1 (the whole HUD's drawing draws
-  `nif` tiles, §3.1.3).
+- [observed: `tools/capture/hotrect_fill_probe.py`, §3.1.1: `P6791_RectCtrl:
+  non_black=0/4294 magenta=0/4294`] A `rect` never draws a filled box even when it sets
+  `red`, `green` or `blue` itself (those traits are only inherited by children); it only
+  places its children. Leaf non-target `hotrect` tiles with explicit alpha and colour
+  draw filled boxes (§3.1.1). `nif`, `radial` and `window` tiles, and empty pictures and
+  strings, draw nothing in v1 (the whole HUD's drawing draws `nif` tiles, §3.1.3).
 - [design] An `image` is its `filename` stretched over its box: the piece of
   `interfaceshared.tai` of that file name when the atlas has it, else the file under
   `textures\` (`interface::Pictures`). Another `.tai` named by `texatlas`, and `zoom`,
@@ -570,11 +572,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   `draw::measure` gives that height (`tallest_glyph` + (lines - 1) × `line_pitch`; until
   this change lines × the font's size); the layout uses it for a text tile without its
   own `height` (§3.1.1). In the HUD's mod text sizing pass, the code publishes
-  height for clipped runtime template rows and for injected text with no clipping
-  ancestor [design: #5471 and #5803, hud.md]. When an ancestor enables clipping,
-  remove the injected text's engine-owned height, preserving authored and script-owned
-  heights. Measure an absent height again once no ancestor clips. The HUD checks
-  injected sizing after scripts settle and evaluates dependent expressions before
+  height for clipped runtime template rows and unclipped injected text [design:
+  #5471 and #5803, hud.md]. [design] Text from loose HUD files, including a replacement
+  `hud_main_menu.xml`, also gets a measured height when unclipped or directly under a
+  clipping parent. When clipping makes injected or loose text ineligible, remove only
+  the engine-owned height. Keep authored and script-owned heights. Measure again when
+  eligible. The HUD checks sizing after scripts settle and evaluates dependencies before
   drawing if sizing changed.
 - [hypothesis] Colour: a tile's own `systemcolor`; else its own non-black
   `red`/`green`/`blue` when it sets any; else the nearest tile above's `systemcolor` (so
@@ -636,6 +639,10 @@ stands unchanged: every picture stretched, the shared atlas only.
   at 100, from the box's top left, cut to the box: the compass window (345 x 64, zoom 100)
   then shows 345 of the 1024-texel strip, which turns 1024 units [observed: hud.md §14.4
   `filewidth` 1024, §14.5 the scale]. The anchor is not observed.
+- [design] With neither zoom nor tiling, stretch standalone `solid.dds` and
+  `solid_black.dds` over the box by file name. [hypothesis] The original fills the
+  box too. The layout in `generic_background.xml` uses the 8 × 8 texture over larger
+  boxes without zoom. Atlas pieces already stretch.
 - [hypothesis, T12c] No `zoom` (`draw::Fit::Natural`, `draw::placed`): an atlas piece
   is stretched over its box, a picture read from its own file stands at its texels' size
   (zoom's default 100) from the box's top left, cut to the box. The corner brackets'
@@ -778,7 +785,7 @@ What the traits mean, as read:
   turns counter-clockwise on the screen (the view's y runs down). Without the axis traits
   the point is the tile's top left (0, 0) [hypothesis: no file turns a tile without them].
 
-What the code does (`nvf-play/src/tiles/layout.rs` `Turn`, `tiles/draw.rs` `turned`):
+What the code does (`nvf-ui/src/tiles/layout.rs` `Turn`, `tiles/draw.rs` `turned`):
 
 - [design] Layout keeps the tile's unturned box and adds its turn (angle, and the point
   from the box's top left in interface units) to its item; none at angle 0 or an angle that
@@ -888,7 +895,58 @@ Shiftclicked, Ref, Input, Hotrect, Wheelmoved pages and "Tutorial: Understanding
   a ref to another trait is reported, not followed [design].
 - [documented: ClickMenuButton, SetOnMenuClickEventHandler] `Menu#<id>` names the tile
   of that `<id>` in the menu. [hypothesis] The first in file order when two share one.
-- [documented] Wheelmoved, Draggable (`dragx` …), Repeathorizontal: not built (T8 left
+- Observer check 90(f). [observed] 2026-12-27, original Fallout: New Vegas 1.4.0.525 (040020D0),
+  xNVSE 6.4.9, JIP LN NVSE 57.30 (5730), 1280×720 windowed,
+  GSProspectorSaloonInterior, isolated copy with 10 official masters (in order):
+  FalloutNV, DeadMoney, HonestHearts, OldWorldBlues, LonesomeRoad,
+  GunRunnersArsenal, CaravanPack, ClassicPack, MercenaryPack, TribalPack.
+  No DLL, PDB or third-party source consulted.
+
+  Probes in `tools/capture/nvse/catalogs/issue10351_ui_drag_traits.json`.
+  The original runners used SetCursorPos x y 1 (XML units), Win32 left-button
+  input and WriteStringToFile. For console-only replay, run each ID's GetUIFloat
+  and PrintToConsole lines separately at the indicated phase in the open menu.
+  Supply the input yourself. The catalog neither drives the pointer nor writes files.
+
+  - v7 TraitMenu (1084), scrollbar_vert_marker, parent Y 156: `vert_before`,
+    `vert_down0` at Y 179, `vert_drag90` at 269, `vert_after` on release.
+  - v8 TraitMenu LUM_ResetButton: `btn_hover`, `btn_down`, `btn_up`.
+  - v8 SleepWaitMenu (1012), scrollbar_horiz_marker, parent X 535.8:
+    `horiz_before`, `horiz_down0` at requested X 552.8, `horiz_drag140`
+    after moving right 140, `horiz_after` on release. The v7 Wait attempt
+    had no open menu. Only v8 supplies the horizontal evidence.
+
+  ```text
+  PROBE|vert_before|dsy=-1.0 dy=0.0 doy=0.0 y=0.0
+  PROBE|vert_down0|dsy=179.0 dy=23.0 doy=23.0 y=0.0
+  PROBE|vert_drag90|dsy=179.0 dy=113.0 doy=23.0 y=90.0
+  PROBE|vert_after|dsy=-1.0 dy=113.0 doy=23.0 y=90.0
+  PROBE|btn_hover|md=-999.0 mo=1.0 cl=0.0
+  PROBE|btn_down|md=-999.0 mo=1.0 cl=0.0
+  PROBE|btn_up|md=-999.0 mo=1.0 cl=0.0
+  PROBE|horiz_before|dsx=-1.0 dx=0.0 dox=0.0 md=-999.0 x=0.0
+  PROBE|horiz_down0|dsx=552.0 dx=17.0 dox=17.0 md=-999.0 x=0.0
+  PROBE|horiz_drag140|dsx=552.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+  PROBE|horiz_after|dsx=-1.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+  ```
+
+  Release reset only the start. Position stayed parent-relative and the
+  grab offset stayed fixed. Both v8 targets returned -999 for mousedown.
+- [design] Pointer::step publishes drag inputs before menu commands. Lists
+  use the grab point and step height. Wait selects the nearest marker centre
+  and writes hours minus one. Dialogue and MessageBox ignore marker drags.
+  Code sets the bar's `_current_value` and `_SetInCode` (1) for the next
+  value update. An intermediate XML drag calculation can change during that
+  update without replacing either write. Later explicit writes take precedence.
+  On a subsequent source change without a menu write, XML owns the value again.
+- [design] Capture the draggable event target on press. For each declared or locally
+  referenced axis, dragstartx/y holds the screen coordinate and dragoffsetx/y the
+  distance from the tile origin at press. Only dragx/y follows the cursor relative
+  to the parent. XML computes movement, e.g. dragy minus dragoffsety. Use the supplied
+  XML coordinates directly. Release, loss of eligibility or menu closure resets only
+  the starts to -1. Leave mousedown alone. [hypothesis] A drag operand with a trait
+  and no src reads the tile itself. Referenced positions and offsets start at zero.
+- [documented] Wheelmoved, Repeathorizontal: not built (T8 left
   them; `wheelable` is the next step for lists).
 - [design] NVForever: `fnv_ui::input::hit` (the tile under a pointer in interface units,
   960 to the view's height as the tile renderer draws), `Pointer::step` (one frame:
@@ -1893,14 +1951,19 @@ minimap: window at …"). Open: that this is the fault in report R-JF4JSXE5 is a
 tile's visibility and move it off-screen for a rendering path that depends on
 `Depth Resolve`. The third-party XML interaction is unverified in the original game.
 
-[design] While `Depth Resolve` is absent from NVForever's `PLUGINS` registry, startup
-temporarily disables only an enabled UIO entry that matches all three identifiers:
-`stentorious\realtimepipboymap\modernminimap.xml` as the include,
-`menus\prefabs\stentorious\modernminimap\main.xml` as a prefab target, and
-`modernminimap` as the tile. The HUD prefab retains its layout and other injections
-still apply. This temporary compatibility exception is NVForever behavior, separate
-from original-game behavior. No mod DLL or source code was consulted. The loader
-tests use synthetic XML and trait values.
+[observed: Realtime Pip-Boy Map v1.4.2 (<https://www.nexusmods.com/newvegas/mods/92277>),
+Script Runner input `ln_RealtimePipBoyMap.txt` lines 30–37, inspected as text on
+2026-12-27] The startup check treats a missing Modern Minimap dependency separately.
+Its Depth Resolve warning covers installed versions below 131 and excludes the absent
+result (-1). This is a file observation; original-game rendering remains unverified.
+
+[design] Apply enabled UIO injections in normal order and run matching Script
+Runner files on each applicable load. The former workaround disabled one
+prefab override by name and skipped its initialization file. Neither loader
+should infer dependency requirements from filenames, tile names or placement.
+Leave unknown plugin versions absent (see ext-version.md §4). Synthetic tests
+cover an off-screen override, an independent injection, repeated loads and
+the cases without an override or UIO.
 
 [hypothesis] The plugin's camera is orthographic with north up. This has not been observed
 in the original game.
@@ -2031,3 +2094,26 @@ menu layouts.
   genericmenu` warning. Each menu's `<menu name="...">` entry (`path(name)`) and all 40
   `MENU_CLASSES` lookups (`code_path(code)`) are unchanged, and duplicate `<menu name="...">`
   collisions still emit `duplicate menu ...` warnings as before.
+
+### Pagination and pointer trait ownership
+
+- [documented] The GECK wiki [UI index](https://geckwiki.com/index.php/Category:User_Interface)
+  lists `pagecount`, `dragoffsetx` and `dragoffsety`. An XML read alone does not
+  establish a producer. [observed: Python BSA archive reader, FNV,
+  `Fallout - Misc.bsa`, XML structure only, installed TTW profile, archive
+  revision unknown] Book navigation compares against a paginated body text tile's
+  count. Both scrollbar axes subtract an offset from a drag coordinate. The button
+  prefab reads parent `mousedown` into a separate custom `_mousedown`. This is not
+  evidence that the two names are aliases.
+- [design] The viewer already paginates the loaded body. Its script-phase sync
+  lacked that result. Publish the measured number of individual pages on text
+  with `pagenum` copying the root body directly into `string`, regardless of
+  tile names. Use the next input pass after layout. Do not infer a total from a
+  list, an unrelated text block or an unmeasured book. Leave authored counts
+  alone and withdraw only our own writes when the source goes away.
+- [hypothesis] The offsets could be local grab distances, but the difference
+  alone does not establish either origin or release behavior (observer check 90f).
+  A parent read likewise leaves the ownership, encoding and duration of
+  `mousedown` unresolved. Retain ordinary XML evaluation for those names.
+  Probe both axes on a displaced parent and sample parent and target through
+  press, movement outside and release before adding pointer writes.
