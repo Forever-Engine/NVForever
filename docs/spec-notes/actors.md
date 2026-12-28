@@ -127,7 +127,19 @@ actor meshes`]:
   this layout in other rigid hats, but asymmetric meshes can be ambiguous. Owner
   review tracks the threshold; observer check 168 asks for original-game parity.
 - A rigid part on **another bone is in that bone's own axes**: an ordinary child, node
-  transforms kept, no rotation added. Over the worn models of every ARMO in the ten
+  transforms kept, no rotation added. In `pipboy3000\pipboyarm.nif`, the root `NiNode` is
+  `PipBoyArm` (`Prn = Bip01 L ForeTwist`), `PipBoyArm:0` and `PipBoyArm:1` sit directly
+  under it, and named child `NiNode`s (`pipboyscreen`, `RadNeedle`, `TabKnob`,
+  `ScrollKnob`, `StatsGlow`, `ItemsGlow`, `DataGlow`, `PipBoyButton01`..`03`) own their
+  leaf shapes [observed: `fnvtool nif decode` on `Fallout - Meshes.bsa`]. [design:
+  `engine/nvf-assets/src/actor.rs::rigid_part_chain`] Spawning rigid parts preserves the
+  NIF's named root `NiNode` and named intermediate `NiNode`s under the attachment bone
+  instead of flattening all leaf shapes directly onto the bone. Preserving this hierarchy
+  keeps exact bind-pose world transforms while ensuring `GetChildBlocks "Bip01 L ForeTwist" 2`
+  sees the part root (`PipBoyArm`) rather than its first leaf mesh (`PipBoyArm:0`), so
+  scripted resets (`SetNifBlockTranslation/Rotation/Scale`) on the first child move the
+  whole Pip-Boy together instead of detaching the casing from its screen and controls.
+  Over the worn models of every ARMO in the ten
   masters (498 models, placed or not; `fnvtool actor meshes`, `armor_rigid_bones`), 61
   have unskinned shapes: 35 name `Bip01 Head`, 20 have no `Prn`, and 6 name
   `Bip01 L ForeTwist`, all of them Pip-Boys (`pipboy3000\pipboyarm.nif`,
@@ -2462,8 +2474,26 @@ Per prefix (length of equip / unequip in seconds; where the weapon hangs, §9.2)
   skeleton lacks].
 - The unarmed locomotion clips are priority 30 (walk, run) and 10 (`mtidle.kf`), and none
   of them drives `Weapon` [observed: `kf_bind_check`].
-- `pa*` (power armour) variants exist for several prefixes; not used. The `sneak*`
-  (crouched) variants are §9.4's "Crouched with the weapon".
+- **Power armour (`pa*`):** `Fallout - Meshes.bsa` has 37 `pa*` weapon clips, all in
+  `characters\_male\` (none in `_1stperson\`): `pa2ha` 20 (aim, attacks 3, left, right and
+  loop with their up and down forms, jam and reload E, equip, holster, unequip), `pa2hr` 6
+  (aim with up and down, equip, holster, unequip), `pa2hm` 3 (equip, holster, unequip) and
+  `pasneak*` 8 (equip and unequip of the three, holster of `2ha` and `2hr`) [observed: the archive's file list, 2026-12-27]. Mods ship more: Titans of the New
+  West 2.0 has them for every weapon type, in kNVSE's folders [observed: its file list].
+  - An actor whose upper-body armour has the `Power Armor` flag (or got it by
+    `SetIsPowerArmor`) plays a weapon clip's `pa*` form where there is one, else the clip
+    (`fnv_actor::weapon::power_armor_clip`) [hypothesis: the flag picks them, in both
+    views; no official page found says when the original does].
+  - Each name of a choice comes after its own `pa*` form, so the posture and the sights
+    come before the armour (`sneak2haaim.kf` before `pa2haaim.kf`) [hypothesis].
+  - A kNVSE replacement for the `pa*` name plays first, then one for the plain name, then
+    the game's `pa*` clip, then its plain one [design: a mod's clips for a weapon stay in
+    power armour, as before].
+  - The player's rigs: `player_body.rs` `follow_power_armor`; everyone else:
+    `anim_paths.rs` `PowerArmorWearers` (the draw cycle through `Stance::replacements`, the
+    attacks, reloads and aim forms in `attack_anims.rs`).
+  - `pamtidle.kf` and `pamtforward.kf` (§8.1), the unarmed idle and walk, are not used.
+- The `sneak*` (crouched) variants are §9.4's "Crouched with the weapon".
 
 ### 9.2 Where the weapon hangs
 

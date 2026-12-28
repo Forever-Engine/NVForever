@@ -1800,3 +1800,51 @@ alternated runs a side]:
 - RTX 4080 SUPER (VM, Vulkan, default rows, 75 s medians): `main_transparent_pass_3d` moves
   0.08 → 0.07 ms at 1920×1080 and 0.11 → 0.10 ms at 3840×2160 on the Strip, and 0.11 → 0.10 ms in
   Goodsprings; `main_opaque_pass_3d` unchanged.
+
+## 16. Dust close to the camera (#9463, 2026-12-27)
+
+A player's Radeon 610M fell from 25 to 14 frames a second near blowing dust or a moving
+shrub [observed: the report's words; no breakdown of the frame at that moment]. The report
+suspected the processor, from one reading of the frame rate counter (processor 100 %, graphics
+11 %), which is the counter's first and may be of the loading. What the code says:
+
+- **The processor's part does not depend on how near the dust is.** A dust devil
+  (`fxdustwhirlwind01.nif`, particles.md §6.8) is at most 219 squares: 876 vertices of 48
+  bytes and 1,314 indices, some 47 KB written a frame, the same at any distance it is in view at.
+- **The pixels do.** Its 19 wisps are 330 units across. Nineteen made-up puffs of that size and
+  a camera of 50° by 8:5 give, in layers over the whole picture [particles.rs
+  `a_near_dust_devil_covers_the_picture_many_times`]:
+
+  | Distance | 2,000 | 800 | 300 | 150 |
+  |---|---|---|---|---|
+  | Layers | 0.37 | 2.31 | 11.13 | 17.54 |
+
+- **With FSR 3.1 each of them is shaded twice**: once in the picture and once for FSR's masks
+  (`fsr.rs` `particle_layer`), by the same pipelines.
+- **A swaying shrub** changes no mesh, shadow schedule or draw list: tree.wesl moves it from
+  the clock. Its cost near the camera is its leaf cards' overdraw, cut and sorted in §10.
+  While the weather's wind changes, though, `tree.rs` `wind` writes every tree material at
+  each thousandth of the wind's strength, wherever the trees are; not changed here.
+
+[hypothesis] So what the two have in common is the pixels they cover, on a GPU with little
+to spare. Only a run on such a GPU shows it.
+
+**Measured** [observed: smoke `dust-whirlwind-cover`, 2026-12-28]: as the dust devil
+passes the camera, all the particle squares in view cover the picture 5.2 and 5.3 times over in
+the busiest two seconds of two runs, and 4 times or less in the others. `NVF_PLAY_TEST_PROFILE` prints it (`profile
+particle cover:`). Nothing here makes dust cheaper, and no frame times were taken.
+
+**Tried and taken out: cutting each square to the part of its texture that shows anything**, as
+leaf cards are (§10). The clear pixels draw nothing (§15) but are still run up to their drop.
+It gave the dust devil nothing: the squares covered the same number of screens cut and uncut, to
+the third decimal, in every reading. The wisps' texture (`FXWisps02.dds`) is visible over 95 % of
+its width and 94 % of its height [observed: the texture's alpha], and the border that filtering
+needs, a sixteenth of the square on each side, takes the rest. About a third of its texels are
+clear, but in the corners and between the wisps: an eight-cornered shape round it with the same
+border would leave out about a tenth of the square [computed, not built]. In the particle
+scenes the textures that did leave something out were mostly those of sparks, debris, blood and
+faint dust specks, not of the large puffs that fill the picture.
+
+**Left** [design proposals]: the overlapping layers themselves are the cost. Fewer or smaller
+puffs near the camera change the look, so they need the maintainer's yes, as an option that is
+off by default; half-resolution drawing is #8537.

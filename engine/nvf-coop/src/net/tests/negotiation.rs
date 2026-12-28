@@ -9,6 +9,76 @@ fn voice(events: &[Event]) -> bool {
 }
 
 #[test]
+fn radio_actions_follow_each_links_agreement() {
+    use crate::action::{Action, ANYONE, AUDIO};
+    let radio = |from, blob| Action { game: AUDIO, from, table: 0, blob }.encode().unwrap();
+    let stations = radio(0, vec![4, 1, 0, 42, 0, 0, 0]);
+    let pipboy = radio(ANYONE, vec![3, 42, 0, 0, 0]);
+    let delivered = |events: &[Event], bytes: &[u8]| events.iter().any(|e| matches!(e, Event::Reliable { item, .. } if item.as_slice() == bytes));
+    for (host_has, guest_has, mismatch) in [(true, true, false), (false, true, false), (true, false, false), (true, true, true)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut g = guest(&hub, 2);
+        if !host_has {
+            host.offer.without_radio_sync();
+        }
+        if !guest_has {
+            g.offer.without_radio_sync();
+        }
+        if mismatch {
+            g.offer.bump_revision(features::RADIO_SYNC);
+        }
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        run(&mut [&mut host, &mut g], &mut clock, step, |seen| welcomed(&seen[1]));
+        let agreed = host_has && guest_has && !mismatch;
+        assert_eq!(host.supports(addr(2), features::RADIO_SYNC), agreed);
+        assert_eq!(g.supports(addr(1), features::RADIO_SYNC), agreed);
+        assert!(host.send_reliable(None, stations.clone()));
+        assert_eq!(host.peers[0].rel.pending(), usize::from(agreed));
+        assert!(host.send_reliable(None, vec![1]));
+        let seen = run(&mut [&mut host, &mut g], &mut clock, step, |s| delivered(&s[1], &[1]));
+        assert_eq!(delivered(&seen[1], &stations), agreed);
+        assert_eq!(g.radio_sync(), agreed);
+        assert!(g.send_reliable(None, pipboy.clone()));
+        assert_eq!(g.rel.pending(), usize::from(agreed));
+        assert!(g.send_reliable(None, vec![2]));
+        let seen = run(&mut [&mut host, &mut g], &mut clock, step, |s| delivered(&s[0], &[2]));
+        assert_eq!(delivered(&seen[0], &pipboy), agreed);
+        if !agreed {
+            // Bypass both send gates. Ignore unsolicited items but acknowledge
+            // their sequence numbers so the following ordinary items arrive.
+            assert!(host.peers[0].rel.push(stations.clone()));
+            assert!(g.rel.push(pipboy.clone()));
+            assert!(host.send_reliable(None, vec![3]));
+            assert!(g.send_reliable(None, vec![4]));
+            let seen = run(&mut [&mut host, &mut g], &mut clock, step, |s| delivered(&s[0], &[4]) && delivered(&s[1], &[3]));
+            assert!(!delivered(&seen[1], &stations));
+            assert!(!delivered(&seen[0], &pipboy));
+        }
+    }
+}
+
+#[test]
+fn targeted_radio_relay_skips_only_the_unsupported_link() {
+    use crate::action::{Action, AUDIO};
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut a = guest(&hub, 2);
+    let mut b = guest(&hub, 3);
+    b.offer.without_radio_sync();
+    let mut clock = Instant::now();
+    run(&mut [&mut host, &mut a, &mut b], &mut clock, Duration::from_millis(10), |s| welcomed(&s[1]) && welcomed(&s[2]));
+    let relay = Action { game: AUDIO, from: 3, table: 0, blob: vec![3, 42, 0, 0, 0] }.encode().unwrap();
+    for id in [a.id().unwrap(), b.id().unwrap()] {
+        assert!(host.send_reliable(Some(id), relay.clone()));
+    }
+    for p in &host.peers {
+        assert_eq!(p.rel.pending(), usize::from(Some(p.id) == a.id()));
+    }
+}
+
+#[test]
 fn mixed_builds_share_state_and_only_send_negotiated_voice() {
     for (host_voice, guest_voice) in [(true, true), (false, true), (true, false)] {
         let hub = Hub::new();
@@ -240,6 +310,50 @@ fn mixed_lobby_supports_peer_distinguishes_patched_and_unpatched_guests() {
     assert!(!host.supports_peer(2, CHAT_FEATURE));
     assert!(patched.supports_peer(0, CHAT_FEATURE));
     assert!(!unpatched.supports_peer(0, CHAT_FEATURE));
+}
+
+/// Who damages the host's cars must be the same for the whole lobby (#5574): a build
+/// without the destruction stages, or with another revision, is refused on either side.
+#[test]
+fn a_lobby_without_the_destruction_stages_admits_no_mixed_pair() {
+    for (missing_on_host, other_revision) in [(false, false), (true, false), (false, true)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        if other_revision {
+            guest.offer.bump_revision(5574);
+        } else {
+            let older = if missing_on_host { &mut host.offer } else { &mut guest.offer };
+            older.without_feature(5574);
+        }
+        let now = Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.tick(now);
+        assert_eq!(guest.take_events(), [Event::Incompatible(Mismatch::Required(5574))]);
+        assert_eq!(guest.id(), None);
+        assert!(host.peers.is_empty());
+    }
+}
+
+/// The ash and goo pile records (#6000) travel in the core's change and effect items, which
+/// a game that does not know them drops whole: a lobby does not admit a mixed pair.
+#[test]
+fn a_lobby_does_not_admit_a_mixed_pair_for_ash_piles() {
+    for old_host in [false, true] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        let older = if old_host { &mut host.offer } else { &mut guest.offer };
+        older.without_feature(6000);
+        let now = Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.tick(now);
+        assert_eq!(guest.take_events(), [Event::Incompatible(Mismatch::Required(6000))]);
+        assert_eq!(guest.id(), None);
+        assert!(host.peers.is_empty());
+    }
 }
 
 #[test]
@@ -752,6 +866,38 @@ fn unknown_extensions_are_skipped_but_bad_lengths_count() {
     packet[10..12].copy_from_slice(&1025u16.to_le_bytes());
     host.handle(&packet, addr(2), now);
     assert_eq!(host.bad_messages(1), bad + 3);
+}
+
+/// The end of a staked match rides in the table view's stake (revision 2; nvf-play
+/// `coop_tables::StakeView`): a build that reads another layout, or settles by itself, may
+/// not sit at the same table.
+#[test]
+fn the_table_games_are_required_at_one_revision_on_both_sides() {
+    const TABLE_GAMES: u32 = 7767;
+    for (host_has, guest_has, same_revision) in [(true, true, true), (true, false, true), (false, true, true), (true, true, false)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        if !host_has {
+            host.offer.without_feature(TABLE_GAMES);
+        }
+        if !guest_has {
+            guest.offer.without_feature(TABLE_GAMES);
+        }
+        if !same_revision {
+            guest.offer.bump_revision(TABLE_GAMES);
+        }
+        let now = Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.tick(now);
+        if host_has && guest_has && same_revision {
+            assert_eq!(host.peers.len(), 1);
+        } else {
+            assert_eq!(guest.take_events(), [Event::Incompatible(Mismatch::Required(TABLE_GAMES))]);
+            assert!(host.peers.is_empty());
+        }
+    }
 }
 
 #[test]

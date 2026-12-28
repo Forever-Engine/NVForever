@@ -1018,6 +1018,25 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   targets retain 24; widened low creatures can be hit with a short weapon at the
   blocking stop, looking level or down. Candidate lookup expands by the same margin;
   the arc, height limits and first-hit obstruction rays remain unchanged.
+  [observed: 2026-12-26, #10187, original Steam Fallout: New Vegas 1.4.0.525 + xNVSE
+  6.4.9 + JIP LN 57.30, `FalloutNV.esm` only, `GSGasStation`, isolated disposable
+  session, global AI off, god mode on, combat stopped, two restrained actors, committed
+  probe `tools/capture/probes/melee_ordinary_target/` (`gr_melee.txt`, `meleeHit.gek`,
+  `meleeKey.gek`, `meleeTick.gek`, `extra.gek`, `strike.gek`) and printed output
+  `tools/capture/probes/melee_ordinary_target/summary.txt`] 18 standing ordinary lead-pipe swings (12 centered
+  across `±25`/`±32`/`±48` and reversed `±32`, plus 6 aimed `±18°` directly at either
+  actor) each produced one player `OnHit` event and damaged one actor. [observed: p126a_ordinary_swing_two_targets_10187,
+  original base game, maintainer's measurements in #10190] Ordinary super sledge
+  and machete swings also hit one of the two living actors per swing.
+  [design, #10187:
+  `projectile::primary_swing_target`, `nvf_play::combat::is_ordinary_melee_weapon_swing`]
+  Ordinary (non-power, non-automatic, non-VATS, non-unarmed-special) player melee weapon
+  swings narrow `swing_reaching`'s eligible hits to one primary target — living actors
+  before dead bodies, then the actor met by the straight-ahead crosshair ray, then most
+  aligned horizontally across the ground with the look direction, then nearest hit
+  distance, then deterministic `ActorId` tie-break — before impacts, weapon wear,
+  `OnHit`, and damage. Power attacks, automatic melee weapons, unarmed attacks/special
+  moves, and VATS keep their existing paths.
   Measured 2026-11-01 (campaign o14_reach, `nvfairport` runway, god-mode player standing
   still, NCR troopers of the leveled list given one weapon each, every game loop) [observed]:
   the centre-to-centre distance at which a swing starts (GetAnimAction entering 2 or 3;
@@ -1329,6 +1348,11 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   - is the hit of whoever set it off, with that weapon: the shooter of the projectile
     that exploded, the actor who detonated a placed charge, the attacker whose hit
     reached a destruction stage. A stage reached by burning down has no attacker
+    [design]. In a co-op game it has: burning down is the doing of the hit that took the
+    object to the stage it burns in, and what a hit's scripts do to an object (a gas
+    cloud's OnHitWith) is that hit's, so that the friendly fire setting covers these
+    blasts and their kills have an owner [design, co-op only, #5574]. There too, one a
+    script set burning, or that burned already when the save was made, has no attacker
     [design]. Until 2026-10-19 every blast was the player's, with the player's weapon:
     an NPC's Incinerator or grenade on another NPC gave the player XP and a hit marker,
     ran OnHit with the player as the attacker, and was left out of the `npc hits
@@ -1494,6 +1518,11 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
     its speed at each bounce [hypothesis: Bouncy Mult multiplies]. It used to keep the
     Bouncy Mult itself, 1.0 for the frag grenade and the frag mine, so they bounced at
     full speed until the fuse ran out (§11 "Checked") or, a mine, for ever.
+- **Placed mines float in the original** [observed: p137_do_placed_mines_settle_8593]: the
+  three frag mines on the bridge north of Primm (0x00172DB5, 0x00172DDA, 0x00172DDC) read
+  6.05 units above their placed height from the first moment they are loaded. They stay there
+  for the 20 s watched, with a gap under them that shows in the pictures. Nothing puts them
+  down. Where the 6.05 comes from, and whether other mines get it too, is not known.
 - **Drawn**: render streaming draws PGRE references (PROJ bases) with their projectile's
   model. The drawing code marks the light meshes (`MineLight`).
 - **Checked** [observed 2026-10-19, smoke `mines-placed` and `mines-thrown`]:

@@ -1618,7 +1618,7 @@ fn spawn_prompt(root: &mut ChildSpawnerCommands, (amount, most): (i32, i32), wor
 pub(crate) fn view_with_effects(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &Open, forms: Option<&mut EffectForms>) -> View {
     let mut v = view(rt, sim, open);
     let output = v.rows.get(v.selected).and_then(|r| rt.game.data.recipe(r.recipe)).and_then(|r| r.outputs.first().copied()).map(|o| o.0);
-    v.effects = output.zip(forms).and_then(|(o, f)| effects_of(sim, f, o));
+    v.effects = output.zip(forms).and_then(|(o, f)| effects_of(sim, &rt.game, f, o));
     v
 }
 
@@ -1738,11 +1738,11 @@ fn draw(
 
 /// An item's effects as the Pip-Boy's ITEMS page writes them: an aid item's own, an
 /// apparel's or a weapon's enchantment's.
-fn effects_of(sim: &SimState, forms: &mut crate::pipboy::stats::read::Forms, item: FormId) -> Option<String> {
+fn effects_of(sim: &SimState, game: &fnv_game::Game<'_>, forms: &mut crate::pipboy::stats::read::Forms, item: FormId) -> Option<String> {
     use crate::pipboy::stats::model::{changes_text, Change};
     let aid = sim.forms.item(item).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Aid);
-    let ench = if aid { Some(item.0) } else { forms.item_ench(item.0) }?;
-    let e = forms.ench(ench);
+    let ench = if aid { Some(item.0) } else { forms.live_item_ench(Some(game), item.0) }?;
+    let e = forms.live_ench(Some(game), ench);
     if e.changes.is_empty() {
         return None;
     }
@@ -1845,8 +1845,8 @@ mod tests {
             f
         };
         for f in [face(24.0, 26.0, 1.0), face(22.0, 22.0, 1.0), face(22.0, 22.0, 1.5)] {
-            let height = recipe_row_height(&f, ".308 Round");
-            let base = row_text_top(&f, ".308 Round", height) + f.font.size * 0.8 * f.scale;
+            let height = recipe_row_height(&f, ".291 Round");
+            let base = row_text_top(&f, ".291 Round", height) + f.font.size * 0.8 * f.scale;
             // The capitals' middle on the box's, inside its border.
             assert!((base - 11.0 * f.scale - (height / 2.0 - LINE)).abs() < 1e-4, "{base} in {height}");
         }
@@ -2048,7 +2048,7 @@ mod tests {
     #[test]
     fn a_label_says_how_many_are_made_once() {
         let r = |name: &str, n: i32| RecipeDef { name: name.into(), outputs: vec![(FormId(1), n)], ..Default::default() };
-        assert_eq!(label(&r("Antivenom", 2)), "Antivenom (2)");
+        assert_eq!(label(&r("Sting-Eze", 2)), "Sting-Eze (2)");
         assert_eq!(label(&r("Conversion, Fission Battery to SEC (25)", 25)), "Conversion, Fission Battery to SEC (25)");
         assert_eq!(label(&r("Battle Brew", 1)), "Battle Brew");
         assert_eq!(label(&r("Negated Output", -5)), "Negated Output");

@@ -435,6 +435,9 @@ impl Game<'_> {
         if let Some(l) = self.extra.get(&r).and_then(|e| e.level) {
             return l as f64;
         }
+        if let Some(stats) = self.duplicated_npc_stats(r) {
+            return stats.level;
+        }
         let Some((id, d)) = self.stats_source(r) else { return 1.0 };
         if self.acbs_flag(id, d, crate::actor_values::acbs::PC_LEVEL_MULT, |d| d.pc_level_mult) {
             // The fraction is cut off, then the calculated bounds apply [observed: capture
@@ -482,7 +485,8 @@ impl Game<'_> {
         }
         let autocalc = self.acbs_flag(id, d, acbs::AUTOCALC, |d| d.autocalc);
         // The ordinary base AV can include SetAV. Read the resolved Stats data instead.
-        let end = d.attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
+        let attributes = self.duplicated_npc_stats(r).map(|stats| stats.attributes).or(d.attributes);
+        let end = attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
         let by_level = if autocalc { (level - 1.0).max(0.0) * setting(self, "fAVDNPCHealthLevelMult", 5.0) } else { 0.0 };
         (d.base_health as f64 + (end - 1.0).max(0.0) * setting(self, "fAVDNPCHealthEnduranceMult", 5.0) + by_level).max(1.0)
     }
@@ -1404,13 +1408,22 @@ impl Game<'_> {
     /// ShowOffNVSE Plugin 184, 2026-11-23, GSDocMitchellHouse (0x00103DF9), 10 official
     /// base masters, probe `w1_3656_objectives_unholster_imod` (`Player.SetWeaponOut 0` /
     /// `Player.SetWeaponOut 1` with `Weap10mmPistol` `0x0000434F` and unarmed) in #3679].
+    ///
+    /// After a script's change ([`Game::script_weapon_out`]) the old state counts for
+    /// nothing until the body has followed.
     pub fn set_weapon_out(&mut self, actor: FormId, out: bool) {
         self.senses.weapon_told.insert(actor, self.time);
+        if self.weapon_expected(actor).is_some_and(|x| x != out) {
+            return;
+        }
+        self.hud.weapon_expect.remove(&actor);
         let was = self.extra.get(&actor).is_some_and(|e| e.weapon_out);
         if was != out {
             let already_fired = self.showoff.unholster_pending.remove(&actor).is_some();
             if out && !already_fired {
                 (crate::ext_calls::EXTENDER.showoff_on_weapon_unholster)(self, actor);
+            } else if !out {
+                (crate::ext_calls::EXTENDER.showoff_on_weapon_holster)(self, actor);
             }
             self.extra.entry(actor).or_default().weapon_out = out;
         } else if !out {
@@ -1430,6 +1443,23 @@ impl Game<'_> {
                 self.showoff.unholster_pending.remove(&actor);
             }
         }
+    }
+
+    /// A script's draw or holster takes effect: IsWeaponOut changes now, ahead of the body.
+    pub fn script_weapon_out(&mut self, actor: FormId, out: bool) {
+        let was = std::mem::replace(&mut self.extra.entry(actor).or_default().weapon_out, out);
+        if was != out {
+            self.hud.weapon_expect.insert(actor, (out, self.time));
+        }
+    }
+
+    /// What a script made of IsWeaponOut while the actor's body has yet to follow; `None`
+    /// once it has, or [`WEAPON_EXPECT_SECONDS`] later (it cannot: a load, no weapon left).
+    ///
+    /// [`WEAPON_EXPECT_SECONDS`]: crate::ext_state::nvse_hud::WEAPON_EXPECT_SECONDS
+    pub fn weapon_expected(&self, actor: FormId) -> Option<bool> {
+        let &(out, since) = self.hud.weapon_expect.get(&actor)?;
+        ((self.time - since).abs() < crate::ext_state::nvse_hud::WEAPON_EXPECT_SECONDS).then_some(out)
     }
 
     /// Whether a living actor has its weapon out now, as IsWeaponOut reads it
@@ -1713,8 +1743,12 @@ impl Game<'_> {
     /// - each stage reached runs OnDestructionStageChange [hypothesis: once per change]
     ///   and its explosion is returned for the engine to set off.
     ///
-    /// `None` when the reference has no destruction data or nothing changed hands.
+    /// `None` when the reference has no destruction data or nothing changed hands, and for a
+    /// co-op guest whose host decides it ([`Game::coop_host_destruction`]).
     pub fn damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
+        if self.coop_host_destruction {
+            return None;
+        }
         self.damage_object_inner(r, amount, ObjectDamage::Hit)
     }
 
@@ -1724,7 +1758,11 @@ impl Game<'_> {
     /// 211 s, and the vertibird 0x000AC3AE did the same]. The wiki's "not already
     /// destroyed" [documented: GECK wiki DamageObject] is not what the game does. An object
     /// a script's SetDestroyed marked is taken the same way [hypothesis: not tried].
+    /// `None` for a co-op guest whose host decides it, as there.
     pub fn script_damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
+        if self.coop_host_destruction {
+            return None;
+        }
         self.damage_object_inner(r, amount, ObjectDamage::Script)
     }
 
@@ -1834,8 +1872,12 @@ impl Game<'_> {
     }
 
     /// Advance burning objects (a stage's self-damage per second) by `dt` seconds; the
-    /// changes that reached new stages, with their references.
+    /// changes that reached new stages, with their references. None for a co-op guest whose
+    /// host burns them down ([`Game::coop_host_destruction`]).
     pub fn destruction_tick(&mut self, dt: f64) -> Vec<(FormId, DestructionChange)> {
+        if self.coop_host_destruction {
+            return Vec::new();
+        }
         self.extra.refresh_index();
         if self.extra.index.burning.is_empty() {
             return Vec::new();

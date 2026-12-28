@@ -152,7 +152,8 @@ the actor jumps or drops over them (actor-jumps.md §3).
   193 areas); Zion 95.7%, Big MT 97.5%.
 - **Door locks**: a door reference with XLOC lock data [documented: xEdit REFR XLOC] starts
   locked [hypothesis, as `fnv_sim::world` assumes]. Paths go through a locked door only
-  for an actor holding its key (or allowed to open locks). Example: the Freeside gate to
+  for an actor holding its key (or allowed to open locks), except one that opens in place
+  where no player is: it closes nobody's way (packages.md §8.1, #10201). Example: the Freeside gate to
   the Strip (0x00116425) has lock level 255 and key 0x00119875 [observed].
   Whether the original lets an actor through a lock it has no key for is open: Fallout 3's
   `CG04AmataCower` (TTW) sends Amata behind the Overseer's office door, Very Easy, whose
@@ -191,7 +192,8 @@ the actor jumps or drops over them (actor-jumps.md §3).
   `fnvtool nav graph`, `stats.in_place_doors`]. Others stand where no navmesh runs (a
   closet door at the navmesh's edge, e.g. 0x0010618E in GSProspectorSaloonInterior)
   [observed: `nav near`]. A closed locked one closes passing triangles to actors without
-  its key [design, #2716; endpoint and open-state exceptions below]. Their
+  its key [design, #2716; endpoint and open-state exceptions below], but only where a
+  player is [observed: packages.md §8.1]. Their
   models and animation: docs/spec-notes/doors.md.
 - **The triangles a door closes are those its line meets** [design, #6065]: the line runs
   the bounds' whole width through the model's origin on their thin axis (kept within the
@@ -520,11 +522,23 @@ past it by Travel packages; one vertibird, one place and heading, one or two wal
   its middle, 110 to 150 inside a box round its whole collision (408): that box is not what
   cuts either. The hull's 218 and room for the walker beside it fit [hypothesis: whole
   triangles touched by something narrower would fit too].
-- **Known difference.** A place on the cut ground is walked towards, not set aside: the NPC goes round, in
+- A place on the cut ground is walked towards, not set aside: the NPC goes round, in
   underneath from behind, stands 132 units short of the marker for about 2 s, goes out and
-  comes in again; its Travel package had not ended after 16 s. Here a package whose place
-  cannot be reached is set aside.
+  comes in again; its Travel package had not ended after 16 s.
 - One placed by PlaceAtMe cuts without having been disabled first.
+
+**A place an obstacle closes in is walked towards** (issue #9535) [observed: above; design:
+where it stops, `NavGraph::open_ground_round`, `Ai::plan`]. When there is no way to a Travel
+package's own place, the actor goes to the open ground nearest it that it can reach; when
+the place is on the cut ground itself, its path ends at the nearest open ground as before,
+but that is no longer an arrival. The ground of the first case is looked for from the place
+outwards over the navmesh's own joins, the cut triangles included, to 512 units: ground
+behind a wall, or on another floor, is not taken. Inside the package's radius it has arrived
+as usual. Outside, it stands there with its package not done (`AiEvent::StopsShort`). When
+an obstacle goes and the place itself can be reached, it goes on there, whether it stands or
+is still on its way. The other package types keep the rules they had, not having been
+observed (a UseWeapon fires only once it has arrived). **Known difference:** the original's
+NPC goes out and comes in again; here it stands.
 
 **Whole it cuts, disabled it does not, enabled again it cuts the same** (issue #9535)
 [observed: the original, base game, 2026-12-26, capture p85b_obstacle_wreck_9535; the same
