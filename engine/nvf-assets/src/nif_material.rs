@@ -1008,7 +1008,8 @@ pub struct NifSurface {
     /// negative for down (module notes, "Fire refraction"); 0: it does not move.
     pub fire_period: f32,
     /// Unlit emissive rules: x 1 skips the image-space scale; y holds each light channel
-    /// to that value on the soft path (0: no hold); z 1: the vertex colours are display
+    /// to that value on the soft path (0: no hold), below 0 a blended particle system whose
+    /// whole alpha counts twice (`crate::particles`, #10052); z 1: the vertex colours are display
     /// values, made linear per fragment (`nif_spawn::unlit_vertex_colors`), z 2 the same of an
     /// additive shape, by the power [`add_display`] takes back (#9699), z below 0 a
     /// blended particle system, its colours linear already, with how
@@ -3773,6 +3774,9 @@ mod tests {
         let shader = include_str!("nif_material.wesl");
         assert!(shader.contains("let whole = pow(shown * kept + own * (1.0 - kept), vec3(2.2));"));
         assert!(shader.contains("out.color = stacked_blend(out.color.rgb, out.color.a, stack_behind, -surface.emissive_rule.z);"));
+        // The whole alpha, texture and vertex, counts twice where the mark says so, before
+        // the soft fade and in the main pass only.
+        assert!(shader.replace("\r\n", "\n").contains("@if(!PREPASS_PIPELINE) if surface.emissive_rule.y < 0.0 {\n        pbr_input.material.base_color.a *= pbr_input.material.base_color.a;\n    }\n    pbr_input.material.base_color.a *= falloff;"));
         // The single sheet's factor stays off a system's squares in both lighting orders.
         assert_eq!(shader.matches("!= 0u && surface.emissive_rule.z >= 0.0 {").count(), 2);
     }

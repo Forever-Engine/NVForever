@@ -1995,10 +1995,10 @@ Fallout Behavior, Weapon Drawn, Continue During Combat).
 
 119. **What do GetPluginVersion and IsDLLLoaded answer for the plugins NVForever builds
     but never read a version of?** (P2; ext-version.md §5, §6.) NVForever now reports SUP,
-    JIP PP LN, AnhNVSE, NX, UIO, CacheUI and hNVSE as installed, the first five at a
+    JIP PP LN, AnhNVSE, NX, CacheUI and hNVSE as installed, the first four at a
     placeholder version (9999) because no page names one and none was read [design]. With
     each plugin installed, one runtime query per name: `GetPluginVersion "SUP NVSE Plugin"`,
-    `"JIP PP LN"`, `"AnhNVSE"`, `"Extensions for NVSE"`, `"UI Organizer Plugin"`, `"CUI"`,
+    `"JIP PP LN"`, `"AnhNVSE"`, `"Extensions for NVSE"`, `"CUI"`,
     `"hNVSE"`; and for the plugins whose registered name no page gives (ITR, One111,
     ppNVSE, vheyes-nvse), the name each prints in `nvse.log` and its version. In the same
     run `IsDLLLoaded` with each plugin's file name without `.dll`, for
