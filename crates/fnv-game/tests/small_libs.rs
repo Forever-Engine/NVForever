@@ -459,6 +459,34 @@ fn clocks_add_up_frames_of_changing_length() {
 }
 
 #[test]
+fn update3d_uses_the_calling_reference_and_coalesces_the_shared_queue() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "PlayerREF.Update3D");
+    assert!(g.take_rebuild_3d().is_empty());
+    q(&mut g, "TestBoxRef.Update3D\nTestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    q(&mut g, "TestBoxRef2.QueueRef3D\nTestBoxRef2.Update3D\nTestBoxRef.DeferRefUpdate3D 1");
+    g.tick();
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF2), FormId(BOX_REF)]);
+    g.tick();
+    assert!(g.take_rebuild_3d().is_empty());
+}
+
+#[test]
+fn update3d_preserves_model_overrides_and_skips_disabled_references() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "Test\Other.nif""#);
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(Some(r"Test\Other.nif")));
+    assert_eq!(g.ref_model(FormId(BOX_REF2)), None);
+    q(&mut g, "TestBoxRef.Disable\nTestBoxRef.Update3D");
+    assert!(g.take_rebuild_3d().is_empty());
+}
+
+#[test]
 fn vheyes_moon_stamps_and_queued_command() {
     files();
     let f = fixture();
@@ -635,6 +663,27 @@ fn cached_ini_file_quotes_are_removed_without_changing_default_or_cached_values(
     q(&mut g, "SetINIString \"Template:Warm\" \"%qReloaded%q\" \"OwnedWarmQuotes.ini\"");
     q(&mut g, "ReloadIniCache \"OwnedWarmQuotes.ini\"");
     assert_eq!(q(&mut g, "SetFunctionValue (GetINIString_Cached \"Template:Warm\" \"OwnedWarmQuotes.ini\")"), XVal::Str("Reloaded".into()));
+}
+
+#[test]
+fn cached_ini_float_creation_keeps_the_first_value() {
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:New" "OwnedLocal.ini" 2.5 "example")"#), n(2.5));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFltOrCreateC "Main:New" "OwnedLocal.ini" 8)"#), n(2.5));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:Value" "OwnedLocal.ini" 8)"#), n(41.0));
+}
+
+#[test]
+fn clear_file_cache_reports_whether_a_matching_entry_was_evicted() {
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloat_Cached "Main:Value" "OwnedLocal.ini" -1)"#), n(41.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "Other.ini" 0)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedLocal.ini" 0)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 0)"#), n(0.0));
 }
 
 #[test]

@@ -75,7 +75,7 @@ The upper-case hex and the dropped leading zeros come from the observed keys.
 | GetProjectileMuzzleFlash | JIP | projectile | string | the muzzle-flash model path [documented] | 9mmBulletProjectile = `effects\MuzzleFlashes\handgunmuzzleflash01.nif` (case kept) [observed: muzzleflash] |
 | GetFontFile | JIP | font type 1–8, 10–89 | string_var | the font's .fnt path [documented: GetFontFile] | 2 = `Textures\Fonts\Monofonto_Large.fnt`; 9 (outside the range) = "" [observed: fontfile.*] |
 | GetStringSetting | LU | game setting name | string | a string game setting [documented: GetStringSetting] | sTraitMenuTitleText = its value, with `%d` left in [observed: stringsetting] |
-| GetMapMarkerName | LU | — (map marker reference) | string | the marker's name [documented] | not probed |
+| GetMapMarkerName | LU | — (map marker reference) | string | the marker's name [documented] | authored name, session rename and empty text for an unnamed non-marker [observed: w6d10_37 below] |
 | GetUIString | JIP | "Menu/element/…/trait" | string_var | a UI trait's string (J8, UI) [documented] | not probed |
 
 A missing entry, part or objective gives an empty string, not an error [observed]. Text
