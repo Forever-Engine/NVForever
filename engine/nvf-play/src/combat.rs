@@ -4925,6 +4925,7 @@ fn queue_player_anim_refresh_if_overridden(rt: &mut crate::script::Runtime) {
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn fire(
     time: Res<Time>,
     mut c: ResMut<Combat>,
