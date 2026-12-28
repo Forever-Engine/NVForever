@@ -77,8 +77,8 @@ fn walk(w: &mut PhysWorld, p: CharacterParams, start: [f32; 3], velocity: [f32; 
     (c, longest)
 }
 
-/// A flight along x from 100: a first riser of 25, then five of `rise` and one of `last`, treads `depth` deep
-/// that climb `tilt` and whose risers lean by `lean`; a wall beside it at y = -65. Returns
+/// A flight along x from 100: a first riser of 25, then five of `rise` and one of `last`, treads
+/// `depth` deep that climb `tilt` and whose risers lean by `lean`; a wall beside it at y = -65. Returns
 /// where the landing starts.
 fn flight_beside_a_wall(w: &mut PhysWorld, rise: f32, last: f32, depth: f32, tilt: f32, lean: f32) -> f32 {
     let (mut x, mut z) = (100.0, 0.0);
@@ -148,6 +148,75 @@ fn a_taller_last_riser_is_climbed_by_steps_of_every_length() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The Rivet City lab stairs as measured on pull request #10410, x from the foot: seven
+/// treads that climb about 2.7 each behind risers of 24 to 29.4, the last one `last` deep.
+/// Then a slot `slot` wide down to the floor, and a top `beyond` deep at the last tread's
+/// level. Returns where that top starts.
+fn lab_stairs(w: &mut PhysWorld, last: f32, slot: f32, beyond: f32) -> f32 {
+    let end = 300.0 + last;
+    let treads = [(171.1f32, 29.4f32, 32.0f32), (193.7, 61.3, 64.1), (214.2, 93.4, 96.0), (235.8, 125.3, 128.0), (256.9, 157.3, 160.0), (278.7, 189.3, 192.0), (300.0, 221.4, 224.1)];
+    let mut profile = vec![[150.0, 0.0], [171.1, 5.0]];
+    for (i, &(from, front, back)) in treads.iter().enumerate() {
+        profile.push([from, front]);
+        profile.push([treads.get(i + 1).map_or(end, |t| t.0), back]);
+    }
+    let over = end + slot;
+    profile.extend([[end, 0.0], [over, 0.0], [over, 224.0], [over + beyond, 224.0], [over + beyond, 0.0]]);
+    let steps: Vec<_> = profile.windows(2).map(|s| [[s[0][0], 300.0, s[0][1]], [s[0][0], -300.0, s[0][1]], [s[1][0], -300.0, s[1][1]], [s[1][0], 300.0, s[1][1]]]).collect();
+    quads(w, 10, &steps);
+    over
+}
+
+/// Paces of 0.3 to 5 units a step.
+const PACES: [(f32, f32); 10] = [(30.0, 60.0), (60.0, 60.0), (60.0, 100.0), (60.0, 144.0), (77.0, 100.0), (77.0, 144.0), (77.0, 240.0), (100.0, 120.0), (154.0, 144.0), (308.0, 60.0)];
+
+#[test]
+fn a_last_tread_with_a_narrow_slot_behind_it_is_climbed_by_steps_of_every_length() {
+    for (who, p) in walkers() {
+        for (last, slot) in [(18.5f32, 7.0f32), (18.5, 4.0), (16.5, 9.0), (21.0, 7.0), (18.5, 0.0)] {
+            for turn in [0.0f32, 4.0] {
+                for start in [0.0f32, 1.3] {
+                    for (speed, hz) in PACES {
+                        let mut w = floor(hz);
+                        let landing = lab_stairs(&mut w, last, slot, 600.0);
+                        let (s, c) = turn.to_radians().sin_cos();
+                        let (c, held) = walk(&mut w, p, [start, 0.0, 1.0], [speed * c, -speed * s], hz, (landing + 60.0) / speed * 1.2 + 1.0, |f| f[0], landing + 30.0);
+                        let case = format!("{who}: last tread {last}, slot {slot}, slant {turn}, from {start}, speed {speed} at {hz} Hz");
+                        assert!(c.feet[0] > landing + 20.0, "{case}: stopped at {:?}, the landing is at {landing}", c.feet);
+                        assert!(held <= NO_HOLD, "{case}: held for {held} s");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_narrow_top_with_no_floor_beyond_its_slot_is_no_tread() {
+    // Short steps, which no step rule but this one takes up a riser of 29 (above).
+    for (who, p) in walkers() {
+        // Nothing behind the last tread, a thin wall beyond the slot, a slot too wide.
+        for (slot, beyond) in [(7.0f32, 0.0f32), (7.0, 8.0), (16.0, 600.0)] {
+            for (speed, hz) in [(30.0f32, 60.0f32), (60.0, 144.0), (77.0, 240.0)] {
+                let mut w = floor(hz);
+                let top = lab_stairs(&mut w, 18.5, slot, beyond);
+                let (c, _) = walk(&mut w, p, [0.0, 0.0, 1.0], [speed, 0.0], hz, (top + 60.0) / speed + 1.0, |f| f[0], top + 30.0);
+                assert!(c.feet[0] < 300.0, "{who}: slot {slot}, top {beyond} beyond it, speed {speed} at {hz} Hz: climbed, {:?}", c.feet);
+            }
+        }
+        // Two walls of 30 with the slot between them, from level ground, at a walk. (At a run
+        // the cone's perch on the first edge takes it up, with or without this rule: §6.9.6.)
+        for (speed, hz) in PACES.into_iter().filter(|p| p.0 <= 154.0) {
+            let mut w = floor(hz);
+            for x in [104.0f32, 119.0] {
+                assert!(w.add_static_box(20 + x as u32, [x, 0.0, 15.0], [4.0, 300.0, 15.0]));
+            }
+            let (c, _) = walk(&mut w, p, [40.0, 0.0, 1.0], [speed, 0.0], hz, 160.0 / speed + 1.0, |f| f[0], 150.0);
+            assert!(c.feet[0] < 100.0, "{who}: two walls, speed {speed} at {hz} Hz: climbed, {:?}", c.feet);
         }
     }
 }

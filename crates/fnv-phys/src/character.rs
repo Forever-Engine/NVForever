@@ -2577,12 +2577,34 @@ fn step_up_move(
         // and `step_width` together, it reaches `step_width` from its own edge, level or
         // tilted a little, before the next riser.
         let reaches = |dir: Vector, reach: f32| {
+            let at = |d: f32| tall_top(Vector::new(down.witness1.x, down.witness1.y, 0.0) + dir * (d * k));
+            // A slot too narrow to step into, with floor as deep as a tread at the same level
+            // beyond it, is no end of the tread (issue #9495). A wall's top has no such floor.
+            let over_slot = |d: f32, level: f32| {
+                let same = |d: f32| at(d).filter(|z| (z - level).abs() <= STAIR_TOP_LEVEL);
+                let steps = 1..=(TREAD_SLOT / FACE_LOOK) as usize;
+                let near = steps.clone().map(|i| d - i as f32 * FACE_LOOK).find(|&d| at(d).is_some())?;
+                let far = steps.map(|i| d + i as f32 * FACE_LOOK).find(|&d| at(d).is_some())?;
+                let floor = (0..=TREAD_LOOKS).all(|i| same(far + c.params.step_width * i as f32 / TREAD_LOOKS as f32).is_some());
+                (far - near <= TREAD_SLOT + FACE_LOOK && floor).then(|| same(far)).flatten()
+            };
             // The cast may report the contact a little below the edge.
             let mut before = down.witness1.z / k;
-            (0..=TREAD_LOOKS).all(|i| {
+            for i in 0..=TREAD_LOOKS {
                 let d = STAIR_TREAD_LOOK + (reach - STAIR_TREAD_LOOK) * i as f32 / TREAD_LOOKS as f32;
-                tall_top(Vector::new(down.witness1.x, down.witness1.y, 0.0) + dir * (d * k)).is_some_and(|z| (z - std::mem::replace(&mut before, z)).abs() <= if i == 0 { STEP_TOP_BELOW } else { STAIR_TOP_LEVEL })
-            })
+                let level = if i == 0 { STEP_TOP_BELOW } else { STAIR_TOP_LEVEL };
+                let here = at(d);
+                let Some(z) = here.or_else(|| over_slot(d, before).filter(|_| i > 0)) else { return false };
+                if (z - before).abs() > level {
+                    return false;
+                }
+                if here.is_none() {
+                    // Beyond the slot the floor was looked at already.
+                    return true;
+                }
+                before = z;
+            }
+            true
         };
         let tread_deep = |reach: f32| reaches(dir, reach);
         if kind == Tall::Ledge {
@@ -2975,6 +2997,11 @@ const TREAD_LOOKS: usize = 2;
 /// How far from its edge a tread with another riser behind it reaches at least, game units
 /// [design: the shallowest treads §6.9.6's stairs were checked with].
 const TREAD_REACH: f32 = 16.0;
+
+/// The widest slot between a tread and the floor beyond it that does not end the tread, game
+/// units [design: the character's cone sinks under 3 into it. The one behind the Rivet City
+/// lab stairs' last tread is about 7 wide, issue #9495, physics.md §6.9.8].
+const TREAD_SLOT: f32 = 10.0;
 /// The highest ledge a character steps onto when a wall presses it against its side, game
 /// units [design: as high as it gets onto one straight ahead at a walk, physics.md §6.9.6].
 const PRESSED_LEDGE: f32 = 30.0;
