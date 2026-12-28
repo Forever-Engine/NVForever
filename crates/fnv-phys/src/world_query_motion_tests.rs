@@ -103,11 +103,25 @@ fn scripted_mass_restores_character_contacts_when_light_again() {
     let (mut w, body) = world();
     let collider = w.w.bodies[body].colliders()[0];
     let original = w.w.colliders[collider].collision_groups();
-    assert_eq!(w.set_ref_mass(99, 600.0), 1);
+    assert!(w.set_script_property(99, 0, crate::script::BodyProperty::Mass, 600.0));
     let heavy = w.w.colliders[collider].collision_groups();
     assert_ne!(heavy, original);
     assert_eq!(w.w.colliders[collider].solver_groups(), heavy);
     assert_eq!(w.set_ref_mass(99, 10.0), 1);
     assert_eq!(w.w.colliders[collider].collision_groups(), original);
     assert_eq!(w.w.colliders[collider].solver_groups(), original);
+}
+
+#[test]
+fn scripted_mass_snapshot_restores_only_the_pinned_body() {
+    let mut w = PhysWorld::new(PhysParams::default());
+    let objects = [shape(Motion::Static), shape(Motion::Dynamic), shape(Motion::Keyframed)];
+    w.add_ref(&pose(42, [0.0; 3]), &objects);
+    assert_eq!(w.set_ref_mass(42, 101.0), 1);
+    assert!(w.ref_mass(42).is_none());
+    let mut copy = w.snapshot();
+    assert_eq!(copy.set_ref_mass(42, 50.0), 1);
+    let bodies = copy.script_bodies(42);
+    assert!(!bodies[0].dynamic && bodies[1].dynamic && !bodies[2].dynamic);
+    assert!(w.ref_mass(42).is_none());
 }

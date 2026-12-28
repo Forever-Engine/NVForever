@@ -4193,16 +4193,22 @@ points.
 
 ## Scripted reference mass
 
-[documented: schemas/script/functions.json, SetRigidBodyMass and
-schemas/script/command_opcodes.json, 4438] The calling object takes one float
-that affects its response to impacts. The catalogue describes a 0–100 scale
-with an immobile endpoint. The command map identifies 0x1156, but the
-catalogue has no observed script calls.
+[documented: schemas/script/functions.json and schemas/script/notes.json,
+SetRigidBodyMass, schemas/script/command_opcodes.json, 4438] The calling
+object takes one float in the range 0 to 100. At 100 the object does not
+move. The command map identifies 0x1156. The catalogue has no observed
+script calls.
 
-[design] Use positive finite kilograms per dynamic body, as for collision
-object mass. This does not model the catalogue's special endpoints. Named
-source, classic calls and console commands enqueue the same change for the
-current physics world. Skip actors, disabled or deleted references and missing,
-fixed or keyframed bodies. Replace the mass in place, including during a grab.
-Removing the body loses the change. Rebuilding it uses its loaded mass again.
+[design] Treat values strictly between 0 and 100 as kilograms per dynamic
+body. Ignore non-finite and non-positive inputs, including zero until its
+effect is known. Clamp larger finite values to 100. At 100, release grabs
+and fix each dynamic body in place. A later positive value below 100
+restores only bodies pinned by this command to dynamic motion at the new
+mass. Ordinary mass changes update an existing grip. The separate collision
+object mass property remains in kilograms without this endpoint.
+
+[design] Named source, classic calls and console commands enqueue the same
+change for the current physics world. Skip actors, disabled or deleted
+references and missing, authored fixed or keyframed bodies. Removing the
+body loses the change. Rebuilding it uses its loaded motion and mass again.
 There is no saved override or retry on later spawn.

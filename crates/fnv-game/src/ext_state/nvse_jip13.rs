@@ -49,7 +49,7 @@ pub struct PhysView {
 pub enum PhysRequest {
     /// A body's velocities, game units and radians a second, world axes.
     Velocity { r: FormId, body: usize, linvel: Option<[f32; 3]>, angvel: Option<[f32; 3]> },
-    /// SetRigidBodyMass, in kilograms per dynamic body on the reference.
+    /// SetRigidBodyMass: kilograms below 100, or 100 to pin the dynamic bodies.
     RigidBodyMass { r: FormId, mass: f32 },
     /// A body's property, JIP's index 0-7.
     Property { r: FormId, body: usize, property: i32, value: f32 },

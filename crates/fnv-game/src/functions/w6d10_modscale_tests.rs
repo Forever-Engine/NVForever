@@ -175,12 +175,18 @@ fn rigid_body_mass_uses_the_calling_reference_for_source_and_console() {
     let (_, run) = console::lookup_word(&g.data.table, "setrigidbodymass").unwrap();
     let ctx = console::ConsoleCtx { on: Some(r), active_quest: None };
     run(&mut g, &ctx, &["8".into()]).unwrap();
+    run_ok(&mut g, "TestMiscRef.SetRigidBodyMass 100", RunCtx::default());
+    run(&mut g, &ctx, &["101".into()]).unwrap();
+    run_ok(&mut g, "TestMiscRef.SetRigidBodyMass 50", RunCtx::default());
     assert_eq!(
         g.other.jip13.requests,
         [
             PhysRequest::RigidBodyMass { r, mass: 2.5 },
             PhysRequest::RigidBodyMass { r, mass: 4.0 },
             PhysRequest::RigidBodyMass { r, mass: 8.0 },
+            PhysRequest::RigidBodyMass { r, mass: 100.0 },
+            PhysRequest::RigidBodyMass { r, mass: 100.0 },
+            PhysRequest::RigidBodyMass { r, mass: 50.0 },
         ]
     );
     g.other.jip13.requests.clear();

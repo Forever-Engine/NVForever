@@ -474,6 +474,7 @@ pub(super) fn set_rigid_body_mass(g: &mut Game, r: FormId, mass: f32) {
     if base_of(g, r).is_some_and(|base| crate::ai::is_actor_base(g.world.forms, base)) {
         return;
     }
+    let mass = mass.min(100.0);
     g.other.jip13.requests.push(crate::ext_state::nvse_jip13::PhysRequest::RigidBodyMass { r, mass });
 }
 

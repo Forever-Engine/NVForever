@@ -459,6 +459,8 @@ pub struct PhysWorld {
     pub(crate) refs: BTreeMap<u32, Vec<RigidBodyHandle>>,
     /// The node each body of a reference hangs on, in `refs`' order (`crate::script`).
     pub(crate) ref_nodes: BTreeMap<u32, Vec<Option<String>>>,
+    /// Only these fixed bodies may return to dynamic motion via SetRigidBodyMass.
+    pub(crate) script_pins: HashSet<RigidBodyHandle>,
     /// The moving bodies (reference, object) whose own model puts them on a layer that
     /// sets off no trap (`crate::trap_zones`).
     pub(crate) off_traps: BTreeSet<(u32, u16)>,
@@ -595,6 +597,7 @@ impl PhysWorld {
             terrain_friction: ColliderBuilder::default_friction(),
             refs: BTreeMap::new(),
             ref_nodes: BTreeMap::new(),
+            script_pins: HashSet::new(),
             off_traps: BTreeSet::new(),
             keyframed: BTreeMap::new(),
             wind: BTreeMap::new(),
@@ -987,6 +990,11 @@ impl PhysWorld {
         self.w.bodies[body].recompute_mass_properties_from_colliders(&self.w.colliders);
     }
 
+    /// A pinned body must not resume a spring grab when it becomes dynamic again.
+    pub(crate) fn drop_mod_grabs_on(&mut self, body: RigidBodyHandle) {
+        self.mod_grabs.retain(|_, (_, target)| *target != body);
+    }
+
     /// Remove a reference from the world: its bodies and its placed water.
     pub fn remove_ref(&mut self, form_id: u32) -> bool {
         let water = self.water.remove_ref(form_id);
@@ -1031,6 +1039,7 @@ impl PhysWorld {
     }
 
     pub(crate) fn remove_body(&mut self, b: RigidBodyHandle) {
+        self.script_pins.remove(&b);
         if let Some(body) = self.w.bodies.get(b) {
             for c in body.colliders() {
                 self.materials.remove(c);
@@ -2121,6 +2130,7 @@ impl PhysWorld {
             terrain_friction: self.terrain_friction,
             refs: self.refs.clone(),
             ref_nodes: self.ref_nodes.clone(),
+            script_pins: self.script_pins.clone(),
             off_traps: self.off_traps.clone(),
             keyframed: self.keyframed.clone(),
             wind: self.wind.clone(),

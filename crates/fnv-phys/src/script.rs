@@ -121,10 +121,42 @@ impl PhysWorld {
         true
     }
 
-    /// Set the mass in kilograms of each live dynamic body. Return the number changed.
+    /// SetRigidBodyMass pins at 100. Smaller positive values restore motion and
+    /// set kilograms per body [design: physics.md, Scripted reference mass].
+    /// Returns the number of bodies changed.
     pub fn set_ref_mass(&mut self, form_id: u32, mass: f32) -> usize {
+        if !mass.is_finite() || mass <= 0.0 {
+            return 0;
+        }
         let count = self.refs.get(&form_id).map_or(0, Vec::len);
-        (0..count).filter(|&i| self.set_script_property(form_id, i, BodyProperty::Mass, mass)).count()
+        let mut changed = 0;
+        for i in 0..count {
+            let h = self.refs[&form_id][i];
+            let Some(body) = self.w.bodies.get_mut(h) else { continue };
+            if mass >= 100.0 {
+                if !body.is_dynamic() {
+                    continue;
+                }
+                // Rapier clears linear and angular velocity on transition to Fixed.
+                body.set_body_type(RigidBodyType::Fixed, false);
+                self.script_pins.insert(h);
+                if self.grip.as_ref().is_some_and(|g| g.on == crate::GripOn::Ref(form_id) && g.body == i) {
+                    self.grip = None;
+                }
+                self.drop_mod_grabs_on(h);
+                self.mark_dirty_bodies();
+                changed += 1;
+            } else {
+                if self.script_pins.remove(&h) {
+                    body.set_body_type(RigidBodyType::Dynamic, true);
+                    self.mark_dirty_bodies();
+                }
+                if self.set_script_property(form_id, i, BodyProperty::Mass, mass) {
+                    changed += 1;
+                }
+            }
+        }
+        changed
     }
 
     /// Set a surface or mass property of the reference's `index`-th body; whether it was
