@@ -118,7 +118,9 @@ impl Ai {
         }
         // The hour may have moved on in the trip (a fast travel's hours): the package of
         // now, not of the last periodic choice.
-        let package = game.update_package(actor)?;
+        let package = game.update_package(actor);
+        game.package_chosen(actor);
+        let package = package?;
         if game.package_def(&package).is_none_or(|d| placed_on_an_actor(game, actor, d)) {
             return None;
         }

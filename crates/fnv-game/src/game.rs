@@ -3842,6 +3842,11 @@ pub struct Game<'a> {
     empty_ref_traced: BTreeSet<(u32, u16)>,
     /// Game time of the next scan for actors whose package choice is due (`crate::ai`).
     pub(crate) package_scan_due: f64,
+    /// The turns of the periodic package choice that come before that scan: the time (its
+    /// bits, which sort as the times do) and the actor.
+    pub(crate) package_queue: BTreeSet<(u64, FormId)>,
+    /// What the periodic package choice did, for the exit log.
+    pub package_stats: crate::ai::PackageStats,
     /// Actors choosing their package now (`Game::select_package`): a condition of one
     /// of their packages that asks for the current package gets the one they had
     /// rather than starting the choice again (`Game::current_package`). Not saved.
@@ -5365,6 +5370,8 @@ impl<'a> Game<'a> {
             runtime_error_dispatching: false,
             empty_ref_traced: BTreeSet::new(),
             package_scan_due: 0.0,
+            package_queue: BTreeSet::new(),
+            package_stats: Default::default(),
             choosing_package: Vec::new(),
             softlock_seen: Default::default(),
             player_moved_by: None,
@@ -10788,6 +10795,7 @@ impl<'a> Game<'a> {
             self.cell_reset_blocks(c);
         }
         // Actors of the new cells choose their package at the next tick, and dress now.
+        self.cells_loaded_choose(&new);
         self.package_scan_due = 0.0;
         self.outfit_loaded_actors();
         // Disabled references run OnLoad here too, with one exception: a disabled *actor*

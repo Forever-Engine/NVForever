@@ -300,3 +300,46 @@ fn unloaded_created_actors_running_a_package_stay_in_the_periodic_choice() {
     g.world.set_deleted(running, true).unwrap();
     assert!(!g.package_actors().contains(&running), "a deleted created actor");
 }
+
+/// The turns of a crowd come within a second of each other, but each in its own tick: no
+/// frame has more than a few choices, even when all are due at once, and none is left out
+/// (#10481).
+#[test]
+fn a_crowds_package_turns_are_spread_over_the_ticks() {
+    use crate::{ai::PACKAGE_INTERVAL, data::ActorDef, package::PackageDef};
+
+    const CROWD: usize = 200;
+    let (mut data, mut forms, refs) = empty_game();
+    let (cell, package, base) = (FormId(0x8001), FormId(0x8002), FormId(0x8003));
+    data.package_defs.insert(package, PackageDef::default());
+    data.actors.insert(base, ActorDef { packages: vec![package], ..Default::default() });
+    data.sigs.insert(base, *b"NPC_");
+    forms.sigs.insert(base, *b"NPC_");
+    let cfg = GameConfig { package_interval: Some(PACKAGE_INTERVAL), ..Default::default() };
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), cfg);
+    g.loaded_cells.insert(cell);
+    let actors: Vec<FormId> = (0..CROWD).map(|_| g.create_at(base, Some(cell), [0.0; 3], [0.0; 3]).unwrap()).collect();
+    let run = |g: &mut Game, until: f64| {
+        while g.time < until {
+            g.time += 1.0 / 60.0;
+            g.tick_packages();
+        }
+    };
+    run(&mut g, 19.0);
+    assert_eq!((g.package_stats.most_first, g.package_stats.turns), (CROWD, 0), "each chose when first seen");
+
+    run(&mut g, 21.2);
+    assert_eq!(g.package_stats.turns, CROWD as u64, "everybody once");
+    let most = g.package_stats.most_turns;
+    assert!((1..=8).contains(&most), "{most} in one tick");
+
+    // All at the same moment: carried over from tick to tick.
+    for a in &actors {
+        g.extra.entry(*a).or_default().package_due = Some(30.0);
+    }
+    run(&mut g, 29.9);
+    assert_eq!(g.package_stats.turns, CROWD as u64);
+    run(&mut g, 31.0);
+    assert_eq!(g.package_stats.turns, 2 * CROWD as u64, "nobody is left out");
+    assert_eq!(g.package_stats.most_turns, 8);
+}

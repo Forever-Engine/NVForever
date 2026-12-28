@@ -251,24 +251,36 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
   and on `EvaluatePackage` / `ResetAI`.
 - **How often** [observed, #10408 and #10481]: in the loaded area about every 20 s. A changed
   condition showed after 1.4 to 18.9 s over ten changes, and all the changed actors took it
-  up within about 1 s of each other (job `p152a_fixed_condition_beside_10408`); a random
+  up within about 1 s of each other (job `p152a_fixed_condition_beside_10408`; they had been
+  created together and evaluated at the same moments); a random
   condition was drawn again about every 20 s and when a conversation ended (jobs
   `p150a_random_package_beside_10408`, `p151_must_reach_random_package_10408`). Out of the
   loaded area it took 20 to 125 s over eight changes (job
   `p152b_fixed_condition_away_10408`). EvaluatePackage worked at once near the player, and
-  in three of four changes away from it. The wiki's 10 seconds are not what was seen.
-  Built (`fnv_game::ai`):
-  - `PACKAGE_INTERVAL` (20 s) for the loaded area, the game's and `fnvtool`'s: everybody's
-    turn comes at the same time, each actor within 1 s after it by its FormID (`package_turn`)
-    [design: the order].
-  - An actor new there (enabled, created, come in) gets its first package within 1 s
-    (`NEWCOMER_SCAN`) [design], not at the others' next turn.
+  in three of four changes away from it (6.7 s in the fourth), and seems to start the 20 s
+  again: in 5 of 9 cases the next change came 40 or 60 s after the last call. When the player
+  came back, the actors chose again at once, and then about 19 and 38 s later; while the
+  player was away they changed at most once or twice in 90 to 140 s (job
+  `p157_coming_back_random_package_10408`). The wiki's 10 seconds are not what was seen.
+- **Must Reach Location** holds against a fixed condition that fails too: kept in all ten
+  waits (six in the loaded area of 23 to 43 s, four out of it), until EvaluatePackage
+  dropped it at once [observed: jobs `p152a_fixed_condition_beside_10408`,
+  `p152b_fixed_condition_away_10408`]. `Game::package_held` does the same until the location
+  is reached.
+- **How often, built** (`fnv_game::ai`):
+  - `PACKAGE_INTERVAL` (20 s) for the loaded area, the game's and `fnvtool`'s: each
+    actor's next choice counts from its last one, its choice at loading and
+    EvaluatePackage (`Game::package_chosen`). Actors loaded together so stay in step
+    [hypothesis: that this is why the original's were]. At most 8 take their turn in one tick,
+    the rest in the next ones [design].
+  - The actors of a cell that loads choose at once (`Game::cells_loaded_choose`). One enabled
+    or created there gets its first package within 1 s (`NEWCOMER_SCAN`) [design]; one that
+    walks in goes on at the loaded pace [design].
   - Out of the loaded area the actor's own process update makes the choice, every 18 s in the
     cell buffer and every 120 s elsewhere (§9.1, `fnv_ai::process`), and nothing in between;
     an actor without such updates chooses every 120 s (`UNLOADED_PACKAGE_INTERVAL`) [design:
-    what the spread of 20 to 125 s follows is not known; no random condition was seen drawn
-    again far away, ours draws it]. One on its way into the loaded area chooses with those
-    inside [design, #10408].
+    what the spread of 20 to 125 s follows is not known]. One on its way into the
+    loaded area chooses at the pace of those inside [design, #10408].
   - At the end of a conversation between two actors both choose at once
     (`Game::choose_package_next`), as an actor does after its talk with the player.
 - Schedules are in whole hours; either day and month, or day of the week.
@@ -1415,8 +1427,8 @@ packages, packages in no list, placed actors whose base lists packages).
   cells (three switched in one sample).
 - How long a random condition's answer holds (function 77, GetRandomPercent): ours draws it
   again at every choice, also for the package that is running, as the original does about
-  every 20 s in the loaded area [observed: #10408, §3]. Far from the player the original was
-  not seen to draw again; ours does [open: observer check 10408-random-package-condition].
+  every 20 s in the loaded area [observed: #10408, §3]. Far from the player too, more
+  rarely, and at once when the player comes back [observed: §3].
 - Schedules: a starting hour with duration 0 is no longer open: that whole hour (§1,
   #9863; `fnvtool ai packages` lists the packages and their actors under
   `starting_hour_duration_0`). Open: a duration without a starting hour (358 packages: since

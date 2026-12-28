@@ -1157,7 +1157,7 @@ aggro-radius warnings); packages.md §3.1.
    one settler's nights; reversible in one line.
 2. **The linked-reference rule applies to every package type** that names the actor's
    linked reference, not only Patrol and Ambush.
-3. **20 seconds of real time** between choices in the loaded area, everybody in step
+3. **20 seconds of real time** between choices in the loaded area, from the actor's last choice
    (measured, #10481; 10 s with per-actor phases before; packages.md §3).
 4. **Script packages stay as in Layer 5** (a stack; one stays until removed): the
    documentation says an actor holds one and loses it at the next evaluation unless it
@@ -1223,7 +1223,7 @@ Rules that are our choice or a hypothesis (also §6):
 14. Actors far from the player walk the whole way in real time. The game moves unloaded
     actors differently (they were seen standing still for hours and then at their new
     package's location; ai-observer.md §7).
-15. The periodic choice every 20 seconds of real time, in step (step 3, #10481); Once
+15. The periodic choice every 20 seconds of real time, from the last one (step 3, #10481); Once
     Per Day, Must Complete and Continue If PC Near follow the documentation and have not
     been seen in a capture; script packages are kept as in Layer 5.
 16. Twelve packages have a starting hour and duration 0: they never run under the window

@@ -1948,5 +1948,66 @@ fn an_unloaded_actor_chooses_every_120_s_until_its_cell_loads() {
     set(&mut g, G_SWITCH, 1.0);
     g.loaded_cells.insert(id(CELL_FAR));
     g.frames(60 * 22);
-    assert_eq!(g.extra[&far].current_package, Some(id(P_COND)), "at the common turn, not 120 s on");
+    assert_eq!(g.extra[&far].current_package, Some(id(P_COND)), "at the loaded pace, not 120 s on");
+}
+
+/// The player comes back: the actors there choose at once, and every 20 s from then on
+/// [observed: job p157_coming_back_random_package_10408] (#10481).
+#[test]
+fn actors_choose_at_once_when_their_cell_loads_and_count_from_there() {
+    let f = fixture();
+    let far = id(REF_FAR);
+    let mut g = game(&f, Some(fnv_game::ai::PACKAGE_INTERVAL));
+    set(&mut g, G_HOUR, 12.0);
+    set(&mut g, G_SWITCH, 0.0);
+    g.evaluate_package(far);
+    g.frames(60 * 7);
+    set(&mut g, G_SWITCH, 1.0);
+    g.frames(60 * 3);
+    assert_ne!(g.extra[&far].current_package, Some(id(P_COND)));
+    g.set_loaded([id(CELL), id(CELL_FAR)].into());
+    g.frames(2);
+    assert_eq!(g.extra[&far].current_package, Some(id(P_COND)), "at once");
+    let back = g.time;
+    set(&mut g, G_SWITCH, 0.0);
+    while g.extra[&far].current_package == Some(id(P_COND)) && g.time < back + 60.0 {
+        g.tick();
+    }
+    assert!((19.5..=20.5).contains(&(g.time - back)), "{}", g.time - back);
+}
+
+/// EvaluatePackage starts the 20 s again [hypothesis, from job
+/// p152a_fixed_condition_beside_10408] (#10481).
+#[test]
+fn evaluate_package_restarts_the_interval() {
+    let f = fixture();
+    let a = id(REF_A);
+    let mut g = game(&f, Some(fnv_game::ai::PACKAGE_INTERVAL));
+    set(&mut g, G_HOUR, 12.0);
+    set(&mut g, G_SWITCH, 1.0);
+    g.frames(60 * 13);
+    assert_eq!(g.evaluate_package(a), Some(id(P_COND)));
+    let asked = g.time;
+    set(&mut g, G_SWITCH, 0.0);
+    while g.extra[&a].current_package == Some(id(P_COND)) && g.time < asked + 60.0 {
+        g.tick();
+    }
+    assert!((19.5..=20.5).contains(&(g.time - asked)), "{}", g.time - asked);
+}
+
+/// A Must Reach Location package under way stays through the periodic choices though its own
+/// condition fails; EvaluatePackage drops it at once [observed: jobs
+/// p152a_fixed_condition_beside_10408, p152b_fixed_condition_away_10408].
+#[test]
+fn must_reach_location_holds_against_a_failed_condition_until_evaluate_package() {
+    let f = fixture();
+    let k = id(REF_K);
+    let mut g = game(&f, Some(fnv_game::ai::PACKAGE_INTERVAL));
+    set(&mut g, G_SWITCH, 1.0);
+    g.frames(2);
+    assert_eq!(g.extra[&k].current_package, Some(id(P_GUARD_REACH)));
+    set(&mut g, G_SWITCH, 0.0);
+    g.frames(60 * 45);
+    assert_eq!(g.extra[&k].current_package, Some(id(P_GUARD_REACH)));
+    assert_eq!(g.evaluate_package(k), Some(id(P_DEFAULT)));
 }

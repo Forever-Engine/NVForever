@@ -467,7 +467,7 @@ impl Ai {
         } else if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
             game.update_package(actor);
             // This is its periodic choice out here: every 18 s or 120 s (#10481).
-            game.package_chosen_far(actor);
+            game.package_chosen(actor);
         }
         let mut left = seconds;
         let package = self.agents.get(&actor).and_then(|a| a.package);
