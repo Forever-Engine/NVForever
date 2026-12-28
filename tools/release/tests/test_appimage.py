@@ -149,6 +149,10 @@ class AppRunTest(unittest.TestCase):
         r = self.run_apprun(argv0="/x/bad", appimage=str(file), XDG_STATE_HOME=None, HOME=str(portable))
         self.assertEqual(r.returncode, 2)
         self.assertFalse(portable.exists())
+        # Trailing slash on HOME still matches the portable home.
+        r = self.run_apprun(argv0="/x/bad", appimage=str(file), XDG_STATE_HOME=None, HOME=f"{portable}/")
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse(portable.exists())
 
     def test_unpacked_tree_without_appdir_opens_the_launcher(self):
         # squashfs-root/AppRun after --appimage-extract: no APPDIR, APPIMAGE or ARGV0.

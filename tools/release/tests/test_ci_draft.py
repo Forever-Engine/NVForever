@@ -183,7 +183,7 @@ class Decision(unittest.TestCase):
             done = subprocess.run(["bash", "-c", changes_script()], cwd=shallow, env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             got = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").split())
-            self.assertEqual(got, {"wasm": "false", "code": "true", "build": "true"})
+            self.assertEqual(got, {"wasm": "false", "appimage": "false", "code": "true", "build": "true"})
 
             # Unreachable BEFORE falls back conservatively to wasm=true.
             out2 = root / "out2.txt"
@@ -191,7 +191,7 @@ class Decision(unittest.TestCase):
             done2 = subprocess.run(["bash", "-c", changes_script()], cwd=shallow, env=env2, capture_output=True, text=True)
             self.assertEqual(done2.returncode, 0, done2.stderr)
             got2 = dict(line.split("=", 1) for line in out2.read_text(encoding="utf-8").split())
-            self.assertEqual(got2, {"wasm": "true", "code": "true", "build": "true"})
+            self.assertEqual(got2, {"wasm": "true", "appimage": "true", "code": "true", "build": "true"})
 
 
 if __name__ == "__main__":

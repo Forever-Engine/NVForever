@@ -1453,7 +1453,7 @@ impl App {
         self.exe_in_game_folder = configured.as_deref().is_some_and(|p| launch::in_game_folder(p, game.as_ref()));
         self.exe = launch::find_game(configured.as_deref(), game.as_ref());
         let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
-        self.exe_outside_appimage = self.appimage.is_some() && configured.is_some() && self.exe == configured && !here.is_some_and(|h| self.exe.as_deref().is_some_and(|e| e.starts_with(&h)));
+        self.exe_outside_appimage = self.appimage.is_some() && configured.is_some() && self.exe == configured && !here.is_some_and(|h| self.exe.as_deref().is_some_and(|e| in_tree(e, &h)));
         // The game folder may have changed: the Benchmark page looks for its quality presets again.
         self.bench_tiers = None;
         // The DLSS folder is beside the game this INI starts (crate::dlss::folder_for).
@@ -3894,7 +3894,7 @@ impl App {
             ui.label(RichText::new("This program is inside the game folder: it is the original game's, which Steam refuses to start this way. The program beside the launcher starts instead; empty the box and Save.").small().color(theme::p().bad));
         }
         if self.exe_outside_appimage {
-            ui.label(RichText::new("This program is not the AppImage's own game: another NVForever build starts. To play this AppImage's version, empty the box and Save.").small().color(BAD));
+            ui.label(RichText::new("This program is not the AppImage's own game: another NVForever build starts. To play this AppImage's version, empty the box and Save.").small().color(theme::p().bad));
         }
     }
 
@@ -4319,9 +4319,7 @@ impl App {
                 if s.windows && s.folder.is_ok() && !s.complete() && ui.add(gold_button("Download DLSS…", true)).on_hover_text("Shows NVIDIA's licence first; nothing is downloaded before you accept it.").clicked() {
                     self.dlss_licence = true;
                 }
-                // Not from the AppImage: its folder is a read-only mount, so the folder could
-                // not be made there (docs/design/install-layout.md).
-                if let Some(f) = s.folder.as_ref().ok().filter(|_| self.appimage.is_none()) {
+                if let Ok(f) = &s.folder {
                     if ui.add(theme::button(theme::Kind::Regular, "Open dlss folder")).on_hover_text("To copy the files in by hand (docs/dlss.md).").clicked() {
                         match nvf_dlss_files::create_dlss_folder(f) {
                             Ok(()) => launch::open_folder(f),
@@ -10004,7 +10002,7 @@ impl App {
                 match &self.exe {
                     // The mount path goes away at exit: name the AppImage file instead (#6630).
                     Some(p) => match (&self.appimage, &self.appimage_mount) {
-                        (Some(update::AppImage::Mounted(f)), Some(m)) if p.starts_with(m) => ui.label(format!("Starts the game inside {}", f.display())),
+                        (Some(update::AppImage::Mounted(f)), Some(m)) if in_tree(p, m) => ui.label(format!("Starts the game inside {}", f.display())),
                         _ => ui.label(format!("Starts {}", p.display())),
                     },
                     None => skin_paint::warning(ui, &format!("{} was not found beside the launcher.", launch::GAME_EXE)),
@@ -11201,6 +11199,21 @@ mod tests {
         assert!(mounted_exe_refusal(Path::new(&mounted.exe), Some(mount)).is_some());
         assert!(mounted_exe_refusal(Path::new(&mounted.exe), None).is_none());
         assert!(mounted_exe_refusal(Path::new("/opt/nvf/nvforever"), Some(mount)).is_none());
+        #[cfg(unix)]
+        {
+            let dir = std::env::temp_dir().join(format!("nvf-in-tree-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let tree = dir.join(".mount_real");
+            let prog = tree.join("usr/lib/nvforever/nvforever");
+            std::fs::create_dir_all(prog.parent().unwrap()).unwrap();
+            std::fs::write(&prog, b"").unwrap();
+            let link = dir.join("mount-link");
+            std::os::unix::fs::symlink(&tree, &link).unwrap();
+            assert!(in_tree(&prog, &link));
+            assert!(in_tree(&link.join("usr/lib/nvforever/nvforever"), &tree));
+            assert!(!in_tree(&dir.join("outside"), &link));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
         // A file without a [Launcher] section gets one at the end.
         let bare = "[Game]\nPath=F:\\FNV\n";
         let was = IniForm::read(bare);

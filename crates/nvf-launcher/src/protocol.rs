@@ -65,12 +65,19 @@ fn handler(exe: &Path, temp: &Path, appimage: Option<crate::update::AppImage>) -
     };
     // The runtime mounts at `<TMPDIR>/.mount_<name>` [documented: type2-runtime runtime.c
     // @20251108]: a launcher started from there by hand has no AppImage file to name.
-    let mounted = program
-        .components()
-        .any(|c| c.as_os_str().to_string_lossy().starts_with(".mount_"));
+    // Check both the given path and its resolved target so a symlink cannot hide either.
+    let resolved = fs::canonicalize(&program).ok();
+    let is_mounted = |p: &Path| {
+        p.components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with(".mount_"))
+    };
+    let mounted = is_mounted(&program) || resolved.as_deref().is_some_and(is_mounted);
     // The program's own path is resolved, `TMPDIR` is as given.
-    let temporary = program.starts_with(temp)
-        || fs::canonicalize(temp).is_ok_and(|t| program.starts_with(t));
+    let temp_resolved = fs::canonicalize(temp).ok();
+    let in_temp = |p: &Path| {
+        p.starts_with(temp) || temp_resolved.as_deref().is_some_and(|t| p.starts_with(t))
+    };
+    let temporary = in_temp(&program) || resolved.as_deref().is_some_and(in_temp);
     (!mounted && !temporary).then_some(program)
 }
 
@@ -389,13 +396,22 @@ mod tests {
         assert_eq!(handler(&apps.join("deps").join(name), &temp, None), None);
         assert_eq!(handler(&apps.join("nvf_launcher-0123"), &temp, None), None);
 
-        // A temporary folder given through a link.
+        // A temporary folder given through a link, and symlinks pointing into temp or .mount_*.
         #[cfg(unix)]
         {
             let link = root.join("link");
             std::os::unix::fs::symlink(&temp, &link).unwrap();
             let exe = fs::canonicalize(&temp).unwrap().join(name);
             assert_eq!(handler(&exe, &link, None), None);
+            let link_to_temp = apps.join("link-to-temp.AppImage");
+            std::os::unix::fs::symlink(temp.join("NVForever-x86_64.AppImage"), &link_to_temp).unwrap();
+            assert_eq!(handler(&mount, &temp, Some(Mounted(link_to_temp))), None);
+            let real_mount_img = root.join(".mount_NVForeReal").join("fake.AppImage");
+            fs::create_dir_all(real_mount_img.parent().unwrap()).unwrap();
+            fs::write(&real_mount_img, "x").unwrap();
+            let link_to_mount = apps.join("link-to-mount.AppImage");
+            std::os::unix::fs::symlink(&real_mount_img, &link_to_mount).unwrap();
+            assert_eq!(handler(&mount, &temp, Some(Mounted(link_to_mount))), None);
         }
         fs::remove_dir_all(root).unwrap();
     }

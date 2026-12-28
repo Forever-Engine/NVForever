@@ -399,6 +399,11 @@ pub fn running_files(exe: &Path, appdir: Option<&Path>, appimage: Option<&Path>)
         let inside = !dir.as_os_str().is_empty() && std::fs::canonicalize(dir).is_ok_and(|d| exe.starts_with(&d));
         if inside && file.is_absolute() && file.is_file() {
             files.push(file.to_path_buf());
+            if let Ok(resolved) = std::fs::canonicalize(file) {
+                if resolved != file {
+                    files.push(resolved);
+                }
+            }
         }
     }
     files
@@ -896,6 +901,28 @@ mod tests {
             let link = t.join("link");
             std::os::unix::fs::symlink(&t, &link).unwrap();
             assert_eq!(running_files(&exe, Some(&link.join(".mount_NVForeABC")), Some(&file)), vec![exe.clone(), file.clone()]);
+            // Symlink outside game folder -> AppImage inside game folder (and vice versa):
+            // both the raw path and its resolved target are returned for separation checks.
+            let game_dir = t.join("game");
+            let outside_dir = t.join("outside");
+            std::fs::create_dir_all(&game_dir).unwrap();
+            std::fs::create_dir_all(&outside_dir).unwrap();
+            let inside_img = game_dir.join("NVForever-x86_64.AppImage");
+            let outside_link = outside_dir.join("NVForever-x86_64.AppImage");
+            std::fs::write(&inside_img, b"").unwrap();
+            std::os::unix::fs::symlink(&inside_img, &outside_link).unwrap();
+            assert_eq!(
+                running_files(&exe, Some(&dir), Some(&outside_link)),
+                vec![exe.clone(), outside_link.clone(), std::fs::canonicalize(&inside_img).unwrap()]
+            );
+            let outside_img = outside_dir.join("real.AppImage");
+            let inside_link = game_dir.join("link.AppImage");
+            std::fs::write(&outside_img, b"").unwrap();
+            std::os::unix::fs::symlink(&outside_img, &inside_link).unwrap();
+            assert_eq!(
+                running_files(&exe, Some(&dir), Some(&inside_link)),
+                vec![exe.clone(), inside_link.clone(), std::fs::canonicalize(&outside_img).unwrap()]
+            );
         }
         std::fs::remove_dir_all(&t).ok();
     }

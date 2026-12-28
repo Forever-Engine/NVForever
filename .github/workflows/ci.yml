@@ -106,8 +106,17 @@ jobs:
           fi
           if [ -n "$base" ]; then
             wasm=$(git diff --no-renames --name-only -z "$base" HEAD | python3 tools/codemod_wasm/changes.py)
+            # The AppImage's own files (the appimage job): a push to main counts them as a pull
+            # request does. The job downloads its tools, so an outage there must not turn every
+            # push to main red (main-red.yml goes by the whole run).
+            if git diff --no-renames --name-only "$base" HEAD | grep -E '^tools/release/(appimage|tests/test_appimage\.py|nvforever\.sh|nvf-viewer\.sh)|^\.github/workflows/(build|release|ci)\.yml$|^crates/nvf-launcher/assets/(logo-256|icon-64)\.png$' > /dev/null; then
+              appimage=true
+            else
+              appimage=false
+            fi
           else
             wasm=true
+            appimage=true
           fi
           # A draft builds nothing (#9641, header): `build` is `code` for any other run.
           draft=false
@@ -115,18 +124,14 @@ jobs:
             echo "Draft pull request: the Rust jobs run when it is marked ready."
             draft=true
             wasm=false
+            appimage=false
           fi
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
+          echo "appimage=$appimage" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" != pull_request ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"; echo "appimage=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
-          # The AppImage build (the appimage job): its script, files and test, and the release workflow.
-          if [ "$draft" = false ] && grep -qE '^tools/release/(appimage|tests/test_appimage\.py|nvforever\.sh|nvf-viewer\.sh)|^\.github/workflows/(release|ci)\.yml$' <<< "$changed"; then
-            echo "appimage=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "appimage=false" >> "$GITHUB_OUTPUT"
-          fi
           # Code: anything but docs/ and *.md, and any *.md under tools/ (a tool's input).
           if grep -qvE '^docs/|\.md$' <<< "$changed" || grep -qE '^tools/.*\.md$' <<< "$changed"; then
             code=true

@@ -19,7 +19,7 @@ wrapper=
 # This script's own folder, resolved; no guess when it cannot be found.
 self=$(readlink -f -- "$0") && [ -n "$self" ] || { printf 'NVForever: cannot find the folder of %s\n' "$0" >&2; exit 1; }
 here=${self%/*}
-if ! { [ -n "${APPDIR:-}" ] && [ "$(readlink -f -- "$APPDIR")" = "$here" ]; }; then
+if ! { [ -n "${APPDIR:-}" ] && [ "$(readlink -f -- "$APPDIR" 2>/dev/null)" = "$here" ]; }; then
     unset APPDIR APPIMAGE ARGV0
 fi
 APPDIR=$here
@@ -35,8 +35,12 @@ state_dir() {
     case ${XDG_STATE_HOME:-} in
         /*) printf '%s\n' "$XDG_STATE_HOME"; return 0 ;;
     esac
-    if [ -n "${APPIMAGE:-}" ] && [ "${HOME:-}" = "$APPIMAGE.home" ]; then
-        return 1
+    if [ -n "${APPIMAGE:-}" ] && [ -n "${HOME:-}" ]; then
+        home_real=$(readlink -m -- "$HOME" 2>/dev/null || printf '%s' "${HOME%/}")
+        portable_real=$(readlink -m -- "$APPIMAGE.home" 2>/dev/null || printf '%s' "$APPIMAGE.home")
+        if [ "$home_real" = "$portable_real" ]; then
+            return 1
+        fi
     fi
     case ${HOME:-} in
         /*) printf '%s\n' "$HOME/.local/state" ;;
@@ -55,11 +59,11 @@ say() {
         # Notices may read markup; a link's name must not become some (no < > &).
         plain=$(printf '%s' "$1" | tr -d '<>&')
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a NVForever "NVForever cannot start" "$plain" 2>/dev/null
+            notify-send -a NVForever -- "NVForever cannot start" "$plain" 2>/dev/null
         elif command -v zenity >/dev/null 2>&1; then
             zenity --error --no-markup --title="NVForever" --text="$1" 2>/dev/null
         elif command -v kdialog >/dev/null 2>&1; then
-            kdialog --title NVForever --error "$plain" 2>/dev/null
+            kdialog --title NVForever --error -- "$plain" 2>/dev/null
         fi
     fi
 }
