@@ -98,6 +98,8 @@ pub struct McmColorModal {
     pub option_id: u8,
     pub title: String,
     pub rgb: [u8; 3],
+    /// True while `_ShowScale == 1` (script has not yet answered with `2` or cleared it).
+    pub initializing: bool,
 }
 
 /// One sub-menu row read from `StartMenu/MCM/MCM_ModList/SubMenu{id}`.
@@ -189,18 +191,22 @@ pub fn encode_mcm_rgb(r: u8, g: u8, b: u8) -> f64 {
     f64::from(u32::from(r) * 1_000_000 + u32::from(g) * 1_000 + u32::from(b))
 }
 
-fn read_option_color_rgb(g: &Game<'_>, base: &str, value_num: f64, rgb_trait: Option<(u8, u8, u8)>) -> [u8; 3] {
+/// Read explicit RGB channels from `Option{i}/_value1..3` (authoritative whenever all three
+/// are non-negative, preserving black `[0, 0, 0]`). Falls back to a packed `RRRGGGBBB`
+/// `_value` only when `_value1..3` hold the unset `-1` sentinel — never to presentation `_RGB`
+/// tint [design].
+fn read_option_color_rgb(g: &Game<'_>, base: &str, value_num: f64) -> [u8; 3] {
     let r1 = get_num(g, &format!("{base}/_value1"));
     let g1 = get_num(g, &format!("{base}/_value2"));
     let b1 = get_num(g, &format!("{base}/_value3"));
-    if r1.is_finite() && g1.is_finite() && b1.is_finite() && (r1 > 0.0 || g1 > 0.0 || b1 > 0.0) {
+    if r1.is_finite() && g1.is_finite() && b1.is_finite() && r1 >= 0.0 && g1 >= 0.0 && b1 >= 0.0 {
         return [
             r1.clamp(0.0, 255.0).round() as u8,
             g1.clamp(0.0, 255.0).round() as u8,
             b1.clamp(0.0, 255.0).round() as u8,
         ];
     }
-    if let Some((r, gr, b)) = decode_mcm_rgb(value_num).or(rgb_trait) {
+    if let Some((r, gr, b)) = decode_mcm_rgb(value_num) {
         return [r, gr, b];
     }
     [0, 0, 0]
@@ -288,9 +294,9 @@ impl McmDriver {
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_type"), 0.0);
             set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_title"), "");
             set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value"), "");
-            set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value1"), 0.0);
-            set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value2"), 0.0);
-            set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value3"), 0.0);
+            set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value1"), -1.0);
+            set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value2"), -1.0);
+            set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value3"), -1.0);
             set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/value/text/string"), "");
             set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/value/suffix/string"), "");
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_indent"), 0.0);
@@ -365,14 +371,12 @@ impl McmDriver {
         set_num(g, "StartMenu/MCM/_ActiveOption", f64::from(option_id));
         set_num(g, "StartMenu/MCM/MCM_Options/_optionID", f64::from(option_id));
         match kind {
-            McmOptionType::Checkbox | McmOptionType::Toggle => {
+            McmOptionType::Checkbox | McmOptionType::Toggle | McmOptionType::Action => {
+                // Legacy MCM types 4, 5, and 6 flip `_Value = 1 - _value` and fire `_NewValue = 1`
+                // [documented: docs/spec-notes/mcm.md §2.3].
                 let cur = get_num(g, &format!("{base}/_value"));
                 let next = if cur != 0.0 { 0.0 } else { 1.0 };
                 set_num(g, "StartMenu/MCM/_Value", next);
-                set_num(g, "StartMenu/MCM/_NewValue", 1.0);
-            }
-            McmOptionType::Action => {
-                set_num(g, "StartMenu/MCM/_Value", 1.0);
                 set_num(g, "StartMenu/MCM/_NewValue", 1.0);
             }
             McmOptionType::ScaleInt | McmOptionType::ScaleFloat => {
@@ -383,8 +387,7 @@ impl McmDriver {
             }
             McmOptionType::Color => {
                 let value_num = get_num(g, &format!("{base}/_value"));
-                let rgb_trait = decode_mcm_rgb(get_num(g, &format!("{base}/_RGB")));
-                let [r, gr, b] = read_option_color_rgb(g, &base, value_num, rgb_trait);
+                let [r, gr, b] = read_option_color_rgb(g, &base, value_num);
                 set_num(g, "StartMenu/MCM/_Value1", f64::from(r));
                 set_num(g, "StartMenu/MCM/_Value2", f64::from(gr));
                 set_num(g, "StartMenu/MCM/_Value3", f64::from(b));
@@ -474,6 +477,12 @@ impl McmDriver {
         g.ui_tree.update_values();
     }
 
+    /// Clear a pending `_DefaultScale` request when the user edits manually or a timeout expires [design].
+    pub fn clear_default_scale(g: &mut Game<'_>) {
+        set_num(g, "StartMenu/MCM/_DefaultScale", 0.0);
+        g.ui_tree.update_values();
+    }
+
     /// Commit a choice-list modal selection (`1..=LIST_SLOTS`) back to the mod script.
     pub fn commit_list(g: &mut Game<'_>, item_id: u8) {
         set_num(g, "StartMenu/MCM/_Value", f64::from(item_id));
@@ -537,12 +546,14 @@ impl McmDriver {
             let base = format!("StartMenu/MCM/MCM_Options/Option{i}");
             let raw_enable = get_num(g, &format!("{base}/_enable")).round() as i32;
             let title = get_str(g, &format!("{base}/_title"));
-            if raw_enable == 0 && title.is_empty() {
+            let kind = McmOptionType::from_mcm_float(get_num(g, &format!("{base}/_type")));
+            // `_enable == 0` hides non-header rows regardless of title (§2.3); headers with a
+            // non-empty title remain visible even when a mod leaves `_enable` at 0.
+            if raw_enable == 0 && (kind != McmOptionType::Header || title.is_empty()) {
                 continue;
             }
             let enabled = raw_enable == 1;
             let visible_disabled = raw_enable == 2;
-            let kind = McmOptionType::from_mcm_float(get_num(g, &format!("{base}/_type")));
             let mut value_text = get_str(g, &format!("{base}/_value"));
             if value_text.is_empty() {
                 // Mods using `SetUIStringEx` write formatted text to `*:1/*:N/value/*:1/string` (§2.1).
@@ -561,7 +572,7 @@ impl McmDriver {
             };
             let rgb = decode_mcm_rgb(get_num(g, &format!("{base}/_RGB")));
             let color_values = (kind == McmOptionType::Color)
-                .then(|| read_option_color_rgb(g, &base, value_num, rgb));
+                .then(|| read_option_color_rgb(g, &base, value_num));
             let image = (get_num(g, &format!("{base}/image/visible")) != 0.0)
                 .then(|| get_str(g, &format!("{base}/image/filename")))
                 .filter(|s| !s.is_empty());
@@ -603,7 +614,12 @@ impl McmDriver {
             let r = get_num(g, "StartMenu/MCM/_Value1").clamp(0.0, 255.0).round() as u8;
             let gr = get_num(g, "StartMenu/MCM/_Value2").clamp(0.0, 255.0).round() as u8;
             let b = get_num(g, "StartMenu/MCM/_Value3").clamp(0.0, 255.0).round() as u8;
-            Some(McmColorModal { option_id: active_option, title, rgb: [r, gr, b] })
+            Some(McmColorModal {
+                option_id: active_option,
+                title,
+                rgb: [r, gr, b],
+                initializing: show_scale == 1 || show_multi == 1,
+            })
         } else {
             None
         };

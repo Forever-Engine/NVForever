@@ -14,6 +14,7 @@
 
 use crate::mcm_driver::{decode_mcm_rgb, encode_mcm_rgb, McmOptionType};
 use crate::Game;
+use fnv_script::unit::VarType;
 use fnv_script::vm::{Value as ScriptValue, XVal};
 use fnv_sim::FormId;
 use fnv_ui::Value as UiValue;
@@ -67,6 +68,20 @@ impl McmJsonScale {
             && self.min <= self.max
             && self.increment.is_finite()
             && self.increment > 0.0
+    }
+
+    /// Normalize a finite numeric value to this scale's `[min, max]`, increment step, and
+    /// decimal precision (shared between modal edits and submenu defaults) [design].
+    pub fn normalize_value(&self, raw: f64) -> Option<f64> {
+        if !self.is_valid() || !raw.is_finite() {
+            return None;
+        }
+        let clamped = raw.clamp(self.min, self.max);
+        let snapped = self.min + ((clamped - self.min) / self.increment).round() * self.increment;
+        let dec = self.decimals.min(4);
+        let factor = 10_f64.powi(i32::from(dec));
+        let rounded = (snapped * factor).round() / factor;
+        Some(rounded.clamp(self.min, self.max))
     }
 }
 
@@ -152,43 +167,76 @@ impl McmJsonOption {
         }
     }
 
-    /// Explicit finite numeric defaults for multi-channel options (`MultiScale` / `Color`),
-    /// if at least one bound variable declares an explicit default [design].
-    pub fn explicit_channel_defaults(&self) -> Option<[f64; 3]> {
+    /// Validate and normalize a numeric value for channel `idx` according to this option's
+    /// type and scale rules [design].
+    pub fn normalize_channel_value(&self, idx: usize, raw: f64) -> Option<f64> {
+        if !raw.is_finite() {
+            return None;
+        }
+        match self.kind {
+            McmOptionType::Color => Some(raw.clamp(0.0, 255.0).round()),
+            McmOptionType::ScaleInt | McmOptionType::ScaleFloat | McmOptionType::MultiScale => {
+                self.scale_for_channel(idx).normalize_value(raw)
+            }
+            McmOptionType::Toggle | McmOptionType::Checkbox => {
+                Some(if raw != 0.0 { 1.0 } else { 0.0 })
+            }
+            McmOptionType::ChoiceList | McmOptionType::Text => {
+                if self.strings.is_empty() {
+                    Some(raw)
+                } else {
+                    Some(raw.clamp(0.0, (self.strings.len() - 1) as f64).round())
+                }
+            }
+            McmOptionType::Keybind => Some(raw.clamp(0.0, 265.0).round()),
+            McmOptionType::Action | McmOptionType::Header | McmOptionType::Spacer => Some(raw),
+        }
+    }
+
+    /// Explicit normalized per-channel defaults for multi-channel options (`MultiScale` /
+    /// `Color`), leaving channels without an explicit `"default"` as `None` so partial
+    /// defaults never overwrite undeclared channels [design].
+    pub fn explicit_channel_defaults(&self) -> Option<[Option<f64>; 3]> {
         match self.kind {
             McmOptionType::Color => {
-                if self.vars.len() >= 3 {
-                    if !self.vars[..3].iter().any(|v| v.has_default && v.default.is_finite()) {
-                        return None;
+                if self.vars.len() == 3 {
+                    let mut out = [None; 3];
+                    for (i, slot) in out.iter_mut().enumerate() {
+                        let v = &self.vars[i];
+                        if v.has_default && v.default.is_finite() {
+                            *slot = Some(v.default.clamp(0.0, 255.0).round());
+                        }
                     }
-                    Some([
-                        self.vars[0].default.clamp(0.0, 255.0),
-                        self.vars[1].default.clamp(0.0, 255.0),
-                        self.vars[2].default.clamp(0.0, 255.0),
-                    ])
-                } else {
+                    out.iter().any(Option::is_some).then_some(out)
+                } else if self.vars.len() == 1 {
                     let raw = self.explicit_default()?;
                     if let Some((r, g, b)) = decode_mcm_rgb(raw) {
-                        Some([f64::from(r), f64::from(g), f64::from(b)])
+                        Some([Some(f64::from(r)), Some(f64::from(g)), Some(f64::from(b))])
                     } else if raw == 0.0 {
-                        Some([0.0, 0.0, 0.0])
+                        Some([Some(0.0), Some(0.0), Some(0.0)])
                     } else {
                         None
                     }
+                } else {
+                    None
                 }
             }
             McmOptionType::MultiScale => {
                 let count = self.channel_count();
-                if !self.vars.iter().take(count).any(|v| v.has_default && v.default.is_finite()) {
-                    return None;
-                }
-                let mut out = [0.0; 3];
+                let mut out = [None; 3];
                 for (i, slot) in out.iter_mut().enumerate().take(count) {
-                    *slot = self.vars.get(i).or_else(|| self.vars.first()).map_or(0.0, |v| v.default);
+                    if let Some(v) = self.vars.get(i) {
+                        if v.has_default && v.default.is_finite() {
+                            *slot = self.normalize_channel_value(i, v.default);
+                        }
+                    }
                 }
-                Some(out)
+                out.iter().any(Option::is_some).then_some(out)
             }
-            _ => self.explicit_default().map(|d| [d, 0.0, 0.0]),
+            _ => self
+                .explicit_default()
+                .and_then(|d| self.normalize_channel_value(0, d))
+                .map(|d| [Some(d), None, None]),
         }
     }
 
@@ -413,14 +461,45 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
 
                     let mut scales = Vec::new();
                     let mut invalid_multi_scale = false;
+                    let mut has_numbered_scale = false;
+                    for key_name in opt_obj.keys() {
+                        if let Some(rest) = key_name.strip_prefix("scale") {
+                            if !rest.is_empty() && rest != "s" && rest.bytes().all(|b| b.is_ascii_digit()) {
+                                has_numbered_scale = true;
+                                if !matches!(rest, "1" | "2" | "3") {
+                                    tracing::warn!(
+                                        "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: unsupported scale slot {key_name}"
+                                    );
+                                    invalid_multi_scale = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if invalid_multi_scale {
+                        continue;
+                    }
                     if let Some(arr_val) = opt_obj.get("scales") {
+                        if has_numbered_scale {
+                            tracing::warn!(
+                                "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: ambiguous scales array mixed with numbered scale1..3"
+                            );
+                            continue;
+                        }
                         let Some(arr) = arr_val.as_array() else {
                             tracing::warn!(
                                 "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: non-array scales"
                             );
                             continue;
                         };
-                        for item in arr.iter().take(3) {
+                        if arr.is_empty() || arr.len() > 3 {
+                            tracing::warn!(
+                                "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: unsupported scales length {} (expected 1..=3)",
+                                arr.len()
+                            );
+                            continue;
+                        }
+                        for item in arr {
                             if let Some(sc) = parse_scale_object(item, &mod_name, opt_id, &title) {
                                 scales.push(sc);
                             } else {
@@ -428,14 +507,29 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                                 break;
                             }
                         }
-                    } else {
-                        for key_name in ["scale1", "scale2", "scale3"] {
+                    } else if has_numbered_scale {
+                        let mut slots: [Option<McmJsonScale>; 3] = [None, None, None];
+                        for (idx, key_name) in ["scale1", "scale2", "scale3"].into_iter().enumerate() {
                             if let Some(sc_val) = opt_obj.get(key_name) {
                                 if let Some(sc) = parse_scale_object(sc_val, &mod_name, opt_id, &title) {
-                                    scales.push(sc);
+                                    slots[idx] = Some(sc);
                                 } else {
                                     invalid_multi_scale = true;
                                     break;
+                                }
+                            }
+                        }
+                        if !invalid_multi_scale {
+                            if (slots[2].is_some() && (slots[0].is_none() || slots[1].is_none()))
+                                || (slots[1].is_some() && slots[0].is_none())
+                            {
+                                tracing::warn!(
+                                    "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: sparse numbered scale1..3 slots"
+                                );
+                                invalid_multi_scale = true;
+                            } else {
+                                for s in slots.into_iter().flatten() {
+                                    scales.push(s);
                                 }
                             }
                         }
@@ -492,6 +586,29 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                         }
                     }
                     if invalid_var_key {
+                        continue;
+                    }
+
+                    // Validate multi-channel binding cardinalities so reads/writes stay 1-to-1 [design].
+                    if kind == McmOptionType::MultiScale {
+                        let bad_vars = vars.len() > 3
+                            || (!vars.is_empty()
+                                && !scales.is_empty()
+                                && scales.len() != 1
+                                && vars.len() != scales.len());
+                        if bad_vars {
+                            tracing::warn!(
+                                "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: mismatched MultiScale cardinality ({} scales, {} vars)",
+                                scales.len(),
+                                vars.len()
+                            );
+                            continue;
+                        }
+                    } else if kind == McmOptionType::Color && !matches!(vars.len(), 0 | 1 | 3) {
+                        tracing::warn!(
+                            "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: unsupported Color vars count {} (expected 0, 1, or 3)",
+                            vars.len()
+                        );
                         continue;
                     }
 
@@ -722,7 +839,11 @@ pub fn requirements_met(
                 let Some(safe_rel) = safe_join(Path::new(""), rel) else {
                     return false;
                 };
-                let on_disk = data_dir.is_some_and(|dir| dir.join(&safe_rel).exists());
+                let on_disk = data_dir.is_some_and(|dir| {
+                    safe_join(dir, rel)
+                        .and_then(|p| confined_under_root(dir, &p))
+                        .is_some_and(|p| p.exists())
+                });
                 let vfs_rel = safe_rel.to_string_lossy().replace('\\', "/");
                 if !on_disk && !crate::mod_files::exists(&vfs_rel) {
                     return false;
@@ -782,10 +903,39 @@ fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
     (joined != base).then_some(joined)
 }
 
+/// Verify that `candidate` (already lexically joined under `root` by [`safe_join`]) stays
+/// within the resolved filesystem boundary of `root`, rejecting symlinks at `root` or any
+/// relative component and verifying canonical containment of the deepest existing ancestor [design].
+pub(crate) fn confined_under_root(root: &Path, candidate: &Path) -> Option<PathBuf> {
+    if std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink()) {
+        return None;
+    }
+    let rel = candidate.strip_prefix(root).ok()?;
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp.as_os_str());
+        if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+            return None;
+        }
+    }
+    if root.exists() {
+        let canon_root = std::fs::canonicalize(root).ok()?;
+        let mut probe = candidate;
+        while probe != root && !probe.exists() {
+            probe = probe.parent()?;
+        }
+        let canon_probe = std::fs::canonicalize(probe).ok()?;
+        if !canon_probe.starts_with(&canon_root) {
+            return None;
+        }
+    }
+    Some(candidate.to_path_buf())
+}
+
 fn ini_target_path(config_dir: &Path, save_file: Option<&str>, var: &McmJsonVar) -> Option<PathBuf> {
     if let Some(p) = &var.ini_path {
         if !p.trim().is_empty() {
-            let safe = safe_join(config_dir, p);
+            let safe = safe_join(config_dir, p).and_then(|c| confined_under_root(config_dir, &c));
             if safe.is_none() {
                 tracing::warn!("native MCM JSON rejected unsafe iniPath {p:?}");
             }
@@ -796,7 +946,7 @@ fn ini_target_path(config_dir: &Path, save_file: Option<&str>, var: &McmJsonVar)
     if sf.trim().is_empty() {
         return None;
     }
-    let safe = safe_join(config_dir, sf);
+    let safe = safe_join(config_dir, sf).and_then(|c| confined_under_root(config_dir, &c));
     if safe.is_none() {
         tracing::warn!("native MCM JSON rejected unsafe saveFile {sf:?}");
     }
@@ -1075,35 +1225,66 @@ pub fn read_option_value_cached(
     read_option_value_cached_with_fallback(g, save_file, opt, config_dir, None, cache)
 }
 
-fn read_num_var(g: &Game<'_>, form_s: &str, var_name: &str) -> Option<f64> {
-    let fid = resolve_form(g, form_s)?;
-    let (key, script) = g.instance_of(fid)?;
-    let idx = g
-        .data
-        .enabled_script(script)
-        .or_else(|| g.data.script(script))?
-        .var_index(var_name.trim())?;
-    let val = g.var(key, idx).num();
-    val.is_finite().then_some(val)
-}
-
-fn write_num_var(g: &mut Game<'_>, form_s: &str, var_name: &str, value: f64) -> bool {
-    let Some(fid) = resolve_form(g, form_s) else {
-        return false;
-    };
-    let Some((key, script)) = g.instance_of(fid) else {
-        return false;
-    };
-    let Some(idx) = g
+fn resolve_numeric_var(
+    g: &Game<'_>,
+    form_s: &str,
+    var_name: &str,
+) -> Result<(crate::game::InstKey, FormId, u16), String> {
+    let fid = resolve_form(g, form_s).ok_or_else(|| format!("unresolved form {form_s:?}"))?;
+    let (key, script) = g
+        .instance_of(fid)
+        .ok_or_else(|| format!("no script instance for form {form_s:?} (0x{:08X})", fid.0))?;
+    let compiled = g
         .data
         .enabled_script(script)
         .or_else(|| g.data.script(script))
-        .and_then(|s| s.var_index(var_name.trim()))
-    else {
-        return false;
-    };
-    g.store(key, Some(script), idx, ScriptValue::Num(value), "mcm_json", false);
-    true
+        .ok_or_else(|| format!("missing script 0x{:08X}", script.0))?;
+    let trimmed = var_name.trim();
+    let idx = compiled
+        .var_index(trimmed)
+        .ok_or_else(|| format!("unresolved script variable {trimmed:?} on {form_s:?}"))?;
+    match compiled.var_type(idx) {
+        Some(VarType::Int) => Ok((key, script, idx)),
+        Some(VarType::FloatOrRef) => {
+            if matches!(g.var(key, idx), ScriptValue::Ref(r) if r != 0) {
+                Err(format!(
+                    "script variable {trimmed:?} on {form_s:?} currently holds a form reference"
+                ))
+            } else {
+                Ok((key, script, idx))
+            }
+        }
+        Some(VarType::Other(other)) => Err(format!(
+            "script variable {trimmed:?} on {form_s:?} has non-numeric type {other:?}"
+        )),
+        None => Err(format!("undeclared script variable {trimmed:?} on {form_s:?}")),
+    }
+}
+
+fn read_num_var(g: &Game<'_>, form_s: &str, var_name: &str) -> Option<f64> {
+    match resolve_numeric_var(g, form_s, var_name) {
+        Ok((key, _, idx)) => {
+            let val = g.var(key, idx).num();
+            val.is_finite().then_some(val)
+        }
+        Err(reason) => {
+            tracing::warn!("native MCM JSON numVar read skipped: {reason}");
+            None
+        }
+    }
+}
+
+fn write_num_var(g: &mut Game<'_>, form_s: &str, var_name: &str, value: f64) -> bool {
+    match resolve_numeric_var(g, form_s, var_name) {
+        Ok((key, script, idx)) => {
+            g.store(key, Some(script), idx, ScriptValue::Num(value), "mcm_json", false);
+            true
+        }
+        Err(reason) => {
+            tracing::warn!("native MCM JSON numVar write skipped: {reason}");
+            false
+        }
+    }
 }
 
 fn read_single_var_cached_with_fallback(
@@ -1184,25 +1365,27 @@ pub fn read_option_values_cached_with_fallback(
 ) -> [f64; 3] {
     match opt.kind {
         McmOptionType::Color => {
-            if opt.vars.len() >= 3 {
+            if opt.vars.len() == 3 {
                 let r = read_single_var_cached_with_fallback(g, save_file, &opt.vars[0], config_dir, fallback_config_dir, cache);
                 let gr = read_single_var_cached_with_fallback(g, save_file, &opt.vars[1], config_dir, fallback_config_dir, cache);
                 let b = read_single_var_cached_with_fallback(g, save_file, &opt.vars[2], config_dir, fallback_config_dir, cache);
                 [r.clamp(0.0, 255.0), gr.clamp(0.0, 255.0), b.clamp(0.0, 255.0)]
-            } else {
+            } else if opt.vars.len() == 1 {
                 let raw = read_option_value_cached_with_fallback(g, save_file, opt, config_dir, fallback_config_dir, cache);
                 if let Some((r, gr, b)) = decode_mcm_rgb(raw) {
                     [f64::from(r), f64::from(gr), f64::from(b)]
                 } else {
                     [0.0, 0.0, 0.0]
                 }
+            } else {
+                [0.0, 0.0, 0.0]
             }
         }
         McmOptionType::MultiScale => {
             let count = opt.channel_count();
             let mut out = [0.0; 3];
             for (i, slot) in out.iter_mut().enumerate().take(count) {
-                if let Some(var) = opt.vars.get(i).or_else(|| opt.vars.first()) {
+                if let Some(var) = opt.vars.get(i) {
                     *slot = read_single_var_cached_with_fallback(g, save_file, var, config_dir, fallback_config_dir, cache);
                 }
             }
@@ -1260,6 +1443,7 @@ fn write_single_var_cached(
     var: &McmJsonVar,
     value: f64,
     decimals: u8,
+    require_exact_int: bool,
     config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) {
@@ -1286,7 +1470,13 @@ fn write_single_var_cached(
     }
     if let Some(glob_s) = &var.global {
         if let Some(fid) = resolve_form(g, glob_s) {
-            let _ = g.world.set_global(fid, value as f32);
+            if require_exact_int && (f64::from(value as f32) - value).abs() > 0.5 {
+                tracing::warn!(
+                    "native MCM JSON skipped lossy packed integer {value:.0} write to f32 global {glob_s:?} (use 3 separate channel globals or AuxVar/INI)"
+                );
+            } else {
+                let _ = g.world.set_global(fid, value as f32);
+            }
         }
     }
     if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
@@ -1317,7 +1507,7 @@ pub fn write_option_value_cached(
 ) {
     let decimals = opt.scale.as_ref().map_or(0, |s| s.decimals);
     for var in &opt.vars {
-        write_single_var_cached(g, save_file, var, value, decimals, config_dir, cache);
+        write_single_var_cached(g, save_file, var, value, decimals, false, config_dir, cache);
     }
     g.ui_tree.update_values();
     if let Some(call) = &opt.call {
@@ -1342,29 +1532,21 @@ pub fn write_option_values_cached(
                 values[1].clamp(0.0, 255.0).round() as u8,
                 values[2].clamp(0.0, 255.0).round() as u8,
             ];
-            if opt.vars.len() >= 3 {
-                for (i, var) in opt.vars.iter().take(3).enumerate() {
-                    write_single_var_cached(g, save_file, var, f64::from(rgb[i]), 0, config_dir, cache);
+            if opt.vars.len() == 3 {
+                for (i, var) in opt.vars.iter().enumerate() {
+                    write_single_var_cached(g, save_file, var, f64::from(rgb[i]), 0, false, config_dir, cache);
                 }
-            } else {
+            } else if opt.vars.len() == 1 {
                 let packed = encode_mcm_rgb(rgb[0], rgb[1], rgb[2]);
-                for var in &opt.vars {
-                    write_single_var_cached(g, save_file, var, packed, 0, config_dir, cache);
-                }
+                write_single_var_cached(g, save_file, &opt.vars[0], packed, 0, true, config_dir, cache);
             }
         }
         McmOptionType::MultiScale => {
             let count = opt.channel_count();
-            if opt.vars.len() >= count {
-                for (i, var) in opt.vars.iter().take(count).enumerate() {
-                    let dec = opt.scale_for_channel(i).decimals;
-                    write_single_var_cached(g, save_file, var, values[i], dec, config_dir, cache);
-                }
-            } else {
-                let dec = opt.scale_for_channel(0).decimals;
-                for var in &opt.vars {
-                    write_single_var_cached(g, save_file, var, values[0], dec, config_dir, cache);
-                }
+            for (i, var) in opt.vars.iter().take(count).enumerate() {
+                let dec = opt.scale_for_channel(i).decimals;
+                let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
+                write_single_var_cached(g, save_file, var, normalized, dec, false, config_dir, cache);
             }
         }
         _ => {
@@ -1379,13 +1561,26 @@ pub fn write_option_values_cached(
 }
 
 /// Reset all enabled editable options with explicit defaults in `submenu` back to their
-/// declared defaults, syncing bindings and invoking each option's `call` [design].
-/// Returns the number of options reset.
+/// declared normalized defaults, preserving undeclared multi-channel slots, syncing bindings,
+/// and invoking each option's `call` [design]. Returns the number of options reset.
 pub fn reset_submenu_defaults(
     g: &mut Game<'_>,
     save_file: Option<&str>,
     submenu: &McmJsonSubmenu,
     config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> usize {
+    reset_submenu_defaults_with_fallback(g, save_file, submenu, config_dir, None, cache)
+}
+
+/// Like [`reset_submenu_defaults`], reading untouched multi-channel slots with
+/// `fallback_config_dir` so partial defaults never overwrite undeclared channels [design].
+pub fn reset_submenu_defaults_with_fallback(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    submenu: &McmJsonSubmenu,
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> usize {
     let mut reset_count = 0;
@@ -1397,12 +1592,28 @@ pub fn reset_submenu_defaults(
             McmOptionType::Header | McmOptionType::Spacer | McmOptionType::Action => continue,
             McmOptionType::Color | McmOptionType::MultiScale => {
                 if let Some(defaults) = opt.explicit_channel_defaults() {
-                    write_option_values_cached(g, save_file, opt, defaults, config_dir, cache);
+                    let mut merged = read_option_values_cached_with_fallback(
+                        g,
+                        save_file,
+                        opt,
+                        config_dir,
+                        fallback_config_dir,
+                        cache,
+                    );
+                    for (i, d) in defaults.into_iter().enumerate().take(opt.channel_count()) {
+                        if let Some(val) = d {
+                            merged[i] = val;
+                        }
+                    }
+                    write_option_values_cached(g, save_file, opt, merged, config_dir, cache);
                     reset_count += 1;
                 }
             }
             _ => {
-                if let Some(default) = opt.explicit_default() {
+                if let Some(default) = opt
+                    .explicit_default()
+                    .and_then(|d| opt.normalize_channel_value(0, d))
+                {
                     write_option_value_cached(g, save_file, opt, default, config_dir, cache);
                     reset_count += 1;
                 }
@@ -1793,6 +2004,45 @@ mod tests {
         assert_eq!(mods[0].mod_name, "DemoMenu");
         assert_eq!(mods[0].display_name, "Café Menu");
         assert_eq!(mods[0].description, "Préférence €");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn confined_under_root_allows_contained_paths_and_rejects_outside_or_symlink_escapes() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-confine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("Config");
+        let outside = tmp.join("Outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let inside = root.join("sub").join("Mod.ini");
+        assert_eq!(confined_under_root(&root, &inside), Some(inside));
+        assert_eq!(confined_under_root(&root, &outside.join("Escape.ini")), None);
+
+        // If the OS/environment permits creating symlinks, verify a symlink pointing outside
+        // `root` is rejected by `ini_target_path`.
+        let link = root.join("escape_link");
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(&outside, &link).is_ok();
+        if linked {
+            let var = McmJsonVar {
+                form: None,
+                aux_var: None,
+                key: 0,
+                config_ini: Some("Main:V".into()),
+                ini_path: Some("escape_link/Steal.ini".into()),
+                global: None,
+                ui_trait: None,
+                num_var: None,
+                default: 0.0,
+                has_default: false,
+            };
+            assert_eq!(ini_target_path(&root, None, &var), None);
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

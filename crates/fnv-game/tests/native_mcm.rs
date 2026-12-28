@@ -1040,3 +1040,248 @@ fn native_mcm_json_numvar_multiscale_color_action_and_defaults() {
     assert!(g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_fe_dis")).is_none());
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn legacy_mcm_black_rgb_hidden_enable_zero_and_type6_toggle_roundtrip() {
+    let f = fixture();
+    let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), cfg);
+    g.new_game();
+    let src = MemSource::default().with(
+        "menus\\options\\start_menu.xml",
+        r#"<menu name="StartMenu"><class>&StartMenu;</class><rect name="NOGLOW_BRANCH"><rect name="main_container"></rect></rect></menu>"#,
+    );
+    g.ui_tree.load_menu(&src, "menus\\options\\start_menu.xml").unwrap();
+    McmDriver::open(&mut g);
+
+    // Option 1: explicit black [0, 0, 0] via _value1..3 while presentation _RGB stays amber (255182066).
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_enable", fnv_ui::Value::Num(1.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_type", fnv_ui::Value::Num(9.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_title", fnv_ui::Value::Str("Shadow Color".into()));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_value1", fnv_ui::Value::Num(0.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_value2", fnv_ui::Value::Num(0.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_value3", fnv_ui::Value::Num(0.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option1/_RGB", fnv_ui::Value::Num(255_182_066.0));
+
+    // Option 2: _enable == 0 with non-empty title on non-header must be excluded from snapshot.
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_enable", fnv_ui::Value::Num(0.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_type", fnv_ui::Value::Num(5.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option2/_title", fnv_ui::Value::Str("Hidden Row".into()));
+
+    // Option 3: legacy _type == 6 custom-label toggle starts at 1 and flips 1 -> 0 -> 1.
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_enable", fnv_ui::Value::Num(1.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_type", fnv_ui::Value::Num(6.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_title", fnv_ui::Value::Str("Custom Switch".into()));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_value", fnv_ui::Value::Num(1.0));
+    g.ui_tree.update_values();
+
+    let snap = McmDriver::snapshot(&g);
+    assert_eq!(snap.options.len(), 2, "_enable == 0 non-header option must be excluded");
+    assert_eq!(snap.options[0].id, 1);
+    assert_eq!(snap.options[0].color_values, Some([0, 0, 0]), "black [0,0,0] must not become amber");
+
+    // Activating Option 1 opens color modal initialized to [0, 0, 0] with initializing = true.
+    McmDriver::activate_option(&mut g, 1);
+    let snap2 = McmDriver::snapshot(&g);
+    let cm = snap2.color_modal.expect("color modal open");
+    assert_eq!(cm.rgb, [0, 0, 0]);
+    assert!(cm.initializing);
+    McmDriver::commit_color(&mut g, [0, 0, 0]);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(0.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value1"), Some(0.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value2"), Some(0.0));
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value3"), Some(0.0));
+
+    // Legacy _type == 6 flips 1 -> 0, then 0 -> 1.
+    McmDriver::activate_option(&mut g, 3);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(0.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_value", fnv_ui::Value::Num(0.0));
+    McmDriver::activate_option(&mut g, 3);
+    assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(1.0));
+}
+
+#[test]
+fn json_partial_defaults_cardinalities_normalization_numvar_types_and_packed_global_guard() {
+    use fnv_esm::raw::Subrecord;
+    use fnv_script::vm::Value as ScriptValue;
+
+    let base = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+    // Script with iCount (Int, idx 1), rTarget (FloatOrRef, idx 2), sName (Other "string_var", idx 3)
+    // plus a GLOB (0x0100_0900, TestPackedGlob) for testing packed RGB f32 precision guard.
+    let schr = [
+        0u32.to_le_bytes(),
+        0u32.to_le_bytes(),
+        0u32.to_le_bytes(),
+        3u32.to_le_bytes(),
+        1u32.to_le_bytes(),
+    ]
+    .concat();
+    let slsd_int = |idx: u32| [idx.to_le_bytes().as_slice(), &[0u8; 12], &[1u8], &[0u8; 7]].concat();
+    let slsd_float = |idx: u32| [idx.to_le_bytes().as_slice(), &[0u8; 12], &[0u8], &[0u8; 7]].concat();
+    let slsd_other = |idx: u32| [idx.to_le_bytes().as_slice(), &[0u8; 12], &[2u8], &[0u8; 7]].concat();
+    let scpt = record(
+        b"SCPT",
+        0,
+        0x0800,
+        &[
+            Subrecord { sig: *b"EDID", data: z("TypeCheckScpt"), extended: false },
+            Subrecord { sig: *b"SCHR", data: schr, extended: false },
+            Subrecord { sig: *b"SLSD", data: slsd_int(1), extended: false },
+            Subrecord { sig: *b"SCVR", data: z("iCount"), extended: false },
+            Subrecord { sig: *b"SLSD", data: slsd_float(2), extended: false },
+            Subrecord { sig: *b"SCVR", data: z("rTarget"), extended: false },
+            Subrecord { sig: *b"SLSD", data: slsd_other(3), extended: false },
+            Subrecord { sig: *b"SCVR", data: z("sName"), extended: false },
+        ],
+    );
+    let qust = record(
+        b"QUST",
+        0,
+        0x0801,
+        &[
+            Subrecord { sig: *b"EDID", data: z("TypeCheckQuest"), extended: false },
+            Subrecord { sig: *b"SCRI", data: 0x0100_0800u32.to_le_bytes().to_vec(), extended: false },
+            Subrecord { sig: *b"DATA", data: vec![1, 0, 0, 0, 0, 0, 0, 0], extended: false },
+        ],
+    );
+    let glob = record(
+        b"GLOB",
+        0,
+        0x0900,
+        &[
+            Subrecord { sig: *b"EDID", data: z("TestPackedGlob"), extended: false },
+            Subrecord { sig: *b"FNAM", data: vec![b'f'], extended: false },
+            Subrecord { sig: *b"FLTV", data: 42.0f32.to_le_bytes().to_vec(), extended: false },
+        ],
+    );
+    let plugin = Plugin::parse(
+        &[tes4(), top(b"GLOB", &glob), top(b"SCPT", &scpt), top(b"QUST", &qust)].concat(),
+        "TypeCheck.esp".into(),
+    )
+    .unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let schema = Schema::load_dir(root.join("schemas/fnv")).unwrap();
+    let functions_path = root.join("schemas/script/functions.json");
+    let functions_json: Json =
+        serde_json::from_str(&std::fs::read_to_string(&functions_path).unwrap()).unwrap();
+    let plugins = [base, plugin];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(
+        &lo,
+        &schema,
+        FunctionTable::load(&functions_path).unwrap(),
+        &functions_json,
+        &refs,
+    );
+    let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), cfg);
+    g.new_game();
+    let qkey = InstKey::Quest { quest: FormId(0x0100_0801) };
+    // Put a live Ref in rTarget (idx 2) and sentinel value in sName (idx 3).
+    g.store_raw(qkey, Some(FormId(0x0100_0800)), 2, ScriptValue::Ref(0x0000_0014));
+    g.store_raw(qkey, Some(FormId(0x0100_0800)), 3, ScriptValue::Num(777.0));
+
+    let json = r#"{
+        "modName": "EdgeRules",
+        "displayName": "Edge Rules",
+        "submenus": {
+            "0": {
+                "listTitle": "Rules",
+                "options": {
+                    "1": {
+                        "title": "Partial Color Default",
+                        "type": 9,
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_ER_RGB", "key": 0, "default": 200 },
+                            { "form": "00000014", "auxVar": "*_ER_RGB", "key": 1 },
+                            { "form": "00000014", "auxVar": "*_ER_RGB", "key": 2 }
+                        ]
+                    },
+                    "2": {
+                        "title": "OutOfBounds Slider Default",
+                        "type": 2,
+                        "scale": { "valueMin": 0, "valueMax": 100, "valueIncrement": 5, "valueDecimal": 0 },
+                        "vars": [ { "form": "00000014", "auxVar": "*_ER_Sld", "key": 0, "default": 500 } ]
+                    },
+                    "3": {
+                        "title": "Bad Sparse Scales",
+                        "type": 8,
+                        "scale1": { "valueMin": 0, "valueMax": 10, "valueIncrement": 1 },
+                        "scale3": { "valueMin": 0, "valueMax": 10, "valueIncrement": 1 }
+                    },
+                    "4": {
+                        "title": "Bad Cardinality Multi",
+                        "type": 8,
+                        "scales": [
+                            { "valueMin": 0, "valueMax": 10, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 10, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 10, "valueIncrement": 1 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_ER_M", "key": 0 },
+                            { "form": "00000014", "auxVar": "*_ER_M", "key": 1 }
+                        ]
+                    },
+                    "5": {
+                        "title": "Bad 2-Var Color",
+                        "type": 9,
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_ER_C2", "key": 0 },
+                            { "form": "00000014", "auxVar": "*_ER_C2", "key": 1 }
+                        ]
+                    },
+                    "6": {
+                        "title": "NonNumeric StringVar",
+                        "type": 2,
+                        "vars": [ { "form": "TypeCheckQuest", "numVar": "sName" } ]
+                    },
+                    "7": {
+                        "title": "LiveRef FloatOrRef",
+                        "type": 2,
+                        "vars": [ { "form": "TypeCheckQuest", "numVar": "rTarget" } ]
+                    },
+                    "8": {
+                        "title": "Packed RGB Global Guard",
+                        "type": 9,
+                        "vars": [ { "form": "00000014", "auxVar": "*_ER_Pack", "key": 0, "global": "TestPackedGlob" } ]
+                    }
+                }
+            }
+        }
+    }"#;
+    let parsed = parse_mcm_json(json, &BTreeMap::new()).expect("valid mod");
+    let opts = &parsed.submenus[0].options;
+    // Options 3, 4, 5 must have been rejected by parser validation.
+    let ids: Vec<u32> = opts.iter().map(|o| o.id).collect();
+    assert_eq!(ids, vec![1, 2, 6, 7, 8]);
+
+    let mut cache = IniCache::default();
+    // 1. Partial color default: set [10, 140, 80], then reset -> [200, 140, 80] (G/B preserved!).
+    fnv_game::mcm_json::write_option_values_cached(&mut g, None, &opts[0], [10.0, 140.0, 80.0], None, &mut cache);
+    assert_eq!(opts[0].explicit_channel_defaults(), Some([Some(200.0), None, None]));
+    let reset = fnv_game::mcm_json::reset_submenu_defaults_with_fallback(&mut g, None, &parsed.submenus[0], None, None, &mut cache);
+    assert_eq!(reset, 2);
+    assert_eq!(
+        fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, None, &opts[0], None, None, &mut cache),
+        [200.0, 140.0, 80.0]
+    );
+
+    // 2. Out-of-bounds default 500 on [0..=100] slider normalized to 100.0.
+    assert_eq!(read_option_value_cached(&g, None, &opts[1], None, &mut cache), 100.0);
+
+    // 6 & 7. numVar refuses VarType::Other and live ScriptValue::Ref without overwriting them.
+    write_option_value_cached(&mut g, None, &opts[2], 99.0, None, &mut cache);
+    assert_eq!(g.var(qkey, 3), ScriptValue::Num(777.0), "string_var/Other must not be overwritten");
+    write_option_value_cached(&mut g, None, &opts[3], 99.0, None, &mut cache);
+    assert_eq!(g.var(qkey, 2), ScriptValue::Ref(0x0000_0014), "live Ref variable must not be overwritten");
+
+    // 8. Packed RGB 255_182_066 cannot round-trip in f32 GLOB -> global stays 42.0 while AuxVar gets exact 255_182_066.
+    fnv_game::mcm_json::write_option_values_cached(&mut g, None, &opts[4], [255.0, 182.0, 66.0], None, &mut cache);
+    assert_eq!(g.world.global(FormId(0x0100_0900)).unwrap(), 42.0, "lossy packed RGB must not corrupt f32 global");
+    assert_eq!(
+        g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_er_pack")).and_then(|v| v.first()),
+        Some(&fnv_script::vm::XVal::Num(255_182_066.0))
+    );
+}

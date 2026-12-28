@@ -327,65 +327,70 @@ Extending §7.1–§7.2 while keeping `[UI] NativeMCM` off by default (zero beha
 for unmodded vanilla or baseline external-XML sessions):
 
 - **Legacy MCM protocol parity (`crates/fnv-game/src/mcm_driver.rs`):**
-  - `_ActiveMenu` receives the selected mod entry's `_modIndex2` (not `_ActiveSubMenu`),
-    matching §2.2 ("Multiple Menus") [documented: §2.2].
-  - `_enable == 2` is preserved as visible-but-greyed (`visible: true`, `enabled: false`),
-    matching §2.3, so greyed-out options render dimmed and refuse activation [documented: §2.3].
-  - Option text readback reads `Option{i}/value/text/string` (`*:1/*:N/value/*:1/string`)
-    when `_value` is empty, and reads `Option{i}/_prefix` alongside `_suffix`/`_suffixText`,
-    matching §2.1 and §2.3 [documented: §2.1, §2.3].
-  - Color options (`_type == 9`) read `_value1`–`_value3` (`0..=255` RGB) with fallback to
-    9-digit `_RGB` (`RRRGGGBBB`) [documented: §2.3, §2.4]. Activating a `_type == 9` row
-    seeds `_Value1`–`_Value3`, marks `MCM_RGB/visible = 1`, and sets `_ShowScale = 1` so
-    mods that respond to `_ShowScale` can customize/reset while mods that expect direct RGB
-    editing also open the native visual color picker immediately [design]. Accepting writes
-    `_Value1`–`_Value3`, packed `RRRGGGBBB` to `_Value`, clears `MCM_RGB/visible` /
-    `_ShowScale` / `_ShowMultiScale` / `_DefaultScale`, and sets `_NewValue = 1`
-    [documented: §1, §2.4; packed `_Value` mirror `[design]`].
-  - `McmDriver::snapshot` also captures `Option{i}/image` and `MCM_ModTitle/ModTitle1|2/image`
-    visibility/filenames when populated by mod scripts [design].
+  - `_ActiveMenu` receives the selected mod entry's `_modIndex2` (not `_ActiveSubMenu`)
+    [documented: §2.2].
+  - `_enable == 0` hides non-header rows regardless of title, `_enable == 1` is active, and
+    `_enable == 2` is visible-but-greyed (`visible_disabled: true`, `enabled: false`) and
+    publishes `MCM_Options/_optionID = 0` on hover [documented: §2.3, §2.4].
+  - Option text readback checks `Option{i}/_value`, falling back to
+    `Option{i}/value/text/string` (`*:1/*:N/value/*:1/string`), and reads
+    `Option{i}/_prefix` alongside `_suffix`/`_suffixText` [documented: §2.1, §2.3].
+  - `_type == 6` flips `_Value = 1 - _value` and sets `_NewValue = 1` while rendering
+    `_textOn`/`_textOff` [documented: §2.3].
+  - Color options (`_type == 9`) store R/G/B `0..=255` in `_value1`–`_value3` and read back
+    `_Value1`–`_Value3` on `_NewValue = 1` [documented: §1, §2.3, §2.4]. In the virtual
+    tree, unset `_value1`–`_value3` initialize to `-1` so explicit black `[0, 0, 0]` is
+    preserved and never confused with the presentation `_RGB` tint; only unset (`< 0`)
+    channels fall back to a packed `RRRGGGBBB` `_value` [design]. Activating a `_type == 9`
+    row seeds `_Value1`–`_Value3`, marks `MCM_RGB/visible = 1`, and signals `_ShowScale = 1`
+    so scripts that customize/initialize on a later frame update the open picker before
+    user edits, while direct-edit mods also open immediately; `_DefaultScale` waits are
+    bounded with protocol synchronization if the user edits or the script does not answer
+    [design]. Accepting writes `_Value1`–`_Value3` [documented: §1, §2.4] and mirrors
+    packed `RRRGGGBBB` to `_Value` [design].
+  - `McmDriver::snapshot` captures `Option{i}/image` and `MCM_ModTitle/ModTitle1|2/image`
+    visibility/filenames for native `ImageNode` rendering in `mods_native` [design].
 - **MCM Extender JSON parity (`crates/fnv-game/src/mcm_json.rs`):**
-  - `vars[].numVar` reads and writes live quest/object script variables via
-    `Game::instance_of` / `Game::var` / `Game::store` alongside `auxVar`, `global`,
-    `configINI`/`iniPath`, and `uiTrait` [hypothesis: JSON `numVar` schema; binding order
-    and write-through `[design]`].
-  - Multi-channel scale/color options (`type` `8` and `9`): parse optional `scales` array
-    or `scale1`–`scale3` objects (falling back to single `scale` or RGB `0..=255`), read
-    and write 1..=3 channels via `read_option_values_cached_with_fallback` /
-    `write_option_values_cached` (mapping channel `i` to `vars[i]` when `vars.len() >= scales`,
-    or packing/unpacking `RRRGGGBBB` for single-var `type == 9` color bindings) [hypothesis:
-    JSON multi-scale/color schema; packing fallback and bounds validation `[design]`].
-  - `enable == 2` in JSON options renders visible-but-greyed and non-interactive [design].
-  - JSON `Action` (`type == 6`), `MultiScale` (`type == 8`), `Color` (`type == 9`), `Text`
-    (`type == 7` with optional `strings` cycling), and per-submenu `Defaults` reset are
-    wired in `mods_native.rs` (`Action` invokes `write_option_value_cached` with `1.0` so
-    both `vars`-backed and `call`-only actions execute; `Defaults` resets all editable
-    options with explicit defaults in the active submenu and triggers each option's `call`)
-    [design].
-- **Native Bevy Mods UI (`engine/nvf-play/src/pause/mods_native.rs`):**
+  - External JSON schema extensions (`vars[].numVar`, multi-channel `scales` /
+    `scale1`–`scale3`, `enable == 2`, and JSON `type` `6` Action / `7` Text / `8`
+    MultiScale / `9` Color conventions) remain `[hypothesis]` pending a cited public
+    schema spec (observer check 8809-mcm-extender-json-schema).
+  - Host behavior `[design]`: `numVar` reads/writes only declared numeric (`Int` /
+    `FloatOrRef`) quest/object script variables via `Game::instance_of` / `var` / `store`
+    (rejecting `VarType::Other` such as `string_var`/`array_var`); `scales` rejects empty,
+    `> 3`, or sparse numbered holes (`scale1` + `scale3` without `scale2`) and ambiguous
+    channel/variable cardinalities; partial per-channel defaults (`[Option<f64>; 3]`)
+    preserve undeclared channels and normalize declared defaults through the same bounds/
+    increment/decimal check used by sliders; single-var packed RGB refuses silent lossy
+    `f32` `GLOB` truncation; INI read/write paths enforce resolved-ancestor confinement
+    under the allowed root and reject symlinks; JSON `Action`, `MultiScale`, `Color`,
+    `Text`, and per-submenu `Defaults` execute through `script::with_world` against the
+    live played `SimState` world.
+- **Native Bevy Mods UI (`engine/nvf-play/src/pause/mods_native.rs`, `pause.rs`):**
   - **Graphical mouse-draggable sliders & multi-sliders:** visual slider tracks with
-    proportional fill bars (`RelativeCursorPosition` click & drag), `[-]`/`[+]` step
-    buttons, `Shift+Left/Right` 10x fast stepping, clickable channel rows on multi-sliders,
-    and clickable `Default` / `Accept` / `Cancel` buttons [design].
+    proportional fill bars (`RelativeCursorPosition` click & continuous drag), `[-]`/`[+]`
+    step buttons, `Shift+Left/Right` 10x fast stepping, clickable channel rows, and
+    clickable `Default` / `Accept` / `Cancel` buttons [design].
   - **Visual RGB Color Picker modal (`ColorModal`):** live large color preview swatch,
-    `#RRGGBB` + `R/G/B` readout, clickable preset color swatches, 3 interactive draggable
-    R/G/B slider tracks, inline color swatches on option rows, and `R: Default` / `Accept`
-    / `Cancel` buttons [design].
+    `#RRGGBB` + `R/G/B` readout, 12 clickable preset swatches, 3 tinted draggable R/G/B
+    slider tracks, inline color swatches on option rows, and `Default` / `Accept` /
+    `Cancel` buttons [design].
   - **Keybind UX:** human-readable key names via `fnv_script::keys::key_name`, plus mouse
-    button capture (`MouseButton::Left..Forward` -> DX scancodes `256..=260`) and wheel
-    scroll (`264`/`265`) [documented: §2.3 `GetMouseButtonPress` / `264`/`265`; Bevy mapping
-    `[design]`].
-  - **2-column option layout (`columns == 2`), scrollable sub-menu tabs (all 10+ tabs),
-    live mod search bar (`/` or click), and clickable `Defaults` / `Back` controls**
-    [design].
+    buttons (`256..=260`) and wheel (`264`/`265`) [documented: §2.3 `GetMouseButtonPress` /
+    `264`/`265` and `script_input.rs` DirectX scancodes; Bevy conversion `[design]`].
+  - **2-column option layout (`columns == 2`) with whole-row scrolling and legacy odd/even
+    slot placement, scrollable sub-menu tabs (all 10+ tabs), live mod search bar wired into
+    `pause::collect_search_keys` & `KeyboardCapture` (cleared on session reset), unified
+    rail viewport count, native `ImageNode` option/banner previews, and clickable
+    `Defaults` / `Back` controls** [design].
 - **Custom mod-injected XML tiles in Native MCM (`crates/fnv-ui/src/mcm_virtual.rs`,
-  `engine/nvf-play/src/tiles/draw.rs`, `engine/nvf-play/src/tiles/mod.rs`):**
-  - When Native MCM is active, `tiles::draw::mods_page` suppresses only the virtual
-    headless standard MCM chrome tiles (`_nvf_virtual_mcm == 1` standard children other than
-    `MCM_Images` and visible `ModTitle*/image` / `Option*/image`), while allowing custom
-    mod-injected XML tiles (`StartMenu/MCM/MCM_Images/**`, extra non-standard child tiles
-    injected under `StartMenu/MCM`, and non-MCM mod-added `StartMenu` siblings) to draw
-    natively at `MODS_Z` and receive tile input when visible [design].
-  - `ensure_virtual_mcm` preserves any non-MCM `StartMenu` mod tiles untouched, and
-    `tiles::mod.rs` keeps `LegacyModsAvailable` aware of non-MCM custom `StartMenu` tiles
-    even when Native MCM is enabled [design].
+  `engine/nvf-play/src/tiles/draw.rs`, `tiles/input.rs`, `tiles/mod.rs`):**
+  - `ensure_virtual_mcm` still replaces external `MCM.xml` framework chrome at mount time
+    (preserving the `#8827` single-window guarantee). Custom XML pass-through covers
+    **post-mount tiles injected under `StartMenu/MCM/MCM_Images` (`*:17`), extra post-mount
+    non-standard children under `StartMenu/MCM`, and non-MCM `StartMenu` sibling overlays**
+    [design].
+  - Both `tiles::draw::mods_page` and `tiles::input` gate the virtual-chrome filter strictly
+    on `game.cfg.native_mcm` (zero effect when Native MCM is off) and share
+    `is_virtual_mcm_chrome`, while suppressing underlying `StartMenu` XML keyboard/click
+    dispatch whenever a native modal or search box is active [design].

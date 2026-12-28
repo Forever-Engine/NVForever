@@ -2427,6 +2427,18 @@ fn item_mod_page(commands: &mut Commands, game: Option<&fnv_game::Game<'_>>, vie
     }
 }
 
+/// Filter `StartMenu` Mods-page draw pieces: always drop `MCM_Trigger` (NVForever's own
+/// pause-menu Mods row stands for it) and, only when opt-in Native MCM is active, drop
+/// virtual headless MCM chrome tiles while preserving custom mod XML tiles [design].
+pub(crate) fn filter_mods_page_pieces(ui: &Ui, native_mcm: bool, drawn: &mut Vec<Piece>) {
+    if let Some(trigger) = ui.find_tile(super::mods::MCM_TRIGGER) {
+        drawn.retain(|p| !under(ui, p.tile, &[trigger]));
+    }
+    if native_mcm {
+        drawn.retain(|p| !fnv_ui::mcm_virtual::is_virtual_mcm_chrome(ui, p.tile));
+    }
+}
+
 /// The pause menu's Mods page (T11, `super::mods`): the tiles mods added to `StartMenu`,
 /// drawn as T5 draws the HUD's ([`Select::Mods`]: a loose replacement's own tiles, not the
 /// archived file's), in interface units, at [`super::mods::MODS_Z`]; nothing while `on` is
@@ -2434,6 +2446,7 @@ fn item_mod_page(commands: &mut Commands, game: Option<&fnv_game::Game<'_>>, vie
 #[allow(clippy::too_many_arguments)]
 fn mods_page(commands: &mut Commands, script: &ScriptState, on: bool, z: i32, kit: &mut FontKit, drawn: &mut Drawn, nodes: &mut Nodes, scale: f32, heading: f32, glyphs: &crate::pad::PadGlyphs) {
     let files = script.rt.as_ref().and_then(|rt| rt.game.ui_files.as_deref());
+    let native_mcm = script.rt.as_ref().is_some_and(|rt| rt.game.cfg.native_mcm);
     let ui = script.rt.as_ref().filter(|rt| rt.game.ui_files.is_some()).map(|rt| &rt.game.ui_tree);
     let menu = ui.filter(|_| on).and_then(|ui| ui.menu(super::mods::START_MENU).map(|m| (ui, m)));
     let (pieces, roots) = match menu {
@@ -2451,16 +2464,7 @@ fn mods_page(commands: &mut Commands, script: &ScriptState, on: bool, z: i32, ki
             let resolve = |font: f64| kit.font_number(font);
             let vanilla = files.and_then(|files| archived_names(ui, menu, files, &mut drawn.vanilla));
             let (mut drawn, roots) = pieces_with_fonts(ui, menu, &measured, &resolve, Select::Mods { vanilla, by_locus: true }, true);
-            // MCM's trigger is its row in the original's pause column, which NVForever's
-            // column stands for (its Mods entry): not drawn over it [design: owner-review.md #34].
-            if let Some(trigger) = ui.find_tile(super::mods::MCM_TRIGGER) {
-                drawn.retain(|p| !under(ui, p.tile, &[trigger]));
-            }
-            // In opt-in Native MCM mode, suppress only virtual headless MCM chrome tiles
-            // while letting custom mod-injected XML tiles (MCM_Images/**, extra non-standard
-            // MCM children, visible ModTitle*/Option* images, and non-MCM StartMenu overlays)
-            // draw natively at MODS_Z [design].
-            drawn.retain(|p| !fnv_ui::mcm_virtual::is_virtual_mcm_chrome(ui, p.tile));
+            filter_mods_page_pieces(ui, native_mcm, &mut drawn);
             (drawn, roots)
         }
         None => (Vec::new(), 0),
