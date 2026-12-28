@@ -3705,7 +3705,7 @@ fn draw(
     mut holds: Query<&mut WeaponHold>,
     dressed: Query<(Option<&PuppetEquipment>, Has<Puppet>)>,
     (mut fighters, mut attacks, main_menu, mut shots, mut fired, combat): (ResMut<Fighters>, MessageWriter<PlayAttack>, Option<Res<nvf_play::main_menu::MainMenu>>, MessageWriter<PuppetShot>, MessageWriter<nvf_play::combat::ShotFired>, Option<Res<nvf_play::combat::Combat>>),
-    (sfx, listener, mut sounds, lying, seats, arm, second): (Option<Res<Sfx>>, Option<Res<Player>>, MessageWriter<PlaySound>, Query<(), Or<(With<Dying>, With<crate::ragdoll::Corpse>)>>, Query<(Has<crate::furniture::SitOn>, Has<crate::furniture::OnFurniture>, Has<crate::furniture::GetUp>)>, Option<Res<nvf_play::armwrestle_coop::ArmBodies>>, Option<Res<SecondListener>>),
+    (sfx, listener, mut sounds, lying, seats, arm, second): (Option<Res<Sfx>>, Option<Res<Player>>, MessageWriter<PlaySound>, Query<(), Or<(With<Dying>, With<crate::ragdoll::Corpse>)>>, Query<(Has<crate::furniture::SitOn>, Has<crate::furniture::OnFurniture>, Has<crate::furniture::GetUp>)>, Option<Res<nvf_minigames::armwrestle_coop::ArmBodies>>, Option<Res<SecondListener>>),
 ) {
     let (Ok(world_root), Some(loc)) = (root.single(), loc) else { return };
     if at_main_menu(main_menu.as_deref()) {
@@ -3821,7 +3821,7 @@ fn draw(
         // the order away again every frame (#7043).
         if let Ok((sitting, on, leaving)) = seats.get(e) {
             // At the arm wrestling table: this game's chair of its side, its own chair
-            // numbered apart (`nvf_play::armwrestle_coop::ArmBodies`).
+            // numbered apart (`nvf_minigames::armwrestle_coop::ArmBodies`).
             match arm.as_deref().map_or(newest.furniture, |a| a.player_furniture(id, newest.furniture)) {
                 0 if on && !leaving => {
                     commands.entity(e).insert(crate::furniture::GetUp);
@@ -4665,7 +4665,7 @@ fn follow_npcs(
     (sfx, listener, mut sounds, mut sim, loc, second): (Option<Res<Sfx>>, Option<Res<Player>>, MessageWriter<PlaySound>, Option<ResMut<nvf_play::sim::SimState>>, Option<Res<Location>>, Option<Res<SecondListener>>),
     solo: Option<Res<nvf_play::save::SoloBase>>,
     mut streamed_since: Local<Option<f32>>,
-    arm: Option<Res<nvf_play::armwrestle_coop::ArmBodies>>,
+    arm: Option<Res<nvf_minigames::armwrestle_coop::ArmBodies>>,
 ) {
     let now = time.elapsed_secs();
     let coop = &mut *coop;

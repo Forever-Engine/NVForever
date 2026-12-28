@@ -127,7 +127,7 @@ pub struct Kit {
 }
 
 impl Kit {
-    pub(crate) fn load(data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) -> Kit {
+    pub fn load(data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) -> Kit {
         Kit {
             font: crate::interface::screen_face(FONT, plain_font(36.0, 15.0), data, images, bc),
             title: crate::interface::screen_face(TITLE_FONT, plain_font(38.0, 16.0), data, images, bc),
@@ -221,11 +221,11 @@ pub fn draw(
 }
 
 pub struct Ctx<'a> {
-    pub(crate) kit: &'a mut Kit,
-    pub(crate) data: Option<&'a GameData>,
-    pub(crate) images: &'a mut Assets<Image>,
-    pub(crate) bc: bool,
-    pub(crate) glyphs: &'a crate::pad::PadGlyphs,
+    pub kit: &'a mut Kit,
+    pub data: Option<&'a GameData>,
+    pub images: &'a mut Assets<Image>,
+    pub bc: bool,
+    pub glyphs: &'a crate::pad::PadGlyphs,
 }
 
 impl Ctx<'_> {
@@ -311,15 +311,15 @@ fn info_lines() -> crate::vector_menu::Drawing {
 /// corner. The casino games' and caravan's boxes are lockpicking's ([`sharp_info_box`])
 /// [design: "check all box UIs and make sure they have their
 /// Sharp font version"].
-pub(crate) fn info_bracket(w: f32, h: f32) -> crate::vector_menu::Drawing {
+pub fn info_bracket(w: f32, h: f32) -> crate::vector_menu::Drawing {
     crate::vector_menu::Drawing::new(w, h).vline(0.0, 0.0, h).hline_up(0.0, w, h)
 }
 
 /// An information box `w` by `h` with Sharp on, its top left at `x, y`: [`info_bracket`]
 /// over the boxes' backing (`crate::vector_menu`), as lockpicking's own. The backing takes
-/// the place of the soft glass behind the rows (`crate::casino_hud::glass`), which the game's
+/// the place of the soft glass behind the rows (`nvf_minigames::casino_hud::glass`), which the game's
 /// font keeps.
-pub(crate) fn sharp_info_box(p: &mut ChildSpawnerCommands, c: &mut Ctx, x: f32, y: f32, w: f32, h: f32, color: Color) {
+pub fn sharp_info_box(p: &mut ChildSpawnerCommands, c: &mut Ctx, x: f32, y: f32, w: f32, h: f32, color: Color) {
     crate::vector_menu::spawn(p, &info_bracket(w, h).fill(0.0, 0.0, w, h), x, y, color, c.images);
 }
 

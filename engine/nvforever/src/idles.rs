@@ -1142,7 +1142,7 @@ type Drawn = (Entity, &'static RefVisual, &'static ActorRig, Option<&'static mut
 type FallenAndHit<'w, 's> = (Query<'w, 's, (), crate::furniture::Fallen>, Local<'s, DriveScratch>, Option<Res<'w, Messages<nvf_play::combat::ActorHit>>>);
 
 /// The player's controls, and the arm-wrestling table (whose chairs have no fidgets).
-type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_play::armwrestle::ArmTable>>);
+type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_minigames::armwrestle::ArmTable>>);
 /// Install the input-driven cancellation ahead of the same frame's body pose.
 pub(crate) fn install_inspect_cancellation(app: &mut App) {
     app.add_systems(Update, cancel_inspect

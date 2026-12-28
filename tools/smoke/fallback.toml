@@ -83,7 +83,7 @@ scenarios = ["load-phases-goodsprings", "new-game-pipeline-gate", "pbr-authored-
 [[rule]]
 name = "coop"
 why = "Co-op modules no scenario names; the co-op scenarios are the ones that run them."
-paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs"]
+paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs", "engine/nvf-minigames/src/coop_tables/", "engine/nvf-minigames/src/coop_tables.rs"]
 areas = ["coop"]
 
 # ------------------------------------------------------------------ crates
@@ -259,6 +259,10 @@ baseline = ["coop-online-local-duo-browse"]
 [[crate]]
 dir = "engine/nvf-base"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "save-load", "pipboy-menu-pause"]
+
+[[crate]]
+dir = "engine/nvf-minigames"
+baseline = ["blackjack", "caravan"]
 
 [[crate]]
 dir = "engine/nvf-play"

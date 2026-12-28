@@ -3,7 +3,7 @@
 How the player's Luck bears on the Strip's casino games (#6600). Rules: `fnv_game::casino`
 (`luck_tilt`, `luck_redraws`), `fnv_game::roulette::spin_with_luck`,
 `fnv_game::slots::spin_with_luck`, `fnv_game::blackjack::Table::luck_tilt`; the menus read
-the player's Luck as they open (nvf-play `roulette.rs`, `slots.rs`, `blackjack.rs`).
+the player's Luck as they open (nvf-minigames `roulette.rs`, `slots.rs`, `blackjack.rs`).
 The games themselves: [blackjack.md](blackjack.md), [roulette.md](roulette.md),
 [slots.md](slots.md).
 

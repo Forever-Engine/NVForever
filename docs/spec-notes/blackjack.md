@@ -2,7 +2,7 @@
 
 The original's blackjack minigame: a table of the Strip's casinos opens a menu where the
 player bets the casino's chips against a dealer. Rules: `fnv_game::blackjack`; the menu:
-nvf-play `blackjack.rs`; the table, the cards and the chips: nvforever `blackjack_view.rs`.
+nvf-minigames `blackjack.rs`; the table, the cards and the chips: nvforever `blackjack_view.rs`.
 
 Sources: FalloutNV.esm (the CSNO records, the tables' scripts, SOUN and MESG records),
 `menus\black_jack_menu.xml`, the models in `meshes\terminals\nv_blackjack\`, the GECK wiki

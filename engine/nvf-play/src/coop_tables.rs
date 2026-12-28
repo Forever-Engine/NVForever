@@ -14,26 +14,62 @@ use fnv_util::words::{tr, trf};
 use bevy::prelude::*;
 use std::collections::HashMap;
 
-pub mod blackjack;
-pub mod poker;
-pub mod roulette;
-pub mod slots;
-pub mod matches;
-pub use matches::*;
+/// A view not heard again for this long is dropped (seconds; they come every
+/// [`VIEW_EVERY`]).
+pub const VIEW_STALE: f32 = 3.0;
+/// A view that stays the same goes again this often (seconds) [design].
+pub const VIEW_EVERY: f32 = 0.25;
+/// A view that changes goes at most this often (seconds) [design].
+pub const VIEW_GAP: f32 = 0.1;
+/// The most a view's game blob may take: an action's blob (1024) less the game's byte.
+pub const VIEW_MAX: usize = 1023;
+/// Other players this close (game units, same cell) are at the same table or watching it.
+pub const WATCH_RANGE: f32 = 600.0;
+
+/// What a player's table shows: table, game, blob.
+pub type TableView = (u32, u8, Vec<u8>);
+
+/// The table open now, if any (game and table).
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenTable(pub Option<(u8, u32)>);
+
+/// Whether the native co-op matches run: in a session, with the host's Extra Co-op Games
+/// on. Outside one every table plays as the mods play it, unchanged.
+pub fn native_on(tables: Option<&Tables>, extra: Option<&crate::extra_games::ExtraGames>) -> bool {
+    tables.is_some_and(|t| t.on) && crate::extra_games::enabled(extra)
+}
+
+/// A view's blob: the game's byte, then the game's view.
+pub fn view_blob(g: u8, blob: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(blob.len() + 1);
+    v.push(g);
+    v.extend_from_slice(blob);
+    v
+}
+
+/// A view's blob read: `Some(None)` the player left its table, `Some(Some((game, view)))`
+/// a view; `None` for a game byte of 0.
+pub fn read_view(blob: &[u8]) -> Option<Option<(u8, &[u8])>> {
+    match blob.split_first() {
+        None => Some(None),
+        Some((0, _)) => None,
+        Some((g, rest)) => Some(Some((*g, rest))),
+    }
+}
 
 /// The layouts of the actions, by their `game` byte (never 0).
 pub mod game {
-    /// A blackjack table shared by the players at it (`crate::coop_tables::blackjack`;
+    /// A blackjack table shared by the players at it (`nvf_minigames::coop_tables::blackjack`;
     /// the table is the one in the world, its reference).
     pub const BLACKJACK: u8 = 1;
-    /// A roulette wheel shared by the players at it (`crate::coop_tables::roulette`).
+    /// A roulette wheel shared by the players at it (`nvf_minigames::coop_tables::roulette`).
     pub const ROULETTE: u8 = 2;
-    /// The slot machines in use by the players (`crate::coop_tables::slots`; the table the
+    /// The slot machines in use by the players (`nvf_minigames::coop_tables::slots`; the table the
     /// machine in the world).
     pub const SLOTS: u8 = 3;
-    /// A poker table shared by the players at it (`crate::coop_tables::poker`).
+    /// A poker table shared by the players at it (`nvf_minigames::coop_tables::poker`).
     pub const POKER: u8 = 6;
-    /// A darts board (`crate::coop_tables::matches::DartsView`; the table the board).
+    /// A darts board (`nvf_minigames::coop_tables::matches::DartsView`; the table the board).
     pub const DARTS: u8 = 20;
     /// A Five Finger Fillet knife (`FilletView`; the table the knife).
     pub const FILLET: u8 = 22;
@@ -45,13 +81,13 @@ pub mod game {
     pub const AUDIO: u8 = 13;
     /// A ping (`crate::world_marks`; table [`EVERYONE`]).
     pub const PING: u8 = 10;
-    /// An arm wrestling match's messages (`crate::armwrestle_coop::ArmAction`; their table
-    /// the saloon's cell, `crate::armwrestle_coop::ArmBodies::table`).
+    /// An arm wrestling match's messages (`nvf_minigames::armwrestle_coop::ArmAction`; their table
+    /// the saloon's cell, `nvf_minigames::armwrestle_coop::ArmBodies::table`).
     pub const ARMWRESTLE: u8 = 15;
-    /// A drinking contest's messages (`crate::drink_coop::Msg`; table the player they are
+    /// A drinking contest's messages (`nvf_minigames::drink_coop::Msg`; table the player they are
     /// for, or [`EVERYONE`]).
     pub const DRINK: u8 = 16;
-    /// A pool table (`crate::pool::PoolView`; the table the placed table).
+    /// A pool table (`nvf_minigames::pool::PoolView`; the table the placed table).
     pub const POOL: u8 = 21;
     /// A table's view (`matches::Tables::send_view`): its table the table, its blob the
     /// game's byte then the game's view; an empty blob: the player left its table.
@@ -137,7 +173,7 @@ pub struct Tables {
     /// (`matches::presence`): nobody takes such a player's stake.
     pub dropped: Vec<u8>,
     /// The view last sent and when (real seconds).
-    pub(crate) sent: Option<(f32, Option<TableView>)>,
+    pub sent: Option<(f32, Option<TableView>)>,
 }
 
 impl Tables {
@@ -172,6 +208,57 @@ impl Tables {
 
     pub fn name(&self, player: u8) -> String {
         self.names.get(&player).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| if player == 0 { tr("Host").into() } else { trf("Player {n}", &[("n", &player)]) })
+    }
+
+    /// The view of `player`'s table, if fresh.
+    pub fn view(&self, player: u8) -> Option<(u32, u8, &[u8])> {
+        self.seen.get(&player).map(|(t, g, b, _)| (*t, *g, b.as_slice()))
+    }
+
+    /// The game `player` is at, if any.
+    pub fn at_table(&self, player: u8) -> Option<u8> {
+        self.view(player).map(|v| v.1)
+    }
+
+    /// Every nearby player at `table` playing `game`, with its view.
+    pub fn near_at_all(&self, table: u32, game: u8) -> impl Iterator<Item = (u8, &[u8])> + '_ {
+        self.near.iter().filter_map(move |p| self.view(*p).filter(|v| v.0 == table && v.1 == game).map(|v| (*p, v.2)))
+    }
+
+    /// A near player whose view is of `table` at `game`, and the view (the first found).
+    pub fn near_at(&self, table: u32, game: u8) -> Option<(u8, &[u8])> {
+        self.near.iter().find_map(|p| self.view(*p).filter(|v| v.0 == table && v.1 == game).map(|v| (*p, v.2)))
+    }
+
+    /// This player's view out as an action of [`game::VIEW`], when it is due: changed, and
+    /// [`VIEW_GAP`] since the last went; or the same, and [`VIEW_EVERY`] since. `now` is
+    /// real seconds.
+    pub fn send_view(&mut self, now: f32) {
+        if !self.on {
+            self.sent = None;
+            return;
+        }
+        let v = &*self;
+        let due = match &v.sent {
+            None => v.out.is_some(),
+            Some((at, last)) if *last != v.out => now - at >= VIEW_GAP,
+            Some((at, _)) => v.out.is_some() && now - at >= VIEW_EVERY,
+        };
+        if !due {
+            return;
+        }
+        let (table, blob) = match &self.out {
+            Some((_, g, b)) if b.len() > VIEW_MAX => {
+                warn!("co-op matches: a view of {} is too long to send ({} bytes)", game::word(*g), b.len());
+                self.sent = Some((now, self.out.clone()));
+                return;
+            }
+            Some((t, g, b)) => (*t, view_blob(*g, b)),
+            // Leaving: the empty view names the table left, for the players at it.
+            None => (self.sent.as_ref().and_then(|s| s.1.as_ref()).map_or(game::EVERYONE, |v| v.0), Vec::new()),
+        };
+        self.send(table, game::VIEW, blob);
+        self.sent = Some((now, self.out.clone()));
     }
 }
 
