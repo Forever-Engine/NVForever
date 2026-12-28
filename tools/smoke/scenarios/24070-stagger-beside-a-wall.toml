@@ -1,0 +1,13 @@
+[[scenario]]
+name = "stagger-beside-a-wall"
+source = "#10463 (residents.rs, residents/stagger_run.rs, nvf-assets anim_play.rs; docs/spec-notes/actors.md §8.14): a hit reaction's movement is the actor's, so a wall behind it stops the body too"
+note = "Chet (GSChetRef) is put 105 units north of the player, his back to the shop's north wall, before each hit; each hit cripples another limb, so each plays another of the people's six reactions"
+areas = ["combat"]
+paths = ["engine/nvforever/src/residents/stagger_run.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/locomotion.rs", "engine/nvf-assets/src/anim_play.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "4:set_av:GSChetRef:Health:5000,8:moveto:GSChetRef:player:0:105:0,17:moveto:GSChetRef:player:0:105:0,26:moveto:GSChetRef:player:0:105:0,35:moveto:GSChetRef:player:0:105:0,44:moveto:GSChetRef:player:0:105:0,53:moveto:GSChetRef:player:0:105:0", NVF_PLAY_TEST_HIT = "10:GSChetRef:60:limb=RightMobilityCondition:at=10,19:GSChetRef:60:limb=LeftMobilityCondition:at=7,28:GSChetRef:60:limb=LeftAttackCondition:at=3,37:GSChetRef:60:limb=RightAttackCondition:at=5,46:GSChetRef:60:limb=PerceptionCondition:at=1,55:GSChetRef:60:limb=EnduranceCondition:at=0" }
+args = ["--cell", "GSGeneralStore", "--pos=-70,690,560", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 64
+expect = [
+  { re = 'hit reaction: 00104C79 staggers for', count = 6, label = "all six reactions play" },
+  { re = '00104C79: its stagger ends, moved up to \d+ units, kept back by up to (?P<n>\d+)', range = [10, 200], label = "the wall keeps him back" },
+]

@@ -2433,6 +2433,42 @@ as their clips.
   Goodsprings: the lunge clip carries it 523 units, and each carried blow ends forward);
   `perk-legion-lunge` (the player's Legion Assault).
 
+### 8.14 Hit reactions that travel (#10463)
+
+- **What the clips do** [observed: the `mt_hit…` clips' own tracks in the base
+  `Fallout - Meshes.bsa`, 2026-12-28, measured by us; rounded, before the actor's scale].
+  The people's six reactions move `Bip01` along the ground, nearly all of it backwards:
+  the legs by about a quarter to a third of a body's height, the arms and the torso by
+  a little more, the head by about a whole one. The legs' and the arms' come back part of
+  the way or stay, the head's and the torso's end about where they are farthest.
+  `Bip01 NonAccum` does not move sideways in any of them. The creatures' differ: most
+  move `Bip01` (the cazador's the farthest), some move `Bip01 NonAccum` instead, by up to
+  60 units (the radscorpion's and the feral ghoul's legs, the yao guai's torso).
+- **What was wrong.** §8.2's rule left the rest of that movement in the pose (the root's
+  travel less its average, and all of the `Bip01 NonAccum`'s) while the actor's character
+  stood still, so with a wall at its back the body went through it, and shots at the body
+  behind the wall met nothing.
+- **Rule** [design]. The movement that the pose showed is the actor's now
+  (`BoundClip::drifting`, `BoundClip::drift`): the pose keeps the body over the actor and
+  the actor's character makes the movement (`residents::Core::carry`, §8.13), so walls,
+  the player and other actors stop it, and its collision and hit capsules are where the
+  body is. In the open the picture is what it was. It holds for every reaction played as
+  a `Flinch`: a crippling hit's, a broken block's, a script's; people and creatures.
+  - An actor that a wall stopped waits there until the clip's return reaches it
+    (`residents/stagger_run.rs`): it does not end in front of where it began.
+  - It stops before a drop deeper than a step (8 units looked ahead), so a stagger pushes
+    nobody off a ledge. A knockback (combat-rules.md §12) is asked apart and adds to it.
+  - On furniture nothing moves: the body stays in its seat.
+- [hypothesis] Whether the original moves the actor by all of `Bip01`'s travel, as it
+  does for a walk, instead of by what is left of it after §8.2's average, is not known.
+  Moving by all of it would change how a stagger looks in the open.
+- What is given to the actor is that movement alone: 20 to 60 units backwards for the
+  people's six, up to about 150 for the cazador, and back to where it began by the clip's
+  end [observed: the same tracks].
+- Logged as the reaction ends: `its stagger ends, moved up to N units, kept back by up
+  to M`.
+- **Smoke**: `stagger-beside-a-wall`.
+
 ## 9. Weapons: holstering and drawing (part H)
 
 An NPC that carries a weapon shows it holstered and can draw and holster it with the
