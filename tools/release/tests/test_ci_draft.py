@@ -99,6 +99,55 @@ class Decision(unittest.TestCase):
             got = self.run_step("docs/x.md", event, "")
             self.assertEqual(got, {"wasm": "true", "code": "true", "build": "true"}, event)
 
+    def test_a_shallow_push_fetches_before_on_demand(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin = root / "origin"
+            origin.mkdir()
+
+            def git(cwd: Path, *args: str) -> str:
+                res = subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
+                    cwd=cwd, check=True, capture_output=True, text=True,
+                )
+                return res.stdout.strip()
+
+            git(origin, "init", "-q")
+            git(origin, "config", "uploadpack.allowFilter", "true")
+            git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+            wasm = origin / "tools" / "codemod_wasm"
+            wasm.mkdir(parents=True)
+            shutil.copy(ROOT / "tools" / "codemod_wasm" / "changes.py", wasm / "changes.py")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "base")
+            before_sha = git(origin, "rev-parse", "HEAD")
+
+            # Two more non-wasm commits so a depth=2 clone lacks `before_sha`.
+            (origin / "docs").mkdir()
+            (origin / "docs" / "a.md").write_text("a\n", encoding="utf-8")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "mid")
+            (origin / "docs" / "b.md").write_text("b\n", encoding="utf-8")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "head")
+
+            shallow = root / "shallow"
+            git(root, "clone", "-q", "--depth=2", origin.as_uri(), str(shallow))
+            out = root / "out.txt"
+            env = {**os.environ, "EVENT_NAME": "push", "DRAFT": "", "BEFORE": before_sha, "GITHUB_OUTPUT": str(out)}
+            done = subprocess.run(["bash", "-c", changes_script()], cwd=shallow, env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            got = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").split())
+            self.assertEqual(got, {"wasm": "false", "code": "true", "build": "true"})
+
+            # Unreachable BEFORE falls back conservatively to wasm=true.
+            out2 = root / "out2.txt"
+            env2 = {**os.environ, "EVENT_NAME": "push", "DRAFT": "", "BEFORE": "1" * 40, "GITHUB_OUTPUT": str(out2)}
+            done2 = subprocess.run(["bash", "-c", changes_script()], cwd=shallow, env=env2, capture_output=True, text=True)
+            self.assertEqual(done2.returncode, 0, done2.stderr)
+            got2 = dict(line.split("=", 1) for line in out2.read_text(encoding="utf-8").split())
+            self.assertEqual(got2, {"wasm": "true", "code": "true", "build": "true"})
+
 
 if __name__ == "__main__":
     unittest.main()
