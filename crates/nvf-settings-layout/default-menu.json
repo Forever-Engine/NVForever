@@ -42,8 +42,7 @@
 {"key":"true-iron-sights","label":"True Iron Sights","note":"On: aiming a gun lines its sights up with your eye and hides the crosshair. Off: the gun is held low with the crosshair, as in the original.","kind":{"type":"switch"},"default":"1"},
 {"key":"first-person-body","label":"Body in First Person","note":"On: in first person you see your own body and legs when you look down. Off: only the arms and the weapon are drawn, as in the original.","kind":{"type":"switch"},"default":"0"},
 {"key":"weapon-lower","label":"Lower Weapon Near Walls","note":"On: in first person a drawn weapon lowers at a wall or a friend and comes back up when you aim or fire. Off: it stays up, as in the original.","kind":{"type":"switch"},"default":"1"},
-{"key":"gore-shake","label":"Gore Shake","note":"On: a body part blown apart right by you (a melee or point-blank kill) shakes the view too; one at range never does. Off: only real explosions shake it.","kind":{"type":"switch"},"default":"0"},
-{"key":"real-terminals","label":"Use Real Terminal Screens (Experimental)","note":"On: using a terminal moves the view up to its own screen in the world. Off: a close-up monitor is shown, as in the original.","kind":{"type":"switch"},"default":"0"}
+{"key":"gore-shake","label":"Gore Shake","note":"On: a body part blown apart right by you (a melee or point-blank kill) shakes the view too; one at range never does. Off: only real explosions shake it.","kind":{"type":"switch"},"default":"0"}
 ]},
 {"group":null,"heading":"Dialogue","rows":[
 {"key":"dialogue-zoom","label":"Close In on the Speaker","note":"On: in a conversation the view closes in on the speaker, the background out of focus; the mouse moves only the cursor. Off: you can look around.","kind":{"type":"switch"},"default":"1"},
