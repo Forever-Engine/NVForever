@@ -1832,7 +1832,7 @@ impl Game<'_> {
     /// host's [`Game::story_gear`]), and takes off what it no longer wears: a DLC start
     /// dresses every player alike (Dead Money's collar and jumpsuit,
     /// QUST 0x01000FBF stage 5; Old World Blues' patient gown, QUST 0x03002FCB stage 10)
-    /// [observed: the ESM's script records; design]. An item the
+    /// [observed: the ESM's script records, fnvtool script decompile; design]. An item the
     /// player lacks is added (as AddItem gives it, 99.9% health); a locked one is locked
     /// on here too. Taken off, an added item is taken away again, so nothing the host's
     /// story gave stays with the guest ([`Game::coop_story_gear`]). An item the guest
@@ -2121,7 +2121,7 @@ pub fn is_typed_weapon_check(code: i32) -> bool {
 /// but those in an exception list (the guard's dialogue result, `RemoveAllTypedItems`
 /// with type 40), and the door that lets the player out gives them back (the container's
 /// `RemoveAllItems player`) [observed: FalloutNV.esm INFO 0x0012793B / 0x0012793F and
-/// the Gomorrah door script SCPT 0x00127959, script records]. The Fort's gate takes
+/// the Gomorrah door script SCPT 0x00127959, script records, fnvtool script decompile]. The Fort's gate takes
 /// them by several such calls (types 40 and 47, each with its own list) and gives them
 /// back with RemoveAllTypedItems [observed: SCPT 0x00164763].
 /// Guests follow the host's checkpoints and can also run a local weapon check
@@ -2261,7 +2261,7 @@ pub enum CheckpointGear {
 /// The containers the load order's scripts put the player's whole inventory in: a
 /// `player.RemoveAllItems <container>` call (Dead Money's bunker, SCPT 0x0100C59E into
 /// NVDLC01PlayerEquipmentContainerRef 0x0100EFCC; FalloutNV.esm SCPT 0x0015E57A and INFO
-/// 0x000E2849 into 0x000E3669) [observed: the ESM's script records].
+/// 0x000E2849 into 0x000E3669) [observed: the ESM's script records, fnvtool script decompile].
 pub fn strip_containers_of(data: &GameData) -> BTreeSet<FormId> {
     use fnv_script::ir::{Arg, Stmt};
     use fnv_script::unit::RefSlot;
@@ -2417,7 +2417,7 @@ impl Game<'_> {
 /// player's from the bunker on, where the player's own items are taken (SCPT
 /// 0x0100C59E), to the way out, where NVDLC01MQ03 stage 100 takes the collar and the
 /// container gives the player's items back (SCPT 0x01013FB4) [observed: the ESM's script
-/// records]; nothing else on the way out takes the jumpsuit, the holorifle, the cells
+/// records, fnvtool script decompile]; nothing else on the way out takes the jumpsuit, the holorifle, the cells
 /// or the Sierra Madre chips (0x01011236; only dialogue lines that exchange chips take
 /// them) [observed: the same]. So a co-op guest gets that gear only while that
 /// checkpoint holds its own items (`Game::coop_check_in`), loses what the
