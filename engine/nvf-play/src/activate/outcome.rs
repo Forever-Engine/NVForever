@@ -179,6 +179,17 @@ pub enum Destination {
     Unknown,
 }
 
+impl Destination {
+    /// The player's place once there, from `here`: an unknown destination leaves them.
+    pub fn from_here(self, here: crate::Location) -> crate::Location {
+        match self {
+            Destination::Interior(c) => crate::Location { interior: Some(c), ..here },
+            Destination::Exterior { world } => crate::Location { world, interior: None },
+            Destination::Unknown => here,
+        }
+    }
+}
+
 /// Interior cells are those without a worldspace (`fnv_world::Cell::world`), as
 /// nvforever's `--cell` decides it.
 pub fn destination(index: &WorldIndex, cell: Option<FormId>) -> Destination {

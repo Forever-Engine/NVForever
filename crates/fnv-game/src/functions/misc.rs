@@ -685,7 +685,10 @@ pub fn show_love_tester_menu(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value
 /// not an image space modifier is an error of the call.
 pub fn apply_image_space_modifier(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let m = a.form(0)?;
-    if !g.data.image_modifiers.contains_key(&m) {
+    let Some(base) = g.unclone_checked(m) else {
+        return Err(format!("{m} has cyclic clone ancestry"));
+    };
+    if !g.data.image_modifiers.contains_key(&base) {
         return Err(format!("{m} is not an image space modifier"));
     }
     g.apply_image_modifier(m);
