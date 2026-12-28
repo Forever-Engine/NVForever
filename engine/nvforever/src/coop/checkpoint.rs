@@ -95,7 +95,7 @@ pub(super) const PARTY_WINDOW: f32 = 20.0;
 
 /// How long the host's state must say its strip is over before a guest that still holds gets
 /// its own back (seconds) [design: a page of the story and the strip's own word can cross].
-const STRIP_OVER_FOR: f32 = 5.0;
+pub(super) const STRIP_OVER_FOR: f32 = 5.0;
 
 /// One check the host's player went through: what was taken, when, and who answered with it.
 #[derive(Debug, Clone, PartialEq)]
@@ -334,9 +334,9 @@ pub(super) enum Back {
     Doors(Vec<u32>),
 }
 
-/// What a frame returns of the held containers: all weapons when checks end;
-/// for a guest, those in line with what its game holds (`checked`, [`adopt`]) whose door out
-/// this is ([`settle`]; `indoors`: its game is in an interior).
+/// When checks end, settle every hold under the leave rule, including strips.
+/// Otherwise return only the weapon holds (`checked`, [`adopt`]) whose door out the
+/// guest crossed ([`settle`], with `indoors` true in an interior).
 pub(super) fn back_due(held: &mut BTreeMap<u32, Held>, guest: bool, checked: &[u32], indoors: bool) -> Back {
     if !guest {
         held.clear();
