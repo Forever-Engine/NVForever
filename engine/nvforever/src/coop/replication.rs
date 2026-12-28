@@ -1839,9 +1839,15 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                             }
                             continue;
                         }
-                        if matches!(c.value, Value::Look { .. }) {
-                            let open = script.as_deref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.coop_view.inventory_actor);
-                            protect_inventory(sim, open, &mut c);
+                        if let Value::Look { worn, .. } = &c.value {
+                            if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                                let view = &mut rt.game.coop_view;
+                                if view.inventory_actor == Some(FormId(c.reference)) {
+                                    // A newer outfit replaces the opening marks, including a change to none.
+                                    view.inventory_worn = worn.iter().copied().map(FormId).filter(|&i| !is_clone_alias(i)).collect();
+                                    protect_inventory(sim, view.inventory_actor, &mut c);
+                                }
+                            }
                         }
                         if local_clone_ref(&sim.world, c.reference) && !takes_retired_number(&sim.world, &c) {
                             continue;

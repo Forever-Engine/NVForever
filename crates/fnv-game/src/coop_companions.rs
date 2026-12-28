@@ -275,6 +275,22 @@ fn count_only_unit(mut extra: fnv_sim::inventory::Extra) -> bool {
     extra.is_plain()
 }
 
+/// Undo a count-only take. The player may have used or equipped it
+/// since the menu closed. Never collect a different, detailed copy.
+pub fn reclaim_plain(inv: &mut fnv_sim::inventory::Inventory, item: FormId, n: i32) -> i32 {
+    let mut left = n;
+    // Inventory::take yields unworn units first and skips live units.
+    // Put back the groups this exchange could never have supplied.
+    for (extra, count) in inv.take(item, i32::MAX) {
+        let returned = if count_only_unit(extra) { left.min(count) } else { 0 };
+        if returned < count {
+            inv.add_extra(item, count - returned, extra);
+        }
+        left -= returned;
+    }
+    n - left
+}
+
 /// Which of a guest's `moves` in its companion's inventory menu the host may do, in order,
 /// the companion holding `held` of each item to begin with: a move is of at least one, at
 /// most [`MOVES_MAX`] are taken, and a take is of what the companion holds then (the
@@ -574,6 +590,8 @@ pub struct View {
     pub inventory_actor: Option<FormId>,
     /// Net gains on the player's side of the current pack since the guest tick.
     pub inventory_changes: BTreeMap<FormId, i32>,
+    /// Last worn marks for this pack, even while a take is pending.
+    pub inventory_worn: Vec<FormId>,
     /// The companions' lines this guest may pick now, by companion.
     pub offers: BTreeMap<FormId, Vec<FormId>>,
     /// Requests for the engine to send to the host.
@@ -1318,6 +1336,9 @@ impl Game<'_> {
         if let Ok(inv) = self.world.inventory_mut(actor) {
             for item in worn {
                 inv.set_equipped(item);
+            }
+            if open {
+                self.coop_view.inventory_worn = inv.equipped();
             }
         }
         if open && !self.teammate_containers.contains(&actor) {
