@@ -1,6 +1,6 @@
 # Play-once animation clip clamping
 
-[design] Clamp finite times of play-once (Gamebryo CLAMP, `cycle == 2`) script sequences to `(end - begin) / frequency` (`play_once_end`) when `frequency > 0.0` and `end > begin`. [observed: Nuclear Sunset, 2026-12-03] Realtime Pip-Boy Map checks `GetAnimCurrentTime "RealtimePipBoy\Check.kf" == 2` to lower the Pip-Boy, which never triggered when the clock ran past the clip's end.
+[design] Clamp finite times of play-once (Gamebryo CLAMP, `cycle == 2`) script sequences to `(end - begin) / frequency` (`play_once_end`) when `frequency > 0.0` and `end > begin`. [observed: NVForever with the Nuclear Sunset mod list, 2026-12-03] Realtime Pip-Boy Map checks `GetAnimCurrentTime "RealtimePipBoy\Check.kf" == 2` to lower the Pip-Boy, which never triggered when the clock ran past the clip's end.
 
 Auto-finish compares the sequence time directly against `play_once_end(info)` rather than `t * frequency >= end - begin`, so clips whose `(end - begin) / frequency * frequency` rounds just below `end - begin` still finish.
 

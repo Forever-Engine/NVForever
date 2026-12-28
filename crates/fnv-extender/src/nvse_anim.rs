@@ -149,7 +149,7 @@ impl NvseAnimGame for Game<'_> {
             // clip's end: Realtime Pip-Boy Map lowers the Pip-Boy when `GetAnimCurrentTime
             // "RealtimePipBoy\Check.kf" == 2` (the clip is 2.0 s); with the clock running on
             // past it, the map never went down and the Pip-Boy key stayed disabled
-            // [observed: Nuclear Sunset, 2026-12-03; documented: Gamebryo CLAMP cycle].
+            // [observed: NVForever with the Nuclear Sunset mod list, 2026-12-03; documented: Gamebryo CLAMP cycle].
             match self.knvse.sequences.get(&key).and_then(play_once_end) {
                 Some(end) if t.is_finite() => t.min(end),
                 _ => t,
