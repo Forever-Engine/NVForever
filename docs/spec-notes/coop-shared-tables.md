@@ -27,6 +27,8 @@ The first game on this layer is blackjack (rules: `blackjack.md`); the others ar
   stood by the host, and the seat goes with the hand [design].
 - The host getting up from a live hand also waits for its own settlement. Its menu
   follows the same final view as a guest's before it detaches [design].
+- [design] Keep the result as soon as the dealer pays. Send it before any seat
+  removal or new deal processed in the same frame.
 - **One game.** The host decides every card; every viewer sees the same dealer, the same
   cards and the same result. **Each player's chips are its own**: a game takes its own
   player's bet and pays its own player's hands [design].
@@ -62,6 +64,9 @@ The shoe is shuffled between hands when the casino's share is dealt, as for one 
 
 A seat that has not moved for 45 s is stood for by the host, one hand at a time [design: a
 table must not wait for a player who stepped away].
+
+[design] During a hand, a choice can lower the balance the host knows. It cannot
+restore chips already committed by an earlier split or double.
 
 ## 4. Asks (guest to host)
 
