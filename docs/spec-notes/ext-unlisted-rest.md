@@ -321,7 +321,7 @@ records the later probe and the current implementation.
   probe identified the string return and calling-reference requirement. See
   [the ITR spec note](ext-itr.md#getcurrentdialogue-5696).
 - **SetExtraAccuracyPenaltyMult / RemoveExtraAccuracyPenaltyMult** (JG) and
-  GetExtraAccuracyPenaltyMult with a key did not compile in the probe. NVForever answers 1.
+  GetExtraAccuracyPenaltyMult with a key did not compile in the probe. See the session behavior below.
 
 **No argument pattern compiled**, so the shape is unknown. These get optional arguments
 and answer 0: AddPerkEntry (One111); GetPackedPlayerFOV, SetBlockTransform,
@@ -512,3 +512,13 @@ are from other work. What stays open, by section: the CCC mod's effects
 (`ext-unlisted-commands.md` §5.5); the answers NVForever does not match (§8, §9); the
 shapes no pattern compiled (§8, §9); and the effects of the many commands whose answers
 are constants.
+
+### Actor accuracy and NPC spread
+
+- [design] For Get/Set/RemoveExtraAccuracyPenaltyMult, NVForever follows the
+  optional string key in schemas/script/functions.json. Each actor and key has
+  an independent session value, default 1. Set returns the previous value,
+  Remove resets it and returns 1. Only the unnamed value scales the actor term
+  of NPC gun spread (including package shots), floored at zero. Named keys are
+  storage only. Non-finite scaled results leave spread unchanged. Loading resets the overrides.
+  Native keyed behavior and returns still need a successful probe.

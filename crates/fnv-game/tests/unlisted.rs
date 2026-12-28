@@ -473,6 +473,31 @@ fn knvse_answers_and_play_group_alt() {
     assert_eq!(n(&mut g, "ar_Size (GetDirectoryFiles \"Data\\NoFolder\")"), 0.0);
 }
 
+#[test]
+fn accuracy_overrides_are_actor_local_and_removable() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 1.0);
+    assert_eq!(n(&mut g, "NpcRef.SetExtraAccuracyPenaltyMult 2.5"), 1.0);
+    assert_eq!(n(&mut g, "NpcRef.SetExtraAccuracyPenaltyMult 3"), 2.5);
+    assert_eq!(n(&mut g, "NpcRef.SetExtraAccuracyPenaltyMult 4 \"group\""), 1.0);
+    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult \"group\""), 4.0);
+    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 3.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetExtraAccuracyPenaltyMult"), 1.0);
+    assert_eq!(g.other.unlisted2.npc_spread(FormId(NPC_REF), 2.0), 6.0);
+    let bad = fnv_extender::nvse::call(&mut g, &RunCtx::default(), "setextraaccuracypenaltymult", Some(FormId(NPC_REF)), &[XVal::Num(f64::NAN)]);
+    assert_eq!(bad, Some(Ok(XVal::Num(3.0))));
+    assert_eq!(n(&mut g, "BoxRef.SetExtraAccuracyPenaltyMult 10"), 1.0);
+    assert_eq!(n(&mut g, "BoxRef.GetExtraAccuracyPenaltyMult"), 1.0);
+    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 3.0);
+    assert_eq!(n(&mut g, "NpcRef.RemoveExtraAccuracyPenaltyMult"), 1.0);
+    assert_eq!(g.other.unlisted2.npc_spread(FormId(NPC_REF), 2.0), 2.0);
+    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 1.0);
+    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult \"group\""), 4.0);
+    assert_eq!(n(&mut g, "NpcRef.RemoveExtraAccuracyPenaltyMult \"group\""), 1.0);
+    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult \"group\""), 1.0);
+}
+
 // ---- #2326, batch 4: ShowOff, SUP, One111, ITR, JohnnyGuitar ----
 
 #[test]
@@ -483,7 +508,6 @@ fn batch_four_answers() {
     for (call, want) in [
         ("NpcRef.GetActorCoverState", -1.0),
         ("GetWeapAdditionalFloat TestGun 0", -1.0),
-        ("NpcRef.GetExtraAccuracyPenaltyMult", 1.0),
         ("NpcRef.IsTemporaryReference", 0.0),
         ("GetLevelUpMenuUnspentPoints 0", 0.0),
         ("SetMusicTypePath TestGun \"x.mp3\"", 1.0),

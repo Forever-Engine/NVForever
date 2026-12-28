@@ -1092,7 +1092,7 @@ getexplosionrefsource	nvse_showoff5	implemented	live explosion source ref. 0 whe
 getexplosiontraitform	script	partial	Reads explosion form traits 0 through 6 (light, two sounds, impact data set, INAM damage weapon, EITM effect, MNAM mesh) including session overrides, without checking that the form is an explosion.
 getexplosiontraitnumeric	script	partial	Reads explosion numeric traits 0 through 7 including session overrides, without checking that the form is an explosion, so other records can supply matching fields.
 getexteriorcell	nvse_jip12	review	Returns the worldspace grid cell only while that cell is buffered or loaded, else 0. What counts as in memory is a hypothesis.
-getextraaccuracypenaltymult	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
+getextraaccuracypenaltymult	nvse_unlisted2	partial	Session values per actor and key, default 1. Only the unnamed multiplier scales live NPC gun spread. Native key behavior unverified.
 getextramiscstat	nvse_jip2	implemented	Returns the named extra statistic or minus one if absent.
 geteyes	call	implemented	Returns the eyes form from the actor base ENAM field for the argument or calling reference, including SetEyes session edits, or a null form when absent.
 geteyesflags	nvse_other	implemented	Returns the EYES record DATA flags, including session SetEyesFlags changes (probed).
@@ -2538,7 +2538,7 @@ removeanimtextkey	nvse_unlisted2	stub	Returns 0 without applying the requested a
 removebaseeffectlisteffect	nvse_jip8	partial	Removes a SPEL from the base actor effect list for the session getters and the xNVSE spell list view. Spawned actors still take abilities from the record SPLO.
 removedestructionstage	nvse_jip6	implemented	Removes the stage from the session copy, returns its index or -1 when nothing was removed, and renumbers DSTD indices. Tested.
 removeeventhandler	script	implemented	Removes registered event callbacks using the supplied function, filters and priority.
-removeextraaccuracypenaltymult	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
+removeextraaccuracypenaltymult	nvse_unlisted2	partial	Session values per actor and key, default 1. Only the unnamed multiplier scales live NPC gun spread. Native key behavior unverified.
 removeformfromformlist	nvse_plugins	implemented	Removes a form from a list for the session and returns its former index or -1.
 removeformfromleveledlist	nvse_leveled	implemented	ShowOff spelling of the shared remove handler. Removes every entry holding the form from the session list and returns how many were removed.
 removehighlightedref	nvse_jg10	review	Clears the stored highlight only when the caller is the highlighted actor. The semantics are a hypothesis (the wiki page is empty, read from the name) and body_part_highlight() has no VATS drawing consumer.
@@ -2855,7 +2855,7 @@ setexplosionrefsource	nvse_showoff5	partial	stores source (1 if live) for later 
 setexplosionsound	nvse_jg5	partial	Stores DATA sound_1 or sound_2 override read by GetExplosionTraitForm and explosion_traits, tested. Explosion playback uses preloaded sounds not override, non-SOUN rejection hypothesis
 setexplosiontraitform	nvse_gaps	implemented	Sets an EXPL form slot (0-6: light, sounds, impact data, placed impact, object effect, image space). Omitting the form clears the slot and a wrong-type form clears typed slots.
 setexplosiontraitnumeric	nvse_jip7	partial	Script getters and Game explosion helpers read the DATA traits. Engine projectile blast damage and radius still use ESM EXPL
-setextraaccuracypenaltymult	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
+setextraaccuracypenaltymult	nvse_unlisted2	partial	Session values per actor and key, default 1. Only the unnamed multiplier scales live NPC gun spread. Native key behavior unverified.
 seteyemesh	nvse_itr1	stub	Stores left and right eye mesh paths by eyes form, but the head model never reads them and there is no getter so eyes keep their record meshes.
 seteyes	nvse_rest	partial	Returns 1 and stores the EYES form on the NPC base so GetEyes and every reference of the base read it back, but queues no appearance change, so the rebuilt 3D look does not follow the new eyes.
 seteyesflags	nvse_other	partial	Writes the EYES DATA flags override read by GetEyesFlags/LNIsPlayable. Creator/barber eye pools still use authored DATA flags.
