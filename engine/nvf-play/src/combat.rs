@@ -7451,17 +7451,12 @@ fn aimed_blow<T>(real_time: bool, lands: bool, trace: impl FnOnce() -> Option<T>
     Some(if lands { vec![hit] } else { Vec::new() })
 }
 
-/// Whether a player melee strike is an ordinary (non-power, non-automatic, non-VATS,
-/// non-unarmed-special) melee weapon swing that selects a single primary target (#10187).
-fn is_ordinary_melee_weapon_swing(
-    unarmed: bool,
-    automatic: bool,
-    power: Option<fnv_combat::melee::PowerDir>,
-    special: bool,
-    vats_mark: bool,
-    vats_special: bool,
-) -> bool {
-    !unarmed && !automatic && power.is_none() && !special && !vats_mark && !vats_special
+/// Whether a blow of the player's strikes one person only, however many stand in reach
+/// (`projectile::primary_swing_target`): swings (#10187), power attacks and punches
+/// (#10289). What was not measured in the original strikes all of them as before: a held
+/// automatic weapon, an unarmed special move and V.A.T.S. (combat-rules.md).
+fn strikes_one_target(automatic: bool, special: bool, vats_mark: bool, vats_special: bool) -> bool {
+    !automatic && !special && !vats_mark && !vats_special
 }
 
 /// Melee and unarmed attacks (see the module notes).
@@ -7681,7 +7676,7 @@ fn melee(
                 if hits.len() > fan {
                     info!("combat: swing reaches {} actors (reach {reach:.0}), {} of them out of the fan of rays at eye height", hits.len(), hits.len() - fan);
                 }
-                if is_ordinary_melee_weapon_swing(unarmed, w.automatic, power, special.is_some(), vats_mark.is_some(), vats_special.is_some()) {
+                if strikes_one_target(w.automatic, special.is_some(), vats_mark.is_some(), vats_special.is_some()) {
                     let straight_ahead = world
                         .ray(eye, vec::add(eye, vec::scale(player.look_dir(), reach)), &[PLAYER])
                         .and_then(|h| h.actor);
@@ -11146,15 +11141,37 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_melee_weapon_swing_predicate_excludes_special_and_non_ordinary_attacks() {
-        use fnv_combat::melee::PowerDir;
-        assert!(is_ordinary_melee_weapon_swing(false, false, None, false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(true, false, None, false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, true, None, false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, Some(PowerDir::Stand), false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, None, true, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, None, false, true, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, None, false, false, true));
+    fn only_a_measured_blow_strikes_one_target() {
+        // A swing, a power attack and a punch; not a held automatic weapon, a special move
+        // or V.A.T.S. (#10187, #10289).
+        assert!(strikes_one_target(false, false, false, false));
+        for i in 0..4 {
+            assert!(!strikes_one_target(i == 0, i == 1, i == 2, i == 3), "{i}");
+        }
+    }
+
+    /// #10289: two people side by side, both within a punch's reach and a long weapon's: the
+    /// blow meets both, and strikes the one looked at, or one of them looking between them.
+    #[test]
+    fn a_punch_or_a_power_attack_strikes_one_of_two_people() {
+        use fnv_combat::projectile::{primary_swing_target, swing_reaching};
+        let (left, right) = (0x1028, 0x1029);
+        let mut phys = PhysState::default();
+        for (id, y) in [(left, 25.0), (right, -25.0)] {
+            phys.world.set_actor_volume(id, fnv_phys::HitVolume { feet: [60.0, y, 0.0], radius: 18.0, height: 128.0, dead: false });
+        }
+        let world = view(&mut phys, None, None).for_melee();
+        let eye = [0.0, 0.0, 112.0];
+        for reach in [80.0, 130.0] {
+            for (y, wanted) in [(25.0, Some(left)), (-25.0, Some(right)), (0.0, None)] {
+                let look = vec::normalize([60.0, y, 0.0]);
+                let hits = swing_reaching(&world, &CombatTuning::default(), eye, 0.0, look, reach, PLAYER);
+                assert_eq!(hits.len(), 2, "reach {reach}, looking at {y}");
+                let ahead = world.ray(eye, vec::add(eye, vec::scale(look, reach)), &[PLAYER]).and_then(|h| h.actor);
+                let struck = primary_swing_target(eye, look, ahead, hits, |_| true).expect("one").0;
+                assert!(wanted.is_none_or(|w| w as ActorId == struck), "reach {reach}, looking at {y}: {struck:X}");
+            }
+        }
     }
 
     #[test]
