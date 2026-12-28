@@ -22,3 +22,8 @@ In the original:
    same.
 
 A hard edge in either means the flag counts, and the rule should go.
+
+Partial answer (1) [observed 2026-12-28]: both fade with the flag clear. Conditions and details:
+nif.md §6 "Vertex colours". xNVSE and two plugins were loaded, so "without extender plugins" was
+not met. Open: 2, and the plasma weapons (`weapons\2handrifle\plasmarifle.nif`), the missile's
+flame (`projectiles\mlprojectile.nif`) and the other shapes of the census.

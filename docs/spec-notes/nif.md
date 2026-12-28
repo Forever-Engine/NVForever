@@ -1520,10 +1520,21 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   beams in the original with the mod installed, but with other mods and extender plugins
   running and no capture kept (observer check 8837-light-beam-without-vertex-alpha).
   Census of the base game's and the add-ons' mesh archives [observed 2026-12-28, visible shapes]:
-  49 shapes meet the rule, none a lamp's beam: the electric and Tesla arcs, plasma bolts, missile
-  and artillery flames, and Lonesome Road's light cracks
-  (`meshes\nvdlc04\effects\nvdlc04lightcracks.nif`). They are drawn fainter towards their edges
-  than before. `baked_shadow_survey.rs` lists them second.
+  49 shapes meet the rule, none a lamp's beam: 22 of electric arcs and Tesla coil effects, 19 of
+  the plasma weapons' own models (no bolt in flight), 5 flames of missiles and shells, Lonesome
+  Road's two light cracks (`meshes\nvdlc04\effects\nvdlc04lightcracks.nif`, `…02.nif`) and an
+  alien pistol's muzzle flash. All but the cracks have shader flags 0x82000140, the cracks
+  0xA2000140. They are drawn fainter where their vertex alpha is low than before.
+  `baked_shadow_survey.rs` lists them second.
+  The original fades two of them with the flag clear [observed 2026-12-28, Steam's unedited game
+  1.4.0.525 without mods, xNVSE 6.4.8 with JIP LN NVSE 57.30 and a console helper plugin; its own
+  screenshots beside NVForever's from the same cameras]:
+  - `meshes\effects\ambient\fxelectricarc01.nif` in SecuritronVault (camera 276, 278, 20318,
+    heading 43.5, level): at five moments of the arc's 8.77 s loop, the bolts that the vertex
+    alpha hides are absent in the original too, and the ones it keeps are there;
+  - `nvdlc04lightcracks.nif` in NVDLC04DivideStartBldg (camera -60, 0, 480, heading 0, level,
+    12:00): soft shafts that die away, not solid wedges (compared by eye).
+  For the other shapes the fade stays a [hypothesis].
   Left alone: the untextured beam-shaped shapes without a NiAlphaProperty in the same files
   ("Unlit shapes faded by vertex alpha alone" below), which the replacer leaves without the flag
   and which that rule therefore draws opaque.
