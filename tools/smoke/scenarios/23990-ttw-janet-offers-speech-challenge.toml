@@ -1,7 +1,7 @@
 [[scenario]]
 name = "ttw-janet-offers-speech-challenge"
 source = "issue #10268 (player report R-MZTNWVCP, Tale of Two Wastelands): with MQ04 at 25 Janet Rockwell gave no choice about her husband; by the data MQ04JanetSPEECHCHALLENGE (INFO 0x0A027F62) and MQ04RockwellsInformation (INFO 0x0A095B46) ask only for her and that stage"
-note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). --cell Vault112a stands in for the pod. The stage is set at 4 s, the player is put beside Janet at 6 s and talks to her at 25 s; the aid leaves at the choices. Guesses: her reference's editor ID, JanetRockwellRef, made after MabelHendersonRef and MarthaSimpsonRef; that setting 25 straight away leaves the quest as playing up to it does; that she can be talked to at noon. Not run yet (no game data where it was written, 2026-12-28)."
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). --cell Vault112a stands in for the pod. The stage is set at 4 s, the player is put beside Janet at 6 s and talks to her at 25 s; the aid leaves at the choices. Stage 25 is set straight away, not played up to. Passes in the game (2026-12-28, build 44c36f7748)."
 areas = ["dialogue", "quests", "ttw"]
 paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/cond.rs", "engine/nvf-play/src/dialogue.rs"]
 data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]

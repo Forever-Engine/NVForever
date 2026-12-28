@@ -1,7 +1,7 @@
 [[scenario]]
 name = "ttw-rockwell-underwear-taken"
 source = "issue #10268 (player report R-MZTNWVCP, Tale of Two Wastelands): the player found no underwear to plant; it is placed upstairs in the Simpson house (TLSimpsonHouse), 0x0A09CCBA at (2819, 1947, 7678) beside the bed"
-note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). NVF_PLAY_TEST_NEAR stands the player where the item can be activated, looking at it, once it has settled as it does at the start; E at 12 s takes it by the crosshair, so an item inside or under the bed fails here. The stage is set at 4 s. Guess: that MQ04 at 25 changes nothing about the item (by the data it is always on). Not run yet (no game data where it was written, 2026-12-28)."
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). NVF_PLAY_TEST_NEAR stands the player where the item can be activated, looking at it, once it has settled as it does at the start; E at 12 s takes it by the crosshair, so an item inside or under the bed fails here. The stage is set at 4 s. Passes in the game (2026-12-28, build 44c36f7748)."
 areas = ["activation", "quests", "ttw"]
 paths = ["engine/nvf-play/src/activate.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/clutter_pose.rs", "engine/nvf-play/src/phys.rs"]
 data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
