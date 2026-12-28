@@ -269,3 +269,71 @@ fn cards_a_save_carries_as_items_move_into_the_players_cards_once() {
     save_repairs::after_restore(&mut g);
     assert_eq!(g.player.caravan.cards.len(), 2);
 }
+
+const OA2_SCRIPT: FormId = FormId(0xA00);
+const OA2_QUEST: FormId = FormId(0xA01);
+const SERGEANT_BASE: FormId = FormId(0xA02);
+const SERGEANT: FormId = FormId(0xA03);
+const SERGEANT_CELL: FormId = FormId(0xA04);
+/// `OA2MontgomeryLeaves`'s index in the quest's script.
+const LEAVES_VAR: u32 = 1;
+
+/// The records the repair names, by the Editor IDs Operation Anchorage gives them.
+fn montgomery_fixture() -> Fixture {
+    let player = record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))]);
+    let sergeant = record(b"NPC_", 0, SERGEANT_BASE.0, &[sub(b"EDID", z("Sergeant"))]);
+    let scpt = record(b"SCPT", 0, OA2_SCRIPT.0, &[vec![sub(b"EDID", z("OA2Script"))], unit(1, &[], &[(LEAVES_VAR, "OA2MontgomeryLeaves", 1)], &[])].concat());
+    let quest = record(
+        b"QUST",
+        0,
+        OA2_QUEST.0,
+        &[sub(b"EDID", z("DLC02OA2")), sub(b"SCRI", OA2_SCRIPT.0.to_le_bytes().to_vec()), sub(b"DATA", [vec![0, 50, 0, 0], 0f32.to_le_bytes().to_vec()].concat())],
+    );
+    let placed = record(b"ACHR", 0, SERGEANT.0, &[sub(b"EDID", z("DLC02MontgomeryRef")), sub(b"NAME", SERGEANT_BASE.0.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
+    let cell = record(b"CELL", 0, SERGEANT_CELL.0, &[sub(b"EDID", z("Cliffs"))]);
+    let children = group(SERGEANT_CELL.0.to_le_bytes(), 6, &group(SERGEANT_CELL.0.to_le_bytes(), 9, &placed));
+    let bytes = [
+        tes4(),
+        top(b"NPC_", &[player, sergeant].concat()),
+        top(b"SCPT", &scpt),
+        top(b"QUST", &quest),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
+    ]
+    .concat();
+    let plugins = vec![Plugin::parse(&bytes, "SaveRepairsSergeant.esm".into()).unwrap()];
+    let order = LoadOrder::new(&plugins).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(root.join("fnv")).unwrap();
+    let path = root.join("script/functions.json");
+    let catalogue = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let forms = FormStore::build(&order, &schema);
+    let refs = RefTable::build(&order, &schema);
+    let data = GameData::build(&order, &schema, FunctionTable::load(&path).unwrap(), &catalogue, &refs);
+    Fixture { data, forms, refs }
+}
+
+/// #9793: an earlier build ran his package's end script on the cliffs, which disabled him.
+#[test]
+fn a_sergeant_an_earlier_build_took_away_comes_back_once() {
+    let f = montgomery_fixture();
+    let mut g = game(&f);
+    let key = InstKey::Quest { quest: OA2_QUEST };
+    let set = |g: &mut Game<'_>, v: f64| g.store(key, Some(OA2_SCRIPT), LEAVES_VAR as u16, Value::Num(v), "test", false);
+    let gone = |g: &mut Game<'_>| g.world.set_enabled(SERGEANT, false).unwrap();
+    // The quest not running: whoever disabled him, he stays so.
+    gone(&mut g);
+    set(&mut g, 2.0);
+    assert!(save_repairs::after_restore(&mut g).is_empty());
+    assert!(!g.world.is_enabled(SERGEANT).unwrap());
+    // Running, but not taken away by that script.
+    assert!(g.start_quest(OA2_QUEST));
+    set(&mut g, 1.0);
+    assert!(save_repairs::after_restore(&mut g).is_empty());
+    // Taken away by it: he is back, and the variable reads as the original's does.
+    set(&mut g, 2.0);
+    assert_eq!(save_repairs::after_restore(&mut g), vec![SERGEANT]);
+    assert!(g.world.is_enabled(SERGEANT).unwrap());
+    assert_eq!(g.var(key, LEAVES_VAR as u16).num(), 1.0);
+    // Made once.
+    assert!(save_repairs::after_restore(&mut g).is_empty());
+}

@@ -1746,7 +1746,7 @@ mod tests {
     fn coop_players_in_the_header() {
         let mut h = header();
         assert!(!serde_json::to_string(&h).unwrap().contains("coop"));
-        h.coop = vec![CoopEntry { slot: 2, name: "Boone".into(), level: 3 }, CoopEntry { slot: 4, name: "Cass".into(), level: 7 }];
+        h.coop = vec![CoopEntry { slot: 2, name: "Brock".into(), level: 3 }, CoopEntry { slot: 4, name: "Cleo".into(), level: 7 }];
         let d = dir("coop");
         let p = path_of(&d, "coop").unwrap();
         write(&p, &h, b"", b"{}", false).unwrap();
@@ -1997,7 +1997,7 @@ mod tests {
 
     #[test]
     fn names_are_kept_to_safe_characters() {
-        assert!(check_name("Before Primm_2-b").is_ok());
+        assert!(check_name("Before Brack_2-b").is_ok());
         for bad in ["", "../x", "a/b", "c:", " lead", "x".repeat(65).as_str()] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
