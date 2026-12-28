@@ -391,9 +391,10 @@ struct Held {
     /// Seconds held since the move that found it stuck (the steps' `dt` summed).
     secs: f32,
     touched: Vec<Owner>,
-    /// Normalized horizontal velocity direction that triggered a direction-sensitive hold
-    /// (`None` for unconditional `hold_when_stuck`).
+    /// Normalized horizontal direction it was asked to go when it stuck (`None`: standing).
     dir: Option<[f32; 2]>,
+    /// Held by [`Character::hold_when_stuck`].
+    npc: bool,
     retry_secs: f32,
     /// True when holding a stationary grounded NPC on a fixed support collider (breaks
     /// immediately on any movement input, jump, feet change, or support removal) [design].
@@ -425,6 +426,12 @@ const CONTROLLER_SWEEPS: usize = 20;
 /// was 3-22 ms, issue #1797]. In seconds, so a held character waits as long at any step
 /// rate (`PhysParams::dt`: 40 steps at 120 a second).
 pub const STUCK_RETRY_SECS: f32 = 1.0 / 3.0;
+
+/// A character held by [`Character::hold_when_stuck`] is moved in full at once when it is
+/// asked to go more than 30 degrees off the way it stuck on [design, #10285: the stuck
+/// rule's detours last 0.6 s and lost up to a third of a second each to the hold; an actor
+/// turning in an arc is let go a few times in a turn, not every step].
+const STUCK_TURN_COS: f32 = 0.866;
 
 /// Whether `elapsed` seconds, summed from steps of `dt`, have reached `secs`: true from the
 /// step that brings the sum within half a step of it, so the sum's rounding never adds or
@@ -2141,13 +2148,14 @@ impl PhysWorld {
             None
         };
         c.held = if stuck_npc {
-            Some(Held { feet: c.feet, secs: 0.0, touched: step.touched.clone(), dir: None, retry_secs: STUCK_RETRY_SECS, idle_static: false, support: None })
+            Some(Held { feet: c.feet, secs: 0.0, touched: step.touched.clone(), dir: horizontal_dir(input.velocity), npc: true, retry_secs: STUCK_RETRY_SECS, idle_static: false, support: None })
         } else if stuck_same_input {
             horizontal_dir(input.velocity).map(|dir| Held {
                 feet: c.feet,
                 secs: 0.0,
                 touched: step.touched.clone(),
                 dir: Some(dir),
+                npc: false,
                 retry_secs: PLAYER_STUCK_RETRY_SECS,
                 idle_static: false,
                 support: None,
@@ -2158,6 +2166,7 @@ impl PhysWorld {
                 secs: 0.0,
                 touched: step.touched.clone(),
                 dir: Some([0.0, 0.0]),
+                npc: false,
                 retry_secs: IDLE_STATIC_RETRY_SECS,
                 idle_static: true,
                 support: Some(sup),
@@ -2184,9 +2193,12 @@ impl PhysWorld {
         let same_dir = if held.idle_static {
             input.velocity == [0.0, 0.0]
         } else {
-            match held.dir {
-                None => true,
-                Some(d) => horizontal_dir(input.velocity).is_some_and(|n| n[0] * d[0] + n[1] * d[1] >= 0.995),
+            let cos = |d: [f32; 2]| horizontal_dir(input.velocity).map(|n| n[0] * d[0] + n[1] * d[1]);
+            if held.npc {
+                // Standing still it stays held; asked another way it is not (#10285).
+                cos(held.dir.unwrap_or_default()).is_none_or(|c| c >= STUCK_TURN_COS)
+            } else {
+                held.dir.is_none_or(|d| cos(d).is_some_and(|c| c >= 0.995))
             }
         };
         let support_alive = held.support.is_none_or(|h| self.w.colliders.contains(h));

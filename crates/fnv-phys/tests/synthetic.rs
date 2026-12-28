@@ -3714,6 +3714,24 @@ fn a_held_character_moves_on_when_the_way_is_free() {
 }
 
 #[test]
+fn a_held_character_moves_at_once_when_asked_another_way() {
+    // #10285: stuck at the 50° groove's wall and held, it is let go when it is to walk
+    // along the groove, not when its way turns a little or it is to stand.
+    let mut w = groove(50.0);
+    let mut c = w.add_character(1, CharacterParams::default(), [0.0, 0.0, 400.0]);
+    c.hold_when_stuck = true;
+    settle(&mut w, &mut c, 120);
+    for v in [[148.0, 20.0], [0.0, 0.0], [0.0, 150.0]] {
+        while c.held_steps == 0 || { let n = c.held_steps; walk(&mut w, &mut c, [150.0, 0.0], 1); c.held_steps == n } {
+            walk(&mut w, &mut c, [150.0, 0.0], 1);
+        }
+        let n = c.held_steps;
+        walk(&mut w, &mut c, v, 1);
+        assert_eq!(c.held_steps > n, v[1] < 100.0, "{v:?}");
+    }
+}
+
+#[test]
 fn a_held_character_waits_the_same_seconds_at_any_step_rate() {
     // The retry is a third of a second: 20 steps at 60 a second, 40 at 120, 80 at 240.
     // Whether a walk in the groove sticks at all depends on the step's length (a shorter
