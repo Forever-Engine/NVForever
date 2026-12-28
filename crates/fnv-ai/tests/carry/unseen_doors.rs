@@ -125,6 +125,30 @@ fn the_player_leaving_brings_the_package_back() {
     assert!(arrived(&s), "{:?} {:?}", s.feet(R_TRAVEL), s.events(R_TRAVEL));
 }
 
+/// A creature flagged "Can't Open Doors" (#10153) stays behind a shut door that opens in place
+/// with nobody there too, and its package does not come back when the player leaves. One
+/// without the flag goes through.
+#[test]
+fn a_creature_that_opens_no_doors_stays_behind_it_unseen_too() {
+    for flagged in [false, true] {
+        let mut f = shut_room();
+        let base = f.refs.refs[&ACTOR].base;
+        let def = f.data.actors.get_mut(&base).unwrap();
+        (def.sig, def.cant_open_doors) = (*b"CREA", flagged);
+        // Its place lies in the same room, beyond the door.
+        let place = f.refs.refs.get_mut(&FormId(MARK_B)).unwrap();
+        (place.cell, place.stored_in, place.pos) = (Some(FormId(CELL_A)), Some(FormId(CELL_A)), [350.0, 50.0, 0.0]);
+        let mut s = behind_it(&f, D);
+        s.run(40.0);
+        assert_eq!(s.feet(R_TRAVEL)[0] > 204.0, !flagged, "{:?} {:?}", s.feet(R_TRAVEL), s.events(R_TRAVEL));
+        let mut s = behind_it(&f, A);
+        s.run(1.0);
+        assert!(shut_out(&s), "flagged={flagged}: {:?}", s.events(R_TRAVEL));
+        s.ai.set_loaded(Some(area(D)));
+        assert_eq!(s.ai.apply_doors_opened(&mut s.game).is_some(), !flagged);
+    }
+}
+
 /// The load door out of A locked: shut wherever the player is, unless the actor's own base
 /// owns the door.
 #[test]
