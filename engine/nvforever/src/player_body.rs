@@ -1180,6 +1180,9 @@ struct Rig {
     /// kNVSE's replacement files for this view ([`apply_anim_overrides`]): a clip's name, in
     /// lower case, to the paths under meshes of the files that could stand for it.
     overrides: Overrides,
+    /// The player wears power armour: a weapon clip's `pa*` form plays before it
+    /// (`fnv_actor::weapon::power_armor_clip`, [`follow_power_armor`]).
+    power_armor: bool,
     /// The rig's current main body clip path (under meshes) and clip metadata, updated
     /// each frame in [`pose_rig`] for `anim_state.rs` (`GetPlayingAnimSequencePaths`,
     /// `GetAnimationAttributes`, `GetPlayingAnimBySequenceType`) [design].
@@ -1887,6 +1890,8 @@ impl Rig {
             self.clips.insert(key, found.clone());
             return found;
         }
+        // In power armour each name after its `pa*` form.
+        let candidates = if self.power_armor { fnv_actor::weapon::power_armor_clips(key.candidates()) } else { key.candidates() };
         // A kNVSE replacement of a candidate's file comes first [documented:
         // SetActorAnimationPath, "the anim group that is overridden is specified in the
         // KF file"; hypothesis: a replacement file is named as the clip it replaces, as
@@ -1899,8 +1904,8 @@ impl Rig {
             let folder = format!("{}{}", self.folder, &c[..c.len() - name.len()]);
             pick_replacement(found, &c, |n| ctx.models.data.vfs.exists(&format!("{folder}{n}.kf"))).map(|p| format!("meshes\\{p}"))
         };
-        let replaced = key.candidates().into_iter().find_map(|c| replacement(&c));
-        let mut path = replaced.filter(|p| ctx.models.data.vfs.exists(p)).or_else(|| key.candidates().into_iter().map(|c| format!("{}{c}", self.folder)).find(|p| ctx.models.data.vfs.exists(p)));
+        let replaced = candidates.iter().find_map(|c| replacement(c));
+        let mut path = replaced.filter(|p| ctx.models.data.vfs.exists(p)).or_else(|| candidates.iter().map(|c| format!("{}{c}", self.folder)).find(|p| ctx.models.data.vfs.exists(p)));
         // A grip clip may carry the weapon's name after its number
         // (`2hrhandgrip3_combatshotgun.kf`): the folder's one for that prefix and number, or
         // its replacement.
@@ -2002,7 +2007,8 @@ impl Rig {
         } else {
             None
         };
-        let path = beside.or_else(|| exists(&key).then(|| key.clone()));
+        // A `pa*` clip without the form takes the one of the clip it is a form of.
+        let path = beside.or_else(|| exists(&key).then(|| key.clone())).or_else(|| fnv_actor::weapon::without_power_armor(&key).filter(|p| exists(p)));
         let found = path.and_then(|path| ctx.clip(&path).map(|clip| Arc::new(ClipInfo::new(path, clip, None))));
         debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, found.as_ref().map_or("none", |v| v.path.as_str()));
         self.variants.insert(key, found.clone());
@@ -2574,7 +2580,7 @@ impl PlayerBody {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -2697,7 +2703,7 @@ impl PlayerBody {
             Rig {
                 view, root, lens: None, folder: String::new(), skeleton: actor.skeleton,
                 animator: Animator::new(actor.skel, actor.nodes, None),
-                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
                 eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None, script_used: None, translate: None,
                 weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
                 weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(),
@@ -2983,7 +2989,7 @@ impl Plugin for PlayerBodyPlugin {
             .add_message::<crate::anim_sounds::PlayerFootstep>()
             .add_systems(Update, (collect_blows, collect_footsteps).in_set(nvf_play::player::BodySet).before(drive_body))
             .init_resource::<crate::script_sequences::PlayerSequences>()
-            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
+            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
             .add_systems(Update, toggle_iron_sights)
             .add_systems(PostUpdate, sync_dialogue_rig_visibility.before(VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, sync_hidden_biped_slots.after(crate::nif_mirror::MirrorSystems).before(VisibilitySystems::VisibilityPropagate))
@@ -4436,7 +4442,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         clips: HashMap::new(),
         clip_info_by_path: HashMap::new(),
         variants: HashMap::new(),
-        overrides: Arc::default(),
+        overrides: Arc::default(), power_armor: false,
         active_clip: None,
         pipboy_clip: None,
         head,
@@ -6412,6 +6418,20 @@ fn apply_anim_overrides(
             rig.clips.clear();
             rig.variants.clear();
         }
+    }
+}
+
+/// The player's rigs know whether power armour is worn ([`Rig::power_armor`]): a change
+/// makes each forget the clips it chose, as new replacement files do.
+fn follow_power_armor(sim: Option<Res<nvf_play::sim::SimState>>, mut state: ResMut<PlayerBody>) {
+    let Some(sim) = sim else { return };
+    let Some(body) = state.bypass_change_detection().body.as_mut() else { return };
+    let worn = nvf_play::tweaks::wears_power_armor(&sim.world, FormId::PLAYER_REF);
+    for rig in [Some(&mut body.third), body.first.as_mut()].into_iter().flatten().filter(|r| r.power_armor != worn) {
+        info!("player {:?} rig: {} power armour's weapon clips", rig.view, if worn { "takes" } else { "leaves" });
+        rig.power_armor = worn;
+        rig.clips.clear();
+        rig.variants.clear();
     }
 }
 
@@ -9115,7 +9135,7 @@ mod tests {
         let third_rig = Rig {
             view: View::Third, root: third_root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel, vec![third_root, bone], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -9130,7 +9150,7 @@ mod tests {
             animator,
             clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),
             clip_info_by_path: HashMap::new(),
-            variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -9228,7 +9248,7 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
@@ -9704,7 +9724,11 @@ mod tests {
     }
 
     pub(super) fn player_refresh_fixture() -> (App, crate::outfits::tests::TestFiles) {
-        let (mut app, files) = crate::outfits::tests::asset_fixture();
+        player_refresh_fixture_with(|_| {})
+    }
+
+    fn player_refresh_fixture_with(more: impl FnOnce(&std::path::Path)) -> (App, crate::outfits::tests::TestFiles) {
+        let (mut app, files) = crate::outfits::tests::asset_fixture_with(more);
         {
             let mut world = app.world_mut().resource_mut::<ActorWorld>();
             let mut npc = world.actors.npcs[&crate::outfits::tests::OTHER].clone();
@@ -9731,6 +9755,44 @@ mod tests {
             "player weapon model built"
         );
         (app, files)
+    }
+
+    /// In power armour the rig plays a weapon clip's `pa*` form, a mod's file for the clip
+    /// before the game's, and the clip itself where there is none; the armour off, the rig
+    /// forgets them.
+    #[test]
+    fn the_player_in_power_armour_plays_the_pa_clips() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, _files) = player_refresh_fixture_with(|dir| {
+            let meshes = dir.join("meshes");
+            std::fs::create_dir_all(meshes.join("m")).unwrap();
+            for f in ["1hpaim.kf", "pa1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "2hraim.kf", "pa2hraim.kf", "m\\2hraim.kf"] {
+                std::fs::copy(meshes.join("mtidle.kf"), meshes.join(f.replace('\\', "/"))).unwrap();
+            }
+        });
+        let play = |app: &mut App, armored: bool| {
+            app.world_mut()
+                .run_system_once(move |mut state: ResMut<PlayerBody>, mut parts: ResMut<ActorParts>, mut models: ModelCtx| {
+                    let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
+                    let rig = &mut state.body.as_mut().unwrap().third;
+                    rig.power_armor = armored;
+                    rig.overrides = Arc::new(by_clip_name(&["m\\2hrAim.kf".to_string()]));
+                    rig.clips.clear();
+                    rig.variants.clear();
+                    let aim = rig.clip(&mut ctx, ClipKey::Aim(Stance::Stand, "1hp", Aim::Level, false)).unwrap();
+                    let up = rig.variant(&mut ctx, &aim, Aim::Up).unwrap();
+                    let equip = rig.clip(&mut ctx, ClipKey::Equip(Stance::Sneak, "1hp", true)).unwrap();
+                    let rifle = rig.clip(&mut ctx, ClipKey::Aim(Stance::Stand, "2hr", Aim::Level, false)).unwrap();
+                    [&aim, &up, &equip, &rifle].map(|c| c.path.rsplit_once("meshes\\").unwrap().1.to_ascii_lowercase())
+                })
+                .unwrap()
+        };
+        assert_eq!(play(&mut app, false), ["1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "m\\2hraim.kf"]);
+        assert_eq!(play(&mut app, true), ["pa1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "m\\2hraim.kf"]);
+        // The player of the fixture wears none.
+        app.world_mut().run_system_once(follow_power_armor).unwrap();
+        let rig = &app.world().resource::<PlayerBody>().body.as_ref().unwrap().third;
+        assert!(!rig.power_armor && rig.clips.is_empty() && rig.variants.is_empty());
     }
 
     #[test]
@@ -10674,7 +10736,7 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
