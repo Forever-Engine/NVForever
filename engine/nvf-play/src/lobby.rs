@@ -2936,14 +2936,14 @@ mod tests {
         let mut unset = guest_screen(None, &[]);
         assert_eq!(sync_press(&mut unset, &state, Act::QuestSync), Some(Some(LobbyRequest::QuestSync(true))));
         // Part way through: the box first.
-        let mut busy = guest_screen(Some(true), &["Heartache by the Number", "Ring-a-Ding-Ding!"]);
+        let mut busy = guest_screen(Some(true), &["A Made-Up Errand", "Second Errand!"]);
         assert_eq!(sync_press(&mut busy, &state, Act::QuestSync), Some(None));
         assert_eq!(busy.confirm, Some(Confirm::SyncOff));
         assert_eq!(acts(&busy, &state), vec![Act::Confirm, Act::Cancel]);
         assert_eq!(busy.selected, 1, "Cancel chosen");
         let p = pieces(&busy, &state);
         assert!(p.contains(&Piece::Title("Turn Off Quest Sync?".into())));
-        assert!(p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.contains("Heartache by the Number, Ring-a-Ding-Ding!") && t.contains("stay at their current stage"))), "{p:?}");
+        assert!(p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.contains("A Made-Up Errand, Second Errand!") && t.contains("stay at their current stage"))), "{p:?}");
         assert!(p.contains(&Piece::Button(Act::Confirm, "Turn Off".into())) && p.contains(&Piece::Button(Act::Cancel, "Cancel".into())));
         assert_eq!(sync_press(&mut busy, &state, Act::Cancel), Some(None));
         assert_eq!(busy.confirm, None);
@@ -2990,12 +2990,12 @@ mod tests {
         screen.selected = house;
         // A House quest part way through: the box, naming it, then back on its row.
         screen.sync.sat_out = 0;
-        screen.sync.busy = vec!["The House Always Wins, I".into()];
-        screen.sync.busy_by_line = vec![(house, vec!["The House Always Wins, I".into()])];
+        screen.sync.busy = vec!["Third Errand, I".into()];
+        screen.sync.busy_by_line = vec![(house, vec!["Third Errand, I".into()])];
         assert_eq!(sync_press(&mut screen, &state, Act::Line(house)), Some(None));
         let p = pieces(&screen, &state);
         assert!(p.contains(&Piece::Title("Sit Out Mr. House?".into())), "{p:?}");
-        assert!(p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.contains("If you sit out Mr. House now") && t.contains("The House Always Wins, I"))));
+        assert!(p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.contains("If you sit out Mr. House now") && t.contains("Third Errand, I"))));
         assert_eq!(sync_press(&mut screen, &state, Act::Confirm), Some(Some(LobbyRequest::SitOut { line: house, out: true })));
         assert!(screen.lines && screen.confirm.is_none());
         assert_eq!(acts(&screen, &state)[screen.selected], Act::Line(house));

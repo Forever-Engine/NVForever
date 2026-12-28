@@ -2202,9 +2202,13 @@ heading 75) with NVFExtProbe.esp loaded, as the jip-probes sets run.
      `setstage VMS15 20` from the console; walk out and back. Does the shelling stop, at
      once, on leaving, or never? And does a save and load inside the field reset it?
      Also, before Pearl: fast travel out of the field while shelled and back. Does the
-     trigger run its OnTriggerLeave for a player who travels away (ours does since #2449,
-     engine/nvf-play/src/script_trigger.rs `leave_reported`, [design]): does the barrage
-     start afresh on the return, or never stop?
+     trigger run its OnTriggerLeave for a player who travels away (ours did from #2449
+     to #10248, [design]): does the barrage start afresh on the return, or never stop?
+     **Partly answered, 2026-12-27** [observed: p129a_leave_of_a_box_in_another_cell_10248,
+     ordinary boxes, not the field]: no Leave while away; on the return a Leave if the
+     player comes back outside the box, nothing if back inside it. The engine does so
+     since #10248 (docs/spec-notes/trigger-occupancy.md §5). The field itself is open:
+     observer check 10248-player-away-from-a-trigger.
 
 ## Added 2026-11-14 (OnTrigger timing, #2455)
 
@@ -4273,8 +4277,9 @@ capture setup, so every part of a check that needs an interior is still open.
 
 290. **Where is the plate of a table eating idle?** (P3; #3610, idles.md §10 "Objects
      hung from the accumulation root".) Ours [hypothesis, #6944]: `aogenericmeal.nif`
-     hangs from `Bip01 NonAccum` as the eating clip poses it, so the plate lies flat about
-     41 units in front of the seated actor and 92 above the floor. In Primm's NCR tent (cell PrimmTentsHayes), when Lt.
+     takes the turn of `Bip01 NonAccum` as the eating clip poses it, not its height
+     (#8593), so the plate lies flat about 41 units in front of the seated actor and 56
+     above the floor. In Primm's NCR tent (cell PrimmTentsHayes), when Lt.
      Hayes (PrimmHayesREF) sits at the table and plays `SitTableChairEatB` (or
      `PrimmHayesREF.PlayIdle SitTableChairEatB` once he is seated), say whether a plate
      of food appears on the table in front of him, and roughly where it sits relative to
