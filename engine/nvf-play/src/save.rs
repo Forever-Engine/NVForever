@@ -1325,6 +1325,43 @@ fn finish_save_shot(bridge: Res<ShotBridge>, mut state: ResMut<RenderSaveShot>) 
     }
 }
 
+/// The writer threads whose saves are not on disk yet.
+static WRITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counted in [`WRITERS`] from before the thread starts until it ends, a panic included.
+struct Writing(&'static std::sync::atomic::AtomicUsize);
+
+impl Writing {
+    fn start(count: &'static std::sync::atomic::AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Wait at most `limit` for the saves being written, from a thread without the world (a panic
+/// after the graphics device was lost, nvforever's crash.rs, #10017). A save still waiting for
+/// its picture is not among them.
+pub fn wait_for_writers(limit: std::time::Duration) {
+    wait_for(&WRITERS, limit);
+}
+
+fn wait_for(count: &std::sync::atomic::AtomicUsize, limit: std::time::Duration) -> bool {
+    let from = std::time::Instant::now();
+    while count.load(Ordering::SeqCst) > 0 {
+        if from.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
+}
+
 fn start_writer(w: &mut SaveWrites, batch: Vec<Unwritten>, shot: Option<Shot>) {
     if batch.is_empty() {
         return;
@@ -1335,7 +1372,9 @@ fn start_writer(w: &mut SaveWrites, batch: Vec<Unwritten>, shot: Option<Shot>) {
     // saves (e.g. travel autosave followed closely by a quicksave or second autosave) never
     // race on the same path or `.bak` file, without blocking the main thread.
     let prior: Vec<_> = w.threads.drain(..).filter(|t| !t.is_finished()).collect();
+    let writing = Writing::start(&WRITERS);
     w.threads.push(std::thread::spawn(move || {
+        let _writing = writing;
         for prev in prior {
             let _ = prev.join();
         }
@@ -2453,6 +2492,21 @@ mod tests {
         drop(world);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    /// #10017: a thread that ends the run waits for the save being written, and no longer than
+    /// it says.
+    #[test]
+    fn the_wait_for_a_save_ends_with_its_writer_or_at_the_limit() {
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        assert!(wait_for(&COUNT, std::time::Duration::ZERO));
+        let writing = Writing::start(&COUNT);
+        assert!(!wait_for(&COUNT, std::time::Duration::from_millis(20)));
+        std::thread::spawn(move || {
+            let _writing = writing;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        });
+        assert!(wait_for(&COUNT, std::time::Duration::from_secs(20)));
     }
 
     /// #10017: a lost graphics device ends the run with no `AppExit` and no `Last` schedule;

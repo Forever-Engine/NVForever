@@ -536,6 +536,10 @@ static DEVICE_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// One owner for the loss notification, including a racing panic or Android GPU OOM.
 static LOST_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// How long the panic hook lets a save being written get to its file before it ends the process:
+/// less than the watchdog's grace (lost_exit.rs) [our choice].
+const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// The panic hook has [`LOST_ENDING`]: it writes the report and ends the process.
 static HOOK_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -662,6 +666,7 @@ pub fn test_device_lost(time: Res<Time>, device: Option<Res<bevy::render::render
         *at = Some(None);
         warn!("test aid: destroying the graphics device (NVF_PLAY_TEST_DEVICE_LOST)");
         error!("{LOST_LINE} Destroyed by the test aid NVF_PLAY_TEST_DEVICE_LOST");
+        bevy::render::renderer::nvf_note_device_lost();
         device.wgpu_device().destroy();
         let _gate = bevy::render::render_resource::RENDER_DEVICE_API_GATE.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(e) = device.wgpu_device().poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(1)) }) {
@@ -1201,7 +1206,7 @@ fn set_hook() {
             // The report is written above; the watchdog ends the process should the message
             // box go unanswered or the exit below not return (#4926, lost_exit.rs).
             #[cfg(not(target_os = "android"))]
-            crate::lost_exit::end_run(|| {}, crate::lost_exit::arm, shows_player(false), || tell_player_at_start(lost_text(oom_first()), false), || {}, || crate::lost_exit::end_process(crate::lost_exit::NO_WATCHDOG));
+            crate::lost_exit::end_run(|| {}, crate::lost_exit::arm, shows_player(false), || tell_player_at_start(lost_text(oom_first()), false), || nvf_play::save::wait_for_writers(SAVE_WAIT), || crate::lost_exit::end_process(crate::lost_exit::NO_WATCHDOG));
             // On Linux the process ends without the C runtime's exit path (#5282): `exit` runs
             // the libraries' destructors with every other thread still going, and NVIDIA's
             // driver tore its state down under the `gpu poll` thread's poll [observed: smoke
@@ -1798,6 +1803,23 @@ mod tests {
         assert!([DeviceLost, Internal, OutOfMemory, Validation].iter().all(|ty| is_loss(ty, true)));
         assert!(is_loss(&DeviceLost, false));
         assert!(![Internal, OutOfMemory, Validation].iter().any(|ty| is_loss(ty, false)));
+    }
+
+    /// #10017: the frame in flight at the loss makes its buffers without a panic, so the game
+    /// comes to the error handler. Upstream panicked on the first (run 7 of ten).
+    #[test]
+    fn a_buffer_made_on_a_lost_device_does_not_panic() {
+        use bevy::render::renderer::RenderDevice;
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let device = RenderDevice::from(device);
+        let make = |contents: &[u8]| device.create_buffer_with_data(&wgpu::util::BufferInitDescriptor { label: Some("a frame's uniforms"), contents, usage: wgpu::BufferUsages::UNIFORM });
+        assert_eq!([make(&[]).size(), make(&[1]).size(), make(&[1; 8]).size()], [0, 4, 8]);
+        device.wgpu_device().on_uncaptured_error(std::sync::Arc::new(|_| {}));
+        bevy::render::renderer::nvf_note_device_lost();
+        device.wgpu_device().destroy();
+        let raw = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor { label: None, size: 8, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: true });
+        assert!(raw.get_mapped_range_mut(..).is_err(), "what upstream panics on");
+        make(&[1; 8]);
     }
 
     /// #10017: of the threads that panic for one loss, one writes the report and ends the run.
