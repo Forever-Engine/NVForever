@@ -170,6 +170,15 @@ class Workflows(unittest.TestCase):
         self.assertIn("tools/release/dxc.py pin", text)
         self.assertIn("submodules: recursive", text)
 
+    def test_the_build_turns_off_what_dxcompiler_does_not_need(self):
+        # The predefined cache turns the tests on; on Windows they need TAEF (#10259).
+        text = self.read("dxc.yml")
+        configure = text.split("name: Configure", 1)[1].split("- name:", 1)[0]
+        cache = configure.index("PredefinedParams.cmake")
+        for flag in ("-DHLSL_INCLUDE_TESTS=OFF", "-DSPIRV_BUILD_TESTS=OFF", "-DLLVM_INCLUDE_TESTS=OFF", "-DHLSL_BUILD_DXILCONV=OFF"):
+            self.assertGreater(configure.index(flag), cache, flag)
+        self.assertIn("--target dxcompiler", text)
+
     def test_the_shared_build_stages_dxc_before_signing_and_zipping(self):
         # release.yml and nightly.yml both package through build.yml (test_build_workflow.py).
         text = self.read("build.yml")

@@ -78,7 +78,7 @@ NCSA-licensed source; `dxil.dll` is not needed.
    It checks out microsoft/DirectXShaderCompiler at the tag and full commit pinned in
    `tools/release/dxc/dxc.json`, with its submodules, checks that the tag still names that
    commit, and builds the `dxcompiler` target only (x64, Release, the project's predefined
-   CMake cache). The artifact `dxc-<tag>` holds `dxcompiler.dll`, `dxcompiler.dll.sha256`,
+   CMake cache, with its tests and the DXBC converter turned off). The artifact `dxc-<tag>` holds `dxcompiler.dll`, `dxcompiler.dll.sha256`,
    `BUILD-INFO.txt`, `LICENSE.TXT` and `ThirdPartyNotices.txt`. No secrets. It is not one
    of the checks and runs on nothing else.
 2. **Pin its checksum:** put the SHA-256 from `dxcompiler.dll.sha256` in
