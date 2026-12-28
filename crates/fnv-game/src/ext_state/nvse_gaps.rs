@@ -101,37 +101,27 @@ pub struct GapsState {
     pub engine_optional_patches: HashMap<&'static str, bool>,
 }
 
-/// Known JIP LN `[GamePatches]` optional patch names and their default values
-/// (`GetOptionalPatch` / `SetOptionalPatch`). Unknown names always return `0` and are not
-/// stored [observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30,
-/// `sb_04_optional_patch_get_and_set` (`bIgnoreDTDRFix=1`, `bProjImpactDmgFix=1`,
-/// `bHardcoreNeedsFix=1`, `bEnableFO3Repair=0`, `bLocalizedDTDR=0`, `bNPCWeaponMods=0`,
-/// unknown `"NoSuchPatchXYZ"` -> `0`); remaining documented `jip_nvse.ini` keys default to
-/// NVForever's off-by-default setting or `[documented: jip_nvse.ini]`].
+/// Live-verified JIP LN 57.30 `[GamePatches]` optional patch names and their exact
+/// no-INI default values (`GetOptionalPatch` / `SetOptionalPatch`). Unknown or
+/// unsupported names (including `bNoMuzzleFlashCooldown`, `bEnableBigGuns`, etc.) always
+/// return `0` and are not stored [observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9 +
+/// JIP LN 57.30, `sb_04_optional_patch_get_and_set` & `stubs_b_optpatch_r3_20261228`:
+/// `bIgnoreDTDRFix=1`, `bProjImpactDmgFix=1`, `bHardcoreNeedsFix=1`,
+/// `bEnableFO3Repair=0`, `bLocalizedDTDR=0`, `bNPCWeaponMods=0`,
+/// `bSneakBoundingBoxFix=1`, `bLoadScreenFix=0`, `bQttSelectShortKeys=1`; unknown /
+/// rejected keys return `0` before and after `SetOptionalPatch`].
 pub const OPTIONAL_PATCHES: &[(&str, bool)] = &[
     // Live-wired NVForever gameplay consumers:
     ("bLocalizedDTDR", false),
     ("bNPCWeaponMods", false),
-    ("bSneakBoundingBoxFix", false),
+    ("bSneakBoundingBoxFix", true),
     ("bLoadScreenFix", false),
-    ("bQttSelectShortKeys", false),
-    // Observed 2026-12-28 no-INI defaults (session-stored):
+    ("bQttSelectShortKeys", true),
+    // Live-verified session-stored JIP LN [GamePatches] keys:
     ("bIgnoreDTDRFix", true),
     ("bProjImpactDmgFix", true),
     ("bHardcoreNeedsFix", true),
     ("bEnableFO3Repair", false),
-    // Additional documented JIP LN [GamePatches] boolean keys (session-stored):
-    ("bEnableBigGuns", false),
-    ("bEnableImprovedRecipeMenu", false),
-    ("bNoMuzzleFlashCooldown", false),
-    ("bDisableMuzzleFlashLights", false),
-    ("bEnableFO3Crafting", false),
-    ("bEnableMinesOnNPCs", false),
-    ("bEnableRadioSubtitles", false),
-    ("bEnableHardcoreSleep", false),
-    ("bEnableCreatureVoices", false),
-    ("bEnableWaterLOD", false),
-    ("bEnableActorShadow", false),
 ];
 
 /// Case-insensitive lookup in [`OPTIONAL_PATCHES`], returning `(canonical_name, default)`.
@@ -147,14 +137,14 @@ impl Game<'_> {
         let Some((canonical, default)) = lookup_optional_patch(name) else {
             return false;
         };
-        if canonical == "bNPCWeaponMods" {
-            return self.tweaks.npc_weapon_mods;
-        }
         if let Some(&v) = self.gaps.optional_patches.get(canonical) {
             return v;
         }
         if let Some(&v) = self.gaps.engine_optional_patches.get(canonical) {
             return v;
+        }
+        if canonical == "bNPCWeaponMods" {
+            return self.tweaks.npc_weapon_mods;
         }
         default
     }
@@ -165,10 +155,10 @@ impl Game<'_> {
         let Some((canonical, _)) = lookup_optional_patch(name) else {
             return;
         };
+        self.gaps.optional_patches.insert(canonical, enable);
         if canonical == "bNPCWeaponMods" {
             self.tweaks.npc_weapon_mods = enable;
         }
-        self.gaps.optional_patches.insert(canonical, enable);
     }
 
     /// Script override set by `SetOptionalPatch` for a canonical patch name, if any.

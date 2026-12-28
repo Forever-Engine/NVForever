@@ -98,9 +98,13 @@ these families are documented here only when a later task needs them.
 
 ## 8. `GetOptionalPatch` & `SetOptionalPatch` (2026-12-28)
 
-- **`GetOptionalPatch` / `SetOptionalPatch`** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging with no `jip_nvse.ini` (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/stubs_b_optional_patch.json` (`sb_04_optional_patch_get_and_set`); no DLL, PDB, or third-party source consulted]:
+- **`GetOptionalPatch` / `SetOptionalPatch`** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging with no `jip_nvse.ini` (`PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/stubs_b_optional_patch.json` (`sb_04_optional_patch_get_and_set`); no DLL, PDB, or third-party source consulted]:
   - `PATCH_DT |d0=1|s1=0,d1=1,low=1|s0=0,d2=0|s2=0,d3=1`
   - `PATCH_OTH|fo3=0->1(s=0)|proj=1|hc=1|unk=0->0(s=0)`
   - `OPTPATCH |dt(bLocalizedDTDR)=0|wm(bNPCWeaponMods)=0`
-  - Lookup is case-insensitive (`"bignoredtdrfix"` matches `"bIgnoreDTDRFix"`). Unknown patch names (`"NoSuchPatchXYZ"`) return `0` and are ignored by `SetOptionalPatch`. `SetOptionalPatch` always returns `0` and coerces non-zero values (e.g. `2`) to `1`.
-  - In NVForever, five patches drive live gameplay consumers directly without recompiling: `bNPCWeaponMods` (`Game::tweaks.npc_weapon_mods`), `bLocalizedDTDR` (`nvf_play::combat::sync_localized_dt_dr`), `bSneakBoundingBoxFix` (`nvf_play::player::sync_sneak_bounding_box`), `bLoadScreenFix` (`nvf_play::loading::sync_location_load_screens`), and `bQttSelectShortKeys` (`nvf_play::menu::sync_quantity_select_short_keys`). Remaining documented JIP LN `[GamePatches]` keys retain their observed/documented defaults and session toggles (`partial`).
+  - Follow-up probe (`stubs_b_optpatch_r3_20261228`):
+    - `OP1|sneak=1/1|load=0/1|qtt=1/1|big=0/0|rec=0/0`
+    - `OP2|muz=0/0|dml=0/0|cr=0/0|min=0/0|rad=0/0`
+    - `OP3|slp=0/0|cv=0/0|wl=0/0|as=0/0`
+  - Lookup is case-insensitive (`"bignoredtdrfix"` matches `"bIgnoreDTDRFix"`). Unknown or unsupported patch names (including `"NoSuchPatchXYZ"`, `"bNoMuzzleFlashCooldown"`, `"bEnableBigGuns"`, etc.) return `0` and are ignored by `SetOptionalPatch`. `SetOptionalPatch` always returns `0` and coerces non-zero values (e.g. `2`) to `1`.
+  - NVForever recognizes strictly the 9 live-verified JIP LN 57.30 names with their observed no-INI defaults: 5 live-wired to NVForever gameplay consumers (`bLocalizedDTDR`=`0`, `bNPCWeaponMods`=`0`, `bSneakBoundingBoxFix`=`1`, `bLoadScreenFix`=`0`, `bQttSelectShortKeys`=`1`, with script overrides taking precedence over settings sync), plus 4 session-stored keys (`bIgnoreDTDRFix`=`1`, `bProjImpactDmgFix`=`1`, `bHardcoreNeedsFix`=`1`, `bEnableFO3Repair`=`0`) (`partial`).

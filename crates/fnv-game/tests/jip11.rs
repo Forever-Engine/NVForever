@@ -465,14 +465,17 @@ fn optional_patch_api_defaults_case_insensitive_coercion_unknown_and_live_tweaks
     let f = fixture();
     let mut g = game(&f);
 
-    // Observed 2026-12-28 no-INI defaults.
+    // Observed 2026-12-28 no-INI defaults across all 9 live-verified JIP LN 57.30 keys.
     assert_eq!(n(&mut g, "GetOptionalPatch \"bIgnoreDTDRFix\""), 1.0);
     assert_eq!(n(&mut g, "GetOptionalPatch \"bignoredtdrfix\""), 1.0);
     assert_eq!(n(&mut g, "GetOptionalPatch \"bProjImpactDmgFix\""), 1.0);
     assert_eq!(n(&mut g, "GetOptionalPatch \"bHardcoreNeedsFix\""), 1.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bSneakBoundingBoxFix\""), 1.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bQttSelectShortKeys\""), 1.0);
     assert_eq!(n(&mut g, "GetOptionalPatch \"bEnableFO3Repair\""), 0.0);
     assert_eq!(n(&mut g, "GetOptionalPatch \"bLocalizedDTDR\""), 0.0);
     assert_eq!(n(&mut g, "GetOptionalPatch \"bNPCWeaponMods\""), 0.0);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bLoadScreenFix\""), 0.0);
 
     // Toggle off and coerce non-boolean (2 -> 1); SetOptionalPatch always returns 0.
     assert_eq!(n(&mut g, "SetOptionalPatch \"bIgnoreDTDRFix\" 0"), 0.0);
@@ -480,18 +483,22 @@ fn optional_patch_api_defaults_case_insensitive_coercion_unknown_and_live_tweaks
     assert_eq!(n(&mut g, "SetOptionalPatch \"BIGNOREDTDRFIX\" 2"), 0.0);
     assert_eq!(n(&mut g, "GetOptionalPatch \"bIgnoreDTDRFix\""), 1.0);
 
-    // Unknown patch returns 0 and is never stored.
-    assert_eq!(n(&mut g, "GetOptionalPatch \"NoSuchPatchXYZ\""), 0.0);
-    assert_eq!(n(&mut g, "SetOptionalPatch \"NoSuchPatchXYZ\" 1"), 0.0);
-    assert_eq!(n(&mut g, "GetOptionalPatch \"NoSuchPatchXYZ\""), 0.0);
+    // Unknown and live-rejected patch names return 0 and are never stored.
+    for rejected in ["NoSuchPatchXYZ", "bNoMuzzleFlashCooldown", "bEnableBigGuns"] {
+        assert_eq!(n(&mut g, &format!("GetOptionalPatch \"{rejected}\"")), 0.0);
+        assert_eq!(n(&mut g, &format!("SetOptionalPatch \"{rejected}\" 1")), 0.0);
+        assert_eq!(n(&mut g, &format!("GetOptionalPatch \"{rejected}\"")), 0.0);
+    }
 
-    // Live-wired Game::tweaks.npc_weapon_mods synchronization.
+    // Live-wired Game::tweaks.npc_weapon_mods synchronization and script-override precedence.
     assert!(!g.tweaks.npc_weapon_mods);
     assert_eq!(n(&mut g, "SetOptionalPatch \"bNPCWeaponMods\" 1"), 0.0);
     assert!(g.tweaks.npc_weapon_mods);
+    assert_eq!(g.optional_patch_override("bNPCWeaponMods"), Some(true));
     assert_eq!(n(&mut g, "GetOptionalPatch \"bnpcweaponmods\""), 1.0);
-    g.tweaks.npc_weapon_mods = false;
-    assert_eq!(n(&mut g, "GetOptionalPatch \"bNPCWeaponMods\""), 0.0);
+    // Syncing an engine setting of false does not erase the script override.
+    g.sync_engine_optional_patch("bNPCWeaponMods", false);
+    assert_eq!(n(&mut g, "GetOptionalPatch \"bNPCWeaponMods\""), 1.0);
 
     // Engine setting sync vs script override precedence (e.g. bLocalizedDTDR).
     g.sync_engine_optional_patch("bLocalizedDTDR", true);

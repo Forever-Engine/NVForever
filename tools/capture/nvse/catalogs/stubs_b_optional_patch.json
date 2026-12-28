@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "stubs_b_optional_patch",
-  "description": "Read-only observer probe for JIP LN GetOptionalPatch and SetOptionalPatch: no-INI defaults, case-insensitive lookup, non-boolean coercion (2 -> 1), setter return 0, and unknown patch rejection.",
+  "description": "Isolated-staging probe for JIP LN GetOptionalPatch and SetOptionalPatch: no-INI defaults across all 9 live-verified keys, case-insensitive lookup, non-boolean coercion (2 -> 1), setter return 0, and unknown/unsupported patch rejection.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -46,8 +46,8 @@
             "GetOptionalPatch",
             "SetOptionalPatch"
           ],
-          "claim": "GetOptionalPatch/SetOptionalPatch perform case-insensitive lookup of known JIP LN [GamePatches] keys, coerce non-zero to 1, return 0 from SetOptionalPatch, and return 0 without storing unknown patch names.",
-          "expected": "d0=1|s1=0,d1=1,low=1|s0=0,d2=0|s2=0,d3=1|fo3=0->1(s=0)|proj=1|hc=1|unk=0->0(s=0)",
+          "claim": "GetOptionalPatch/SetOptionalPatch perform case-insensitive lookup of the 9 verified JIP LN 57.30 optional patches, coerce non-zero to 1, return 0 from SetOptionalPatch, and return 0 without storing unknown or unsupported patch names.",
+          "expected": "d0=1|s1=0,d1=1,low=1|s0=0,d2=0|s2=0,d3=1|fo3=0->1(s=0)|proj=1|hc=1|unk=0->0(s=0)|sneak=1|load=0->1|qtt=1|muz=0->0",
           "script_lines": [
             "int iD0 = GetOptionalPatch \"bIgnoreDTDRFix\"",
             "int iS1 = SetOptionalPatch \"bIgnoreDTDRFix\" 1",
@@ -69,8 +69,18 @@
             "int iU1 = GetOptionalPatch \"NoSuchPatchXYZ\"",
             "int iLoc = GetOptionalPatch \"bLocalizedDTDR\"",
             "int iWm = GetOptionalPatch \"bNPCWeaponMods\"",
+            "int iSnk = GetOptionalPatch \"bSneakBoundingBoxFix\"",
+            "int iLd0 = GetOptionalPatch \"bLoadScreenFix\"",
+            "SetOptionalPatch \"bLoadScreenFix\" 1",
+            "int iLd1 = GetOptionalPatch \"bLoadScreenFix\"",
+            "SetOptionalPatch \"bLoadScreenFix\" iLd0",
+            "int iQtt = GetOptionalPatch \"bQttSelectShortKeys\"",
+            "int iMz0 = GetOptionalPatch \"bNoMuzzleFlashCooldown\"",
+            "SetOptionalPatch \"bNoMuzzleFlashCooldown\" 1",
+            "int iMz1 = GetOptionalPatch \"bNoMuzzleFlashCooldown\"",
             "PrintToConsole \"PROBE|sb_04_optional_patch_get_and_set|d0=%g|s1=%g,d1=%g,low=%g|s0=%g,d2=%g|s2=%g,d3=%g\" iD0 iS1 iD1 iLow iS0 iD2 iS2 iD3",
-            "PrintToConsole \"PROBE|sb_04_optional_patch_other|fo3=%g->%g(s=%g)|proj=%g|hc=%g|unk=%g->%g(s=%g)|dt=%g|wm=%g\" iFo0 iFo1 iSFo iProj iHc iU0 iU1 iSU iLoc iWm"
+            "PrintToConsole \"PROBE|sb_04_optional_patch_other|fo3=%g->%g(s=%g)|proj=%g|hc=%g|unk=%g->%g(s=%g)|dt=%g|wm=%g\" iFo0 iFo1 iSFo iProj iHc iU0 iU1 iSU iLoc iWm",
+            "PrintToConsole \"PROBE|sb_04_optional_patch_extra|sneak=%g|load=%g->%g|qtt=%g|muz=%g->%g\" iSnk iLd0 iLd1 iQtt iMz0 iMz1"
           ]
         }
       ]
