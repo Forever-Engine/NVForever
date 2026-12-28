@@ -186,7 +186,7 @@ the named ordinary lateral-clearance source handlers, or the engine's own words 
 `AdvLevel`, `bat`) and that no
 master script calls are counted by `console::unhandled_unused`. The test
 `registered_names_are_catalogue_console_commands` pins the two numbers: **33** in the
-wiki's "Console Functions" category, **90** others. Implementing one lowers a number
+wiki's "Console Functions" category, **56** others. Implementing one lowers a number
 there; a catalogue update that adds one raises it. Sorted (2026-10-31):
 
 **Console functions players use**: all built (`cow`, `coe`, `saq`, `rdf`, `rat`, `zap`,
@@ -207,7 +207,7 @@ menu words `delete`, `depth`, `front`, `iso`, `reload`, `stack`,
 `use`, `usz`, `visible` [hypothesis for each: from its catalogue summary; revisit one
 when a player or a capture campaign asks for it].
 
-**The other 75 before #5258** are script functions no master calls, many listed by the wiki as
+**The other functions** are script functions no master calls, many listed by the wiki as
 unused in New Vegas (`ModPCSkill`, `GetFactionReaction`, …) or as conditions with an opcode
 (`GetGold`, …). `GetCurrentWeatherPercent`, `IsSnowing`,
 `IsPleasant` and `IsCloudy` now read the reported weather sample and are no longer
@@ -217,14 +217,17 @@ engine word. The expected source census was 33/90, then 33/85; 33/77 since #3615
 (2026-11-23) registered eight base-game functions players' games call (SameFaction,
 SameSex, HasFriendDisposition, GetFatiguePercentage, GetTimeDead, GetLastHitCritical,
 GetIsObjectType, GetVampire); 33/76 since #3787 registered SameSexAsPC; 33/75 since
-`ModScale` was wired through `functions::objects::handles_source` and `console::registry`. All four console controls,
+`ModScale` was wired through `functions::objects::handles_source` and `console::registry`, and 33/73 before #5258 since `DuplicateAllItems` was wired through `functions::items::handles_source` and `console::registry`. All four console controls,
 including that census, passed in hosted checkout `098f6d07` (parents `72b385a5`,
 `c7aa2c76`; [run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44168232041)).
 The two independent #5258 registrations, GetWindSpeed and GetIsPlayableRace, each
 lower the other-functions count by one, as do GetArmorRatingUpperBody (#5444),
 GetWalkSpeed (#6306), ChallengeLocked (#5605), and IsContinuingPackagePCNear (#7376).
 IsActorEvil (#6397) and SameFactionAsPC (#8788) lower it by one too, and SameRace,
-SameRaceAsPC and GetPCIsClass (#9047) by three.
+SameRaceAsPC and GetPCIsClass (#9047) by three. `SetRigidBodyMass` lowers it
+by one through the named object and console handlers. Its command-map opcode
+0x1156 resolves to the same named call (see [physics](../spec-notes/physics.md#scripted-reference-mass)).
+`DuplicateNPCStats` (0x114F) lowers the other-functions count by one more.
 Earlier partial results remain recorded in PR #2772. Native
 encoding remains unmeasured: [player source commands](../spec-notes/player-source-commands.md). Thirteen that Fallout 3's scripts call came
 off the list on 2026-11-03 (`functions::fo3`, Tale of Two Wastelands), and fourteen more
