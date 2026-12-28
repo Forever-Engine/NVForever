@@ -565,7 +565,7 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
             if code == -1 && (g.coop_skip_weapon_checks || g.is_strip_container(container)) {
                 return none();
             }
-            if crate::coop::is_typed_weapon_check(code) && g.coop_checked.contains_key(&container) && !g.coop_nonweapon_only.contains(&container) {
+            if crate::coop::is_typed_weapon_check(code) && g.coop_weapons_checked(container) {
                 return none();
             }
             g.coop_check_in(container, code, except_list);
@@ -895,6 +895,7 @@ mod add_item_to_leveled_list_tests {
         g.world.add_item(me, weapon, 1).unwrap();
         assert_eq!(g.coop_check_in(locker, 40, Some(exempt)), 0);
         assert!(g.coop_checked[&locker].is_empty());
+        assert!(g.coop_weapons_checked(locker));
         let ctx = Ctx { unit: "test".into(), opcode: 0, on: Some(me), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
         let num = |v| ArgValue::Value(Value::Num(v));
         let args = [ArgValue::Value(Value::Ref(locker.0)), num(0.0), num(1.0), num(40.0)];
@@ -905,8 +906,10 @@ mod add_item_to_leveled_list_tests {
         g.world.add_item(me, FormId(ITEM_A), 2).unwrap();
         let misc = [ArgValue::Value(Value::Ref(locker.0)), num(0.0), num(1.0), num(31.0)];
         remove_all_typed_items(&mut g, &ctx, &Args(&misc)).unwrap();
+        assert!(!g.coop_weapons_checked(locker), "the host's weapon check still applies");
         remove_all_typed_items(&mut g, &ctx, &Args(&args)).unwrap();
         assert_eq!(g.world.item_count(me, weapon).unwrap(), 0);
+        assert!(g.coop_weapons_checked(locker));
         assert_eq!(g.coop_check_out(locker), 3);
     }
 

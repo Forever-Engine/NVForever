@@ -2214,6 +2214,11 @@ pub fn is_typed_weapon_check(code: i32) -> bool {
 /// Guests follow the host's checkpoints and can also run a local weapon check
 /// (the Tops, SCPT 0x001287E2), using the same per-container store.
 impl Game<'_> {
+    /// An empty weapon check counts. A different type alone leaves the first weapon choice open.
+    pub fn coop_weapons_checked(&self, container: FormId) -> bool {
+        self.coop_checked.contains_key(&container) && !self.coop_nonweapon_only.contains(&container)
+    }
+
     /// Hand over this player's items of form type `code` (-1: all), but those in
     /// `except` (a form list), to checkpoint `container`; what it took, counted.
     pub fn coop_check_in(&mut self, container: FormId, code: i32, except: Option<FormId>) -> i32 {

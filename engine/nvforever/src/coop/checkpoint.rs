@@ -787,7 +787,7 @@ pub(super) fn guest_door(
     });
     for (container, cell) in std::mem::take(&mut coop.repl.door_verdicts) {
         let c = FormId(container);
-        match door_verdict(loc.interior, cell, rt.game.coop_checked.contains_key(&c)) {
+        match door_verdict(loc.interior, cell, rt.game.coop_weapons_checked(c)) {
             Verdict::Left => info!("co-op: the host's door check for {c} in {} finds this player gone from there: nothing handed over", FormId(cell)),
             Verdict::Held => info!("co-op: the host's door check for {c}: this player's own are held there already, nothing more"),
             Verdict::HandOver => {

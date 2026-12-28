@@ -1996,7 +1996,12 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                 // An earlier verdict can still be waiting for guest_door this frame.
                                 let pending_door = fnv_game::coop::is_typed_weapon_check(code)
                                     && loc.and_then(|l| l.interior).is_some_and(|cell| r.door_verdicts.contains(&(container, cell)));
-                                let had = super::checkpoint::skip_host_part(rt.game.coop_checked.contains_key(&c), pending_door);
+                                let held = if fnv_game::coop::is_typed_weapon_check(code) {
+                                    rt.game.coop_weapons_checked(c)
+                                } else {
+                                    rt.game.coop_checked.contains_key(&c)
+                                };
+                                let had = super::checkpoint::skip_host_part(held, pending_door);
                                 if code > 0 && !had {
                                     r.held_typed.entry(container).or_insert(super::checkpoint::Held::Fresh);
                                 }
