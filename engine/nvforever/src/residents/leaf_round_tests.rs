@@ -330,7 +330,7 @@ fn a_stand_only_the_last_detour_ends_is_told_with_what_blocks_it() {
     use super::super::walk_stall::{ahead, Doing, Stalls, Tell};
     let way = [[0.0, 40.0, 0.0], [0.0, -400.0, 0.0]];
     // It walks south: a wall ahead, a long one on its left (east), a stub on its right.
-    let nook: [Box3; 3] = [([27.5, 0.0, 60.0], [72.5, 10.0, 60.0]), ([40.0, 70.0, 60.0], [10.0, 60.0, 60.0]), ([-37.5, 22.0, 60.0], [7.5, 13.0, 60.0])];
+    let nook: [Box3; 3] = [([27.5, 0.0, 60.0], [72.5, 10.0, 60.0]), ([40.0, 70.0, 60.0], [10.0, 60.0, 60.0]), ([-37.5, 17.5, 60.0], [7.5, 8.5, 60.0])];
     let mut y = yard(&nook, None, &way, None);
     y.walker.speed = 350.0;
     let (mut stalls, mut told, mut jump) = (Stalls::default(), Vec::new(), 0.0f32);
@@ -345,7 +345,6 @@ fn a_stand_only_the_last_detour_ends_is_told_with_what_blocks_it() {
             told.push((t, why));
         }
     }
-    println!("{told:?}, longest step {jump}, at {:?}", y.walker.feet);
     let [(Tell::Stands(stood), Some(why)), (Tell::GoesOn(_, on), _)] = &told[..] else { panic!("{told:?}") };
     assert!(stood.detours == 3 && stood.cause(Some(why)).contains("asked to walk at 350 units/s"), "{stood:?}");
     assert!(why.starts_with("blocked by 00000901 (name of "), "{why}");
