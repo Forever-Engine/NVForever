@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ttw-tranquility-swings-sprint"
+source = "issue #9489 (player report R-98KNG9CT, Tale of Two Wastelands): in the Tranquility Lane square two sprints from (1865, 3495) got under 20 units on, and the view rose 75 to 85 units at (1938, 3478) and (1956, 3544) as if the player stood on something. The swing set SwingsClean01 (0x0A03A758) and its CollisionMarker box (0x0A064168) are the nearest built pieces, about 265 units from the spot"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). --cell Vault112a stands in for the pod; the player is put beside the swings at 5 s and sprints north past them, 200 units to their west and then to their east. The report gives no position for the swings, only their distance, so two things are open until a log shows where a leg starts: how far each sprint has to get (only the rise is checked), and whether 200 units to the side is clear of the frame. The height range is the square's (feet -1984 at the report's spot), a guess here. Not run yet (no game data where it was written, 2026-12-28)."
+areas = ["physics", "controls", "ttw"]
+paths = ["crates/fnv-phys/src/character.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/player.rs", "engine/nvf-base/src/player.rs", "engine/nvf-play/src/sprint.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_SPRINT_AP_PER_SECOND = "0", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_PAUSE = "1:3", NVF_PLAY_TEST_SETTINGS = "2:bind:Sprint=G", NVF_PLAY_TEST_CONSOLE = "5:player.moveto 0A03A758 -200 -250 0;5.5:close;34:player.moveto 0A03A758 200 -250 0;34.3:close", NVF_PLAY_TEST_LOOK = "30.5:0:0,35.5:0:0", NVF_PLAY_TEST_MOVE = "31:1:0,31.2:1:0,31.4:1:0,31.6:1:0,31.8:1:0,32:0:0,36:1:0,36.2:1:0,36.4:1:0,36.6:1:0,36.8:1:0,37:0:0", NVF_PLAY_TEST_KEYS = "31.05:g:1,36.05:g:1" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "Vault112a", "--play", "--hour", "12", "--no-voice", "--no-messages", "--sprint"]
+run_seconds = 39
+timeout = 900
+expect = [
+  { re = 'sprint: started', count = 2, label = "both sprints start" },
+  { re = 'test aid: movement keys .*, feet at \(-?\d+, -?\d+, (?P<n>-?\d+)\)', range = [-2000, -1960], all = true, label = "the feet stay on the ground past the swings: no rise onto nothing" },
+]

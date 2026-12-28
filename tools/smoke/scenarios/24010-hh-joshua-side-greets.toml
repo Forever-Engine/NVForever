@@ -1,0 +1,23 @@
+[[scenario]]
+name = "hh-joshua-side-greets"
+source = "issue #9249 (player report R-6DT2NKAC): siding with Joshua at the end of The Grand Staircase, the script moved him (0x010093BE) beside the player and his old seat 0x01011361 in The Narrows, 14,373 units off, took him back, so he did not greet (#9683)"
+note = "FalloutNV.esm + HonestHearts.esm. The player is put by Joshua's seat at 6 s and talks to Daniel (0x010093C2) at 30 s with the choices of crates/fnv-game/walkthrough/honest-hearts-joshua.actions.json; the choice's own scripts do the rest. Guesses: that NVDLC02MQ03d at 10 brings Joshua to that seat and Daniel within the loaded cells, that Daniel offers these topics without the quests before it, and 10 s as the longest 'at once' (he is put 674 units off and runs). Not run yet (no game data where it was written, 2026-12-28)."
+areas = ["quests", "scripts", "dialogue", "ai", "furniture"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvforever/src/furniture.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/ai.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SOFTLOCK_SECS = "20", NVF_PLAY_TEST_CONSOLE = "4:startquest NVDLC02MQ03d;setstage NVDLC02MQ03d 10;6:player.moveto 01011361 0 250 0;6.5:close", NVF_PLAY_TEST_TALK = "30:0x010093C2=NVDLC02DialogueDanielNVDLC02DanielTopic001|NVDLC02DialogueDanielNVDLC02DanielTopic002|NVDLC02DialogueDanielNVDLC02DanielTopic089" }
+args = ["--world", "NVDLC02ZionCanyon", "--pos=27700,-29000,5100", "--play", "--hour", "20", "--no-voice", "--no-messages", "--npc-packages", "all", "--plugins", "FalloutNV.esm", "HonestHearts.esm"]
+run_seconds = 100
+order = [[
+  { re = 'furniture: 010093BE (is on|is back on|goes to|is put on .*) 01011361', label = "Joshua sits on his seat in The Narrows before the choice" },
+  { re = 'dialogue: choice \d+ made: .*\[NVDLC02DialogueDanielNVDLC02DanielTopic002\]', label = "the player takes his side" },
+  { re = 'script: NVDLC02MQ04 stage 10 set', label = "Crush the White Legs begins" },
+  { re = 'script: NVDLC02JoshuaRef moved to ', label = "the script puts him by the player" },
+  { re = 'NVDLC02JoshuaRef: starts a conversation with 0x00000014 .*\(NVDLC02JoshuaMQ04ForceGreet1PACKAGE\)', label = "and he greets the player" },
+]]
+expect = [
+  { gap = [{ re = 'script: NVDLC02JoshuaRef moved to ' }, { re = 'NVDLC02JoshuaRef: starts a conversation with 0x00000014 .*\(NVDLC02JoshuaMQ04ForceGreet1PACKAGE\)' }], range = [0, 10], label = "at once" },
+]
+forbid = [
+  { re = 'furniture: 010093BE is back on 01011361', after = 'script: NVDLC02JoshuaRef moved to ', label = "his old seat takes him back" },
+  { re = 'softlock: controls_held', label = "the player is left held" },
+]
