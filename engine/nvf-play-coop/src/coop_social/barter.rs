@@ -1,7 +1,7 @@
 //! The co-op trade on the barter menu's screen [design: trade
 //! should look like the normal trade menu]. The menu's model ([`MenuModel`], marked
 //! `coop`) is filled from the trade's book ([`super::trade::Trade`]) and drawn, keyed and
-//! clicked exactly as an NPC's barter menu (`crate::menu`); its commands come here instead
+//! clicked exactly as an NPC's barter menu (`nvf_play::menu`); its commands come here instead
 //! of [`MenuModel::apply`], as they move nothing until the other player answers.
 //!
 //! - Left, this player's items; right, the other player's, as last heard. A row asked
@@ -24,8 +24,8 @@ use fnv_util::words::{tr, trf};
 use super::trade::{AskState, Trade, PRICE_MAX};
 use super::wire::{Line, Units};
 use super::wire::Msg;
-use crate::menu::barter::Prices;
-use crate::menu::model::{self, Command, Listing, MenuModel, Mode, Quantity, Row, Side};
+use nvf_play::menu::barter::Prices;
+use nvf_play::menu::model::{self, Command, Listing, MenuModel, Mode, Quantity, Row, Side};
 use fnv_sim::{FormId, World};
 use std::collections::BTreeMap;
 
@@ -51,36 +51,7 @@ pub fn open(name: &str, puppet: u32) -> MenuModel {
     m
 }
 
-/// A row for `count` of `item`, as the barter menu lists a stack.
-pub fn row_of(world: &World<'_>, item: u32, units: Units, count: u16) -> Row {
-    let forms = world.forms;
-    let id = FormId(item);
-    let it = forms.item(id);
-    Row {
-        item: id,
-        at: units.at,
-        name: model::modded_name(model::display_name(world, id), units.mods),
-        count: count as i32,
-        weight: it.as_ref().and_then(|i| i.weight),
-        value: it.as_ref().and_then(|i| i.worth()),
-        kind: it.as_ref().map(|i| i.kind),
-        equipped: false,
-        quest: false,
-        condition: units.at,
-        icon: world.item_icon(id),
-        price: None,
-        bartered: false,
-        loaded: false,
-        dim: false,
-        mods: units.mods,
-        mods_value: forms.mods_value(id, units.mods),
-        folder: None,
-        reference: None,
-        live: false,
-        source: None,
-        ysi: None,
-    }
-}
+pub use nvf_play::coop_social::row_of;
 
 /// The units a row stands for, as the trade names them.
 pub fn units_of(r: &Row) -> Units {
@@ -442,7 +413,7 @@ fn buy(book: &mut Trade, i: usize, caps: u32, fx: &mut Vec<Effect>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::menu::model::Category;
+    use nvf_play::menu::model::Category;
 
     const STIM: u32 = 0x0001_5169;
     const ROUND: u32 = 0x0000_4241;

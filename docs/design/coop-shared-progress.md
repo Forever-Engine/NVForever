@@ -9,7 +9,7 @@ player is unchanged: nothing here runs without a co-op lobby (`Game::coop_game`,
 Code: `fnv_game::coop` (the host's story as a guest reads it, story gate, checkpoints),
 `coop_joint` (stage claims), `coop_prereqs`, `coop_rewards`, `coop_uniques`, `coop_kills`,
 `coop_perks`, `coop_story`, `coop_services`, `story_guards`; the engine side is
-`nvf_play::coop_progress`, `nvf_coop::story` and nvforever `coop/story.rs`.
+`nvf_play_coop::coop_progress`, `nvf_coop::story` and nvforever `coop/story.rs`.
 
 ## 1. Terms
 

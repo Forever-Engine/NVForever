@@ -170,7 +170,7 @@ Graphics, the launcher on High performance [design].
   not in the load order (`start::ttw_missing`, #3229); for it the page reads `plugins.txt`
   as it is on disk, without the Mods page's sync, so opening the page writes nothing.
 - **Co-op**: what co-op is and how the game turns it on (the Co-op row of Settings, under Gameplay, off by default;
-  `nvf_play::lobby`), and **Play Co-Op**, also on the bottom bar (every page). Play Co-Op starts the
+  `nvf_play_coop::lobby`), and **Play Co-Op**, also on the bottom bar (every page). Play Co-Op starts the
   same program as Play, at its main menu (`--play --menu`), in the game's own home with its
   saves, settings and mods: co-op is part of the game, so there is no co-op program and
   nothing co-op on the command line [design; review of #3723].

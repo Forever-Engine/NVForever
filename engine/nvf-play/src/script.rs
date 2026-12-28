@@ -2492,7 +2492,7 @@ impl EffectCtx for PlayCtx<'_> {
 
 /// The response texts (NAM1) of a dialogue line, in order.
 /// The response texts (NAM1) of a dialogue line, in the record's order.
-pub(crate) fn responses(play: &PlayWorld, info: FormId) -> Vec<String> {
+pub fn responses(play: &PlayWorld, info: FormId) -> Vec<String> {
     let Some((pi, rec)) = fnv_world::fields::winner(play.lo, info.0) else { return Vec::new() };
     let Ok(f) = fnv_world::fields::Fields::new(rec, pi, play.schema) else { return Vec::new() };
     f.subs.iter().filter(|s| &s.sig == b"NAM1").filter_map(|s| f.decode(s)).filter_map(|v| v.as_str().map(str::to_string)).collect()
@@ -2893,7 +2893,7 @@ fn time_multiplier(
     sound: Option<ResMut<crate::audio_out::SoundSpeed>>,
     mut clock: ResMut<Time<Virtual>>,
     mut player_scale: ResMut<PlayerTimeScale>,
-    (mod_time, coop_skip): (Option<Res<crate::codemod_p2b::TimeScaleLayerState>>, Option<Res<crate::coop_skip::CoopSkip>>),
+    (mod_time, coop_skip): (Option<Res<crate::codemod_p2b::TimeScaleLayerState>>, Option<Res<crate::coop_skip::CoopSkipScale>>),
     (mut told, mut told_turbo): (Local<Option<f32>>, Local<Option<f32>>),
 ) {
     let Some(rt) = script.rt.as_mut() else { return };

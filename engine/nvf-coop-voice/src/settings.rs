@@ -1,6 +1,6 @@
 //! The voice chat rows of the settings page (Gameplay > Co-op, `settings_layout::SECTIONS`)
 //! and the microphone list. The pause menu's Lobby page works the same settings
-//! (`nvf_play::lobby`).
+//! (`nvf_play_coop::lobby`).
 
 use bevy::prelude::*;
 use fnv_util::words::{tr, trf};

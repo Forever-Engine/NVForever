@@ -1,7 +1,7 @@
 //! The interaction wheel: three slices (Duel at the top, Trade lower right, Play Caravan
-//! lower left), picked as the weapon wheel's are (`crate::weapon_wheel`): the pointer's
+//! lower left), picked as the weapon wheel's are (`nvf_play::weapon_wheel`): the pointer's
 //! movement since it opened (as the weapon wheel moves its own pointer), past
-//! [`crate::weapon_wheel::DEAD_ZONE`]; 1 to 3 pick by key.
+//! [`nvf_play::weapon_wheel::DEAD_ZONE`]; 1 to 3 pick by key.
 //! A slice with a reason it cannot be chosen shows the reason and does nothing.
 
 use super::wire::Kind;
@@ -10,7 +10,7 @@ use bevy::math::Vec2;
 /// The most slices: every game on the wheel.
 pub const SLICES: usize = Kind::ALL.len();
 /// The slices while the Extra co-op games are off: only the games the original has (Duel
-/// and Trade); Play Caravan is NVForever's own addition (`crate::extra_games`).
+/// and Trade); Play Caravan is NVForever's own addition (`nvf_play::extra_games`).
 pub const PLAIN_SLICES: usize = SLICES - 1;
 /// Each slice's span with `n` slices, degrees.
 pub fn span(n: usize) -> f32 {
@@ -78,10 +78,10 @@ impl Wheel {
         }
         let before = self.picked;
         self.pointer = match stick {
-            Some(s) if s.length() >= STICK_DEAD => s.normalize() * crate::weapon_wheel::REACH,
-            _ => (self.pointer + moved).clamp_length_max(crate::weapon_wheel::REACH),
+            Some(s) if s.length() >= STICK_DEAD => s.normalize() * nvf_play::weapon_wheel::REACH,
+            _ => (self.pointer + moved).clamp_length_max(nvf_play::weapon_wheel::REACH),
         };
-        if self.pointer.length() >= crate::weapon_wheel::DEAD_ZONE {
+        if self.pointer.length() >= nvf_play::weapon_wheel::DEAD_ZONE {
             self.picked = slice_at(self.pointer, self.n);
         }
         if let Some(k) = key.filter(|k| *k < self.n) {
@@ -109,7 +109,7 @@ impl Wheel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::weapon_wheel::point;
+    use nvf_play::weapon_wheel::point;
 
     #[test]
     fn slices_by_direction() {

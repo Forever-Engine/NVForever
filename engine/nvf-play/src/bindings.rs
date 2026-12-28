@@ -181,7 +181,7 @@ pub enum Control {
     WeaponWheel,
     /// Pick up and carry what is under the crosshair while held (built into Activate's hold).
     ActivateGrab,
-    /// Co-op: mark the point under the crosshair for every player (`crate::world_marks`),
+    /// Co-op: mark the point under the crosshair for every player (`nvf_play_coop::world_marks`),
     /// NVForever's own, unbound until the player binds it [design].
     Ping,
     /// Open the emote wheel (`crate::emotes`), NVForever's own, unbound until the player

@@ -21,8 +21,8 @@ use bevy::prelude::*;
 use nvf_coop::action::{self, Action, Actions, GameRule, ANYONE};
 use nvf_coop::guard::{Ctx, Rate, Reason, Rule, Subject, Verdict};
 use nvf_coop::net::MAX_GUESTS;
-use nvf_play::coop_social::duel::DELAY_MS;
-use nvf_play::coop_social::trade::{cost, PRICE_MAX};
+use nvf_play_coop::coop_social::duel::DELAY_MS;
+use nvf_play_coop::coop_social::trade::{cost, PRICE_MAX};
 use nvf_coop::repl::ItemData;
 use nvf_play::coop_social::wire::{Data, Msg, Units};
 use std::collections::{BTreeMap, VecDeque};
@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use nvf_play::coop_tables::{game, Tables, R};
-use nvf_play::world_marks::PingMsg;
+use nvf_play_coop::world_marks::PingMsg;
 
 /// Players' ids: the host 0, the guests 1 to [`MAX_GUESTS`].
 fn a_player(id: u32) -> bool {
@@ -160,12 +160,12 @@ impl Open {
 /// The interaction wheel's messages [design]:
 /// - one a guest can read, for another player;
 /// - an invitation under the sender's own nonce (its id in the top 4 bits, as
-///   `nvf_play::coop_social` makes them), at most one a second;
+///   `nvf_play_coop::coop_social` makes them), at most one a second;
 /// - any other message of a duel or a trade between the sender and that player that the
 ///   host saw begin; a thrown body's, of one the sender is in, since it goes to everyone;
-/// - a duel's countdown within the duel's own (`nvf_play::coop_social::duel::DELAY_MS`), its
+/// - a duel's countdown within the duel's own (`nvf_play_coop::coop_social::duel::DELAY_MS`), its
 ///   winner one of its two players or nobody, a thrown body's velocity within what a duel
-///   throws (`nvf_play::coop_social::duel::THROW`, with room).
+///   throws (`nvf_play_coop::coop_social::duel::THROW`, with room).
 struct Social(Open);
 
 /// The fastest a duel's thrown body may go, game units a second, along each axis [design].
@@ -319,7 +319,7 @@ impl GameRule for Talk {
     }
 }
 
-/// A guest's party-mode request (`nvf_play::coop_party`): table 0, a message that parses, one
+/// A guest's party-mode request (`nvf_play_coop::coop_party`): table 0, a message that parses, one
 /// the guest sends (its items and its three requests; the host's answers are never a guest's),
 /// and an opened actor a placed one. The reach, who else is talking and the choice are the host's
 /// game's to check (`fnv_game::coop_party`).
@@ -327,7 +327,7 @@ struct Party;
 
 impl GameRule for Party {
     fn check(&self, ctx: &Ctx, _: u8, table: u32, blob: &[u8]) -> Verdict {
-        use nvf_play::coop_party::Msg;
+        use nvf_play_coop::coop_party::Msg;
         if table != 0 {
             return Verdict::Drop(Reason::Rule("party: not for the host"));
         }
@@ -356,16 +356,16 @@ impl GameRule for Party {
     }
 }
 
-/// A guest's chat message part (`nvf_play::coop_chat`): one that parses, of a kind a guest
+/// A guest's chat message part (`nvf_play_coop::coop_chat`): one that parses, of a kind a guest
 /// sends (an overheard whisper is the host's to make), a public one for everyone and a
 /// whisper for the other player it names, never the sender. The host's game puts the parts
 /// together, cleans and cuts the text at the lobby's limit and keeps each sender's message
-/// budget (`nvf_play::coop_chat::HostChat`); this is the parse and the names [design, #8124].
+/// budget (`nvf_play_coop::coop_chat::HostChat`); this is the parse and the names [design, #8124].
 struct ChatPart;
 
 impl GameRule for ChatPart {
     fn check(&self, _: &Ctx, from: u8, table: u32, blob: &[u8]) -> Verdict {
-        use nvf_play::coop_chat::{Kind, Part};
+        use nvf_play_coop::coop_chat::{Kind, Part};
         let Some(p) = Part::decode(blob) else { return Verdict::Drop(Reason::Rule("chat: unreadable")) };
         match p.kind {
             Kind::Overheard => Verdict::Drop(Reason::HostOnly),
@@ -376,7 +376,7 @@ impl GameRule for ChatPart {
     }
 }
 
-/// A guest's companion request (`nvf_play::coop_companions`): a line or a wheel command, for
+/// A guest's companion request (`nvf_play_coop::coop_companions`): a line or a wheel command, for
 /// the host (table 0), naming a placed actor the host knows. Only a guest's requests are
 /// taken: the party, the offers and the answers are the host's to tell. What the line is, who leads the
 /// companion and whether the guest is near enough are the host's game's to judge: it knows
@@ -385,7 +385,7 @@ struct Companions;
 
 impl GameRule for Companions {
     fn check(&self, ctx: &Ctx, _: u8, table: u32, blob: &[u8]) -> Verdict {
-        use nvf_play::coop_companions::Msg as C;
+        use nvf_play_coop::coop_companions::Msg as C;
         let Some(m) = C::decode(blob) else {
             return Verdict::Drop(Reason::Rule("companions: unreadable"));
         };
@@ -452,16 +452,16 @@ impl GameRule for Audio {
     }
 }
 
-/// A guest's skip of the host's scene (`nvf_play::coop_skip`): only a press, and only to
+/// A guest's skip of the host's scene (`nvf_play_coop::coop_skip`): only a press, and only to
 /// the host (table 0); the offers, skips and ends are the host's alone.
 struct Skip;
 
 impl GameRule for Skip {
     fn check(&self, _: &Ctx, _: u8, table: u32, blob: &[u8]) -> Verdict {
-        match nvf_play::coop_skip::Msg::decode(blob) {
+        match nvf_play_coop::coop_skip::Msg::decode(blob) {
             None => Verdict::Drop(Reason::Rule("skip: unreadable")),
-            Some(nvf_play::coop_skip::Msg::Press { .. }) if table == 0 => Verdict::Accept,
-            Some(nvf_play::coop_skip::Msg::Press { .. }) => Verdict::Drop(Reason::Rule("skip: a press is for the host")),
+            Some(nvf_play_coop::coop_skip::Msg::Press { .. }) if table == 0 => Verdict::Accept,
+            Some(nvf_play_coop::coop_skip::Msg::Press { .. }) => Verdict::Drop(Reason::Rule("skip: a press is for the host")),
             Some(_) => Verdict::Drop(Reason::Rule("skip: only the host offers")),
         }
     }
@@ -516,7 +516,7 @@ pub(super) fn host_rules(open: Open) -> Actions {
     // seat, a leave and a call for the opponent are a few a minute.]
     a.register(game::ARMWRESTLE, Rate { burst: 20.0, per_sec: 14.0 }, Box::new(super::arm::ArmWrestle::new(open)));
     // [design: a message is one part, or up to 45 for the longest; the host's game keeps the
-    // message budget (`nvf_play::coop_chat::SPAM_BURST`), this bounds the parts.]
+    // message budget (`nvf_play_coop::coop_chat::SPAM_BURST`), this bounds the parts.]
     a.register(game::CHAT, Rate { burst: 48.0, per_sec: 24.0 }, Box::new(ChatPart));
     a
 }
@@ -592,7 +592,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
             continue;
         };
         // A party-mode answer is for the one guest it names (its items are its own), and so
-        // is a chat part: the host sends each negotiated player its own copy (`nvf_play::coop_chat`).
+        // is a chat part: the host sends each negotiated player its own copy (`nvf_play_coop::coop_chat`).
         let to = (host && (g == game::PARTY || g == game::CHAT)).then(|| u8::try_from(table).ok()).flatten();
         if host && g == game::CHAT && !to.is_some_and(|target| link.supports_peer(target, nvf_coop::net::CHAT_FEATURE)) {
             continue;
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn the_host_takes_a_guests_skip_press_only_for_itself() {
-        use nvf_play::coop_skip::{Msg as SkipMsg, SkipRule};
+        use nvf_play_coop::coop_skip::{Msg as SkipMsg, SkipRule};
         let acts = host_rules(Open::default());
         let now = Instant::now();
         let press = SkipMsg::Press { scene: 3 }.encode();
@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn a_companion_request_names_a_placed_actor_for_the_host() {
-        use nvf_play::coop_companions::{Answer, Msg as C};
+        use nvf_play_coop::coop_companions::{Answer, Msg as C};
         let acts = host_rules(Open::default());
         let now = Instant::now();
         // Each a few seconds on from the last: this is the rule's test, not the rate's.
@@ -1339,7 +1339,7 @@ mod tests {
     fn party_menu_messages_check_sender_table_bounds_and_host_only() {
         use fnv_game::coop_party::Refusal;
         use fnv_game::coop_party_menu::MenuReply;
-        use nvf_play::coop_party::Msg;
+        use nvf_play_coop::coop_party::Msg;
         let acts = host_rules(Open::default());
         let now = Instant::now();
         let activate = Msg::Activate { seq: 1, reference: 0x000A_CDA3 }.encode();
@@ -1382,7 +1382,7 @@ mod tests {
 
     #[test]
     fn chat_parts_are_checked_at_the_host_and_overheard_from_a_guest_is_refused() {
-        use nvf_play::coop_chat::{split, Kind, Part, NO_ONE};
+        use nvf_play_coop::coop_chat::{split, Kind, Part, NO_ONE};
         let acts = host_rules(Open::default());
         let now = Instant::now();
         let pub_blob = split("hello", Kind::Public, NO_ONE, NO_ONE, 1).remove(0);
@@ -1400,7 +1400,7 @@ mod tests {
 
     #[test]
     fn pump_gates_chat_by_peer_negotiation_and_drops_unsolicited_inbound() {
-        use nvf_play::coop_chat::{split, Kind, NO_ONE};
+        use nvf_play_coop::coop_chat::{split, Kind, NO_ONE};
         struct NullTransport;
         impl nvf_coop::seam::Transport for NullTransport {
             fn send_to(&self, bytes: &[u8], _: std::net::SocketAddr) -> std::io::Result<usize> { Ok(bytes.len()) }

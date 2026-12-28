@@ -108,7 +108,7 @@ pub(super) fn update(world: &mut World) {
     // decide what follows (`crate::coop_progress`: everyone down loads the last shared
     // save, a guest down alone its own last save). Recovering here would send a downed
     // player to the Load menu mid-revive and race the host's shared-save load [design].
-    if world.get_resource::<crate::coop_progress::CoopProgress>().is_some_and(|p| p.role != crate::coop_progress::Role::Solo) {
+    if world.get_resource::<crate::coop_progress::CoopRole>().is_some_and(|p| p.0 != crate::coop_progress::Role::Solo) {
         *world.resource_mut::<DeathRecovery>() = DeathRecovery::default();
         return;
     }
@@ -269,19 +269,19 @@ mod tests {
 
     #[test]
     fn a_player_down_in_coop_is_left_to_coop() {
-        use crate::coop_progress::{CoopProgress, Role};
+        use crate::coop_progress::{CoopRole, Role};
         for role in [Role::Host, Role::Guest] {
             let dir = Scratch::new();
             let mut app = app(Some(dir.0.clone()), Some(1.0));
             save(&app, &dir.0, "living", 1, SaveKind::Manual, &body(&app));
-            app.world_mut().insert_resource(CoopProgress { role, ..Default::default() });
+            app.world_mut().insert_resource(CoopRole(role));
             kill(&mut app);
             tick(&mut app, 30.0);
             assert!(requests(&app).is_empty(), "{role:?}");
             assert!(!app.world().resource::<Paused>().0);
             assert!(app.world().resource::<PageRequest>().0.is_none());
             // Back to solo while still dead (the link closed): recovery runs as usual.
-            app.world_mut().resource_mut::<CoopProgress>().role = Role::Solo;
+            app.world_mut().resource_mut::<CoopRole>().0 = Role::Solo;
             tick(&mut app, 0.0);
             tick(&mut app, 1.5);
             assert_eq!(requests(&app).len(), 1, "{role:?}");

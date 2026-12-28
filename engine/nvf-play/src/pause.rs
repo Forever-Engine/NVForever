@@ -5082,7 +5082,7 @@ fn search_keys(events: &[KeyboardInput], modifiers: bool) -> Vec<SearchKey> {
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct CaptureText;
+pub struct CaptureText;
 
 /// Text boxes that take the keyboard: a form, the live tool, the character creator, the co-op chat line.
 type TypingOver<'w> = (Option<Res<'w, FormOver>>, Option<Res<'w, crate::live_tool::LiveTool>>, Option<Res<'w, crate::creator::CreatorMenu>>, Option<Res<'w, crate::coop_chat::ChatLine>>);
@@ -5318,7 +5318,7 @@ fn choose(
         ResMut<Listening>,
         ResMut<SettingsLayout>,
         Option<Res<crate::ui_colour::CustomColours>>,
-        Option<ResMut<crate::lobby::LobbyScreen>>,
+        Option<ResMut<crate::lobby::LobbyHandle>>,
         Option<Res<crate::lobby::CoopSwitch>>,
         Option<Res<crate::settings_view::HiddenRows>>,
     ),
@@ -7813,7 +7813,7 @@ fn close(mut commands: Commands, mut paused: ResMut<Paused>, mut page: ResMut<Pa
 
 /// Back to the world unless a resume already waits (the Co-op screen's split screen
 /// button, `crate::lobby`, as the pause menu's own entries go).
-pub(crate) fn resume_game(world: &mut World) {
+pub fn resume_game(world: &mut World) {
     if !world.resource::<crate::graphics_resume::GraphicsResume>().pending() {
         request_resume(world);
     }

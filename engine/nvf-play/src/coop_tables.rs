@@ -43,7 +43,7 @@ pub mod game {
     /// Music and radio on one timeline (`crate::coop_audio`): the host's clock and line
     /// per station, the stations a guest hears, a player's Pip-Boy station (table 0).
     pub const AUDIO: u8 = 13;
-    /// A ping (`crate::world_marks`; table [`EVERYONE`]).
+    /// A ping (`nvf_play_coop::world_marks`; table [`EVERYONE`]).
     pub const PING: u8 = 10;
     /// An arm wrestling match's messages (`crate::armwrestle_coop::ArmAction`; their table
     /// the saloon's cell, `crate::armwrestle_coop::ArmBodies::table`).
@@ -59,7 +59,7 @@ pub mod game {
     /// The actor a player is in a conversation with, 0 for none (`crate::coop_talk`;
     /// table 0).
     pub const TALK: u8 = 40;
-    /// A guest's conversation run by the host, in party mode (`crate::coop_party`): the
+    /// A guest's conversation run by the host, in party mode (`nvf_play_coop::coop_party`): the
     /// guest's requests (table 0) and the host's answers (table the guest's id).
     pub const PARTY: u8 = 41;
     /// A chat message's part, public or a whisper (`crate::coop_chat`; the table [`EVERYONE`]
@@ -71,7 +71,7 @@ pub mod game {
     /// offers to everyone ([`EVERYONE`]), a guest's presses to the host (table 0).
     pub const SKIP: u8 = 42;
     /// A co-op companion's lines and commands to the host and the host's party, offers and
-    /// answers back (`crate::coop_companions`; table 0 to the host, a guest's id or
+    /// answers back (`nvf_play_coop::coop_companions`; table 0 to the host, a guest's id or
     /// [`EVERYONE`] from it).
     pub const COMPANION: u8 = 61;
     /// The table of an action for every player.

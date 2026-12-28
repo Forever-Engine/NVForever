@@ -1,6 +1,6 @@
 # Co-op: the network core
 
-Status: built (`engine/nvf-coop`, `engine/nvf-play/src/lobby.rs`, `engine/nvforever/src/coop.rs`).
+Status: built (`engine/nvf-coop`, `engine/nvf-play-coop/src/lobby.rs`, `engine/nvforever/src/coop.rs`).
 It is the first part of co-op, and the layer #3910 builds on: #3910 (the internet transport, Noise,
 online codes, relays, join approval and Kick/Ban) goes on top of this part once it is merged. The
 protocol here stays; only the transport underneath is replaced by #3910's, through the transport

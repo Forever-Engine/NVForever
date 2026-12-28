@@ -899,7 +899,7 @@ All of it is in `GameSnapshot`.
   is unchanged.
 - **Co-op: combat breaks a conversation off after the line.** When the speaker is attacked
   or goes into a combat state, or something fights the player, while the conversation runs
-  (`Game::break_off_for_combat`; the engine's co-op talk guard, `nvf-play` `coop_talk`, no
+  (`Game::break_off_for_combat`; the engine's co-op talk guard, `nvf-play-coop` `coop_talk`, no
   longer cuts the talk for a fight, only for the player down, a loading screen and walking
   away), the line being said finishes
   (its end result runs, its Add Topics join; nothing is rolled back) and the conversation

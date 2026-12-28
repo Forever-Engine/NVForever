@@ -132,10 +132,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// request is a moment old and the NPC may have moved a step].
 pub const TALK_REACH: f32 = 400.0;
 /// How far a running talk may stretch (a pick); the guest's game ends its own talk when
-/// the two walk [`WALKED_AWAY`] apart (`nvf_play::coop_talk`), so the host's bound is that
+/// the two walk [`WALKED_AWAY`] apart (`nvf_play_coop::coop_talk`), so the host's bound is that
 /// beyond the opening reach.
 pub const PICK_REACH: f32 = TALK_REACH + WALKED_AWAY;
-/// `nvf_play::coop_talk::WALKED_AWAY`, repeated: this crate does not know that one.
+/// `nvf_play_coop::coop_talk::WALKED_AWAY`, repeated: this crate does not know that one.
 pub const WALKED_AWAY: f32 = 600.0;
 /// Lines the host runs through for one request at most (a runaway chain ends the talk)
 /// [design: more than any greeting and its answer chain say].
@@ -284,7 +284,7 @@ pub struct GuestTalk {
 }
 
 /// What a guest's game says on screen about a request the host did not run as asked
-/// (`nvf_play::coop_party`). An opening the host refused is [`PartyState::refused`].
+/// (`nvf_play_coop::coop_party`). An opening the host refused is [`PartyState::refused`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
     /// The host refused a pick: the talk goes on (busy, the line not sayable) or is over
@@ -459,10 +459,10 @@ pub const PERKS_MAX: usize = 64;
 /// Party mode's state in one game.
 #[derive(Debug, Default)]
 pub struct PartyState {
-    /// A guest: party mode is on (the host's setting). Set by the engine (`nvf_play::coop_party`).
+    /// A guest: party mode is on (the host's setting). Set by the engine (`nvf_play_coop::coop_party`).
     pub remote: bool,
     /// The host: party mode is on (its own lobby row). Set by the engine
-    /// (`nvf_play::coop_party`); an NPC's own greet of the host then waits for every player
+    /// (`nvf_play_coop::coop_party`); an NPC's own greet of the host then waits for every player
     /// ([`Game::story_gate_npc`]), and another player's hit or kill is the player's in a
     /// world actor's own `OnHit player` and `OnDeath player` blocks ([`Game::party_hit_counts`]).
     pub on: bool,
@@ -479,12 +479,12 @@ pub struct PartyState {
     /// the AI may have moved.
     pub spots: BTreeMap<u8, (FormId, [f32; 3])>,
     /// The host: where the engine draws each actor now (its feet), set by the engine
-    /// (`nvf_play::coop_party`) while a guest's request waits; the reach checks take it before
+    /// (`nvf_play_coop::coop_party`) while a guest's request waits; the reach checks take it before
     /// the actor's place in the world's state, which can lag behind an actor a script walks.
     /// The guests are shown the drawn place, so the check measures what the guest sees.
     pub drawn: BTreeMap<FormId, [f32; 3]>,
     /// The host: the space (interior cell or worldspace) that [`PartyState::drawn`] is drawn in,
-    /// set by the engine (`nvf_play::coop_party`) from `PhysState::location` whenever `drawn` is
+    /// set by the engine (`nvf_play_coop::coop_party`) from `PhysState::location` whenever `drawn` is
     /// filled. The reach checks take it before the player's or actor's space in the world's state.
     pub drawn_space: Option<FormId>,
     /// The host's actors simulated undrawn around the guests (space: interior cell or worldspace; feet).
@@ -495,7 +495,7 @@ pub struct PartyState {
     /// The host: while a guest acts, its body ([`Traits::body`]).
     pub body: BTreeMap<u16, f64>,
     /// The host: what scripts changed in a guest's character, for the engine to send it
-    /// (`nvf_play::coop_party`).
+    /// (`nvf_play_coop::coop_party`).
     pub changed: Vec<(u8, TraitChange)>,
     /// Guest: replay decisions for this reply, including lines resumed after a stage.
     karma_decisions: Vec<(Source, bool)>,

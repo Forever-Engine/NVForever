@@ -81,7 +81,7 @@ pub(super) fn rejoin_host(
     solo: Option<Res<nvf_play::save::SoloBase>>,
     (loc, player): (Option<Res<Location>>, Option<Res<Player>>),
     mut travel: MessageWriter<TravelRequest>,
-    (progress, mut trip, beside_trip): (Option<Res<nvf_play::coop_progress::CoopProgress>>, Local<Trip>, Option<ResMut<nvf_play::player::beside::BesideHost>>),
+    (progress, mut trip, beside_trip): (Option<Res<nvf_play_coop::coop_progress::CoopProgress>>, Local<Trip>, Option<ResMut<nvf_play::player::beside::BesideHost>>),
 ) {
     // Read once, and taken out of the environment so a later load of this run does not
     // say so again.

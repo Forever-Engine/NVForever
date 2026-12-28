@@ -40,7 +40,7 @@
 //!   [`sync_party_perks`](crate::coop_perks::sync_party_perks)): the host's list is the
 //!   party's ([`Game::coop_party_perk_list`]).
 //!
-//! The wire is `nvf-play`'s `coop_companions`; the host checks every request there too.
+//! The wire is `nvf-play-coop`'s `coop_companions`; the host checks every request there too.
 
 use crate::data::UnitId;
 use crate::game::{Game, InstKey};
@@ -61,7 +61,7 @@ pub const LEAVE_GRACE: f64 = 180.0;
 
 /// How near a guest's stand-in must be to a companion to pick one of its lines (game
 /// units) [design: the reach a conversation may start from and stay within,
-/// `nvf-play`'s `coop_talk::WALKED_AWAY` and a little more for a companion running up].
+/// `nvf-play-coop`'s `coop_talk::WALKED_AWAY` and a little more for a companion running up].
 pub const TALK_REACH: f32 = 700.0;
 
 /// The most lines [`Game::coop_hire_way`] looks at for one hire line [design: a

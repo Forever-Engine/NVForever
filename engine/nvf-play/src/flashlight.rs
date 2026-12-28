@@ -173,7 +173,7 @@ pub fn script_light(mut light: ResMut<Flashlight>, mut script: Option<ResMut<cra
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn menu_key(
+pub fn menu_key(
     input: ControlInput,
     time: Res<Time<Real>>,
     state: Res<State<PlayState>>,

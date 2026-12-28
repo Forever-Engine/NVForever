@@ -253,7 +253,7 @@ struct Screen<'w> {
     combat: Option<Res<'w, nvf_play::after_combat::AfterCombat>>,
     wheel: Option<Res<'w, nvf_play::weapon_wheel::WeaponWheel>>,
     glance: Option<Res<'w, nvf_play::pipboy::glance::Glance>>,
-    emotes: Option<Res<'w, nvf_play::emotes::EmoteWheel>>,
+    emotes: Option<Res<'w, nvf_play_coop::emotes::EmoteWheel>>,
     capture: Option<Res<'w, nvf_play::bindings::KeyboardCapture>>,
 }
 

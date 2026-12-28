@@ -1355,6 +1355,10 @@ pub(crate) fn menu_taken_buttons(at: MenuAt, wasd: bool) -> (Vec<GamepadButton>,
 /// goes down only as its button does (a button still held from before, as after binding
 /// it on the Controls tab, presses nothing); none while the Controls tab waits for a new
 /// button, which takes the buttons themselves.
+/// Public ordering set for `menu_keys` for systems in crates above `nvf-play` (`nvf-play-coop`).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MenuKeysSet;
+
 #[allow(clippy::type_complexity)]
 pub(crate) fn menu_keys(
     pads: crate::pad::ActionPads,
@@ -1582,7 +1586,7 @@ pub(crate) fn menu_key(button: GamepadButton) -> Option<KeyCode> {
 /// [`menu_key`] in the menu `at`: what its own buttons stand for there first, as
 /// [`menu_keys`] has them ([`menu_buttons`]; the tutorial menu's triggers are its A and S, not
 /// Page Up and Page Down; the container menu's X is its R).
-pub(crate) fn menu_key_at(button: GamepadButton, at: MenuAt) -> Option<KeyCode> {
+pub fn menu_key_at(button: GamepadButton, at: MenuAt) -> Option<KeyCode> {
     menu_key_at_with(button, at, false)
 }
 
@@ -1799,7 +1803,7 @@ impl Plugin for PadPlugin {
             .init_resource::<resolver::PadResolver>()
             .init_resource::<capture::PadCapture>()
             .add_message::<bevy::window::CursorMoved>()
-            .add_systems(PreUpdate, (track_pad, update_stick_buttons, menu_keys, sync_labels).chain().after(InputSystems).after(device::automatic))
+            .add_systems(PreUpdate, (track_pad, update_stick_buttons, menu_keys.in_set(MenuKeysSet), sync_labels).chain().after(InputSystems).after(device::automatic))
             // The binding kinds (docs/design/controller.md §2a): after the switching filter,
             // before every reader (Update).
             .add_systems(PreUpdate, resolver::resolve.after(update_stick_buttons).after(device::automatic))

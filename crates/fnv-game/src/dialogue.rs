@@ -2198,7 +2198,7 @@ impl<'a> Game<'a> {
     }
 
     /// Co-op: the world ends this player's conversation (the player walked away from the
-    /// speaker, nvf-play `coop_talk`), but as a fight does ([`Game::break_off_for_combat`]):
+    /// speaker, nvf-play-coop `coop_talk`), but as a fight does ([`Game::break_off_for_combat`]):
     /// a line being said finishes first, its end script runs, and the conversation closes
     /// after it, before its follow-up or choices ([`Game::finish_line`]); between lines it
     /// closes at once. `why` is kept for the log. Returns whether it closed now; while it

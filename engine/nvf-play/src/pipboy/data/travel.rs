@@ -536,7 +536,7 @@ pub fn go(
     mut script: Option<ResMut<ScriptState>>,
     mut pending: ResMut<Pending>,
     mut menu: MessageWriter<MenuInput>,
-    (tweaks, coop): (Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::coop_progress::CoopProgress>>),
+    (tweaks, coop): (Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::coop_progress::CoopRole>>),
     mates: Option<Res<crate::coop_mates::SocialMates>>,
 ) {
     let Some(&FastTravelGo(marker)) = goes.read().last() else { return };
@@ -563,7 +563,7 @@ pub fn go(
         let distance = from.map_or(0.0, |f| (feet[0] - f[0]).hypot(feet[1] - f[1]));
         let scale = sim.world.time_scale().unwrap_or(OWN_TIME_SCALE);
         // A trip to a player is a co-op trip: no time passes, as for any co-op fast travel (`trip_hours`).
-        let co_op = coop.as_ref().is_some_and(|c| c.role != crate::coop_progress::Role::Solo);
+        let co_op = coop.as_ref().is_some_and(|c| c.0 != crate::coop_progress::Role::Solo);
         let hours = trip_hours(tweaks.as_ref().is_some_and(|t| t.no_travel_time), co_op, distance, crate::player::MoveSpeeds::OBSERVED.walk, scale);
         info!("fast travel: to player {} ({}): arrive beside it at {feet:?} ({}), {distance:.0} units away, {hours:.2} hours on the clock", x.name, FormId(marker), x.interior.map_or("outdoors", |_| "into its interior"));
         let travel = Travel { world, interior: x.interior, feet, heading_deg: x.yaw.to_degrees().rem_euclid(360.0), pitch_deg: None };
@@ -586,7 +586,7 @@ pub fn go(
     let scale = sim.world.time_scale().unwrap_or(OWN_TIME_SCALE);
     // The player's tweak: no time passes on the trip (and so no needs) [design: docs/design/tweaks.md].
     // In a co-op game no time passes either: the clock is every player's (host or guest).
-    let co_op = coop.as_ref().is_some_and(|c| c.role != crate::coop_progress::Role::Solo);
+    let co_op = coop.as_ref().is_some_and(|c| c.0 != crate::coop_progress::Role::Solo);
     let hours = trip_hours(tweaks.as_ref().is_some_and(|t| t.no_travel_time), co_op, distance, crate::player::MoveSpeeds::OBSERVED.walk, scale);
     let travel = Travel { world, interior, feet: dest_pos, heading_deg: crate::activate::outcome::heading_deg(dest_rot), pitch_deg: None };
     info!(

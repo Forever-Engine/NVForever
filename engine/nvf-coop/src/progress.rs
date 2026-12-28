@@ -1,7 +1,7 @@
 //! Shared progress on the reliable stream ([`crate::rel`], `net::Session::send_reliable`):
 //! the host's quest rewards, stage offers, kill credit and story for the guests, and a
 //! guest's few answers to the host. Nothing here knows about the game: the game side
-//! (`nvf_play::coop_progress`, `fnv_game::coop_joint`) gives and takes the values
+//! (`nvf_play_coop::coop_progress`, `fnv_game::coop_joint`) gives and takes the values
 //! (docs/design/coop-shared-progress.md).
 //!
 //! An item is a kind byte ([`kind`], 0x30-0x3F are this module's), then its fields,

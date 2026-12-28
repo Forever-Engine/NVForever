@@ -893,7 +893,6 @@ pub(crate) struct Prepared {
 /// The game the page reads.
 #[derive(SystemParam)]
 pub struct Game<'w> {
-    chat: Option<Res<'w, crate::coop_chat::Chat>>,
     line: Option<ResMut<'w, crate::coop_chat::ChatLine>>,
     tables: Option<Res<'w, crate::coop_tables::Tables>>,
     script: Option<ResMut<'w, ScriptState>>,
@@ -1962,12 +1961,9 @@ fn lists(st: &mut DataState, game: &Game) -> Lists {
         let mut peers: Vec<u8> = t.names.keys().copied().filter(|&id| Some(id) != t.me).collect();
         peers.sort_unstable();
         out.players = peers.into_iter().map(|id| t.name(id)).collect();
-        let name = |id| t.name(id);
-        if let Some(c) = game.chat.as_deref() {
-            // Each message occupies at least one row, even before wrapping.
-            out.chat = c.history().iter().rev().take(TEXT_H.ceil() as usize).rev().map(|m| crate::coop_chat::shown_text(m, &name)).collect();
-        }
         if let Some(l) = game.line.as_deref() {
+            // Each message occupies at least one row, even before wrapping.
+            out.chat = l.recent.iter().rev().take(TEXT_H.ceil() as usize).rev().map(|(id, text)| format!("{}: {text}", t.name(*id))).collect();
             out.line = (l.open && l.in_pipboy).then(|| format!("{} {}_", fnv_util::words::tr("Say:"), l.text));
             out.chat_key = l.key;
             out.chat_mouse = l.mouse;
@@ -5098,7 +5094,7 @@ fn note_text(p: &mut ChildSpawnerCommands, c: &mut Ctx, origin: Vec2, text: &str
 
 /// The Social tab's chat in the note text's window at `origin` (canvas): the newest messages
 /// that fit, oldest at the top, and under them the line while it is open ("Say:" and what is
-/// typed, at most its last two lines). Plain text only (`crate::coop_chat::sanitize`).
+/// typed, at most its last two lines). Plain text only (`nvf_play_coop::coop_chat::sanitize`).
 fn chat_pane(p: &mut ChildSpawnerCommands, c: &mut Ctx, origin: Vec2, lines: &[String], line: Option<&str>) {
     let bright = c.bright();
     let pitch = c.line_height(1).max(1.0);

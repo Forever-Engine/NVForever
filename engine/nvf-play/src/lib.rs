@@ -82,16 +82,13 @@ pub mod container_anim;
 pub mod control;
 pub mod controller_aim;
 pub mod coop_chat;
-pub mod coop_companions;
 pub mod coop_downed;
 pub mod coop_hold;
 pub mod coop_skip;
 pub mod coop_mates;
-pub mod coop_subtitles;
 pub mod coop_social;
 pub mod coop_audio;
 pub mod coop_tables;
-pub mod coop_party;
 pub mod darts_foes;
 pub mod match_lobby;
 pub mod minigames;
@@ -266,7 +263,7 @@ pub mod ui_pointer;
 pub mod credits;
 mod test_aid;
 pub use test_aid::melee_knockback::MeleeKnockbackAid;
-pub use test_aid::{drives_run, AidPad, MEASURING_AIDS};
+pub use test_aid::{drives_run, timed as timed_aid, AidPad, MEASURING_AIDS};
 pub mod sfx;
 pub mod start_read;
 pub mod sneak_gauges;
@@ -286,7 +283,6 @@ pub mod voice;
 pub mod voice_filter;
 pub mod wait;
 pub mod waits;
-pub mod world_marks;
 pub mod world_sounds;
 pub mod xp_meter;
 
@@ -611,9 +607,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(tiles::TilesPlugin)
             .add_plugins(pipboy::PipBoyPlugin)
             .add_plugins(terminal::TerminalPlugin)
-            .add_plugins((coop_hold::CoopHoldPlugin, coop_downed::CoopDownedPlugin, coop_mates::CoopMatesPlugin, coop_subtitles::CoopSubtitlesPlugin, coop_skip::CoopSkipPlugin))
-            // Co-op text chat: the line, the host's checks, the bubbles' text (#8124).
-            .add_plugins(coop_chat::CoopChatPlugin)
+            .add_plugins((coop_hold::CoopHoldPlugin, coop_downed::CoopDownedPlugin, coop_mates::CoopMatesPlugin))
             .add_plugins(tutorial_menu::TutorialMenuPlugin)
             .add_plugins(book_menu::BookMenuPlugin)
             .add_plugins(credits::CreditsPlugin)
@@ -639,15 +633,13 @@ impl Plugin for PlayPlugin {
             .add_plugins(aim_zoom::AimZoomPlugin)
             .add_plugins(save::SavePlugin)
             .add_plugins(main_menu::MainMenuPlugin)
-            .add_plugins(lobby::LobbyPlugin)
             // Arm wrestling at the saloon's table (an Extra co-op game, `extra_games`).
             .add_plugins((armwrestle::ArmWrestlePlugin, armwrestle_coop::ArmCoopPlugin))
             // The drinking contest at the saloon's bar (an Extra co-op game): the game, its stake page and
             // co-op, and its bottle in the world.
             .add_plugins((drink_contest::DrinkContestPlugin, drink_coop::DrinkCoopPlugin, drink_world::DrinkWorldPlugin))
-            // Co-op's social layer: the interaction wheel, one conversation per NPC, name
-            // tags and pings, emotes (nothing runs outside a session but the emote wheel).
-            .add_plugins((coop_social::CoopSocialPlugin, coop_audio::CoopAudioPlugin, coop_companions::CoopCompanionsPlugin, coop_talk::CoopTalkPlugin, extra_games::ExtraGamesPlugin, coop_party::CoopPartyPlugin, lobby_settings::LobbySettingsPlugin, world_marks::WorldMarksPlugin, emotes::EmotesPlugin, safe_zone::SafeZonePlugin))
+            // Co-op's shared play-layer support kept below `nvf-play-coop`.
+            .add_plugins((coop_audio::CoopAudioPlugin, extra_games::ExtraGamesPlugin, safe_zone::SafeZonePlugin))
             // Co-op matches: darts, pool, Five Finger Fillet (extra games, sessions only).
             .add_plugins((coop_tables::matches::MatchViewsPlugin, minigames::MinigamesPlugin, pool::PoolPlugin, match_lobby::MatchLobbyPlugin, table_spots::TableSpotsPlugin))
 
@@ -725,6 +717,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
+        sources(&root.join("../nvf-play-coop/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()

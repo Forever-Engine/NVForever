@@ -427,7 +427,7 @@ type Extras<'w> = (Option<Res<'w, bevy::input::mouse::AccumulatedMouseScroll>>, 
 /// The weapon wheel's input read: the co-op wheels (`crate::coop_social`, `crate::emotes`)
 /// take their keys after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct WheelRead;
+pub struct WheelRead;
 
 /// Hotkeys held down while play was not running (a menu open): no press, and no hold,
 /// until let go, so a D-pad held in the container menu does not fire its hotkey or open

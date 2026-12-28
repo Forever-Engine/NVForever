@@ -35,7 +35,7 @@
 //!   player's health is below 0.5, and takes it back at 0.5 and over]. Two others with it
 //!   give it once [hypothesis: the same actor effect added twice counts once]. A
 //!   player's own perks never act on itself this way, and it all ends with the session
-//!   (nvf-play `coop_companions`). Spray and Pray and Animal Friend name no teammates in
+//!   (nvf-play-coop `coop_companions`). Spray and Pray and Animal Friend name no teammates in
 //!   their data (they act on factions and creatures) [observed]; Lonesome Road's own
 //!   perk counts teammates (GetPlayerTeammateCount), and the other players are not
 //!   counted there [design: left as it is].

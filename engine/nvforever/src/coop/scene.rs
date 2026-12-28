@@ -259,7 +259,7 @@ fn story_ready(coop: &Coop, kept: bool, typing: bool) -> bool {
     kept && !typing && coop.host.is_some_and(|h| !h.loading()) && coop.downed_at.is_none() && !coop.ended && !coop.parting && matches!(coop.leaving, super::leave::Leaving::No)
 }
 
-/// A guest's story offer on the screen (`nvf_play::coop_social::Social::story`) and its
+/// A guest's story offer on the screen (`nvf_play_coop::coop_social::Social::story`) and its
 /// answer: while the host waits for this guest, the banner says so with a key to teleport;
 /// taking it summons the guest to the host as a host script's move does. Shown only to a
 /// guest the host waits for, only while it plays, and gone when the wait ends.
@@ -268,7 +268,7 @@ fn story_ready(coop: &Coop, kept: bool, typing: bool) -> bool {
 pub(super) fn story_offer(
     mut coop: ResMut<Coop>,
     time: Res<Time>,
-    social: Option<ResMut<nvf_play::coop_social::Social>>,
+    social: Option<ResMut<nvf_play_coop::coop_social::Social>>,
     play: Option<Res<State<nvf_play::PlayState>>>,
     (solo, chat): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<nvf_play::coop_chat::ChatLine>>),
     loading: Option<Res<Loading>>,
