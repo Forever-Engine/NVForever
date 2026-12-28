@@ -71,6 +71,10 @@ pub struct Sync {
     pub node: String,
     pub rotation: bool,
     pub z: f32,
+    /// Only `SynchronizePositionAlt` falls back to `target`'s root transform when `node`
+    /// is empty or unresolved; classic JIP LN `SynchronizePosition` leaves the child
+    /// where it was when `node_place` fails.
+    pub fallback_root: bool,
 }
 
 #[derive(Debug, Default)]
@@ -122,24 +126,41 @@ pub fn angles_of(m: &Mat) -> [f32; 3] {
 }
 
 /// Resolve a sync anchor's world position and rotation: non-empty `node` tries
-/// `node_place` first, and empty or unresolved `node` falls back to the target
-/// reference's root transform (`ref_pos_rot`) [observed: 2026-12-28 FNV 1.4.0.525 +
-/// JIP PP LN 57.54, `jippp_5754_opcodes_observed.json` (`jippp_05`)].
-fn sync_place(g: &mut Game, target: FormId, node: &str) -> Option<([f32; 3], Mat)> {
+/// `node_place` first; only entries with `fallback_root` (`SynchronizePositionAlt`)
+/// fall back to the target reference's root transform (`ref_pos_rot`) when `node` is
+/// empty or unresolved, leaving classic `SynchronizePosition` unchanged on missing
+/// models/nodes [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+/// `jippp_5754_opcodes_observed.json` (`jippp_05_sync_modes_rotation_and_arg4`)].
+fn sync_place(g: &mut Game, target: FormId, node: &str, fallback_root: bool) -> Option<([f32; 3], Mat)> {
     if !node.is_empty() {
         if let Some(place) = node_place(g, target, node, true) {
             return Some(place);
         }
+    }
+    if !fallback_root {
+        return None;
     }
     let (rp, ra) = g.ref_pos_rot(target)?;
     Some((rp, drawn(ra)))
 }
 
 impl Game<'_> {
-    /// Apply one [`Sync`] entry immediately, moving `r` to `s.target`'s `s.node` (or root
-    /// when `s.node` is empty) plus vertical `s.z`.
+    /// Immediate same-tick root snap performed by `SynchronizePositionAlt`: moves `r` to
+    /// `target`'s root position without changing `r`'s rotation (the named node offset is
+    /// applied on the next tick by [`Self::jip13_tick`]) [observed: 2026-12-28 FNV
+    /// 1.4.0.525 + JIP PP LN 57.54, `jippp_5754_opcodes_observed.json`
+    /// (`jippp_05_sync_modes_rotation_and_arg4`)].
+    pub fn snap_sync_root(&mut self, r: FormId, target: FormId) -> bool {
+        let Some((rp, _)) = self.ref_pos_rot(target) else { return false };
+        let cell = self.cell_of(target);
+        crate::functions::refs::put_ref(self, r, cell, rp, None);
+        true
+    }
+
+    /// Apply one [`Sync`] entry, moving `r` to `s.target`'s `s.node` (or root when
+    /// `s.fallback_root` is set and `s.node` is empty/unresolved) plus vertical `s.z`.
     pub fn apply_sync(&mut self, r: FormId, s: &Sync) -> bool {
-        let Some((pos, rot)) = sync_place(self, s.target, &s.node) else { return false };
+        let Some((pos, rot)) = sync_place(self, s.target, &s.node, s.fallback_root) else { return false };
         let cell = self.cell_of(s.target);
         let pos = [pos[0], pos[1], pos[2] + s.z];
         let angles = if s.rotation { Some(angles_of(&rot)) } else { None };
@@ -147,14 +168,14 @@ impl Game<'_> {
         true
     }
 
-    /// Move `r` immediately to `s.target`'s `s.node` (or root when `s.node` is empty)
-    /// world position plus `world_offset` (world axes, replacing `s.z` and leaving
-    /// rotation unchanged), used by `ModSynchronizedPosition` [observed: 2026-12-28 FNV
-    /// 1.4.0.525 + JIP PP LN 57.54,
+    /// Move `r` immediately to `s.target`'s `s.node` (or root when `s.fallback_root` is
+    /// set and `s.node` is empty/unresolved) world position plus `world_offset` (world
+    /// axes, replacing `s.z` and leaving rotation unchanged), used by
+    /// `ModSynchronizedPosition` [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
     /// `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
     /// (`jippp_04_sync_position_alt_and_degradation_cond`)].
     pub fn reposition_synced_world(&mut self, r: FormId, s: &Sync, world_offset: [f32; 3]) -> bool {
-        let Some((pos, _)) = sync_place(self, s.target, &s.node) else { return false };
+        let Some((pos, _)) = sync_place(self, s.target, &s.node, s.fallback_root) else { return false };
         let cell = self.cell_of(s.target);
         let pos = [pos[0] + world_offset[0], pos[1] + world_offset[1], pos[2] + world_offset[2]];
         crate::functions::refs::put_ref(self, r, cell, pos, None);

@@ -427,10 +427,16 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
-    // mode == 0 detaches and returns 0.
+    // mode == 0 detaches and returns 1 when synced, then 0 when already detached.
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 1 PlayerREF \"Bip01 Head\" 0)"), n(1.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SynchronizePositionAlt 0 PlayerREF)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SynchronizePositionAlt 0 PlayerREF)"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SynchronizePositionAlt 0 PlayerREF)"), n(0.0));
+    // Non-zero mode with null target returns 0 without detaching an existing sync.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"Bip01 Head\" 0)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SynchronizePositionAlt 4 0)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(1.0));
     // ModSyncedPos (mode != 1) moves immediately to target node world pos + (dx, dy, dz)
     // in world axes (replacing any prior classic z offset) and clears IsSynchronized.
     q(&mut g, "TestBoxRef.SynchronizePosition PlayerREF 1 5 \"Bip01 Head\"");
@@ -440,9 +446,11 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(130.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)"), n(25.0));
     // ModSyncedPos with mode == 1 clears IsSynchronized without changing position.
-    // SyncPosAlt immediately moves TestBoxRef back to Bip01 Head (X=30), and mode == 1
-    // detaches without applying the +50 X offset.
+    // SyncPosAlt snaps immediately to target root (X=0) on the same tick, then tracks
+    // Bip01 Head (X=30) on the next tick; mode == 1 detaches without moving from X=30.
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"Bip01 Head\" 0)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(0.0));
+    g.jip13_tick();
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(30.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.ModSyncedPos 50 0 0 1)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
@@ -626,38 +634,50 @@ fn jippp_runtime_nodes_effects_and_wear() {
     let wx = match q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchA\\SharedLeaf\" \"x\" 1)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let wy = match q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchA\\SharedLeaf\" \"y\" 1)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     assert!((wx - 0.0).abs() < 1e-3 && (wy - 20.0).abs() < 1e-3, "world=({wx}, {wy})");
-    // 8. Rotated target sync: SyncPosAlt moves immediately on the same tick, ignores arg4
-    //    (z == 0), syncs pos+rot to BranchA (90 deg Z), falls back to target root+rot for an
-    //    unknown node name ("NoSuchNodeXYZ"), ModSyncedPos displaces in world axes while
-    //    preserving rotation and clearing IsSynchronized, and a second ModSyncedPos without
-    //    reattach is a no-op.
-    q(&mut g, "TestBoxRef.SetPos X 200\nTestBoxRef.SetAngle Z 0");
-    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"BranchA\" 5)"), n(1.0));
-    // Immediate same-tick movement without calling jip13_tick().
+    // 8. Two-tick SyncPosAlt contract (jippp_05 static XMarker capture):
+    //    - Same tick: snaps immediately to target root pos (X=0, Z=0), preserving angle (33).
+    //    - Next tick: tracks named node (BranchB at X=10), ignores arg4 (Z=0), preserves angle (33).
+    //    - ModSyncedPos displaces from node in world axes, preserves angle, clears IsSynchronized;
+    //      a second ModSyncedPos without reattaching is a no-op.
+    //    - Unknown node ("NoSuchNodeXYZ") stays at target root pos (X=0) preserving angle on
+    //      SyncPosAlt, while classic SynchronizePosition keeps main's no-fallback behavior.
+    q(&mut g, "PlayerREF.SetAngle Z 0\nTestBoxRef.SetPos X 200\nTestBoxRef.SetAngle Z 33");
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"BranchB\" 5)"), n(1.0));
+    let x_same = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    let az_same = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    assert!(x_same.abs() < 1e-3 && (az_same - 33.0).abs() < 1e-2, "same-tick root snap & preserved angle: x={x_same} az={az_same}");
+    g.jip13_tick();
     let x0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let z0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let az0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    assert!(x0.abs() < 1e-3 && z0.abs() < 1e-3, "immediate move & arg4 ignored: x0={x0} z0={z0}");
-    assert!((az0 - 90.0).abs() < 1e-2 || (az0 - 270.0).abs() < 1e-2 || (az0 + 90.0).abs() < 1e-2, "rot synced to BranchA: az0={az0}");
+    assert!((x0 - 10.0).abs() < 1e-3 && z0.abs() < 1e-3, "next-tick BranchB & arg4 ignored: x0={x0} z0={z0}");
+    assert!((az0 - 33.0).abs() < 1e-2, "angle preserved on next tick: az0={az0}");
     q(&mut g, "TestBoxRef.ModSyncedPos 10 0 0 0");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
     let x1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let y1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Y)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let z1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let az1 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    assert!((x1 - 10.0).abs() < 1e-3 && y1.abs() < 1e-3 && z1.abs() < 1e-3, "world-axis offset: ({x1}, {y1}, {z1})");
-    assert!((az1 - az0).abs() < 1e-2, "rotation preserved: az0={az0} az1={az1}");
+    assert!((x1 - 20.0).abs() < 1e-3 && y1.abs() < 1e-3 && z1.abs() < 1e-3, "world-axis offset from BranchB: ({x1}, {y1}, {z1})");
+    assert!((az1 - 33.0).abs() < 1e-2, "rotation preserved: az1={az1}");
     // Second ModSyncedPos without reattaching is a no-op.
     q(&mut g, "TestBoxRef.ModSyncedPos 20 0 0 0");
     let x2 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    assert!((x2 - 10.0).abs() < 1e-3, "second ModSyncedPos must be no-op: x2={x2}");
-    // Unknown node name ("NoSuchNodeXYZ") falls back to target root pos & rot immediately.
-    q(&mut g, "PlayerREF.SetAngle Z 45\nTestBoxRef.SetPos X 50\nTestBoxRef.SetAngle Z 33");
+    assert!((x2 - 20.0).abs() < 1e-3, "second ModSyncedPos must be no-op: x2={x2}");
+    // Unknown node name ("NoSuchNodeXYZ") falls back to target root pos & preserves angle.
+    q(&mut g, "PlayerREF.SetAngle Z 75\nTestBoxRef.SetPos X 50\nTestBoxRef.SetAngle Z 33");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"NoSuchNodeXYZ\" 0)"), n(1.0));
+    g.jip13_tick();
     let x_unk = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let az_unk = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    assert!(x_unk.abs() < 1e-3 && ((az_unk - 45.0).abs() < 1e-2 || (az_unk - 315.0).abs() < 1e-2 || (az_unk + 45.0).abs() < 1e-2), "unknown node root fallback: x={x_unk} az={az_unk}");
+    assert!(x_unk.abs() < 1e-3 && (az_unk - 33.0).abs() < 1e-2, "unknown node root fallback: x={x_unk} az={az_unk}");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(1.0));
+    // Classic SynchronizePosition does NOT fall back to target root when the node is absent.
+    q(&mut g, "TestBoxRef.SetPos X 50\nTestBoxRef.SynchronizePosition PlayerREF 1 0 \"NoSuchNodeXYZ\"");
+    g.jip13_tick();
+    let x_cl = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    assert!((x_cl - 50.0).abs() < 1e-3, "classic SynchronizePosition preserves no-fallback: x_cl={x_cl}");
+    q(&mut g, "TestBoxRef.SynchronizePosition");
     // A control's key and mouse button; a pad's is unbound.
     assert_eq!(q(&mut g, "SetFunctionValue (GetControlCodeByID 7 0)"), q(&mut g, "SetFunctionValue (GetControl 7 0)"));
     assert_eq!(q(&mut g, "SetFunctionValue (GetControlCodeByID 7 2)"), n(-1.0));

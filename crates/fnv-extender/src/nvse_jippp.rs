@@ -240,8 +240,9 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // `object`: the calling plugin's entries dropped, other plugins' kept; the number
         // dropped [documented: ClearRuntimeNodes, "if ClearRuntimeNodes … > 0"]. On a
-        // drawn reference or equipped weapon, both inserted nodes and attached models go
-        // at once (see docs/spec-notes/ext-jippp.md §1).
+        // drawn reference or equipped weapon, inserted nodes go at once while
+        // attached-model entries drop from the list without enrolling the per-reference
+        // `nif_attachments` producer (see docs/spec-notes/ext-jippp.md §1).
         "clearruntimenodes" => {
             let Some(f) = form(args, 0) else { return Some(Ok(zero)) };
             let plugin = g.other.plugin.clone();
@@ -468,36 +469,36 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             XVal::Array(g.ext.new_array(ArrayKind::StringMap, entries))
         }
         // `child.SynchronizePositionAlt [mode] [targetRef] [nodeName] [extra]`:
-        // 0 args detaches and returns 1 if `child` was synced else 0; `mode == 0` or
-        // missing target detaches and returns 0; non-zero `mode` (`1..=8` observed on
-        // loaded refs) with a valid target immediately moves `child` and continuously
-        // syncs position and rotation to `nodeName` (falling back to target root when
-        // omitted or unresolved, matching both unknown node names and non-string arg3;
-        // arg4 `0/1/10/50` had 0.0 observed Z/rotation effect) and returns 1 [observed:
-        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // 0 args or `mode == 0` detaches and returns 1 if `child` was synced else 0;
+        // non-zero `mode` with missing/null target returns 0 without detaching;
+        // non-zero `mode` (`1..=8` observed on loaded static XMarker refs) with a valid
+        // target immediately snaps `child` to `target`'s root position (preserving angle),
+        // tracks `nodeName` on subsequent ticks (falling back to `target`'s root when
+        // omitted, unresolved like `"NoSuchNodeXYZ"`, or non-string/array, preserving
+        // angle across all modes `1..=8` and `arg4` `0/1/10/50`), and returns 1
+        // [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
         // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
         // (`jippp_04_sync_position_alt_and_degradation_cond` &
         // `jippp_05_sync_modes_rotation_and_arg4`); hypothesis: any per-mode differences
         // on unloaded/cross-cell refs and any non-zero arg4 semantics remain unobserved].
         "synchronizepositionalt" | "syncposalt" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
-            if args.is_empty() {
+            if args.is_empty() || num(args, 0, 0.0) as i64 == 0 {
                 let was_synced = g.other.jip13.syncs.remove(&r).is_some();
                 return Some(Ok(XVal::Num(f64::from(u8::from(was_synced)))));
             }
-            let mode = num(args, 0, 0.0) as i64;
-            let Some(target) = (mode != 0).then(|| form(args, 1)).flatten() else {
-                g.other.jip13.syncs.remove(&r);
+            let Some(target) = form(args, 1) else {
                 return Some(Ok(zero));
             };
             let sync = fnv_game::ext_state::nvse_jip13::Sync {
                 target,
                 node: text(args, 2),
-                rotation: true,
+                rotation: false,
                 z: 0.0,
+                fallback_root: true,
             };
-            g.other.jip13.syncs.insert(r, sync.clone());
-            g.apply_sync(r, &sync);
+            g.other.jip13.syncs.insert(r, sync);
+            g.snap_sync_root(r, target);
             XVal::Num(1.0)
         }
         // `child.ModSynchronizedPosition x y z [mode]`: detaches `child` from active sync
