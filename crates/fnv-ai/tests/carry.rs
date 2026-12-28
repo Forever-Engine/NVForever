@@ -54,6 +54,8 @@ mod turn_from_unreachable;
 mod two_banks;
 #[path = "carry/shut_gate_creature.rs"]
 mod shut_gate_creature;
+#[path = "carry/random_choice.rs"]
+mod random_choice;
 
 // ---- plugin builders ---------------------------------------------------------------
 

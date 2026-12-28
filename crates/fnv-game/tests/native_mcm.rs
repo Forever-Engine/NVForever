@@ -613,7 +613,7 @@ fn native_mcm_json_registered_names_and_stems_share_bounds() {
     for bad in ["", " ", "-1", "NaN", "inf", "vv1", "1e1", "1..0", "57.3x"] {
         assert!(!accepts("JIP NVSE Plugin", bad), "{bad:?}");
     }
-    for name in ["SUP NVSE Plugin", "Plugins+", "ClimateControl", "AnhNVSE"] {
+    for name in ["SUP NVSE Plugin", "Plugins+", "ClimateControl", "AnhNVSE", "MLF", "mlf.dll"] {
         assert!(requirements_met(&g, None, &[McmJsonRequirement::Dll { file: name.into(), min_version: None }]));
         assert!(!accepts(name, "230"));
         assert!(!accepts(name, "0"));

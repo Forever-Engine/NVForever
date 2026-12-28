@@ -947,6 +947,14 @@ impl FastTravel {
     }
 }
 
+/// Base values captured by DuplicateNPCStats before reference overrides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DuplicatedNpcStats {
+    pub level: f64,
+    pub attributes: [u8; 7],
+    pub skills: [f64; 14],
+}
+
 /// Run-time changes to base forms and cells (they apply to every reference of the form)
 /// [documented per function: catalogue summaries of SetEssential, SetActorFullName,
 /// SetQuestObject, SetCellOwnership, SetCellPublicFlag, SetItemValue, SetEnemy, SetAlly].
@@ -978,6 +986,9 @@ pub struct FormChanges {
     /// SetEssential on actor bases.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub essential: BTreeMap<FormId, bool>,
+    /// DuplicateNPCStats on Auto-calc NPC bases (actor-flags.md §7).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub duplicated_npc_stats: BTreeMap<FormId, DuplicatedNpcStats>,
     /// SetClass: actor base → its class in place of the record's (`Game::traits_class`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub classes: BTreeMap<FormId, FormId>,
@@ -2356,6 +2367,8 @@ pub(crate) struct ExtraIndex {
     pub(crate) damaged: BTreeSet<FormId>,
     /// `RefExtra::destroyed`, for [`Game::destroyed_refs`]: the compass asks every frame.
     pub(crate) destroyed: BTreeSet<FormId>,
+    /// References with a critical stage or a pile source for co-op replication.
+    pub(crate) critical: BTreeSet<FormId>,
     /// The references whose `RefExtra::current_package` is set, by that package, so
     /// `Game::followers_of` (GetFollowers) visits only the actors on a Follow or Accompany
     /// package instead of every `RefExtra` [observed: 2026-12-12, the script profiler on
@@ -2469,6 +2482,7 @@ impl ExtraIndex {
         set(&mut self.burning, r, e.is_some_and(|e| e.burning.is_some()));
         set(&mut self.damaged, r, e.is_some_and(|e| e.damage.is_some()));
         set(&mut self.destroyed, r, e.is_some_and(|e| e.destroyed));
+        set(&mut self.critical, r, e.is_some_and(|e| e.critical_stage != 0 || e.ash_pile_source.is_some()));
         let package = e.and_then(|e| e.current_package);
         let filed = self.package_of.get(&r).copied();
         if filed != package {
@@ -3369,6 +3383,14 @@ pub struct Game<'a> {
     /// Forms added to form lists at run time.
     pub form_lists: BTreeMap<FormId, Vec<FormId>>,
     pub loaded_cells: BTreeSet<FormId>,
+    /// References the engine draws as imposters (nvforever `imposters.rs`: listed by an
+    /// imposter region the camera stands in, drawn at any distance). Their per-frame blocks
+    /// run as those of references in loaded cells do ([`Game::active_refs`]) [hypothesis:
+    /// the original runs an object script while its reference's 3D is loaded, and an
+    /// imposter's is]. [hypothesis] Lucky 38 Exterior Remastered swaps its day and night tower imposters
+    /// by their own GameMode blocks, and without them both stood at one spot and
+    /// z-fought. Set by the engine whenever the drawn set changes; not saved.
+    pub imposter_refs: BTreeSet<FormId>,
     /// The cells left that stay in memory, and who had their OnLoad (`crate::kept_cells`).
     /// Not saved.
     pub(crate) kept: crate::kept_cells::KeptCells,
@@ -3567,6 +3589,9 @@ pub struct Game<'a> {
     /// package it is (`crate::package_talk`, #9508); not saved: after a load the package
     /// finds its talk going on ([`Game::begin_package_talk`]).
     pub(crate) package_talks: BTreeMap<FormId, crate::package_talk::PackageTalk>,
+    /// The end script of a talk's last line runs now ([`Game::end_line`]): a choice it asks
+    /// for finds the talk over ([`Game::evaluate_package`]). Not saved.
+    pub(crate) last_line_ending: bool,
     /// Co-op: the actors in a conversation with any player now (the engine sets it each
     /// frame, nvf-play `coop_talk`; empty outside a session). Only the players' hits
     /// hurt them meanwhile, or nobody's ([`Game::coop_talk_kill`]; `combat::talk_guard`).
@@ -4795,9 +4820,12 @@ pub struct GameEnv<'g, 'a> {
 
 impl fnv_script::compile::Env for GameEnv<'_, '_> {
     fn form(&self, editor_id: &str) -> Option<fnv_script::compile::FormInfo> {
-        // A plugin's form, else one a code mod registered under this name (#6540).
-        let id = self.g.data.by_edid(editor_id)?;
-        self.info(id.0)
+        // A plugin's form, else one a code mod registered under this name (#6540),
+        // else a built-in script name (e.g. `UMON`).
+        match self.g.data.by_edid(editor_id) {
+            Some(id) => self.info(id.0),
+            None => fnv_script::compile::env::built_in(editor_id),
+        }
     }
     fn info(&self, form: u32) -> Option<fnv_script::compile::FormInfo> {
         let sig = self.g.data.sig(FormId(form))?;
@@ -5215,6 +5243,7 @@ impl<'a> Game<'a> {
             coop_kills: crate::coop_kills::CoopKills::default(),
             form_lists: BTreeMap::new(),
             loaded_cells: BTreeSet::new(),
+            imposter_refs: BTreeSet::new(),
             kept: Default::default(),
             placed_effect_actors: None,
             moved: BTreeSet::new(),
@@ -5272,6 +5301,7 @@ impl<'a> Game<'a> {
             moving_talkers: BTreeSet::new(),
             ai_talkers: BTreeSet::new(),
             package_talks: BTreeMap::new(),
+            last_line_ending: false,
             coop_talking: BTreeSet::new(),
             coop_host_talks: BTreeMap::new(),
             conversation_held: BTreeMap::new(),
@@ -7750,6 +7780,14 @@ impl<'a> Game<'a> {
     /// Entry point handlers may query the same perk-derived value again.
     pub(crate) fn itr_entry_point_listening(&self) -> bool {
         self.handled("itr:onentrypoint") && !self.event_names.iter().any(|event| event.eq_ignore_ascii_case("ITR:OnEntryPoint"))
+    }
+
+    /// [observed: ext-showoff.md §15] Action on the live lockpick menu, before
+    /// JIP menu close. A practice lock has no calling reference.
+    pub fn dispatch_showoff_lockpick_menu_close(&mut self, target: Option<FormId>, code: i32) {
+        if self.menu == Some(menus::LOCKPICK) {
+            self.dispatch_event("ShowOff:OnLockpickMenuClose", vec![fnv_script::vm::XVal::Num(f64::from(code))], target);
+        }
     }
 
     /// Run every handler registered for `event` whose filters match, highest priority
@@ -10333,7 +10371,9 @@ impl<'a> Game<'a> {
                     None => self.talking_through,
                 };
                 let conversation_line = s.conversation.and(s.target).map(|target| [speaker, target, s.topic]);
+                let outer_last = std::mem::replace(&mut self.last_line_ending, crate::package_talk::ends_the_talk(&s, def));
                 self.run_speech_result(u, speaker, def.quest, conversation_line);
+                self.last_line_ending = outer_last;
                 self.talking_through = outer_through;
                 then = self.farewell_then.take().filter(|_| s.farewell);
                 (self.farewell_ending, self.farewell_then) = outer;
@@ -10496,12 +10536,13 @@ impl<'a> Game<'a> {
     /// export: object scripts run even for disabled references; observed: capture job
     /// `od_09a_disabled_ref_script`, a disabled skull's timer kept falling]. OnLoad at a cell
     /// load runs for disabled references too (`Game::set_loaded`).
+    /// Imposters the engine draws ([`Game::imposter_refs`]) run theirs too.
     ///
-    /// The same list as `scripted_refs_in(&loaded_cells)`, in the same order. Only the
-    /// data's references placed in the loaded cells are kept between calls
-    /// ([`Game::placed_scripted`]), read again when the loaded cells or the data changed;
-    /// the moved references and every reference's cell and deleted flag are read on each
-    /// call, as `scripted_refs_in` reads them [design].
+    /// The same list as `scripted_refs_in(&loaded_cells)`, in the same order, plus drawn
+    /// imposters that have a script and are not deleted. Only the data's references placed
+    /// in the loaded cells are kept between calls ([`Game::placed_scripted`]), read again
+    /// when the loaded cells or the data changed; the moved references, drawn imposters,
+    /// and every reference's cell and deleted flag are read on each call [design].
     fn active_refs(&mut self) -> Vec<FormId> {
         let fresh = self.placed_scripted.data.is_some_and(|d| std::ptr::eq(d, self.data)) && self.placed_scripted.cells == self.loaded_cells;
         if !fresh {
@@ -10523,6 +10564,20 @@ impl<'a> Game<'a> {
         // them, and a reference in both is kept once.
         out.sort();
         out.dedup();
+        if self.imposter_refs.is_empty() {
+            return out;
+        }
+        let near = &out[..];
+        let mut extra: Vec<FormId> = self
+            .imposter_refs
+            .iter()
+            .copied()
+            .filter(|&r| near.binary_search(&r).is_err() && self.ref_script(r).is_some() && self.world.peek(r).is_none_or(|s| !s.deleted()))
+            .collect();
+        if !extra.is_empty() {
+            out.append(&mut extra);
+            out.sort();
+        }
         out
     }
 
@@ -10854,7 +10909,12 @@ impl<'a> Game<'a> {
         if let Some(c) = cell {
             // EnableFastTravel without its keep flag: going from an interior back to an
             // exterior allows fast travel again [documented: catalogue notes of
-            // EnableFastTravel].
+            // EnableFastTravel]; for a load door that is still untested in the original
+            // (doors autosave there). The console's coc and cow do not lift it, from an
+            // interior to outdoors too [observed: base game, capture
+            // p154_fast_travel_ban_10423]; a script's MoveTo of the player does, wherever
+            // it goes and whatever the keep flag (`functions::refs::move_to`).
+            let console = std::mem::take(&mut self.other.console_cell_move);
             let placed = self.world.placed;
             // The player's own cells: in co-op the guests' areas are loaded too
             // ([`Game::coop_cells`]); alone they are the loaded cells.
@@ -10863,7 +10923,7 @@ impl<'a> Game<'a> {
             // Only travel comes back: "the transition won't allow them to wait; this
             // will have to be manually re-enabled" [documented: GECK wiki
             // EnableFastTravel, example `0 0 0`].
-            if was_interior && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
+            if was_interior && !console && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
                 self.player.fast_travel.travel_disabled = false;
             }
             if let Some(w) = placed.world_of(c) {
@@ -11024,15 +11084,13 @@ impl<'a> Game<'a> {
         self.activation_goes_on(actor, target) && self.pre_activation_allows(actor, target) && self.activation_goes_on(actor, target)
     }
 
-    /// A Quick Loot take from `target` (a container, a body or an ash pile) is the player's
-    /// activation of it without the menu [design, #9036]: the events the full menu's E sends
-    /// first ([`Game::activation_begins`]: the extender's OnActivate, then
-    /// `ShowOff:OnPreActivate`) are sent for each take, so a mod that plays a loot animation
-    /// on them (B42 Loot, [hypothesis] which of the two it uses) hears it. Whether the take
-    /// goes on: `false` when a pre-activation handler vetoed it, as it would have kept the
-    /// menu shut. The menu's own events (MenuMode 1008, OnMenuOpen) are not sent.
+    /// A Quick Loot take from `target` (a container, a body or an ash pile) notifies the
+    /// extender's `OnActivate` handlers without firing `ShowOff:OnPreActivate` [design,
+    /// #9036]. T still runs the cancellable opening hook. Which events animation mods
+    /// use is a hypothesis (quick-loot.md §5). Returns false if activation is refused.
     pub fn quick_loot_activation(&mut self, target: FormId) -> bool {
-        self.activation_begins(FormId::PLAYER_REF, target)
+        self.activation_heard(FormId::PLAYER_REF, target);
+        self.activation_goes_on(FormId::PLAYER_REF, target)
     }
 
     /// Shared dispatch for ShowOff cancellable pre-events (`ShowOff:OnPreActivate`,
@@ -14231,6 +14289,24 @@ impl Host for Exec<'_, '_> {
             }
             return Some(Ok(fnv_script::vm::XVal::Num(f64::from(u8::from(on_screen)))));
         }
+        // The catalogue leaves DuplicateNPCStats unnumbered. The classic
+        // decoder maps 0x114F to this same name via command_opcodes.json.
+        if name == "duplicatenpcstats" {
+            use fnv_script::vm::XVal;
+            let source = match args {
+                [XVal::Ref(id)] => Some(*id),
+                [XVal::Num(n)] => Value::Num(*n).as_form(),
+                _ => return Some(Err("DuplicateNPCStats expects one actor reference".into())),
+            };
+            let receiver = match on {
+                Some(v) => v.as_form().map(FormId),
+                None => self.ctx.self_ref,
+            };
+            if let (Some(r), Some(id)) = (receiver, source) {
+                functions::actor::duplicate_npc_stats(self.game, r, FormId(id));
+            }
+            return Some(Ok(XVal::Num(0.0)));
+        }
         if functions::player_source::handles(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
@@ -14304,10 +14380,11 @@ impl Host for Exec<'_, '_> {
             return Some(XVal::Str(s.clone()));
         }
         // Engine-default UI string GMSTs (e.g. `sInventoryWeight`, `sInventoryCaps`) may not
-        // appear as GMST records in ESMs; fall back to `fnv_ui::strings::BUILT_IN` so
-        // `GetStringSetting` agrees with the menu writers (`ui_loading::game_string`) [design, #6704].
-        // In the language chosen, as those writers show them (#6511).
-        fnv_ui::strings::shown(name).map(|v| XVal::Str(v.to_string()))
+        // appear as GMST records in ESMs; fall back to `fnv_ui::strings::script_label`
+        // (script-only labels such as `sDay…`, then `shown` in the chosen language, #6511)
+        // so `GetStringSetting` agrees with the menu writers (`ui_loading::game_string`)
+        // [design, #6704].
+        fnv_ui::strings::script_label(name).map(|v| XVal::Str(v.to_string()))
     }
 
     fn objective_text(&mut self, quest: u32, index: i32) -> Option<String> {

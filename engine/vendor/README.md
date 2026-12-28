@@ -2123,6 +2123,12 @@ each part marked by a comment starting `NVForever`:
   not on the async compute pool (at most 4 threads, shared with the game's loading). On a
   driver cache that has none of the pipelines (each 0.6-0.8 s), a Novac start's screen waited
   6.1 s for them on the async compute pool and 5.3 s on this pool.
+- `NVForever compile order` (#10436): the tasks of the compile pool wait in a queue of ours
+  (`NvfCompileQueue`), and each turn on the pool runs the first of it, so
+  `PipelineCache::nvf_compile_first(ids)` puts pipelines before the backlog, those already
+  waiting too. nvforever's `pipboy_ready.rs` does so while the first raise of the Pip-Boy is
+  held for its own. With none named the order is the one asked, as upstream. The crate depends
+  on `async-task` for it, which `bevy_tasks::Task` is from (already in the build).
 - `NVForever modules off the lock`: the pipeline tasks take their shader modules from
   bevy_shader's `ShaderCache::prepare` (below) under the lock, then make the ones left to them
   without it (`nvf_modules`: naga's parse, validation and SPIR-V, and `vkCreateShaderModule`)
@@ -2335,6 +2341,15 @@ count buffer (byte 9360 of 9360), and everything that submission would have draw
   (nvforever `light_shadows.rs` `every_shadow_batch_set_lies_inside_this_frames_draw_count_buffer`).
 - bevy_pbr `src/render/mesh.rs`: `DrawMesh` leaves out a draw whose count would lie past the
   end of the buffer (`nvf_draw_count_fits`, one warning), whatever the cause.
+
+A lost device in the middle of a frame (marked `NVForever (#10017)`; the new
+`src/renderer/nvf_lost.rs`): `RenderDevice::create_buffer_with_data`, the slab allocator's large
+slabs (`src/slab_allocator.rs`) and `GpuShaderBuffer` (`src/storage.rs`) leave a buffer created
+mapped unfilled when the device is lost, and the diagnostics' readback
+(`src/diagnostic/internal.rs`) leaves the value out; upstream panics in each before the error
+handler is asked. The loss callback (`src/error_handler.rs`) notes the loss first. Without a loss
+a failed mapping at creation panics as upstream's does, at most 100 ms later. bevy_pbr's
+clustering readback (`src/cluster/gpu.rs`) skips a range it cannot read in the same way.
 
 Marks for the stall watch (marked `NVForever (#9254)` or by `crate::nvf_waits`; the new
 `src/nvf_waits.rs` holds them): counters around the calls that can hold a frame up
