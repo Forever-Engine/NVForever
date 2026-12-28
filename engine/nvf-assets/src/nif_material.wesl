@@ -1543,11 +1543,11 @@ fn nif_fragment(
     @if(REFRACT) var refracted: FragmentOutput;
     @if(REFRACT && !NVF_CLOAK_VECTOR) refracted.color = vec4(textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(shifted), 0.0).rgb, 1.0);
     @if(REFRACT) if field_active {
-        @if(!NVF_CLOAK_VECTOR) var scene = refracted.color.rgb * surface.pipboy_a.z;
+        @if(!NVF_CLOAK_VECTOR) let scene = refracted.color.rgb * surface.pipboy_a.z;
         @if(NVF_CLOAK_VECTOR) var energy = 0.0;
         @if(NVF_CLOAK_VECTOR) var transmission = surface.pipboy_a.z;
-        let lamp = surface.pipboy_b;
-        if lamp.w > 0.0 {
+        @if(NVF_CLOAK_VECTOR) if globals.cloak_lamp.w > 0.0 {
+            let lamp = globals.cloak_lamp;
             let delta = (lamp.xyz - in.world_position.xyz) / lamp.w;
             // Finite emitter just forward of the posed button. The rim shields
             // the socket, while nearby lips catch the light at different angles.
@@ -1565,10 +1565,8 @@ fn nif_fragment(
             let incidence = max(dot(pbr_input.N, delta / distance_to_lamp), 0.0);
             let glint = incidence * (1.0 - smoothstep(0.8, 2.7, distance_to_lamp));
             let shielding = smoothstep(0.32, 0.47, radial) * (1.0 - rim);
-            @if(NVF_CLOAK_VECTOR) energy = glint + 0.82 * housing;
-            @if(NVF_CLOAK_VECTOR) transmission = mix(1.0, surface.pipboy_a.z * (1.0 - 0.55 * shielding), smoothstep(0.2, 0.39, radial));
-            @if(!NVF_CLOAK_VECTOR) scene *= 1.0 - 0.55 * shielding;
-            @if(!NVF_CLOAK_VECTOR) scene += vec3(1.40, 0.275, 0.012) * (glint + 0.82 * housing);
+            energy = glint + 0.82 * housing;
+            transmission = mix(1.0, surface.pipboy_a.z * (1.0 - 0.55 * shielding), smoothstep(0.2, 0.39, radial));
         }
         @if(!NVF_CLOAK_VECTOR) refracted.color = vec4(scene, 1.0);
         // Signed displacement as a fraction of view height. Blue is local lamp

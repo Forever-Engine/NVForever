@@ -541,6 +541,7 @@ impl From<&NifSurfaceBlend> for NifSurfaceBlendKey {
 impl From<&NifSurfaceBlendColour> for NifSurfaceBlendKey {
     fn from(s: &NifSurfaceBlendColour) -> Self {
         Self(NifSurfaceKey {
+            first_person_cloak: false,
             field_layer: false,
             decal: s.decal,
             refract: s.refract,

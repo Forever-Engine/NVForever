@@ -57,6 +57,7 @@ use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
+use bevy::render::globals::CloakLamp;
 use bevy::window::PrimaryWindow;
 use nvf_assets::nif_material::{Falloff, NifMaterial};
 use nvf_play::pipboy::device_screen::{GLARE_LINEAR_SCALE, SCREEN_TINT};
@@ -142,6 +143,7 @@ impl Plugin for PipBoyArmPlugin {
         install_screen_and_pointer(app);
         app.init_resource::<crate::pipboy_controls::ControlAngles>()
             .init_resource::<MenusWorn>()
+            .init_resource::<CloakLamp>()
             .init_resource::<nvf_play::pipboy::TransmittingDisplay>()
             // The look after the frame's page change and its transition are decided, so the
             // new page never shows a frame under the last look (`upload_look`).
@@ -473,7 +475,6 @@ pub(crate) struct MenusWorn(Option<Handle<NifMaterial>>);
 
 /// Estimate the active lamp from the posed cap, in the same world space as the
 /// casing fragments. No visible glow or missing geometry means no spill [hypothesis].
-#[allow(clippy::too_many_arguments)]
 fn cloak_lamp(
     field: Option<Res<StealthField>>,
     worn: Res<MenusWorn>,
@@ -481,12 +482,9 @@ fn cloak_lamp(
     visible: Query<&Visibility>,
     globals: Query<Ref<GlobalTransform>>,
     binds: Res<Assets<SkinnedMeshInverseBindposes>>,
-    mut materials: ResMut<Assets<NifMaterial>>,
-    mut was_raised: Local<bool>,
+    mut lamp: ResMut<CloakLamp>,
 ) {
-    let Some(field) = field.filter(|f| f.on) else { return };
-    if worn.0.is_none() && !*was_raised { return; }
-    let lamp = worn.0.as_ref().and_then(|_| {
+    let posed_lamp = worn.0.as_ref().filter(|_| field.as_deref().is_some_and(|f| f.on)).and_then(|_| {
         let page = parts.iter().find_map(|(e, part, ..)| match part {
             PipBoyPart::Glow(page) if visible.get(e).is_ok_and(|v| *v != Visibility::Hidden) => Some(*page),
             _ => None,
@@ -501,16 +499,7 @@ fn cloak_lamp(
         let radius = posed.points.iter().map(|p| centre.distance(*p)).fold(0.0_f32, f32::max);
         (radius > 0.0 && radius.is_finite()).then_some(centre.extend(radius))
     }).unwrap_or(Vec4::ZERO);
-    *was_raised = worn.0.is_some();
-    let raised = if *was_raised { 1.0 } else { 0.0 };
-    for (_, copy) in field.originals.values() {
-        if materials.get(copy).is_some_and(|m| m.extension.first_person && (m.extension.pipboy_b != lamp || m.extension.pipboy_a.y != raised)) {
-            if let Some(mut m) = materials.get_mut(copy) {
-                m.extension.pipboy_a.y = raised;
-                m.extension.pipboy_b = lamp;
-            }
-        }
-    }
+    lamp.set_if_neq(CloakLamp(posed_lamp));
 }
 
 /// Screen refraction strength on the worn menu copy [hypothesis].
@@ -780,6 +769,7 @@ pub(crate) fn show_screen(
     }
     if let Some(mut worn) = worn {
         if worn.0 != now {
+            field.set_menu_layer(now.is_some(), &mut materials);
             worn.0 = now;
         }
     }

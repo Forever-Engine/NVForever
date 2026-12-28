@@ -69,7 +69,7 @@ fn field_strength(chameleon: f64) -> f32 {
 type FieldMaterials = HashMap<Entity, (Handle<NifMaterial>, Handle<NifMaterial>)>;
 
 /// A magnitude change alone does not dirty the rig. Update only the owned
-/// copies, keeping the screen flag, active lamp and restoration handles intact.
+/// copies, keeping the screen flag and restoration handles intact.
 fn retune(copies: &FieldMaterials, materials: &mut Assets<NifMaterial>, strength: f32) {
     for (_, copy) in copies.values() {
         if let Some(mut m) = materials.get_mut(copy) {
@@ -108,7 +108,8 @@ fn cloak_magnitude(game: &fnv_game::Game, actor: FormId) -> f64 {
 #[derive(Resource, Default)]
 pub struct StealthField {
     pub on: bool,
-    pub(crate) originals: FieldMaterials,
+    originals: FieldMaterials,
+    menu_layer: bool,
     strength: f32,
 }
 
@@ -130,8 +131,22 @@ impl Plugin for StealthFieldPlugin {
 }
 
 impl StealthField {
+    /// Only a menu transition changes the pipeline. New and replaced copies
+    /// inherit the current layer without revisiting the rig as the arm moves.
+    pub(crate) fn set_menu_layer(&mut self, raised: bool, materials: &mut Assets<NifMaterial>) {
+        if self.menu_layer == raised { return; }
+        self.menu_layer = raised;
+        for (_, copy) in self.originals.values() {
+            if materials.get(copy).is_some_and(|m| m.extension.first_person) {
+                if let Some(mut m) = materials.get_mut(copy) {
+                    m.extension.pipboy_a.y = if raised { 1.0 } else { 0.0 };
+                }
+            }
+        }
+    }
+
     pub(crate) fn wrap(&mut self, e: Entity, handle: &mut Handle<NifMaterial>, materials: &mut Assets<NifMaterial>) -> bool {
-        let Some(copy) = materials.get(&*handle).map(|m| field_material(m, self.strength, 0.46)) else { return false };
+        let Some(copy) = materials.get(&*handle).map(|m| player_copy(m, self.strength, self.menu_layer)) else { return false };
         let copy = materials.add(copy);
         self.originals.insert(e, (std::mem::replace(handle, copy.clone()), copy));
         true
@@ -159,7 +174,7 @@ impl StealthField {
     pub(crate) fn replace_source(&mut self, e: Entity, expected: &Handle<NifMaterial>, source: &Handle<NifMaterial>, materials: &mut Assets<NifMaterial>) {
         if let Some((original, copy)) = self.originals.get_mut(&e) {
             if original == expected {
-                if let Some(replacement) = materials.get(source).map(|m| field_material(m, self.strength, 0.46)) {
+                if let Some(replacement) = materials.get(source).map(|m| player_copy(m, self.strength, self.menu_layer)) {
                     if let Some(mut field_copy) = materials.get_mut(&*copy) { *field_copy = replacement; }
                 }
                 *original = source.clone();
@@ -179,6 +194,14 @@ pub fn see_through(m: &NifMaterial) -> NifMaterial {
     field_material(m, STRENGTH, 0.46)
 }
 
+fn player_copy(m: &NifMaterial, strength: f32, raised: bool) -> NifMaterial {
+    let mut copy = field_material(m, strength, 0.46);
+    if raised && copy.extension.first_person {
+        copy.extension.pipboy_a.y = 1.0;
+    }
+    copy
+}
+
 /// Retain the source cut. Transmission is relative to the local viewer.
 fn field_material(m: &NifMaterial, strength: f32, transmission: f32) -> NifMaterial {
     let mut m = m.clone();
@@ -190,7 +213,7 @@ fn field_material(m: &NifMaterial, strength: f32, transmission: f32) -> NifMater
     nvf_assets::nif_spawn::refraction_material(&mut m, strength / nvf_assets::nif_material::REFRACTION_SCREEN, PERIOD);
     m.extension.alpha_cut = cut;
     // REFRACT returns before screen composition. Reuse its otherwise idle
-    // payload for the marker, menu flag, light transmission and posed lamp.
+    // payload for the marker, menu flag and light transmission.
     m.extension.pipboy_a = Vec4::new(-1.0, 0.0, transmission, 0.0);
     m.extension.pipboy_b = Vec4::ZERO;
     m
@@ -607,6 +630,29 @@ mod tests {
 
     fn refracts(app: &App, e: Entity) -> bool {
         app.world().resource::<Assets<NifMaterial>>().get(&worn(app, e)).unwrap().extension.refract
+    }
+
+    #[test]
+    fn new_and_replaced_arm_copies_inherit_the_menu_layer() {
+        use nvf_assets::nif_material::NifSurfaceKey;
+
+        let mut field = StealthField::default();
+        let mut materials = Assets::<NifMaterial>::default();
+        let mut arm = nvf_assets::nif_material::nif_material(StandardMaterial::default());
+        arm.extension.first_person = true;
+        let original = materials.add(arm.clone());
+        let replacement = materials.add(arm);
+        let mut handle = original.clone();
+        let entity = Entity::PLACEHOLDER;
+        field.set_menu_layer(true, &mut materials);
+        assert!(field.wrap(entity, &mut handle, &mut materials));
+        let key = |assets: &Assets<NifMaterial>| NifSurfaceKey::from(&assets.get(&handle).unwrap().extension);
+        assert!(key(&materials).field_layer);
+        field.replace_source(entity, &original, &replacement, &mut materials);
+        assert!(key(&materials).field_layer);
+        field.set_menu_layer(false, &mut materials);
+        assert!(!key(&materials).field_layer);
+        assert!(key(&materials).first_person_cloak);
     }
 
     #[test]
