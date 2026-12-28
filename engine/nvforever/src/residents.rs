@@ -4801,6 +4801,7 @@ impl Core {
                         | AiEvent::FollowNoWay { .. }
                         | AiEvent::RoundTrip { .. }
                         | AiEvent::Talk { .. }
+                        | AiEvent::TalkOver { .. }
                         | AiEvent::NoTalk { .. }
                         | AiEvent::TalkUnseen { .. }
                         | AiEvent::AwaitsTrigger { .. }
