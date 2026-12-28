@@ -423,7 +423,7 @@ impl Picking {
         (base + self.settings.force_near_bonus * near).clamp(0.0, self.settings.force_max)
     }
 
-    /// [observed: ext-showoff.md §13] Force reports the attempt while still
+    /// [observed: ext-showoff.md §15] Force reports the attempt while still
     /// locked, before either outcome. Ignored input has no event.
     pub fn force_in_menu(&mut self, g: &mut Game, target: Option<FormId>, roll: f32) -> Option<bool> {
         if self.phase == Phase::Picking {
@@ -555,7 +555,7 @@ pub fn pin_broke(g: &mut Game, reference: Option<FormId>) {
     let _ = g.world.remove_item(FormId::PLAYER_REF, BOBBY_PIN, 1);
 }
 
-/// [observed: ext-showoff.md §13] Report success after the unlock and xNVSE
+/// [observed: ext-showoff.md §15] Report success after the unlock and xNVSE
 /// event. Only a menu action sends code 0. Practice has no world lock.
 pub fn menu_opened(g: &mut Game, target: Option<FormId>, level: Level, picked: bool) -> Option<FormId> {
     let owner = target.and_then(|reference| opened(g, reference, level, picked));

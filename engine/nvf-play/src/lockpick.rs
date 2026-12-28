@@ -713,7 +713,7 @@ fn apply(
             }
             _ if s.leaving.is_some() => {}
             LockpickInput::Exit => {
-                // [observed: ext-showoff.md §13] Exhaustion still awaits Exit.
+                // [observed: ext-showoff.md §15] Exhaustion still awaits Exit.
                 // After a resolved lock, Exit only shortens the animation.
                 if s.ended.is_none() || g.phase == Phase::OutOfPins {
                     if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {

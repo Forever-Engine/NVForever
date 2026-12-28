@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "issue10340_showoff_lockpick_menu_close",
-  "description": "Manual console replay of lockpick events in an isolated copy. See ext-showoff.md section 13.",
+  "description": "Manual console replay of lockpick events in an isolated copy. See ext-showoff.md section 15.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [

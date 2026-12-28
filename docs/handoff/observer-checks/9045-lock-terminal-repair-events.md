@@ -17,7 +17,7 @@ item, then the repairer and the repair kind (0 normal, 1 vendor), "four argument
 
 [observed: 2026-12-27, original FNV 1.4.0.525, xNVSE 6.4.9, isolated read-only
 script probes, full plugin versions, load order and sequences in
-[ext-showoff.md §13](../../spec-notes/ext-showoff.md#13-showoffonlockpickmenuclose)]
+[ext-showoff.md §15](../../spec-notes/ext-showoff.md#15-showoffonlockpickmenuclose)]
 The lock reference was the first argument. Manual and forced opens both sent
 `OnLockpickSuccess` after unlock (forced 3/3). `OnLockpickBroken` saw one pin
 inside the handler and zero immediately afterwards (3/3). Failed forcing sent

@@ -195,7 +195,7 @@ pin and the left stick holds no torque (the touch controls, #2436).
 | The pin moves | only with no torque held and the lock back at rest | [design] |
 | Pin health | 1.0 new | [documented: SetBobbyPinHealth] |
 | Wear | only while torque is held against a stopped lock: a pin lasts 1 s at the lock's own skill, +0.02 s per point above | [design]; the owner: strain once it stops |
-| Broken pin | taken from the inventory; the next goes in after 1.45 s (the pin's break sequences, 0.97 + 0.47 s); none left: wait for Exit | the owner; [observed: ext-showoff.md §13] last pin |
+| Broken pin | taken from the inventory; the next goes in after 1.45 s (the pin's break sequences, 0.97 + 0.47 s); none left: wait for Exit | the owner; [observed: ext-showoff.md §15] last pin |
 | Force Lock | chance = 3 % per point of Lockpick above what the lock needs, at most 95 %; success opens, failure breaks the lock for good and the pin in it | [hypothesis: fits "Force Lock [15%]" at 30 on an Easy lock]; [documented: help message] for the breaking |
 | Level classes | 0 Very Easy, 1–25 Easy, 26–50 Average, 51–75 Hard, 76–100 Very Hard, above Requires Key | [documented: GECK wiki GetLockLevel, the levels the editor offers]; [hypothesis] for levels between (placed locks use only the six, simulation.md §5) |
 | Skill needed | 0, 25, 50, 75, 100 | [documented: GECK wiki "Non-NPC population" (Fallout 3)]; the owner |
@@ -247,7 +247,7 @@ pin and the left stick holds no torque (the touch controls, #2436).
 - `ShowLockPickMenu` (console only, `slpm`) opens the menu on a practice lock: nothing in
   the world is opened or broken (`fnv_game::functions::console::show_lock_pick_menu`,
   `nvf_play::lockpick`).
-- [observed: 2026-12-27, ext-showoff.md §13, observer check 9045] Both picking and
+- [observed: 2026-12-27, ext-showoff.md §15, observer check 9045] Both picking and
   forcing open send `OnLockpickSuccess` with the unlocked object. A snapped pin
   sends `OnLockpickBroken` before inventory removal. Failed forcing sends
   `OnLockBroken`. ShowOff reports Force (1) before resolution, success (0) after
