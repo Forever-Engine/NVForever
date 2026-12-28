@@ -5,6 +5,7 @@
 name = "简体中文"
 
 [words]
+"Could not save {name}" = "无法保存 {name}"
 "Enter: Save   Esc: Cancel" = "Enter：保存   Esc：取消"
 "Esc: Cancel" = "Esc：取消"
 "Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "左/右：调整   Enter：确认   Esc：取消"

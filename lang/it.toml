@@ -6,6 +6,7 @@
 name = "Italiano"
 
 [words]
+"Could not save {name}" = "Impossibile salvare {name}"
 "Enter: Save   Esc: Cancel" = "Invio: Salva   Esc: Annulla"
 "Esc: Cancel" = "Esc: Annulla"
 "Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Sinistra/Destra: Regola   Invio: Accetta   Esc: Annulla"

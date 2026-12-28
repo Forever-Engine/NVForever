@@ -6,6 +6,7 @@
 name = "Deutsch"
 
 [words]
+"Could not save {name}" = "{name} konnte nicht gespeichert werden"
 "Enter: Save   Esc: Cancel" = "Eingabe: Speichern   Esc: Abbrechen"
 "Esc: Cancel" = "Esc: Abbrechen"
 "Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Links/Rechts: Anpassen   Eingabe: Übernehmen   Esc: Abbrechen"

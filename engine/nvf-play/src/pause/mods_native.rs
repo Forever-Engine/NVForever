@@ -1612,7 +1612,7 @@ fn commit_scale_draft(
                         "native mcm: scale option {:?} rejected write across all bindings; keeping modal open",
                         opt.title
                     );
-                    state.status_message = Some(format!("Could not save {}", opt.title));
+                    state.status_message = Some(trf("Could not save {name}", &[("name", &opt.title)]));
                     state.dragging_slider = None;
                     state.scale_draft = Some(committed);
                     state.focus = NativeMcmFocus::ScaleModal;
@@ -1665,7 +1665,7 @@ fn commit_color_draft(
                         "native mcm: color option {:?} rejected write across all bindings; keeping modal open",
                         opt.title
                     );
-                    state.status_message = Some(format!("Could not save {}", opt.title));
+                    state.status_message = Some(trf("Could not save {name}", &[("name", &opt.title)]));
                     state.dragging_slider = None;
                     state.color_draft = Some(committed);
                     state.focus = NativeMcmFocus::ColorModal;
@@ -1706,7 +1706,7 @@ fn commit_keybind_scancode(
                         "native mcm: keybind option {:?} rejected write across all bindings; keeping modal open",
                         opt.title
                     );
-                    state.status_message = Some(format!("Could not save {}", opt.title));
+                    state.status_message = Some(trf("Could not save {name}", &[("name", &opt.title)]));
                     state.awaiting_keybind_json = Some((ji, smi, oi));
                     state.focus = NativeMcmFocus::KeybindModal;
                     return;
@@ -1811,7 +1811,7 @@ fn commit_list_draft(
                             "native mcm: list option {:?} rejected write across all bindings; keeping modal open",
                             opt.title
                         );
-                        state.status_message = Some(format!("Could not save {}", opt.title));
+                        state.status_message = Some(trf("Could not save {name}", &[("name", &opt.title)]));
                         state.list_draft = Some(draft);
                         state.focus = NativeMcmFocus::ListModal;
                         return;

@@ -1457,5 +1457,116 @@ fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_p
     );
     assert_eq!(reset, 2);
 
+    // 5. Fresh shared AuxVar masked writes: editing ONLY channel 1 (or channel 2 of 3-var RGB)
+    //    must initialize absent sibling slots from their declared defaults (NOT 0.0) without
+    //    writing untouched INI keys!
+    let fresh_json = r#"{
+        "modName": "FreshShared",
+        "displayName": "Fresh Shared",
+        "saveFile": "FreshShared.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Main",
+                "options": {
+                    "1": {
+                        "title": "Fresh Multi",
+                        "type": 8,
+                        "scales": [
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FS_XYZ", "key": 0, "configINI": "P:X", "default": 20 },
+                            { "form": "00000014", "auxVar": "*_FS_XYZ", "key": 1, "configINI": "P:Y", "default": 40 },
+                            { "form": "00000014", "auxVar": "*_FS_XYZ", "key": 2, "configINI": "P:Z", "default": 60 }
+                        ]
+                    },
+                    "2": {
+                        "title": "Fresh RGB3",
+                        "type": 9,
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FS_RGB", "key": 0, "default": 255 },
+                            { "form": "00000014", "auxVar": "*_FS_RGB", "key": 1, "default": 182 },
+                            { "form": "00000014", "auxVar": "*_FS_RGB", "key": 2, "default": 66 }
+                        ]
+                    },
+                    "3": {
+                        "title": "Partial Channel Failure",
+                        "type": 8,
+                        "scales": [
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 },
+                            { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_FS_PF", "key": 0 },
+                            { "uiTrait": "StartMenu/Missing/_pf" }
+                        ]
+                    },
+                    "4": {
+                        "title": "Incomplete AuxVar Missing Form",
+                        "type": 2,
+                        "vars": [ { "auxVar": "*_FS_NoForm", "key": 0 } ]
+                    }
+                }
+            }
+        }
+    }"#;
+    let fresh = parse_mcm_json(fresh_json, &BTreeMap::new()).expect("fresh mod");
+    let fopts = &fresh.submenus[0].options;
+    // Option 4 (auxVar without form) must be rejected during parsing.
+    assert_eq!(fopts.iter().map(|o| o.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+
+    // Drag ONLY channel 1 of fresh MultiScale to 75 -> [20, 75, 60] (X=20 and Z=60 preserved, only Y in INI!).
+    assert!(fnv_game::mcm_json::write_option_channels_cached(
+        &mut g,
+        fresh.save_file.as_deref(),
+        &fopts[0],
+        [20.0, 75.0, 60.0],
+        [false, true, false],
+        Some(&tmp),
+        &mut cache,
+    ));
+    assert_eq!(
+        g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_fs_xyz")),
+        Some(&vec![
+            fnv_script::vm::XVal::Num(20.0),
+            fnv_script::vm::XVal::Num(75.0),
+            fnv_script::vm::XVal::Num(60.0),
+        ])
+    );
+    let fs_ini = std::fs::read_to_string(tmp.join("FreshShared.ini")).unwrap_or_default();
+    assert!(fs_ini.contains("Y=75") && !fs_ini.contains("X=") && !fs_ini.contains("Z="));
+
+    // Edit ONLY channel 2 (B) of fresh 3-var RGB to 100 -> [255, 182, 100].
+    assert!(fnv_game::mcm_json::write_option_channels_cached(
+        &mut g,
+        fresh.save_file.as_deref(),
+        &fopts[1],
+        [255.0, 182.0, 100.0],
+        [false, false, true],
+        Some(&tmp),
+        &mut cache,
+    ));
+    assert_eq!(
+        g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_fs_rgb")),
+        Some(&vec![
+            fnv_script::vm::XVal::Num(255.0),
+            fnv_script::vm::XVal::Num(182.0),
+            fnv_script::vm::XVal::Num(100.0),
+        ])
+    );
+
+    // Partial channel failure: channel 0 succeeds, channel 1 fails -> returns false (NOT complete success).
+    assert!(!fnv_game::mcm_json::write_option_channels_cached(
+        &mut g,
+        fresh.save_file.as_deref(),
+        &fopts[2],
+        [10.0, 20.0, 0.0],
+        [true, true, false],
+        Some(&tmp),
+        &mut cache,
+    ));
+
     let _ = std::fs::remove_dir_all(&tmp);
 }

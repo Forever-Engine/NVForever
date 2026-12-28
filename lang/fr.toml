@@ -6,6 +6,7 @@
 name = "Français"
 
 [words]
+"Could not save {name}" = "Impossible d’enregistrer {name}"
 "Enter: Save   Esc: Cancel" = "Entrée : Enregistrer   Échap : Annuler"
 "Esc: Cancel" = "Échap : Annuler"
 "Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Gauche/Droite : Ajuster   Entrée : Accepter   Échap : Annuler"

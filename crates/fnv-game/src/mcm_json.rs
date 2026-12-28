@@ -19,7 +19,7 @@ use fnv_script::vm::{Value as ScriptValue, XVal};
 use fnv_sim::FormId;
 use fnv_ui::Value as UiValue;
 use serde_json::Value as Json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// One requirement entry from `requirements[]` in a `Data/MCM/*.json` file [hypothesis].
@@ -581,15 +581,25 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                                 invalid_var_key = true;
                                 break;
                             }
+                            let form = json_str(vo.get("form")).filter(|s| !s.trim().is_empty());
+                            let aux_var = json_str(vo.get("auxVar")).filter(|s| !s.trim().is_empty());
+                            let num_var = json_str(vo.get("numVar")).filter(|s| !s.trim().is_empty());
+                            if (aux_var.is_some() || num_var.is_some()) && form.is_none() {
+                                tracing::warn!(
+                                    "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: auxVar/numVar missing required form"
+                                );
+                                invalid_var_key = true;
+                                break;
+                            }
                             vars.push(McmJsonVar {
-                                form: json_str(vo.get("form")),
-                                aux_var: json_str(vo.get("auxVar")),
+                                form,
+                                aux_var,
                                 key: raw_key as usize,
                                 config_ini: json_str(vo.get("configINI")),
                                 ini_path: json_str(vo.get("iniPath")),
                                 global: json_str(vo.get("global")),
                                 ui_trait: json_str(vo.get("uiTrait")),
-                                num_var: json_str(vo.get("numVar")),
+                                num_var,
                                 default: json_f64(vo.get("default"), 0.0),
                                 has_default: vo
                                     .get("default")
@@ -852,50 +862,33 @@ pub fn requirements_met(
                     return false;
                 };
                 let vfs_rel = safe_rel.to_string_lossy().replace('\\', "/");
-                let mut found_on_disk = false;
+                // Assemble physical roots in winning override precedence order (highest-priority
+                // engine/MO2 roots first, game Data / explicit `data_dir` last) with O(1) dedup
+                // so a rejected winning override cannot be masked by a valid lower-priority copy
+                // [design].
+                let mut seen: HashSet<PathBuf> = HashSet::new();
                 let mut physical_roots: Vec<PathBuf> = Vec::new();
-                if let Some(dir) = data_dir {
-                    physical_roots.push(dir.to_path_buf());
-                }
-                for r in crate::mod_files::disk_roots(&vfs_rel) {
-                    if !physical_roots.iter().any(|existing| existing == &r) {
+                let source_roots = if crate::mod_files::exists_in_hosted_loose(&vfs_rel) {
+                    crate::mod_files::all_read_roots()
+                } else {
+                    crate::mod_files::disk_roots(&vfs_rel)
+                };
+                for r in source_roots {
+                    if seen.insert(r.clone()) {
                         physical_roots.push(r);
                     }
                 }
-                // Only inspect hosted MO2 mod folders on disk when the host's loose index
-                // reports a match, keeping misses O(1) while enforcing confinement on every
-                // physical candidate [design].
-                if crate::mod_files::exists_in_hosted_loose(&vfs_rel) {
-                    for r in crate::mod_files::all_read_roots() {
-                        if !physical_roots.iter().any(|existing| existing == &r) {
-                            physical_roots.push(r);
-                        }
+                if let Some(dir) = data_dir {
+                    let owned = dir.to_path_buf();
+                    if seen.insert(owned.clone()) {
+                        physical_roots.push(owned);
                     }
                 }
-                for root in &physical_roots {
-                    let Some(candidate) = safe_join(root, rel) else {
-                        return false;
-                    };
-                    // Explicitly rejected confinement (e.g. symlink escape) fails closed
-                    // immediately instead of falling through to another root or archive [design].
-                    let Some(confined) = confined_under_root(root, &candidate) else {
-                        return false;
-                    };
-                    if confined.is_file() {
-                        found_on_disk = true;
-                        break;
-                    }
-                    if let Some(ci_path) = crate::mod_files::resolve_disk_any_case(root, rel) {
-                        let Some(ci_confined) = confined_under_root(root, &ci_path) else {
-                            return false;
-                        };
-                        if ci_confined.is_file() {
-                            found_on_disk = true;
-                            break;
-                        }
-                    }
-                }
-                if !found_on_disk && !crate::mod_files::exists_in_archives(&vfs_rel) {
+                if !file_requirement_met_in_roots(
+                    rel,
+                    &physical_roots,
+                    crate::mod_files::exists_in_archives(&vfs_rel),
+                ) {
                     return false;
                 }
             }
@@ -923,6 +916,32 @@ pub fn requirements_met(
         }
     }
     true
+}
+
+/// Evaluate a `File` requirement across ordered physical roots (highest-priority override
+/// first) and an archive-only fallback, failing closed immediately if any winning root's
+/// candidate violates confinement [design].
+fn file_requirement_met_in_roots(rel: &str, physical_roots: &[PathBuf], in_archives: bool) -> bool {
+    for root in physical_roots {
+        let Some(candidate) = safe_join(root, rel) else {
+            return false;
+        };
+        let Some(confined) = confined_under_root(root, &candidate) else {
+            return false;
+        };
+        if confined.is_file() {
+            return true;
+        }
+        if let Some(ci_path) = crate::mod_files::resolve_disk_any_case(root, rel) {
+            let Some(ci_confined) = confined_under_root(root, &ci_path) else {
+                return false;
+            };
+            if ci_confined.is_file() {
+                return true;
+            }
+        }
+    }
+    in_archives
 }
 
 fn resolve_form(g: &Game<'_>, spec: &str) -> Option<FormId> {
@@ -1538,27 +1557,31 @@ fn write_single_var_cached(
     let mut attempted = 0usize;
     let mut succeeded = 0usize;
 
-    if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
+    if let Some(aux_name) = &var.aux_var {
         attempted += 1;
-        if let Some(fid) = resolve_form(g, form_s) {
-            let Some(needed_len) = var
-                .key
-                .checked_add(1)
-                .filter(|_| var.key <= MAX_VAR_KEY_INDEX)
-            else {
-                tracing::warn!(
-                    "native MCM JSON skipped out-of-range AuxVar key {} (max {MAX_VAR_KEY_INDEX})",
-                    var.key
-                );
-                return false;
-            };
-            let key = aux_name.to_ascii_lowercase();
-            let elems = g.ext.jip.aux.entry(fid.0).or_default().entry(key).or_default();
-            if elems.len() < needed_len {
-                elems.resize(needed_len, XVal::Num(0.0));
+        if let Some(form_s) = &var.form {
+            if let Some(fid) = resolve_form(g, form_s) {
+                let Some(needed_len) = var
+                    .key
+                    .checked_add(1)
+                    .filter(|_| var.key <= MAX_VAR_KEY_INDEX)
+                else {
+                    tracing::warn!(
+                        "native MCM JSON skipped out-of-range AuxVar key {} (max {MAX_VAR_KEY_INDEX})",
+                        var.key
+                    );
+                    return false;
+                };
+                let key = aux_name.to_ascii_lowercase();
+                let elems = g.ext.jip.aux.entry(fid.0).or_default().entry(key).or_default();
+                if elems.len() < needed_len {
+                    elems.resize(needed_len, XVal::Num(0.0));
+                }
+                elems[var.key] = XVal::Num(value);
+                succeeded += 1;
             }
-            elems[var.key] = XVal::Num(value);
-            succeeded += 1;
+        } else {
+            tracing::warn!("native MCM JSON skipped auxVar {aux_name:?}: missing required form");
         }
     }
     if let Some(glob_s) = &var.global {
@@ -1573,10 +1596,14 @@ fn write_single_var_cached(
             }
         }
     }
-    if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
+    if let Some(num_var_name) = &var.num_var {
         attempted += 1;
-        if write_num_var(g, form_s, num_var_name, value) {
-            succeeded += 1;
+        if let Some(form_s) = &var.form {
+            if write_num_var(g, form_s, num_var_name, value) {
+                succeeded += 1;
+            }
+        } else {
+            tracing::warn!("native MCM JSON skipped numVar {num_var_name:?}: missing required form");
         }
     }
     if let Some(trait_path) = &var.ui_trait {
@@ -1635,9 +1662,83 @@ pub fn write_option_value_cached(
     true
 }
 
+/// Before growing an uninitialized or shorter shared AuxVar vector for a masked channel
+/// write, initialize any absent sibling slots belonging to `opt` from their current
+/// effective values (without normalizing them or writing untouched INI/global bindings).
+/// Existing AuxVar slots are preserved verbatim [design].
+fn seed_missing_shared_aux_siblings(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    mask: [bool; 3],
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) {
+    let count = opt.channel_count().min(opt.vars.len());
+    // Identify `(fid, aux_key)` groups touched by at least one masked channel.
+    let mut touched_groups: Vec<(u32, String)> = Vec::new();
+    for (i, var) in opt.vars.iter().take(count).enumerate() {
+        if !mask[i] {
+            continue;
+        }
+        if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
+            if let Some(fid) = resolve_form(g, form_s) {
+                let key = aux_name.to_ascii_lowercase();
+                if !touched_groups.iter().any(|(f, k)| *f == fid.0 && k == &key) {
+                    touched_groups.push((fid.0, key));
+                }
+            }
+        }
+    }
+    for (fid, aux_key) in touched_groups {
+        let mut sibling_slots: Vec<(usize, f64)> = Vec::new();
+        let mut max_key = 0usize;
+        for var in opt.vars.iter().take(count) {
+            let Some(form_s) = &var.form else { continue };
+            let Some(aux_name) = &var.aux_var else { continue };
+            if resolve_form(g, form_s).is_some_and(|f| f.0 == fid)
+                && aux_name.eq_ignore_ascii_case(&aux_key)
+                && var.key <= MAX_VAR_KEY_INDEX
+            {
+                max_key = max_key.max(var.key);
+                let exists = g
+                    .ext
+                    .jip
+                    .aux
+                    .get(&fid)
+                    .and_then(|m| m.get(&aux_key))
+                    .is_some_and(|elems| var.key < elems.len());
+                if !exists {
+                    let eff = read_single_var_cached_with_fallback(
+                        g,
+                        save_file,
+                        var,
+                        false,
+                        config_dir,
+                        fallback_config_dir,
+                        cache,
+                    );
+                    sibling_slots.push((var.key, eff));
+                }
+            }
+        }
+        if !sibling_slots.is_empty() {
+            let needed_len = max_key + 1;
+            let elems = g.ext.jip.aux.entry(fid).or_default().entry(aux_key).or_default();
+            if elems.len() < needed_len {
+                elems.resize(needed_len, XVal::Num(0.0));
+            }
+            for (slot_idx, eff_val) in sibling_slots {
+                elems[slot_idx] = XVal::Num(eff_val);
+            }
+        }
+    }
+}
+
 /// Write multi-channel values for `MultiScale` (`1..=3`) or `Color` (`[r, g, b]`) JSON options,
 /// syncing all bindings and invoking `opt.call` once [design].
-/// Returns `true` when `opt.vars` is empty or at least one binding accepted the write.
+/// Returns `true` when `opt.vars` is empty or every channel accepted the write.
 pub fn write_option_values_cached(
     g: &mut Game<'_>,
     save_file: Option<&str>,
@@ -1649,9 +1750,17 @@ pub fn write_option_values_cached(
     write_option_channels_cached(g, save_file, opt, values, [true; 3], config_dir, cache)
 }
 
-/// Write only the selected `channels` (`mask[i] == true`) of a `MultiScale` option (or all
-/// channels for `Color` / single-channel options) so partial modal resets never normalize or
-/// persist untouched channels [design].
+/// Write selected channels of a multi-channel option [design]:
+/// - `MultiScale`: writes only channels with `mask[i] == true` (initializing absent shared
+///   AuxVar sibling slots from their current effective values without normalizing or writing
+///   untouched INI/global bindings).
+/// - 3-variable `Color`: writes only RGB channels with `mask[i] == true` (same sibling AuxVar
+///   preservation).
+/// - 1-variable packed `Color`: writes the complete packed `RRRGGGBBB` value (ignoring `mask`).
+/// - Single-channel options: delegates to [`write_option_value_cached`].
+///
+/// Requires EVERY requested channel (`mask[i] == true`) to have at least one successful
+/// binding before returning `true` and invoking `opt.call` [design].
 pub fn write_option_channels_cached(
     g: &mut Game<'_>,
     save_file: Option<&str>,
@@ -1661,6 +1770,21 @@ pub fn write_option_channels_cached(
     config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> bool {
+    write_option_channels_cached_with_fallback(g, save_file, opt, values, mask, config_dir, None, cache)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_option_channels_cached_with_fallback(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    values: [f64; 3],
+    mask: [bool; 3],
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> bool {
+    let mut all_ok = true;
     let mut any_ok = opt.vars.is_empty();
     match opt.kind {
         McmOptionType::Color => {
@@ -1670,6 +1794,15 @@ pub fn write_option_channels_cached(
                 values[2].clamp(0.0, 255.0).round() as u8,
             ];
             if opt.vars.len() == 3 {
+                seed_missing_shared_aux_siblings(
+                    g,
+                    save_file,
+                    opt,
+                    mask,
+                    config_dir,
+                    fallback_config_dir,
+                    cache,
+                );
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: false };
                 let mut touched_any = false;
                 for (i, var) in opt.vars.iter().enumerate() {
@@ -1677,7 +1810,9 @@ pub fn write_option_channels_cached(
                         continue;
                     }
                     touched_any = true;
-                    any_ok |= write_single_var_cached(g, var, f64::from(rgb[i]), ctx, cache);
+                    let ok = write_single_var_cached(g, var, f64::from(rgb[i]), ctx, cache);
+                    all_ok &= ok;
+                    any_ok |= ok;
                 }
                 if !touched_any {
                     return true;
@@ -1685,11 +1820,24 @@ pub fn write_option_channels_cached(
             } else if opt.vars.len() == 1 {
                 let packed = encode_mcm_rgb(rgb[0], rgb[1], rgb[2]);
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: true };
-                any_ok |= write_single_var_cached(g, &opt.vars[0], packed, ctx, cache);
+                let ok = write_single_var_cached(g, &opt.vars[0], packed, ctx, cache);
+                all_ok = ok;
+                any_ok = ok;
             }
         }
         McmOptionType::MultiScale => {
             let count = opt.channel_count();
+            if !opt.vars.is_empty() {
+                seed_missing_shared_aux_siblings(
+                    g,
+                    save_file,
+                    opt,
+                    mask,
+                    config_dir,
+                    fallback_config_dir,
+                    cache,
+                );
+            }
             let mut touched_any = false;
             for (i, var) in opt.vars.iter().take(count).enumerate() {
                 if !mask[i] {
@@ -1699,7 +1847,9 @@ pub fn write_option_channels_cached(
                 let dec = opt.scale_for_channel(i).decimals;
                 let normalized = opt.normalize_channel_value(i, values[i]).unwrap_or(values[i]);
                 let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
-                any_ok |= write_single_var_cached(g, var, normalized, ctx, cache);
+                let ok = write_single_var_cached(g, var, normalized, ctx, cache);
+                all_ok &= ok;
+                any_ok |= ok;
             }
             if !touched_any {
                 return true;
@@ -1709,10 +1859,12 @@ pub fn write_option_channels_cached(
             return write_option_value_cached(g, save_file, opt, values[0], config_dir, cache);
         }
     }
-    if !any_ok {
+    if any_ok {
+        g.ui_tree.update_values();
+    }
+    if !all_ok || !any_ok {
         return false;
     }
-    g.ui_tree.update_values();
     if let Some(call) = &opt.call {
         invoke_option_call(g, call);
     }
@@ -1735,13 +1887,14 @@ pub fn reset_submenu_defaults(
 
 /// Like [`reset_submenu_defaults`], accepting an optional read-only fallback directory.
 /// For `MultiScale` and 3-variable `Color` options, ONLY channels with declared defaults are
-/// written so untouched bindings are never normalized, clamped, or persisted as overrides [design].
+/// written (initializing absent shared AuxVar sibling slots from effective values) so
+/// untouched bindings are never normalized, clamped, or persisted as overrides [design].
 pub fn reset_submenu_defaults_with_fallback(
     g: &mut Game<'_>,
     save_file: Option<&str>,
     submenu: &McmJsonSubmenu,
     config_dir: Option<&Path>,
-    _fallback_config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> usize {
     let mut reset_count = 0;
@@ -1751,52 +1904,24 @@ pub fn reset_submenu_defaults_with_fallback(
         }
         match opt.kind {
             McmOptionType::Header | McmOptionType::Spacer | McmOptionType::Action => continue,
-            McmOptionType::Color => {
+            McmOptionType::Color | McmOptionType::MultiScale => {
                 if let Some(defaults) = opt.explicit_channel_defaults() {
-                    if opt.vars.len() == 3 {
-                        let ctx = VarWriteCtx { save_file, config_dir, decimals: 0, require_exact_int: false };
-                        let mut wrote_any = false;
-                        for (i, d) in defaults.into_iter().enumerate() {
-                            if let Some(val) = d {
-                                let ch = val.clamp(0.0, 255.0).round();
-                                wrote_any |= write_single_var_cached(g, &opt.vars[i], ch, ctx, cache);
-                            }
-                        }
-                        if wrote_any {
-                            g.ui_tree.update_values();
-                            if let Some(call) = &opt.call {
-                                invoke_option_call(g, call);
-                            }
-                            reset_count += 1;
-                        }
-                    } else if opt.vars.len() == 1 {
-                        let vals = [
-                            defaults[0].unwrap_or(0.0),
-                            defaults[1].unwrap_or(0.0),
-                            defaults[2].unwrap_or(0.0),
-                        ];
-                        if write_option_values_cached(g, save_file, opt, vals, config_dir, cache) {
-                            reset_count += 1;
-                        }
-                    }
-                }
-            }
-            McmOptionType::MultiScale => {
-                if let Some(defaults) = opt.explicit_channel_defaults() {
-                    let count = opt.channel_count();
-                    let mut wrote_any = false;
-                    for (i, d) in defaults.into_iter().enumerate().take(count) {
-                        if let (Some(val), Some(var)) = (d, opt.vars.get(i)) {
-                            let dec = opt.scale_for_channel(i).decimals;
-                            let ctx = VarWriteCtx { save_file, config_dir, decimals: dec, require_exact_int: false };
-                            wrote_any |= write_single_var_cached(g, var, val, ctx, cache);
-                        }
-                    }
-                    if wrote_any {
-                        g.ui_tree.update_values();
-                        if let Some(call) = &opt.call {
-                            invoke_option_call(g, call);
-                        }
+                    let values = [
+                        defaults[0].unwrap_or(0.0),
+                        defaults[1].unwrap_or(0.0),
+                        defaults[2].unwrap_or(0.0),
+                    ];
+                    let mask = [defaults[0].is_some(), defaults[1].is_some(), defaults[2].is_some()];
+                    if write_option_channels_cached_with_fallback(
+                        g,
+                        save_file,
+                        opt,
+                        values,
+                        mask,
+                        config_dir,
+                        fallback_config_dir,
+                        cache,
+                    ) {
                         reset_count += 1;
                     }
                 }
@@ -1890,14 +2015,14 @@ mod tests {
                     "1": {{
                         "listTitle": "Test",
                         "options": {{
-                            "1": {{ "title": "Huge1e12", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": 1e12 }} ] }},
-                            "2": {{ "title": "Saturating1e30", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": 1e30 }} ] }},
-                            "3": {{ "title": "Negative", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": -1 }} ] }},
-                            "4": {{ "title": "Fractional", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": 1.5 }} ] }},
-                            "5": {{ "title": "NaN", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": "NaN" }} ] }},
-                            "6": {{ "title": "Inf", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": "Infinity" }} ] }},
-                            "7": {{ "title": "AboveMax", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": {} }} ] }},
-                            "8": {{ "title": "AtMax", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": {} }} ] }}
+                            "1": {{ "title": "Huge1e12", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": 1e12 }} ] }},
+                            "2": {{ "title": "Saturating1e30", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": 1e30 }} ] }},
+                            "3": {{ "title": "Negative", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": -1 }} ] }},
+                            "4": {{ "title": "Fractional", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": 1.5 }} ] }},
+                            "5": {{ "title": "NaN", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": "NaN" }} ] }},
+                            "6": {{ "title": "Inf", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": "Infinity" }} ] }},
+                            "7": {{ "title": "AboveMax", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": {} }} ] }},
+                            "8": {{ "title": "AtMax", "type": 2, "vars": [ {{ "form": "00000014", "auxVar": "*_Sample_K", "key": {} }} ] }}
                         }}
                     }}
                 }}
@@ -2235,6 +2360,25 @@ mod tests {
                 has_default: false,
             };
             assert_eq!(ini_target_path(&root, None, &var), None);
+
+            // Winning-root precedence: a rejected symlink in a higher-priority override root
+            // must fail closed BEFORE falling back to a valid lower-priority Data copy or archive.
+            let lower_data = tmp.join("LowerData");
+            std::fs::create_dir_all(lower_data.join("escape_link")).unwrap();
+            std::fs::write(lower_data.join("escape_link").join("Mod.txt"), "ok").unwrap();
+            assert!(file_requirement_met_in_roots(
+                "escape_link/Mod.txt",
+                std::slice::from_ref(&lower_data),
+                false
+            ));
+            assert!(
+                !file_requirement_met_in_roots(
+                    "escape_link/Mod.txt",
+                    &[root.clone(), lower_data],
+                    true
+                ),
+                "rejected winning override must fail closed before lower-priority copy or archive"
+            );
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
