@@ -100,7 +100,7 @@ impl PlayRate {
 
     /// Frames a second of play, once enough was counted.
     fn fps(&self) -> Option<f64> {
-        (self.counted >= MEASURED_SECS).then(|| 1.0 / self.mean)
+        (self.counted >= MEASURED_SECS).then_some(1.0 / self.mean)
     }
 }
 
