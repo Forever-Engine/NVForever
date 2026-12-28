@@ -264,13 +264,15 @@ pub fn carry_perk_changes(host: &mut BTreeMap<FormId, u8>, before: &BTreeMap<For
 /// [design] The pack exchange sends only a base and count. Moving an item takes
 /// it off, and an unspecified condition already means full health.
 pub fn count_only_item(inv: &fnv_sim::inventory::Inventory, item: FormId) -> bool {
-    inv.groups().filter(|g| g.0 == item).all(|(_, mut extra, _)| {
-        extra.equipped = false;
-        if extra.condition == Some(1.0) {
-            extra.condition = None;
-        }
-        extra.is_plain()
-    })
+    inv.groups().filter(|g| g.0 == item).all(|g| count_only_unit(g.1))
+}
+
+fn count_only_unit(mut extra: fnv_sim::inventory::Extra) -> bool {
+    extra.equipped = false;
+    if extra.condition == Some(1.0) {
+        extra.condition = None;
+    }
+    extra.is_plain()
 }
 
 /// Which of a guest's `moves` in its companion's inventory menu the host may do, in order,
@@ -1232,14 +1234,11 @@ impl Game<'_> {
     /// shows this list.
     pub fn coop_inventory_list(&mut self, leader: CharacterId, actor: FormId) -> Result<Vec<(FormId, i32)>, Refusal> {
         self.coop_pack_check(leader, actor)?;
-        let mut items: Vec<(FormId, i32)> = self
-            .world
-            .inventory_mut(actor)
-            .map(|i| i.iter().filter(|(_, n)| *n > 0).collect())
-            .unwrap_or_default();
-        items.sort();
-        items.truncate(INVENTORY_MAX);
-        Ok(items)
+        let Ok(inv) = self.world.inventory_mut(actor) else { return Ok(Vec::new()) };
+        // A count-only take would be refused for the entire mixed stack.
+        // Do not lend the guest a plain copy while it waits for that refusal.
+        let hidden: BTreeSet<_> = inv.groups().filter(|g| !count_only_unit(g.1)).map(|g| g.0).collect();
+        Ok(inv.iter().filter(|(item, n)| *n > 0 && !hidden.contains(item)).take(INVENTORY_MAX).collect())
     }
 
     /// `leader` moved items in the companion `actor`'s inventory menu: `take` from the
@@ -1263,8 +1262,9 @@ impl Game<'_> {
                         .is_some_and(|i| count_only_item(i, item) && i.count(item) >= n)
                         && self.world.remove_item(actor, item, n).is_ok_and(|r| r == n)
                 } else {
-                    // The game says what is an item: anything else is not added.
-                    self.world.add_item(actor, item, n).is_ok()
+                    // An earlier take may have passed the count check but been refused.
+                    self.world.inventory_mut(actor).is_ok_and(|i| i.count(item).checked_add(n).is_some())
+                        && self.world.add_item(actor, item, n).is_ok()
                 };
             if !done {
                 refused.push((item, count, take));

@@ -1512,6 +1512,25 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_plain_take_cannot_make_space_for_a_give() {
+        use crate::sim::test_world::{item_base, placed, sim};
+        let mut actor = placed(ACTOR.0, FormId::PLAYER_BASE.0);
+        actor.cell = Some(FormId(7));
+        let mut state = sim(vec![item_base(TAKE.0)], vec![actor]);
+        let mut script = ScriptState::over_no_plugins();
+        with_world(script.rt.as_mut().unwrap(), &mut state, |rt| {
+            let g = &mut rt.game;
+            g.coop_party.claim(ACTOR, 1).unwrap();
+            g.coop_party.set_spots(BTreeMap::from([(1, (FormId(7), [0.0; 3]))]));
+            g.world.add_item(ACTOR, TAKE, i32::MAX - 1).unwrap();
+            g.world.add_item_at_condition(ACTOR, TAKE, 1, Some(0.5)).unwrap();
+            let ask = [(TAKE, 1, true), (TAKE, 1, false)];
+            assert_eq!(g.coop_inventory_moves(1, ACTOR, &ask).unwrap(), ask);
+            assert_eq!(g.world.item_count(ACTOR, TAKE).unwrap(), i32::MAX);
+        });
+    }
+
+    #[test]
     fn a_first_look_uses_the_hosts_starting_items_and_preserves_damaged_units() {
         use crate::sim::test_world::{item_base, placed, sim};
         use fnv_sim::forms::{ActorBase, BaseData, Entry};
@@ -1528,6 +1547,7 @@ mod tests {
             g.coop_party.set_spots(BTreeMap::from([(1, (FormId(7), [0.0; 3]))]));
             assert_eq!(g.coop_inventory_list(1, ACTOR).unwrap(), [(TAKE, 2)]);
             g.world.add_item_at_condition(ACTOR, TAKE, 1, Some(0.5)).unwrap();
+            assert!(g.coop_inventory_list(1, ACTOR).unwrap().is_empty(), "no plain stand-in for a mixed stack");
             let ask = [(TAKE, 1, true)];
             assert_eq!(g.coop_inventory_moves(1, ACTOR, &ask).unwrap(), ask);
             assert_eq!(g.world.item_count(ACTOR, TAKE).unwrap(), 3);
