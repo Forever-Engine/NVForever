@@ -145,11 +145,20 @@ below 30).
   record (script animation groups, emotes, the slot machine's and the arm wrestler's, a
   co-op player's Pip-Boy) keep their timing.
 
-  **Not measured, left as it was**: two idles that change how a fight plays, whose clip runs
-  from the first moment and whose `Blend:N` gives the fade in only. An NPC's stimpak: it heals
-  at a share of its clip. And the player's getting up after a knockdown (`GetUpFaceUp`,
-  `GetUpFaceDown`), which starts from the ragdoll's pose, so that a held first pose may not
-  apply; an NPC gets up on a clip of its movement set, no idle here. Observer check
+  An NPC's stimpak idle lasts by the same rule and heals when it ends (#10288): 5.41 to
+  5.42 s from its start, four trials, the 5.0 s stempak clip with 0.2 s for each fade
+  [observed: p117c_npc_stimpak_10179; that it was that clip is read from its length].
+  Health and the number of stimpaks stay as they were until then and change at once, in the
+  sample in which the idle ends; the next attack begins 0.25 to 0.45 s later. An attack
+  already under way runs on for up to 1 s into the idle, and no new one begins before its
+  end. The original's NPC stops walking for it; ours keeps its legs (combat-ai.md §21)
+  [design: the owner's choice].
+
+  **Left as it was**: the player's getting up after a knockdown (`GetUpFaceUp`,
+  `GetUpFaceDown`), which starts from the ragdoll's pose: its clip runs from the first moment,
+  with no time for the fades around it, so it is about 0.2 s shorter than the original's.
+  [design] During the rise this clip has no fade-in over the standing pose (unconscious.md
+  §5.4). An NPC gets up on a clip of its movement set, no idle here. Observer check
   `docs/handoff/observer-checks/10179-get-up-and-stimpak-idles.md`.
 - **End**: `IsIdlePlaying` holds to the end of the fade-out [observed: as above], unless the
   idle is stopped. One stopped before its clip's end fades out over its `BlendOut:N`, or
@@ -487,15 +496,25 @@ words, with where ours stands:
   - **The clip's `Bip01 NonAccum`** [observed: `fnvtool nif decode`]: the eating clip
     holds `Bip01 NonAccum` at a constant 36.8 units up, turned by the quaternion
     (w 0.627, x 0.318, y −0.287, z 0.651). The meal's root rotation is exactly that
-    turn's inverse: under `Bip01 NonAccum` the plate lies flat, 41.5 units in front of
-    the actor's feet point and 92.4 above it.
+    turn's inverse: with that turn the plate lies flat, 41.5 units in front of the
+    actor's feet point.
+  - **Its height is the object's own, without the clip's** (#8593) [hypothesis for the
+    rule]. The model holds the plate 55.6 above its root. The table tops stand 55.2 above
+    the floor at the Prospector Saloon's booths (0x001083A6 to 0x001083A9) and 56.5 in the
+    Hoover Dam mess hall (0x00137BF2, 0x00137C79) [observed: `fnvtool phys cell --ray`].
+    With the node's 36.8 added, as ours did until 2026-12-27, it came to 92.4: a plate at
+    head height over every table (three player reports). What a lift of the body would add
+    is taken off with the pose of each frame, so the seat's height does not matter; the
+    turn, and any shift across the ground, stay (`OnRoot`, `keep_height`). The log gives
+    the height once the pose has come to rest: `anim object: …'s …aogenericmeal.nif lies
+    55.… above the root`. The exam paper has the same root and comes to 55.6 too; the height
+    of a school desk was not measured.
   - **Ours** (`hang_node`) [hypothesis: the object was linked to the biped's root in the
     authoring tool, whose pose the game splits into `Bip01` and `Bip01 NonAccum`]: an
     object whose `Prn` is the playing clip's accumulation root hangs from that root's
     `NonAccum` child (`<root> NonAccum`), else from the root. The log names the node:
     `anim object: … holds meshes\animobjects\aogenericmeal.nif on Bip01 NonAccum`.
-    Seen in NVForever, 2026-12-08: Easy Pete's plate lies flat on his booth table in
-    front of him (smoke `meal-flat-on-table`).
+    Smoke `meal-flat-on-table`, `meal-after-talk`, `mess-hall-meals-on-tables`.
   - Mr House's `Bip01 NonAccum` is the identity throughout `WakeUp.kf` (its keys are
     all zero), so the chamber effects do not move.
 

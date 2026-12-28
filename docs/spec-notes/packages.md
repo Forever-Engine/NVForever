@@ -927,7 +927,21 @@ use?"; Combat Package Flags "travel behavior on the way to the fire location, th
   ingestible (the Stealth Boys of Lonesome Road) it uses from its inventory where it
   stands, if it carries one. It goes there and uses it: furniture it sits or lies on (the
   engine's furniture code); anything else (a marker) it stands at, facing the way the
-  object faces. Its goal is met [hypothesis for all of this].
+  object faces, and its goal is met [hypothesis for all of this].
+- **On furniture the package is under way, not done** (#9793): the actors on theirs read
+  procedure 28 (or 2), never 17 (§4) [observed], and an end script does not run on arrival:
+  Montgomery under DLC02MontgomeryInitiallyLeaves stood at its furniture for 61 s, and
+  neither then nor after his next package had come had it run [observed:
+  p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793, one run each, the quest's
+  variables set by script]. He read GetSitting 2 (getting on) and procedure 0 in all 113
+  samples there, an idle playing in each [observed: p118a], so he never got as far as 3, on
+  it; that alone may be why his package was not done [hypothesis]. Put at that furniture (a
+  climbing marker) again, he read 2 to the end: the climb plays once, about 37 s and
+  1,190 units up, and he holds its last pose there [observed:
+  p118c_montgomery_at_his_spot_9793, one run]. Ours reads 3 and 28
+  there once he is on it. So here its end script and OnPackageDone do not run while the
+  furniture is used (`Game::package_in_use`). Must Complete, Must Reach Location and a
+  script package's hold let the actor go as at a met goal [design: not measured].
 - **Sit Down** [hypothesis: only furniture to sit on is chosen; the masters set it on
   HVMcNamaraWaitingPackage but not on HVMcNamaraDeskPackage, which name the same chair,
   so it may mean more].
@@ -1438,11 +1452,36 @@ listed record data the engine ignored. What each piece means, and what is built:
 - The wiki says no more than the name. What it means for a path [hypothesis]: such a
   creature goes through no teleport door (load doors): its paths stay in its own space,
   and a place only a load door leads to is unreachable to it, as behind a locked door it
-  has no key for. Doors that open in place (hinged doors and gates without XTEL) are left
-  as they were: the owner saw a Novac pack brahmin (flag set) expected to follow its
-  merchant through the chain-link gate by the motel (smoke `novac-brahmin-gate`), so
-  whether such a creature waits at a shut hinged door, goes round it, or passes one
-  someone else opened is open; not built.
+  has no key for.
+- Doors that open in place (hinged doors and gates without XTEL) [design, #10153; observer
+  check 10153-flagged-creature-at-a-shut-gate]: such a creature never opens a shut one,
+  locked or not, and a shut one is no way for its paths. One that stands open (as placed,
+  or opened by a script, the player or another actor) it passes: a Novac pack brahmin
+  (flag set) follows its merchant through the chain-link gate by the motel (smoke
+  `novac-brahmin-gate`). A package set aside because of a shut gate comes back when the
+  gate opens.
+  - The case [observed: two player reports' logs and `fnvtool`, issue #10153]: TTW's
+    `EvergreenMillsBehemoth` has the flag, and in our game opened the gate of its own cage
+    half a second after it was loaded. The gate's OnActivate block refuses only the player,
+    so the script does not hold the creature back; the flag has to.
+  - It has two ways out in TTW's data [observed: `fnvtool script decompile`, the TTW load order]. **The
+    switch by the gate** is enough: it disables the marker of the fence's power (0x0A01B464),
+    at which TTW's version of the behemoth's script (0x0A01B308) wakes it (Fallout3.esm's
+    waits for the generator's end). Its Travel package 0x0A054F2D then leads to a spot inside
+    the cage, some 200 units before the gate, and that package's end script opens the gate.
+    In two runs here the gate opened about 1.6 s after the marker went, and the behemoth
+    opened no door itself. **The generator destroyed** is the other: a trigger before the gate
+    (0x0A04C682) opens it when the behemoth walks in. For that one a shut
+    gate that a trigger's OnTriggerEnter block opens for the creature by name (doors.md
+    §5.5) is open to its planning. It
+    walks up to the gate, and is turned back if the trigger did not open it [design]. The
+    trigger opens the gate only once the generator is destroyed [observed: its script], so
+    before that no way is planned through the gate; with the power on as well it stays caged.
+  - The rule is held where a door is opened, for every movement: the package's walk, a
+    chase, a search, a post in a fight, a flight. The creature is held at a shut door on
+    its way and turned back on its next step, whatever its way was planned on
+    [design: before, the door was asked only from near the place where the path stops for
+    it, and a chase whose path began further from the feet had it opened unasked].
 - The flag is read from the definition supplying the creature's base data (ACBS
   template flag "Base Data") [hypothesis: the wiki's list of flags Base Data leaves out
   does not name it].
@@ -1769,10 +1808,12 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   actor's first update of all, when it is out of the loaded area and stands where it was
   placed, puts it at its package's place by §8's rules, if neither end of the walk is in the
   loaded area (`fnv_ai::Ai::start_at_place`; log "starts at the place of ..., out of sight").
-  The way between may cross the loaded area: it is not walked, so a locked door on it does
-  not matter either [design]: Red (0x06025252) belongs behind one, and without this she
-  stayed in her clinic at work [observed in NVForever, TTW run on pull request 10104]. A walk
-  that is really walked finds locked doors closed as ever. The loaded area decides, not the
+  The way between may cross the loaded area: it is not walked, so a locked door on it that
+  opens in place does not matter, wherever it stands [design; that it does not matter out of
+  sight is observed, below]: Red (0x06025252) belongs behind one (0x0608C86A, in the station),
+  and without this she stayed in her clinic at work [observed in NVForever, TTW run on pull
+  request 10104]. A locked load door closes the way to an actor that neither has its key nor
+  owns it. The loaded area decides, not the
   process level, as an actor's first update comes before it is sorted into one. A walk that starts or ends in
   the loaded area, one of an actor that is somewhere else (a save made on its way, a script's
   MoveTo) and every later package are walked as before.
@@ -1784,7 +1825,35 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   within 0.7 s and those whose package is elsewhere were there in the same reading: Shorty
   and Red in the police station, Birch (0x0602A2C5) outside the Oasis gate, in another
   worldspace. None was read on the way.
-- **Open**: the first package without an hour jump (expected within the Low level's 120 s,
+- **Locked doors and an actor nobody sees** (issue #10201) [observed: base game, a Travel
+  package to a goal behind the door; load door 0x00158428 in runs p109b, p109c, p110b and
+  p113b, door 0x000CE892, which opens in place, in p114b and p115a; the whole table is on the
+  issue]:
+  - A door that **opens in place** does not keep out an actor when the player is away: he was
+    at his goal within a few frames, with no key and not owning the door, and the lock stayed
+    on. With the player in the room he walked up to the door and stopped in front of it.
+  - A **load door** keeps him out wherever the player is, and he does not walk up to it.
+  - He gets through either kind when his own base owns the door, and through the load door
+    with its key (the key was not tried on the other kind). Levels 50 and 255 were alike, and
+    a door somebody else owns is as one nobody owns. Owning one through a faction was not
+    tried: ours counts it, as before [hypothesis].
+  - An actor stopped at the door for 15 s with the player watching was at his goal about 17
+    to 20 s after the player was moved away (one case).
+- **What is built for them**: a locked door that opens in place closes no way while it stands
+  outside the loaded area, that of every co-op guest away from the host and the far side of a
+  seamless door loaded ahead (`fnv_ai::Ai::door_unseen`); its lock is not touched. The door's
+  place decides, not the actor's: one the player sees may set out for a place behind such a
+  door elsewhere, and is turned back at the door if a player is there by then [design]. An
+  actor such a door kept in chooses its package again as soon as the player has left the door
+  (`Ai::apply_doors_opened`). TTW's Mister Burke (0x06014F77) gets to Tenpenny Tower this way,
+  past 0x06067930 (smoke `ttw-burke-reaches-tenpenny`; both kinds of door in one scene of the
+  base game: `unseen-locked-doors`). Not as in the original: ours walks the way there in the
+  low process instead of being put at its end.
+  A creature flagged "Can't Open Doors" stays behind a shut door that opens in place, seen
+  or not (§7.1) [design: neither the flag nor an unlocked shut door was tried unseen in the
+  original].
+- **Open**: fast travel, waiting, and the player leaving by a load door at locked doors; a
+  load door from indoors out; and the first package without an hour jump (expected within the Low level's 120 s,
   §9.1 [hypothesis]), and the player walking up to the town.
 
 ## 9. A script moving the clock (issue #2353)
@@ -2047,7 +2116,8 @@ so no triangle was searched; both places were on the navmesh [observed: the code
   aside and reported every hour. Putting a drawn actor somewhere needs its body moved
   as a MoveTo does; not built, pending check 145. Atticus, with No Low Level
   Processing, is only ever in that case.
-- The REPCONN ghouls: a way closed only by a locked door is still no way, so the walk
+- The REPCONN ghouls: a way closed by a locked load door is still no way (for an actor out
+  of sight too, as in the original: §8.1), so the walk
   that would take them into the intercom trigger never starts. Walking as far as the
   locked door would change what every actor behind a locked door does (54 actor-package
   pairs in FalloutNV.esm, `ai reach` "only through a locked door the actor has no key
@@ -2204,8 +2274,9 @@ decode / script decompile`, FalloutNV.esm; the game runs of smoke
   sets VMS01 `nightkinquest` to 3 (INFO 0x0008D1B3, 0x000CE19F) calls
   `HarlandREF.EvaluatePackage`, and `REPCONHarlandRocketWalkPackageDUPLICATE000` (VMS01
   variable 25 = 3) sends him to the rocket hatch through that door. Picked or opened with
-  the key, the door is unlocked and his walk is planned again; left locked, he stays;
-  whether or not the original lets him through is observer check
+  the key, the door is unlocked and his walk is planned again; left locked, he stays while
+  the player is there, and gets through once the player is away (§8.1, #10201). What the
+  original's Harland does is still observer check
   6806-harland-behind-the-storage-room-door.
 - **Boone**: 0x000E6A7C is a VDoor01 that opens in place (level 50, no key, no XTEL, no
   script names it), so the issue's guess about the linked teleport door's lock does not
