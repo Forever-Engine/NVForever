@@ -253,7 +253,39 @@
     },
     {
       "op": "note",
-      "text": "Stand-in for the trip back to the Tops."
+      "text": "Stand-in for the trip back to the Tops by the doors a player takes: the Lucky 38's casino, the Strip from its door to the Tops', the Tops' casino. The way counts: the penthouse is an outdoor cell (Lucky38World), and the Strip's cells push it out of the 36 kept in memory, so it is read again on the return and its OnLoad runs (#10169, scripts.md §7.2.1)."
+    },
+    {
+      "op": "go_to_cell",
+      "cell": "Lucky38CasinoFloor01"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
+    },
+    {
+      "op": "move_player",
+      "to": "0x0013BB17"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
+    },
+    {
+      "op": "move_player",
+      "to": "0x0013BAD9"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
+    },
+    {
+      "op": "go_to_cell",
+      "cell": "TOPSCasino"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
     },
     {
       "op": "go_to_cell",
@@ -284,7 +316,39 @@
     },
     {
       "op": "note",
-      "text": "Stand-in for the trip to the penthouse: its code box's OnLoad moves Yes Man to his marker there and runs the arrival scene (VMQYesManSupport keeps track)."
+      "text": "Stand-in for the trip to the penthouse, back the same way: its code box's OnLoad moves Yes Man to his marker there and runs the arrival scene (VMQYesManSupport keeps track)."
+    },
+    {
+      "op": "go_to_cell",
+      "cell": "TOPSCasino"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
+    },
+    {
+      "op": "move_player",
+      "to": "0x0013BAD9"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
+    },
+    {
+      "op": "move_player",
+      "to": "0x0013BB17"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
+    },
+    {
+      "op": "go_to_cell",
+      "cell": "Lucky38CasinoFloor01"
+    },
+    {
+      "op": "advance_seconds",
+      "seconds": 1
     },
     {
       "op": "go_to_cell",
