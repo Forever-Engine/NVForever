@@ -44,6 +44,32 @@ pub enum McmOptionType {
 }
 
 impl McmOptionType {
+    /// Decode legacy MCM 1.5 `_type` values per `docs/spec-notes/mcm.md` §2.3:
+    /// `_type == 4` is OFF/ON (`Toggle`), `_type == 5` is checkbox (`Checkbox`), and
+    /// `_type == 6` is a `_textOff`/`_textOn` custom-label toggle (`Action`).
+    pub fn from_legacy_float(v: f64) -> Self {
+        if v < 0.0 {
+            return Self::Spacer;
+        }
+        if (v - 2.5).abs() < 0.05 {
+            return Self::ScaleFloat;
+        }
+        match v.round() as i32 {
+            0 => Self::Header,
+            1 => Self::ChoiceList,
+            2 => Self::ScaleInt,
+            3 => Self::Keybind,
+            4 => Self::Toggle,
+            5 => Self::Checkbox,
+            6 => Self::Action,
+            7 => Self::Text,
+            8 => Self::MultiScale,
+            9 => Self::Color,
+            _ => Self::Header,
+        }
+    }
+
+    /// Decode MCM Extender JSON `type` values (`4` Checkbox, `5` Toggle, `6` Action) [hypothesis].
     pub fn from_mcm_float(v: f64) -> Self {
         if v < 0.0 {
             return Self::Spacer;
@@ -86,7 +112,9 @@ pub struct McmOptionRow {
     pub text_off: String,
     pub suffix: String,
     pub rgb: Option<(u8, u8, u8)>,
-    /// Dedicated RGB channels `[r, g, b]` for `_type == 9` color options (`_value1..3` or `_RGB`).
+    /// Dedicated RGB channels `[r, g, b]` for `_type == 9` color options, read from
+    /// non-negative `_value1..3` (falling back to packed `_value` only when `_value1..3` hold
+    /// the unset `-1` sentinel, never to presentation `_RGB`) [design].
     pub color_values: Option<[u8; 3]>,
     /// Optional visible image filename from `Option{id}/image/filename` [design].
     pub image: Option<String>,
@@ -354,11 +382,11 @@ impl McmDriver {
         g.ui_tree.update_values();
     }
 
-    /// Activate (click / Enter) an option row according to its MCM `_type`:
-    /// - Toggle (`4` / `5`): flips `0 <-> 1` and sets `_NewValue = 1`.
-    /// - Action (`6`): sets `_Value = 1` and `_NewValue = 1`.
+    /// Activate (click / Enter) an option row according to its legacy MCM `_type`:
+    /// - Toggle (`4` OFF/ON), Checkbox (`5`), Custom-label toggle (`6`): flips `0 <-> 1` and sets `_NewValue = 1`.
     /// - Scale (`2` / `2.5`): sets `_ShowScale = 1` so the mod populates min/max/step and sets `2`.
     /// - MultiScale (`8`): sets `_ShowMultiScale = 1`.
+    /// - Color (`9`): seeds `_Value1..3` and sets `MCM_RGB/visible = 1` + `_ShowScale = 1`.
     /// - ChoiceList (`1`): clears `MCM_List/Item1..20` and sets `_ShowList = 1`.
     /// - Keybind (`3`): marks `MCM_PressControl/visible = 1` (caller supplies scancode via [`Self::commit_keybind`]).
     pub fn activate_option(g: &mut Game<'_>, option_id: u8) {
@@ -367,7 +395,7 @@ impl McmDriver {
         if get_num(g, &format!("{base}/_enable")).round() as i32 != 1 {
             return;
         }
-        let kind = McmOptionType::from_mcm_float(get_num(g, &format!("{base}/_type")));
+        let kind = McmOptionType::from_legacy_float(get_num(g, &format!("{base}/_type")));
         set_num(g, "StartMenu/MCM/_ActiveOption", f64::from(option_id));
         set_num(g, "StartMenu/MCM/MCM_Options/_optionID", f64::from(option_id));
         match kind {
@@ -546,7 +574,7 @@ impl McmDriver {
             let base = format!("StartMenu/MCM/MCM_Options/Option{i}");
             let raw_enable = get_num(g, &format!("{base}/_enable")).round() as i32;
             let title = get_str(g, &format!("{base}/_title"));
-            let kind = McmOptionType::from_mcm_float(get_num(g, &format!("{base}/_type")));
+            let kind = McmOptionType::from_legacy_float(get_num(g, &format!("{base}/_type")));
             // `_enable == 0` hides non-header rows regardless of title (§2.3); headers with a
             // non-empty title remain visible even when a mod leaves `_enable` at 0.
             if raw_enable == 0 && (kind != McmOptionType::Header || title.is_empty()) {

@@ -190,7 +190,7 @@ fn native_mcm_runs_legacy_mod_with_zero_mcm_files() {
     let snap = McmDriver::snapshot(&g);
     assert_eq!(snap.options.len(), 2);
     assert_eq!(snap.options[0].title, "Enable Feature");
-    assert_eq!(snap.options[0].kind, McmOptionType::Toggle);
+    assert_eq!(snap.options[0].kind, McmOptionType::Checkbox);
     assert_eq!(snap.options[1].title, "Field of View");
     assert_eq!(snap.options[1].kind, McmOptionType::ScaleInt);
     assert_eq!(snap.info_text, "Native MCM help line");
@@ -1073,12 +1073,21 @@ fn legacy_mcm_black_rgb_hidden_enable_zero_and_type6_toggle_roundtrip() {
     g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_type", fnv_ui::Value::Num(6.0));
     g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_title", fnv_ui::Value::Str("Custom Switch".into()));
     g.ui_tree.set("StartMenu/MCM/MCM_Options/Option3/_value", fnv_ui::Value::Num(1.0));
+    // Option 4: legacy _type == 4 is Toggle (OFF/ON), _type == 5 is Checkbox (§2.3).
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option4/_enable", fnv_ui::Value::Num(1.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option4/_type", fnv_ui::Value::Num(4.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option4/_title", fnv_ui::Value::Str("Legacy Toggle".into()));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option5/_enable", fnv_ui::Value::Num(1.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option5/_type", fnv_ui::Value::Num(5.0));
+    g.ui_tree.set("StartMenu/MCM/MCM_Options/Option5/_title", fnv_ui::Value::Str("Legacy Check".into()));
     g.ui_tree.update_values();
 
     let snap = McmDriver::snapshot(&g);
-    assert_eq!(snap.options.len(), 2, "_enable == 0 non-header option must be excluded");
+    assert_eq!(snap.options.len(), 4, "_enable == 0 non-header option must be excluded");
     assert_eq!(snap.options[0].id, 1);
     assert_eq!(snap.options[0].color_values, Some([0, 0, 0]), "black [0,0,0] must not become amber");
+    assert_eq!(snap.options[2].kind, McmOptionType::Toggle, "legacy _type == 4 must be Toggle");
+    assert_eq!(snap.options[3].kind, McmOptionType::Checkbox, "legacy _type == 5 must be Checkbox");
 
     // Activating Option 1 opens color modal initialized to [0, 0, 0] with initializing = true.
     McmDriver::activate_option(&mut g, 1);
@@ -1246,6 +1255,28 @@ fn json_partial_defaults_cardinalities_normalization_numvar_types_and_packed_glo
                         "title": "Packed RGB Global Guard",
                         "type": 9,
                         "vars": [ { "form": "00000014", "auxVar": "*_ER_Pack", "key": 0, "global": "TestPackedGlob" } ]
+                    },
+                    "9": {
+                        "title": "Packed RGB Global Only",
+                        "type": 9,
+                        "vars": [ { "global": "TestPackedGlob", "default": 255182066 } ]
+                    },
+                    "10": {
+                        "title": "Partial MultiScale",
+                        "type": 8,
+                        "scales": [
+                            { "valueMin": 0, "valueMax": 10, "valueIncrement": 1, "valueDecimal": 0 },
+                            { "valueMin": 0, "valueMax": 10, "valueIncrement": 5, "valueDecimal": 0 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_ER_MS", "key": 0, "configINI": "MS:Ch0", "default": 2 },
+                            { "form": "00000014", "auxVar": "*_ER_MS", "key": 1, "configINI": "MS:Ch1" }
+                        ]
+                    },
+                    "11": {
+                        "title": "Malformed Vars Array",
+                        "type": 9,
+                        "vars": [ 123, { "form": "00000014", "auxVar": "*_ER_Bad", "key": 0 } ]
                     }
                 }
             }
@@ -1253,35 +1284,56 @@ fn json_partial_defaults_cardinalities_normalization_numvar_types_and_packed_glo
     }"#;
     let parsed = parse_mcm_json(json, &BTreeMap::new()).expect("valid mod");
     let opts = &parsed.submenus[0].options;
-    // Options 3, 4, 5 must have been rejected by parser validation.
+    // Options 3, 4, 5, and 11 (malformed vars) must have been rejected by parser validation.
     let ids: Vec<u32> = opts.iter().map(|o| o.id).collect();
-    assert_eq!(ids, vec![1, 2, 6, 7, 8]);
+    assert_eq!(ids, vec![1, 2, 6, 7, 8, 9, 10]);
 
+    let tmp = std::env::temp_dir().join(format!("nvf-mcm-partial-ms-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let save_file = Some("PartialMs.ini");
     let mut cache = IniCache::default();
     // 1. Partial color default: set [10, 140, 80], then reset -> [200, 140, 80] (G/B preserved!).
-    fnv_game::mcm_json::write_option_values_cached(&mut g, None, &opts[0], [10.0, 140.0, 80.0], None, &mut cache);
+    fnv_game::mcm_json::write_option_values_cached(&mut g, save_file, &opts[0], [10.0, 140.0, 80.0], Some(&tmp), &mut cache);
     assert_eq!(opts[0].explicit_channel_defaults(), Some([Some(200.0), None, None]));
-    let reset = fnv_game::mcm_json::reset_submenu_defaults_with_fallback(&mut g, None, &parsed.submenus[0], None, None, &mut cache);
-    assert_eq!(reset, 2);
+    // 10. Seed Partial MultiScale channel 1 directly to an unnormalized value 7.0 (step=5) with NO INI file.
+    g.ext.jip.aux.entry(0x14).or_default().insert("*_er_ms".into(), vec![fnv_script::vm::XVal::Num(9.0), fnv_script::vm::XVal::Num(7.0)]);
+
+    // Reset: opts[0] (Partial Color), opts[1] (OutOfBounds Slider), opts[6] (Partial MultiScale) reset;
+    // opts[5] (Packed RGB Global Only with lossy default 255182066) fails cleanly and is NOT counted!
+    let reset = fnv_game::mcm_json::reset_submenu_defaults_with_fallback(&mut g, save_file, &parsed.submenus[0], Some(&tmp), None, &mut cache);
+    assert_eq!(reset, 3);
     assert_eq!(
-        fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, None, &opts[0], None, None, &mut cache),
+        fnv_game::mcm_json::read_option_values_cached_with_fallback(&g, save_file, &opts[0], Some(&tmp), None, &mut cache),
         [200.0, 140.0, 80.0]
     );
+    // Partial MultiScale channel 0 reset to 2.0, while untouched channel 1 stayed 7.0 (NOT snapped to 5.0
+    // and NOT persisted to PartialMs.ini!).
+    assert_eq!(
+        g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_er_ms")),
+        Some(&vec![fnv_script::vm::XVal::Num(2.0), fnv_script::vm::XVal::Num(7.0)])
+    );
+    let ini_text = std::fs::read_to_string(tmp.join("PartialMs.ini")).unwrap_or_default();
+    assert!(ini_text.contains("Ch0=2"), "declared channel 0 must persist; got {ini_text:?}");
+    assert!(!ini_text.contains("Ch1"), "undeclared channel 1 must NOT be written as an override; got {ini_text:?}");
 
     // 2. Out-of-bounds default 500 on [0..=100] slider normalized to 100.0.
-    assert_eq!(read_option_value_cached(&g, None, &opts[1], None, &mut cache), 100.0);
+    assert_eq!(read_option_value_cached(&g, save_file, &opts[1], Some(&tmp), &mut cache), 100.0);
 
     // 6 & 7. numVar refuses VarType::Other and live ScriptValue::Ref without overwriting them.
-    write_option_value_cached(&mut g, None, &opts[2], 99.0, None, &mut cache);
+    write_option_value_cached(&mut g, save_file, &opts[2], 99.0, Some(&tmp), &mut cache);
     assert_eq!(g.var(qkey, 3), ScriptValue::Num(777.0), "string_var/Other must not be overwritten");
-    write_option_value_cached(&mut g, None, &opts[3], 99.0, None, &mut cache);
+    write_option_value_cached(&mut g, save_file, &opts[3], 99.0, Some(&tmp), &mut cache);
     assert_eq!(g.var(qkey, 2), ScriptValue::Ref(0x0000_0014), "live Ref variable must not be overwritten");
 
     // 8. Packed RGB 255_182_066 cannot round-trip in f32 GLOB -> global stays 42.0 while AuxVar gets exact 255_182_066.
-    fnv_game::mcm_json::write_option_values_cached(&mut g, None, &opts[4], [255.0, 182.0, 66.0], None, &mut cache);
+    assert!(fnv_game::mcm_json::write_option_values_cached(&mut g, save_file, &opts[4], [255.0, 182.0, 66.0], Some(&tmp), &mut cache));
     assert_eq!(g.world.global(FormId(0x0100_0900)).unwrap(), 42.0, "lossy packed RGB must not corrupt f32 global");
     assert_eq!(
         g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_er_pack")).and_then(|v| v.first()),
         Some(&fnv_script::vm::XVal::Num(255_182_066.0))
     );
+    // 9. Packed RGB backed ONLY by f32 GLOB rejects write and returns false.
+    assert!(!fnv_game::mcm_json::write_option_values_cached(&mut g, save_file, &opts[5], [255.0, 182.0, 66.0], Some(&tmp), &mut cache));
+    let _ = std::fs::remove_dir_all(&tmp);
 }

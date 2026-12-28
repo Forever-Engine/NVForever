@@ -262,6 +262,16 @@ pub fn exists(path: &str) -> bool {
     r.lookup.as_ref().is_some_and(|f| f(path) > 0) || r.disk_roots_for(path).into_iter().any(|root| on_disk(root, path).is_some_and(|p| p.is_file()) || find_file(root, path).is_some())
 }
 
+/// Whether a Data path exists in the host's archive/VFS index only (excluding loose disk roots) [design].
+pub fn exists_in_archives(path: &str) -> bool {
+    roots().lookup.as_ref().is_some_and(|f| f(path) > 0)
+}
+
+/// Registered physical disk read roots for `path` [design].
+pub fn disk_roots(path: &str) -> Vec<PathBuf> {
+    roots().disk_roots_for(path).into_iter().cloned().collect()
+}
+
 /// Whether the host answers for the archives (the engine, once the game's Data is open):
 /// without, [`exists`] can say no for a file that is in an archive.
 pub fn knows_archives() -> bool {

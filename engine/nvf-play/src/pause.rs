@@ -5091,7 +5091,7 @@ type TypingOver<'w> = (Option<Res<'w, FormOver>>, Option<Res<'w, crate::live_too
 /// search is open, and the keyboard held for it then ([`crate::bindings::KeyboardCapture`])
 /// [design: #1953].
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn collect_search_keys(
+fn collect_search_keys(
     (mut typed, switching): (MessageReader<KeyboardInput>, Option<Res<crate::pad::SwitchingInput>>),
     keys: crate::pad::ActionButtons<KeyCode>,
     paused: Option<Res<Paused>>,
