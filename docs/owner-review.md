@@ -428,6 +428,14 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
+- **An NPC's greeting through a wall (#10301): keep your rule of 2026-10-23?** Your rule: an
+  NPC does not start a conversation through a wall or a closed door (Davison, Harland). In
+  the original Chris Haversam does: he opened it 371 units away behind a wall, a second after
+  the player came in, within his package's target distance [observed:
+  p146_chris_after_both_intercoms_10301]. Ours keeps the rule, so he walks up until nothing
+  is between and greets then. Rule for the original's way and every NPC with such a package
+  greets from behind walls again, those two among them.
+  ([packages §3](spec-notes/packages.md))
 - **A package's end idle can hold an NPC back from its next walk (#9506): two exceptions to
   your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as it has
   somewhere to go. (1) The end idle of a Must Complete package plays to its end first, as in
