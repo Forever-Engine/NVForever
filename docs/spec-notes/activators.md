@@ -285,6 +285,8 @@ script), and whether that base's model has a sequence named like the group.
   unknown codes and non-actors queue nothing. Flag 0 waits for the current cycle,
   1 starts at once, 2 skips the intro. Repeat the marked interval (whole clip
   without markers), then finish the tail once and release the actor slot (§7).
+  Walking interrupts even the last pass of a finite group. Skipping the intro
+  changes the initial clip position only. The fade still starts at age zero.
   Like other actor slots, progress is transient. The saved last group is for
   object redraw only. Idle retains PlayGroup's return-to-normal behavior.
   The co-op animation message has no count, so finite playback stays local.
