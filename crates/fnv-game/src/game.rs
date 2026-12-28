@@ -7745,7 +7745,11 @@ impl<'a> Game<'a> {
     /// Priority System]. A handler may take fewer parameters than the event sends
     /// [documented: DispatchEventAlt]. Returns how many ran. Free when nothing is
     /// registered, so a firing point costs nothing in an unmodded game.
-    pub fn dispatch_event(&mut self, event: &str, mut args: Vec<fnv_script::vm::XVal>, on: Option<FormId>) -> usize {
+    pub fn dispatch_event(&mut self, event: &str, args: Vec<fnv_script::vm::XVal>, on: Option<FormId>) -> usize {
+        self.dispatch_event_with_min_arity(event, args, on, 0)
+    }
+
+    fn dispatch_event_with_min_arity(&mut self, event: &str, mut args: Vec<fnv_script::vm::XVal>, on: Option<FormId>, min_arity: usize) -> usize {
         if !self.event_taps.is_empty() {
             self.tap_event(event, &args);
         }
@@ -7758,7 +7762,10 @@ impl<'a> Game<'a> {
                 *save_name = canonical_save_event_name(save_name);
             }
         }
-        let mut hs: Vec<Handler> = self.handlers.iter().filter(|h| h.event == lname && self.handler_matches(h, &args, on)).cloned().collect();
+        let mut hs: Vec<Handler> = self.handlers.iter().filter(|h| {
+            h.event == lname && self.handler_matches(h, &args, on)
+                && (min_arity == 0 || h.alt || self.function_arity(&h.func).is_none_or(|n| n >= min_arity))
+        }).cloned().collect();
         if hs.is_empty() {
             return 0;
         }
@@ -8065,6 +8072,10 @@ impl<'a> Game<'a> {
             // Canonical event name `onactorequip` with null calling reference (`GetSelfAlt == 0`)
             // [observed: `w6d1_08_on_actor_equip_unequip_aliases`].
             self.dispatch_event("onactorequip", vec![XVal::Ref(on.0), second], None);
+        } else if ev == event::SAY_TO_DONE {
+            // Spoken and unsaid requests both supply the topic. Standard one-argument
+            // handlers register but do not run (docs/spec-notes/ext-events.md §2.1).
+            self.dispatch_event_with_min_arity(&name, vec![XVal::Ref(on.0), second], None, 2);
         } else {
             self.dispatch_event(&name, vec![XVal::Ref(on.0), second], Some(on));
         }

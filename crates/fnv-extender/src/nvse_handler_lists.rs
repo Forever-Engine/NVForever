@@ -32,7 +32,7 @@ const KNOWN: &[&str] = &[
     "oncombatend", "ondeath", "ondrop", "onhit", "onhitwith", "onload", "onmagiceffecthit", "onmurder",
     "onpackagestart", "onpackagechange", "onpackagedone", "onreset", "onsell", "onstartcombat", "ontrigger",
     "ontriggerenter", "ontriggerleave", "onapplyimod", "onremoveimod", "onlockbroken", "onlockpicksuccess",
-    "onlockpickbroken", "onterminalhacked", "onterminalhackfailed", "onrepair", "ondisable", "onenable",
+    "onlockpickbroken", "onterminalhacked", "onterminalhackfailed", "onrepair", "ondisable", "onenable", "saytodone",
     "loadgame", "postloadgame", "savegame", "newgame", "exitgame", "exittomainmenu", "qqq", "runtimescripterror",
     "deletegame", "renamegame", "renamenewgame", "deletegamename", "renamegamename", "renamenewgamename",
     "showoff:onadd", "showoff:onexplosionhit", "showoff:onpreactivate", "showoff:onprescriptedactivate",
