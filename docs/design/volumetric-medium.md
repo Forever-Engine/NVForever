@@ -1569,7 +1569,7 @@ without it, measured), `-solid-cores-tank` and `-solid-cores-blend`.
 
 [design] An addition of NVForever's own, an engineering choice for the enhanced look: not a fact
 about the original, never a parity item, and never to be used to explain a difference from its
-frames. **Only the rules are built** (`engine/nvforever/src/wind_dust.rs`, pure functions and a
+frames. **Only the rules are built** (`engine/nvf-terrain/src/wind_dust.rs`, pure functions and a
 small state with unit tests): nothing is drawn, no system runs them, there is no row, aid or log
 line. The grid, the light on it and the row are later changes. Every number below is a start value
 [design] until stills with the drawing judge it.

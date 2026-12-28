@@ -55,7 +55,7 @@ values so the Bevy engine (`engine/`) is free to use its own `glam` version.
 One collider per exterior cell from the LAND heights (`fnv_world::land`, world.md §3):
 the 33 × 33 vertices 128 units apart from the cell's south-west corner. Each grid square
 is split into two triangles along its **south-west → north-east diagonal**, the same split
-the renderer uses (`engine/nvforever/src/terrain.rs`) [hypothesis: the original's split
+the renderer uses (`engine/nvf-terrain/src/terrain.rs`) [hypothesis: the original's split
 is unknown; to be checked by standing a probe on a steep square in-game, §6].
 `fnv_phys::terrain::height_at` states that surface analytically.
 

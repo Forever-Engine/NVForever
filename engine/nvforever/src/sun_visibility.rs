@@ -1808,7 +1808,7 @@ pub(crate) mod tests {
         let standard = unix_lines(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/pbr_material.rs")).expect("pbr_material.rs"));
         let standard = textures(&standard, "pub struct StandardMaterial {", "\n}\n") + standard.matches("cfg_attr(feature = \"pbr_specular_textures\", texture(").count() as u32;
         let nif = standard + textures(&unix_lines(include_str!("../../nvf-assets/src/nif_material.rs")), "pub struct NifSurface {", "\n}\n");
-        let folded = standard + textures(&unix_lines(include_str!("terrain.rs")), "pub struct TerrainLayers {", "\n}\n");
+        let folded = standard + textures(&unix_lines(include_str!("../../nvf-terrain/src/terrain.rs")), "pub struct TerrainLayers {", "\n}\n");
         let sky = standard + textures(&unix_lines(include_str!("sky.rs")), "pub struct SkyDisplay {", "\n}\n");
         assert_eq!((standard, nif, folded, sky), (8, 12, 28, 11));
         // Not bindless: the folded terrain is not drawn; with a reflection cube (no binding arrays)
@@ -2401,7 +2401,7 @@ pub(crate) mod tests {
     #[test]
     fn water_and_arms_edits_resolve() {
         let read = |p: &str| unix_lines(&std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")));
-        let water = read(concat!(env!("CARGO_MANIFEST_DIR"), "/src/water.wesl"));
+        let water = read(concat!(env!("CARGO_MANIFEST_DIR"), "/../nvf-terrain/src/water.wesl"));
         let arms = read(concat!(env!("CARGO_MANIFEST_DIR"), "/../nvf-assets/src/nif_material.wesl"));
         let patched = crate::lights::hook_text::display();
         let wesl = include_str!("sun_visibility.wesl");

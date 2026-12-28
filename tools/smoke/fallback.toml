@@ -281,6 +281,10 @@ dir = "engine/nvf-shader-tests"
 none = "Shader unit tests only (its tests/ folder); cargo test runs them."
 
 [[crate]]
+dir = "engine/nvf-terrain"
+baseline = ["terrain-height-blend", "water-effects-colorado", "grass-instanced"]
+
+[[crate]]
 dir = "engine/nvf-tool-kit"
 baseline = ["tool-panel", "preset-editor"]
 

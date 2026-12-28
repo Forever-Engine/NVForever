@@ -5,7 +5,7 @@ areas = ["renderer", "graphics"]
 paths = [
   "engine/nvf-shader-types/src/lib.rs",
   "engine/nvforever/src/ssao*", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/vendor/bevy_pbr/src/render/mesh*.rs",
-  "engine/nvforever/src/water.rs", "engine/nvforever/src/grass.rs", "engine/nvforever/src/tree.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-shader-tests/**",
+  "engine/nvf-terrain/src/water.rs", "engine/nvforever/src/terrain_bridge/water.rs", "engine/nvf-terrain/src/grass.rs", "engine/nvforever/src/terrain_bridge/grass.rs", "engine/nvf-terrain/src/tree.rs", "engine/nvforever/src/terrain_bridge/tree.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-shader-tests/**",
 ]
 args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--graphics-only", "ambient-occlusion"]
 run_seconds = 14

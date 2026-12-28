@@ -11,8 +11,11 @@ use bevy::prelude::*;
 use bevy::tasks::{futures::check_ready, Task};
 use fnv_esm::{LoadOrder, Plugin as EsmPlugin, Schema as EsmSchema};
 use fnv_world::imposter::ImposterRegions;
-use fnv_world::placed::{base_object, placement, BaseObject, Placement};
-use fnv_world::transform::ref_rotation;
+use fnv_world::placed::{base_object, BaseObject, Placement};
+#[cfg(test)]
+use fnv_world::placed::placement;
+#[cfg(test)]
+use std::f32::consts::FRAC_PI_2;
 use fnv_world::alt_textures::AltTexture;
 use fnv_world::{cell_of, WorldIndex, CELL_SIZE};
 use nvf_assets::actor::{ActorCtx, ActorParts};
@@ -23,7 +26,7 @@ use nvf_play::pause::left_out_notice::{LeftOut, Why};
 use nvf_play::{RefVisual, RenderCell};
 use nvf_play::seamless::{PlaceSwap, StageEvent, StagedRender};
 use std::collections::{HashMap, HashSet};
-use std::f32::consts::FRAC_PI_2;
+pub use nvf_terrain::seams::{WorldData, WorldRoot, enabled, game_to_bevy, bevy_to_game, ref_affine, drawn_with_cell};
 use std::path::{Path, PathBuf};
 
 /// Base object types drawn as static models. NPCs and creatures are assembled from parts
@@ -33,24 +36,6 @@ const DRAWN: [&[u8; 4]; 25] = [
     b"STAT", b"SCOL", b"MSTT", b"TREE", b"FURN", b"DOOR", b"CONT", b"ACTI", b"TACT", b"TERM", b"LIGH", b"MISC",
     b"WEAP", b"AMMO", b"ARMO", b"ALCH", b"BOOK", b"NOTE", b"KEYM", b"PWAT", b"IMOD", b"CHIP", b"CCRD", b"CMNY", b"PROJ",
 ];
-
-#[derive(Resource)]
-pub struct WorldData {
-    /// Leaked (they live for the whole run) so `nvf-play` can share them.
-    pub lo: &'static LoadOrder<'static>,
-    pub schema: &'static EsmSchema,
-    pub index: &'static WorldIndex,
-    pub world: u32,
-    /// The worldspace's persistent references by the grid square they stand in.
-    pub persistent_by_grid: HashMap<(i32, i32), Vec<u32>>,
-    /// Regions with imposter lists (imposters.rs).
-    pub imposters: &'static ImposterRegions,
-    /// Regions with weather lists (sky.rs `weather_region`).
-    pub weather_regions: &'static [fnv_world::sky::RegionWeather],
-    /// Plugins left out of the load order, one line each ([`open_plugins`]); logged once
-    /// the log is up.
-    pub dropped_plugins: Vec<String>,
-}
 
 /// The plugins of a load order, opened, and a line for each one left out.
 pub struct OpenedPlugins {
@@ -118,109 +103,49 @@ fn build_bos_table(lo: &LoadOrder, bos_sources: &[(String, String)], random_seed
     .with_random_seed(random_seed)
 }
 
-impl WorldData {
-    pub fn open(
-        schema_dir: &Path,
-        opened: OpenedPlugins,
-        world: &str,
-        bos_sources: Vec<(String, String)>,
-        merge_region_lists: bool,
-        bos_seed: Option<u64>,
-    ) -> Result<WorldData, String> {
-        let schema: &'static EsmSchema =
-            Box::leak(Box::new(EsmSchema::load_dir(schema_dir).map_err(|e| format!("{}: {e}", schema_dir.display()))?));
-        let OpenedPlugins { plugins, dropped: dropped_plugins, left_out: _ } = opened;
-        let plugins: &'static [EsmPlugin] = Box::leak(plugins.into_boxed_slice());
-        let lo: &'static LoadOrder<'static> = Box::leak(Box::new(LoadOrder::new(plugins).map_err(|e| e.to_string())?));
-        let mut built = WorldIndex::build(lo, schema);
-        if merge_region_lists {
-            built.set_merge_region_lists(true);
-            info!("hNVSE: bMergeRegionLists=1 enabled (merging exterior CELL XCLR region lists across overrides)");
-        }
-        if !bos_sources.is_empty() {
-            let bos = build_bos_table(lo, &bos_sources, bos_seed.unwrap_or_else(bos_session_seed));
-            let rep = bos.report();
-            if rep.files_loaded > 0 {
-                info!(
-                    "base object swapper: {} file(s), {} form rule(s), {} reference rule(s), {} skipped",
-                    rep.files_loaded,
-                    rep.form_rules,
-                    rep.reference_rules,
-                    rep.total_skipped(),
-                );
-                for note in &rep.notes {
-                    info!("base object swapper: {note}");
-                }
-            }
-            built.apply_bos(bos);
-        }
-        let index: &'static WorldIndex = Box::leak(Box::new(built));
-        let w = index.world_by_name(world).ok_or_else(|| format!("no worldspace {world}"))?;
-        let imposters: &'static ImposterRegions = Box::leak(Box::new(ImposterRegions::build(lo, schema)));
-        let weather_regions: &'static [fnv_world::sky::RegionWeather] = Box::leak(fnv_world::sky::region_weathers(lo, schema).into_boxed_slice());
-        let mut data = WorldData { lo, schema, index, world: w.form_id, persistent_by_grid: HashMap::new(), imposters, weather_regions, dropped_plugins };
-        data.set_world(w.form_id);
-        Ok(data)
+pub fn open_world(
+    schema_dir: &Path,
+    opened: OpenedPlugins,
+    world: &str,
+    bos_sources: Vec<(String, String)>,
+    merge_region_lists: bool,
+    bos_seed: Option<u64>,
+) -> Result<WorldData, String> {
+    let schema: &'static EsmSchema =
+        Box::leak(Box::new(EsmSchema::load_dir(schema_dir).map_err(|e| format!("{}: {e}", schema_dir.display()))?));
+    let OpenedPlugins { plugins, dropped: dropped_plugins, left_out: _ } = opened;
+    let plugins: &'static [EsmPlugin] = Box::leak(plugins.into_boxed_slice());
+    let lo: &'static LoadOrder<'static> = Box::leak(Box::new(LoadOrder::new(plugins).map_err(|e| e.to_string())?));
+    let mut built = WorldIndex::build(lo, schema);
+    if merge_region_lists {
+        built.set_merge_region_lists(true);
+        info!("hNVSE: bMergeRegionLists=1 enabled (merging exterior CELL XCLR region lists across overrides)");
     }
-
-    /// Draw worldspace `world` (FormID): index its persistent references by grid square.
-    pub fn set_world(&mut self, world: u32) {
-        self.world = world;
-        self.persistent_by_grid.clear();
-        let pc = self.index.worldspaces.get(&world).and_then(|w| w.persistent_cell).and_then(|c| self.index.cells.get(&c));
-        for &r in pc.map_or(&[][..], |c| &c.refs) {
-            if let Some(p) = self.index.placement(self.lo, self.schema, r) {
-                self.persistent_by_grid.entry(cell_of(p.position[0], p.position[1])).or_default().push(r);
+    if !bos_sources.is_empty() {
+        let bos = build_bos_table(lo, &bos_sources, bos_seed.unwrap_or_else(bos_session_seed));
+        let rep = bos.report();
+        if rep.files_loaded > 0 {
+            info!(
+                "base object swapper: {} file(s), {} form rule(s), {} reference rule(s), {} skipped",
+                rep.files_loaded,
+                rep.form_rules,
+                rep.reference_rules,
+                rep.total_skipped(),
+            );
+            for note in &rep.notes {
+                info!("base object swapper: {note}");
             }
         }
+        built.apply_bos(bos);
     }
-
-    pub fn grid_cell(&self, g: (i32, i32)) -> Option<&fnv_world::Cell> {
-        let w = self.index.worldspaces.get(&self.world)?;
-        self.index.cells.get(w.grid.get(&g)?)
-    }
-
-    /// The LAND of grid square `g` and of the eight around it
-    /// (`fnv_world::land_surface::LandIds`): a cell's texture layers are stitched to its
-    /// side neighbours' ([`crate::terrain::NEIGHBOURS`]) and its smoothed surface reads
-    /// their heights along its edges (#2149).
-    pub fn land_ids(&self, g: (i32, i32)) -> fnv_world::land_surface::LandIds {
-        fnv_world::land_surface::land_ids(g, |n| self.grid_cell(n).and_then(|c| c.land))
-    }
-
-    /// The landscape surface of grid square `g` as this run draws and collides it (smoothed
-    /// or as stored, `nvf_play::smooth_terrain::spec`); `None` without landscape.
-    pub fn land_surface(&self, g: (i32, i32)) -> Option<fnv_world::land_surface::Surface> {
-        fnv_world::land_surface::load_surface(self.lo, self.schema, &self.land_ids(g), nvf_play::smooth_terrain::spec())
-    }
-
-    /// Whether a reference is enabled at the start of a game: not deleted, and its enable
-    /// parent in the required state, or with no parent not initially disabled [documented:
-    /// XESP; the parent chain is followed, cycles count as disabled]. Under a parent its
-    /// own flag does not count, as `fnv_sim::World::is_enabled` has it (simulation.md §1).
-    pub fn enabled(&self, p: &Placement, depth: usize) -> bool {
-        enabled(self.lo, self.schema, p, depth)
-    }
+    let index: &'static WorldIndex = Box::leak(Box::new(built));
+    let w = index.world_by_name(world).ok_or_else(|| format!("no worldspace {world}"))?;
+    let imposters: &'static ImposterRegions = Box::leak(Box::new(ImposterRegions::build(lo, schema)));
+    let weather_regions: &'static [fnv_world::sky::RegionWeather] = Box::leak(fnv_world::sky::region_weathers(lo, schema).into_boxed_slice());
+    let mut data = WorldData { lo, schema, index, world: w.form_id, persistent_by_grid: HashMap::new(), imposters, weather_regions, dropped_plugins };
+    data.set_world(w.form_id);
+    Ok(data)
 }
-
-/// [`WorldData::enabled`] from the load order (for worker threads).
-pub fn enabled(lo: &LoadOrder, schema: &EsmSchema, p: &Placement, depth: usize) -> bool {
-    if p.deleted() {
-        return false;
-    }
-    match p.enable_parent {
-        None => !p.initially_disabled(),
-        Some(_) if depth > 16 => false,
-        Some((parent, opposite)) => match placement(lo, schema, parent) {
-            Some(pp) => enabled(lo, schema, &pp, depth + 1) != opposite,
-            None => !opposite && !p.initially_disabled(),
-        },
-    }
-}
-
-/// Marks the root that maps game space (Z up) to Bevy space (Y up).
-#[derive(Component)]
-pub struct WorldRoot;
 
 /// [design, #5771] The second world root, seamless doors': the staged place (the far side
 /// of the door near the player, drawn ahead) hangs under it as the current place hangs
@@ -472,16 +397,6 @@ pub struct StreamStats {
     /// Frames [`stream`] found the main view's camera and the world root and went on
     /// ([`note_other_cameras`] reads it).
     pub frames: u64,
-}
-
-/// Game space → Bevy space.
-pub fn game_to_bevy() -> Transform {
-    Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-}
-
-/// Bevy-space position → game-space position.
-pub fn bevy_to_game(p: Vec3) -> Vec3 {
-    Vec3::new(p.x, -p.z, p.y)
 }
 
 /// `World`, with a parent above it (issue #1387). Bevy assigns the `GlobalTransform` of a root
@@ -3020,11 +2935,6 @@ pub fn staged_render(staged: Res<StagedStreamer>, place: Res<nvf_play::seamless:
     }
 }
 
-pub fn ref_affine(p: &Placement) -> Affine3A {
-    let m = Mat3::from_cols_array(&ref_rotation(p.rotation)).transpose(); // row-major
-    Affine3A::from_mat3_translation(m * p.scale, Vec3::from_array(p.position))
-}
-
 /// Resources shared by a cell's actor spawns, including readiness refreshes.
 type ActorDraw<'a, 'w> = (&'a crate::actors::ActorWorld, &'a mut ActorParts, Option<&'a fnv_sim::World<'w>>, &'a mut crate::readahead::ReadAhead);
 
@@ -4085,14 +3995,6 @@ pub fn script_markers(script: Option<Res<nvf_play::script::ScriptState>>) {
             info!("render: {} base form(s) made markers or drawn by a script (SetInternalMarker)", m.len());
         }
     }
-}
-
-/// Whether a placed reference is drawn with its cell: not an imposter (drawn by the regions
-/// the camera is in, imposters.rs) and not a primitive (a trigger volume, room bounds, a
-/// portal: seen only in the editor, even where its activator was copied from one with a
-/// model, level-design.md §4.1). Every drawing path asks this.
-pub fn drawn_with_cell(p: &Placement) -> bool {
-    !p.imposter && p.draws_base_model()
 }
 
 /// Editor-only marker meshes [hypothesis: the game hides them; models named marker*].

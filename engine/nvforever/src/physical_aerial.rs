@@ -512,7 +512,7 @@ mod tests {
         assert!(early.weather_range.w < 0.5, "the shaders' test `weather_range.w < 0.5` holds");
         assert_eq!((early.weather_range.truncate(), early.params), (u.weather_range.truncate(), u.params));
         // The shaders that read the table all test that flag.
-        for (name, src) in [("physical_aerial.wesl", include_str!("physical_aerial.wesl")), ("medium_trace.wesl", include_str!("medium_trace.wesl")), ("distant_lights.wesl", include_str!("distant_lights.wesl"))] {
+        for (name, src) in [("physical_aerial.wesl", include_str!("physical_aerial.wesl")), ("medium_trace.wesl", include_str!("medium_trace.wesl")), ("distant_lights.wesl", include_str!("../../nvf-terrain/src/distant_lights.wesl"))] {
             assert!(src.contains("nvf_aerial.weather_range.w"), "{name} tests the validity flag");
         }
     }

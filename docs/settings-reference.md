@@ -3340,7 +3340,7 @@ brightness, beam and shadows), on their body, and see it change as they change t
   they come; nothing is built or kept while it is off. Not in the original.
 - Command-line switches: `--terrain-wireframe`
 - More: docs/spec-notes/world.md §3 "Smoothing"
-- Registered in `engine/nvforever/src/settings.rs` (drawn by `engine/nvforever/src/terrain_wireframe.rs`)
+- Registered in `engine/nvforever/src/settings.rs` (drawn by `engine/nvf-terrain/src/terrain_wireframe.rs`)
 
 ### `phys-step-off-chain`: Physics step off the frame (experimental)
 

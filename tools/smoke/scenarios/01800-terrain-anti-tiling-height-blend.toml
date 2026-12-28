@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-anti-tiling-height-blend"
-source = "[design, #2551] engine/nvforever/src/terrain.wesl: started with both terrain switches (--graphics-only terrain-height-blend,terrain-anti-tiling), one folded pipeline carries TERRAIN_ANTI_TILING and TERRAIN_HEIGHT_BLEND together (the heights taken from the anti-tiled reads) and compiles, without a rendering or pipeline error"
+source = "[design, #2551] engine/nvf-terrain/src/terrain.wesl: started with both terrain switches (--graphics-only terrain-height-blend,terrain-anti-tiling), one folded pipeline carries TERRAIN_ANTI_TILING and TERRAIN_HEIGHT_BLEND together (the heights taken from the anti-tiled reads) and compiles, without a rendering or pipeline error"
 areas = ["renderer", "graphics", "terrain"]
 paths = [
-  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
+  "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs", "engine/nvf-terrain/src/terrain.wesl", "engine/nvf-terrain/src/terrain_weights.wesl",
   "engine/nvf-assets/src/terrain_sampling.wesl", "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvforever/src/pipeline_gate.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }

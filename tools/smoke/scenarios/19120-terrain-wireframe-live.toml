@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-wireframe-live"
-source = "[design, #2149] pass 2: the Debug row Terrain wireframe (engine/nvforever/src/terrain_wireframe.rs) draws the loaded landscape's triangle edges while on and keeps nothing once off"
+source = "[design, #2149] pass 2: the Debug row Terrain wireframe (engine/nvf-terrain/src/terrain_wireframe.rs) draws the loaded landscape's triangle edges while on and keeps nothing once off"
 note = "off at the start; switched on and off again on the settings page in the pause menu"
 areas = ["rendering", "terrain", "settings"]
-paths = ["engine/nvforever/src/terrain_wireframe.rs"]
+paths = ["engine/nvf-terrain/src/terrain_wireframe.rs"]
 env = { NVF_PLAY_TEST_PAUSE = "8:15", NVF_PLAY_TEST_SETTINGS = "9:terrain-wireframe,12:terrain-wireframe" }
 args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages"]
 run_seconds = 18

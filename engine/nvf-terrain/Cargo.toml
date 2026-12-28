@@ -1,0 +1,37 @@
+[package]
+name = "nvf-terrain"
+description = "NVForever: terrain, distant LOD/lights/objects, water, grass, trees, wind dust, and mesh-terrain-blend subsystems"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Nothing here may depend on nvforever (tests/no_host.rs enforces that against engine/Cargo.lock).
+[dependencies]
+bevy.workspace = true
+nvf-shader-types.workspace = true
+nvf-assets.workspace = true
+nvf-play.workspace = true
+fnv-nif.workspace = true
+fnv-esm.workspace = true
+fnv-world.workspace = true
+fnv-dds.workspace = true
+fnv-vfs.workspace = true
+fnv-phys.workspace = true
+fnv-install.workspace = true
+texpresso.workspace = true
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+nvf-assets = { workspace = true, features = ["test-support"] }
+nvf-play = { workspace = true, features = ["test-support", "test-fixtures", "dev-aids"] }
+tempfile = "3"
+wgpu = { version = "30", default-features = false, features = ["noop"] }
+bevy_winit = { version = "=0.20.1", features = ["cursor-test-support"] }
+
+[features]
+test-support = []
+dev-aids = ["nvf-play/dev-aids"]

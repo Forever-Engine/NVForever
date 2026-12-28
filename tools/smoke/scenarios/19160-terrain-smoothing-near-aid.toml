@@ -3,7 +3,7 @@ name = "terrain-smoothing-near-aid"
 source = "[design, #2676] 4 x 4 near's distance from the test aid NVF_PLAY_TEST_SMOOTH_NEAR (engine/nvf-play/src/smooth_terrain.rs), for tuning it from pictures"
 note = "near 4096 (far 4608): named in the start line; once the levels settle with the camera still, at least 16 quadrants are drawn 4 x 4 (wherever the camera stands), where the default distance gives at most 9"
 areas = ["rendering", "terrain"]
-paths = ["engine/nvf-play/src/smooth_terrain.rs", "engine/nvforever/src/terrain_lod.rs"]
+paths = ["engine/nvf-play/src/smooth_terrain.rs", "engine/nvf-terrain/src/terrain_lod.rs", "engine/nvforever/src/terrain_bridge/terrain_lod.rs"]
 env = { NVF_PLAY_TEST_SMOOTH_NEAR = "4096", NVF_PLAY_TEST_TERRAIN_LEVELS = "1" }
 args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--smooth-terrain", "4x4-near"]
 run_seconds = 20

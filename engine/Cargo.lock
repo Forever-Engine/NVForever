@@ -6057,6 +6057,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-terrain"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-dds",
+ "fnv-esm",
+ "fnv-install",
+ "fnv-nif",
+ "fnv-phys",
+ "fnv-vfs",
+ "fnv-world",
+ "nvf-assets",
+ "nvf-play",
+ "nvf-shader-types",
+ "tempfile",
+ "texpresso",
+ "wgpu",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "nvf-tool-kit"
 version = "0.10.1"
 dependencies = [
@@ -6135,6 +6157,7 @@ dependencies = [
  "nvf-shader-types",
  "nvf-signal",
  "nvf-signal-server",
+ "nvf-terrain",
  "nvf-tool-kit",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",

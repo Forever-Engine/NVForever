@@ -1,9 +1,9 @@
 [[scenario]]
 name = "script-enabled-water"
-source = "issue #9483: a placeable water (PWAT) a script enables is drawn with its water type, as one enabled from the start; it was its model's untextured shape (docs/spec-notes/world.md section 6 'Placed water', engine/nvforever/src/water.rs script_drawn_water)"
+source = "issue #9483: a placeable water (PWAT) a script enables is drawn with its water type, as one enabled from the start; it was its model's untextured shape (docs/spec-notes/world.md section 6 'Placed water', engine/nvf-terrain/src/water.rs script_drawn_water)"
 note = "The X-17 Meteorological Station (Old World Blues, NVDLC03SLWeatherStationINT), whose script enables NVDLC03WeatherStationWaterRef 0x0301581E; the aid enables it at 4 s. One frame from above its edge in target/smoke (script_enabled_water.png)"
 areas = ["renderer", "interiors"]
-paths = ["engine/nvf-play/src/script_draw.rs", "engine/nvforever/src/water.rs"]
+paths = ["engine/nvf-play/src/script_draw.rs", "engine/nvf-terrain/src/water.rs", "engine/nvforever/src/terrain_bridge/water.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "4:enable:0x0301581E", NVF_PLAY_TEST_SHOTS = "9:script_enabled_water.png" }
 args = ["--cell", "NVDLC03SLWeatherStationINT", "--play", "--no-voice", "--no-messages"]
 run_seconds = 12

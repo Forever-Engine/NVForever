@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-smoothing-4x4-near"
-source = "[design, #2676] the Smooth terrain row's 4 x 4 near (engine/nvforever/src/terrain_lod.rs): the 4 x 4 surface collided everywhere, each loaded quadrant drawn 4 x 4 within 2048 units of the camera and 2 x 2 beyond 2560, redrawn on the read pool and swapped in once the GPU has the meshes"
+source = "[design, #2676] the Smooth terrain row's 4 x 4 near (engine/nvf-terrain/src/terrain_lod.rs): the 4 x 4 surface collided everywhere, each loaded quadrant drawn 4 x 4 within 2048 units of the camera and 2 x 2 beyond 2560, redrawn on the read pool and swapped in once the GPU has the meshes"
 note = "--smooth-terrain 4x4-near; the player is put at a spot in Goodsprings at 10 s and one cell (4,096 units) east of it at 16 s, so the quadrants at the second spot, beyond 2048 from the first, must be redrawn after the move; NVF_PLAY_TEST_TERRAIN_LEVELS logs each settled state"
 areas = ["rendering", "terrain"]
-paths = ["crates/fnv-world/src/land_surface.rs", "engine/nvf-play/src/smooth_terrain.rs", "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain_lod.rs", "engine/nvforever/src/world.rs"]
+paths = ["crates/fnv-world/src/land_surface.rs", "engine/nvf-play/src/smooth_terrain.rs", "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs", "engine/nvf-terrain/src/terrain_lod.rs", "engine/nvforever/src/terrain_bridge/terrain_lod.rs", "engine/nvforever/src/world.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_TERRAIN_LEVELS = "1", NVF_PLAY_TEST_GOTO = "10:-68375:4800:8600,16:-64279:4800:8600" }
 args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--smooth-terrain", "4x4-near"]
 run_seconds = 24

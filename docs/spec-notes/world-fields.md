@@ -13,7 +13,7 @@ weapon comes with that ammo [hypothesis: the rounds in it] (`fnv_sim::World::act
 `PlacedRef::ammo`). Smoke `placed-weapon-ammo`.
 
 **No LOD Water** (CELL DATA bit 3, WRLD DATA bit 4 [documented: xEdit flag names]): no
-distant water plane for a cell or worldspace that sets it (`engine/nvforever/src/water.rs`
+distant water plane for a cell or worldspace that sets it (`engine/nvf-terrain/src/water.rs`
 `visible_surface`, 2026-10-25). In the masters the cell flag is on 3,967 cells, all of
 Zion Canyon (7 of them had a plane at the world's 5000 default over a dip), and the world
 flag on FFEncounterWorld, WastelandNVmini, Lucky38World, NVDLC03BigMT and NVDLC03Higgs

@@ -1,8 +1,8 @@
 [[scenario]]
 name = "distant-objects-with-ring"
-source = "[design, #3014] docs/design/graphics-enhanced.md §3.21 (engine/nvforever/src/distant_objects.rs, full_detail.rs): started with --graphics-only full-detail-9x9,distant-objects-12 at Goodsprings noon, the full-detail ring and the distant objects beyond it both come on and both log their exit summaries, without a rendering or validation error"
+source = "[design, #3014] docs/design/graphics-enhanced.md §3.21 (engine/nvf-terrain/src/distant_objects.rs, full_detail.rs): started with --graphics-only full-detail-9x9,distant-objects-12 at Goodsprings noon, the full-detail ring and the distant objects beyond it both come on and both log their exit summaries, without a rendering or validation error"
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/distant_objects.rs", "engine/nvforever/src/full_detail.rs"]
+paths = ["engine/nvf-terrain/src/distant_objects.rs", "engine/nvforever/src/terrain_bridge/distant_objects.rs", "engine/nvforever/src/full_detail.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "full-detail-9x9,distant-objects-12"]
 run_seconds = 30

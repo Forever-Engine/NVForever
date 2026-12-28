@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-wireframe-near"
-source = "[design, #2676] under 4 x 4 near the terrain wireframe (engine/nvforever/src/terrain_wireframe.rs) shows each quadrant as drawn, outlined again when it is redrawn"
+source = "[design, #2676] under 4 x 4 near the terrain wireframe (engine/nvf-terrain/src/terrain_wireframe.rs) shows each quadrant as drawn, outlined again when it is redrawn"
 note = "on from the start with 4 x 4 near: the loaded cells are outlined, and once the levels have settled and every outline shows its quadrants as drawn at that revision, the wireframe says so with the 4 x 4 quadrants it outlined"
 areas = ["rendering", "terrain"]
-paths = ["engine/nvforever/src/terrain_wireframe.rs", "engine/nvforever/src/terrain_lod.rs"]
+paths = ["engine/nvf-terrain/src/terrain_wireframe.rs", "engine/nvf-terrain/src/terrain_lod.rs", "engine/nvforever/src/terrain_bridge/terrain_lod.rs"]
 env = { NVF_PLAY_TEST_TERRAIN_LEVELS = "1" }
 args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--smooth-terrain", "4x4-near", "--terrain-wireframe"]
 run_seconds = 20

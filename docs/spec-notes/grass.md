@@ -135,7 +135,7 @@ Counts [observed, this rule]: cell (−16, −1), where two textures with grass 
 GrassWasteland06, 94 GrassWasteland05nv, 67 GrassWasteland07). The engine prints the
 plants of the loaded cells in its overlay and in the `--run-seconds` summary.
 
-## 5. Drawing (`engine/nvforever/src/grass.rs`, `grass.wesl`)
+## 5. Drawing (`engine/nvf-terrain/src/grass.rs`, `grass.wesl`)
 
 Checked against two owner screenshots of the game at the Goodsprings sign, at game hour 8
 and 12 (2026-10-10; kept privately with NVForever's frames from the same camera). The

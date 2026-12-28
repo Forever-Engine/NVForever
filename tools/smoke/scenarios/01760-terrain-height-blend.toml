@@ -1,9 +1,10 @@
 [[scenario]]
 name = "terrain-height-blend"
-source = "[design, #2550] engine/nvforever/src/terrain.rs \"Height blending\", terrain.wesl and terrain_weights.wesl: the Terrain height blending switch (off by default and in both presets) switched on while the game runs flips the loaded folded materials and their TERRAIN_HEIGHT_BLEND pipeline compiles and is ready; off and on again flips them back, without a rendering or pipeline error. Pictures of the on/off look are taken by hand"
+source = "[design, #2550] engine/nvf-terrain/src/terrain.rs \"Height blending\", terrain.wesl and terrain_weights.wesl: the Terrain height blending switch (off by default and in both presets) switched on while the game runs flips the loaded folded materials and their TERRAIN_HEIGHT_BLEND pipeline compiles and is ready; off and on again flips them back, without a rendering or pipeline error. Pictures of the on/off look are taken by hand"
 areas = ["renderer", "graphics", "terrain", "settings"]
 paths = [
-  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
+  "engine/nvf-terrain/build.rs", "engine/nvf-terrain/src/lib.rs", "engine/nvf-terrain/src/seams.rs", "engine/nvf-terrain/src/shaders.rs",
+  "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs", "engine/nvf-terrain/src/terrain.wesl", "engine/nvf-terrain/src/terrain_weights.wesl",
   "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/pipeline_gate.rs",
   "engine/nvf-play/src/settings_layout.rs",
 ]

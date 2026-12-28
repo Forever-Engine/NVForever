@@ -7,7 +7,7 @@ leaves the ground black behind it, catches anyone standing in it and goes out wi
 hard limit. Every figure here is a design choice [design] unless tagged otherwise.
 
 Code: `engine/nvf-play/src/grass_fire.rs` (the model, the ignition, the actors),
-`engine/nvforever/src/grass.rs` and `grass.wesl` (fuel, burnt grass on screen),
+`engine/nvf-terrain/src/grass.rs` and `grass.wesl` (fuel, burnt grass on screen),
 `engine/nvforever/src/grass_fire_fx.rs` (burn map upload, cells forgotten, wind, flames).
 
 ## 1. What lights a fire

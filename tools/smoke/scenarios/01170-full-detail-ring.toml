@@ -2,7 +2,7 @@
 name = "full-detail-ring"
 source = "[design, #2701] docs/design/graphics-enhanced.md §3.20 (engine/nvforever/src/full_detail.rs): started with --graphics-only full-detail-9x9 at Goodsprings noon, the full-detail ring comes on at 9 x 9 (radius 4) once, streams draw-only cells beyond the loaded 5 x 5 and draws their references; the exit summary counts its cells and references drawn, without a rendering or validation error. Whether the ring meets the loaded cells and the LOD without holes or doubling is checked in pictures by hand"
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/full_detail.rs", "engine/nvforever/src/lod.rs", "engine/nvforever/src/treelod.rs", "engine/nvforever/src/destroyed.rs"]
+paths = ["engine/nvforever/src/full_detail.rs", "engine/nvf-terrain/src/lod.rs", "engine/nvforever/src/terrain_bridge/lod.rs", "engine/nvf-terrain/src/treelod.rs", "engine/nvforever/src/terrain_bridge/treelod.rs", "engine/nvforever/src/destroyed.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "full-detail-9x9"]
 run_seconds = 30

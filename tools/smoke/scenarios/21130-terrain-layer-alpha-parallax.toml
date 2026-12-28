@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-layer-alpha-parallax"
-source = "[observed by jojokengly, #3486; #3789] docs/spec-notes/world.md \"Landscape layers: the diffuse's alpha\", engine/nvforever/src/terrain.wesl: as terrain-layer-alpha with Terrain parallax and Terrain height blending on, whose weights (parallax_w) are the march's and the drawn blend's. Measured: 19.3, and 48.9 with a blend by the alpha"
+source = "[observed by jojokengly, #3486; #3789] docs/spec-notes/world.md \"Landscape layers: the diffuse's alpha\", engine/nvf-terrain/src/terrain.wesl: as terrain-layer-alpha with Terrain parallax and Terrain height blending on, whose weights (parallax_w) are the march's and the drawn blend's. Measured: 19.3, and 48.9 with a blend by the alpha"
 areas = ["renderer", "graphics", "terrain", "textures"]
 paths = [
-  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
+  "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs", "engine/nvf-terrain/src/terrain.wesl", "engine/nvf-terrain/src/terrain_weights.wesl",
   "engine/nvf-assets/src/pbr_field/ground.rs", "engine/nvf-assets/src/pbr_field/ground/",
 ]
 env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha", NVFOREVER_HOME = "terrain-layer-alpha-parallax-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-layer-alpha-parallax-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "9:hold:grazing" }

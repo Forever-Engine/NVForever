@@ -344,7 +344,7 @@ apart and the last row/column coincides with the neighbour's first.
   32,768), and **4 x 4 near**; `--smooth-terrain off|2x2|4x4|4x4-near`, kept in the INI
   in those words; the INI's older `1`/`0` reads as 4 x 4 and Off. Whether 4 x 4 near
   becomes the default is the maintainer's call. 4 x 4 near [design, #2676; NVForever's
-  own rule, `engine/nvforever/src/terrain_lod.rs`]:
+  own rule, `engine/nvf-terrain/src/terrain_lod.rs`]:
   - *the same surface at both levels*: a 2 × 2 surface's vertices are exactly every other
     vertex of the 4 × 4 surface of the same recipe (a new vertex is worked out from its
     place in its stored square alone, and 2/4 is 1/2), so a quadrant drawn 2 × 2 is the
@@ -454,7 +454,7 @@ apart and the last row/column coincides with the neighbour's first.
   Blended layers and folded opacities add to the render figure; Rapier's own structures
   are not counted. Nine LAND height reads per cell instead of one either way.
   **Terrain wireframe** [design, #2149]: the Debug row `terrain-wireframe` (live, off by
-  default; `--terrain-wireframe`, engine/nvforever/src/terrain_wireframe.rs) draws every
+  default; `--terrain-wireframe`, engine/nvf-terrain/src/terrain_wireframe.rs) draws every
   triangle edge of the loaded, shown cells' surfaces once (rows, columns, diagonals as
   line strips; not the texture layers, not distant LOD) as magenta 1-pixel gizmo lines,
   depth-tested with a small bias. On switching on, a read-pool job per cell builds the
@@ -1835,7 +1835,7 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
 
 ### Lamps above the water on the bed seen through it (#4829, 2026-12-13)
 
-Code: `engine/nvforever/src/water.wesl` (`lamps_through_water`, `water_transmission`), CPU
+Code: `engine/nvf-terrain/src/water.wesl` (`lamps_through_water`, `water_transmission`), CPU
 mirror in `water.rs` (`lamp_transmission`, `lamps_kept`).
 
 - **What was seen** [observed: issue #4829, Boulder Beach, `--graphics vanilla`]: a shot
@@ -1857,7 +1857,7 @@ mirror in `water.rs` (`lamp_transmission`, `lamps_kept`).
 
 ### Under-water colour (#2916, 2026-11-18)
 
-Code: `engine/nvforever/src/underwater.rs` (`fog_bytes`, `DEEP_AT`).
+Code: `engine/nvf-terrain/src/underwater.rs` (`fog_bytes`, `DEEP_AT`).
 
 - **The original** [observed: own captures, `tools/capture/capture_frames.py`, god mode,
   the player set in place under water; mean display colour of the whole 1280×720 frame]:
@@ -2398,14 +2398,14 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   as before: an outgoing chunk stays drawn until every chosen chunk over its area is
   spawned, and the replacements show as each is spawned, over it meanwhile (both sit
   behind loaded terrain by the same depth bias). Known limit, as before #3096 [design]:
-  the gate asks the main world's image store (`engine/nvforever/src/lod.rs` `admit` in
+  the gate asks the main world's image store (`engine/nvf-terrain/src/lod.rs` `admit` in
   `update_lod`, about line 1013; the outgoing chunk goes at about line 1034), not the
   GPU; under the per-frame upload budget the renderer may put a texture's upload off to
   a later frame (`engine/vendor/bevy_render/src/render_asset.rs`, about line 454), and
   until it is up the replacement's material is skipped, so the area can show a hole for
   a few frames after the outgoing chunk goes; never white.
 - How the game hides LOD under loaded cells, and exactly when it switches levels, is not
-  known; the renderer's rules are [hypothesis] (layer3.md, `engine/nvforever/src/lod.rs`).
+  known; the renderer's rules are [hypothesis] (layer3.md, `engine/nvf-terrain/src/lod.rs`).
 
 ## 8. Interior lighting and lights
 
