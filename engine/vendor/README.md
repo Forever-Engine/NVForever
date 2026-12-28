@@ -49,6 +49,9 @@ Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 
 ## gilrs 0.11.2 (Apache-2.0 OR MIT, gilrs authors)
 
+The published crate carries no licence files; `LICENSE-APACHE` and `LICENSE-MIT` here are
+the gilrs repository's own, at the commit the crate was published from (07e286e2).
+
 Gamepad input under bevy_gilrs. One change (#3097), marked `NVForever patch` in
 `src/gamepad.rs` `Gilrs::next_event_priv`: a raw event for a pad id gilrs holds no data
 for (anything but the `Connected` that adds the next pad) is dropped, with one warning

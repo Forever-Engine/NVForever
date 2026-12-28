@@ -2710,6 +2710,8 @@ pub struct Game<'a> {
     pub box_callback: Option<fnv_script::vm::XVal>,
     next_box_callback: Option<fnv_script::vm::XVal>,
     queued_box_callbacks: BTreeMap<u64, fnv_script::vm::XVal>,
+    /// NVForever's own questions (`crate::engine_box`), by showing: the button pressed.
+    pub(crate) engine_boxes: BTreeMap<u64, Option<usize>>,
     pub answered_box_callbacks: Vec<(fnv_script::vm::XVal, i32)>,
     /// The rounds in the player's magazine, as the engine's combat has them (None without
     /// the engine).
@@ -4945,6 +4947,7 @@ impl<'a> Game<'a> {
             box_callback: None,
             next_box_callback: None,
             queued_box_callbacks: BTreeMap::new(),
+            engine_boxes: BTreeMap::new(),
             answered_box_callbacks: Vec::new(),
             other: Default::default(),
             repair_entry_events: Default::default(),
@@ -9127,7 +9130,7 @@ impl<'a> Game<'a> {
         }
     }
 
-    fn enqueue_box(&mut self, message: FormId, buttons: usize, formless: Option<FormlessBox>, callback: Option<fnv_script::vm::XVal>) {
+    pub(crate) fn enqueue_box(&mut self, message: FormId, buttons: usize, formless: Option<FormlessBox>, callback: Option<fnv_script::vm::XVal>) {
         self.align_queued();
         let mut entry = self.next_queued(Some(buttons));
         entry.formless = formless;
@@ -9237,6 +9240,12 @@ impl<'a> Game<'a> {
                 let q = &mut self.queued[0];
                 let boxed = q.formless.as_mut().unwrap();
                 boxed.state.pressed = Some(button);
+                let serial = q.serial;
+                if self.answer_engine_box(serial, button) {
+                    return;
+                }
+                let q = &mut self.queued[0];
+                let boxed = q.formless.as_mut().unwrap();
                 if self.code_mod_events.as_mut().is_some_and(|state| state.answer_box(q.serial, button as u32)) {
                     return;
                 }
@@ -12475,13 +12484,12 @@ impl<'a> Game<'a> {
         let clone_sequence_floor = (!retired_scene_bases.is_empty()).then_some(self.clone_seq);
         let mut queued = self.queued.clone();
         let mut boxes = self.boxes.clone();
-        if let Some(state) = &self.code_mod_events {
-            for (i, entry) in self.queued.iter().enumerate().rev() {
-                if state.boxes.contains_key(&entry.serial) {
-                    queued.remove(i);
-                    if i < boxes.len() {
-                        boxes.remove(i);
-                    }
+        for (i, entry) in self.queued.iter().enumerate().rev() {
+            let code_mods = self.code_mod_events.as_ref().is_some_and(|state| state.boxes.contains_key(&entry.serial));
+            if code_mods || self.engine_boxes.contains_key(&entry.serial) {
+                queued.remove(i);
+                if i < boxes.len() {
+                    boxes.remove(i);
                 }
             }
         }
