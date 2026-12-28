@@ -22,7 +22,7 @@
 //!   Sunny Smiles"); a ping on an actor follows the actor. A player's new ping takes the
 //!   place of its last; pinging again within [`PING_UNDO_SECONDS`] near the last takes it
 //!   away. A ping off screen stays at the screen's nearest edge. The pings ride the
-//!   players' actions ([`crate::coop_tables::game::PING`], table [`EVERYONE`]). Only in a
+//!   players' actions ([`nvf_play::coop_tables::game::PING`], table [`EVERYONE`]). Only in a
 //!   co-op session: in single player Ping does nothing, and the session ending takes every
 //!   ping away [owner decision 2026-11-28, #4875: nothing in the social layer works in
 //!   single player].
@@ -30,20 +30,20 @@
 //! Log lines: `world marks: ping at (x, y, z)[ on <name>]` and `world marks: <player>
 //! pinged …`; `world marks: name tags on/off`.
 
-use crate::sim::RefNames as _;
+use nvf_play::sim::RefNames as _;
 use fnv_util::words::{tr, trf};
 use bevy::image::CompressedImageFormatSupport;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use nvf_assets::GameData;
 
-use crate::bindings::{Control, ControlInput};
+use nvf_play::bindings::{Control, ControlInput};
 use crate::coop_social::SocialMates;
-use crate::coop_tables::{game, Tables, R, W};
-use crate::interface::{amber, at, plain_font, set_line, u, Face, FONT_FILES};
-use crate::settings::{add_setting, Setting};
-use crate::sim::SimState;
-use crate::{space, Location, PlayState, PlaySet, PlayerCamera};
+use nvf_play::coop_tables::{game, Tables, R, W};
+use nvf_play::interface::{amber, at, plain_font, set_line, u, Face, FONT_FILES};
+use nvf_play::settings::{add_setting, Setting};
+use nvf_play::sim::SimState;
+use nvf_play::{space, Location, PlayState, PlaySet, PlayerCamera};
 
 /// The top of a standing player's head over its feet (game units), for a player whose
 /// puppet is not drawn yet [design: the head bone stands about 130 over the feet and the
@@ -101,7 +101,7 @@ pub const PING_UNDO_RANGE: f32 = 64.0;
 /// A ping on an actor marks this far over its feet (game units) [design].
 pub const PING_ACTOR_HEIGHT: f32 = 100.0;
 /// The table of an action for every player.
-pub const EVERYONE: u32 = crate::coop_tables::game::EVERYONE;
+pub const EVERYONE: u32 = nvf_play::coop_tables::game::EVERYONE;
 /// The near-crosshair radius (a part of the screen's height) and the strength of a mark
 /// away from it [design].
 const FOCUS_RADIUS: f32 = 0.06;
@@ -141,12 +141,12 @@ fn names(choices: &[f32]) -> Vec<String> {
 /// The choice `text` names: a name, or the part an older slider of the row kept (choice
 /// `i` of the 7 kept as `i / 6`), as the choice it stood for.
 fn choice_in(choices: &[f32; 7], text: &str) -> Option<usize> {
-    crate::settings::choice_of(text, &names(choices), |v| crate::settings::choice_index(v, 7))
+    nvf_play::settings::choice_of(text, &names(choices), |v| nvf_play::settings::choice_index(v, 7))
 }
 
 /// The name of the choice nearest `v`.
 fn named(choices: &[f32], v: f32) -> String {
-    names(choices)[crate::settings::nearest(choices, v)].clone()
+    names(choices)[nvf_play::settings::nearest(choices, v)].clone()
 }
 
 fn take_near(w: &mut World, text: &str) -> bool {
@@ -268,7 +268,7 @@ pub struct WorldMarksPlugin;
 
 impl Plugin for WorldMarksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<NameTags>().init_resource::<HiddenTags>().init_resource::<Pings>().init_resource::<Tables>().add_systems(Update, ping_input.in_set(PlaySet::Input).after(crate::control::read_controls)).add_systems(
+        app.init_resource::<NameTags>().init_resource::<HiddenTags>().init_resource::<Pings>().init_resource::<Tables>().add_systems(Update, ping_input.in_set(PlaySet::Input).after(nvf_play::control::read_controls)).add_systems(
             Update,
             (take_pings, ping_sound, draw, trace_tags).chain().in_set(PlaySet::Ui),
         );
@@ -279,7 +279,7 @@ impl Plugin for WorldMarksPlugin {
             app,
             Setting {
                 key: "name-tags",
-                group: crate::pause::GROUP_MENUS,
+                group: nvf_play::pause::GROUP_MENUS,
                 label: "Player name tags",
                 note: "On: the other players' names are shown over their heads, through walls. Off: not shown.",
                 switches: "",
@@ -291,11 +291,11 @@ impl Plugin for WorldMarksPlugin {
                 slider: None,
             },
         );
-        crate::settings::add_choice_list(
+        nvf_play::settings::add_choice_list(
             app,
             Setting {
                 key: "name-tag-near",
-                group: crate::pause::GROUP_MENUS,
+                group: nvf_play::pause::GROUP_MENUS,
                 label: "Name tags fade from",
                 note: "A player's name tag is in full up to this distance, then fades and shrinks.",
                 switches: "",
@@ -303,7 +303,7 @@ impl Plugin for WorldMarksPlugin {
                 set: |_, _| {},
                 slider: None,
             },
-            crate::settings::ChoiceList {
+            nvf_play::settings::ChoiceList {
                 names: |_| names(&NEAR_CHOICES),
                 chosen: |w| named(&NEAR_CHOICES, w.resource::<NameTags>().near),
                 pick: take_near,
@@ -312,11 +312,11 @@ impl Plugin for WorldMarksPlugin {
                 ask_keep: false,
             },
         );
-        crate::settings::add_choice_list(
+        nvf_play::settings::add_choice_list(
             app,
             Setting {
                 key: "name-tag-far",
-                group: crate::pause::GROUP_MENUS,
+                group: nvf_play::pause::GROUP_MENUS,
                 label: "Name tags gone at",
                 note: "A player's name tag is gone at this distance (at least 500 units past where it starts to fade).",
                 switches: "",
@@ -324,7 +324,7 @@ impl Plugin for WorldMarksPlugin {
                 set: |_, _| {},
                 slider: None,
             },
-            crate::settings::ChoiceList {
+            nvf_play::settings::ChoiceList {
                 names: |_| names(&FAR_CHOICES),
                 chosen: |w| named(&FAR_CHOICES, w.resource::<NameTags>().far),
                 pick: take_far,
@@ -342,12 +342,12 @@ fn ping_input(
     input: ControlInput,
     state: Res<State<PlayState>>,
     real: Res<Time<Real>>,
-    player: Option<Res<crate::player::Player>>,
-    control: Option<Res<crate::control::PlayerControl>>,
-    phys: Option<ResMut<crate::phys::PhysState>>,
+    player: Option<Res<nvf_play::player::Player>>,
+    control: Option<Res<nvf_play::control::PlayerControl>>,
+    phys: Option<ResMut<nvf_play::phys::PhysState>>,
     loc: Option<Res<Location>>,
     sim: Option<Res<SimState>>,
-    script: Option<Res<crate::script::ScriptState>>,
+    script: Option<Res<nvf_play::script::ScriptState>>,
     (mut pings, mut tables): (ResMut<Pings>, ResMut<Tables>),
 ) {
     if *state.get() != PlayState::Playing || !input.just_pressed(Control::Ping) {
@@ -355,13 +355,13 @@ fn ping_input(
     }
     // Single player: Ping does nothing [owner decision 2026-11-28, #4875: nothing in the
     // social layer works in single player].
-    if !crate::coop_tables::Tables::in_session(Some(&tables)) {
+    if !nvf_play::coop_tables::Tables::in_session(Some(&tables)) {
         info!("world marks: Ping does nothing: not in a co-op session");
         return;
     }
     let (Some(player), Some(mut phys), Some(loc)) = (player, phys, loc) else { return };
     let crosshair = control.as_deref().and_then(|c| c.crosshair);
-    let (eye, dir) = crate::control::Crosshair::ray(crosshair.as_ref(), player.eye(), player.look_dir());
+    let (eye, dir) = nvf_play::control::Crosshair::ray(crosshair.as_ref(), player.eye(), player.look_dir());
     let mut filter = fnv_phys::Filter::default();
     filter.exclude_layers.insert(fnv_phys::layers::TRIGGER);
     let Some(hit) = phys.ray(eye, dir, PING_REACH, filter) else {
@@ -394,14 +394,14 @@ fn ping_input(
 /// "signal found" (`UIRadioSignalFound`) [design; the base game has no sound for a custom
 /// map marker, observed: buckallobill, FNV 1.4.0.525, no such SOUN in FalloutNV.esm].
 /// An interface sound plays flat; this one is panned toward the ping
-/// (`crate::sfx::Sfx::placed_2d`), at its record's level at any distance. Behind and in
+/// (`nvf_play::sfx::Sfx::placed_2d`), at its record's level at any distance. Behind and in
 /// front sound alike (the engine's panning is left and right).
 fn ping_sound(
     mut pings: ResMut<Pings>,
     loc: Option<Res<Location>>,
-    sfx: Option<ResMut<crate::sfx::Sfx>>,
-    player: Option<Res<crate::player::Player>>,
-    mut out: MessageWriter<crate::sfx::PlaySound>,
+    sfx: Option<ResMut<nvf_play::sfx::Sfx>>,
+    player: Option<Res<nvf_play::player::Player>>,
+    mut out: MessageWriter<nvf_play::sfx::PlaySound>,
     mut sound: Local<Option<Option<fnv_sim::FormId>>>,
 ) {
     let (Some(loc), Some(mut sfx)) = (loc, sfx) else { return };
@@ -418,9 +418,9 @@ fn ping_sound(
     for p in pings.0.iter_mut().filter(|p| !p.sounded) {
         p.sounded = true;
         let Some(s) = sound.filter(|_| p.msg.here(&loc)) else { continue };
-        let [l, r] = player.as_deref().map_or([1.0, 1.0], |pl| crate::sfx::pan_gains(pl.eye(), pl.heading, p.msg.pos));
+        let [l, r] = player.as_deref().map_or([1.0, 1.0], |pl| nvf_play::sfx::pan_gains(pl.eye(), pl.heading, p.msg.pos));
         info!("world marks: ping heard from ({:.0}, {:.0}, {:.0}), left {l:.2} right {r:.2}", p.msg.pos[0], p.msg.pos[1], p.msg.pos[2]);
-        out.write(crate::sfx::PlaySound { sound: s, at: Some(p.msg.pos) });
+        out.write(nvf_play::sfx::PlaySound { sound: s, at: Some(p.msg.pos) });
     }
 }
 
@@ -435,7 +435,7 @@ fn label(who: &str, thing: Option<&str>) -> String {
 }
 
 /// The other players' pings, and the end of old ones.
-fn take_pings(real: Res<Time<Real>>, mut pings: ResMut<Pings>, mut tables: ResMut<Tables>, sim: Option<Res<SimState>>, script: Option<Res<crate::script::ScriptState>>) {
+fn take_pings(real: Res<Time<Real>>, mut pings: ResMut<Pings>, mut tables: ResMut<Tables>, sim: Option<Res<SimState>>, script: Option<Res<nvf_play::script::ScriptState>>) {
     let now = real.elapsed_secs();
     // Outside a session no ping stays up (module notes).
     if !tables.on {
@@ -483,7 +483,7 @@ fn on_screen(cam: &Camera, t: &GlobalTransform, size: Vec2, p: [f32; 3]) -> Opti
 }
 
 /// The name tags' switches: on, the hidden ones, and the drinking contest's screen and stage.
-type TagParams<'w> = (Res<'w, NameTags>, Res<'w, HiddenTags>, Option<Res<'w, crate::drink_contest::DrinkScreen>>, Option<Res<'w, crate::drink_world::DrinkWorld>>);
+type TagParams<'w> = (Res<'w, NameTags>, Res<'w, HiddenTags>, Option<Res<'w, nvf_play::drink_contest::DrinkScreen>>, Option<Res<'w, nvf_play::drink_world::DrinkWorld>>);
 
 /// The local player has no stand-in to hang a tag on. Show the public text the host
 /// sent back, above the crosshair and below the top edge [design]. It goes through the
@@ -516,8 +516,8 @@ fn draw(
     data: Option<Res<GameData>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut images: ResMut<Assets<Image>>,
-    mut zone: ResMut<crate::safe_zone::SafeZone>,
-    mut kit: Local<crate::interface::Kept<Kit>>,
+    mut zone: ResMut<nvf_play::safe_zone::SafeZone>,
+    mut kit: Local<nvf_play::interface::Kept<Kit>>,
     mut last: Local<Vec<(Shown, Entity)>>,
 ) {
     // Not over a menu: the menus leave `Playing`.
@@ -572,15 +572,15 @@ fn draw(
             want.push((Shown { kind: MarkKind::Ping, label: p.label.clone(), distance: Some(trf("{feet} ft", &[("feet", &feet)])), focus: focus(s), fade: (1.0, 1.0), bubble: None }, s));
         }
     }
-    let bc = crate::interface::bc_supported(formats.as_deref());
-    // The Menu Font row changed the letters (`crate::interface::Kept`): the marks on screen
+    let bc = nvf_play::interface::bc_supported(formats.as_deref());
+    // The Menu Font row changed the letters (`nvf_play::interface::Kept`): the marks on screen
     // are set out again in the new ones [design, docs/design/sharp-interface.md].
     let relettered = kit.get().is_some() && kit.stale();
     if !want.is_empty() {
         // In the sharp letters while the Menu Font row says Sharp, else the game's font 3.
-        kit.get_or_make(|| Kit { face: crate::interface::screen_face(FONT_FILES[2], plain_font(20.0, 10.0), data.as_deref(), &mut images, bc) });
+        kit.get_or_make(|| Kit { face: nvf_play::interface::screen_face(FONT_FILES[2], plain_font(20.0, 10.0), data.as_deref(), &mut images, bc) });
     }
-    // Off the HUD's pieces (`crate::safe_zone`): each mark's box over its point.
+    // Off the HUD's pieces (`nvf_play::safe_zone`): each mark's box over its point.
     if !want.is_empty() {
         zone.want();
     }
@@ -611,8 +611,8 @@ fn draw(
         let alpha = if shown.focus { 1.0 } else { AWAY_ALPHA } * shown.fade.0;
         let color = amber(255.0).with_alpha(alpha);
         let line_h = kit.face.font.size.max(16.0);
-        let base = crate::interface::line_base(&kit.face);
-        let root = commands.spawn((MarkRoot, crate::safe_zone::SafeZoneIgnore, root_node(*s, size), UiTransform::from_scale(Vec2::splat(shown.fade.1)), GlobalZIndex(3))).id();
+        let base = nvf_play::interface::line_base(&kit.face);
+        let root = commands.spawn((MarkRoot, nvf_play::safe_zone::SafeZoneIgnore, root_node(*s, size), UiTransform::from_scale(Vec2::splat(shown.fade.1)), GlobalZIndex(3))).id();
         last.push((shown.clone(), root));
         commands.entity(root).with_children(|p| {
             let mut top = 0.0;

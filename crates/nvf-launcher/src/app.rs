@@ -2636,7 +2636,7 @@ fn write_dropped_bytes(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 /// co-op on the command line, so co-op stays as the game's own Co-op switch has it [design].
 const COOP_START: Start = Start::MainMenu;
 
-/// The Co-op page's text: the game's own menu names (nvf-play `lobby.rs`, `main_menu.rs`, `pause.rs`).
+/// The Co-op page's text: the game's own menu names (nvf-play-coop `lobby.rs`, nvf-play `main_menu.rs`, `pause.rs`).
 const COOP_ABOUT: &str = "Play the Mojave with friends: one player hosts a lobby and the others join it with its code. Co-op is off until you turn it on in the game's Settings, on the Co-op tab, with the Co-op row. The host then loads a game, opens the pause menu's Co-op and picks Create Lobby; friends (they turn Co-op on too) pick Join Lobby on their main menu and type the code.";
 
 /// The Benchmark page's words (#5085): our own, in English as the rest of the launcher.
@@ -10731,12 +10731,13 @@ mod tests {
     #[test]
     fn coop_page_names_the_games_menu_entries() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-play/src/");
-        let lobby = std::fs::read_to_string(format!("{root}lobby.rs")).unwrap();
+        let shared = std::fs::read_to_string(format!("{root}lobby.rs")).unwrap();
+        let lobby = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-play-coop/src/lobby.rs")).unwrap();
         let menu = std::fs::read_to_string(format!("{root}main_menu.rs")).unwrap();
         for name in ["Create Lobby", "Join Lobby"] {
             assert!(COOP_ABOUT.contains(name) && (lobby.contains(&format!("\"{name}\"")) || menu.contains(&format!("\"{name}\""))), "{name}");
         }
-        assert!(lobby.contains("const TITLE: &str = \"Co-op\";") && lobby.contains("key: COOP_KEY") && lobby.contains("label: \"Co-op\"") && lobby.contains("pub const COOP_KEY: &str = \"coop\";"));
+        assert!(lobby.contains("const TITLE: &str = \"Co-op\";") && lobby.contains("key: COOP_KEY") && lobby.contains("label: \"Co-op\"") && shared.contains("pub const COOP_KEY: &str = \"coop\";"));
         assert!(COOP_ABOUT.contains(nvf_settings_layout::COOP_TAB) && COOP_ABOUT.contains("Settings"));
         assert!(nvf_settings_layout::SECTIONS.iter().any(|s| s.placement.tab == nvf_settings_layout::COOP_TAB && s.keys.contains(&"coop")));
     }

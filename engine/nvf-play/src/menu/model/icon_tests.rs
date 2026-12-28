@@ -140,7 +140,7 @@ fn every_menu_shows_the_same_icon() {
     let hat = inv.list(Side::Player).rows.iter().find(|r| r.item == HAT);
     assert_eq!(hat.map(|r| icon(&r.icon)).as_deref(), Some("hat_f.dds"));
     // The co-op barter's.
-    assert_eq!(icon(&crate::coop_social::barter::row_of(world, TIN.0, Default::default(), 1).icon), "tin2.dds");
+    assert_eq!(icon(&crate::coop_social::row_of(world, TIN.0, Default::default(), 1).icon), "tin2.dds");
 
     let groups: Vec<(FormId, fnv_sim::inventory::Extra, i32)> = world.inventory_mut(PLAYER).unwrap().groups().collect();
     let repair = |item| crate::pipboy::repair::offer(&groups, world, &[], item, Pick::ANY, false).unwrap();

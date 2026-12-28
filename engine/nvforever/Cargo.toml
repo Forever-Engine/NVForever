@@ -43,6 +43,7 @@ texpresso.workspace = true
 fnv-spt.workspace = true
 fnv-font.workspace = true
 nvf-play.workspace = true
+nvf-play-coop.workspace = true
 nvf-tool-kit.workspace = true
 nvf-coop-voice.workspace = true
 # Split screen asks which controllers connected with no mapping (split.rs, #6303); the

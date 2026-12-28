@@ -4,14 +4,14 @@
 //! The lines the host's NPCs say reach a guest as speech of its own
 //! (`Game::set_remote_speech`, `Speech::remote`); their text is learned
 //! here when they first come, as this game learns the text of a line it starts itself
-//! (`crate::script`, on `LineStarted`), so the HUD subtitles them like any line said
-//! nearby: only within hearing (`crate::voice::audible`), in time with the voice.
+//! (`nvf_play::script`, on `LineStarted`), so the HUD subtitles them like any line said
+//! nearby: only within hearing (`nvf_play::voice::audible`), in time with the voice.
 //!
 //! Outside co-op no line is remote, so this does nothing.
 
-use crate::script::ScriptState;
-use crate::script_hud::ScriptHud;
-use crate::PlaySet;
+use nvf_play::script::ScriptState;
+use nvf_play::script_hud::ScriptHud;
+use nvf_play::PlaySet;
 use bevy::prelude::*;
 
 pub struct CoopSubtitlesPlugin;
@@ -23,13 +23,13 @@ impl Plugin for CoopSubtitlesPlugin {
 }
 
 /// The text of each remote line this game has not started itself.
-fn learn_remote_lines(script: Res<ScriptState>, mut hud: ResMut<ScriptHud>, play: Option<Res<crate::PlayWorld>>) {
+fn learn_remote_lines(script: Res<ScriptState>, mut hud: ResMut<ScriptHud>, play: Option<Res<nvf_play::PlayWorld>>) {
     let Some(rt) = script.rt.as_ref() else { return };
     for s in rt.game.speech.iter().filter(|s| s.remote) {
         if hud.knows_line(s.info) {
             continue;
         }
-        let mut texts = play.as_deref().map(|p| crate::script::responses(p, s.info)).unwrap_or_default();
+        let mut texts = play.as_deref().map(|p| nvf_play::script::responses(p, s.info)).unwrap_or_default();
         if texts.is_empty() {
             texts = rt.game.data.infos.get(&s.info).map(|d| d.responses.iter().map(|r| r.text.clone()).collect()).unwrap_or_default();
         }

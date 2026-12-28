@@ -51,6 +51,13 @@ use std::collections::HashMap;
 
 pub struct ActivatePlugin;
 
+/// Public ordering sets for systems in crates above `nvf-play` (`nvf-play-coop`).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FindTargetSet;
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ActivateSet;
+
 impl Plugin for ActivatePlugin {
     fn build(&self, app: &mut App) {
         crate::visual_root_cache::install(app);
@@ -59,7 +66,7 @@ impl Plugin for ActivatePlugin {
             .init_resource::<HudMessage>()
             .init_resource::<ActivateNext>()
             .insert_resource(AutoActivate::from_env())
-            .add_systems(Update, (shift_talks, find_target, crate::quick_loot::follow, activate).chain().in_set(PlaySet::Activation).before(crate::combat::CombatSteps).run_if(in_state(PlayState::Playing)))
+            .add_systems(Update, (shift_talks, find_target.in_set(FindTargetSet), crate::quick_loot::follow, activate.in_set(ActivateSet)).chain().in_set(PlaySet::Activation).before(crate::combat::CombatSteps).run_if(in_state(PlayState::Playing)))
             .add_systems(Update, sync_visuals.in_set(PlaySet::Sync));
     }
 }

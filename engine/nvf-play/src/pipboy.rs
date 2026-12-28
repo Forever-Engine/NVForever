@@ -733,11 +733,11 @@ impl KeysTaken {
         self.key || self.message
     }
 
-    pub(crate) fn hold_for_message(&mut self) {
+    pub fn hold_for_message(&mut self) {
         self.message = true;
     }
 
-    pub(crate) fn held_for_message(&self) -> bool {
+    pub fn held_for_message(&self) -> bool {
         self.message
     }
 }
@@ -921,7 +921,7 @@ pub(crate) fn takes_keys(script: Option<Res<crate::script::ScriptState>>, tiles:
 
 /// The rule of [`takes_keys`], by the scripts' open menu and the tiles' state: a box over the
 /// Pip-Boy holds its keys. Also read by the STATS page's own keys (`stats::prepare`).
-pub(crate) fn box_holds_keys(game: Option<&fnv_game::Game<'_>>, tiles: Option<&crate::tiles::stats_menu::StatsTiles>) -> bool {
+pub fn box_holds_keys(game: Option<&fnv_game::Game<'_>>, tiles: Option<&crate::tiles::stats_menu::StatsTiles>) -> bool {
     game.is_some_and(|g| matches!(g.menu, Some(menus::TUTORIAL | menus::BOOK)) || g.pipboy_under_message().is_some())
         || tiles.is_some_and(|t| t.modal)
 }

@@ -2302,6 +2302,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             })
         }));
         app.add_plugins(nvf_play::PlayPlugin(data))
+            .add_plugins(nvf_play_coop::PlayCoopPlugin)
             .add_plugins(nvf_coop_voice::CoopVoicePlugin)
             .init_resource::<world::ZeroEspClimateBackup>()
             .add_systems(Update, (worldspace::switch, world::travel, world::cell_image_space, world::cell_lighting).chain().after(nvf_play::PlaySet::Input).before(world::stream).before(sky::weather_region))

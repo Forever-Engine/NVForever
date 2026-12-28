@@ -1,5 +1,5 @@
 //! Emotes played (the catalogue, the wheel and the loadout are
-//! `nvf_play::emotes`).
+//! `nvf_play_coop::emotes`).
 //!
 //! **This player**: an emote plays on the third-person body as furniture's clips do
 //! (`crate::furniture::BodyOverride`), over the standing idle (`STAND`) for the bones its

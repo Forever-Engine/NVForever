@@ -83,7 +83,7 @@ scenarios = ["load-phases-goodsprings", "new-game-pipeline-gate", "pbr-authored-
 [[rule]]
 name = "coop"
 why = "Co-op modules no scenario names; the co-op scenarios are the ones that run them."
-paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs"]
+paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs", "engine/nvf-play-coop/src/"]
 areas = ["coop"]
 
 # ------------------------------------------------------------------ crates
@@ -263,6 +263,10 @@ baseline = ["coop-online-local-duo-browse"]
 [[crate]]
 dir = "engine/nvf-cli"
 baseline = ["auto-fly", "codemod-hello"]
+
+[[crate]]
+dir = "engine/nvf-play-coop"
+baseline = ["coop-online-local-duo-browse", "coop-lobby-page"]
 
 [[crate]]
 dir = "engine/nvf-base"

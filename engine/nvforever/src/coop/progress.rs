@@ -1,4 +1,4 @@
-//! Shared progress between the link and `nvf_play::coop_progress`
+//! Shared progress between the link and `nvf_play_coop::coop_progress`
 //! (docs/design/coop-shared-progress.md): what one side's game gives the other's travels
 //! as `nvf_coop::progress` items on the reliable stream.
 //!
@@ -27,7 +27,7 @@
 use super::*;
 use fnv_game::coop::HostQuest;
 use nvf_coop::progress::{self as wire, HostChecks, HostViews, Item, LevelView, Progress, QuestView, SaveForward};
-use nvf_play::coop_progress::{CoopProgress, Role, Shared as Out};
+use nvf_play_coop::coop_progress::{CoopProgress, CoopRole, Role, Shared as Out};
 use nvf_play::script_events::{Objective, QuestNotice};
 
 /// Shared progress's state on this side.
@@ -69,7 +69,7 @@ fn kind_in(k: u8) -> fnv_save::SaveKind {
     }
 }
 
-/// A heard [`Progress`] as `nvf_play::coop_progress` takes it.
+/// A heard [`Progress`] as `nvf_play_coop::coop_progress` takes it.
 /// (`None`: the host's answer about a place, which only the guest's own trip takes.)
 fn shared_of(what: Progress) -> Option<Out> {
     Some(match what {
@@ -235,7 +235,7 @@ pub(super) fn take_heard(coop: &mut Coop, p: &mut CoopProgress, now: std::time::
     }
 }
 
-/// What `nvf_play::coop_progress` has to send, sent.
+/// What `nvf_play_coop::coop_progress` has to send, sent.
 fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
     let out = std::mem::take(&mut p.outbox);
     let early = std::mem::take(&mut p.early_outbox);
@@ -279,11 +279,12 @@ fn feed_downed(p: &mut CoopProgress, downed: Option<&nvf_play::coop_downed::Down
     p.alone_down = d.alone;
 }
 
-/// Each frame: the mailbox between the link and `nvf_play::coop_progress` (module notes).
+/// Each frame: the mailbox between the link and `nvf_play_coop::coop_progress` (module notes).
 #[allow(clippy::type_complexity)]
 pub(super) fn progress(
     mut coop: ResMut<Coop>,
     mut p: ResMut<CoopProgress>,
+    mut shared_role: Option<ResMut<CoopRole>>,
     mut script: Option<ResMut<nvf_play::script::ScriptState>>,
     data: Option<Res<nvf_play::pipboy::data::DataState>>,
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
@@ -299,6 +300,9 @@ pub(super) fn progress(
         Some(_) => Role::Guest,
     };
     p.role = role;
+    if let Some(r) = shared_role.as_deref_mut() {
+        r.0 = role;
+    }
     p.my_id = coop.link.as_ref().and_then(Link::id);
     // The host's proven key (a join by online code), whose sync choice this guest keeps.
     // Who is down (`coop.rs` `downed`): what takes everyone back to the last shared save,
@@ -306,7 +310,7 @@ pub(super) fn progress(
     feed_downed(p, downed.as_deref());
     p.host_key = if role == Role::Guest { coop.control.as_ref().and_then(|c| c.host_key()).map(|k| k.iter().map(|b| format!("{b:02x}")).collect()) } else { None };
     // Who is here, who is heard from now, and their names (the host's catch-up for a
-    // player that drops and comes back, `nvf_play::coop_progress::Returns`).
+    // player that drops and comes back, `nvf_play_coop::coop_progress::Returns`).
     p.present = coop.peers.keys().copied().collect();
     p.connected = coop.peers.iter().filter(|(_, q)| !q.lost).map(|(id, _)| *id).collect();
     // The host: each player's stand-in actor in this world, which the kill, hit and stage

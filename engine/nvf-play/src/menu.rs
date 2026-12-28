@@ -1659,7 +1659,7 @@ type InputGame<'w> = (Option<ResMut<'w, crate::combat::Combat>>, Option<Res<'w, 
 /// [`crate::combat::Combat`] there, so what draws from it in `PlaySet::Ui` runs after this
 /// and shows the ammo chosen in the same frame (tests/play_schedule.rs holds the order).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct MenuCommands;
+pub struct MenuCommands;
 
 #[allow(clippy::too_many_arguments)]
 fn apply_input(
@@ -1705,7 +1705,7 @@ fn apply_input(
             for mut paint in &mut physical_meter {paint.requested=None;paint.accepted=None;}
         }
         let Some(m) = active.0.as_mut() else { return };
-        // A co-op trade's commands are `crate::coop_social::barter`'s.
+        // A co-op trade's commands are `nvf_play_coop::coop_social::barter`'s.
         if m.coop {
             return;
         }

@@ -76,7 +76,7 @@ fn set_name_renames_the_item_in_every_menu() {
     let inv = MenuModel::open_inventory(world).unwrap();
     assert!(inv.list(Side::Player).rows.iter().all(|r| !r.name.contains("(TST)")), "{:?}", names(inv.list(Side::Player)));
     // The co-op barter's rows.
-    assert_eq!(crate::coop_social::barter::row_of(world, TIN.0, Default::default(), 2).name, "Tin Lid");
+    assert_eq!(crate::coop_social::row_of(world, TIN.0, Default::default(), 2).name, "Tin Lid");
     // Crafting's and Quick Loot's names ("Tin Lid added"), the vendor repair's rows.
     assert_eq!(display_name(world, TIN), "Tin Lid");
     assert_eq!(plain_error(world, &SimError::NotEquippable(TIN)), "Cannot equip or use Tin Lid");

@@ -113,7 +113,7 @@ pub const FAMILY: u32 = 256;
 // 162: [`more_flag::MELTDOWN`], a state bit that says the player holds Meltdown.
 // 164: the story page gains a death count ([`crate::progress::StoryEntry::Dead`], tag 3),
 // which a 162 guest cannot read and would drop the whole page for, quest states included.
-// 171: the companions' action game (`nvf_play::coop_companions`, game 61 on the action
+// 171: the companions' action game (`nvf_play_coop::coop_companions`, game 61 on the action
 // item): a guest's requests to the host and the host's party, offers and answers; a 164
 // host refuses it as an action of no known game.
 // 188 adds the host's extra-games choice to the reliable effects

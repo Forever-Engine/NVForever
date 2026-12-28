@@ -2,12 +2,12 @@
 //! the host's lobby choice and the messages a guest's game and
 //! the host's send each other for a conversation the host runs.
 //!
-//! - **The choice** (the lobby settings row [`KEY`], `crate::lobby_settings`): off by default, the
+//! - **The choice** (the lobby settings row [`KEY`], `nvf_play::lobby_settings`): off by default, the
 //!   host's own row counts for the whole party; a guest reads what the host told it, with the
 //!   other rows.
 //! - **Independent of Quest sync**: the host's world advances whoever moves a quest; what a
 //!   guest's own save keeps of it follows that guest's Quest sync choice, as it always did.
-//! - **The messages** ([`Msg`], actions of game [`game::PARTY`](crate::coop_tables::game::PARTY)):
+//! - **The messages** ([`Msg`], actions of game [`game::PARTY`](nvf_play::coop_tables::game::PARTY)):
 //!   a guest sends its items ([`Msg::Items`], the player's place for the request), then its
 //!   request ([`Msg::Open`], [`Msg::Pick`], [`Msg::Leave`], [`Msg::Activate`], [`Msg::Button`]);
 //!   the host answers a guest alone with [`Msg::Reply`] or [`Msg::MenuReply`]. The host's own
@@ -16,11 +16,11 @@
 //!
 //! Log: `party mode: ...`.
 
-use crate::coop_tables::{game, Tables, R, W};
-use crate::lobby_settings::LobbySettings;
-use crate::script::{with_world, ScriptState};
-use crate::sim::SimState;
-use crate::PlaySet;
+use nvf_play::coop_tables::{game, Tables, R, W};
+use nvf_play::lobby_settings::LobbySettings;
+use nvf_play::script::{with_world, ScriptState};
+use nvf_play::sim::SimState;
+use nvf_play::PlaySet;
 use bevy::prelude::*;
 use fnv_game::coop_joint::Source;
 use fnv_game::coop_party::{Notice, Refusal, Reply, Request, Then};
@@ -529,9 +529,9 @@ fn talks(
     mut script: Option<ResMut<ScriptState>>,
     mut tables: Option<ResMut<Tables>>,
     lobby: Option<Res<LobbySettings>>,
-    mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>,
+    mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>,
     time: Option<Res<Time<Real>>>,
-    phys: Option<Res<crate::phys::PhysState>>,
+    phys: Option<Res<nvf_play::phys::PhysState>>,
     mut sim: Option<ResMut<SimState>>,
     mut held: Local<Held>,
 ) {
@@ -745,7 +745,7 @@ fn guest_talks(
     tables: &mut Tables,
     on: bool,
     held: &mut Held,
-    corner: &mut Option<ResMut<crate::corner_messages::CornerMessages>>,
+    corner: &mut Option<ResMut<nvf_play::corner_messages::CornerMessages>>,
 ) {
     if g.party.remote != on {
         info!("party mode: {} for this game", if on { "on" } else { "off" });
@@ -1051,7 +1051,7 @@ mod tests {
 
     #[test]
     fn party_mode_is_off_until_chosen_needs_no_quest_sync_and_a_guest_follows_the_host() {
-        use crate::lobby_settings::LobbySettings;
+        use nvf_play::lobby_settings::LobbySettings;
         let mut l = LobbySettings::default();
         assert!(!party_on(Some(&l)) && !party_on(None), "off by default");
         assert!(l.set_own(KEY, "1"));
@@ -1084,7 +1084,9 @@ mod tests {
         let data = GameData::build(&lo, &schema, fnv_script::FunctionTable::load(&functions).unwrap(), &json, &refs);
         let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
 
-        let mut tables = Tables { on: true, host: true, ..Default::default() };
+        let mut tables = Tables::default();
+        tables.on = true;
+        tables.host = true;
         tables.names.insert(1, "Guest".into());
         let mut held = Held::default();
 
@@ -1159,7 +1161,10 @@ mod tests {
         let data = GameData::build(&lo, &schema, fnv_script::FunctionTable::load(&functions).unwrap(), &json, &refs);
         let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
 
-        let mut tables = Tables { on: true, host: true, me: Some(0), ..Default::default() };
+        let mut tables = Tables::default();
+        tables.on = true;
+        tables.host = true;
+        tables.me = Some(0);
         tables.names.insert(1, "Guest".into());
         let mut held = Held::default();
 
@@ -1181,7 +1186,10 @@ mod tests {
         assert_eq!((to, Msg::decode(&back)), (1, Some(blast)));
 
         // Guest sends Request::Activate and ignores late MenuReply box (seq mismatch).
-        let mut guest_tables = Tables { on: true, host: false, me: Some(1), ..Default::default() };
+        let mut guest_tables = Tables::default();
+        guest_tables.on = true;
+        guest_tables.host = false;
+        guest_tables.me = Some(1);
         let mut guest_held = Held::default();
         let mut corner = None;
         g.party.out.push(Request::Activate { reference: FormId(0xB00) });
@@ -1353,7 +1361,10 @@ mod tests {
         with_world(rt, &mut sim, |rt| rt.game.new_game());
         rt.game.coop_guest = !host;
         sim.world.get(CLERK).unwrap().cell = Some(SHOP);
-        let mut tables = Tables { on: true, host, me: Some(u8::from(!host)), ..Default::default() };
+        let mut tables = Tables::default();
+        tables.on = true;
+        tables.host = host;
+        tables.me = Some(u8::from(!host));
         if host {
             tables.names.insert(1, "Guest".into());
             tables.spots.insert(1, (SHOP.0, [100.0, 0.0, 0.0]));

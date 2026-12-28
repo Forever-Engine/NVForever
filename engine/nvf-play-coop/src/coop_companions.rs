@@ -37,10 +37,10 @@
 //! Log: `co-op companions: …` (requests, answers, the party's changes).
 
 use crate::coop_progress::CoopProgress;
-use crate::coop_tables::{game, Tables, R, W};
-use crate::script::{with_world, ScriptState};
-use crate::sim::SimState;
-use crate::PlaySet;
+use nvf_play::coop_tables::{game, Tables, R, W};
+use nvf_play::script::{with_world, ScriptState};
+use nvf_play::sim::SimState;
+use nvf_play::PlaySet;
 use bevy::prelude::*;
 use fnv_game::coop_companions::{CharacterId, Refusal, Request};
 use fnv_sim::FormId;
@@ -607,7 +607,7 @@ fn companion_items(game: &fnv_game::game::Game, actor: FormId) -> BTreeMap<FormI
         .unwrap_or_default()
 }
 
-fn say(corner: &mut Option<ResMut<crate::corner_messages::CornerMessages>>, n: String) {
+fn say(corner: &mut Option<ResMut<nvf_play::corner_messages::CornerMessages>>, n: String) {
     info!("co-op companions: {n}");
     if let Some(c) = corner.as_mut() {
         c.push(n.into());
@@ -989,7 +989,7 @@ fn guest(
     mut sim: Option<ResMut<SimState>>,
     mut tables: Option<ResMut<Tables>>,
     mut st: ResMut<GuestSide>,
-    mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>,
+    mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>,
 ) {
     let (Some(script), Some(sim), Some(tables)) = (
         script.as_deref_mut(),

@@ -45,9 +45,9 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 | 7, the wheel's messages | 24, 12 | The blob reads as a wheel message. Its table is another player's id, not the sender's. An invitation carries the sender's own nonce (its id in the top 4 bits), at most one a second. Every other message names a duel or trade between the sender and that player that the host saw begin (it keeps at most two per inviter, the host's own included, and a new one forgets only that inviter's oldest); a thrown body's names one the sender is in. A duel's countdown is 2 to 7 s, its winner one of its two players or nobody, a thrown body's speed within 1000 units/s on each axis. A trade's items are ones a player can carry, their condition 0 to 1 and their mods in slots the item has; its counts at least 1, its prices 1 to 99,999 caps (0 declines), and a count times its price at most 2,147,483,647. A sale's groups of units add up to its count, each in the same bounds (magazine at most 4096, an owner the host knows). |
 | 10, a ping | 4, 1 | The blob reads as a ping, for everyone. Its place is a cell or worldspace of the host's load order. Its point is within 30000 units of where the guest last stood. |
 | 40, the NPC talked to | 4, 2 | Table 0, one reference: 0 (none), or a placed actor of the host's load order within 20000 units of where the guest last stood. |
-| 70, a chat message's part | 48, 24 | The blob reads as a part (`nvf_play::coop_chat::Part`). Public: table everyone. A whisper: table the other player it names, not the sender. An overheard whisper is the host's alone to make. Never relayed: the host's game puts the message together, cleans it, cuts it at the lobby's `chat-limit` and keeps each sender's budget (4 messages, one more a second), then sends each player its own copy. |
+| 70, a chat message's part | 48, 24 | The blob reads as a part (`nvf_play_coop::coop_chat::Part`). Public: table everyone. A whisper: table the other player it names, not the sender. An overheard whisper is the host's alone to make. Never relayed: the host's game puts the message together, cleans it, cuts it at the lobby's `chat-limit` and keeps each sender's budget (4 messages, one more a second), then sends each player its own copy. |
 
-## The interaction wheel (`nvf_play::coop_social`)
+## The interaction wheel (`nvf_play_coop::coop_social`)
 
 - Looking at another player in reach shows **Interact**. E opens a wheel in the weapon
   wheel's style with two slices: **Duel** on the left and **Trade** on the right.
@@ -99,7 +99,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     pickup in the frame the host's word that it took the item arrives is asked of the host
     like any other. Negotiated games require feature 7761 revision 1 (see coop-net-core.md).
 
-## One conversation per NPC (`nvf_play::coop_talk`)
+## One conversation per NPC (`nvf_play_coop::coop_talk`)
 
 - Each game tells the others which actor its player is talking to (game 40), again every
   few seconds while the talk lasts.
@@ -108,7 +108,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - While the talk lasts only the players' hits hurt it (`fnv_game::combat::talk_guard`).
   With the host's setting **Players can kill NPCs in conversation** off, nobody's do.
 
-## Name tags and pings (`nvf_play::world_marks`, `safe_zone`)
+## Name tags and pings (`nvf_play_coop::world_marks`, `safe_zone`)
 
 - Name tags show the other players' names over their heads, through walls. They fade between
   two distances (settings; both distances are lists of seven).
@@ -120,7 +120,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - Marks stay off the HUD's own pieces (`safe_zone`).
 - Outside a co-op session Ping does nothing (owner decision 2026-11-28, #4875).
 
-## Text chat (`nvf_play::coop_chat`, #8124)
+## Text chat (`nvf_play_coop::coop_chat`, #8124)
 
 - **Chat** (default Y, rebindable under Controls) opens a line at the screen's foot, the last
   few messages over it. Enter sends, Esc drops it; while it is open the keys are the line's.
@@ -138,7 +138,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - Negotiated per link as optional feature `8124` (`engine/nvf-coop/features/coop-chat.wire`):
   unpatched peers still join and play normally; `game::CHAT` is gated per peer on agreement.
 
-## Emotes (`nvf_play::emotes`, nvforever `emote_play.rs`)
+## Emotes (`nvf_play_coop::emotes`, nvforever `emote_play.rs`)
 
 - Animations of the base game's own idles, played on the player's body for every player to
   see. The player's state carries the emote (`PlayerState::emote`).

@@ -316,7 +316,7 @@ fn watch(
     mut pushes: MessageWriter<nvf_play::combat::ActorPush>,
     actor_world: Option<Res<crate::actors::ActorWorld>>,
     idles: Option<Res<crate::idles::PlayerIdles>>,
-    mut social: Option<ResMut<nvf_play::coop_social::Social>>,
+    mut social: Option<ResMut<nvf_play_coop::coop_social::Social>>,
 ) {
     let me = FormId::PLAYER_REF;
     let thrown = social.as_deref_mut().and_then(|s| s.thrown.take());

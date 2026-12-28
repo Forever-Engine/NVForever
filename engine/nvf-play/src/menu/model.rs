@@ -875,7 +875,7 @@ pub struct Quantity {
     /// The stack's size, the most it can move.
     pub max: i32,
     pub amount: i32,
-    /// The prompt's line instead of "How many?" (the co-op trade's price, `crate::coop_social::barter`).
+    /// The prompt's line instead of "How many?" (the co-op trade's price, `nvf_play_coop::coop_social::barter`).
     pub label: Option<&'static str>,
 }
 
@@ -1231,7 +1231,7 @@ pub struct MenuModel {
     /// the scripts' game ([`MenuModel::set_cards`]).
     pub cards: Vec<FormId>,
     /// A co-op trade between two players drawn on the barter screen
-    /// (`crate::coop_social::barter`): its rows and commands are that module's, not
+    /// (`nvf_play_coop::coop_social::barter`): its rows and commands are that module's, not
     /// [`MenuModel::apply`]'s.
     pub coop: bool,
 }
@@ -1754,7 +1754,7 @@ impl MenuModel {
         MenuModel::empty(Mode::Inventory, "Inventory".into())
     }
 
-    pub(crate) fn empty(mode: Mode, title: String) -> MenuModel {
+    pub fn empty(mode: Mode, title: String) -> MenuModel {
         MenuModel {
             mode,
             search: Default::default(),

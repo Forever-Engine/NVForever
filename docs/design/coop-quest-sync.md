@@ -7,8 +7,8 @@ or sitting a line out, while a shared quest is part way through warns first. It 
 joint progression (`docs/design/coop-shared-progress.md` §3).
 
 Code: `crates/fnv-game/src/coop_questlines.rs` (the lines, the guest's choices, the checks),
-`coop_joint.rs` (the host's offers), `engine/nvf-play/src/coop_progress.rs` (the guest's
-filter, the choices sent to the host), `engine/nvf-play/src/lobby.rs` (the menus),
+`coop_joint.rs` (the host's offers), `engine/nvf-play-coop/src/coop_progress.rs` (the guest's
+filter, the choices sent to the host), `engine/nvf-play-coop/src/lobby.rs` (the menus),
 `engine/nvf-coop/src/progress.rs` (`Progress::JointChoice` carries the lines sat out),
 `engine/nvforever/src/coop.rs` (the lobby's player list).
 
@@ -258,7 +258,7 @@ Off, everything above and the guest's limits are as they were.
 
 **With it on**, for every guest:
 
-1. **The host runs the conversation** (`fnv_game::coop_party`, `nvf_play::coop_party`). The guest's
+1. **The host runs the conversation** (`fnv_game::coop_party`, `nvf_play_coop::coop_party`). The guest's
    game asks (`Open`, `Pick`, `Leave`, action game 41, `nvf_play::coop_tables::game::PARTY`); the
    host opens the greeting for it, picks its choices and answers with the lines said and the choices
    or the end. The host's world's topics, conditions and quest stages decide what is offered; the
@@ -428,7 +428,7 @@ is sent without a source.
 be. This fits the trust model of the rest of co-op (a guest's save and its own state are its own); a check against
 what the host last saw the guest carry is a follow-up.
 
-Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play/src/coop_party.rs`, `lobby.rs`.
+Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play-coop/src/coop_party.rs`, `lobby.rs`.
 Needs a two-player run to prove: see the pull request.
 
 Skill, S.P.E.C.I.A.L., karma, perk and fame and infamy conditions in a guest's talk read the guest, not the host: the guest tells its values (`Msg::Stats`) before each request and the host seats them for the player while it runs the guest's line (`Game::party_set_traits`, `party.stats`). The host keeps the values within the game's ranges and the perks the data knows; it cannot see the guest's save, so the guest's word stands within them. Fame and infamy (per reputation, within 0 to 100000) are told with them.

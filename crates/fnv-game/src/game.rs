@@ -3181,7 +3181,7 @@ pub struct Game<'a> {
     /// (`crate::coop_joint`), by actor. Not saved: the link refills it.
     pub coop_joint_guests: BTreeMap<FormId, crate::coop_joint::JointGuest>,
     /// A co-op host: a player that shared quest progress dropped and may come back
-    /// (nvf-play `coop_progress::Returns`): its stages are offered (to nobody here) so they
+    /// (nvf-play-coop `coop_progress::Returns`): its stages are offered (to nobody here) so they
     /// are kept for it. Not saved.
     pub coop_joint_away: bool,
     /// The host's stage offers waiting for the engine (`Game::take_joint_offers`).
@@ -3225,7 +3225,7 @@ pub struct Game<'a> {
     /// Not part of the saved state.
     pub coop_disguises_cache: std::sync::OnceLock<Vec<crate::coop_disguises::Disguise>>,
     /// A co-op guest that chose to share quest progress this session (the join
-    /// question; nvf-play `coop_progress` keeps it current).
+    /// question; nvf-play-coop `coop_progress` keeps it current).
     pub coop_joint_on: bool,
     /// This load order's quest prerequisites for joint progression, read on first use
     /// (`crate::coop_prereqs`). Not part of the saved state.
@@ -3560,7 +3560,7 @@ pub struct Game<'a> {
     /// finds its talk going on ([`Game::begin_package_talk`]).
     pub(crate) package_talks: BTreeMap<FormId, crate::package_talk::PackageTalk>,
     /// Co-op: the actors in a conversation with any player now (the engine sets it each
-    /// frame, nvf-play `coop_talk`; empty outside a session). Only the players' hits
+    /// frame, nvf-play-coop `coop_talk`; empty outside a session). Only the players' hits
     /// hurt them meanwhile, or nobody's ([`Game::coop_talk_kill`]; `combat::talk_guard`).
     pub coop_talking: BTreeSet<FormId>,
     /// A co-op guest without Party mode: the actors whose StartConversation with this

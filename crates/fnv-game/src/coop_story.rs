@@ -5,7 +5,7 @@
 //!   script makes to the player's items (AddItem, RemoveItem, RemoveAllItems), perks
 //!   (AddPerk, RemovePerk) and spells (AddSpell, RemoveSpell) is recorded here as a net
 //!   change ([`CoopStory`]). So are the companion perks the host's companions give
-//!   (nvf-play `coop_companions`). Dead Money's collar and jumpsuit, the gear
+//!   (nvf-play-coop `coop_companions`). Dead Money's collar and jumpsuit, the gear
 //!   it takes, Old World Blues' gown: all come from scripts [observed: DM SCPT
 //!   0x0100C59E `player.RemoveAllItems`, OWB adds and equips the Patient Gown].
 //! - **Hand-outs count too** ([`HandOut`]): what the host's quest scripts hand out and

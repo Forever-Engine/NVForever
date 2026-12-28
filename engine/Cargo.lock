@@ -6013,6 +6013,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-play-coop"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-font",
+ "fnv-game",
+ "fnv-phys",
+ "fnv-save",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-util",
+ "nvf-assets",
+ "nvf-coop",
+ "nvf-play",
+ "proptest",
+ "rand_chacha",
+ "rand_core 0.9.5",
+ "serde_json",
+]
+
+[[package]]
 name = "nvf-rtgi"
 version = "0.10.1"
 
@@ -6162,6 +6186,7 @@ dependencies = [
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
+ "nvf-play-coop",
  "nvf-rtgi",
  "nvf-rtgi-live",
  "nvf-shader-types",

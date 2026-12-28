@@ -2720,7 +2720,7 @@ graphics preset leaves the switch off. Enhanced turns it on.
   a lobby. It stays on while a lobby is open or joined.
 - Off by default; kept in `NVForever.ini` `[Settings]` [design].
 - Greyed while a lobby is open or this game is a guest in one.
-- Registered in `engine/nvf-play/src/lobby.rs`
+- Registered in `engine/nvf-play-coop/src/lobby.rs`
 The name-tag rows are what only a co-op game uses; each is greyed while the
 Co-op switch (the main menu's Co-op entry) is off, its value kept ("Needs Co-op.", the shared `NEEDS`
 table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too).
@@ -2759,7 +2759,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 - On the page: On: the other players' names are shown over their heads, through walls. Off:
   not shown.
-- Registered in `engine/nvf-play/src/world_marks.rs`
+- Registered in `engine/nvf-play-coop/src/world_marks.rs`
 
 ### `name-tag-near`: Name tags fade from
 
@@ -2767,7 +2767,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Its choices: 500, 1000, 1500 (the default), 2000, 3000, 4000 and 6000 units. Shown as a
   list; an older slider number in the INI still loads as the choice it stood for.
 - Greyed while Player name tags is off.
-- Registered in `engine/nvf-play/src/world_marks.rs`
+- Registered in `engine/nvf-play-coop/src/world_marks.rs`
 
 ### `name-tag-far`: Name tags gone at
 
@@ -2776,7 +2776,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Its choices: 2000, 3000, 4000 (the default), 6000, 8000, 12000 and 16000 units. Shown as a
   list; an older slider number in the INI still loads as the choice it stood for.
 - Greyed while Player name tags is off.
-- Registered in `engine/nvf-play/src/world_marks.rs`
+- Registered in `engine/nvf-play-coop/src/world_marks.rs`
 
 ### `coop-voice`: Voice chat
 
@@ -2844,7 +2844,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   lets the players go, so the game ends up where the scene would have left it. The host's row
   decides for its session; a guest's row is kept for when it hosts.
 - Greyed while Co-op is off.
-- Registered in `engine/nvf-play/src/coop_skip.rs`
+- Registered in `engine/nvf-play-coop/src/coop_skip.rs`
 
 ## NVF Features › Advanced Movement
 

@@ -452,7 +452,7 @@ fn companion_perks_are_the_hosts_alone() {
 }
 
 /// One round of the companion-perk exchange: each player sends the follow perks its own
-/// companions give, and each takes the others' (`nvf-play` coop_companions).
+/// companions give, and each takes the others' (`nvf-play-coop` coop_companions).
 fn party_round(players: &mut [(Game, Vec<FormId>)]) {
     let sent: Vec<Vec<FormId>> = players.iter().map(|(g, m)| fnv_game::coop_perks::own_companion_perks(g, m)).collect();
     for (i, (g, mirrored)) in players.iter_mut().enumerate() {

@@ -33,7 +33,7 @@
 //! read-only ([`LobbySettings::set_host`], set by nvforever's replication from the host's
 //! `Effect::Lobby`, which carries every host row by key so a new row needs no wire change), and
 //! reads them through [`LobbySettings::on`]. Single player never reads the host's values, and
-//! is unchanged: the consumers of a row ([`apply_to_consumers`]) have their own default.
+//! is unchanged: the consumers of a row (`nvf_play_coop::lobby_settings::apply_to_consumers`) have their own default.
 //!
 //! # Adding a row
 //!
@@ -697,36 +697,6 @@ pub fn set_text(world: &mut World, key: &str, text: &str) -> bool {
     true
 }
 
-/// Hand this game's own values to what reads them in play: the extra games' row and the
-/// kill rule's (nvforever's co-op reads friendly fire and join approval the same way).
-pub fn apply_to_consumers(settings: Option<Res<LobbySettings>>, extra: Option<ResMut<crate::extra_games::ExtraGames>>, talk: Option<ResMut<crate::coop_talk::TalkGuard>>) {
-    let Some(settings) = settings.filter(|s| s.is_changed()) else { return };
-    if let Some(mut extra) = extra {
-        let on = settings.own_on("extra-coop-games");
-        if extra.own() != on {
-            info!("co-op: extra games {}", if on { "on" } else { "off" });
-            extra.set_own(on);
-        }
-    }
-    if let Some(mut talk) = talk {
-        let on = settings.own_on("kill-in-conversation");
-        if talk.players_may_kill != on {
-            info!("co-op talk: players can{} kill NPCs in conversation", if on { "" } else { "not" });
-            talk.players_may_kill = on;
-        }
-    }
-}
-
-pub struct LobbySettingsPlugin;
-
-impl Plugin for LobbySettingsPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<LobbySettings>().init_resource::<LobbySettingsFile>();
-        app.add_systems(PostStartup, load.after(crate::settings::apply_stored));
-        app.add_systems(Update, apply_to_consumers);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,7 +721,7 @@ mod tests {
     fn app_with_file(ini: Option<PathBuf>) -> App {
         let mut app = App::new();
         app.insert_resource(SettingsFile(ini));
-        app.add_plugins(LobbySettingsPlugin);
+        app.init_resource::<LobbySettings>().init_resource::<LobbySettingsFile>();
         app.world_mut().run_system_once(load).unwrap();
         app
     }
@@ -1130,20 +1100,6 @@ mod tests {
         assert!(s.host_rows_in(&rows).contains(&("party".to_string(), "1".to_string())), "sent to the guests whatever the host's own switch is");
         // And no row of the real table needs the progression switch.
         assert!(ROWS.iter().all(|r| r.requires.iter().all(|(p, _)| *p != "quest-sync")));
-    }
-
-    #[test]
-    fn a_change_of_the_row_changes_the_store_and_what_reads_it() {
-        let mut app = app_with_file(None);
-        app.add_plugins(crate::extra_games::ExtraGamesPlugin);
-        app.insert_resource(crate::coop_talk::TalkGuard::default());
-        app.update();
-        assert!(set_text(app.world_mut(), "extra-coop-games", "1"));
-        app.update();
-        assert!(crate::extra_games::on(app.world()), "the games' own accessor follows");
-        assert!(set_text(app.world_mut(), "kill-in-conversation", "0"));
-        app.update();
-        assert!(!app.world().resource::<crate::coop_talk::TalkGuard>().players_may_kill);
     }
 
     #[test]

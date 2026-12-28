@@ -1,5 +1,5 @@
 //! Co-op, the game side of the network core (`nvf_coop`): hosting and joining a lobby from
-//! the Co-op screens (`nvf_play::lobby`), this player's state sent to the others, the
+//! the Co-op screens (`nvf_play_coop::lobby`), this player's state sent to the others, the
 //! other players drawn, and the host's world shared with its guests. `--host <port>` and
 //! `--join <code>` do the same from the command line.
 //!
@@ -837,7 +837,7 @@ impl Plugin for CoopPlugin {
             .add_message::<nvf_play::terminal::TerminalLockedOut>()
             .add_message::<nvf_play::coop_voice::VoiceOut>()
             .add_message::<nvf_play::coop_voice::VoiceIn>()
-            .add_plugins(nvf_play::coop_progress::CoopProgressPlugin)
+            .add_plugins(nvf_play_coop::coop_progress::CoopProgressPlugin)
             .add_systems(
                 PostStartup,
                 (move |mut s: ResMut<CoopSwitch>| {
@@ -845,7 +845,7 @@ impl Plugin for CoopPlugin {
                         s.on = true;
                     }
                 })
-                .after(nvf_play::lobby::load_switch),
+                .after(nvf_play_coop::lobby::load_switch),
             )
             // The same order as one chain; what has nothing to do in single player runs only
             // with [`coop_runs`]. The systems a single player game still runs say why.
@@ -940,7 +940,7 @@ impl Plugin for CoopPlugin {
                     .before(crate::locomotion::walk_test)
                     .run_if(coop_runs),
             )
-            // `progress` always: it empties `nvf_play::coop_progress`'s outbox and keeps its
+            // `progress` always: it empties `nvf_play_coop::coop_progress`'s outbox and keeps its
             // role current, in single player too. `codemod_sync::pump` always: it dispatches
             // the code mods' local events in single player too.
             .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), codemod_sync::pump, codemod_revive::pump).chain().after(take_events));
@@ -1667,7 +1667,7 @@ impl FormCheck for HostForms {
     fn item_data(&self, form: u32, data: &nvf_coop::repl::ItemData) -> bool {
         // A mod only in a slot the weapon has (WMI1 to WMI3, bits 1, 2, 4); an owner the
         // host's data has [design].
-        let slots = nvf_play::coop_social::mod_slots(self.forms, FormId(form));
+        let slots = nvf_play_coop::coop_social::mod_slots(self.forms, FormId(form));
         // A magazine only in a weapon.
         let weapon = self.forms.item(FormId(form)).is_some_and(|i| i.weapon_traits.is_some());
         data.mods & !slots == 0 && (data.magazine.is_none() || weapon) && data.owner.is_none_or(|o| self.sig(o).is_some())
@@ -1733,7 +1733,7 @@ fn host_progress_rules(mut coop: ResMut<Coop>) {
 }
 
 /// The lobby screen's view of the player's progress: the shared story, the script runtime and the solo save base.
-type LobbyProgressParams<'a> = (Option<Res<'a, nvf_play::coop_progress::CoopProgress>>, Option<Res<'a, nvf_play::script::ScriptState>>, Option<Res<'a, nvf_play::save::SoloBase>>);
+type LobbyProgressParams<'a> = (Option<Res<'a, nvf_play_coop::coop_progress::CoopProgress>>, Option<Res<'a, nvf_play::script::ScriptState>>, Option<Res<'a, nvf_play::save::SoloBase>>);
 
 /// The lobby screens' asks, and what they show.
 #[allow(clippy::too_many_arguments)]
@@ -1847,7 +1847,7 @@ fn lobby(
                 coop.asking.retain(|(p, _)| p != peer);
             }
             LobbyRequest::Admit { .. } => {}
-            // A guest's quest sync choices: `nvf_play::coop_progress` keeps them.
+            // A guest's quest sync choices: `nvf_play_coop::coop_progress` keeps them.
             LobbyRequest::QuestSync(_) | LobbyRequest::SitOut { .. } => {}
             LobbyRequest::Cancel => {
                 if coop.joining == Joining::Finding {
@@ -2035,7 +2035,7 @@ fn track_place(world: &mut World) {
 /// ([`connect::hand_over`]); when the new run fails and this one stays, it hosts again.
 /// A join that failed while the lobby screen is not open (a join a load restarted, from
 /// the world) says why in the corner, with the join screen's words (#6312).
-fn tell_failed_join(mut coop: ResMut<Coop>, screen: Option<Res<nvf_play::lobby::LobbyScreen>>, mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>) {
+fn tell_failed_join(mut coop: ResMut<Coop>, screen: Option<Res<nvf_play_coop::lobby::LobbyScreen>>, mut corner: Option<ResMut<nvf_play::corner_messages::CornerMessages>>) {
     if coop.untold_failure.is_none() {
         return;
     }
@@ -3009,7 +3009,7 @@ fn forget_station(id: u8, host: bool, audio: &mut nvf_play::coop_audio::SharedAu
     inbox.retain(|(from, item)| !Action::decode(item).is_some_and(|a| a.game == AUDIO && (if host { *from } else { a.from }) == id));
 }
 
-fn forget_throw(id: u8, host: bool, social: &mut nvf_play::coop_social::Social, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
+fn forget_throw(id: u8, host: bool, social: &mut nvf_play_coop::coop_social::Social, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
     use nvf_play::{coop_social::wire::Msg, coop_tables::game};
     let old = |from, kind, blob: &[u8]| from == id && kind == game::SOCIAL && matches!(Msg::decode(blob), Some(Msg::Thrown { .. }));
     social.throws.remove(&id);
@@ -3032,7 +3032,7 @@ fn take_events(
     (mut opened, mut locked_out): (MessageReader<LockOpened>, MessageReader<nvf_play::terminal::TerminalLockedOut>),
     (solo, mut knock, creator, player): (Option<Res<nvf_play::save::SoloBase>>, Option<ResMut<crate::player_knockdown::PlayerKnockdown>>, Option<Res<nvf_play::creator::CreatorData>>, Option<Res<Player>>),
     loc: Option<Res<Location>>,
-    (mut social, mut audio, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_audio::SharedAudio>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
+    (mut social, mut audio, mut tables): (Option<ResMut<nvf_play_coop::coop_social::Social>>, Option<ResMut<nvf_play::coop_audio::SharedAudio>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
 ) {
     let now = time.elapsed_secs();
     let coop = &mut *coop;
@@ -5889,7 +5889,7 @@ fn downed(
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
     (target, mut screen, kit, mut downed_players): (Res<nvf_play::activate::Target>, ResMut<nvf_play::coop_downed::DownedScreen>, Option<Res<nvf_play::coop_mates::ReviveKit>>, Option<ResMut<nvf_play::coop_downed::DownedPlayers>>),
     lobby: Option<Res<nvf_play::lobby_settings::LobbySettings>>,
-    mut social: Option<ResMut<nvf_play::coop_social::Social>>,
+    mut social: Option<ResMut<nvf_play_coop::coop_social::Social>>,
     mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
     mut corpses: Query<&mut crate::ragdoll::Corpse>,
 ) {
@@ -5952,7 +5952,7 @@ fn downed(
         let me_down = rt.game.is_dead(FormId::PLAYER_REF);
         // With no other player there is no co-op wipe: a host alone in its lobby does not
         // go back to a shared save.
-        let everyone = nvf_play::coop_progress::everyone_down(me_down, coop.peers.values().map(|p| (p.down, p.lost)));
+        let everyone = nvf_play_coop::coop_progress::everyone_down(me_down, coop.peers.values().map(|p| (p.down, p.lost)));
         let alone = me_down && coop.alone_down;
         if d.everyone != everyone || d.alone != alone {
             d.everyone = everyone;
@@ -6678,7 +6678,7 @@ mod tests {
 
     #[test]
     fn story_offer_skips_solo_but_cleans_up_after_a_lobby() {
-        use nvf_play::coop_social::Social;
+        use nvf_play_coop::coop_social::Social;
         let mut app = App::new();
         app.insert_resource(Coop::new(String::new())).init_resource::<Time>().init_resource::<Social>();
         add_story_offer(&mut app);
@@ -7973,7 +7973,7 @@ mod tests {
     #[test]
     fn a_new_occupant_does_not_inherit_a_duel_throw() {
         use nvf_play::{coop_social::wire::Msg, coop_tables::game};
-        let mut social = nvf_play::coop_social::Social::default();
+        let mut social = nvf_play_coop::coop_social::Social::default();
         let mut tables = nvf_play::coop_tables::Tables::default();
         let mut inbox = Vec::new();
         for id in [1, 2] {

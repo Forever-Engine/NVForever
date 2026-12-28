@@ -1,4 +1,4 @@
-//! Where the other players' heads are, for their name tags (`nvf_play::world_marks`): the
+//! Where the other players' heads are, for their name tags (`nvf_play_coop::world_marks`): the
 //! head bone of each other player's puppet in this player's place, every frame, whatever
 //! the body does: standing, in an emote, seated on furniture (a chair, a slot machine's
 //! stool), at an arm-wrestling table. The tag stands over the drawn head, so it stays on
@@ -10,7 +10,7 @@
 //! tag stands over its feet as before (`world_marks::HEAD_HEIGHT`).
 
 use bevy::prelude::*;
-use nvf_play::coop_social::SocialMates;
+use nvf_play_coop::coop_social::SocialMates;
 use nvf_play::emotes::MateHeads;
 use std::collections::HashMap;
 
@@ -82,7 +82,7 @@ fn track(mates: Option<Res<SocialMates>>, rigs: Query<&ActorRig>, globals: Query
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nvf_play::coop_social::Mate;
+    use nvf_play_coop::coop_social::Mate;
 
     fn mate(reference: u32, here: bool, lost: bool) -> Mate {
         Mate { id: 1, name: "Host".into(), reference, here, feet: [100.0, 200.0, 0.0], yaw: 0.0, down: false, body: None, lost, interior: None, world: 0, combat: false, no_travel: false, loading: false }

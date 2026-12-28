@@ -839,7 +839,7 @@ pub fn plugin_list(d: &crate::PlayData) -> Vec<PluginEntry> {
 
 /// A followed save taken now, at quit or load, for [`flush_on_exit`] to write
 /// (`coop_progress`).
-pub(crate) fn save_now_for_exit(world: &mut World, r: &SaveRequest) -> Result<(), String> {
+pub fn save_now_for_exit(world: &mut World, r: &SaveRequest) -> Result<(), String> {
     save_as(world, r, true)
 }
 
@@ -1429,7 +1429,7 @@ fn report_written(world: &mut World) {
 
 /// Quitting (or starting again for a load) while saves are not on disk: write those still
 /// waiting for their picture without one and wait for the writer threads.
-pub(crate) fn flush_on_exit(world: &mut World) {
+pub fn flush_on_exit(world: &mut World) {
     if world.resource::<Messages<AppExit>>().is_empty() || !world.resource::<SaveWrites>().busy() {
         return;
     }
@@ -1965,7 +1965,7 @@ fn replay_claims(world: &mut World) {
     if std::env::var_os(SYNC_ENV).is_some() || std::env::var_os(REJOIN_ENV).is_some() {
         return;
     }
-    if world.get_resource::<crate::coop_progress::CoopProgress>().is_some_and(|p| p.role == crate::coop_progress::Role::Guest) {
+    if world.get_resource::<crate::coop_progress::CoopRole>().is_some_and(|p| p.0 == crate::coop_progress::Role::Guest) {
         return;
     }
     // On the played world (`crate::script::with_world`): between turns the game holds a

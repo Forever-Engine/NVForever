@@ -689,7 +689,7 @@ pub struct MenuChoice;
 type ChooseParts<'w, 's> = (
     Option<Res<'w, crate::tweaks::TweakSettings>>,
     Local<'s, bool>,
-    Option<ResMut<'w, crate::lobby::LobbyScreen>>,
+    Option<ResMut<'w, crate::lobby::LobbyHandle>>,
     Option<ResMut<'w, crate::split_screen::SplitScreen>>,
     Local<'s, Option<std::path::PathBuf>>,
     Option<Res<'w, crate::split_screen::PlayerTwo>>,

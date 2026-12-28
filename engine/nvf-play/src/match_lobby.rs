@@ -322,7 +322,7 @@ pub(crate) fn soft_backing(alpha: f32) -> bevy::ui::BackgroundGradient {
 
 /// The text colour of these boxes: the live HUD colour ([`crate::interface::hud_rgb`]), as the
 /// HP and AP bars and the cursor have it [design].
-pub(crate) fn hud_text_colour() -> Color {
+pub fn hud_text_colour() -> Color {
     amber(255.0)
 }
 

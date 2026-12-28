@@ -517,7 +517,7 @@ impl MoveStep {
     /// Puts this step between [`PlaySet::Input`] and [`PlaySet::Physics`]: done by each
     /// plugin that adds a system to it, so the system keeps that place in apps built
     /// without [`PlayerPlugin`] (tests), which chains the steps.
-    pub(crate) fn configure(self, app: &mut App) {
+    pub fn configure(self, app: &mut App) {
         app.configure_sets(Update, self.after(PlaySet::Input).before(PlaySet::Physics));
     }
 }

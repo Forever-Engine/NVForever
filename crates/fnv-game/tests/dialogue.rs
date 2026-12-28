@@ -1373,7 +1373,7 @@ fn an_attack_mid_line_ends_the_line_then_the_conversation_in_co_op() {
 }
 
 /// Co-op, #7792: the player walks away while the speaker says a line (the world's
-/// `Game::break_off_after_line`, nvf-play `coop_talk`): the line finishes and its end script
+/// `Game::break_off_after_line`, nvf-play-coop `coop_talk`): the line finishes and its end script
 /// runs, and the conversation closes after it, before what follows. Before, the walk-away cut
 /// the line and lost its end script: Sunny's reward line (INFO 0x0010B3DB) at response 3 of 4,
 /// and VCG02 never went on.
