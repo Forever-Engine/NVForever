@@ -1773,11 +1773,16 @@ fn lobby(
     mut state: ResMut<LobbyState>,
     (switch, split): (Res<CoopSwitch>, Option<Res<nvf_play::split_screen::SplitScreen>>),
     (progress, script, solo): LobbyProgressParams,
+    tables: Option<Res<nvf_play::coop_tables::Tables>>,
     (main_menu, mut loads): (Option<Res<nvf_play::main_menu::MainMenu>>, MessageWriter<nvf_play::save::LoadRequest>),
 ) {
     let now = time.elapsed_secs();
     let real_now = time.elapsed_secs_f64();
     let coop = &mut *coop;
+    // Close runs before the inbox. The guest who owns the board may have
+    // paid the win already. Split screen also uses Close to end its private
+    // lobby after the second window has gone.
+    let wait_for_owner = coop.is_host() && !coop.local_only() && tables.as_deref().is_some_and(|t| t.waits_to_close());
     for ask in asks.read() {
         match ask {
             LobbyRequest::Create(_) if !switch.on => info!("co-op: the Co-op switch is off: no lobby"),
@@ -1818,6 +1823,9 @@ fn lobby(
             LobbyRequest::OpenOnline(_) => {}
             LobbyRequest::CloseOnline if coop.local_only() => coop.close_online(None),
             LobbyRequest::CloseOnline => {}
+            LobbyRequest::Close if wait_for_owner => {
+                info!("co-op: finish or leave the staked match before closing the lobby");
+            }
             LobbyRequest::Close if coop.is_host() => {
                 coop.stop_hosting();
                 info!("co-op: lobby closed");
@@ -1967,7 +1975,11 @@ fn lobby(
             }
         }
     }
-    let hosting = hosting_of(coop);
+    let mut hosting = hosting_of(coop);
+    if let (true, Hosting::Open { note, .. }) = (wait_for_owner, &mut hosting) {
+        let why = tr("Finish or leave the staked match before closing the lobby.");
+        *note = Some(note.as_ref().map_or_else(|| why.to_string(), |n| format!("{n}\n{why}")));
+    }
     let mut players = Vec::new();
     if coop.link.is_some() {
         // Who shares quest progress and the questlines each sits out
@@ -6830,6 +6842,58 @@ mod tests {
         guest.start_joining(&crate::split::join_text(port, secret));
         assert!(guest.link.as_ref().unwrap().local_addr().unwrap().ip().is_loopback());
         assert!(guest.control.is_none() && coop.control.is_none());
+    }
+
+    #[test]
+    fn lobby_close_waits_for_the_guest_owners_result() {
+        use nvf_play::coop_tables::{game, joined_end, Tables};
+        use nvf_play::stake::End;
+        for g in [game::DARTS, game::POOL] {
+            let mut coop = Coop::new(String::new());
+            let session = net::Session::host_on(Box::new(NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
+            coop.link = Some(Link::new(session).unwrap());
+            let mut app = App::new();
+            app.insert_resource(coop)
+                .init_resource::<Tables>()
+                .init_resource::<Time<Real>>()
+                .init_resource::<LobbyState>()
+                .init_resource::<CoopSwitch>()
+                .add_message::<LobbyRequest>()
+                .add_message::<nvf_play::save::LoadRequest>()
+                .add_systems(Update, lobby);
+            let mut tables = app.world_mut().resource_mut::<Tables>();
+            tables.on = true;
+            tables.host = true;
+            tables.me = Some(0);
+            tables.out = Some((7, g, Vec::new()));
+            tables.stake_held = true;
+            // Both paid 60. The owner won, but its final view is still in flight.
+            app.world_mut().write_message(LobbyRequest::Close);
+            app.update();
+            assert!(app.world().resource::<Coop>().is_host(), "do not refund the losing seat");
+            assert!(matches!(&app.world().resource::<LobbyState>().hosting, Hosting::Open { note: Some(_), .. }));
+            app.world_mut().resource_mut::<Tables>().lost.push(1);
+            app.world_mut().write_message(LobbyRequest::Close);
+            app.update();
+            assert!(app.world().resource::<Coop>().is_host());
+            // The final view and the owner's empty view arrive together.
+            let mut t = app.world_mut().resource_mut::<Tables>();
+            t.lost.clear();
+            t.ended.insert(1, (7, End::Won(vec![1])));
+            t.left.push((1, 7));
+            app.world_mut().write_message(LobbyRequest::Close);
+            app.update();
+            assert!(app.world().resource::<Coop>().is_host(), "the game has not settled yet");
+            let mut t = app.world_mut().resource_mut::<Tables>();
+            let end = joined_end(&t, 1, 7, false).unwrap();
+            assert_eq!((540 + end.pays(1, 60, 2), 540 + end.pays(0, 60, 2)), (660, 540));
+            t.stake_held = false;
+            app.update();
+            assert!(app.world().resource::<Coop>().is_host(), "no delayed close to race a table leave");
+            app.world_mut().write_message(LobbyRequest::Close);
+            app.update();
+            assert!(!app.world().resource::<Coop>().is_host(), "settled, close normally");
+        }
     }
 
     /// The co-op systems run with a lobby, after one (what it left behind is cleaned up), and
