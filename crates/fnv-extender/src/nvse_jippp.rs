@@ -120,13 +120,16 @@ fn split_runtime_spec(spec: &str, attached: bool) -> Option<(&str, &str)> {
     }
 }
 
-/// Apply one `RuntimeNode` entry to live drawn models / equipped-weapon replay (`mode`:
-/// `0`/`2` detach, `1`/`3` attach).
+/// Apply one inserted `RuntimeNode` entry to live drawn models / equipped-weapon replay
+/// (`mode`: `0`/`2` remove, `1`/`3` insert). Attached-model entries stay list-only here
+/// so `AttachFormModel` / `CopyRuntimeNodes` / `ClearRuntimeNodes` never enroll the
+/// unrelated per-reference `nif_attachments` producer (`nif_attachments/tests.rs`).
 fn apply_runtime_node(g: &mut Game, target_form: FormId, node: &RuntimeNode, mode: u8) {
-    let Some((target, what)) = split_runtime_spec(&node.spec, node.attached) else { return };
     if node.attached {
-        g.apply_runtime_attachment(target_form, target, what, mode);
-    } else if (mode & 1) == 1 {
+        return;
+    }
+    let Some((target, what)) = split_runtime_spec(&node.spec, false) else { return };
+    if (mode & 1) == 1 {
         g.replay_runtime_insert(target_form, target, what);
     } else {
         g.remove_runtime_insert(target_form, what);
@@ -139,10 +142,10 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
     let v = match name {
         // `target toAttach mode "node|suffix"`: the form's model (with its own runtime
         // nodes) under the target's node, its root without one; modes 1 and 3 attach, 0
-        // and 2 remove, 2 and 3 at once on a drawn reference [documented: AttachFormModel].
-        // 1 on success: the form has a model (attaching or removing) [observed: jipppln].
-        // Passes `[*suffix*]model` into `Game::apply_runtime_attachment` so engine block
-        // names receive the suffix and modes 0/2 detach drawn models cleanly.
+        // and 2 remove, 3 at once on a drawn reference via legacy `SceneEdit::Attach`
+        // without enrolling the per-reference `nif_attachments` producer [documented:
+        // AttachFormModel]. 1 on success: the form has a model (attaching or removing)
+        // [observed: jipppln].
         "attachformmodel" => {
             let (Some(target), Some(src)) = (form(args, 0), form(args, 1)) else { return Some(Ok(zero)) };
             let mode = num(args, 2, 0.0) as i64;
@@ -162,7 +165,6 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             // A remove succeeds for a form with a model whether or not the entry was
             // there [observed: jipppln, a second remove gives 1 again].
             if mode & 1 == 0 {
-                g.apply_runtime_attachment(target, &node, &model_with_suffix, mode_u8);
                 return Some(Ok(XVal::Num(1.0)));
             }
             let plugin = g.other.plugin.clone();
@@ -195,7 +197,10 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     }
                 }
             }
-            g.apply_runtime_attachment(target, &node, &model_with_suffix, mode_u8);
+            if mode == 3 && fnv_game::functions::base_of(g, target).is_some() {
+                let at = (!node.is_empty()).then_some(node.as_str());
+                g.attach_model_now(target, at, &model_with_suffix);
+            }
             for n in &added_extra {
                 apply_runtime_node(g, target, n, mode_u8);
             }
@@ -380,13 +385,13 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let a = subject.unwrap_or(FormId::PLAYER_REF);
             let weapon = form(args, 0)
                 .map(|w| fnv_game::functions::base_of(g, w).unwrap_or(w))
-                .filter(|w| g.data.sigs.get(w).is_some_and(|s| s == b"WEAP"))
+                .filter(|w| g.data.sigs.get(&g.unclone(*w)).is_some_and(|s| s == b"WEAP"))
                 .or_else(|| fnv_game::functions::items::equipped_weapon(g, a));
             let Some(w) = weapon else { return Some(Ok(zero)) };
             let ammo = if args.get(1).is_some() {
                 let Some(am) = form(args, 1)
                     .map(|am| fnv_game::functions::base_of(g, am).unwrap_or(am))
-                    .filter(|am| g.data.sigs.get(am).is_some_and(|s| s == b"AMMO"))
+                    .filter(|am| g.data.sigs.get(&g.unclone(*am)).is_some_and(|s| s == b"AMMO"))
                 else {
                     return Some(Ok(zero));
                 };

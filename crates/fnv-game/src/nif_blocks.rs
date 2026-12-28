@@ -881,60 +881,6 @@ impl Game<'_> {
         crate::nif_blocks::call(self, "removenifblock", Some(r), &[XVal::Str(node.to_string())]);
     }
 
-    /// Apply a runtime `AttachModel` / `AttachFormModel` / `ClearRuntimeNodes` /
-    /// `CopyRuntimeNodes` attachment change (`mode`: `0`/`2` detach, `1`/`3` attach)
-    /// through the same attachment producer as `AttachModel`, supporting `[*suffix*]path`
-    /// block-name suffixes, dual player views, and equipped-weapon replay [design].
-    pub fn apply_runtime_attachment(&mut self, r: FormId, target: &str, what: &str, mode: u8) -> bool {
-        if what.is_empty() || mode > 3 {
-            return false;
-        }
-        let add = (mode & 1) == 1;
-        let player_both = r == FormId::PLAYER_REF && self.scene.uses_separate_player_models();
-        if add {
-            self.scene.want_model(what);
-        }
-        if player_both {
-            for player_view in [ModelView::ThirdPerson, ModelView::FirstPerson] {
-                self.scene.attachment_change(r, player_view, target, what, mode);
-                if !add {
-                    self.scene.detach_nodes_now(r, player_view, what);
-                }
-            }
-            if !add {
-                return true;
-            }
-            let mut any = false;
-            for player_view in [ModelView::ThirdPerson, ModelView::FirstPerson] {
-                if self.scene.tree_for(r, player_view).is_some_and(|t| target.is_empty() || find(t, target).is_some()) {
-                    self.scene.queue_for(player_view, SceneEdit::Attach { r, target: target.to_string(), model: what.to_string() });
-                    self.scene.attach_nodes_now(r, player_view, target, what);
-                    any = true;
-                }
-            }
-            return any;
-        }
-        self.scene.attachment_change(r, ModelView::Reference, target, what, mode);
-        if !add {
-            self.scene.detach_nodes_now(r, ModelView::Reference, what);
-            if r != FormId::PLAYER_REF && crate::functions::items::equipped_weapon(self, FormId::PLAYER_REF) == Some(r) {
-                self.sync_equipped_weapon_attachments();
-            }
-            return true;
-        }
-        if r != FormId::PLAYER_REF && crate::functions::items::equipped_weapon(self, FormId::PLAYER_REF) == Some(r) {
-            self.sync_equipped_weapon_attachments();
-            return true;
-        }
-        let Some(t) = self.scene.tree_for(r, ModelView::Reference) else { return false };
-        if !target.is_empty() && find(t, target).is_none() {
-            return false;
-        }
-        self.scene.queue_for(ModelView::Reference, SceneEdit::Attach { r, target: target.to_string(), model: what.to_string() });
-        self.scene.attach_nodes_now(r, ModelView::Reference, target, what);
-        true
-    }
-
     /// Symmetrically remove an inserted runtime node (`what`, with optional leading `^`
     /// for parent insertion) from `r` (when `r` is a placed reference) and from
     /// `PLAYER_REF` (both player views when separate models are active) when `r` is the

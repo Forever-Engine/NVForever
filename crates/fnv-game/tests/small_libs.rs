@@ -320,22 +320,20 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(as_mod(&mut g, "InsertNode", &[XVal::Ref(WEAPON), n(1.0), s("Bip01|Mine")]), n(0.0));
     let _ = g.scene.take_attachment_changes();
     assert_eq!(as_mod(&mut g, "AttachFormModel", &[light.clone(), box_.clone(), n(1.0), s("Root|*_X*")]), n(1.0));
-    let afm_adds = g.scene.take_attachment_changes();
-    assert!(afm_adds.iter().any(|c| c.reference == FormId(LIGHT) && c.target == "Root" && c.model == "*_X*Test\\Box.nif" && c.mode == 1), "{afm_adds:?}");
+    assert!(g.scene.take_attachment_changes().is_empty(), "AttachFormModel must not enroll reference-side attachment_changes");
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|*_X*Test\\Box.nif\" 2)"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Weapon\\BarrelDevice|Second_Barrel*_X*\" 1)"), n(1.0));
-    // A remove succeeds again with nothing left to remove [observed: jipppln] and queues detach.
+    // A remove succeeds again with nothing left to remove [observed: jipppln].
     assert_eq!(as_mod(&mut g, "AttachFormModel", &[light.clone(), box_.clone(), n(0.0), s("Root|*_X*")]), n(1.0));
-    let afm_rems = g.scene.take_attachment_changes();
-    assert!(afm_rems.iter().any(|c| c.reference == FormId(LIGHT) && c.model == "*_X*Test\\Box.nif" && c.mode == 0), "{afm_rems:?}");
+    assert!(g.scene.take_attachment_changes().is_empty());
     assert_eq!(as_mod(&mut g, "AttachFormModel", &[light.clone(), box_.clone(), n(0.0), s("Root")]), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|*_X*Test\\Box.nif\" 2)"), n(0.0));
-    // ClearRuntimeNodes detaches attached models owned by the calling plugin as well as inserted nodes.
+    // ClearRuntimeNodes drops attached models owned by the calling plugin without enrolling per-reference attachment_changes.
     assert_eq!(as_mod(&mut g, "AttachFormModel", &[light.clone(), box_, n(1.0), s("Root")]), n(1.0));
     let _ = g.scene.take_attachment_changes();
     assert!(matches!(as_mod(&mut g, "ClearRuntimeNodes", &[light]), XVal::Num(v) if v >= 1.0));
-    let clr_rems = g.scene.take_attachment_changes();
-    assert!(clr_rems.iter().any(|c| c.reference == FormId(LIGHT) && c.model == "Test\\Box.nif" && c.mode == 2), "{clr_rems:?}");
+    assert!(g.scene.take_attachment_changes().is_empty());
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|Test\\Box.nif\" 2)"), n(0.0));
     // The copied entries are the query's (no plugin), so only the mod's own one goes.
     assert_eq!(fnv_extender::nvse_jippp::call_as(&mut g, "small.esp", "ClearRuntimeNodes", gun, &[XVal::Ref(WEAPON)]).unwrap().unwrap(), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Mine\" 0)"), n(0.0));
@@ -555,9 +553,9 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestAmmo \"Root|*SfxB*Test\\Box.nif\" 2)"), n(1.0));
     let _ = g.scene.take_attachment_changes();
     fnv_extender::nvse_jippp::call_as(&mut g, "sfx.esp", "CopyRuntimeNodes", None, &[XVal::Ref(LIGHT), XVal::Ref(AMMO), XVal::Num(0.0)]).unwrap().unwrap();
-    let copied_att = g.scene.take_attachment_changes();
-    assert!(copied_att.iter().any(|c| c.reference == FormId(LIGHT) && c.model == "*SfxA*Test\\Box.nif" && c.mode == 1), "{copied_att:?}");
-    assert!(copied_att.iter().any(|c| c.reference == FormId(LIGHT) && c.model == "*SfxB*Test\\Box.nif" && c.mode == 1), "{copied_att:?}");
+    assert!(g.scene.take_attachment_changes().is_empty());
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|*SfxA*Test\\Box.nif\" 2)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|*SfxB*Test\\Box.nif\" 2)"), n(1.0));
     // Nested AttachFormModel: BOX already has a suffixed attachment `*SfxA*Test\Box.nif`,
     // then AttachFormModel attaches BOX onto LIGHT with outer suffix `Out` -> composes
     // `*SfxAOut*Test\Box.nif` (never malformed `*Out**SfxA*Test\Box.nif`).
