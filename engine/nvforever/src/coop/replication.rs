@@ -162,6 +162,15 @@ impl Repl {
         self.last_digest = f32::MIN;
     }
 
+    // Travel and reliable restarts drop the poses before the area scan. A walker
+    // that vanished this tick may be the only way to find its distant enabler.
+    fn reset_actor_poses(&mut self, id: u8, world: &fnv_sim::World) {
+        if let Some(sent) = self.poses.remove(&id) {
+            let forced = self.forced.entry(id).or_default();
+            forced.extend(sent.keys().filter_map(|&actor| actor_enabler(world, actor)).map(|r| r.0));
+        }
+    }
+
     fn refresh_actor_area(&mut self, id: u8, place: Place, feet: [f32; 3]) {
         if area_changed(self.actor_area.insert(id, (place, feet)), place, feet) {
             self.poses.remove(&id);
@@ -1386,7 +1395,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 r.scenes.remove(&id);
                 r.last_sweep = f32::MIN;
                 r.sent_at.remove(&id);
-                r.poses.remove(&id);
+                r.reset_actor_poses(id, &sim.world);
                 r.states_sent.remove(&id);
                 r.starting.insert(id);
                 r.start_round.remove(&id);
@@ -1475,16 +1484,15 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     // at a sweep now, and then the answer.
                     for e in effects {
                         if let Effect::Sync { serial, done: false } = e {
+                            r.reset_actor_poses(id, &sim.world);
                             if serial == 0 {
                                 // A guest has finished travel without a syncing screen.
-                                r.poses.remove(&id);
                                 continue;
                             }
                             info!("replication: player {} asks to be synced ({serial}): its whole area goes again", id + 1);
                             r.shadows.remove(&id);
                             r.scenes.remove(&id);
                             r.sent_at.remove(&id);
-                            r.poses.remove(&id);
                             r.sync_asked.retain(|(g, _)| *g != id);
                             r.sync_asked.push((id, serial));
                             r.last_sweep = f32::MIN;
@@ -1646,10 +1654,12 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             *r.changes_sent.entry(id).or_default() += changes.len() as u64;
             for item in repl::pack_changes(&changes, ITEM) {
                 if !link.send_reliable(Some(id), item.clone()) {
-                    // A later area sweep may no longer include a distant parent.
+                    // The shadow already advanced. A distant parent can leave the area,
+                    // and a guest without the actor's space cannot use its poses.
+                    // Acknowledgements can free room without a stream restart.
                     if let Some(batch) = repl::unpack_changes(&item) {
                         r.forced.entry(id).or_default().extend(batch.into_iter().filter_map(|c| {
-                            matches!(c.value, Value::Enabled { .. }).then_some(c.reference)
+                            matches!(c.value, Value::Enabled { .. } | Value::Anim { .. } | Value::Look { .. }).then_some(c.reference)
                         }));
                     }
                 }
@@ -3590,6 +3600,19 @@ mod tests {
 
     #[test]
     fn a_distant_parent_turns_off_as_the_guest_crosses_a_cell_border() {
+        distant_parent_turns_off(None);
+    }
+
+    #[test]
+    fn a_sync_or_stream_restart_keeps_the_vanished_walkers_enabler() {
+        for serial in [0, 1] {
+            let item = repl::pack_effects(&[Effect::Sync { serial, done: false }], ITEM).into_iter().next().unwrap();
+            distant_parent_turns_off(Some(Event::Reliable { id: 1, item }));
+        }
+        distant_parent_turns_off(Some(Event::RelReset { id: 1 }));
+    }
+
+    fn distant_parent_turns_off(reset: Option<Event>) {
         let (child, parent) = (FormId(0x3100), FormId(0x3101));
         let mut table = fnv_sim::RefTable::default();
         let mut actor = placed_in(child.0, 1, true, Some(parent.0));
@@ -3616,6 +3639,9 @@ mod tests {
         sim.world.set_enabled(parent, false).unwrap();
         host.repl.host_npcs.clear();
         host.peers.get_mut(&1).unwrap().samples.push_back((1.1, at(1.0)));
+        if let Some(event) = reset {
+            host.repl.inbox.push(event);
+        }
         host_side(&mut host, &mut sim, None, (None, None), None, 1.1);
         assert!(host.repl.poses[&1].is_empty());
         assert_eq!(enabled(&host), Some(false), "the dirty flag went out between sweeps");
@@ -3639,6 +3665,27 @@ mod tests {
         sweep_to_guest(&host, &mut guest, &mut Shadow::default(), &forced, Place::Interior(2));
         assert!(guest.present(child));
         assert!(!guest.peek(child).unwrap().enabled());
+    }
+
+    #[test]
+    fn a_refused_actor_batch_without_an_enable_is_retried() {
+        // A joining session gives us a single reliable queue without a handshake.
+        // NoTransport never acknowledges it. Drive the host sender against that queue.
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+        let mut session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        for _ in 0..nvf_coop::rel::MAX_UNACKED {
+            assert!(session.send_reliable(None, vec![0]));
+        }
+        let mut host = Coop::new(String::new());
+        host.link = Some(Link::new(session).unwrap());
+        host.peers.entry(1).or_default().samples.push_back((1.0, PlayerState::at(Place::Exterior(7), [0.0; 3], 0.0)));
+        let mut sim = shared_world();
+        let id = 0x4100;
+        assert!(world_values(&sim.world, FormId(id), false).is_none());
+        host.repl.host_npcs.push(npc(id, 0, 0));
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.0);
+        assert!(host.repl.shadows[&1].of(id).any(|v| matches!(v, Value::Anim { .. })));
+        assert!(host.repl.forced.get(&1).is_some_and(|refs| refs.contains(&id)));
     }
 
     #[test]
