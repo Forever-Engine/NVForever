@@ -389,10 +389,9 @@ fn a_noticed_player_or_an_enemy_behind_a_wall_is_looked_for() {
     assert_eq!(g.awareness.state(FIRST), State::Alert);
     let mut g = with_a_foe(&f);
     g.start_combat(FIRST, PLAYER);
-    if g.would_attack(COMPANION, FIRST) {
-        measures(&mut g, &[(COMPANION, FIRST, seen)], 2.0);
-        assert_eq!(g.awareness.state(COMPANION), State::Alert);
-    }
+    assert!(g.would_attack(COMPANION, FIRST));
+    measures(&mut g, &[(COMPANION, FIRST, seen)], 2.0);
+    assert_eq!(g.awareness.state(COMPANION), State::Alert);
 }
 
 /// #9213, the original's trials: a comrade that fights an NPC it has not detected brings
