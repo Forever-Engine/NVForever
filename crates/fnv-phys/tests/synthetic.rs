@@ -2118,6 +2118,36 @@ fn explosions_push_dynamic_bodies_away() {
     assert!((w.ref_bodies(2)[0].translation[0] - far[0]).abs() < 0.01);
 }
 
+/// #10431: a blast at a place that is no number pushed (and lost) every loose object.
+#[test]
+fn a_blast_at_no_place_pushes_nothing() {
+    let mut w = ground();
+    for i in 0..4u8 {
+        w.add_ref(&at(1 + u32::from(i), [60.0 * f32::from(i), 0.0, 6.0]), &[object(boxed([6.0, 6.0, 6.0]), Motion::Dynamic)]);
+    }
+    for _ in 0..30 {
+        w.step();
+    }
+    let rest: Vec<_> = (1..=4).map(|id| w.ref_bodies(id)[0].translation).collect();
+    for (centre, radius, speed) in [
+        ([f32::NAN; 3], 300.0, 400.0),
+        ([0.0, 0.0, f32::NAN], 300.0, 400.0),
+        ([f32::INFINITY, 0.0, 6.0], 300.0, 400.0),
+        ([0.0, 0.0, 6.0], f32::NAN, 400.0),
+        ([0.0, 0.0, 6.0], 300.0, f32::NAN),
+    ] {
+        assert_eq!(w.push_dynamic(centre, radius, speed), 0, "{centre:?} {radius} {speed}");
+    }
+    for _ in 0..30 {
+        w.step();
+    }
+    for (id, was) in (1..=4).zip(&rest) {
+        let now = w.ref_bodies(id)[0].translation;
+        assert!(now.iter().zip(was).all(|(a, b)| (a - b).abs() < 0.01), "{id}: {was:?} -> {now:?}");
+    }
+    assert!(w.push_dynamic([0.0, 0.0, 6.0], 300.0, 400.0) > 0, "a blast at a place still pushes");
+}
+
 /// #4917: a picked White Horse Nettle's body (one 45 kg box on its end, on the Non
 /// Collidable layer) stays where it was placed: a character walks through it, a blast
 /// beside it and a crate dropped on it leave it be, and the crate falls through to the

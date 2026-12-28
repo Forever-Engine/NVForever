@@ -1146,8 +1146,13 @@ impl PhysWorld {
     }
 
     /// [`World::push_dynamic`] leaving out the bodies of the references `spared` names
-    /// (by FormID).
+    /// (by FormID). A push from no place (a centre, radius or speed that is not finite) moves
+    /// nothing: every distance to it is no number, so it read as inside the radius and every
+    /// loose body of the area took an impulse that was none either (#10431).
     pub fn push_dynamic_but(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool) -> usize {
+        if !center.iter().chain([&radius, &speed]).all(|v| v.is_finite()) {
+            return 0;
+        }
         let k = self.k;
         let c = vec3(center) * k;
         let r = (radius * k).max(1e-4);
