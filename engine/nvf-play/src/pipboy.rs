@@ -378,9 +378,11 @@ pub fn frame_for(on_screen: bool, wears_pipboy: bool, held: bool) -> Frame {
     }
 }
 
-/// Whether furniture (or anything that borrows its hold) has the player ([`frame_for`]).
+/// Whether furniture has the player (getting on, on it, getting off) or a code mod's vehicle
+/// seats them ([`frame_for`]). Not `PlayerSeat::hold` alone: the player's idle scenes set it
+/// too, with the first-person arms drawn (nvforever `player_body.rs`).
 fn held(seat: Option<&crate::furniture::PlayerSeat>) -> bool {
-    seat.is_some_and(|s| s.hold.is_some())
+    seat.is_some_and(|s| s.on.is_some() || s.seated)
 }
 
 /// The Pip-Boy's body slot among an armour's biped flags [documented: ARMO BMDT; the same
@@ -2443,6 +2445,15 @@ mod tests {
         assert_eq!(frame_for(false, false, false), Frame::Screen);
         assert_eq!(frame_for(true, false, false), Frame::Screen);
         assert_eq!(frame_for(false, true, true), Frame::Screen, "on furniture there is no arm to show it on (#10435)");
+    }
+
+    #[test]
+    fn an_idle_scene_that_holds_the_player_is_not_furniture() {
+        use crate::furniture::PlayerSeat;
+        assert!(!held(None) && !held(Some(&PlayerSeat::default())));
+        assert!(!held(Some(&PlayerSeat { hold: Some([1.0; 3]), ..Default::default() })), "an idle scene: the arms are drawn");
+        assert!(held(Some(&PlayerSeat { on: Some(1), ..Default::default() })), "getting on or off");
+        assert!(held(Some(&PlayerSeat { seated: true, ..Default::default() })), "a code mod's vehicle");
     }
 
     #[test]
