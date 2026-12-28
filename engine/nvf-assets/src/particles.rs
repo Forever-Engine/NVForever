@@ -535,8 +535,11 @@ pub struct SimpleColor {
 impl SimpleColor {
     /// The colour at `t`, the share of its life a particle has lived [hypothesis: the
     /// first colour until `color1_end`, a blend to the second by `color2_start`, the
-    /// second until `color2_end`, a blend to the third by `color3_start`; alpha rises
-    /// from nothing over `fade_in` and falls to nothing from `fade_out` to the end].
+    /// second until `color2_end`, a blend to the third by `color3_start`].
+    /// The alpha follows none of those four times: it is the second colour's all through,
+    /// rising from nothing over `fade_in` and falling to nothing from `fade_out` to the end
+    /// [observed: the smoke of thrown dynamite and of a frag grenade in the original;
+    /// docs/spec-notes/particles.md §2, #10200].
     /// With no room for the last blend (`color3_start` not after `color2_end`) the
     /// second colour stays [hypothesis: `mpsdirtdust01.nif` has all four percentages 0
     /// and only its second colour is not blank, so that is the colour meant].
@@ -551,6 +554,7 @@ impl SimpleColor {
         } else {
             mix(c2, c3, share(self.color2_end, self.color3_start))
         };
+        c[3] = c2[3];
         if self.fade_in > 0.0 && t < self.fade_in {
             c[3] *= t / self.fade_in;
         }
@@ -981,6 +985,19 @@ impl ParticleSystemDef {
     /// length.
     pub fn on_time(&self, from: f32, to: f32) -> f32 {
         span_on(&self.active, self.period, self.loops, from, to)
+    }
+
+    /// How long one pass of the emitter's controller lasts, seconds: its stop time (`None`:
+    /// no on/off keys or no stop time, so nothing ends it).
+    pub fn pass(&self) -> Option<f32> {
+        (!self.active.is_empty() && self.period.is_finite() && self.period > 0.0).then_some(self.period)
+    }
+
+    /// As [`Self::on_time`], over one pass of the controller, whatever its cycle: nothing
+    /// after [`Self::pass`] (a flamer's flame, particles.md §5.1).
+    pub fn on_time_once(&self, from: f32, to: f32) -> f32 {
+        let end = self.pass().unwrap_or(f32::INFINITY);
+        span_on(&self.active, self.period, false, from.min(end), to.min(end))
     }
 
     /// The sequence of the model named `name` that drives this emitter, if any.
@@ -2461,6 +2478,21 @@ mod tests {
         assert!((always.on_time(3.0, 3.5) - 0.5).abs() < 1e-6);
     }
 
+    /// #10206, made-up numbers: one pass of a looping controller, however long the frames;
+    /// without on/off keys nothing ends it.
+    #[test]
+    fn an_emitter_run_once_stops_after_its_pass() {
+        let d = ParticleSystemDef { active: vec![(0.0, true), (0.7, false)], period: 0.7, loops: true, ..def() };
+        assert_eq!(d.pass(), Some(0.7));
+        assert!((d.on_time_once(0.0, 5.0) - 0.7).abs() < 1e-5);
+        assert!((d.on_time_once(0.6, 0.8) - 0.1).abs() < 1e-5);
+        assert_eq!(d.on_time_once(0.8, 0.9), 0.0);
+        assert!(d.on_time(0.8, 0.9) > 0.05, "looping, it would go on");
+        let endless = ParticleSystemDef { active: Vec::new(), ..d };
+        assert_eq!(endless.pass(), None);
+        assert!((endless.on_time_once(3.0, 3.5) - 0.5).abs() < 1e-6);
+    }
+
     #[test]
     fn particles_fade_over_a_quarter_of_their_width() {
         let v = |radius: f32, radius_variation: f32| EmitterValues { radius, radius_variation, ..Emitter::blank().values(0.0) };
@@ -2484,9 +2516,16 @@ mod tests {
         assert!((late[1] - 0.25).abs() < 1e-5 && (late[2] - 0.75).abs() < 1e-5 && (late[3] - 0.5).abs() < 1e-5);
         assert!((c.at(0.05)[3] - 0.5).abs() < 1e-6);
         // All four percentages 0 (the dirt dust): the second colour throughout.
-        let dust = SimpleColor { fade_in: 0.0, fade_out: 1.0, color1_end: 0.0, color2_start: 0.0, color2_end: 0.0, color3_start: 0.0, ..c };
+        let dust = SimpleColor { fade_in: 0.0, fade_out: 1.0, color1_end: 0.0, color2_start: 0.0, color2_end: 0.0, color3_start: 0.0, ..c.clone() };
         assert_eq!(dust.at(0.0), [0.0, 1.0, 0.0, 1.0]);
         assert_eq!(dust.at(0.7), [0.0, 1.0, 0.0, 1.0]);
+        // The alpha is the second colour's from the first moment to the fade out, whatever
+        // the first and third say (thrown dynamite's smoke, the frag grenade's: #10200).
+        let smoke = SimpleColor { fade_in: 0.0, colors: [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.5], [0.0, 0.0, 1.0, 0.0]], color3_start: 0.7, ..c.clone() };
+        for (t, alpha) in [(0.0, 0.5), (0.3, 0.5), (0.5, 0.5), (0.65, 0.5), (0.75, 0.5), (0.9, 0.25), (1.0, 0.0)] {
+            assert!((smoke.at(t)[3] - alpha).abs() < 1e-5, "{t}: {:?}", smoke.at(t));
+        }
+        assert_eq!(smoke.at(0.75)[2], 1.0, "the colour itself has turned to the third");
     }
 
     /// A unit square in the xy plane, two triangles, normals up.

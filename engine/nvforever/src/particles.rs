@@ -125,6 +125,8 @@ pub struct AddonEmitter {
     lasts: Option<u32>,
     /// As [`ModelEmitter::effect`].
     effect: f32,
+    /// As [`ModelEmitter::once`].
+    once: bool,
 }
 
 /// Every emitter at and below `holder`, a model just spawned `size` times its file's size,
@@ -148,9 +150,28 @@ pub(crate) fn size_emitters(commands: &mut Commands, holder: Entity, size: f32) 
     });
 }
 
+/// Every emitter at and below `holder`, a model just spawned, goes through its
+/// controller's keys once and then gives birth to nothing, even where they repeat (a
+/// flamer's flame, particles.md §5.1).
+pub(crate) fn emit_once(commands: &mut Commands, holder: Entity) {
+    commands.queue(move |world: &mut World| {
+        let mut below = vec![holder];
+        while let Some(e) = below.pop() {
+            let Ok(mut e) = world.get_entity_mut(e) else { continue };
+            if let Some(mut m) = e.get_mut::<ModelEmitter>() {
+                m.once = true;
+            }
+            if let Some(mut a) = e.get_mut::<AddonEmitter>() {
+                a.once = true;
+            }
+            below.extend(e.get::<Children>().into_iter().flatten().copied());
+        }
+    });
+}
+
 impl AddonEmitter {
     pub fn new(index: i32) -> AddonEmitter {
-        AddonEmitter { index, age: 0.0, placed: None, lasts: None, effect: 1.0 }
+        AddonEmitter { index, age: 0.0, placed: None, lasts: None, effect: 1.0, once: false }
     }
 
     /// One whose model stays `secs` seconds.
@@ -236,6 +257,8 @@ pub struct ModelEmitter {
     /// How many times its file's size the whole effect is drawn ([`size_emitters`]; an
     /// explosion's, #10168): on its particles' radius, its bombs and its soft fade.
     pub(crate) effect: f32,
+    /// Its emitters go through their controllers' keys once ([`emit_once`]).
+    once: bool,
     /// The holder's scale sizes the particles it gives birth to: a grass-fire flame's
     /// growth [design], and a placed reference of a model in
     /// [`RADIUS_TAKES_REFERENCE_SCALE`] (the Riverboat Landing smoke at 0.03 and 0.11,
@@ -272,14 +295,14 @@ fn radius_takes_reference_scale(path: &str) -> bool {
 
 impl ModelEmitter {
     pub fn new(path: impl Into<String>) -> ModelEmitter {
-        ModelEmitter { path: path.into(), age: 0.0, placed: None, clock: None, driven: None, size: 1.0, effect: 1.0, scale_radius_with_holder: false, attached: false, layer: None, space_root: None }
+        ModelEmitter { path: path.into(), age: 0.0, placed: None, clock: None, driven: None, size: 1.0, effect: 1.0, once: false, scale_radius_with_holder: false, attached: false, layer: None, space_root: None }
     }
 
     /// The model of placed reference `r` (a dust cloud, a sconce's flame, a smoke column).
     pub fn placed(path: impl Into<String>, r: u32) -> ModelEmitter {
         let path = path.into();
         let scale_radius_with_holder = radius_takes_reference_scale(&path);
-        ModelEmitter { path, age: 0.0, placed: Some(r), clock: None, driven: None, size: 1.0, effect: 1.0, scale_radius_with_holder, attached: false, layer: None, space_root: None }
+        ModelEmitter { path, age: 0.0, placed: Some(r), clock: None, driven: None, size: 1.0, effect: 1.0, once: false, scale_radius_with_holder, attached: false, layer: None, space_root: None }
     }
 
     /// The model of placed reference `r` whose drawn rig starts its Idle `start` seconds
@@ -295,7 +318,7 @@ impl ModelEmitter {
     /// clips switch them on (the dynamite's fuse sparks while the throw clip lights it,
     /// particles.md §7.6); `driven` is set each frame by whoever plays the clips.
     pub fn held(path: impl Into<String>) -> ModelEmitter {
-        ModelEmitter { path: path.into(), age: 0.0, placed: None, clock: None, driven: Some(HashMap::new()), size: 1.0, effect: 1.0, scale_radius_with_holder: false, attached: false, layer: None, space_root: None }
+        ModelEmitter { path: path.into(), age: 0.0, placed: None, clock: None, driven: Some(HashMap::new()), size: 1.0, effect: 1.0, once: false, scale_radius_with_holder: false, attached: false, layer: None, space_root: None }
     }
 
     /// An attached NIF model's own particle emitter (`AttachModel` or a camera overlay):
@@ -303,7 +326,7 @@ impl ModelEmitter {
     /// reference's placed particle systems, optionally drawn on `layer` and simulated
     /// under `space_root` instead of `WorldRoot` [design].
     pub fn attached(path: impl Into<String>, r: u32, layer: Option<RenderLayers>, space_root: Option<Entity>) -> ModelEmitter {
-        ModelEmitter { path: path.into(), age: 0.0, placed: Some(r), clock: None, driven: None, size: 1.0, effect: 1.0, scale_radius_with_holder: false, attached: true, layer, space_root }
+        ModelEmitter { path: path.into(), age: 0.0, placed: Some(r), clock: None, driven: None, size: 1.0, effect: 1.0, once: false, scale_radius_with_holder: false, attached: true, layer, space_root }
     }
 }
 
@@ -1097,9 +1120,10 @@ type ModelEmitterItem = (
 /// An emitter, its systems' key, age, placed reference, the sequence driving its drawn
 /// model, and the clips' word on a held model's systems ([`ModelEmitter::driven`]).
 /// The emitter, its systems' key, its age, its placed reference, its drive, its held
-/// clips' word, the factor on its particles' size ([`ModelEmitter::size`]), optional
+/// clips' word, the factor on its particles' size ([`ModelEmitter::size`]) with whether the holder's scale
+/// counts and whether it runs once ([`ModelEmitter::once`]), optional
 /// render layer, and optional local space root (e.g. a camera overlay holder).
-type EmitSource = (Entity, Key, f32, Option<u32>, Option<Drive>, Option<HashMap<String, Option<f32>>>, (f32, bool), Option<RenderLayers>, Option<Entity>);
+type EmitSource = (Entity, Key, f32, Option<u32>, Option<Drive>, Option<HashMap<String, Option<f32>>>, (f32, bool, bool), Option<RenderLayers>, Option<Entity>);
 
 /// [`emit`]'s per-frame lists, kept across frames so their memory is reused.
 /// Each is cleared before it is filled; none carries anything between frames.
@@ -1166,7 +1190,7 @@ fn emit(
                 p.placed_seen.insert(r);
             }
             if part_seen(part) && !hidden(em.age, v) && !staged(e) {
-                sources.push((e, Key { lasts: em.lasts, ..Key::new(Source::Addon(em.index), None, em.effect) }, em.age, em.placed, None, None, (1.0, false), None, None));
+                sources.push((e, Key { lasts: em.lasts, ..Key::new(Source::Addon(em.index), None, em.effect) }, em.age, em.placed, None, None, (1.0, false, em.once), None, None));
             }
             em.age += dt;
         }
@@ -1212,7 +1236,7 @@ fn emit(
         // A held model whose clips switch nothing on costs nothing.
         let idle = em.driven.as_ref().is_some_and(HashMap::is_empty);
         if part_seen(part) && !hidden(em.age, v) && !idle && !(em.space_root.is_none() && staged(e)) {
-            sources.push((e, Key::new(Source::Model(em.path.clone()), instance, em.effect), em.age, em.placed, drive, em.driven.clone(), (em.size.max(0.0), em.scale_radius_with_holder), em.layer.clone(), em.space_root));
+            sources.push((e, Key::new(Source::Model(em.path.clone()), instance, em.effect), em.age, em.placed, drive, em.driven.clone(), (em.size.max(0.0), em.scale_radius_with_holder, em.once), em.layer.clone(), em.space_root));
         }
         em.age += dt;
     }
@@ -1230,7 +1254,7 @@ fn emit(
         order.sort_by(|&a, &b| places[a].translation.distance_squared(eye).total_cmp(&places[b].translation.distance_squared(eye)));
     }
     for &i in order.iter() {
-        let (_, key, age, placed, drive, driven, (size, scale_radius_with_holder), layer, space_root) = &sources[i];
+        let (_, key, age, placed, drive, driven, (size, scale_radius_with_holder, once), layer, space_root) = &sources[i];
         let (age, placed) = (*age, *placed);
         let sr = space_root.or_else(|| world_root.map(|(r, _)| r)).expect("source root");
         let rig = drive.as_ref().and_then(|d| rigs.get(d.rig).ok());
@@ -1274,7 +1298,7 @@ fn emit(
                     Some(None) => continue,
                     Some(Some(rate)) => (dt, rate.unwrap_or_else(|| d.rate_at(age + dt * 0.5)), age, None),
                     // A keyed rate at the middle of the frame (particles.md §6.6).
-                    None => (d.on_time(age, age + dt), d.rate_at(age + dt * 0.5), age, None),
+                    None => (if *once { d.on_time_once(age, age + dt) } else { d.on_time(age, age + dt) }, d.rate_at(age + dt * 0.5), age, None),
                 },
             };
             // The emitter's node as a sequence of its file moves it (a dust devil on its
@@ -1748,12 +1772,12 @@ pub(crate) fn model_ctx_resources(world: &mut World) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use nvf_assets::particles::{Emitter, Strip};
 
-    fn test_def(strip: Option<Strip>) -> ParticleSystemDef {
+    pub(crate) fn test_def(strip: Option<Strip>) -> ParticleSystemDef {
         ParticleSystemDef { alpha_twice: false,
             name: "test".into(),
             max: 0,
