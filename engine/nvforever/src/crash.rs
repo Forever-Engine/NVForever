@@ -1214,8 +1214,8 @@ fn set_hook() {
             // any DLL detaches (gpu_poll.rs), and macOS keeps its usual exit. A real
             // loss reaches here by the same gate (wgpu's loss callback logs Bevy's line before
             // any panic); the smoke scenario covers the test aid's route, which logs it itself.
-            // Outside Android, a loss with no panic takes `render_error` below (#2934): it sends
-            // `AppExit`, so `main` returns and stops the poll thread (`gpu_poll::stop`) first.
+            // Outside Android, a loss with no panic takes `render_error` below (#2934), which ends
+            // the process too ([`end_lost_run`]); the poll thread stops by itself at the loss.
             // The one end of the process ([`end_process`], #8480) closes a running frame
             // capture first: the App's teardown, which otherwise writes its trailer, is skipped.
             #[cfg(not(target_os = "android"))]
@@ -1319,6 +1319,23 @@ fn is_loss(ty: &bevy::render::error_handler::ErrorType, lost: bool) -> bool {
     lost || matches!(ty, bevy::render::error_handler::ErrorType::DeviceLost)
 }
 
+/// End the process for a lost device, the report written and the player told (#10017). Not by
+/// `AppExit`: the App's teardown drops the window's surface, which panics in wgpu-hal when the
+/// last frame's image is still held [observed: smoke `device-lost-report`, 2026-12-28,
+/// `swapchain/native.rs:460` on the main thread, 1 of 5], and which waits for the lost device
+/// (lost_exit.rs). What that teardown did for the player is done here: a save under way gets
+/// to its file, and a new run a handoff waits for is ended with this one. The watchdog is
+/// armed by now, should either hang.
+#[cfg(not(target_os = "android"))]
+fn end_lost_run(main: &mut World) -> ! {
+    nvf_play::save::write_out_now(main);
+    drop(main.remove_resource::<crate::handoff::Handoff>());
+    info!("render: the process ends here, without the renderer's teardown on the lost device (exit code 1)");
+    crate::events_log::flush();
+    flush_logs();
+    end_process(1, EndBy::Terminate)
+}
+
 /// What the game does on a GPU error. Bevy's own choice is to close the game on any;
 /// the images made from files are checked before they reach the GPU
 /// (nvf_assets::texture::checked_image), so a validation error left is most likely one
@@ -1376,15 +1393,15 @@ fn render_error(error: &bevy::render::error_handler::RenderError, main: &mut Wor
     } else if loss && first_to_end(&LOST_ENDING) {
         // No panic came first (#2934): the loss gets its crash report here, and the
         // player is told. Bevy asks again every frame until the game has stopped; once.
-        // Then the run ends within a few seconds whatever the shutdown below waits for
-        // (#4926): the watchdog is armed once the report is on disk and before the message
+        // Then the process ends ([`end_lost_run`]), within a few seconds whatever that waits
+        // for (#4926): the watchdog is armed once the report is on disk and before the message
         // box, which holds the end only while the player reads it (lost_exit.rs).
         crate::lost_exit::end_run(
             || report_device_loss(&error.description),
             crate::lost_exit::arm,
             shows_player(false),
             || tell_player_at_start(lost_text(oom_first()), false),
-            || {},
+            || end_lost_run(main),
             || crate::lost_exit::end_process(crate::lost_exit::NO_WATCHDOG),
         );
     }

@@ -1430,7 +1430,16 @@ fn report_written(world: &mut World) {
 /// Quitting (or starting again for a load) while saves are not on disk: write those still
 /// waiting for their picture without one and wait for the writer threads.
 pub(crate) fn flush_on_exit(world: &mut World) {
-    if world.resource::<Messages<AppExit>>().is_empty() || !world.resource::<SaveWrites>().busy() {
+    if !world.resource::<Messages<AppExit>>().is_empty() {
+        write_out_now(world);
+    }
+}
+
+/// Write the saves still waiting for their picture without one, and wait for the writer
+/// threads: for a run that ends here and now, a lost graphics device's too (nvforever's
+/// crash.rs, #10017), where no `Last` schedule runs again.
+pub fn write_out_now(world: &mut World) {
+    if !world.get_resource::<SaveWrites>().is_some_and(SaveWrites::busy) {
         return;
     }
     let mut w = world.resource_mut::<SaveWrites>();
@@ -2444,6 +2453,26 @@ mod tests {
         drop(world);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    /// #10017: a lost graphics device ends the run with no `AppExit` and no `Last` schedule;
+    /// a save still waiting for its picture gets to its file all the same.
+    #[test]
+    fn a_save_under_way_is_written_out_without_an_exit_message() {
+        let (mut world, path, previous) = csty_save_world("lost-device", "SetCombatStyleTraitNumeric OwnedSaveStyle 42 2");
+        world.init_resource::<SaveLog>();
+        world.init_resource::<Messages<SaveDone>>();
+        world.init_resource::<Messages<AppExit>>();
+        save_now(&mut world, &SaveRequest { name: "lost-device".into(), kind: SaveKind::Manual }).unwrap();
+        flush_on_exit(&mut world);
+        assert!(world.resource::<SaveWrites>().busy(), "no exit was asked for");
+        write_out_now(&mut world);
+        assert!(!world.resource::<SaveWrites>().busy());
+        assert_ne!(std::fs::read(&path).unwrap(), previous);
+        // Nothing to write, and a world with no saves at all.
+        write_out_now(&mut world);
+        write_out_now(&mut World::new());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// Exercise the real save entry point, including its SaveGame callback. A

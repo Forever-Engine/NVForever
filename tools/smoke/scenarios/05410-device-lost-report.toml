@@ -16,6 +16,7 @@ expect = [
   { re = 'render: DeviceLost GPU error, the game stops', count = 1, label = "the game stops at the loss, once" },
   { re = 'render: crash report written to .*crash-\d{8}-\d{6}-\d+\.txt', count = 1, label = "one crash report, written for the loss" },
   { text = "gpu poll: stopped, the graphics device is lost", count = 1, label = "the poll thread asks the driver nothing more after the loss (#10017)" },
+  { text = "render: the process ends here, without the renderer's teardown on the lost device", count = 1, label = "the window's surface is not dropped after the loss (#10017)" },
   { text = "panicked at", max = 0, label = "no panic follows the loss" },
   { text = "run log: the game exited normally", max = 0, label = "the run stops at the loss" },
 ]
