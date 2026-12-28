@@ -5795,7 +5795,14 @@ impl<'a> Game<'a> {
             (crate::ext_calls::EXTENDER.showoff_on_complete_objective)(self, q, index);
         }
         let first_touch = !self.quests.get(&q).is_some_and(|s| s.objectives.contains_key(&index));
-        let o = self.quest(q).objectives.entry(index).or_default();
+        let state = self.quest(q);
+        // Older snapshots have no insertion flag. Check existing visibility before
+        // the write, including when this write hides the last visible objective.
+        let named = def.name.as_deref().is_some_and(|name| !name.trim().is_empty());
+        if named && !state.journal_added {
+            state.journal_added = state.objectives.values().any(|o| o.displayed || o.completed);
+        }
+        let o = state.objectives.entry(index).or_default();
         let (d0, c0) = (o.displayed, o.completed);
         if let Some(d) = displayed {
             if d && !o.displayed {
@@ -5807,6 +5814,8 @@ impl<'a> Game<'a> {
             o.completed = c;
         }
         let (d1, c1) = (o.displayed, o.completed);
+        let added = named && !state.journal_added && (d1 || c1);
+        state.journal_added |= added;
         if first_touch {
             // the objective first touched most recently [hypothesis: #9930]
             self.other.last_current_objective = index;
@@ -5821,6 +5830,9 @@ impl<'a> Game<'a> {
             // "If the quest itself is already complete, no message will be displayed"].
             let silent = !d1 || self.quest(q).completed;
             self.emit(EventKind::ObjectiveCompleted { quest: q, index, on: c1, silent });
+        }
+        if added && self.handled("showoff:onquestadded") {
+            self.dispatch_event("ShowOff:OnQuestAdded", vec![fnv_script::vm::XVal::Ref(q.0)], None);
         }
         true
     }
@@ -14233,6 +14245,11 @@ impl Host for Exec<'_, '_> {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
             return functions::refs::call_source(self.game, &source_ctx, on, name, args);
+        }
+        if functions::actor::handles_source(name) {
+            let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
+                action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
+            return functions::actor::call_source(self.game, &source_ctx, on, name, args);
         }
         if functions::objects::handles_source(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
