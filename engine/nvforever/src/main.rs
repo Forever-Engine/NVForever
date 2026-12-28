@@ -399,6 +399,7 @@ mod underwater_caustics;
 mod vigor_view;
 mod walk_probe;
 mod water;
+mod weapon_anims;
 mod weapon_models;
 mod wind_dust;
 mod window_icon;

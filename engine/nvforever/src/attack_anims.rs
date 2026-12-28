@@ -348,6 +348,9 @@ pub struct AttackTimes {
     /// player's is]. No entry: 1 (creatures and co-op players' stand-ins, not measured
     /// [design]).
     pub reload_rates: HashMap<u32, f32>,
+    /// The stance prefix, attack and reload animation each entry of `reloads` was looked up
+    /// for: a script may give the weapon others while it is drawn (#2272).
+    looked_up: HashMap<u32, (&'static str, Option<String>, Option<String>)>,
     /// The attacks begun by actors whose attack clips go in turn (a creature, a body weapon),
     /// each with the clip in turn it began with: a co-op host tells its guests, whose copies
     /// play the same one ([`SwingPick::turn`]). Taken by `coop.rs`; `None`: nobody asks.
@@ -871,16 +874,35 @@ fn agility_of(script: Option<&mut nvf_play::script::ScriptState>, sim: Option<&m
     })
 }
 
+/// The stance prefix of a weapon's type (`1hp`).
+fn type_prefix(ws: &fnv_combat::data::WeaponStats) -> &'static str {
+    ws.anim_type.as_deref().and_then(AnimType::from_name).map_or("h2h", AnimType::prefix)
+}
+
 impl AttackTimes {
     /// `weapon` was drawn on actor `id`: its clips' times in its rig, the reload's as they
     /// play at the rate its Agility gives now.
-    fn arm(&mut self, id: u32, weapon: FormId, mut timing: fnv_combat::attack::ClipTiming, agility: Option<f32>) {
+    fn arm(&mut self, id: u32, weapon: FormId, timing: fnv_combat::attack::ClipTiming, agility: Option<f32>) {
         let rate = agility.filter(|a| a.is_finite()).map_or(1.0, fnv_combat::attack::reload_rate);
+        self.arm_at(id, weapon, timing, rate);
+    }
+
+    /// [`Self::arm`] at a reload rate already known.
+    fn arm_at(&mut self, id: u32, weapon: FormId, mut timing: fnv_combat::attack::ClipTiming, rate: f32) {
         for t in [&mut timing.reload_len, &mut timing.reload_hit, &mut timing.reload_open_len] {
             *t = t.map(|t| t / rate);
         }
         self.reload_rates.insert(id, rate);
         self.reloads.insert(id, (weapon, timing));
+    }
+
+    /// Whether actor `id`'s clip times are those of `weapon` with the stats `ws`.
+    fn knows(&self, id: u32, weapon: FormId, ws: Option<&fnv_combat::data::WeaponStats>) -> bool {
+        self.reloads.get(&id).is_some_and(|r| r.0 == weapon)
+            && match (self.looked_up.get(&id), ws) {
+                (Some((prefix, attack, reload)), Some(ws)) => *prefix == type_prefix(ws) && *attack == ws.attack_anim && *reload == ws.reload_anim,
+                _ => true,
+            }
     }
 
     /// The timing of the gun `weapon` (`ws`) drawn on actor `id` from its clips in its rig,
@@ -890,7 +912,7 @@ impl AttackTimes {
     /// (asked only once the clips are known). The one handoff `npc_combat`'s fights and
     /// `use_weapon`'s shooters both take (#2739).
     pub fn gun_timing(&self, id: u32, weapon: FormId, ws: &fnv_combat::data::WeaponStats, tuning: &fnv_combat::tuning::CombatTuning, rate: impl FnOnce() -> f32) -> Option<(fnv_combat::attack::ClipTiming, fnv_combat::attack::Timing)> {
-        let (_, clips) = self.reloads.get(&id).filter(|r| r.0 == weapon)?;
+        let (_, clips) = self.reloads.get(&id).filter(|_| self.knows(id, weapon, Some(ws)))?;
         let timed = fnv_combat::attack::npc_clip_timing(clips, ws.automatic);
         Some((timed, fnv_combat::attack::Timing::of(ws, &timed, tuning).with_attack_rate(rate())))
     }
@@ -1032,11 +1054,14 @@ fn start(
                 new_pose.block_idle = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &block_clips(Stance::Stand, prefix)).map(|(_, c)| c);
             }
         }
-        // The reload clips of the weapon drawn on it, once per weapon (module notes).
+        // The reload clips of the weapon drawn on it, once per weapon (module notes) and
+        // again when a script gave it another type or animation.
         let drawn_gun = fighters.weapon(id).filter(|_| hold.is_some());
-        if let Some(w) = drawn_gun.filter(|w| times.reloads.get(&id).is_none_or(|r| r.0 != *w)) {
-            let reload = combat.as_deref().and_then(|c| c.forms.weapons.get(&w)).and_then(|ws| ws.reload_anim.clone());
-            let prefix = weapon_prefix(Some(w));
+        let stats = |w: FormId| combat.as_deref().and_then(|c| c.forms.weapons.get(&w));
+        if let Some(w) = drawn_gun.filter(|w| !times.knows(id, *w, stats(*w))) {
+            let reload = stats(w).and_then(|ws| ws.reload_anim.clone());
+            // Combat's type, as `knows` compares it; the actor records' is a frame behind.
+            let prefix = stats(w).map_or_else(|| weapon_prefix(Some(w)), type_prefix);
             let mut timing = fnv_combat::attack::ClipTiming::default();
             if let Some(r) = reload {
                 if let Some((_, c)) = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &reload_clips(Stance::Stand, prefix, &r)) {
@@ -1056,8 +1081,21 @@ fn start(
                     timing.hit_time = release_time(&c.clip.text_keys, c.clip.start).or_else(|| hit_time(&c));
                 }
             }
-            let agility = if facts.creature { None } else { agility_of(script.as_deref_mut(), sim.as_deref_mut(), FormId(id)) };
-            times.arm(id, w, timing, agility);
+            // The same weapon with other clips keeps the rate it was drawn at.
+            match times.reload_rates.get(&id).copied().filter(|_| times.reloads.get(&id).is_some_and(|r| r.0 == w)) {
+                Some(rate) => {
+                    info!("attack anims: {id:08X} takes the {prefix} clips a script gave its weapon {w}");
+                    times.arm_at(id, w, timing, rate);
+                }
+                None => {
+                    let agility = if facts.creature { None } else { agility_of(script.as_deref_mut(), sim.as_deref_mut(), FormId(id)) };
+                    times.arm(id, w, timing, agility);
+                }
+            }
+            match stats(w) {
+                Some(ws) => times.looked_up.insert(id, (prefix, ws.attack_anim.clone(), ws.reload_anim.clone())),
+                None => times.looked_up.remove(&id),
+            };
         }
         // A creature's power attacks, once (module notes).
         let creature_rig = hold.is_none() && facts.creature;
