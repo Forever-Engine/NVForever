@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn private_words_and_units_require_detail_and_counts_are_events() {
-        let event = Event { frame: 0, quest_notice_suppressed: false, kind: EventKind::CallFailed { opcode: "x".into(), name: "F".into(), unit: "private/unit".into(), error: "private words".into() } };
+        let event = Event { frame: 0, kind: EventKind::CallFailed { opcode: "x".into(), name: "F".into(), unit: "private/unit".into(), error: "private words".into() } };
         let events = [event.clone(), event];
         let safe = summarize(&events, false).unwrap();
         assert_eq!(safe["counts"]["call_failed"], 2);
@@ -113,14 +113,14 @@ mod tests {
 
     #[test]
     fn retention_boundary_refuses_instead_of_hiding_new_failures() {
-        let events: Vec<Event> = (0..=MAX_ENTRIES).map(|i| Event { frame: 0, quest_notice_suppressed: false, kind: EventKind::ScriptPrint { unit: "authored".into(), text: i.to_string() } }).collect();
+        let events: Vec<Event> = (0..=MAX_ENTRIES).map(|i| Event { frame: 0, kind: EventKind::ScriptPrint { unit: "authored".into(), text: i.to_string() } }).collect();
         assert!(summarize(&events[..MAX_ENTRIES], false).is_ok());
         assert!(summarize(&events, false).unwrap_err().contains("retention limit"));
     }
 
     #[test]
     fn retained_word_bytes_are_capped_even_for_one_entry() {
-        let mut event = Event { frame: 0, quest_notice_suppressed: false, kind: EventKind::ScriptPrint { unit: String::new(), text: "x".repeat(MAX_WORD_BYTES) } };
+        let mut event = Event { frame: 0, kind: EventKind::ScriptPrint { unit: String::new(), text: "x".repeat(MAX_WORD_BYTES) } };
         assert!(summarize(std::slice::from_ref(&event), false).is_ok());
         if let EventKind::ScriptPrint { text, .. } = &mut event.kind { text.push('x'); }
         assert!(summarize(&[event], false).unwrap_err().contains("retention limit"));
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn unavailable_diagnostics_are_explicit_and_never_partial() {
-        let event = Event { frame: 0, quest_notice_suppressed: false, kind: EventKind::CallFailed {
+        let event = Event { frame: 0, kind: EventKind::CallFailed {
             opcode: "authored".into(), name: "F".into(), unit: "u".into(), error: "x".repeat(MAX_WORD_BYTES),
         } };
         let doc = document(&[event], true);

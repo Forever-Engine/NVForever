@@ -399,33 +399,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // The answers the original gave (§8), with what each is not known to change.
         "getweapadditionalfloat" | "hudbarsetforcehide" => XVal::Num(-1.0),
-        // [design] Session behavior and key limits: ext-unlisted-rest.md.
-        "getextraaccuracypenaltymult" | "setextraaccuracypenaltymult" | "removeextraaccuracypenaltymult" => {
-            let Some(actor) = subject.filter(|&r| crate::nvse::actor_receiver(g, r)) else { return Some(Ok(XVal::Num(1.0))) };
-            let set = name == "setextraaccuracypenaltymult";
-            let key = match args.get(usize::from(set)..) {
-                Some([]) => "",
-                Some([XVal::Str(key)]) => key.as_str(),
-                _ => return Some(Ok(XVal::Num(1.0))),
-            };
-            let values = &mut g.other.unlisted2.accuracy;
-            if name == "removeextraaccuracypenaltymult" {
-                if let Some(keys) = values.get_mut(&actor) {
-                    keys.remove(key);
-                    if keys.is_empty() {
-                        values.remove(&actor);
-                    }
-                }
-                XVal::Num(1.0)
-            } else {
-                let previous = values.get(&actor).and_then(|keys| keys.get(key)).copied().unwrap_or(1.0);
-                if let Some(mult) = num_arg(args, 0).filter(|n| set && n.is_finite()) {
-                    values.entry(actor).or_default().insert(key.to_owned(), mult);
-                }
-                XVal::Num(previous)
-            }
-        }
-        "getcamerashotpath"
+        "getextraaccuracypenaltymult" | "setextraaccuracypenaltymult" | "removeextraaccuracypenaltymult" | "getcamerashotpath"
         | "setcamerashotpath" | "setmusictypepath" | "setmedialocationcontrolleroverride" | "clearmedialocationcontrolleroverride" => XVal::Num(1.0),
         // `casino index path`: updates the casino deck texture returned by
         // GetCasinoDeckTexture for the session and returns 1 [observed: 2026-11-25,
@@ -583,18 +557,10 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             g.other.unlisted2.improved_recipe_menu = true;
             XVal::Num(0.0)
         }
-        // [design] Zero-argument toggle, duration unprobed (ext-unlisted-rest.md).
-        "suppressquestmessages" => {
-            if args.is_empty() {
-                let suppressed = &mut g.other.unlisted2.suppress_quest_messages;
-                *suppressed = !*suppressed;
-            }
-            XVal::Num(0.0)
-        }
         // The answers the original gave, effects not seen (§9).
         "getscriptblockdisabled" | "setscriptblockdisabled" | "calculateshotspersec" | "isattackqueued" | "getrecipemenunumsubcategories"
         | "toggledepthclear" | "togglenomovementcombat" | "togglenozposreset" | "togglenodecollision"
-        | "unlockrecipemenuquantity" | "setitemfilter" | "settexturetransformkey" | "clearmodelalttextures"
+        | "suppressquestmessages" | "unlockrecipemenuquantity" | "setitemfilter" | "settexturetransformkey" | "clearmodelalttextures"
         | "initrockitlauncher" | "setwindspeedmult" | "swapobjectlod" | "scrollmousewheel"
         | "inititemfilter" | "initminimap" | "updateminimap" | "reloadcharcontroller" | "reloadcloudtextures"
         | "resetclouds" | "executescript" | "showlevelupmenuex" | "ccctaskpackageflags" | "gettranslatedpos"

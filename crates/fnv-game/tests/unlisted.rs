@@ -523,57 +523,6 @@ fn inventory_tokens_follow_the_actor_and_stack_through_a_save() {
     assert_eq!(n(&mut g, "NpcRef.GetTokenRef FirstMark"), 0.0);
 }
 
-#[test]
-fn accuracy_overrides_are_actor_local_and_removable() {
-    let f = fixture();
-    let mut g = game(&f);
-    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 1.0);
-    assert_eq!(n(&mut g, "NpcRef.SetExtraAccuracyPenaltyMult 2.5"), 1.0);
-    assert_eq!(n(&mut g, "NpcRef.SetExtraAccuracyPenaltyMult 3"), 2.5);
-    assert_eq!(n(&mut g, "NpcRef.SetExtraAccuracyPenaltyMult 4 \"group\""), 1.0);
-    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult \"group\""), 4.0);
-    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 3.0);
-    assert_eq!(n(&mut g, "PlayerREF.GetExtraAccuracyPenaltyMult"), 1.0);
-    assert_eq!(g.other.unlisted2.npc_spread(FormId(NPC_REF), 2.0), 6.0);
-    let bad = fnv_extender::nvse::call(&mut g, &RunCtx::default(), "setextraaccuracypenaltymult", Some(FormId(NPC_REF)), &[XVal::Num(f64::NAN)]);
-    assert_eq!(bad, Some(Ok(XVal::Num(3.0))));
-    assert_eq!(n(&mut g, "BoxRef.SetExtraAccuracyPenaltyMult 10"), 1.0);
-    assert_eq!(n(&mut g, "BoxRef.GetExtraAccuracyPenaltyMult"), 1.0);
-    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 3.0);
-    assert_eq!(n(&mut g, "NpcRef.RemoveExtraAccuracyPenaltyMult"), 1.0);
-    assert_eq!(g.other.unlisted2.npc_spread(FormId(NPC_REF), 2.0), 2.0);
-    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult"), 1.0);
-    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult \"group\""), 4.0);
-    assert_eq!(n(&mut g, "NpcRef.RemoveExtraAccuracyPenaltyMult \"group\""), 1.0);
-    assert_eq!(n(&mut g, "NpcRef.GetExtraAccuracyPenaltyMult \"group\""), 1.0);
-}
-
-#[test]
-fn quest_suppression_changes_notices_without_blocking_quest_state() {
-    use fnv_game::trace::EventKind;
-    let quest = edid(b"QUST", 0x984, "NoticeQuest", &[
-        sub(b"FULL", z("Field study")), sub(b"DATA", vec![0; 8]),
-        sub(b"QOBJ", 10i32.to_le_bytes().to_vec()), sub(b"NNAM", z("Read the dial")),
-        sub(b"QOBJ", 20i32.to_le_bytes().to_vec()), sub(b"NNAM", z("Check the gauge")),
-    ]);
-    let f = fixture_from(&[plugin_bytes(), top(b"QUST", &quest)].concat());
-    let mut g = game(&f);
-    q(&mut g, "StartQuest NoticeQuest\nSetObjectiveDisplayed NoticeQuest 10 1");
-    assert_eq!(n(&mut g, "SuppressQuestMessages"), 0.0);
-    q(&mut g, "SetObjectiveCompleted NoticeQuest 10 1\nSetObjectiveDisplayed NoticeQuest 20 1");
-    assert_eq!(n(&mut g, "GetObjectiveCompleted NoticeQuest 10"), 1.0);
-    assert_eq!(n(&mut g, "GetObjectiveDisplayed NoticeQuest 20"), 1.0);
-    q(&mut g, "PlayerREF.AddItem TestGun 1");
-    assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::ItemAdded { .. }) && !e.quest_notice_suppressed));
-    assert_eq!(n(&mut g, "SuppressQuestMessages"), 0.0);
-    q(&mut g, "CompleteQuest NoticeQuest");
-    let flags: Vec<_> = g.events.iter().filter_map(|e| match e.kind {
-        EventKind::ObjectiveDisplayed { .. } | EventKind::ObjectiveCompleted { .. } | EventKind::QuestCompleted { .. } => Some(e.quest_notice_suppressed),
-        _ => None,
-    }).collect();
-    assert_eq!(flags, [false, true, true, false]);
-}
-
 // ---- #2326, batch 4: ShowOff, SUP, One111, ITR, JohnnyGuitar ----
 
 #[test]
@@ -584,6 +533,7 @@ fn batch_four_answers() {
     for (call, want) in [
         ("NpcRef.GetActorCoverState", -1.0),
         ("GetWeapAdditionalFloat TestGun 0", -1.0),
+        ("NpcRef.GetExtraAccuracyPenaltyMult", 1.0),
         ("NpcRef.IsTemporaryReference", 0.0),
         ("GetLevelUpMenuUnspentPoints 0", 0.0),
         ("SetMusicTypePath TestGun \"x.mp3\"", 1.0),
@@ -615,7 +565,7 @@ fn batch_five_answers() {
     assert_eq!(n(&mut g, "NpcRef.HasActionRef"), 0.0, "standing NPC without furniture/action state returns 0");
     assert_eq!(n(&mut g, "BoxRef.HasActionRef"), 0.0);
     assert_eq!(n(&mut g, "GetRaceVoice TestGun 0"), 0.0, "not a race");
-    for call in ["SetWindSpeedMult 1", "ResetClouds", "NpcRef.ToggleNoZPosReset 0", "EnableImprovedRecipeMenu"] {
+    for call in ["SetWindSpeedMult 1", "ResetClouds", "NpcRef.ToggleNoZPosReset 0", "SuppressQuestMessages", "EnableImprovedRecipeMenu"] {
         assert_eq!(n(&mut g, call), 0.0, "{call}");
     }
 }

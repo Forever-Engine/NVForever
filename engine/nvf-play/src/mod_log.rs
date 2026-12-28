@@ -406,15 +406,15 @@ mod tests {
     #[test]
     fn a_mods_failures_are_said_once_and_counted() {
         let mut log = ModLog::default();
-        let failed = |unit: &str| Event { frame: 0, quest_notice_suppressed: false, kind: EventKind::CallFailed { opcode: "0x2000".into(), name: "NoSuch".into(), unit: unit.into(), error: "not built".into() } };
+        let failed = |unit: &str| Event { frame: 0, kind: EventKind::CallFailed { opcode: "0x2000".into(), name: "NoSuch".into(), unit: unit.into(), error: "not built".into() } };
         assert_eq!(log.event(&failed("A.esp|script 1")).as_deref(), Some("A.esp: script 1: NoSuch failed: not built"));
         assert_eq!(log.event(&failed("A.esp|script 1")), None);
         assert_eq!(log.event(&failed("A.esp|script 2")).as_deref(), Some("A.esp: script 2: NoSuch failed: not built"));
         // The game's own scripts are not the aid's.
         assert_eq!(log.event(&failed("FalloutNV.esm|script 1")), None);
-        let skipped = Event { frame: 0, quest_notice_suppressed: false, kind: EventKind::Skipped { unit: "A.esp|script 1".into(), what: "division by zero".into() } };
+        let skipped = Event { frame: 0, kind: EventKind::Skipped { unit: "A.esp|script 1".into(), what: "division by zero".into() } };
         assert_eq!(log.event(&skipped).as_deref(), Some("A.esp: script 1: skipped: division by zero"));
-        let at = |line: &str| Event { frame: 0, quest_notice_suppressed: false, kind: EventKind::SkippedAt { unit: "A.esp|script 1".into(), line: line.into() } };
+        let at = |line: &str| Event { frame: 0, kind: EventKind::SkippedAt { unit: "A.esp|script 1".into(), line: line.into() } };
         assert_eq!(log.event(&at("let x := 1 / 0")).as_deref(), Some("A.esp: script 1: skipped at: let x := 1 / 0 (division by zero)"));
         assert_eq!(log.event(&skipped), None);
         assert_eq!(log.event(&at("let x := 1 / 0")), None, "a statement is said once");

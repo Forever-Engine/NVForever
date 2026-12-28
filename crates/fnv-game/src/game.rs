@@ -5386,12 +5386,7 @@ impl<'a> Game<'a> {
         if crate::softlock::story(&kind, chatter) {
             self.softlock_seen.story += 1;
         }
-        let quest_notice_suppressed = self.other.unlisted2.suppress_quest_messages && matches!(
-            kind,
-            EventKind::ObjectiveDisplayed { .. } | EventKind::ObjectiveCompleted { .. }
-                | EventKind::QuestCompleted { .. } | EventKind::QuestFailed { .. }
-        );
-        self.events.push(Event { frame: self.frame, quest_notice_suppressed, kind });
+        self.events.push(Event { frame: self.frame, kind });
         // Items coming to the player count towards the acquire challenges (`crate::challenges`).
         if let Some((item, count)) = acquired {
             self.challenge_acquired(item, count);

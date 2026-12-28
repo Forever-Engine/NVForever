@@ -210,9 +210,6 @@ fn value_json<S: serde::Serializer>(v: &Value, s: S) -> Result<S::Ok, S::Error> 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
     pub frame: u64,
-    /// HUD-only policy at emission. A later toggle cannot change an earlier notice.
-    #[serde(skip)]
-    pub quest_notice_suppressed: bool,
     #[serde(flatten)]
     pub kind: EventKind,
 }
