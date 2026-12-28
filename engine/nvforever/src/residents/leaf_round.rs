@@ -14,7 +14,12 @@
 //! The walk is kept beside the path, not in it: Follow packages plan a new path every half
 //! second, from where the actor is.
 //!
-//! Log: `actor … walks round the open leaf of …`.
+//! The same for a small solid the navmesh knows nothing of (#10285): the arm of a street
+//! light too low for the body, a pole. An actor stopped at one on its way looks at once for
+//! a walk past either side of it, before the stuck rule's first detour. Whether its body
+//! passes is asked of the whole of it, head to feet.
+//!
+//! Log: `actor … walks round the open leaf of …`, `actor … walks round …, which it ran into`.
 
 use super::{unstuck, Advice, Unstuck};
 use bevy::log::info;
@@ -49,9 +54,29 @@ const GIVEN_UP: f32 = 10.0;
 /// A point of the walk counts as reached within this, game units [design].
 const REACHED: f32 = 8.0;
 
-/// A walk round an open leaf under way.
+/// Stopped on its way for this long, seconds, an actor looks for a walk round what stops it
+/// [design: long enough that a jump over something low comes first].
+const STOPPED: f32 = 0.2;
+/// Less than this share of the way asked for is being stopped [design: the stuck rule's].
+const STOPPED_SHARE: f32 = 0.2;
+/// Stopped counts only with the actor's heading within this of its way, radians [design: not
+/// while it turns].
+const STOPPED_FACING: f32 = 0.8;
+/// What stops it lies within this ahead, game units [design: about two bodies' radius].
+const AHEAD: f32 = 40.0;
+/// Where a walk round a small solid joins the path, as [`REJOIN`] [design].
+const REJOIN_SOLID: [f32; 2] = [160.0, 80.0];
+/// The corners of a walk round a small solid, seen from the actor: how far on along its way
+/// and how far to either side, game units, in body radii [design: past a post its middle
+/// stands off by the post's half width and its own radius; five radii is as far as a
+/// detour of the stuck rule brings a walker].
+const SOLID_ON: [f32; 2] = [-0.5, 2.5];
+const SOLID_ASIDE: [f32; 3] = [1.6, 3.0, 5.0];
+
+/// A walk round an open leaf or a small solid under way.
 struct Round {
-    door: u32,
+    /// The open leaf's door; `None` round a solid.
+    door: Option<u32>,
     space: Space,
     points: Vec<[f32; 3]>,
     /// The point walked to.
@@ -72,6 +97,9 @@ pub(super) struct LeafRounds {
     wait: HashMap<u32, f32>,
     /// The door an actor has just opened, its leaf to be looked at.
     opened: HashMap<u32, u32>,
+    /// Where each walking actor was at the last update, and for how many seconds it has got
+    /// nowhere on its way.
+    stopped: HashMap<u32, ([f32; 3], f32)>,
 }
 
 /// The actor asking, and where it is.
@@ -101,7 +129,7 @@ impl LeafRounds {
             _ => false,
         };
         let stray = flat(who.feet, r.points[r.at]) > LONGEST;
-        if who.now > r.until || r.space != who.walker.space || !same_goal || stray || doors.is_open(r.door) != Some(true) {
+        if who.now > r.until || r.space != who.walker.space || !same_goal || stray || r.door.is_some_and(|d| doors.is_open(d) != Some(true)) {
             self.walks.remove(&who.id);
             return None;
         }
@@ -124,8 +152,19 @@ impl LeafRounds {
         None
     }
 
-    /// What `rule` advises `who`, heading `dir`, with the walks round open leaves: stuck,
-    /// or with a leaf just opened across its way, it sets off on one if there is one.
+    /// Whether `who`, facing its way `dir`, has now been stopped on it for [`STOPPED`].
+    fn stopped(&mut self, who: &Asks, dir: [f32; 2], dt: f32) -> bool {
+        let s = self.stopped.entry(who.id).or_insert((who.feet, 0.0));
+        let on = (who.feet[0] - s.0[0]) * dir[0] + (who.feet[1] - s.0[1]) * dir[1];
+        let faces = fnv_nav::follow::heading_delta(who.walker.heading, fnv_nav::follow::heading_of(dir)).abs() < STOPPED_FACING;
+        let stopped = who.walker.moving && faces && on < STOPPED_SHARE * who.walker.moving_speed() * dt;
+        *s = (who.feet, if stopped { s.1 + dt } else { 0.0 });
+        s.1 >= STOPPED
+    }
+
+    /// What `rule` advises `who`, heading `dir`, with the walks round open leaves and small
+    /// solids: stopped or stuck, or with a leaf just opened across its way, it sets off on
+    /// one if there is one.
     #[allow(clippy::too_many_arguments)]
     pub fn advise(&mut self, who: &Asks, rule: Option<&mut Unstuck>, dir: [f32; 2], dt: f32, f: &Follower, nav: &NavGraph, doors: &Doors, phys: &mut PhysState) -> Advice {
         let opened = self.opened.remove(&who.id);
@@ -133,6 +172,7 @@ impl LeafRounds {
         let detours = rule.detours;
         let advice = rule.advise_moved(who.feet, dir, dt);
         let stuck = rule.detours > detours || advice == Advice::Skip;
+        let stopped = self.stopped(who, dir, dt) && advice == Advice::Head(dir);
         if self.walks.contains_key(&who.id) {
             if stuck {
                 // The walk round got stuck too: what stops it is not the leaf.
@@ -141,21 +181,28 @@ impl LeafRounds {
             }
             return advice;
         }
-        if !(stuck || opened.is_some()) || self.wait.get(&who.id).is_some_and(|&t| who.now < t) {
+        if !(stuck || stopped || opened.is_some()) || self.wait.get(&who.id).is_some_and(|&t| who.now < t) {
             return advice;
         }
         self.wait.remove(&who.id);
-        let Some(r) = plan(who, f, nav, doors, phys, opened.filter(|_| !stuck)) else {
-            if stuck {
+        let solid = stuck || stopped;
+        let leaf = plan(who, f, nav, doors, phys, opened.filter(|_| !solid)).map(|r| (r, None));
+        let Some((r, by)) = leaf.or_else(|| solid.then(|| plan_solid(who, dir, f, nav, phys)).flatten().map(|(r, by)| (r, Some(by)))) else {
+            if solid {
                 self.wait.insert(who.id, who.now + LOOK_AGAIN);
             }
             return advice;
         };
         let length: f32 = r.points.windows(2).map(|w| flat(w[0], w[1])).sum();
+        let what = match (r.door, by) {
+            (Some(door), _) => format!("the open leaf of {door:08X}"),
+            (None, by) => format!("{:08X}, which it ran into,", by.unwrap_or(0)),
+        };
         info!(
-            "actor {:08X} walks round the open leaf of {:08X} from ({:.0}, {:.0}, {:.0}), {length:.0} units by {} corners",
-            who.id, r.door, who.feet[0], who.feet[1], who.feet[2], r.points.len() - 2
+            "actor {:08X} walks round {what} from ({:.0}, {:.0}, {:.0}), {length:.0} units by {} corners",
+            who.id, who.feet[0], who.feet[1], who.feet[2], r.points.len() - 2
         );
+        self.stopped.remove(&who.id);
         *rule = unstuck(rule.speed);
         let to = r.points[1];
         let d = flat(who.feet, to).max(1e-3);
@@ -204,8 +251,40 @@ fn plan(who: &Asks, f: &Follower, nav: &NavGraph, doors: &Doors, phys: &mut Phys
                 let length: f32 = points.windows(2).map(|w| flat(w[0], w[1])).sum();
                 let until = who.now + 2.0 + 3.0 * length / who.walker.moving_speed().max(1.0);
                 let corner = *leg.points.get(c.next)?;
-                return Some(Round { door, space: leg.space, points, at: 1, until, goal: f.destination(), then: (f.leg, c.next, corner) });
+                return Some(Round { door: Some(door), space: leg.space, points, at: 1, until, goal: f.destination(), then: (f.leg, c.next, corner) });
             }
+        }
+    }
+    None
+}
+
+/// The walk for `who`, heading `dir`, round something solid right ahead of it that is no
+/// actor, and that reference; `None` when nothing such is there or neither side of it has
+/// room for its body.
+fn plan_solid(who: &Asks, dir: [f32; 2], f: &Follower, nav: &NavGraph, phys: &mut PhysState) -> Option<(Round, u32)> {
+    let leg = f.path.legs.get(f.leg).filter(|l| l.space == who.walker.space)?;
+    let (radius, standing) = phys.npcs.get(&who.id).map(|b| (b.ch.params.radius, b.ch.grounded && !b.ch.swimming))?;
+    if !standing {
+        return None;
+    }
+    let feet = who.feet;
+    let by = phys.npc_way(who.id, feet, [feet[0] + dir[0] * AHEAD, feet[1] + dir[1] * AHEAD, feet[2]]).err()?;
+    let by = by.iter().find_map(|o| match o {
+        fnv_phys::world::Owner::Ref { form_id, .. } => Some(*form_id),
+        _ => None,
+    })?;
+    let via: Vec<[f32; 2]> = SOLID_ASIDE
+        .into_iter()
+        .flat_map(|aside| [aside, -aside])
+        .flat_map(|aside| SOLID_ON.map(|on| [feet[0] + radius * (dir[0] * on - dir[1] * aside), feet[1] + radius * (dir[1] * on + dir[0] * aside)]))
+        .collect();
+    for c in f.skip_candidates(feet, &REJOIN_SOLID).into_iter().filter(|c| c.along > 0.0) {
+        let Some(to) = nav.skip_surface(leg, &c) else { continue };
+        if let Some(points) = shortest(phys, who.id, feet, to, &via) {
+            let length: f32 = points.windows(2).map(|w| flat(w[0], w[1])).sum();
+            let until = who.now + 2.0 + 3.0 * length / who.walker.moving_speed().max(1.0);
+            let corner = *leg.points.get(c.next)?;
+            return Some((Round { door: None, space: leg.space, points, at: 1, until, goal: f.destination(), then: (f.leg, c.next, corner) }, by));
         }
     }
     None

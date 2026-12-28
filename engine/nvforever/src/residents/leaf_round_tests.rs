@@ -352,6 +352,45 @@ fn a_stand_only_the_last_detour_ends_is_told_with_what_blocks_it() {
     assert!(jump < 30.0 && y.walker.feet[1] < -50.0, "walked out, not moved: {jump}, {:?}", y.walker.feet);
 }
 
+/// #10285: the arm of a street light too low for the body, over level ground and over a
+/// slope, and a pole alone, straight in a runner's way: it is past them in well under a
+/// second more than its way takes, by a walk and not by the stuck rule. Under an arm with
+/// room it runs on straight.
+#[test]
+fn a_runner_goes_round_a_low_arm_or_a_pole_at_once() {
+    let way = [[0.0, 260.0, 0.0], [0.0, -500.0, 0.0]];
+    let pole: Box3 = ([0.0, 0.0, 100.0], [6.0, 6.0, 100.0]);
+    // The post stands 60 to the side; the arm reaches from it over the way.
+    let light = |under: f32| -> [Box3; 2] { [([60.0, 0.0, 100.0], [6.0, 6.0, 100.0]), ([20.0, 0.0, under + 5.0], [40.0, 5.0, 5.0])] };
+    let cases = [("pole", vec![pole], 0.0, true), ("arm", light(118.0).to_vec(), 0.0, true), ("arm over a slope", light(118.0).to_vec(), 0.3, true), ("high arm", light(150.0).to_vec(), 0.0, false)];
+    for (what, solid, slope, round) in cases {
+        for speed in [100.0, 350.0] {
+            let mut y = yard(&solid, None, &way, None);
+            if slope > 0.0 {
+                // A mound across the way, its side falling along it to the ground.
+                let z = |v: f32| slope * v;
+                let v = [[-300.0, 0.0, z(100.0)], [300.0, 0.0, z(100.0)], [300.0, 100.0, 0.0], [-300.0, 100.0, 0.0], [-300.0, -100.0, 0.0], [300.0, -100.0, 0.0]];
+                assert!(y.phys.world.add_static_trimesh(0x980, &v, &[[0, 1, 2], [0, 2, 3], [4, 5, 1], [4, 1, 0]]));
+            }
+            y.walker.speed = speed;
+            let (mut went, mut most) = (false, 0);
+            let (mut at, mut jump, mut t) = (y.walker.feet, 0.0f32, 0.0);
+            while y.walker.feet[1] > -150.0 && t < 20.0 {
+                y.frame();
+                t += DT;
+                went |= y.rounds.walks.values().any(|r| r.door.is_none());
+                most = most.max(y.unstuck.get(&NPC.0).map_or(0, |u| u.detours));
+                jump = jump.max(flat(at, y.walker.feet));
+                at = y.walker.feet;
+            }
+            let more = t - 410.0 / speed;
+            println!("{what} at {speed}: {more:.2} s more, went round {went}, {most} detours, jump {jump:.1}, at {at:?}");
+            assert_eq!((went, most), (round, 0), "{what} at {speed}");
+            assert!(jump < 12.0 && more < if speed > 200.0 { 0.8 } else { 1.6 }, "{what} at {speed}: {more} s more, {jump}");
+        }
+    }
+}
+
 /// The same for another actor in its way, a shut door and a free way.
 #[test]
 fn what_is_ahead_is_told_apart() {
