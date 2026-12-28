@@ -962,7 +962,6 @@ fn attached_overlay_particle_consumer_reads_mutates_and_isolates_from_placed_sys
         colliders: Vec::new(),
         strip: None,
         subtextures: Vec::new(),
-        kept: std::sync::Arc::default(),
         mover: None,
         alpha_keys: None,
         soft: 0.0,
