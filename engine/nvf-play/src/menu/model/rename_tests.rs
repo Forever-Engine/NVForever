@@ -23,8 +23,8 @@ fn zstring(s: &str) -> Vec<u8> {
     [s.as_bytes(), &[0]].concat()
 }
 
-/// A game over a plugin with the player, a misc item "Tin Can (GRA)" and a weapon
-/// "Bozar (GRA)" (value 0, health 100), the player carrying two cans and the weapon.
+/// A game over a plugin with the player, a misc item "Tin Lid (TST)" and a weapon
+/// "Boxer (TST)" (value 0, health 100), the player carrying two lids and the weapon.
 fn game() -> ScriptState {
     let header = record(*b"TES4", FormId(0), &[sub(*b"HEDR", vec![0; 12])]);
     let player = record(*b"NPC_", FormId::PLAYER_BASE, &[sub(*b"EDID", zstring("Player")), sub(*b"DATA", [100i32.to_le_bytes().as_slice(), &[5; 7]].concat())]);
@@ -77,7 +77,7 @@ fn set_name_renames_the_item_in_every_menu() {
     assert!(inv.list(Side::Player).rows.iter().all(|r| !r.name.contains("(TST)")), "{:?}", names(inv.list(Side::Player)));
     // The co-op barter's rows.
     assert_eq!(crate::coop_social::barter::row_of(world, TIN.0, Default::default(), 2).name, "Tin Lid");
-    // Crafting's and Quick Loot's names ("Tin Can added"), the vendor repair's rows.
+    // Crafting's and Quick Loot's names ("Tin Lid added"), the vendor repair's rows.
     assert_eq!(display_name(world, TIN), "Tin Lid");
     assert_eq!(plain_error(world, &SimError::NotEquippable(TIN)), "Cannot equip or use Tin Lid");
 

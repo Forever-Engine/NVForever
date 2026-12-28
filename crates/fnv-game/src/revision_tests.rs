@@ -76,7 +76,7 @@ fn data_with_skilled() -> (GameData, FormStore, RefTable) {
     data.perks.insert(
         SKILLED,
         PerkDef {
-            name: "Skilled".into(),
+            name: "Many Trades".into(),
             description: String::new(),
             icon: None,
             is_trait: true,

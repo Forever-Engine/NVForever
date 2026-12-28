@@ -693,7 +693,7 @@ mod tests {
         assert_eq!(traits(&ui, label), [0.0, -505.0, 127.5, 0.0]);
         assert_eq!(traits(&ui, title), [-1.5, -447.0, 127.5, 0.0]);
         assert_eq!(ui.tile(label).get("string").unwrap().text(), "You have discovered");
-        assert_eq!((ui.tile(title).get("string").unwrap().text(), ui.tile(title).get("font").unwrap().num()), ("GOODSPRINGS".into(), 8.0));
+        assert_eq!((ui.tile(title).get("string").unwrap().text(), ui.tile(title).get("font").unwrap().num()), ("DUSTYHOLLOW".into(), 8.0));
         // QuestReminder's banner holds the same and is the one shown.
         let shown = copies(&ui, "QuestReminder", "label")[0];
         assert_eq!((ui.tile(shown).get("string").unwrap().text(), ui.tile(shown).get("visible").unwrap().num()), ("You have discovered".into(), 1.0));
@@ -709,7 +709,7 @@ mod tests {
         // Another notice, then none: alpha 0, the discovery held, no more copies.
         write(&mut ui, &Notices { quest: Some(added), ..Default::default() }, &lines);
         assert_eq!((traits(&ui, label)[2], traits(&ui, title)[2]), (0.0, 0.0));
-        assert_eq!(ui.tile(title).get("string").unwrap().text(), "GOODSPRINGS");
+        assert_eq!(ui.tile(title).get("string").unwrap().text(), "DUSTYHOLLOW");
         write(&mut ui, &Notices::default(), &lines);
         assert_eq!(traits(&ui, label)[2], 0.0);
         assert_eq!(ui.tile(ui.find_tile("HUDMainMenu/Region_Location").unwrap()).children.len(), 2);
@@ -837,8 +837,8 @@ mod tests {
             describe(&n),
             [
                 Some("tiles: Messages text \"Two / lines\" [message 0000ABCD]".to_string()),
-                Some("tiles: QuestReminder banner You have discovered: GOODSPRINGS".to_string()),
-                Some("tiles: Region_Location banner You have discovered: GOODSPRINGS (not drawn)".to_string()),
+                Some("tiles: QuestReminder banner You have discovered: DUSTYHOLLOW".to_string()),
+                Some("tiles: Region_Location banner You have discovered: DUSTYHOLLOW (not drawn)".to_string()),
                 Some("tiles: Subtitles text \"Hi.\"".to_string()),
             ]
         );
