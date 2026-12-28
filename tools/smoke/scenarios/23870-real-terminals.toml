@@ -1,7 +1,7 @@
 [[scenario]]
 name = "real-terminals"
 source = "#10281: the settings row Use real terminals (experimental): off, a terminal opens on the close-up monitor; on, the view moves up to its own screen and back (engine/nvforever/src/terminal_view/world.rs)"
-note = "P04CompanionFireTerminal (unlocked) placed as 0017B811 in Lucky38CasinoFloor01, used from in front of it: once with the row off (its default), once after it is turned on; the first time after the add-ons' message boxes, which would swallow it [observed: FalloutNV.esm TERM and REFR records]"
+note = "P04CompanionFireTerminal (unlocked) placed as 0017B811 in Lucky38CasinoFloor01, used from in front of it: once with the row off (its default), once after it is turned on; the first time after the add-ons' message boxes, which would swallow it [observed: `fnvtool esm decode` of FalloutNV.esm's TERM 0017B7A0 and REFR 0017B811]"
 areas = ["terminal"]
 paths = ["engine/nvforever/src/terminal_view.rs", "engine/nvforever/src/terminal_view/world.rs", "engine/nvf-play/src/terminal.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOTO = "4:842:-2160:7697", NVF_PLAY_TEST_LOOK = "5:0:5", NVF_PLAY_TEST_TERMINAL = "20:open:0017B811,23:exit,31:open:0017B811,35:exit", NVF_PLAY_TEST_PAUSE = "25:28", NVF_PLAY_TEST_SETTINGS = "26:real-terminals" }

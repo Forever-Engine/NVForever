@@ -508,8 +508,9 @@ moves up to the glass of the terminal the player uses, which shows the live pict
 §7, in place of the monitor model. NVForever's own; the original always draws the monitor
 (§7). Built in `engine/nvforever/src/terminal_view/world.rs`.
 
-What the models hold [observed: `MODL` of every TERM record of FalloutNV.esm and its
-add-ons, and `fnvtool nif decode` of the models they name, 2026-12-27]:
+What the models hold [observed: `fnvtool esm inventory` and `fnvtool esm decode` for
+`MODL` of every TERM record of FalloutNV.esm and its add-ons, 2026-12-28, and `fnvtool nif
+decode` of the models they name, 2026-12-27]:
 
 - Ten models with a screen are used, listed with the name of each one's glass shape in
   `SCREENS`: three desk terminals (whole, ruined, and Dead Money's) and a second ruined
@@ -534,6 +535,8 @@ How it is shown [design]:
   height or width but for a margin (1.15 times its size). A wide split-screen half is
   framed for the angle it is drawn with (`split::view`).
 - The monitor is drawn instead for any other model, with touch controls, and from behind
-  or far round the side (the cosine of the angle from straight in front under 0.2). The way
-  back is not eased when the player was moved more than 512 units meanwhile.
+  or far round the side (the cosine of the angle from straight in front under 0.2).
+- When the glass is gone (its cell left), or the player was moved more than 512 units, the
+  view is the player's again at once, not eased back. If the terminal is still open, the
+  monitor is drawn for the rest of its use.
 - The first-person arms are hidden while the terminal is used on its own screen.

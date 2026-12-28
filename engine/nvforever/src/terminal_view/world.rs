@@ -18,7 +18,8 @@
 //!   overseer's desk's `VOverseerTerminal01:1`, which is two screens side by side: the one
 //!   nearer to where the player looks is used ([`glass_piece`]) [observed: the same tool].
 //!   These are all the models a TERM record of the game or its add-ons names [observed:
-//!   MODL of every TERM, 2026-12-27]; a mod's own keeps the close-up monitor.
+//!   `fnvtool esm decode`, MODL of every TERM, 2026-12-28]; a mod's own keeps the close-up
+//!   monitor.
 //! - A wall terminal slides its keyboard and screen out before it is used and back after
 //!   (`nvf_play::terminal`): its picture hangs on the drawn screen's own node
 //!   ([`DoorRig::node`]), and the view follows it there. The still text its model carries on
@@ -90,7 +91,7 @@ const PAD: f32 = 1.12;
 /// through the case, and the monitor is drawn [design].
 const IN_FRONT: f32 = 0.2;
 /// A player's view further than this from where the way in began was moved (a load, a
-/// door): the way back is not eased, game units [design].
+/// door): the glass is let go without easing back, game units [design].
 const JUMP: f32 = 512.0;
 
 pub(crate) struct WorldScreenPlugin;
@@ -478,8 +479,18 @@ fn drawn_fov(fov: f32, half: Option<&HalfAspect>) -> f32 {
     half.and_then(|h| h.0).map_or(fov, |aspect| split_vertical_fov(fov, aspect))
 }
 
-/// Put the camera on its way between the player's view and the glass.
-fn drive(time: Res<Time<Real>>, world: Res<WorldScreen>, nodes: Query<&GlobalTransform, Without<PlayerCamera>>, half: Option<Res<HalfAspect>>, mut zoom: ResMut<Zoom>, mut cams: Query<(&mut Transform, &Projection), With<PlayerCamera>>) {
+/// Put the camera on its way between the player's view and the glass. A glass that is gone,
+/// or that the player was moved away from ([`JUMP`]), is let go at once; if its terminal is
+/// still open, the monitor is drawn for the rest of its use [design].
+fn drive(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    mut world: ResMut<WorldScreen>,
+    nodes: Query<&GlobalTransform, Without<PlayerCamera>>,
+    half: Option<Res<HalfAspect>>,
+    mut zoom: ResMut<Zoom>,
+    mut cams: Query<(&mut Transform, &Projection), With<PlayerCamera>>,
+) {
     let Zoom { at, k, own, put, began } = &mut *zoom;
     let (Some(m), Ok((mut t, projection))) = (at.as_mut(), cams.single_mut()) else {
         (*k, *own, *put, *began) = (0.0, None, None, None);
@@ -500,10 +511,21 @@ fn drive(time: Res<Time<Real>>, world: Res<WorldScreen>, nodes: Query<&GlobalTra
     let view = own.unwrap_or(*t);
     let start = *began.get_or_insert(view.translation);
     let on = world.state == WorldScreenState::On;
+    let moved = view.translation.distance(start) > JUMP;
+    if on && (gone || moved) {
+        info!("terminal zoom: {} let go ({}); the monitor is drawn", FormId(m.reference), if gone { "its screen is gone" } else { "the player was moved" });
+        if let Some(m) = at.take() {
+            m.take_down(&mut commands);
+        }
+        world.state = WorldScreenState::Off;
+        (*k, *own, *put, *began) = (0.0, None, None, None);
+        *t = view;
+        return;
+    }
     let step = if on { time.delta_secs() / IN_SECONDS } else { -time.delta_secs() / OUT_SECONDS };
     let was = *k;
     *k = (*k + step).clamp(0.0, 1.0);
-    if gone || (!on && view.translation.distance(start) > JUMP) {
+    if gone || moved {
         *k = 0.0;
     }
     if was < 1.0 && *k >= 1.0 {
@@ -721,6 +743,71 @@ mod tests {
         assert!(m.frame.middle.distance(frame.middle + Vec3::new(-8.0, 1.0, 0.0)) < 1e-3);
         assert!(m.glass.points[0].distance(g.points[0] + Vec3::new(-8.0, 1.0, 0.0)) < 1e-3);
         assert!(m.frame.out().distance(frame.out()) < 1e-4);
+    }
+
+    /// An app with a terminal open on its own screen, the view all the way there, and what
+    /// it stands on: the camera, the glass's node, the picture on it and a hidden card.
+    fn at_a_glass(slides: bool) -> (App, [Entity; 4]) {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>();
+        let own = Transform::from_xyz(160.0, 60.0, 5.0).looking_at(Vec3::new(100.0, 50.0, 0.0), Vec3::Y);
+        let w = app.world_mut();
+        let camera = w.spawn((PlayerCamera, own, Projection::Perspective(default()))).id();
+        let node = w.spawn(GlobalTransform::IDENTITY).id();
+        let entity = w.spawn_empty().id();
+        let card = w.spawn(Visibility::Hidden).id();
+        let cpu = mesh_of(&glass());
+        let at = Posed::new(&cpu, None, Mat4::IDENTITY).unwrap();
+        let frame = Frame::of(&at).unwrap();
+        let fit = Fit::of(&at, &frame).unwrap();
+        let m = Mounted {
+            reference: 1, entity, material: default(), picture: default(), cpu: Arc::new(cpu), world: Affine3A::IDENTITY,
+            node: slides.then_some(node), cards: vec![(card, Visibility::Inherited)], glass: at, frame, fit,
+        };
+        w.insert_resource(WorldScreen { enabled: true, state: WorldScreenState::On });
+        w.insert_resource(Zoom { at: Some(m), k: 1.0, own: None, put: None, began: None });
+        w.run_system_cached(drive).unwrap();
+        assert!(w.get::<Transform>(camera).unwrap().translation.distance(own.translation) > 1.0, "at the glass");
+        assert!(w.resource::<WorldScreen>().on());
+        (app, [camera, node, entity, card])
+    }
+
+    /// The glass was let go with its terminal still open: nothing keeps the monitor away.
+    fn assert_let_go(app: &App, [camera, _, entity, card]: [Entity; 4], own: Transform) {
+        let w = app.world();
+        assert_eq!(w.resource::<WorldScreen>().state, WorldScreenState::Off);
+        assert!(!w.resource::<WorldScreen>().holds_back(), "the monitor is drawn");
+        assert!(w.resource::<Zoom>().at.is_none());
+        assert_eq!(*w.get::<Transform>(camera).unwrap(), own, "the view is the player's");
+        assert!(w.get_entity(entity).is_err(), "the picture is down");
+        assert_eq!(w.get::<Visibility>(card), Some(&Visibility::Inherited));
+    }
+
+    /// A wall terminal's drawn node goes with its cell while the terminal is open.
+    #[test]
+    fn a_glass_that_is_gone_gives_way_to_the_monitor() {
+        let (mut app, all) = at_a_glass(true);
+        let own = Transform::from_xyz(161.0, 60.0, 5.0);
+        let w = app.world_mut();
+        w.despawn(all[1]);
+        *w.get_mut::<Transform>(all[0]).unwrap() = own;
+        w.run_system_cached(drive).unwrap();
+        assert_let_go(&app, all, own);
+    }
+
+    /// A script moves the player away from an open terminal: the view goes along. A short
+    /// way is no such move.
+    #[test]
+    fn a_player_moved_away_from_an_open_terminal_gets_the_monitor() {
+        let (mut app, all) = at_a_glass(false);
+        let w = app.world_mut();
+        *w.get_mut::<Transform>(all[0]).unwrap() = Transform::from_xyz(160.0 + JUMP / 2.0, 60.0, 5.0);
+        w.run_system_cached(drive).unwrap();
+        assert!(w.resource::<WorldScreen>().on() && w.resource::<Zoom>().at.is_some());
+        let own = Transform::from_xyz(160.0 + 2.0 * JUMP, 60.0, 5.0);
+        *w.get_mut::<Transform>(all[0]).unwrap() = own;
+        w.run_system_cached(drive).unwrap();
+        assert_let_go(&app, all, own);
     }
 
     #[test]
