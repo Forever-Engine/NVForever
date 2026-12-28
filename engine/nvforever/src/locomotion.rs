@@ -549,6 +549,9 @@ pub struct Locomotion {
     /// (`creature_pace::skeleton_share`), 1 for people. The move is chosen for the velocity divided by
     /// it, so a fast creature's walk is still its walk clip.
     pub pace: f32,
+    /// How many times its own speed a script plays the clip it plays now
+    /// (`clip_edits.rs`); 1 without.
+    pub script_rate: f32,
     /// The speed (at the clips' pace) smoothed over [`GAIT_SMOOTHING`], which decides
     /// between walking and running.
     pub gait_speed: f32,
@@ -639,7 +642,7 @@ impl Locomotion {
     pub fn new(set: Arc<ClipSet>, phase: f32) -> Locomotion {
         let mut blend = Blend::new(Move::Idle, phase);
         blend.set_off_at_once = true;
-        Locomotion { stand: set.clone(), set, blend, prev_set: None, velocity: [0.0; 2], turn: 0.0, hold: false, sneak: None, hurt: None, hurt_alert: None, sneaking: false, limping: false, swim: None, swimming: false, alert: None, alerted: false, pace: 1.0, gait_speed: 0.0, in_air: false, jump: Default::default(), armed: None, armed_on: false, armed_logged: Vec::new(), idle_under: false, under: Under::default(), clipless_logged: 0, baseless_logged: false, bed_fade: false, set_off_across_sets: false }
+        Locomotion { stand: set.clone(), set, blend, prev_set: None, velocity: [0.0; 2], turn: 0.0, script_rate: 1.0, hold: false, sneak: None, hurt: None, hurt_alert: None, sneaking: false, limping: false, swim: None, swimming: false, alert: None, alerted: false, pace: 1.0, gait_speed: 0.0, in_air: false, jump: Default::default(), armed: None, armed_on: false, armed_logged: Vec::new(), idle_under: false, under: Under::default(), clipless_logged: 0, baseless_logged: false, bed_fade: false, set_off_across_sets: false }
     }
 
     /// The standing set now (kNVSE's SetActorAnimationPath swaps it, anim_paths.rs).
@@ -879,6 +882,7 @@ impl Locomotion {
         if choice.mv.is_moving() {
             choice.rate *= pace;
         }
+        choice.rate *= self.script_rate;
         // A blend reset from outside (a held pose) leaves no clip of another set.
         if self.blend.prev.is_none() {
             self.prev_set = None;

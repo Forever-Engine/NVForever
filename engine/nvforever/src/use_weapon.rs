@@ -786,6 +786,7 @@ pub(crate) fn shoot(
             let trigger = ready && !reloading && shooter.wait <= 0.0 && (ws.automatic || !shooter.pulled) && shooter.spaced(ws.automatic, dt);
             shooter.pulled = trigger;
             let empty = shooter.cycle.magazine < shooter.cycle.ammo_use && shooter.cycle.regen.is_none();
+            shooter.cycle.move_clip(times.beyond(id, shooter.cycle.clip_part(), dt));
             for e in shooter.cycle.step(&c.tuning, Input { trigger, reload: empty && !reloading, dt, carried: u32::MAX / 2 }) {
                 match e {
                     Event::Fired { .. } => {
@@ -980,12 +981,14 @@ fn swing(
         info!("use weapon: {} {me} uses {with} (melee, reach {within:.0}) on {} ({from}): {blows}{flags}", x.name, x.target_name);
     }
     let sw = s.swingers.get_mut(&id).expect("inserted");
-    sw.advance(x.dt, times.swings.remove(&id));
+    // The blow's own time: its clip's, which a script may have moved (`clip_edits.rs`).
+    let blow_dt = x.dt + times.beyond(id, Some(fnv_combat::attack::ClipPart::Attack), x.dt);
+    sw.advance(blow_dt, times.swings.remove(&id));
     let tchest = [x.tfeet[0], x.tfeet[1], x.tfeet[2] + (x.teyes[2] - x.tfeet[2]) * CHEST];
     // Blows whose clip reached its `Hit` key land: within reach, or always with Always
     // Hit.
     for b in &mut sw.blows {
-        b.0 -= x.dt;
+        b.0 -= blow_dt;
     }
     let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut sw.blows).into_iter().partition(|b| b.0 <= 0.0);
     sw.blows = wait;
