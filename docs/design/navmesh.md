@@ -59,6 +59,15 @@ Depends on `fnv-esm` and `fnv-world` only.
    is unreachable with nothing searched [design, #3273: `crate::reach`]. The links are
    built on first use and dropped whenever the areas are labelled again. It stood in for
    400,000-triangle searches of about 95 ms [observed 2026-11-21, issue #3273, soak lap].
+   **Ground one kind of actor can cross** [design, #10300: `crate::ground`]: the walkable
+   areas join over water, steep triangles, ground closed to large creatures and edges
+   narrower than the clearance, so two large banks of a river are one area to an actor with
+   no way over, and too large for the backwards searches. A search that has expanded 10,000
+   triangles therefore has the space's triangles labelled by what that kind of actor can
+   cross (one pass; doors that open in place count as open, a drop as a way both ways, so a
+   way there is is never denied) and ends there when the goal's ground is not the start's.
+   The labels are kept for each kind and space until the ground changes, and later searches
+   ask them first and expand nothing.
 3. **Across areas** (other spaces, or islands of the same space): the **door route**
    first, a Dijkstra over doors between walkable areas, costed by straight lines between
    doors plus a door cost (256 units). This is the "can it get there?" answer
@@ -315,6 +324,15 @@ behavior remains observer check 214.
   one skip cost 7.4 s per 160 units otherwise (Boone just past his room's door, smoke
   follower-boone, 2026-10-17: 16.7 s to reach the player, against 9.5 s with the walker
   fallback before the skip).
+- **What the log says of a stand** (nvforever `residents/walk_stall.rs`) [design, #9214,
+  #10285]. The detours are not logged, and at a walk's full speed the first skip comes about
+  7 s after the actor met what blocks it, so one that its third or fourth detour frees stood
+  for 4 to 6 s with nothing said. An actor on its way that stays within 32 units for 5 s is told
+  once ("stands still on its way at …"): what holds it, or else what it did for most of the
+  time (walked into something, and into what, right ahead along its path; waited for a door;
+  turned on the spot; was asked for no movement; had no character), how the seconds went
+  and how many detours it made. When it gets on, "gets on after … s, from … to …" says how long it
+  stood in all. Only seconds of play count, not those a menu holds.
 - **On top of what covers the navmesh** (`PhysState::add_npc`, `on_what_covers`) [design,
   #10131]. The navmesh can run flat through a pile: in NellisTunnel it lies 70 units under a
   rubble pile's top and 40 over the floor [observed: `fnvtool nav near`, FalloutNV.esm;

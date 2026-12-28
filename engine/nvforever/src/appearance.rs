@@ -116,7 +116,7 @@ fn sync_creature_models(g: &Game, aw: &ActorWorld) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn show_changes(
+pub(crate) fn show_changes(
     mut commands: Commands,
     script: Option<ResMut<ScriptState>>,
     actor_world: Option<Res<ActorWorld>>,
@@ -129,6 +129,7 @@ fn show_changes(
     roots: Query<(Entity, &RefVisual, &ChildOf), With<ActorRig>>,
     transforms: Query<&Transform>,
     mut since_sync: Local<Option<u32>>,
+    mut refresh: Option<ResMut<nvf_play::script_draw::ModelRefresh>>,
 ) {
     let Some(mut script) = script else { return };
     let Some(rt) = script.rt.as_mut() else { return };
@@ -159,7 +160,20 @@ fn show_changes(
             }
         }
     }
-    for c in rt.game.take_appearance_changes() {
+    let mut changes = rt.game.take_appearance_changes();
+    if let Some(batch) = refresh.as_ref() {
+        // Only actual ActorRig owners may consume a general reference refresh.
+        let mut queued = std::collections::HashSet::new();
+        changes.retain(|c| !batch.requested(c.actor.0) || queued.insert(c.actor.0));
+        if batch.ids().next().is_some() {
+            for (_, visual, _) in &roots {
+                if batch.requested(visual.0) && queued.insert(visual.0) {
+                    changes.push(fnv_game::appearance::AppearanceChange { actor: FormId(visual.0), reset: false });
+                }
+            }
+        }
+    }
+    for c in changes {
         let id = c.actor.0;
         let g = &mut rt.game;
         let name = g.data.name(g.world.placed.get(c.actor).map_or(c.actor, |p| p.base));
@@ -202,14 +216,39 @@ fn show_changes(
             info!("appearance: {} ({name}) is now {race} {sex}, not drawn: drawn so when its cell is", c.actor);
             continue;
         };
-        if residents.as_deref_mut().is_some_and(|r| r.redraw(&mut commands, id)) {
+        let requested = refresh.as_deref_mut().filter(|b| b.requested(id));
+        if let (Some(batch), Some(resident)) = (requested, residents.as_deref_mut()) {
+            let replaced = resident.refresh_body(id, e, |base, creature, scale| {
+                let mut pose = *transforms.get(e).ok()?;
+                // The creature builder applies its own base scale on top of the reference.
+                pose.scale = Vec3::splat(scale);
+                let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
+                if creature {
+                    crate::actors::spawn_creature_body(&mut commands, parent.parent(), pose.compute_affine(), id, base, &aw, &mut ctx, &mut spawn_stats, false)
+                } else {
+                    crate::actors::spawn_body(&mut commands, parent.parent(), pose.compute_affine(), pose.translation, id, base, &aw, sim.as_deref().map(|s| &s.world), &mut ctx, &mut spawn_stats, false)
+                }
+            });
+            if let Some(ok) = replaced {
+                if ok {
+                    commands.entity(e).try_despawn();
+                    batch.replaced.insert(id);
+                }
+                continue;
+            }
+        } else if residents.as_deref_mut().is_some_and(|r| r.redraw(&mut commands, id)) {
             info!("appearance: {} ({name}) is now {race} {sex}: drawn anew by the residents", c.actor);
             continue;
         }
-        let Some(state) = g.world.peek(c.actor).map(|s| (s.pos, s.rot)) else { continue };
+        let Some(state) = g.world.peek(c.actor).map(|s| (s.pos, s.rot)).or_else(|| g.world.placed.get(c.actor).map(|p| (p.pos, p.rot))) else { continue };
         let hidden = !g.present(c.actor);
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
         let drawn = crate::resurrect::respawn(&mut commands, e, parent.parent(), id, state, hidden, &aw, sim.as_deref().map(|s| &s.world), &world, &mut ctx, &transforms, &mut spawn_stats);
+        if drawn == Some(true) {
+            if let Some(batch) = refresh.as_deref_mut().filter(|b| b.requested(id)) {
+                batch.replaced.insert(id);
+            }
+        }
         let how = match drawn {
             Some(true) => "drawn anew",
             Some(false) => "could not be drawn",
