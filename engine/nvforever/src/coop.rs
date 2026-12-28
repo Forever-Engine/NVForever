@@ -587,6 +587,9 @@ pub(crate) struct Coop {
     doors_seen: HashMap<u32, bool>,
     door_used: HashMap<u32, f32>,
     doors_in: Vec<(u8, u32, bool)>,
+    /// A host's: guests' doors refused as locked (who, the door, open, when), kept a moment
+    /// for the unlock that may come after them ([`doors_let_through`]).
+    doors_locked: Vec<(u8, u32, bool, f32)>,
     doors_heard: HostPresence,
     doors_was: HashMap<FormId, bool>,
     doors_made: Option<f32>,
@@ -730,6 +733,7 @@ impl Coop {
             presence_was: HashMap::new(),
             presence_made: None,
             doors_seen: HashMap::new(),
+            doors_locked: Vec::new(),
             door_used: HashMap::new(),
             doors_in: Vec::new(),
             doors_heard: HostPresence::default(),
@@ -2134,6 +2138,9 @@ struct Peer {
     name: String,
     /// States as they came (seconds of `Time`, state), oldest first.
     samples: VecDeque<(f32, PlayerState)>,
+    /// Its last state before it changed place or began to load, and when it did
+    /// ([`judged_lately`]).
+    left_from: Option<(f32, PlayerState)>,
     /// What its states' times count from and how far behind them it is drawn ([`Peer::heard`]).
     clock: player_clock::PlayerClock,
     lost: bool,
@@ -2276,7 +2283,10 @@ impl Peer {
     /// came (`player_clock`, #6391). `speed`: how fast this game's clock runs (0: stopped).
     fn heard(&mut self, now: f32, speed: f32, seq: u32, state: PlayerState) {
         // A loading pose is not a step towards the arrival point, even in one worldspace.
-        if self.newest().is_some_and(|s| s.loading() != state.loading() || s.place != state.place) {
+        if let Some(was) = self.newest().filter(|s| s.loading() != state.loading() || s.place != state.place) {
+            if !was.loading() {
+                self.left_from = Some((now, was));
+            }
             self.samples.clear();
             self.clock = Default::default();
             self.was_moving = false;
@@ -2925,6 +2935,34 @@ fn guest_at(coop: &Coop, id: u8) -> Option<checks::Guest> {
     Some(checks::Guest { space: space_of(s.place), feet: s.feet })
 }
 
+/// How long a guest's door refused as locked waits for its unlock (seconds): a message's
+/// copies are out well within it [design].
+const DOOR_WAITS: f32 = 2.0;
+/// The most doors kept waiting at once [design: more is no one's play].
+const DOORS_WAITING_MAX: usize = 32;
+
+/// Guest `id`'s unlock of `reference` was taken: its doors there that came before it (its
+/// first copy was lost) and are no older than [`DOOR_WAITS`], out of `waiting`.
+fn doors_let_through(waiting: &mut Vec<(u8, u32, bool, f32)>, id: u8, reference: u32, now: f32) -> Vec<bool> {
+    let mine = |w: &mut (u8, u32, bool, f32)| (w.0, w.1) == (id, reference) && now - w.3 < DOOR_WAITS;
+    waiting.extract_if(.., mine).map(|w| w.2).collect()
+}
+
+/// Judge what guest `p` did at its newest place, or failing that at one it was at just
+/// before: a key's load door takes it through at once, and its unlock may come after the
+/// first state from the other side (#10433). A loading guest's newest state is no place.
+fn judged_lately(p: &Peer, now: f32, judge: impl Fn(&checks::Guest) -> checks::Verdict) -> checks::Verdict {
+    let at = |s: &PlayerState| checks::Guest { space: space_of(s.place), feet: s.feet };
+    let verdict = p.newest().filter(|s| !s.loading()).map_or(Err(nvf_coop::world::why::NO_STATE), |s| judge(&at(&s)));
+    if verdict.is_ok() {
+        return verdict;
+    }
+    match p.left_from.filter(|(t, _)| now - t < DOOR_WAITS) {
+        Some((_, s)) if judge(&at(&s)).is_ok() => Ok(()),
+        _ => verdict,
+    }
+}
+
 /// A state came from `p`: `loading` is its loading mark. A player marked as loading for
 /// longer than [`LOADING_CAP`] is held as out of touch; its first state without the mark
 /// brings it back (a loss the link reported is the link's to end, [`Event::Back`]).
@@ -3029,7 +3067,7 @@ fn take_events(
     actor_world: Option<Res<ActorWorld>>,
     mut remote_hits: MessageWriter<RemoteHit>,
     (mut sim, mut script, combat, phys): (Option<ResMut<nvf_play::sim::SimState>>, Option<ResMut<nvf_play::script::ScriptState>>, Option<Res<nvf_play::combat::Combat>>, Option<Res<nvf_play::phys::PhysState>>),
-    (mut opened, mut locked_out): (MessageReader<LockOpened>, MessageReader<nvf_play::terminal::TerminalLockedOut>),
+    (mut opened, mut keyed, mut locked_out): (MessageReader<LockOpened>, MessageReader<nvf_play::lockpick::KeyUsed>, MessageReader<nvf_play::terminal::TerminalLockedOut>),
     (solo, mut knock, creator, player): (Option<Res<nvf_play::save::SoloBase>>, Option<ResMut<crate::player_knockdown::PlayerKnockdown>>, Option<Res<nvf_play::creator::CreatorData>>, Option<Res<Player>>),
     loc: Option<Res<Location>>,
     (mut social, mut audio, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_audio::SharedAudio>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
@@ -3046,6 +3084,7 @@ fn take_events(
     }
     let Some(link) = coop.link.as_ref() else {
         opened.clear();
+        keyed.clear();
         locked_out.clear();
         return;
     };
@@ -3053,6 +3092,11 @@ fn take_events(
     for o in opened.read() {
         info!("co-op: this player {} {:#010X}: everyone's is unlocked", o.how.word(), o.reference);
         link.send_unlock(o.reference, o.how == OpenedBy::Hacked);
+    }
+    // And what its key opened (#10433), before the door itself (`share_doors`, after this).
+    for k in keyed.read() {
+        info!("co-op: this player opened the lock of {:#010X} with the key {:08X}: everyone's is unlocked", k.reference, k.key);
+        link.send_key_unlock(k.reference, k.key);
     }
     // And a terminal it was locked out of, as a hacked one (#9277).
     for l in locked_out.read() {
@@ -3444,7 +3488,13 @@ fn take_events(
                         _ => Err(nvf_coop::world::why::NO_STATE),
                     };
                     if let Err(why) = verdict {
-                        refused(coop, id, why, now);
+                        // Its unlock may come after it: kept a moment for that, and
+                        // refused below when none does.
+                        if why == checks::why::DOOR_LOCKED && coop.doors_locked.len() < DOORS_WAITING_MAX {
+                            coop.doors_locked.push((id, reference, open, now));
+                        } else {
+                            refused(coop, id, why, now);
+                        }
                         continue;
                     }
                     // Checked: the other guests get it too.
@@ -3544,11 +3594,23 @@ fn take_events(
                     }
                 }
             }
-            Event::Unlocked { id, reference, terminal } => {
+            Event::Unlocked { .. } | Event::KeyUnlocked { .. } => {
+                let (id, reference, terminal, key) = match e {
+                    Event::KeyUnlocked { id, reference, key } => (id, reference, false, Some(key)),
+                    Event::Unlocked { id, reference, terminal } => (id, reference, terminal, None),
+                    _ => continue,
+                };
                 // A guest's unlock: the host's world has the lock there and the guest at it.
                 if is_host {
-                    let verdict = match (sim.as_deref(), guest_at(coop, id)) {
-                        (Some(sim), Some(g)) => checks::unlock(&checks::SimWorld { sim, combat: combat.as_deref(), phys: phys.as_deref() }, &g, reference, terminal),
+                    let verdict = match (sim.as_deref(), coop.peers.get(&id)) {
+                        (Some(sim), Some(p)) => {
+                            let w = checks::SimWorld { sim, combat: combat.as_deref(), phys: phys.as_deref() };
+                            judged_lately(p, now, |g| match key {
+                                // One only its key opens too: it names the key (#10433).
+                                Some(key) => checks::key_unlock(&w, g, reference, key),
+                                None => checks::unlock(&w, g, reference, terminal),
+                            })
+                        }
                         _ => Err(nvf_coop::world::why::NO_STATE),
                     };
                     if let Err(why) = verdict {
@@ -3559,10 +3621,17 @@ fn take_events(
                     if let Some(link) = coop.link.as_mut() {
                         link.relay_unlock(id, reference, terminal);
                     }
+                    // Its door that came before the unlock is let through now.
+                    for open in doors_let_through(&mut coop.doors_locked, id, reference, now) {
+                        if let Some(link) = coop.link.as_mut() {
+                            link.relay_door(id, reference, open);
+                        }
+                        coop.doors_in.push((id, reference, open));
+                    }
                 }
                 if let (Some(rt), Some(sim)) = (rt.as_deref_mut(), sim.as_deref_mut()) {
                     if unlock(sim, &mut rt.game, FormId(reference), terminal) {
-                        info!("co-op: {} unlocked {reference:#010X}{}", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())), if terminal { " (a terminal)" } else { "" });
+                        info!("co-op: {} unlocked {reference:#010X}{}", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())), if terminal { " (a terminal)" } else if key.is_some() { " (with its key)" } else { "" });
                     }
                 }
             }
@@ -3620,6 +3689,10 @@ fn take_events(
         }
     }
     note_bad(coop);
+    // The doors whose unlock never came are refused after all.
+    for (id, ..) in coop.doors_locked.extract_if(.., |w| now - w.3 >= DOOR_WAITS).collect::<Vec<_>>() {
+        refused(coop, id, checks::why::DOOR_LOCKED, now);
+    }
     for n in notes {
         info!("co-op: {n}");
         if let Some(c) = corner.as_mut() {
@@ -5395,6 +5468,7 @@ fn share_doors(
             coop.doors_seen.clear();
             coop.door_used.clear();
             coop.doors_in.clear();
+            coop.doors_locked.clear();
             coop.doors_heard = HostPresence::default();
             coop.doors_was.clear();
             coop.doors_made = None;
@@ -8566,6 +8640,31 @@ mod tests {
         assert_eq!(stand_in_presence(false, false, true, false), (false, false), "elsewhere: out of this world");
         assert_eq!(stand_in_presence(true, false, false, true), (false, false), "loading: out of the world at once");
         assert_eq!(stand_in_presence(true, false, true, true), (false, false), "down and loading: out of the world");
+    }
+
+    /// #10433: a door that came before its unlock is let through by it, for that guest and
+    /// that door, and only for a moment.
+    #[test]
+    fn a_door_waits_a_moment_for_its_unlock() {
+        let mut waiting = vec![(1, 0x10, true, 5.0), (2, 0x10, true, 5.0), (1, 0x11, true, 5.0), (1, 0x10, false, 1.0)];
+        assert_eq!(doors_let_through(&mut waiting, 1, 0x10, 5.3), vec![true]);
+        assert_eq!(waiting, vec![(2, 0x10, true, 5.0), (1, 0x11, true, 5.0), (1, 0x10, false, 1.0)]);
+    }
+
+    /// #10433: a load door's key takes the guest through at once; its unlock is judged where
+    /// it stood just before, while that is fresh, on the far side and behind the loading screen.
+    #[test]
+    fn an_unlock_is_judged_where_the_guest_just_left() {
+        let at_door = PlayerState::at(Place::Exterior(0xA001), [10.0, 0.0, 0.0], 0.0);
+        let inside = PlayerState::at(Place::Interior(7), [900.0, 0.0, 0.0], 0.0);
+        let near = |g: &checks::Guest| if g.space == 0xA001 { Ok(()) } else { Err(checks::why::UNLOCK_REACH) };
+        let mut p = Peer::default();
+        p.heard(1.0, 1.0, 1, at_door);
+        assert_eq!(judged_lately(&p, 1.0, near), Ok(()));
+        p.heard(1.1, 1.0, 2, inside);
+        assert_eq!(judged_lately(&p, 1.2, near), Ok(()));
+        assert_eq!(judged_lately(&p, 1.1 + DOOR_WAITS, near), Err(checks::why::UNLOCK_REACH));
+        assert_eq!(judged_lately(&Peer::default(), 1.0, near), Err(nvf_coop::world::why::NO_STATE));
     }
 
     /// [observed: buckallobill, in game, FNV 1.4.0.525] A guest whose own game finished Ghost Town

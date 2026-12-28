@@ -92,6 +92,7 @@ pub mod why {
     pub const UNLOCK_TARGET: &str = "unlock of nothing loaded";
     pub const UNLOCK_KIND: &str = "unlock of a thing with no lock";
     pub const UNLOCK_KEY: &str = "unlock of a lock only its key opens";
+    pub const UNLOCK_WRONG_KEY: &str = "unlock with a key that is not the lock's";
     pub const UNLOCK_REACH: &str = "unlock out of reach";
     pub const DOOR_TARGET: &str = "door of nothing loaded";
     pub const DOOR_KIND: &str = "door that is not a door";
@@ -146,6 +147,8 @@ pub struct Thing {
     pub locked: bool,
     /// Its lock opens only with its key (level 255, or broken).
     pub key_only: bool,
+    /// The key its lock takes (0: none).
+    pub key: u32,
     /// A player's dropped item (`RefState::player_drop`).
     pub player_drop: bool,
     /// A loose object the physics moves (a clutter item, a havok-enabled static).
@@ -291,6 +294,27 @@ pub fn unlock(w: &dyn HostWorld, g: &Guest, reference: u32, terminal: bool) -> V
             }
         }
         _ => return Err(why::UNLOCK_KIND),
+    }
+    if !near(g, &t, ACTIVATE_REACH) {
+        return Err(why::UNLOCK_REACH);
+    }
+    Ok(())
+}
+
+/// A guest's unlock with a key (`Msg::KeyUnlock`, #10433): as [`unlock`], for a door or a
+/// container, and one only its key opens too, when `key` is the key this lock takes in the
+/// host's world. That the guest carries it is its own game's word: only that game knows what
+/// its player carries, and it sends this only for a key it found there [design].
+pub fn key_unlock(w: &dyn HostWorld, g: &Guest, reference: u32, key: u32) -> Verdict {
+    let t = w.thing(reference).ok_or(why::UNLOCK_TARGET)?;
+    if !matches!(t.kind, ThingKind::Door | ThingKind::Container) {
+        return Err(why::UNLOCK_KIND);
+    }
+    if !t.locked {
+        return Ok(());
+    }
+    if key == 0 || t.key != key {
+        return Err(why::UNLOCK_WRONG_KEY);
     }
     if !near(g, &t, ACTIVATE_REACH) {
         return Err(why::UNLOCK_REACH);
@@ -561,6 +585,7 @@ impl HostWorld for SimWorld<'_> {
             pos,
             locked: lock.as_ref().is_some_and(|l| l.locked),
             key_only: lock.as_ref().is_some_and(|l| l.locked && l.level == u8::MAX),
+            key: lock.as_ref().and_then(|l| l.key).map_or(0, |k| k.0),
             player_drop,
             loose: self.phys.is_some_and(|p| p.placed_dynamic.contains_key(&reference) || p.created.get(&reference).is_some_and(|c| c.dynamic)),
         })
@@ -622,7 +647,7 @@ mod tests {
     const CELL: u32 = 0x212;
 
     fn thing(kind: ThingKind, pos: [f32; 3]) -> Thing {
-        Thing { kind, space: SPACE, pos, locked: false, key_only: false, player_drop: false, loose: false }
+        Thing { kind, space: SPACE, pos, locked: false, key_only: false, key: 0, player_drop: false, loose: false }
     }
 
     fn world() -> Fake {
@@ -839,6 +864,31 @@ mod tests {
         assert_eq!(unlock(&w, &far, SAFE, false), Err(why::UNLOCK_REACH));
         w.things.insert(SAFE, Thing { locked: true, key_only: true, ..thing(ThingKind::Container, [100.0, 0.0, 0.0]) });
         assert_eq!(unlock(&w, &guest(), SAFE, false), Err(why::UNLOCK_KEY));
+    }
+
+    /// #10433: a guest's key opens the lock it fits, one only its key opens too; another key,
+    /// or none, does not, nor does a plain unlock.
+    #[test]
+    fn a_guests_key_opens_the_lock_it_fits() {
+        const KEY: u32 = 0x230;
+        let mut w = world();
+        for key_only in [false, true] {
+            w.things.insert(DOOR, Thing { locked: true, key_only, key: KEY, ..thing(ThingKind::Door, [100.0, 0.0, 0.0]) });
+            assert_eq!(key_unlock(&w, &guest(), DOOR, KEY), Ok(()));
+            assert_eq!(key_unlock(&w, &guest(), DOOR, KEY + 1), Err(why::UNLOCK_WRONG_KEY));
+            assert_eq!(key_unlock(&w, &guest(), DOOR, 0), Err(why::UNLOCK_WRONG_KEY));
+            let far = Guest { feet: [2000.0, 0.0, 0.0], ..guest() };
+            assert_eq!(key_unlock(&w, &far, DOOR, KEY), Err(why::UNLOCK_REACH));
+        }
+        assert_eq!(unlock(&w, &guest(), DOOR, false), Err(why::UNLOCK_KEY));
+        assert_eq!(door(&w, &guest(), DOOR), Err(why::DOOR_LOCKED));
+        // A lock with no key takes none, not even 0; a bed has no lock.
+        assert_eq!(key_unlock(&w, &guest(), SAFE, 0), Err(why::UNLOCK_WRONG_KEY));
+        assert_eq!(key_unlock(&w, &guest(), BED, KEY), Err(why::UNLOCK_KIND));
+        assert_eq!(key_unlock(&w, &guest(), 0x999, KEY), Err(why::UNLOCK_TARGET));
+        // Unlocked already: nothing wrong.
+        w.things.insert(DOOR, Thing { key: KEY, ..thing(ThingKind::Door, [100.0, 0.0, 0.0]) });
+        assert_eq!(key_unlock(&w, &guest(), DOOR, KEY), Ok(()));
     }
 
     /// #10432: a container's lid passes as a door does, and a locked container's does not.
