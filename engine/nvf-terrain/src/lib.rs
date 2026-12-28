@@ -21,7 +21,7 @@ pub mod mesh_terrain_blend;
 pub mod ripples;
 pub mod river_flow;
 pub mod seams;
-use seams as world;
+pub(crate) use seams as world;
 pub mod shaders;
 pub mod terrain;
 pub mod terrain_lod;
