@@ -947,6 +947,14 @@ impl FastTravel {
     }
 }
 
+/// Base values captured by DuplicateNPCStats before reference overrides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DuplicatedNpcStats {
+    pub level: f64,
+    pub attributes: [u8; 7],
+    pub skills: [f64; 14],
+}
+
 /// Run-time changes to base forms and cells (they apply to every reference of the form)
 /// [documented per function: catalogue summaries of SetEssential, SetActorFullName,
 /// SetQuestObject, SetCellOwnership, SetCellPublicFlag, SetItemValue, SetEnemy, SetAlly].
@@ -978,6 +986,9 @@ pub struct FormChanges {
     /// SetEssential on actor bases.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub essential: BTreeMap<FormId, bool>,
+    /// DuplicateNPCStats on Auto-calc NPC bases (actor-flags.md §7).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub duplicated_npc_stats: BTreeMap<FormId, DuplicatedNpcStats>,
     /// SetClass: actor base → its class in place of the record's (`Game::traits_class`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub classes: BTreeMap<FormId, FormId>,
@@ -5795,7 +5806,14 @@ impl<'a> Game<'a> {
             (crate::ext_calls::EXTENDER.showoff_on_complete_objective)(self, q, index);
         }
         let first_touch = !self.quests.get(&q).is_some_and(|s| s.objectives.contains_key(&index));
-        let o = self.quest(q).objectives.entry(index).or_default();
+        let state = self.quest(q);
+        // Older snapshots have no insertion flag. Check existing visibility before
+        // the write, including when this write hides the last visible objective.
+        let named = def.name.as_deref().is_some_and(|name| !name.trim().is_empty());
+        if named && !state.journal_added {
+            state.journal_added = state.objectives.values().any(|o| o.displayed || o.completed);
+        }
+        let o = state.objectives.entry(index).or_default();
         let (d0, c0) = (o.displayed, o.completed);
         if let Some(d) = displayed {
             if d && !o.displayed {
@@ -5807,6 +5825,8 @@ impl<'a> Game<'a> {
             o.completed = c;
         }
         let (d1, c1) = (o.displayed, o.completed);
+        let added = named && !state.journal_added && (d1 || c1);
+        state.journal_added |= added;
         if first_touch {
             // the objective first touched most recently [hypothesis: #9930]
             self.other.last_current_objective = index;
@@ -5821,6 +5841,9 @@ impl<'a> Game<'a> {
             // "If the quest itself is already complete, no message will be displayed"].
             let silent = !d1 || self.quest(q).completed;
             self.emit(EventKind::ObjectiveCompleted { quest: q, index, on: c1, silent });
+        }
+        if added && self.handled("showoff:onquestadded") {
+            self.dispatch_event("ShowOff:OnQuestAdded", vec![fnv_script::vm::XVal::Ref(q.0)], None);
         }
         true
     }
@@ -14219,6 +14242,24 @@ impl Host for Exec<'_, '_> {
             }
             return Some(Ok(fnv_script::vm::XVal::Num(f64::from(u8::from(on_screen)))));
         }
+        // The catalogue leaves DuplicateNPCStats unnumbered. The classic
+        // decoder maps 0x114F to this same name via command_opcodes.json.
+        if name == "duplicatenpcstats" {
+            use fnv_script::vm::XVal;
+            let source = match args {
+                [XVal::Ref(id)] => Some(*id),
+                [XVal::Num(n)] => Value::Num(*n).as_form(),
+                _ => return Some(Err("DuplicateNPCStats expects one actor reference".into())),
+            };
+            let receiver = match on {
+                Some(v) => v.as_form().map(FormId),
+                None => self.ctx.self_ref,
+            };
+            if let (Some(r), Some(id)) = (receiver, source) {
+                functions::actor::duplicate_npc_stats(self.game, r, FormId(id));
+            }
+            return Some(Ok(XVal::Num(0.0)));
+        }
         if functions::player_source::handles(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
@@ -14233,6 +14274,11 @@ impl Host for Exec<'_, '_> {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
             return functions::refs::call_source(self.game, &source_ctx, on, name, args);
+        }
+        if functions::actor::handles_source(name) {
+            let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
+                action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
+            return functions::actor::call_source(self.game, &source_ctx, on, name, args);
         }
         if functions::objects::handles_source(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,

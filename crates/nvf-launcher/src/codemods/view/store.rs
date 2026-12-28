@@ -1,9 +1,10 @@
 //! The page's storefront (#8187): a grid of cards, and one mod's details in its place.
 
 use super::*;
+use crate::skin_paint;
+use crate::theme;
 use crate::codemods::install::Package;
 use crate::codemods::needs::origin_words;
-use crate::theme;
 use eframe::egui::{text::LayoutJob, Color32, FontId, Rect, Sense, Stroke, StrokeKind};
 
 const CARD_HEIGHT: f32 = 190.0;
@@ -759,7 +760,7 @@ impl Browser {
             .zip(owned)
             .is_some_and(|(entry, receipt)| changed_listed(receipt, entry));
         ui.horizontal_wrapped(|ui| {
-            ui.heading(entry.map_or_else(|| local.name(&id), |e| &e.current.info.name));
+            skin_paint::name(ui, entry.map_or_else(|| local.name(&id), |e| &e.current.info.name));
             if switchable {
                 switch_button(ui, &id, on, can_change, &mut asked);
             }
@@ -812,12 +813,13 @@ impl Browser {
             let height = (width * 9.0 / 16.0).round();
             let (frame, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
             let p = theme::p();
-            ui.painter().rect_filled(frame, p.radius(4), p.button);
+            ui.painter().rect_filled(frame, p.radius(4), theme::box_fill(ui, p.button));
             let [tw, th] = tex.size();
             let (img_rect, uv) = crate::theme_picture::place(
                 frame,
                 egui::vec2(tw as f32, th as f32),
                 crate::custom_theme::Fit::Contain,
+                egui::vec2(0.5, 0.5),
             );
             ui.painter().image(tex.id(), img_rect, uv, Color32::WHITE);
         }
@@ -888,8 +890,7 @@ impl Browser {
                         theme::selectable_value(ui, &mut self.rollback, None, "Current release");
                         for old in releases().filter(history) {
                             theme::selectable_value(
-                                ui,
-                                &mut self.rollback,
+                                ui, &mut self.rollback,
                                 Some(old.info.version.clone()),
                                 &old.info.version,
                             );
@@ -938,7 +939,7 @@ impl Browser {
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            ui.heading(&package.name);
+            skin_paint::name(ui, &package.name);
             if package.broken.is_none() {
                 switch_button(ui, id, on, can_change, &mut asked);
             }
@@ -1035,7 +1036,7 @@ fn draw_card(
     painter.rect(
         rect,
         p.radius(6),
-        p.card,
+        theme::box_fill(ui, p.card),
         Stroke::new(
             if lit { 2.0 } else { 1.0 },
             if lit { p.gold } else { p.line },
@@ -1044,13 +1045,14 @@ fn draw_card(
     );
     let area = rect.shrink(10.0);
     let picture = Rect::from_min_size(area.min, egui::vec2(area.width(), PICTURE_HEIGHT));
-    painter.rect_filled(picture, p.radius(4), p.button);
+    painter.rect_filled(picture, p.radius(4), theme::box_fill(ui, p.button));
     if let Some(tex) = &card.texture {
         let [tw, th] = tex.size();
         let (img_rect, uv) = crate::theme_picture::place(
             picture,
             egui::vec2(tw as f32, th as f32),
             crate::custom_theme::Fit::Contain,
+            egui::vec2(0.5, 0.5),
         );
         painter.image(tex.id(), img_rect, uv, Color32::WHITE);
     } else {

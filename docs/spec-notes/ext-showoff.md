@@ -624,3 +624,29 @@ PROBE|jump_h2|c=2 self=00000014 a1=00000000 a2=00000000
 PROBE|jump_old|c=2 self=00000014 isP=1
 PROBE|jump_final|air=1 maxZ=8301.26 z=8323.64 c0=2 c1r=2 c1n=2 c2=2 cold=2
 ```
+
+## 14. Player statistics, skill books and the quest journal
+
+[documented: GECK wiki event pages linked below, public behavior documentation
+only, no extender source or binaries consulted] Register with SetEventHandler or
+SetEventHandlerAlt.
+
+- [ShowOff:OnPCMiscStatChange](https://geckwiki.com/index.php?title=ShowOff%3AOnPCMiscStatChange)
+  `begin Function { int iStatCode, int iModVal, int iNewVal }`
+  (1.50) runs on the player after a vanilla counter changes. Integer arguments
+  are the stat code, signed change and new value, in order. Extra stats are separate.
+  [design] Compare integer totals before and after, including discovered markers,
+  so fractional progress only reports a change when the whole counter changes.
+- [ShowOff:OnReadBook](https://geckwiki.com/index.php?title=ShowOff%3AOnReadBook)
+  `begin Function { rBaseBook }`
+  (1.60) runs on the player after reading and before the UI notice. Its sole
+  argument is the base book. [design] Use the successful skill-book read in
+  skill-books.md. Picking up a book or viewing BookMenu alone does not read it.
+- [ShowOff:OnQuestAdded](https://geckwiki.com/index.php?title=ShowOff%3AOnQuestAdded)
+  `begin Function { ref rQuest }`
+  (1.50) supplies the quest when it first appears in the journal or the added
+  notice appears. [design] No caller (None, 0). Use the journal rule in
+  quest-messages.md section 5, a named quest with a displayed or completed
+  objective. Remember insertion before calling handlers, even without listeners.
+  Older saves with a visible entry already count as listed. Earlier hidden
+  entries cannot be inferred when the save lacks insertion history.

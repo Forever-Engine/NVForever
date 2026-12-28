@@ -37,6 +37,7 @@ const KNOWN: &[&str] = &[
     "deletegame", "renamegame", "renamenewgame", "deletegamename", "renamegamename", "renamenewgamename",
     "showoff:onadd", "showoff:onexplosionhit", "showoff:onpreactivate", "showoff:onprescriptedactivate",
     "showoff:onpreactivateinventoryitem", "showoff:onpreactivateinventoryitemalt", "showoff:onpovchange",
+    "showoff:onpcmiscstatchange", "showoff:onreadbook", "showoff:onquestadded",
     "showoff:oncompleteobjective", "showoff:ondisplayobjective", "showoff:onweaponunholster", "showoff:onfireweapon",
     "showoff:onprojectilecreate", "showoff:onprojectiledestroy", "showoff:onweaponholster",
     "showoff:onshowcornermessage", "showoff:onplayerjump",
