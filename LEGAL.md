@@ -266,6 +266,19 @@ The launcher shows AMD's applicable text verbatim from
 `crates/nvf-dlss-files/src/ffx/amd-fidelityfx.license.txt`. The files come from AMD's
 own release repository on the player's request. NVForever ships no AMD DLLs.
 
+The Windows packages can carry `dxcompiler.dll`, the DirectX Shader Compiler, which the
+game uses for DX12 shaders when it is beside the exe (owner decision 2026-12-27,
+[#10259](https://github.com/LootJunkieAzza/NVForever/issues/10259)). It is built by the
+project's own workflow (`.github/workflows/dxc.yml`) from the open source of
+[microsoft/DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler) at the
+tag and commit pinned in `tools/release/dxc/dxc.json`, under the University of
+Illinois/NCSA Open Source License with that project's third-party notices. Both texts ship
+beside it, unchanged, as `DXC-LICENSE.TXT` and `DXC-ThirdPartyNotices.txt`, and
+`THIRD-PARTY-LICENSES.txt` names them. Microsoft's ready-made `dxcompiler.dll` and
+`dxil.dll` are not shipped: their licence terms could not be confirmed (#10259). It is a
+separate library the game loads at run time, not part of NVForever's code, and keeps its
+own licence. Without it the game uses Windows' own shader compiler, as before.
+
 The capture plugin `nvf_capture` is a separate program that runs inside the original
 game. It is under the same licence with an additional permission under GPLv3 section 7
 to be combined with the game and the xNVSE script extender
