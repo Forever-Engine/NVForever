@@ -1406,7 +1406,7 @@ impl Coop {
         self.host_options = o;
         match connect::network_side(&service, connect::online_port(), &self.name, &self.host_options, &self.place, self.friendly_fire) {
             Ok((transport, admission, control)) => {
-                if self.link.as_ref().is_some_and(|l| l.open_network(transport, admission)) {
+                if self.link.as_ref().is_some_and(|l| l.open_network(transport, admission, &self.host_options.password)) {
                     self.control = Some(control);
                     self.online_pending = true;
                     self.code = None;
@@ -3002,6 +3002,13 @@ pub(super) fn note_bad(coop: &mut Coop) {
     }
 }
 
+fn forget_station(id: u8, host: bool, audio: &mut nvf_play::coop_audio::SharedAudio, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
+    use nvf_coop::action::{Action, AUDIO};
+    audio.set_pipboy(id, None);
+    tables.actions_in.retain(|a| a.0 != id || a.2 != AUDIO);
+    inbox.retain(|(from, item)| !Action::decode(item).is_some_and(|a| a.game == AUDIO && (if host { *from } else { a.from }) == id));
+}
+
 fn forget_throw(id: u8, host: bool, social: &mut nvf_play::coop_social::Social, tables: &mut nvf_play::coop_tables::Tables, inbox: &mut Vec<(u8, Vec<u8>)>) {
     use nvf_play::{coop_social::wire::Msg, coop_tables::game};
     let old = |from, kind, blob: &[u8]| from == id && kind == game::SOCIAL && matches!(Msg::decode(blob), Some(Msg::Thrown { .. }));
@@ -3025,7 +3032,7 @@ fn take_events(
     (mut opened, mut locked_out): (MessageReader<LockOpened>, MessageReader<nvf_play::terminal::TerminalLockedOut>),
     (solo, mut knock, creator, player): (Option<Res<nvf_play::save::SoloBase>>, Option<ResMut<crate::player_knockdown::PlayerKnockdown>>, Option<Res<nvf_play::creator::CreatorData>>, Option<Res<Player>>),
     loc: Option<Res<Location>>,
-    (mut social, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
+    (mut social, mut audio, mut tables): (Option<ResMut<nvf_play::coop_social::Social>>, Option<ResMut<nvf_play::coop_audio::SharedAudio>>, Option<ResMut<nvf_play::coop_tables::Tables>>),
 ) {
     let now = time.elapsed_secs();
     let coop = &mut *coop;
@@ -3058,6 +3065,11 @@ fn take_events(
     let mut refusal: Option<nvf_coop::join_error::JoinError> = None;
     for e in link.events() {
         if let Event::Left(id) | Event::Restarted { id } = &e {
+            if let (Some(a), Some(t)) = (audio.as_deref_mut(), tables.as_deref_mut()) {
+                forget_station(*id, is_host, a, t, &mut coop.actions_in);
+            }
+        }
+        if let Event::Left(id) | Event::Restarted { id } = &e {
             if let (Some(s), Some(t)) = (social.as_deref_mut(), tables.as_deref_mut()) {
                 forget_throw(*id, is_host, s, t, &mut coop.actions_in);
             }
@@ -3073,6 +3085,9 @@ fn take_events(
                     commands.insert_resource(nvf_play::save::KeepSolo);
                     if let Some(rt) = rt.as_deref_mut() {
                         rt.game.coop_guest = true;
+                        rt.game.coop_scene_partition = coop.link.as_ref().is_some_and(|link| {
+                            link.supports_peer(0, nvf_coop::net::SCENE_CLONES_FEATURE)
+                        });
                     }
                 }
                 coop.joining = Joining::Found;
@@ -3084,6 +3099,13 @@ fn take_events(
             Event::Refused => {
                 notes.push(tr("The host's game is full").into());
                 refusal = Some(nvf_coop::join_error::JoinError::lobby_full());
+            }
+            Event::WrongPassword => {
+                notes.push(tr("Wrong password for this lobby").into());
+                refusal = Some(nvf_coop::join_error::JoinError::auth_or_code(
+                    nvf_coop::join_error::AuthOrCodeKind::WrongPassword,
+                    tr("Wrong password for this lobby."),
+                ));
             }
             Event::Incompatible(reason) => {
                 let host_build = coop.link.as_ref().and_then(Link::host_build);
@@ -4242,7 +4264,7 @@ fn share_npcs(
                     continue;
                 }
                 let fighting = g.awareness.get(id).and_then(|a| a.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF || others.contains(&t));
-                if fighting || g.would_attack(id, FormId::PLAYER_REF) {
+                if fighting || g.would_attack(id, FormId::PLAYER_REF) || g.downed_foe(id) {
                     hostile.insert(r);
                 }
                 if let Some(w) = g.active_weapon_use(id).and_then(|u| u.weapon) {
@@ -4520,7 +4542,7 @@ fn follow_looks(
     for s in newest {
         let r = FormId(s.reference);
         let key = (s.level, s.all_levels, s.rolls);
-        if s.base == 0 || fnv_extender::nvse_data::is_clone_alias(FormId(s.base)) || coop.looks_taken.get(&r.0) == Some(&key) {
+        if s.base == 0 || fnv_game::ext_state::nvse_data::is_clone_alias(FormId(s.base)) || coop.looks_taken.get(&r.0) == Some(&key) {
             continue;
         }
         let name = rt.game.data.name(FormId(s.base));
@@ -4670,7 +4692,13 @@ fn follow_npcs(
             }
             if let Some(g) = game {
                 g.toggles.actors_ai_off = was;
+                if let Some(sim) = sim.as_deref_mut() {
+                    for id in in_world(g, &mut sim.world, |g| g.leave_guest_scenes()) {
+                        changed.write(nvf_play::RefChanged::new(id.0));
+                    }
+                }
                 g.coop_guest = false;
+                g.coop_scene_partition = false;
                 g.coop_disarms.clear();
                 g.world_logic_off = false;
                 g.coop_standing.host_reputation = None;
@@ -4815,6 +4843,7 @@ fn follow_npcs(
     // Kept off (a console `tai` would turn it back on).
     g.toggles.actors_ai_off = true;
     g.coop_guest = true;
+    g.coop_scene_partition = coop.link.as_ref().is_some_and(|l| l.supports_peer(0, nvf_coop::net::SCENE_CLONES_FEATURE));
     // Replication (phase 4): the host runs the world's logic, this game draws it (held
     // already while joining, [`hold_joining_world`]).
     if !g.world_logic_off || std::mem::take(&mut coop.joining_held) {
@@ -5691,6 +5720,7 @@ fn lines_in(lines: &[net::LineView], ago: f32, me: Option<u8>) -> Vec<fnv_game::
             remote: true,
             leads_on: false,
             through: None,
+            speaks_as: None,
         })
         .collect()
 }
@@ -6290,6 +6320,28 @@ fn state_line(id: u8, s: &PlayerState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slot_reused_before_audio_runs_starts_silent() {
+        use nvf_coop::action::{Action, AUDIO};
+        for host in [true, false] {
+            let mut audio = nvf_play::coop_audio::SharedAudio::default();
+            let mut tables = nvf_play::coop_tables::Tables::default();
+            let mut inbox = Vec::new();
+            for id in [1, 2] {
+                audio.set_pipboy(id, Some(42));
+                tables.actions_in.push((id, 0, AUDIO, vec![]));
+                let a = Action { game: AUDIO, from: if host { 255 } else { id }, table: 0, blob: vec![] };
+                inbox.push((if host { id } else { 0 }, a.encode().unwrap()));
+            }
+            forget_station(1, host, &mut audio, &mut tables, &mut inbox);
+            assert!(!audio.pipboys.contains_key(&1));
+            assert_eq!(audio.pipboys.get(&2), Some(&42));
+            assert_eq!(tables.actions_in, vec![(2, 0, AUDIO, vec![])]);
+            assert_eq!(inbox.len(), 1);
+            assert!(audio.set_pipboy(1, Some(43)));
+        }
+    }
 
     #[test]
     fn a_restarted_guests_stand_in_uses_only_the_new_run() {
@@ -8884,11 +8936,33 @@ mod tests {
     }
 
     #[test]
+    fn a_far_hits_geometry_survives_the_link_conversion() {
+        let from = [-10.0, 20.0, 30.0];
+        let to = [-10.0, 320.0, 30.0];
+        let hit = RelayedHit {
+            target: FormId(0x100),
+            dealt: 10.0,
+            weapon: None,
+            location: 0,
+            critical: false,
+            power: false,
+            limb: None,
+            more: far_combat::far_hit_more(from, to),
+        };
+        let received = relayed_hit(&hit_view(&hit));
+        assert_eq!(received.more.hit_pos, Some(to));
+        assert_eq!(received.more.hit_dir, Some([0.0, 1.0, 0.0]));
+
+        let coincident = RelayedHit { more: far_combat::far_hit_more(to, to), ..hit };
+        assert!(hit_view(&coincident).at.is_none(), "the link requires a point and a unit direction together");
+    }
+
+    #[test]
     fn overhead_uses_the_character_unless_a_username_is_set() {
         assert_eq!(overhead_name(None, "Six", false), "Six");
-        assert_eq!(overhead_name(Some("Boone"), "Six", false), "Boone");
+        assert_eq!(overhead_name(Some("Brock"), "Six", false), "Brock");
         assert_eq!(overhead_name(Some("Courier"), "Six", false), "Courier");
-        assert_eq!(overhead_name(Some("Boone"), "Six", true), "Six");
+        assert_eq!(overhead_name(Some("Brock"), "Six", true), "Six");
     }
 
     #[test]
@@ -8926,7 +9000,7 @@ mod tests {
         // Cut to whole characters within NAME_MAX bytes.
         assert_eq!(decode_look(&b), Some((Some(l.clone()), "\u{d1}".repeat(NAME_MAX / 2))));
         assert_eq!(decode_look(&encode_look(None, "")), Some((None, String::new())));
-        assert_eq!(decode_look(&encode_look(None, "Cass")), Some((None, "Cass".into())));
+        assert_eq!(decode_look(&encode_look(None, "Cleo")), Some((None, "Cleo".into())));
         // A look from a game that sends no name.
         assert_eq!(decode_look(&look_only(Some(&l))), Some((Some(l), String::new())));
         assert_eq!(decode_look(&b[..b.len() - 1]), None);
@@ -8937,7 +9011,7 @@ mod tests {
     fn players_are_named_by_slot_until_their_names_arrive() {
         assert_eq!(label(0, ""), "The host");
         assert_eq!(label(2, ""), "Player 3");
-        assert_eq!(label(2, "Boone"), "Boone");
+        assert_eq!(label(2, "Brock"), "Brock");
     }
 
     #[test]

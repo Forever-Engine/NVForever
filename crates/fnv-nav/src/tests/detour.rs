@@ -78,6 +78,33 @@ fn an_obstacle_cuts_by_what_is_solid_of_it() {
     assert_eq!(block(Some(vec![([-900.0; 3], [900.0; 3])])), (0, whole, whole, false));
 }
 
+/// #9535: a place on a scrap of ground that an obstacle's cut closes in: the open ground
+/// round the obstacle is offered instead, not ground the navmesh does not join to it.
+#[test]
+fn a_place_an_obstacle_closes_in_has_open_ground_round_it() {
+    // A second navmesh 10 units past the first's right edge, joined by nothing.
+    let mut g = graph(&[(grid(1, [0.0, 0.0], 9, 9, 100.0, &[], flat), W), (grid(2, [910.0, 0.0], 3, 9, 100.0, &[], flat), W)]);
+    let (from, to) = (Place { space: W, pos: [50.0, 450.0, 0.0] }, Place { space: W, pos: [450.0, 450.0, 0.0] });
+    assert!(g.open_ground_round(to).is_empty(), "no obstacle");
+    // Four walls round the middle.
+    let frame = Obstacle { reference: BLOCK, space: W, position: [450.0, 450.0, 0.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0, bounds: ([-240.0, -240.0, 0.0], [240.0, 240.0, 90.0]), initially_enabled: false };
+    g.set_obstacles(vec![frame], |_| true);
+    let wall = |x: [f32; 2], y: [f32; 2]| ([x[0], y[0], 0.0], [x[1], y[1], 90.0]);
+    let (whole, thin) = ([-240.0, 240.0], [[-240.0, -160.0], [160.0, 240.0]]);
+    g.fit_obstacles(Some, |_| Some(vec![wall(thin[0], whole), wall(thin[1], whole), wall(whole, thin[0]), wall(whole, thin[1])]));
+    let p = PathParams::default();
+    assert!(g.nearest(W, to.pos, 64.0).is_some(), "the middle is open ground");
+    assert!(matches!(g.find_path(from, to, &p), Err(crate::path::PathError::Unreachable { .. })));
+    let round = g.open_ground_round(to);
+    assert_eq!(round.len(), 1, "{round:?}");
+    let away = (round[0].pos[0] - 450.0).hypot(round[0].pos[1] - 450.0);
+    assert!((240.0..=300.0).contains(&away), "{round:?}");
+    assert!(g.find_path(from, round[0], &p).is_ok());
+    assert!(!g.on_cut_ground(to) && g.on_cut_ground(Place { space: W, pos: [250.0, 450.0, 0.0] }));
+    g.sync_obstacles([(BLOCK, false)]);
+    assert!(g.open_ground_round(to).is_empty(), "the obstacle is gone");
+}
+
 #[test]
 fn ground_an_actor_keeps_off_is_named_too() {
     let (mut g, from, to) = two_joins();

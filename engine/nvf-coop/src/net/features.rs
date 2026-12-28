@@ -4,6 +4,7 @@ use super::Reader;
 
 pub(super) const JOIN_DIAG: u32 = 8016;
 pub(super) const VOICE: u32 = 32;
+pub(super) const RADIO_SYNC: u32 = 5462;
 pub(super) const STORY_WAIT: u32 = 6240;
 pub(super) const GUEST_PLACE: u32 = 5942;
 /// The host's restart for a load (#5908): an empty [`super::Msg::Restarting`] on the lane.
@@ -11,6 +12,7 @@ pub(super) const GUEST_PLACE: u32 = 5942;
 pub(super) const RESTART: u32 = 5908;
 pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
+pub(super) const SCENE_CLONES: u32 = 9437;
 pub(super) const SNEAK: u32 = 8176;
 pub(super) const CHAT: u32 = 8124;
 /// A relayed Party-mode box carries its text's numbers (#8621): sent only to a guest that
@@ -56,6 +58,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         ACTS => Some("Attack and Reload Animations"),
         6661 => Some("Code Mod Sync"),
         7447 => Some("Shared Faction Standing"),
+        7452 => Some("Lobby Password"),
         7518 => Some("Party Force Greet"),
         7747 => Some("Revive Prompt"),
         ITEM_USE => Some("Item Use Animations"),
@@ -72,8 +75,10 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         8119 => Some("Friendly Fire Effects"),
         8120 => Some("Quest Log Sync"),
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
+        SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
         8167 => Some("Party Host Busy"),
+        RADIO_SYNC => Some("Radio Sync"),
         PARTY_BOX_VARS => Some("Party Box Numbers"),
         10012 => Some("Guest Quest Tools"),
         REWARD_EARLY => Some("Early Quest Rewards"),
@@ -183,6 +188,10 @@ impl Offer {
         self.features.retain(|f| f.id != id);
     }
 
+    pub(crate) fn without_radio_sync(&mut self) {
+        self.features.retain(|f| f.id != RADIO_SYNC);
+    }
+
     pub(crate) fn without_join_diag(&mut self) {
         self.features.retain(|f| f.id != JOIN_DIAG);
     }
@@ -226,6 +235,19 @@ impl Offer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_clones_require_matching_optional_offers() {
+        let current = Offer::default();
+        let mut older = current.clone();
+        older.features.iter_mut().find(|f| f.id == SCENE_CLONES).unwrap().revision = 1;
+        assert!(!older.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!current.select(&older).unwrap().has(SCENE_CLONES));
+        older.without(SCENE_CLONES);
+        assert!(current.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!older.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!current.select(&older).unwrap().has(SCENE_CLONES));
+    }
 
     #[test]
     fn every_local_feature_has_a_name() {

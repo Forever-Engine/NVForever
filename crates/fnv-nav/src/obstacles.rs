@@ -66,7 +66,9 @@
 //! and fight around the memorial].
 
 use crate::doors::{box_overlaps, Bounds, InPlaceDoor};
-use crate::graph::{NavGraph, Space};
+use crate::graph::{closest_on_triangle, EdgeKind, NavGraph, Space, NONE};
+use crate::path::{Place, SNAP_RADIUS};
+use crate::record::tri_flags;
 use fnv_esm::{LoadOrder, Schema};
 use fnv_world::WorldIndex;
 use std::collections::HashMap;
@@ -295,8 +297,8 @@ fn record_bounds(lo: &LoadOrder, schema: &Schema, fid: u32) -> Option<Bounds> {
     (0..3).all(|k| hi[k] > lo[k]).then_some((lo, hi))
 }
 
-/// A stamp for [`NavGraph::obstacles_stamp`] that no graph of this process had.
-fn next_obstacles_stamp() -> u64 {
+/// A stamp for [`NavGraph::obstacles_stamp`] and [`NavGraph::ways_stamp`] that no graph of this process had.
+pub(crate) fn next_stamp() -> u64 {
     static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     STAMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
@@ -316,7 +318,7 @@ impl NavGraph {
     /// enabled as `enabled` says. Replaces what was learnt before. An obstacle no
     /// triangle lies under is left out.
     pub fn set_obstacles(&mut self, list: Vec<Obstacle>, enabled: impl Fn(&Obstacle) -> bool) {
-        self.obstacles_stamp = next_obstacles_stamp();
+        self.obstacles_stamp = next_stamp();
         self.obstacles.clear();
         self.obstacles_placed.clear();
         for o in list {
@@ -364,7 +366,7 @@ impl NavGraph {
             }
         }
         if fitted > 0 {
-            self.obstacles_stamp = next_obstacles_stamp();
+            self.obstacles_stamp = next_stamp();
             self.recut();
         }
         fitted
@@ -403,7 +405,7 @@ impl NavGraph {
             }
         }
         if !changed.is_empty() {
-            self.obstacles_stamp = next_obstacles_stamp();
+            self.obstacles_stamp = next_stamp();
             if may_recut {
                 self.recut();
             }
@@ -416,9 +418,74 @@ impl NavGraph {
         self.cut.iter().filter(|&&c| c > 0).count()
     }
 
+    /// Whether a cutting obstacle covers triangle `t`.
+    fn is_cut(&self, t: u32) -> bool {
+        self.cut.get(t as usize).is_some_and(|&c| c > 0)
+    }
+
+    /// Whether triangle `t` is part of the navmesh now, cut or not.
+    fn is_there(&self, t: u32) -> bool {
+        !self.tris[t as usize].has(tri_flags::DELETED) && self.meshes[self.tris[t as usize].mesh as usize].enabled
+    }
+
+    /// The triangle `at` stands on, cut ones included.
+    fn ground_under(&self, at: Place) -> Option<u32> {
+        let [x, y, z] = at.pos;
+        let height = |t: u32| (self.height_on(t, x, y) - z).abs();
+        self.triangles_near(at.space, x, y, 1.0).into_iter().filter(|&t| self.is_there(t) && self.contains_xy(t, x, y) && height(t) <= 64.0).min_by(|&a, &b| height(a).total_cmp(&height(b)))
+    }
+
+    /// Whether `at` stands on ground an obstacle cuts: a path to it ends beside the
+    /// obstacle, not at it ([`crate::path::Path::goal_snap`]).
+    pub fn on_cut_ground(&self, at: Place) -> bool {
+        self.cut_triangles() > 0 && self.ground_under(at).is_some_and(|t| self.is_cut(t))
+    }
+
+    /// Where an actor sent to `to` may stop instead when obstacles close the way: the
+    /// nearest open ground round them, one place for each walkable area, nearest first
+    /// [observed: the original's actors walk towards a place on cut ground and stop short
+    /// of it, docs/spec-notes/navmesh.md §4c; design: where]. A path's own end is moved to
+    /// the nearest open ground already ([`NavGraph::nearest`]), but that may be a scrap
+    /// the cut left, joined to nothing. The search goes out from `to` over the navmesh's
+    /// own joins, cut triangles included, to [`SNAP_RADIUS`]: ground behind a wall, which
+    /// no such join leads to, is not offered. Empty when no obstacle parts `to` from it.
+    pub fn open_ground_round(&self, to: Place) -> Vec<Place> {
+        let is_cut = |t: u32| self.is_cut(t);
+        let there = |t: u32| self.is_there(t);
+        let [x, y, _] = to.pos;
+        let Some(start) = self.ground_under(to).or_else(|| self.nearest(to.space, to.pos, SNAP_RADIUS).map(|n| n.0)) else { return Vec::new() };
+        let own = (!is_cut(start)).then(|| self.area[start as usize]);
+        let mut best: HashMap<u32, (f32, [f32; 3])> = HashMap::new();
+        let mut seen = std::collections::HashSet::from([start]);
+        let mut open = vec![start];
+        while let Some(t) = open.pop() {
+            let q = closest_on_triangle(to.pos, self.corners(t));
+            let away = (q[0] - x).hypot(q[1] - y);
+            if away > SNAP_RADIUS {
+                continue;
+            }
+            let area = self.area[t as usize];
+            if !is_cut(t) && Some(area) != own && best.get(&area).is_none_or(|b| away < b.0) {
+                best.insert(area, (away, q));
+            }
+            let tri = &self.tris[t as usize];
+            for e in 0..3 {
+                let n = tri.next[e];
+                if n != NONE && matches!(tri.kind[e], EdgeKind::Internal | EdgeKind::Portal) && there(n) && seen.insert(n) {
+                    open.push(n);
+                }
+            }
+        }
+        let mut found: Vec<(f32, u32, [f32; 3])> = best.into_iter().map(|(a, (d, q))| (d, a, q)).collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, _, pos)| Place { space: to.space, pos }).collect()
+    }
+
     /// Count the cutting obstacles over each triangle ([`ObstacleCut::cuts_now`]) and,
     /// when that changed, work out the areas again for the affected spaces [design].
     fn recut(&mut self) {
+        // Ground under a high part closes to large creatures without any triangle being cut.
+        self.ways_changed();
         self.cut_overhead = self.obstacles.values().filter(|o| o.cuts_now()).flat_map(|o| o.overhead.iter().copied()).collect();
         let before = std::mem::take(&mut self.cut);
         if self.obstacles.values().any(ObstacleCut::cuts_now) {

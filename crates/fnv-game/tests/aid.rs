@@ -1907,3 +1907,91 @@ fn chemist_doubles_hardcore_stimpak_etyp11_duration_without_changing_non_hardcor
     g.frames(12 * 60 + 1);
     assert!(near(av(&mut g, HEALTH) - before_food, 30.0));
 }
+
+/// What a script changes in an item's effects is what taking it does and what its card
+/// says (#9747): SetNthEffectTraitNumeric's magnitude and duration, SetNthEffectBase's
+/// base effect; an effect already running keeps what it started with [design].
+#[test]
+fn an_item_s_changed_effects_apply() {
+    let f = fixture();
+    let mut g = game(&f);
+    let q = |g: &mut Game<'_>, body: &str| {
+        g.run_query(&format!("Begin Function {{ }}\n{body}\nEnd\n"), Default::default()).expect("query runs")
+    };
+    let own = av(&mut g, STRENGTH);
+    let str_effect = |g: &Game<'_>| g.effects.iter().find(|e| e.source == FormId(BUFF) && e.effect == FormId(MOD_STR)).map(|e| (e.magnitude, e.duration));
+    let shown = |g: &mut Game<'_>, code: u16| g.aid_preview(P, FormId(BUFF)).iter().find(|(c, _)| *c == code).map(|(_, a)| *a);
+
+    g.ingest(P, FormId(BUFF));
+    assert_eq!(av(&mut g, STRENGTH), own + 2.0, "the record's");
+    q(&mut g, "SetNthEffectTraitNumeric Buff 0 0 4\nSetNthEffectTraitNumeric Buff 0 2 9");
+    assert_eq!(av(&mut g, STRENGTH), own + 2.0, "the running effect keeps its magnitude");
+    assert_eq!(shown(&mut g, STRENGTH), Some(4.0), "the card tells the new one");
+
+    let mut g = game(&f);
+    q(&mut g, "SetNthEffectTraitNumeric Buff 0 0 4\nSetNthEffectTraitNumeric Buff 0 2 9");
+    g.ingest(P, FormId(BUFF));
+    assert_eq!(av(&mut g, STRENGTH), own + 4.0);
+    assert_eq!(str_effect(&g), Some((4, 9.0)));
+    assert_eq!(f.data.effect_items[&FormId(BUFF)][0].magnitude, 2, "the record itself stays");
+
+    // Another base effect brings its own actor value; its neighbour in the list stays.
+    let mut g = game(&f);
+    let endurance = av(&mut g, ENDURANCE);
+    q(&mut g, &format!("ref r\nlet r := StringToRef \"{TEST_END_MOD:08X}\"\nSetNthEffectBase Buff 0 r"));
+    assert_eq!((shown(&mut g, STRENGTH), shown(&mut g, ENDURANCE)), (None, Some(2.0)));
+    g.ingest(P, FormId(BUFF));
+    assert_eq!((av(&mut g, STRENGTH), av(&mut g, ENDURANCE)), (own, endurance + 2.0));
+    assert!(g.effects.iter().any(|e| e.source == FormId(BUFF) && e.effect == FormId(UMON)), "the second effect started too");
+
+    // Below 0 counts as 0, and the getter gives back what was set.
+    let mut g = game(&f);
+    q(&mut g, "SetNthEffectTraitNumeric Buff 0 0 -3");
+    g.ingest(P, FormId(BUFF));
+    assert_eq!(av(&mut g, STRENGTH), own);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetNthEffectTraitNumeric Buff 0 0)"), fnv_script::vm::XVal::Num(-3.0));
+
+    // One removed is on the card no more, as it does not apply.
+    let mut g = game(&f);
+    q(&mut g, "RemoveNthEffect Buff 0");
+    assert_eq!(shown(&mut g, STRENGTH), None);
+    assert!(g.effects_edited(FormId(BUFF)) && !g.effects_edited(FormId(STIM)));
+}
+
+/// #10288: an NPC's stimpak heals once its idle is over and its clip has played to the end;
+/// cut short, or with its user dead by then, nothing is used.
+#[test]
+fn an_npcs_stimpak_heals_when_its_idle_ends() {
+    let f = fixture();
+    let stim = FormId(STIM_ETYP11);
+    for (played, dead) in [(true, false), (false, false), (true, true)] {
+        let mut g = game(&f);
+        g.world.add_item(P, stim, 2).unwrap();
+        add_actor_value_damage(&mut g, P, HEALTH, 60.0);
+        let before = av(&mut g, HEALTH);
+        g.begin_stimpak(P, stim, FormId(0xFFF));
+        assert!(g.using_stimpak(P), "it holds its fire");
+        if played {
+            g.stimpak_clip_played(P);
+        }
+        assert!(near(av(&mut g, HEALTH), before), "nothing before the idle ends");
+        assert_eq!(g.world.item_count(P, stim).unwrap(), 2);
+        assert!(g.using_stimpak(P), "until the idle ends");
+        if dead {
+            g.kill(P, None);
+        }
+        let healed = g.finish_stimpak(P);
+        assert!(!g.using_stimpak(P));
+        if played && !dead {
+            // All at once, with the user's Medicine: 30 at the skill's least.
+            let (was, now) = healed.expect("healed");
+            assert!(near(was, before) && now >= before + 30.0, "{was} -> {now}");
+            assert!(near(av(&mut g, HEALTH), now));
+            assert_eq!(g.world.item_count(P, stim).unwrap(), 1);
+        } else {
+            assert_eq!(healed, None, "played {played}, dead {dead}");
+            assert_eq!(g.world.item_count(P, stim).unwrap(), 2);
+        }
+        assert_eq!(g.finish_stimpak(P), None, "once");
+    }
+}

@@ -10,6 +10,7 @@ platforms = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-appl
 [traversal-excludes]
 workspace-members = [
     "nvf-android",
+    "nvf-cli",
     "nvf-rtgi",
     "nvf-shader-tests",
 ]
@@ -38,6 +39,7 @@ third-party = [
 [final-excludes]
 workspace-members = [
     "nvf-android",
+    "nvf-cli",
     "nvf-rtgi",
     "nvf-shader-tests",
 ]

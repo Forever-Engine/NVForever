@@ -22,7 +22,7 @@ pub mod kind {
     pub const DIGEST: u8 = 2;
     /// World sync's kinds are 0x10-0x2F (each co-op piece has its own range).
     /// Host to guest: script effects ([`super::Effect`]); guest to host, only the
-    /// syncing screen's ask ([`super::Effect::Sync`]).
+    /// syncing screen's ask and the end of a loading screen ([`super::Effect::Sync`]).
     pub const EFFECTS: u8 = 0x10;
     /// Guest to host: an object the guest's physics moves (held, or falling after a
     /// throw or a drop), with its pose ([`super::Carry`]).
@@ -142,12 +142,50 @@ pub mod comp {
     /// Destroyed (`SetDestroyed`: a door or activator that can no longer be activated).
     pub const DESTROYED: u8 = 10;
     pub const HEALTH: u8 = 11;
-    pub const COUNT: usize = 12;
+    pub const SCENE: u8 = 12;
+    pub const SCENE_GONE: u8 = 13;
+    pub const COUNT: usize = 14;
+}
+
+/// Room for the fixed placement and record headers in a 1000-byte reliable item [design].
+pub const MAX_SCENE_FIELDS: usize = 940;
+
+/// Session budgets apply to the live set, including frozen models [design].
+pub const MAX_SCENES: usize = 512;
+pub const MAX_SCENE_ALIASES: usize = 256;
+pub const MAX_SCENE_BYTES: usize = 256 * 1024;
+
+/// A single atomic placement. The game owns the versioned field encoding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub alias: u32,
+    pub original: u32,
+    pub cell: u32,
+    pub count: i32,
+    pub pos: [f32; 3],
+    pub rot: [f32; 3],
+    pub scale: f32,
+    pub enabled: bool,
+    pub deleted: bool,
+    pub fields: Vec<u8>,
+}
+
+impl Scene {
+    pub fn valid(&self) -> bool {
+        (1..=32767).contains(&self.count)
+            && (self.scale == 0.0 || (0.01..=100.0).contains(&self.scale))
+            && self.pos.iter().all(|v| v.abs() <= 1_000_000.0)
+            && self.rot.iter().all(|v| v.abs() <= 3600.0)
+            && self.fields.len() <= MAX_SCENE_FIELDS
+    }
 }
 
 /// A component's value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
+    Scene(Box<Scene>),
+    /// Forget this placement. Reference zero starts a complete scene set.
+    SceneGone,
     /// Enabled, and taken away (deleted).
     Enabled { enabled: bool, deleted: bool },
     /// Where it is: its cell (0: a worldspace's persistent reference with none), position,
@@ -233,6 +271,8 @@ impl Value {
             Value::Lock { .. } => comp::LOCK,
             Value::Life { .. } => comp::LIFE,
             Value::Look { .. } => comp::LOOK,
+            Value::Scene(_) => comp::SCENE,
+            Value::SceneGone => comp::SCENE_GONE,
             Value::Exists { .. } => comp::EXISTS,
             Value::Anim { .. } => comp::ANIM,
             Value::Item { .. } => comp::ITEM,
@@ -268,6 +308,18 @@ impl Value {
                 for w in &worn[..n] {
                     b.extend_from_slice(&w.to_le_bytes());
                 }
+            }
+            Value::SceneGone => {}
+            Value::Scene(s) => {
+                for n in [s.alias, s.original, s.cell, s.count as u32] {
+                    b.extend_from_slice(&n.to_le_bytes());
+                }
+                for v in s.pos.iter().chain(&s.rot).chain([&s.scale]) {
+                    b.extend_from_slice(&v.to_le_bytes());
+                }
+                b.push(u8::from(s.enabled) | u8::from(s.deleted) << 1);
+                b.extend_from_slice(&(s.fields.len() as u16).to_le_bytes());
+                b.extend_from_slice(&s.fields);
             }
             Value::Exists { base, cell, pos, rot } => {
                 b.extend_from_slice(&base.to_le_bytes());
@@ -350,6 +402,24 @@ impl Value {
                 let worn = (0..n).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
                 Value::Look { base, level, all_levels, rolls, worn }
             }
+            comp::SCENE_GONE => Value::SceneGone,
+            comp::SCENE => {
+                let (alias, original, cell, count) = (r.u32()?, r.u32()?, r.u32()?, r.i32()?);
+                let (pos, rot, scale) = (r.finite3()?, r.finite3()?, r.finite()?);
+                let flags = r.u8()?;
+                let len = usize::from(r.u16()?);
+                if flags > 3 || len > MAX_SCENE_FIELDS {
+                    return None;
+                }
+                let scene = Scene {
+                    alias, original, cell, count, pos, rot, scale,
+                    enabled: flags & 1 != 0, deleted: flags & 2 != 0, fields: r.take(len)?.to_vec(),
+                };
+                if !scene.valid() {
+                    return None;
+                }
+                Value::Scene(Box::new(scene))
+            }
             comp::EXISTS => {
                 let base = r.u32()?;
                 let cell = r.u32()?;
@@ -414,6 +484,9 @@ pub fn pack_changes(changes: &[Change], max: usize) -> Vec<Vec<u8>> {
     let mut cur = vec![kind::CHANGES];
     let mut rec = Vec::with_capacity(64);
     for c in changes {
+        if matches!(&c.value, Value::Scene(s) if s.fields.len() > MAX_SCENE_FIELDS) {
+            continue;
+        }
         rec.clear();
         rec.extend_from_slice(&c.reference.to_le_bytes());
         rec.push(c.value.comp());
@@ -948,7 +1021,7 @@ impl ShotGate {
 }
 
 /// A visible side effect of a host script, played by each guest; and, the other way,
-/// the syncing screen's ask ([`Effect::Sync`]).
+/// the syncing screen's ask and the end of a loading screen ([`Effect::Sync`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     /// A sound form, at a reference (0: none) or a place, as the host played it.
@@ -980,7 +1053,9 @@ pub enum Effect {
     /// The syncing screen's hand-shake: a guest that has just joined or come back after
     /// going down asks (`done` false) once it stands in its place; the host sends that
     /// guest its whole area again and then answers (`done` true) with the same
-    /// `serial`, after those changes on the same ordered stream.
+    /// `serial`, after those changes on the same ordered stream. Serial 0 is no ask: the
+    /// guest's loading screen ended, and the host starts its NPCs' stream to it again
+    /// ([`loading_ended`]).
     Sync { serial: u32, done: bool },
     /// The host's "Extra co-op games" choice for the whole party (the Lobby page): whether
     /// the games NVForever adds (player against player Caravan, arm wrestling, drinking)
@@ -1125,6 +1200,12 @@ pub fn pack_effects(effects: &[Effect], max: usize) -> Vec<Vec<u8>> {
         out.push(cur);
     }
     out
+}
+
+/// Whether a guest's item says only that its loading screen ended ([`Effect::Sync`] with
+/// serial 0), which costs the host far less than the syncing screen's ask.
+pub fn loading_ended(item: &[u8]) -> bool {
+    matches!(unpack_effects(item).as_deref(), Some([Effect::Sync { serial: 0, done: false }]))
 }
 
 /// The effects of a [`kind::EFFECTS`] item (None: it does not parse, or a float is not
@@ -1417,6 +1498,30 @@ pub fn fnv1a(b: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scene_placement_round_trips_and_rejects_truncation() {
+        let scene = Scene {
+            alias: 0x00FE_0001, original: 42, count: 2, cell: 17, pos: [1.0; 3], rot: [0.5; 3],
+            scale: 1.5, enabled: false, deleted: true, fields: vec![7; MAX_SCENE_FIELDS],
+        };
+        let encode = |s| pack_changes(&[Change { reference: 1, value: Value::Scene(Box::new(s)) }], 1000);
+        for scale in [-1.0, 0.001, 101.0, f32::NAN] {
+            assert!(unpack_changes(&encode(Scene { scale, ..scene.clone() })[0]).is_none());
+        }
+        for count in [0, i32::MAX] {
+            assert!(unpack_changes(&encode(Scene { count, ..scene.clone() })[0]).is_none());
+        }
+        assert!(unpack_changes(&encode(Scene { pos: [1_000_001.0; 3], ..scene.clone() })[0]).is_none());
+        assert!(unpack_changes(&encode(Scene { count: 32767, scale: 100.0, ..scene.clone() })[0]).is_some());
+        let gone = vec![Change { reference: 1, value: Value::SceneGone }];
+        assert_eq!(unpack_changes(&pack_changes(&gone, 1000)[0]), Some(gone));
+        let changes = vec![Change { reference: 0xFF00_0001, value: Value::Scene(Box::new(scene)) }];
+        let packets = pack_changes(&changes, 1000);
+        assert!(packets[0].len() <= 1000);
+        assert_eq!(unpack_changes(&packets[0]), Some(changes));
+        assert!(unpack_changes(&packets[0][..packets[0].len() - 1]).is_none());
+    }
+
     #[test]
     fn item_kinds_are_unique() {
         // Each reliable item kind byte names one item: two pieces of co-op sharing a byte

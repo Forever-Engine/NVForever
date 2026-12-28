@@ -1194,12 +1194,8 @@ fn cap_damage_continues_after_each_saved_threshold_including_old_rounding() {
             }
             let damage = g.extra[&acti].damage;
             g = destruction_roundtrip(&f, &g);
-            // The save's JSON may read a float back one unit in the last place off
-            // (serde_json without its float_roundtrip feature), as a real save does: the
-            // stage must hold through that, so compare loosely and go on from what loaded.
-            let loaded = g.extra[&acti].damage;
-            assert!((loaded.unwrap() - damage.unwrap()).abs() <= 1e-12, "{loaded:?} vs {damage:?}");
-            let damage = loaded;
+            // Exactly: the save's JSON reads every float back as it was written (#9815).
+            assert_eq!(g.extra[&acti].damage, damage);
             assert_eq!(call(&mut g, 0x11D7, Some(ACTI_REF), &[]), stage as f64 + 1.0);
             if stage == 2 {
                 assert!(g.extra[&acti].destroyed);
@@ -1391,6 +1387,15 @@ fn a_guest_follows_the_hosts_destroyed_activator() {
 /// Image space modifiers (docs/spec-notes/image-modifiers.md §3): an animatable one
 /// ends by itself after its duration, the other stays until removed; menus hold their
 /// time; a snapshot keeps them.
+#[test]
+fn image_modifier_trait_writes_reach_the_renderer_override_table() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.run_source("SetImageSpaceModTrait WhiteTest 45 3.5", Default::default()).unwrap();
+    assert_eq!(g.traits.image_modifier_override(FormId(IMAD_WHITE), 45), Some(3.5));
+    assert_eq!(g.traits.image_modifier_override(FormId(IMAD_FADE), 45), None);
+}
+
 #[test]
 fn image_space_modifiers_play_end_and_are_removed() {
     const APPLY: u16 = 0x1191;
@@ -2921,6 +2926,21 @@ fn a_planted_explosive_stays_an_item_on_a_child() {
     assert_eq!(g.plant_explosive(FormId(CHILD_REF), FormId(0x4330), frag), Err(fnv_game::pickpocket::NotLive::Child));
     assert!(g.pickpocket.planted.is_empty());
     assert_eq!(g.plant_explosive(FormId(ADULT_REF), FormId(0x4330), frag), Ok(()));
+}
+
+#[test]
+fn list_add_form_inserts_appends_and_can_reject_duplicates() {
+    use fnv_script::vm::XVal;
+    let f = fixture();
+    let mut g = game(&f);
+    let mut query = |expr: &str| g.run_query(&format!("Begin Function {{}}\nSetFunctionValue ({expr})\nEnd\n"), Default::default()).unwrap();
+    assert_eq!(query("ListAddForm GunList Junk"), XVal::Num(1.0));
+    assert_eq!(query("ListAddForm GunList TestHolotape 0"), XVal::Num(0.0));
+    assert_eq!(query("ListAddForm GunList Junk -2 1"), XVal::Num(-1.0));
+    assert_eq!(query("ListGetCount GunList"), XVal::Num(3.0));
+    assert_eq!(query("ListGetNthForm GunList 0"), XVal::Ref(NOTE));
+    assert_eq!(query("ListGetNthForm GunList 2"), XVal::Ref(MISC));
+    assert_eq!(query("ListGetNthForm GunList 3"), XVal::Ref(0));
 }
 
 #[test]
