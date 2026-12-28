@@ -327,6 +327,18 @@ impl Game<'_> {
         matches!((self.space_of(a), self.space_of(b)), (Some(x), Some(y)) if x != y)
     }
 
+    /// Whether `r` is a living actor known to be in another space than the player
+    /// ([`Game::apart`]): it went through a load door, or a script moved it. The player's
+    /// own hand cannot reach it, whatever still named it as the target [design, #10267: a
+    /// player talked to a woman 0.3 s after she had left the house, and the conversation
+    /// opened on an empty hall].
+    pub fn left_the_player(&self, r: FormId) -> bool {
+        r != FormId::PLAYER_REF
+            && crate::functions::base_of(self, r).is_some_and(|b| crate::ai::is_actor_base(self.world.forms, b))
+            && !self.is_dead(r)
+            && self.apart(FormId::PLAYER_REF, r)
+    }
+
     /// Whether an enabled reference is in the loaded area and, when known, in the
     /// requested space. Headless runs can supply positions before loading any cells.
     pub fn present_in_loaded_space(&self, r: FormId, space: Option<FormId>) -> bool {

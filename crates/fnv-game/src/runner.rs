@@ -169,6 +169,9 @@ pub enum Given {
     },
     /// The player's tag skills (actor value names or codes), replacing the class's.
     TagSkills { skills: Vec<String> },
+    /// The player's sex, as character creation leaves it (a new game's is the player
+    /// record's), for lines whose conditions ask for it.
+    PlayerSex { female: bool },
     /// Skill points the player has spent on a skill.
     SkillPoints { skill: String, value: f64 },
 }
@@ -543,6 +546,7 @@ fn save_and_load(g: &mut Game) -> Result<usize, String> {
     n.coverage = g.coverage.take();
     n.events = std::mem::take(&mut g.events);
     n.unhandled = std::mem::take(&mut g.unhandled);
+    n.unhandled_by = std::mem::take(&mut g.unhandled_by);
     n.stubbed = std::mem::take(&mut g.stubbed);
     n.code_mod_game_loaded();
     *g = n;
@@ -1038,6 +1042,7 @@ fn apply_given(g: &mut Game, gv: &Given) -> Result<(), String> {
                 release_quest_controls(g, q);
             }
         }
+        Given::PlayerSex { female } => g.sex_change(FormId::PLAYER_REF, Some(*female), false),
         Given::Global { name, value } => {
             let id = resolve(g, name)?;
             g.world.set_global(id, *value).map_err(|e| e.to_string())?;

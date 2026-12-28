@@ -21,6 +21,7 @@ bevy.workspace = true
 nvf-assets.workspace = true
 # The shared state this crate shows under its old names (lib.rs, sim.rs, pause.rs; #9334).
 nvf-base.workspace = true
+nvf-ui.workspace = true
 fnv-nif.workspace = true
 fnv-esm.workspace = true
 fnv-world.workspace = true
@@ -106,12 +107,13 @@ report-test-support = []
 test-fixtures = []
 default = ["intro-video"]
 # [design, #2652] Synthetic runtime fixtures for downstream engine tests.
-test-support = []
+test-support = ["nvf-ui/test-support"]
 # The intro film before a new game (src/intro.rs); its Bink decoder is GPL-3.0-or-later,
 # as NVForever is (owner decision 2026-10-15).
 intro-video = ["dep:infinitier_bik_decoder"]
 
 [dev-dependencies]
+nvf-ui = { workspace = true, features = ["test-support"] }
 tracing-subscriber = "0.3"
 # Arbitrary bytes against the co-op blob decoders (coop_social::wire, world_marks; #4948).
 # MIT/Apache.

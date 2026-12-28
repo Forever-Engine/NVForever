@@ -219,6 +219,7 @@ end
         remote: false,
         leads_on: false,
         through: through.then_some(FormId(ACTIVATOR_REF)),
+        speaks_as: None,
     };
 
     let mut app = App::new();

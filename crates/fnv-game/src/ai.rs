@@ -802,6 +802,23 @@ impl<'a> Game<'a> {
     /// location, not the goal [documented: GECK wiki, Category:Packages, "Must reach
     /// location"].
     pub fn package_goal_met(&mut self, actor: FormId) {
+        self.package_settled(actor, true);
+    }
+
+    /// The actor uses the furniture its Use Item At package sent it to. The package is not
+    /// done while it does: its end script and OnPackageDone do not run [observed:
+    /// packages.md §4, actors on furniture read procedure 28 and never 17;
+    /// p118a_montgomery_leaves_9793, an end script not run in the 61 s after its actor
+    /// stopped at its furniture, nor once another package had followed]. What
+    /// a met goal lets go (Must Complete, Must Reach Location, a script package's hold) it
+    /// lets go too [design: not measured; else an actor with a Must Complete one would
+    /// never leave its furniture].
+    pub fn package_in_use(&mut self, actor: FormId) {
+        self.package_settled(actor, false);
+    }
+
+    /// [`Game::package_goal_met`]; `done` false: without the package's end event.
+    fn package_settled(&mut self, actor: FormId, done: bool) {
         let Some(p) = self.extra.get(&actor).and_then(|e| e.current_package.filter(|_| !e.package_goal_met)) else { return };
         if !self.package_has_done_state(p) {
             if let Some(e) = self.extra.get_mut(&actor) {
@@ -820,7 +837,9 @@ impl<'a> Game<'a> {
             // The goal met is the place reached: the "at location" doors now, before the
             // end script.
             self.package_location_doors(actor, p);
-            self.run_package_event(actor, p, 1);
+            if done {
+                self.run_package_event(actor, p, 1);
+            }
         }
     }
 

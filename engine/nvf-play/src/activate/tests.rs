@@ -26,6 +26,7 @@ mod crosshair_sleeper_tests;
 mod crosshair_static_name_tests;
 mod crosshair_water_tests;
 mod handler_activation_tests;
+mod nothing_happens_tests;
 mod open_water_tests;
 mod perk_choice_tests;
 mod recipe_activation_tests;
