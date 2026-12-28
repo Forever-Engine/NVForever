@@ -1867,7 +1867,7 @@ fn reset_3d_state_forgets_the_animation() {
     let mut g = game(&f);
     let on = FormId(ADULT_REF);
     g.anims.driven = true;
-    g.ask_anim(fnv_game::anims::AnimRequest { on, group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
+    g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on, group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
     assert_eq!(g.anims.playing(on), Some(1));
     assert_eq!(g.anims.asked(on), Some((1, "Forward")));
     call(&mut g, 0x1146, Some(ADULT_REF), &[]);
@@ -1887,7 +1887,7 @@ fn a_group_the_model_lacks_gives_back_the_one_it_replaced() {
     let f = fixture();
     let mut g = game(&f);
     let on = FormId(ADULT_REF);
-    let ask = |g: &mut Game, group: u16, name: &str| g.ask_anim(fnv_game::anims::AnimRequest { on, group, name: Some(name.into()), start: fnv_game::anims::Start::Normal });
+    let ask = |g: &mut Game, group: u16, name: &str| g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on, group, name: Some(name.into()), start: fnv_game::anims::Start::Normal });
     ask(&mut g, 1, "Forward");
     ask(&mut g, 0xFF00, "Open");
     assert_eq!(g.anims.asked(on), Some((0xFF00, "Open")));

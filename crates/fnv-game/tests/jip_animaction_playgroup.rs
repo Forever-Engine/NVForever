@@ -119,6 +119,40 @@ fn q(g: &mut Game<'_>, body: &str) -> XVal {
     run_src(g, &format!("Begin Function {{ }}\n{body}\nEnd\n"))
 }
 
+#[test]
+fn loop_group_source_queues_only_known_groups_on_actors() {
+    use fnv_game::anims::Start;
+
+    let f = fixture();
+    let mut g = game(&f);
+    g.anims.driven = true;
+    for (args, start) in [
+        ("Forward 3", Start::Normal),
+        ("Forward 3 0", Start::Normal),
+        ("Forward 3 1", Start::Immediate),
+        ("Forward 3 2", Start::ImmediateLoop),
+    ] {
+        q(&mut g, &format!("TestActorA.LoopGroup {args}"));
+        let r = g.anims.requests.pop().unwrap();
+        assert_eq!((r.on, r.group, r.passes, r.start), (FormId(ACTOR_A), 3, Some(3), start));
+        assert_eq!(r.name.as_deref(), Some("Forward"));
+        assert_eq!(g.anims.playing(r.on), Some(3));
+    }
+    let words: [String; 3] = ["Backward".into(), "4".into(), "2".into()];
+    let call = fnv_game::functions::console::call_words(&mut g, Some(FormId(ACTOR_B)), "LoopGroup", &words, "console").unwrap();
+    assert_eq!(call.opcode, 0x1014);
+    let r = g.anims.requests.pop().unwrap();
+    assert_eq!((r.on, r.group, r.passes, r.start), (FormId(ACTOR_B), 4, Some(4), Start::ImmediateLoop));
+    g.anims.set_playing(r.on, None);
+
+    q(&mut g, "TestActiRef.LoopGroup Forward 2 1");
+    q(&mut g, "TestActorB.LoopGroup 65535 2 1");
+    q(&mut g, "TestActorB.LoopGroup Forward 0");
+    assert!(g.anims.requests.is_empty());
+    assert_eq!(g.anims.playing(FormId(ACTOR_B)), None);
+    assert_eq!(g.anims.asked(FormId(ACTI_REF)), None);
+}
+
 fn ui(g: &Game<'_>, key: &str) -> f64 {
     g.ui_tree.get_float(&format!("HUDMainMenu/Probe/_{key}")).unwrap()
 }
