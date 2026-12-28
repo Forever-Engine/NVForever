@@ -570,6 +570,55 @@ fn an_actor_walking_up_does_not_follow_a_player_who_leaves_its_interior() {
     assert_eq!(s.talks(), 1, "{:?}", s.events());
 }
 
+/// #10422 (Paladin Ramos, HVRamosEntryDialogPackage, player report R-7F4XTH23): the
+/// player steps into the trigger box, the actor sets off, and the player walks out of the
+/// box (in the same room) before it gets there. It does not talk outside the box, where
+/// the trigger's own script never runs; it goes back to its spot and greets once the
+/// player is in the box again.
+#[test]
+fn an_actor_walking_up_does_not_talk_to_a_player_who_left_its_trigger_box() {
+    let f = fixture();
+    let mut s = sim(&f, R_HOLD, [600.0, 200.0, 0.0]);
+    s.run(3.0);
+    assert_eq!(s.agent(R_HOLD).talk, Some(Talking::Waiting));
+    s.player_to([600.0, 300.0, 0.0]);
+    s.run(2.0);
+    assert!(matches!(s.agent(R_HOLD).talk, Some(Talking::Approaching { .. })), "{:?}", s.events());
+    // Out of the box (it ends at x 900), in the same room.
+    s.player_to([1100.0, 450.0, 0.0]);
+    s.run(10.0);
+    assert_eq!(s.talks(), 0, "{:?}", s.events());
+    assert!(s.game.dialogue.is_none());
+    assert!(s.events().iter().any(|e| matches!(e, AiEvent::TalkTargetOutOfTrigger { package, target, away } if package.0 == P_HOLD && target.0 == PLAYER && *away <= 256.0)), "{:?}", s.events());
+    assert!(!s.events().iter().any(|e| matches!(e, AiEvent::TalkTargetLeft { .. })), "the player is still in its room: {:?}", s.events());
+    s.run(10.0);
+    assert_eq!(s.agent(R_HOLD).talk, Some(Talking::Waiting), "{:?}", s.events());
+    assert!(flat(s.agent(R_HOLD).walker.feet, GREETER) < 20.0, "back on its spot: {:?}", s.agent(R_HOLD).walker.feet);
+    assert_eq!(s.talks(), 0);
+    // Back in the box: it comes up and greets there.
+    s.player_to([600.0, 300.0, 0.0]);
+    s.run(8.0);
+    assert_eq!(s.talks(), 1, "{:?}", s.events());
+    assert!(s.events().iter().any(|e| matches!(e, AiEvent::Talk { package, .. } if package.0 == P_HOLD)), "{:?}", s.events());
+}
+
+/// The same walk with Do Not Control Target Movement on (Sunny Smiles's shape, case 2):
+/// the trigger box does not hold the greeting back, so it greets where it reaches the
+/// player, as before #10422.
+#[test]
+fn an_actor_not_controlling_its_target_still_greets_a_player_who_left_its_trigger_box() {
+    let f = fixture();
+    let mut s = sim(&f, R_GREET, [600.0, 200.0, 0.0]);
+    s.run(3.0);
+    s.player_to([600.0, 300.0, 0.0]);
+    s.run(2.0);
+    assert!(matches!(s.agent(R_GREET).talk, Some(Talking::Approaching { .. })), "{:?}", s.events());
+    s.player_to([1100.0, 450.0, 0.0]);
+    s.run(10.0);
+    assert_eq!(s.talks(), 1, "{:?}", s.events());
+    assert!(!s.events().iter().any(|e| matches!(e, AiEvent::TalkTargetOutOfTrigger { .. })), "{:?}", s.events());
+}
+
 /// A co-op host with Party mode on: the package's force greet waits at the activate
 /// distance while another player is far, and starts once they are near (`fnv_game`'s
 /// `Game::story_gate_npc`) [design, 2026-12-11; Vulpes's Nipton greet, PACK
@@ -708,8 +757,8 @@ fn a_player_within_the_activate_distance_is_greeted_on_the_spot() {
 
 /// Case 2 with "Do Not Control Target Movement" off: the player is never walked (owner
 /// decision, #7293); the actor waits for the player to step into the trigger location
-/// and the conversation opens there. Paladin Ramos's "Follow me" leaves the escort to
-/// the trigger box's OnTrigger block, which runs only with the player inside it (#2453).
+/// and the conversation opens there. Paladin Ramos's line INFO 000A3CE0 leaves the
+/// escort to the trigger box's OnTrigger block, which runs only with the player inside it (#2453).
 #[test]
 fn a_controlled_target_is_greeted_once_it_steps_into_the_trigger_location() {
     let f = fixture();

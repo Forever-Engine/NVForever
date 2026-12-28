@@ -10903,7 +10903,12 @@ impl<'a> Game<'a> {
         if let Some(c) = cell {
             // EnableFastTravel without its keep flag: going from an interior back to an
             // exterior allows fast travel again [documented: catalogue notes of
-            // EnableFastTravel].
+            // EnableFastTravel]; for a load door that is still untested in the original
+            // (doors autosave there). The console's coc and cow do not lift it, from an
+            // interior to outdoors too [observed: base game, capture
+            // p154_fast_travel_ban_10423]; a script's MoveTo of the player does, wherever
+            // it goes and whatever the keep flag (`functions::refs::move_to`).
+            let console = std::mem::take(&mut self.other.console_cell_move);
             let placed = self.world.placed;
             // The player's own cells: in co-op the guests' areas are loaded too
             // ([`Game::coop_cells`]); alone they are the loaded cells.
@@ -10912,7 +10917,7 @@ impl<'a> Game<'a> {
             // Only travel comes back: "the transition won't allow them to wait; this
             // will have to be manually re-enabled" [documented: GECK wiki
             // EnableFastTravel, example `0 0 0`].
-            if was_interior && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
+            if was_interior && !console && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
                 self.player.fast_travel.travel_disabled = false;
             }
             if let Some(w) = placed.world_of(c) {
