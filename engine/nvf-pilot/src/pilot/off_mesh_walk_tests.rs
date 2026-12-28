@@ -30,7 +30,7 @@ fn with_walk(top: f32, shell: f32, test: impl FnOnce(&mut Pilot, &mut Walk, &mut
         triangles: vec![Triangle { v: [0, 1, 2], edges: [-1; 3], flags: 0, cover: 0 }],
         ..Default::default()
     };
-    let mut nav = crate::nav::NavState::without_graph();
+    let mut nav = crate::seams::NavView::without_graph();
     nav.graph = std::sync::Arc::new(fnv_nav::NavGraph::assemble(&[(&mesh, Some(CELL.0), Some(SPACE))]));
     let mut script = nvf_play::script::fixtures::over_plugins(&[]);
     let game = &mut script.rt.as_mut().unwrap().game;
@@ -81,7 +81,7 @@ fn with_walk(top: f32, shell: f32, test: impl FnOnce(&mut Pilot, &mut Walk, &mut
         },
         target: &Target::default(),
         nav: Some(&nav),
-        world: &crate::outfits::tests::empty_world_data(),
+        world: &crate::seams::test_fixtures::empty_world_data(),
         doors: &nvf_play::doors::Doors::default(),
         in_menu: false,
         wait_menu: &nvf_play::wait::WaitMenu::default(),

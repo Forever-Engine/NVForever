@@ -1,0 +1,30 @@
+[package]
+name = "nvf-pilot"
+description = "Quest Pilot automation, batch runner, and frame controls for NVForever"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bevy.workspace = true
+nvf-play.workspace = true
+nvf-coop.workspace = true
+fnv-world.workspace = true
+fnv-sim.workspace = true
+fnv-game.workspace = true
+fnv-save.workspace = true
+fnv-nav.workspace = true
+fnv-phys.workspace = true
+fnv-collide.workspace = true
+fnv-combat.workspace = true
+fnv-script.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+same-file = "1"
+
+[dev-dependencies]
+fnv-esm.workspace = true
+fnv-extender.workspace = true
+nvf-play = { workspace = true, features = ["test-support", "report-test-support", "test-fixtures", "dev-aids"] }
+bevy_winit = { version = "=0.20.1", features = ["cursor-test-support"] }

@@ -226,8 +226,8 @@ mod wine;
 mod gpu_poll;
 // Bounded waits for threads at exit (#8480).
 mod exit_wait;
-mod pilot;
-mod pilot_frame;
+use nvf_pilot::{pilot, pilot_frame};
+mod pilot_bridge;
 mod pipeline_gate;
 // Why the renderer is not on Vulkan, said once at start (#7294).
 mod backend_note;
@@ -1740,6 +1740,7 @@ fn door_prewarm_enabled(apple_metal: bool, value: Option<&str>) -> bool {
 }
 
 fn run_with_args(line: Vec<String>) -> AppExit {
+    pilot_bridge::connect();
     let launched = std::time::Instant::now();
     let mut line = with_default_mode(line);
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {
@@ -2589,8 +2590,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         cap: args.frame_cap.unwrap_or(if pace_pilot { pilot_frame::FRAME_CAP } else { 0 }),
     };
     let mut app = App::new();
+    pilot_bridge::register(&mut app, &world);
     if reuse_pilot {
-        app.insert_resource(pilot::batch::StartSky::new(sky_state.clone()));
+        app.insert_resource(pilot_bridge::StartSky::new(sky_state.clone()));
     }
     if let Some(saved) = pending.as_ref().and_then(|p| p.body.engine.extra.get(sky::SAVE_HOOK.key)) {
         sky_state.restore_saved(saved);
@@ -3199,7 +3201,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if let Some(manifest) = pilot_batch {
         let Some(save) = pending.as_ref() else { return AppExit::error() };
         let Some(start) = play else { return AppExit::error() };
-        if let Err(why) = pilot::batch::install(&mut app, manifest, save.clone(), start, &args, npc_packages, resident_clock) {
+        if let Err(why) = pilot_bridge::install_batch(&mut app, manifest, save.clone(), start, &args, npc_packages, resident_clock) {
             eprintln!("pilot batch: {why}");
             return AppExit::error();
         }

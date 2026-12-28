@@ -133,7 +133,7 @@ fn with_talk_hands(scripted: bool, goodbye: bool, test: impl FnOnce(&mut Hands<'
     )>::new(app.world_mut());
     let (mut wait_open, mut wait_input, mut terminal_input, mut travel, mut activated) =
         writers.get_mut(app.world_mut()).unwrap();
-    let mut world = crate::outfits::tests::empty_world_data();
+    let mut world = crate::seams::test_fixtures::empty_world_data();
     let mut index = fnv_world::WorldIndex::default();
     index.cells.insert(CELL.0, fnv_world::index::Cell { form_id: CELL.0, data_flags: 1, ..Default::default() });
     world.index = Box::leak(Box::new(index));

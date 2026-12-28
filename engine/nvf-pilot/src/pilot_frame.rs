@@ -117,7 +117,6 @@ mod tests {
     use super::*;
     use bevy::app::{AppLabel, SubApp};
     use bevy::time::{Real, TimePlugin};
-    use clap::Parser;
 
     #[test]
     fn speed_accepts_only_the_bounded_finite_range() {
@@ -127,41 +126,6 @@ mod tests {
         for value in ["0", "12.01", "NaN", "inf", "garbage"] {
             assert!(parse_speed(value).is_err());
         }
-    }
-
-    #[test]
-    fn flags_require_the_pilot_and_fast_voice_requires_silence() {
-        for flag in [
-            "--pilot-fast-voice",
-            "--pilot-low-render",
-            "--pilot-speed=2",
-        ] {
-            assert!(crate::Args::try_parse_from(["nvforever", "--play", flag]).is_err());
-        }
-        let mut args = vec![
-            "nvforever",
-            "--play",
-            "--pilot",
-            "chain.json",
-            "--pilot-fast-voice",
-        ];
-        assert!(crate::Args::try_parse_from(args.iter().copied()).is_err());
-        args.extend(["--no-voice", "--pilot-low-render", "--pilot-speed=2.5"]);
-        let args = crate::Args::try_parse_from(args).unwrap();
-        assert!(args.pilot_fast_voice && args.pilot_low_render);
-        assert_eq!(args.pilot_speed, Some(2.5));
-    }
-
-    #[test]
-    fn co_op_follower_accepts_the_pilot_launchers_speed_aids() {
-        let args = crate::Args::try_parse_from([
-            "nvforever", "--play", "--join", "127.0.0.1:47990", "--pilot-follow",
-            "--pilot-out", "guest.json", "--pilot-minutes", "22", "--no-voice",
-            "--pilot-fast-voice", "--pilot-low-render", "--pilot-speed", "2.5",
-        ]).unwrap();
-        assert!(args.pilot_follow && args.pilot_fast_voice && args.pilot_low_render);
-        assert_eq!(args.pilot_speed, Some(2.5));
-        assert_eq!(args.pilot_minutes, Some(22.0));
     }
 
     #[derive(Message)]

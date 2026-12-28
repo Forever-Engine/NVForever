@@ -3181,7 +3181,7 @@ pub fn weather_region(
     cam: Query<&Transform, With<FlyCam>>,
     mut sky: ResMut<SkyState>,
     streamer: Option<Res<crate::world::Streamer>>,
-    start_sky: Option<Res<crate::pilot::batch::StartSky>>,
+    start_sky: Option<Res<crate::pilot_bridge::StartSky>>,
 ) {
     // A reused worker has restored the destination sky while the old world is
     // still drawn under the cover. Sample its region when that world switches.

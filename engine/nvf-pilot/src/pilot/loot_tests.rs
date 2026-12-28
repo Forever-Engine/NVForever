@@ -195,7 +195,7 @@ fn assert_loot_runs_on_add(errand: Errand, source: Option<FormId>, remaining: i3
         },
         target: &Target::default(),
         nav: None,
-        world: &crate::outfits::tests::empty_world_data(),
+        world: &crate::seams::test_fixtures::empty_world_data(),
         doors: &nvf_play::doors::Doors::default(),
         in_menu: false,
         wait_menu: &nvf_play::wait::WaitMenu::default(),

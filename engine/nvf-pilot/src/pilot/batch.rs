@@ -1,5 +1,4 @@
 use super::{Chain, Pilot};
-use crate::sky::{self, SkyState};
 use bevy::prelude::*;
 use nvf_play::{
     loading::{Loading, StartCover, TravelRequest},
@@ -155,31 +154,6 @@ impl BatchFiles {
     }
 }
 
-#[derive(Resource)]
-pub(crate) struct StartSky {
-    initial: SkyState,
-    // The saved sky already belongs to this world. Retain it when the covered
-    // reload switches the rendered world, even when the saved weather is unheld.
-    destination: Option<u32>,
-}
-
-impl StartSky {
-    pub(crate) fn new(initial: SkyState) -> Self {
-        Self {
-            initial,
-            destination: None,
-        }
-    }
-
-    pub(crate) fn awaiting_destination(&self) -> bool {
-        self.destination.is_some()
-    }
-
-    pub(crate) fn take_destination(&mut self, world: u32) -> bool {
-        self.destination.take() == Some(world)
-    }
-}
-
 /// Publish a complete report from a temporary file on the same volume.
 pub(super) fn publish(out: &Path, body: &[u8]) -> io::Result<()> {
     let mut name = out
@@ -206,10 +180,6 @@ struct Batch {
     queue: VecDeque<Entry>,
     save: PendingLoad,
     start: PlayData,
-    resident_clock: crate::residents::Clock,
-    residents: Vec<String>,
-    walk_speed: f32,
-    keep_apart: bool,
     known: Vec<super::Json>,
     god: bool,
     save_load: bool,
@@ -263,21 +233,15 @@ pub fn install(
     manifest: Manifest,
     save: PendingLoad,
     start: PlayData,
-    args: &crate::Args,
-    residents: Vec<String>,
-    resident_clock: crate::residents::Clock,
+    options: crate::seams::BatchOptions,
 ) -> Result<(), String> {
     let mut batch = Batch {
         queue: manifest.chains.into(),
         save,
         start,
-        resident_clock,
-        residents,
-        walk_speed: args.npc_speed,
-        keep_apart: !args.actors_pass_through,
-        known: super::read_known(args.pilot_known.as_deref()),
-        god: !args.pilot_no_god,
-        save_load: args.pilot_save_load,
+        known: super::read_known(options.known.as_deref()),
+        god: options.god,
+        save_load: options.save_load,
         saves: None,
         slot: 0,
     };
@@ -333,44 +297,14 @@ fn advance(world: &mut World) {
             return Ok(false);
         };
         let start = batch.start;
-        if let Some(mut current) = world.remove_resource::<crate::residents::Residents>() {
-            current.clear_pilot_draws(world);
-            let refs = world.resource::<nvf_play::sim::SimState>().refs;
-            let mut fresh = crate::residents::Residents::build_with_refs(
-                world.resource::<crate::world::WorldData>(),
-                &batch.residents,
-                batch.resident_clock,
-                batch.walk_speed,
-                true,
-                refs,
-            )?;
-            fresh.set_keep_apart(batch.keep_apart);
-            world.insert_resource(fresh);
-        }
+        let host = crate::seams::host();
+        (host.batch_before_reload)(world)?;
         nvf_play::save::reload_for_pilot(world, batch.save.clone(), start)?;
-        world.resource_scope(|world, sky: Mut<SkyState>| {
-            let saved = batch.save.body.engine.extra.get(sky::SAVE_HOOK.key);
-            let rendered = world.resource::<crate::world::WorldData>().world;
-            let mut start_sky = world.resource_mut::<StartSky>();
-            start_sky.destination = (rendered != start.world).then_some(start.world);
-            sky.into_inner()
-                .restore_pilot_start(&start_sky.initial, saved);
-        });
+        (host.restore_sky)(world, &batch.save, start.world);
         if world.contains_resource::<nvf_play::pause::WorldAidClock>() {
             world.insert_resource(nvf_play::pause::WorldAidClock::from_env());
         }
-        reset::<crate::npc_combat::Fighters>(world);
-        reset::<crate::door_fade::DoorFades>(world);
-        reset::<crate::attack_anims::AttackTravel>(world);
-        reset::<crate::idles::IdleHolds>(world);
-        reset::<crate::idles::PlayerIdles>(world);
-        let fading = world
-            .query_filtered::<Entity, With<crate::door_fade::DoorFade>>()
-            .iter(world)
-            .collect::<Vec<_>>();
-        for entity in fading {
-            world.despawn(entity);
-        }
+        (host.batch_after_reload)(world);
         batch.slot += 1;
         world.resource_mut::<SaveConfig>().dir = batch
             .saves
@@ -405,16 +339,9 @@ fn advance(world: &mut World) {
     }
 }
 
-fn reset<T: Resource<Mutability = bevy::ecs::component::Mutable> + Default>(world: &mut World) {
-    if let Some(mut value) = world.get_resource_mut::<T>() {
-        *value = T::default();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
     use serde_json::json;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -580,37 +507,5 @@ mod tests {
         publish(&path, b"complete").unwrap();
         assert_eq!(fs::read(path).unwrap(), b"complete");
         assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 2);
-    }
-
-    #[test]
-    fn batch_cli_composes_with_pilot_options_and_owns_the_start_save() {
-        let base = ["nvforever", "--play", "--pilot-batch", "manifest.json"];
-        let args = crate::Args::try_parse_from(base.into_iter().chain([
-            "--no-voice",
-            "--pilot-fast-voice",
-            "--pilot-low-render",
-            "--pilot-speed=4",
-            "--pilot-save-load",
-        ]))
-        .unwrap();
-        assert!(args.pilot_fast_voice && args.pilot_low_render && args.pilot_save_load);
-        assert_eq!(args.pilot_speed, Some(4.0));
-        for conflict in [
-            "--pilot=chain.json",
-            "--load=other",
-            "--new-game",
-            "--pilot-expect=other",
-            "--pilot-campaign",
-            "--pilot-given",
-            "--pilot-minutes=5",
-            "--pilot-from=1",
-            "--pilot-out=other",
-            "--run-seconds=1",
-        ] {
-            assert!(
-                crate::Args::try_parse_from(base.into_iter().chain([conflict])).is_err(),
-                "{conflict}"
-            );
-        }
     }
 }

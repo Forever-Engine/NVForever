@@ -1,6 +1,6 @@
 # Quest pilot: playing the walkthrough chains as a player
 
-Issue #2365. Code: `engine/nvforever/src/pilot.rs` (the pilot), `crates/fnv-game/src/softlock.rs`
+Issue #2365. Code: `engine/nvf-pilot/src/pilot.rs` (the pilot), `crates/fnv-game/src/softlock.rs`
 and `engine/nvf-play/src/softlock.rs` (the soft-lock watchdog). Everything here is [design]:
 the original game has no such tool.
 

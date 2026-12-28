@@ -462,7 +462,7 @@ impl Plugin for PilotPlugin {
                 }
                 pilot.known = read_known(self.known.as_deref());
                 install(app, pilot);
-                app.add_systems(Update, story_log);
+                app.add_systems(Update, story_log.in_set(crate::seams::PilotSet::StoryLog));
             }
             Ok(_) => error!("pilot: no chain"),
             Err(e) => error!("pilot: {e}"),
@@ -471,8 +471,22 @@ impl Plugin for PilotPlugin {
 }
 
 fn install(app: &mut App, pilot: Pilot) {
-    app.insert_resource(pilot)
-        .add_systems(Update, (drive.in_set(PlaySet::Input).after(nvf_play::control::read_controls).before(nvf_play::control::enforce_locks), held, close_engine_menus, out_of_time))
+    app.init_resource::<crate::seams::PilotNav>()
+        .init_resource::<crate::seams::CoopSnapshot>()
+        .insert_resource(pilot)
+        .add_systems(
+            Update,
+            (
+                drive
+                    .in_set(PlaySet::Input)
+                    .in_set(crate::seams::PilotSet::Drive)
+                    .after(nvf_play::control::read_controls)
+                    .before(nvf_play::control::enforce_locks),
+                held,
+                close_engine_menus,
+                out_of_time,
+            ),
+        )
         .add_systems(Last, report_on_exit);
 }
 
@@ -773,7 +787,7 @@ struct StashRetry {
 }
 
 #[derive(Resource)]
-struct Pilot {
+pub struct Pilot {
     /// The chains still to play, the one being played and how many are done.
     queue: std::collections::VecDeque<Chain>,
     chain: String,
@@ -1296,8 +1310,8 @@ fn where_is(g: &Game, r: FormId) -> Option<(Option<FormId>, [f32; 3])> {
 /// Whether two references' cells are in one space: the same interior, or the same
 /// worldspace out of doors (an actor 147 units off can stand in the next grid cell:
 /// Boone at Bitter Springs came and was not counted).
-fn same_space(world: &crate::world::WorldData, a: Option<FormId>, b: Option<FormId>) -> bool {
-    let space = |c: Option<FormId>| c.and_then(|c| crate::nav::space_of_cell(world, c.0));
+fn same_space(world: &crate::seams::PilotWorld, a: Option<FormId>, b: Option<FormId>) -> bool {
+    let space = |c: Option<FormId>| c.and_then(|c| crate::seams::space_of_cell(world, c.0));
     a == b || space(a).is_some_and(|s| Some(s) == space(b))
 }
 
@@ -1636,8 +1650,8 @@ struct Hands<'a, 'w> {
     locks: &'a ControlLocks,
     location: &'a Location,
     target: &'a Target,
-    nav: Option<&'a crate::nav::NavState>,
-    world: &'a crate::world::WorldData,
+    nav: Option<&'a crate::seams::NavView>,
+    world: &'a crate::seams::PilotWorld,
     doors: &'a nvf_play::doors::Doors,
     /// A menu holds the game this frame: the player cannot move.
     in_menu: bool,
@@ -1719,7 +1733,7 @@ impl Hands<'_, '_> {
             let r = runner::resolve(g, name)?;
             let (cell, pos) = where_is(g, r).ok_or_else(|| format!("{name}: nowhere in the world"))?;
             let cell = cell.ok_or_else(|| format!("{name}: in no cell"))?;
-            let space = crate::nav::space_of_cell(world, cell.0).ok_or_else(|| format!("{name}: its cell {cell} is not indexed"))?;
+            let space = crate::seams::space_of_cell(world, cell.0).ok_or_else(|| format!("{name}: its cell {cell} is not indexed"))?;
             Ok((r, Place { space, pos }))
         })
         .unwrap_or_else(|| Err("the scripts are not running".into()))
@@ -1942,7 +1956,7 @@ fn walk_inner(
     // (Lonesome Road's narrator moves the player from the end slides to the Canyon
     // Wreckage): planned from where the player was, the way was "unreachable". Waited for,
     // up to [`TRAVEL_WAIT`].
-    let moving_to = h.game(|g| g.cell_of(FormId::PLAYER_REF)).flatten().and_then(|c| crate::nav::space_of_cell(h.world, c.0)).filter(|s| *s != here.space);
+    let moving_to = h.game(|g| g.cell_of(FormId::PLAYER_REF)).flatten().and_then(|c| crate::seams::space_of_cell(h.world, c.0)).filter(|s| *s != here.space);
     match update_walk_travel(w, here, moving_to, p.now, h.phys.travel_serial) {
         WalkTravel::Waiting { to, first } => {
             if first {
@@ -1995,7 +2009,7 @@ fn walk_inner(
             Walked::There | Walked::Put => {
                 let live = h.game(|g| where_is(g, switch)).flatten();
                 if live.is_some_and(|(cell, pos)| {
-                    cell.and_then(|c| crate::nav::space_of_cell(h.world, c.0)) == Some(h.here().space)
+                    cell.and_then(|c| crate::seams::space_of_cell(h.world, c.0)) == Some(h.here().space)
                         && switch_in_reach(h, switch, pos)
                 }) {
                     let name = h.game(|g| g.data.name(switch)).unwrap_or_default();
@@ -2131,7 +2145,7 @@ fn walk_inner(
     if let Some(now) = w.target.and_then(|t| h.game(|g| where_is(g, t)).flatten()) {
         if hdist(now.1, w.goal.pos) > 96.0 {
             w.goal.pos = now.1;
-            if let Some(space) = now.0.and_then(|c| crate::nav::space_of_cell(h.world, c.0)) {
+            if let Some(space) = now.0.and_then(|c| crate::seams::space_of_cell(h.world, c.0)) {
                 w.goal.space = space;
             }
             w.follower = None;
@@ -2391,7 +2405,7 @@ fn walk_inner(
                             match w.goal.space {
                                 Space::World(b) if too_far || h.game(|g| capital_side(g, b)).unwrap_or(false) => nav.graph.nearest(w.goal.space, w.goal.pos, 4096.0).map(|(_, on)| Place { space: w.goal.space, pos: on }),
                                 Space::Interior(cell) => h.game(|g| if too_far { outside_door_to(g, cell, |_, _| true) } else { outside_door(g, cell) }).flatten().and_then(|(cell, pos)| {
-                                    let space = crate::nav::space_of_cell(h.world, cell)?;
+                                    let space = crate::seams::space_of_cell(h.world, cell)?;
                                     nav.graph.nearest(space, pos, 1024.0).map(|(_, on)| Place { space, pos: on })
                                 }),
                                 _ => None,
@@ -2563,7 +2577,7 @@ fn walk_inner(
                         Some((d, None)) => Some((d, true)),
                         // Each such door once a walk: one that does not take the player is
                         // left to the replans below.
-                        Some((_, Some(near))) => near.into_iter().find(|&(r, cell)| next_space.is_some() && crate::nav::space_of_cell(h.world, cell.0) == next_space && !w.poked.contains(&(r, r))).map(|(r, _)| (r, false)),
+                        Some((_, Some(near))) => near.into_iter().find(|&(r, cell)| next_space.is_some() && crate::seams::space_of_cell(h.world, cell.0) == next_space && !w.poked.contains(&(r, r))).map(|(r, _)| (r, false)),
                         None => None,
                     }
                 }
@@ -3106,7 +3120,7 @@ fn say_info_speaker_disabled(g: &mut Game, speaker: &str) -> bool {
 /// whose script enables it: the door and its switch. Lonesome Road's Ashton silo: the direct
 /// door (0x0100CB7D) is disabled; the lift's far door (0x01007877, on a navmesh the ride
 /// enables) leads to the same silo cell, and the lift's button names it.
-fn door_instead(g: &mut Game, index: &crate::world::WorldData, gone: u32, eligible: impl Fn(FormId) -> bool) -> Option<(u32, Switch)> {
+fn door_instead(g: &mut Game, index: &crate::seams::PilotWorld, gone: u32, eligible: impl Fn(FormId) -> bool) -> Option<(u32, Switch)> {
     let to = g.world.placed.get(FormId(gone))?.teleport.as_ref()?.door;
     let (cell, _) = where_is(g, to)?;
     let others: Vec<u32> = g.world.placed.by_cell.get(&cell?)?.iter().filter_map(|&r| Some(g.world.placed.get(r)?.teleport.as_ref()?.door.0)).filter(|&d| d != gone).collect();
@@ -3137,7 +3151,7 @@ fn try_alternate_door(p: &Pilot, w: &mut Walk, h: &mut Hands, feet: [f32; 3]) ->
         });
         return false;
     }
-    let Some(space) = cell.and_then(|c| crate::nav::space_of_cell(h.world, c.0)) else {
+    let Some(space) = cell.and_then(|c| crate::seams::space_of_cell(h.world, c.0)) else {
         return false;
     };
     w.poked.push((switch.0, door));
@@ -3178,7 +3192,7 @@ fn nearby_door_controls(placed: &fnv_sim::RefTable, cell: Option<FormId>, world:
         .filter_map(|c| placed.by_cell.get(&c)).flatten().copied()
 }
 
-fn door_switch(g: &Game, index: &crate::world::WorldData, door: u32, used: &[(u32, u32)], mut eligible: impl FnMut(FormId, Option<FormId>, [f32; 3], &'static str) -> bool) -> Option<Switch> {
+fn door_switch(g: &Game, index: &crate::seams::PilotWorld, door: u32, used: &[(u32, u32)], mut eligible: impl FnMut(FormId, Option<FormId>, [f32; 3], &'static str) -> bool) -> Option<Switch> {
     use fnv_script::unit::RefSlot;
     if used.iter().filter(|(_, d)| *d == door).count() >= SWITCHES {
         return None;
@@ -3270,7 +3284,7 @@ fn door_switch(g: &Game, index: &crate::world::WorldData, door: u32, used: &[(u3
     found.into_iter()
         .map(|(_, switch)| switch)
         .find(|&(r, switch_cell, pos, _, what)| {
-            switch_cell.and_then(|c| crate::nav::space_of_cell(index, c.0)).is_some()
+            switch_cell.and_then(|c| crate::seams::space_of_cell(index, c.0)).is_some()
                 && eligible(r, switch_cell, pos, what)
         })
 }
@@ -3363,7 +3377,7 @@ fn try_beside(p: &Pilot, poked: &mut Vec<(u32, u32)>, side: &mut Option<(FormId,
         with_world(rt, h.sim, |rt| {
             rt.player_action(|g| {
                 door_switch(g, world, door, poked, |r, cell, pos, _| {
-                    let detour = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)) != Some(here)
+                    let detour = cell.and_then(|c| crate::seams::space_of_cell(world, c.0)) != Some(here)
                         || !switch_in_reach_from(phys, eye, r, pos);
                     switch_eligible(r, target, switch_ancestors, detour)
                 })
@@ -3385,13 +3399,13 @@ fn try_beside(p: &Pilot, poked: &mut Vec<(u32, u32)>, side: &mut Option<(FormId,
             return false;
         }
         poked.push((terminal.0, door));
-        let space = cell.and_then(|c| crate::nav::space_of_cell(h.world, c.0)).unwrap_or(space_of(h.location));
+        let space = cell.and_then(|c| crate::seams::space_of_cell(h.world, c.0)).unwrap_or(space_of(h.location));
         let name = h.game(|g| g.data.name(terminal)).unwrap_or_default();
         info!("pilot: step {}: door {door:08X} stays locked: the terminal {name} has an entry for it: the player goes to it", p.i);
         *errands = Some((Errand::Terminal { reference: terminal, base: menu, item, door }, Place { space, pos }));
         return true;
     };
-    let Some(space) = cell.and_then(|c| crate::nav::space_of_cell(h.world, c.0)) else {
+    let Some(space) = cell.and_then(|c| crate::seams::space_of_cell(h.world, c.0)) else {
         return false;
     };
     poked.push((r.0, door));
@@ -3452,7 +3466,7 @@ mod switch_detour_tests {
             (SWITCH, 1000.0, vec![]),
             (ALTERNATE, 1300.0, vec![]),
         ] {
-            let mut placed = crate::outfits::tests::placed_ref(id.0, *b"REFR");
+            let mut placed = crate::seams::test_fixtures::placed_ref(id.0, *b"REFR");
             placed.cell = Some(room);
             placed.pos[0] = x;
             placed.base = if parents.is_empty() { switch_base } else { door_base };
@@ -3461,7 +3475,7 @@ mod switch_detour_tests {
             refs.refs.insert(id, placed);
         }
         for (id, cell, to) in [(GONE, near, FAR_DIRECT), (ALT_DOOR, near, FAR_ALT), (FAR_DIRECT, far, GONE), (FAR_ALT, far, ALT_DOOR)] {
-            let mut placed = crate::outfits::tests::placed_ref(id.0, *b"REFR");
+            let mut placed = crate::seams::test_fixtures::placed_ref(id.0, *b"REFR");
             placed.base = door_base;
             placed.cell = Some(cell);
             placed.pos[0] = 1400.0;
@@ -3472,7 +3486,7 @@ mod switch_detour_tests {
             refs.by_cell.entry(cell).or_default().push(id);
             refs.refs.insert(id, placed);
         }
-        let mut switch = crate::outfits::tests::placed_ref(ALT_SWITCH.0, *b"REFR");
+        let mut switch = crate::seams::test_fixtures::placed_ref(ALT_SWITCH.0, *b"REFR");
         switch.base = alternate_base;
         switch.cell = Some(near);
         switch.pos[0] = 1200.0;
@@ -3523,7 +3537,7 @@ mod switch_detour_tests {
             MessageWriter<nvf_play::world_sounds::Activated>,
         )>::new(app.world_mut());
         let (mut wait_open, mut wait_input, mut terminal_input, mut travel, mut activated) = writers.get_mut(app.world_mut()).unwrap();
-        let mut world = crate::outfits::tests::empty_world_data();
+        let mut world = crate::seams::test_fixtures::empty_world_data();
         let mut index = fnv_world::WorldIndex::default();
         for form_id in [room.0, near.0, far.0] {
             index.cells.insert(form_id, fnv_world::index::Cell { form_id, world: Some(0), ..Default::default() });
@@ -3637,7 +3651,7 @@ mod switch_detour_tests {
 /// once a walk and door; the walk plans again after the errand. A key only a living actor
 /// carries is not taken (a quest that hands it over would be the way): a finding names
 /// the holder. Whether there was a key to fetch.
-fn fetch_key(p: &mut Pilot, poked: &mut Vec<(u32, u32)>, errand: &mut Option<(Errand, Place)>, h: &mut Hands, nav: &crate::nav::NavState, door: u32, feet: [f32; 3]) -> bool {
+fn fetch_key(p: &mut Pilot, poked: &mut Vec<(u32, u32)>, errand: &mut Option<(Errand, Place)>, h: &mut Hands, nav: &crate::seams::NavView, door: u32, feet: [f32; 3]) -> bool {
     let Some(key) = nav.graph.door_locks.get(&door).and_then(|l| l.key) else { return false };
     if poked.contains(&(key, door)) {
         return false;
@@ -3654,7 +3668,7 @@ fn fetch_key(p: &mut Pilot, poked: &mut Vec<(u32, u32)>, errand: &mut Option<(Er
     let Some((found, holder, name)) = look else { return false };
     match found {
         Some((from, cell, pos, lying)) => {
-            let space = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
+            let space = cell.and_then(|c| crate::seams::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
             info!("pilot: step {}: door {door:08X} wants {name} ({key:08X}): the player goes for it", p.i);
             *errand = Some((Errand::Take { from, item: FormId(key), collection: false, lying }, Place { space, pos }));
             true
@@ -3727,7 +3741,7 @@ fn owner_opens(p: &mut Pilot, since: &mut Option<f64>, h: &mut Hands, door: u32)
 }
 
 /// A door's lock as the nav graph has it now, in words; `None`: not locked.
-fn lock_words(nav: &crate::nav::NavState, door: u32) -> Option<String> {
+fn lock_words(nav: &crate::seams::NavView, door: u32) -> Option<String> {
     nav.graph.door_locks.get(&door).map(|l| match l.key {
         Some(k) => format!("locked, level {}, key {k:08X}", l.level),
         None => format!("locked, level {}, no key", l.level),
@@ -4144,7 +4158,7 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
                 len < 1e-4 || queries.ray(eye, d, len, &filter).is_none()
             })
         } else {
-            crate::combat_tactics::shot_clear(Some(&mut *h.phys), eye, None, at, head)
+            crate::seams::shot_clear(Some(&mut *h.phys), eye, None, at, head)
         }
     };
     let in_range = |h: &mut Hands, reach: f32, rise: f32| {
@@ -4411,12 +4425,12 @@ mod say_info_completion_tests {
         let order = fnv_esm::LoadOrder::new(&[]).unwrap();
         let forms: &'static _ = Box::leak(Box::new(fnv_sim::FormStore::default()));
         let mut placed = fnv_sim::RefTable::default();
-        let other = crate::outfits::tests::placed_ref(4, *b"ACHR");
+        let other = crate::seams::test_fixtures::placed_ref(4, *b"ACHR");
         placed.refs.insert(other.id, other);
-        let mut speaker = crate::outfits::tests::placed_ref(DISABLED_SPEAKER.0, *b"ACHR");
+        let mut speaker = crate::seams::test_fixtures::placed_ref(DISABLED_SPEAKER.0, *b"ACHR");
         speaker.flags = fnv_sim::refs::FLAG_INITIALLY_DISABLED;
         placed.refs.insert(speaker.id, speaker);
-        let mut intercom = crate::outfits::tests::placed_ref(INTERCOM.0, *b"REFR");
+        let mut intercom = crate::seams::test_fixtures::placed_ref(INTERCOM.0, *b"REFR");
         intercom.base = INTERCOM_BASE;
         placed.refs.insert(intercom.id, intercom);
         let refs: &'static _ = Box::leak(Box::new(placed));
@@ -4538,7 +4552,7 @@ mod say_info_completion_tests {
                 player: &mut Player { heading: 0.0, pitch: 0.0, eye_height: 64.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None },
                 intent: &mut MoveIntent::default(), control: &mut PlayerControl::default(),
                 locks: &ControlLocks::default(), location: &Location { world: 0, interior: None },
-                target: &Target::default(), nav: None, world: &crate::outfits::tests::empty_world_data(),
+                target: &Target::default(), nav: None, world: &crate::seams::test_fixtures::empty_world_data(),
                 doors: &nvf_play::doors::Doors::default(), in_menu: false,
                 wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut wait_open, wait_input: &mut wait_input,
                 terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut terminal_input,
@@ -5238,7 +5252,7 @@ fn approach(p: &mut Pilot, h: &mut Hands, name: &str, what: &str) -> Result<Opti
             if near && p.now > until - AWAIT_SECS + 3.0 {
                 // Near now: walked to again.
                 let world = h.world;
-                let place = h.game(|g| where_is(g, target).and_then(|(cell, pos)| Some(Place { space: crate::nav::space_of_cell(world, cell?.0)?, pos }))).flatten();
+                let place = h.game(|g| where_is(g, target).and_then(|(cell, pos)| Some(Place { space: crate::seams::space_of_cell(world, cell?.0)?, pos }))).flatten();
                 if let Some(place) = place {
                     let mut w = walk_to(place, Some(target), NEAR_TARGET, p.now, feet);
                     w.awaited = tries;
@@ -5287,7 +5301,7 @@ const ACROSS_RADII: [f32; 2] = [100.0, 140.0];
 /// near the target's floor. `None` when every one has been tried.
 fn across_point(p: &mut Pilot, h: &mut Hands, target: FormId) -> Option<Place> {
     let world = h.world;
-    let (space, at) = h.game(|g| where_is(g, target).and_then(|(cell, pos)| Some((crate::nav::space_of_cell(world, cell?.0)?, pos)))).flatten()?;
+    let (space, at) = h.game(|g| where_is(g, target).and_then(|(cell, pos)| Some((crate::seams::space_of_cell(world, cell?.0)?, pos)))).flatten()?;
     let nav = h.nav?;
     let mut i = match p.across {
         Some((t, i)) if t == target => i,
@@ -5417,13 +5431,13 @@ mod reference_reads_tests {
 
     fn fixture() -> Game<'static> {
         let mut refs = fnv_sim::RefTable::default();
-        let mut actor = crate::outfits::tests::placed_ref(0x401, *b"ACHR");
+        let mut actor = crate::seams::test_fixtures::placed_ref(0x401, *b"ACHR");
         actor.cell = Some(FormId(0x402));
         actor.pos = [10.0, -20.5, 30.0];
         actor.flags = fnv_sim::refs::FLAG_INITIALLY_DISABLED;
         refs.refs.insert(actor.id, actor);
         let world = fnv_sim::World::new(Box::leak(Box::default()), Box::leak(Box::new(refs)), Default::default());
-        let mut game = crate::outfits::tests::game(world);
+        let mut game = crate::seams::test_fixtures::game(world);
         game.extra.entry(FormId(0x401)).or_default().dead = true;
         game
     }
@@ -5457,7 +5471,7 @@ mod trigger_tests {
     const CELL: FormId = FormId(0x101);
 
     fn trigger_game() -> Game<'static> {
-        use crate::outfits::tests::{game, placed_ref};
+        use crate::seams::test_fixtures::{game, placed_ref};
         let mut trigger = placed_ref(TRIGGER.0, *b"REFR");
         trigger.cell = Some(CELL);
         let mut refs = fnv_sim::RefTable::default();
@@ -5587,7 +5601,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                     }
                     (c, pos)
                 })).unwrap_or_else(|| Err("the scripts are not running".into())).and_then(|(c, pos)| {
-                    let space = crate::nav::space_of_cell(world, c.0).ok_or_else(|| format!("{cell}: not indexed"))?;
+                    let space = crate::seams::space_of_cell(world, c.0).ok_or_else(|| format!("{cell}: not indexed"))?;
                     Ok(Place { space, pos })
                 });
                 match place {
@@ -5705,7 +5719,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                             // In the trigger's own space: from out of doors toward a trigger
                             // in an interior (Honest Hearts' slide room) the interior's
                             // point was put in the worldspace [observed].
-                            let space = r.and_then(|r| h.game(|g| where_is(g, r).and_then(|(cell, _)| cell))).flatten().and_then(|c| crate::nav::space_of_cell(h.world, c.0)).unwrap_or_else(|| space_of(h.location));
+                            let space = r.and_then(|r| h.game(|g| where_is(g, r).and_then(|(cell, _)| cell))).flatten().and_then(|c| crate::seams::space_of_cell(h.world, c.0)).unwrap_or_else(|| space_of(h.location));
                             let mut w = walk_to(Place { space, pos: at }, None, 24.0, p.now, feet);
                             w.keep_talk = true;
                             (p.part, p.phase) = (2, Phase::Walk(w));
@@ -6257,7 +6271,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 let actor = named(g, &who).ok()?;
                 let m = named(g, &marker).ok()?;
                 let (cell, pos) = where_is(g, m)?;
-                let space = crate::nav::space_of_cell(world, cell?.0)?;
+                let space = crate::seams::space_of_cell(world, cell?.0)?;
                 // Where the actor is counts only in the marker's own space: two interiors
                 // share coordinates (Dad "at" MQ05ControlRoomMarker in PPurity01 while he
                 // stood in PPurity02 [observed]).
@@ -6363,7 +6377,7 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             }
             match found {
                 Some((from, cell, pos, lying)) if p.part == 1 => {
-                    let space = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
+                    let space = cell.and_then(|c| crate::seams::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
                     info!("pilot: step {}: {item} is to be found: the player goes for it", p.i);
                     p.errand = Some((Errand::Take { from, item: it, collection: true, lying }, walk_to(Place { space, pos }, None, NEAR_TARGET, p.now, feet), p.now, 0));
                     p.part = 2;
@@ -7210,15 +7224,10 @@ mod fight_dialogue_tests {
                 topic_list: true, lines: 0, then: None, ending: false,
             });
             let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
-            let world = crate::world::WorldData {
+            let world = crate::seams::PilotWorld {
                 lo: Box::leak(Box::new(fnv_esm::LoadOrder::new(&[]).unwrap())),
                 schema: Box::leak(Box::default()),
                 index: Box::leak(Box::default()),
-                world: 1,
-                persistent_by_grid: Default::default(),
-                imposters: Box::leak(Box::default()),
-                weather_regions: &[],
-                dropped_plugins: Vec::new(),
             };
             let mut phys = PhysState::default();
             let mut player = Player {
@@ -8124,7 +8133,7 @@ End"#,
                     (game.world.forms, game.world.placed)
                 };
                 let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
-                let world = crate::outfits::tests::empty_world_data();
+                let world = crate::seams::test_fixtures::empty_world_data();
                 let mut phys = PhysState::default();
                 let mut player = Player {
                     heading: 0.0, pitch: 0.0, eye_height: 64.0,
@@ -8188,7 +8197,7 @@ End"#,
                 (game.world.forms, game.world.placed)
             };
             let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
-            let world = crate::outfits::tests::empty_world_data();
+            let world = crate::seams::test_fixtures::empty_world_data();
             let mut phys = PhysState::default();
             let mut player = Player {
                 heading: 0.0, pitch: 0.0, eye_height: 64.0,
@@ -8264,7 +8273,7 @@ End"#,
                 (game.world.forms, game.world.placed)
             };
             let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
-            let world = crate::outfits::tests::empty_world_data();
+            let world = crate::seams::test_fixtures::empty_world_data();
             let mut phys = PhysState::default();
             let mut player = Player {
                 heading: 0.0, pitch: 0.0, eye_height: 64.0,
@@ -8329,7 +8338,7 @@ End"#,
                 (game.world.forms, game.world.placed)
             };
             let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
-            let world = crate::outfits::tests::empty_world_data();
+            let world = crate::seams::test_fixtures::empty_world_data();
             let mut phys = PhysState::default();
             let mut player = Player {
                 heading: 0.0, pitch: 0.0, eye_height: 64.0,
@@ -8417,7 +8426,7 @@ End"#,
 }
 
 /// Where things are, for [`drive`].
-type Places<'w> = (Res<'w, Location>, Res<'w, Target>, Option<Res<'w, crate::nav::NavState>>, Res<'w, crate::world::WorldData>, Res<'w, nvf_play::doors::Doors>);
+type Places<'w> = (Res<'w, Location>, Res<'w, Target>, Option<Res<'w, crate::seams::PilotNav>>, Res<'w, crate::seams::PilotWorld>, Res<'w, nvf_play::doors::Doors>);
 
 #[allow(clippy::too_many_arguments)]
 fn drive(
@@ -8434,7 +8443,7 @@ fn drive(
     (mut travel, mut save): (MessageWriter<TravelRequest>, MessageWriter<nvf_play::save::SaveRequest>),
     (terminal, mut terminal_input): (Res<nvf_play::terminal::TerminalScreen>, MessageWriter<nvf_play::terminal::TerminalInput>),
     (wait_menu, mut wait_open, mut wait_input): (Res<nvf_play::wait::WaitMenu>, MessageWriter<nvf_play::wait::OpenWait>, MessageWriter<nvf_play::wait::WaitInput>),
-    (mut exit, coop, mut activated): (MessageWriter<AppExit>, Option<Res<crate::coop::Coop>>, MessageWriter<nvf_play::world_sounds::Activated>),
+    (mut exit, coop, mut activated): (MessageWriter<AppExit>, Option<Res<crate::seams::CoopSnapshot>>, MessageWriter<nvf_play::world_sounds::Activated>),
 ) {
     let p = &mut *pilot;
     // In play, in a conversation, and in a menu the scripts opened (the opening's menus,
@@ -8458,7 +8467,7 @@ fn drive(
         locks: &locks,
         location: &location,
         target: &target,
-        nav: nav.as_deref(),
+        nav: nav.as_deref().and_then(|n| n.0.as_ref()),
         world: &world,
         doors: &doors,
         in_menu: scripts_menu,
@@ -8666,7 +8675,7 @@ fn drive(
                 given_up.extend(needed);
             }
             if let Some((who, cell, pos)) = h.game(|g| threat(g, friend, feet, &given_up)).flatten() {
-                let space = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
+                let space = cell.and_then(|c| crate::seams::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
                 arm(p, &mut h);
                 info!("pilot: step {}: {who} attacks {}: fought before the step goes on", p.i, if friend.is_some() { "the player or the actor it is with" } else { "the player" });
                 p.defend = Some((Fight { target: who, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false }, walk_to(Place { space, pos }, Some(who), FIGHT_RANGE, p.now, feet)));
@@ -8741,7 +8750,7 @@ fn drive(
                     }
                     Errand::Search(r) | Errand::Take { from: r, .. } | Errand::Terminal { reference: r, .. } | Errand::Silence(r) => {
                         let target = *r;
-                        (h.game(|g| where_is(g, target)).flatten().and_then(|(cell, pos)| Some(Place { space: crate::nav::space_of_cell(world, cell?.0)?, pos })), NEAR_TARGET)
+                        (h.game(|g| where_is(g, target)).flatten().and_then(|(cell, pos)| Some(Place { space: crate::seams::space_of_cell(world, cell?.0)?, pos })), NEAR_TARGET)
                     }
                 };
                 if let Some(place) = place {
@@ -8770,9 +8779,9 @@ fn drive(
         return;
     }
     if p.follow.is_some() {
-        let host = coop.as_deref().and_then(crate::coop::Coop::host_spot);
-        let foes = coop.as_deref().map(crate::coop::Coop::host_foes).unwrap_or_default();
-        if follow_host(p, &mut h, host, &foes, *state.get() == PlayState::Dialogue) {
+        let host = coop.as_deref().and_then(|c| c.host_spot);
+        let foes = coop.as_deref().map(|c| c.host_foes.as_slice()).unwrap_or(&[]);
+        if follow_host(p, &mut h, host, foes, *state.get() == PlayState::Dialogue) {
             p.done = true;
             let softlocks = watch.map_or(0, |w| w.found);
             info!("pilot: follower done: {} findings in {:.0} s", p.findings.len(), p.now);
@@ -8790,8 +8799,8 @@ fn drive(
     // chain of 9-17 s was over, and the host gone, before the guest had joined (three
     // co-op pilot chains, 2026-12-01 [observed]).
     if !p.guest_waited {
-        if let Some(c) = coop.as_deref().filter(|c| c.is_host()) {
-            if c.guest_count() > 0 && p.guest_at.is_none() {
+        if let Some(c) = coop.as_deref().filter(|c| c.is_host) {
+            if c.guest_count > 0 && p.guest_at.is_none() {
                 p.guest_at = Some(p.now);
                 info!("pilot: a guest is in: the first step waits {HOST_GUEST_SYNC_SECS:.0} s while it syncs");
             }
@@ -9132,7 +9141,7 @@ const STORY_LOG_SECS: f64 = 0.5;
 /// (the guest hears the host's newest stages done, so a stage that lasted a moment counts). The
 /// views: `host` (the host's quests), `guest-heard` (the host's story as the guest's game
 /// has it, `Game::coop_host_story`) and `guest-own` (the guest's own quests).
-fn story_log(real: Res<Time<Real>>, script: Res<ScriptState>, coop: Option<Res<crate::coop::Coop>>, mut last: Local<StoryLogged>) {
+fn story_log(real: Res<Time<Real>>, script: Res<ScriptState>, coop: Option<Res<crate::seams::CoopSnapshot>>, mut last: Local<StoryLogged>) {
     let now = real.elapsed_secs_f64();
     if now - last.at < STORY_LOG_SECS {
         return;
@@ -9141,9 +9150,9 @@ fn story_log(real: Res<Time<Real>>, script: Res<ScriptState>, coop: Option<Res<c
     let (Some(coop), Some(rt)) = (coop, script.rt.as_ref()) else { return };
     let g = &rt.game;
     let own = || g.quests.iter().filter(|(_, s)| s.running || s.completed || s.failed || !s.stages_done.is_empty()).map(|(q, s)| (*q, (s.stage(), s.running, s.completed || s.failed, s.stages_done.iter().copied().collect()))).collect::<std::collections::BTreeMap<_, _>>();
-    let views: Vec<(&'static str, std::collections::BTreeMap<FormId, QuestLook>)> = if coop.is_host() {
+    let views: Vec<(&'static str, std::collections::BTreeMap<FormId, QuestLook>)> = if coop.is_host {
         vec![("host", own())]
-    } else if coop.is_guest() {
+    } else if coop.is_guest {
         let heard = g.coop_host_story.quests.iter().map(|(q, s)| (*q, (s.stage, s.running, s.ended, s.done.clone()))).collect();
         vec![("guest-heard", heard), ("guest-own", own())]
     } else {
@@ -9627,7 +9636,7 @@ mod lockpick_menu_state_tests {
                 (game.world.forms, game.world.placed)
             };
             let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
-            let world = crate::outfits::tests::empty_world_data();
+            let world = crate::seams::test_fixtures::empty_world_data();
             let mut phys = PhysState::default();
             let mut player = Player {
                 heading: 0.0, pitch: 0.0, eye_height: 64.0,

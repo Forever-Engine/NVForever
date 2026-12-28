@@ -5938,6 +5938,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-pilot"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-collide",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-game",
+ "fnv-nav",
+ "fnv-phys",
+ "fnv-save",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-world",
+ "nvf-coop",
+ "nvf-play",
+ "same-file",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nvf-play"
 version = "0.10.1"
 dependencies = [
@@ -6129,6 +6153,7 @@ dependencies = [
  "nvf-build",
  "nvf-coop",
  "nvf-dlss-files",
+ "nvf-pilot",
  "nvf-play",
  "nvf-rtgi",
  "nvf-rtgi-live",
