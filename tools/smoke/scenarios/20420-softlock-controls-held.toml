@@ -3,7 +3,7 @@ name = "softlock-controls-held"
 source = "issue #2365 (fnv_game softlock.rs, nvf-play softlock.rs): scripts holding the movement controls outside any conversation or menu with no story event are a soft lock, logged once per hold (the hold #2309 leaves the player in); the test aid shortens the 30 s limit to 5 s"
 note = "Goodsprings, free at first: no finding in the 6 s before the console turns the controls off, then one"
 areas = ["scripts", "quests"]
-paths = ["crates/fnv-game/src/softlock.rs", "engine/nvf-play/src/softlock.rs", "engine/nvforever/src/reports/anomaly.rs"]
+paths = ["crates/fnv-game/src/softlock.rs", "engine/nvf-play/src/softlock.rs", "engine/nvf-diagnostics/src/reports/anomaly.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SOFTLOCK_SECS = "5", NVF_PLAY_TEST_CONSOLE = "6:DisablePlayerControls;6.3:close" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice"]
 run_seconds = 25

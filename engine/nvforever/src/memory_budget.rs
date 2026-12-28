@@ -131,14 +131,14 @@ pub const FULL_RAM_MB: u64 = 16 * 1024;
 /// GPU allocations peak around 3-4 GB].
 pub const FULL_VRAM_MB: u64 = 8 * 1024;
 /// A share of the GPU budget used: over `.0` presses the caches, under `.1` lets go [design].
-pub const GPU_PRESSURE: (f64, f64) = (0.85, 0.75);
+pub use nvf_diagnostics::seams::GPU_PRESSURE;
 /// Android's unified heap figures are for sizing and diagnostics. System RAM drives pressure.
-pub const USE_GPU_PRESSURE: bool = !cfg!(target_os = "android");
+pub use nvf_diagnostics::seams::USE_GPU_PRESSURE;
 /// A share of the RAM in use by the whole machine: over `.0` (under 10 % free) presses the
 /// caches, under `.1` lets go [design: what the machine has free is what paging follows;
 /// the game's own commit (about 5 GB in a soak) on an 8 GB machine leaves about a quarter
 /// free, which is not pressed].
-pub const RAM_PRESSURE: (f64, f64) = (0.90, 0.80);
+pub use nvf_diagnostics::seams::RAM_PRESSURE;
 /// The keep limits while pressed: the least the budgets scale to [design: 10 s and 32
 /// entries were tried first; on a tour slice capped at a 2 GB card they pressed at 77 s
 /// and never let go (the allocator keeps emptied blocks, #898, so dropping assets does not

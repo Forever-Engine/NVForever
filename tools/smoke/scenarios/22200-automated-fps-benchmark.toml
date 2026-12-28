@@ -2,7 +2,7 @@
 name = "automated-fps-benchmark"
 source = "[design, #4973] docs/design/benchmark-mode.md"
 areas = ["benchmark", "rendering"]
-paths = ["engine/nvforever/src/benchmark/**"]
+paths = ["engine/nvf-diagnostics/src/benchmark/**"]
 args = ["--benchmark", "saloon-interior", "--size", "960x540"]
 run_seconds = 24
 ends = "benchmark complete:"

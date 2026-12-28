@@ -1,5 +1,5 @@
 //! "Delete them now" for the reports this PC sent (Settings, Gameplay, Reports), as the
-//! game's own row does it (engine/nvforever/src/reports/delete.rs, player-reports.md §6):
+//! game's own row does it (engine/nvf-diagnostics/src/reports/delete.rs, player-reports.md §6):
 //! one `DELETE <endpoint>/v1/install/<id>` with the install's `X-NVF-Delete-Token` for the
 //! current install ID and each earlier one kept, each forgotten once the server took it; then
 //! a new ID when reports are on, none when off, and the summaries not sent yet under a
@@ -140,13 +140,13 @@ mod tests {
 
     #[test]
     fn the_same_requests_as_the_game() {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/reports/delete.rs")).unwrap();
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-diagnostics/src/reports/delete.rs")).unwrap();
         assert!(src.contains("format!(\"{url}/v1/install/{id}\")"), "the game's delete path changed");
         assert!(src.contains("Some(200..=299 | 404 | 410)"), "the game's done statuses changed");
-        let up = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/reports/upload.rs")).unwrap();
+        let up = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-diagnostics/src/reports/upload.rs")).unwrap();
         assert!(up.contains(&format!("pub const DEFAULT_ENDPOINT: &str = \"{DEFAULT_ENDPOINT}\";")), "the game's endpoint changed");
         assert!(up.contains(".header(\"X-NVF-Delete-Token\", delete_token)"), "the game's token header changed");
-        let m = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/reports/mod.rs")).unwrap();
+        let m = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-diagnostics/src/reports/mod.rs")).unwrap();
         assert!(m.contains("format!(\"{}{}\", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())"), "the game's token form changed");
     }
 

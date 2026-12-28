@@ -121,8 +121,7 @@ const READBACK_WAIT: f32 = 2.0;
 /// water surface itself is on [`WATER_LAYER`], which the camera does not draw.
 const CLIP_MARGIN: f32 = 1.0;
 
-#[derive(Component)]
-pub struct ReflectionCamera;
+pub use nvf_diagnostics::fly::ReflectionCamera;
 
 /// Whether a camera with these layers draws water: any place slot's water layer
 /// (place_layers.rs; the cameras that follow the player move between slots).

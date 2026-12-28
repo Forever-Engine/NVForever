@@ -2,7 +2,7 @@
 name = "stress-comparison-inputs"
 source = "[design] docs/design/stress-comparisons.md: current frame-capture, profile and legacy stress log inputs used together by the comparison reader; log contract only, JSONL validation is in synthetic harness tests"
 areas = ["profiling"]
-paths = ["tools/stress/", "engine/nvforever/src/frame_telemetry/", "engine/nvforever/src/stress_sample.rs", "engine/nvforever/src/profile.rs"]
+paths = ["tools/stress/", "engine/nvf-diagnostics/src/frame_telemetry/", "engine/nvforever/src/stress_sample.rs", "engine/nvforever/src/profile.rs"]
 env = { NVF_PLAY_TEST_FRAME_TELEMETRY = "18", NVF_PLAY_TEST_FRAME_TELEMETRY_RUN_ID = "stress_compare_smoke", NVF_PLAY_TEST_FRAME_TELEMETRY_SCENARIO_ID = "indoor_sample", NVF_PLAY_TEST_SAMPLE = "2", NVF_PLAY_TEST_PROFILE = "2" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
 run_seconds = 25

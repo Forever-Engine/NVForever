@@ -3,7 +3,7 @@ name = "reports-hitch-parts-main"
 source = "#3043, docs/design/player-reports.md section 4.4: a hitch event says where the frame went (engine/nvforever/src/frame_parts.rs)"
 note = "the main thread sleeps 0.6 s in Last, 35 s after its first frame (after the 10 s that follow a load). With the aid the window need not have the focus"
 areas = ["reports"]
-paths = ["engine/nvforever/src/frame_parts.rs", "engine/nvforever/src/reports/mod.rs", "engine/vendor/bevy_render/src/nvf_waits.rs"]
+paths = ["engine/nvf-diagnostics/src/frame_parts.rs", "engine/nvforever/src/frame_parts.rs", "engine/nvf-diagnostics/src/reports/mod.rs", "engine/vendor/bevy_render/src/nvf_waits.rs"]
 # Port 9 on this machine refuses connections: never the project's server.
 env = { NVFOREVER_HOME = "reports-hitch-parts-main-home", NVF_REPORTS = "1", NVF_REPORTS_ENDPOINT = "http://127.0.0.1:9", NVF_PLAY_TEST_STALL = "35:0.6" }
 args = ["--cell", "Goodsprings"]

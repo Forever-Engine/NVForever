@@ -5,7 +5,7 @@ name = "dlssg-on"
 source = "#2317, docs/design/dlss-frame-generation.md: DLSS Frame Generation chosen at the start over DLSS Quality in play: DLSS-G kept loaded, Reflex through Streamline, one generated frame per real frame presented, about two frames shown per real frame; the performance overlay (--fps, NVF_FPS_LOG) reads the frames shown and the rendered ones apart"
 note = "needs NVF_DLSS_DIR with the four DLSS Frame Generation files (docs/dlss.md), an RTX 40 series or newer and Windows' GPU scheduling on. front = true: DLSS-G generates only while its window is in front, so the launch runs last with the machine to itself. --log-frame-times keeps vsync off (DLSS-G needs Display sync Off on Vulkan); the home of its own keeps a stored Display sync out."
 areas = ["graphics"]
-paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/nv_low_latency.rs", "engine/nvforever/src/anti_lag.rs", "engine/nvforever/src/perf_overlay/*", "engine/vendor/bevy_render/src/view/window/**"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/nv_low_latency.rs", "engine/nvforever/src/anti_lag.rs", "engine/nvf-diagnostics/src/perf_overlay/*", "engine/vendor/bevy_render/src/view/window/**"]
 requires = ["NVF_DLSS_DIR"]
 front = true
 env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-on-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_FPS_LOG = "2" }

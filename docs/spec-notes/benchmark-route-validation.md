@@ -1,7 +1,7 @@
 # Stock benchmark route validation
 
 [design, #4973] The camera keys in
-`engine/nvforever/src/benchmark/vanilla.toml` are authored viewpoints. The camera
+`engine/nvf-diagnostics/src/benchmark/vanilla.toml` are authored viewpoints. The camera
 travels at eye height with cubic easing along each straight segment. Conditions
 and the report contract are in [benchmark mode](../design/benchmark-mode.md).
 

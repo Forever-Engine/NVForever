@@ -46,7 +46,7 @@ install with `xcrun simctl install <UDID> <app>`, and copy the game folder to
 <UDID> com.nv-forever.nvforever data`. Simulator device profiles and a compatible runtime
 must be installed in Xcode.
 
-[observed: `engine/nvforever/src/reports/mod.rs`] Optional sysinfo hardware fields
+[observed: `engine/nvf-diagnostics/src/reports/mod.rs`] Optional sysinfo hardware fields
 are omitted on iOS: the pinned sysinfo version calls macOS-only libc symbols.
 [design] This packaging does not add virtual movement controls or a new mobile input
 scheme.

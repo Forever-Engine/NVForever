@@ -289,5 +289,9 @@ dir = "engine/nvf-viewer"
 none = "The model viewer is a program of its own; no smoke scenario starts it."
 
 [[crate]]
+dir = "engine/nvf-diagnostics"
+baseline = ["benchmark-overlay", "frame-telemetry-frames", "reports-session-summary"]
+
+[[crate]]
 dir = "engine/nvforever"
 baseline = ["load-phases-goodsprings", "new-game-pipeline-gate", "frame-generation", "save-write", "save-load"]

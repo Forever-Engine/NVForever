@@ -1342,7 +1342,7 @@ struct RegionList {
 
 /// The weather rolls' seed when `--weather-seed` is not given [engineering choice: a
 /// fixed seed keeps every run the same, the smoke tests' included; a save keeps the state].
-pub const DEFAULT_WEATHER_SEED: u64 = 0x4E56_5745_4154_4852;
+pub use nvf_diagnostics::benchmark::WEATHER_SEED as DEFAULT_WEATHER_SEED;
 
 /// The sky's part of a save (nvf_play::save): the weather shown (the start takes it from
 /// the save's header), whether a script holds it against the climate and the rolls' random

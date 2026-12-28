@@ -69,7 +69,7 @@ use nvf_play::settings::{self, ChoiceList, Setting};
 
 /// The row's key, label and note (Display › Frame Rate; note within 200 characters,
 /// settings-page.md §0 rule 7).
-pub const KEY: &str = "adaptive-quality";
+pub use nvf_diagnostics::settings::QUALITY_GOVERNOR_KEY as KEY;
 pub const LABEL: &str = "Adaptive quality";
 pub const NOTE: &str = "Under the target frame rate, lowers sun shadows, clouds and upscaling, raising them when there is room. Aggressive lowers more. Saved choices stay.";
 

@@ -28,7 +28,7 @@ What exists already and is reused, not rewritten:
 
 ## Status (2026-11-11)
 
-[documented: `engine/nvforever/src/reports/`, `crash.rs`, `native_crash.rs`, `events_log.rs`]
+[documented: `engine/nvf-diagnostics/src/reports/`, `crash.rs`, `native_crash.rs`, `events_log.rs`]
 
 - Built: the popup and INI keys (§2), the session summary with plugin sizes and CRC32s
   (§3.1), crash reports with the run log, the flight recorder, the world snapshot and, on
@@ -370,7 +370,7 @@ A player who has not opted in sees the same form; sending it is consent for that
 report only and does not change `Send`. The form shows what will be sent and the total
 size before the Send button.
 
-[built, #2151] `engine/nvforever/src/reports/form.rs`. Opened from **Report a bug** at the
+[built, #2151] `engine/nvf-diagnostics/src/reports/form.rs`. Opened from **Report a bug** at the
 pause menu's bottom left, over the version line, on its first page and the settings page
 (in a game; not under the main menu) [owner 2026-11-12: a pause-menu entry, not a settings
 row]; the pause-menu key is not built yet.
@@ -415,7 +415,7 @@ yet, #5086).
   `Send=1` in the home it uses (§2.2, `choose`), and that is indistinguishable from a
   player's answer: a later run in that home, of a build that is not official too, may then
   send a benchmark result to the project's server.
-- **What is sent**, `nvf-benchmark/1` [documented: `engine/nvforever/src/benchmark/upload.rs`,
+- **What is sent**, `nvf-benchmark/1` [documented: `engine/nvf-diagnostics/src/benchmark/upload.rs`,
   `payload`], made from the run's `benchmark.json`: `schema`, `install_id`, `result_id` (a random UUID
   made once per result, so a resent result is stored once); `build`
   (`version`, `revision`, `official`); `run` (`report_schema`, `route` builtin or custom,
@@ -472,8 +472,8 @@ yet, #5086).
   uploader's 10 s timeout, so the driver waits about 20 s at most, after the measurement,
   never during it.
 
-[built, #5090] `engine/nvforever/src/benchmark/upload.rs` (the payload, the cap, the
-driver's step after `benchmark complete`) and `engine/nvforever/src/reports/bench_upload.rs`
+[built, #5090] `engine/nvf-diagnostics/src/benchmark/upload.rs` (the payload, the cap, the
+driver's step after `benchmark complete`) and `engine/nvf-diagnostics/src/reports/bench_upload.rs`
 (the decision, the file, the attempt, the kept results). The decision is made in the
 benchmark's driver process, which never starts the reports (its scene processes run with
 `NVF_REPORTS=0`), from `[Reports]` and the driver's own environment.
@@ -540,7 +540,7 @@ expensive scripts this second, loaded cells, memory (RAM, VRAM, asset cache size
 
 ### 4.4 Anomaly detectors
 
-[design / file refs: `engine/nvforever/src/reports/{mod,anomaly,controls,snapshot}.rs`]
+[design / file refs: `engine/nvf-diagnostics/src/reports/{mod,anomaly,controls,snapshot}.rs`]
 Checks sampled each frame or from log events, recorded in the session summary's `events`
 with place, cell, position, game hour and state. The world snapshot is refreshed separately
 (§4.3). Each kind fires at most 3 times per session; `controls_locked` also fires only once
@@ -563,7 +563,7 @@ per unchanged lock. The detectors are registered only while reports are enabled.
 | audio | the device lost or a voice file missing for a spoken line (a line with no words, only an ellipsis, has none by design, and a response no voice folder holds a file of was never recorded: intro-slide responses marked not to be recorded, the intercom's bracketed descriptions, Snuffles' written sound, INFO 0x00140E1F [observed, #6810; spec-notes/voice.md §3.2]). The event names the `line`: the speaker (reference and the base it speaks with), the INFO, its quest's and topic's Editor IDs, the response number, the voice type and the path tried (`nvf_play::voice::MissingLine`, #6810). A mod line whose voice archive the player never installed looks the same as a line never recorded, so it is not reported either; the log still says "has no recording in any voice" [design, #6810] |
 | soft lock | the player is held and nothing moves on to let them go: scripts hold the movement controls (or the player is restrained) for 30 s with no story event; a conversation with no line and no choice for 5 s; one response said for 120 s; a menu set under a conversation that never opens (`fnv_game::softlock`, #2365) |
 
-[design, #3043 / file refs: `engine/nvforever/src/frame_parts.rs`, `reports/mod.rs` `detect`]
+[design, #3043 / file refs: `engine/nvforever/src/frame_parts.rs`, `engine/nvf-diagnostics/src/frame_parts.rs`, `engine/nvf-diagnostics/src/reports/mod.rs` `detect`]
 A `hitch` event's own fields, all numbers of the one frame or fixed names from the code (no
 file, no person, nothing typed). The frame is the main thread's, from one `First` to the
 next. A part under half a millisecond and a count of nothing are left out. The same fields
@@ -772,7 +772,7 @@ login, allow-list).
 
 ## 8. Client implementation notes
 
-- New module `engine/nvforever/src/reports/` (`consent.rs` popup and INI, `session.rs`
+- New module `engine/nvf-diagnostics/src/reports/` (`consent.rs` popup and INI, `session.rs`
   collector, `upload.rs` sender, `form.rs` hand report). The collector reads what the
   engine already counts (the stress sampler's phases, the perf overlay, `crash.rs`'s
   place) rather than adding new timing.
@@ -782,7 +782,7 @@ login, allow-list).
   `reports\sent\` (last 20 kept for the player to see), drops files older than 14 days.
   HTTP with `ureq` or `reqwest` (blocking, rustls), 10 s timeout, no retries in the same
   run. Offline is normal and silent. **As built** [documented:
-  `engine/nvforever/src/reports/upload.rs`, dependencies.md]: `ureq` 3 over the system's
+  `engine/nvf-diagnostics/src/reports/upload.rs`, dependencies.md]: `ureq` 3 over the system's
   TLS and certificates, on Windows (SChannel) and on Linux (the system's OpenSSL, #3144).
   Until #3144 the Linux build had no HTTP client: Report a bug, Send reports and Delete
   my reports never got an answer there and said the network was at fault. On Linux the
