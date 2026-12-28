@@ -1514,7 +1514,11 @@ pub struct FlatPresentation<'w, 's> {
 /// The scale of the image for the frame in use: 1 on the device; in the screen menu as
 /// many of the window's pixels as the canvas is drawn over, so the picture is not
 /// magnified, at most [`MAX_SCALE`]. The image is made again at that size, and the
-/// camera told, so the menus still lay out on the canvas's units.
+/// camera told, so the menus still lay out on the canvas's units. Made again as a new asset,
+/// never resized in place: a material keeps the texture it was bound with until it changes
+/// itself, and the arm's screen showed the picture from before the resize [observed: smoke
+/// `pipboy-seated`, 2026-12-28, #10435]. Whoever shows the image sees by its handle that it
+/// is another one.
 fn image_scale(pip: Res<PipBoy>, sizing: Option<Res<touch_presentation::PipBoySize>>, screen: Option<ResMut<PipBoyScreen>>, windows: Query<&Window, With<PrimaryWindow>>, mut images: ResMut<Assets<Image>>, mut targets: Query<&mut RenderTarget>) {
     let Some(mut screen) = screen else { return };
     let want = match (pip.shown() && pip.warming.is_none() && pip.frame == Frame::Screen, windows.single()) {
@@ -1527,8 +1531,9 @@ fn image_scale(pip: Res<PipBoy>, sizing: Option<Res<touch_presentation::PipBoySi
         return;
     }
     let size = Extent3d { width: (TARGET.x as f32 * want).round() as u32, height: (TARGET.y as f32 * want).round() as u32, ..default() };
-    let Some(mut image) = images.get_mut(&screen.image) else { return };
+    let Some(mut image) = images.get(&screen.image).cloned() else { return };
     image.resize(size);
+    screen.image = images.add(image);
     screen.scale = want;
     if let Ok(mut t) = targets.get_mut(screen.camera) {
         *t = RenderTarget::Image(screen.target());
@@ -2537,6 +2542,7 @@ mod tests {
 
         let screen_scale = app.world().resource::<PipBoyScreen>().scale;
         assert_eq!(screen_scale, 1.0);
+        let small = app.world().resource::<PipBoyScreen>().image.clone();
         {
             let mut q = app.world_mut().query_filtered::<(&FlatCrop, &ImageNode), With<FlatScreen>>();
             let (crop, img) = q.single(app.world()).expect("initial FlatScreen spawned");
@@ -2564,10 +2570,16 @@ mod tests {
             app.world().resource::<Assets<Image>>().get(&screen.image).unwrap().texture_descriptor.size,
             expected_extent
         );
+        // Another asset, so that a material bound to the first is made again (#10435).
+        let screen_image = screen.image.clone();
+        assert_ne!(screen_image, small);
+        let camera = screen.camera;
+        assert!(matches!(app.world().get::<RenderTarget>(camera), Some(RenderTarget::Image(t)) if t.handle == screen_image && t.scale_factor == 1.625), "the camera draws into it");
         {
             let mut q = app.world_mut().query_filtered::<(&FlatCrop, &ImageNode), With<FlatScreen>>();
             let (crop, img) = q.single(app.world()).expect("FlatScreen rebuilt in same frame on resize");
             assert_eq!(crop.scale, 1.625);
+            assert_eq!(img.image, screen_image);
             assert_eq!(
                 img.rect,
                 Some(Rect::new(0.0, 0.0, SCREEN_CROP.x * 1.625, SCREEN_CROP.y * 1.625))

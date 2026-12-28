@@ -541,6 +541,7 @@ fn wear_materials((on, eligible, projected): (bool, impl Fn(Entity, PipBoyPart) 
         return false;
     }
     let before = [&swapped.menus, &swapped.glass].map(|c| c.as_ref().map(|c| c.source.id()));
+    let shown = swapped.menus.as_ref().and_then(|c| c.image.clone());
     if let (None, Some((e, mut own))) = (&swapped.screen, model_screen) {
         // Under a Stealth Boy the screen wears the field's see-through copy: take the real
         // material back, so neither the menus nor the screen afterwards refract.
@@ -565,6 +566,11 @@ fn wear_materials((on, eligible, projected): (bool, impl Fn(Entity, PipBoyPart) 
                 m.0 = menus;
             }
         }
+    }
+    // Told in the warm-up too: the first raise wears it there. Smoke tests read it, since a
+    // screen left on an old picture shows in no other line (#10435).
+    if swapped.screen.is_some() && shown.is_some_and(|i| i != *image) {
+        info!("pipboy: the arm's screen takes another image");
     }
     if let (None, Some((e, mut own))) = (&swapped.glare, model_glare) {
         if let Some(original) = field.take_original(e, &own, materials) {

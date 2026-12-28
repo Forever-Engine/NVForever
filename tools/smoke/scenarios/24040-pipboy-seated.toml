@@ -18,13 +18,16 @@ order = [[
   "furniture: the player got off 00103E55",
   { text = "pipboy: frame Device", label = "standing: on the arm again" },
   "pipboy: up, page DATA",
-  "pipboy: raised",
   "pipboy: the menus are on the model's screen",
+  "pipboy: raised",
   "pipboy: down",
+], [
+  "pipboy: frame Device",
+  { text = "pipboy: the arm's screen takes another image", label = "the arm shows the image made again after the couch, not the picture from before it" },
 ]]
 forbid = [
   { text = "up, but the menus are not on the arm", label = "the arm up with nowhere to show the menus" },
   "pipboy: first raise cap reached",
   "menu request ignored",
 ]
-manual = "seated_items.png, seated_stats.png and seated_data.png: the page large in the middle over the darkened room, readable; seated_closed.png: the seated view as before; standing_data.png: the DATA page on the arm's screen"
+manual = "seated_items.png, seated_stats.png and seated_data.png: the page large in the middle over the darkened room, readable; seated_closed.png: the seated view as before; standing_data.png: the DATA page on the arm's screen, not the STATS page the start's warm-up drew"

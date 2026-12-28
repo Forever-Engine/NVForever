@@ -148,7 +148,9 @@ as on the device.
   window's physical height × 884 / 960 / 750, in steps of an eighth, from 1 up to 3, and
   the screen camera's render target is given the same scale factor, so the menus still
   lay out in the canvas's units and the pointer (logical units) is unchanged. It goes back
-  to 1 on the device. The game's bitmap fonts are still magnified when the window is high,
+  to 1 on the device. Each time it is a new image asset, not the old one resized: the arm's
+  screen material kept the texture from before the resize [observed: smoke `pipboy-seated`,
+  2026-12-28, #10435]. The game's bitmap fonts are still magnified when the window is high,
   but the picture is sampled once, not twice.
 
 ### 3.4 Wider screens (not in the first build)
