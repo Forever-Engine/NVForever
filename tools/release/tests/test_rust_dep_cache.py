@@ -783,8 +783,10 @@ class UnitChecks(unittest.TestCase):
                 json.dumps(
                     {
                         "version": rdc.MANIFEST_VERSION,
+                        "cache_workspace_libs": False,
                         "crates": {
                             "patched_a": {
+                                "kind": "vendor",
                                 "rel_dir": "vendor/patched_a",
                                 "sha256": src_sha,
                                 "artifacts_sha256": art_sha,
@@ -792,6 +794,7 @@ class UnitChecks(unittest.TestCase):
                             }
                         },
                         "unbuilt": [],
+                        "uncacheable": [],
                     }
                 ),
             )
@@ -815,6 +818,7 @@ class UnitChecks(unittest.TestCase):
                 rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
             self.assertEqual(rc, 0)
             self.assertFalse(target.exists())
+            self.assertIn("timestamp normalization failed", buf.getvalue())
             self.assertIn("::warning::", buf.getvalue())
             self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
 
@@ -830,8 +834,10 @@ class UnitChecks(unittest.TestCase):
                 json.dumps(
                     {
                         "version": rdc.MANIFEST_VERSION,
+                        "cache_workspace_libs": False,
                         "crates": {
                             "patched_a": {
+                                "kind": "vendor",
                                 "rel_dir": "vendor/patched_a",
                                 "sha256": src_sha,
                                 "artifacts_sha256": art_sha,
@@ -839,6 +845,7 @@ class UnitChecks(unittest.TestCase):
                             }
                         },
                         "unbuilt": [],
+                        "uncacheable": [],
                     }
                 ),
             )
@@ -853,8 +860,64 @@ class UnitChecks(unittest.TestCase):
             ):
                 rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
             self.assertEqual(rc, 1)
+            self.assertIn("timestamp normalization failed", buf2.getvalue())
             self.assertIn("::error::", buf2.getvalue())
             self.assertIn("cache-valid=false", gh_out2.read_text(encoding="utf-8"))
+
+            # Case 3: file os.utime succeeds, but directory os.utime inside set_dir_mtime fails ->
+            # exception propagates to cmd_restore recovery, discards target, emits ::warning::, exit 0.
+            write_file(target / "release" / "deps" / "libpatched_a-1111111111111111.rlib", "rlib")
+            write_file(
+                target / "release" / ".fingerprint" / "patched_a-1111111111111111" / "invoked.timestamp",
+                "ts",
+            )
+            art_sha = rdc.hash_pkg_artifacts(target, pkg)
+            write_file(
+                target / rdc.MANIFEST_NAME,
+                json.dumps(
+                    {
+                        "version": rdc.MANIFEST_VERSION,
+                        "cache_workspace_libs": False,
+                        "crates": {
+                            "patched_a": {
+                                "kind": "vendor",
+                                "rel_dir": "vendor/patched_a",
+                                "sha256": src_sha,
+                                "artifacts_sha256": art_sha,
+                                "mtime_sec": 1_700_000_000,
+                            }
+                        },
+                        "unbuilt": [],
+                        "uncacheable": [],
+                    }
+                ),
+            )
+            real_utime = os.utime
+            touched_files: list[Path] = []
+
+            def fail_dir_utime_only(path, *args, **kwargs):
+                p = Path(path)
+                if p.is_dir():
+                    raise PermissionError(f"dir utime denied: {p}")
+                touched_files.append(p)
+                return real_utime(path, *args, **kwargs)
+
+            gh_out3 = root / "out3.txt"
+            buf3 = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out3)}),
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(os, "utime", side_effect=fail_dir_utime_only),
+                contextlib.redirect_stdout(buf3),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(touched_files, "file os.utime should have run before directory os.utime failed")
+            self.assertFalse(target.exists(), "directory os.utime failure must discard restored target")
+            self.assertIn("timestamp normalization failed", buf3.getvalue())
+            self.assertIn("dir utime denied", buf3.getvalue())
+            self.assertIn("::warning::", buf3.getvalue())
+            self.assertIn("cache-valid=false", gh_out3.read_text(encoding="utf-8"))
 
     def test_restore_exact_cache_hit_warning_only_when_exact_hit_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1085,8 +1148,10 @@ class UnitChecks(unittest.TestCase):
                     json.dumps(
                         {
                             "version": rdc.MANIFEST_VERSION,
+                            "cache_workspace_libs": False,
                             "crates": {
                                 "patched_a": {
+                                    "kind": "vendor",
                                     "rel_dir": "vendor/patched_a",
                                     "sha256": src_sha,
                                     "artifacts_sha256": art_sha,
@@ -1098,6 +1163,7 @@ class UnitChecks(unittest.TestCase):
                                 }
                             },
                             "unbuilt": [],
+                            "uncacheable": [],
                         }
                     ),
                 )
@@ -1822,6 +1888,1046 @@ class EndToEndCargoCache(unittest.TestCase):
             out3, err3 = run_cargo_test(engine_dir, locked=True)
             self.assertIn("SUMMARY=7:11:RS_V1:ALPHA_V1:EXTRA_PRESENT:80", out3)
             self.assertIn("no_rerun_cfg", compiled_crates(err3))
+
+
+class WorkspaceLibCacheV3(unittest.TestCase):
+    def test_parse_cargo_dep_info_rejects_corrupt_or_checksum_entries(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "dep-lib-foo"
+            # Valid empty dep-info
+            p.write_bytes(struct.pack("<IBBI", 1, 0xFF, 1, 0) + struct.pack("<I", 0))
+            self.assertEqual(rdc.parse_cargo_dep_info(p), [])
+
+            # Valid env entry with UTF-8 key and value
+            p.write_bytes(
+                struct.pack("<IBBI", 1, 0xFF, 1, 0)
+                + struct.pack("<II", 1, 3)
+                + b"FOO"
+                + struct.pack("<BI", 1, 3)
+                + b"bar"
+            )
+            self.assertEqual(rdc.parse_cargo_dep_info(p), [])
+
+            # Bad version
+            p.write_bytes(struct.pack("<IBBI", 2, 0xFF, 1, 0) + struct.pack("<I", 0))
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.parse_cargo_dep_info(p)
+
+            # Unknown path type (3)
+            raw = b"src/lib.rs"
+            p.write_bytes(
+                struct.pack("<IBBI", 1, 0xFF, 1, 1)
+                + struct.pack("<BI", 3, len(raw))
+                + raw
+                + b"\x00"
+                + struct.pack("<I", 0)
+            )
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.parse_cargo_dep_info(p)
+
+            # Non-zero checksum flag must fail closed
+            p.write_bytes(
+                struct.pack("<IBBI", 1, 0xFF, 1, 1)
+                + struct.pack("<BI", 0, len(raw))
+                + raw
+                + b"\x01"
+                + struct.pack("<I", 0)
+            )
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.parse_cargo_dep_info(p)
+
+            # Invalid UTF-8 in env key must fail closed (L1)
+            p.write_bytes(
+                struct.pack("<IBBI", 1, 0xFF, 1, 0)
+                + struct.pack("<II", 1, 2)
+                + b"\xff\xfe"
+                + b"\x00"
+            )
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.parse_cargo_dep_info(p)
+
+            # Invalid UTF-8 in env value must fail closed (L1)
+            p.write_bytes(
+                struct.pack("<IBBI", 1, 0xFF, 1, 0)
+                + struct.pack("<II", 1, 3)
+                + b"KEY"
+                + struct.pack("<BI", 1, 2)
+                + b"\xff\xfe"
+            )
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.parse_cargo_dep_info(p)
+
+            # Truncated env value must fail closed (L1)
+            p.write_bytes(
+                struct.pack("<IBBI", 1, 0xFF, 1, 0)
+                + struct.pack("<II", 1, 3)
+                + b"KEY"
+                + struct.pack("<BI", 1, 5)
+                + b"ab"
+            )
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.parse_cargo_dep_info(p)
+
+            # Trailing bytes must fail closed
+            p.write_bytes(struct.pack("<IBBI", 1, 0xFF, 1, 0) + struct.pack("<I", 0) + b"\x00")
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.parse_cargo_dep_info(p)
+
+    def test_watched_directory_hash_includes_empty_dirs_and_target_subdir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wdir = Path(tmp) / "watched"
+            wdir.mkdir()
+            h_empty = rdc.hash_watched_directory_tree(wdir)
+
+            # Adding an empty directory must change the watched-dir digest (M4).
+            (wdir / "empty_sub").mkdir()
+            h_with_sub = rdc.hash_watched_directory_tree(wdir)
+            self.assertNotEqual(h_empty, h_with_sub)
+
+            # Adding a file inside `target/` under a watched dir must NOT be skipped (M4).
+            write_file(wdir / "target" / "payload.wit", "package a:b;")
+            h_with_target = rdc.hash_watched_directory_tree(wdir)
+            self.assertNotEqual(h_with_sub, h_with_target)
+
+            # `.git` inside a watched dir must fail closed (M4).
+            (wdir / ".GIT").mkdir()
+            with self.assertRaises(rdc.UnsafeVendorTreeError):
+                rdc.hash_watched_directory_tree(wdir)
+
+    def test_windows_path_validation_rejects_git_aliases_drives_and_link_dotdot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            write_file(repo / "real.rs", "pub fn x() {}\n")
+            write_file(repo / ".git", "gitdir: /fake\n")
+
+            # Repo-relative validator rejects drives, roots, ADS, and Git trailing-dot/space aliases (M5).
+            for bad_rel in (".GIT/HEAD", ".git.", ".git ", "sub/.git.", "file:ads", "C:foo", "C:/foo", "//?/C:/foo"):
+                self.assertIsNone(rdc._resolve_repo_rel_path(repo, bad_rel), f"should reject {bad_rel!r}")
+            self.assertIsNotNone(rdc._resolve_repo_rel_path(repo, "real.rs"))
+
+            # Witness resolver also rejects .GIT, .git., .git , and NTFS ADS (M5).
+            for bad_w in (".GIT", ".git.", ".git ", "src/.git.", "src/file:stream"):
+                self.assertIsNone(rdc._resolve_witness_file(repo, bad_w, vendor_dir=repo), f"witness should reject {bad_w!r}")
+
+            # On Windows, confirm `.git.` actually aliases `.git` via samefile and is still rejected!
+            if os.name == "nt":
+                alias = Path(str(repo / ".git."))
+                if alias.exists():
+                    self.assertTrue(os.path.samefile(repo / ".git", alias))
+                self.assertIsNone(rdc._resolve_repo_rel_path(repo, ".git."))
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    rdc._resolve_dep_path_no_link_traversal(repo / "a" / "b", "../../.git.")
+
+            # Raw traversal validator rejects .GIT, .git., .git , ADS, C:foo, device paths, and link/.. before normpath (M5).
+            for bad in (".GIT/HEAD", ".git.", ".git ", "sub/.Git/config", "foo:bar", "C:foo", "\\\\?\\C:\\foo"):
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    rdc._resolve_dep_path_no_link_traversal(repo, bad)
+
+            # Symlink/junction followed by `..` must be caught before normalization erases it.
+            target_dir = Path(tmp) / "outside"
+            target_dir.mkdir()
+            link_dir = repo / "link_sub"
+            link_created = False
+            try:
+                os.symlink(target_dir, link_dir, target_is_directory=True)
+                link_created = True
+            except OSError:
+                if os.name == "nt":
+                    res = subprocess.run(
+                        ["cmd", "/c", "mklink", "/J", str(link_dir), str(target_dir)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    link_created = res.returncode == 0
+            if link_created:
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    rdc._resolve_dep_path_no_link_traversal(repo, "link_sub/../real.rs")
+
+    def test_legacy_lib_only_pruning_binds_to_fingerprint_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            rel = target / "release"
+            fp = rel / ".fingerprint"
+            deps = rel / "deps"
+            for d in (
+                fp / "my_ws-1111111111111111",
+                fp / "my_ws-2222222222222222",
+                fp / "my_ws-3333333333333333",
+                fp / "liberty-4444444444444444",
+                fp / "my_macro-5555555555555555",
+                deps,
+            ):
+                d.mkdir(parents=True, exist_ok=True)
+
+            # Retained lib unit (custom lib name `custom_ws`) + build-script unit + proc-macro
+            write_file(fp / "my_ws-1111111111111111" / "lib-custom_ws", "fp")
+            write_file(fp / "my_ws-2222222222222222" / "build-script-build_script_build", "fp")
+            write_file(fp / "my_ws-3333333333333333" / "test-lib-custom_ws", "fp")
+            write_file(fp / "liberty-4444444444444444" / "bin-liberty", "fp")
+            write_file(fp / "my_macro-5555555555555555" / "lib-my_macro", "fp")
+
+            # Retained lib/build-script/proc-macro deps files
+            write_file(deps / "libcustom_ws-1111111111111111.rlib", "rlib")
+            write_file(deps / "libcustom_ws-1111111111111111.rmeta", "rmeta")
+            write_file(deps / "build_script_build-2222222222222222.exe", "bs")
+            write_file(deps / "my_macro-5555555555555555.dll", "dll")
+
+            # Must be pruned: test metadata, liberty bin exe & extensionless bin, fake .exe for lib hash
+            write_file(deps / "custom_ws-3333333333333333.rmeta", "test-rmeta")
+            write_file(deps / "custom_ws-3333333333333333.d", "test-d")
+            write_file(deps / "liberty-4444444444444444.exe", "bin-exe")
+            write_file(deps / "liberty-4444444444444444", "bin-raw")
+            write_file(deps / "libcustom_ws-1111111111111111.exe", "bad-exe")
+
+            lib_pkgs = [
+                {"name": "my_ws", "targets": [{"name": "custom_ws", "kind": ["lib"]}]},
+                {"name": "liberty", "targets": [{"name": "liberty", "kind": ["bin"]}]},
+                {"name": "my_macro", "targets": [{"name": "my_macro", "kind": ["proc-macro"]}]},
+            ]
+            rdc.clean_target_dir(target, [], lib_only_pkgs=lib_pkgs)
+
+            self.assertTrue((deps / "libcustom_ws-1111111111111111.rlib").is_file())
+            self.assertTrue((deps / "libcustom_ws-1111111111111111.rmeta").is_file())
+            self.assertTrue((deps / "build_script_build-2222222222222222.exe").is_file())
+            self.assertTrue((deps / "my_macro-5555555555555555.dll").is_file())
+            self.assertFalse((deps / "custom_ws-3333333333333333.rmeta").exists())
+            self.assertFalse((deps / "custom_ws-3333333333333333.d").exists())
+            self.assertFalse((deps / "liberty-4444444444444444.exe").exists())
+            self.assertFalse((deps / "liberty-4444444444444444").exists())
+            self.assertFalse((deps / "libcustom_ws-1111111111111111.exe").exists())
+
+            # M6 collision regression: when an external package shares the `liberty` stem with
+            # a workspace binary in BOTH legacy and Cargo 1.101 layouts, ambiguous artifacts are removed!
+            fp_col = fp / "liberty-4444444444444444"
+            fp_col.mkdir(parents=True, exist_ok=True)
+            write_file(fp_col / "bin-liberty", "fp")
+            write_file(deps / "liberty-4444444444444444.exe", "bin-exe")
+            b101 = rel / "build" / "liberty" / "4444444444444444" / "fingerprint"
+            b101.mkdir(parents=True, exist_ok=True)
+            write_file(b101 / "bin-liberty", "fp")
+            ext_liberty = [{"name": "liberty", "targets": [{"name": "liberty", "kind": ["lib"]}]}]
+            ws_liberty = [{"name": "liberty", "targets": [{"name": "liberty", "kind": ["bin"]}]}]
+            rdc.clean_target_dir(target, ext_liberty, lib_only_pkgs=ws_liberty)
+            self.assertFalse(fp_col.exists())
+            self.assertFalse((deps / "liberty-4444444444444444.exe").exists())
+            self.assertFalse((rel / "build" / "liberty").exists())
+
+    def test_clean_cargo_home_rejects_linked_registry_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sentinel_dir = tmp_path / "external_sentinel"
+            write_file(sentinel_dir / "keep-1.0.0" / "sentinel.txt", "DO_NOT_DELETE")
+            chome = tmp_path / "cargo_home"
+            reg_src = chome / "registry" / "src"
+            reg_src.mkdir(parents=True)
+            linked_idx = reg_src / "index.crates.io-linked"
+
+            link_created = False
+            try:
+                os.symlink(sentinel_dir, linked_idx, target_is_directory=True)
+                link_created = True
+            except OSError:
+                if os.name == "nt":
+                    res = subprocess.run(
+                        ["cmd", "/c", "mklink", "/J", str(linked_idx), str(sentinel_dir)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    link_created = res.returncode == 0
+            if not link_created:
+                self.skipTest("platform did not permit creating symlink or junction")
+
+            with mock.patch.dict(os.environ, {"CARGO_HOME": str(chome)}):
+                with self.assertRaises(rdc.UnsafeTargetPathError):
+                    rdc.clean_cargo_home([{"name": "other", "version": "1.0.0"}])
+            self.assertTrue((sentinel_dir / "keep-1.0.0" / "sentinel.txt").is_file())
+
+    def test_target_and_cargo_home_ownership_and_malformed_metadata_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            ws = repo / "engine"
+            pkg_dir = ws / "demo"
+            target = ws / "target"
+            chome = tmp_path / "cargo_home"
+            write_file(pkg_dir / "Cargo.toml", '[package]\nname="demo"\nversion="0.1.0"\n')
+            write_file(target / "inputs" / "data.bin", "raw")
+            write_file(chome / "custom.txt", "host-secret")
+            write_file(target / "release" / "build" / "unretained" / "0123456789abcdef" / "out" / "g.rs", "x")
+            write_file(target / "release" / "build" / "demo" / "0123456789abcdef" / "out" / "g.rs", "x")
+
+            pkg = {"id": "demo", "name": "demo", "manifest_path": str(pkg_dir / "Cargo.toml"), "targets": []}
+            fp = target / "release" / "build" / "demo" / "1111111111111111" / "fingerprint"
+            fp.mkdir(parents=True)
+            write_file(fp / "run-build-script-build-script-build", "ok")
+
+            def run_with_json(content: str):
+                write_file(fp / "run-build-script-build-script-build.json", content)
+                with mock.patch.dict(os.environ, {"CARGO_HOME": str(chome)}):
+                    return rdc.collect_pkg_external_deps(target, pkg, ws, repo)
+
+            # H4: Arbitrary target/ path must fail closed.
+            with self.assertRaises(rdc.UncacheableCrateError):
+                run_with_json(
+                    json.dumps({"local": [{"RerunIfChanged": {"paths": [str(target / "inputs" / "data.bin")]}}]})
+                )
+
+            # H4: Arbitrary CARGO_HOME file outside registry/src or git/checkouts must fail closed.
+            with self.assertRaises(rdc.UncacheableCrateError):
+                run_with_json(
+                    json.dumps({"local": [{"RerunIfChanged": {"paths": [str(chome / "custom.txt")]}}]})
+                )
+
+            # H4: Cross-package target OUT_DIR (owned by another package, even if retained) must fail closed.
+            with self.assertRaises(rdc.UncacheableCrateError):
+                run_with_json(
+                    json.dumps(
+                        {
+                            "local": [
+                                {
+                                    "RerunIfChanged": {
+                                        "paths": [
+                                            str(
+                                                target
+                                                / "release"
+                                                / "build"
+                                                / "unretained"
+                                                / "0123456789abcdef"
+                                                / "out"
+                                                / "g.rs"
+                                            )
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    )
+                )
+
+            # H4 positive control: Same-package target OUT_DIR passes.
+            ex_f, ex_d, ab = run_with_json(
+                json.dumps(
+                    {
+                        "local": [
+                            {
+                                "RerunIfChanged": {
+                                    "paths": [
+                                        str(
+                                            target
+                                            / "release"
+                                            / "build"
+                                            / "demo"
+                                            / "0123456789abcdef"
+                                            / "out"
+                                            / "g.rs"
+                                        )
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                )
+            )
+            self.assertEqual((ex_f, ex_d, ab), ({}, {}, []))
+
+            # H4 residual regression: custom `[lib] name = "maker"` on distinct package `reader`
+            # must NOT impersonate `maker`'s generated OUT_DIR owner (`build/maker/<hash>/out/gen.rs`)!
+            maker_dir = ws / "maker"
+            reader_dir = ws / "reader"
+            write_file(maker_dir / "Cargo.toml", '[package]\nname="maker"\nversion="0.1.0"\n[lib]\nname="maker_lib"\n')
+            write_file(reader_dir / "Cargo.toml", '[package]\nname="reader"\nversion="0.1.0"\n[lib]\nname="maker"\n')
+            maker_out = target / "release" / "build" / "maker" / "0123456789abcdef" / "out" / "gen.rs"
+            write_file(maker_out, "pub const X: u32 = 1;\n")
+            reader_fp = target / "release" / "build" / "reader" / "2222222222222222" / "fingerprint"
+            reader_fp.mkdir(parents=True, exist_ok=True)
+            write_file(reader_fp / "run-build-script-build-script-build", "ok")
+            write_file(
+                reader_fp / "run-build-script-build-script-build.json",
+                json.dumps({"local": [{"RerunIfChanged": {"paths": [str(maker_out)]}}]}),
+            )
+            reader_pkg = {
+                "id": "reader",
+                "name": "reader",
+                "manifest_path": str(reader_dir / "Cargo.toml"),
+                "targets": [{"name": "maker", "kind": ["lib"]}],
+            }
+            with mock.patch.dict(os.environ, {"CARGO_HOME": str(chome)}):
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    rdc.collect_pkg_external_deps(target, reader_pkg, ws, repo)
+
+            # And workspace-to-workspace stem collision (`maker` vs `reader([lib] name = "maker")`)
+            # must conservatively exclude both packages in `cmd_prune`!
+            maker_pkg = {
+                "id": "maker",
+                "name": "maker",
+                "manifest_path": str(maker_dir / "Cargo.toml"),
+                "targets": [{"name": "maker_lib", "kind": ["lib"]}],
+            }
+            col_info = {
+                "external": [],
+                "vendor": [],
+                "project": [maker_pkg, reader_pkg],
+                "pkg_by_id": {"maker": maker_pkg, "reader": reader_pkg},
+                "rev_deps": {},
+            }
+            with mock.patch.object(rdc, "classify_workspace", return_value=col_info):
+                rc_col = rdc.main(
+                    ["prune", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"]
+                )
+            self.assertEqual(rc_col, 0)
+            self.assertFalse((target / "release" / "build" / "maker").exists())
+            self.assertFalse((target / "release" / "build" / "reader").exists())
+            col_manifest = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
+            self.assertIn("maker", col_manifest.get("uncacheable", []))
+            self.assertIn("reader", col_manifest.get("uncacheable", []))
+            self.assertEqual(col_manifest["crates"], {})
+
+            # Recreate `demo` fingerprint for M1 checks below.
+            fp.mkdir(parents=True, exist_ok=True)
+            write_file(fp / "run-build-script-build-script-build", "ok")
+
+            # M1: Malformed JSON array, null `local`, missing marker/json must raise UncacheableCrateError.
+            for bad_json in ("[]", '{"local": null}', '{"local": [{"UnknownKey": 1}]}', "{}"):
+                with self.assertRaises(rdc.UncacheableCrateError):
+                    run_with_json(bad_json)
+
+            (fp / "run-build-script-build-script-build.json").unlink()
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.collect_pkg_external_deps(target, pkg, ws, repo)
+
+            # M1: Orphan compile `dep-lib-demo` without `lib-demo` marker + `.json` must fail closed.
+            import struct
+
+            shutil.rmtree(fp)
+            fp.mkdir(parents=True)
+            (fp / "dep-lib-demo").write_bytes(struct.pack("<IBBI", 1, 0xFF, 1, 0) + struct.pack("<I", 0))
+            self.assertFalse(rdc.is_cacheable_lib_fingerprint_dir(fp))
+            with self.assertRaises(rdc.UncacheableCrateError):
+                rdc.collect_pkg_external_deps(target, pkg, ws, repo)
+
+    def test_mode_mismatch_incomplete_inventory_and_nested_mtimes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            ws = repo / "engine"
+            target = ws / "target"
+            parent_dir = ws / "parent_pkg"
+            child_dir = parent_dir / "child_pkg"
+            write_file(parent_dir / "Cargo.toml", '[package]\nname="parent_pkg"\nversion="0.1.0"\n')
+            write_file(child_dir / "Cargo.toml", '[package]\nname="child_pkg"\nversion="0.1.0"\n')
+            write_file(child_dir / "src" / "witness.rs", "pub fn w() {}\n")
+
+            # H2: v3 caller with `cache_workspace_libs: false` manifest must invalidate project crates & return cache-valid=false!
+            fp_dir = target / "release" / "build" / "parent_pkg" / "1111111111111111" / "fingerprint"
+            fp_dir.mkdir(parents=True)
+            write_file(fp_dir / "lib-parent_pkg", "x")
+            write_file(
+                target / rdc.MANIFEST_NAME,
+                json.dumps({"version": rdc.MANIFEST_VERSION, "cache_workspace_libs": False, "crates": {}, "unbuilt": []}),
+            )
+            fake_info = {
+                "external": [],
+                "vendor": [],
+                "project": [
+                    {
+                        "id": "parent_pkg",
+                        "name": "parent_pkg",
+                        "manifest_path": str(parent_dir / "Cargo.toml"),
+                        "targets": [],
+                    }
+                ],
+                "pkg_by_id": {
+                    "parent_pkg": {
+                        "id": "parent_pkg",
+                        "name": "parent_pkg",
+                        "manifest_path": str(parent_dir / "Cargo.toml"),
+                        "targets": [],
+                    }
+                },
+                "rev_deps": {},
+            }
+            gh_out = tmp_path / "gh_out_h2.txt"
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+            ):
+                rc = rdc.main(
+                    ["restore", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
+            self.assertFalse((target / "release" / "build" / "parent_pkg").exists())
+
+            # M3: Parent dir (30s) + nested child dir (75s) + witness (80s) -> child & witness stay <= 30s!
+            fp_p = target / "release" / "build" / "parent_pkg" / "1111111111111111" / "fingerprint"
+            fp_c = target / "release" / "build" / "child_pkg" / "2222222222222222" / "fingerprint"
+            fp_p.mkdir(parents=True, exist_ok=True)
+            fp_c.mkdir(parents=True, exist_ok=True)
+            write_file(fp_p / "lib-parent_pkg", "p")
+            write_file(fp_c / "lib-child_pkg", "c")
+            os.utime(fp_p / "lib-parent_pkg", (100, 100))
+            os.utime(fp_c / "lib-child_pkg", (100, 100))
+            os.utime(child_dir / "src" / "witness.rs", (200, 200))
+
+            p_pkg = {"id": "p", "name": "parent_pkg", "manifest_path": str(parent_dir / "Cargo.toml"), "targets": []}
+            c_pkg = {"id": "c", "name": "child_pkg", "manifest_path": str(child_dir / "Cargo.toml"), "targets": []}
+            p_art = rdc.hash_pkg_artifacts(target, p_pkg)
+            c_art = rdc.hash_pkg_artifacts(target, c_pkg)
+            manifest_m3 = {
+                "version": rdc.MANIFEST_VERSION,
+                "cache_workspace_libs": True,
+                "crates": {
+                    "parent_pkg": {
+                        "kind": "workspace",
+                        "rel_dir": "engine/parent_pkg",
+                        "sha256": rdc.hash_directory_tree(parent_dir),
+                        "artifacts_sha256": p_art,
+                        "mtime_sec": 30,
+                        "extra_files": {},
+                        "extra_dirs": {},
+                        "absent_paths": [],
+                    },
+                    "child_pkg": {
+                        "kind": "workspace",
+                        "rel_dir": "engine/parent_pkg/child_pkg",
+                        "sha256": rdc.hash_directory_tree(child_dir),
+                        "artifacts_sha256": c_art,
+                        "mtime_sec": 75,
+                        "extra_files": {},
+                        "extra_dirs": {},
+                        "absent_paths": [],
+                        "precalc_witness": {"rel": "src/witness.rs", "mtime_ns": 80 * 1_000_000_000},
+                    },
+                },
+                "unbuilt": [],
+            }
+            write_file(target / rdc.MANIFEST_NAME, json.dumps(manifest_m3))
+            info_m3 = {
+                "external": [],
+                "vendor": [],
+                "project": [p_pkg, c_pkg],
+                "pkg_by_id": {"p": p_pkg, "c": c_pkg},
+                "rev_deps": {},
+            }
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=info_m3),
+                mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+            ):
+                rc = rdc.main(
+                    ["restore", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"]
+                )
+            self.assertEqual(rc, 0)
+            self.assertLessEqual(int((child_dir / "src" / "witness.rs").stat().st_mtime), 30)
+
+    def test_unsafe_workspace_source_prunes_reverse_dependency_closure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            ws = repo / "engine"
+            target = ws / "target"
+            base_dir = ws / "base_ws"
+            top_dir = ws / "top_ws"
+            write_file(base_dir / "Cargo.toml", '[package]\nname="base_ws"\nversion="0.1.0"\n')
+            write_file(top_dir / "Cargo.toml", '[package]\nname="top_ws"\nversion="0.1.0"\n')
+            fp_t = target / "release" / "build" / "top_ws" / "1111111111111111" / "fingerprint"
+            fp_t.mkdir(parents=True)
+            write_file(fp_t / "lib-top_ws", "t")
+
+            base_pkg = {"id": "b", "name": "base_ws", "manifest_path": str(base_dir / "Cargo.toml"), "targets": []}
+            top_pkg = {"id": "t", "name": "top_ws", "manifest_path": str(top_dir / "Cargo.toml"), "targets": []}
+            fake_info = {
+                "external": [],
+                "vendor": [],
+                "project": [base_pkg, top_pkg],
+                "pkg_by_id": {"b": base_pkg, "t": top_pkg},
+                "rev_deps": {"b": {"t"}},
+            }
+            real_hash = rdc.hash_directory_tree
+
+            def fake_hash(d: Path) -> str:
+                if d.resolve() == base_dir.resolve():
+                    raise rdc.UnsafeVendorTreeError("mock unsafe source")
+                return real_hash(d)
+
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "hash_directory_tree", side_effect=fake_hash),
+            ):
+                rc = rdc.main(
+                    ["prune", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"]
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse((target / "release" / "build" / "top_ws").exists())
+            manifest = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
+            self.assertIn("base_ws", manifest.get("uncacheable", []))
+            self.assertIn("top_ws", manifest.get("uncacheable", []))
+            self.assertNotIn("top_ws", manifest["crates"])
+
+    def test_partial_vendor_artifact_prunes_dependent_workspace_closure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            ws = repo / "engine"
+            target = ws / "target"
+            v_dir = ws / "vendor" / "v_part"
+            mid_dir = ws / "mid_ws"
+            leaf_dir = ws / "leaf_ws"
+            write_file(v_dir / "Cargo.toml", '[package]\nname="v_part"\nversion="0.1.0"\n')
+            write_file(mid_dir / "Cargo.toml", '[package]\nname="mid_ws"\nversion="0.1.0"\n')
+            write_file(leaf_dir / "Cargo.toml", '[package]\nname="leaf_ws"\nversion="0.1.0"\n')
+
+            # Partial vendor artifact: `out/` exists WITHOUT a `fingerprint/` directory!
+            v_out = target / "release" / "build" / "v_part" / "1111111111111111" / "out"
+            v_out.mkdir(parents=True)
+            write_file(v_out / "libv_part.rlib", "rlib")
+            for wname in ("mid_ws", "leaf_ws"):
+                wfp = target / "release" / "build" / wname / "2222222222222222" / "fingerprint"
+                wfp.mkdir(parents=True)
+                write_file(wfp / f"lib-{wname}", "fp")
+
+            v_pkg = {
+                "id": "v",
+                "name": "v_part",
+                "manifest_path": str(v_dir / "Cargo.toml"),
+                "targets": [],
+                "_vendor_dir": v_dir,
+                "_vendor_rel": "engine/vendor/v_part",
+            }
+            mid_pkg = {"id": "m", "name": "mid_ws", "manifest_path": str(mid_dir / "Cargo.toml"), "targets": []}
+            leaf_pkg = {"id": "l", "name": "leaf_ws", "manifest_path": str(leaf_dir / "Cargo.toml"), "targets": []}
+            fake_info = {
+                "external": [],
+                "vendor": [v_pkg],
+                "project": [mid_pkg, leaf_pkg],
+                "pkg_by_id": {"v": v_pkg, "m": mid_pkg, "l": leaf_pkg},
+                "rev_deps": {"v": {"m"}, "m": {"l"}},
+            }
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+            ):
+                rc = rdc.main(
+                    ["prune", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"]
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse((target / "release" / "build" / "v_part").exists())
+            self.assertFalse((target / "release" / "build" / "mid_ws").exists())
+            self.assertFalse((target / "release" / "build" / "leaf_ws").exists())
+            manifest = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
+            self.assertNotIn("v_part", manifest["crates"])
+            self.assertNotIn("v_part", manifest["unbuilt"])
+            self.assertIn("mid_ws", manifest.get("uncacheable", []))
+            self.assertIn("leaf_ws", manifest.get("uncacheable", []))
+            self.assertNotIn("mid_ws", manifest["crates"])
+            self.assertNotIn("leaf_ws", manifest["crates"])
+
+    @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
+    def test_v3_keys_4_level_format_and_restore_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gh_out_ws = Path(tmp) / "gh_out_ws.txt"
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out_ws)}):
+                rc = rdc.main(
+                    [
+                        "keys",
+                        "--repo-root",
+                        str(ROOT),
+                        "--workspaces",
+                        "engine -> target",
+                        "--job",
+                        "engine",
+                        "--cache-workspace-libs",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            out_ws = gh_out_ws.read_text(encoding="utf-8")
+            self.assertIn("key=v3-dep-engine-", out_ws)
+            self.assertIn("workspace-hash=", out_ws)
+            m = re.search(r"restore-keys<<__NVF_EOF__\n(.*?)\n__NVF_EOF__", out_ws, re.S)
+            self.assertIsNotNone(m)
+            lines = m.group(1).splitlines()
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(lines[0].startswith(lines[1]))
+            self.assertTrue(lines[1].startswith(lines[2]))
+
+            # Vendor-only mode must use a distinct fresh namespace (`v3v-dep-...`, M7).
+            gh_out_v = Path(tmp) / "gh_out_v.txt"
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out_v)}):
+                rc_v = rdc.main(
+                    [
+                        "keys",
+                        "--repo-root",
+                        str(ROOT),
+                        "--workspaces",
+                        "engine -> target",
+                        "--job",
+                        "engine",
+                    ]
+                )
+            self.assertEqual(rc_v, 0)
+            out_v = gh_out_v.read_text(encoding="utf-8")
+            self.assertIn("key=v3v-dep-engine-", out_v)
+            self.assertNotIn("workspace-hash=", out_v)
+
+    @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
+    def test_v3_workspace_lib_lifecycle_and_soundness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = make_fixture_repo(tmp_path / "repo")
+
+            # Add an external schema file AND an external watched WIT directory (`schemas/wit_dir`).
+            write_file(repo / "schemas" / "data.txt", "SCHEMA_V1")
+            write_file(repo / "schemas" / "wit_dir" / "a.wit", "package a:b;")
+
+            # Add `engine/mid_lib` (workspace library) with:
+            # - `include_str!("../../../schemas/data.txt")` (external file dep!)
+            # - `build.rs` watching `specs` (in-crate dir), `../../schemas/wit_dir` (external dir, H1!),
+            #   and `cargo:rerun-if-env-changed=NVF_V3_FLAG`.
+            write_file(repo / "engine" / "mid_lib" / "specs" / "item.txt", "SPEC_V1")
+            write_file(
+                repo / "engine" / "mid_lib" / "Cargo.toml",
+                '[package]\nname = "mid_lib"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                '[dependencies]\nshared_proj = { path = "../../crates/shared_proj" }\n',
+            )
+            write_file(
+                repo / "engine" / "mid_lib" / "build.rs",
+                'use std::{env, fs, path::Path};\n'
+                'fn main() {\n'
+                '    println!("cargo:rerun-if-changed=specs");\n'
+                '    println!("cargo:rerun-if-changed=specs/item.txt");\n'
+                '    println!("cargo:rerun-if-changed=../../schemas/wit_dir");\n'
+                '    println!("cargo:rerun-if-env-changed=NVF_V3_FLAG");\n'
+                '    let spec = fs::read_to_string("specs/item.txt").unwrap();\n'
+                '    let flag = env::var("NVF_V3_FLAG").unwrap_or_else(|_| "DEFAULT".into());\n'
+                '    let mut wits: Vec<String> = fs::read_dir("../../schemas/wit_dir").unwrap()\n'
+                '        .filter_map(|e| e.ok().map(|x| x.file_name().to_string_lossy().into_owned())).collect();\n'
+                '    wits.sort();\n'
+                '    let wit_list = wits.join(",");\n'
+                '    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("mid_gen.rs");\n'
+                '    fs::write(out, format!("pub const SPEC: &str = {spec:?};\\npub const FLAG: &str = {flag:?};\\npub const WITS: &str = {wit_list:?};\\n")).unwrap();\n'
+                '}\n',
+            )
+            write_file(
+                repo / "engine" / "mid_lib" / "src" / "lib.rs",
+                'include!(concat!(env!("OUT_DIR"), "/mid_gen.rs"));\n'
+                'pub const SCHEMA: &str = include_str!("../../../schemas/data.txt");\n'
+                'pub fn mid_val() -> String { format!("{}:{}:{}:{}:{}", shared_proj::shared_val(), SCHEMA, SPEC, FLAG, WITS) }\n',
+            )
+
+            # Add a `.git/HEAD` reader crate (`git_leaf`) AND a dependent (`git_consumer`, L3)
+            # to prove transitive reverse-dependency exclusion while `app` remains clean.
+            write_file(repo / ".git" / "HEAD", "ref: refs/heads/main\n")
+            write_file(
+                repo / "engine" / "git_leaf" / "Cargo.toml",
+                '[package]\nname = "git_leaf"\nversion = "0.1.0"\nedition = "2021"\n',
+            )
+            write_file(
+                repo / "engine" / "git_leaf" / "build.rs",
+                'fn main() {\n'
+                '    println!("cargo:rerun-if-changed=../../.git/HEAD");\n'
+                '}\n',
+            )
+            write_file(
+                repo / "engine" / "git_leaf" / "src" / "lib.rs",
+                'pub fn git_tag() -> &\'static str { "G" }\n',
+            )
+            write_file(
+                repo / "engine" / "git_consumer" / "Cargo.toml",
+                '[package]\nname = "git_consumer"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                '[dependencies]\ngit_leaf = { path = "../git_leaf" }\n',
+            )
+            write_file(
+                repo / "engine" / "git_consumer" / "src" / "lib.rs",
+                'pub fn tag() -> &\'static str { git_leaf::git_tag() }\n',
+            )
+
+            # Update engine/Cargo.toml (`app` depends on `mid_lib`; `git_consumer` depends on `git_leaf`).
+            write_file(
+                repo / "engine" / "Cargo.toml",
+                '[workspace]\nresolver = "2"\nmembers = ["mid_lib", "git_leaf", "git_consumer", "app"]\n'
+                'exclude = ["vendor/patched_a", "vendor/patched_b", "vendor/multi/sub_one", "vendor/multi/sub_two"]\n\n'
+                '[workspace.dependencies]\n'
+                'shared_proj = { path = "../crates/shared_proj" }\n',
+            )
+            write_file(
+                repo / "engine" / "app" / "Cargo.toml",
+                '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                '[dependencies]\n'
+                'mid_lib = { path = "../mid_lib" }\n'
+                'ext_vendor = { path = "../../vendor/ext_vendor" }\n'
+                'patched_b = { path = "../vendor/patched_b" }\n'
+                'sub_one = { path = "../vendor/multi/sub_one" }\n'
+                'sub_two = { path = "../vendor/multi/sub_two" }\n',
+            )
+            write_file(
+                repo / "engine" / "app" / "src" / "lib.rs",
+                'pub fn summary() -> String {\n'
+                '    format!("APP_V1|{}|{}|{}", mid_lib::mid_val(), ext_vendor::ext_val(), custom_b_lib::combined())\n'
+                '}\n'
+                '#[cfg(test)]\nmod tests {\n'
+                '    #[test]\n'
+                '    fn prints_summary() {\n'
+                '        println!("SUMMARY={}", super::summary());\n'
+                '    }\n'
+                '}\n',
+            )
+            write_file(
+                repo / "engine" / "app" / "src" / "main.rs",
+                'fn main() { println!("{}", app::summary()); }\n',
+            )
+
+            engine_dir = repo / "engine"
+            target_dir = engine_dir / "target"
+            archive = tmp_path / "v3_cache.tar"
+
+            # 1. Cold build (tests + bin + git_leaf + git_consumer) + v3 prune
+            env = dict(os.environ)
+            env["CARGO_INCREMENTAL"] = "0"
+            env["CARGO_TERM_COLOR"] = "never"
+            env.pop("CARGO_TARGET_DIR", None)
+            env.pop("NVF_V3_FLAG", None)
+            res = subprocess.run(
+                ["cargo", "test", "--workspace", "--all-targets", "--color=never", "--", "--nocapture"],
+                cwd=engine_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("SUMMARY=APP_V1|7:SCHEMA_V1:SPEC_V1:DEFAULT:a.wit|11|RS_V1:ALPHA_V1:EXTRA_PRESENT", res.stdout)
+
+            rc = rdc.main(
+                [
+                    "prune",
+                    "--repo-root",
+                    str(repo),
+                    "--workspaces",
+                    "engine -> target",
+                    "--cache-workspace-libs",
+                ]
+            )
+            self.assertEqual(rc, 0)
+
+            manifest = json.loads((target_dir / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
+            self.assertEqual(manifest["version"], 3)
+            self.assertTrue(manifest["cache_workspace_libs"])
+            self.assertEqual(manifest["crates"]["shared_proj"]["kind"], "workspace")
+            self.assertEqual(manifest["crates"]["mid_lib"]["kind"], "workspace")
+            self.assertIn("schemas/data.txt", manifest["crates"]["mid_lib"]["extra_files"])
+            self.assertIn("schemas/wit_dir", manifest["crates"]["mid_lib"]["extra_dirs"])
+            # M4: Explicit in-package watched directory (`engine/mid_lib/specs`) is also tracked!
+            self.assertIn("engine/mid_lib/specs", manifest["crates"]["mid_lib"]["extra_dirs"])
+            self.assertIn("git_leaf", manifest.get("uncacheable", []))
+            self.assertIn("git_consumer", manifest.get("uncacheable", []))
+            self.assertNotIn("git_leaf", manifest["crates"])
+            self.assertNotIn("git_consumer", manifest["crates"])
+
+            # Verify test-* and bin-* hash dirs and git_leaf + git_consumer were pruned!
+            for prof in rdc.iter_profile_dirs(target_dir):
+                bdir = prof / "build"
+                if bdir.is_dir():
+                    self.assertFalse((bdir / "git_leaf").exists())
+                    self.assertFalse((bdir / "git_consumer").exists())
+                    for wpkg in ("app", "mid_lib", "shared_proj"):
+                        pdir = bdir / wpkg
+                        if pdir.is_dir():
+                            for hdir in pdir.iterdir():
+                                self.assertTrue(
+                                    rdc.is_cacheable_lib_hash_dir(hdir),
+                                    f"non-lib hash dir survived pruning: {hdir}",
+                                )
+
+            pack_tar(target_dir, archive)
+
+            # 2. Warm leaf edit (`engine/app/src/lib.rs`) on fresh checkout (+120s mtime):
+            #    shared_proj, mid_lib, and ALL vendor crates must compile ZERO times!
+            shutil.rmtree(target_dir)
+            write_file(
+                repo / "engine" / "app" / "src" / "lib.rs",
+                'pub fn summary() -> String {\n'
+                '    format!("APP_V2|{}|{}|{}", mid_lib::mid_val(), ext_vendor::ext_val(), custom_b_lib::combined())\n'
+                '}\n'
+                '#[cfg(test)]\nmod tests {\n'
+                '    #[test]\n'
+                '    fn prints_summary() {\n'
+                '        println!("SUMMARY={}", super::summary());\n'
+                '    }\n'
+                '}\n',
+            )
+            bump_all_source_mtimes(repo, int(time.time()) + 120)
+            unpack_tar(archive, engine_dir)
+            self.assertEqual(
+                rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-workspace-libs",
+                    ]
+                ),
+                0,
+            )
+            out2, err2 = run_cargo_test(engine_dir, locked=True, package="app")
+            self.assertIn("SUMMARY=APP_V2|7:SCHEMA_V1:SPEC_V1:DEFAULT:a.wit|11|RS_V1:ALPHA_V1:EXTRA_PRESENT", out2)
+            rebuilt2 = compiled_crates(err2)
+            self.assertEqual(rebuilt2, {"app"}, f"expected ONLY app to compile, got {rebuilt2}")
+
+            # 3. H1 regression: Adding a brand-new `.wit` file to `schemas/wit_dir` WITHOUT editing
+            #    any existing file must invalidate mid_lib + app while keeping shared_proj & vendors cached!
+            shutil.rmtree(target_dir)
+            write_file(repo / "schemas" / "wit_dir" / "b.wit", "package c:d;")
+            os.utime(repo / "schemas" / "wit_dir" / "b.wit", (1577836800, 1577836800))
+            unpack_tar(archive, engine_dir)
+            self.assertEqual(
+                rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-workspace-libs",
+                    ]
+                ),
+                0,
+            )
+            out_wit, err_wit = run_cargo_test(engine_dir, locked=True, package="app")
+            self.assertIn("SUMMARY=APP_V2|7:SCHEMA_V1:SPEC_V1:DEFAULT:a.wit,b.wit|11|RS_V1:ALPHA_V1:EXTRA_PRESENT", out_wit)
+            rebuilt_wit = compiled_crates(err_wit)
+            self.assertIn("mid_lib", rebuilt_wit)
+            self.assertIn("app", rebuilt_wit)
+            self.assertNotIn("shared_proj", rebuilt_wit)
+            self.assertNotIn("patched_a", rebuilt_wit)
+            (repo / "schemas" / "wit_dir" / "b.wit").unlink()
+
+            # 3b. M4 regression: Adding an EMPTY subdirectory inside an in-package watched dir
+            #     (`engine/mid_lib/specs/empty_child`) must invalidate `mid_lib` + `app`!
+            shutil.rmtree(target_dir)
+            empty_in_pkg = repo / "engine" / "mid_lib" / "specs" / "empty_child"
+            empty_in_pkg.mkdir()
+            unpack_tar(archive, engine_dir)
+            gh_m4 = tmp_path / "gh_m4.txt"
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_m4)}):
+                self.assertEqual(
+                    rdc.main(
+                        [
+                            "restore",
+                            "--repo-root",
+                            str(repo),
+                            "--workspaces",
+                            "engine -> target",
+                            "--cache-workspace-libs",
+                        ]
+                    ),
+                    0,
+                )
+            self.assertIn("cache-valid=false", gh_m4.read_text(encoding="utf-8"))
+            out_m4, err_m4 = run_cargo_test(engine_dir, locked=True, package="app")
+            rebuilt_m4 = compiled_crates(err_m4)
+            self.assertIn("mid_lib", rebuilt_m4)
+            self.assertIn("app", rebuilt_m4)
+            self.assertNotIn("shared_proj", rebuilt_m4)
+            empty_in_pkg.rmdir()
+
+            # 4. Warm BACKDATED edit to external `schemas/data.txt`:
+            #    must invalidate mid_lib + app ONLY, keeping shared_proj + all vendor crates cached!
+            shutil.rmtree(target_dir)
+            write_file(repo / "schemas" / "data.txt", "SCHEMA_V2")
+            os.utime(repo / "schemas" / "data.txt", (1577836800, 1577836800))
+            unpack_tar(archive, engine_dir)
+            self.assertEqual(
+                rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-workspace-libs",
+                    ]
+                ),
+                0,
+            )
+            out3, err3 = run_cargo_test(engine_dir, locked=True, package="app")
+            self.assertIn("SUMMARY=APP_V2|7:SCHEMA_V2:SPEC_V1:DEFAULT:a.wit|11|RS_V1:ALPHA_V1:EXTRA_PRESENT", out3)
+            rebuilt3 = compiled_crates(err3)
+            self.assertIn("mid_lib", rebuilt3)
+            self.assertIn("app", rebuilt3)
+            self.assertNotIn("shared_proj", rebuilt3)
+            self.assertNotIn("patched_a", rebuilt3)
+            self.assertNotIn("patched_b", rebuilt3)
+
+            # 5. Warm env-var change (`NVF_V3_FLAG=OVERRIDE`) with original files:
+            #    Cargo must natively detect the env-var change and rebuild mid_lib + app!
+            shutil.rmtree(target_dir)
+            write_file(repo / "schemas" / "data.txt", "SCHEMA_V1")
+            bump_all_source_mtimes(repo, int(time.time()) + 240)
+            unpack_tar(archive, engine_dir)
+            self.assertEqual(
+                rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-workspace-libs",
+                    ]
+                ),
+                0,
+            )
+            env4 = dict(env)
+            env4["NVF_V3_FLAG"] = "OVERRIDE"
+            res4 = subprocess.run(
+                ["cargo", "test", "-p", "app", "--lib", "--locked", "--color=never", "--", "--nocapture"],
+                cwd=engine_dir,
+                env=env4,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(res4.returncode, 0, res4.stderr)
+            self.assertIn("SUMMARY=APP_V2|7:SCHEMA_V1:SPEC_V1:OVERRIDE:a.wit|11|RS_V1:ALPHA_V1:EXTRA_PRESENT", res4.stdout)
+            rebuilt4 = compiled_crates(res4.stderr)
+            self.assertIn("mid_lib", rebuilt4)
+            self.assertNotIn("shared_proj", rebuilt4)
+            self.assertNotIn("patched_a", rebuilt4)
+
+            # 6. Warm BACKDATED edit to `crates/shared_proj/src/lib.rs`:
+            #    must invalidate shared_proj + mid_lib + app while keeping ALL vendor crates cached!
+            shutil.rmtree(target_dir)
+            write_file(
+                repo / "crates" / "shared_proj" / "src" / "lib.rs",
+                "pub fn shared_val() -> u32 { 99 + ext_vendor::ext_val() - ext_vendor::ext_val() }\n",
+            )
+            os.utime(repo / "crates" / "shared_proj" / "src" / "lib.rs", (1577836800, 1577836800))
+            unpack_tar(archive, engine_dir)
+            self.assertEqual(
+                rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-workspace-libs",
+                    ]
+                ),
+                0,
+            )
+            out5, err5 = run_cargo_test(engine_dir, locked=True, package="app")
+            self.assertIn("SUMMARY=APP_V2|99:SCHEMA_V1:SPEC_V1:DEFAULT:a.wit|11|RS_V1:ALPHA_V1:EXTRA_PRESENT", out5)
+            rebuilt5 = compiled_crates(err5)
+            self.assertIn("shared_proj", rebuilt5)
+            self.assertIn("mid_lib", rebuilt5)
+            self.assertIn("app", rebuilt5)
+            for v in ("ext_vendor", "patched_a", "patched_b", "sub_one", "sub_two"):
+                self.assertNotIn(v, rebuilt5)
 
 
 if __name__ == "__main__":

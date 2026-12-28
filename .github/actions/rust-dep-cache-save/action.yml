@@ -1,5 +1,5 @@
-name: Save Rust dependency and vendor cache
-description: Prune project crates, record content-validated vendor manifest, and save via actions/cache/save@v6.
+name: Save Rust dependency, vendor, and workspace-lib cache
+description: Prune test/bin executables, record content-validated manifest, and save via actions/cache/save@v6.
 inputs:
   workspaces:
     description: Newline-separated `<workspace> -> <target>` list (default `. -> target`).
@@ -9,6 +9,10 @@ inputs:
     description: Comma-separated repo-relative directories containing vendored path crates.
     required: false
     default: "vendor,engine/vendor"
+  cache-workspace-libs:
+    description: Set to `'true'` to retain content-validated workspace library and build-script artifacts.
+    required: false
+    default: "true"
   key:
     description: Primary cache key emitted by `rust-dep-cache-restore`.
     required: true
@@ -29,16 +33,19 @@ runs:
     # skips re-saving. If a corrupt archive is ever rejected by restore validation,
     # bump `CACHE_FORMAT_VERSION` in `.github/scripts/rust_dep_cache.py` to rotate
     # into a clean cache namespace.
-    - name: Prune project crates and write vendor manifest
+    - name: Prune non-retained artifacts and write manifest
       id: prune
       if: inputs.save-if == 'true' && inputs.cache-hit != 'true'
       shell: bash
       env:
         NVF_WORKSPACES: ${{ inputs.workspaces }}
         NVF_VENDOR_ROOTS: ${{ inputs.vendor-roots }}
+        NVF_CACHE_WS_LIBS: ${{ inputs.cache-workspace-libs }}
       run: |
         if python3 -c 'import tomllib' >/dev/null 2>&1; then PY=python3; elif python -c 'import tomllib' >/dev/null 2>&1; then PY=python; else echo "Python 3.11+ (with tomllib) required" >&2; exit 1; fi
-        "$PY" .github/scripts/rust_dep_cache.py prune --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS" --clean-cargo-home
+        extra_flags=()
+        if [ "$NVF_CACHE_WS_LIBS" = "true" ]; then extra_flags+=(--cache-workspace-libs); fi
+        "$PY" .github/scripts/rust_dep_cache.py prune --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS" --clean-cargo-home "${extra_flags[@]}"
 
     - name: Save Actions cache
       if: inputs.save-if == 'true' && inputs.cache-hit != 'true' && steps.prune.outputs.cacheable == 'true'
