@@ -1391,6 +1391,9 @@ packages, packages in no list, placed actors whose base lists packages).
   seen 0.4 to 25.6 real seconds after a boundary, §4), whether it runs on real or game
   time (every capture used timescale 30), and how the game treats actors in unloaded
   cells (three switched in one sample).
+- How long a random condition's answer holds (function 77, GetRandomPercent): ours draws it
+  again at every choice, about every 10 s, also for the package that is running
+  [hypothesis] (#10408, observer check 10408-random-package-condition).
 - Schedules: a starting hour with duration 0 is no longer open: that whole hour (§1,
   #9863; `fnvtool ai packages` lists the packages and their actors under
   `starting_hour_duration_0`). Open: a duration without a starting hour (358 packages: since

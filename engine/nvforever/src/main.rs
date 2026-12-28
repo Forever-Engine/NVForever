@@ -3570,10 +3570,10 @@ pub(crate) fn sky_follows_game(
         sky.keep_weather_once();
     }
     // The weather lists' gating globals as the scripts set them (VStoryEventHooverDamBattleStarted).
-    for id in sky.gate_globals() {
-        if let Ok(v) = sim.world.global(fnv_sim::FormId(id)) {
-            sky.set_live_global(id, v);
-        }
+    // Read-only first, so `SkyState` is not marked changed in frames without a change.
+    let gates: Vec<(u32, f32)> = sky.gate_globals().into_iter().filter_map(|id| sim.world.global(fnv_sim::FormId(id)).ok().map(|v| (id, v))).collect();
+    if gates.iter().any(|&(id, v)| sky.live_global(id) != Some(v)) {
+        sky.set_live_globals(gates);
     }
     // The game's TimeScale, which a stretched fade's 90 real seconds are turned into game hours
     // by (sky.rs `fade_length_hours`, #5492).
@@ -3600,6 +3600,9 @@ pub(crate) fn sky_follows_game(
     // run included, and before the sky follows it, so a roll the step makes reads this frame's.
     if let Ok(c) = sim.world.calendar() {
         sky.note_calendar(&c, sim.world.instance_id());
+        if args.new_game && shown.is_none() {
+            sky.begin_new_game_clock();
+        }
         if !set_by_hand {
             sky.follow_game_clock_with(c.hour, c.days_passed, step_transition);
         }

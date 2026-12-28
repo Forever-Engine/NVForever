@@ -40,7 +40,7 @@ const KNOWN: &[&str] = &[
     "showoff:onpcmiscstatchange", "showoff:onreadbook", "showoff:onquestadded",
     "showoff:oncompleteobjective", "showoff:ondisplayobjective", "showoff:onweaponunholster", "showoff:onfireweapon",
     "showoff:onprojectilecreate", "showoff:onprojectiledestroy", "showoff:onweaponholster",
-    "showoff:onshowcornermessage", "showoff:onplayerjump",
+    "showoff:onshowcornermessage", "showoff:onplayerjump", "showoff:onlockpickmenuclose",
 ];
 
 /// The StringMap of a handler's filters: "first"/"second" for SetEventHandler, the

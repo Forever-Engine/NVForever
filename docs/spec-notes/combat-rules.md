@@ -1018,6 +1018,25 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   targets retain 24; widened low creatures can be hit with a short weapon at the
   blocking stop, looking level or down. Candidate lookup expands by the same margin;
   the arc, height limits and first-hit obstruction rays remain unchanged.
+  [observed: 2026-12-26, #10187, original Steam Fallout: New Vegas 1.4.0.525 + xNVSE
+  6.4.9 + JIP LN 57.30, `FalloutNV.esm` only, `GSGasStation`, isolated disposable
+  session, global AI off, god mode on, combat stopped, two restrained actors, committed
+  probe `tools/capture/probes/melee_ordinary_target/` (`gr_melee.txt`, `meleeHit.gek`,
+  `meleeKey.gek`, `meleeTick.gek`, `extra.gek`, `strike.gek`) and printed output
+  `tools/capture/probes/melee_ordinary_target/summary.txt`] 18 standing ordinary lead-pipe swings (12 centered
+  across `±25`/`±32`/`±48` and reversed `±32`, plus 6 aimed `±18°` directly at either
+  actor) each produced one player `OnHit` event and damaged one actor. [observed: p126a_ordinary_swing_two_targets_10187,
+  original base game, maintainer's measurements in #10190] Ordinary super sledge
+  and machete swings also hit one of the two living actors per swing.
+  [design, #10187:
+  `projectile::primary_swing_target`, `nvf_play::combat::is_ordinary_melee_weapon_swing`]
+  Ordinary (non-power, non-automatic, non-VATS, non-unarmed-special) player melee weapon
+  swings narrow `swing_reaching`'s eligible hits to one primary target — living actors
+  before dead bodies, then the actor met by the straight-ahead crosshair ray, then most
+  aligned horizontally across the ground with the look direction, then nearest hit
+  distance, then deterministic `ActorId` tie-break — before impacts, weapon wear,
+  `OnHit`, and damage. Power attacks, automatic melee weapons, unarmed attacks/special
+  moves, and VATS keep their existing paths.
   Measured 2026-11-01 (campaign o14_reach, `nvfairport` runway, god-mode player standing
   still, NCR troopers of the leveled list given one weapon each, every game loop) [observed]:
   the centre-to-centre distance at which a swing starts (GetAnimAction entering 2 or 3;
