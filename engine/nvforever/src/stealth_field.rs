@@ -218,7 +218,7 @@ pub(crate) fn apply(
 /// Whether a Pip-Boy part stays plain under the field: the screen, the glare and the tab
 /// buttons' glows, while the menus are on the screen (owner 2026-10-23; #7151) [design].
 fn kept_plain(part: Option<&PipBoyPart>, menus_on_screen: bool) -> bool {
-    menus_on_screen && matches!(part, Some(PipBoyPart::Screen | PipBoyPart::Glare | PipBoyPart::Glow(_)))
+    menus_on_screen && matches!(part, Some(PipBoyPart::Screen | PipBoyPart::Glare | PipBoyPart::Glow(_) | PipBoyPart::GlowLayer(_)))
 }
 
 /// The field on the player's meshes under `roots` for this frame: `chameleon` the
@@ -248,7 +248,7 @@ fn wear(
                 if kept_plain(part, menus_on_screen) {
                     // A glow made see-through before the Pip-Boy came up gets its own
                     // material back here; the screen and glare get theirs in pipboy_arm.rs.
-                    if matches!(part, Some(PipBoyPart::Glow(_))) {
+                    if matches!(part, Some(PipBoyPart::Glow(_) | PipBoyPart::GlowLayer(_))) {
                         if let Ok(mut handle) = meshes.get_mut(e) {
                             let current = handle.0.clone();
                             if let Some(original) = field.take_original(e, &current, materials) {
@@ -1277,18 +1277,21 @@ mod tests {
         let (arm, _) = mesh(&mut app, root);
         let (glow, glow_original) = mesh(&mut app, root);
         let (other_glow, other_original) = mesh(&mut app, root);
+        let (layer, layer_original) = mesh(&mut app, root);
+        app.world_mut().entity_mut(layer).insert(PipBoyPart::GlowLayer(Page::Items));
         app.world_mut().entity_mut(glow).insert(PipBoyPart::Glow(Page::Items));
         app.world_mut().entity_mut(other_glow).insert(PipBoyPart::Glow(Page::Data));
         // A Stealth Boy with the Pip-Boy down: everything refracts.
         app.world_mut().resource_mut::<PlayerNow>().0 = 75.0;
         app.update();
-        assert!(refracts(&app, arm) && refracts(&app, glow) && refracts(&app, other_glow));
+        assert!(refracts(&app, arm) && refracts(&app, glow) && refracts(&app, other_glow) && refracts(&app, layer));
         let copy = worn(&app, glow);
         // The Pip-Boy up: the glows wear their own materials, the copies are dropped.
         app.world_mut().resource_mut::<PlayerNow>().1 = true;
         app.update();
         assert_eq!(worn(&app, glow), glow_original);
         assert_eq!(worn(&app, other_glow), other_original);
+        assert_eq!(worn(&app, layer), layer_original);
         assert!(!app.world().resource::<Assets<NifMaterial>>().contains(copy.id()));
         assert!(refracts(&app, arm));
         // And stay plain while it is up.
@@ -1297,7 +1300,7 @@ mod tests {
         // The Pip-Boy down: they refract again.
         app.world_mut().resource_mut::<PlayerNow>().1 = false;
         app.update();
-        assert!(refracts(&app, glow) && refracts(&app, other_glow));
+        assert!(refracts(&app, glow) && refracts(&app, other_glow) && refracts(&app, layer));
         // The field off: every mesh has its own material back.
         app.world_mut().resource_mut::<PlayerNow>().0 = 0.0;
         app.update();
@@ -1308,7 +1311,7 @@ mod tests {
     #[test]
     fn only_the_screen_glare_and_glows_stay_plain_and_only_with_the_menus_up() {
         use nvf_play::pipboy::Page;
-        for part in [PipBoyPart::Screen, PipBoyPart::Glare, PipBoyPart::Glow(Page::Stats)] {
+        for part in [PipBoyPart::Screen, PipBoyPart::Glare, PipBoyPart::Glow(Page::Stats), PipBoyPart::GlowLayer(Page::Stats)] {
             assert!(kept_plain(Some(&part), true));
             assert!(!kept_plain(Some(&part), false));
         }

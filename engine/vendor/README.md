@@ -49,6 +49,9 @@ Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 
 ## gilrs 0.11.2 (Apache-2.0 OR MIT, gilrs authors)
 
+The published crate carries no licence files; `LICENSE-APACHE` and `LICENSE-MIT` here are
+the gilrs repository's own, at the commit the crate was published from (07e286e2).
+
 Gamepad input under bevy_gilrs. One change (#3097), marked `NVForever patch` in
 `src/gamepad.rs` `Gilrs::next_event_priv`: a raw event for a pad id gilrs holds no data
 for (anything but the `Connected` that adds the next pad) is dropped, with one warning
@@ -1731,6 +1734,15 @@ active orthographic cascades still pre-filter casters with the light-space spher
 envelope (`build_active_ortho_envelope`) when they support it.
 
 ## bevy_render 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
+
+[design] DX12 shader compiler (#10259), marked `NVForever patch (#10259)` in
+`src/settings.rs`: `WgpuSettings::default` takes `dxcompiler.dll` from the folder of the
+running exe (`std::env::current_exe`) and gives wgpu its full path, through the public
+`dx12_compiler_choice` and `dxc_beside`. Upstream looked for the file in the working
+folder, which is whatever folder the program starting the game chose, and passed wgpu the
+bare name. `WGPU_DX12_COMPILER` still comes first and the `statically-linked-dxc` feature
+second, as upstream; without the file it is FXC, as upstream. Tested in nvforever's
+`backend_note.rs` (this crate is no workspace member, so its own tests do not run).
 
 [design] Preserve the fourth global uniform word across Bevy upgrades.
 In `src/globals.rs`, `extract_time` copies the optional `SurfaceWeather` resource

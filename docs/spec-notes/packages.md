@@ -927,7 +927,18 @@ use?"; Combat Package Flags "travel behavior on the way to the fire location, th
   ingestible (the Stealth Boys of Lonesome Road) it uses from its inventory where it
   stands, if it carries one. It goes there and uses it: furniture it sits or lies on (the
   engine's furniture code); anything else (a marker) it stands at, facing the way the
-  object faces. Its goal is met [hypothesis for all of this].
+  object faces, and its goal is met [hypothesis for all of this].
+- **On furniture the package is under way, not done** (#9793): the actors on theirs read
+  procedure 28 (or 2), never 17 (§4) [observed], and an end script does not run on arrival:
+  Montgomery under DLC02MontgomeryInitiallyLeaves stood at its furniture for 61 s, and
+  neither then nor after his next package had come had it run [observed:
+  p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793, one run each, the quest's
+  variables set by script]. He read GetSitting 2 (getting on) and procedure 0 in all 113
+  samples there, an idle playing in each [observed: p118a], so he never got as far as 3, on
+  it; that alone may be why his package was not done [hypothesis]. Ours reads 3 and 28
+  there once he is on it. So here its end script and OnPackageDone do not run while the
+  furniture is used (`Game::package_in_use`). Must Complete, Must Reach Location and a
+  script package's hold let the actor go as at a met goal [design: not measured].
 - **Sit Down** [hypothesis: only furniture to sit on is chosen; the masters set it on
   HVMcNamaraWaitingPackage but not on HVMcNamaraDeskPackage, which name the same chair,
   so it may mean more].
@@ -1438,11 +1449,36 @@ listed record data the engine ignored. What each piece means, and what is built:
 - The wiki says no more than the name. What it means for a path [hypothesis]: such a
   creature goes through no teleport door (load doors): its paths stay in its own space,
   and a place only a load door leads to is unreachable to it, as behind a locked door it
-  has no key for. Doors that open in place (hinged doors and gates without XTEL) are left
-  as they were: the owner saw a Novac pack brahmin (flag set) expected to follow its
-  merchant through the chain-link gate by the motel (smoke `novac-brahmin-gate`), so
-  whether such a creature waits at a shut hinged door, goes round it, or passes one
-  someone else opened is open; not built.
+  has no key for.
+- Doors that open in place (hinged doors and gates without XTEL) [design, #10153; observer
+  check 10153-flagged-creature-at-a-shut-gate]: such a creature never opens a shut one,
+  locked or not, and a shut one is no way for its paths. One that stands open (as placed,
+  or opened by a script, the player or another actor) it passes: a Novac pack brahmin
+  (flag set) follows its merchant through the chain-link gate by the motel (smoke
+  `novac-brahmin-gate`). A package set aside because of a shut gate comes back when the
+  gate opens.
+  - The case [observed: two player reports' logs and `fnvtool`, issue #10153]: TTW's
+    `EvergreenMillsBehemoth` has the flag, and in our game opened the gate of its own cage
+    half a second after it was loaded. The gate's OnActivate block refuses only the player,
+    so the script does not hold the creature back; the flag has to.
+  - It has two ways out in TTW's data [observed: `fnvtool script decompile`, the TTW load order]. **The
+    switch by the gate** is enough: it disables the marker of the fence's power (0x0A01B464),
+    at which TTW's version of the behemoth's script (0x0A01B308) wakes it (Fallout3.esm's
+    waits for the generator's end). Its Travel package 0x0A054F2D then leads to a spot inside
+    the cage, some 200 units before the gate, and that package's end script opens the gate.
+    In two runs here the gate opened about 1.6 s after the marker went, and the behemoth
+    opened no door itself. **The generator destroyed** is the other: a trigger before the gate
+    (0x0A04C682) opens it when the behemoth walks in. For that one a shut
+    gate that a trigger's OnTriggerEnter block opens for the creature by name (doors.md
+    §5.5) is open to its planning. It
+    walks up to the gate, and is turned back if the trigger did not open it [design]. The
+    trigger opens the gate only once the generator is destroyed [observed: its script], so
+    before that no way is planned through the gate; with the power on as well it stays caged.
+  - The rule is held where a door is opened, for every movement: the package's walk, a
+    chase, a search, a post in a fight, a flight. The creature is held at a shut door on
+    its way and turned back on its next step, whatever its way was planned on
+    [design: before, the door was asked only from near the place where the path stops for
+    it, and a chase whose path began further from the feet had it opened unasked].
 - The flag is read from the definition supplying the creature's base data (ACBS
   template flag "Base Data") [hypothesis: the wiki's list of flags Base Data leaves out
   does not name it].

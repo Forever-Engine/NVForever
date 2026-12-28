@@ -71,7 +71,7 @@ fn synchronized_categories_keep_search_separate_from_category_counts() {
     m.apply(&mut w, Command::SetCategory(Side::Container, Category::Weapons));
     assert_eq!(m.category, [Category::Weapons; 2]);
     assert_eq!(m.filtered, [3, 3]);
-    assert_eq!(names(m.list(Side::Container)), [("Varmint Rifle", 1)]);
+    assert_eq!(names(m.list(Side::Container)), [("Varnish Rifle", 1)]);
     assert!(m.list(Side::Player).rows.is_empty());
     assert_eq!((m.search_hidden(Side::Container), m.search_hidden(Side::Player)), (0, 1));
     let before = w.snapshot();
@@ -218,7 +218,7 @@ fn pre_filter_painted_contact_cannot_transfer_the_new_item_at_its_old_index() {
     let mut app = app_on_the_box();
     let caps_guard = guard_of(&app, 0, false, 2);
     search_in_app(&mut app, "rifle");
-    assert_eq!(row_of(&app, "Varmint Rifle"), 0);
+    assert_eq!(row_of(&app, "Varnish Rifle"), 0);
     send(&mut app, &[Command::Expect(caps_guard), Command::Hover(Side::Container, 0), Command::One]);
     assert_eq!(in_box(&mut app, RIFLE), 1, "real apply_input must discard both stale commands");
     assert_eq!(in_box(&mut app, CAPS), 200);
