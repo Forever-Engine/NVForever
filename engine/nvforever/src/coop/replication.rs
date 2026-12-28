@@ -4238,11 +4238,13 @@ mod tests {
     }
 
     fn checkout_world(strip: bool) -> World {
-        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        checkout_world_with(nvf_play::script::ScriptState::over_plugins(&[]), FormId(0x30), strip)
+    }
+
+    fn checkout_world_with(mut script: nvf_play::script::ScriptState, locker: FormId, strip: bool) -> World {
         let rt = script.rt.as_mut().unwrap();
         rt.game.coop_guest = true;
         let mut sim = gun_world();
-        let locker = FormId(0x30);
         if strip {
             rt.game.strip_containers = Some([locker].into());
         }
@@ -4289,6 +4291,64 @@ mod tests {
         assert_eq!(checkout_frame(&mut world, Some(false)), 1);
         assert_eq!(checkout_frame(&mut world, Some(false)), 1);
         let g = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+        assert!(g.coop_checked.is_empty() && g.coop_skip_weapon_checks);
+    }
+
+    #[test]
+    fn a_refused_link_returns_a_claimed_strip_once_after_the_hosts_way_out() {
+        use checkpoint::STRIP_OVER_FOR;
+        use fnv_game::coop::HostQuestState;
+        use fnv_game::coop_joint::ClaimedStage;
+        use nvf_play::save::{Solo, SoloBase};
+        use nvf_play::script::ScriptState;
+
+        const BUNKER: FormId = FormId(0x0100_D101);
+        const EXIT: FormId = FormId(0x0100_D102);
+        const LOCKER: FormId = FormId(0x0100_D103);
+        const INSIDE: Place = Place::Interior(0x0100_D104);
+        const OUTSIDE: Place = Place::Exterior(0xD105);
+
+        // Synthetic add-on records. Only the lookup aliases come from the strip rules.
+        let mut script = ScriptState::over_plugins_with(&[], |data| {
+            for (id, name) in [(BUNKER, "TestEntry"), (EXIT, "TestExit")] {
+                data.quests.insert(id, fnv_game::quest::QuestDef { form: id, edid: Some(name.into()), ..Default::default() });
+                data.sigs.insert(id, *b"QUST");
+            }
+            data.sigs.insert(LOCKER, *b"REFR");
+            data.edid_of.insert(LOCKER, "TestLocker".into());
+            data.edids.insert("nvdlc01mq01".into(), BUNKER);
+            data.edids.insert("nvdlc01mq03".into(), EXIT);
+            data.edids.insert("nvdlc01playerequipmentcontainerref".into(), LOCKER);
+        });
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let solo = Solo { game: g.snapshot(), engine: Default::default(), header: fnv_save::SaveHeader::new(fnv_save::SaveKind::Auto) };
+        g.player.quest_sync.on = Some(true);
+        g.player.claims.stages.entry(BUNKER).or_default().push(ClaimedStage { stage: 5, line: None });
+        assert!(g.coop_strip_kept_on_leave(), "refusal alone must leave this strip in place");
+        g.coop_host_story.quests.insert(EXIT, HostQuestState { stage: 100, running: true, done: vec![100], ..Default::default() });
+
+        let mut world = checkout_world_with(script, LOCKER, true);
+        world.insert_resource(SoloBase(Some(Box::new(solo))));
+        world.resource_mut::<Coop>().story.host_run.hear_quest(EXIT.0);
+        // Reuse the system so its local timer survives from one frame to the next.
+        let checkout = world.register_system(checkpoint::guest_checkout);
+        let mut frame = |after: f32, place, agreed| {
+            world.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(after));
+            let now = world.resource::<Time>().elapsed_secs();
+            world.resource_mut::<Coop>().host_place = Some((place, now));
+            world.run_system_with(checkout, (true, agreed)).unwrap();
+            world.resource_mut::<nvf_play::sim::SimState>().world.item_count(FormId::PLAYER_REF, FormId(GUN)).unwrap()
+        };
+        let long = STRIP_OVER_FOR + 1.0;
+        assert_eq!(frame(0.0, OUTSIDE, None), 0);
+        assert_eq!(frame(long, OUTSIDE, None), 0, "no answer yet");
+        assert_eq!(frame(0.0, INSIDE, Some(false)), 0);
+        assert_eq!(frame(long, INSIDE, Some(false)), 0, "still inside");
+        assert_eq!(frame(0.0, OUTSIDE, Some(false)), 0);
+        assert_eq!(frame(STRIP_OVER_FOR - 0.25, OUTSIDE, Some(false)), 0, "too soon");
+        assert_eq!(frame(0.5, OUTSIDE, Some(false)), 1, "past the way out");
+        assert_eq!(frame(long, OUTSIDE, Some(false)), 1, "once");
+        let g = &world.resource::<ScriptState>().rt.as_ref().unwrap().game;
         assert!(g.coop_checked.is_empty() && g.coop_skip_weapon_checks);
     }
 

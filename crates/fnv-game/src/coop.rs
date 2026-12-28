@@ -2564,8 +2564,9 @@ impl Game<'_> {
                 tracing::info!("co-op: the add-on's gear taken back: {} x{}: the checkpoint {container} gives this player's items back", self.data.name(item), n.max(1));
                 continue;
             }
-            // Its own now: on a guest no lock of the host's story stays on it
-            // ([`Game::coop_wear_hand_outs`]).
+            // A delayed worn list must not equip or relock a released grant.
+            self.coop_hand_outs_new.remove(&item);
+            self.coop_hand_outs_locked.remove(&item);
             if self.coop_story_gear.remove(&item).is_some() || self.coop_guest {
                 let _ = self.world.lock_equip(me, item, None);
             }
