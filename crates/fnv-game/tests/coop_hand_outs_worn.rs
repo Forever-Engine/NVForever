@@ -336,6 +336,21 @@ fn gear_counts(g: &mut Game) -> (i32, i32, i32) {
 }
 
 #[test]
+fn a_late_worn_list_cannot_relock_a_released_grant() {
+    let f = add_on();
+    let mut g = stripped_unsynced(&f);
+    g.player.quest_sync.on = Some(true);
+    g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE, line: None });
+    let suit = Gift { batch: 1, item: LENT_SUIT, count: 1, quest: Some(ADD_ON_QUEST), stage: Some(STAGE) };
+    assert_eq!(take(&mut g, &[suit]), [1]);
+    assert_eq!(g.coop_check_out_at_way_out(STRIP), 1);
+    g.coop_wear_hand_outs(&[(LENT_SUIT, true)]);
+    assert_eq!(count(&mut g, LENT_SUIT), 2);
+    assert!(!worn(&g, LENT_SUIT));
+    assert_ne!(g.world.equip_lock(ME, LENT_SUIT), Some(EquipLock::NoUnequip));
+}
+
+#[test]
 fn a_stored_loan_and_a_later_granted_collar_both_leave_on_exit_or_full_recovery() {
     let mut f = add_on();
     f.data.edids.insert("nvdlc01explosivecollar".into(), LENT_COLLAR);
