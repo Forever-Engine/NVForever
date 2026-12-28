@@ -1148,7 +1148,8 @@ pub(crate) fn duplicate_npc_stats(g: &mut Game, receiver: FormId, source: FormId
     let Some(base) = base_of(g, receiver) else { return };
     let Some(class) = g.traits_class(source).filter(|&c| g.data.sig(c) == Some(*b"CLAS")) else { return };
     let Some((id, def)) = g.stats_source(receiver) else { return };
-    if g.acbs_flag(id, def, crate::actor_values::acbs::AUTOCALC, |d| d.autocalc) {
+    // A copied NPC snapshot would mask player SPECIAL, tags and spent points (actor-flags.md section 7).
+    if base != FormId::PLAYER_BASE && g.acbs_flag(id, def, crate::actor_values::acbs::AUTOCALC, |d| d.autocalc) {
         let Some(stats) = g.npc_stats_for_duplication(source) else { return };
         g.forms.duplicated_npc_stats.insert(base, stats);
     }

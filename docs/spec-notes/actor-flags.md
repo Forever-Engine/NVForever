@@ -163,29 +163,83 @@ and recalculated stats, with Auto-calc stats on the documentation's "target acto
 [documented:
 [DuplicateNPCStats](https://geckwiki.com/index.php?title=DuplicateNPCStats), catalogue entry].
 
-[observed] 2026-12-27, Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN NVSE
-57.30, ten official base masters, `GSProspectorSaloonInterior`. Isolated staging
-copy, read-only script probes, no writes to the installation or Saves, no DLL,
-PDB or third-party source consulted. With Auto-calc stats (ACBS bit 4, 0x10)
-on, `rA1.DuplicateNPCStats Player` changed both placed DoctorBarrows siblings
-(base 000156F0) from class 00015679 to 00057E6A, Strength 4 to 5 and Medicine
-33 to 15. Setting Player Strength to 9 and Medicine to 77 first still gave 5
-and 15. Using Benny (000E2F82, level 1) gave both siblings class 00015673,
-Strength 4 to 5, Guns 14 to 31, Medicine 33 to 10 and Speech 16 to 12.
-Health rose from 65 to 75 with one more Endurance, while Benny had 35.
-With Auto-calc off (v4, DocMitchell base 00104C0C, flags 0), Player changed
-class 00015679 to 00057E6A while Strength stayed 4 and Medicine stayed 33.
+[observed: Fallout: New Vegas 1.4.0.525 (040020D0), xNVSE 6.4.9,
+JIP LN NVSE 57.30 (5730), JohnnyGuitarNVSE 528, ShowOffNVSE 184,
+lStewieAl's Tweaks 1005, ten official masters listed in the catalog.
+No DLL, PDB or third-party source consulted.]
+
+The original isolated runs wrote the following lines to a staging log.
+`tools/capture/nvse/catalogs/issue10349_duplicate_npc_stats.json` substitutes
+`PrintToConsole` for file output. These are replay scripts, not a second
+capture. Start each batch in a fresh disposable session, center on
+`GSProspectorSaloonInterior` from the main menu and call the generated probe
+function once in-world. Discard the session without saving. Both probes change
+in-memory state. Keep the v9 helpers together and in order.
+
+- `dup10_post` (v5, 2026-12-27) places two receivers from 000156F0, enables
+  Auto-calc and duplicates from a placement of 000E2F82. Both siblings show
+  the new base skills and Health. Despite the label, the source was at starting
+  level.
+- `p4_post_pl` (v9, 2026-12-28) repeats that pair, changes source leveling,
+  tries two source-reference SetAV writes and finally calls
+  `Player.DuplicateNPCStats` on a fresh source. In p1 two points of higher
+  Endurance raised base Health by ten. In p2 five extra levels raised it by
+  twenty-five at fixed Endurance. Both agree with the five HP per point and
+  per level in [natural NPC Health](npc-natural-health.md). The receiver kept
+  its own Health contribution. Current values could lag the base readings.
+  In p3a and p3b the receiver took the stored Endurance despite changes to
+  the source reference's reported base. In p4 Guns rose by a tag bonus while
+  level, the sampled SPECIAL attributes (Strength and Endurance), Health,
+  Medicine and Speech held steady. The probe did not read the player's tag list.
+
+```text
+PROBE|dup10_src|bennyCls=00015673 bennyLvl=1 bennyStr=5 bennyGuns=31 bennyMed=10 bennySpch=12 bennyHP=35
+PROBE|dup10_pre|a1Lvl=1 a1Str=4 a1Guns=14 a1Med=33 a1Spch=16 a1HP=65
+PROBE|dup10_post|a1Cls=00015673 a1Lvl=1 a1Str=5 a1Guns=31 a1Med=10 a1Spch=12 a1HP=75
+PROBE|dup10_sib|a2Lvl=1 a2Str=5 a2Guns=31 a2Spch=12 a2HP=75
+PROBE|gmst|fAVDHealthEnduranceMult=20 fAVDHealthEnduranceOffset=0 fAVDHealthLevelMult=5 fNPCHealthLevelBonus=-1 fPCBaseHealthMult=2
+PROBE|base_init|bBarrowsFl=16 bBennyFl=145
+PROBE|pre_ac_a1|lvl=1 fl=16 cls=00015679 bEnd=4 avEnd=4 pEnd=4 bHP=65 avHP=65 pHP=65
+PROBE|p1_pre_src|lvl=1 fl=145 cls=00015673 bEnd=6 avEnd=6 pEnd=6 bHP=35 avHP=35 pHP=35
+PROBE|p1_pre_src_sp|S=5 P=7 E=6 C=4 I=3 A=6 L=4
+PROBE|p1_pre_a1|lvl=1 fl=16 cls=00015679 bEnd=4 avEnd=4 pEnd=4 bHP=65 avHP=65 pHP=65
+PROBE|p1_pre_a1_sp|S=4 P=6 E=4 C=6 I=7 A=5 L=4
+PROBE|p1_post_a1|lvl=1 fl=16 cls=00015673 bEnd=6 avEnd=4 pEnd=6 bHP=75 avHP=65 pHP=75
+PROBE|p1_post_a1_sp|S=4 P=6 E=4 C=6 I=7 A=5 L=4
+PROBE|p1_post_a2|lvl=1 fl=16 cls=00015673 bEnd=6 avEnd=6 pEnd=6 bHP=75 avHP=65 pHP=75
+PROBE|p1_post_src|lvl=1 fl=145 cls=00015673 bEnd=6 avEnd=6 pEnd=6 bHP=35 avHP=35 pHP=35
+PROBE|lvl_data|bBarrows=(1,1,1) bBenny=(0.5,1,10)
+PROBE|p2_pre_src|lvl=6 ld0=6 bEnd=6 avEnd=6 bHP=60 avHP=60 pHP=60
+PROBE|p2_post_a1|lvl=6 ld0=6 bEnd=6 avEnd=6 bHP=100 avHP=75 pHP=100
+PROBE|p3a_pre_src|lvl=1 ld0=1 bEnd=7 avEnd=7 pEnd=7 bHP=35 avHP=35 pHP=35
+PROBE|p3a_post_a1|lvl=1 ld0=1 bEnd=6 avEnd=6 pEnd=6 bHP=75 avHP=75 pHP=75
+PROBE|p3b_pre_src|lvl=1 ld0=1 bEnd=9 avEnd=9 pEnd=9 bHP=35 avHP=35 pHP=35
+PROBE|p3b_post_a1|lvl=1 ld0=1 bEnd=6 avEnd=6 pEnd=6 bHP=75 avHP=75 pHP=75
+PROBE|p4_pre_pl|lvl=1 bEnd=5 avEnd=5 pEnd=5 bHP=200 avHP=200 pHP=200 S=5 Guns=15 Med=15 Spch=15
+PROBE|p4_post_pl|lvl=1 bEnd=5 avEnd=5 pEnd=5 bHP=200 avHP=200 pHP=200 S=5 Guns=30 Med=15 Spch=15
+```
+
+Earlier controls (2026-12-27, same staged game, outside these two replays)
+also showed shared class and base changes with the player as source despite
+reference overrides. With Auto-calc off, the receiver changed class while
+the sampled attribute and skill held steady.
 
 [design] Opcode 0x114F requires two NPC references and a resolved source CLAS.
-Share the effective class by receiver base. Only with Auto-calc enabled, snapshot
-the source level and use its resolved base DATA attributes and DNAM skills plus
-offsets as a proxy for editor calculation. Derive missing skills and player
-skills from base attributes without runtime overrides, tags or spent points.
-Keep receiver Health inputs except for the changed Endurance and level. Preserve
-per-reference overrides. Save these base changes in GameSnapshot alongside class.
-[hypothesis] Class-driven recalculation may differ from stored values for custom
-stats or a changed class. Higher-level scaling, level transfer with Auto-calc
-off and original .fos persistence of recalculated values remain unprobed.
+Share the effective class by receiver base. For Auto-calc NPC receivers,
+snapshot the source level and use its resolved base DATA attributes and DNAM
+skills plus offsets as a proxy for editor calculation. Derive missing skills
+and player-source skills from base attributes without runtime overrides,
+tags or spent points. Keep receiver Health inputs except for the changed
+Endurance and level. Preserve per-reference overrides. Save these base
+changes in GameSnapshot alongside class.
+
+[design] A player receiver gets the class override. Keep player SPECIAL,
+level, chosen tags and spent points even if a plugin enables Auto-calc.
+`base_skill` uses player tags and spending. It does not yet reproduce the
+p4 increase from the incoming class. [hypothesis] The class supplies a tag
+bonus. Test overlapping and distinct chosen tags with a changed class before
+deciding whether to add or replace tags. Custom class recalculation, level
+transfer with Auto-calc off and original .fos persistence remain open.
 
 NVForever's existing SetClass policy is retained: the calling reference's base receives
 the class override, ahead of its Traits template; references sharing that base see the

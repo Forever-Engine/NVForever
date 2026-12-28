@@ -142,7 +142,7 @@ fn stats_fixture(auto: bool) -> Fixture {
     let actors = [
         npc(NPC, "TestNpc", CLASS_A, if auto { 16 } else { 0 }, 3, 40, 1),
         npc(TEMPLATE_NPC, "Donor", 0x0100_0800, 0, 6, 90, 4),
-        npc(7, "Player", CLASS_B, 0, 5, 100, 1),
+        npc(7, "Player", CLASS_B, if auto { 16 } else { 0 }, 5, 100, 1),
     ].concat();
     fixture_with_patch(Some(&[header, top(b"CLAS", &class(0x0100_0800, "NeueKlasse", 0)), top(b"NPC_", &actors)].concat()))
 }
@@ -185,6 +185,47 @@ fn duplicate_npc_stats_shares_base_values_and_preserves_receiver_health_input() 
     let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snapshot).unwrap();
     check_stats(&mut restored, SIBLING_REF, 6.0, 25.0, 4.0);
     assert_eq!(class_of(&mut restored, "SiblingRef"), XVal::Ref(0x0200_0800));
+}
+
+#[test]
+fn duplicate_npc_stats_health_tracks_stored_endurance_then_level() {
+    use fnv_game::actor_values::ENDURANCE;
+
+    let f = stats_fixture(true);
+    let mut g = game(&f, 1);
+    // Synthetic receiver DATA Health 40, Endurance 3, level 1.
+    assert_eq!(g.base_actor_value(NPC_REF, ENDURANCE).unwrap(), 3.0);
+    assert_eq!(g.max_health(NPC_REF), 50.0);
+    query(&mut g, "PlayerRef.SetAV Endurance 8\nNpcRef.DuplicateNPCStats PlayerRef", None);
+    assert_eq!(g.base_actor_value(NPC_REF, ENDURANCE).unwrap(), 5.0);
+    assert_eq!(g.max_health(NPC_REF), 60.0); // +2 stored Endurance, +10 HP
+    query(&mut g, "PlayerRef.SetLevel 6\nNpcRef.DuplicateNPCStats PlayerRef", None);
+    assert_eq!(g.actor_level(NPC_REF), 6.0);
+    assert_eq!(g.base_actor_value(NPC_REF, ENDURANCE).unwrap(), 5.0);
+    assert_eq!(g.max_health(NPC_REF), 85.0); // +5 levels, +25 HP
+}
+
+#[test]
+fn duplicate_npc_stats_player_keeps_character_choices_with_auto_calc() {
+    use fnv_game::actor_values::{MEDICINE, SPECIALS};
+
+    let f = stats_fixture(true);
+    let mut g = game(&f, 2);
+    let player = FormId::PLAYER_REF;
+    g.player.tag_skills.insert(MEDICINE);
+    g.player.skill_points.insert(MEDICINE, 3.0);
+    let medicine = g.base_actor_value(player, MEDICINE).unwrap();
+    let health = g.max_health(player);
+    query(&mut g, "PlayerRef.DuplicateNPCStats TemplateRef", None);
+    assert_eq!(g.traits_class(player), Some(FormId(0x0200_0800)));
+    assert_eq!(g.actor_level(player), 2.0);
+    assert_eq!(g.max_health(player), health);
+    for code in SPECIALS {
+        assert_eq!(g.base_actor_value(player, code).unwrap(), 5.0);
+    }
+    assert!(g.player.tag_skills.contains(&MEDICINE));
+    assert_eq!(g.player.skill_points.get(&MEDICINE), Some(&3.0));
+    assert_eq!(g.base_actor_value(player, MEDICINE).unwrap(), medicine);
 }
 
 #[test]
