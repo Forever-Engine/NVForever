@@ -406,7 +406,7 @@ never consulted.
 - **Ignition:** when exposure reaches `fIgnitionThreshold`, the closest burning source's
   active fire magic item (all effects when all are fire-resisted, else only its
   fire-resisted effect indices) is applied to the victim with the source's caster
-  (falling back to the burning actor) and triggers `OnFire` combat lines [hypothesis;
-  design].
+  (falling back to the burning actor) [hypothesis; design]. No `OnFire` line is said
+  (combat-dialogue.md §5, #10477).
 - **Scope note:** verified with synthetic unit and integration controls in `fnv-game`;
   original-game comparison with the installed plugin remains separate acceptance work.
