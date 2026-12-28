@@ -57,9 +57,21 @@ jobs:
       # The project's own CMake steps (docs/BuildingAndTestingDXC.rst at the tag): its
       # predefined cache, a Release build, the Visual Studio generator; x64. Only the
       # dxcompiler target is built.
+      # The tests and the DXBC converter are turned off after the cache (a -D after -C
+      # wins). The cache turns HLSL_INCLUDE_TESTS and SPIRV_BUILD_TESTS on, and on Windows
+      # the HLSL tests add projects/dxilconv/unittests, which need Microsoft's TAEF test
+      # framework: run 52210314081 stopped at Configure with "Unable to find TAEF
+      # binaries" [observed]. LLVM_INCLUDE_TESTS is on by default. HLSL_BUILD_DXILCONV adds
+      # projects/dxilconv, the old DXBC-to-DXIL converter, which dxcompiler does not link
+      # [documented: tools/clang/tools/dxcompiler/CMakeLists.txt and projects/CMakeLists.txt
+      # at the pinned commit]. None of them is needed for dxcompiler.dll (#10259).
       - name: Configure
         shell: bash
-        run: cmake -S dxc-src -B build -C dxc-src/cmake/caches/PredefinedParams.cmake -DCMAKE_BUILD_TYPE=Release -A x64
+        run: >-
+          cmake -S dxc-src -B build -C dxc-src/cmake/caches/PredefinedParams.cmake
+          -DCMAKE_BUILD_TYPE=Release -A x64
+          -DHLSL_INCLUDE_TESTS=OFF -DSPIRV_BUILD_TESTS=OFF -DLLVM_INCLUDE_TESTS=OFF
+          -DHLSL_BUILD_DXILCONV=OFF
       - name: Build dxcompiler.dll
         shell: bash
         run: cmake --build build --config Release --target dxcompiler --parallel
@@ -67,6 +79,9 @@ jobs:
         shell: bash
         run: |
           info="runner: ${ImageOS:-?} ${ImageVersion:-?}; $(cmake --version | head -1)"
+          # With the Visual Studio generator the DLL is in build/Release/bin (LLVM_RUNTIME_OUTPUT_INTDIR
+          # is <build>/<config>/bin on Windows [documented: CMakeLists.txt at the pinned
+          # commit]); the whole build folder is searched, and anything but one copy fails.
           python tools/release/dxc.py artifact --src dxc-src --build build --out dxc-out --info "$info"
           cat dxc-out/BUILD-INFO.txt
       - uses: actions/upload-artifact@v7

@@ -35,6 +35,14 @@
 //!   script enables him again [observed: every script of Tale of Two Wastelands' plugins
 //!   that names him, `fnvtool script decompile`]. A save with both, the quest still
 //!   running, gets him enabled and the variable back at 1, as the original has them.
+//! - **Chris Haversam, who does not come to the player** (#10301) [design]. An earlier
+//!   build took his Dialogue package REPCONIntercomDialogPackage for done after a talk
+//!   through one of the REPCONN intercoms, so he stayed in his sandbox and Come Fly With Me
+//!   waited for the player to find him; the original keeps the package [observed:
+//!   p146_chris_after_both_intercoms_10301]. A save with it marked done, an intercom given
+//!   to him and the quest running below stage 20 (which the greeting owed sets) gets the
+//!   mark taken off. A save does not say whether a talk in person came in between: then he
+//!   greets the player once more.
 
 use crate::game::{Game, InstKey};
 use fnv_script::vm::Value;
@@ -57,6 +65,9 @@ pub fn after_restore(g: &mut Game) -> Vec<FormId> {
     if let Some((r, line)) = montgomery_gone(g) {
         tracing::info!("save repair: {line}");
         changed.push(r);
+    }
+    if let Some(line) = haversam_talked_out(g) {
+        tracing::info!("save repair: {line}");
     }
     changed
 }
@@ -123,6 +134,26 @@ fn montgomery_gone(g: &mut Game) -> Option<(FormId, String)> {
     Some((who, format!(
         "Sergeant Montgomery {who} enabled and DLC02OA2.OA2MontgomeryLeaves back at 1: an earlier build ended his package as he reached the cliff, whose end script took him away for good (#9793)"
     )))
+}
+
+/// Chris Haversam's Dialogue package used up by an intercom, see the module notes. `None`
+/// without his reference, package and quest, or when the save needs nothing.
+fn haversam_talked_out(g: &mut Game) -> Option<String> {
+    let data = g.data;
+    let quest = data.by_edid("VMS01")?;
+    let who = data.by_edid("ChrisHaversamREF")?;
+    let package = data.by_edid("REPCONIntercomDialogPackage")?;
+    let q = g.quest_state(quest);
+    if !q.running || q.stages_done.contains(&20) || g.is_dead(who) {
+        return None;
+    }
+    if g.extra.get(&who)?.talked_package != Some(package) || !g.extra.values().any(|e| e.talking_actor == Some(who)) {
+        return None;
+    }
+    g.extra.get_mut(&who)?.talked_package = None;
+    Some(format!(
+        "Chris Haversam {who} may choose {package} again and come to the player: an earlier build took it for done after a talk through the intercom (#10301)"
+    ))
 }
 
 /// The Lucky 38's outer door, see the module notes. `None` when the load order has no

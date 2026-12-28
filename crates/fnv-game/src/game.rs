@@ -562,6 +562,9 @@ pub struct RefExtra {
     /// sneak on or off"].
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub force_sneak: bool,
+    /// Script request, independent of the current package and player controls.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub force_run: bool,
     /// Faction rank changes: a rank, or −1 for "removed".
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub factions: BTreeMap<FormId, i8>,
@@ -3467,6 +3470,8 @@ pub struct Game<'a> {
     /// the quest delay of GameMode) [observed: layer5-captures.md §8.3 e]. Part of the
     /// engine API, docs/spec-notes/scripts.md §7.2.
     pub menu: Option<u16>,
+    /// Explicit budget awaiting the level-up skills page. Not saved.
+    pub(crate) level_up_points: Option<i32>,
     /// Which function opened the race menu (1036): it is one menu for the race menu, the
     /// barber and the plastic surgeon, which change different parts of the look
     /// (docs/spec-notes/character-creator.md §10). Not saved.
@@ -4053,6 +4058,12 @@ pub struct GameSnapshot {
     pub menu_under: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tutorial: Vec<FormId>,
+    /// GetCurrentObjective's answer (`OtherState::last_current_objective`), kept
+    /// so a load answers as before it (#9930) [design: a save in the original was not
+    /// probed for it]. `None` in a save from before it was kept: the active quest's lowest
+    /// open objective then, as before (`Game::refresh_current_objective`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_objective: Option<i32>,
     /// What waits for the next frame's start: the engine saves after the frame's
     /// [`Game::tick`] (`nvf-play` `write_saves` runs after `PlaySet::Sync`, the tick in
     /// `PlaySet::Scripts`), so a save lands between the frame that filled these and the
@@ -4652,6 +4663,10 @@ pub struct Session {
     lev_actors: std::collections::HashMap<FormId, crate::ext_state::nvse_leveled::LevList>,
     /// Session-only raw leveled-list flags (`OtherState::lev_flags`).
     lev_flags: std::collections::HashMap<FormId, u8>,
+    /// AssignKeyword's keywords on loaded plugin forms (`Jip2State::keywords`): a mod tags
+    /// its items once, from the start menu's frames under GetGameRestarted, before the save
+    /// is read (docs/spec-notes/ext-save.md §4).
+    keywords: std::collections::HashMap<FormId, std::collections::HashSet<String>>,
 }
 
 /// An event handler: the event (lower case), the function or lambda, the filters by
@@ -5224,6 +5239,7 @@ impl<'a> Game<'a> {
             fighting: BTreeSet::new(),
             condition_target: None,
             menu: None,
+            level_up_points: None,
             race_menu: RaceMenu::Creator,
             race_menu_studio: false,
             menu_under: None,
@@ -5806,6 +5822,11 @@ impl<'a> Game<'a> {
     /// it: `GetCurrentObjective` answers the objective touched first most recently (the match
     /// arm in `fnv-extender`'s `nvse_other.rs`).
     pub fn refresh_current_objective(&mut self) {
+        // A save that kept the answer has it already (#9930): the load's own refresh (the
+        // engine's, as it puts the active quest back) leaves it, later ones do not.
+        if std::mem::take(&mut self.other.current_objective_saved) {
+            return;
+        }
         if let Some(q) = self.ui.active_quest {
             if let Some((&i, _)) = self.quest_state(q).objectives.iter().find(|(_, o)| o.displayed && !o.completed) {
                 self.other.last_current_objective = i;
@@ -7612,7 +7633,12 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), ..session }
+        // A runtime clone's id can name another form after the load, so its keywords go.
+        let keywords = std::mem::take(&mut self.jip2.keywords)
+            .into_iter()
+            .filter(|(id, _)| self.data.sigs.contains_key(id))
+            .collect();
+        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -7689,6 +7715,7 @@ impl<'a> Game<'a> {
         self.jippp.lists_replaced();
         self.other.lev_actors = s.lev_actors;
         self.other.lev_flags = s.lev_flags;
+        self.jip2.keywords = s.keywords;
         // A load's one walk over the loaded actors, now that the session's list edits are
         // back: an actor the save holds pins for keeps them (`Game::restore`); one it holds
         // none for (an older save, an actor never pinned) is pinned from the lists as they
@@ -9592,6 +9619,7 @@ impl<'a> Game<'a> {
             !std::mem::take(v).is_empty()
         }
         match code {
+            menus::LEVEL_UP => self.level_up_points.take().is_some(),
             menus::BARTER => drop(&mut self.barter_requests),
             menus::CONTAINER => drop(&mut self.teammate_containers),
             crate::crafting::RECIPE_MENU => drop(&mut self.recipe_requests),
@@ -12733,6 +12761,7 @@ impl<'a> Game<'a> {
             due_children: self.due_children.clone(),
             menu_under,
             tutorial: self.tutorial.clone(),
+            current_objective: Some(self.other.last_current_objective),
             say_to_unsaid: self.say_to_unsaid.clone(),
             queued_ref_events: self.queued_ref_events.clone(),
             dying: self.dying.clone(),
@@ -12893,6 +12922,10 @@ impl<'a> Game<'a> {
         g.due_children = s.due_children.clone();
         g.menu_under = s.menu_under;
         g.tutorial = s.tutorial.clone();
+        if let Some(i) = s.current_objective {
+            g.other.last_current_objective = i;
+            g.other.current_objective_saved = true;
+        }
         g.say_to_unsaid = s.say_to_unsaid.clone();
         g.queued_ref_events = s.queued_ref_events.clone();
         g.dying = s.dying.clone();
@@ -14181,6 +14214,11 @@ impl Host for Exec<'_, '_> {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
             return functions::player_source::call(self.game, &source_ctx, on, name, args);
+        }
+        if functions::items::handles_source(name) {
+            let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
+                action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
+            return functions::items::call_source(self.game, &source_ctx, on, name, args);
         }
         if functions::refs::handles_source(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,

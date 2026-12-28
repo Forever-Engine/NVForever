@@ -40,9 +40,14 @@ mod far_furniture;
 #[path = "carry/first_place.rs"]
 mod first_place;
 
+#[path = "carry/arrival_searches.rs"]
+mod arrival_searches;
+
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
 
+#[path = "carry/unseen_doors.rs"]
+mod unseen_doors;
 #[path = "carry/turn_from_unreachable.rs"]
 mod turn_from_unreachable;
 #[path = "carry/two_banks.rs"]
@@ -9283,6 +9288,13 @@ fn set_package_flag_location_and_travel_to_ref_reach_ai_carry() {
     let mut baseline = sim(&f, &[R_TRAVEL]);
     baseline.run(1.0);
     assert_eq!(trip_running(&baseline), Some(false));
+
+    let mut forced = sim(&f, &[R_TRAVEL]);
+    let ctx = fnv_game::game::RunCtx { self_ref: Some(FormId(R_TRAVEL)), ..Default::default() };
+    forced.game.run_query("Begin Function { }\nSetForceRun 2\nEnd\n", ctx).unwrap();
+    forced.run(1.0);
+    assert_eq!(trip_running(&forced), Some(true));
+    assert!(forced.ai.agents[&FormId(R_TRAVEL)].walker.speed > baseline.ai.agents[&FormId(R_TRAVEL)].walker.speed);
 
     // SetPackageFlag bit 13 (ALWAYS_RUN) + SetPackageLocationReference to MarkA reach Ai::begin and Ai::plan.
     let mut edited = sim(&f, &[R_TRAVEL]);
