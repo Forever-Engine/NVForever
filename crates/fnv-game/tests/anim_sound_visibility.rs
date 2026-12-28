@@ -124,11 +124,16 @@ fn named_animation_sound_visibility_is_isolated_from_other_sound_commands() {
     assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), PLAYING);
     assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player 0.05)"), PLAYING);
     assert_eq!(g.gaps.sounds.stops, [fnv_game::ext_state::nvse_sound::SoundStop { sound: SOUND, source: Some(PLAYER), before_id: id_o, fade_secs: 0.05 }]);
-    // Second StopSoundAlt on player returns 0.
-    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), SILENT);
+    // Same-frame repeat returns 1 (matching sa_03 ret(sP=1,sP2=1,sL=0)) without dispatching a duplicate stop.
+    g.gaps.sounds.stops.clear();
+    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), PLAYING);
+    assert!(g.gaps.sounds.stops.is_empty());
     g.frame = 28;
     g.gaps.sounds.tick(0.6, g.frame);
     assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), SILENT);
+    // Later-frame repeat returns 0 once the stop has completed.
+    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), SILENT);
+    assert!(g.gaps.sounds.stops.is_empty());
     // Sound is still playing overall because other_ref was not stopped.
     assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound)"), PLAYING);
 

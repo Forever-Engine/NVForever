@@ -120,18 +120,26 @@ impl SoundState {
     /// StopSoundAlt of `sound` at `source` in `frame` (with optional `fade_secs`): stops
     /// only non-animation-key playings of `sound` bound to `source`, leaving other
     /// references, 2D playings, and named animation-key entries untouched. Returns `true`
-    /// when at least one engine-tracked playing at `source` was stopped.
+    /// when an active playing at `source` was stopped in `frame` (including a same-frame
+    /// repeat while `IsSoundPlaying` still reads 1, without dispatching a duplicate
+    /// [`SoundStop`], matching verbatim `sa_03_stop_sound_alt_per_ref` `ret(sP=1,sP2=1,sL=0)`),
+    /// and `false` when idle or on later frames after the stop completes.
     pub fn stop_source(&mut self, sound: FormId, source: FormId, frame: u64, fade_secs: f32) -> bool {
-        let mut any_engine = false;
-        for p in self.played.iter_mut().filter(|p| p.sound == sound && p.source == Some(source) && !p.anim_key && p.stopped.is_none()) {
-            p.stopped = Some(frame);
-            any_engine = true;
+        let mut newly_stopped = false;
+        let mut same_frame_repeat = false;
+        for p in self.played.iter_mut().filter(|p| p.sound == sound && p.source == Some(source) && !p.anim_key) {
+            if p.stopped.is_none() {
+                p.stopped = Some(frame);
+                newly_stopped = true;
+            } else if p.stopped == Some(frame) {
+                same_frame_repeat = true;
+            }
         }
-        if any_engine {
+        if newly_stopped {
             let fade = if fade_secs > 0.0 && fade_secs.is_finite() { fade_secs } else { 0.0 };
             self.stops.push(SoundStop { sound, source: Some(source), before_id: self.next_id, fade_secs: fade });
         }
-        any_engine
+        newly_stopped || same_frame_repeat
     }
 
     /// One frame of `dt` seconds ends; sounds over or stopped before `frame` are dropped.

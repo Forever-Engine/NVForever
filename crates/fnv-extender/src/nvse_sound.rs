@@ -268,12 +268,14 @@ mod tests {
         let id_b = st.ask(s, Some(ref_b), 10);
         assert!(st.stop_source(s, ref_a, 12, 0.25));
         assert_eq!(st.stops, vec![SoundStop { sound: s, source: Some(ref_a), before_id: id_b, fade_secs: 0.25 }]);
-        // Second stop on ref_a finds nothing active and pushes no stop.
+        // Same-frame repeat returns true (matching sa_03 sP=1,sP2=1) without pushing a duplicate stop.
         st.stops.clear();
-        assert!(!st.stop_source(s, ref_a, 12, 0.0));
+        assert!(st.stop_source(s, ref_a, 12, 0.0));
         assert!(st.stops.is_empty());
-        // On the next frame, ref_a's script play is gone while anim_key, ref_b, and 2D remain playing.
+        // On the next frame, ref_a's script play is gone (later-frame repeat returns false) while anim_key, ref_b, and 2D remain playing.
         st.tick(0.02, 13);
+        assert!(!st.stop_source(s, ref_a, 13, 0.0));
+        assert!(st.stops.is_empty());
         assert!(!st.played.iter().any(|p| p.source == Some(ref_a) && !p.anim_key));
         assert!(st.played.iter().any(|p| p.source == Some(ref_a) && p.anim_key && st.playing(p, 13)));
         assert!(st.played.iter().any(|p| p.source == Some(ref_b) && st.playing(p, 13)));
