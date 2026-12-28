@@ -1814,6 +1814,8 @@ impl PhysWorld {
                 let pressed = (wedge || collisions.iter().any(|h| h.hit.normal1.z.abs() < GROUND_EDGE_MIN_Z)).then(|| (c.stair.footing.map_or(base, |f| f.max(base)), Tall::Ledge));
                 let first = if climbing { Tall::Climb } else { Tall::Flight };
                 for (tread, kind) in [Some((tread, first)), from_edge, pressed].into_iter().flatten() {
+                    // A riser counts from the end of the tread before it, which may climb itself.
+                    let tread = if kind == Tall::Ledge { tread } else { tread_end(&q, c, tread, want, walkable, k) };
                     let highest = if kind == Tall::Ledge { PRESSED_LEDGE.min(c.params.stair_step_height) } else { c.params.stair_step_height };
                     let tall = (tread - rest).max(0.0) + highest;
                     let tall_opts = ShapeCastOptions { max_time_of_impact: (tall + offset) * k, ..opts };
@@ -2575,10 +2577,11 @@ fn step_up_move(
         // and `step_width` together, it reaches `step_width` from its own edge, level or
         // tilted a little, before the next riser.
         let reaches = |dir: Vector, reach: f32| {
+            // The cast may report the contact a little below the edge.
             let mut before = down.witness1.z / k;
             (0..=TREAD_LOOKS).all(|i| {
                 let d = STAIR_TREAD_LOOK + (reach - STAIR_TREAD_LOOK) * i as f32 / TREAD_LOOKS as f32;
-                tall_top(Vector::new(down.witness1.x, down.witness1.y, 0.0) + dir * (d * k)).is_some_and(|z| (z - std::mem::replace(&mut before, z)).abs() <= STAIR_TOP_LEVEL)
+                tall_top(Vector::new(down.witness1.x, down.witness1.y, 0.0) + dir * (d * k)).is_some_and(|z| (z - std::mem::replace(&mut before, z)).abs() <= if i == 0 { STEP_TOP_BELOW } else { STAIR_TOP_LEVEL })
             })
         };
         let tread_deep = |reach: f32| reaches(dir, reach);
@@ -2595,9 +2598,9 @@ fn step_up_move(
             let edge = down.witness1.z / k;
             (1..=(FLIGHT_REACH / FACE_LOOK) as usize).any(|i| {
                 let at = down.witness1 + dir * (i as f32 * FACE_LOOK * k);
-                let from = edge + c.params.stair_step_height + STAIR_TOP_LEVEL;
+                let from = edge + TREAD_CLIMB + c.params.stair_step_height + STAIR_TOP_LEVEL;
                 let ray = rapier3d::geometry::Ray::new(Vector::new(at.x, at.y, from * k), -Vector::Z);
-                q.cast_ray_and_get_normal(&ray, (c.params.stair_step_height + STAIR_TOP_LEVEL - STAIR_MIN_RISE) * k, true).is_some_and(|(_, r)| r.normal.z >= walkable && r.time_of_impact > 0.0)
+                q.cast_ray_and_get_normal(&ray, (TREAD_CLIMB + c.params.stair_step_height + STAIR_TOP_LEVEL - STAIR_MIN_RISE) * k, true).is_some_and(|(_, r)| r.normal.z >= walkable && r.time_of_impact > 0.0)
             })
         };
         // With another riser behind it a tread may be shallower (a leaning riser, issue #9495).
@@ -2690,6 +2693,23 @@ fn stair_tread(q: &rapier3d::pipeline::QueryPipeline, c: &Character, pos: &Pose,
         .filter(|(_, r)| r.normal.z >= walkable)
         .map(|(_, r)| (w.z + STAIR_TREAD_LOOK * k - r.time_of_impact) / k)
 }
+
+/// How high a tread at `tread` gets before the riser ahead of `c` along `want`: its highest
+/// walkable point below the cone's rim, at most [`TREAD_CLIMB`] higher (the Rivet City lab
+/// stairs' treads climb about 2.6 themselves, issue #9495) [design].
+fn tread_end(q: &rapier3d::pipeline::QueryPipeline, c: &Character, tread: f32, want: Vector, walkable: f32, k: f32) -> f32 {
+    let dir = Vector::new(want.x, want.y, 0.0) / want.x.hypot(want.y);
+    let from = tread + TREAD_CLIMB;
+    [1.0f32, 0.75, 0.5, 0.25].into_iter().fold(tread, |z, share| {
+        let at = vec3(c.feet) * k + dir * ((c.params.radius * share - STAIR_TREAD_LOOK) * k);
+        let ray = rapier3d::geometry::Ray::new(Vector::new(at.x, at.y, from * k), -Vector::Z);
+        q.cast_ray_and_get_normal(&ray, TREAD_CLIMB * k, true).filter(|(_, r)| r.normal.z >= walkable).map_or(z, |(_, r)| z.max(from - r.time_of_impact / k))
+    })
+}
+
+/// How much a tread may climb itself, from its edge to the next riser, game units [design:
+/// 11 degrees over 22].
+const TREAD_CLIMB: f32 = 4.5;
 
 /// How far beyond a support's contact [`stair_tread`] looks for its top, and how far above
 /// and below it, game units [design: past an edge's rounding, well short of a riser].

@@ -77,14 +77,18 @@ fn walk(w: &mut PhysWorld, p: CharacterParams, start: [f32; 3], velocity: [f32; 
     (c, longest)
 }
 
-/// A flight along x from 100: a first riser of 25, then six of `rise`, treads `depth` deep
+/// A flight along x from 100: a first riser of 25, then five of `rise` and one of `last`, treads `depth` deep
 /// that climb `tilt` and whose risers lean by `lean`; a wall beside it at y = -65. Returns
 /// where the landing starts.
-fn flight_beside_a_wall(w: &mut PhysWorld, rise: f32, depth: f32, tilt: f32, lean: f32) -> f32 {
+fn flight_beside_a_wall(w: &mut PhysWorld, rise: f32, last: f32, depth: f32, tilt: f32, lean: f32) -> f32 {
     let (mut x, mut z) = (100.0, 0.0);
     let mut profile = vec![[x, z]];
     for i in 0..7 {
-        z += if i == 0 { 25.0 } else { rise };
+        z += match i {
+            0 => 25.0,
+            6 => last,
+            _ => rise,
+        };
         profile.push([x + lean, z]);
         if i < 6 {
             x += depth;
@@ -107,11 +111,38 @@ fn a_flight_is_climbed_at_a_slant_and_along_a_wall_at_every_rate() {
                 for speed in SPEEDS {
                     for hz in RATES {
                         let mut w = floor(hz);
-                        let landing = flight_beside_a_wall(&mut w, rise, depth, tilt, lean);
+                        let landing = flight_beside_a_wall(&mut w, rise, rise, depth, tilt, lean);
                         let (s, c) = turn.to_radians().sin_cos();
                         let v = [speed * c, -speed * s];
                         let (c, held) = walk(&mut w, p, [0.0, 0.0, 1.0], v, hz, (landing + 60.0) / v[0] + 1.0, |f| f[0], landing + 30.0);
                         let case = format!("{who}: risers {rise}, treads {depth} tilted {tilt}, leaning {lean}, slant {turn}, speed {speed} at {hz} Hz");
+                        assert!(c.feet[0] > landing + 20.0, "{case}: stopped at {:?}, the landing is at {landing}", c.feet);
+                        assert!(held <= NO_HOLD, "{case}: held for {held} s");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_taller_last_riser_is_climbed_by_steps_of_every_length() {
+    // Steps from 0.3 to 5 long. The treads climb themselves, so from their edge the last
+    // riser is up to 3.4 higher than from the end next to it.
+    let paces = [(30.0f32, 60.0f32), (40.0, 60.0), (48.0, 60.0), (60.0, 100.0), (77.0, 60.0), (77.0, 120.0), (77.0, 240.0), (154.0, 240.0), (308.0, 60.0)];
+    for (who, p) in walkers() {
+        for (depth, tilt) in [(21.0f32, 2.6f32), (21.0, 3.4), (22.5, 2.2)] {
+            for last in [30.0f32, 32.0, 33.0, 34.0, 37.5] {
+                for start in [0.0f32, 1.3] {
+                    for (speed, hz) in paces {
+                        let mut w = floor(hz);
+                        let landing = flight_beside_a_wall(&mut w, 29.5, last, depth, tilt, 0.0);
+                        let (c, held) = walk(&mut w, p, [start, 0.0, 1.0], [speed, 0.0], hz, (landing + 60.0) / speed + 1.0, |f| f[0], landing + 30.0);
+                        let case = format!("{who}: last riser {last}, treads {depth} tilted {tilt}, from {start}, speed {speed} at {hz} Hz");
+                        if last > 36.0 {
+                            assert!(speed > 100.0 || c.feet[0] < landing, "{case}: climbed, {:?}", c.feet);
+                            continue;
+                        }
                         assert!(c.feet[0] > landing + 20.0, "{case}: stopped at {:?}, the landing is at {landing}", c.feet);
                         assert!(held <= NO_HOLD, "{case}: held for {held} s");
                     }

@@ -3710,6 +3710,9 @@ The reported places were measured with game data [observed: walks in the game on
   in a step, less than the 0.25 asked for, and the wedge rule puts it back. Sliding along a
   riser used up the 64 a climb lasts. A sprint goes from edge to edge without standing on a
   tread, and its next riser was measured from the ground before the stairs.
+- A riser counted from the edge of the tread before it. These treads climb about 2.6
+  themselves, so a riser of 33 read as almost 36 and steps under about 0.7 long never got
+  over the stairs' last one [observed: `fnvtool phys walk`, pull request #10410].
 - The rotunda's plate is above `step_height` and no stair, so no step rule covered it. Whether
   a step got further was compared in the wrong unit, which refused short steps along a wall.
 - Between the face overhead and the ground the controller's sweep slid from the one to the
@@ -3726,6 +3729,8 @@ The reported places were measured with game data [observed: walks in the game on
   on is the one the next riser is measured from (without a climb under way: only when that
   riser is part of a flight).
 - A tall step goes at least 1.7 forward (the gap and 1).
+- A riser counts from the highest point of the tread before it, at most 4.5 above its edge
+  (`TREAD_CLIMB`); the limit of 34 is that of the riser itself.
 - A ledge of up to 30 that reaches 22 back from its edge is climbed when a wall presses the
   character against its side (`PRESSED_LEDGE`): as high as it gets onto a ledge straight ahead
   at a walk (§6.9.6).
@@ -3749,7 +3754,8 @@ included, 506 were held before and 15 now, all 15 straight at it. The crate's ot
 unchanged. `crates/fnv-phys/tests/pressed_steps.rs` has the two shapes measured since, at 30,
 60, 75, 100, 144 and 240 steps a second and 75 to 520 units/s: stairs of 21 at slants up to 30°
 along a wall, and the closing floor beside a plate of 21 to 28.5, from six ways, all walked; a
-plate of 32, or one 14 deep, still stops the character. Not run on the machine that made the
+plate of 32, or one 14 deep, still stops the character. A last riser of up to 34 is climbed by
+steps from 0.3 to 5 long, one of 37.5 is not at a walk. Not run on the machine that made the
 change: anything with game data.
 
 **Open**: whether the original's player passes the gift shop's rubble at all is not known.
