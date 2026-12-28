@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -49,6 +50,7 @@ IGNORED_ENV_KEYS = {
     "RUSTUP_TOOLCHAIN",
 }
 SKIP_DIR_NAMES = {".git", "target"}
+PRECALC_RE = re.compile(r"^\d+\.\d+s \((.+)\)$")
 
 
 class UnsafeVendorTreeError(Exception):
@@ -250,6 +252,15 @@ def _raise_walk_error(exc: OSError) -> None:
     raise UnsafeVendorTreeError(f"unreadable vendor path: {exc}") from exc
 
 
+def _should_skip_vendor_dir(dp: Path, root_resolved: Path, dname: str) -> bool:
+    """Skip `.git` anywhere and `target` only at the top level of a vendor unit.
+
+    Nested source directories named `target` (e.g. `src/target/mod.rs`) remain hashed
+    and timestamp-normalized so real Rust modules can never escape digest validation.
+    """
+    return dname == ".git" or (dname == "target" and dp == root_resolved)
+
+
 def hash_directory_tree(root_dir: Path) -> str:
     """Deterministic SHA-256 of relative POSIX paths, file modes, and contents.
 
@@ -271,7 +282,7 @@ def hash_directory_tree(root_dir: Path) -> str:
         dp = Path(dirpath)
         kept_dirs: list[str] = []
         for dname in sorted(dirnames):
-            if dname in SKIP_DIR_NAMES:
+            if _should_skip_vendor_dir(dp, root_resolved, dname):
                 continue
             dpath = dp / dname
             if is_reparse_or_symlink(dpath):
@@ -759,9 +770,9 @@ def hash_pkg_artifacts(target_dir: Path, pkg: dict[str, Any]) -> str | None:
     return hasher.hexdigest()
 
 
-def find_pkg_fingerprint_min_mtime(target_dir: Path, pkg: dict[str, Any]) -> int | None:
-    """Find minimum mtime (in whole seconds) across all fingerprint files for `pkg`."""
-    min_mtime: float | None = None
+def find_pkg_fingerprint_min_mtime_ns(target_dir: Path, pkg: dict[str, Any]) -> int | None:
+    """Find minimum mtime (in nanoseconds) across all fingerprint files for `pkg`."""
+    min_mtime_ns: int | None = None
     stems, _ = build_pkg_stems([pkg])
 
     for prof in iter_profile_dirs(target_dir):
@@ -777,9 +788,9 @@ def find_pkg_fingerprint_min_mtime(target_dir: Path, pkg: dict[str, Any]) -> int
                             for f in fp.iterdir():
                                 _assert_not_link(f, "fingerprint file")
                                 if f.is_file():
-                                    mt = f.stat().st_mtime
-                                    if min_mtime is None or mt < min_mtime:
-                                        min_mtime = mt
+                                    mt_ns = f.stat().st_mtime_ns
+                                    if min_mtime_ns is None or mt_ns < min_mtime_ns:
+                                        min_mtime_ns = mt_ns
 
         fp_root = prof / ".fingerprint"
         if fp_root.is_dir():
@@ -789,25 +800,131 @@ def find_pkg_fingerprint_min_mtime(target_dir: Path, pkg: dict[str, Any]) -> int
                     for f in child.iterdir():
                         _assert_not_link(f, ".fingerprint file")
                         if f.is_file():
-                            mt = f.stat().st_mtime
-                            if min_mtime is None or mt < min_mtime:
-                                min_mtime = mt
+                            mt_ns = f.stat().st_mtime_ns
+                            if min_mtime_ns is None or mt_ns < min_mtime_ns:
+                                min_mtime_ns = mt_ns
 
-    if min_mtime is None:
+    return min_mtime_ns
+
+
+def find_pkg_fingerprint_min_mtime(target_dir: Path, pkg: dict[str, Any]) -> int | None:
+    """Find minimum mtime (in whole seconds) across all fingerprint files for `pkg`."""
+    min_ns = find_pkg_fingerprint_min_mtime_ns(target_dir, pkg)
+    if min_ns is None:
         return None
-    return max(1, int(min_mtime) - 2)
+    return max(1, (min_ns // 1_000_000_000) - 2)
+
+
+def _iter_pkg_run_build_script_jsons(target_dir: Path, pkg: dict[str, Any]) -> list[Path]:
+    """Return all `run-build-script-*.json` fingerprint files belonging to `pkg`."""
+    stems, _ = build_pkg_stems([pkg])
+    found: list[Path] = []
+    for prof in iter_profile_dirs(target_dir):
+        build_dir = prof / "build"
+        if build_dir.is_dir():
+            for child in sorted(build_dir.iterdir()):
+                if is_cargo_1_101_pkg_dir(child) and child.name in stems:
+                    for hash_dir in sorted(child.iterdir()):
+                        _assert_not_link(hash_dir, "build hash dir")
+                        fp = hash_dir / "fingerprint"
+                        _assert_not_link(fp, "fingerprint directory")
+                        if fp.is_dir():
+                            for f in sorted(fp.iterdir()):
+                                _assert_not_link(f, "fingerprint file")
+                                if f.is_file() and f.name.startswith("run-build-script-") and f.name.endswith(".json"):
+                                    found.append(f)
+
+        fp_root = prof / ".fingerprint"
+        if fp_root.is_dir():
+            for child in sorted(fp_root.iterdir()):
+                _assert_not_link(child, ".fingerprint entry")
+                if child.is_dir() and legacy_entry_stem(child.name) in stems:
+                    for f in sorted(child.iterdir()):
+                        _assert_not_link(f, ".fingerprint file")
+                        if f.is_file() and f.name.startswith("run-build-script-") and f.name.endswith(".json"):
+                            found.append(f)
+    return found
+
+
+def _resolve_witness_file(
+    pkg_root: Path, rel_str: str, vendor_dir: Path | None = None
+) -> Path | None:
+    """Validate and resolve a Cargo `Precalculated` relative witness path within the hashed source tree."""
+    if not rel_str or Path(rel_str).is_absolute():
+        return None
+    pkg_resolved = pkg_root.resolve()
+    cand_lex = Path(os.path.normpath(os.path.join(str(pkg_resolved), rel_str)))
+    if not cand_lex.is_relative_to(pkg_resolved) or cand_lex == pkg_resolved:
+        return None
+    rel_pkg_parts = cand_lex.relative_to(pkg_resolved).parts
+    if ".git" in rel_pkg_parts or rel_pkg_parts[0] == "target":
+        return None
+    if vendor_dir is not None:
+        vroot = vendor_dir.resolve()
+        if not cand_lex.is_relative_to(vroot) or cand_lex == vroot:
+            return None
+        cur = vroot
+        for dname in cand_lex.relative_to(vroot).parts[:-1]:
+            if _should_skip_vendor_dir(cur, vroot, dname):
+                return None
+            cur = cur / dname
+    _assert_no_link_components(pkg_resolved, cand_lex)
+    if not _path_exists_or_link(cand_lex) or is_reparse_or_symlink(cand_lex):
+        return None
+    st = os.lstat(cand_lex)
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    return cand_lex
+
+
+def find_pkg_precalculated_witness(target_dir: Path, pkg: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract Cargo's `Precalculated` max-mtime witness for build scripts without `rerun-if-changed`.
+
+    When a path package's `build.rs` emits no `cargo:rerun-if-changed=...`, Cargo records
+    `{"Precalculated": "<secs>.<nanos>s (<rel_path>)"}` in `run-build-script-*.json` and
+    checks it for exact equality on the next build. Recording the witness file's exact
+    nanosecond mtime lets `cmd_restore` reproduce the identical fingerprint after verifying
+    full source and artifact SHA-256 digests.
+    """
+    manifest_raw = pkg.get("manifest_path")
+    if not manifest_raw:
+        return None
+    pkg_root = Path(manifest_raw).parent
+    rel_candidates: set[str] = set()
+    for jf in _iter_pkg_run_build_script_jsons(target_dir, pkg):
+        try:
+            data = json.loads(jf.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for item in data.get("local", []):
+            if isinstance(item, dict) and isinstance(item.get("Precalculated"), str):
+                m = PRECALC_RE.match(item["Precalculated"])
+                if m:
+                    rel_candidates.add(m.group(1).replace("\\", "/"))
+    if len(rel_candidates) != 1:
+        return None
+    rel = next(iter(rel_candidates))
+    witness_file = _resolve_witness_file(pkg_root, rel, vendor_dir=pkg.get("_vendor_dir"))
+    if witness_file is None:
+        return None
+    return {"rel": rel, "mtime_ns": os.lstat(witness_file).st_mtime_ns}
 
 
 def set_dir_mtime(root_dir: Path, mtime_sec: int) -> int:
     count = 0
+    root_resolved = root_dir.resolve()
     for dirpath, dirnames, filenames in os.walk(
-        root_dir, followlinks=False, onerror=_raise_walk_error
+        root_resolved, followlinks=False, onerror=_raise_walk_error
     ):
+        dp = Path(dirpath)
         dirnames[:] = [
-            d for d in dirnames if d not in SKIP_DIR_NAMES and not is_reparse_or_symlink(Path(dirpath) / d)
+            d
+            for d in dirnames
+            if not _should_skip_vendor_dir(dp, root_resolved, d)
+            and not is_reparse_or_symlink(dp / d)
         ]
         for fname in filenames:
-            fpath = Path(dirpath) / fname
+            fpath = dp / fname
             if not is_reparse_or_symlink(fpath) and fpath.is_file():
                 os.utime(fpath, (mtime_sec, mtime_sec))
                 count += 1
@@ -1019,6 +1136,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
     # (e.g. `windows-clippy` builds `. -> target` and `engine -> target` sharing `vendor/rapier3d`;
     # setting the second workspace's newer mtime would invalidate the first workspace's fingerprint).
     pending_mtimes: dict[Path, int] = {}
+    pending_witnesses: dict[Path, int | None] = {}
     all_valid = True
 
     for ws_root, target_dir in workspaces:
@@ -1104,6 +1222,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 continue
 
             dir_mtimes: list[int] = []
+            dir_witnesses: list[tuple[Path, int]] = []
             dir_ok = True
             verified_in_dir: list[dict[str, Any]] = []
             for vpkg in pkgs_in_dir:
@@ -1134,7 +1253,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
                     continue
                 saved_mt = entry.get("mtime_sec")
                 saved_art_sha = entry.get("artifacts_sha256")
-                fp_mt = find_pkg_fingerprint_min_mtime(target_dir, vpkg)
+                fp_mt_ns = find_pkg_fingerprint_min_mtime_ns(target_dir, vpkg)
+                fp_mt = max(1, (fp_mt_ns // 1_000_000_000) - 2) if fp_mt_ns is not None else None
                 try:
                     cur_art_sha = hash_pkg_artifacts(target_dir, vpkg)
                 except (UnsafeVendorTreeError, OSError):
@@ -1144,6 +1264,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
                     or saved_mt <= 0
                     or not isinstance(saved_art_sha, str)
                     or fp_mt is None
+                    or fp_mt_ns is None
                     or cur_art_sha is None
                 ):
                     dir_ok = False
@@ -1153,7 +1274,26 @@ def cmd_restore(args: argparse.Namespace) -> int:
                     dir_ok = False
                     misses.append(f"{name}(artifacts-corrupt)")
                     continue
-                dir_mtimes.append(min(saved_mt, fp_mt))
+                cand_mt = min(saved_mt, fp_mt)
+                pw = entry.get("precalc_witness")
+                if isinstance(pw, dict):
+                    pw_rel = pw.get("rel")
+                    pw_ns = pw.get("mtime_ns")
+                    if (
+                        isinstance(pw_rel, str)
+                        and isinstance(pw_ns, int)
+                        and pw_ns > 0
+                        and pw_ns <= fp_mt_ns
+                        and vpkg.get("manifest_path")
+                    ):
+                        wfile = _resolve_witness_file(
+                            Path(vpkg["manifest_path"]).parent, pw_rel, vendor_dir=vdir
+                        )
+                        if wfile is not None:
+                            # Keep every other file strictly older than the Precalculated witness.
+                            cand_mt = min(cand_mt, max(1, (pw_ns // 1_000_000_000) - 2))
+                            dir_witnesses.append((wfile, pw_ns))
+                dir_mtimes.append(cand_mt)
                 verified_in_dir.append(vpkg)
 
             if dir_ok:
@@ -1163,6 +1303,11 @@ def cmd_restore(args: argparse.Namespace) -> int:
                     pending_mtimes[vdir] = safe_mt if prev_mt is None else min(prev_mt, safe_mt)
                     for vpkg in verified_in_dir:
                         hits.append(f"{vpkg['name']}(@{pending_mtimes[vdir]})")
+                    for wfile, pw_ns in dir_witnesses:
+                        if wfile not in pending_witnesses:
+                            pending_witnesses[wfile] = pw_ns
+                        elif pending_witnesses[wfile] != pw_ns:
+                            pending_witnesses[wfile] = None
             else:
                 for vpkg in pkgs_in_dir:
                     dirty_ids.add(vpkg["id"])
@@ -1187,6 +1332,10 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
     for vdir, safe_mt in sorted(pending_mtimes.items(), key=lambda x: str(x[0])):
         set_dir_mtime(vdir, safe_mt)
+
+    for wfile, w_ns in sorted(pending_witnesses.items(), key=lambda x: str(x[0])):
+        if w_ns is not None and wfile.is_file() and not is_reparse_or_symlink(wfile):
+            os.utime(wfile, ns=(w_ns, w_ns))
 
     write_github_outputs({"cache-valid": "true" if all_valid else "false"})
     return 0
@@ -1255,12 +1404,16 @@ def cmd_prune(args: argparse.Namespace) -> int:
                     skipped_unsafe.append(name)
                     continue
                 if fp_mt is not None and art_sha is not None:
-                    manifest_crates[name] = {
+                    entry: dict[str, Any] = {
                         "rel_dir": vpkg["_vendor_rel"],
                         "sha256": dir_hashes[vdir],
                         "artifacts_sha256": art_sha,
                         "mtime_sec": fp_mt,
                     }
+                    witness = find_pkg_precalculated_witness(target_dir, vpkg)
+                    if witness is not None:
+                        entry["precalc_witness"] = witness
+                    manifest_crates[name] = entry
                 elif fp_mt is None and not art_files:
                     manifest_unbuilt.append(name)
                 else:
