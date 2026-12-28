@@ -272,17 +272,21 @@
             "SynchronizePosition",
             "IsSynchronized"
           ],
-          "claim": "Verify SynchronizePositionAlt modes 1..4 on a loaded reference (pos+rot sync), arg4 values 0 vs 50 (0.0 Z delta), array arg3 (root pos without rotation), and ModSynchronizedPosition modes 2 and omitted 3-arg plus classic SynchronizePosition offset replacement (+5 -> +25 = +20 delta).",
-          "expected": "Modes 1..4 all return 1 with IsSynchronized==1 and sync position and rotation; arg4 0 vs 50 produces dZ==0.0; array arg3 syncs root pos without changing Z angle; ModSynchronizedPosition mode 2 and 3-arg shift Y/Z in world axes and clear IsSynchronized; on classic +5 Z sync, ModSynchronizedPosition 0 0 25 0 shifts Z by +20.0 (replacing +5 with +25).",
+          "claim": "Verify single-tick SynchronizePositionAlt return values and IsSynchronized transitions across modes 1..4, arg4 0 vs 50 Z equality, array arg3 return/root-X/preserved-angle behavior, and immediate ModSynchronizedPosition mode 2, 3-arg, and classic SynchronizePosition (+5 -> +25) offset replacement.",
+          "expected": "Each SynchronizePositionAlt mode 1..4 returns 1 with IsSynchronized==1; arg4 0 vs 50 has dZ==0.0; array arg3 returns 1 with root-relative dxArr==0.0 and preserved Z angle 33; ModSynchronizedPosition mode 2 and 3-arg shift Y/Z in world axes and clear IsSynchronized; on classic +5 Z sync, ModSynchronizedPosition 0 0 25 0 shifts Z by +20.0 (multi-frame next-tick rotation persistence was verified separately in multi-frame isolated staging runs).",
           "script_lines": [
             "ref rWeap = GetFormFromMod \"FalloutNV.esm\" \"0000434F\"",
             "ref rC1 = Player.PlaceAtMe rWeap 1",
             "ref rC2 = Player.PlaceAtMe rWeap 1",
             "Player.SetAngle Z 90",
             "int r1 = rC1.SynchronizePositionAlt 1 Player \"Bip01 Head\" 0",
+            "int is1 = rC1.IsSynchronized",
             "int r2 = rC1.SynchronizePositionAlt 2 Player \"Bip01 Head\" 0",
+            "int is2 = rC1.IsSynchronized",
             "int r3 = rC1.SynchronizePositionAlt 3 Player \"Bip01 Head\" 0",
+            "int is3 = rC1.IsSynchronized",
             "int r4 = rC1.SynchronizePositionAlt 4 Player \"Bip01 Head\" 0",
+            "int is4 = rC1.IsSynchronized",
             "int r4Fifty = rC2.SynchronizePositionAlt 4 Player \"Bip01 Head\" 50",
             "float dZArg4 = (rC2.GetPos Z) - (rC1.GetPos Z)",
             "float yBefore = rC1.GetPos Y",
@@ -302,6 +306,7 @@
             "rC2.SetAngle Z 33",
             "array_var aOff = ar_List 10, 20, 30",
             "int rArr = rC2.SynchronizePositionAlt 4 Player aOff",
+            "float dxArr = (rC2.GetPos X) - (Player.GetPos X)",
             "float azArr = rC2.GetAngle Z",
             "rC1.SynchronizePositionAlt",
             "rC2.SynchronizePositionAlt",
@@ -309,8 +314,8 @@
             "rC1.MarkForDelete",
             "rC2.Disable",
             "rC2.MarkForDelete",
-            "PrintToConsole \"PROBE|jippp_05_sync_modes_rotation_and_arg4|m=%g/%g/%g/%g/%g|dZ4=%.1f|rArr=%g|azArr=%.1f\" r1 r2 r3 r4 r4Fifty dZArg4 rArr azArr",
-            "PrintToConsole \"PROBE|jippp_05_sync_modes_rotation_and_arg4|dyM2=%.1f,is=%g|dzM3=%.1f,is=%g|dzCl=%.1f\" dyM2 isAfterM2 dzM3 isAfterM3 dzClassic"
+            "PrintToConsole \"PROBE|jippp_05_sync_modes_rotation_and_arg4|r=%g/%g/%g/%g/%g|is=%g/%g/%g/%g|dZ4=%.1f\" r1 r2 r3 r4 r4Fifty is1 is2 is3 is4 dZArg4",
+            "PrintToConsole \"PROBE|jippp_05_sync_modes_rotation_and_arg4|arr=%g,dx=%.1f,az=%.1f|dyM2=%.1f,is=%g|dzM3=%.1f,is=%g|dzCl=%.1f\" rArr dxArr azArr dyM2 isAfterM2 dzM3 isAfterM3 dzClassic"
           ],
           "wait_ticks_after": 1,
           "extra_steps": []

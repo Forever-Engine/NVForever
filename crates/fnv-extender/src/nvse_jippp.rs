@@ -479,8 +479,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 return Some(Ok(zero));
             };
             let is_array_arg3 = matches!(args.get(2), Some(XVal::Array(_)));
-            let node = text(args, 2);
-            let node = if node.is_empty() { "Scene Root".to_string() } else { node };
+            let node = if is_array_arg3 { String::new() } else { text(args, 2) };
             g.other.jip13.syncs.insert(
                 r,
                 fnv_game::ext_state::nvse_jip13::Sync {
