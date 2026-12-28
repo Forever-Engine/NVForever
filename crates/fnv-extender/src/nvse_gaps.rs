@@ -1076,9 +1076,15 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
+        // Reference-only display name (`ref.SetRefName [newName]`): overrides the display
+        // name of `subject` without renaming its base form or sibling references; omitted
+        // or empty string clears the override and restores the base name [documented: GECK
+        // wiki SetRefName; observed: gaps4, GetName does not read it; documented: LNGetName
+        // reads it]. Session-only in NVForever [design].
         "setrefname" => {
             if let Some(r) = subject {
-                g.gaps.ref_names.insert(r, text(args, 0));
+                let name = args.first().map(|_| text(args, 0));
+                g.set_ref_name(r, name);
             }
             zero
         }

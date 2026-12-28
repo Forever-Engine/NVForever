@@ -9428,9 +9428,9 @@ impl<'a> Game<'a> {
         if covered_by_boxes {
             return false;
         }
-        let title = self
-            .name_overrides
-            .get(&book)
+        let title = reference
+            .and_then(|r| self.gaps.ref_names.get(&r))
+            .or_else(|| self.name_overrides.get(&book))
             .or_else(|| self.name_overrides.get(&base))
             .or_else(|| self.forms.saved_names.get(&book))
             .or_else(|| self.forms.saved_names.get(&base))
@@ -13553,6 +13553,9 @@ impl Host for Exec<'_, '_> {
     /// the name typed in the name menu [observed: probe strings/04 gives the player's name].
     fn form_text(&mut self, form: u32) -> Option<String> {
         let f = FormId(form);
+        if let Some(n) = self.game.gaps.ref_names.get(&f) {
+            return Some(n.clone());
+        }
         if f == FormId::PLAYER_REF {
             if let Some(n) = self.game.player.name.clone() {
                 return Some(n);

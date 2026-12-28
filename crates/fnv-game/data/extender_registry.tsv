@@ -3207,7 +3207,7 @@ setrefencounterzone	nvse_jg2	implemented	Sets or clears the calling reference's 
 setreferenceflag	nvse_jip2	partial	Updates script-visible reference flags. Door accessibility and actor residency checks still read the original placement flags.
 setrefextradata	nvse_jip10	implemented	Stores a number or form in slots 0 to 17 or a string in slots 18 and 19 under the calling script's mod and saves it with the game. Wrong types are refused and a script with no mod stores nothing.
 setrefflag	script	partial	Updates script-visible reference flags. Door accessibility and actor residency checks still read the original placement flags.
-setrefname	nvse_gaps	stub	Stores the requested reference name in an unused table. Displayed names do not change.
+setrefname	nvse_gaps	implemented	Sets or clears (on empty/omitted arg) a per-reference display name without renaming the base form or sibling references; consumed by LNGetName, sync_world_names (container/barter menus), show_book_menu, and SimState::ref_shown_name (crosshair/dialogue/subtitles/VATS). Session-only.
 setrefrmodelpath	nvse_jip14	review	Stores the normalized per-reference model path (strips leading meshes\, empty/omitted clears to None) so destroyed.rs overrides base and destruction-stage models; clearing falls back to destruction stage or base. Redraw timing without Update3D is [hypothesis] and no engine test exercises this setter. Compiler alias: SetRefModel.
 setrefvariable	call	implemented	Writes a reference to an existing script variable on the target.
 setrefzone	nvse_jg2	implemented	Alias of SetRefEncounterZone: sets or clears the calling reference's zone in the world session map consumed by zone_of and level_at, returning 1 when done.
