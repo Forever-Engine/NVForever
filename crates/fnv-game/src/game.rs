@@ -947,6 +947,14 @@ impl FastTravel {
     }
 }
 
+/// Base values captured by DuplicateNPCStats before reference overrides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DuplicatedNpcStats {
+    pub level: f64,
+    pub attributes: [u8; 7],
+    pub skills: [f64; 14],
+}
+
 /// Run-time changes to base forms and cells (they apply to every reference of the form)
 /// [documented per function: catalogue summaries of SetEssential, SetActorFullName,
 /// SetQuestObject, SetCellOwnership, SetCellPublicFlag, SetItemValue, SetEnemy, SetAlly].
@@ -978,6 +986,9 @@ pub struct FormChanges {
     /// SetEssential on actor bases.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub essential: BTreeMap<FormId, bool>,
+    /// DuplicateNPCStats on Auto-calc NPC bases (actor-flags.md §7).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub duplicated_npc_stats: BTreeMap<FormId, DuplicatedNpcStats>,
     /// SetClass: actor base → its class in place of the record's (`Game::traits_class`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub classes: BTreeMap<FormId, FormId>,
@@ -2356,6 +2367,8 @@ pub(crate) struct ExtraIndex {
     pub(crate) damaged: BTreeSet<FormId>,
     /// `RefExtra::destroyed`, for [`Game::destroyed_refs`]: the compass asks every frame.
     pub(crate) destroyed: BTreeSet<FormId>,
+    /// References with a critical stage or a pile source for co-op replication.
+    pub(crate) critical: BTreeSet<FormId>,
     /// The references whose `RefExtra::current_package` is set, by that package, so
     /// `Game::followers_of` (GetFollowers) visits only the actors on a Follow or Accompany
     /// package instead of every `RefExtra` [observed: 2026-12-12, the script profiler on
@@ -2469,6 +2482,7 @@ impl ExtraIndex {
         set(&mut self.burning, r, e.is_some_and(|e| e.burning.is_some()));
         set(&mut self.damaged, r, e.is_some_and(|e| e.damage.is_some()));
         set(&mut self.destroyed, r, e.is_some_and(|e| e.destroyed));
+        set(&mut self.critical, r, e.is_some_and(|e| e.critical_stage != 0 || e.ash_pile_source.is_some()));
         let package = e.and_then(|e| e.current_package);
         let filed = self.package_of.get(&r).copied();
         if filed != package {
@@ -5795,7 +5809,14 @@ impl<'a> Game<'a> {
             (crate::ext_calls::EXTENDER.showoff_on_complete_objective)(self, q, index);
         }
         let first_touch = !self.quests.get(&q).is_some_and(|s| s.objectives.contains_key(&index));
-        let o = self.quest(q).objectives.entry(index).or_default();
+        let state = self.quest(q);
+        // Older snapshots have no insertion flag. Check existing visibility before
+        // the write, including when this write hides the last visible objective.
+        let named = def.name.as_deref().is_some_and(|name| !name.trim().is_empty());
+        if named && !state.journal_added {
+            state.journal_added = state.objectives.values().any(|o| o.displayed || o.completed);
+        }
+        let o = state.objectives.entry(index).or_default();
         let (d0, c0) = (o.displayed, o.completed);
         if let Some(d) = displayed {
             if d && !o.displayed {
@@ -5807,6 +5828,8 @@ impl<'a> Game<'a> {
             o.completed = c;
         }
         let (d1, c1) = (o.displayed, o.completed);
+        let added = named && !state.journal_added && (d1 || c1);
+        state.journal_added |= added;
         if first_touch {
             // the objective first touched most recently [hypothesis: #9930]
             self.other.last_current_objective = index;
@@ -5821,6 +5844,9 @@ impl<'a> Game<'a> {
             // "If the quest itself is already complete, no message will be displayed"].
             let silent = !d1 || self.quest(q).completed;
             self.emit(EventKind::ObjectiveCompleted { quest: q, index, on: c1, silent });
+        }
+        if added && self.handled("showoff:onquestadded") {
+            self.dispatch_event("ShowOff:OnQuestAdded", vec![fnv_script::vm::XVal::Ref(q.0)], None);
         }
         true
     }
@@ -7740,12 +7766,24 @@ impl<'a> Game<'a> {
         self.handled("itr:onentrypoint") && !self.event_names.iter().any(|event| event.eq_ignore_ascii_case("ITR:OnEntryPoint"))
     }
 
+    /// [observed: ext-showoff.md §15] Action on the live lockpick menu, before
+    /// JIP menu close. A practice lock has no calling reference.
+    pub fn dispatch_showoff_lockpick_menu_close(&mut self, target: Option<FormId>, code: i32) {
+        if self.menu == Some(menus::LOCKPICK) {
+            self.dispatch_event("ShowOff:OnLockpickMenuClose", vec![fnv_script::vm::XVal::Num(f64::from(code))], target);
+        }
+    }
+
     /// Run every handler registered for `event` whose filters match, highest priority
     /// first, ties in registration order [documented: SetEventHandler; Event Handler
     /// Priority System]. A handler may take fewer parameters than the event sends
     /// [documented: DispatchEventAlt]. Returns how many ran. Free when nothing is
     /// registered, so a firing point costs nothing in an unmodded game.
-    pub fn dispatch_event(&mut self, event: &str, mut args: Vec<fnv_script::vm::XVal>, on: Option<FormId>) -> usize {
+    pub fn dispatch_event(&mut self, event: &str, args: Vec<fnv_script::vm::XVal>, on: Option<FormId>) -> usize {
+        self.dispatch_event_with_min_arity(event, args, on, 0)
+    }
+
+    fn dispatch_event_with_min_arity(&mut self, event: &str, mut args: Vec<fnv_script::vm::XVal>, on: Option<FormId>, min_arity: usize) -> usize {
         if !self.event_taps.is_empty() {
             self.tap_event(event, &args);
         }
@@ -7758,7 +7796,10 @@ impl<'a> Game<'a> {
                 *save_name = canonical_save_event_name(save_name);
             }
         }
-        let mut hs: Vec<Handler> = self.handlers.iter().filter(|h| h.event == lname && self.handler_matches(h, &args, on)).cloned().collect();
+        let mut hs: Vec<Handler> = self.handlers.iter().filter(|h| {
+            h.event == lname && self.handler_matches(h, &args, on)
+                && (min_arity == 0 || h.alt || self.function_arity(&h.func).is_none_or(|n| n >= min_arity))
+        }).cloned().collect();
         if hs.is_empty() {
             return 0;
         }
@@ -8065,6 +8106,10 @@ impl<'a> Game<'a> {
             // Canonical event name `onactorequip` with null calling reference (`GetSelfAlt == 0`)
             // [observed: `w6d1_08_on_actor_equip_unequip_aliases`].
             self.dispatch_event("onactorequip", vec![XVal::Ref(on.0), second], None);
+        } else if ev == event::SAY_TO_DONE {
+            // Spoken and unsaid requests both supply the topic. Standard one-argument
+            // handlers register but do not run (docs/spec-notes/ext-events.md §2.1).
+            self.dispatch_event_with_min_arity(&name, vec![XVal::Ref(on.0), second], None, 2);
         } else {
             self.dispatch_event(&name, vec![XVal::Ref(on.0), second], Some(on));
         }
@@ -11001,15 +11046,13 @@ impl<'a> Game<'a> {
         self.activation_goes_on(actor, target) && self.pre_activation_allows(actor, target) && self.activation_goes_on(actor, target)
     }
 
-    /// A Quick Loot take from `target` (a container, a body or an ash pile) is the player's
-    /// activation of it without the menu [design, #9036]: the events the full menu's E sends
-    /// first ([`Game::activation_begins`]: the extender's OnActivate, then
-    /// `ShowOff:OnPreActivate`) are sent for each take, so a mod that plays a loot animation
-    /// on them (B42 Loot, [hypothesis] which of the two it uses) hears it. Whether the take
-    /// goes on: `false` when a pre-activation handler vetoed it, as it would have kept the
-    /// menu shut. The menu's own events (MenuMode 1008, OnMenuOpen) are not sent.
+    /// A Quick Loot take from `target` (a container, a body or an ash pile) notifies the
+    /// extender's `OnActivate` handlers without firing `ShowOff:OnPreActivate` [design,
+    /// #9036]. T still runs the cancellable opening hook. Which events animation mods
+    /// use is a hypothesis (quick-loot.md §5). Returns false if activation is refused.
     pub fn quick_loot_activation(&mut self, target: FormId) -> bool {
-        self.activation_begins(FormId::PLAYER_REF, target)
+        self.activation_heard(FormId::PLAYER_REF, target);
+        self.activation_goes_on(FormId::PLAYER_REF, target)
     }
 
     /// Shared dispatch for ShowOff cancellable pre-events (`ShowOff:OnPreActivate`,
@@ -14208,6 +14251,24 @@ impl Host for Exec<'_, '_> {
             }
             return Some(Ok(fnv_script::vm::XVal::Num(f64::from(u8::from(on_screen)))));
         }
+        // The catalogue leaves DuplicateNPCStats unnumbered. The classic
+        // decoder maps 0x114F to this same name via command_opcodes.json.
+        if name == "duplicatenpcstats" {
+            use fnv_script::vm::XVal;
+            let source = match args {
+                [XVal::Ref(id)] => Some(*id),
+                [XVal::Num(n)] => Value::Num(*n).as_form(),
+                _ => return Some(Err("DuplicateNPCStats expects one actor reference".into())),
+            };
+            let receiver = match on {
+                Some(v) => v.as_form().map(FormId),
+                None => self.ctx.self_ref,
+            };
+            if let (Some(r), Some(id)) = (receiver, source) {
+                functions::actor::duplicate_npc_stats(self.game, r, FormId(id));
+            }
+            return Some(Ok(XVal::Num(0.0)));
+        }
         if functions::player_source::handles(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
@@ -14222,6 +14283,11 @@ impl Host for Exec<'_, '_> {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
             return functions::refs::call_source(self.game, &source_ctx, on, name, args);
+        }
+        if functions::actor::handles_source(name) {
+            let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
+                action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
+            return functions::actor::call_source(self.game, &source_ctx, on, name, args);
         }
         if functions::objects::handles_source(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,
@@ -14276,10 +14342,11 @@ impl Host for Exec<'_, '_> {
             return Some(XVal::Str(s.clone()));
         }
         // Engine-default UI string GMSTs (e.g. `sInventoryWeight`, `sInventoryCaps`) may not
-        // appear as GMST records in ESMs; fall back to `fnv_ui::strings::BUILT_IN` so
-        // `GetStringSetting` agrees with the menu writers (`ui_loading::game_string`) [design, #6704].
-        // In the language chosen, as those writers show them (#6511).
-        fnv_ui::strings::shown(name).map(|v| XVal::Str(v.to_string()))
+        // appear as GMST records in ESMs; fall back to `fnv_ui::strings::script_label`
+        // (script-only labels such as `sDay…`, then `shown` in the chosen language, #6511)
+        // so `GetStringSetting` agrees with the menu writers (`ui_loading::game_string`)
+        // [design, #6704].
+        fnv_ui::strings::script_label(name).map(|v| XVal::Str(v.to_string()))
     }
 
     fn objective_text(&mut self, quest: u32, index: i32) -> Option<String> {

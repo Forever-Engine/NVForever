@@ -794,9 +794,8 @@ fn place_hint(ui: &mut Ui, view: &MenuView, setting: bool) {
 /// row, so it changes as the list scrolls [design].
 fn write_scroll(ui: &mut Ui, scroll: &RowScroll) {
     let Some(bar) = ui.find_tile(BAR) else { return };
-    set(ui, bar, "_current_value", Value::Num(scroll.value));
+    super::list::write_bar_value(ui, bar, scroll.value);
     set(ui, bar, "_jump_size", Value::Num(scroll.jump.max(1.0)));
-    set(ui, bar, "_SetInCode", Value::Num(1.0));
 }
 
 /// Work the tree out, what a test's stand-in does for the real file's expressions too.

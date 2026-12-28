@@ -888,7 +888,58 @@ Shiftclicked, Ref, Input, Hotrect, Wheelmoved pages and "Tutorial: Understanding
   a ref to another trait is reported, not followed [design].
 - [documented: ClickMenuButton, SetOnMenuClickEventHandler] `Menu#<id>` names the tile
   of that `<id>` in the menu. [hypothesis] The first in file order when two share one.
-- [documented] Wheelmoved, Draggable (`dragx` …), Repeathorizontal: not built (T8 left
+- Observer check 90(f). [observed] 2026-12-27, original Fallout: New Vegas 1.4.0.525 (040020D0),
+  xNVSE 6.4.9, JIP LN NVSE 57.30 (5730), 1280×720 windowed,
+  GSProspectorSaloonInterior, isolated copy with 10 official masters (in order):
+  FalloutNV, DeadMoney, HonestHearts, OldWorldBlues, LonesomeRoad,
+  GunRunnersArsenal, CaravanPack, ClassicPack, MercenaryPack, TribalPack.
+  No DLL, PDB or third-party source consulted.
+
+  Probes in `tools/capture/nvse/catalogs/issue10351_ui_drag_traits.json`.
+  The original runners used SetCursorPos x y 1 (XML units), Win32 left-button
+  input and WriteStringToFile. For console-only replay, run each ID's GetUIFloat
+  and PrintToConsole lines separately at the indicated phase in the open menu.
+  Supply the input yourself. The catalog neither drives the pointer nor writes files.
+
+  - v7 TraitMenu (1084), scrollbar_vert_marker, parent Y 156: `vert_before`,
+    `vert_down0` at Y 179, `vert_drag90` at 269, `vert_after` on release.
+  - v8 TraitMenu LUM_ResetButton: `btn_hover`, `btn_down`, `btn_up`.
+  - v8 SleepWaitMenu (1012), scrollbar_horiz_marker, parent X 535.8:
+    `horiz_before`, `horiz_down0` at requested X 552.8, `horiz_drag140`
+    after moving right 140, `horiz_after` on release. The v7 Wait attempt
+    had no open menu. Only v8 supplies the horizontal evidence.
+
+  ```text
+  PROBE|vert_before|dsy=-1.0 dy=0.0 doy=0.0 y=0.0
+  PROBE|vert_down0|dsy=179.0 dy=23.0 doy=23.0 y=0.0
+  PROBE|vert_drag90|dsy=179.0 dy=113.0 doy=23.0 y=90.0
+  PROBE|vert_after|dsy=-1.0 dy=113.0 doy=23.0 y=90.0
+  PROBE|btn_hover|md=-999.0 mo=1.0 cl=0.0
+  PROBE|btn_down|md=-999.0 mo=1.0 cl=0.0
+  PROBE|btn_up|md=-999.0 mo=1.0 cl=0.0
+  PROBE|horiz_before|dsx=-1.0 dx=0.0 dox=0.0 md=-999.0 x=0.0
+  PROBE|horiz_down0|dsx=552.0 dx=17.0 dox=17.0 md=-999.0 x=0.0
+  PROBE|horiz_drag140|dsx=552.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+  PROBE|horiz_after|dsx=-1.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+  ```
+
+  Release reset only the start. Position stayed parent-relative and the
+  grab offset stayed fixed. Both v8 targets returned -999 for mousedown.
+- [design] Pointer::step publishes drag inputs before menu commands. Lists
+  use the grab point and step height. Wait selects the nearest marker centre
+  and writes hours minus one. Dialogue and MessageBox ignore marker drags.
+  Code sets the bar's `_current_value` and `_SetInCode` (1) for the next
+  value update. An intermediate XML drag calculation can change during that
+  update without replacing either write. Later explicit writes take precedence.
+  On a subsequent source change without a menu write, XML owns the value again.
+- [design] Capture the draggable event target on press. For each declared or locally
+  referenced axis, dragstartx/y holds the screen coordinate and dragoffsetx/y the
+  distance from the tile origin at press. Only dragx/y follows the cursor relative
+  to the parent. XML computes movement, e.g. dragy minus dragoffsety. Use the supplied
+  XML coordinates directly. Release, loss of eligibility or menu closure resets only
+  the starts to -1. Leave mousedown alone. [hypothesis] A drag operand with a trait
+  and no src reads the tile itself. Referenced positions and offsets start at zero.
+- [documented] Wheelmoved, Repeathorizontal: not built (T8 left
   them; `wheelable` is the next step for lists).
 - [design] NVForever: `fnv_ui::input::hit` (the tile under a pointer in interface units,
   960 to the view's height as the tile renderer draws), `Pointer::step` (one frame:
