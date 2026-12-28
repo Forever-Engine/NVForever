@@ -1064,6 +1064,17 @@ pub fn parse_ini_f64_map(text: &str) -> BTreeMap<(String, String), f64> {
     map
 }
 
+fn ini_cache_key(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(path.to_string_lossy().replace('/', "\\").to_ascii_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
 /// In-memory cache of parsed INI files so active UI frames never reopen INI files from disk
 /// on every draw pass; invalidated on session/runtime reset and updated on writes [design].
 #[derive(Clone, Debug, Default)]
@@ -1087,7 +1098,8 @@ impl IniCache {
     pub fn read_f64(&mut self, path: &Path, section_key: &str) -> Option<f64> {
         let (section, key) = section_key.split_once(':')?;
         let lookup = (section.trim().to_ascii_lowercase(), key.trim().to_ascii_lowercase());
-        if !self.files.contains_key(path) {
+        let cache_key = ini_cache_key(path);
+        if !self.files.contains_key(&cache_key) {
             self.loads += 1;
             let parsed = match std::fs::read(path) {
                 Ok(bytes) => parse_ini_f64_map(&decode_ini_bytes(&bytes)),
@@ -1097,9 +1109,9 @@ impl IniCache {
                     BTreeMap::new()
                 }
             };
-            self.files.insert(path.to_path_buf(), parsed);
+            self.files.insert(cache_key.clone(), parsed);
         }
-        self.files.get(path).and_then(|m| m.get(&lookup).copied())
+        self.files.get(&cache_key).and_then(|m| m.get(&lookup).copied())
     }
 
     /// Update the cached value in memory after a write to `path`, ONLY when `path` is already
@@ -1113,7 +1125,8 @@ impl IniCache {
             return;
         }
         let lookup = (section.trim().to_ascii_lowercase(), key.trim().to_ascii_lowercase());
-        if let Some(entries) = self.files.get_mut(path) {
+        let cache_key = ini_cache_key(path);
+        if let Some(entries) = self.files.get_mut(&cache_key) {
             entries.insert(lookup, value);
         }
     }
@@ -1295,6 +1308,158 @@ fn patch_ini_bytes(
     Ok(out)
 }
 
+#[derive(Clone, Copy)]
+enum ExpectedDiskState<'a> {
+    /// Unconstrained overwrite/create (used by single-file `write_ini_f64`).
+    Any,
+    /// Destination must not exist yet (exclusive creation; aborts on external file).
+    Absent,
+    /// Destination must exist with these exact bytes (aborts on external edit/deletion).
+    Exact(&'a [u8]),
+}
+
+fn check_destination_state(path: &Path, expected: ExpectedDiskState<'_>) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("refusing to publish INI through symlink {}", path.display()),
+                ));
+            }
+            if meta.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::IsADirectory,
+                    format!("INI destination {} is a directory", path.display()),
+                ));
+            }
+            if meta.permissions().readonly() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("INI destination {} is read-only", path.display()),
+                ));
+            }
+            match expected {
+                ExpectedDiskState::Any => Ok(()),
+                ExpectedDiskState::Absent => Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("INI destination {} was created externally before publication", path.display()),
+                )),
+                ExpectedDiskState::Exact(orig) => {
+                    let current = std::fs::read(path)?;
+                    if current != orig {
+                        return Err(std::io::Error::other(format!(
+                            "INI destination {} changed externally before publication",
+                            path.display()
+                        )));
+                    }
+                    Ok(())
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match expected {
+            ExpectedDiskState::Any | ExpectedDiskState::Absent => Ok(()),
+            ExpectedDiskState::Exact(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("INI destination {} was removed externally before publication", path.display()),
+            )),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+fn create_unique_temp_file(
+    dest: &Path,
+    config_dir: Option<&Path>,
+    game_root: Option<&Path>,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    if dest.file_name().is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("INI destination {} has no file name", dest.display()),
+        ));
+    }
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(".nvf-mcm-{pid}-{seq}.tmp"));
+        guard_ini_path(&tmp, config_dir, game_root)?;
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("could not allocate unique temp file beside {}", dest.display()),
+    ))
+}
+
+/// Safely publish `bytes` to `path` via an exclusively created temporary file in the
+/// destination directory, syncing before guarded replacement so a partial write never
+/// truncates `path` [design].
+fn publish_ini_bytes_with<F>(
+    path: &Path,
+    bytes: &[u8],
+    expected: ExpectedDiskState<'_>,
+    config_dir: Option<&Path>,
+    game_root: Option<&Path>,
+    mut write_fn: F,
+) -> std::io::Result<()>
+where
+    F: FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+{
+    guard_ini_path(path, config_dir, game_root)?;
+    check_destination_state(path, expected)?;
+    let (tmp, mut file) = create_unique_temp_file(path, config_dir, game_root)?;
+    let res = (|| {
+        write_fn(&mut file, bytes)?;
+        drop(file);
+        guard_ini_path(path, config_dir, game_root)?;
+        check_destination_state(path, expected)?;
+        match expected {
+            ExpectedDiskState::Absent => match std::fs::hard_link(&tmp, path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    Ok(())
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                    check_destination_state(path, ExpectedDiskState::Absent)?;
+                    std::fs::rename(&tmp, path)
+                }
+                Err(e) => Err(e),
+            },
+            ExpectedDiskState::Any | ExpectedDiskState::Exact(_) => std::fs::rename(&tmp, path),
+        }
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
+fn publish_ini_bytes(
+    path: &Path,
+    bytes: &[u8],
+    expected: ExpectedDiskState<'_>,
+    config_dir: Option<&Path>,
+    game_root: Option<&Path>,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+    publish_ini_bytes_with(path, bytes, expected, config_dir, game_root, |file, data| {
+        file.write_all(data)?;
+        file.sync_all()
+    })
+}
+
 /// Write or update a numeric INI setting, refusing writes inside `game_root` (in addition to
 /// any remembered game install or original user folder) via [`fnv_install::guard_write`] so
 /// `..` segments and Windows case differences are checked consistently [design].
@@ -1317,7 +1482,7 @@ pub(crate) fn write_ini_f64_checked(
             std::fs::create_dir_all(parent)?;
         }
     }
-    std::fs::write(path, out)?;
+    publish_ini_bytes(path, &out, ExpectedDiskState::Any, None, game_root)?;
     crate::mod_files::files_changed();
     Ok(())
 }
@@ -2038,14 +2203,7 @@ struct WrittenIniRecord {
 }
 
 fn same_ini_path(a: &Path, b: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
-    }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
+    ini_cache_key(a) == ini_cache_key(b)
 }
 
 struct StagedIniBatch<'a> {
@@ -2143,7 +2301,17 @@ impl<'a> StagedIniBatch<'a> {
                     }
                 }
             }
-            match std::fs::write(&file.path, &file.staged_bytes) {
+            let expected = match file.orig_bytes.as_deref() {
+                Some(orig) => ExpectedDiskState::Exact(orig),
+                None => ExpectedDiskState::Absent,
+            };
+            match publish_ini_bytes(
+                &file.path,
+                &file.staged_bytes,
+                expected,
+                self.config_dir,
+                self.game_root,
+            ) {
                 Ok(()) => {
                     committed_paths.push(file.path.clone());
                     tx_written.push(WrittenIniRecord {
@@ -2175,9 +2343,10 @@ impl<'a> StagedIniBatch<'a> {
 }
 
 /// Roll back ONLY files and directories actually written or created by a failed INI transaction.
-/// Re-validates confinement and `guard_write` before every rollback mutation and refuses to
-/// overwrite or remove a file whose current bytes no longer match what this transaction wrote
-/// (preventing clobbering of concurrent external modifications) [design].
+/// Re-validates confinement and `guard_write` before every rollback mutation, publishes
+/// restored bytes through an atomic temp file, and refuses to overwrite or remove a file whose
+/// current bytes no longer match what this transaction wrote (preventing clobbering of
+/// concurrent external modifications) [design].
 fn rollback_ini_tx(
     config_dir: Option<&Path>,
     game_root: Option<&Path>,
@@ -2190,35 +2359,33 @@ fn rollback_ini_tx(
             tracing::warn!("native MCM JSON rollback refused touching {}: {e}", rec.path.display());
             continue;
         }
-        match std::fs::read(&rec.path) {
-            Ok(current) if current == rec.written_bytes => match &rec.orig_bytes {
-                Some(orig) => {
-                    if let Err(e) = std::fs::write(&rec.path, orig) {
+        match &rec.orig_bytes {
+            Some(orig) => {
+                match publish_ini_bytes(
+                    &rec.path,
+                    orig,
+                    ExpectedDiskState::Exact(&rec.written_bytes),
+                    config_dir,
+                    game_root,
+                ) {
+                    Ok(()) => touched = true,
+                    Err(e) => {
                         tracing::warn!("native MCM JSON rollback failed restoring {}: {e}", rec.path.display());
-                    } else {
-                        touched = true;
                     }
                 }
-                None => {
+            }
+            None => match check_destination_state(&rec.path, ExpectedDiskState::Exact(&rec.written_bytes)) {
+                Ok(()) => {
                     if let Err(e) = std::fs::remove_file(&rec.path) {
                         tracing::warn!("native MCM JSON rollback failed removing {}: {e}", rec.path.display());
                     } else {
                         touched = true;
                     }
                 }
+                Err(e) => {
+                    tracing::warn!("native MCM JSON rollback skipped {}: {e}", rec.path.display());
+                }
             },
-            Ok(_) => {
-                tracing::warn!(
-                    "native MCM JSON rollback skipped {}: file changed externally after write",
-                    rec.path.display()
-                );
-            }
-            Err(e) => {
-                tracing::warn!(
-                    "native MCM JSON rollback skipped {}: unable to verify contents ({e})",
-                    rec.path.display()
-                );
-            }
         }
     }
 
@@ -2876,8 +3043,152 @@ mod tests {
         assert_eq!(
             std::fs::read(&guarded_file).unwrap(),
             b"[Main]\nG=1\n",
-            "rollback must obey confinement and guard_write"
+            "rollback must reject files outside config root"
         );
+
+        // 5. Independently exercise `fnv_install::guard_write` when confinement PASSES
+        //    (config root lies inside the synthetic protected game directory).
+        let protected_data = protected_game.join("Data");
+        assert_eq!(confined_under_root(&protected_data, &guarded_file), Some(guarded_file.clone()));
+        rollback_ini_tx(
+            Some(&protected_data),
+            Some(&protected_game),
+            std::slice::from_ref(&written[3]),
+            &[],
+        );
+        assert_eq!(
+            std::fs::read(&guarded_file).unwrap(),
+            b"[Main]\nG=1\n",
+            "guard_write alone must reject rollback inside protected game install"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn publish_ini_bytes_preserves_destination_and_cleans_temp_on_partial_write_fault() {
+        use std::io::Write as _;
+
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-partial-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("Config");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let dest = root.join("Live.ini");
+        let orig = b"; original untouched\n[Main]\nX=10\n";
+        let updated = b"; original untouched\n[Main]\nX=99\n";
+        std::fs::write(&dest, orig).unwrap();
+
+        // Fault injection: write half the staged bytes into the temp file, then fail with StorageFull.
+        let err = publish_ini_bytes_with(
+            &dest,
+            updated,
+            ExpectedDiskState::Exact(orig),
+            Some(&root),
+            None,
+            |file, data| {
+                file.write_all(&data[..data.len() / 2])?;
+                Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "injected partial write"))
+            },
+        )
+        .expect_err("injected partial write must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            orig,
+            "destination must NEVER be truncated when temp-file write fails partway through"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "failed publish must clean up its temp file");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn staged_ini_batch_aborts_on_external_conflict_between_stage_and_commit() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-stage-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("Config");
+        std::fs::create_dir_all(&root).unwrap();
+
+        // Case 1: existing file modified externally between staging and commit.
+        let first = root.join("First.ini");
+        let second = root.join("Second.ini");
+        std::fs::write(&first, b"[Main]\nA=1\n").unwrap();
+        std::fs::write(&second, b"[Main]\nB=2\n").unwrap();
+
+        let mut batch = StagedIniBatch::new(Some(&root), None);
+        batch.stage_write(&first, "Main:A", 10.0, 0, true).unwrap();
+        batch.stage_write(&second, "Main:B", 20.0, 0, true).unwrap();
+
+        // External edit arrives after staging but before commit.
+        std::fs::write(&second, b"[Main]\nB=999\n").unwrap();
+        assert!(batch.commit().is_err(), "commit must fail on external modification");
+        assert_eq!(
+            std::fs::read(&second).unwrap(),
+            b"[Main]\nB=999\n",
+            "external modification must not be overwritten"
+        );
+        assert_eq!(
+            std::fs::read(&first).unwrap(),
+            b"[Main]\nA=1\n",
+            "earlier file in failed batch must roll back cleanly"
+        );
+
+        // Case 2: originally absent file created externally between staging and commit.
+        let fresh = root.join("Fresh.ini");
+        let mut batch2 = StagedIniBatch::new(Some(&root), None);
+        batch2.stage_write(&first, "Main:A", 11.0, 0, true).unwrap();
+        batch2.stage_write(&fresh, "Main:C", 30.0, 0, true).unwrap();
+
+        std::fs::write(&fresh, b"[Main]\nC=external\n").unwrap();
+        assert!(batch2.commit().is_err(), "commit must fail when absent file appears externally");
+        assert_eq!(
+            std::fs::read(&fresh).unwrap(),
+            b"[Main]\nC=external\n",
+            "externally created file must not be overwritten or deleted by rollback"
+        );
+        assert_eq!(std::fs::read(&first).unwrap(), b"[Main]\nA=1\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ini_cache_normalizes_windows_case_and_separators() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-win-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let upper = tmp.join("Settings.ini");
+        std::fs::write(&upper, b"[Main]\nX=1\nY=2\n").unwrap();
+
+        let mut cache = IniCache::default();
+        assert_eq!(cache.read_f64(&upper, "Main:X"), Some(1.0));
+        #[cfg(windows)]
+        {
+            let lower = tmp.join("settings.ini");
+            let slash = PathBuf::from(lower.to_string_lossy().replace('\\', "/"));
+            assert_eq!(cache.read_f64(&lower, "Main:Y"), Some(2.0));
+            assert_eq!(cache.read_f64(&slash, "Main:X"), Some(1.0));
+            assert_eq!(cache.load_count(), 1, "Windows case/separator spellings must share one cache entry");
+
+            let mut batch = StagedIniBatch::new(Some(&tmp), None);
+            batch.stage_write(&upper, "Main:X", 42.0, 0, true).unwrap();
+            batch.stage_write(&lower, "Main:Y", 77.0, 0, true).unwrap();
+            let updates = batch.commit().expect("deduped staged commit succeeds");
+            for (p, k, v) in updates {
+                cache.record_write(&p, &k, v);
+            }
+            assert_eq!(cache.read_f64(&upper, "Main:X"), Some(42.0));
+            assert_eq!(cache.read_f64(&lower, "Main:X"), Some(42.0));
+            assert_eq!(cache.read_f64(&lower, "Main:Y"), Some(77.0));
+            assert_eq!(cache.read_f64(&slash, "Main:Y"), Some(77.0));
+            assert_eq!(cache.load_count(), 1);
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
