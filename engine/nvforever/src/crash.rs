@@ -40,7 +40,9 @@
 //! line ([`note_device_lost`]), and from then on a panic is the loss's consequence: its
 //! crash report says `graphics device lost` (with the panic under it), the player is told
 //! the driver stopped ([`DEVICE_LOST_TEXT`]) and the run ends. Without a panic,
-//! [`render_error`] writes the same report and says the same. A loss that comes after a GPU
+//! [`render_error`] writes the same report and says the same, also when what Bevy asks about
+//! first is another error the loss caused ([`is_loss`], #10017). One thread does it, whichever
+//! comes first; the others wait for the end ([`first_to_end`]). A loss that comes after a GPU
 //! allocation failed ([`OOM_LINE`]) is the memory's: the report says `graphics device out
 //! of memory`, with the loss under it, and the player is told that instead (#9620).
 //!
@@ -534,6 +536,24 @@ static DEVICE_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// One owner for the loss notification, including a racing panic or Android GPU OOM.
 static LOST_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The panic hook has [`LOST_ENDING`]: it writes the report and ends the process.
+static HOOK_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the caller is the first to end the run for a lost device: it writes the report and
+/// ends the process, and every other thread leaves both to it. Asked before the report is
+/// written: a second panicking thread found the first one's file there, took the report for
+/// written, and could end the process while it was still being written (#10017).
+fn first_to_end(ending: &std::sync::atomic::AtomicBool) -> bool {
+    !ending.swap(true, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Wait for the thread that ends the process.
+fn wait_for_the_end() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
 /// The reason and text of a lost device in a log line, when the line is Bevy's.
 fn lost_in_line(line: &str) -> Option<&str> {
     line.split_once(LOST_LINE).map(|(_, rest)| rest.trim())
@@ -629,8 +649,12 @@ fn write_sidecars(dir: &Path, when: &str) {
 /// Test aid `NVF_PLAY_TEST_DEVICE_LOST=<seconds>`: the graphics device is destroyed that
 /// long after the start, so what the game does about a lost device can be checked. The
 /// frames after it fail as they do after a real loss (the same panic as the player report
-/// of #2934) [observed, this aid, GTX 1050]; wgpu 30 does not call the loss callback for a
-/// device destroyed this way, so the aid logs the loss in Bevy's words itself.
+/// of #2934) [observed, this aid, GTX 1050]. A real loss calls Bevy's loss callback at once; a
+/// device destroyed this way calls it from the first poll that finds the queue empty
+/// [documented: wgpu-core 30.0.1 `device/resource.rs`, `lose` and the end of `maintain`]. The
+/// `gpu poll` thread no longer polls a lost device (#10017), so the aid polls itself, waiting
+/// for the queue at most a second, and Bevy hears of the loss as it does of a real one. The
+/// aid also logs the loss in Bevy's words, before anything can fail for it.
 pub fn test_device_lost(time: Res<Time>, device: Option<Res<bevy::render::renderer::RenderDevice>>, mut at: Local<Option<Option<f32>>>) {
     let wanted = *at.get_or_insert_with(|| std::env::var("NVF_PLAY_TEST_DEVICE_LOST").ok().and_then(|v| v.trim().parse::<f32>().ok()));
     let (Some(secs), Some(device)) = (wanted, device) else { return };
@@ -639,6 +663,10 @@ pub fn test_device_lost(time: Res<Time>, device: Option<Res<bevy::render::render
         warn!("test aid: destroying the graphics device (NVF_PLAY_TEST_DEVICE_LOST)");
         error!("{LOST_LINE} Destroyed by the test aid NVF_PLAY_TEST_DEVICE_LOST");
         device.wgpu_device().destroy();
+        let _gate = bevy::render::render_resource::RENDER_DEVICE_API_GATE.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(e) = device.wgpu_device().poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(1)) }) {
+            warn!("test aid: the destroyed device's queue did not empty ({e})");
+        }
     }
 }
 
@@ -1125,11 +1153,10 @@ fn set_hook() {
         if let Some(what) = &lost {
             // Another thread is already ending the run for it (the player may be reading
             // its message): this one waits for the process to end.
-            if LOST_ENDING.load(std::sync::atomic::Ordering::SeqCst) {
-                loop {
-                    std::thread::park();
-                }
+            if !first_to_end(&LOST_ENDING) {
+                wait_for_the_end();
             }
+            HOOK_ENDING.store(true, std::sync::atomic::Ordering::SeqCst);
             error!("render: the graphics device was lost ({what}); the panic below is its consequence and the game stops");
         }
         let text = match &lost {
@@ -1167,7 +1194,8 @@ fn set_hook() {
         }
         // A lost device: the player is told why the game closes, and it closes here (the
         // frame cannot be finished, and the threads still drawing would only panic too).
-        if lost.is_some() && !LOST_ENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // (This thread is the one that ends it: the others wait above.)
+        if lost.is_some() {
             #[cfg(target_os = "android")]
             stop_android_gpu(lost_text(oom_first()));
             // The report is written above; the watchdog ends the process should the message
@@ -1282,6 +1310,15 @@ fn report_device_loss(description: &str) {
     write_gpu_report(&lost_report_message(&what, oom), &lost_detail(&what, oom, "none: no panic followed the loss"));
 }
 
+/// Whether a GPU error of this kind ends the run as a lost device: the loss itself, or any
+/// error once the device is known to be `lost`, which is the loss's consequence and no broken
+/// file's (#10017). Let through, such an error had Bevy draw on with the lost device
+/// ([`bevy::render::error_handler::RenderErrorPolicy::Ignore`]), and the next buffer made
+/// panicked in wgpu.
+fn is_loss(ty: &bevy::render::error_handler::ErrorType, lost: bool) -> bool {
+    lost || matches!(ty, bevy::render::error_handler::ErrorType::DeviceLost)
+}
+
 /// What the game does on a GPU error. Bevy's own choice is to close the game on any;
 /// the images made from files are checked before they reach the GPU
 /// (nvf_assets::texture::checked_image), so a validation error left is most likely one
@@ -1292,22 +1329,25 @@ fn render_error(error: &bevy::render::error_handler::RenderError, main: &mut Wor
     use bevy::render::error_handler::{ErrorType, RenderErrorPolicy};
     use std::sync::atomic::{AtomicU32, Ordering};
     static SEEN: AtomicU32 = AtomicU32::new(0);
-    if matches!(error.ty, ErrorType::Validation) {
+    let loss = is_loss(&error.ty, device_is_lost());
+    if matches!(error.ty, ErrorType::Validation) && !loss {
         let n = SEEN.fetch_add(1, Ordering::Relaxed) + 1;
         if n <= VALIDATION_ERRORS_LET_THROUGH {
             warn!("render: GPU validation error {n} of {VALIDATION_ERRORS_LET_THROUGH} let through (most likely a broken file): {}", error.description);
             return RenderErrorPolicy::Ignore;
         }
     }
-    if matches!(error.ty, ErrorType::DeviceLost) && oom_first() {
+    if loss && oom_first() {
         // Bevy asks about the loss first; the memory ran out before it (#9620).
         error!("render: OutOfMemory GPU error, the game stops: the device was lost after it: {}", error.description);
+    } else if loss && !matches!(error.ty, ErrorType::DeviceLost) {
+        error!("render: DeviceLost GPU error, the game stops: a {:?} error after the loss: {}", error.ty, error.description);
     } else {
         error!("render: {:?} GPU error, the game stops: {}", error.ty, error.description);
     }
     #[cfg(target_os = "android")]
-    if let Some(reason) = android_gpu_reason(&error.ty, &LOST_ENDING) {
-        if matches!(error.ty, ErrorType::DeviceLost) {
+    if let Some(reason) = android_gpu_reason(if loss { &ErrorType::DeviceLost } else { &error.ty }, &LOST_ENDING) {
+        if loss {
             report_device_loss(&error.description);
             stop_android_gpu(lost_text(oom_first()));
         } else {
@@ -1324,10 +1364,16 @@ fn render_error(error: &bevy::render::error_handler::RenderError, main: &mut Wor
         }
     }
     #[cfg(not(target_os = "android"))]
-    if matches!(error.ty, ErrorType::OutOfMemory) {
+    if HOOK_ENDING.load(Ordering::SeqCst) {
+        // A panic for the loss came first: its thread is writing the report and ends the
+        // process. Going on here could end it before the report is whole (#10017).
+        wait_for_the_end();
+    }
+    #[cfg(not(target_os = "android"))]
+    if matches!(error.ty, ErrorType::OutOfMemory) && !loss {
         // The player must see why the game closes (#2754); none in unattended runs.
         tell_player_at_start(GPU_MEMORY_TEXT, false);
-    } else if matches!(error.ty, ErrorType::DeviceLost) && !LOST_ENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    } else if loss && first_to_end(&LOST_ENDING) {
         // No panic came first (#2934): the loss gets its crash report here, and the
         // player is told. Bevy asks again every frame until the game has stopped; once.
         // Then the run ends within a few seconds whatever the shutdown below waits for
@@ -1725,6 +1771,24 @@ mod tests {
         let blend = with_known_crash(lost_message("Unknown Device is lost", false), Some(note));
         assert_eq!(blend, format!("{plain}; {note}"));
         assert!(note.contains("#8607") && !note.contains('\n'), "one line, naming the issue");
+    }
+
+    /// #10017: after the loss a validation error is its consequence, not a broken file's; before
+    /// it, one is still let through and running out of memory is told as such.
+    #[test]
+    fn any_gpu_error_after_the_loss_ends_the_run_as_the_loss() {
+        use bevy::render::error_handler::ErrorType::{DeviceLost, Internal, OutOfMemory, Validation};
+        assert!([DeviceLost, Internal, OutOfMemory, Validation].iter().all(|ty| is_loss(ty, true)));
+        assert!(is_loss(&DeviceLost, false));
+        assert!(![Internal, OutOfMemory, Validation].iter().any(|ty| is_loss(ty, false)));
+    }
+
+    /// #10017: of the threads that panic for one loss, one writes the report and ends the run.
+    #[test]
+    fn one_thread_alone_ends_the_run_for_a_loss() {
+        let ending = std::sync::atomic::AtomicBool::new(false);
+        let first = std::thread::scope(|s| (0..8).map(|_| s.spawn(|| usize::from(first_to_end(&ending)))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).sum::<usize>());
+        assert_eq!((first, first_to_end(&ending)), (1, false));
     }
 
     #[test]
