@@ -347,8 +347,8 @@ p144_seven_unconscious_lines_10302].
   from the slow motion after a player's kill is a [hypothesis].
 - Beside the player the downed NPC reads GetKnockedState 1, GetLifeState 6, GetDead 0 and
   GetUnconscious 0. In another cell GetLifeState is 6 and GetKnockedState stays 0.
-- `GetAV Health` did not change in any of these ways: 140 stayed 140, also under
-  `DamageAV Health 9999`, and 5 stayed 5 under the punches.
+- `GetAV Health` did not change in any of these ways, also not under
+  `DamageAV Health 9999` or the punches.
 - GetKnockedState went back to 0 about 10 s after the knockout (4 trials: twice after
   punches, twice after `Kill`). The two after `Kill` were watched on: they stood about 2 s
   later.
