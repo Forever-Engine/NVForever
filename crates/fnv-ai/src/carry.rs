@@ -3000,8 +3000,8 @@ impl Ai {
                 // to initiate dialogue" [documented: GECK wiki, Dialogue Package], so
                 // with the flag off and the player as the target, the actor waits for
                 // the player to step into it and greets there. End scripts count on the
-                // player standing in it: Ramos's "Follow me" (INFO 000A3CE0) leaves the
-                // escort to an OnTrigger block of the trigger location itself
+                // player standing in it: Ramos's line INFO 000A3CE0, which takes the
+                // player's controls for the escort, leaves the rest to an OnTrigger block of the trigger location itself
                 // (HVRamosTargetDialogTrigger), which runs only with the player inside it
                 // (issue #2453) [hypothesis: that the original waits rather than greets
                 // at the activate distance; observer check 186].
@@ -3042,10 +3042,11 @@ impl Ai {
                     // Up to the player, who has left its trigger location on the way
                     // (#10422): the talk is due only there, as it is for one that waits
                     // (`Talking::Waiting`), so it goes back to wait for the trigger again.
-                    // Ramos's "Follow me" (INFO 000A3CE0) leaves the escort to an
-                    // OnTrigger block of the trigger location (HVRamosTargetDialogTrigger),
-                    // which never runs with the player outside it: talked to in his office,
-                    // the player kept no controls [observed: player report R-7F4XTH23].
+                    // Ramos's line INFO 000A3CE0 takes the player's controls and leaves
+                    // the escort to an OnTrigger block of the trigger location
+                    // (HVRamosTargetDialogTrigger), which never runs with the player
+                    // outside it: talked to in his office, the player kept no controls
+                    // (in our game, player report R-7F4XTH23).
                     // Giving up rather than talking where the player is [hypothesis:
                     // observer check 10422-dialogue-target-leaves-the-trigger].
                     let a = self.agents.get_mut(&actor).expect("listed");

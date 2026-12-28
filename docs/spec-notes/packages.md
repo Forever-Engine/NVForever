@@ -627,7 +627,7 @@ location, in cell (radius ignored), near reference; the radius is editable.
     `HarlandTalked` to 0 [observed: `fnvtool script decompile --form 0x0008F6FE`]. The
     package taken up afresh found the leaving player within 1200 units and outside the
     doorway box, walked them back into it (the walk of #2465, since removed), greeted,
-    and so on for every try: the player could not leave. Scripts count on it: Paladin Ramos's "Follow me" (INFO
+    and so on for every try: the player could not leave. Scripts count on it: Paladin Ramos's line (INFO
     000A3CE0, HVRamosEntryDialogPackage, activate distance 300) disables the controls
     and leaves the escort to the OnTrigger block of HVRamosTargetDialogTrigger, which
     moves Ramos and the player to HiddenValley02 and gives the controls back only
@@ -640,8 +640,8 @@ location, in cell (radius ignored), near reference; the radius is editable.
     waits for the trigger location again (`AiEvent::TalkTargetOutOfTrigger`), the rule
     above applying whenever the talk is due (cases 1 and 2 with the flag off). A player
     who sneaked past Ramos into his office was talked to there, and agreeing to follow
-    him left the controls off for good (issue #10422) [observed: player report
-    R-7F4XTH23; hypothesis: that the original gives up rather than waits where it
+    him left the controls off for good (issue #10422; in our game, player report
+    R-7F4XTH23) [hypothesis: that the original gives up rather than waits where it
     stands or talks anyway; observer check 10422-dialogue-target-leaves-the-trigger]. **No
     HeadTracking**: speaker and target "will not be forced to look at each other by the
     package". FOV: the dialogue menu's zoom when the target is the player. Topic: the

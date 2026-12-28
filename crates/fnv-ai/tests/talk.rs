@@ -757,8 +757,8 @@ fn a_player_within_the_activate_distance_is_greeted_on_the_spot() {
 
 /// Case 2 with "Do Not Control Target Movement" off: the player is never walked (owner
 /// decision, #7293); the actor waits for the player to step into the trigger location
-/// and the conversation opens there. Paladin Ramos's "Follow me" leaves the escort to
-/// the trigger box's OnTrigger block, which runs only with the player inside it (#2453).
+/// and the conversation opens there. Paladin Ramos's line INFO 000A3CE0 leaves the
+/// escort to the trigger box's OnTrigger block, which runs only with the player inside it (#2453).
 #[test]
 fn a_controlled_target_is_greeted_once_it_steps_into_the_trigger_location() {
     let f = fixture();
