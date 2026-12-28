@@ -1658,7 +1658,8 @@ impl PhysWorld {
             {
                 #[cfg(test)]
                 let q = view!();
-                walls.extend(collisions.iter().filter(|h| !ground_edge(&q, h.hit.normal1, h.hit.witness1, rest, k)).filter_map(|h| wall(h.hit.normal1)));
+                let radius = c.params.radius * k;
+                walls.extend(collisions.iter().filter(|h| at_the_side(h, radius) && !ground_edge(&q, h.hit.normal1, h.hit.witness1, rest, k)).filter_map(|h| wall(h.hit.normal1)));
             }
             if walls.is_empty() {
                 false
@@ -1764,11 +1765,14 @@ impl PhysWorld {
         // speed.
         let mut rest_z = None;
         // Up a step the controller's own autostep refused (`step_up_move`).
-        let blocked = {
+        // `sliding`: turned aside at a shallow angle and hardly slowed, as along a curb or a
+        // wall walked beside.
+        let (blocked, sliding) = {
             let [x, y] = wedged_from.unwrap_or(horizontal);
             let want = Vector::new(x, y, 0.0) * k;
             let got = Vector::new(moved.translation.x, moved.translation.y, 0.0);
-            want.length() > 1e-6 && got.dot(want) < STEP_BLOCKED * want.length_squared()
+            let blocked = want.length() > 1e-6 && (want - got).length() > (1.0 - STEP_BLOCKED) * want.length();
+            (blocked, blocked && got.dot(want) >= STEP_BLOCKED * want.length_squared())
         };
         let may_step = !c.swimming && !jumping && c.vertical_speed <= 0.0 && (c.grounded || on_walkable) && c.params.step_height > 0.0;
         if may_step && blocked && (wedged_from.is_some() || collisions.iter().any(|h| h.hit.normal1.z < walkable && h.hit.normal1.z > -walkable)) {
@@ -1786,11 +1790,11 @@ impl PhysWorld {
             let lift = headroom(&q, c, &pos, opts, c.params.step_height, k);
             let want = Vector::new(desired.x, desired.y, 0.0) * k;
             let wedge = wedged_from.is_some();
-            let further = |t: Vector| t.x * want.x + t.y * want.y > moved.translation.x * want.x + moved.translation.y * want.y + 1e-3 * k * want.length();
+            let further = |t: Vector| (t.x - moved.translation.x) * want.x + (t.y - moved.translation.y) * want.y > 1e-3 * k * want.length();
             let mut stepped = None;
             if lift >= MIN_STEP_UP {
                 let base = crest_base(&q, c, walkable, k);
-                if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, lift, walkable, base, k, dt, step_hits, None, wedge) {
+                if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, lift, walkable, base, k, dt, step_hits, None, wedge, sliding) {
                     if further(t) {
                         stepped = Some((t, base));
                     }
@@ -1800,7 +1804,8 @@ impl PhysWorld {
             // `stair_step_height` is climbed onto a deep walkable top; a thin wall, a
             // crest or a ledge met from level ground stays at `step_height`. A flight's first
             // riser may be as tall: more of the flight must then rise behind it (issue #9495).
-            if stepped.is_none() && c.params.stair_step_height > c.params.step_height && lift >= c.params.step_height {
+            // Not beside a wall walked along (`sliding`), but for a climb under way.
+            if stepped.is_none() && (!sliding || c.stair.run.is_some()) && c.params.stair_step_height > c.params.step_height && lift >= c.params.step_height {
                 // Measured from the tread the character stands on: a cone perched on a
                 // tread's edge (treads shallower than its radius) rests below the tread.
                 let rest = c.feet[2] - c.gap;
@@ -1835,7 +1840,7 @@ impl PhysWorld {
                     // with the full radius, and a slow step at a high rate would only come
                     // down in front of it again (issue #9495).
                     let want = want * ((WALL_GAP + TALL_STEP_PAST) * k / want.length()).max(1.0);
-                    if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, tall_lift, walkable, base, k, dt, step_hits, Some(TallStep { tread, highest, kind }), false) {
+                    if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, tall_lift, walkable, base, k, dt, step_hits, Some(TallStep { tread, highest, kind }), false, sliding) {
                         if further(t) {
                             stepped = Some((t, base));
                             if kind != Tall::Ledge {
@@ -1859,7 +1864,7 @@ impl PhysWorld {
                     .map_or(c.params.step_height, |(_, hit)| (hit.time_of_impact / k - STEP_UP_MARGIN).clamp(0.0, c.params.step_height));
                 if tucked_lift >= MIN_STEP_UP && tucked_lift > lift {
                     let base = crest_base(&q, c, walkable, k);
-                    if let Some(t) = step_up_move(&q, &kcc, c, &tucked_pos, want, tucked_lift, walkable, base, k, dt, step_hits, None, false) {
+                    if let Some(t) = step_up_move(&q, &kcc, c, &tucked_pos, want, tucked_lift, walkable, base, k, dt, step_hits, None, false, sliding) {
                         // A step up, not a slide under a lintel into the support's shell.
                         if further(t) && t.z >= MIN_STEP_RISE * k {
                             stepped = Some((t, base));
@@ -2079,7 +2084,7 @@ impl PhysWorld {
         if !c.grounded || c.swimming || jumping {
             c.stair = StairClimb::default();
         } else {
-            c.stair.walked((moved.translation.x / k).hypot(moved.translation.y / k), blocked);
+            c.stair.walked((moved.translation.x / k).hypot(moved.translation.y / k), blocked && !sliding);
         }
         // Falling (not on the ground) with the feet `swim_depth` below the surface starts
         // swimming: the fall stops there, with no landing [observed: physics.md §6.6].
@@ -2452,8 +2457,10 @@ const MIN_STEP_UP: f32 = 1.0;
 /// physics.md §6.9.4; how the original gives its head the room is not measured].
 const HEAD_GIVE: f32 = 6.0;
 
-/// A step's horizontal motion counts as blocked below this share of what was asked
-/// [engineering choice].
+/// A step's horizontal motion counts as blocked when more than the rest of what was asked
+/// is lost, along the way or off it; `sliding` in [`step_up_move`] when this share of the
+/// way is kept [engineering choice]. The share alone was looked at once: a slide along a
+/// curb at less than 18° to it keeps more, so no step up was tried, physics.md §6.9.9.
 const STEP_BLOCKED: f32 = 0.9;
 
 /// The least rise, game units, that counts [`step_up_move`]'s result as a step up,
@@ -2482,7 +2489,9 @@ const STEP_PROBE: f32 = 19.0;
 /// horizontal `want` (sliding along walls), and put it down again onto what is below. It
 /// climbs only onto a walkable top: straight down from the axis, or from `STEP_PROBE`
 /// ahead of it (the cone resting on the edge, the tip short of the top), a walkable
-/// surface within a few units of where the feet came down; or onto a crest no higher
+/// surface within a few units of where the feet came down; or onto a ledge straight in over
+/// the face the shape rests on, for a walk at a shallow angle to it (physics.md §6.9.9); or
+/// onto a crest no higher
 /// than `step_height` above the walkable surface the character last stood on
 /// ([`on_crest`]: a threshold's lip with no top, a
 /// ramp's upper end beyond a gap, which the original walks over without a jump [observed:
@@ -2508,6 +2517,7 @@ fn step_up_move(
     hits: &mut Vec<CharacterCollision>,
     tall: Option<TallStep>,
     wedge: bool,
+    sliding: bool,
 ) -> Option<Vector> {
     let flat = KinematicCharacterController { autostep: None, snap_to_ground: None, ..*kcc };
     let up = Vector::Z * lift * k;
@@ -2650,12 +2660,34 @@ fn step_up_move(
         }
         return Some(Vector::new(across.x, across.y, lift * k - drop));
     }
-    let on_top = [feet, feet + dir * (STEP_PROBE * k)].into_iter().any(|p| top(p).is_some_and(|z| z > feet_z - STEP_TOP_BELOW && z < feet_z + STEP_TOP_ABOVE));
-    if (low || !on_top || offset > 0.0) && !on_crest(q, c, &down, dir, base, k) {
+    // Looked for along the way, and straight in over the face or edge the shape rests on:
+    // at a shallow angle to a curb the way ahead stays over its face for long, though the
+    // pavement is as near as head on.
+    let n = Vector::new(down.normal1.x, down.normal1.y, 0.0);
+    let into = (n.length() > 1e-3).then(|| -n / n.length()).filter(|i| i.dot(dir) > 1e-3);
+    let ways = [Some(dir), into];
+    let ways = || ways.into_iter().flatten();
+    // Beside a curb or a wall walked along (`sliding`) the ground walked on is no top: it
+    // would bear the feet up a leaning wall's face and drop them again, step after step.
+    let least = if sliding { base + MIN_STEP_UP } else { f32::MIN };
+    let near_feet = |z: &f32| *z > (feet_z - STEP_TOP_BELOW).max(least) && *z < feet_z + STEP_TOP_ABOVE;
+    let on_top = [feet, feet + dir * (STEP_PROBE * k)].into_iter().any(|p| top(p).filter(near_feet).is_some());
+    // A ledge straight in: a top higher than the ground walked on and no more than a step up.
+    // Towards one the rise of a frame counts however small, as up a low face, and so does
+    // coming to rest on its edge within the sweep's gap, as on a crest.
+    let highest = base + c.params.step_height + STEP_INTO_ABOVE;
+    let ledge = |i: Vector| {
+        let from = feet + i * (LEDGE_PROBE * k);
+        let ray = rapier3d::geometry::Ray::new(Vector::new(from.x, from.y, highest * k), -Vector::Z);
+        let reach = highest - (feet_z - STEP_TOP_BELOW).max(base + MIN_STEP_UP);
+        q.cast_ray_and_get_normal(&ray, reach.max(0.0) * k, true).is_some_and(|(_, r)| r.normal.z >= walkable)
+    };
+    let onto_ledge = || (offset > 0.0 || rise > MIN_FACE_RISE * k) && into.is_some_and(ledge);
+    if (low || !on_top || offset > 0.0) && !onto_ledge() && !ways().any(|d| on_crest(q, c, &down, d, base, k)) {
         // Or a steep face that tops out within a step (issue #9495): the frame's rise up
         // it is taken however small, as long as it is one.
         let rises = offset == 0.0 && rise > MIN_FACE_RISE * k;
-        if !rises || !on_low_face(q, c, &down, dir, base, k) {
+        if !rises || !ways().any(|d| on_low_face(q, c, &down, d, base, k)) {
             return past;
         }
     }
@@ -2891,6 +2923,21 @@ fn ground_edge(q: &rapier3d::pipeline::QueryPipeline, n: Vector, at: Vector, res
     q.cast_ray(&ray, (up - CREST_LEVEL) * k, true).is_none()
 }
 
+/// Whether a swept contact with an upright face lies where a shape of `radius` meets one: out
+/// at its side. A sweep over a level floor at just the gap it keeps can end with a level
+/// normal and a contact under the foot, near the axis [observed: a walk of 87 units/s at 144
+/// steps a second along a curb, held in a corner of the curb and the road's own surface,
+/// step after step]; that is no wall for the wedge rule ([`wedged`]) [design].
+fn at_the_side(h: &CharacterCollision, radius: f32) -> bool {
+    let n = h.hit.normal1;
+    let across = n.x.hypot(n.y);
+    if n.z.abs() >= GROUND_EDGE_MIN_Z || across < 1e-3 {
+        return true;
+    }
+    let out = h.hit.witness1 - h.character_pos.translation;
+    -(out.x * n.x + out.y * n.y) / across > 0.5 * radius
+}
+
 /// How far beyond its contact [`ground_edge`] looks, game units, and the least upward share
 /// of the normal it looks at: the cone's own face has 0.53 [design].
 const GROUND_EDGE_LOOK: f32 = 1.0;
@@ -2927,6 +2974,14 @@ const CREST_SINK: f32 = 2.0;
 /// its tip].
 const STEP_TOP_BELOW: f32 = 4.0;
 const STEP_TOP_ABOVE: f32 = 26.0;
+/// How much higher than `step_height` above where the character walked a top may lie that
+/// [`step_up_move`] finds straight in over the face, off the way walked, game units
+/// [design: walking straight at it, edges up to about this much higher are climbed at every
+/// pace; Freeside's pavements lie 22 to 27 above their gutters].
+const STEP_INTO_ABOVE: f32 = 4.0;
+/// How far straight in from the axis such a top is looked for, game units: just past where
+/// the cone bottom meets the highest one's edge, as [`STEP_PROBE`] (3.2 + 28 / 1.58).
+const LEDGE_PROBE: f32 = 22.0;
 
 /// A stair climb (issue #5797, physics.md §6.9.6, [`StairClimb`]): a walkable footing at
 /// least this much above the one before is a step up; after one the character may walk

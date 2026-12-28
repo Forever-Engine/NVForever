@@ -3775,6 +3775,45 @@ change: anything with game data.
 At a run risers over 34 are climbed by the cone's perch on their edge, as before (§6.9.6). What the original does on the lab stairs:
 observer check `9495-flight-of-tall-risers`.
 
+### 6.9.9 Curbs walked at from a shallow angle (playtest, 2026-12-28)
+
+In a playtest the pavements of Freeside could not be stepped onto when walked at nearly
+along them: "almost an invisible wall". The pavement there (`SWSecEdge1x3`
+0012E2B5) collides as a flat top and a face at 72.5° from level, 17 to 26 above the road
+[observed: `fnvtool phys cell`]. Of 60 walks at 370 units/s from places along it, all got up
+at 35° to its line and more; at 15° 35 and 59 (the two ways along it) did not, at 10° 20 and
+47 [observed: `fnvtool phys walk`]. Three causes [observed: debug traces]:
+
+- **No step up was tried.** The step-up (§6.9) runs when a step is blocked, which was: less
+  than 0.9 of the way asked for was kept. A slide along a face met at less than 18.4° keeps
+  more. **Now** [design]: when more than 0.1 of the way is lost, along it or off it (from
+  about 6° on).
+- **The top was looked for along the way only.** 19 ahead at 15° to the curb is 5 across it,
+  still over its face. **Now** [design]: the top, the crest (§6.9.2) and the low face
+  (§6.9.7) are looked for straight in over the face the shape rests on as well, and a
+  walkable ledge 22 in, no higher than `step_height` + 4 above where the climb began, is
+  enough for the rise of a frame to count. Edges up to about that high were climbed head on
+  already.
+- **A corner that was none.** At 87 units/s and 144 steps a second a sweep over the level
+  road could end in a contact under the foot with a level normal; the wedge rule (§6.1)
+  took it and the curb's face for a corner and held the character. **Now** (`at_the_side`)
+  [design]: a swept contact with an upright face counts for that rule only when it lies out
+  at the shape's side.
+
+A walk beside a wall or a curb at such an angle now tries the step-up at every step. The
+ground walked on is then no top to come down on, else a leaning wall's face bore the feet up
+and dropped them again, step after step.
+
+- **Checked**: that pavement again, 1,920 walks (10 to 60° to it, both ways along it, 130 and
+  370 units/s): all get up, 350 did not before. At 60 units/s and 144 steps a second 7 of 60
+  at 30° still stop (6 before) and none at 15° (39 before), at 87 units/s 1 at 15° (35 before).
+  `crates/fnv-phys/tests/low_lips.rs`:
+  `a_curb_is_stepped_onto_at_a_shallow_angle` (470 of its 1,135 walks did not get up before)
+  and `a_wall_is_not_climbed_at_a_shallow_angle` (edges of 30 and more stay walls; passed
+  before too). The crate's other tests unchanged.
+- **Open**: a low face of 52° met at 10° is slid along by slow walkers. How shallow an angle
+  the original steps up at is not measured.
+
 ### 6.10 Heavy bodies do not give way to characters (playtest list 7 item 37, 2026-10-23)
 
 The cars could be pushed by running into them; the owner reports that in the game they

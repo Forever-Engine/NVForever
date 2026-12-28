@@ -206,6 +206,65 @@ fn a_steep_face_higher_than_a_step_stays_too_steep() {
     }
 }
 
+/// A curb from x = 100: a face at `deg` up to a pavement `height` high, 1,500 deep.
+/// Returns where the pavement begins.
+fn curb(w: &mut PhysWorld, height: f32, deg: f32) -> f32 {
+    let top = 100.0 + height / deg.to_radians().tan();
+    extrude(w, 10, &[[100.0, 0.0], [top, height], [top + 1500.0, height]], 1500.0);
+    top
+}
+
+/// Where a character ends that walks from the road at `off` degrees to a curb's line, half
+/// as long again as it takes to its edge.
+fn onto_curb(height: f32, deg: f32, (speed, hz): (f32, f32), off: f32) -> Character {
+    let mut w = floor(hz);
+    let top = curb(&mut w, height, deg);
+    let v = heading(speed, 90.0 - off);
+    let secs = 1.5 * (top - 60.0) / v[0];
+    walk(&mut w, CharacterParams::default(), [60.0, -0.5 * v[1] * secs], v, secs, hz)
+}
+
+/// Angles between a walk and a curb's line, both ways along it.
+const SHALLOW: [f32; 10] = [10.0, 15.0, 20.0, 25.0, 30.0, 150.0, 155.0, 160.0, 165.0, 170.0];
+
+/// The walks of `offs` at every gait whose end does not please `well`.
+fn curb_walks(height: f32, deg: f32, offs: &[f32], well: impl Fn(f32) -> bool) -> Vec<String> {
+    let walks = GAITS.into_iter().flat_map(|gait| offs.iter().map(move |&off| (gait, off)));
+    let ends = walks.map(|(gait, off)| (gait, off, onto_curb(height, deg, gait, off).feet));
+    ends.filter(|(.., feet)| !well(feet[2])).map(|(gait, off, feet)| format!("height {height}, {deg}° face, {gait:?}, {off}° to it: {feet:?}")).collect()
+}
+
+#[test]
+fn a_curb_is_stepped_onto_at_a_shallow_angle() {
+    // Freeside's pavements: a face at 72.5° up to 22-27 above the gutter. The step-up was
+    // not tried for a slide that kept 0.9 of the way asked for, at 18° and less, and looked
+    // for the top along the way alone.
+    let mut held = Vec::new();
+    for height in [8.0f32, 17.0, 22.0, 24.0, 26.0] {
+        for deg in [60.0f32, 72.5, 89.9] {
+            held.extend(curb_walks(height, deg, &SHALLOW, |z| z > height - 1.0));
+            held.extend(curb_walks(height, deg, &[45.0, 90.0, 135.0], |z| z > height - 1.0));
+        }
+    }
+    // A face the foot stands on: up it or on the way. At 10° a slow walk may slide along it.
+    for height in [8.0f32, 17.0, 22.0, 24.0] {
+        held.extend(curb_walks(height, 52.0, &SHALLOW[1..9], |z| z > 7.0));
+    }
+    assert!(held.is_empty(), "{} held:\n{}", held.len(), held.join("\n"));
+}
+
+#[test]
+fn a_wall_is_not_climbed_at_a_shallow_angle() {
+    let mut up = Vec::new();
+    for height in [30.0f32, 32.0, 40.0, 60.0, 200.0] {
+        for deg in [52.0f32, 60.0, 72.5, 89.9] {
+            // Its foot may be ridden up a little.
+            up.extend(curb_walks(height, deg, &SHALLOW, |z| z < 7.0));
+        }
+    }
+    assert!(up.is_empty(), "{} climbed:\n{}", up.len(), up.join("\n"));
+}
+
 /// One triangle mesh of quads.
 fn quads(w: &mut PhysWorld, id: u32, quads: &[[[f32; 3]; 4]]) {
     let (mut vertices, mut triangles) = (Vec::new(), Vec::new());
