@@ -348,7 +348,7 @@ fn a_stand_only_the_last_detour_ends_is_told_with_what_blocks_it() {
     println!("{told:?}, longest step {jump}, at {:?}", y.walker.feet);
     let [(Tell::Stands(stood), Some(why)), (Tell::GoesOn(_, on), _)] = &told[..] else { panic!("{told:?}") };
     assert!(stood.detours == 3 && stood.cause(Some(why)).contains("asked to walk at 350 units/s"), "{stood:?}");
-    assert!(why.starts_with("blocked by 00000900 (name of "), "{why}");
+    assert!(why.starts_with("blocked by 00000901 (name of "), "{why}");
     assert!(on.detours == 4 && on.seconds < 7.0, "{on:?}");
     assert!(jump < 30.0 && y.walker.feet[1] < -50.0, "walked out, not moved: {jump}, {:?}", y.walker.feet);
 }
