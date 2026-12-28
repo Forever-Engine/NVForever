@@ -62,7 +62,7 @@ pub(super) fn fields(
     mut coop: ResMut<Coop>,
     sim: Option<Res<nvf_play::sim::SimState>>,
     mut script: Option<ResMut<nvf_play::script::ScriptState>>,
-    host_fields: Option<ResMut<crate::stealth_field::HostFields>>,
+    host_fields: Option<ResMut<crate::seams::CoopHostFields>>,
     mut state: Local<State>,
 ) {
     let now = time.elapsed_secs();
@@ -119,7 +119,7 @@ pub(super) fn fields(
 }
 
 /// Back to this game's own values: the host's fields dropped and its shaders stopped.
-fn forget(state: &mut State, looks: Option<&mut ScriptLooks>, host_fields: Option<ResMut<crate::stealth_field::HostFields>>) {
+fn forget(state: &mut State, looks: Option<&mut ScriptLooks>, host_fields: Option<ResMut<crate::seams::CoopHostFields>>) {
     if let Some(looks) = looks {
         mirror(looks, &mut state.mirrored, &BTreeSet::new());
     }

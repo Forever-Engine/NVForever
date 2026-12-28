@@ -2,7 +2,7 @@
 # compile Bevy (docs/adr/0001-bevy-viewer.md, docs/design/layer3.md §2.2).
 [workspace]
 resolver = "2"
-members = ["nvf-assets", "nvf-base", "nvf-cli", "nvf-shader-types", "nvf-ui", "nvf-play", "nvf-tool-kit", "nvf-coop-voice", "nvf-rtgi", "nvf-rtgi-live", "nvf-viewer", "nvforever", "nvf-coop", "nvf-shader-tests", "nvf-android"]
+members = ["nvf-assets", "nvf-base", "nvf-cli", "nvf-shader-types", "nvf-ui", "nvf-play", "nvf-tool-kit", "nvf-coop-voice", "nvf-rtgi", "nvf-rtgi-live", "nvf-viewer", "nvforever", "nvf-coop", "nvf-coop-host", "nvf-shader-tests", "nvf-android"]
 exclude = ["vendor/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx-shaders-spv", "vendor/opus-rs"]
 
 [workspace.package]
@@ -57,6 +57,7 @@ nvf-coop-voice = { path = "nvf-coop-voice" }
 nvf-rtgi = { path = "nvf-rtgi" }
 nvf-rtgi-live = { path = "nvf-rtgi-live" }
 # Co-op: the link between games.
+nvf-coop-host = { path = "nvf-coop-host" }
 nvf-coop = { path = "nvf-coop" }
 clap = { version = "4", features = ["derive", "env"] }
 # BC1 encode/decode on the CPU (generated LOD, docs/design/generated-lod.md); MIT.

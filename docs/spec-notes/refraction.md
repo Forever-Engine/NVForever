@@ -141,7 +141,7 @@ note covers the whole census, fire refraction and actors.
   buttons' glows with them, so the lit button keeps its glow (#7151; smoke
   `stealth-boy-pipboy-glow`). Whether the original keeps the glow under a Stealth Boy
   is not checked [hypothesis].
-- [design, #9147; `engine/nvforever/src/coop/stealth.rs`, `nvf_coop::stealth`] Co-op:
+- [design, #9147; `engine/nvf-coop-host/src/coop/stealth.rs`, `nvf_coop::stealth`] Co-op:
   a guest's game runs neither the host's actors' scripts nor the spells they add, so it
   drew the cloaked Chupacabra nightkin by Novac plain while the host saw it cloaked
   [observed: player report R-FQHZSPD5, issue #9147]. [documented: FalloutNV.esm, fnvtool

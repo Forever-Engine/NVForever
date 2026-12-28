@@ -5910,6 +5910,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-coop-host"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-actor",
+ "fnv-ai",
+ "fnv-collide",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-font",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nav",
+ "fnv-phys",
+ "fnv-save",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-world",
+ "gilrs",
+ "nvf-assets",
+ "nvf-build",
+ "nvf-coop",
+ "nvf-play",
+ "nvf-signal",
+ "nvf-signal-server",
+ "serde_json",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
 name = "nvf-coop-voice"
 version = "0.10.1"
 dependencies = [
@@ -6149,7 +6184,6 @@ dependencies = [
  "fnv-vfs",
  "fnv-voice",
  "fnv-world",
- "gilrs",
  "half",
  "jni 0.21.1",
  "libc",
@@ -6159,14 +6193,13 @@ dependencies = [
  "nvf-build",
  "nvf-cli",
  "nvf-coop",
+ "nvf-coop-host",
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
  "nvf-rtgi",
  "nvf-rtgi-live",
  "nvf-shader-types",
- "nvf-signal",
- "nvf-signal-server",
  "nvf-tool-kit",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",

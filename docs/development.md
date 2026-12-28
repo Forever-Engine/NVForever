@@ -345,6 +345,7 @@ engine/         Bevy workspace (its own):
                 combat, enhanced graphics, crash reports
   nvf-base      the state every part of the game reads (play state, location, the simulation,
                 the pause clock, loading), below nvf-play and off wasmtime
+  nvf-coop-host Co-op sessions, replication and split screen
   nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts
   nvf-shader-types  shared GPU uniform types
   nvf-tool-kit      shared egui widgets for live tools

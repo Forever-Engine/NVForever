@@ -238,8 +238,8 @@ mod tests {
     }
 
     fn game() -> fnv_game::Game<'static> {
-        let empty = crate::outfits::tests::empty_world_data();
-        let forms = crate::outfits::tests::actor_forms(vec![]);
+        let empty = crate::seams::test_helpers::empty_world_data();
+        let forms = crate::seams::test_helpers::actor_forms(vec![]);
         let refs = fnv_sim::RefTable::default();
         let functions = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
         let table = fnv_script::FunctionTable::load(&functions).unwrap();

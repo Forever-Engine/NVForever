@@ -14,7 +14,7 @@ came in (LAN path, 0 desyncs, 0 drops), as did a join by code with the password;
 password and no password were refused with their messages before the host heard of them.
 
 **On main** (2026-11-28, #3795, the port after #4901) [design]: the game's side was ported onto
-main's Co-op screens (`engine/nvf-play/src/lobby.rs`, `engine/nvforever/src/coop/browse.rs`,
+main's Co-op screens (`engine/nvf-play/src/lobby.rs`, `engine/nvf-coop-host/src/coop/browse.rs`,
 `coop/connect.rs`) in their simpler style: the host's Visibility, Title and Password boxes with
 Show Password; the Join screen's Code tab (code, password) and Browse tab (Refresh, Hide empty,
 Hide full, All versions, Search, the Name/Location/Players/Ping/Region headings, rows of
@@ -271,7 +271,7 @@ lobby is locked) and **Browse**.
 | # | Work | Where |
 |---|---|---|
 | 1 | Wire 2: `listing`, `browse`, the Directory, password check, rate limits; the stand-in and conformance tests | NVForever-Coop (Worker), `crates/nvf-signal` |
-| 2 | The host's Visibility, Title and Password; the `listing` message on place changes | `engine/nvf-coop/src/online.rs`, `engine/nvforever/src/coop.rs`, `nvf-play` lobby |
+| 2 | The host's Visibility, Title and Password; the `listing` message on place changes | `engine/nvf-coop/src/online.rs`, `engine/nvf-coop-host/src/coop.rs`, `nvf-play` lobby |
 | 3 | The Browse tab: table, filters, search, favourites, password row | `engine/nvf-play/src/lobby.rs` |
 | 4 | Ping estimate (data-centre table), reports, word filter | Worker; `nvf-signal` (table) |
 

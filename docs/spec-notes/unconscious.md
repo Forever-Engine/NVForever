@@ -455,7 +455,7 @@ Code: `crates/fnv-game/src/unconscious.rs` (`Game::push_actor_away`, `Game::knoc
    host sends each guest the actors near it that SetUnconscious holds in its game (the
    Vault 22 Spore Carriers, set unconscious OnLoad by SCPT 0x000E60E9 [observed: the
    issue's host log]) and those its compass gives no mark; the guest sets the same flag on
-   its copies and leaves those off its compass (`engine/nvforever/src/coop/out_cold.rs`,
+   its copies and leaves those off its compass (`engine/nvf-coop-host/src/coop/out_cold.rs`,
    docs/design/coop-net-core.md). An actor going out cold also ends the fidget or calm
    idle it was playing (`idles.rs`), which on the guest started before the host's word
    came; not its standing look, which is the powered-down pose of one only set

@@ -570,7 +570,7 @@ impl HostWorld for SimWorld<'_> {
         let wp = c.forms.weapons.get(&fnv_sim::FormId(form))?;
         let melee = matches!(wp.anim_type.as_deref().and_then(fnv_actor::weapon::AnimType::from_name), Some(fnv_actor::weapon::AnimType::HandToHand | fnv_actor::weapon::AnimType::Melee1 | fnv_actor::weapon::AnimType::Melee2));
         let reach = if melee { wp.reach * c.rules.combat_distance.max(MELEE_REACH) / MELEE_REACH } else { wp.reach };
-        let projectile_range = if melee { 0.0 } else { crate::npc_combat::gun_reach_of(c, fnv_sim::FormId(form), wp, 1.0).projectile.unwrap_or(0.0) };
+        let projectile_range = if melee { 0.0 } else { crate::seams::gun_reach_projectile(c, fnv_sim::FormId(form), wp, 1.0).unwrap_or(0.0) };
         Some(Weapon { melee, reach, range: wp.max_range, projectile_range, damage: wp.base_damage as f32, projectiles: wp.projectile_count.max(1) as f32, crit_mult: wp.crit_mult.max(1.0), limb_mult: wp.limb_dmg_mult })
     }
 

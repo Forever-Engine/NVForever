@@ -361,7 +361,7 @@ fn below_model(t: &mut PartCapsule, f: &PartCapsule) {
 }
 
 /// Where a guest's stand-in is hit on the host, by its reference: the guest's own newest
-/// position carried forward (dead-reckoned, `nvforever::coop`), and whether it crouches.
+/// position carried forward (dead-reckoned, `nvf_coop_host::coop`), and whether it crouches.
 /// The stand-in's drawn body is smoothed some tenths of a second behind its player, and the
 /// hit volume and part capsules are made from that drawn body's bounds, so a shot met the
 /// guest where it was a moment ago: late when it stepped out of cover, still hit when it

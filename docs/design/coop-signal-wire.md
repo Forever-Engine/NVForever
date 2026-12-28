@@ -29,7 +29,7 @@ Every non-2xx answer has the body `{"error": "<code>", "message": "<text for the
   word filter blocks, reads as `unknown`. It is self-reported: a label for telling builds apart
   and blocking a misbehaving one, never proof that a build is genuine.
 - `edition` (optional, #8026) is the game's store edition as its record-less store files say
-  it (`engine/nvforever/src/coop/edition.rs`): `""` for none of them, `"GOG"` for GOG's
+  it (`engine/nvf-coop-host/src/coop/edition.rs`): `""` for none of them, `"GOG"` for GOG's
   `FalloutNV_lang.esp`. The service keeps at most 32 ASCII letters, digits and `+` of it
   (`wire::clean_edition`) and passes it on as sent; a missing one stays missing (nothing is
   known, so the game shows no notice). The `load_order_hash` already leaves those files out, so

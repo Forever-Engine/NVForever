@@ -980,19 +980,22 @@ fn drain_start_backlog(r: &mut Repl, host_checks: &mut checks::HostChecks, now: 
 
 /// The host's side and the guest's, each frame (module notes).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-pub(super) fn replicate(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut coop: ResMut<Coop>,
-    (mut sim, mut script, actor_world, mut residents): (Option<ResMut<nvf_play::sim::SimState>>, Option<ResMut<nvf_play::script::ScriptState>>, Option<Res<ActorWorld>>, Option<ResMut<Residents>>),
-    loc: Option<Res<Location>>,
-    player: Option<Res<Player>>,
-    (grab, mut phys, mut repose, mut changed): (Option<Res<nvf_play::grab::GrabState>>, Option<ResMut<nvf_play::phys::PhysState>>, MessageWriter<nvf_play::RefRepose>, MessageWriter<nvf_play::RefChanged>),
-    (solo, nav): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<crate::nav::NavState>>),
+pub fn run_replicate(
+    time: &Time,
+    coop: &mut Coop,
+    mut sim: Option<&mut nvf_play::sim::SimState>,
+    mut script: Option<&mut nvf_play::script::ScriptState>,
+    loc: Option<&Location>,
+    player: Option<&Player>,
+    grab: Option<&nvf_play::grab::GrabState>,
+    mut phys: Option<&mut nvf_play::phys::PhysState>,
+    repose: &mut MessageWriter<nvf_play::RefRepose>,
+    changed: &mut MessageWriter<nvf_play::RefChanged>,
+    solo: Option<&nvf_play::save::SoloBase>,
+    host: &mut impl crate::seams::ReplicateHost,
 ) {
     let started = Instant::now();
     let now = time.elapsed_secs();
-    let coop = &mut *coop;
     let Some(link) = coop.link.as_ref() else {
         if let Some(s) = sim.as_deref_mut() {
             s.world.set_tracking(false);
@@ -1002,7 +1005,7 @@ pub(super) fn replicate(
         }
         // The link is gone with pickups still waiting for the host: nothing will answer
         // them, the units go back in the inventory before the state is dropped.
-        if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty()) {
+        if let Some(s) = sim.filter(|_| !coop.repl.held.is_empty()) {
             return_held(s, &mut coop.repl);
         }
         if !coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || !coop.repl.held.is_empty() {
@@ -1016,14 +1019,14 @@ pub(super) fn replicate(
         }
         return;
     };
-    let host = link.is_host();
-    let Some(sim) = sim.as_deref_mut() else { return };
+    let is_host = link.is_host();
+    let Some(sim) = sim else { return };
     // What this game's physics carries goes to the other players: a guest's to the host,
     // the host's to every guest.
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    send_carry(coop, grab.as_deref(), phys.as_deref(), now, &sim.world, game);
-    let moved = if host {
-        host_side(coop, sim, script.as_deref_mut(), (actor_world.as_deref(), nav.as_deref().map(|n| n.graph.as_ref())), phys.as_deref(), now)
+    send_carry(coop, grab, phys.as_deref(), now, &sim.world, game);
+    let moved = if is_host {
+        host_side(coop, sim, script.as_deref_mut(), host, phys.as_deref(), now)
     } else if solo.is_none() {
         // Not before this game is kept as the guest's own (`nvf_play::save::SoloBase`,
         // coop.rs module notes): what the host's stream changes here (an NPC dressed as the
@@ -1040,7 +1043,7 @@ pub(super) fn replicate(
         if std::mem::take(&mut coop.repl.held_for_solo) {
             info!("replication: this game is kept as the guest's own; the host's stream ({} messages waiting) is applied", coop.repl.inbox.len());
         }
-        guest_side(&mut commands, coop, sim, script.as_deref_mut(), residents.as_deref_mut(), (loc.as_deref(), player.as_deref(), phys.as_deref()), now)
+        guest_side(coop, sim, script.as_deref_mut(), host, (loc, player, phys.as_deref()), now)
     };
     // The guests the checks refused here are marked on the link.
     super::note_bad(coop);
@@ -1050,7 +1053,7 @@ pub(super) fn replicate(
     // detector would send it again every digest [observed: buckallobill, in game, FNV 1.4.0.525]. What this guest
     // carries is its own until it is put down.
     if let Some(p) = phys.as_deref_mut() {
-        if host {
+        if is_host {
             if !p.follow_only.is_empty() {
                 p.follow_only.clear();
             }
@@ -1137,7 +1140,8 @@ fn send_carry(coop: &mut Coop, grab: Option<&nvf_play::grab::GrabState>, phys: O
 }
 
 /// The host's side; the references a guest's carry moved (their collision follows).
-fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Option<&mut nvf_play::script::ScriptState>, (aw, nav): (Option<&ActorWorld>, Option<&fnv_nav::NavGraph>), phys: Option<&nvf_play::phys::PhysState>, now: f32) -> Vec<u32> {
+fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Option<&mut nvf_play::script::ScriptState>, host: &impl crate::seams::ReplicateHost, phys: Option<&nvf_play::phys::PhysState>, now: f32) -> Vec<u32> {
+    let nav = host.nav_graph();
     let mut moved = Vec::new();
     let Some(link) = coop.link.as_ref() else { return moved };
     let r = &mut coop.repl;
@@ -1544,7 +1548,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     // must refuse it too (module notes).
     let destroyed = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| shared_destroyed(&sim.world, rt.game.destroyed_refs())).unwrap_or_default();
     let npc_acts = std::mem::take(&mut r.npc_acts);
-    let rolls = aw.and_then(|w| w.rolls.lock().ok().map(|m| m.clone())).unwrap_or_default();
+    let rolls = host.rolls();
     let children = super::enable_children(sim.world.placed);
     for &(id, place, feet, yaw) in &guests {
         r.refresh_actor_area(id, place, feet);
@@ -1598,7 +1602,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             }
             if sweep || forced.contains(&n.reference) || shadow.of(n.reference).all(|s| s.comp() != comp::LOOK) {
                 let worn = sim.world.equipment(rf).unwrap_or_default().into_iter().filter(|&w| !is_clone_alias(w)).map(|w| w.0).collect();
-                let level = aw.map_or(fnv_sim::zones::LevelAt::plain(0), |w| w.level(n.reference));
+                let level = host.level(n.reference);
                 vals.push(Value::Look { base: n.base, level: level.level, all_levels: level.all_levels, rolls: rolls.get(&n.reference).copied().unwrap_or(0).min(127) as u8, worn });
             }
             // Its body as it lies at rest here ([`corpses_out`]).
@@ -1760,7 +1764,7 @@ fn snapshot_lag(floor: &mut Option<i64>, here_ms: u32, host_ms: u32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Option<&mut nvf_play::script::ScriptState>, mut residents: Option<&mut Residents>, (loc, player, phys): (Option<&Location>, Option<&Player>, Option<&nvf_play::phys::PhysState>), now: f32) -> Vec<u32> {
+fn guest_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Option<&mut nvf_play::script::ScriptState>, host: &mut impl crate::seams::ReplicateHost, (loc, player, phys): (Option<&Location>, Option<&Player>, Option<&nvf_play::phys::PhysState>), now: f32) -> Vec<u32> {
     // The references whose place changed here (their collision follows).
     let mut moved = Vec::new();
     let Some(link) = coop.link.as_ref() else { return moved };
@@ -1873,7 +1877,8 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         if dressing {
                             super::loot::flush(link, &mut r.loot, sim, c.reference);
                         }
-                        let applied = apply_heard(sim, r, &c, residents.as_deref_mut(), commands);
+                        let mut do_redraw = |reference| host.redraw(reference);
+                        let applied = apply_heard_inner(sim, r, &c, Some(&mut do_redraw));
                         if dressing {
                             super::loot::resync(&mut r.loot, sim, c.reference);
                         }
@@ -2135,17 +2140,22 @@ fn followed_place(heard: &HashMap<u32, Value>, sim: &nvf_play::sim::SimState, c:
 /// was made here follows in its collision and drawing ([`Repl::refreshed`]): a player's drop
 /// made here by `Value::Item` had neither, and hung where it was made until the cell loaded
 /// again.
-fn apply_heard(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, residents: Option<&mut Residents>, commands: &mut Commands) -> bool {
+fn apply_heard_inner(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, redraw: Option<&mut dyn FnMut(u32)>) -> bool {
     if r.held.contains_key(&c.reference) && matches!(c.value, Value::Enabled { deleted: false, .. }) {
         return false;
     }
-    if !apply(sim, &mut r.slow, c, residents, commands, r.shared_items) {
+    if !apply_inner(sim, &mut r.slow, c, redraw, r.shared_items) {
         return false;
     }
     if matches!(c.value, Value::Enabled { .. } | Value::Exists { .. } | Value::Item { .. }) && !sim.is_actor(c.reference) {
         r.refreshed.push(c.reference);
     }
     true
+}
+
+#[cfg(test)]
+fn apply_heard(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, redraw: Option<&mut dyn FnMut(u32)>, _commands: &mut Commands) -> bool {
+    apply_heard_inner(sim, r, c, redraw)
 }
 
 /// Whether `reference` is a live temporary clone of this game's own: another game's
@@ -2182,8 +2192,13 @@ fn takes_retired_number(world: &fnv_sim::World, c: &Change) -> bool {
     matches!(c.value, Value::Exists { base, .. } if !is_clone_alias(FormId(base))) && world.peek(FormId(c.reference)).is_some_and(|s| s.deleted())
 }
 
+#[cfg(test)]
+fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &Change, redraw: Option<&mut dyn FnMut(u32)>, _commands: &mut Commands, shared_items: bool) -> bool {
+    apply_inner(sim, slow, c, redraw, shared_items)
+}
+
 /// Apply one of the host's changes here; whether it changed anything.
-fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &Change, residents: Option<&mut Residents>, commands: &mut Commands, shared_items: bool) -> bool {
+fn apply_inner(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &Change, redraw: Option<&mut dyn FnMut(u32)>, shared_items: bool) -> bool {
     let rf = FormId(c.reference);
     let w = &mut sim.world;
     if local_clone_ref(w, c.reference) && !(takes_retired_number(w, c) && w.retire_deleted(rf)) {
@@ -2310,8 +2325,8 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
             let dressed = w.wear_as(rf, &items).unwrap_or(false);
             if dressed {
                 info!("replication: {rf} dressed as in the host's game ({} items)", items.len());
-                if let Some(res) = residents {
-                    res.redraw(commands, c.reference);
+                if let Some(redraw) = redraw {
+                    redraw(c.reference);
                 }
             }
             dressed
@@ -3139,11 +3154,10 @@ fn shot_remote(s: &Shot) -> nvf_play::remote_shot::Remote {
     }
 }
 
-/// The host's: each body at rest here (`crate::ragdoll::Ragdolls::rest`, not one still
-/// falling) as a [`Value::Pose`], for the guests ([`corpses_in`]). Sent with the actors the
+/// The host's: each body at rest here (`Ragdolls::rest`, not one still
+/// falling) as a [`Value::Pose`], for the guests ([`run_corpses_in`]). Sent with the actors the
 /// host draws or simulates (`host_side`), so a guest that comes by later gets it too.
-pub(super) fn corpses_out(mut coop: ResMut<Coop>, ragdolls: Res<crate::ragdoll::Ragdolls>, time: Res<Time>, mut last: Local<f32>) {
-    let coop = &mut *coop;
+pub fn run_corpses_out(coop: &mut Coop, host: &impl crate::seams::CorpsesOutHost, time: &Time, last: &mut f32) {
     if !coop.link.as_ref().is_some_and(|l| l.is_host()) || coop.peers.is_empty() {
         coop.repl.host_rest.clear();
         return;
@@ -3155,54 +3169,29 @@ pub(super) fn corpses_out(mut coop: ResMut<Coop>, ragdolls: Res<crate::ragdoll::
     }
     *last = now;
     let r = &mut coop.repl;
-    r.host_rest.retain(|id, _| ragdolls.rest.contains_key(id) && !ragdolls.falling.contains(id));
-    for (&id, rest) in ragdolls.rest.iter().filter(|(id, _)| !ragdolls.falling.contains(id) && **id != FormId::PLAYER_REF.0) {
+    r.host_rest.retain(|id, _| host.is_resting(*id));
+    host.for_each_resting(&mut |id, rest| {
+        if id == FormId::PLAYER_REF.0 {
+            return;
+        }
         let pose = Value::Pose { bones: rest.iter().map(|b| b.as_ref().map(pose_bone)).collect() };
         if r.host_rest.get(&id) != Some(&pose) {
             r.host_rest.insert(id, pose);
         }
-    }
+    });
 }
 
 /// A guest's: the host's bodies at rest, laid down here in the host's pose and at rest
-/// (`crate::ragdoll::start` puts a body back asleep in its stored pose). A body that died
+/// (`ragdoll::start` puts a body back asleep in its stored pose). A body that died
 /// in sight here keeps its own fall; one drawn dead (the guest came by afterwards, or
 /// drew it again) is put in the host's pose at once [observed: buckallobill, in game, FNV 1.4.0.525].
-pub(super) fn corpses_in(
-    mut coop: ResMut<Coop>,
-    mut ragdolls: ResMut<crate::ragdoll::Ragdolls>,
-    phys: Option<ResMut<nvf_play::phys::PhysState>>,
-    mut corpses: Query<(&crate::limbs::ActorRig, &mut crate::ragdoll::Corpse)>,
-) {
+pub fn run_corpses_in(coop: &mut Coop, host: &mut impl crate::seams::CorpsesInHost) {
     if coop.repl.poses_in.is_empty() {
         return;
     }
-    let mut phys = phys;
     for (id, bones) in std::mem::take(&mut coop.repl.poses_in) {
         let pose: Vec<Option<fnv_collide::Iso>> = bones.iter().map(|b| b.as_ref().map(iso_of_bone)).collect();
-        let drawn = corpses.iter_mut().find(|(rig, _)| rig.reference == id);
-        if let Some((_, mut c)) = drawn {
-            if c.fell_here {
-                continue;
-            }
-            if c.body_bones().len() != pose.len() {
-                warn!("replication: the host's body {id:#010X} has {} ragdoll bodies, {} here: its pose is not used", pose.len(), c.body_bones().len());
-                continue;
-            }
-            if c.live {
-                if let Some(p) = phys.as_deref_mut() {
-                    p.world.remove_ragdoll(id);
-                }
-                c.live = false;
-            }
-        }
-        if ragdolls.rest.get(&id) == Some(&pose) {
-            continue;
-        }
-        let at = pose.iter().flatten().next().map(|i| i.translation).unwrap_or_default();
-        info!("replication: the host's body {id:#010X} lies at rest at ({:.0}, {:.0}, {:.0}): laid down here in its pose", at[0], at[1], at[2]);
-        ragdolls.rest.insert(id, pose);
-        ragdolls.falling.remove(&id);
+        host.apply_pose(id, pose);
     }
 }
 
@@ -3490,7 +3479,7 @@ mod tests {
         let mut table = fnv_sim::RefTable::default();
         table.refs.insert(r, placed_in(r.0, 0x0010_0200, true, None));
         let world = fnv_sim::World::new(Box::leak(Box::default()), Box::leak(Box::new(table)), Default::default());
-        let mut game = crate::outfits::tests::game(world);
+        let mut game = crate::seams::test_helpers::game(world);
         let ctx = fnv_game::game::RunCtx { self_ref: Some(r), ..Default::default() };
 
         // Dispatch the same commands inside and outside the guest's periodic quest pass.
@@ -3848,7 +3837,7 @@ mod tests {
     }
 
     fn scene_guest() -> fnv_game::Game<'static> {
-        let mut g = crate::outfits::tests::game(two_worlds().1.world);
+        let mut g = crate::seams::test_helpers::game(two_worlds().1.world);
         g.data.upsert_runtime_form_meta(FormId(0x433C), *b"MISC", None, None, None);
         g.coop_guest = true;
         g.coop_scene_partition = true;
@@ -3888,7 +3877,7 @@ mod tests {
     fn shared_scene() -> (fnv_game::Game<'static>, FormId, SceneShadow, fnv_game::Game<'static>, FormId) {
         use fnv_script::vm::XVal;
         let original = FormId(0x433C);
-        let mut host = crate::outfits::tests::game(two_worlds().0.world);
+        let mut host = crate::seams::test_helpers::game(two_worlds().0.world);
         host.data.upsert_runtime_form_meta(original, *b"MISC", None, None, None);
         let args = [XVal::Ref(original.0), XVal::Num(1.0)];
         let made = fnv_extender::nvse::call(&mut host, &Default::default(), "tempcloneform", None, &args).unwrap().unwrap();
@@ -4219,8 +4208,8 @@ mod tests {
         let (host, _) = two_worlds();
         let (_, guest) = two_worlds();
         let original = FormId(0x433C);
-        let mut host = crate::outfits::tests::game(host.world);
-        let mut guest = crate::outfits::tests::game(guest.world);
+        let mut host = crate::seams::test_helpers::game(host.world);
+        let mut guest = crate::seams::test_helpers::game(guest.world);
         let make = |g: &mut fnv_game::Game| {
             g.data.upsert_runtime_form_meta(original, *b"MISC", None, None, None);
             let args = [XVal::Ref(original.0), XVal::Num(1.0)];
@@ -4344,7 +4333,7 @@ mod tests {
         assert_eq!(id, FormId::FIRST_DYNAMIC);
 
         let (forms, refs) = (sim.forms, sim.refs);
-        let seed = crate::outfits::tests::game(sim.world);
+        let seed = crate::seams::test_helpers::game(sim.world);
         let before = retired_clone_save(&seed, id, alias, original);
         let load = |snapshot: &GameSnapshot| {
             let world = fnv_sim::World::restore(forms, refs, &snapshot.sim).unwrap();
@@ -4389,7 +4378,7 @@ mod tests {
         let mine = host.world.place(FormId(0x4300), None, [2.0; 3], [0.0; 3], 1).unwrap();
 
         // Load the guest's pre-join save with the same retired reference and alias.
-        let seed = crate::outfits::tests::game(sim.world);
+        let seed = crate::seams::test_helpers::game(sim.world);
         let before = retired_clone_save(&seed, id, alias, original);
         let (forms, refs) = (sim.forms, sim.refs);
         let load = |s: &GameSnapshot| {

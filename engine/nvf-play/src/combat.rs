@@ -773,7 +773,7 @@ pub struct ExplosionFx {
     /// Its cause is this game's player (a splash takes its blast's).
     pub own: bool,
     /// Another co-op player's game set it off and this one only shows it
-    /// (`nvforever::coop::replication::blasts_in`): not sent on again.
+    /// (`nvf_coop_host::coop::replication::blasts_in`): not sent on again.
     pub remote: bool,
     /// A body part's own blast as it is blown apart or severed (its BPTD's explodable or
     /// severable explosion, nvforever `dismember`), not a weapon's or a mine's, whatever

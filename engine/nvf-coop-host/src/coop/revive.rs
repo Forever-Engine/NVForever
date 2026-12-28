@@ -25,17 +25,12 @@
 //!   the item went at the press and every press used another: seven in 12 seconds on a
 //!   teammate whose game refused each one [observed: report R-RK4XHQBC, 0.9.2].
 
-use super::{label, Coop, Puppet};
+use super::{label, Coop};
+use crate::seams::{GetupStartResult, ReviveBodiesHost};
 use fnv_sim::FormId;
 use fnv_util::words::{tr, trf};
 use nvf_coop::net::revive_answer;
-use crate::knockouts::{bone, face_up, pelvis_head};
-use crate::limbs::ActorRig;
-use crate::locomotion::{Dying, Locomotion};
-use crate::ragdoll::{Corpse, Ragdolls};
 use bevy::prelude::*;
-use nvf_play::RefVisual;
-use std::sync::Arc;
 
 /// How long this player's revive waits for the downed player's game to answer (seconds)
 /// [design: the answer goes back through the host at most, well under a second on a
@@ -169,30 +164,18 @@ const START_WAIT: f32 = 6.0;
 /// own ragdoll lies longer, about 2.5 s].
 const MIN_LIE: f32 = 1.0;
 
-type Body = (Entity, &'static RefVisual, &'static ActorRig, Option<&'static Locomotion>, &'static mut Transform, &'static GlobalTransform, Has<Corpse>);
-
 /// Where each downed puppet's body lies, and the revived ones' get-ups (module notes).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn bodies(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut coop: ResMut<Coop>,
-    mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
-    mut ragdolls: ResMut<Ragdolls>,
-    mut puppets: Query<Body, With<Puppet>>,
-    globals: Query<&GlobalTransform>,
-    parents: Query<&ChildOf>,
-) {
+pub fn run_bodies(time: &Time, coop: &mut Coop, host: &mut impl ReviveBodiesHost) {
     let now = time.elapsed_secs();
     for (&id, p) in coop.peers.iter_mut() {
-        let found = p.root.and_then(|e| puppets.get_mut(e).ok());
+        let found = p.root.filter(|&e| host.has_puppet(e));
         if p.down {
-            p.body = found.as_ref().and_then(|(_, _, rig, ..)| bone(rig, &globals, "Bip01 Pelvis")).map(nvf_play::space::to_game);
+            p.body = found.and_then(|e| host.pelvis_game(e));
             continue;
         }
         let Some(rising) = p.rising else { continue };
         let name = label(id, &p.name);
-        let Some((e, v, rig, lo, mut t, gt, corpse)) = found else {
+        let Some(e) = found else {
             if matches!(rising, Rising::Start { since } if now - since > START_WAIT) {
                 info!("co-op: {name}'s body is not here to get up: drawn standing");
                 p.rising = None;
@@ -206,54 +189,34 @@ pub(super) fn bodies(
             // lies has come.)
             Rising::Start { since } if now - since < START_WAIT && (now - since < MIN_LIE || p.samples.back().is_some_and(|(_, s)| s.has(nvf_coop::net::flag::LYING))) => {}
             Rising::Start { since } => {
-                let lying = pelvis_head(rig, &globals);
-                let side = usize::from(face_up(rig, &globals) == Some(false));
-                let clip: Option<Arc<_>> = lo.and_then(|lo| lo.set.getup[side].clone().or_else(|| lo.set.getup[1 - side].clone()));
-                let (Some(clip), Some((pelvis, head)), true) = (clip, lying, corpse) else {
-                    if now - since > START_WAIT || !corpse {
+                let feet_yaw = p.samples.back().map(|&(_, s)| (s.feet, s.yaw));
+                match host.start_getup(e, feet_yaw) {
+                    GetupStartResult::Started { pelvis, head, length, side, clip_name } => {
+                        info!("co-op: {name} gets up face {} ({clip_name}, {length:.1} s)", if side == 0 { "up" } else { "down" });
+                        p.rising = Some(Rising::Align { pelvis, head, length });
+                    }
+                    GetupStartResult::NoCorpse => {
                         info!("co-op: {name} stands up (no ragdoll or get-up clip): drawn standing");
                         p.rising = None;
                         p.redraw = true;
                     }
-                    continue;
-                };
-                if let Some(ph) = phys.as_deref_mut() {
-                    ph.world.remove_ragdoll(v.0);
-                }
-                ragdolls.rest.remove(&v.0);
-                commands.entity(e).remove::<Corpse>();
-                // Stood where its player is, then laid over the body ([`Rising::Align`]).
-                if let Some(&(_, s)) = p.samples.back() {
-                    t.translation = Vec3::from_array(s.feet);
-                    t.rotation = Quat::from_rotation_z(-s.yaw);
-                }
-                let length = clip.clip.length();
-                info!("co-op: {name} gets up face {} ({}, {length:.1} s)", if side == 0 { "up" } else { "down" }, clip.clip.name);
-                commands.entity(e).insert(Dying { clip: Some(clip), t: 0.0 });
-                p.rising = Some(Rising::Align { pelvis, head, length });
-            }
-            Rising::Align { pelvis, head, length } => {
-                // The clip's first pose is on the bones: lay it over where the body lay
-                // (`knockouts.rs`, the same turn and shift).
-                let (mut turn, mut shift_local) = (Quat::IDENTITY, Vec3::ZERO);
-                if let Some((pl, hd)) = pelvis_head(rig, &globals) {
-                    let flat = |v: Vec3| Vec2::new(v.x, v.z);
-                    let (want, got) = (flat(head - pelvis), flat(hd - pl));
-                    if want.length() > 1.0 && got.length() > 1.0 {
-                        let angle = got.angle_to(want);
-                        let spin = Quat::from_rotation_y(-angle);
-                        let origin = gt.translation();
-                        let moved = origin + spin * (pl - origin);
-                        let shift = Vec3::new(pelvis.x - moved.x, 0.0, pelvis.z - moved.z);
-                        let to_local = parents.get(e).ok().and_then(|c| globals.get(c.parent()).ok()).map_or(bevy::math::Affine3A::IDENTITY, |g| g.affine().inverse());
-                        let axis = to_local.transform_vector3(Vec3::Y).normalize_or(Vec3::Z);
-                        turn = Quat::from_axis_angle(axis, -angle);
-                        shift_local = to_local.transform_vector3(shift);
-                        t.rotation = (turn * t.rotation).normalize();
-                        t.translation += shift_local;
-                        info!("co-op: {name} laid over its body: turned {:.0}°, moved {:.0} units", angle.to_degrees(), shift.length());
+                    GetupStartResult::NotReady => {
+                        if now - since > START_WAIT {
+                            info!("co-op: {name} stands up (no ragdoll or get-up clip): drawn standing");
+                            p.rising = None;
+                            p.redraw = true;
+                        }
                     }
                 }
+            }
+            Rising::Align { pelvis, head, length } => {
+                let (turn, shift_local) = match host.align_getup(e, pelvis, head) {
+                    Some((turn, shift_local, angle_deg, shift_len)) => {
+                        info!("co-op: {name} laid over its body: turned {angle_deg:.0}°, moved {shift_len:.0} units");
+                        (turn, shift_local)
+                    }
+                    None => (Quat::IDENTITY, Vec3::ZERO),
+                };
                 p.rising = Some(Rising::Up { start: now, length, turn, shift: shift_local });
             }
             Rising::Up { start, length, turn, shift } => {
@@ -261,11 +224,12 @@ pub(super) fn bodies(
                 // the clip ends), the lay-over taken off as the body rises.
                 if let Some((_, feet, yaw, _)) = p.pose(p.drawn_time(now)) {
                     let k = left(now - start, length);
-                    t.rotation = (Quat::IDENTITY.slerp(turn, k) * Quat::from_rotation_z(-yaw)).normalize();
-                    t.translation = Vec3::from_array(feet) + shift * k;
+                    let rotation = (Quat::IDENTITY.slerp(turn, k) * Quat::from_rotation_z(-yaw)).normalize();
+                    let translation = Vec3::from_array(feet) + shift * k;
+                    host.pose_rising(e, rotation, translation);
                 }
                 if now >= start + length {
-                    commands.entity(e).remove::<Dying>();
+                    host.finish_getup(e);
                     p.rising = None;
                     info!("co-op: {name} is up: follows its player again");
                 }

@@ -4349,7 +4349,7 @@ impl MenuUnder<'_> {
 
 /// Inserted when the player pressed Back on the Load Game page (not when the page went to
 /// the column for any other reason, as a world load under it does): player 2's picker in
-/// split screen ends split screen on this only (`nvforever::split`).
+/// split screen ends split screen on this only (`nvf_coop_host::split`).
 /// A flag, not a resource, so a system reading it the same frame sees it with the page
 /// change (a resource inserted by a command would arrive a sync point later).
 pub static LOAD_PAGE_PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

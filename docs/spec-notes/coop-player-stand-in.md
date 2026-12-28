@@ -1,7 +1,7 @@
 # How another player's stand-in is drawn (co-op, #6391)
 
 The original game has no co-op, so the rules here are NVForever's own. Code:
-`engine/nvforever/src/coop/player_clock.rs` and `coop.rs` (`Peer::heard`, `drawn_at`,
+`engine/nvf-coop-host/src/coop/player_clock.rs` and `coop.rs` (`Peer::heard`, `drawn_at`,
 `carried_on`, `motion`, `in_air`), `engine/nvforever/src/actor_jumps.rs` (`off_ground`).
 
 - **When a state counts from.** [design] A player's states go out 20 times a second at

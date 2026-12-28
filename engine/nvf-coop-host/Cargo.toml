@@ -1,0 +1,49 @@
+[package]
+name = "nvf-coop-host"
+description = "Host Co-op and Split-Screen modules for NVForever"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bevy.workspace = true
+nvf-assets.workspace = true
+nvf-build.workspace = true
+nvf-coop.workspace = true
+nvf-play.workspace = true
+# Online lobby codes as players type them (co-op's join screen, coop/connect.rs).
+nvf-signal = { path = "../../crates/nvf-signal" }
+# The matchmaking service run inside the game for offline tests (NVF_COOP_SIGNAL=local,
+# coop/test_service.rs): the stand-in with the Worker's rules on a loopback port.
+nvf-signal-server = { path = "../../crates/nvf-signal-server" }
+fnv-actor.workspace = true
+fnv-ai.workspace = true
+fnv-collide.workspace = true
+fnv-combat.workspace = true
+fnv-font.workspace = true
+fnv-game.workspace = true
+fnv-install.workspace = true
+fnv-nav.workspace = true
+fnv-phys.workspace = true
+fnv-save.workspace = true
+fnv-script.workspace = true
+fnv-sim.workspace = true
+fnv-util.workspace = true
+fnv-world.workspace = true
+# Split screen asks which controllers connected with no mapping (split.rs, #6303); the
+# vendored gilrs bevy_gilrs already builds (engine/vendor/README.md). Apache-2.0/MIT.
+gilrs = "0.11"
+serde_json = "1"
+wgpu = { version = "30", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Networking_WinSock", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+fnv-esm.workspace = true
+fnv-extender.workspace = true
+winit = { version = "0.30", default-features = false }
+nvf-play = { workspace = true, features = ["test-support", "report-test-support", "test-fixtures", "dev-aids"] }
+nvf-assets = { workspace = true, features = ["test-support"] }
+bevy_winit = { version = "=0.20.1", features = ["cursor-test-support"] }

@@ -19,7 +19,7 @@
 //!   own state, whichever comes first ([`throw_fallen`], [`throw_lying`]).
 
 use super::*;
-use crate::attack_anims::{Power, SwingPick};
+use crate::seams::{AttackPower as Power, AttackSwingPick as SwingPick};
 use fnv_combat::melee::NextAttack;
 use nvf_coop::acts::{Act, Attack, Swing, What, Who};
 
@@ -396,7 +396,7 @@ const STATE_LOST: f32 = 4.0;
 
 /// Whether this player limps, and what the others were told of it.
 #[derive(Default)]
-pub(super) struct OwnLimp {
+pub struct OwnLimp {
     on: bool,
     count: u16,
     sent: Option<StateSent>,
@@ -406,7 +406,7 @@ impl OwnLimp {
     /// What the others are told now, if anything. `limbs`: this player's; it limps as its own
     /// body does (`limping.rs`: a crippled leg, not under Ignore Crippled Limbs).
     pub fn due(&mut self, limbs: Option<&nvf_play::combat::PlayerLimbs>, now: f32) -> Option<(u16, What)> {
-        let on = limbs.is_some_and(|l| !l.ignore_crippled && crate::limping::LEGS.iter().any(|&c| l.crippled(c)));
+        let on = limbs.is_some_and(|l| !l.ignore_crippled && crate::seams::LEGS.iter().any(|&c| l.crippled(c)));
         if self.on != on {
             (self.on, self.count) = (on, self.count.wrapping_add(1));
         }
@@ -417,7 +417,7 @@ impl OwnLimp {
 
 /// The host's: each hit reaction begun here goes to the guests, its NPCs' and those of the
 /// stand-ins of the players, which every player but its own sees.
-pub(super) fn reactions_out(mut coop: ResMut<Coop>, mut began: MessageReader<crate::deaths::HitReacted>) {
+pub(super) fn reactions_out(mut coop: ResMut<Coop>, mut began: MessageReader<crate::seams::HostHitReacted>) {
     if !coop.is_host() || coop.peers.is_empty() {
         began.clear();
         return;
@@ -436,12 +436,17 @@ pub(super) fn reactions_out(mut coop: ResMut<Coop>, mut began: MessageReader<cra
 
 /// A guest's: the hit reactions the host told, played on the copies here. One whose body is
 /// not here yet (still loading) waits for it, [`WAIT`] at most.
-pub(super) fn reactions_in(time: Res<Time>, mut coop: ResMut<Coop>, bodies: Query<&nvf_play::RefVisual, With<crate::locomotion::Locomotion>>, mut out: MessageWriter<nvf_play::combat::ForcedHitReaction>) {
+pub fn run_reactions_in(
+    time: &Time,
+    coop: &mut Coop,
+    host: &impl crate::seams::ReactionsInHost,
+    out: &mut MessageWriter<nvf_play::combat::ForcedHitReaction>,
+) {
     if coop.reactions.is_empty() {
         return;
     }
-    let here: HashSet<u32> = bodies.iter().map(|b| b.0).collect();
-    for (form_id, location) in reactions_due(&mut coop, time.elapsed_secs(), |r| here.contains(&r)) {
+    let here = host.locomotion_refs();
+    for (form_id, location) in reactions_due(coop, time.elapsed_secs(), |r| here.contains(&r)) {
         out.write(nvf_play::combat::ForcedHitReaction { form_id, location: i32::from(location), by: "the host's hit" });
     }
 }
@@ -569,7 +574,7 @@ pub(super) fn kill_shoves(time: Res<Time>, mut coop: ResMut<Coop>, script: Optio
 
 /// Who limps here by another game's word (`limping.rs`): on a guest the host's NPCs it told
 /// of, and the other players' bodies.
-pub(super) fn remote_limps(time: Res<Time>, coop: Res<Coop>, limps: Option<ResMut<crate::limping::RemoteLimps>>) {
+pub(super) fn remote_limps(time: Res<Time>, coop: Res<Coop>, limps: Option<ResMut<crate::seams::CoopRemoteLimps>>) {
     let Some(mut limps) = limps else { return };
     // One told no more does not limp on ([`STATE_LOST`]).
     let t = time.elapsed_secs();
@@ -977,7 +982,7 @@ mod tests {
     /// player; a guest's game tells none.
     #[test]
     fn the_hosts_hit_reactions_go_out_a_stand_ins_by_its_player() {
-        use crate::deaths::HitReacted;
+        use crate::seams::HostHitReacted as HitReacted;
         let mut app = App::new();
         app.add_message::<HitReacted>().add_systems(Update, reactions_out);
         let mut coop = Coop::new("Host".into());
@@ -1010,7 +1015,7 @@ mod tests {
     /// joined late has it as soon as the NPC is here.
     #[test]
     fn a_limp_told_before_its_npc_is_here_is_kept() {
-        use crate::limping::RemoteLimps;
+        use crate::seams::CoopRemoteLimps as RemoteLimps;
         let mut app = App::new();
         app.init_resource::<Time>().init_resource::<RemoteLimps>().add_systems(Update, remote_limps);
         let mut coop = Coop::new("Guest".into());
@@ -1038,7 +1043,7 @@ mod tests {
 
     #[test]
     fn a_guest_has_the_limps_it_was_told() {
-        use crate::limping::RemoteLimps;
+        use crate::seams::CoopRemoteLimps as RemoteLimps;
         let mut app = App::new();
         app.init_resource::<Time>().init_resource::<RemoteLimps>().add_systems(Update, remote_limps);
         let mut coop = Coop::new("Guest".into());

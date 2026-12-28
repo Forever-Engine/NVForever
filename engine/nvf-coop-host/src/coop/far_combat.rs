@@ -36,7 +36,6 @@
 //! [`LOG_EVERY`] while any goes on.
 
 use super::*;
-use crate::npc_combat::{engage, gun_reach};
 use fnv_nav::Space;
 use nvf_play::combat::{Combat, CombatStats, HitMore, RelayedHit};
 
@@ -142,18 +141,20 @@ fn far_guest(p: &Peer) -> Option<(FormId, Space, [f32; 3])> {
 }
 
 /// The host's side, each frame.
-#[allow(clippy::type_complexity)]
-pub(super) fn far_fights(
-    time: Res<Time>,
-    mut coop: ResMut<Coop>,
-    streamer: Res<Streamer>,
-    (mut script, residents, world, sim): (Option<ResMut<nvf_play::script::ScriptState>>, Option<Res<Residents>>, Option<Res<WorldData>>, Option<Res<nvf_play::sim::SimState>>),
-    (combat, mut stats): (Option<Res<Combat>>, ResMut<CombatStats>),
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn run_far_fights<W>(
+    time: &Time,
+    coop: &mut Coop,
+    script: Option<&mut nvf_play::script::ScriptState>,
+    world: Option<&W>,
+    sim: Option<&nvf_play::sim::SimState>,
+    combat: Option<&Combat>,
+    stats: &mut CombatStats,
+    host: &impl crate::seams::FarCombatHost<W>,
 ) {
-    let coop = &mut *coop;
     let hosting = coop.link.as_ref().is_some_and(|l| l.is_host());
-    let game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
-    let (Some(game), Some(residents), Some(world), Some(sim), Some(combat), true) = (game, residents, world, sim, combat, hosting) else {
+    let game = script.and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
+    let (Some(game), true, Some(world), Some(sim), Some(combat), true) = (game, host.has_residents(), world, sim, combat, hosting) else {
         if !coop.far.fighters.is_empty() {
             coop.far = FarFights::default();
         }
@@ -174,7 +175,7 @@ pub(super) fn far_fights(
         .iter()
         .filter_map(|(&id, p)| far_guest(p).map(|(actor, space, feet)| (id, actor, space, feet)))
         .collect();
-    let undrawn = if guests.is_empty() { Vec::new() } else { residents.simulated_undrawn(&world, &streamer) };
+    let undrawn = if guests.is_empty() { Vec::new() } else { host.simulated_undrawn(world) };
     let far = &mut coop.far;
     let mut still = HashSet::new();
     for (r, _, space, feet, _, _) in undrawn {
@@ -219,7 +220,7 @@ pub(super) fn far_fights(
         still.insert(r);
         let f = far.fighters.entry(r).or_insert_with(|| {
             let weapon = sim.world.equipment(me).unwrap_or_default().into_iter().find(|w| combat.forms.weapons.contains_key(w));
-            let gun = weapon.is_some_and(|w| combat.forms.weapons.get(&w).is_some_and(|ws| crate::npc_combat::is_gun(&combat, ws, w)));
+            let gun = weapon.is_some_and(|w| combat.forms.weapons.get(&w).is_some_and(|ws| crate::seams::is_gun(combat, ws, w)));
             let own = if weapon.is_none() { game.creature_attack(me).map_or("fists".to_string(), |c| format!("its own attack ({} damage)", c.0)) } else { String::new() };
             info!("co-op far fights: {me} fights player {} away from the host, with {}", pid + 1, weapon.map_or(own, |w| w.to_string()));
             FarFighter { weapon, gun, next: now, target_player: pid, distance: 0.0, blocked_logged: false }
@@ -233,15 +234,14 @@ pub(super) fn far_fights(
         // How near it wants to be: a gun's reach, a blow's or a creature's.
         let (strike, gun_range) = if f.gun {
             let ws = ws.expect("a gun has stats");
-            let reach = gun_reach(ws.max_range, 1.0, ws.max_range, 0.0);
-            game.awareness.engage.insert(me, engage(None, Some(reach)));
+            game.awareness.engage.insert(me, crate::seams::gun_engage(ws.max_range, 1.0, ws.max_range, 0.0));
             (ws.max_range.max(500.0), ws.max_range)
         } else {
             let reach = match creature_hit {
                 Some(_) => creature.and_then(|c| c.1).filter(|r| *r > 0.0).map_or(CREATURE_REACH, |r| (r as f32).max(CREATURE_REACH)),
                 None => ws.map_or(CREATURE_REACH, |w| (w.reach * 100.0).max(CREATURE_REACH)),
             };
-            game.awareness.engage.insert(me, engage(Some(reach), None));
+            game.awareness.engage.insert(me, crate::seams::melee_engage(reach));
             (reach + 40.0, 0.0)
         };
         let d = dist(tfeet);
@@ -252,7 +252,7 @@ pub(super) fn far_fights(
         f.next = now + ws.map_or(BLOW_SECONDS, |w| attack_every(f.gun, w.automatic, w.fire_rate, w.attack_shots_per_sec, w.attack_mult));
         // Not through the land: the attack is held, as a drawn one's sight line would be.
         if let Space::World(ws) = space {
-            if land_between(feet, tfeet, |x, y| crate::actor_feet::land_height_in(&residents.land, &world, ws, x, y)) {
+            if land_between(feet, tfeet, |x, y| host.land_height(world, ws, x, y)) {
                 far.blocked += 1;
                 if !f.blocked_logged {
                     f.blocked_logged = true;
@@ -264,7 +264,7 @@ pub(super) fn far_fights(
         // Not drawn here, so no clip was picked: the copy's own.
         let n = coop.npc_attacks.entry(r).or_default();
         n.attacks = n.attacks.wrapping_add(1);
-        let lands = !f.gun || crate::npc_combat::next_unit(&mut far.rng) < hit_chance(d, gun_range);
+        let lands = !f.gun || crate::seams::next_unit(&mut far.rng) < hit_chance(d, gun_range);
         if !lands {
             far.misses += 1;
             continue;
@@ -353,15 +353,5 @@ mod tests {
         assert!(land_between([0.0, 0.0, 0.0], [300.0, 0.0, 0.0], ridge));
         // No land there (out of the worldspace's grid): not held.
         assert!(!land_between([0.0, 0.0, -200.0], [300.0, 0.0, 0.0], |_, _| None));
-    }
-
-    #[test]
-    fn an_actor_under_the_land_is_put_on_it() {
-        use crate::actor_feet::{on_the_land, BELOW_LAND};
-        assert_eq!(on_the_land([1.0, 2.0, -500.0], Some(-100.0)), [1.0, 2.0, -100.0]);
-        // Within the land mesh's error, or above it (swimming, on a rock): left.
-        assert_eq!(on_the_land([1.0, 2.0, -100.0 - BELOW_LAND + 1.0], Some(-100.0))[2], -100.0 - BELOW_LAND + 1.0);
-        assert_eq!(on_the_land([1.0, 2.0, 50.0], Some(-100.0))[2], 50.0);
-        assert_eq!(on_the_land([1.0, 2.0, -500.0], None)[2], -500.0);
     }
 }
