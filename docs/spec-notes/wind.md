@@ -102,7 +102,7 @@ TimeScale 30), with `ForceWeather HVDustStorm 1` (DATA wind speed 127) before
 - If a driven body moves slower than 30 game units/s horizontally (`tumble::PINNED_SPEED`)
   for 0.5 s (`tumble::PINNED_SECS`) after the first 0.5 s of its gust, the gust ends early
   so a pinned tumbleweed stops being pushed in place; once a gust is over, awake wind-blown
-  bodies' angular velocity slows by 4 rad/s² (`tumble::SPIN_SETTLE`,
+  bodies' angular velocity below 30 units/s horizontal speed slows by 4 rad/s² (`tumble::SPIN_SETTLE`,
   `PhysWorld::slow_spin`) alongside linear settling [design].
 
 ## 4. Open

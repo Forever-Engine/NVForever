@@ -53,8 +53,7 @@ pub const SETTLE: f32 = 50.0;
 
 /// How fast a body's spin slows once its gust is over, radians a second squared: a
 /// tumbleweed pinned against a rock or in a hollow kept the spin the wind's push gave
-/// it and turned in place [the owner's tester, 2026-12-03: "the tumbleweeds seem to
-/// have a tendency to spin in place when I first loaded in"; design].
+/// it and turned in place, as reported by a tester of Forever-Sunset [design].
 pub const SPIN_SETTLE: f32 = 4.0;
 
 /// A body driven by its gust that moves slower than this (game units a second,
@@ -138,7 +137,9 @@ fn blow(time: Res<Time>, sky: Option<Res<crate::sky::SkyState>>, phys: Option<Re
         n += if driven <= GUST {
             phys.world.blow(id, wind, WIND_ACCEL, dt)
         } else {
-            phys.world.slow_spin(id, SPIN_SETTLE, dt);
+            if speed < PINNED_SPEED {
+                phys.world.slow_spin(id, SPIN_SETTLE, dt);
+            }
             phys.world.blow(id, [0.0, 0.0], SETTLE, dt)
         };
     }
