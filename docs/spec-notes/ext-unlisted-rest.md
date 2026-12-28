@@ -321,7 +321,7 @@ records the later probe and the current implementation.
   probe identified the string return and calling-reference requirement. See
   [the ITR spec note](ext-itr.md#getcurrentdialogue-5696).
 - **SetExtraAccuracyPenaltyMult / RemoveExtraAccuracyPenaltyMult** (JG) and
-  GetExtraAccuracyPenaltyMult with a key did not compile in the probe. NVForever answers 1.
+  GetExtraAccuracyPenaltyMult with a key did not compile in the probe. See the session behavior below.
 
 **No argument pattern compiled**, so the shape is unknown. These get optional arguments
 and answer 0: AddPerkEntry (One111); GetPackedPlayerFOV, SetBlockTransform,
@@ -512,3 +512,32 @@ are from other work. What stays open, by section: the CCC mod's effects
 (`ext-unlisted-commands.md` §5.5); the answers NVForever does not match (§8, §9); the
 shapes no pattern compiled (§8, §9); and the effects of the many commands whose answers
 are constants.
+
+### Inventory tokens, actor spread and quest notices
+
+- [documented: GECK wiki, NVSE 3.1, Category:Token Functions rev. 31751
+  (https://geckwiki.com/index.php?title=Tokens), SetTokenValueAndRef rev. 31749]
+  One token per inventory holds a number and a form. It must support health and
+  ownership. Slotless armor is an example. The combined setter takes token, number,
+  then form. GetTokenValue / GetTokenRef and SetTokenValue / SetTokenRef address
+  the two fields separately (schemas/script/functions.json).
+- [design] NVForever uses an actor's single held item with effective health
+  (inventory groups already support ownership). This preserves the carried
+  stimpak negative from nvse-sixth. Duplicate stacks hide the pair and ignore
+  writes until unique again. The pair lives on the saved stack independently of
+  condition and owner. Losing the stack discards it. Missing values read zero
+  or null, and invalid or non-finite writes leave both fields alone.
+- [design] For Get/Set/RemoveExtraAccuracyPenaltyMult, NVForever follows the
+  optional string key in schemas/script/functions.json. Each actor and key has
+  an independent session value, default 1. Set returns the previous value,
+  Remove resets it and returns 1. Only the unnamed value scales the actor term
+  of NPC gun spread (including package shots), floored at zero. Named keys are
+  storage only. Non-finite scaled results leave spread unchanged. Native keyed
+  behavior and returns still need a successful probe.
+- [design] SuppressQuestMessages takes no arguments in the catalogue and
+  retains the zero result above. NVForever toggles suppression for subsequent
+  objective and quest notices at event emission, initially off. Quest changes,
+  scripts, unrelated notifications and previously emitted notices still run.
+  Loading resets suppression and spread overrides. StartQuest and SetStage
+  have no separate HUD line. Probe consecutive calls
+  across frames and a load to establish native duration and reset behavior.

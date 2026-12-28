@@ -354,7 +354,7 @@ pub fn effects_with_corner_clear(events: &[Event], skip: &BTreeSet<usize>, clear
         }
     };
     for (i, e) in events.iter().enumerate() {
-        if skip.contains(&i) {
+        if skip.contains(&i) || e.quest_notice_suppressed {
             continue;
         }
         match &e.kind {
@@ -1073,7 +1073,7 @@ mod tests {
     }
 
     fn ev(kind: EventKind) -> Event {
-        Event { frame: 1, kind }
+        Event { frame: 1, quest_notice_suppressed: false, kind }
     }
 
     fn run(events: Vec<EventKind>) -> Vec<ScriptEffect> {
@@ -1165,6 +1165,23 @@ mod tests {
         assert!(run(vec![EventKind::Activated { reference: TERMINAL, by: FormId(0x99), outcome: o.clone() }]).is_empty());
         // Another scripted activator opens nothing.
         assert!(run(vec![EventKind::Activated { reference: DOOR, by: FormId::PLAYER_REF, outcome: o }]).is_empty());
+    }
+
+    #[test]
+    fn suppressed_quest_updates_leave_other_notifications_and_later_quests_alone() {
+        let muted = |kind| Event { quest_notice_suppressed: true, ..ev(kind) };
+        let events = [
+            muted(EventKind::ObjectiveDisplayed { quest: QUEST, index: 30, on: true }),
+            muted(EventKind::ObjectiveCompleted { quest: QUEST, index: 10, on: true, silent: false }),
+            muted(EventKind::QuestCompleted { quest: QUEST }),
+            muted(EventKind::QuestFailed { quest: QUEST }),
+            ev(EventKind::ItemRemoved { from: FormId::PLAYER_REF, item: FormId(0x15169), count: 1, silent: false }),
+            ev(EventKind::QuestCompleted { quest: QUEST }),
+        ];
+        assert_eq!(effects(&events, &BTreeSet::new(), &Fake), vec![
+            ScriptEffect::Notify("form 15169 removed".into()),
+            ScriptEffect::Quest(QuestNotice::Completed("Dust on the Boots".into())),
+        ]);
     }
 
     #[test]
