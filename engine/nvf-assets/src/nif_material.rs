@@ -1122,8 +1122,8 @@ pub struct NifSurface {
     /// kept for shapes that may take one, so a change of diffuse can apply the new one's set
     /// or go back; `None` for every other material. CPU only.
     pub legacy: Option<crate::authored::LegacyLook>,
-    /// What a lit shape with External Emittance and a black emissive colour of its own glows
-    /// with once a reference's emittance source drives it (`nif_spawn::shape_outside_glow`,
+    /// What a lit shape with External Emittance, a glow map and a black emissive colour of
+    /// its own glows with once a reference's emittance source drives it (`nif_spawn::shape_outside_glow`,
     /// nvforever `emittance.rs`); `None` on every other shape and on a driven copy. CPU only.
     pub outside_glow: Option<OutsideGlow>,
     /// Path only until an external emissive track drives this actor shape.
@@ -1195,8 +1195,8 @@ pub struct OutsideGlow {
     /// The emitted light the shape would have were its emissive colour white: its multiplier,
     /// in the values its blending takes. The source's colour scales it.
     pub level: f32,
-    /// Its glow map; `None` glows all over.
-    pub mask: Option<Handle<Image>>,
+    /// Its glow map.
+    pub mask: Handle<Image>,
 }
 
 /// What a blended shape's solid core ([`NifSurface::solid_core`]) is made from: its base

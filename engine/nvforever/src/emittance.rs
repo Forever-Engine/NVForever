@@ -172,7 +172,7 @@ impl EmittanceState {
         // [hypothesis, world.md §8].
         if let Some(glow) = m.extension.outside_glow.take() {
             m.base.emissive = LinearRgba::rgb(glow.level, glow.level, glow.level);
-            m.base.emissive_texture = glow.mask;
+            m.base.emissive_texture = Some(glow.mask);
         }
         glow_map_in_display(&mut m);
         let (base_color, emissive, unlit) = (m.base.base_color.to_linear(), m.base.emissive, m.base.unlit);
@@ -338,7 +338,7 @@ fn note_weather_sources(state: &mut EmittanceState, sky: &SkyState) {
 /// The glow map of a lit shape under a source is formed in display values: texture × map ×
 /// colour × multiplier × the image-space scale, added to the lit surface [hypothesis, from
 /// the original's Tops and Gomorrah windows, gift shop neon and Hoover Dam lamps at night;
-/// world.md §8 "External emittance"]. A shape without a glow map keeps the linear rule, and
+/// world.md §8 "External emittance"]. A driven shape without a glow map keeps the linear rule, and
 /// additive and multiply shapes their own display sums.
 fn glow_map_in_display(m: &mut NifMaterial) {
     if m.base.unlit || m.base.emissive_texture.is_none() || emissive_in_display(m.base.alpha_mode) {
@@ -482,8 +482,9 @@ mod tests {
     }
 
     /// A made-up lit window or neon tube: one square whose lit shader has these BSShaderFlags,
-    /// over a material with this emissive colour and multiplier. Synthetic, no game data.
-    fn lit_square(shader_flags: u32, emissive: [f32; 3], mult: f32) -> Vec<u8> {
+    /// over a material with this emissive colour and multiplier, and this glow map (none if
+    /// empty). Synthetic, no game data.
+    fn lit_square(shader_flags: u32, emissive: [f32; 3], mult: f32, glow: &str) -> Vec<u8> {
         use crate::outfits::tests::{av_object, floats, nif, words};
         let mut root = av_object(0);
         words(&mut root, &[1, 1, 0]); // one child, effects
@@ -524,7 +525,11 @@ mod tests {
         words(&mut shader, &[0]);
         floats(&mut shader, &[4.0, 1.0]);
         let mut textures = vec![];
-        words(&mut textures, &[0]); // no textures
+        words(&mut textures, &[3]); // diffuse, normal and glow map
+        for path in ["", "", glow] {
+            words(&mut textures, &[path.len() as u32]);
+            textures.extend(path.as_bytes());
+        }
         nif(
             &[("NiNode", root), ("NiTriStrips", shape), ("NiTriStripsData", data), ("NiMaterialProperty", material), ("BSShaderPPLightingProperty", shader), ("BSShaderTextureSet", textures)],
             &["Root", "Pane"],
@@ -534,19 +539,23 @@ mod tests {
     /// A lit shape with External Emittance whose own emissive colour is black takes the
     /// source's colour at its own multiplier: lit at night under a region that is black by
     /// day, and dark by day. One with a colour of its own is scaled as before, and a black
-    /// one without the flag, or on a reference without a source, stays dark.
+    /// one without the flag or a glow map, or on a reference without a source, stays dark.
     #[test]
     fn a_black_emissive_colour_takes_the_sources() {
         use crate::outfits::tests::{asset_fixture_with, empty_world_data};
         use bevy::ecs::system::RunSystemOnce;
         const FLAG: u32 = 1 << 29;
         const NIGHT: [u8; 3] = [255, 207, 117];
+        const GLOW: &str = "textures\\pane_g.dds";
         let (mut app, _files) = asset_fixture_with(|dir| {
+            std::fs::create_dir_all(dir.join("textures")).unwrap();
+            std::fs::write(dir.join("textures").join("pane_g.dds"), crate::lodgen::encode_dds_bc1(&[(4, vec![[255; 4]; 16])])).unwrap();
             for (name, bytes) in [
-                ("black", lit_square(FLAG, [0.0; 3], 6.0)),
-                ("tinted", lit_square(FLAG, [1.0, 0.5, 0.0], 6.0)),
-                ("noflag", lit_square(0, [0.0; 3], 6.0)),
-                ("nomult", lit_square(FLAG, [0.0; 3], 0.0)),
+                ("black", lit_square(FLAG, [0.0; 3], 6.0, GLOW)),
+                ("tinted", lit_square(FLAG, [1.0, 0.5, 0.0], 6.0, "")),
+                ("noflag", lit_square(0, [0.0; 3], 6.0, GLOW)),
+                ("nomult", lit_square(FLAG, [0.0; 3], 0.0, GLOW)),
+                ("nomap", lit_square(FLAG, [0.0; 3], 6.0, "")),
             ] {
                 std::fs::write(dir.join("meshes").join(format!("{name}.nif")), bytes).unwrap();
             }
@@ -573,8 +582,8 @@ mod tests {
                 })
                 .unwrap()
         };
-        let (black, tinted, noflag, nomult) = (load("black"), load("tinted"), load("noflag"), load("nomult"));
-        assert!(black.0 && tinted.0 && nomult.0 && !noflag.0, "world.rs drives the flagged shapes only");
+        let (black, tinted, noflag, nomult, nomap) = (load("black"), load("tinted"), load("noflag"), load("nomult"), load("nomap"));
+        assert!(black.0 && tinted.0 && nomult.0 && nomap.0 && !noflag.0, "world.rs drives the flagged shapes only");
         // The same shape in an animated model takes the same driven copy; one without the flag,
         // or whose colour a clip drives, keeps its own.
         let entities: Vec<Entity> = (0..3).map(|_| app.world_mut().spawn_empty().id()).collect();
@@ -609,6 +618,7 @@ mod tests {
         let got = emissive(&app, &tinted.2);
         assert!(near(got, [night[0] * 6.0, night[1] * 3.0, 0.0]), "a colour of its own is scaled: {got:?}");
         assert_eq!(emissive(&app, &nomult.2), [0.0; 3], "a multiplier of 0 emits nothing");
+        assert_eq!(emissive(&app, &nomap.2), [0.0; 3], "without a glow map it stays dark");
         for shared in [&black.1, &noflag.1] {
             assert_eq!(emissive(&app, shared), [0.0; 3], "undriven: dark, as its own colour says");
         }

@@ -2516,11 +2516,16 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   colour times its fade (the GECK tutorials: emittance takes the light's colour and
   brightness, level-design.md section 2) and scales by its sunlight colour at the current
   hour (that colour times fade for a LIGH): the surface colour of unlit shapes with bit 29, the emitted light of lit ones,
-  and the colour of LIGH references [hypothesis]. A lit shape with bit 29 whose own
-  emissive colour is black takes the source's colour in its place, at its own multiplier
+  and the colour of LIGH references [hypothesis]. A lit shape with bit 29 and a glow
+  map whose own emissive colour is black takes the source's colour in its place, at its own multiplier
   and through its glow map [hypothesis: scaled, black stays black, and lit windows and neon
   on the Strip that store it stayed dark at night; whether the original replaces every
-  emissive colour, and so also a coloured one, is not checked]. A driven lit shape with a
+  emissive colour, and so also a coloured one, is not checked]. One without a glow map would
+  light up whole; it stays dark until the original is compared [design]. In the base game and
+  its DLC that keeps out two window models, `nv_genstorewindow.nif` (133 references) and
+  `nvwestsideliquorstoreintwindow.nif` (20), against 25 models with a glow map (482
+  references) [observed: black, lit, bit 29, multiplier above 0, no emissive controller, on
+  references with XEMI]. A driven lit shape with a
   glow map adds diffuse × glow map × colour × multiplier × image-space emissive scale to the
   lit surface, all in display values, and clips [hypothesis, from screenshots of the
   unmodded original at night, 2026-12-28. The Tops' windows (white × 0.7): inside a lit pane

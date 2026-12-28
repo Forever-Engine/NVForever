@@ -1291,15 +1291,16 @@ pub(crate) fn shape_emissive(props: &Props, alpha_mode: AlphaMode) -> Option<Lin
     Some(LinearRgba::rgb(value(e[0]), value(e[1]), value(e[2])))
 }
 
-/// What a lit shape with External Emittance emits per unit of its source's colour when its
-/// own emissive colour is black: the source's colour then stands in for it, at the shape's
-/// multiplier [hypothesis, docs/spec-notes/world.md §8 "External emittance"]. `None` for
-/// every other shape: one with a colour of its own keeps it, scaled by the source; a black
+/// What a lit shape with External Emittance and a glow map emits per unit of its source's
+/// colour when its own emissive colour is black: the source's colour then stands in for it,
+/// at the shape's multiplier [hypothesis, docs/spec-notes/world.md §8 "External emittance"].
+/// `None` for every other shape: one without a glow map would light up whole and stays dark
+/// until the original is compared; one with a colour of its own keeps it, scaled by the source; a black
 /// unlit one already draws its surface colour ([`unlit_emissive`]); one whose emissive colour
 /// or multiplier a controller drives keeps to its keys.
 pub(crate) fn shape_outside_glow(props: &Props, alpha_mode: AlphaMode) -> Option<f32> {
     let black = props.emissive.is_some_and(|e| e.iter().all(|&c| c <= 0.0));
-    if !black || !props.external_emittance || props.unlit || props.animated_emissive {
+    if !black || !props.external_emittance || props.glow.is_none() || props.unlit || props.animated_emissive {
         return None;
     }
     let m = shape_emissive_mult(props, alpha_mode);
@@ -1897,7 +1898,7 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
         .filter(|_| bind_glow)
         .and_then(|t| textures.texture(t, true));
     let outside_glow = shape_outside_glow(props, alpha_mode)
-        .map(|level| crate::nif_material::OutsideGlow { level, mask: props.glow.as_deref().and_then(|t| textures.texture(t, true)) });
+        .and_then(|level| Some(crate::nif_material::OutsideGlow { level, mask: textures.texture(props.glow.as_deref()?, true)? }));
     let (reflectance, masked) = specular(props, normal.is_some(), unmasked);
     let physical = crate::authored::physical_pbr();
     let sss = crate::authored::sss_enabled();
@@ -3670,11 +3671,10 @@ mod tests {
         assert_eq!((m.base.emissive, m.base.emissive_texture.is_none()), (LinearRgba::BLACK, true), "dark without a source");
         let glow = m.extension.outside_glow.clone().expect("kept for a source");
         assert_eq!(glow.level, 6.0);
-        assert!(glow.mask.is_some());
-        assert!(crate::release::material_images(&m).any(|h| Some(h) == glow.mask.as_ref()), "its glow map is counted");
-        assert_eq!(build(&Props { glow: None, ..pane.clone() }).extension.outside_glow.expect("all over").mask, None);
+        assert!(crate::release::material_images(&m).any(|h| h == &glow.mask), "its glow map is counted");
         for (what, other) in [
             ("no flag", Props { external_emittance: false, ..pane.clone() }),
+            ("no glow map", Props { glow: None, ..pane.clone() }),
             ("a colour of its own", Props { emissive: Some([0.0, 0.1, 0.0]), ..pane.clone() }),
             ("no material", Props { emissive: None, ..pane.clone() }),
             ("multiplier 0", Props { emissive_mult: Some(0.0), ..pane.clone() }),
