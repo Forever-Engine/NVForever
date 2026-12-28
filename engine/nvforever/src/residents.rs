@@ -5733,7 +5733,7 @@ pub fn drive(
     for (v, f, gt) in flinches.iter().filter(|(_, f, _)| now < f.at + f.clip.clip.length()) {
         res.core.staggering.insert(v.0);
         // Its body's movement of this frame is the actor's (#10463).
-        res.core.stagger_travel.insert(v.0, stagger_run::Step::of(f, now, dt, gt));
+        res.core.stagger_travel.insert(v.0, stagger_run::Step::of(f, now, gt));
     }
     // So does a creature drawing its stance (#2686), from the frame before.
     let drawing: HashSet<u32> = stances.iter().filter(|(_, s)| s.holds_in_place()).map(|(v, _)| v.0).collect();
