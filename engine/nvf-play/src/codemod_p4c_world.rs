@@ -127,7 +127,7 @@ pub struct DialogueVoiceCue {
     pub duration_secs: f32,
 }
 
-/// Queued ops consumed by `engine/nvforever/src/codemod_world_builder.rs`.
+/// Queued ops consumed by `engine/nvf-codemod-host/src/codemod_world_builder.rs`.
 #[derive(Clone, Debug)]
 pub enum WorldV04EngineOp {
     UpsertStaticChunk {
@@ -160,7 +160,7 @@ pub enum WorldV04EngineOp {
     },
 }
 
-/// Queued ops consumed by `engine/nvforever/src/codemod_anim_ik.rs`.
+/// Queued ops consumed by `engine/nvf-codemod-host/src/codemod_anim_ik.rs`.
 #[derive(Clone, Debug)]
 pub enum AnimV04EngineOp {
     MoveRigToNavmesh {

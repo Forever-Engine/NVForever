@@ -1,5 +1,5 @@
 //! Articulated multi-node `.glb` / `.gltf` & procedural vehicle renderer for
-//! Code Mods 0.2 Phase 2D (`engine/nvforever`).
+//! Code Mods 0.2 Phase 2D (`engine/nvf-codemod-host`).
 //!
 //! Spawns each active vehicle from `Phase2dBridge::render_snapshot()`, tracks
 //! named glTF child nodes (`part_name -> (Entity, base_transform)`), syncs the
@@ -189,7 +189,7 @@ pub fn drive_vehicles(
                         MeshMaterial3d(mat_h),
                         tf,
                         Visibility::Visible,
-                        crate::place_layers::InCurrentPlace,
+                        crate::seams::InCurrentPlace,
                     ))
                     .id();
                 (e, BTreeMap::new())

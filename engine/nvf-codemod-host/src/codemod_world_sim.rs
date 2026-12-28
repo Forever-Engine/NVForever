@@ -1,4 +1,4 @@
-//! Code Mods 0.3 Pillar 8 (`world-sim` / `world.sim`) engine adapter (`engine/nvforever`).
+//! Code Mods 0.3 Pillar 8 (`world-sim` / `world.sim`) engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Connects `nvf_play::codemod_p3h::Phase3hBridge` to:
 //! - Deterministic off-screen A-Life simulation stepping (`step_simulation`)
@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 /// Marker component for materialized Code Mods 0.3 A-Life agent root entities.
 #[derive(Component)]
-#[require(crate::place_layers::InCurrentPlace)]
+#[require(crate::seams::InCurrentPlace)]
 pub struct CodemodSimAgentRoot;
 
 #[derive(Resource, Default)]
@@ -36,7 +36,7 @@ struct WorldSimVisualState {
     reverb_override_active: bool,
 }
 
-/// Plugin driving Code Mods 0.3 Pillar 8 (`world-sim`) in `engine/nvforever`.
+/// Plugin driving Code Mods 0.3 Pillar 8 (`world-sim`) in `engine/nvf-codemod-host`.
 pub struct CodemodWorldSimPlugin;
 
 impl Plugin for CodemodWorldSimPlugin {

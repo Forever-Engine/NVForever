@@ -28,10 +28,7 @@ pub struct Eyepiece {
 
 /// The entity at a first-person weapon's eyepiece that the 3D scope's lens is drawn
 /// on (`scope_view`): its +Z faces the eye, +Y is up; `radius` is the disc's.
-#[derive(bevy::prelude::Component, Debug, Clone, Copy)]
-pub struct LensMount {
-    pub radius: f32,
-}
+pub use nvf_codemod_host::seams::ScopeLensMount as LensMount;
 
 /// How far behind the eyepiece the eye is put while looking through it (model units)
 /// [design: the scope body about half the screen's height at the default field of view,

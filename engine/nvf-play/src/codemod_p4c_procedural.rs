@@ -1,7 +1,7 @@
 //! Code Mods API 0.4 — Cut 4B Pillar 4 (`procedural-gfx`) play-layer bridge.
 //!
 //! Enforces per-frame op and upload-byte budgets per mod, queues validated commands
-//! for the live Bevy consumer (`engine/nvforever/src/codemod_procedural.rs`), and
+//! for the live Bevy consumer (`engine/nvf-codemod-host/src/codemod_procedural.rs`), and
 //! tracks individual `ReleaseHandles` separately from full `RetireOwner`.
 
 use bevy::prelude::*;

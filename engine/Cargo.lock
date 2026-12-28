@@ -5889,6 +5889,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-codemod-host"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_egui",
+ "bevy_winit",
+ "fnv-actor",
+ "fnv-ai",
+ "fnv-collide",
+ "fnv-dds",
+ "fnv-esm",
+ "fnv-install",
+ "fnv-nav",
+ "fnv-nif",
+ "fnv-phys",
+ "fnv-sim",
+ "fnv-vfs",
+ "fnv-world",
+ "nvf-assets",
+ "nvf-play",
+ "png",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wat",
+]
+
+[[package]]
 name = "nvf-coop"
 version = "0.10.1"
 dependencies = [
@@ -6158,6 +6186,7 @@ dependencies = [
  "nvf-assets",
  "nvf-build",
  "nvf-cli",
+ "nvf-codemod-host",
  "nvf-coop",
  "nvf-coop-voice",
  "nvf-dlss-files",

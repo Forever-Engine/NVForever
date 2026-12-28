@@ -1,7 +1,7 @@
 //! Code Mods 0.3.1 PBR material extension, mipmap chain generator, and shared
 //! glTF asset cache (`A1` + `B1` v0.3.1 + `C5` diagnostics).
 
-use bevy::asset::{embedded_asset, RenderAssetUsages};
+use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::math::Affine2;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
@@ -76,7 +76,14 @@ pub struct CodemodPbrPlugin;
 
 impl Plugin for CodemodPbrPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "codemod_pbr.wesl");
+        // Keep the original shader URI when the adapter lives in a separate crate.
+        app.world_mut()
+            .resource_mut::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+            .insert_asset(
+                std::path::PathBuf::from(file!()).with_file_name("codemod_pbr.wesl"),
+                std::path::Path::new("nvforever/codemod_pbr.wesl"),
+                include_bytes!("codemod_pbr.wesl"),
+            );
         app.add_plugins(MaterialPlugin::<CodemodPbrMaterial>::default())
             .init_resource::<CodemodAssetCache>()
             .add_systems(PreUpdate, sync_import_limits);

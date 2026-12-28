@@ -46,7 +46,6 @@ use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use fnv_combat::data::Limb;
 use fnv_sim::FormId;
-use nvf_assets::actor::PreparedSkeleton;
 use nvf_play::combat::Combat;
 use nvf_play::hitvol::{ActorParts, PartSegment, PosedParts, WEAPON_PART};
 use std::collections::HashMap;
@@ -68,24 +67,7 @@ pub const MAX_BRANCHES: usize = 8;
 /// above `Bip01 Head`, at z 112.8, about 15.6 along the neck's line: 0.138].
 pub const SKULL_SHARE: f32 = 0.135;
 
-/// An actor's skeleton as spawned, until its parts are matched ([`LimbRig`]).
-#[derive(Component, Clone)]
-pub struct ActorRig {
-    pub reference: u32,
-    pub base: u32,
-    /// The base its body comes from: a creature's Model/Animation source (a template's
-    /// pick), else `base`. Its body part data goes with the skeleton
-    /// (`CombatForms::body_parts_for`).
-    pub body: u32,
-    pub skeleton: String,
-    pub skel: Arc<PreparedSkeleton>,
-    /// The skeleton's node entities, in `skel` order.
-    pub nodes: Vec<Entity>,
-    /// A creature's base scale (CREA BNAM) drawn on top of the reference's scale
-    /// (`actors.rs`); 1 for NPCs and the player. Its gore is thrown at this size too
-    /// (`dismember.rs`, #1587).
-    pub base_scale: f32,
-}
+pub use nvf_codemod_host::seams::ActorRig;
 
 /// On a creature's root, beside its [`ActorRig`] (`actors::spawn_creature_body`): its head
 /// part takes in a model hung on the head bones (see the module notes, #9131).

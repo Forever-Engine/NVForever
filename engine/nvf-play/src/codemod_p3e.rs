@@ -22,7 +22,7 @@ use fnv_codemod::ScopeEvent;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Engine-side operation drained each frame by `engine/nvforever/src/codemod_anim_ik.rs`.
+/// Engine-side operation drained each frame by `engine/nvf-codemod-host/src/codemod_anim_ik.rs`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase3eEngineOp {
     SpawnSkinnedRig {

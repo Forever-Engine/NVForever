@@ -27,31 +27,7 @@ use bevy::camera::visibility::{RenderLayers, VisibilitySystems};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
 
-/// A place's layer slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Slot {
-    #[default]
-    A,
-    B,
-    C,
-}
-
-impl Slot {
-    pub const ALL: [Slot; 3] = [Slot::A, Slot::B, Slot::C];
-
-    /// (place, water, decal) layers.
-    pub const fn layers(self) -> (usize, usize, usize) {
-        match self {
-            Slot::A => (0, 1, 12),
-            Slot::B => (5, 6, 24),
-            Slot::C => (27, 32, 33),
-        }
-    }
-
-    pub const fn place(self) -> usize {
-        self.layers().0
-    }
-}
+pub use nvf_codemod_host::seams::{Slot};
 
 /// On the two world roots: the slot of the place under it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,71 +42,14 @@ pub struct PlaceSlots {
     pub staged: Option<Slot>,
 }
 
-/// The layer `layer` is in `slot`: every slot's place, water and decal layer is `slot`'s
-/// own; any other layer is itself.
-fn twin_layer(slot: Slot, layer: usize) -> usize {
-    let (place, water, decal) = slot.layers();
-    for s in Slot::ALL {
-        let (p, w, d) = s.layers();
-        if layer == p {
-            return place;
-        } else if layer == w {
-            return water;
-        } else if layer == d {
-            return decal;
-        }
-    }
-    layer
-}
-
 /// `layers` as an entity of a place in `slot` has them: the world's layer 0 becomes the
 /// slot's place layer, the water's 1 its water layer, the decals' 12 its decal layer, and
 /// the other slots' twins of those too, so an entity of a re-slotted place ([`Retag`]) goes
 /// through it as well and slot A gives the plain layers back; other layers are kept
 /// [design, #5771].
-pub fn twin(slot: Slot, layers: &RenderLayers) -> RenderLayers {
-    layers.iter().map(|l| twin_layer(slot, l)).collect()
-}
+pub use nvf_codemod_host::seams::twin_layers as twin;
 
-/// On an entity under a slot-B or slot-C root whose layers [`tag`] made its place's twins.
-/// Slot-A entities get none, so with the row off nothing does [design, #5771].
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlaceLayered(pub Slot);
-
-/// On the cameras and lights that go with the player, and so see or light the current
-/// place whichever slot it holds: the main camera, the water's mirror, the scope's lens,
-/// JIP's extra cameras, the minimap's camera, the sun, the arms' shade light, the flashlight
-/// (the Pip-Boy light) and photo mode's lights. [`follow`] re-slots their own layers; no copy
-/// of them is kept, so what other systems set on them stays (the mirror's flat clouds,
-/// reflection/clouds.rs; the creator's studio, creator_view.rs) [design, #5771].
-#[derive(Component, Debug, Clone, Copy, Default)]
-pub struct SlotAware;
-
-/// On the top of a tree of shapes and lights that hangs under no place's root and is shown in
-/// the world wherever the player is: what Code Mods put there (objects, projectiles,
-/// particles, lights). [`tag`] draws it in the current place and [`carry`] takes it along at a
-/// crossing, so it is seen as it is with the row off. It counts only on an entity without a
-/// parent: a tree later hung under a place (on an actor's bone) is that place's, one under a
-/// menu's node is left alone [design, #9819].
-#[derive(Component, Debug, Clone, Copy, Default)]
-pub struct InCurrentPlace;
-
-/// On the top of such a tree when it stands in for something already placed (a Code Mod's
-/// model in a reference's stead, which hides the reference): it is drawn in that entity's
-/// place, not in the current one, so what was swapped outdoors stays outdoors. `slot` is that
-/// place's, kept by [`carry`]. It goes before [`InCurrentPlace`], and is taken off again when
-/// the entity turns out to hang under no place itself (a mod's own object) [design, #9819].
-#[derive(Component, Debug, Clone, Copy)]
-pub struct InPlaceOf {
-    of: Entity,
-    slot: Option<Slot>,
-}
-
-impl InPlaceOf {
-    pub fn new(of: Entity) -> InPlaceOf {
-        InPlaceOf { of, slot: None }
-    }
-}
+pub use nvf_codemod_host::seams::{PlaceLayered, SlotAware, InCurrentPlace, InPlaceOf};
 
 /// What gives a tree that hangs under no root its slot: [`InCurrentPlace`] and [`InPlaceOf`]
 /// on its top.
@@ -197,13 +116,7 @@ pub fn plain(placed: Option<&PlaceLayered>, layers: Option<&RenderLayers>) -> bo
 /// The layers a mesh another system hid gets back (rooms.rs): those it had (`before`;
 /// `None`: none of its own) as its place's slot wants them now, which a [`Retag`] may have
 /// changed while it was hidden; `None` for none of its own again (slot A, the plain layer 0).
-pub fn restored(placed: Option<&PlaceLayered>, before: Option<&RenderLayers>) -> Option<RenderLayers> {
-    match (placed, before) {
-        (Some(p), b) => Some(twin(p.0, b.unwrap_or_default())),
-        (None, Some(b)) => Some(twin(Slot::A, b)).filter(|l| *l != RenderLayers::default()),
-        (None, None) => None,
-    }
-}
+pub use nvf_codemod_host::seams::restored_place_layers as restored;
 
 /// The slots of the ancestors [`tag`] went up through this frame: a cell's shapes share most
 /// of their way to its root.

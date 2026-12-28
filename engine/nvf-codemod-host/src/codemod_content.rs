@@ -62,7 +62,7 @@ pub fn to_ai_directive(
 
 /// Marker component for a spawned Phase 2C `.glb`/procedural visual root.
 #[derive(Component)]
-#[require(crate::place_layers::InCurrentPlace)]
+#[require(crate::seams::InCurrentPlace)]
 pub struct CodemodContentVisual;
 
 #[derive(Resource, Default)]
@@ -172,7 +172,7 @@ pub fn drive_codemod_content(
     bridge2c: Option<Res<Phase2cBridge>>,
     bridge2a: Option<Res<Phase2aBridge>>,
     sim: Option<Res<SimState>>,
-    mut residents: Option<ResMut<crate::residents::Residents>>,
+    mut pending_ai: Option<ResMut<crate::seams::PendingCodemodAi>>,
     mut state: ResMut<CodemodContentState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -187,11 +187,12 @@ pub fn drive_codemod_content(
         return;
     };
 
-    // 1. Drain pending `ai-patrols` directives into `Residents::ai`.
+    // 1. Drain pending `ai-patrols` directives for `nvforever`'s `Residents::ai`.
     let (ai_sets, ai_clears) = bridge2c.drain_ai_updates();
     if !ai_sets.is_empty() || !ai_clears.is_empty() {
-        if let Some(ref mut res) = residents {
-            res.apply_codemod_ai(ai_sets, ai_clears);
+        if let Some(ref mut pending) = pending_ai {
+            pending.sets.extend(ai_sets);
+            pending.clears.extend(ai_clears);
         }
     }
 
@@ -336,7 +337,7 @@ pub fn drive_codemod_content(
         );
         // Drawn where the reference is, which may be the place staged behind a door.
         if let Some(&orig) = originals.first() {
-            commands.entity(glb_entity).insert(crate::place_layers::InPlaceOf::new(orig));
+            commands.entity(glb_entity).insert(crate::seams::InPlaceOf::new(orig));
         }
         state.swapped_refs.insert(ref_id, (swap, glb_entity, originals));
     }

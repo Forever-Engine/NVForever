@@ -1,6 +1,6 @@
 //! Code Mods 0.3 Pillar 7 (`3G`: `dev-tools`) — Live Mod DevTools,
 //! `<100 ms` Hot-Reload File Watcher, `F8` `bevy_egui` Inspector, Sandboxed REPL,
-//! and 3D Wireframe Debug Gizmos (`engine/nvforever`).
+//! and 3D Wireframe Debug Gizmos (`engine/nvf-codemod-host`).
 //!
 //! Built directly on `tool_panel.rs` (`bevy_egui 0.43.1`, `"nvf"` bundled font,
 //! zero-cost-when-closed `PrimaryEguiContext` lifecycle + `drop_stale_view`).
@@ -422,6 +422,7 @@ impl Plugin for CodemodDevToolsPlugin {
         app.insert_resource(self.config.clone())
             .insert_resource(initial_state)
             .init_resource::<CodemodDevWatcher>()
+            .init_resource::<crate::seams::ToolPanelState>()
             .add_systems(
                 Update,
                 (
@@ -433,11 +434,11 @@ impl Plugin for CodemodDevToolsPlugin {
                 )
                     .chain()
                     .after(nvf_play::PlaySet::Ui)
-                    .before(crate::tool_panel::attach),
+                    .before(crate::seams::HostSet::ToolPanelAttach),
             )
             .add_systems(
                 EguiPrimaryContextPass,
-                draw_devtools_window_system.after(crate::tool_panel::draw),
+                draw_devtools_window_system.after(crate::seams::HostSet::ToolPanelDraw),
             )
             .add_plugins(crate::codemod_motion_debug::MotionDebugPlugin);
     }
@@ -474,7 +475,7 @@ fn drive_devtools_toggle_system(
     launch: Option<Res<Launch>>,
     time: Res<Time<Real>>,
     mut state: ResMut<CodemodDevToolsState>,
-    mut panel: ResMut<crate::tool_panel::ToolPanel>,
+    mut panel: ResMut<crate::seams::ToolPanelState>,
     phase3g: Option<Res<Phase3gBridge>>,
     typing: TypingInto,
 ) {
@@ -855,7 +856,7 @@ fn refresh_devtools_snapshot_system(
 
 fn draw_devtools_window_system(
     mut contexts: EguiContexts,
-    panel: Res<crate::tool_panel::ToolPanel>,
+    panel: Res<crate::seams::ToolPanelState>,
     config: Res<CodemodDevToolsConfig>,
     mut state: ResMut<CodemodDevToolsState>,
     phase3g: Option<Res<Phase3gBridge>>,
@@ -1690,7 +1691,7 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Time<Real>>()
-            .init_resource::<crate::tool_panel::ToolPanel>()
+            .init_resource::<crate::seams::ToolPanelState>()
             .insert_resource(Bindings::game_defaults());
         crate::register_codemod_devtools(
             &mut app,
@@ -1711,7 +1712,7 @@ mod tests {
 
     fn assert_panel_open(app: &App, open: bool) {
         let world = app.world();
-        assert_eq!(world.resource::<crate::tool_panel::ToolPanel>().any_open(), open);
+        assert_eq!(world.resource::<crate::seams::ToolPanelState>().any_open(), open);
         assert_eq!(world.resource::<Phase3gBridge>().is_devtools_open(), open);
     }
 

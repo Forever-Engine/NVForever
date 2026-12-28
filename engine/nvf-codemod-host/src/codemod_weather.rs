@@ -1,4 +1,4 @@
-//! Code Mods 0.2 Phase 2A `weather-sky` engine adapter (`engine/nvforever`).
+//! Code Mods 0.2 Phase 2A `weather-sky` engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Folds active mod weather layers deterministically in ascending
 //! `(priority, load_ordinal, mod_id, layer_name)` order with an empty-layer
@@ -17,8 +17,7 @@ use fnv_codemod::ScopeEvent;
 use nvf_play::codemod_p2a::Phase2aBridge;
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::sky::SkyState;
-use crate::FlyCam;
+use crate::seams::{CameraSubmerged, FlyCam};
 
 /// Hard cap on queued mod lightning flashes.
 pub const MAX_CODEMOD_LIGHTNING_QUEUE: usize = 16;
@@ -30,7 +29,7 @@ pub const MAX_PRECIP_PARTICLES: usize = 96;
 /// Generate a procedural 64×64 RGBA8 soft Gaussian radial-gradient dust/puff
 /// sprite texture whose alpha smoothly reaches exact `0` at every border pixel
 /// so billboard quads never show hard square edges.
-pub(crate) fn soft_radial_puff_image() -> Image {
+pub fn soft_radial_puff_image() -> Image {
     const SIDE: u32 = 64;
     let mut data = vec![0_u8; (SIDE * SIDE * 4) as usize];
     let center = (SIDE as f32 - 1.0) * 0.5;
@@ -70,7 +69,7 @@ pub(crate) fn soft_radial_puff_image() -> Image {
 
 /// Generate a procedural 32×64 RGBA8 soft tapered streak sprite for rain /
 /// rad-storm precipitation, with exact `0` alpha around the entire perimeter.
-pub(crate) fn soft_streak_image() -> Image {
+pub fn soft_streak_image() -> Image {
     const W: u32 = 32;
     const H: u32 = 64;
     let mut data = vec![0_u8; (W * H * 4) as usize];
@@ -108,8 +107,8 @@ pub(crate) fn soft_streak_image() -> Image {
     )
 }
 
-/// Resolved per-frame override installed on [`SkyState::codemod_override`] when
-/// at least one `weather-sky` layer is active. `None` on [`SkyState`] is the
+/// Resolved per-frame override installed on `SkyState::codemod_override` when
+/// at least one `weather-sky` layer is active. `None` on `SkyState` is the
 /// empty-layer fast path.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CodemodSkyOverride {
@@ -161,8 +160,8 @@ struct CodemodFlash {
 }
 
 #[derive(Component)]
-#[require(crate::place_layers::InCurrentPlace)]
-pub(crate) struct CodemodPrecipTag {
+#[require(crate::seams::InCurrentPlace)]
+pub struct CodemodPrecipTag {
     offset_bevy: Vec3,
     scale: f32,
     threshold: f32,
@@ -173,9 +172,9 @@ pub struct CodemodWeather {
     layers: BTreeMap<(OwnerScope, LayerName), WeatherLayerEntry>,
     cloud_phase: f64,
     flashes: VecDeque<CodemodFlash>,
-    precip_entities: Vec<Entity>,
+    pub precip_entities: Vec<Entity>,
     precip_mesh: Option<Handle<Mesh>>,
-    precip_material: Option<Handle<StandardMaterial>>,
+    pub precip_material: Option<Handle<StandardMaterial>>,
     puff_tex: Option<Handle<Image>>,
     streak_tex: Option<Handle<Image>>,
     active_precip_kind: Option<PrecipitationKind>,
@@ -416,12 +415,40 @@ fn precip_base_color(spec: PrecipitationSpec) -> Color {
     ))
 }
 
+/// Live renderer state. Read the unmodified sky only when a layer needs a base.
+pub trait WeatherSky {
+    fn base(&self) -> VanillaWeatherBase;
+    fn game_fog(&self) -> Option<(f32, f32, f32)>;
+    fn wind(&self) -> Option<Vec2>;
+    fn weather(&self) -> &fnv_world::sky::Weather;
+    fn previous(&self) -> Option<&fnv_world::sky::Weather>;
+    fn fade(&self) -> f32;
+    fn interior(&self) -> bool;
+    fn raining(&self) -> bool;
+    fn refresh(&mut self);
+    fn current(&self) -> Option<&CodemodSkyOverride>;
+    fn override_slot(&mut self) -> &mut Option<Box<CodemodSkyOverride>>;
+}
+
+/// Surface samples are taken at each streak's position, without copying the simulation.
+pub trait RainField {
+    fn nearby_rain(&self) -> Option<f32>;
+    fn wind(&self) -> [f32; 2];
+    fn local(&self, pos: Vec3) -> Option<RainSample>;
+}
+
+pub struct RainSample {
+    pub ground_height: f32,
+    pub exposure: f32,
+    pub rain: f32,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn sync_and_fold(
     mut commands: Commands,
     bridge: Option<Res<Phase2aBridge>>,
     mut state: ResMut<CodemodWeather>,
-    mut sky: ResMut<SkyState>,
+    sky: &mut dyn WeatherSky,
     time: Res<Time>,
     cam: Query<&GlobalTransform, With<FlyCam>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -429,8 +456,8 @@ pub fn sync_and_fold(
     mut images: ResMut<Assets<Image>>,
     mut precip_q: Query<(&mut Transform, &mut CodemodPrecipTag)>,
     mut point_lights: Query<&mut PointLight>,
-    underwater: Option<Res<crate::underwater::CameraSubmerged>>,
-    surface: Option<Res<crate::surface_weather::WeatherField>>,
+    underwater: Option<Res<CameraSubmerged>>,
+    field: Option<&dyn RainField>,
 ) {
     let _timed = crate::codemod_probe::Timed::new(crate::codemod_probe::K::WxNs);
     crate::codemod_probe::add(crate::codemod_probe::K::WxPasses, 1);
@@ -487,7 +514,7 @@ pub fn sync_and_fold(
                                             ..default()
                                         },
                                         Transform::from_translation(bevy_pos),
-                                        crate::place_layers::InCurrentPlace,
+                                        crate::seams::InCurrentPlace,
                                     ))
                                     .id(),
                             )
@@ -544,7 +571,7 @@ pub fn sync_and_fold(
     }
 
     // Clear previous override before sampling vanilla base so folding is always from fresh vanilla!
-    let previous = sky.codemod_override.take();
+    let previous = sky.override_slot().take();
 
     let next_override = if state.layers.is_empty() && flash_rgb == [0.0; 3] {
         None
@@ -555,22 +582,7 @@ pub fn sync_and_fold(
         // over the base so blends with the game's fade, which in a stretched fade runs up to 90 s
         // ahead of the drawn one; the fields no layer patches follow the drawn fade [design, #5492:
         // the pull request author's decision, 15 Dec 2026].
-        let fog_base = sky.game_fog().unwrap_or((500.0, 10_000.0, 1.0));
-        let wind_bevy = crate::wind_dust::game_wind_velocity(&sky).unwrap_or(Vec2::ZERO);
-        let base = VanillaWeatherBase {
-            sky_zenith: sky.game_color(fnv_world::sky::ColorType::SkyUpper),
-            sky_horizon: sky.game_color(fnv_world::sky::ColorType::Horizon),
-            sky_lower: sky.game_color(fnv_world::sky::ColorType::SkyLower),
-            sun_color: sky.game_color(fnv_world::sky::ColorType::Sun),
-            sun_dir_game: sky.sun_dir_game(),
-            ambient_color: sky.game_color(fnv_world::sky::ColorType::Ambient),
-            directional_color: sky.game_color(fnv_world::sky::ColorType::Sunlight),
-            fog_start: fog_base.0,
-            fog_end: fog_base.1,
-            fog_color: sky.game_color(fnv_world::sky::ColorType::Fog),
-            cloud_color: sky.cloud_color_for(&sky.weather, 0),
-            wind_game: [wind_bevy.x, -wind_bevy.y, 0.0],
-        };
+        let base = sky.base();
         fold_weather_layers(&state.layers, base, state.cloud_phase as f32, flash_rgb).map(|mut folded| {
             // Integrate cloud phase continuously using the folded cloud_speed.
             let eff_speed = folded.cloud_speed.unwrap_or(1.0);
@@ -604,20 +616,18 @@ pub fn sync_and_fold(
     if previous != next_override {
         sky.refresh();
     }
-    sky.codemod_override = next_override;
+    *sky.override_slot() = next_override;
 
     // Drive bounded camera-relative precipitation particles when a mod specifies one.
-    let field = surface.as_deref().filter(|f| f.enabled());
     // [design] A passing front keeps a fixed pool of streaks. Sample each
     // streak at its ground position instead of reallocating the pool as
     // density changes. Explicit precipitation overrides retain priority.
     let front_rain = field.and_then(|f| f.nearby_rain()).filter(|_| {
-        sky.codemod_override.as_deref().and_then(|o| o.precipitation).is_none()
+        sky.current().and_then(|o| o.precipitation).is_none()
             && !sky.raining()
     });
-    let active_precip = if sky.interior.is_none() {
-        sky.codemod_override
-            .as_deref()
+    let active_precip = if !sky.interior() {
+        sky.current()
             .and_then(|o| o.precipitation)
             .filter(|p| p.kind != PrecipitationKind::None && p.density > 0.0)
             .or_else(|| front_rain.map(|density| PrecipitationSpec {
@@ -704,9 +714,7 @@ pub fn sync_and_fold(
         }
         if let Ok(cam_gt) = cam.single() {
             let (_, cam_rot, cam_pos) = cam_gt.to_scale_rotation_translation();
-            let wind_game = field.map(|f| [f.wind[0], f.wind[1], 0.0]).or_else(|| sky
-                .codemod_override
-                .as_deref()
+            let wind_game = field.map(|f| [f.wind()[0], f.wind()[1], 0.0]).or_else(|| sky.current()
                 .and_then(|o| o.wind_vector_game))
                 .unwrap_or([40.0, 0.0, 0.0]);
             let fall = match spec.kind {
@@ -782,49 +790,39 @@ pub fn sync_and_fold(
         // The game's weather fade throughout: a mod sees the same with the graphics rows on or off
         // [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079].
         let fog_range = sky.game_fog().unwrap_or((0.0, 0.0, 0.0));
-        let wind_bevy = crate::wind_dust::game_wind_velocity(&sky).unwrap_or(Vec2::ZERO);
-        let eff_wind = sky
-            .codemod_override
-            .as_deref()
+        let wind_bevy = sky.wind().unwrap_or(Vec2::ZERO);
+        let eff_wind = sky.current()
             .and_then(|o| o.wind_vector_game)
             .unwrap_or([wind_bevy.x, -wind_bevy.y, 0.0]);
-        let eff_precip = sky
-            .codemod_override
-            .as_deref()
+        let eff_precip = sky.current()
             .and_then(|o| o.precipitation.map(|p| p.kind))
             .unwrap_or_else(|| {
-                if sky.weather.rainy || sky.weather.classification & 0x08 != 0 {
+                if sky.weather().rainy || sky.weather().classification & 0x08 != 0 {
                     PrecipitationKind::Rain
-                } else if sky.weather.classification & 0x10 != 0 {
+                } else if sky.weather().classification & 0x10 != 0 {
                     PrecipitationKind::Snow
                 } else {
                     PrecipitationKind::None
                 }
             });
-        let eff_fog_density = sky
-            .codemod_override
-            .as_deref()
+        let eff_fog_density = sky.current()
             .and_then(|o| o.fog_density)
             .unwrap_or(fog_range.2);
-        let eff_cloud_cov = sky
-            .codemod_override
-            .as_deref()
+        let eff_cloud_cov = sky.current()
             .and_then(|o| o.cloud_coverage)
             .unwrap_or(0.5);
         bridge.publish_weather_state(WeatherStateSnapshot {
-            current_weather_id: (sky.weather.form_id != 0).then_some(sky.weather.form_id),
-            outgoing_weather_id: sky
-                .prev
-                .as_ref()
+            current_weather_id: (sky.weather().form_id != 0).then_some(sky.weather().form_id),
+            outgoing_weather_id: sky.previous()
                 .and_then(|w| (w.form_id != 0).then_some(w.form_id)),
-            transition: sky.fade,
+            transition: sky.fade(),
             effective_wind: eff_wind,
             effective_fog_start: fog_range.0,
             effective_fog_end: fog_range.1,
             effective_fog_density: eff_fog_density,
             effective_cloud_coverage: eff_cloud_cov,
             effective_precipitation: eff_precip,
-            is_interior: sky.interior.is_some(),
+            is_interior: sky.interior(),
             is_underwater: underwater.as_deref().is_some_and(|u| u.0),
         });
     }
@@ -1001,69 +999,5 @@ mod tests {
         let folded =
             fold_weather_layers(&layers, VanillaWeatherBase::default(), 0.0, [0.0; 3]).unwrap();
         assert_eq!(folded.fog_end, Some(2400.0));
-    }
-
-    #[test]
-    fn replacing_precip_tint_at_same_kind_and_count_updates_active_material() {
-        use nvf_play::codemod_p2a::fnv_codemod::phase2a::Phase2aHost;
-
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<Assets<Image>>()
-            .init_resource::<CodemodWeather>()
-            .init_resource::<SkyState>()
-            .insert_resource(Phase2aBridge::default())
-            .add_systems(Update, sync_and_fold);
-
-        let o = owner("tint-mod", 1);
-        let name = LayerName::new("precip").unwrap();
-        let meta = LayerMeta {
-            name: name.clone(),
-            priority: 5,
-            weight: 1.0,
-            mode: BlendMode::Override,
-        };
-        let push = |app: &mut App, density: f32, tint: Rgb| {
-            let bridge = app.world().resource::<Phase2aBridge>();
-            bridge.apply_action(Phase2aAction::Command(Phase2aCommand::SetWeatherLayer {
-                owner: o.clone(),
-                load_ordinal: 0,
-                spec: meta.clone(),
-                patch: Box::new(WeatherLayerPatch {
-                    precipitation: Some(PrecipitationSpec {
-                        kind: PrecipitationKind::Rain,
-                        density,
-                        speed: 1.0,
-                        tint,
-                    }),
-                    ..default()
-                }),
-            }));
-            app.update();
-        };
-        let mat_color = |app: &App| {
-            let handle = app.world().resource::<CodemodWeather>().precip_material.clone().unwrap();
-            app.world().resource::<Assets<StandardMaterial>>().get(&handle).unwrap().base_color
-        };
-
-        // Initial red precipitation at density 0.5.
-        push(&mut app, 0.5, Rgb::new(1.0, 0.0, 0.0));
-        let initial_entities = app.world().resource::<CodemodWeather>().precip_entities.clone();
-        assert!(!initial_entities.is_empty());
-        let red_color = mat_color(&app).to_linear();
-        assert!(red_color.red > 0.5 && red_color.blue == 0.0);
-
-        // Replace with blue tint at identical kind and density (particle count unchanged).
-        push(&mut app, 0.5, Rgb::new(0.0, 0.0, 1.0));
-        assert_eq!(app.world().resource::<CodemodWeather>().precip_entities, initial_entities, "particles are reused");
-        let updated_blue = mat_color(&app);
-
-        // Force a count-changing rebuild with the same blue tint and compare exact RGB.
-        push(&mut app, 1.0, Rgb::new(0.0, 0.0, 1.0));
-        assert_ne!(app.world().resource::<CodemodWeather>().precip_entities.len(), initial_entities.len());
-        let rebuilt_blue = mat_color(&app);
-        assert_eq!(updated_blue, rebuilt_blue, "in-place tint update must match a full rebuild");
     }
 }

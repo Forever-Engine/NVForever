@@ -88,7 +88,7 @@ const GENERAL_WRITERS: &[(&str, &str, &str)] = &[
     ("nvforever/terrain.wesl", "nvforever/src/terrain.wesl", "KIND_SOLID"),
     ("nvforever/grass.wesl", "nvforever/src/grass.wesl", "KIND_FOLIAGE"),
     ("nvforever/tree.wesl", "nvforever/src/tree.wesl", "KIND_FOLIAGE"),
-    ("nvforever/codemod_pbr.wesl", "nvforever/src/codemod_pbr.wesl", "KIND_SOLID"),
+    ("nvforever/codemod_pbr.wesl", "nvf-codemod-host/src/codemod_pbr.wesl", "KIND_SOLID"),
     (FORWARD_PBR, "vendor/bevy_pbr/src/render/pbr.wesl", "KIND_SOLID"),
 ];
 

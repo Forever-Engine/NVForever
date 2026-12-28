@@ -3426,7 +3426,7 @@ Changing presets keeps the custom values. Larger imports may use more RAM and GP
 ### `codemod-asset-budget`: Preset
 
 - On the page: Limits each new model import. Larger budgets can increase memory use and loading time. Changes do not reload existing models.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ### `codemod-legacy-gltf-import`: Legacy glTF import
 
@@ -3435,39 +3435,39 @@ Changing presets keeps the custom values. Larger imports may use more RAM and GP
 ### `codemod-gltf-max-texture-dim`: Texture side
 
 - On the page: Maximum width or height of a texture in pixels.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ### `codemod-gltf-max-file-mb`: File and buffer size
 
 - On the page: Maximum size of each file and of all geometry buffers together, from 16 to 512 MiB.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ### `codemod-gltf-max-texture-mb`: Decoded textures
 
 - On the page: Maximum total size of unique decoded images per model, from 64 to 2048 MiB.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ### `codemod-gltf-max-textures`: Texture count
 
 - On the page: Maximum number of textures and images per model, from 32 to 1024 each.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ### `codemod-gltf-max-nodes`: Nodes and primitives
 
 - On the page: Maximum nodes and maximum triangle primitives per model, from 256 to 8192 each.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ### `codemod-gltf-max-vertices`: Vertices
 
 - On the page: Maximum vertices per model, from 200,000 to 8 million. The index limit is three times this value.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ### `codemod-gltf-max-keyframes`: Animation keyframes
 
 - On the page: Maximum total keyframes across all clips and channels of a model, from 16,384 to 524,288.
 - Standard allows 16,384, High 65,536 and Total Conversion 262,144. Custom steps by 16,384.
   Each channel counts its timestamps, not the extra tangents in a cubic spline.
-- Registered in `engine/nvforever/src/codemod_gltf/budget.rs`
+- Registered in `engine/nvf-codemod-host/src/codemod_gltf/budget.rs`
 
 ## Code Mods › Shader budget
 

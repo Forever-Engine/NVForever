@@ -76,7 +76,7 @@ use crate::world::{CellEntity, Streamer, WorldRoot};
 
 /// The render layer of decals: drawn by the main camera only, the one with a depth
 /// prepass (main.rs `setup`).
-pub const DECAL_LAYER: usize = 12;
+pub use nvf_codemod_host::seams::DECAL_LAYER;
 
 /// Default world decal limit (`uMaxDecals` = 100 in `FalloutPrefs.ini` [observed 2026-11-24:
 /// base game + xNVSE 6.4.9 + JIP LN, Goodsprings General Store]; GECK wiki "INI Settings"
@@ -269,7 +269,7 @@ const MIN_DEPTH: f32 = 4.0;
 /// report R-2KT3HLHS). The original lays a decal on the surfaces it was shot onto
 /// [hypothesis], so what comes after keeps its own look. A few units still cover a bump of
 /// uneven ground across the mark.
-pub const WORLD_FRONT_FADE: f32 = 3.0;
+pub use nvf_codemod_host::seams::WORLD_FRONT_FADE;
 
 /// The front fade of a decal (see [`WORLD_FRONT_FADE`]): none of its own on an actor,
 /// whose decal is already thin ([`ACTOR_DEPTH`]) both ways round a limb's curve.

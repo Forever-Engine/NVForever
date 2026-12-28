@@ -1,4 +1,4 @@
-//! Code Mods 0.3 Pillar 6 (`ui-menus` / `ui.menus`) engine adapter (`engine/nvforever`).
+//! Code Mods 0.3 Pillar 6 (`ui-menus` / `ui.menus`) engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Pure Bevy UI Flex/Grid interactive menu framework with:
 //! - Full retained widget set: `Label`, `Tabs` (with automatic `parent_tab` filtering),

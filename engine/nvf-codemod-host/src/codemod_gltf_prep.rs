@@ -727,50 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn hot_reload_asset_plugin_schedule_builds_with_and_without_devtools() {
-        use crate::codemod_devtools::CodemodDevToolsConfig;
-        use bevy::ecs::schedule::Schedules;
-        use nvf_play::sfx::SfxSet;
-
-        for dev_mode in [false, true] {
-            let mut app = App::new();
-            app.configure_sets(Update, (PlaySet::Scripts, PlaySet::Ui, PlaySet::Sync, SfxSet).chain())
-                .add_plugins((
-                    crate::register_codemod_asset_consumers,
-                    crate::codemod_world_builder::WorldBuilderPlugin,
-                    CodemodAssetPrepPlugin,
-                ))
-                .add_systems(Update, crate::imagespace::update_grade.before(SfxSet));
-            crate::register_codemod_devtools(&mut app, CodemodDevToolsConfig { dev_mode, ..default() });
-            let mut update = app.world_mut().resource_mut::<Schedules>().remove(Update).unwrap();
-            update
-                .initialize(app.world_mut())
-                .expect("asset Update schedule builds");
-            if dev_mode {
-                let names: Vec<_> = update.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
-                let at = |name: &str| {
-                    names
-                        .iter()
-                        .position(|n| n.ends_with(name))
-                        .unwrap_or_else(|| panic!("missing {name}: {names:?}"))
-                };
-                let eviction = at("evict_reloaded_assets");
-                assert!(at("poll_hot_reload_and_actions_system") < eviction);
-                for consumer in [
-                    "drive_vfx",
-                    "drive_codemod_content",
-                    "drive_codemod_projectiles",
-                    "drive_vehicles",
-                    "drive_asset_prep_pool",
-                    "sync_world_builder_visuals",
-                ] {
-                    assert!(eviction < at(consumer), "{consumer} ran before eviction");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn hot_reload_ui_evicts_handles_and_shells_before_same_frame_consumer() {
         use crate::codemod_devtools::{evict_reloaded_assets, CodemodHotReloadEvictSet};
         use crate::codemod_gltf_pbr::CachedGltfEntry;

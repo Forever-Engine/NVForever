@@ -251,7 +251,7 @@ and Luau (`weather`, `vfx`, `audio`) strictly when `api = "0.2"`:
     fade `<= 600.0`), and package-confined asset paths (`assets/...` with `.dds`/`.png` textures
     and `.glb`/`.gltf` meshes).
   - Phase 2A.1 `spawn-mesh-instance` supports `procedural:box|sphere|cylinder|plane` and
-    sandboxed package-local `.glb` / `.gltf` meshes (`engine/nvforever/src/codemod_gltf.rs`;
+    sandboxed package-local `.glb` / `.gltf` meshes (`engine/nvf-codemod-host/src/codemod_gltf.rs`;
     see [blender-glb-workflow.md](../codemods/blender-glb-workflow.md) for Blender export,
     `.fbx -> .glb` conversion, and budgets).
   - Post-process layers fold in `post.rs` / `imagespace.rs` with an empty-layer fast path.
@@ -321,7 +321,7 @@ across the Rust SDK (`nvforever_codemod::v02`) and Luau (`physics`, `input`, `ca
   - **Bone-attached prop meshes come from the mod's own package, never the game's
     archives** (#7980). The guest accepts only `assets/....nif` (or a `procedural:` shape;
     `fnv-codemod` `phase2b.rs`, `validate_asset_path`), and the engine
-    (`engine/nvforever/src/codemod_anim.rs`, `prop_model`) reads that path from the
+    (`engine/nvf-codemod-host/src/codemod_anim.rs`, `prop_model`) reads that path from the
     mod's registered package root through `Phase2aBridge::read_mod_asset`, the same
     confinement as `audio-3d` sounds and `.glb` content: the `.nif` extension only, at
     most `MAX_MOD_ASSET_BYTES` (16 MiB), no `..` or other way out of the folder
@@ -386,7 +386,7 @@ and `nvf.hud_overlay`/`nvf.combat`):
     A `form(id)` visual is drawn with that `PROJ`'s own model (`MODL`), its +y along the
     flight; a form that is no loaded `PROJ`, a `PROJ` without a model or a model that does
     not load is drawn as the tinted default orb, as is an asset that is neither
-    `procedural:*` nor a loadable glTF (`engine/nvforever/src/codemod_projectiles.rs`
+    `procedural:*` nor a loadable glTF (`engine/nvf-codemod-host/src/codemod_projectiles.rs`
     `select_visual`, #7551) [design].
 
 ---
@@ -416,7 +416,7 @@ across Rust SDK (`nvforever_codemod::v02`) and Luau (`content`, `ai_patrols`/`ai
     `define-perk`, `define-faction`, `define-npc`, `define-world-object` (`.nif`, `.glb`,
     `.gltf`, or `procedural:*`), `spawn-world-ref`, additive `inject-leveled-item` /
     `inject-leveled-actor`, and non-destructive layered `patch-form-layer` / `clear-form-layer`,
-    including Base-Object-Swapper-style `.glb`/`.gltf` model swaps (`engine/nvforever/src/codemod_content.rs`).
+    including Base-Object-Swapper-style `.glb`/`.gltf` model swaps (`engine/nvf-codemod-host/src/codemod_content.rs`).
   - `define-perk` registers a PERK the engine treats as a plugin's (#6540, step 1): the
     game's data holds it (`GameData::perk`, `perk_ids`), so the level-up list offers it
     when it is playable and its least level is 1 or more, the Pip-Boy lists it once
