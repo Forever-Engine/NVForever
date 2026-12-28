@@ -3315,7 +3315,8 @@ fn settle_startup(rt: &mut Runtime) {
 /// How far a script's move of the player goes within the place they are in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum NearMove {
-    /// The spot the player stands on: nothing to do.
+    /// The spot the player stands on: the character is put there too (a script's own
+    /// nudge moves it, #9267).
     Here,
     /// A spot nearby: the player is put there, with no loading screen.
     Step,
@@ -3351,7 +3352,9 @@ fn script_move(here: Location, t: &Travel, feet: Option<[f32; 3]>, loaded: bool)
 /// the spot within a unit across and the contact shell's few units of height (the player
 /// rests a little above the floor a marker sits on), a step within 32 units across and
 /// 64 up or down, else far [design: the bounds are ours; the original moves the player
-/// in each case, observed for 12.8 units in #8915].
+/// in each case, observed for 12.8 units in #8915]. On the spot is a move too: the
+/// character is put there (`run_scripts`), not dropped (#9267: `< 1.0` across and
+/// `< 4.0` up used to do nothing).
 fn near_move(from: [f32; 3], to: [f32; 3]) -> NearMove {
     let (across, up) = ((from[0] - to[0]).hypot(from[1] - to[1]), (from[2] - to[2]).abs());
     if across < 1.0 && up < 4.0 {
@@ -3361,6 +3364,17 @@ fn near_move(from: [f32; 3], to: [f32; 3]) -> NearMove {
     } else {
         NearMove::Far
     }
+}
+
+/// Put the player down at `feet` without resetting the physics step clock: a script's
+/// per-frame `SyncPos` / `SetPos` of a target that stands still would otherwise restart
+/// the clock every frame, and above 60 fps it would never reach a full step, freezing
+/// all physics (#9267 review). The arrival rule's clock restart is kept for door travel
+/// and the staged arrival (`phys.rs`); a script's own move keeps the clock.
+fn arrive_player_keeping_clock(phys: &mut PhysState, feet: [f32; 3]) {
+    let clock = phys.stepper;
+    phys.arrive_player(feet);
+    phys.stepper = clock;
 }
 
 /// Put the player at `t` within the loaded interior they are in ([`NearMove::Within`]), as a
@@ -3401,11 +3415,21 @@ mod near_move_tests {
         assert_eq!(near_move(at, [2884.0, -3460.5, 768.7]), NearMove::Step, "31.3 units across");
     }
 
-    /// The marker the player already stands on (VCG00 stage 0), the contact shell above it.
+    /// The marker the player already stands on (VCG00 stage 0), the contact shell above it:
+    /// on the spot (`Here`), which `run_scripts` now moves the character to (#9267).
     #[test]
-    fn the_spot_stood_on_moves_nothing() {
+    fn the_spot_stood_on_is_on_the_spot() {
         assert_eq!(near_move([100.0, 200.0, 0.7], [100.0, 200.0, 0.0]), NearMove::Here);
         assert_eq!(near_move([100.4, 200.3, 0.7], [100.0, 200.0, 0.0]), NearMove::Here);
+    }
+
+    /// A script's nudge under a unit across and under the contact shell's height is on
+    /// the spot: the character is put there, not dropped (#9267).
+    #[test]
+    fn a_tiny_nudge_is_on_the_spot() {
+        assert_eq!(near_move([100.0, 200.0, 0.7], [100.5, 200.0, 0.7]), NearMove::Here);
+        assert_eq!(near_move([100.0, 200.0, 0.0], [100.0, 200.0, 3.9]), NearMove::Here);
+        assert_eq!(near_move([100.0, 200.0, 0.0], [100.0, 200.0, 0.0]), NearMove::Here);
     }
 
     #[test]
@@ -3471,6 +3495,27 @@ mod script_move_tests {
         let t = to(Some(CELL), None, [-1648.0, 2640.0, 3808.0]);
         assert_eq!(script_move(HERE, &t, Some(FEET), false), NearMove::Far);
         assert_eq!(script_move(HERE, &t, None, true), NearMove::Far);
+    }
+
+    /// Per-frame SetPos / SyncPos of a target moving half a unit a frame in the same cell
+    /// or worldspace: every frame's move is on the spot or a step, never a travel (#9267).
+    #[test]
+    fn a_small_move_each_frame_is_never_a_travel() {
+        let mut feet = FEET;
+        for _ in 0..600 {
+            let next = [feet[0] + 0.5, feet[1], feet[2]];
+            let near = script_move(HERE, &to(Some(CELL), None, next), Some(feet), true);
+            assert!(matches!(near, NearMove::Here | NearMove::Step), "interior frame {feet:?}: {near:?}");
+            feet = next;
+        }
+        let out = Location { world: WORLD, interior: None };
+        let mut feet = FEET;
+        for _ in 0..600 {
+            let next = [feet[0], feet[1] + 0.5, feet[2]];
+            let near = script_move(out, &to(None, Some(WORLD), next), Some(feet), true);
+            assert!(matches!(near, NearMove::Here | NearMove::Step), "outdoors frame {feet:?}: {near:?}");
+            feet = next;
+        }
     }
 
     fn player() -> Player {
@@ -4215,9 +4260,14 @@ pub(crate) fn run_scripts(
                 // the player is put there too, facing the marker, with no loading screen.
                 let near = script_move(*location, &t, feet, phys.ready_around(t.feet));
                 if near == NearMove::Here {
-                    info!("script: the player is moved to where they stand ({:?}); no travel", t.feet);
+                    // On the spot moves the character too: the player rests a little above
+                    // the floor a marker sits on, so a script's own nudge has to move it
+                    // (#9267: under a unit across and the shell's height used to do nothing).
+                    arrive_player_keeping_clock(&mut phys, t.feet);
+                    let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
+                    info!("script: the player is moved to where they stand ({:?}); no travel", at);
                 } else if near == NearMove::Step {
-                    phys.arrive_player(t.feet);
+                    arrive_player_keeping_clock(&mut phys, t.feet);
                     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
                     info!("script: the player is moved a step to {:?} (asked {:?}); no travel", at, t.feet);
                 } else if near == NearMove::Within {
