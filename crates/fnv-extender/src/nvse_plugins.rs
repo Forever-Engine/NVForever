@@ -168,9 +168,6 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             }
             zero
         }
-        // An entry point's second value; none reads -1 and the setter leaves it
-        // [observed: plugins1, Toughness's first entry].
-        "getnthperkentryvalue2" | "setnthperkentryvalue2" => XVal::Num(-1.0),
         // [observed: plugins1, Recipe127mm 4 inputs, the first 00140AAA; category
         // 00153621, subcategory 0013E44E; w6d2p2_29_lutana_list_getters_empty_and_types:
         // non-RCPE returns ar_Null (-1)]. Returning ar_Null on an empty valid RCPE is [hypothesis].

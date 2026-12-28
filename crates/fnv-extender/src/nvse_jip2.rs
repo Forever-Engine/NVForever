@@ -436,6 +436,52 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 }
             }
         }
+        // The Nth entry's second numeric value (EPFD bytes 4..8) for two-value entry point
+        // functions (`ADD_RANGE_TO_VALUE` upper bound and the four `*_ACTOR_VALUE_MULT`
+        // multipliers consumed by `fnv_game::perks::resolve`) [documented: GECK wiki
+        // GetNthPerkEntryValue2 / SetNthPerkEntryValue2; hypothesis: two-value raw layout
+        // and session write return value 0, since no base-master perk has a 2-value entry].
+        // Single-value entries (like Toughness), non-EntryPoint entries, and OOB indices
+        // return -1 and are not mutated [observed: plugins1, Toughness's first entry].
+        "getnthperkentryvalue2" | "setnthperkentryvalue2" => {
+            let Some(p) = form(args, 0) else { return Some(Ok(XVal::Num(-1.0))) };
+            let Ok(i) = usize::try_from(num(args, 1, -1.0) as i64) else { return Some(Ok(XVal::Num(-1.0))) };
+            let is_two_val = |f: u8| {
+                matches!(
+                    f,
+                    fnv_game::perks::ADD_RANGE_TO_VALUE
+                        | fnv_game::perks::ADD_ACTOR_VALUE_MULT
+                        | fnv_game::perks::SET_TO_ACTOR_VALUE_MULT
+                        | fnv_game::perks::MULTIPLY_ACTOR_VALUE_MULT
+                        | fnv_game::perks::MULTIPLY_1_PLUS_ACTOR_VALUE_MULT
+                )
+            };
+            let rec = crate::nvse_lu3::nth_entry_of(g, p, i as f64).and_then(|e| match &e.effect {
+                fnv_game::data::PerkEffect::EntryPoint(ep) if is_two_val(ep.function) => {
+                    let v2 = ep.raw.get(4..8).and_then(|b| <[u8; 4]>::try_from(b).ok()).map(f32::from_le_bytes).unwrap_or(0.0);
+                    Some(v2)
+                }
+                _ => None,
+            });
+            match (name, rec) {
+                (_, None) => XVal::Num(-1.0),
+                ("getnthperkentryvalue2", Some(v)) => XVal::Num(f64::from(v)),
+                _ => {
+                    let v = num(args, 2, 0.0) as f32;
+                    if let Some(e) = crate::nvse_lu3::perk_entry_mut(g, p, i as f64) {
+                        if let fnv_game::data::PerkEffect::EntryPoint(ep) = &mut e.effect {
+                            if is_two_val(ep.function) {
+                                if ep.raw.len() < 8 {
+                                    ep.raw.resize(8, 0);
+                                }
+                                ep.raw[4..8].copy_from_slice(&v.to_le_bytes());
+                            }
+                        }
+                    }
+                    zero
+                }
+            }
+        }
         // `entryPoint base [form1] [form2]`: the base through the actor's perks at that
         // entry point [observed: 100 stays 100 for the player with no such perk].
         "getperkmodifier" => {
