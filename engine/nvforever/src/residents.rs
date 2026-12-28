@@ -64,6 +64,7 @@ use crate::world::{CellKey, StagedRoot, StagedStreamer, Streamer, WorldData, Wor
 use bevy::prelude::*;
 use fnv_actor::furniture_retry as retry;
 use fnv_ai::{Activity, Ai, AiConfig, AiEvent, Doing, Mover};
+use fnv_game::ai::PACKAGE_INTERVAL;
 use fnv_game::game::{Game, GameConfig};
 use fnv_game::GameData;
 use fnv_nav::follow::{arc_step, heading_delta, heading_of, turn_towards, Advice, Unstuck};
@@ -84,9 +85,6 @@ mod leaf_round;
 pub(crate) mod melee_knockback;
 mod sandbox_interrupt;
 mod walk_stall;
-
-/// The game's periodic package choice, seconds [documented: GECK wiki; packages.md §3].
-const PACKAGE_INTERVAL: f64 = 10.0;
 
 /// Actors drawn for the first time per frame at most (drawing one loads its parts).
 const SPAWNS_PER_FRAME: usize = 3;
@@ -4697,7 +4695,8 @@ impl Core {
         let Some(hour) = game.world.calendar().ok().map(|c| c.hour.floor() as i32) else { return };
         match self.hour_told {
             Some((h, _)) if h == hour => {}
-            // Two seconds over the interval: every actor's own turn in it has passed.
+            // Two seconds over the interval: the turn of every actor in the loaded area has
+            // passed (one out of it may take longer).
             Some(_) => self.hour_told = Some((hour, Some(game.time + PACKAGE_INTERVAL + 2.0))),
             None => self.hour_told = Some((hour, None)),
         }
@@ -6299,6 +6298,15 @@ pub fn report(
         p.coming,
         p.coming_updates,
         p.reached_loaded
+    );
+    let c = &game.package_stats;
+    info!(
+        "package choice summary: {} periodic choices, at most {} in one tick, the longest tick of them {:.2} ms; at most {} first choices in one tick, the longest scan with them {:.2} ms",
+        c.turns,
+        c.most_turns,
+        c.longest_turns * 1000.0,
+        c.most_first,
+        c.longest_scan * 1000.0
     );
     info!("far script summary: {} GameMode runs of residents out of the loaded cells (at their low-process updates and in waited hours)", p.far_scripts);
     info!(
