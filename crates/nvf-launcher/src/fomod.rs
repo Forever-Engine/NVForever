@@ -2207,7 +2207,7 @@ fn extract_external(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
                 Ok(out) if !out.status.success() => {
                     missing = false;
                     let err = String::from_utf8_lossy(&out.stderr);
-                    last = format!("{lister_s}: {}", err.lines().next().unwrap_or("could not open the archive"));
+                    last = format!("{lister_s}: {}", first_line(&err));
                     continue 'tools;
                 }
                 Ok(out) => outputs.push(String::from_utf8_lossy(&out.stdout).into_owned()),
@@ -2235,7 +2235,7 @@ fn extract_external(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
             }
             Ok((false, err)) => {
                 missing = false;
-                last = format!("{}: {}", std::path::Path::new(bin).display(), err.lines().next().unwrap_or("could not open the archive"));
+                last = format!("{}: {}", std::path::Path::new(bin).display(), first_line(&err));
             }
         }
     }
@@ -2244,6 +2244,12 @@ fn extract_external(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
     } else {
         Err(last)
     }
+}
+
+/// The first line of an outside tool's error output that says something: 7-Zip begins with an
+/// empty line [observed: #10497, 7-Zip on Windows 10, a file that is no archive].
+fn first_line(err: &str) -> &str {
+    err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("could not open the archive")
 }
 
 /// The most of an outside tool's error output kept for the message.
@@ -4505,6 +4511,13 @@ mod tests {
         restore_aside(Some(aside.clone()), &dest).unwrap();
         assert!(dest.is_dir() && !aside.exists());
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn a_tools_error_is_its_first_line_that_says_something() {
+        assert_eq!(super::first_line("\r\n  \nERROR: Mod.7z\nCannot open the file as archive\n"), "ERROR: Mod.7z");
+        assert_eq!(super::first_line("one\ntwo"), "one");
+        assert_eq!(super::first_line("\n\n"), "could not open the archive");
     }
 
     #[cfg(unix)]
