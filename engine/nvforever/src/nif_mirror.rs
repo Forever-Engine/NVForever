@@ -537,7 +537,7 @@ fn live_material_values(
     assets: Option<&Assets<NifMaterial>>,
 ) -> Option<[f32; 9]> {
     let assets = assets?;
-    let (handle, blend, drawing, fading, holed, projected) = drawn.get(e).ok()?;
+    let (handle, blend, drawing, fading, holed, projected, stored) = drawn.get(e).ok()?;
     let handle = nvf_assets::nif_surface_blend::source_material(handle, blend)?;
     let persistent = nvf_play::fade::persistent_material(handle, drawing, fading, holed, projected);
     let m = assets.get(persistent)?;
@@ -546,9 +546,17 @@ fn live_material_values(
         None => (m.base.specular_tint, m.base.perceptual_roughness),
     };
     let spec = spec_color.to_linear();
-    let em = m.base.emissive;
+    // Equipped shapes retain the NIF inputs even when the draw has already
+    // converted them for display. Only meshes without a stored look need readback.
+    let ([r, g, b], mult) = match stored {
+        Some(look) => (look.0.colour, look.0.mult),
+        None => {
+            let em = m.base.emissive;
+            ([em.red, em.green, em.blue], 1.0)
+        }
+    };
     let gloss = roughness_gloss(roughness);
-    Some([spec.red, spec.green, spec.blue, em.red, em.green, em.blue, gloss, m.base.base_color.alpha(), 1.0])
+    Some([spec.red, spec.green, spec.blue, r, g, b, gloss, m.base.base_color.alpha(), mult])
 }
 
 /// Apply live `NiAlphaProperty` values (`[flags, threshold]`) to a shape's private
@@ -582,6 +590,7 @@ type DrawnMaterials<'w, 's> = Query<
         Option<&'static nvf_play::fade::Fading>,
         Option<&'static nvf_assets::nif_material::HoledCopy>,
         Option<&'static nvf_assets::nif_material::ProjectedCopy>,
+        Option<&'static nvf_assets::material_anim::StoredLook>,
     ),
 >;
 
@@ -606,7 +615,7 @@ fn mutate_shape_material(
     mutate: impl FnOnce(&mut NifMaterial),
 ) {
     let Some(assets) = assets else { return };
-    let Ok((handle, blend, drawing, fading, holed, projected)) = drawn.get(e) else { return };
+    let Ok((handle, blend, drawing, fading, holed, projected, _)) = drawn.get(e) else { return };
     let Some(handle) = nvf_assets::nif_surface_blend::source_material(handle, blend) else { return };
     // A private copy made earlier in this drain is not drawn yet (deferred
     // insert): a later edit of the same shape goes to that copy, or a second
@@ -647,7 +656,7 @@ fn prune_owned(owned: &mut HashMap<Entity, Handle<NifMaterial>>, keep: impl Fn(E
 /// Whether shape `e` lives and wears `h` as its own material (seen through a mesh-terrain
 /// blend, a fade's see-through copy and an effect shader's holed copy).
 fn wears(drawn: &DrawnMaterials, e: Entity, h: &Handle<NifMaterial>) -> bool {
-    drawn.get(e).is_ok_and(|(m, blend, drawing, fading, holed, projected)| {
+    drawn.get(e).is_ok_and(|(m, blend, drawing, fading, holed, projected, _)| {
         nvf_assets::nif_surface_blend::source_material(m, blend).is_some_and(|m| nvf_play::fade::persistent_material(m, drawing, fading, holed, projected) == h)
     })
 }
@@ -2794,6 +2803,43 @@ mod tests {
             set_material(&mut mat, &full_opaque, 7, &mut mat_promoted);
             assert_eq!(mat.base.alpha_mode, initial_mode);
             assert!(!mat_promoted);
+        }
+    }
+
+    #[test]
+    fn first_person_ungrouped_multiplier_edits_start_from_authored_emission() {
+        use fnv_script::vm::XVal;
+        use nvf_assets::material_anim::{Look, StoredLook};
+        use nvf_assets::nif_spawn::unlit_additive_emission;
+        use super::player_models_tests::{call, unpublished_fixture};
+
+        let (mut app, _files, _third, first) = unpublished_fixture();
+        let colour = [1.0, 0.5, 0.0];
+        let emissive = unlit_additive_emission(colour, 2.0);
+        let material = nvf_assets::nif_material(StandardMaterial {
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            emissive,
+            ..default()
+        });
+        let source = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(material);
+        let shape = app.world_mut().spawn((
+            Name::new("Card"), Transform::IDENTITY, ChildOf(first.1.nodes[1]),
+            MeshMaterial3d(source.clone()), StoredLook(Look::stored(colour, 2.0, 1.0)),
+        )).id();
+
+        // Watch the first-person tree, then read the separate multiplier before editing.
+        let get = [XVal::Str("Card".into()), XVal::Num(8.0), XVal::Num(2.0)];
+        call(&mut app, "getmaterialpropertyvalue", &get);
+        app.update();
+        assert_eq!(call(&mut app, "getmaterialpropertyvalue", &get), XVal::Num(2.0));
+        for (mult, expected) in [(2.0, emissive), (3.0, unlit_additive_emission(colour, 3.0))] {
+            let args = [XVal::Str("Card".into()), XVal::Num(8.0), XVal::Num(mult), XVal::Num(2.0)];
+            call(&mut app, "setmaterialpropertyvalue", &args);
+            app.update();
+            let drawn = &app.world().get::<MeshMaterial3d<NifMaterial>>(shape).unwrap().0;
+            assert_ne!(drawn, &source, "the edit must reach the private material");
+            assert_eq!(app.world().resource::<Assets<NifMaterial>>().get(drawn).unwrap().base.emissive, expected);
         }
     }
 

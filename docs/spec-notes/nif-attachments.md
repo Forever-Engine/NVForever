@@ -41,8 +41,9 @@ fade there. World attachments retain the source material's fade.
 
 [design] When `SetMaterialPropertyValue` edits emissive colour or multiplier,
 unlit additive shapes use `unlit_additive_emission` regardless of grouping.
-Other edits preserve emission because live readback can already include
-the display conversion.
+For ungrouped equipped shapes, the mirror starts from the colour and
+multiplier in the shape's stored look. The drawn emission already includes
+the display conversion. Alpha and specular edits leave it untouched.
 
 [hypothesis: engineering policy] A first available model pins a cold request.
 An observed or synchronous removal of its Transform, or of a captured parent,
