@@ -1329,7 +1329,8 @@ pub fn distance_gain(s: &Sound, distance: f32) -> f32 {
         return curve[0];
     }
     if max <= min {
-        // No span to lay the curve on: the inner level, falling as min ÷ distance [design].
+        // No span to lay the curve on ([`no_span`]): the inner level, falling as
+        // min ÷ distance [design].
         return curve[0] * min / distance;
     }
     if distance >= max {
@@ -1344,6 +1345,12 @@ pub fn distance_gain(s: &Sound, distance: f32) -> f32 {
 /// inner/outer radii settings", same page) keeps its radii [observed: audio.md §15.6].
 pub fn no_radii(s: &Sound) -> bool {
     s.has("2D") && !s.has("2D Radius")
+}
+
+/// Whether a sound has radii but no span between them, so [`distance_gain`] has no room for
+/// its curve and takes it down from the inner radius at once.
+pub fn no_span(s: &Sound) -> bool {
+    !no_radii(s) && s.max_distance <= s.min_distance.max(1.0)
 }
 
 /// Whether a sound at a place is heard on no side whatever its file: with the 2D flag, and

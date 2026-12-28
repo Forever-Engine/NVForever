@@ -506,7 +506,11 @@ overrides are present, knocks take the material table above unchanged.
   container and when it closes, at the container. The fridge 00105658 names neither.
 - ACTI `VNAM` Sound - Activation [documented: xEdit]: 116 activators without a radio
   station (`RNAM`) name one [observed]; played when the player activates one, at it.
-  Not seen in a run yet.
+  One whose sound has radii but no span between them plays at the listener instead, with
+  its static attenuation alone, as a load door's does [hypothesis]: `OBJPickPlant`
+  00178878, which the plants to pick name, is such a one [observed: FalloutNV.esm, the
+  record's fields read with a small script], and placed at the plant it was all but silent
+  at arm's length.
 
 ### 11.4 Message boxes and other interface sounds
 

@@ -908,7 +908,12 @@ fn objects(
         let Some(&sound) = sim.base_of(reference).and_then(|b| ws.forms.activators.get(&b)) else { continue };
         ws.stats.activations += 1;
         info!("world sounds: activator {reference:08X} used, sound {}", sound_name(sfx, Some(sound)));
-        out.write(PlaySound { sound, at: ref_pos(&sim, reference) });
+        // At arm's length one without a span has all but faded: a picked plant's
+        // `OBJPickPlant` was left with a hundredth of its level. The
+        // player's own hand is heard at the listener, as a load door is [hypothesis].
+        let spanless = sfx.and_then(|x| x.forms.sounds.get(&sound)).is_some_and(crate::sfx::no_span);
+        let at = if spanless { None } else { ref_pos(&sim, reference) };
+        out.write(PlaySound { sound, at });
     }
 
     // Items a script gave the player (caps, #3095): their pick-up sound at the listener.
@@ -1686,6 +1691,38 @@ mod tests {
         let hedr = [b"HEDR".to_vec(), 12u16.to_le_bytes().to_vec(), vec![0, 0, 0x80, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0]].concat();
         let bytes = [b"TES4".to_vec(), (hedr.len() as u32).to_le_bytes().to_vec(), vec![0; 16], hedr].concat();
         fnv_esm::Plugin::parse(&bytes, "WorldSounds.esm".into()).unwrap()
+    }
+
+    /// A plant the player picks is heard whole: its sound has no distances to fade over
+    /// (as `OBJPickPlant`). One with distances, and a 2D one, stay at the activator.
+    #[test]
+    fn an_activation_sound_without_a_span_plays_at_the_listener() {
+        use crate::sim::test_world::{item_base, placed, sim};
+        use fnv_combat::fx::Sound;
+        const FAR: FormId = FormId(0x902);
+        const FLAT: FormId = FormId(0x903);
+        const UNKNOWN: FormId = FormId(0x904);
+        let sounds = [UP, FAR, FLAT, UNKNOWN];
+        let bases = [0x101, 0x102, 0x103, 0x104];
+        let refs = [0x401, 0x402, 0x403, 0x404];
+        let place = [10.0, 20.0, 30.0];
+        let (mut app, _, _) = objects_app();
+        app.insert_resource(sim(
+            bases.map(item_base).to_vec(),
+            std::iter::zip(refs, bases).map(|(r, b)| fnv_sim::refs::PlacedRef { pos: place, ..placed(r, b) }).collect(),
+        ));
+        let mut forms = fnv_combat::fx::FxForms::default();
+        forms.sounds.insert(UP, Sound::default());
+        forms.sounds.insert(FAR, Sound { min_distance: 100.0, max_distance: 2000.0, ..default() });
+        forms.sounds.insert(FLAT, Sound { flags: vec!["2D".into()], ..default() });
+        app.insert_resource(Sfx::new(forms));
+        app.world_mut().resource_mut::<WorldSounds>().forms.activators = std::iter::zip(bases.map(FormId), sounds).collect();
+        for reference in refs {
+            app.world_mut().write_message(Activated { reference });
+        }
+        app.update();
+        let heard: Vec<_> = app.world_mut().resource_mut::<bevy::ecs::message::Messages<PlaySound>>().drain().map(|s| (s.sound, s.at)).collect();
+        assert_eq!(heard, [(UP, None), (FAR, Some(place)), (FLAT, Some(place)), (UNKNOWN, Some(place))]);
     }
 
     /// Tell these changes and run a frame: the sounds asked for.
