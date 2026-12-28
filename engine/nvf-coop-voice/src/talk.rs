@@ -3,42 +3,11 @@
 
 use super::codec::{FRAME, RATE};
 
-/// How the microphone is opened to the others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum TalkMode {
-    /// Sent while the "Voice: Push to Talk" control is held.
-    #[default]
-    PushToTalk,
-    /// Sent while the voice is over the threshold, and for [`HANG_FRAMES`] after.
-    OpenMic,
-}
-
-impl TalkMode {
-    pub const ALL: [TalkMode; 2] = [TalkMode::PushToTalk, TalkMode::OpenMic];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            TalkMode::PushToTalk => "Push to Talk",
-            TalkMode::OpenMic => "Open Mic",
-        }
-    }
-
-    pub fn from_index(i: i64) -> TalkMode {
-        TalkMode::ALL.get(i.max(0) as usize).copied().unwrap_or_default()
-    }
-
-    pub fn index(self) -> i64 {
-        TalkMode::ALL.iter().position(|&m| m == self).unwrap_or(0) as i64
-    }
-}
+pub use nvf_play::coop_voice::{TalkMode, DEFAULT_THRESHOLD};
 
 /// Open Mic keeps sending this many frames (200 ms) after the voice falls under the
 /// threshold, so the ends of words are not cut [design].
 pub const HANG_FRAMES: u32 = 10;
-/// The default Open Mic threshold, on the level meter's scale (0 to 1; the meter shows the
-/// square root of the frame's level, so the quiet end has room) [design].
-pub const DEFAULT_THRESHOLD: f32 = 0.2;
-
 /// Decides, frame by frame, whether the microphone is being sent.
 #[derive(Debug, Default)]
 pub struct Gate {

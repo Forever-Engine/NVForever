@@ -179,6 +179,17 @@ pub enum Destination {
     Unknown,
 }
 
+impl Destination {
+    /// The player's place once there, from `here`: an unknown destination leaves them.
+    pub fn from_here(self, here: crate::Location) -> crate::Location {
+        match self {
+            Destination::Interior(c) => crate::Location { interior: Some(c), ..here },
+            Destination::Exterior { world } => crate::Location { world, interior: None },
+            Destination::Unknown => here,
+        }
+    }
+}
+
 /// Interior cells are those without a worldspace (`fnv_world::Cell::world`), as
 /// nvforever's `--cell` decides it.
 pub fn destination(index: &WorldIndex, cell: Option<FormId>) -> Destination {
@@ -264,9 +275,40 @@ fn effects_dyn(a: &Activation, target: u32, name: &str, index: &WorldIndex, name
     out
 }
 
-/// The effects of a drink from a water source: the drink is what the activation did
-/// (`fnv_game::Game::drink_from`), so no "nothing happens" line follows it (#5896).
-pub fn drank(effects: &mut Vec<Effect>) {
+/// Whether activating `target` did something the player can see or hear by itself, so that
+/// "nothing happens" would be wrong [design, #10266: the line is ours, and is kept for an
+/// activation that did nothing at all]:
+///
+/// - it set off an activate child that is there (`fnv_game::traps`: a switch that opens a
+///   hatch, perhaps a moment later);
+/// - it is a radio receiver, which was switched on or off;
+/// - its model, drawn now, has the "Open" or "Close" sequence it was just asked to play
+///   (`fnv_game::Game::set_ref_open`; the engine tells the sequences as it draws,
+///   `other.jip14.sequences`).
+///
+/// Asked after the activation, whose `open` state is the new one. `world` is the played
+/// one: outside the scripts' run `game.world` is a stand-in (`crate::script::with_world`).
+/// The sound of a press by hand is the caller's to add (`crate::world_sounds`).
+pub fn did_something(game: &fnv_game::Game<'_>, world: &fnv_sim::World<'_>, a: &Activation, target: FormId) -> bool {
+    if world.placed.activate_children.get(&target).into_iter().flatten().any(|&(child, _)| world.present(child)) {
+        return true;
+    }
+    if !matches!(a.outcome, Outcome::Activated) {
+        return false;
+    }
+    let placed = world.placed.get(target).map(|p| p.base);
+    let state = world.peek(target);
+    if state.map(|s| s.base).or(placed).is_some_and(|b| game.data.radio_receivers.contains(&b)) {
+        return true;
+    }
+    let asked = if state.is_some_and(|s| s.open) { "open" } else { "close" };
+    game.other.jip14.sequences.get(&target).is_some_and(|names| names.iter().any(|n| n == asked))
+}
+
+/// The effects of an activation that did something of its own ([`did_something`], a drink
+/// from a water source, `fnv_game::Game::drink_from`, #5896): no "nothing happens" line
+/// follows it.
+pub fn not_nothing(effects: &mut Vec<Effect>) {
     effects.retain(|e| !matches!(e, Effect::Message(m) if m.ends_with(": nothing happens")));
 }
 
@@ -274,12 +316,35 @@ pub fn drank(effects: &mut Vec<Effect>) {
 mod tests {
     use super::*;
 
+    /// #10266: the switch of `nothing_happens_tests`, by the rule alone: what it sets off
+    /// must be there.
+    #[test]
+    fn a_switch_that_sets_something_off_did_something() {
+        use crate::activate::tests::{base, placed};
+        use fnv_sim::forms::BaseData;
+        let mut forms = fnv_sim::FormStore::default();
+        forms.bases.insert(FormId(0x10), base(0x10, Some("Switch"), BaseData::Activator));
+        let mut refs = fnv_sim::RefTable::default();
+        for id in [0x20, 0x21] {
+            refs.refs.insert(FormId(id), placed(id, 0x10, EXTERIOR));
+        }
+        refs.activate_children.insert(FormId(0x20), vec![(FormId(0x21), 1.0)]);
+        let mut world = fnv_sim::World::new(&forms, &refs, Default::default());
+        let script = crate::script::ScriptState::over_no_plugins();
+        let game = &script.rt.as_ref().unwrap().game;
+        let a = act(Outcome::Activated);
+        assert!(did_something(game, &world, &a, FormId(0x20)));
+        assert!(!did_something(game, &world, &a, FormId(0x21)), "the hatch sets nothing off itself");
+        world.set_enabled(FormId(0x21), false).unwrap();
+        assert!(!did_something(game, &world, &a, FormId(0x20)), "what it would set off is not there");
+    }
+
     #[test]
     fn a_drink_says_nothing_happens_no_more() {
         let a = Activation { outcome: Outcome::Activated, unlocked_with: None, script: None };
         let mut e = effects(&a, 1, "Water Fountain", &index(), |_| String::new());
         assert_eq!(e.len(), 1, "an activator with no script: {e:?}");
-        drank(&mut e);
+        not_nothing(&mut e);
         assert!(e.is_empty(), "{e:?}");
     }
     use fnv_world::Cell;
