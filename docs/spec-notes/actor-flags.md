@@ -168,7 +168,7 @@ JIP LN NVSE 57.30 (5730), JohnnyGuitarNVSE 528, ShowOffNVSE 184,
 lStewieAl's Tweaks 1005, ten official masters listed in the catalog.
 No DLL, PDB or third-party source consulted.]
 
-The original isolated runs wrote the following lines to a staging log.
+The original isolated runs wrote their probe output to a private staging log.
 `tools/capture/nvse/catalogs/issue10349_duplicate_npc_stats.json` substitutes
 `PrintToConsole` for file output. These are replay scripts, not a second
 capture. Start each batch in a fresh disposable session, center on
@@ -191,33 +191,6 @@ in-memory state. Keep the v9 helpers together and in order.
   the source reference's reported base. In p4 Guns rose by a tag bonus while
   level, the sampled SPECIAL attributes (Strength and Endurance), Health,
   Medicine and Speech held steady. The probe did not read the player's tag list.
-
-```text
-PROBE|dup10_src|bennyCls=00015673 bennyLvl=1 bennyStr=5 bennyGuns=31 bennyMed=10 bennySpch=12 bennyHP=35
-PROBE|dup10_pre|a1Lvl=1 a1Str=4 a1Guns=14 a1Med=33 a1Spch=16 a1HP=65
-PROBE|dup10_post|a1Cls=00015673 a1Lvl=1 a1Str=5 a1Guns=31 a1Med=10 a1Spch=12 a1HP=75
-PROBE|dup10_sib|a2Lvl=1 a2Str=5 a2Guns=31 a2Spch=12 a2HP=75
-PROBE|gmst|fAVDHealthEnduranceMult=20 fAVDHealthEnduranceOffset=0 fAVDHealthLevelMult=5 fNPCHealthLevelBonus=-1 fPCBaseHealthMult=2
-PROBE|base_init|bBarrowsFl=16 bBennyFl=145
-PROBE|pre_ac_a1|lvl=1 fl=16 cls=00015679 bEnd=4 avEnd=4 pEnd=4 bHP=65 avHP=65 pHP=65
-PROBE|p1_pre_src|lvl=1 fl=145 cls=00015673 bEnd=6 avEnd=6 pEnd=6 bHP=35 avHP=35 pHP=35
-PROBE|p1_pre_src_sp|S=5 P=7 E=6 C=4 I=3 A=6 L=4
-PROBE|p1_pre_a1|lvl=1 fl=16 cls=00015679 bEnd=4 avEnd=4 pEnd=4 bHP=65 avHP=65 pHP=65
-PROBE|p1_pre_a1_sp|S=4 P=6 E=4 C=6 I=7 A=5 L=4
-PROBE|p1_post_a1|lvl=1 fl=16 cls=00015673 bEnd=6 avEnd=4 pEnd=6 bHP=75 avHP=65 pHP=75
-PROBE|p1_post_a1_sp|S=4 P=6 E=4 C=6 I=7 A=5 L=4
-PROBE|p1_post_a2|lvl=1 fl=16 cls=00015673 bEnd=6 avEnd=6 pEnd=6 bHP=75 avHP=65 pHP=75
-PROBE|p1_post_src|lvl=1 fl=145 cls=00015673 bEnd=6 avEnd=6 pEnd=6 bHP=35 avHP=35 pHP=35
-PROBE|lvl_data|bBarrows=(1,1,1) bBenny=(0.5,1,10)
-PROBE|p2_pre_src|lvl=6 ld0=6 bEnd=6 avEnd=6 bHP=60 avHP=60 pHP=60
-PROBE|p2_post_a1|lvl=6 ld0=6 bEnd=6 avEnd=6 bHP=100 avHP=75 pHP=100
-PROBE|p3a_pre_src|lvl=1 ld0=1 bEnd=7 avEnd=7 pEnd=7 bHP=35 avHP=35 pHP=35
-PROBE|p3a_post_a1|lvl=1 ld0=1 bEnd=6 avEnd=6 pEnd=6 bHP=75 avHP=75 pHP=75
-PROBE|p3b_pre_src|lvl=1 ld0=1 bEnd=9 avEnd=9 pEnd=9 bHP=35 avHP=35 pHP=35
-PROBE|p3b_post_a1|lvl=1 ld0=1 bEnd=6 avEnd=6 pEnd=6 bHP=75 avHP=75 pHP=75
-PROBE|p4_pre_pl|lvl=1 bEnd=5 avEnd=5 pEnd=5 bHP=200 avHP=200 pHP=200 S=5 Guns=15 Med=15 Spch=15
-PROBE|p4_post_pl|lvl=1 bEnd=5 avEnd=5 pEnd=5 bHP=200 avHP=200 pHP=200 S=5 Guns=30 Med=15 Spch=15
-```
 
 Earlier controls (2026-12-27, same staged game, outside these two replays)
 also showed shared class and base changes with the player as source despite
