@@ -1,0 +1,13 @@
+[[scenario]]
+name = "fast-travel-ban-across-worldspaces"
+source = "issue #10423 (player report R-XBXDHCHR, the raft back from the Fort with the platinum chip): EnableFastTravel 0 without its keep flag is lifted only by going from an interior out to an exterior (docs/spec-notes/fast-travel.md section 2 item 1); a change from one worldspace's exterior to another's leaves it [hypothesis: observer check 10423-fast-travel-after-a-worldspace-change, which may change this expectation]"
+note = "Goodsprings outdoors; Primm 0x000CDF46 made a travel target by ShowMap and fast travel banned by EnableFastTravel 0 at 4 s; cow to FreesideWorld (-2, -3) at 6 s (no interior on the way); the Pip-Boy's map asks for Primm at 20 s and is refused for the script's ban. The expectations are unrun (no game data where it was written)"
+areas = ["pipboy", "fast-travel"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/fast_travel.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "4:call:-:ShowMap:0x000CDF46:1,4.5:call:-:EnableFastTravel:0", NVF_PLAY_TEST_CONSOLE = "6:cow FreesideWorld -2 -3;6.3:close", NVF_PLAY_TEST_PIPBOY = "16:open,18:page=data,19:tab=1,20:travel=000CDF46,21:key=use,24:close" }
+args = ["--cell", "Goodsprings", "--pos=-69290,2800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 30
+order = [[
+  { text = "script: test aid calls EnableFastTravel", label = "the ban is set in the Mojave" },
+  { re = 'fast travel: to Primm \(0x000CDF46\) refused \(Script\)', label = "after the change of worldspace the ban still holds" },
+]]
