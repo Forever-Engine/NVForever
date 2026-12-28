@@ -1732,6 +1732,26 @@ export type ApparelStats = {
     bonuses: { ApparelBonus },
 }
 
+export type WeaponStats = {
+    base_damage: number,
+    crit_damage: number,
+    crit_mult: number,
+    fire_rate: number,
+    attack_shots_per_sec: number,
+    automatic: boolean,
+    strength_req: number,
+    skill_req: number,
+    clip_size: number,
+    ammo_use: number,
+    ap_cost: number,
+}
+
+export type ItemCardTile = {
+    title: string,
+    value: string,
+    span: number?,
+}
+
 declare nvf: {
     hud_overlay: typeof(hud_overlay),
     combat: typeof(combat),
@@ -1811,6 +1831,7 @@ declare nvf: {
     forms_v04: {
         --- Requires `game.read`. The figures as the game uses them now.
         apparel: (id: FormId) -> (ApparelStats?, HostError?),
+        weapon: (id: FormId) -> (WeaponStats?, HostError?),
     },
 
     -- A co-op revive (the revive itself is the engine's). Its events come to the

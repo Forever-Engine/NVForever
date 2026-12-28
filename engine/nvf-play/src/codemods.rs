@@ -176,6 +176,29 @@ pub fn dispatch_second_action(rt: &mut crate::script::Runtime, sim: &mut crate::
     });
 }
 
+/// Query API 0.4 code mods exporting `on-item-card` for extra stat tiles shown on item
+/// cards (Pip-Boy, Container, Barter, Crafting, and Quick View) [design].
+pub fn query_item_card(
+    rt: &mut crate::script::Runtime,
+    sim: &mut crate::sim::SimState,
+    item: u32,
+    condition: f32,
+) -> Vec<crate::pipboy::items::ExtraTile> {
+    let Some(host) = rt.codemods.as_deref().and_then(|s| s.host.as_ref()).cloned() else {
+        return Vec::new();
+    };
+    let Ok(mut guard) = host.try_lock() else {
+        return Vec::new();
+    };
+    crate::script::with_world(rt, sim, |rt| {
+        guard
+            .query_item_card(item, condition, Some(&mut rt.game))
+            .into_iter()
+            .map(|(title, value, span)| crate::pipboy::items::ExtraTile { title, value, span })
+            .collect()
+    })
+}
+
 /// Dispatch a co-op revive event (`coop-revive-v04`, #9740) to the API 0.4 mods that
 /// subscribed to its kind.
 pub fn dispatch_coop_revive_event(

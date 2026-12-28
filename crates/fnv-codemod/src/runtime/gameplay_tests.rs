@@ -1042,3 +1042,59 @@ pub(super) fn hello_vm_round_trip(bytes: &[u8], manifest: &Manifest) {
         3_u64.to_le_bytes()
     );
 }
+
+#[test]
+fn forms_v04_weapon_reads_live_stats_and_rejects_wrong_type_or_missing() {
+    let mut fixture = WorldFixture::apparel();
+    let gun = FormId(0x120);
+    let mut base = fixture.forms.bases[&FormId(ITEM)].clone();
+    (base.id, base.sig) = (gun, *b"WEAP");
+    let BaseData::Item(item) = &mut base.data else {
+        unreachable!()
+    };
+    item.kind = ItemKind::Weapon;
+    fixture.forms.sigs.insert(gun, *b"WEAP");
+    fixture.forms.bases.insert(gun, base);
+    fixture.data.sigs.insert(gun, *b"WEAP");
+
+    let mut game = fixture.game();
+    for (key, val) in [
+        ("DATA/base_damage", 24.0),
+        ("DATA/clip_size", 12.0),
+        ("DNAM/flags1", 2.0),
+        ("DNAM/fire_rate", 4.5),
+        ("DNAM/attack_shots_per_sec", 3.25),
+        ("DNAM/strength_req", 4.0),
+        ("DNAM/skill_req", 50.0),
+        ("DNAM/ammo_use", 2.0),
+        ("DNAM/override_action_points", 18.0),
+        ("CRDT/critical_damage", 30.0),
+        ("CRDT/crit_percent_mult", 2.5),
+    ] {
+        game.field_overrides
+            .insert((gun, key.into()), XVal::Num(val));
+    }
+
+    let stats = super::v04::weapon_stats(&game, gun).unwrap();
+    assert_eq!(stats.base_damage, 24);
+    assert_eq!(stats.crit_damage, 30);
+    assert!((stats.crit_mult - 2.5).abs() < 1e-5);
+    assert!((stats.fire_rate - 4.5).abs() < 1e-5);
+    assert!((stats.attack_shots_per_sec - 3.25).abs() < 1e-5);
+    assert!(stats.automatic);
+    assert_eq!(stats.strength_req, 4);
+    assert_eq!(stats.skill_req, 50);
+    assert_eq!(stats.clip_size, 12);
+    assert_eq!(stats.ammo_use, 2);
+    assert!((stats.ap_cost - 18.0).abs() < 1e-5);
+
+    let wrong = super::v04::weapon_stats(&game, FormId(0x110)).unwrap_err();
+    assert_eq!(wrong.code, ErrorCode::WrongType);
+    let missing = super::v04::weapon_stats(&game, FormId(0x999)).unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
+
+    // Querying item cards with no exporting mod returns empty cleanly.
+    let mut h = host();
+    let mut game = fixture.game();
+    assert!(h.query_item_card(gun.0, 1.0, Some(&mut game)).is_empty());
+}

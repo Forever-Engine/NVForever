@@ -1208,6 +1208,28 @@ fn install_forms_v04(lua: &Lua, nvf: &Table) -> Result<()> {
             Ok(MultiValue::from_iter([Value::Table(t)]))
         })?,
     )?;
+    m.set(
+        "weapon",
+        lua.create_function(|lua, id: u32| {
+            let stats = match forms_v04::weapon(id) {
+                Ok(stats) => stats,
+                Err(e) => return multi_err(lua, e),
+            };
+            let t = lua.create_table()?;
+            t.set("base_damage", stats.base_damage)?;
+            t.set("crit_damage", stats.crit_damage)?;
+            t.set("crit_mult", stats.crit_mult)?;
+            t.set("fire_rate", stats.fire_rate)?;
+            t.set("attack_shots_per_sec", stats.attack_shots_per_sec)?;
+            t.set("automatic", stats.automatic)?;
+            t.set("strength_req", stats.strength_req)?;
+            t.set("skill_req", stats.skill_req)?;
+            t.set("clip_size", stats.clip_size)?;
+            t.set("ammo_use", stats.ammo_use)?;
+            t.set("ap_cost", stats.ap_cost)?;
+            Ok(MultiValue::from_iter([Value::Table(t)]))
+        })?,
+    )?;
     nvf.set("forms_v04", m)?;
     Ok(())
 }

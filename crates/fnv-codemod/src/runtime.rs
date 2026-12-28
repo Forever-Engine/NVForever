@@ -1796,6 +1796,10 @@ impl Host {
             .get_func(&mut store, "on-second-action")
             .map(|f| f.typed(&store))
             .transpose()?;
+        let on_item_card = instance
+            .get_func(&mut store, "on-item-card")
+            .map(|f| f.typed(&store))
+            .transpose()?;
         let on_interop_call = instance
             .get_func(&mut store, "on-interop-call")
             .map(|f| f.typed(&store))
@@ -1906,6 +1910,7 @@ impl Host {
             on_event_v04,
             on_coop_revive_event,
             on_second_action,
+            on_item_card,
             on_interop_call,
             on_pre_damage,
             on_dialogue_choice,
@@ -2565,6 +2570,54 @@ impl Host {
             return;
         };
         let _ = self.run_gameplay(index, game, GuestCall::SecondAction(target));
+    }
+
+    /// Query every API 0.4 mod exporting `on-item-card` (with `game.read`) for extra item
+    /// card tiles shown in Pip-Boy, Container, Barter, Crafting, and Quick View [design].
+    pub fn query_item_card(
+        &mut self,
+        item: u32,
+        condition: f32,
+        game: Option<&mut Game<'_>>,
+    ) -> Vec<(String, String, u8)> {
+        const MAX_PER_MOD: usize = 6;
+        const MAX_TOTAL: usize = 12;
+        if !self.call_stack.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut game = game;
+        for index in 0..self.mods.len() {
+            if out.len() >= MAX_TOTAL {
+                break;
+            }
+            let eligible = self.mods[index].gameplay.as_ref().is_some_and(|tier| {
+                let data = tier.store.data();
+                tier.on_item_card.is_some()
+                    && data.api >= ApiVersion::V04
+                    && data.permissions.contains("game.read")
+            });
+            if !eligible {
+                continue;
+            }
+            if let Ok((bridge::GuestOutput::ItemCard(tiles), _)) =
+                self.run_gameplay(index, game.as_deref_mut(), GuestCall::ItemCard(item, condition))
+            {
+                for tile in tiles.into_iter().take(MAX_PER_MOD) {
+                    if out.len() >= MAX_TOTAL {
+                        break;
+                    }
+                    let title: String = tile.title.trim().chars().take(24).collect();
+                    let value: String = tile.value.trim().chars().take(64).collect();
+                    if title.is_empty() && value.is_empty() {
+                        continue;
+                    }
+                    let span = tile.span.clamp(1, 3);
+                    out.push((title, value, span));
+                }
+            }
+        }
+        out
     }
 
     /// Deliver a co-op revive event (`coop-revive-v04`, #9740) to every API 0.4 mod
@@ -3560,6 +3613,8 @@ impl Host {
     }
 }
 
+type ItemCardFunc = TypedFunc<(u32, f32), (Vec<v04::item_card_v04::ItemCardTile>,)>;
+
 type InteropCallFunc =
     TypedFunc<(String, String, Vec<u8>), (std::result::Result<Vec<u8>, types::Error>,)>;
 type EvalReplFunc = TypedFunc<(String,), (std::result::Result<String, String>,)>;
@@ -3580,6 +3635,7 @@ struct Tier {
     on_event_v04: Option<v04::EventV04Func>,
     on_coop_revive_event: Option<TypedFunc<(v04::coop_revive_v04::CoopReviveEvent,), ()>>,
     on_second_action: Option<TypedFunc<(u32,), ()>>,
+    on_item_card: Option<ItemCardFunc>,
     on_interop_call: Option<InteropCallFunc>,
     on_pre_damage: Option<
         TypedFunc<

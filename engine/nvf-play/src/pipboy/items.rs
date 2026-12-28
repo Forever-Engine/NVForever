@@ -152,6 +152,15 @@ pub enum FirstStat {
 }
 
 /// What the figures show of an item.
+/// An extra stat tile contributed to an item card by a Code Mod (`item-card-v04`) [design].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraTile {
+    pub title: String,
+    pub value: String,
+    /// Width in 3-column grid cells (`1`, `2`, or `3`).
+    pub span: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Info {
     /// The first card: a weapon's damage or armour's threshold, with its title and figure.
@@ -176,6 +185,8 @@ pub struct Info {
     pub skill_req: Option<u32>,
     /// A weapon with mod slots: the "Mod X)" hint shows.
     pub mod_hint: bool,
+    /// Extra stat tiles contributed by Code Mods (`item-card-v04`).
+    pub extra_tiles: Vec<ExtraTile>,
 }
 
 /// The badge of a weapon's skill (WEAP DNAM skill, by its name) [documented: the six
@@ -312,6 +323,26 @@ pub fn tiles_in(i: &Info, size: Vec2) -> Vec<Tile> {
         }
         row = 2.0;
     }
+    if !i.extra_tiles.is_empty() {
+        let mut col_used: u8 = 0;
+        for extra in &i.extra_tiles {
+            let span = extra.span.clamp(1, 3);
+            if col_used + span > 3 {
+                row += 1.0;
+                col_used = 0;
+            }
+            let tw = span as f32 * w + (span - 1) as f32 * 10.0;
+            out.push(tile(col(col_used as f32), row * h, tw, &extra.title, extra.value.clone()));
+            col_used += span;
+            if col_used >= 3 {
+                row += 1.0;
+                col_used = 0;
+            }
+        }
+        if col_used > 0 {
+            row += 1.0;
+        }
+    }
     if let Some(e) = &i.effects {
         if i.ammo_effects {
             // Hand-built card text draws one line (`frame::Ctx::text`); give each
@@ -377,6 +408,14 @@ pub(crate) fn vector_value_mult(r: &Row, game: Option<&fnv_game::Game<'_>>) -> O
 /// effects' conditions, one line per value), read from the records only without the
 /// scripts' game.
 pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimState, forms: Option<&mut super::stats::read::Forms>, mut script: Option<&mut crate::script::ScriptState>) -> Info {
+    let mut i = info_of_builtin(r, combat, sim, forms, script.as_deref_mut());
+    if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
+        i.extra_tiles = crate::codemods::query_item_card(rt, sim, r.item.0, r.condition.unwrap_or(1.0));
+    }
+    i
+}
+
+fn info_of_builtin(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimState, forms: Option<&mut super::stats::read::Forms>, mut script: Option<&mut crate::script::ScriptState>) -> Info {
     use fnv_sim::forms::ItemKind;
     let tweaks = script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.tweaks.clone()).unwrap_or_default();
     // The player's tweaks: one item's figures, and none for quest items and keys [design: docs/design/tweaks.md].
@@ -1461,6 +1500,7 @@ mod tests {
             badge: None,
             skill_req: None,
             mod_hint: false,
+            extra_tiles: Vec::new(),
         };
         let t = info_tiles(&weapon);
         let titles: Vec<&str> = t.iter().map(|t| t.title.as_str()).collect();
@@ -1470,6 +1510,20 @@ mod tests {
         assert_eq!(t[3].rect.min, Vec2::new(2.0 * (w + 10.0), -h));
         assert_eq!(t[5].meter, Some(0.8));
         assert!((t[6].rect.width() - (2.0 * w + 10.0)).abs() < 1e-4);
+        // Code Mod extra tiles land between condition/ammo and EFFECTS.
+        let mut with_extra = weapon.clone();
+        with_extra.effects = Some("HP +5".into());
+        with_extra.extra_tiles = vec![
+            ExtraTile { title: "CRIT %".into(), value: "15%".into(), span: 1 },
+            ExtraTile { title: "CRIT DMG".into(), value: "+18".into(), span: 2 },
+        ];
+        let te = info_tiles(&with_extra);
+        assert_eq!(te[7].title, "CRIT %");
+        assert_eq!(te[7].rect.min.y, 2.0 * h);
+        assert_eq!(te[8].title, "CRIT DMG");
+        assert_eq!(te[8].rect.min.y, 2.0 * h);
+        assert_eq!(te[9].title, "EFFECTS");
+        assert_eq!(te[9].rect.min.y, 3.0 * h);
         // An aid item: WG and VAL, effects on the second row.
         let aid = Info { value: Some("675".into()), effects: Some("HP +40".into()), ..Info::default() };
         let t = info_tiles(&aid);
