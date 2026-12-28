@@ -877,7 +877,7 @@ getcalculatedweapondegradation	nvse_jippp	review	Computes per-shot wear from the
 getcalculatedweapondps	nvse_gaps	implemented	Calculates weapon DPS using skill, condition, attached mods, attack rate and critical damage.
 getcallingscript	script	implemented	Returns the form of the script that called the running user-defined function, or 0 outside such a call (dialogue/stage results and top level).
 getcamerafov	nvse_small	review	Returns fov_set, else ini_fov, else settings_fov, else INI key or default 75/55. Defaults and SetCameraFOV round-trip are observed/tested, but live SetNumericINISetting FOV update remains [hypothesis].
-getcameramovement	nvse_unlisted2	stub	Writes zero deltas. No moving camera sample is used.
+getcameramovement	nvse_unlisted2	review	Returns 0 and writes the last frame's look-input Z and X deltas from Senses::camera_movement (fed by player.rs::tell_look_turn, excluding script SetAngle turns). Rest 0.0/0.0 is observed in w6d4_14_get_camera_movement_outvars; moving-camera radians and sign convention remain [hypothesis].
 getcamerashotflags	nvse_jg5	implemented	Returns CAMS flags from session copy or record, tested with setter roundtrip
 getcamerashotimagespacemodifier	nvse_jg5	implemented	Returns MNAM modifier from session copy or record, none clears, tested
 getcamerashotpath	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
@@ -3582,7 +3582,7 @@ unloaduicomponent	ui_functions	implemented	Removes the named UI component from t
 unlockrecipemenuquantity	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 unsetav	nvse_jg6	implemented	Restores the base actor value recorded before the first SetAV on that value. Modifiers and damage stay, and nothing happens without a prior SetAV.
 unwatchtilevalue	nvse_itr1	implemented	Removes a tile watch by id and reports whether one was removed, after which the tick no longer fires change events for that trait.
-update3d	nvse_amata	stub	Returns 0 without rebuilding the reference or clearing held NIF changes. Update3DAlt has a separate handler.
+update3d	nvse_amata	partial	Queues a live 3D model refresh via g.vheyes.rebuild for present non-player references (consumed by script_draw.rs::collect_refreshes and residents.rs, tested in both) and returns 0. Skips PlayerREF and does not enable AlternateUpdate3D; Update3DAlt has a separate handler.
 update3dalt	nvse_jg_nif	implemented	Returns 0 for flags 0 and 1 otherwise. Bits 1/2/4/8 queue an appearance redraw and 16/32/64 are left to per-frame engine updates.
 updatecheckercheckforupdates	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 updatecheckerreturnarray	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
