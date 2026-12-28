@@ -3358,6 +3358,14 @@ pub struct Game<'a> {
     /// Forms added to form lists at run time.
     pub form_lists: BTreeMap<FormId, Vec<FormId>>,
     pub loaded_cells: BTreeSet<FormId>,
+    /// References the engine draws as imposters (nvforever `imposters.rs`: listed by an
+    /// imposter region the camera stands in, drawn at any distance). Their per-frame blocks
+    /// run as those of references in loaded cells do ([`Game::active_refs`]) [hypothesis:
+    /// the original runs an object script while its reference's 3D is loaded, and an
+    /// imposter's is; Lucky 38 Exterior Remastered swaps its day and night tower imposters
+    /// by their own GameMode blocks, and without them both stood at one spot and
+    /// z-fought]. Set by the engine whenever the drawn set changes; not saved.
+    pub imposter_refs: BTreeSet<FormId>,
     /// The cells left that stay in memory, and who had their OnLoad (`crate::kept_cells`).
     /// Not saved.
     pub(crate) kept: crate::kept_cells::KeptCells,
@@ -5191,6 +5199,7 @@ impl<'a> Game<'a> {
             coop_kills: crate::coop_kills::CoopKills::default(),
             form_lists: BTreeMap::new(),
             loaded_cells: BTreeSet::new(),
+            imposter_refs: BTreeSet::new(),
             kept: Default::default(),
             placed_effect_actors: None,
             moved: BTreeSet::new(),
@@ -10436,12 +10445,13 @@ impl<'a> Game<'a> {
     /// export: object scripts run even for disabled references; observed: capture job
     /// `od_09a_disabled_ref_script`, a disabled skull's timer kept falling]. OnLoad at a cell
     /// load runs for disabled references too (`Game::set_loaded`).
+    /// Imposters the engine draws ([`Game::imposter_refs`]) run theirs too.
     ///
-    /// The same list as `scripted_refs_in(&loaded_cells)`, in the same order. Only the
-    /// data's references placed in the loaded cells are kept between calls
-    /// ([`Game::placed_scripted`]), read again when the loaded cells or the data changed;
-    /// the moved references and every reference's cell and deleted flag are read on each
-    /// call, as `scripted_refs_in` reads them [design].
+    /// The same list as `scripted_refs_in(&loaded_cells)`, in the same order, plus drawn
+    /// imposters that have a script and are not deleted. Only the data's references placed
+    /// in the loaded cells are kept between calls ([`Game::placed_scripted`]), read again
+    /// when the loaded cells or the data changed; the moved references, drawn imposters,
+    /// and every reference's cell and deleted flag are read on each call [design].
     fn active_refs(&mut self) -> Vec<FormId> {
         let fresh = self.placed_scripted.data.is_some_and(|d| std::ptr::eq(d, self.data)) && self.placed_scripted.cells == self.loaded_cells;
         if !fresh {
@@ -10463,6 +10473,20 @@ impl<'a> Game<'a> {
         // them, and a reference in both is kept once.
         out.sort();
         out.dedup();
+        if self.imposter_refs.is_empty() {
+            return out;
+        }
+        let near = &out[..];
+        let mut extra: Vec<FormId> = self
+            .imposter_refs
+            .iter()
+            .copied()
+            .filter(|&r| near.binary_search(&r).is_err() && self.ref_script(r).is_some() && self.world.peek(r).is_none_or(|s| !s.deleted()))
+            .collect();
+        if !extra.is_empty() {
+            out.append(&mut extra);
+            out.sort();
+        }
         out
     }
 
