@@ -574,6 +574,10 @@ pub(crate) struct Coop {
     /// A guest's: references the host's scripts disabled (and have not enabled since)
     /// ([`place_like_host`]).
     host_disabled: HashSet<u32>,
+    /// A guest's: the host's NPCs whose hits on this player came since the last look, and
+    /// when each without a copy here was last asked for ([`find_unseen_strikers`]).
+    struck_by: HashSet<u32>,
+    unseen_told: HashMap<u32, f32>,
     /// A guest's: the host's world's presence as heard ([`follow_presence`]), and the
     /// enabled flags it changed in this world, as they were (put back on leaving).
     presence: HostPresence,
@@ -734,6 +738,8 @@ impl Coop {
             presence_made: None,
             doors_seen: HashMap::new(),
             doors_locked: Vec::new(),
+            struck_by: HashSet::new(),
+            unseen_told: HashMap::new(),
             door_used: HashMap::new(),
             doors_in: Vec::new(),
             doors_heard: HostPresence::default(),
@@ -3384,6 +3390,10 @@ fn take_events(
             Event::Hit { by, hit, .. } => {
                 let h = hit_on_me(by, &hit, coop.link.as_ref().and_then(|l| l.id()));
                 info!("co-op: {} hit this player for {:.1} in the host's world", if by == 0 { "something".to_string() } else { h.by.to_string() }, h.hit.dealt);
+                // One this game may have no copy of: looked for in `follow_npcs` (#10425).
+                if by != 0 && h.by != FormId::PLAYER_REF && !is_puppet(h.by.0) {
+                    coop.struck_by.insert(h.by.0);
+                }
                 remote_hits.write(h);
             }
             // A guest's revive of another guest, on the host: checked against the
@@ -4822,7 +4832,7 @@ fn follow_npcs(
     // 6 of 7 stayed standing): an NPC the host disabled is forgotten here, so the disable
     // below reaches it, and no older sample shows it again until the host enables it.
     for &(r, on) in &coop.presence.fresh {
-        if on {
+        if on || sim.as_deref().is_some_and(|s| !host_hides(&s.world, FormId(r), on, false)) {
             coop.host_disabled.remove(&r);
         } else {
             coop.host_disabled.insert(r);
@@ -4834,6 +4844,32 @@ fn follow_npcs(
     if let Some(sim) = sim.as_deref_mut() {
         let after = settled.map_or(f32::MIN, |since| since + HOST_SETTLE);
         let has_walker = |id| residents.as_deref().is_some_and(|res| res.walker_of(id).is_some());
+        // The host's NPCs that hit this player and have no copy here (#10425).
+        let struck = std::mem::take(&mut coop.struck_by);
+        coop.unseen_told.retain(|_, at| now - *at < UNSEEN_EVERY);
+        for r in struck {
+            if coop.unseen_told.contains_key(&r) || actors.iter().any(|(_, v, ..)| v.0 == r) {
+                continue;
+            }
+            coop.unseen_told.insert(r, now);
+            let id = FormId(r);
+            let why = unseen_why(&Unseen {
+                host_disabled: coop.host_disabled.contains(&r),
+                hidden: coop.hidden.contains(&id),
+                followed: coop.npcs.contains_key(&r),
+                placed: coop.repl.knows_place_of(r),
+                present: sim.world.present(id),
+            });
+            // It is alive over there: the word that it is disabled is out of date.
+            coop.host_disabled.remove(&r);
+            if coop.hidden.remove(&id) {
+                let _ = sim.world.set_enabled(id, true);
+                changed.write(nvf_play::RefChanged::new(r));
+            }
+            coop.unheard.remove(&r);
+            let asked = coop.link.as_ref().is_some_and(|l| coop.repl.ask_again(l, &sim.world, id));
+            warn!("co-op: {} hit this player and has no copy here: {why}{}", g.data.name(id), if asked { "; the host is asked for it again" } else { "" });
+        }
         for r in place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled, after, now, has_walker) {
             coop.hidden.remove(&r);
             coop.unheard.remove(&r.0);
@@ -5524,6 +5560,45 @@ fn share_doors(
             info!("co-op: this {} {} door {id:#010X}: everyone's does", if is_host { "host's world" } else { "player" }, if open { "opened" } else { "closed" });
             link.send_door(id, open);
         }
+    }
+}
+
+/// How often one NPC with no copy here is told of and asked for again (seconds) [design].
+const UNSEEN_EVERY: f32 = 5.0;
+
+/// Whether the host's word on the enabled flag of `r` says that it is out of the host's
+/// world. The flag sent is the reference's own: one with an enable parent is shown or
+/// hidden by its parent whatever its own flag says (`World::is_enabled`), and an actor
+/// placed "initially disabled" under a parent that is on is alive with its own flag off. A
+/// guest that took the flag for a disable dropped every place the host sent of it, so it
+/// was never drawn while its hits still landed (#10425).
+fn host_hides(world: &fnv_sim::World, r: FormId, enabled: bool, deleted: bool) -> bool {
+    deleted || (!enabled && (world.keeps_own_enable(r) || world.enable_parent(r).is_none()))
+}
+
+/// What this game knows of an NPC of the host's that hit its player and is not drawn here.
+struct Unseen {
+    /// The host's last word was that it is disabled or gone.
+    host_disabled: bool,
+    /// Hidden here as not in the host's world.
+    hidden: bool,
+    /// Places of it come from the host ([`NpcTrack`]).
+    followed: bool,
+    /// The host said which space it is in (without that its places are not used).
+    placed: bool,
+    /// In this game's world: enabled, by its own flag or its enable parent's.
+    present: bool,
+}
+
+/// Why it has no copy here, for the log (#10425).
+fn unseen_why(u: &Unseen) -> &'static str {
+    match u {
+        Unseen { host_disabled: true, .. } => "the host said that it is disabled",
+        Unseen { hidden: true, .. } => "it was hidden here as not in the host's world",
+        Unseen { placed: false, .. } => "the host never said which place it is in",
+        Unseen { followed: false, .. } => "the host sends no position of it",
+        Unseen { present: false, .. } => "it is disabled in this game (its own flag or its enable parent's)",
+        _ => "it is followed and enabled, but no body of it is drawn",
     }
 }
 
@@ -8646,6 +8721,41 @@ mod tests {
         assert_eq!(stand_in_presence(false, false, true, false), (false, false), "elsewhere: out of this world");
         assert_eq!(stand_in_presence(true, false, false, true), (false, false), "loading: out of the world at once");
         assert_eq!(stand_in_presence(true, false, true, true), (false, false), "down and loading: out of the world");
+    }
+
+    /// #10425: an actor placed disabled under an enable parent that is on is alive in the
+    /// host's world with its own flag off; only a deletion, or the flag of one without a
+    /// parent, takes it out.
+    #[test]
+    fn an_actor_shown_by_its_enable_parent_is_not_hidden_by_its_own_flag() {
+        const MARKER: u32 = 0x0010_4D00;
+        const GECKO: u32 = 0x0010_4D01;
+        const LONE: u32 = 0x0010_4D02;
+        let mut table = fnv_sim::RefTable::default();
+        for (id, disabled) in [(MARKER, false), (GECKO, true), (LONE, true)] {
+            let mut p = placed(id, disabled);
+            p.enable_parent = (id == GECKO).then_some(fnv_sim::refs::EnableParent { reference: FormId(MARKER), opposite: false, pop_in: false });
+            table.refs.insert(p.id, p);
+        }
+        let forms = fnv_sim::FormStore::default();
+        let mut world = fnv_sim::World::new(&forms, &table, Default::default());
+        assert!(!world.get(FormId(GECKO)).unwrap().enabled(), "its own flag is off");
+        assert!(world.is_enabled(FormId(GECKO)).unwrap(), "and its marker shows it");
+        assert!(!host_hides(&world, FormId(GECKO), false, false));
+        assert!(host_hides(&world, FormId(GECKO), false, true), "deleted");
+        assert!(host_hides(&world, FormId(LONE), false, false), "no parent: its own flag counts");
+        assert!(!host_hides(&world, FormId(LONE), true, false));
+    }
+
+    #[test]
+    fn an_unseen_striker_is_logged_with_what_keeps_it_away() {
+        let ok = || Unseen { host_disabled: false, hidden: false, followed: true, placed: true, present: true };
+        assert!(unseen_why(&Unseen { host_disabled: true, followed: false, ..ok() }).contains("disabled"));
+        assert!(unseen_why(&Unseen { hidden: true, present: false, ..ok() }).contains("hidden here"));
+        assert!(unseen_why(&Unseen { placed: false, followed: false, ..ok() }).contains("which place"));
+        assert!(unseen_why(&Unseen { followed: false, ..ok() }).contains("no position"));
+        assert!(unseen_why(&Unseen { present: false, ..ok() }).contains("in this game"));
+        assert!(unseen_why(&ok()).contains("no body"));
     }
 
     /// #10433: a door that came before its unlock is let through by it, for that guest and
