@@ -143,7 +143,8 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
     }
     let id = FormId(form_id);
     let base = sim.world.activation_base(sim.base_of(form_id)?)?;
-    let name = sim.name(base.id)?.to_string();
+    let renamed = sim.world.renamed(id).filter(|n| !n.trim().is_empty());
+    let name = renamed.map(str::to_string).or_else(|| sim.name(base.id).map(str::to_string))?;
     let state = sim.world.peek(id);
     let placed = sim.refs.get(id);
     // The drinking contest's prop (`fnv_game::drink_table`, an Extra co-op game): the bottle
@@ -184,7 +185,8 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
         // A door without a name, leading nowhere and given no Activation Prompt, is not
         // for the player (above): no prompt.
         BaseData::Door(_)
-            if base.name.as_deref().is_none_or(|n| n.trim().is_empty())
+            if renamed.is_none()
+                && base.name.as_deref().is_none_or(|n| n.trim().is_empty())
                 && placed.is_none_or(|p| p.teleport.is_none() && p.prompt.is_none())
                 && base.prompt.is_none() =>
         {
@@ -201,7 +203,7 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
         // player: offered by its prompt alone, no name line (#2160: Hoover Dam's control
         // panel, VHDMainControlPanel1REF, a talking activator with no FULL and the XATO
         // "Activate", where the override chip goes).
-        BaseData::Activator | BaseData::Furniture if base.name.is_none() => {
+        BaseData::Activator | BaseData::Furniture if renamed.is_none() && base.name.is_none() => {
             placed.and_then(|p| p.prompt.as_ref()).or(base.prompt.as_ref())?;
             return Some((String::new(), Action::Activate));
         }
@@ -2103,5 +2105,97 @@ mod guest_talk_tests {
         assert_eq!(terminal_action(Some(rt), &mut sim, auto_ref), Action::Access);
         assert_eq!(terminal_action(Some(rt), &mut sim, sibling_ref), Action::UsePassword);
         assert_eq!(terminal_action(Some(rt), &mut sim, refused_ref), Action::UsePassword);
+    }
+
+    #[test]
+    fn describe_prefers_per_reference_rename_and_preserves_nameless_door_rules() {
+        let hedr = [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x2000u32.to_le_bytes()].concat();
+        let cont_base = 0x190u32;
+        let door_base = 0x191u32;
+        let nameless_door_base = 0x192u32;
+        let cell_id = 0x220u32;
+        let cont_a = 0x330u32;
+        let cont_b = 0x331u32;
+        let door_a = 0x332u32;
+        let nameless_door_ref = 0x333u32;
+
+        let mut bytes = record(b"TES4", 0, 1, &[sub(b"HEDR", hedr)]);
+        bytes.extend(grup(
+            *b"CONT",
+            0,
+            &record(b"CONT", cont_base, 0, &[sub(b"EDID", *b"TestCrate\0"), sub(b"FULL", *b"Metal Box\0")]),
+        ));
+        bytes.extend(grup(
+            *b"DOOR",
+            0,
+            &[
+                record(b"DOOR", door_base, 0, &[sub(b"EDID", *b"TestWoodDoor\0"), sub(b"FULL", *b"Wooden Door\0")]),
+                record(b"DOOR", nameless_door_base, 0, &[sub(b"EDID", *b"TestNamelessDoor\0")]),
+            ]
+            .concat(),
+        ));
+        let cell_rec = record(b"CELL", cell_id, 0, &[sub(b"EDID", *b"RenameDescribeCell\0"), sub(b"DATA", [1u8])]);
+        let make_ref = |id: u32, edid: &[u8], base: u32| {
+            record(
+                b"REFR",
+                id,
+                0x0400,
+                &[sub(b"EDID", edid), sub(b"NAME", base.to_le_bytes()), sub(b"DATA", [0u8; 24])],
+            )
+        };
+        let cell_children = grup(
+            cell_id.to_le_bytes(),
+            6,
+            &grup(
+                cell_id.to_le_bytes(),
+                8,
+                &[
+                    make_ref(cont_a, b"CrateRefA\0", cont_base),
+                    make_ref(cont_b, b"CrateRefB\0", cont_base),
+                    make_ref(door_a, b"WoodDoorRefA\0", door_base),
+                    make_ref(nameless_door_ref, b"NamelessDoorRef\0", nameless_door_base),
+                ]
+                .concat(),
+            ),
+        );
+        bytes.extend(grup(*b"CELL", 0, &grup(0u32.to_le_bytes(), 2, &grup(0u32.to_le_bytes(), 3, &[cell_rec, cell_children].concat()))));
+
+        let mut script = ScriptState::over_plugins(&[fnv_esm::Plugin::parse(&bytes, "RenameDescribeTest.esm".into()).unwrap()]);
+        let rt = script.rt.as_mut().unwrap();
+        let mut sim = SimState {
+            forms: rt.game.world.forms,
+            refs: rt.game.world.placed,
+            world: World::new(rt.game.world.forms, rt.game.world.placed, SimConfig::default()),
+        };
+        let index = fnv_world::WorldIndex::default();
+
+        // Before SetRefName: base names appear and the nameless door stays hidden.
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, cont_b), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, door_a), Some(("Wooden Door".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, nameless_door_ref), None);
+
+        // SetRefName on one container and one door reaches describe() through World::renamed
+        // while leaving the sibling container and nameless door rules unchanged.
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game
+                .run_query(
+                    "Begin Function { }\nCrateRefA.SetRefName \"Locked Supply Crate\"\nWoodDoorRefA.SetRefName \"Back Exit\"\nEnd\n",
+                    Default::default(),
+                )
+                .unwrap();
+            rt.game.sync_world_names();
+        });
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Locked Supply Crate".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, cont_b), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, door_a), Some(("Back Exit".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, nameless_door_ref), None);
+
+        // Clearing SetRefName restores the base name in describe().
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game.run_query("Begin Function { }\nCrateRefA.SetRefName \"\"\nEnd\n", Default::default()).unwrap();
+            rt.game.sync_world_names();
+        });
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Metal Box".into(), Action::Open)));
     }
 }
