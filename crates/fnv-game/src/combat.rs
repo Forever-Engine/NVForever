@@ -435,6 +435,9 @@ impl Game<'_> {
         if let Some(l) = self.extra.get(&r).and_then(|e| e.level) {
             return l as f64;
         }
+        if let Some(stats) = self.duplicated_npc_stats(r) {
+            return stats.level;
+        }
         let Some((id, d)) = self.stats_source(r) else { return 1.0 };
         if self.acbs_flag(id, d, crate::actor_values::acbs::PC_LEVEL_MULT, |d| d.pc_level_mult) {
             // The fraction is cut off, then the calculated bounds apply [observed: capture
@@ -482,7 +485,8 @@ impl Game<'_> {
         }
         let autocalc = self.acbs_flag(id, d, acbs::AUTOCALC, |d| d.autocalc);
         // The ordinary base AV can include SetAV. Read the resolved Stats data instead.
-        let end = d.attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
+        let attributes = self.duplicated_npc_stats(r).map(|stats| stats.attributes).or(d.attributes);
+        let end = attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
         let by_level = if autocalc { (level - 1.0).max(0.0) * setting(self, "fAVDNPCHealthLevelMult", 5.0) } else { 0.0 };
         (d.base_health as f64 + (end - 1.0).max(0.0) * setting(self, "fAVDNPCHealthEnduranceMult", 5.0) + by_level).max(1.0)
     }

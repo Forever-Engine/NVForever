@@ -148,11 +148,11 @@ has 0, so nothing changes in vanilla.
 ## 7. Classes (CLAS) and SetClass admission
 
 Auto-calc NPCs (2,283 in the master) carry the attributes and skills the editor
-calculated in their own DNAM and ACBS. The wiki gives no formula ("The level and class of
+calculated in their own DATA and DNAM. The wiki gives no formula ("The level and class of
 the NPC is used to determine the final values" [documented: Stats Tab - NPC]), so the
 stored values stand. The class's services already serve Autocalc Service (vendor-services).
-The Guard flag has no documented effect besides the NVSE GetClassFlag. Tag skills,
-attributes and the Guard flag are not decoded.
+The Guard flag has no documented effect besides the NVSE GetClassFlag. The schema describes four CLAS DATA
+tag skills but no attribute weights. GameData uses the services field here.
 
 `actor.SetClass class` changes the actor's class; the page also requires recalculation
 for actors with Auto-calc stats [documented:
@@ -162,8 +162,30 @@ numeric policy can be implemented. `DuplicateNPCStats` likewise requires class, 
 and recalculated stats, with Auto-calc stats on the documentation's "target actor"
 [documented:
 [DuplicateNPCStats](https://geckwiki.com/index.php?title=DuplicateNPCStats), catalogue entry].
-It has no implementation; the target's identity and recalculation inputs need a probe.
-Copying a class alone would not satisfy that contract.
+
+[observed] 2026-12-27, Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN NVSE
+57.30, ten official base masters, `GSProspectorSaloonInterior`. Isolated staging
+copy, read-only script probes, no writes to the installation or Saves, no DLL,
+PDB or third-party source consulted. With Auto-calc stats (ACBS bit 4, 0x10)
+on, `rA1.DuplicateNPCStats Player` changed both placed DoctorBarrows siblings
+(base 000156F0) from class 00015679 to 00057E6A, Strength 4 to 5 and Medicine
+33 to 15. Setting Player Strength to 9 and Medicine to 77 first still gave 5
+and 15. Using Benny (000E2F82, level 1) gave both siblings class 00015673,
+Strength 4 to 5, Guns 14 to 31, Medicine 33 to 10 and Speech 16 to 12.
+Health rose from 65 to 75 with one more Endurance, while Benny had 35.
+With Auto-calc off (v4, DocMitchell base 00104C0C, flags 0), Player changed
+class 00015679 to 00057E6A while Strength stayed 4 and Medicine stayed 33.
+
+[design] Opcode 0x114F requires two NPC references and a resolved source CLAS.
+Share the effective class by receiver base. Only with Auto-calc enabled, snapshot
+the source level and use its resolved base DATA attributes and DNAM skills plus
+offsets as a proxy for editor calculation. Derive missing skills and player
+skills from base attributes without runtime overrides, tags or spent points.
+Keep receiver Health inputs except for the changed Endurance and level. Preserve
+per-reference overrides. Save these base changes in GameSnapshot alongside class.
+[hypothesis] Class-driven recalculation may differ from stored values for custom
+stats or a changed class. Higher-level scaling, level transfer with Auto-calc
+off and original .fos persistence of recalculated values remain unprobed.
 
 NVForever's existing SetClass policy is retained: the calling reference's base receives
 the class override, ahead of its Traits template; references sharing that base see the

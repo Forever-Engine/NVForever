@@ -944,6 +944,14 @@ impl FastTravel {
     }
 }
 
+/// Base values captured by DuplicateNPCStats before reference overrides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DuplicatedNpcStats {
+    pub level: f64,
+    pub attributes: [u8; 7],
+    pub skills: [f64; 14],
+}
+
 /// Run-time changes to base forms and cells (they apply to every reference of the form)
 /// [documented per function: catalogue summaries of SetEssential, SetActorFullName,
 /// SetQuestObject, SetCellOwnership, SetCellPublicFlag, SetItemValue, SetEnemy, SetAlly].
@@ -975,6 +983,9 @@ pub struct FormChanges {
     /// SetEssential on actor bases.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub essential: BTreeMap<FormId, bool>,
+    /// DuplicateNPCStats on Auto-calc NPC bases (actor-flags.md §7).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub duplicated_npc_stats: BTreeMap<FormId, DuplicatedNpcStats>,
     /// SetClass: actor base → its class in place of the record's (`Game::traits_class`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub classes: BTreeMap<FormId, FormId>,
@@ -14023,6 +14034,24 @@ impl Host for Exec<'_, '_> {
                 }
             }
             return Some(Ok(fnv_script::vm::XVal::Num(f64::from(u8::from(on_screen)))));
+        }
+        // The catalogue leaves DuplicateNPCStats unnumbered. The classic
+        // decoder maps 0x114F to this same name via command_opcodes.json.
+        if name == "duplicatenpcstats" {
+            use fnv_script::vm::XVal;
+            let source = match args {
+                [XVal::Ref(id)] => Some(*id),
+                [XVal::Num(n)] => Value::Num(*n).as_form(),
+                _ => return Some(Err("DuplicateNPCStats expects one actor reference".into())),
+            };
+            let receiver = match on {
+                Some(v) => v.as_form().map(FormId),
+                None => self.ctx.self_ref,
+            };
+            if let (Some(r), Some(id)) = (receiver, source) {
+                functions::actor::duplicate_npc_stats(self.game, r, FormId(id));
+            }
+            return Some(Ok(XVal::Num(0.0)));
         }
         if functions::player_source::handles(name) {
             let source_ctx = Ctx { unit: self.unit.shared_key().clone(), opcode: 0, on: None, self_ref: self.ctx.self_ref,

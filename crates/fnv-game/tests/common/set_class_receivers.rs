@@ -28,7 +28,7 @@ const TEMPLATE_REF: FormId = FormId(0x306);
 
 fn actor(sig: &[u8; 4], id: u32, name: &str, template: bool) -> Vec<u8> {
     // Existing record/schema contract: Autocalc Service; Traits inheritance for the
-    // template control. Auto-calc stats is deliberately off: recalculation is open.
+    // template control. The stats fixture overrides Auto-calc independently.
     let mut acbs = vec![0; 24];
     acbs[..4].copy_from_slice(&(1u32 << 23).to_le_bytes());
     acbs[22..24].copy_from_slice(&u16::from(template).to_le_bytes());
@@ -62,6 +62,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_patch(None)
+}
+
+fn fixture_with_patch(patch: Option<&[u8]>) -> Fixture {
     let npcs = [actor(b"NPC_", 7, "Player", false), actor(b"NPC_", NPC, "TestNpc", false), actor(b"NPC_", HIGH_NPC, "HighNpc", false), actor(b"NPC_", TEMPLATE_NPC, "TemplateNpc", true)].concat();
     let refs = [
         placed(b"ACHR", NPC_REF, "NpcRef", NPC),
@@ -83,7 +87,11 @@ fn fixture() -> Fixture {
         top(b"LVLC", &list(b"LVLC", CREATURE_LIST, "CreatureList", &[(1, CREATURE)])),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell))),
     ].concat();
-    let plugins = vec![Plugin::parse(&bytes, "ClassReceivers.esm".into()).unwrap()];
+    let mut plugins = vec![Plugin::parse(&bytes, "ClassReceivers.esm".into()).unwrap()];
+    if let Some(bytes) = patch {
+        plugins.push(Plugin::parse(&tes4(), "Spacer.esm".into()).unwrap());
+        plugins.push(Plugin::parse(bytes, "Stats.esp".into()).unwrap());
+    }
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
@@ -110,6 +118,100 @@ fn try_query(g: &mut Game, body: &str, self_ref: Option<FormId>) -> Result<XVal,
 
 fn query(g: &mut Game, body: &str, self_ref: Option<FormId>) -> XVal {
     try_query(g, body, self_ref).unwrap_or_else(|e| panic!("{body}: {e}"))
+}
+
+// Override the original NPCs and introduce a class at local index 1, loaded at 2.
+fn stats_fixture(auto: bool) -> Fixture {
+    let header = record(b"TES4", 0, 0, &[
+        sub(b"HEDR", [1.34f32.to_le_bytes(), 4u32.to_le_bytes(), 0x900u32.to_le_bytes()].concat()),
+        sub(b"MAST", z("ClassReceivers.esm")),
+        sub(b"DATA", vec![0; 8]),
+    ]);
+    let npc = |id, name: &str, class: u32, flags: u32, stat: u8, health: i32, level: u16| {
+        let mut acbs = vec![0; 24];
+        acbs[..4].copy_from_slice(&flags.to_le_bytes());
+        acbs[8..10].copy_from_slice(&level.to_le_bytes());
+        record(b"NPC_", 0, id, &[
+            sub(b"EDID", z(name)),
+            sub(b"ACBS", acbs),
+            sub(b"CNAM", class.to_le_bytes().to_vec()),
+            sub(b"DATA", [health.to_le_bytes().to_vec(), vec![stat; 7]].concat()),
+            sub(b"DNAM", [vec![stat * 4; 14], vec![1; 14]].concat()),
+        ])
+    };
+    let actors = [
+        npc(NPC, "TestNpc", CLASS_A, if auto { 16 } else { 0 }, 3, 40, 1),
+        npc(TEMPLATE_NPC, "Donor", 0x0100_0800, 0, 6, 90, 4),
+        npc(7, "Player", CLASS_B, 0, 5, 100, 1),
+    ].concat();
+    fixture_with_patch(Some(&[header, top(b"CLAS", &class(0x0100_0800, "NeueKlasse", 0)), top(b"NPC_", &actors)].concat()))
+}
+
+fn check_stats(g: &mut Game, actor: FormId, strength: f64, medicine: f64, level: f64) {
+    assert_eq!(query(g, "SetFunctionValue (GetAV Strength)", Some(actor)), XVal::Num(strength));
+    assert_eq!(query(g, "SetFunctionValue (GetAV Medicine)", Some(actor)), XVal::Num(medicine));
+    assert_eq!(query(g, "SetFunctionValue (GetLevel)", Some(actor)), XVal::Num(level));
+}
+
+#[test]
+fn duplicate_npc_stats_shares_base_values_and_preserves_receiver_health_input() {
+    use fnv_game::functions::console::{lookup_word, ConsoleCtx};
+
+    let f = stats_fixture(true);
+    assert_eq!(f.data.table.ext_name(0x114F), Some("DuplicateNPCStats"));
+    let mut g = game(&f, 1);
+    check_stats(&mut g, SIBLING_REF, 3.0, 13.0, 1.0);
+    query(&mut g, "TemplateRef.SetAV Strength 9\nTemplateRef.SetAV Medicine 77", None);
+    check_stats(&mut g, TEMPLATE_REF, 9.0, 77.0, 4.0);
+    let (_, command) = lookup_word(&f.data.table, "DuplicateNPCStats").unwrap();
+    for console in [false, true] {
+        if console {
+            query(&mut g, "NpcRef.SetClass ClassA", None);
+            assert_eq!(class_of(&mut g, "SiblingRef"), XVal::Ref(CLASS_A));
+            command(&mut g, &ConsoleCtx { on: Some(NPC_REF), active_quest: None }, &["TemplateRef".into()]).unwrap();
+        } else {
+            query(&mut g, "NpcRef.DuplicateNPCStats TemplateRef", None);
+        }
+        for name in ["NpcRef", "SiblingRef"] {
+            assert_eq!(class_of(&mut g, name), XVal::Ref(0x0200_0800));
+        }
+        for actor in [NPC_REF, SIBLING_REF] {
+            check_stats(&mut g, actor, 6.0, 25.0, 4.0);
+            assert_eq!(g.max_health(actor), 80.0); // 40 + (6 - 1) * 5 + (4 - 1) * 5
+        }
+    }
+    let snapshot: GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snapshot).unwrap();
+    check_stats(&mut restored, SIBLING_REF, 6.0, 25.0, 4.0);
+    assert_eq!(class_of(&mut restored, "SiblingRef"), XVal::Ref(0x0200_0800));
+}
+
+#[test]
+fn duplicate_npc_stats_requires_npcs_and_gates_stats_on_receiver() {
+    for auto in [false, true] {
+        let f = stats_fixture(auto);
+        let mut g = game(&f, 1);
+        for body in [
+            "NpcRef.DuplicateNPCStats CreatureRef",
+            "NpcRef.DuplicateNPCStats MiscRef",
+            "CreatureRef.DuplicateNPCStats TemplateRef",
+            "MiscRef.DuplicateNPCStats TemplateRef",
+            "let r := 3735928559.0\nNpcRef.DuplicateNPCStats r",
+        ] {
+            query(&mut g, body, None);
+            assert!(g.forms.classes.is_empty(), "{body}");
+            assert!(g.forms.duplicated_npc_stats.is_empty(), "{body}");
+            check_stats(&mut g, NPC_REF, 3.0, 13.0, 1.0);
+        }
+        query(&mut g, "PlayerRef.SetAV Strength 9\nPlayerRef.SetAV Medicine 77\nDuplicateNPCStats PlayerRef", Some(NPC_REF));
+        assert_eq!(class_of(&mut g, "SiblingRef"), XVal::Ref(CLASS_B));
+        if auto {
+            check_stats(&mut g, SIBLING_REF, 5.0, 15.0, 1.0);
+        } else {
+            check_stats(&mut g, SIBLING_REF, 3.0, 13.0, 1.0);
+        }
+    }
 }
 
 fn class_of(g: &mut Game, name: &str) -> XVal {

@@ -165,6 +165,7 @@ pub fn registry() -> &'static [(&'static str, ConsoleImpl)] {
         ("SetDefaultOpen", set_default_open),
         ("ModScale", mod_scale),
         ("SkipAnim", skip_anim),
+        ("DuplicateNPCStats", duplicate_npc_stats),
     ]
 }
 
@@ -1083,6 +1084,14 @@ pub fn mod_scale(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<Str
     Ok(vec![format!("ModScale >> {r} scale = {:.2}", super::objects::scale_of(g, r))])
 }
 
+fn duplicate_npc_stats(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
+    let receiver = ctx.on.ok_or("DuplicateNPCStats requires a calling reference")?;
+    let [word] = a else { return Err("DuplicateNPCStats expects one actor reference".into()) };
+    let source = form(g, word)?;
+    super::actor::duplicate_npc_stats(g, receiver, source);
+    Ok(Vec::new())
+}
+
 /// `ref.SkipAnim`: skip the calling reference's current animation
 /// [documented: GECK wiki https://geckwiki.com/index.php?title=SkipAnim].
 pub fn skip_anim(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
@@ -1188,10 +1197,11 @@ unhandled other vanilla functions: {other:?}");
             "SameFactionAsPC",
             "SameRace",
             "SameRaceAsPC",
+            "DuplicateNPCStats",
             "GetPCIsClass",
         ]
             .into_iter()
-            .filter(|name| super::super::lookup_name(name).is_some())
+            .filter(|name| super::super::lookup_name(name).is_some() || lookup(name).is_some())
             .count();
         assert_eq!((console.len(), other.len()), (33, 74 - implemented), "docs/design/console.md, What the console does not handle, sorts them");
         // `killall` reaches KillAllActors by its alias.

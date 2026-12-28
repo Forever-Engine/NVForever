@@ -1139,6 +1139,22 @@ pub fn get_pc_is_class(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, Stri
     yes(g.traits_class(FormId::PLAYER_REF) == Some(a.form(0)?))
 }
 
+/// Like SetClass, write the calling base, leaving its templates alone (§7).
+pub(crate) fn duplicate_npc_stats(g: &mut Game, receiver: FormId, source: FormId) {
+    let npc = |r| g.source_following(r, |_| false).is_some_and(|(_, d)| &d.sig == b"NPC_");
+    if !npc(receiver) || !npc(source) {
+        return;
+    }
+    let Some(base) = base_of(g, receiver) else { return };
+    let Some(class) = g.traits_class(source).filter(|&c| g.data.sig(c) == Some(*b"CLAS")) else { return };
+    let Some((id, def)) = g.stats_source(receiver) else { return };
+    if g.acbs_flag(id, def, crate::actor_values::acbs::AUTOCALC, |d| d.autocalc) {
+        let Some(stats) = g.npc_stats_for_duplication(source) else { return };
+        g.forms.duplicated_npc_stats.insert(base, stats);
+    }
+    g.forms.classes.insert(base, class);
+}
+
 macro_rules! flag {
     ($set:ident, $get:ident, $field:ident) => {
         pub fn $set(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
