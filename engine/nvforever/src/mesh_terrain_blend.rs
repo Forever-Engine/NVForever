@@ -558,6 +558,7 @@ impl SourceStamp {
         e.refract.hash(&mut h);
         e.decal.hash(&mut h);
         e.hard_edges.hash(&mut h);
+        e.clear_black.hash(&mut h);
         e.shade_light.hash(&mut h);
         e.depth_write.hash(&mut h);
         e.first_person.hash(&mut h);
@@ -2237,6 +2238,7 @@ mod tests {
             extension.refract => !e.refract,
             extension.decal => !e.decal,
             extension.hard_edges => !e.hard_edges,
+            extension.clear_black => !e.clear_black,
             extension.shade_light => !e.shade_light,
             extension.depth_write => !e.depth_write,
             extension.first_person => !e.first_person,

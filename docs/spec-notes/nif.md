@@ -365,7 +365,14 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   still tests at the cutoff, so every pixel it has written depth for is fully covered and
   nothing behind a shape is wrongly hidden; Bevy's own alpha-to-coverage mode was not
   used because it centres the edge on the cutoff and its depth prepass drops the alpha
-  test. A shape's outline grows by at most a pixel. Not softened: object LOD geometry,
+  test. A shape's outline grows by at most a pixel. A DXT1's clear texels are black
+  [documented: dds.md], so a filtered texel is the shape's colour times its alpha, and the
+  added pixel was mostly all black: a hard dark ring round every fleck of the worn line on
+  Camp McCarran's kerb, much thinner without multisampling; the original shows a faint edge
+  there at most [observed, #10198]. On such a texture the edge, on both sides of the cutoff,
+  takes the shape's own colour: the texel's divided by its alpha, with coarser mip levels
+  where it holds none of the shape (`NifSurface::clear_black`, `edge_own_colour`) [chosen];
+  not where the vertices' alpha cuts too. Not softened: object LOD geometry,
   whose atlases hold near-black colour where the alpha is 0 [observed], so a soft edge
   would outline every cut-out in black; and blended shapes, which have no edge to
   soften. Grass uses a wider rule of its own (grass.md §5). Without multisampling

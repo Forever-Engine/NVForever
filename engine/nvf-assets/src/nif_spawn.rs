@@ -1168,6 +1168,16 @@ fn is_body_skin_shape(props: &Props, diffuse: Option<&str>) -> bool {
 /// their mean alpha 21 / 35 / 58; the choice of the median is a hypothesis].
 pub const UNMASKED_SPECULAR: f32 = 35.0 / 255.0;
 
+/// Whether a shape is alpha-tested on a texture that is black wherever it is clear, so its
+/// soft edge must not take the texture's colour past the cutoff (`NifSurface::clear_black`,
+/// #10198). `no_channel`: its texture has no alpha channel ([`lacks_alpha`]); of such formats
+/// only a DXT1 has clear texels, and those are black [documented: Microsoft Direct3D 9,
+/// "Opaque and 1-Bit Alpha Textures", docs/spec-notes/dds.md]. Not a shape whose alpha is
+/// also its vertices': where they do the cutting, the texture's colour is not black.
+fn clear_texels_black(props: &Props, alpha_mode: AlphaMode, no_channel: bool) -> bool {
+    no_channel && !props.vertex_alpha && matches!(alpha_mode, AlphaMode::Mask(_))
+}
+
 /// Whether an unexpanded loaded format has no alpha channel to hold a specular mask.
 pub fn lacks_alpha(image: &Image) -> bool {
     format_lacks_alpha(image.texture_descriptor.format)
@@ -2010,6 +2020,7 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     // Object LOD atlases hold near-black colour where their alpha is 0 (see
     // `shape_alpha_mode`); a soft edge would draw a little of it around every cut-out.
     material.extension.hard_edges = props.lod_building;
+    material.extension.clear_black = clear_texels_black(props, alpha_mode, material.base.base_color_texture.as_ref().is_some_and(|h| textures.lacks_alpha(h)));
     // The game's own height map, before the legacy look is taken (it is part of the game's
     // material, so a set taken off later puts it back) and before any set (a set's `_p`
     // replaces it: `crate::authored::apply_height`).
@@ -2782,6 +2793,18 @@ mod tests {
         fn authored_on(&self) -> bool {
             false
         }
+    }
+
+    /// #10198: the worn line on McCarran's kerb (NiAlphaProperty 4844, threshold 120, on a DXT1).
+    #[test]
+    fn only_a_dxt1_cut_out_has_black_clear_texels() {
+        let line = Props { alpha: Some((4844, 120)), ..Default::default() };
+        let mode = shape_alpha_mode(&line);
+        assert!(clear_texels_black(&line, mode, true));
+        assert!(!clear_texels_black(&line, mode, false), "a texture with an alpha channel (the caution stripes' DXT5) keeps its own colour");
+        assert!(!clear_texels_black(&line, AlphaMode::Blend, true));
+        assert!(!clear_texels_black(&line, AlphaMode::Opaque, true));
+        assert!(!clear_texels_black(&Props { vertex_alpha: true, ..line }, mode, true), "cut by its vertices");
     }
 
     #[test]
