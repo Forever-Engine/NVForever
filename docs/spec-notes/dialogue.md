@@ -1337,6 +1337,14 @@ a five-line exchange at Nellis. 1,065 have Link From blank, so can start one
   Failed searches keep the usual retry delay but never set the package aside:
   the greeter is near enough to greet once the line clears. Clear sight or a new
   wait after the player leaves ends that attempt.
+  **A blocked view of a moment is no wall (#10491).** The line is measured four times a
+  second, so after a wait the last measurement is from before it. Malcolm Holmes, at his
+  talking distance after an hour's wait, set off on one such measurement and talked from
+  39 units instead of 103 [observed: NVForever, smoke `wait-greeter-stops-short`, builds
+  v0.10.2 and 6c56938c51]. [design] The greeter first stands for 1 s with its view blocked
+  (`UNSEEN_STAND`), each update counted as at most 0.25 s, so slow frames do not use it up;
+  time that passes in a wait, or a gap of more than 0.5 s, starts the count again. Closing
+  in, it stops where the line clears, before its next step, and talks from there.
 
 - **A hello to the player** (`Game::say_hello`): the actor's HELLO line for the player as
   the conditions' target, Link From blank, said in the world (`LineKind::Hello`): no
