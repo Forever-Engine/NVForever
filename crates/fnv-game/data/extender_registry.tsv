@@ -1472,10 +1472,10 @@ getocsettings	nvse_small	partial	Session map only. No Overcharge settings are lo
 getocweaponconfig	nvse_small	stub	Returns 0. Overcharge configuration files are never read.
 getocweaponstate	nvse_small	partial	Reads or writes per-actor session data. No Overcharge simulation updates it.
 getoncontactwatch	nvse_itr1	implemented	Returns 1 while a contact watch is set on the calling reference. The engine collects physics contacts for watched references and fires the contact events.
-getondamagecalcadditionalnumb	nvse_one111	partial	Reads additional[0-5] in-event (INT_MIN unset hypothesis), 0 outside observed. Engine never begins events, in play always 0
-getondamagecalcflag	nvse_one111	partial	Returns HitData flags in-event, -1 outside observed. Engine never begins events/dispatches One:On, in play always -1
-getondamagecalcnumb	nvse_one111	partial	Returns numbers[0-9] in-event, INT_MIN unset/outside. Engine never begins events, in play always INT_MIN
-getondamagecalcref	nvse_one111	partial	Returns refs[source,target,weapon,projectile] in-event, none outside. Engine never begins events, in play always none
+getondamagecalcadditionalnumb	nvse_one111	partial	Reads additional numbers 0-5 in the One:On damage events combat raises; INT_MIN when not known yet (hypothesis), 0 outside (observed). 4, the after-armour multiplier, always reads 1.
+getondamagecalcflag	nvse_one111	partial	HitData flags in the One:On damage events combat raises, -1 outside (observed). Bits 11, 12 and 30 are never set.
+getondamagecalcnumb	nvse_one111	partial	Numbers 0-9 in the One:On damage events combat raises, INT_MIN when not set and outside. 8 (shots in a VATS burst) is not filled.
+getondamagecalcref	nvse_one111	partial	Source, target, weapon and projectile in the One:On damage events combat raises, none outside.
 getopenkey	nvse_other	implemented	Returns the calling lockable reference's key (partner door's lock when it has none), or 0 (tested).
 getoptionalpatch	nvse_gaps	stub	Treats every patch as unknown. Returns 0 without reading or changing patch state.
 getoutgoingweather	nvse_small	review	Returns previous displayed weather (null before any change), retained after the fade settles. The settled original return is still open (observer check 5483)
@@ -3093,7 +3093,7 @@ setoncrippledlimbeventhandler	script	implemented	Registers (or removes with 0) a
 setoncriticalhiteventhandler	script	implemented	Registers or removes a handler called with (source, weapon) on the struck actor when it takes a critical hit, with source and weapon filters (XMarker is a wildcard here).
 setoncrosshaireventhandler	script	implemented	Registers or removes a handler called with the reference when the crosshair comes onto it in activation reach, with optional form and form-type filters. Returns 0.
 setondamagecalcflag	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-setondamagecalcnumb	nvse_one111	partial	Writes numbers[id], 1 in-event hypothesis, 0 outside. Engine never begins events/dispatches One:On, in play no-op
+setondamagecalcnumb	nvse_one111	partial	In a One:On damage event changes the health, base, fatigue, limb or armour damage or the event's own value (0, 1, 3, 4, 6, 9); setting 2, 5, 7 or 8 has no effect. Returns 1 in an event (hypothesis), 0 outside.
 setondialogtopiceventhandler	script	implemented	Registers or removes a handler called with this set to the speaker when a dialogue line is spoken. An INFO-filtered handler receives the info form, and a topic-filtered, wildcard or unfiltered handler receives the topic form.
 setondyingeventhandler	script	implemented	Registers or removes a handler called with the dying actor when it dies, with an optional exact-reference or base-form filter (XMarker means any. A form list does not match). Returns 0.
 setonfailquesteventhandler	nvse_jg8	implemented	Alias of SetJohnnyOnFailQuestEventHandler: same shared registration, firing and tested quest filters. XMarker and 0 wildcard parity unverified [hypothesis].
