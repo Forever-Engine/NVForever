@@ -6155,6 +6155,7 @@ dependencies = [
  "libc",
  "libloading",
  "mimalloc",
+ "nonmax",
  "nvf-assets",
  "nvf-build",
  "nvf-cli",
