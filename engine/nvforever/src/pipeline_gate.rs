@@ -178,7 +178,7 @@ fn pause_sample(gate: Res<PipelineGate>, mut resume: ResMut<nvf_play::graphics_r
 }
 
 /// A pipeline the screen waits for: compiling, or to be tried again.
-fn waited_for(state: &CachedPipelineState) -> bool {
+pub(crate) fn waited_for(state: &CachedPipelineState) -> bool {
     match state {
         CachedPipelineState::Queued | CachedPipelineState::Creating(_) => true,
         CachedPipelineState::Ok(_) => false,
@@ -216,7 +216,7 @@ fn sun_shadow(d: &PipelineDescriptor) -> bool {
         && d.vertex.shader_defs.iter().any(|v| matches!(v, ShaderDefVal::Bool(name, true) if name == "VIEW_PROJECTION_ORTHOGRAPHIC"))
 }
 
-fn label(d: &PipelineDescriptor) -> &str {
+pub(crate) fn label(d: &PipelineDescriptor) -> &str {
     match d {
         PipelineDescriptor::RenderPipelineDescriptor(d) => d.label.as_deref(),
         PipelineDescriptor::ComputePipelineDescriptor(d) => d.label.as_deref(),

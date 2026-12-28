@@ -161,6 +161,20 @@ impl Plugin for PipBoyArmPlugin {
 /// [design: this file] A render-frame floor covers extraction and the second skin variant.
 const WARM_FRAMES: u32 = 4;
 const START_WARM_CAP_SECS: f64 = 0.25;
+
+/// Whether the start's hidden draw is given up: over its cap, and nothing else holds the
+/// loading screen. While something does, it goes on beside it at no cost to the start: given up
+/// at the cap on a slow start (its meshes not uploaded yet, long frames), its pipelines were
+/// asked for by the first raise instead, which waited for them in play [hypothesis for the
+/// player logs of #10436].
+fn start_warm_over(elapsed: f64, screen_waits: bool) -> bool {
+    elapsed >= START_WARM_CAP_SECS && !screen_waits
+}
+
+/// Whether the start's screen still waits for something but the Pip-Boy.
+fn screen_waits(loading: &nvf_play::loading::Loading) -> bool {
+    loading.starting() && !loading.settling() && (loading.render_busy || loading.actors_busy || loading.pipelines_busy || loading.textures_busy)
+}
 /// [design: this file] Allow cold preparation, but bound a failed shader/upload or lost rig.
 const FIRST_RAISE_CAP_SECS: f64 = 3.0;
 
@@ -255,7 +269,7 @@ fn warm_up(params: WarmUp) {
         let ready = submitted && posed && gate.frames().wrapping_sub(w.frames) >= WARM_FRAMES;
         // [design: this file] Closing a held raise cancels without playing the lowering clip.
         let cancelled = !w.covered && pip.phase != Phase::Raising;
-        let capped = elapsed >= if w.covered { START_WARM_CAP_SECS } else { FIRST_RAISE_CAP_SECS };
+        let capped = if w.covered { start_warm_over(elapsed, screen_waits(&loading)) } else { elapsed >= FIRST_RAISE_CAP_SECS };
         if ready || capped || cancelled {
             let w = pip.warming.take().expect("warming");
             let asked = gate.asked().saturating_sub(w.asked_at);
@@ -265,7 +279,8 @@ fn warm_up(params: WarmUp) {
             if !w.covered {
                 state.raise_released = !cancelled;
                 if capped && !ready && !cancelled {
-                    warn!("pipboy: first raise cap reached after {ms:.0} ms; raising with incomplete readiness");
+                    let missing = if own.missing.is_empty() { "none".to_string() } else { own.missing.join(", ") };
+                    warn!("pipboy: first raise cap reached after {ms:.0} ms; raising with incomplete readiness (posed={posed}, shapes={}, ready={}; pipelines still compiling: {missing})", own.shapes, own.ready);
                 }
                 info!("pipboy: first raise held {ms:.0} ms for {asked} pipelines");
             }
@@ -288,7 +303,10 @@ fn warm_up(params: WarmUp) {
                 state.teardown_frames = 0;
             }
         }
-        loading.pipboy_warming = pip.warming.is_some() || state.teardown;
+        // Past its cap the draw goes on without holding the screen, or the screen's own caps
+        // (`nvf_play::loading` `cap_pipelines`) would not start.
+        let holds = pip.warming.as_ref().is_some_and(|w| w.since.elapsed().as_secs_f64() < START_WARM_CAP_SECS);
+        loading.pipboy_warming = holds || state.teardown;
         return;
     }
     let world_drained = streamer.as_deref().is_none_or(|s| s.settled)
@@ -1462,6 +1480,18 @@ pub(crate) mod tests {
         assert_eq!((pip.phase, pip.clip_time), (Phase::Raising, 0.0));
         app.update();
         assert!(app.world().resource::<PipBoy>().warming.is_none());
+    }
+
+    #[test]
+    fn the_starts_hidden_draw_goes_on_while_the_screen_waits_for_something_else() {
+        assert!(!start_warm_over(0.1, false) && !start_warm_over(0.1, true));
+        assert!(start_warm_over(START_WARM_CAP_SECS, false));
+        assert!(!start_warm_over(20.0, true));
+        use nvf_play::loading::Loading;
+        assert!(screen_waits(&Loading { pipelines_busy: true, ..Loading::starting_for_test(false) }));
+        assert!(!screen_waits(&Loading::starting_for_test(false)), "nothing else to wait for");
+        assert!(!screen_waits(&Loading { pipelines_busy: true, ..Loading::starting_for_test(true) }), "about to come down without them");
+        assert!(!screen_waits(&Loading { pipelines_busy: true, ..default() }), "no start's screen");
     }
 
     /// #10435: 32 of the warnings in the 0.10.2 logs came with the Pip-Boy going down.
