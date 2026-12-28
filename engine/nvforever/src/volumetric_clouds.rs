@@ -2228,7 +2228,7 @@ struct Follow {
 
 /// The weather's flat layers while the main volume draws. The scope and extra cameras see them
 /// (#3032 decision 9), as does the water camera while its own reflected volume is warming.
-pub const FLAT_CLOUD_LAYER: usize = 20;
+pub use nvf_codemod_host::seams::FLAT_CLOUD_LAYER;
 
 /// Whether the flat cloud layers are on [`FLAT_CLOUD_LAYER`] ([`hide_flat_layers`] puts them
 /// back on the world's layer when the volume goes).

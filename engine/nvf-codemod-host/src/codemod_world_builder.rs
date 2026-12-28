@@ -1,4 +1,4 @@
-//! Code Mods 0.3 Pillar 2 (`world-builder` / `world.build`) engine adapter (`engine/nvforever`).
+//! Code Mods 0.3 Pillar 2 (`world-builder` / `world.build`) engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Connects `nvf_play::codemod_p3b::Phase3bBridge` to:
 //! - `NavState::graph_mut()` for runtime local navmesh region baking & clean removal
@@ -30,8 +30,7 @@ use crate::codemod_gltf::{
     load_and_spawn_gltf, load_mod_gltf, spawn_cached_gltf_pbr, spawn_parsed_gltf_named_pbr,
     ParsedGltfAsset, ParsedGltfNode,
 };
-use crate::nav::NavState;
-use crate::world::WorldData;
+use crate::seams::LocalNavGraph;
 
 /// System set grouping `WorldBuilderPlugin` systems so `CodemodAssetPrepPlugin` runs strictly before them.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -72,7 +71,7 @@ struct WorldBuilderVisuals {
 /// - `EnvironmentKind::Exterior` / `EnvironmentKind::ShelteredExterior`: returns `None`
 ///   so NVForever's exterior sky dome, sun disc, volumetric clouds, directional sun, and
 ///   cascading shadows illuminate the custom worldspace while `streamer.interior` stays set.
-pub(crate) fn zero_esp_cell_lighting(p3b: &Phase3bBridge, cell_id: u32) -> Option<CellLighting> {
+pub fn zero_esp_cell_lighting(p3b: &Phase3bBridge, cell_id: u32) -> Option<CellLighting> {
     let rec = p3b.interior_cell_by_form(cell_id)?;
     if rec.env.kind != EnvironmentKind::Interior {
         return None;
@@ -123,7 +122,7 @@ impl Plugin for WorldBuilderPlugin {
                     drive_world_builder_travels_and_events,
                     sync_world_builder_visuals,
                     sync_terrain_sculpt_patches,
-                    sync_world_v04_streaming_and_lighting,
+                    sync_world_v04_streaming,
                 )
                     .chain()
                     .in_set(WorldBuilderSystems)
@@ -325,34 +324,24 @@ pub(crate) fn extract_collision_trimesh_from_asset(
     (verts, indices)
 }
 
-/// Apply queued runtime navmesh region upserts/removals to `NavState::graph_mut()`.
+/// Apply queued runtime navmesh region upserts/removals directly into a mutable `NavGraph`.
 ///
-/// Must run strictly after `nav::clear_phase2b_nav_graph` (when `Phase2bNavSlot` has
-/// dropped its transient `Arc<NavGraph>`). Never drains queued ops unless `graph_mut()`
-/// succeeds, so ops are retained and retried automatically if ever busy.
-pub(crate) fn sync_runtime_navmesh_regions(
-    budget: Option<Res<crate::codemod_gltf::budget::AssetBudget>>,
-    p3b: Option<Res<Phase3bBridge>>,
-    p2a: Option<Res<Phase2aBridge>>,
-    nav: Option<ResMut<NavState>>,
-    world: Option<Res<WorldData>>,
-    location: Option<Res<Location>>,
-    mut destruct_assets: Option<ResMut<crate::codemod_destruct::CodemodDestructAssets>>,
+/// Called by `nvforever::codemod_bridge` (from `NavState::graph_mut()`) and by
+/// [`sync_runtime_navmesh_regions`] in standalone headless tests.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_runtime_navmesh_regions(
+    graph: &mut fnv_nav::NavGraph,
+    budget: Option<&crate::codemod_gltf::budget::AssetBudget>,
+    p3b: &Phase3bBridge,
+    p2a: Option<&Phase2aBridge>,
+    world: Option<u32>,
+    location: Option<&Location>,
+    mut destruct_assets: Option<&mut crate::codemod_destruct::CodemodDestructAssets>,
 ) {
-    let (Some(p3b), Some(mut nav)) = (p3b, nav) else {
-        return;
-    };
-    if !p3b.has_pending_navmesh_ops() {
-        return;
-    }
-    let Some(graph) = nav.graph_mut() else {
-        return;
-    };
     let ops = p3b.drain_navmesh_ops();
     let default_world = location
-        .as_deref()
         .map(|l| l.world)
-        .or_else(|| world.as_deref().map(|w| w.world))
+        .or(world)
         .unwrap_or(0x000D_A726);
 
     for op in ops {
@@ -376,10 +365,10 @@ pub(crate) fn sync_runtime_navmesh_regions(
                     triangles.push([q.p0, q.p2, q.p3]);
                 }
                 // Also extract upward-facing walkable triangles from the interior's `.glb` shell.
-                if let (Some(cid), Some(p2a)) = (cell_form_id, p2a.as_deref()) {
+                if let (Some(cid), Some(p2a)) = (cell_form_id, p2a) {
                     if let Some(cell) = p3b.interior_cell_by_form(cid) {
                         if let Some(ref shell) = cell.spec.shell_asset {
-                            if let Ok(asset) = load_mod_gltf(budget.as_deref().map(|s| s.effective()).unwrap_or_default(), p2a, &owner_mod, shell, None) {
+                            if let Ok(asset) = load_mod_gltf(budget.map(|s| s.effective()).unwrap_or_default(), p2a, &owner_mod, shell, None) {
                                 extract_walkable_tris_from_asset(
                                     &asset,
                                     spec.bounds_min,
@@ -420,6 +409,39 @@ pub(crate) fn sync_runtime_navmesh_regions(
             }
         }
     }
+}
+
+/// Apply queued runtime navmesh region upserts/removals to [`LocalNavGraph`].
+///
+/// Must run strictly after `nav::clear_phase2b_nav_graph` (when `Phase2bNavSlot` has
+/// dropped its transient `Arc<NavGraph>`). Never drains queued ops unless `graph_mut()`
+/// succeeds, so ops are retained and retried automatically if ever busy.
+pub fn sync_runtime_navmesh_regions(
+    budget: Option<Res<crate::codemod_gltf::budget::AssetBudget>>,
+    p3b: Option<Res<Phase3bBridge>>,
+    p2a: Option<Res<Phase2aBridge>>,
+    nav: Option<ResMut<LocalNavGraph>>,
+    location: Option<Res<Location>>,
+    mut destruct_assets: Option<ResMut<crate::codemod_destruct::CodemodDestructAssets>>,
+) {
+    let (Some(p3b), Some(mut nav)) = (p3b, nav) else {
+        return;
+    };
+    if !p3b.has_pending_navmesh_ops() {
+        return;
+    }
+    let Some(graph) = nav.graph_mut() else {
+        return;
+    };
+    apply_runtime_navmesh_regions(
+        graph,
+        budget.as_deref(),
+        &p3b,
+        p2a.as_deref(),
+        None,
+        location.as_deref(),
+        destruct_assets.as_deref_mut(),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -631,7 +653,7 @@ fn sync_world_builder_visuals(
                     .spawn((
                         Transform::IDENTITY,
                         Visibility::Visible,
-                        crate::place_layers::InCurrentPlace,
+                        crate::seams::InCurrentPlace,
                     ))
                     .id()
             };
@@ -906,7 +928,7 @@ fn sync_terrain_sculpt_patches(
                 MeshMaterial3d(mat),
                 Transform::IDENTITY,
                 Visibility::Visible,
-                crate::place_layers::InCurrentPlace,
+                crate::seams::InCurrentPlace,
             ))
             .id();
         state.spawned_sculpt_roots.push(entity);
@@ -958,7 +980,6 @@ struct WorldV04Runtime {
     >,
     next_chunk_collider: u32,
     next_hf_collider: u32,
-    saved_base_interior_lighting: Option<Option<CellLighting>>,
     last_engine_location: Option<(u32, Option<u32>)>,
 }
 
@@ -1034,7 +1055,7 @@ fn build_heightfield_mesh_and_tris(
     (mesh, phys_verts, phys_tris)
 }
 
-pub(crate) fn blend_lighting_override_into_cell(
+pub fn blend_lighting_override_into_cell(
     base: CellLighting,
     ov: nvf_play::codemod_p4c_world::BlendedLightingOverride,
 ) -> CellLighting {
@@ -1156,7 +1177,7 @@ fn extract_all_collision_tris(
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn sync_world_v04_streaming_and_lighting(
+fn sync_world_v04_streaming(
     mut commands: Commands,
     (p4c, p3b, p2a): (
         Option<Res<nvf_play::codemod_p4c_world::Phase4cWorldBridge>>,
@@ -1165,7 +1186,6 @@ fn sync_world_v04_streaming_and_lighting(
     ),
     mut phys: Option<ResMut<PhysState>>,
     (player, location): (Option<Res<Player>>, Option<Res<Location>>),
-    mut sky: Option<ResMut<crate::sky::SkyState>>,
     (compressed_support, budget): (
         Option<Res<bevy::image::CompressedImageFormatSupport>>,
         Option<Res<crate::codemod_gltf::CodeModAssetBudget>>,
@@ -1261,7 +1281,7 @@ fn sync_world_v04_streaming_and_lighting(
                         Mesh3d(mesh_h),
                         MeshMaterial3d(mat_h),
                         Transform::IDENTITY,
-                        crate::place_layers::InCurrentPlace,
+                        crate::seams::InCurrentPlace,
                     ))
                     .id();
                 let collider_id = if spec.register_collision {
@@ -1311,7 +1331,7 @@ fn sync_world_v04_streaming_and_lighting(
                         Name::new(format!("codemod_v04_static_batch:{}", spec.key)),
                         Transform::IDENTITY,
                         Visibility::Visible,
-                        crate::place_layers::InCurrentPlace,
+                        crate::seams::InCurrentPlace,
                     ))
                     .id();
                 let mut sum = [0.0f32; 3];
@@ -1539,35 +1559,6 @@ fn sync_world_v04_streaming_and_lighting(
     if let Some((_, chunk_k)) = nearest_chunk {
         p4c.update_place_chunk_key(Some(chunk_k));
     }
-
-    // 5. Blend active `LightingVolumeSpec`s into `SkyState::interior` with clean restore.
-    if let Some(sky_mut) = sky.as_deref_mut() {
-        if let Some(ov) = p4c.sample_lighting_override(player_feet) {
-            let base = *runtime
-                .saved_base_interior_lighting
-                .get_or_insert(sky_mut.interior);
-            let seed = base.unwrap_or(CellLighting {
-                ambient: [90, 90, 90],
-                directional: [120, 120, 120],
-                fog_color: [60, 60, 60],
-                fog_near: 512.0,
-                fog_far: 8192.0,
-                directional_rotation_xy: 35,
-                directional_rotation_z: 65,
-                directional_fade: 1.0,
-                fog_clip_dist: 8192.0,
-                fog_power: 1.0,
-            });
-            let blended = blend_lighting_override_into_cell(seed, ov);
-            if sky_mut.interior != Some(blended) {
-                sky_mut.set_interior(Some(blended));
-            }
-        } else if let Some(saved) = runtime.saved_base_interior_lighting.take() {
-            if sky_mut.interior != saved {
-                sky_mut.set_interior(saved);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1665,41 +1656,6 @@ mod tests {
         assert!(zero_esp_cell_lighting(&bridge, id_int).is_some());
         assert!(zero_esp_cell_lighting(&bridge, id_ext).is_none());
         assert!(zero_esp_cell_lighting(&bridge, id_shelt).is_none());
-
-        // `sky::indoors()` uses `sky.interior` for Zero-ESP cells while keeping vanilla interior cells true.
-        let mut s_ext = crate::world::Streamer {
-            radius: 0,
-            loaded: default(),
-            fades: default(),
-            fade_secs: 0.0,
-            settled: true,
-            arrival: None,
-            per_frame: 1,
-            spawning: default(),
-            dying: default(),
-            ahead: default(),
-            hide: default(),
-            interior: Some(id_ext),
-            light_scale: 1.0,
-            managed: default(),
-            manage_actors: false,
-            stats: default(),
-            buffer: default(),
-            centre: None,
-            waiting: default(),
-            model_overrides: default(),
-            travels: 0,
-            coop_areas: default(),
-        };
-        let sky_out = crate::sky::SkyState::default();
-        assert!(!crate::sky::indoors(Some(&s_ext), Some(&sky_out)));
-
-        let mut sky_in = crate::sky::SkyState::default();
-        sky_in.interior = zero_esp_cell_lighting(&bridge, id_int);
-        assert!(crate::sky::indoors(Some(&s_ext), Some(&sky_in)));
-
-        s_ext.interior = Some(0x0000_1234);
-        assert!(crate::sky::indoors(Some(&s_ext), Some(&sky_out)));
     }
 
     #[test]
@@ -1940,7 +1896,7 @@ mod tests {
             world: 0x000D_A726,
             interior: None,
         });
-        app.add_systems(Update, sync_world_v04_streaming_and_lighting);
+        app.add_systems(Update, sync_world_v04_streaming);
 
         app.update();
         {
@@ -2005,7 +1961,7 @@ mod tests {
             world: 0x000D_A726,
             interior: None,
         });
-        app.add_systems(Update, sync_world_v04_streaming_and_lighting);
+        app.add_systems(Update, sync_world_v04_streaming);
 
         for _ in 0..3 {
             app.update();
@@ -2192,7 +2148,7 @@ mod tests {
             world: 0x000D_A726,
             interior: None,
         });
-        app.add_systems(Update, sync_world_v04_streaming_and_lighting);
+        app.add_systems(Update, sync_world_v04_streaming);
 
         app.update();
         let active_a = p4c.current_place_snapshot();

@@ -6,7 +6,7 @@
 //!   [`BoneOverrideSystems::BeforeRecord`] (before [`BoneOverrideSystems::Record`]), so M4c
 //!   `visual-bones` layers right on top without breaking pose restoration.
 //! - Bone-attached props ([`CodemodAnimState::attach_prop_to_bone`] / [`CodemodAnimState::detach_prop`])
-//!   follow [`crate::anim_objects`] conventions, parenting spawned mesh roots to resolved live
+//!   follow `nvforever::anim_objects` conventions, parenting spawned mesh roots to resolved live
 //!   bone entities with automatic rebind on rig replacement and auto-despawn on detach or
 //!   owner retirement. A prop's mesh is the mod's own `assets/....nif`, read from the
 //!   mod's registered package root through [`Phase2aBridge::read_mod_asset`] (never from
@@ -16,9 +16,8 @@
 // Stage 1 engine subsystem: public API entry points are consumed by Stage 2 WIT bindings.
 #![allow(dead_code)]
 
-use crate::limbs::ActorRig;
-use crate::player_body::{PlayerBody, PlayerThirdLayer};
-use crate::sky::SkyState;
+use crate::seams::ActorRig;
+use crate::seams::{PlayerBodySnapshot as PlayerBody, PlayerThirdLayer};
 use bevy::prelude::*;
 use fnv_sim::FormId;
 use nvf_assets::actor::{ActorCtx, ActorParts, PreparedSkeleton, bind_clip};
@@ -26,7 +25,6 @@ use nvf_assets::anim_play::{BlendPlayer, BoundClip, Clip, ScriptLayer};
 use nvf_assets::bone_overrides::BoneOverrideSystems;
 use nvf_assets::model::{ModelCtx, PreparedModel};
 use nvf_play::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
-use nvf_play::codemod_p2b::{Phase2bEventQueue, Phase2bHook};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -678,12 +676,12 @@ fn sync_codemod_props(
                     let Some(handle) = world.get::<MeshMaterial3d<NifMaterial>>(e).map(|m| m.0.clone()) else {
                         continue;
                     };
-                    let copy = crate::player_body::arms_material(
+                    let copy = crate::seams::arms_material(
                         &mut world.resource_mut::<Assets<NifMaterial>>(), &handle,
                     );
                     world.entity_mut(e).insert((
                         MeshMaterial3d(copy),
-                        bevy::camera::visibility::RenderLayers::layer(crate::sky::ARMS_LAYER),
+                        bevy::camera::visibility::RenderLayers::layer(crate::seams::ARMS_LAYER),
                     ));
                 }
             });
@@ -772,31 +770,6 @@ fn spawn_prop(
 /// hour) for a deterministic `weather-tick`; a clock below 0 counts as 0 [design, #7924].
 pub fn weather_clock_quantum(game_hours: f64) -> u64 {
     (game_hours.max(0.0) * 60.0 + 1e-4).floor() as u64
-}
-
-/// Observe effective sky weather at quantized game-minute boundaries without editing `sky.rs`.
-pub fn observe_weather_tick(
-    sky: Option<Res<SkyState>>,
-    location: Option<Res<nvf_play::Location>>,
-    queue: Option<ResMut<Phase2bEventQueue>>,
-) {
-    let (Some(sky), Some(mut queue)) = (sky, queue) else {
-        return;
-    };
-    if !queue.wants(Phase2bHook::WeatherTick) {
-        return;
-    }
-    let worldspace = location.as_deref().map_or(0, |l| l.world);
-    let real_hour = sky.real_hour();
-    let quantum = weather_clock_quantum(sky.clock_hours());
-    queue.record_weather_quantum(
-        worldspace,
-        sky.weather.form_id,
-        sky.prev.as_ref().map(|w| w.form_id),
-        sky.fade,
-        real_hour,
-        quantum,
-    );
 }
 
 /// Maps `(OwnerScope, HandleToken)` from `Phase2bBridge` to `CodemodAnimState` handles.
@@ -953,10 +926,6 @@ impl Plugin for CodemodAnimPlugin {
                     .in_set(BoneOverrideSystems::BeforeRecord)
                     .run_if(resource_exists::<ActorParts>)
                     .run_if(resource_exists::<nvf_assets::GameData>),
-            )
-            .add_systems(
-                Update,
-                observe_weather_tick.after(crate::sky::update_sky),
             );
     }
 }

@@ -26,7 +26,7 @@ pub const TARGET_TIME_SCALE_LAYER: &str = "physics.time_scale";
 pub const TARGET_CAMERA_LAYER: &str = "camera.layer";
 
 // Bounds matching `crates/fnv-phys/src/movement_mod.rs`, `engine/nvf-play/src/codemod_p2b.rs`,
-// and `engine/nvforever/src/codemod_anim.rs`.
+// and `engine/nvf-codemod-host/src/codemod_anim.rs`.
 pub const MAX_CHAR_SPEED: f32 = 5000.0;
 pub const MIN_GRAVITY_SCALE: f32 = 0.0;
 pub const MAX_GRAVITY_SCALE: f32 = 5.0;

@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// One active `.glb`/`.gltf`/`procedural:*` model swap or runtime world object visual
-/// consumed by `engine/nvforever/src/codemod_content.rs`.
+/// consumed by `engine/nvf-codemod-host/src/codemod_content.rs`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelVisualEntry {
     pub mod_id: String,

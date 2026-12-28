@@ -1,4 +1,4 @@
-//! Code Mods API 0.4 — Cut 4B Pillar 4 (`procedural-gfx`) live Bevy consumer (`nvforever`).
+//! Code Mods API 0.4 — Cut 4B Pillar 4 (`procedural-gfx`) live Bevy consumer (`nvf-codemod-host`).
 //!
 //! Consumes `Phase4cProceduralBridge` commands to:
 //! - Create/update/free real `Assets<Image>` dynamic textures backed by RGBA8 pixel buffers
@@ -27,7 +27,7 @@ use crate::codemod_vfx::CodemodVfxState;
 
 #[derive(Component)]
 #[allow(dead_code)]
-#[require(crate::place_layers::InCurrentPlace)]
+#[require(crate::seams::InCurrentPlace)]
 pub struct CodemodProceduralMesh {
     pub owner_mod_id: String,
     pub owner_generation: u64,

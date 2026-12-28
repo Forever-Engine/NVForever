@@ -593,12 +593,7 @@ fn near_line(aabb: &bevy::camera::primitives::Aabb, at: &GlobalTransform, eye: V
 #[derive(Component)]
 pub(crate) struct PlayerThirdLayer;
 
-pub(crate) fn arms_material(materials: &mut Assets<NifMaterial>, m: &Handle<NifMaterial>) -> Handle<NifMaterial> {
-    let Some(mut copy) = materials.get(m).cloned() else { return m.clone() };
-    copy.extension.shade_light = true;
-    copy.extension.first_person = true;
-    materials.add(copy)
-}
+pub(crate) use nvf_codemod_host::seams::arms_material;
 
 fn transmitting_screen(part: Option<crate::pipboy_arm::PipBoyPart>, unbacked: bool) -> bool {
     unbacked && part == Some(crate::pipboy_arm::PipBoyPart::Screen)
@@ -3689,48 +3684,7 @@ fn ensure_body(
     }
 }
 
-/// The held weapon's nodes as bones of the rig's skeleton (#8910): the holder, unnamed,
-/// under the `Weapon` bone (it stands for the model's root, whose own transform is left
-/// out, #9461), then the model's nodes, parents first, named or not (an unnamed
-/// node keeps the chain whole but is not listed by name). Their entities and places are
-/// [`spawn_weapon_nodes`]'s; the named shapes the clips may move follow later.
-pub(crate) fn held_weapon_bones(weapon: Entity, holder: Entity, holder_place: Transform, nodes: &[nvf_assets::model::ModelNode], entities: &[Entity]) -> Vec<(Entity, LiveBone)> {
-    let depth = |mut i: usize| {
-        let mut d = 0;
-        // A parent index past the node list ends the walk (malformed model).
-        while let Some(p) = nodes.get(i).and_then(|n| n.parent).filter(|_| d <= nodes.len()) {
-            i = p;
-            d += 1;
-        }
-        d
-    };
-    let mut order: Vec<usize> = (0..nodes.len().min(entities.len())).collect();
-    order.sort_by_key(|&i| depth(i));
-    std::iter::once((weapon, LiveBone { name: None, entity: holder, parent: None, bind: holder_place }))
-        .chain(order.into_iter().map(|i| {
-            let n = &nodes[i];
-            let parent = n.parent.and_then(|p| entities.get(p).copied()).unwrap_or(holder);
-            (parent, LiveBone { name: n.name.clone(), entity: entities[i], parent: None, bind: Transform::from_matrix(Mat4::from(n.local)) })
-        }))
-        .collect()
-}
-
-/// Keep the authored transform tree under its weapon holder. The animator and
-/// the scene mirror use the same entities [design, #5524].
-pub(super) fn spawn_weapon_nodes(commands: &mut Commands, holder: Entity, nodes: &[nvf_assets::model::ModelNode]) -> Vec<Entity> {
-    let entities: Vec<_> = nodes.iter().map(|node| {
-        let transform = Transform::from_matrix(Mat4::from(node.local));
-        let mut entity = commands.spawn((transform, Visibility::Inherited));
-        if let Some(name) = &node.name {
-            entity.insert(Name::new(name.clone()));
-        }
-        entity.id()
-    }).collect();
-    for (node, &entity) in nodes.iter().zip(&entities) {
-        commands.entity(node.parent.map_or(holder, |parent| entities[parent])).add_child(entity);
-    }
-    entities
-}
+pub(crate) use nvf_codemod_host::seams::{held_weapon_bones, spawn_weapon_nodes};
 
 /// Summary line logged when a player weapon model is attached (#3282).
 fn weapon_model_summary(view: View, path: &str, nodes: usize, shapes: usize, named_parts: usize, muzzle_depth: Option<usize>) -> String {

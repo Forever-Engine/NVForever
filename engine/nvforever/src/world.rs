@@ -23,6 +23,7 @@ use nvf_play::pause::left_out_notice::{LeftOut, Why};
 use nvf_play::{RefVisual, RenderCell};
 use nvf_play::seamless::{PlaceSwap, StageEvent, StagedRender};
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
 use std::f32::consts::FRAC_PI_2;
 use std::path::{Path, PathBuf};
 
@@ -219,8 +220,7 @@ pub fn enabled(lo: &LoadOrder, schema: &EsmSchema, p: &Placement, depth: usize) 
 }
 
 /// Marks the root that maps game space (Z up) to Bevy space (Y up).
-#[derive(Component)]
-pub struct WorldRoot;
+pub use nvf_codemod_host::seams::WorldRoot;
 
 /// [design, #5771] The second world root, seamless doors': the staged place (the far side
 /// of the door near the player, drawn ahead) hangs under it as the current place hangs
@@ -475,14 +475,10 @@ pub struct StreamStats {
 }
 
 /// Game space → Bevy space.
-pub fn game_to_bevy() -> Transform {
-    Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-}
+pub use nvf_codemod_host::seams::game_to_bevy;
 
 /// Bevy-space position → game-space position.
-pub fn bevy_to_game(p: Vec3) -> Vec3 {
-    Vec3::new(p.x, -p.z, p.y)
-}
+pub use nvf_codemod_host::seams::bevy_to_game;
 
 /// `World`, with a parent above it (issue #1387). Bevy assigns the `GlobalTransform` of a root
 /// whose tree is dirty, which marks it changed even with the same value, and then has to

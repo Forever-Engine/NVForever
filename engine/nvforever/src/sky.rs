@@ -3421,7 +3421,7 @@ pub const SHADOW_LAYER: usize = 2;
 
 /// Render layer of the player's first-person arms and their weapon: seen by the cameras,
 /// and the sun does not cast from it (`player_body.rs`).
-pub const ARMS_LAYER: usize = 3;
+pub use nvf_codemod_host::seams::ARMS_LAYER;
 
 /// Render layer of what the cameras see of the player's third-person body and its weapon:
 /// the sun casts from it, the flashlight does not (`flashlight.rs`; owner 2026-10-22: the
@@ -4475,7 +4475,7 @@ pub fn sky_keys(input: nvf_play::pad::ActionButtons<KeyCode>, mut sky: ResMut<Sk
 }
 
 /// The camera's far plane outdoors (and indoors without a clip distance), game units.
-pub const OUTDOOR_FAR: f32 = 400_000.0;
+pub use nvf_codemod_host::seams::OUTDOOR_FAR;
 
 /// Indoors the camera sees no farther than the cell's Fog Clip Distance (CELL XCLL, or
 /// its lighting template's) [documented: GECK wiki SetClipDist, "overriding far clip
@@ -4985,9 +4985,7 @@ pub fn update_sky(
     }
 }
 
-pub fn initial_fog() -> DistanceFog {
-    DistanceFog { color: Color::WHITE, falloff: FogFalloff::Linear { start: 8_000.0, end: 20_000.0 }, ..default() }
-}
+pub use nvf_codemod_host::seams::initial_fog;
 
 /// Aim the sun light along `sun_dir` (towards the sun, Bevy axes) and set its strength
 /// from `full` (the light at full strength before the sun/moon share).

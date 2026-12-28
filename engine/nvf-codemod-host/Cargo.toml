@@ -1,0 +1,39 @@
+[package]
+name = "nvf-codemod-host"
+description = "NVForever: host-side Code Mods engine adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bevy.workspace = true
+bevy_egui.workspace = true
+nvf-assets.workspace = true
+nvf-play.workspace = true
+fnv-world.workspace = true
+fnv-dds.workspace = true
+fnv-install.workspace = true
+fnv-actor.workspace = true
+fnv-sim.workspace = true
+fnv-collide.workspace = true
+fnv-phys.workspace = true
+fnv-nav.workspace = true
+fnv-ai.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+
+[dev-dependencies]
+fnv-esm.workspace = true
+fnv-nif.workspace = true
+fnv-vfs.workspace = true
+nvf-play = { workspace = true, features = ["test-support", "report-test-support", "test-fixtures", "dev-aids"] }
+nvf-assets = { workspace = true, features = ["test-support"] }
+bevy_winit = { version = "=0.20.1", features = ["cursor-test-support"] }
+tempfile = "3"
+wat = "=1.263.0"
+
+[features]
+default = []
+dev-aids = ["nvf-play/dev-aids"]

@@ -30,15 +30,15 @@ use nvf_play::{
     DrawOnly, PlayerCamera, control::PlayerControl, phys::PhysState, script::ScriptState, space,
 };
 
-use crate::{limbs::ActorRig, player_body::PlayerBody, ragdoll::Corpse, sky::SkyState};
+use crate::seams::{ActorRig, IsCorpse as Corpse, PlayerBodySnapshot as PlayerBody};
 
 const PLAYER: u32 = FormId::PLAYER_REF.0;
 
 #[derive(Resource)]
-pub(crate) struct VisualRuntime {
+pub struct VisualRuntime {
     adapter: Adapter,
     order: HashMap<String, usize>,
-    budget: Duration,
+    pub budget: Duration,
     host: Option<Arc<Mutex<Host>>>,
 }
 
@@ -49,7 +49,7 @@ impl VisualRuntime {
     }
 }
 
-pub(crate) fn install(app: &mut App, launch: &mut nvf_play::codemods::Launch) {
+pub fn install(app: &mut App, launch: &mut nvf_play::codemods::Launch) {
     let Some((ordered_ids, budget)) = launch.visual_plan() else {
         return;
     };
@@ -94,15 +94,15 @@ fn install_systems(app: &mut App, runtime: VisualRuntime) {
         .add_systems(
             PostUpdate,
             prepare_frame
-                .after(crate::nif_mirror::MirrorSystems)
+                .after(crate::seams::HostSet::MirrorSystems)
                 .in_set(BoneOverrideSystems::BeforeRecord),
         )
         .add_systems(PostUpdate, visual_frame.in_set(BoneOverrideSystems::Visual));
 }
 
 #[derive(Resource, Default)]
-struct VisualActors {
-    by_ref: HashMap<u32, Entity>,
+pub struct VisualActors {
+    pub by_ref: HashMap<u32, Entity>,
     next: HashMap<u32, Entity>,
     camera: Option<Entity>,
 }
@@ -191,14 +191,14 @@ fn visual_frame(world: &mut World) {
 // local channels. Keep the unoverlaid globals for the previous frame so its
 // bounds never read the rendered cape or descendants moved through inheritance.
 #[derive(Resource, Default)]
-pub(crate) struct BaseGlobals {
+pub struct BaseGlobals {
     touched: EntityHashSet,
     prior: EntityHashMap<GlobalTransform>,
     pending: Vec<(Entity, GlobalTransform)>,
 }
 
 impl BaseGlobals {
-    pub(crate) fn get(&self, entity: Entity) -> Option<&GlobalTransform> {
+    pub fn get(&self, entity: Entity) -> Option<&GlobalTransform> {
         self.prior.get(&entity)
     }
 }
@@ -478,14 +478,14 @@ impl VisualBonesHost for Adapter {
 
 #[derive(Component)]
 #[component(on_add = add_model, on_remove = remove_model)]
-pub(crate) struct ModelExtras {
+pub struct ModelExtras {
     reference: u32,
     worn_form: Option<u32>,
     data: Arc<NifExtraData>,
 }
 
 impl ModelExtras {
-    pub(crate) fn placed(reference: u32, data: &Arc<NifExtraData>) -> Self {
+    pub fn placed(reference: u32, data: &Arc<NifExtraData>) -> Self {
         Self {
             reference,
             worn_form: None,
@@ -494,7 +494,7 @@ impl ModelExtras {
     }
 }
 
-pub(crate) fn worn_model_extras(
+pub fn worn_model_extras(
     commands: &mut Commands,
     actor: &SpawnedActor,
     reference: u32,
@@ -620,9 +620,8 @@ impl WorldQueryHost for Adapter {
     fn wind(&self) -> VisualVec3 {
         wit_vec(
             self.with_world(|world| {
-                let sky = world.get_resource::<SkyState>()?;
                 // The game's weather fade, as the weather snapshot (#5492).
-                let wind = crate::wind_dust::game_wind_velocity(sky)?;
+                let wind = (crate::seams::host()?.wind)(world)?;
                 Some(Vec3::new(wind.x, -wind.y, 0.0))
             })
             .unwrap_or_default(),

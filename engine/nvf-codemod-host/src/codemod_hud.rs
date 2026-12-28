@@ -1,4 +1,4 @@
-//! Code Mods 0.2 Phase 2B.1 `hud-overlay` (`ui.overlay`) engine adapter (`engine/nvforever`).
+//! Code Mods 0.2 Phase 2B.1 `hud-overlay` (`ui.overlay`) engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Renders a clean Bevy 2D UI overlay canvas in normalized `0.0..=1.0` screen
 //! coordinates (top-left `(0, 0)` -> bottom-right `(1, 1)`), respecting `HudView.shown`
@@ -487,7 +487,7 @@ fn spawn_radial_menu(
 /// `hud-overlay.world-to-screen` always sees an accurate, non-stale snapshot.
 pub fn publish_camera_projection(
     bridge: Option<Res<Phase2b1Bridge>>,
-    cam_q: Query<(&Camera, &GlobalTransform), crate::fly::WorldCamera>,
+    cam_q: Query<(&Camera, &GlobalTransform), crate::seams::WorldCamera>,
 ) {
     let Some(bridge) = bridge else {
         return;
@@ -1047,7 +1047,7 @@ mod tests {
         app.world_mut().spawn((
             Camera3d::default(),
             Camera::default(),
-            crate::fly::FlyCam {
+            crate::seams::FlyCam {
                 yaw: 0.0,
                 pitch: 0.0,
                 speed: 0.0,

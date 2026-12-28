@@ -1,4 +1,4 @@
-//! Code Mods 0.2 Phase 2B.1 `combat-pipeline.spawn-projectile` engine adapter (`engine/nvforever`).
+//! Code Mods 0.2 Phase 2B.1 `combat-pipeline.spawn-projectile` engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Spawns custom ballistic, arcing, bouncing, or homing projectiles using either
 //! vanilla `PROJ` forms or sandboxed package-local `.glb`/`.gltf`/`procedural:*`
@@ -145,7 +145,7 @@ fn proj_model(combat: Option<&Combat>, form: u32) -> Option<Option<String>> {
 
 /// A projectile root waiting for its `PROJ` model ([`attach_form_models`]).
 #[derive(Component, Debug)]
-pub(crate) struct PendingFormModel {
+pub struct PendingFormModel {
     form: u32,
     model: String,
     color: Rgba,
@@ -160,11 +160,11 @@ pub(crate) struct FormModelDrawn {
 }
 
 /// Draw the `PROJ` model under each projectile root that waits for one: in game space
-/// ([`crate::world::game_to_bevy`]), so the model's +y lies along the root's -Z, the
+/// ([`crate::seams::game_to_bevy`]), so the model's +y lies along the root's -Z, the
 /// flight ([`orient_bevy_along_game_vel`]), and its +z up, as `shot_fx` draws the
 /// game's projectiles [observed there: the models are built along +y]. A model that
 /// does not load gets the default orb instead.
-pub(crate) fn attach_form_models(
+pub fn attach_form_models(
     mut commands: Commands,
     pending: Query<(Entity, &PendingFormModel)>,
     mut models: ModelCtx,
@@ -175,7 +175,7 @@ pub(crate) fn attach_form_models(
         let path = fnv_actor::resolve::mesh_path(&p.model);
         match models.model(&path) {
             Some(pm) => {
-                crate::shot_fx::spawn_model(&mut commands, root, &pm, crate::world::game_to_bevy());
+                crate::seams::spawn_projectile_model(&mut commands, root, &pm, crate::seams::game_to_bevy());
                 commands.entity(root).insert(FormModelDrawn { form: p.form, path });
             }
             None => {
@@ -215,7 +215,7 @@ fn spawn_projectile_visual(
                 tf,
                 Visibility::Inherited,
                 PendingFormModel { form, model, color },
-                crate::place_layers::InCurrentPlace,
+                crate::seams::InCurrentPlace,
             ))
             .id(),
         (ProjectileVisual::Asset(asset), VisualSelection::Procedural | VisualSelection::Gltf) => {
@@ -232,7 +232,7 @@ fn spawn_projectile_visual(
                         MeshMaterial3d(mat),
                         tf,
                         Visibility::Inherited,
-                        crate::place_layers::InCurrentPlace,
+                        crate::seams::InCurrentPlace,
                     ))
                     .id()
             } else if let Some(p2a_bridge) = p2a.filter(|_| {
@@ -302,7 +302,7 @@ fn spawn_default_orb(
             MeshMaterial3d(mat),
             tf,
             Visibility::Inherited,
-            crate::place_layers::InCurrentPlace,
+            crate::seams::InCurrentPlace,
         ))
         .id()
 }
@@ -333,7 +333,7 @@ fn spawn_impact_flash(
             MeshMaterial3d(mat),
             Transform::from_translation(nvf_play::space::to_bevy(game_pos)),
             Visibility::Inherited,
-            crate::place_layers::InCurrentPlace,
+            crate::seams::InCurrentPlace,
         ))
         .id();
     state.flashes.push(ImpactFlash {

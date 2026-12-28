@@ -1,4 +1,4 @@
-//! Code Mods 0.3 Pillar 3 (`render-fx` / `render.shader`) engine adapter (`engine/nvforever`).
+//! Code Mods 0.3 Pillar 3 (`render-fx` / `render.shader`) engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Implements:
 //! 1. **Naga-validated sandboxed WGSL post-process shaders** executed in a real Bevy
@@ -16,7 +16,6 @@
 use bevy::asset::{AssetId, RenderAssetUsages};
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, ImageRenderTarget, RenderTarget};
-use bevy::core_pipeline::fullscreen_material::fullscreen_material_system;
 use bevy::core_pipeline::prepass::{DepthPrepass, ViewPrepassTextures};
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::core_pipeline::{Core3d, Core3dSystems, FullscreenShader};
@@ -53,10 +52,9 @@ use nvf_play::RefVisual;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::codemod_vfx::CodemodVfxState;
-use crate::fly::FlyCam;
-use crate::imagespace::ImageSpaceGrade;
-use crate::reflection::{ReflectionCamera, WATER_LAYER};
-use crate::volumetric_clouds::FLAT_CLOUD_LAYER;
+use crate::seams::FlyCam;
+use crate::seams::{ReflectionCamera, WATER_LAYER};
+use crate::seams::FLAT_CLOUD_LAYER;
 
 /// Uniform buffer size in bytes for `ModPostUniforms`:
 /// `time: f32` (4) + `dt: f32` (4) + `resolution: vec2<f32>` (8) + `params: array<vec4<f32>, 8>` (128) = 144.
@@ -202,7 +200,7 @@ fn prepare_codemod_post_pipelines(
     for (view, post, prepass) in &views {
         let format = view.target_format;
         let multisampled = prepass
-            .and_then(crate::ssao::depth_multisampled)
+            .and_then(depth_multisampled)
             .unwrap_or(false);
         for pass in post.passes.iter().take(MAX_GLOBAL_POST_SHADERS) {
             let shader = if multisampled {
@@ -251,10 +249,10 @@ fn build_mod_post_camera_bytes(
     has_depth: bool,
 ) -> [u8; MOD_POST_CAMERA_BYTES as usize] {
     let xf = extracted.world_from_view;
-    let fwd = crate::world::bevy_to_game(xf.forward().as_vec3()).normalize_or_zero();
-    let right = crate::world::bevy_to_game(xf.right().as_vec3()).normalize_or_zero();
-    let up = crate::world::bevy_to_game(xf.up().as_vec3()).normalize_or_zero();
-    let pos = crate::world::bevy_to_game(xf.translation());
+    let fwd = crate::seams::bevy_to_game(xf.forward().as_vec3()).normalize_or_zero();
+    let right = crate::seams::bevy_to_game(xf.right().as_vec3()).normalize_or_zero();
+    let up = crate::seams::bevy_to_game(xf.up().as_vec3()).normalize_or_zero();
+    let pos = crate::seams::bevy_to_game(xf.translation());
     let m = extracted.clip_from_view;
     let py = m.y_axis.y.abs();
     let px = m.x_axis.x.abs();
@@ -315,11 +313,11 @@ fn codemod_post_pass(
         return;
     }
     let format = extracted.target_format;
-    if !crate::ssao::format_matches(target, format) {
+    if target.main_texture_format() != format {
         return;
     }
     let (depth_view, multisampled, has_depth) = match prepass
-        .and_then(|p| p.depth_only_view().zip(crate::ssao::depth_multisampled(p)))
+        .and_then(|p| p.depth_only_view().zip(depth_multisampled(p)))
     {
         Some((view, msaa)) => (view, msaa, true),
         None => (&pipelines.fallback_depth_view, false, false),
@@ -468,7 +466,7 @@ pub struct CodemodRenderFxState {
 }
 
 impl CodemodRenderFxState {
-    pub(crate) fn pipboy_image(&self, bridge: &Phase3cBridge) -> Option<&Handle<Image>> {
+    pub fn pipboy_image(&self, bridge: &Phase3cBridge) -> Option<&Handle<Image>> {
         self.rtt_cameras.get(&bridge.pipboy_camera()?).map(|cam| &cam.image)
     }
 }
@@ -517,8 +515,8 @@ fn sync_scope_surface(
     state: Res<CodemodRenderFxState>,
     vfx: Option<Res<CodemodVfxState>>,
     scope: Option<Res<nvf_play::aim_zoom::Scope>>,
-    body: Option<Res<crate::player_body::PlayerBody>>,
-    mounts: Query<(Entity, &ChildOf, &crate::scope_lens::LensMount)>,
+    body: Option<Res<crate::seams::PlayerBodySnapshot>>,
+    mounts: Query<(Entity, &ChildOf, &crate::seams::ScopeLensMount)>,
     surfaces: Query<&MeshMaterial3d<NifMaterial>>,
     mut visibility: Query<&mut Visibility>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -568,7 +566,7 @@ fn sync_scope_surface(
         Mesh3d(meshes.add(Circle::new(radius))),
         MeshMaterial3d(material.0.clone()),
         ChildOf(mount),
-        RenderLayers::layer(crate::sky::ARMS_LAYER),
+        RenderLayers::layer(crate::seams::ARMS_LAYER),
         NotShadowCaster,
     )).id();
     *mounted = Some(MountedFeed {
@@ -586,11 +584,11 @@ fn world_rtt_camera(image: Handle<Image>, order: isize, fov: f32, aspect_ratio: 
         // The main pass grades the displayed texture, as for the native lens.
         bevy::core_pipeline::tonemapping::Tonemapping::Linear,
         DepthPrepass,
-        crate::place_layers::SlotAware,
+        crate::seams::SlotAware,
         Projection::Perspective(PerspectiveProjection {
-            fov, near: 5.0, far: crate::sky::OUTDOOR_FAR, aspect_ratio, ..default()
+            fov, near: 5.0, far: crate::seams::OUTDOOR_FAR, aspect_ratio, ..default()
         }),
-        crate::sky::initial_fog(),
+        crate::seams::initial_fog(),
         world_rtt_layers(),
         pose,
     )
@@ -633,7 +631,7 @@ fn warm_world_rtt(
         Mesh3d(meshes.add(Circle::new(0.01))),
         MeshMaterial3d(materials.add(viewmodel_display(image))),
         Transform::from_xyz(0.0, 0.0, 10.0),
-        RenderLayers::layer(crate::sky::ARMS_LAYER),
+        RenderLayers::layer(crate::seams::ARMS_LAYER),
         bevy::camera::visibility::NoFrustumCulling,
         NotShadowCaster,
         ChildOf(view),
@@ -642,7 +640,7 @@ fn warm_world_rtt(
 }
 
 fn world_rtt_layers() -> RenderLayers {
-    RenderLayers::from_layers(&[0, WATER_LAYER, crate::decals::DECAL_LAYER, FLAT_CLOUD_LAYER])
+    RenderLayers::from_layers(&[0, WATER_LAYER, crate::seams::DECAL_LAYER, FLAT_CLOUD_LAYER])
 }
 
 // Keep the world pipeline key aligned with the loaded scene. A different sample
@@ -875,7 +873,7 @@ fn apply_mesh_rtt(world: &mut World, entity: Entity, image: Handle<Image>, viewm
         let handle = world.resource_mut::<Assets<NifMaterial>>().add(viewmodel_display(image));
         world.entity_mut(entity).insert((
             MeshMaterial3d(handle),
-            RenderLayers::layer(crate::sky::ARMS_LAYER),
+            RenderLayers::layer(crate::seams::ARMS_LAYER),
             NotShadowCaster,
         ));
     } else {
@@ -900,8 +898,8 @@ fn restore_mesh_rtt(world: &mut World, entity: Entity) {
     if let Some((layers, no_shadow)) = orig.viewmodel {
         e.remove::<MeshMaterial3d<NifMaterial>>();
         // As its place's slot wants them now: a seamless door may have been crossed since.
-        let placed = e.get::<crate::place_layers::PlaceLayered>().copied();
-        if let Some(layers) = crate::place_layers::restored(placed.as_ref(), layers.as_ref()) {
+        let placed = e.get::<crate::seams::PlaceLayered>().copied();
+        if let Some(layers) = crate::seams::restored_place_layers(placed.as_ref(), layers.as_ref()) {
             e.insert(layers);
         } else {
             e.remove::<RenderLayers>();
@@ -1626,11 +1624,11 @@ fn sync_render_fx(
 // [design] Capture both transforms after the same propagation pass. The camera
 // looks down -Z, while a sight node uses the rig's +X forward, +Z up convention.
 fn game_pose(xf: &GlobalTransform, camera: bool) -> fnv_codemod::phase3c::NodePose {
-    let axis = |v| crate::world::bevy_to_game(xf.affine().transform_vector3(v)).normalize_or_zero();
+    let axis = |v| crate::seams::bevy_to_game(xf.affine().transform_vector3(v)).normalize_or_zero();
     let forward = axis(if camera { Vec3::NEG_Z } else { Vec3::X });
     let right = forward.cross(axis(if camera { Vec3::Y } else { Vec3::Z })).normalize_or_zero();
     fnv_codemod::phase3c::NodePose {
-        pos: crate::world::bevy_to_game(xf.translation()).to_array(),
+        pos: crate::seams::bevy_to_game(xf.translation()).to_array(),
         forward: forward.to_array(),
         right: right.to_array(),
         up: right.cross(forward).to_array(),
@@ -1642,10 +1640,10 @@ fn publish_player_view(
     bridge: Option<Res<Phase3cBridge>>,
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<nvf_play::PlayerCamera>>,
     nodes: Query<&GlobalTransform>,
-    lenses: Query<(&ChildOf, &GlobalTransform), With<crate::scope_lens::LensMount>>,
+    lenses: Query<(&ChildOf, &GlobalTransform), With<crate::seams::ScopeLensMount>>,
     target: Option<Res<nvf_play::activate::Target>>,
     player: Option<Res<nvf_play::player::Player>>,
-    body: Option<Res<crate::player_body::PlayerBody>>,
+    body: Option<Res<crate::seams::PlayerBodySnapshot>>,
     control: Option<Res<nvf_play::control::PlayerControl>>,
     free: Option<Res<nvf_play::free_cam::FreeCam>>,
     zoom: Option<Res<nvf_play::aim_zoom::AimZoom>>,
@@ -1704,24 +1702,6 @@ fn publish_player_view(
     bridge.publish_player_view(snapshot());
 }
 
-fn surface_weather(
-    bridge: Option<Res<Phase3cBridge>>,
-    sky: Option<Res<crate::sky::SkyState>>,
-    mut weather: ResMut<bevy::render::globals::SurfaceWeather>,
-) {
-    use fnv_codemod::phase2a::PrecipitationKind;
-    let wet = bridge.as_deref().filter(|_| sky.as_deref().is_none_or(|s| s.interior.is_none()))
-        .map_or(0.0, Phase3cBridge::global_wetness);
-    let rain = sky.as_deref().filter(|s| s.interior.is_none() && wet > 0.0).map_or(0.0, |s| {
-        match s.codemod_override.as_deref().and_then(|o| o.precipitation) {
-            Some(p) if p.kind == PrecipitationKind::Rain => p.density.clamp(0.0, 1.0),
-            Some(_) => 0.0,
-            None => f32::from(s.raining()),
-        }
-    });
-    weather.0 = (wet * 65535.0).round() as u32 | (((rain * 65535.0).round() as u32) << 16);
-}
-
 /// Bevy plugin wiring Code Mods 0.3 Pillar 3 (`render-fx`).
 pub struct CodemodRenderFxPlugin;
 
@@ -1731,8 +1711,6 @@ impl Plugin for CodemodRenderFxPlugin {
             .add_plugins(ExtractComponentPlugin::<CodemodPostShaders>::default())
             .init_resource::<bevy::render::globals::SurfaceWeather>()
             .init_resource::<bevy::render::globals::SurfaceField>()
-            .init_resource::<crate::surface_weather::WeatherField>()
-            .add_systems(PostUpdate, (surface_weather, crate::surface_weather::update).chain())
             .add_systems(PostUpdate, (
                 (warm_world_rtt, sync_render_fx),
                 (sync_world_rtt_views, sync_scope_surface),
@@ -1756,9 +1734,13 @@ impl Plugin for CodemodRenderFxPlugin {
                 codemod_post_pass
                     .in_set(Core3dSystems::PostProcess)
                     .after(tonemapping)
-                    .after(fullscreen_material_system::<ImageSpaceGrade>),
+                    .after(crate::seams::RenderHostSet::ImageSpacePostProcess),
             );
     }
+}
+
+fn depth_multisampled(prepass: &ViewPrepassTextures) -> Option<bool> {
+    prepass.depth.as_ref().map(|d| d.texture.texture.sample_count() > 1)
 }
 
 #[cfg(test)]
@@ -1774,9 +1756,9 @@ mod tests {
         };
         let main = app.world_mut().spawn((
             FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 },
-            projection(5.0, crate::sky::OUTDOOR_FAR, 1.0, 1.6),
+            projection(5.0, crate::seams::OUTDOOR_FAR, 1.0, 1.6),
             Msaa::Sample4,
-            crate::sky::initial_fog(),
+            crate::seams::initial_fog(),
         )).id();
         let pose = Transform::from_xyz(17.0, 3.0, -4.0);
         let rtt = app.world_mut().spawn((
@@ -1786,14 +1768,14 @@ mod tests {
         app.update();
         let view = app.world().entity(rtt);
         let Projection::Perspective(p) = view.get::<Projection>().unwrap() else { panic!("perspective") };
-        assert_eq!((p.near, p.far), (5.0, crate::sky::OUTDOOR_FAR));
+        assert_eq!((p.near, p.far), (5.0, crate::seams::OUTDOOR_FAR));
         assert_eq!((p.fov, p.aspect_ratio), (0.3, 1.2));
         assert_eq!(view.get::<Transform>(), Some(&pose));
         assert_eq!(view.get::<Msaa>(), Some(&Msaa::Sample4));
-        assert!(view.contains::<DepthPrepass>() && view.contains::<crate::place_layers::SlotAware>());
+        assert!(view.contains::<DepthPrepass>() && view.contains::<crate::seams::SlotAware>());
         let layers = world_rtt_layers();
-        assert!(layers.intersects(&RenderLayers::layer(crate::decals::DECAL_LAYER)));
-        assert!(!layers.intersects(&RenderLayers::layer(crate::sky::ARMS_LAYER)));
+        assert!(layers.intersects(&RenderLayers::layer(crate::seams::DECAL_LAYER)));
+        assert!(!layers.intersects(&RenderLayers::layer(crate::seams::ARMS_LAYER)));
         app.world_mut().entity_mut(main).insert(Msaa::Off);
         app.update();
         assert_eq!(app.world().get::<Msaa>(rtt), Some(&Msaa::Off));
@@ -1827,7 +1809,7 @@ mod tests {
         assert!(world.get::<MeshMaterial3d<StandardMaterial>>(e).is_none());
         assert_eq!(
             world.get::<RenderLayers>(e),
-            Some(&RenderLayers::layer(crate::sky::ARMS_LAYER))
+            Some(&RenderLayers::layer(crate::seams::ARMS_LAYER))
         );
         assert!(world.get::<NotShadowCaster>(e).is_some());
         restore_mesh_rtt(&mut world, e);

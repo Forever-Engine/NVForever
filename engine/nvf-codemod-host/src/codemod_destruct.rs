@@ -1,4 +1,4 @@
-//! Code Mods API 0.4 — Cut 4A Visual/Physics Consumer (`nvforever`):
+//! Code Mods API 0.4 — Cut 4A Visual/Physics Consumer (`nvf-codemod-host`):
 //! Consumes `Phase4bBridge` debris spawns (backed by real Rapier dynamic rigid bodies in
 //! `PhysState`), `AnchoredDir`-confined glTF stage replacement meshes placed at the target's
 //! full live Bevy `Transform` (translation + rotation + scale) while hiding and restoring
@@ -17,7 +17,7 @@ use nvf_play::RefVisual;
 use std::collections::BTreeMap;
 
 #[derive(Component)]
-#[require(crate::place_layers::InCurrentPlace)]
+#[require(crate::seams::InCurrentPlace)]
 pub struct CodemodDebrisChunk {
     pub owner_mod_id: String,
     pub owner_generation: u64,
@@ -480,14 +480,17 @@ fn static_prop_box_trimesh(center: [f32; 3], half: [f32; 3]) -> (Vec<[f32; 3]>, 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_and_sync_destructibles(
+pub fn spawn_and_sync_destructibles(
     mut commands: Commands,
     bridge: Option<Res<Phase4bBridge>>,
     p2a: Option<Res<Phase2aBridge>>,
     (sim, location): (Option<Res<SimState>>, Option<Res<nvf_play::Location>>),
     vfx: Option<Res<crate::codemod_vfx::CodemodVfxState>>,
     mut phys: Option<ResMut<PhysState>>,
-    mut nav: Option<ResMut<crate::nav::NavState>>,
+    (mut local_nav, mut pending_nav): (
+        Option<ResMut<crate::seams::LocalNavGraph>>,
+        Option<ResMut<crate::seams::PendingNavRemovals>>,
+    ),
     mut state: ResMut<CodemodDestructAssets>,
     mut asset_cache: Option<ResMut<crate::codemod_gltf_pbr::CodemodAssetCache>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -607,7 +610,7 @@ fn spawn_and_sync_destructibles(
         if let Some(root) = spawned_root {
             // Drawn where the original is, which may be the place staged behind a door.
             if let Some(orig) = original {
-                commands.entity(root).insert(crate::place_layers::InPlaceOf::new(orig));
+                commands.entity(root).insert(crate::seams::InPlaceOf::new(orig));
             }
             commands.entity(root).insert(CodemodDestructReplacement {
                 owner_mod_id: swap.owner_mod_id,
@@ -647,12 +650,13 @@ fn spawn_and_sync_destructibles(
             &ref_visuals,
             &prop_visuals,
         );
-        if let (Some(region_id), Some(nav)) = (
-            state.resolve_nav_region_id_at(op.target, active_space, world_pos),
-            nav.as_deref_mut(),
-        ) {
-            if let Some(graph) = nav.graph_mut() {
+        if let Some(region_id) =
+            state.resolve_nav_region_id_at(op.target, active_space, world_pos)
+        {
+            if let Some(graph) = local_nav.as_deref_mut().and_then(|n| n.graph_mut()) {
                 graph.remove_runtime_region(region_id);
+            } else if let Some(pending) = pending_nav.as_deref_mut() {
+                pending.0.push(region_id);
             }
             state.unregister_runtime_nav_region_bounds(region_id);
         }
@@ -1005,7 +1009,7 @@ mod tests {
         app.insert_resource(p3b);
         app.insert_resource(p4b.clone());
         app.init_resource::<PhysState>();
-        app.insert_resource(crate::nav::NavState::from_graph(std::sync::Arc::new(
+        app.insert_resource(crate::seams::LocalNavGraph::from_graph(std::sync::Arc::new(
             NavGraph::default(),
         )));
         app.init_resource::<CodemodDestructAssets>();
@@ -1080,7 +1084,7 @@ mod tests {
         );
         let removed_again_nav = app
             .world_mut()
-            .resource_mut::<crate::nav::NavState>()
+            .resource_mut::<crate::seams::LocalNavGraph>()
             .graph_mut()
             .unwrap()
             .remove_runtime_region(region_id);

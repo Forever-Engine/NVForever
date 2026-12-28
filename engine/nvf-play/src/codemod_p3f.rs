@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Engine-side operation drained each frame by `engine/nvforever/src/codemod_ui_menus.rs`.
+/// Engine-side operation drained each frame by `engine/nvf-codemod-host/src/codemod_ui_menus.rs`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase3fEngineOp {
     CreatePanel {

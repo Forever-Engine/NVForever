@@ -36,7 +36,7 @@ impl Default for Limits {
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct AssetBudget {
+pub struct AssetBudget {
     legacy: bool,
     preset: usize,
     custom: Limits,
@@ -121,7 +121,7 @@ fn set_side(w: &mut World, s: &str) -> bool {
     true
 }
 
-pub(crate) fn register(app: &mut App) {
+pub fn register(app: &mut App) {
     app.init_resource::<AssetBudget>();
     const GROUP: &str = "Code Mods";
     add_setting(app, Setting {

@@ -56,7 +56,7 @@ fn draw(
     state: Res<CodemodDevToolsState>,
     bridge: Option<Res<Phase4aBridge>>,
     frame: Option<Res<MotionFrame>>,
-    camera: Query<(&Camera, &GlobalTransform), crate::fly::WorldCamera>,
+    camera: Query<(&Camera, &GlobalTransform), crate::seams::WorldCamera>,
     mut gizmos: Gizmos,
     mut labels: ResMut<ModLabels>,
     mut nodes: Query<(&mut Node, &mut Text, &mut TextColor, &mut Visibility)>,

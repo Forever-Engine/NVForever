@@ -29,8 +29,8 @@ use nvf_play::player::Player;
 use nvf_play::script::ScriptState;
 use nvf_play::DrawOnly;
 
-use crate::limbs::ActorRig;
-use crate::player_body::PlayerBody;
+use crate::seams::ActorRig;
+use crate::seams::PlayerBodySnapshot as PlayerBody;
 
 pub struct CodemodMotionPlugin;
 
@@ -44,7 +44,7 @@ impl Plugin for CodemodMotionPlugin {
             .add_systems(
                 PostUpdate,
                 track_claimed
-                    .after(crate::nif_mirror::MirrorSystems)
+                    .after(crate::seams::HostSet::MirrorSystems)
                     .in_set(BoneOverrideSystems::BeforeRecord),
             )
             .add_systems(
@@ -55,7 +55,7 @@ impl Plugin for CodemodMotionPlugin {
             .add_systems(
                 Update,
                 npc_combat_events
-                    .run_if(resource_exists::<bevy::ecs::message::Messages<crate::attack_anims::PlayAttack>>),
+                    .run_if(resource_exists::<bevy::ecs::message::Messages<crate::seams::PlayAttackEvent>>),
             )
             .add_systems(Update, npc_weapons)
             .add_systems(Update, lend_game_files);
@@ -71,11 +71,11 @@ impl Plugin for CodemodMotionPlugin {
 /// timing the reload by them holds it to the end (the owner's play of
 /// 2026-12-13: an NPC's revolver reload let go of the gun half way). A
 /// block's reactions are none.
-pub(crate) fn combat_event(
-    attack: &crate::attack_anims::PlayAttack,
-    times: Option<&crate::attack_anims::AttackTimes>,
+pub fn combat_event(
+    attack: &crate::seams::PlayAttackEvent,
+    times: Option<&crate::seams::ReloadTimings>,
 ) -> Option<AnimEvent> {
-    use crate::attack_anims::Move;
+    use crate::seams::AttackMove as Move;
     match attack.kind {
         Move::Attack if attack.melee => Some(AnimEvent::MeleeStart),
         Move::Attack => Some(AnimEvent::Fire),
@@ -93,9 +93,9 @@ pub(crate) fn combat_event(
 }
 
 /// The engine's NPC and creature attacks and reloads, for the motion tier.
-fn npc_combat_events(
-    mut attacks: MessageReader<crate::attack_anims::PlayAttack>,
-    times: Option<Res<crate::attack_anims::AttackTimes>>,
+pub fn npc_combat_events(
+    mut attacks: MessageReader<crate::seams::PlayAttackEvent>,
+    times: Option<Res<crate::seams::ReloadTimings>>,
     frame: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
 ) {
     let Some(mut frame) = frame else {
@@ -119,12 +119,10 @@ fn npc_combat_events(
 /// holds a claim; kept in step without reallocating the unchanged. Also each
 /// NPC's heading as its body is turned, the root yaw its frame is sent, and the
 /// NPCs busy with a special idle or on furniture, sent suspended.
-fn npc_weapons(
+pub fn npc_weapons(
     bridge: Option<Res<Phase4aBridge>>,
     frame: Option<ResMut<MotionFrame>>,
-    holds: Query<(&ActorRig, &crate::weapons::WeaponHold)>,
-    turned: Query<(&ActorRig, &Transform, Option<&crate::idles::ActorIdle>)>,
-    furniture: Option<Res<crate::furniture::Furnishings>>,
+    inputs: Option<Res<crate::seams::NpcMotionInputs>>,
 ) {
     let Some(mut frame) = frame else { return };
     if !bridge.is_some_and(|b| b.has_claims()) {
@@ -140,31 +138,29 @@ fn npc_weapons(
         frame.npc_busy.clear();
         return;
     }
-    // Each NPC's heading, as `nav.rs` turns its body (`tr_heading`), and those
-    // the engine animates itself for now: playing a special idle or on furniture.
     frame.npc_headings.clear();
     frame.npc_feet.clear();
     frame.npc_busy.clear();
-    for (rig, t, idle) in &turned {
-        frame.npc_headings.insert(rig.reference, crate::nav::tr_heading(t));
-        frame.npc_feet.insert(rig.reference, t.translation.to_array());
-        if idle.is_some_and(|i| i.0.cur.is_some()) {
-            frame.npc_busy.insert(rig.reference);
-        }
+    let Some(inputs) = inputs.as_deref().filter(|i| i.active) else {
+        frame.npc_weapons.clear();
+        return;
+    };
+    for &(id, heading) in &inputs.headings {
+        frame.npc_headings.insert(id, heading);
     }
-    if let Some(f) = furniture.as_deref() {
-        frame.npc_busy.extend(f.users_now());
+    for &(id, feet) in &inputs.feet {
+        frame.npc_feet.insert(id, feet);
     }
+    frame.npc_busy.extend(inputs.busy.iter().copied());
     let mut live = HashSet::new();
-    for (rig, hold) in &holds {
-        live.insert(rig.reference);
-        let prefix = hold.stance.prefix.as_str();
-        match frame.npc_weapons.get_mut(&rig.reference) {
-            Some((t, drawn)) if t == prefix => *drawn = hold.drawn,
+    for (id, prefix, is_drawn) in &inputs.weapons {
+        live.insert(*id);
+        match frame.npc_weapons.get_mut(id) {
+            Some((t, drawn)) if t == prefix => *drawn = *is_drawn,
             _ => {
                 frame
                     .npc_weapons
-                    .insert(rig.reference, (prefix.to_owned(), hold.drawn));
+                    .insert(*id, (prefix.clone(), *is_drawn));
             }
         }
     }
@@ -432,7 +428,7 @@ fn claim_covers(claim: &PoseClaimInfo, index: u32, name: &str) -> bool {
 /// own foot placement (foot_ik.rs) and head turning (head_look.rs) leave those
 /// bones to the mod, which places the feet and turns the head itself: the
 /// engine's work there would only be written over [design].
-pub(crate) fn mod_posed(bridge: Option<&Phase4aBridge>, name: &str) -> HashSet<u32> {
+pub fn mod_posed(bridge: Option<&Phase4aBridge>, name: &str) -> HashSet<u32> {
     bridge.map_or_else(HashSet::new, |b| {
         b.pose_claims()
             .iter()
@@ -695,20 +691,20 @@ mod tests {
 
     #[test]
     fn npc_attacks_and_reloads_become_motion_events() {
-        use crate::attack_anims::{AttackTimes, Move, PlayAttack};
+        use crate::seams::{AttackMove as Move, PlayAttackEvent as PlayAttack, ReloadTiming, ReloadTimings as AttackTimes};
         let gun = fnv_sim::FormId(0x1234);
-        let attack = |kind, melee| PlayAttack { actor: 7, weapon: Some(gun), melee, sights: false, kind, power: None, swing: None };
+        let attack = |kind, melee| PlayAttack { actor: 7, weapon: Some(gun), melee, kind };
         assert_eq!(combat_event(&attack(Move::Attack, false), None), Some(AnimEvent::Fire));
         assert_eq!(combat_event(&attack(Move::Attack, true), None), Some(AnimEvent::MeleeStart));
         assert_eq!(combat_event(&attack(Move::Reload, false), None), Some(AnimEvent::ReloadStart(0.0)), "no clip known");
         let mut times = AttackTimes::default();
-        let timing = fnv_combat::attack::ClipTiming { reload_len: Some(2.5), ..Default::default() };
+        let timing = ReloadTiming { reload_len: Some(2.5), ..Default::default() };
         times.reloads.insert(7, (gun, timing));
         assert_eq!(combat_event(&attack(Move::Reload, false), Some(&times)), Some(AnimEvent::ReloadStart(2.5)));
         let other = PlayAttack { weapon: Some(fnv_sim::FormId(0x99)), ..attack(Move::Reload, false) };
         assert_eq!(combat_event(&other, Some(&times)), Some(AnimEvent::ReloadStart(0.0)), "another weapon's clip");
         // Round by round (a revolver): the opening clip, then the reload clip each round.
-        let rounds = fnv_combat::attack::ClipTiming { reload_len: Some(1.76), reload_open_len: Some(1.07), ..Default::default() };
+        let rounds = ReloadTiming { reload_len: Some(1.76), reload_open_len: Some(1.07) };
         times.reloads.insert(7, (gun, rounds));
         assert_eq!(combat_event(&attack(Move::Reload, false), Some(&times)), Some(AnimEvent::ReloadStart(1.07)));
         assert_eq!(combat_event(&attack(Move::ReloadRound, false), Some(&times)), Some(AnimEvent::ReloadStart(1.76)));

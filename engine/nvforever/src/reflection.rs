@@ -87,7 +87,7 @@ pub(crate) use clouds::ReflectedClouds;
 
 /// Render layer of water surfaces: seen by the main camera, not by the reflection camera
 /// (which would otherwise sample the texture it renders into).
-pub const WATER_LAYER: usize = 1;
+pub use nvf_codemod_host::seams::WATER_LAYER;
 
 /// The reflection texture's size relative to the window.
 const SCALE: u32 = 2;
@@ -121,8 +121,7 @@ const READBACK_WAIT: f32 = 2.0;
 /// water surface itself is on [`WATER_LAYER`], which the camera does not draw.
 const CLIP_MARGIN: f32 = 1.0;
 
-#[derive(Component)]
-pub struct ReflectionCamera;
+pub use nvf_codemod_host::seams::ReflectionCamera;
 
 /// Whether a camera with these layers draws water: any place slot's water layer
 /// (place_layers.rs; the cameras that follow the player move between slots).

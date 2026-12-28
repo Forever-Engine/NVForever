@@ -13,9 +13,9 @@ use crate::codemod_gltf::{
     load_and_spawn_gltf_skinned, ParsedGltfAnimChannel, ParsedGltfAnimTrack,
     ParsedGltfAnimation, ParsedGltfInterpolation,
 };
-use crate::limbs::ActorRig;
-use crate::player_body::PlayerBody;
-use crate::ragdoll::Corpse;
+use crate::seams::ActorRig;
+use crate::seams::PlayerBodySnapshot as PlayerBody;
+use crate::seams::IsCorpse as Corpse;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use fnv_sim::FormId;
@@ -61,7 +61,7 @@ impl Plugin for CodemodAnimIkPlugin {
             .add_systems(
                 PostUpdate,
                 prepare_anim_ik_actors
-                    .after(crate::nif_mirror::MirrorSystems)
+                    .after(crate::seams::HostSet::MirrorSystems)
                     .in_set(BoneOverrideSystems::BeforeRecord),
             )
             .add_systems(
@@ -1549,7 +1549,7 @@ struct LiveRigProxy {
 }
 
 #[derive(Resource, Default)]
-struct AnimIkV04Runtime {
+pub struct AnimIkV04Runtime {
     locomotion: BTreeMap<HandleToken, RigNavLocomotion>,
     proxies: BTreeMap<HandleToken, LiveRigProxy>,
     next_proxy_collider: u32,
@@ -1598,17 +1598,17 @@ fn rig_proxy_collider_mesh(
 }
 
 fn plan_rig_waypoints(
-    nav: Option<&crate::nav::NavState>,
+    nav: Option<&crate::seams::TransientNavGraph>,
     location: Option<&nvf_play::Location>,
     from: [f32; 3],
     goal: [f32; 3],
 ) -> Vec<[f32; 3]> {
-    if let (Some(nav), Some(loc)) = (nav, location) {
+    if let (Some(graph), Some(loc)) = (nav.and_then(|n| n.0.as_deref()), location) {
         let space = match loc.interior {
             Some(cell) => fnv_nav::Space::Interior(cell),
             None => fnv_nav::Space::World(loc.world),
         };
-        if let Ok(pts) = nav.find_navmesh_path(space, from, goal) {
+        if let Ok(pts) = crate::seams::find_navmesh_path(graph, space, from, goal) {
             if !pts.is_empty() {
                 return pts;
             }
@@ -1645,11 +1645,11 @@ fn remove_live_rig_proxy(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drive_anim_ik_v04(
+pub fn drive_anim_ik_v04(
     time: Res<Time>,
     p4c: Option<Res<nvf_play::codemod_p4c_world::Phase4cWorldBridge>>,
     p4b: Option<Res<nvf_play::codemod_p4b::Phase4bBridge>>,
-    nav: Option<Res<crate::nav::NavState>>,
+    nav: Option<Res<crate::seams::TransientNavGraph>>,
     location: Option<Res<nvf_play::Location>>,
     mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
     mut runtime: ResMut<AnimIkRuntime>,
@@ -1660,7 +1660,8 @@ fn drive_anim_ik_v04(
     let Some(p4c) = p4c else { return };
     let nav_gen = nav
         .as_deref()
-        .map_or(0, |n| std::sync::Arc::as_ptr(&n.graph) as usize);
+        .and_then(|n| n.0.as_ref())
+        .map_or(0, |g| std::sync::Arc::as_ptr(g) as usize);
 
     // 1. Drain queued `AnimV04EngineOp`s.
     for op in p4c.drain_anim_ops() {

@@ -39,8 +39,8 @@ mod can leave them to vanilla, §6.3).
 | Bones read and written one per host call (`visual-bones.world-transform`, `set-local-override`) | [wit/world.wit](../../schemas/codemod/wit/world.wit) `visual-bones` | 20 actors × ~60 bones × read and write is thousands of host calls a frame |
 | Visual host-call transfer 16,384 fuel per canonical lift | [code-mods.md §6.2](code-mods.md#L200) | A packed pose per actor does not fit one lift |
 | Bones only from the visual tier, movement (`physics-movement.set-velocity`) only from gameplay | [code-mods.md §7](code-mods.md#L274), [wit-v02](../../schemas/codemod/wit-v02/world.wit) | Motion matching picks pose and root motion together, between AI and physics; no stage runs there |
-| `animations.play-anim` adds a layer on top of the engine's own clip choice | [codemod_anim.rs](../../engine/nvforever/src/codemod_anim.rs) | A mod cannot take an actor's pose over |
-| `physics-movement.set-ragdoll` is on or off; the 0.3 "active ragdoll" is a display-only spring | [wit-v02](../../schemas/codemod/wit-v02/world.wit), [codemod_anim_ik.rs](../../engine/nvforever/src/codemod_anim_ik.rs) | No powered bodies on a living actor |
+| `animations.play-anim` adds a layer on top of the engine's own clip choice | [codemod_anim.rs](../../engine/nvf-codemod-host/src/codemod_anim.rs) | A mod cannot take an actor's pose over |
+| `physics-movement.set-ragdoll` is on or off; the 0.3 "active ragdoll" is a display-only spring | [wit-v02](../../schemas/codemod/wit-v02/world.wit), [codemod_anim_ik.rs](../../engine/nvf-codemod-host/src/codemod_anim_ik.rs) | No powered bodies on a living actor |
 | A mod cannot read its own package files; 1–256 MiB of memory across both stores; no threads, no shared memory | [code-mods.md §6.1–6.2](code-mods.md#L165) | Clip banks and motion databases have nowhere to load from and no room to scale |
 | `world-query.raycast` hits static geometry only; `sweep-capsule` and `raycast` are one call each | [wit/world.wit](../../schemas/codemod/wit/world.wit), [wit-v02](../../schemas/codemod/wit-v02/world.wit) | Trajectory prediction, foot placement and traversal need many queries per actor |
 
@@ -379,7 +379,7 @@ hit, return `vanilla`, `suppress` (the mod reacts physically) or `replace(knockd
 ### 6.8 `motion-debug` (capability `debug.draw`, only with `--codemod-dev`)
 
 Lines, spheres, arrows and text in the world per frame; a mod-registered tab in the F9
-DevTools panel (built on the existing [codemod_devtools.rs](../../engine/nvforever/src/codemod_devtools.rs));
+DevTools panel (built on the existing [codemod_devtools.rs](../../engine/nvf-codemod-host/src/codemod_devtools.rs));
 **record and replay**: the engine records the `actor-frame-in`/`actor-post` batches for N
 seconds to a file in the cache, and `--codemod-replay <file>` feeds them back to the mod
 without a game, so a database or weight change can be compared on the same input.
@@ -406,7 +406,7 @@ interface motion-debug {
   most 160 bytes, cut at a character. Past them, or with a value not finite, a shape is
   dropped without an error: a drawing aid never stops a mod
   (`fnv_codemod::phase4a::CallBuffer::push_debug`).
-- Engine (`engine/nvforever/src/codemod_motion_debug.rs`): after the finalize call, lines
+- Engine (`engine/nvf-codemod-host/src/codemod_motion_debug.rs`): after the finalize call, lines
   are gizmos; labels are projected through the world camera and shown as Bevy UI text
   from a pool of nodes (not egui: its context exists only while a tool panel is open), at
   most 256 on screen. Spheres and arrows are lines a mod
@@ -461,14 +461,14 @@ All need `api = "0.4"`. `motion-kernels` follows `anim.pose`. [design]
 
 | Area | Files today | Change |
 |---|---|---|
-| Animation player | [anim_play.rs](../../engine/nvf-assets/src/anim_play.rs), [codemod_anim.rs](../../engine/nvforever/src/codemod_anim.rs) | Per-actor claim: skip clip selection for claimed bones, accept a written pose, keep sampling when `vanilla-as-input` |
+| Animation player | [anim_play.rs](../../engine/nvf-assets/src/anim_play.rs), [codemod_anim.rs](../../engine/nvf-codemod-host/src/codemod_anim.rs) | Per-actor claim: skip clip selection for claimed bones, accept a written pose, keep sampling when `vanilla-as-input` |
 | Locomotion | [locomotion.rs](../../engine/nvforever/src/locomotion.rs) | Per-actor switch from clip-derived speed to mod displacement; report actual displacement |
 | AI movement | AI path following | Publish intent (desired velocity, corners, facing, stance) for claimed actors |
 | Foot IK, head look | [foot_ik.rs](../../engine/nvforever/src/foot_ik.rs), [head_look.rs](../../engine/nvforever/src/head_look.rs) | Off for bones a mod claims |
 | Physics | [ragdoll.rs](../../engine/nvforever/src/ragdoll.rs), `crates/fnv-phys` | Living-actor rigs, per-body modes, PD motors at substep, contact impulses, hand-off to death ragdoll |
 | Combat | hit handling, text-key consumers | Hit-reaction hook; accept `anim-events` keys within timing windows |
 | Code-mod runtime | `crates/fnv-codemod` (runtime, owned handles), the WIT, both script hosts | Motion tier, budgets, lifts, new interfaces, handle kinds with cleanup on retire |
-| DevTools | [codemod_devtools.rs](../../engine/nvforever/src/codemod_devtools.rs) | Mod tab, debug draw, record and replay |
+| DevTools | [codemod_devtools.rs](../../engine/nvf-codemod-host/src/codemod_devtools.rs) | Mod tab, debug draw, record and replay |
 | Co-op | `engine/nvf-coop` | Motion-state channel (§10; later, on #7719) |
 
 ## 10. Co-op [design]
@@ -576,7 +576,7 @@ and its tests named here]
   the keys' for the player, the walking system's (`NpcBody::velocity`) for others. An
   actor's root motion comes from its best pose owner that also holds a
   `mod-displacement` movement claim on it.
-- `engine/nvforever/src/codemod_motion.rs`: tracks each claimed actor's skeleton (the
+- `engine/nvf-codemod-host/src/codemod_motion.rs`: tracks each claimed actor's skeleton (the
   player's third-person body, NPCs by `ActorRig::reference`), publishes its names,
   parents, rest pose and skeleton path (sent with the next prepare whenever the skeleton
   changes), runs `on-pose-finalize` once per mod in `BoneOverrideSystems::Visual` with the
@@ -734,7 +734,7 @@ so contacts with the ground are a powered or limp body's. [design, 2026-12-12] N
 (limits and masses from the mod) and no `pose-from-bodies` yet: `body-states` gives the
 bodies' poses. [design]
 
-**Engine** (`engine/nvforever/src/codemod_rig.rs`, `fnv-phys` `ragdoll/motors.rs`):
+**Engine** (`engine/nvf-codemod-host/src/codemod_rig.rs`, `fnv-phys` `ragdoll/motors.rs`):
 - The rig is the skeleton's own ragdoll with the worn armour's Ragdoll Templates, as the
   actor's corpse would have, built with every body kinematic and its colliders on the
   living hit layer (BIPED): rays find the actor alive there; ragdoll bodies do not touch

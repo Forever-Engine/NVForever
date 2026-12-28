@@ -13,7 +13,7 @@ use fnv_codemod::phase2b1::{
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 /// Read-only main gameplay camera projection snapshot updated each frame by
-/// `engine/nvforever/src/codemod_hud.rs`.
+/// `engine/nvf-codemod-host/src/codemod_hud.rs`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CameraProjectionSnapshot {
     /// Combined `clip_from_view * view_from_world` matrix in Bevy Y-up space.
@@ -60,7 +60,7 @@ impl CameraProjectionSnapshot {
     }
 }
 
-/// Authoritative impact request emitted by `engine/nvforever/src/codemod_projectiles.rs`
+/// Authoritative impact request emitted by `engine/nvf-codemod-host/src/codemod_projectiles.rs`
 /// and applied in `engine/nvf-play/src/combat.rs`.
 #[derive(Clone, Debug)]
 pub struct CodemodProjectileImpact {

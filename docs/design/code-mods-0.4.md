@@ -170,7 +170,7 @@ Tags follow the charter: **[documented]** and **[observed]** cite their source;
   - Debris quotas: `1..=MAX_DEBRIS_CHUNKS_PER_PROP` (`24`) chunks per prop,
     `MAX_ACTIVE_DEBRIS_GLOBAL = 128` active chunks globally, `impulse_scale` in
     `0.0..=100.0`, `lifetime_secs` in `0.25..=60.0`.
-- **Visual, physics & navmesh consumer (`engine/nvforever/src/codemod_destruct.rs`):**
+- **Visual, physics & navmesh consumer (`engine/nvf-codemod-host/src/codemod_destruct.rs`):**
   - Stage replacement spawns an `AnchoredDir`-confined glTF mesh at the
     target's live Bevy `Transform` and hides original target visuals, restoring
     them cleanly on unregister or `OwnerRetired`.
@@ -289,7 +289,7 @@ lapses whenever `allow_hosts` changes.*
   - `HandleKind::Heightfield` (`MAX_HEIGHTFIELDS_PER_MOD = 128`, grid dim
     `<= 129`, `<= 16_641` samples, `MAX_HEIGHTFIELD_COLLISION_BYTES_PER_MOD = 32 MiB`)
   - `HandleKind::LightingVolume` (`MAX_LIGHTING_VOLUMES_PER_MOD = 128`)
-- **Collision-free synthetic Rapier collider windows (`engine/nvforever/src/codemod_world_builder.rs`):**
+- **Collision-free synthetic Rapier collider windows (`engine/nvf-codemod-host/src/codemod_world_builder.rs`):**
   - Static chunk colliders: `V04_CHUNK_COLLIDER_BASE = 0xFE7F_F000` (2,048 slots: `0xFE7F_F000..0xFE7F_F800`)
   - Heightfield colliders: `V04_HEIGHTFIELD_COLLIDER_BASE = 0xFE7F_F800` (1,024 slots: `0xFE7F_F800..0xFE7F_FC00`)
   - Strictly above `0.3` sculpt colliders (`0xFE7F_E000..0xFE7F_F000`), below

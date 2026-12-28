@@ -1,4 +1,4 @@
-//! Code Mods 0.2 Phase 2A `vfx-render` engine adapter (`engine/nvforever`).
+//! Code Mods 0.2 Phase 2A `vfx-render` engine adapter (`engine/nvf-codemod-host`).
 //!
 //! Owns per-frame `draw-beam` (capped at 256 per mod per frame), retained
 //! `set-rope` (world & bone anchors), dynamic `PointLight`/`SpotLight` (with
@@ -23,9 +23,9 @@ use nvf_assets::actor::LiveSkeleton;
 use nvf_play::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
 use std::collections::{BTreeMap, HashMap};
 
-use crate::limbs::ActorRig;
-use crate::player_body::PlayerBody;
-use crate::world::WorldRoot;
+use crate::seams::ActorRig;
+use crate::seams::PlayerBodySnapshot as PlayerBody;
+use crate::seams::WorldRoot;
 
 pub const MAX_LIGHTS_PER_MOD: usize = 64;
 pub const MAX_SHADOW_CASTING_LIGHTS: usize = 4;
@@ -660,7 +660,7 @@ fn spawn_one_particle(
                 .with_rotation(cam_rot)
                 .with_scale(Vec3::splat(spec.size_start.max(0.05))),
             NotShadowCaster,
-            crate::place_layers::InCurrentPlace,
+            crate::seams::InCurrentPlace,
         ))
         .id();
     state.particles.push(LiveParticle {
@@ -700,7 +700,7 @@ fn spawn_light_entity(commands: &mut Commands, spec: &LightSpec, casts_shadows: 
                 },
                 Transform::from_translation(pos),
                 vis,
-                crate::place_layers::InCurrentPlace,
+                crate::seams::InCurrentPlace,
             ))
             .id(),
         LightKind::Spot => {
@@ -721,7 +721,7 @@ fn spawn_light_entity(commands: &mut Commands, spec: &LightSpec, casts_shadows: 
                     },
                     Transform::from_translation(pos).looking_to(dir, Vec3::Y),
                     vis,
-                    crate::place_layers::InCurrentPlace,
+                    crate::seams::InCurrentPlace,
                 ))
                 .id()
         }
@@ -775,7 +775,7 @@ pub fn drive_vfx(
     mut decal_mats: ResMut<Assets<ForwardDecalMaterial<StandardMaterial>>>,
     mut images: ResMut<Assets<Image>>,
     (mut pbr_materials, mut asset_cache, mut inverse_bindposes): crate::codemod_gltf_pbr::CodemodGltfCacheParams,
-    cam: Query<&GlobalTransform, With<crate::FlyCam>>,
+    cam: Query<&GlobalTransform, With<crate::seams::FlyCam>>,
     world_root: Query<Entity, With<WorldRoot>>,
     mut point_lights: Query<&mut PointLight>,
     mut spot_lights: Query<&mut SpotLight>,
@@ -826,7 +826,7 @@ pub fn drive_vfx(
                                     MeshMaterial3d(mat),
                                     Transform::IDENTITY,
                                     NotShadowCaster,
-                                    crate::place_layers::InCurrentPlace,
+                                    crate::seams::InCurrentPlace,
                                 ))
                                 .id();
                             state.frame_beams.push(e);
@@ -864,7 +864,7 @@ pub fn drive_vfx(
                                     MeshMaterial3d(mat),
                                     Transform::IDENTITY,
                                     NotShadowCaster,
-                                    crate::place_layers::InCurrentPlace,
+                                    crate::seams::InCurrentPlace,
                                 ))
                                 .id();
                             state.ropes.insert(key, RopeEntry { spec, entity, mesh });
@@ -1078,7 +1078,7 @@ pub fn drive_vfx(
                             },
                             extension: ForwardDecalMaterialExt {
                                 depth_fade_factor: 4.0,
-                                front_fade_factor: Some(crate::decals::WORLD_FRONT_FADE),
+                                front_fade_factor: Some(crate::seams::WORLD_FRONT_FADE),
                                 facing_limit: true,
                                 before_transmission: false,
                             },
@@ -1104,7 +1104,7 @@ pub fn drive_vfx(
                                     MeshMaterial3d(mat.clone()),
                                     place,
                                     Visibility::default(),
-                                    RenderLayers::layer(crate::decals::DECAL_LAYER),
+                                    RenderLayers::layer(crate::seams::DECAL_LAYER),
                                     ChildOf(root),
                                 ))
                                 .id()
@@ -1115,7 +1115,7 @@ pub fn drive_vfx(
                                     MeshMaterial3d(mat.clone()),
                                     place,
                                     Visibility::default(),
-                                    RenderLayers::layer(crate::decals::DECAL_LAYER),
+                                    RenderLayers::layer(crate::seams::DECAL_LAYER),
                                 ))
                                 .id()
                         };
@@ -1183,7 +1183,7 @@ pub fn drive_vfx(
                                     MeshMaterial3d(mat),
                                     tf,
                                     vis,
-                                    crate::place_layers::InCurrentPlace,
+                                    crate::seams::InCurrentPlace,
                                 ))
                                 .id()
                         } else {
@@ -1462,8 +1462,8 @@ pub fn update_ropes_post_propagate(
     rigs: Query<(Entity, &ActorRig, &LiveSkeleton)>,
     player_body: Option<Res<PlayerBody>>,
     skeletons: Query<&LiveSkeleton>,
-    cam: Query<&GlobalTransform, With<crate::FlyCam>>,
-    mut globals: Query<&mut GlobalTransform, Without<crate::FlyCam>>,
+    cam: Query<&GlobalTransform, With<crate::seams::FlyCam>>,
+    mut globals: Query<&mut GlobalTransform, Without<crate::seams::FlyCam>>,
     mut light_transforms: Query<(&mut Transform, &mut Visibility)>,
 ) {
     let readonly_globals = globals.as_readonly();

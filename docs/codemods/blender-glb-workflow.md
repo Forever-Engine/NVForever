@@ -60,7 +60,7 @@ FBX2glTF --binary --input input.fbx --output assets/meshes/output.glb
   (`shell_asset`) and `register_door_portal` (`visual_asset`), bake **70 game
   units per metre** into the exported geometry. A two-metre door should
   measure 140 units. In Blender, scale metre-sized geometry by 70, apply
-  scale, and export at 1.0. The [world builder](../../engine/nvforever/src/codemod_world_builder.rs)
+  scale, and export at 1.0. The [world builder](../../engine/nvf-codemod-host/src/codemod_world_builder.rs)
   uses `Transform::IDENTITY` for the shell and translation only for the
   portal. Neither performs a metre conversion.
 - **Mesh instances [design]:** If you model in meters in Blender (`1.0` Blender unit = `1 m`), either scale

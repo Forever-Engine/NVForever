@@ -59,29 +59,19 @@ mod stall_watch;
 mod native_crash_unix;
 mod camera_overlay;
 mod nif_mirror;
-mod codemod_anim;
-mod codemod_anim_ik;
-mod codemod_motion;
-mod codemod_motion_debug;
-mod codemod_destruct;
-mod codemod_procedural;
-mod codemod_rig;
-mod codemod_ui_menus;
-mod codemod_devtools;
-mod codemod_world_sim;
-mod codemod_gltf;
-mod codemod_gltf_pbr;
-mod codemod_gltf_prep;
-mod codemod_content;
-mod codemod_hud;
-mod codemod_probe;
-mod codemod_projectiles;
-mod codemod_vfx;
-mod codemod_vehicles;
-mod codemod_visual;
-mod codemod_weather;
-mod codemod_world_builder;
-mod codemod_render_fx;
+mod codemod_bridge;
+mod codemod_bridge_weather;
+use codemod_bridge_weather as codemod_weather;
+use nvf_codemod_host::{
+    codemod_anim, codemod_anim_ik, codemod_motion,
+    codemod_destruct, codemod_procedural, codemod_rig, codemod_ui_menus,
+    codemod_devtools, codemod_world_sim, codemod_gltf, codemod_gltf_pbr,
+    codemod_gltf_prep, codemod_content, codemod_hud, codemod_probe,
+    codemod_projectiles, codemod_vfx, codemod_vehicles, codemod_visual,
+    codemod_world_builder, codemod_render_fx,
+    register_codemod_asset_consumers, register_codemod_devtools,
+};
+
 mod surface_sim;
 mod surface_weather;
 mod weather_curtains;
@@ -742,46 +732,6 @@ pub fn run_android() {
             android::stopped(if exit == AppExit::Success { "" } else { "The engine stopped. Check the NVForever log for details." });
         }
         Err(e) => { eprintln!("Android startup failed: {e}"); android::stopped(&e); }
-    }
-}
-
-fn register_codemod_asset_consumers(app: &mut App) {
-    app.add_systems(
-        Update,
-        codemod_vfx::drive_vfx
-            .after(nvf_play::PlaySet::Scripts)
-            .after(codemod_devtools::CodemodHotReloadEvictSet)
-            .before(imagespace::update_grade)
-            .run_if(nvf_play::codemods::host_active),
-    )
-    .add_systems(
-        Update,
-        (
-            codemod_hud::drive_codemod_hud,
-            (
-                codemod_projectiles::drive_codemod_projectiles,
-                codemod_projectiles::attach_form_models.run_if(resource_exists::<GameData>),
-            )
-                .chain()
-                .after(codemod_devtools::CodemodHotReloadEvictSet),
-            codemod_content::drive_codemod_content.after(codemod_devtools::CodemodHotReloadEvictSet),
-            codemod_vehicles::drive_vehicles.after(codemod_devtools::CodemodHotReloadEvictSet),
-        )
-            .after(nvf_play::PlaySet::Scripts)
-            .run_if(nvf_play::codemods::host_active),
-    );
-}
-
-fn register_codemod_devtools(app: &mut App, dev_cfg: codemod_devtools::CodemodDevToolsConfig) {
-    let bridge3g = app
-        .world()
-        .get_resource::<nvf_play::codemod_p3g::Phase3gBridge>()
-        .cloned()
-        .unwrap_or_default();
-    bridge3g.set_dev_mode(dev_cfg.dev_mode);
-    app.insert_resource(bridge3g);
-    if dev_cfg.dev_mode {
-        app.add_plugins(codemod_devtools::CodemodDevToolsPlugin { config: dev_cfg });
     }
 }
 
@@ -1977,6 +1927,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_plugins(perf_overlay::PerfOverlayPlugin(args.fps, play_settings.then(|| settings::given_switches(&args, &command_line()))))
     // Vsync as Bevy's default, off while frame times are measured; no frame-rate cap unless
     // --frame-cap asks for one (a measuring run only: the page's row decides otherwise).
+    .add_plugins(codemod_bridge::CodemodBridgePlugin)
     .add_plugins(frame_pace::FramePacePlugin(frame_pace))
     .add_plugins(anti_lag::AntiLagPlugin(args.latency_reduction))
     // Defaults snapshots this command-line/default choice before apply_stored reads the INI.
@@ -2326,7 +2277,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         app.add_plugins(object_anims::ObjectAnimsPlugin);
         // Owned Code Mods 0.2 Phase 2B animation clip layers, bone-attached props, and weather-tick observer.
         app.add_plugins(codemod_gltf_pbr::CodemodPbrPlugin);
-        app.add_plugins(codemod_anim::CodemodAnimPlugin);
+        app.add_plugins(codemod_anim::CodemodAnimPlugin)
+            .add_systems(Update, codemod_bridge::observe_weather_tick.after(sky::update_sky));
         // The flashlight's light on the front of the player's body (flashlight.rs).
         app.add_plugins(flashlight::FlashlightPlugin);
         // A room as the bounce light's solver takes it: only with its developer aid (rtgi_collect.rs).
@@ -2622,7 +2574,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                     Update,
                     (
                         nav::clear_phase2b_nav_graph,
-                        codemod_world_builder::sync_runtime_navmesh_regions,
+                        codemod_bridge::sync_runtime_navmesh_regions,
                     )
                         .chain()
                         .after(nvf_play::PlaySet::Scripts)
@@ -2633,7 +2585,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                     Update,
                     (
                         nav::clear_phase2b_nav_graph,
-                        codemod_world_builder::sync_runtime_navmesh_regions,
+                        codemod_bridge::sync_runtime_navmesh_regions,
                     )
                         .chain()
                         .after(nvf_play::PlaySet::Scripts),
@@ -3136,7 +3088,8 @@ fn install_code_mods(
         launch.set_phase3_1_assets_bridge(bridge3_1_assets.clone());
         app.insert_resource(bridge3_1_assets);
         app.add_plugins(codemod_gltf_prep::CodemodAssetPrepPlugin);
-        app.add_plugins(codemod_world_builder::WorldBuilderPlugin);
+        app.add_plugins(codemod_world_builder::WorldBuilderPlugin)
+            .add_systems(Update, codemod_bridge::sync_lighting.after(codemod_world_builder::WorldBuilderSystems));
         let bridge3c = app
             .world()
             .get_resource::<nvf_play::codemod_p3c::Phase3cBridge>()
@@ -3149,7 +3102,9 @@ fn install_code_mods(
         app.insert_resource(surface);
         nvf_play::save::add_save_hook(app, surface_weather::SAVE_HOOK);
         app.add_plugins(weather_curtains::WeatherCurtainsPlugin);
-        app.add_plugins(codemod_render_fx::CodemodRenderFxPlugin);
+        app.add_plugins(codemod_render_fx::CodemodRenderFxPlugin)
+            .init_resource::<surface_weather::WeatherField>()
+            .add_systems(PostUpdate, (codemod_bridge::surface_weather, surface_weather::update).chain());
         let bridge3e = app
             .world()
             .get_resource::<nvf_play::codemod_p3e::Phase3eBridge>()
