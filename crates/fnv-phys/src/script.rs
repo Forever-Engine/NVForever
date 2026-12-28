@@ -121,6 +121,12 @@ impl PhysWorld {
         true
     }
 
+    /// Set the mass in kilograms of each live dynamic body. Return the number changed.
+    pub fn set_ref_mass(&mut self, form_id: u32, mass: f32) -> usize {
+        let count = self.refs.get(&form_id).map_or(0, Vec::len);
+        (0..count).filter(|&i| self.set_script_property(form_id, i, BodyProperty::Mass, mass)).count()
+    }
+
     /// Set a surface or mass property of the reference's `index`-th body; whether it was
     /// set. Friction and restitution are its colliders'; damping and mass its own (a
     /// moving body's); the inertia is not set.
@@ -130,10 +136,9 @@ impl PhysWorld {
         }
         let Some(&h) = self.refs.get(&form_id).and_then(|v| v.get(index)) else { return false };
         let Some(b) = self.w.bodies.get(h) else { return false };
-        let colliders: Vec<ColliderHandle> = b.colliders().to_vec();
         match prop {
             BodyProperty::Friction | BodyProperty::Restitution => {
-                for c in colliders {
+                for &c in b.colliders() {
                     if let Some(c) = self.w.colliders.get_mut(c) {
                         if prop == BodyProperty::Friction {
                             c.set_friction(value.max(0.0));
@@ -143,7 +148,16 @@ impl PhysWorld {
                     }
                 }
             }
-            BodyProperty::Mass => self.set_mass(h, value),
+            BodyProperty::Mass => {
+                if value <= 0.0 || !b.is_dynamic() || b.mass() <= 0.0 {
+                    return false;
+                }
+                self.set_mass(h, value);
+                self.update_push_groups(h);
+                if let Some(grip) = self.grip.as_mut().filter(|g| g.on == crate::GripOn::Ref(form_id) && g.body == index) {
+                    grip.mass = self.w.bodies[h].mass();
+                }
+            }
             _ => {
                 let Some(b) = self.w.bodies.get_mut(h).filter(|b| b.is_dynamic()) else { return false };
                 match prop {

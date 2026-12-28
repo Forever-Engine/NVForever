@@ -164,6 +164,7 @@ pub fn registry() -> &'static [(&'static str, ConsoleImpl)] {
         ("ClearScreenBlood", clear_screen_blood),
         ("SetDefaultOpen", set_default_open),
         ("ModScale", mod_scale),
+        ("SetRigidBodyMass", set_rigid_body_mass),
         ("SkipAnim", skip_anim),
     ]
 }
@@ -1062,6 +1063,14 @@ pub fn set_default_open(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<
     Ok(vec![format!("SetDefaultOpen >> {r} default_open = {}", usize::from(open))])
 }
 
+fn set_rigid_body_mass(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
+    let r = ctx.on.ok_or("SetRigidBodyMass requires a calling reference")?;
+    let [arg] = a else { return Err("SetRigidBodyMass expects one mass".into()) };
+    let mass = arg.parse().map_err(|_| format!("SetRigidBodyMass: {arg:?} is not a number"))?;
+    super::objects::set_rigid_body_mass(g, r, mass);
+    Ok(Vec::new())
+}
+
 /// `ref.ModScale delta`: add `delta` to the calling reference's scale, clamped to `[0.5, 2.0]`
 /// [documented: GECK wiki ModScale; observed: `w6d10_06_scale_get_set_modscale_xscl_and_clamps`].
 pub fn mod_scale(g: &mut Game, ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
@@ -1189,9 +1198,10 @@ unhandled other vanilla functions: {other:?}");
             "SameRace",
             "SameRaceAsPC",
             "GetPCIsClass",
+            "SetRigidBodyMass",
         ]
             .into_iter()
-            .filter(|name| super::super::lookup_name(name).is_some())
+            .filter(|name| super::super::lookup_name(name).is_some() || lookup(name).is_some())
             .count();
         assert_eq!((console.len(), other.len()), (33, 74 - implemented), "docs/design/console.md, What the console does not handle, sorts them");
         // `killall` reaches KillAllActors by its alias.

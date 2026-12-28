@@ -97,3 +97,17 @@ fn observable_first_character_move_survives_unrelated_insert_then_query() {
     assert_eq!(q, d, "physical character must reach the same first-step pose");
     assert_eq!(queried.w.bodies[h].linvel(), direct.w.bodies[h].linvel());
 }
+
+#[test]
+fn scripted_mass_restores_character_contacts_when_light_again() {
+    let (mut w, body) = world();
+    let collider = w.w.bodies[body].colliders()[0];
+    let original = w.w.colliders[collider].collision_groups();
+    assert_eq!(w.set_ref_mass(99, 600.0), 1);
+    let heavy = w.w.colliders[collider].collision_groups();
+    assert_ne!(heavy, original);
+    assert_eq!(w.w.colliders[collider].solver_groups(), heavy);
+    assert_eq!(w.set_ref_mass(99, 10.0), 1);
+    assert_eq!(w.w.colliders[collider].collision_groups(), original);
+    assert_eq!(w.w.colliders[collider].solver_groups(), original);
+}
