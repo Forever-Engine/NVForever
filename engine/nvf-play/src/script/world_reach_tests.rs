@@ -63,7 +63,7 @@ pub(crate) fn walled() -> (PhysState, Place) {
 /// console's lines and `Game::tick` run under `with_ray_and_p2b` in `with_world`).
 pub(crate) fn as_run_scripts(script: &mut ScriptState, sim: &mut SimState, phys: &mut PhysState, place: Place, event: &str) -> Vec<String> {
     let rt = script.rt.as_mut().unwrap();
-    with_world(rt, sim, |rt| with_ray_and_p2b(phys, &place.play, place.worldspace, &[], None, || rt.game.dispatch_event(event, Vec::new(), None)));
+    with_world(rt, sim, |rt| with_ray_and_p2b(phys, &place.play, place.worldspace, None, || rt.game.dispatch_event(event, Vec::new(), None)));
     std::mem::take(&mut rt.game.console_out)
 }
 

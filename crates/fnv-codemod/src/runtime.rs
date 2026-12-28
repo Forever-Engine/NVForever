@@ -50,7 +50,7 @@ pub use ownership::{
     NullScopeAdapter, RecordingScopeAdapter, RetireReason, ScopeAdapter, ScopeError, ScopeEvent,
     ScopeState, ScopeTarget,
 };
-pub use bridge::{ErrorCode, GuestError};
+pub use bridge::{with_active_codemod_world, ErrorCode, GuestError};
 pub use persistence::MAX_STORAGE_BYTES;
 mod visual;
 pub use visual::{
