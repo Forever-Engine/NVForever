@@ -164,6 +164,7 @@ pub fn offered(reason: Option<crate::upscaler::Unavailable>) -> bool {
     OFFER_CACHE.lock().unwrap_or_else(PoisonError::into_inner).offered(cfg!(windows), reason, phase, now, probe)
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 fn files_missing(folder: &std::path::Path) -> bool {
     download::DOWNLOAD_FILES.iter().any(|file| !folder.join(file.name).is_file())
 }

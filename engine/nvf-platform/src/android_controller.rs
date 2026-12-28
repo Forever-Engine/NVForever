@@ -1,5 +1,6 @@
 //! Android native samples admitted through winit's sole queue reader.
 //! See docs/design/android-controllers.md. No game/controller-specific IDs are hard-coded.
+#![cfg_attr(all(feature = "test-support", not(any(target_os = "android", test))), allow(dead_code, unused_imports))]
 use bevy::{
     input::{
         gamepad::{
