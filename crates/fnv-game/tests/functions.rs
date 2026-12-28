@@ -1062,10 +1062,14 @@ fn ownership_destruction_regions_challenges_and_calendar() {
     g.player_entered(Some(FormId(EXT_CELL)));
     assert!(g.player.fast_travel.travel_disabled, "coc from an interior: still banned");
     assert!(!g.other.console_cell_move, "the mark is spent on that cell");
-    // With the keep flag MoveTo leaves it [documented: GECK wiki, keepOnCellChange].
+    // With the keep flag a cell change leaves it, but MoveTo lifts it all the same
+    // [observed: base game, capture p154b_fast_travel_ban_moveto_10423].
     call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(1.0)]);
+    g.player_entered(Some(FormId(CELL)));
+    g.player_entered(Some(FormId(EXT_CELL)));
+    assert!(g.player.fast_travel.travel_disabled, "kept: out of an interior, still banned");
     call(&mut g, 0x109E, Some(PLAYER), &[r(ACTI_REF)]);
-    assert!(g.player.fast_travel.travel_disabled, "kept: MoveTo leaves it");
+    assert!(!g.player.fast_travel.travel_disabled, "kept: MoveTo lifts it all the same");
     call(&mut g, 0x1111, None, &[n(1.0), n(1.0), n(0.0)]);
     // Through a door, from the interior outdoors: allowed again (untested in the original).
     call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(0.0)]);

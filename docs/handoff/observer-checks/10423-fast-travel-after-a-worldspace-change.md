@@ -2,15 +2,15 @@
 
 Priority: P2
 
-Status: answered (capture p154_fast_travel_ban_10423); a short MoveTo and the keep flag
-are being measured (p154b).
+Status: answered (captures p154_fast_travel_ban_10423, p154b_fast_travel_ban_moveto_10423);
+real load doors untested (they autosave).
 
 Needs: a save at the Fort with the platinum chip just given by Caesar (VMQ02 at stage 5,
 the bunker not done), or any save with the console; no screenshots.
 
 Spec: #10423, `docs/spec-notes/fast-travel.md` §2 item 1.
 
-Ours [hypothesis]: `EnableFastTravel 0` (without its keep flag) is lifted only when the
+Ours before the answer [hypothesis, since overturned]: `EnableFastTravel 0` (without its keep flag) is lifted only when the
 player goes from an interior out to an exterior. The raft from the Fort back to the
 Mojave is a script's move within one worldspace: SCPT 001672C8 moves the player between
 the markers 00129539 (the Fort) and 00139B67 (Cottonwood Cove), both in WastelandNV
@@ -40,8 +40,12 @@ Report: per case, whether fast travel was allowed and the message when refused.
 - It was not lifted by waiting, by walking about 8,000 units, by a short SetPos, or by
   coc/cow (also from an interior to outdoors).
 - Not tested: real load doors (they autosave), and the raft script's sleep-hours call.
-- Still being measured (p154b): a short MoveTo, and the keep flag.
 
-NVForever since (#10423): a script's MoveTo of the player lifts a ban made without the
-keep flag; coc and cow do not; a door from an interior out to an exterior still does
-(untested); with the keep flag the ban stays (documented).
+[observed: base game, capture p154b_fast_travel_ban_moveto_10423; the full table is on
+issue #10423]: MoveTo lifts the ban with the keep flag too (`EnableFastTravel 0 1`),
+short (600 units inside the loaded cells) or far, into and out of interiors, within or
+between worldspaces.
+
+NVForever since (#10423): a script's MoveTo of the player lifts the scripted ban, whatever
+the keep flag; SetPos, coc and cow do not; a door from an interior out to an exterior
+still lifts a ban made without the keep flag (documented, untested in the original).

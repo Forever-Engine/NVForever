@@ -10826,7 +10826,7 @@ impl<'a> Game<'a> {
             // (doors autosave there). The console's coc and cow do not lift it, from an
             // interior to outdoors too [observed: base game, capture
             // p154_fast_travel_ban_10423]; a script's MoveTo of the player does, wherever
-            // it goes (`functions::refs::move_to`).
+            // it goes and whatever the keep flag (`functions::refs::move_to`).
             let console = std::mem::take(&mut self.other.console_cell_move);
             let placed = self.world.placed;
             // The player's own cells: in co-op the guests' areas are loaded too
