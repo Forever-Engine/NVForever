@@ -2509,7 +2509,7 @@ refmapsetval	script	partial	Alias of RefMapArraySetValue resolved through the ca
 refmapsize	script	implemented	Counts entries in a reference map, returning zero for a missing map.
 refmapvalidate	script	implemented	Drops RefMap entries whose key form no longer exists and returns how many keys remain.
 refreshanimdata	nvse_unlisted	implemented	Answers 0, immediately refreshes AnimGroupOverride folder matches and queues a transient one-shot refresh that the player-body and NPC animation consumers drain, capped for NPCs and not saved. Tested queue, folder refresh and snapshot drop.
-refreshcurrentclimate	nvse_gaps	stub	Returns the observed 0 but requests no climate refresh. The console probe measured only the return value.
+refreshcurrentclimate	nvse_gaps	implemented	Returns the observed 0 and increments the climate refresh generation so the outdoor sky consumer rebuilds the active climate with its current session overrides (traits, sun/glare textures, night-sky model, weather table). Tested.
 refreshidle	nvse_jg10	implemented	With argument 1 it clears the actor's pending idle requests and stops the playing idle, and with no argument or 0 it leaves the current idle to finish, after which the actor's own idles resume.
 refreshinventoryweight	nvse_jippp	intentional	Returns 0 with no state change by design. Carried weight is reckoned afresh at each read, so there is no cached weight for the call to refresh.
 refreshitemslist	nvse_jip3	implemented	Requests a one-shot refresh of the item list.

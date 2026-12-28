@@ -1476,6 +1476,12 @@ impl SkyState {
     /// [`SkyState::new`] with climate `clim_id`.
     pub fn with_climate(world: &WorldData, clim_id: u32, pinned: Option<&str>, start: Option<&str>, hour: f32, seed: u64) -> Result<SkyState, String> {
         let clim = climate(world.lo, world.schema, clim_id).ok_or("climate unreadable")?;
+        Self::with_climate_data(world, clim, pinned, start, hour, seed)
+    }
+
+    /// [`SkyState::new`] with an already-resolved [`Climate`] (allowing runtime session
+    /// overrides from `SetClimateTraitNumeric`, `SetClimateSunTexture`, etc.).
+    pub fn with_climate_data(world: &WorldData, clim: Climate, pinned: Option<&str>, start: Option<&str>, hour: f32, seed: u64) -> Result<SkyState, String> {
         let most_likely = || default_weather(&clim, |g| global_value(world.lo, world.schema, g)).ok_or("climate lists no weather");
         let wid = match (pinned, start) {
             (Some(n), _) => find_weather(world, n).ok_or_else(|| format!("no weather {n}"))?,

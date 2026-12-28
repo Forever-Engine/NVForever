@@ -90,19 +90,32 @@ pub fn script_sky(
     sky_entities: Query<Entity, SkyEntity>,
     args: Res<Args>,
     mut failed: Local<Option<u32>>,
+    mut seen_refresh: Local<u64>,
 ) {
     let Some(g) = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game) else { return };
     let moons = g.moon_textures();
     let wanted = g.script_climate().map(|c| c.0);
+    let refresh_gen = g.climate_refresh_gen();
+    let refresh_requested = refresh_gen != *seen_refresh;
+    if refresh_requested {
+        *seen_refresh = refresh_gen;
+        *failed = None;
+    }
     let own = || {
         let ws = world.index.worldspaces.get(&world.world)?;
         ws.climate.or_else(|| ws.parent.and_then(|p| world.index.worldspaces.get(&p)).and_then(|p| p.climate))
     };
     let climate = if sky.interior.is_some() { None } else { wanted.or_else(own) };
     let mut remake = false;
-    if let Some(c) = climate.filter(|&c| c != sky.climate.form_id && *failed != Some(c)) {
+    if let Some(c) = climate.filter(|&c| (c != sky.climate.form_id || refresh_requested) && *failed != Some(c)) {
         let weather = sky.weather.edid.clone();
-        match SkyState::with_climate(&world, c, args.weather.as_deref(), weather.as_deref(), sky.real_hour(), sky.rng) {
+        let built = fnv_world::sky::climate(world.lo, world.schema, c)
+            .ok_or_else(|| "climate unreadable".to_string())
+            .and_then(|clim| {
+                let effective = g.session_climate_data(fnv_sim::FormId(c), clim);
+                SkyState::with_climate_data(&world, effective, args.weather.as_deref(), weather.as_deref(), sky.real_hour(), sky.rng)
+            });
+        match built {
             Ok(mut s) => {
                 // Preserve live SetWorldspaceImagespace / exterior SetCellImageSpace across
                 // same-worldspace climate rebuilds before carry_climate_sky runs.
@@ -118,7 +131,7 @@ pub fn script_sky(
                 if sky.is_previewing_hour() {
                     s.set_preview_hour(sky.hour);
                 }
-                info!("sky: climate {:08X} -> {c:08X}{}: {}", sky.climate.form_id, if wanted.is_some() { " (a script's)" } else { "" }, s.describe());
+                info!("sky: climate {:08X} -> {c:08X}{}: {}", sky.climate.form_id, if refresh_requested { " (refreshed)" } else if wanted.is_some() { " (a script's)" } else { "" }, s.describe());
                 *sky = s;
                 remake = true;
             }
