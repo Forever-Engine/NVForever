@@ -4648,6 +4648,10 @@ pub struct Session {
     /// plugin forms (excluding transient `0xFF` dynamic references) so nodes inserted in
     /// startup `Begin MenuMode 4` blocks survive save loads.
     jippp_nodes: std::collections::HashMap<FormId, Vec<crate::ext_state::nvse_jippp::RuntimeNode>>,
+    /// JIP `AssignKeyword`'s keywords by base form (`Jip2State::keywords`), carried across
+    /// same-session loads so tags set in a MenuMode block under `GetGameRestarted` survive
+    /// the save restore (#10342).
+    keywords: std::collections::HashMap<FormId, std::collections::HashSet<String>>,
     /// Session-only edited actor leveled lists (`LVLN`, `LVLC`; `OtherState::lev_actors`).
     lev_actors: std::collections::HashMap<FormId, crate::ext_state::nvse_leveled::LevList>,
     /// Session-only raw leveled-list flags (`OtherState::lev_flags`).
@@ -7612,7 +7616,8 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), ..session }
+        let keywords = std::mem::take(&mut self.jip2.keywords);
+        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, keywords, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -7687,6 +7692,7 @@ impl<'a> Game<'a> {
         }
         self.jippp.nodes = s.jippp_nodes;
         self.jippp.lists_replaced();
+        self.jip2.keywords = s.keywords;
         self.other.lev_actors = s.lev_actors;
         self.other.lev_flags = s.lev_flags;
         // A load's one walk over the loaded actors, now that the session's list edits are

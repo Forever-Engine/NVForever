@@ -165,3 +165,23 @@ fn has_keyword_cond_shares_keyword_table_with_has_keyword() {
     assert_eq!(n(&mut g, "HasKeyword OwnKeywordWeapon \"OwnedTag\""), 0.0);
     assert_eq!(call(&mut g, "haskeywordcond", Some(weap_ref), &[XVal::Str("OwnedTag".into())]), XVal::Num(0.0));
 }
+
+/// #10342: AssignKeyword's keywords survive a same-session save load. A mod that tags its
+/// items in a MenuMode block under GetGameRestarted runs before the save is read; without
+/// the session carry, HasKeyword answers 0 for all of them after the load.
+#[test]
+fn assigned_keywords_survive_a_same_session_load() {
+    let f = fixture();
+    let mut g = game(&f);
+    let weap = FormId(WEAP_ITEM);
+
+    q(&mut g, "AssignKeyword OwnKeywordWeapon \"OwnedTag\"");
+    assert!(g.has_keyword(weap, "ownedtag"), "keyword present before the load");
+
+    let snap = g.snapshot();
+    let session = g.take_session();
+    let mut restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &snap).unwrap();
+    restored.put_session(session);
+    assert!(restored.has_keyword(weap, "ownedtag"), "keyword survives the load (#10342)");
+    assert_eq!(n(&mut restored, "HasKeyword OwnKeywordWeapon \"OwnedTag\""), 1.0);
+}
