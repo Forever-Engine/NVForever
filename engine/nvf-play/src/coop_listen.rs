@@ -376,6 +376,18 @@ pub struct Listen {
 }
 
 impl Listen {
+    /// Discard the previous occupant's state before accepting new messages.
+    pub fn forget_peer(&mut self, id: u8) {
+        self.listeners.remove(&id);
+        self.votes.remove(&id);
+        self.closed.remove(&id);
+        self.without.remove(&id);
+        if self.listening.as_ref().is_some_and(|l| l.speaker == id) {
+            self.listening = None;
+            LISTENING.store(false, Ordering::Relaxed);
+        }
+    }
+
     fn accepts_vote(&self, actor: u32, list: u32) -> bool {
         self.sent.as_ref().is_some_and(|(v, _)| (v.actor, v.list) == (actor, list))
     }
@@ -1454,6 +1466,23 @@ mod tests {
         view.list += 1;
         l.refresh(view, 3.0);
         assert_eq!(l.vote, None);
+    }
+
+    #[test]
+    fn a_reused_slot_inherits_no_skill_and_no_vote() {
+        let mut l = Listen::default();
+        for id in [2, 3] {
+            l.listeners.insert(id, Listener { values: BTreeMap::from([(32, 80.0)]), heard: 1.0 });
+            l.votes.insert(id, (10, 11));
+        }
+        l.forget_peer(2);
+        assert_eq!(l.listeners.keys().collect::<Vec<_>>(), [&3], "the other listener stays");
+        assert_eq!(l.votes.keys().collect::<Vec<_>>(), [&3]);
+        l.listening = Some(Listening { speaker: 3, since: 0.0, view: None, heard: 0.0, cursor: 0, vote: None, joined: 0.0 });
+        l.forget_peer(2);
+        assert!(l.listening.is_some());
+        l.forget_peer(3);
+        assert!(l.listening.is_none(), "the speaker left");
     }
 
     #[test]
