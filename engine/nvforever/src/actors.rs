@@ -19,7 +19,6 @@ use fnv_actor::{ActorForms, Appearance, CreatureAppearance, Resolver};
 use fnv_esm::{LoadOrder, Schema};
 use fnv_sim::{FormId, FormStore};
 use nvf_assets::actor::{blend_player, spawn_actor, ActorCtx, ClipSource, PartUse, PreparedSkeleton};
-use nvf_assets::face_normals;
 use nvf_play::RefVisual;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -688,13 +687,6 @@ pub fn part_uses(a: &Appearance, world: &ActorWorld, ctx: &mut ActorCtx, stats: 
             let _span = info_span!("actor::facegen_morph").entered();
             let mut cache = world.facegen.lock().expect("facegen cache");
             (meshes, shaped) = cache.morph(ctx, &part, &p.model, shape).into_iter().map(Option::unzip).unzip();
-            if face_normals::aid() == face_normals::Aid::Log {
-                for (i, positions) in shaped.iter().enumerate().filter_map(|(i, p)| Some((i, p.as_ref()?))) {
-                    if let Some(t) = face_normals::of(&part.shapes[i].cpu).map(|n| n.turned(positions)) {
-                        info!("face normals: {} {} shape {i}: turned {:.1} degrees at most, {:.2} on average", a.edid.as_deref().unwrap_or("?"), p.model, t.most, t.mean);
-                    }
-                }
-            }
             // The face: the head's texture (the race's, on its skin shapes) takes the
             // offset of the `.egt` beside the head model.
             if p.role == "head:head" {

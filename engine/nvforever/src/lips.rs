@@ -30,7 +30,7 @@
 //!   Blink channels ([`layered_eyes`], #8645).
 //! - **How.** An actor with a moving face ([`Face`]) has each of its moving shapes drawn
 //!   from a mesh of its own whose positions are rewritten when the weights change
-//!   (the normals with them, `nvf_assets::face_normals`, #9490); it gets its own meshes back when it is let go.
+//!   (normals are kept as they are); it gets its own meshes back when it is let go.
 //!   Speakers without a rig — creatures, robots, talking activators, the unseen — are
 //!   skipped, with a log line.
 //!
@@ -52,7 +52,6 @@ use fnv_actor::Appearance;
 use fnv_sim::FormId;
 use fnv_voice::lip::{channel, Lip, CHANNELS, CHANNEL_NAMES, PHONEMES};
 use nvf_assets::actor::{PartUse, SpawnedActor};
-use nvf_assets::face_normals::{self, Aid, FaceNormals};
 use nvf_assets::GameData;
 use nvf_play::voice::{sound_position, VoiceState};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -581,23 +580,10 @@ struct Moving {
     /// The mesh it is drawn from while its face moves.
     mesh: Handle<Mesh>,
     base: Vec<[f32; 3]>,
-    /// How its normals follow the positions (`None`: they stay those of the face at rest).
-    normals: Option<Arc<FaceNormals>>,
     morphs: Vec<(usize, Displacement)>,
     /// The weights its mesh was last written with (all 0: the base positions it is made
     /// with).
     shown: Weights,
-}
-
-impl Moving {
-    /// Write the face at weights `w` to `mesh`, the shape's own.
-    fn write(&self, mesh: &mut Mesh, w: &Weights) {
-        let positions = morphed(&self.base, &self.morphs, w);
-        if let Some(n) = &self.normals {
-            n.follow(mesh, &positions);
-        }
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    }
 }
 
 /// The head bone of a face.
@@ -830,10 +816,8 @@ fn prepare(st: &mut LipState, rig: &LipRig, world: &ActorWorld, data: &GameData,
         let mut mesh = (*s.cpu).clone();
         mesh.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, base.clone());
-        face_normals::shape(&s.cpu, &mut mesh, &base);
         count += morphs.len();
-        let normals = if matches!(face_normals::aid(), Aid::File | Aid::Shape) { None } else { face_normals::of(&s.cpu) };
-        out.push(Moving { entity: s.entity, rest: s.rest.clone(), mesh: meshes.add(mesh), base, normals, morphs, shown: [0.0; SLOTS] });
+        out.push(Moving { entity: s.entity, rest: s.rest.clone(), mesh: meshes.add(mesh), base, morphs, shown: [0.0; SLOTS] });
     }
     (out, count)
 }
@@ -1274,7 +1258,7 @@ fn drive(
                 continue;
             }
             if let Some(mut mesh) = meshes.get_mut(&m.mesh) {
-                m.write(&mut mesh, &w);
+                mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, morphed(&m.base, &m.morphs, &w));
                 m.shown = w;
             }
         }
@@ -1655,34 +1639,6 @@ mod tests {
         assert!(!shape_changed(&lids, &[0.0; SLOTS], &tiny));
         assert_eq!(morphed(&base, &lids, &tiny), base);
         assert!(shape_changed(&lids, &tiny, &weights(&[(0, SMALL * 2.0)])));
-    }
-
-    /// #9490: the skin round a moving mouth is lit as it lies now, and a face back at rest as
-    /// it was.
-    #[test]
-    fn the_normals_follow_a_moving_face() {
-        // Four triangles round a middle point, in the xy plane.
-        let base = vec![[0.0f32; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
-        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, RenderAssetUsages::all())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, base.clone())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; 5])
-            .with_inserted_indices(bevy::mesh::Indices::U16(vec![0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1]));
-        let normals = face_normals::of(&Arc::new(mesh.clone()));
-        assert!(normals.is_some());
-        // The corner at +x rises by 2 at full weight.
-        let m = Moving { entity: Entity::PLACEHOLDER, rest: Handle::default(), mesh: Handle::default(), base: base.clone(), normals, morphs: vec![(0, vec![(1, [0.0, 0.0, 2.0])])], shown: [0.0; SLOTS] };
-        let drawn = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
-            Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
-            _ => panic!("no normals"),
-        };
-        m.write(&mut mesh, &weights(&[(0, 1.0)]));
-        // Triangle sum: (-2, 0, 1) × 2 + (0, 0, 1) × 2 = (-4, 0, 4).
-        let n = drawn(&mesh);
-        assert!(Vec3::from(n[0]).abs_diff_eq(Vec3::new(-1.0, 0.0, 1.0).normalize(), 1e-5), "{:?}", n[0]);
-        assert_eq!(n[1..], [[0.0, 0.0, 1.0]; 4], "the open edge keeps its own");
-        m.write(&mut mesh, &[0.0; SLOTS]);
-        assert_eq!(drawn(&mesh), vec![[0.0, 0.0, 1.0]; 5]);
-        assert_eq!(positions(&mesh).unwrap(), base);
     }
 
     #[test]

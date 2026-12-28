@@ -33,8 +33,8 @@
 //!   (`nif_spawn::Skin::insert_into`), the partitions only pick triangles of the same
 //!   vertices (`actor::shape_partitions`, `dismember_mesh`), and a cut body copies every
 //!   attribute of a vertex with it (`actor::sever_mesh`, `Mesh::duplicate_vertices`); FaceGen
-//!   moves a head's positions, and its normals and tangents are turned with them
-//!   (`crate::face_normals`) [design]. That the files of characters, armour and
+//!   moves a head's positions only and keeps its normals and tangents (`nvforever`
+//!   `facegen::FaceGenCache::morph`) [design]. That the files of characters, armour and
 //!   creatures store their arrays in the frame nif.md §6 observed on static models is a
 //!   [hypothesis]: the same block and flag, not part of that sample.
 //!

@@ -1058,28 +1058,6 @@ with Arcade Gannon, seated in the same fort, as the control] In NVForever this l
 like a raised cap with scalp showing at its back edge. The engine draws what the records
 name. Whether the original does the same is still observer check 210.
 
-### 4.5 The normals of a shaped face (#8594, #9490)
-
-An `.egm` moves vertices and holds nothing for their normals [documented: FaceGen SDK manual,
-"File Formats", §4 above]; a `.tri`'s morphs likewise. Until #8594 a face kept the normals and
-tangents its model stores, so it was lit as the model's own head whatever its shape.
-
-Now (`nvf_assets::face_normals`) [design]:
-
-- each normal and tangent is turned by the turn of the surface round its vertex: the
-  area-weighted sum of its triangles in the file against the same sum where the vertices lie
-  now. What did not move keeps its normal bit for bit;
-- vertices at one place whose stored normals agree within 60 degrees (a texture seam) take one
-  turn, from the triangles of both sides;
-- the points on an open edge of the shape (the neck, the lids, the lips) keep the stored
-  normals, so a head meets its body, whose shape does not change, as before;
-- the same for every shape an `.egm` shapes (hair, beards, hats), for a cut-off head, and while
-  the face talks (lipsync.md §5).
-
-What the original does is not known: observer check 8594-face-light-after-shaping. Test aid
-`NVF_FACE_NORMALS`: `file` (the stored normals, as before), `shape` (turned for the shape, not
-while talking), `log` (one line per shape made, naming the actor: the most and the mean turn, in degrees).
-
 ## 5. CLI contract
 
 - `fnvtool actor forms <Data> <plugins…> --schema <dir>` → `fnv.actor.forms/1`:

@@ -394,8 +394,7 @@ the speaker is a drawn NPC with head parts:
   first frame and rest while the menu was up (#9143, `voice::sound_position`). What the
   original does with such a line is not known (observer check
   9143-line-whose-begin-script-opens-barter);
-- the normals and tangents turn with the vertices, as for the face's shape (actors.md §4.5)
-  [design, #9490; until then they stayed those of the face at rest];
+- normals are not recomputed [engine choice];
 - the face rig is made when the actor is drawn and follows its outfit (`outfits.rs`,
   `lips::redressed`): a head that comes out of a closed helmet gets one, and head parts
   taken off leave it (#9539) [engineering]. An actor brought along by a trip is drawn anew at

@@ -1971,16 +1971,12 @@ pub struct LimbShape {
 }
 
 impl LimbShape {
-    /// The mesh it is drawn with, whole: `cpu` with the actor's own vertex positions and the
-    /// normals that go with them (`crate::face_normals`). The drawn handle's own data is gone from the main world once it is on the GPU.
+    /// The mesh it is drawn with, whole: `cpu` with the actor's own vertex positions. The
+    /// drawn handle's own data is gone from the main world once it is on the GPU.
     pub fn mesh(&self) -> std::borrow::Cow<'_, Mesh> {
         use std::borrow::Cow;
         match self.shaped.as_ref().filter(|p| p.len() == self.cpu.count_vertices()) {
-            Some(p) => {
-                let mut mesh = self.cpu.as_ref().clone().with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p.as_ref().clone());
-                crate::face_normals::shape(&self.cpu, &mut mesh, p);
-                Cow::Owned(mesh)
-            }
+            Some(p) => Cow::Owned(self.cpu.as_ref().clone().with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p.as_ref().clone())),
             None => Cow::Borrowed(self.cpu.as_ref()),
         }
     }
