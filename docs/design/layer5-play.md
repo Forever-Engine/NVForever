@@ -169,10 +169,12 @@ follows docs/spec-notes/level-design.md §11.2 T1–T3:
   open in game, level-design.md §13 question 2]; OnTriggerLeave once on the first frame
   it no longer does. A trigger that is disabled gives no Leave; an actor that is
   disabled, dies or leaves the loaded cells gives one [hypothesis]. A trigger whose cell
-  unloads gives none to the actors still in it, but gives one to the player, who went
-  away (fast travel, a door, MoveTo) [design, #2449: the Boomers' artillery field counts
-  the player in and out, and a player who travelled out stayed counted;
-  observer-checks.md check 137].
+  unloads gives none to the actors still in it, the player included: the player who went
+  away (a door, fast travel, MoveTo) is kept inside, and on the first frame back leaves
+  with a Leave if outside the volume, or gets neither a Leave nor a new Enter if inside
+  it [observed: p129a_leave_of_a_box_in_another_cell_10248; #10248, trigger-occupancy.md
+  §5]. Until #10248 the player left with a Leave as the cell unloaded [design, #2449].
+  Another player's actor in co-op still does [design, not measured].
 
 ## 4. Effects
 

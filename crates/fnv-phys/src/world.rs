@@ -2063,7 +2063,15 @@ impl PhysWorld {
             *s.colliders.entry(shape_name(t)).or_default() += 1;
         }
         s.bodies_awake = self.w.islands.num_active_bodies();
-        for pair in self.w.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()) {
+        // A sleeping pair keeps its last solver contacts: rapier count-clears the pair's
+        // solver hint on sleep and skips the pair while both sides sleep
+        // (`clear_asleep_pair_solver_hint_counts_of`), so its manifolds still hold the
+        // contacts from when it was awake. Count only pairs with a dynamic awake side,
+        // as the solver selection does.
+        let awake = |c: ColliderHandle| {
+            self.w.colliders.get(c).and_then(|co| co.parent()).and_then(|b| self.w.bodies.get(b)).is_some_and(|rb| rb.is_dynamic() && !rb.is_sleeping())
+        };
+        for pair in self.w.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact() && (awake(p.collider1) || awake(p.collider2))) {
             s.contact_pairs += 1;
             for m in pair.solver_manifolds().iter().filter(|m| !m.data.solver_contacts.is_empty()) {
                 s.manifolds += 1;

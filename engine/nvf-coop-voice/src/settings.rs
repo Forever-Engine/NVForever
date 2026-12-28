@@ -1,15 +1,15 @@
 //! The voice chat rows of the settings page (Gameplay > Co-op, `settings_layout::SECTIONS`)
 //! and the microphone list. The pause menu's Lobby page works the same settings
-//! (`crate::lobby`).
+//! (`nvf_play::lobby`).
 
 use bevy::prelude::*;
 use fnv_util::words::{tr, trf};
 
 use super::talk::TalkMode;
 use super::{VoiceChat, VoiceStatus};
-use crate::settings::{add_choice_list, add_setting, set_note_now, ChoiceList, Setting, Slider};
+use nvf_play::settings::{add_choice_list, add_setting, set_note_now, ChoiceList, Setting, Slider};
 
-pub const GROUP: &str = crate::pause::GROUP_MENUS;
+pub const GROUP: &str = nvf_play::pause::GROUP_MENUS;
 
 /// How often the list of microphones is read again (seconds) while the game runs [design].
 const REFRESH_SECS: f32 = 10.0;

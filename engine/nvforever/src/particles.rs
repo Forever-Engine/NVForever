@@ -120,6 +120,9 @@ pub struct AddonEmitter {
     age: f32,
     /// The placed reference it belongs to (the exit count of placed emitters).
     placed: Option<u32>,
+    /// It is there for this many milliseconds only (an impact's model): its puffs have
+    /// systems of their own, blended as deep as such a puff is ([`Key::lasts`]).
+    lasts: Option<u32>,
     /// As [`ModelEmitter::effect`].
     effect: f32,
     /// As [`ModelEmitter::once`].
@@ -168,12 +171,17 @@ pub(crate) fn emit_once(commands: &mut Commands, holder: Entity) {
 
 impl AddonEmitter {
     pub fn new(index: i32) -> AddonEmitter {
-        AddonEmitter { index, age: 0.0, placed: None, effect: 1.0, once: false }
+        AddonEmitter { index, age: 0.0, placed: None, lasts: None, effect: 1.0, once: false }
+    }
+
+    /// One whose model stays `secs` seconds.
+    pub fn puff(index: i32, secs: f32) -> AddonEmitter {
+        AddonEmitter { lasts: Some((secs.max(0.0) * 1000.0).round() as u32), ..AddonEmitter::new(index) }
     }
 
     /// An add-on node of placed reference `r` (a barrel's fire, a vehicle's smoke).
     pub fn placed(index: i32, r: u32) -> AddonEmitter {
-        AddonEmitter { index, age: 0.0, placed: Some(r), effect: 1.0, once: false }
+        AddonEmitter { placed: Some(r), ..AddonEmitter::new(index) }
     }
 }
 
@@ -378,12 +386,15 @@ impl Source {
 struct Key {
     source: Source,
     instance: Option<Entity>,
+    /// Shared by emitters that are there for this many milliseconds only
+    /// ([`AddonEmitter::puff`]): fewer squares lie on one another than where one stays.
+    lasts: Option<u32>,
     effect: u32,
 }
 
 impl Key {
     fn new(source: Source, instance: Option<Entity>, effect: f32) -> Key {
-        Key { source, instance, effect: effect.to_bits() }
+        Key { source, instance, effect: effect.to_bits(), lasts: None }
     }
 
     fn effect(&self) -> f32 {
@@ -962,6 +973,21 @@ pub(crate) fn under(e: Entity, parents: &Query<&ChildOf>, root: Entity) -> bool 
     false
 }
 
+/// Give a system's puffs of `ms` milliseconds a material of their own, blended as deep as
+/// such a puff is (`ParticleSystemDef::puff_deep`, #10052). Nothing for a system that is not
+/// blended as a stack, nor for one that emits for a life or longer.
+fn blend_as_puff(def: &mut ParticleSystemDef, ms: u32, materials: &mut Assets<nvf_assets::NifMaterial>, what: &str) {
+    let Some(deep) = def.puff_deep(ms as f32 / 1000.0) else { return };
+    let Some(mut material) = materials.get(&def.material).cloned() else { return };
+    let steady = -material.extension.emissive_rule.z;
+    if steady <= 0.0 {
+        return;
+    }
+    nvf_assets::particles::blend_as_stack(&mut material, deep);
+    info!("particles: {what} {}: a puff of {ms} ms is {deep:.1} deep ({steady:.1} when it stays)", def.name);
+    def.material = materials.add(material);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn systems_of<'a>(
     p: &'a mut Particles,
@@ -1016,6 +1042,9 @@ fn systems_of<'a>(
                         }
                     }
                     let mesh = models.meshes.add(particle_mesh());
+                    if let Some(ms) = key.lasts {
+                        blend_as_puff(&mut def, ms, &mut models.materials, &what);
+                    }
                     let entity = commands
                         .spawn((Mesh3d(mesh.clone()), MeshMaterial3d(def.material.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NoFrustumCulling, crate::fsr::FsrReactive, ChildOf(root)))
                         .id();
@@ -1161,7 +1190,7 @@ fn emit(
                 p.placed_seen.insert(r);
             }
             if part_seen(part) && !hidden(em.age, v) && !staged(e) {
-                sources.push((e, Key::new(Source::Addon(em.index), None, em.effect), em.age, em.placed, None, None, (1.0, false, em.once), None, None));
+                sources.push((e, Key { lasts: em.lasts, ..Key::new(Source::Addon(em.index), None, em.effect) }, em.age, em.placed, None, None, (1.0, false, em.once), None, None));
             }
             em.age += dt;
         }
@@ -1749,7 +1778,7 @@ pub(crate) mod tests {
     use nvf_assets::particles::{Emitter, Strip};
 
     pub(crate) fn test_def(strip: Option<Strip>) -> ParticleSystemDef {
-        ParticleSystemDef {
+        ParticleSystemDef { alpha_twice: false,
             name: "test".into(),
             max: 0,
             material: default(),
