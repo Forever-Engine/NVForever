@@ -326,6 +326,8 @@ pub fn install(data: &Path, previous_running: bool) {
     crate::native_crash_unix::install();
     set_hook();
     test_panic();
+    // Before the crash handler, which only reads what this found (#10017).
+    crate::arm_pc::install();
     crate::native_crash::install(&dir, &run_stamp);
     // A main loop that stops drawing frames (#5370): logged, and dumped by the exit watcher.
     if let Some(dump) = crate::native_crash::dump_path().filter(|_| path.is_file()) {
@@ -338,6 +340,7 @@ pub fn install(data: &Path, previous_running: bool) {
         let exit = crate::exit_watch::said(&text).map(str::to_string);
         let _ = OUTSIDE.set(crate::run_end::said(&text).map(str::to_string));
         let _ = OVERLAY.set(overlay_said(&text).map(str::to_string));
+        let _ = DRIVER.set(driver_said(&text).map(str::to_string));
         Some((p, exit))
     });
     let _ = UNCLEAN.set(unclean);
@@ -355,6 +358,14 @@ static OVERLAY: OnceLock<Option<String>> = OnceLock::new();
 /// What a run log's overlay line says (the overlay and the advice), when it has one.
 fn overlay_said(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.split_once(OVERLAY_CRASH)).map(|(_, said)| said.trim())
+}
+
+/// The graphics driver the run before this one crashed inside ([`DRIVER_CRASH`]), when it did.
+static DRIVER: OnceLock<Option<String>> = OnceLock::new();
+
+/// What a run log's driver line says (the driver and the advice), when it has one.
+fn driver_said(text: &str) -> Option<&str> {
+    text.lines().find_map(|l| l.split_once(DRIVER_CRASH)).map(|(_, said)| said.trim())
 }
 
 /// Lines an allocation failure may write (a loop of failing allocations must not fill the log).
@@ -517,6 +528,9 @@ pub const DEVICE_LOST_TEXT: &str = "The graphics driver stopped responding, so N
 
 /// The lost device's reason and text, once Bevy has logged it.
 static DEVICE_LOST: Mutex<Option<String>> = Mutex::new(None);
+/// Set with the first line that says the device is lost, before the line is on the screen:
+/// asked from other threads at any rate ([`device_is_lost`]).
+static DEVICE_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// One owner for the loss notification, including a racing panic or Android GPU OOM.
 static LOST_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -532,6 +546,7 @@ fn note_device_lost(line: &str) {
         OOM_FIRST.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     if let Some(what) = lost_in_line(line) {
+        DEVICE_GONE.store(true, std::sync::atomic::Ordering::SeqCst);
         // Never waits: a line logged while the lock is held is not the first.
         if let Ok(mut lost) = DEVICE_LOST.try_lock() {
             if lost.is_none() {
@@ -546,6 +561,12 @@ fn note_device_lost(line: &str) {
 /// The lost device's reason and text, when the device is lost.
 pub fn device_lost() -> Option<String> {
     DEVICE_LOST.try_lock().ok().and_then(|l| l.clone())
+}
+
+/// Whether the graphics device is lost. Takes no lock, unlike [`device_lost`], whose lock a
+/// thread asking every millisecond could hold just when [`note_device_lost`] tries it.
+pub fn device_is_lost() -> bool {
+    DEVICE_GONE.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// A crash report's message for a lost device: the same words whatever panic followed, so
@@ -900,8 +921,28 @@ const THREAD_MODULES_AT_MOST: usize = 8;
 /// The graphics drivers' user-mode modules, lower case: a driver's worker thread runs no
 /// NVForever code by design (#9503) [documented: `nvoglv64.dll` is NVIDIA's Vulkan driver
 /// (#5441, #5855); hypothesis: `nvgpucomp64.dll` NVIDIA's shader compiler, `amdvlk64.dll`
-/// AMD's and `igvk64.dll` Intel's Vulkan drivers].
-const GPU_DRIVER_MODULES: &[&str] = &["nvoglv64.dll", "nvgpucomp64.dll", "amdvlk64.dll", "igvk64.dll"];
+/// AMD's and `igvk64.dll` Intel's Vulkan drivers]; Qualcomm's is [`ADRENO_MODULE`].
+const GPU_DRIVER_MODULES: &[&str] = &["nvoglv64.dll", "nvgpucomp64.dll", "amdvlk64.dll", "igvk64.dll", ADRENO_MODULE];
+
+/// Qualcomm's Vulkan driver for the Adreno graphics of Windows on Arm PCs, lower case
+/// [observed in a player's crash, #10017: the module the fault was in; hypothesis: that those
+/// PCs are the Snapdragon X ones, and that other versions of the driver keep the name].
+const ADRENO_MODULE: &str = "qcvkarm64xum.dll";
+
+/// The start of the line naming a graphics driver known by its module that a native crash was
+/// in; the next run repeats it, and the launcher tells the player what follows it
+/// (`crates/nvf-launcher/src/watch.rs` `DRIVER_MARKER`, #10017).
+const DRIVER_CRASH: &str = "native crash inside the graphics driver: ";
+
+/// The line for a crash inside Qualcomm's driver, on whatever thread: which driver, how
+/// NVForever runs on that PC (`arm`, arm_pc.rs) and what the player can do. What makes the
+/// driver fail is not known [hypothesis, #10017: a fault of its own while it is asked about a
+/// device, perhaps a lost one], and the line does not say otherwise.
+fn driver_line(code: u32, at: Option<&FaultAt<'_>>, arm: Option<&str>) -> Option<String> {
+    let at = at.filter(|at| code != IN_PAGE_ERROR && at.module.eq_ignore_ascii_case(ADRENO_MODULE))?;
+    let arm = arm.map(|a| format!(" ({a})")).unwrap_or_default();
+    Some(format!("{DRIVER_CRASH}Qualcomm's driver for Adreno graphics, Snapdragon X, in {}{arm}. Update the graphics driver; if it happens again, lower the graphics settings (resolution, shadows, draw distances)", at.module))
+}
 
 /// Windows' own modules that every thread's stack ends in, lower case [design].
 const WINDOWS_MODULES: &[&str] = &["kernel32.dll", "kernelbase.dll", "ntdll.dll", "ucrtbase.dll"];
@@ -963,7 +1004,8 @@ fn native_lines(code: u32, dump: Option<&str>, at: Option<&FaultAt<'_>>, thread:
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn native_crash_line(code: u32, dump: Option<&Path>, at: Option<&FaultAt<'_>>, thread: Option<&ThreadFrames<'_>>) {
     let dump = dump.map(|p| redact(&p.display().to_string()).into_owned());
-    let lines = native_lines(code, dump.as_deref(), at, thread, crate::foreign_modules::line_written());
+    let mut lines = native_lines(code, dump.as_deref(), at, thread, crate::foreign_modules::line_written());
+    lines.extend(driver_line(code, at, crate::arm_pc::said()));
     // The console too, after its queued lines when they can be had at once: the smoke runner
     // reads it.
     let to_console = |e: &mut dyn Write| {
@@ -1030,11 +1072,13 @@ pub fn run_log_path() -> Option<&'static Path> {
 /// The text of a crash report.
 fn report_text(thread: &str, message: &str, location: &str, place: &str, command: &str, run_log: Option<&Path>, backtrace: &str) -> String {
     format!(
-        "NVForever {} crashed (panic)\ntime (UTC): {}\nthread: {thread}\nmessage: {message}\nat: {location}\nwhere: {}\ncommand line: {command}\nrun log: {}\n\nbacktrace:\n{backtrace}\n",
+        "NVForever {} crashed (panic)\ntime (UTC): {}\nthread: {thread}\nmessage: {message}\nat: {location}\nwhere: {}\ncommand line: {command}\nrun log: {}\n{}\nbacktrace:\n{backtrace}\n",
         nvf_build::describe(),
         stamp(now_secs()),
         if place.is_empty() { "not known yet (before the first frame)" } else { place },
         run_log.map_or_else(|| "none".to_string(), |p| p.display().to_string()),
+        // Only on a Windows on Arm PC (#10017); any other's report is as it was.
+        crate::arm_pc::said().map(|s| format!("system: {s}\n")).unwrap_or_default(),
     )
 }
 
@@ -1188,6 +1232,9 @@ pub fn report_start(mut commands: Commands) {
         }
         if let Some(Some(said)) = OVERLAY.get() {
             warn!("run log: the previous run crashed inside an overlay another program puts into the game: {said}");
+        }
+        if let Some(Some(said)) = DRIVER.get() {
+            warn!("run log: the previous run crashed inside the graphics driver: {said}");
         }
     }
     commands.insert_resource(bevy::render::error_handler::RenderErrorHandler(render_error));
@@ -1545,6 +1592,28 @@ mod tests {
         let at = FaultAt { address: 0x7FFA_0003_D4E2, module: "GTIII-OSD64-VK.dll", offset: 0x3_D4E2 };
         let lines = native_lines(0xC000_0005, None, Some(&at), None, false);
         assert_eq!(lines[1], format!("{OVERLAY_CRASH}ASUS GPU Tweak III's on-screen display, in GTIII-OSD64-VK.dll. If it happens again, turn the on-screen display off in GPU Tweak III"));
+    }
+
+    #[test]
+    fn a_crash_inside_qualcomms_driver_is_named_with_how_we_run() {
+        // #10017: an access violation at qcvkarm64xum.dll+0x77C1D4, with a frame of ours under it.
+        let at = FaultAt { address: 0x7FFA_0077_C1D4, module: "qcvkarm64xum.dll", offset: 0x77_C1D4 };
+        let emulated = "Windows on Arm; NVForever is an x64 program and runs under emulation";
+        let line = driver_line(0xC000_0005, Some(&at), Some(emulated)).unwrap();
+        assert!(line.starts_with(DRIVER_CRASH) && line.contains("Adreno") && line.contains("Snapdragon X") && line.contains(&format!("in qcvkarm64xum.dll ({emulated}). Update the graphics driver")), "{line}");
+        assert!(driver_line(0xC000_0005, Some(&at), None).unwrap().contains("in qcvkarm64xum.dll. Update"));
+        assert_eq!(driver_said(&format!("a\n20261224-101500 ERROR nvforever::crash: {line}\n")), line.strip_prefix(DRIVER_CRASH));
+        assert_eq!(driver_said("no such line\n"), None);
+        // The next run's warning about it is no crash line of its own.
+        assert_eq!(driver_said("WARN run log: the previous run crashed inside the graphics driver: x"), None);
+        // Another module, a page the disk did not give back, or no module found: nothing.
+        let other = FaultAt { address: 0x10, module: "nvforever.exe", offset: 0x10 };
+        assert_eq!((driver_line(0xC000_0005, Some(&other), Some(emulated)), driver_line(IN_PAGE_ERROR, Some(&at), None), driver_line(0xC000_0005, None, None)), (None, None, None));
+        // On a thread of the driver's own, the driver advice, not another program's.
+        let modules = ["qcvkarm64xum.dll", "ntdll.dll"].map(String::from).to_vec();
+        assert!(native_lines(0xC000_0005, None, Some(&at), Some(&ThreadFrames { ours: false, modules: &modules }), false)[1].ends_with(DRIVER_THREAD));
+        // The launcher looks for the same words on the game's console.
+        assert!(include_str!("../../../crates/nvf-launcher/src/watch.rs").contains(&format!("\"{DRIVER_CRASH}\"")));
     }
 
     #[test]

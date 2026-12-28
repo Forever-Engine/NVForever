@@ -223,6 +223,7 @@ mod limbs;
 mod lips;
 mod memory_budget;
 mod wine;
+mod arm_pc;
 mod gpu_poll;
 // Bounded waits for threads at exit (#8480).
 mod exit_wait;
@@ -2766,6 +2767,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // A Windows build under Wine or Proton says so (#3493).
     if let Some(v) = wine::version() {
         app.add_systems(Startup, move || info!("{}", wine::describe(&v)));
+    }
+    // On a Windows on Arm PC the log says so, and whether the game runs under emulation (#10017).
+    if let Some(said) = arm_pc::said() {
+        app.add_systems(Startup, move || info!("system: {said}"));
     }
     // The Frame generation choice this run starts with, by the row's rule (command line, then the
     // INI): DLSS Frame Generation stays loaded from the start only for a DLSS choice (dlss/). A
