@@ -239,6 +239,7 @@ mod lockpick_view;
 mod roulette_view;
 mod blackjack_view;
 mod body_weapons;
+mod body_shapes;
 mod body_watch;
 #[cfg(feature = "dialogue-model-capture")]
 pub mod dialogue_capture;
@@ -2498,6 +2499,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // Where chosen actors' bodies hang, this place or the staged one
             // (NVF_PLAY_TEST_BODY_WATCH; nothing without it).
             app.add_plugins(body_watch::BodyWatchPlugin);
+            // Whether every shape of the player's body is drawn in every frame
+            // (NVF_PLAY_TEST_BODY_SHAPES; nothing without it).
+            app.add_plugins(body_shapes::BodyShapesPlugin);
             // Heads held by a script's Look (script_look.rs).
             app.add_plugins(script_look::ScriptLookPlugin);
             // Actors in Combat attack their target (npc_combat.rs).
