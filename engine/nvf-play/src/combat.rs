@@ -7614,11 +7614,6 @@ fn melee(
         }
     }
     if let Some(power) = strike {
-        let unarmed = Some(id) == c.fists
-            || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| {
-                rt.game.data.weapon_skills.get(&id).copied() == Some(fnv_game::actor_values::UNARMED as i64)
-            })
-            || w.skill.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("Unarmed"));
         // The special move chosen as the swing started (its clip is playing).
         let special = c.special_swing.take();
         let power_mult = power.map_or(1.0, |d| d.damage(&c.rules));
