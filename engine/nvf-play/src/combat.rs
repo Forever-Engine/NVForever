@@ -12085,9 +12085,9 @@ mod tests {
                 }
             );
             assert_eq!(
-                critical_hit_note("Easy Pete", Some("torso")),
+                critical_hit_note("Idle Walt", Some("torso")),
                 fnv_game::trace::EventKind::NoteShown {
-                    text: "Critical hit on Easy Pete's torso".into(),
+                    text: "Critical hit on Idle Walt's torso".into(),
                     icon: None,
                     seconds: CRIT_NOTE_SECONDS,
                 }

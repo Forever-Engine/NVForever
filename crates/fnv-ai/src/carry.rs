@@ -1076,6 +1076,8 @@ pub struct Ai {
     pub(crate) coming: std::collections::BTreeSet<FormId>,
     /// The loaded area, from the engine ([`Ai::set_loaded`]).
     pub(crate) loaded: Option<crate::process::LoadedArea>,
+    /// The other places a player may see ([`Ai::set_also_loaded`]).
+    pub(crate) also_loaded: Vec<crate::process::LoadedArea>,
     /// Actors with speeds of their own (creatures, from their clips; people, by their
     /// current Speed Mult and armour); the others move at [`AiConfig::walk_speed`] and
     /// [`AiConfig::run_speed`].
@@ -1114,6 +1116,9 @@ pub struct Ai {
     /// package's way ([`Ai::why_unreachable`]); one that opens brings the packages set
     /// aside back ([`Ai::apply_doors_opened`]).
     closing_doors: Vec<u32>,
+    /// Those of them whose lock held because a player was there ([`Ai::door_unseen`]): once
+    /// everybody has left, the packages set aside come back as if the door had opened.
+    closing_in_sight: Vec<u32>,
     /// The graph's locked doors as last brought in ([`Ai::apply_door_locks`]): the ones an
     /// actor owns are open to its paths ([`Ai::path_params`]).
     locked_doors: Vec<u32>,
@@ -1170,7 +1175,8 @@ pub struct Ai {
     /// [`Ai::arrive`] leaves such an actor where it was put for a while.
     pub(crate) script_moved: BTreeMap<FormId, f64>,
     /// The actor whose first way is being looked for, to be skipped and not walked
-    /// ([`Ai::start_at_place`]): locked doors do not close it.
+    /// ([`Ai::start_at_place`]): locked doors that open in place do not close it, wherever
+    /// they stand; locked load doors do.
     pub(crate) starting: Option<FormId>,
     /// Actors whose walk under way stands because their speeds are 0 (a Speed Mult of 0),
     /// with the gait it goes on in when they come back ([`Ai::set_speeds`], issue #2118).
@@ -1179,6 +1185,8 @@ pub struct Ai {
     /// `Ai::plan` chose, any other at the calm walk until it is planned again, whatever
     /// gait it stood in before the save [design].
     stalled: BTreeMap<FormId, Stall>,
+    /// Ways fighters looked for and did not find ([`crate::lost_way`], #10300).
+    pub(crate) lost_ways: crate::lost_way::LostWays,
 }
 
 /// A walk standing at speeds of 0 ([`Ai::stalled`]): which of its actor's speeds it goes at
@@ -1338,7 +1346,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -3989,7 +3997,6 @@ impl Ai {
     /// locks name a key form].
     pub(crate) fn path_params(&self, game: &mut Game, actor: FormId) -> PathParams {
         let mut params = self.cfg.params.clone();
-        params.open_locked |= self.starting == Some(actor);
         // "Allow Swimming: Actors will not swim to reach destinations unless this flag is
         // set"; "Allow Falls: Actors will not jump off of an elevation that will cause
         // damage unless this flag is set" [documented: GECK wiki Packages, Flags tab].
@@ -4029,6 +4036,18 @@ impl Ai {
         // key and owned by Dad's base (TTW's Fallout3.esm REFR 0602EA4A); without this his
         // package was out of reach and the scene stopped, owner's TTW run 2026-11-02].
         params.owned_doors.extend(self.locked_doors.iter().copied().filter(|&d| game.ownership(FormId(d)).is_some_and(|o| !o.from_cell && game.counts_as_owner(actor, &o))));
+        // Locked doors that open in place where no player is do not close its way, and none
+        // that opens in place does while its first place is looked for; a load door's lock
+        // always counts ([`Ai::door_unseen`], [`Ai::start_at_place`]). To a creature that opens
+        // no doors (above) a shut one stays shut, seen or not.
+        let starting = self.starting == Some(actor);
+        let unseen: Vec<u32> = self
+            .locked_doors
+            .iter()
+            .copied()
+            .filter(|&d| !params.owned_doors.contains(&d) && if starting { crate::process::in_place_at(game, FormId(d)).is_some() } else { self.door_unseen(game, FormId(d)) })
+            .collect();
+        params.owned_doors.extend(unseen);
         // Locked doors whose own OnActivate block lets it through by name (`IsActionRef
         // <actor>` … `Activate`, `Game::door_script_admits`) are open to it the same way;
         // at the door the block decides ([`Ai::ask_door`]) [hypothesis, #8055: the
@@ -4128,6 +4147,9 @@ impl Ai {
             game.npc_door_left(actor, FormId(left));
         }
         let Some(door) = ahead else { return true };
+        // A player who came near since the way was planned has the lock count again.
+        let unseen = self.door_unseen(game, FormId(door));
+        let a = self.agents.get_mut(&actor).expect("listed");
         // [hypothesis, #2716] An already-open in-place door is no barrier, even with
         // a cached script refusal (navmesh.md; observer check 206).
         // [hypothesis, #8298] And it is not activated: an actor activates a door to open
@@ -4163,6 +4185,7 @@ impl Ai {
         let admitted = answer == fnv_game::npc_doors::DoorAnswer::Let && game.door_script_admits(actor, FormId(door));
         let locked_out = in_place && !open_in_place && !admitted && game.world.own_lock(FormId(door)).is_some_and(|lock| {
             lock.locked
+                && !unseen
                 && !p.open_locked
                 && !p.owned_doors.contains(&door)
                 && !game.ownership(FormId(door)).is_some_and(|o| !o.from_cell && game.counts_as_owner(actor, &o))
@@ -4800,6 +4823,12 @@ impl Ai {
             if !self.closing_doors.contains(&d) {
                 self.closing_doors.push(d);
             }
+            // Not one it could not open unlocked either ("Can't Open Doors", #10153).
+            let locked = params.opens_doors && self.locked_doors.contains(&d);
+            let in_sight = locked && self.loaded.is_some() && crate::process::in_place_at(game, FormId(d)).is_some() && !self.door_unseen(game, FormId(d));
+            if in_sight && !self.closing_in_sight.contains(&d) {
+                self.closing_in_sight.push(d);
+            }
         }
         self.unreachable(game, actor, package, why)
     }
@@ -4810,18 +4839,22 @@ impl Ai {
     /// reach may be chosen again (`Game::unblock_packages`) and their actors take them up
     /// afresh, as for a door unlocked ([`Ai::apply_door_locks`]) [design, #2405: Sally on
     /// Mothership Zeta, refused by a force field's script that opened it the same moment,
-    /// stood for a game hour with her package set aside]. Returns those actors, `None`
-    /// when none of those doors opened.
+    /// stood for a game hour with her package set aside]. So may they when the players leave
+    /// a locked one ([`Ai::door_unseen`]) [observed: base game, run p114b: an actor stopped at
+    /// a locked door for 15 s was at his goal behind it 17 to 20 s after the player left].
+    /// Returns those actors, `None` when none of those doors opened or was left.
     pub fn apply_doors_opened(&mut self, game: &mut Game) -> Option<Vec<FormId>> {
         if self.closing_doors.is_empty() {
             return None;
         }
         let open = |d: u32| game.world.peek(FormId(d)).is_some_and(|s| s.open);
         let (opened, still): (Vec<u32>, Vec<u32>) = self.closing_doors.iter().partition(|&&d| open(d));
-        if opened.is_empty() {
+        let (left, seen): (Vec<u32>, Vec<u32>) = self.closing_in_sight.iter().partition(|&&d| self.door_unseen(game, FormId(d)));
+        if opened.is_empty() && left.is_empty() {
             return None;
         }
         self.closing_doors = still;
+        self.closing_in_sight = seen;
         let again = game.unblock_packages();
         for actor in &again {
             if let Some(a) = self.agents.get_mut(actor) {

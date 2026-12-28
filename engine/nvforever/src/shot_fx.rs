@@ -327,11 +327,12 @@ fn first_person_model(pm: &PreparedModel, materials: &mut Assets<NifMaterial>) -
 /// Its billboards turn and its add-on nodes emit either way. Returns the entity above it
 /// and the length of its clip in seconds (0: none). `beam`: a beam, which fades with its
 /// [`ShotVisual::strength`] ([`Fade`]).
-fn spawn_effect(commands: &mut Commands, fx: &mut ShotFx, parent: Entity, pm: &PreparedModel, place: Transform, source: &str, beam: bool) -> (Entity, f32) {
+#[allow(clippy::too_many_arguments)]
+fn spawn_effect(commands: &mut Commands, fx: &mut ShotFx, parent: Entity, pm: &PreparedModel, place: Transform, source: &str, beam: bool, lasts: Option<f32>) -> (Entity, f32) {
     let Some((rig, clip)) = pm.rig.as_ref().and_then(|r| Some((r, r.effect.as_ref()?))) else {
         return (spawn_model(commands, parent, pm, place), 0.0);
     };
-    let (holder, root, drawn) = spawn_rig(commands, parent, pm, rig, clip, place, source);
+    let (holder, root, drawn) = spawn_rig(commands, parent, pm, rig, clip, place, source, lasts);
     if beam {
         // Every shape gets a material of its own to fade, not only those the clip drives
         // (the laser beam's white core is not).
@@ -344,13 +345,19 @@ fn spawn_effect(commands: &mut Commands, fx: &mut ShotFx, parent: Entity, pm: &P
         fx.beams_animated += 1;
     }
     fx.animated += 1;
-    (holder, clip.length() / clip.frequency.max(1e-6))
+    (holder, clip_secs(pm))
+}
+
+/// The length of a model's own effect clip, in seconds: 0 without one.
+fn clip_secs(pm: &PreparedModel) -> f32 {
+    pm.rig.as_ref().and_then(|r| r.effect.as_ref()).map_or(0.0, |c| c.length() / c.frequency.max(1e-6))
 }
 
 /// Spawn `rig` under a holder at `place` playing `clip`, with the billboards, add-on
 /// nodes and visibility tracks of [`spawn_effect`]; returns the holder, the rig's root
 /// and its drawn shapes.
-fn spawn_rig(commands: &mut Commands, parent: Entity, pm: &PreparedModel, rig: &nvf_assets::model::Rig, clip: &nvf_assets::anim_play::Clip, place: Transform, source: &str) -> (Entity, Entity, Vec<Entity>) {
+#[allow(clippy::too_many_arguments)]
+fn spawn_rig(commands: &mut Commands, parent: Entity, pm: &PreparedModel, rig: &nvf_assets::model::Rig, clip: &nvf_assets::anim_play::Clip, place: Transform, source: &str, lasts: Option<f32>) -> (Entity, Entity, Vec<Entity>) {
     // Under a holder at the place: a track of the clip may drive the file's root node.
     let holder = commands.spawn((place, Visibility::Inherited, ChildOf(parent))).id();
     let (root, drawn, by_name) = rig.spawn_playing(commands, holder, Transform::IDENTITY, source, 0.0, Some(clip));
@@ -361,7 +368,7 @@ fn spawn_rig(commands: &mut Commands, parent: Entity, pm: &PreparedModel, rig: &
         // Its billboards come with the rig (`Rig::spawn_playing`).
         let Some(&e) = n.name.as_ref().and_then(|k| by_name.get(k)) else { continue };
         if let Some(index) = n.addon {
-            commands.entity(e).insert(crate::particles::AddonEmitter::new(index));
+            commands.entity(e).insert(lasts.map_or_else(|| crate::particles::AddonEmitter::new(index), |s| crate::particles::AddonEmitter::puff(index, s)));
         }
     }
     (holder, root, drawn)
@@ -376,7 +383,7 @@ pub(crate) fn spawn_attached(commands: &mut Commands, parent: Entity, pm: &Prepa
     let Some((rig, clip)) = pm.rig.as_ref().and_then(|r| Some((r, r.effect.as_ref()?))) else {
         return (spawn_model(commands, parent, pm, place), None);
     };
-    let (holder, root, drawn) = spawn_rig(commands, parent, pm, rig, clip, place, source);
+    let (holder, root, drawn) = spawn_rig(commands, parent, pm, rig, clip, place, source, None);
     if clip.materials.iter().any(|t| t.target == MaterialTarget::Alpha) {
         return (holder, None);
     }
@@ -396,7 +403,7 @@ pub(crate) fn spawn_playing_itself(commands: &mut Commands, parent: Entity, pm: 
         let holder = spawn_model(commands, parent, pm, place);
         return (holder, Vec::new());
     };
-    let (holder, _, drawn) = spawn_rig(commands, parent, pm, rig, clip, place, source);
+    let (holder, _, drawn) = spawn_rig(commands, parent, pm, rig, clip, place, source, None);
     (holder, drawn)
 }
 
@@ -540,7 +547,7 @@ fn flash(
             };
             fx.first_person_flashes += 1;
         }
-        let (holder, _) = spawn_effect(&mut commands, &mut fx, parent, &pm, place, model, false);
+        let (holder, _) = spawn_effect(&mut commands, &mut fx, parent, &pm, place, model, false, None);
         // Made after this frame's flashes were aged: it is drawn this frame whatever
         // its duration, and goes in the first frame its time is up.
         commands.entity(holder).insert((Flash { left: p.muzzle_flash_duration }, crate::particles::ModelEmitter::new(fnv_actor::resolve::mesh_path(model))));
@@ -647,7 +654,7 @@ fn draw_flying(
                             long_axis(pm.bounds)
                         );
                     }
-                    let (e, _) = spawn_effect(&mut commands, fx, world_root, &pm, placed, model.unwrap_or_default(), v.beam.is_some());
+                    let (e, _) = spawn_effect(&mut commands, fx, world_root, &pm, placed, model.unwrap_or_default(), v.beam.is_some(), None);
                     // Its own particle systems too (the flamer's flame strips, the laser's
                     // sparks; particles.md §6.2).
                     commands.entity(e).insert((out(tail), crate::particles::ModelEmitter::new(fnv_actor::resolve::mesh_path(model.unwrap_or_default()))));
@@ -801,7 +808,17 @@ fn without_addons(pm: &Arc<PreparedModel>) -> Arc<PreparedModel> {
     Arc::new(still)
 }
 
-/// Impact effects: the IPCT's model where a shot landed, for the IPCT's duration.
+/// How long an impact's model stays and gives off particles. One whose puff comes from its
+/// add-on nodes: for its own clip's length (`clip` seconds, 0: none) [observed:
+/// p97b_impact_dirt_still_10052, p97c_impact_con_still_10052, p97d_impact_wood_still_10052],
+/// which the record's `duration` neither cuts nor stretches [observed:
+/// p84a_sword_impact_dust_10052]. Any other: the record's duration
+/// [documented: xEdit IPCT "Effect - Duration"]. docs/spec-notes/particles.md §2 (#10052).
+fn impact_secs(pm: &PreparedModel, clip: f32, duration: f32) -> f32 {
+    if clip > 0.0 && pm.nodes.iter().any(|n| n.addon.is_some()) { clip } else { duration }
+}
+
+/// Impact effects: the IPCT's model where a shot landed, for [`impact_secs`].
 fn impacts(
     mut commands: Commands,
     mut landed: MessageReader<ImpactFx>,
@@ -836,13 +853,13 @@ fn impacts(
         let place = Transform { translation: Vec3::from_array(hit.point), rotation: Quat::from_rotation_arc(Vec3::Z, along), scale: Vec3::ONE };
         // Its own particle systems, if any (the debris of an explosion's dirt impact).
         let path = fnv_actor::resolve::mesh_path(model);
-        let left = i.effect_duration;
+        let left = impact_secs(&pm, clip_secs(&pm), i.effect_duration);
         if let Some((bone, at)) = hit.stump.and_then(|b| Some((b, bones.get(b).ok()?))) {
-            let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &without_addons(&pm), place, model, false);
+            let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &without_addons(&pm), place, model, false, None);
             commands.entity(holder).insert(Flash { left });
             bleed_from(&mut commands, bone, at, root_place, &pm, &path, place, left);
         } else {
-            let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, model, false);
+            let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, model, false, Some(left));
             commands.entity(holder).insert((Flash { left }, crate::particles::ModelEmitter::new(path)));
         }
         fx.impacts += 1;
@@ -943,12 +960,12 @@ fn explosions(
                     info!("shot fx: explosion {name} drawn at {scale:.2} times the size of {path}, by its blast radius");
                 }
                 if let Some((bone, at)) = b.stump.and_then(|s| Some((s, bones.get(s).ok()?))) {
-                    let (h, length) = spawn_effect(&mut commands, &mut fx, world_root, &without_addons(&pm), place, m, false);
+                    let (h, length) = spawn_effect(&mut commands, &mut fx, world_root, &without_addons(&pm), place, m, false, None);
                     let emitter = bleed_from(&mut commands, bone, at, root_place, &pm, &path, place, explosion_secs(length));
                     crate::particles::size_emitters(&mut commands, emitter, scale);
                     (h, length)
                 } else {
-                    let (h, length) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, m, false);
+                    let (h, length) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, m, false, None);
                     commands.entity(h).insert(crate::particles::ModelEmitter::new(path));
                     crate::particles::size_emitters(&mut commands, h, scale);
                     (h, length)
@@ -1020,7 +1037,7 @@ fn temp_particles(
         let place = Transform::from_translation(Vec3::from_array(request.position))
             .with_rotation(Quat::from_rotation_arc(Vec3::Z, normal))
             .with_scale(Vec3::splat(request.scale));
-        let (holder, _) = spawn_effect(&mut commands, &mut fx, root, &model, place, path, false);
+        let (holder, _) = spawn_effect(&mut commands, &mut fx, root, &model, place, path, false, None);
         let duration = f64::from(request.duration).clamp(0.0, MAX_TEMP_PARTICLE_SECONDS);
         commands.entity(holder).insert((TempParticleExpiry(now + duration), crate::particles::ModelEmitter::new(path.clone())));
     }

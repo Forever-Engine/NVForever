@@ -642,6 +642,11 @@ pub fn spawn_model(
 ) -> SpawnedWeapon {
     let mut out = SpawnedWeapon::default();
     for s in part.shapes.iter().filter(|s| !s.cap) {
+        // No clip can reveal a block without a target name.
+        let unnamed = |n: &Option<String>| n.as_deref().is_none_or(str::is_empty);
+        if (s.initial_hidden && unnamed(&s.name)) || s.hidden_ancestors.iter().any(|a| unnamed(&a.name)) {
+            continue;
+        }
         let names = || s.ancestors.iter().filter_map(|(n, _)| n.as_deref()).chain(s.name.as_deref());
         let bone = names().find_map(|n| nvf_assets::actor::upb_bone(bones, n, &skel.by_name));
         let tr = Transform::from_matrix(Mat4::from(s.transform));
@@ -661,7 +666,14 @@ pub fn spawn_model(
         } else if let Some(g) = names().find_map(|n| gun_nodes.iter().find(|g| g.eq_ignore_ascii_case(n))) {
             out.gun.push((e, g.clone()));
         }
-        out.visibility.add_shape(e, names());
+        if s.is_initially_hidden() {
+            commands.entity(e).insert(Visibility::Hidden);
+        }
+        // The root transform is omitted from ancestors, but its hidden bit still applies.
+        let hidden = s.hidden_ancestors.iter().filter_map(|a| a.name.as_deref());
+        let ancestors = s.ancestors.iter().filter_map(|(n, _)| n.as_deref()).chain(hidden.clone());
+        let defaults = ancestors.map(|name| (name, !hidden.clone().any(|n| n == name)));
+        out.visibility.bind_shape(e, defaults.chain(s.name.as_deref().map(|name| (name, !s.initial_hidden))));
         if let Some(drawn) = bone.is_none().then(|| drawn_place(held, s)).flatten() {
             out.posed.push((e, tr, Transform::from_matrix(Mat4::from(drawn))));
         }
@@ -710,20 +722,26 @@ pub fn gun_shown(hold: &WeaponHold, name: &str, last: Option<bool>) -> bool {
 }
 
 /// [design, #2512] Visibility of model targets, shared by all shapes below each target.
-/// `PreparedPart` drops model-hidden geometry (`nvf-assets/src/actor.rs::prepare_part`),
-/// so retained shapes and their ancestors have a shown model default.
+/// Keep distinct defaults for identically named blocks. A matching clip drives both.
 #[derive(Default)]
 pub struct WeaponVisibility {
     nodes: Vec<(String, bool)>,
+    defaults: Vec<bool>,
     shapes: Vec<(Entity, Vec<usize>, Option<bool>)>,
 }
 
 impl WeaponVisibility {
+    #[cfg(test)]
     fn add_shape<'a>(&mut self, entity: Entity, names: impl Iterator<Item = &'a str>) {
+        self.bind_shape(entity, names.map(|n| (n, true)));
+    }
+
+    fn bind_shape<'a>(&mut self, entity: Entity, names: impl Iterator<Item = (&'a str, bool)>) {
         let mut targets = Vec::new();
-        for name in names {
-            let i = self.nodes.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
-                self.nodes.push((name.to_string(), true));
+        for (name, shown) in names {
+            let i = self.nodes.iter().zip(&self.defaults).position(|((n, _), default)| *default == shown && n.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
+                self.nodes.push((name.to_string(), shown));
+                self.defaults.push(shown);
                 self.nodes.len() - 1
             });
             if !targets.contains(&i) {
@@ -751,8 +769,8 @@ impl WeaponHold {
         let before: Vec<bool> = self.visibility.nodes.iter().map(|(_, shown)| *shown).collect();
         let stage = self.anim.stage;
         if self.visibility_stage != Some(stage) && stage != Stage::Drawn {
-            for (_, shown) in &mut self.visibility.nodes {
-                *shown = true;
+            for ((_, shown), default) in self.visibility.nodes.iter_mut().zip(&self.visibility.defaults) {
+                *shown = *default;
             }
         }
         self.visibility_stage = Some(stage);
@@ -779,7 +797,7 @@ pub fn reparent(mut commands: Commands, mut q: Query<ReparentItem>, parents: Que
         for (node, shown) in w.part_visibility(pose.and_then(|p| p.weapon_visibility.as_ref())) {
             __nvf_fast_log_info!("npc weapon part: {} {node} {}", name.map_or("actor", |n| n.as_str()), if shown { "shown" } else { "hidden" });
         }
-        let WeaponVisibility { nodes, shapes } = &mut w.visibility;
+        let WeaponVisibility { nodes, shapes, .. } = &mut w.visibility;
         for (e, targets, last) in shapes {
             // [design, #2512] Package hiding masks clip state without changing it;
             // back-mounted shapes do not inherit the Weapon node's visibility.
@@ -1216,6 +1234,16 @@ pub(crate) mod tests {
         app.update();
         assert_eq!(visibility(&app, back), Visibility::Inherited);
         assert_eq!(visibility(&app, covered), Visibility::Hidden);
+    }
+
+    #[test]
+    fn hidden_weapon_targets_can_be_revealed_until_reset() {
+        let mut w = WeaponHold::new(stance(), true, 7);
+        w.visibility.bind_shape(Entity::PLACEHOLDER, [("Panel", false), ("Cover", false)].into_iter());
+        let show = visibility_clip(0.0, vec![("panel", vec![(0.0, true)]), ("cover", vec![(0.0, true)])]);
+        assert_eq!(w.part_visibility(Some(&(show, 0.0))), [("Panel".into(), true), ("Cover".into(), true)]);
+        w.anim.stage = Stage::Holstered;
+        assert_eq!(w.part_visibility(None), [("Panel".into(), false), ("Cover".into(), false)]);
     }
 
     #[test]

@@ -197,9 +197,10 @@ impl Ai {
     /// out into Big Town within the distance his homecoming package 0x0602907E asks for, was
     /// home at once and so counted as rescued (#10008). [observed: an unloaded actor was at
     /// its new package's place in the sample the package began, ai-observer.md §7;
-    /// hypothesis: that it is so for the first package too.] A locked door on the way does
-    /// not matter, as nobody walks it: Red (0x06025252) belongs behind one, as a captive
-    /// [design]. Later packages are walked as before (Malcolm Holmes, [`crate::process`]).
+    /// hypothesis: that it is so for the first package too.] A locked door on the way that
+    /// opens in place does not matter: Red (0x06025252) belongs behind one, as a captive. A
+    /// locked load door keeps it out, unless it has the key or owns the door [observed: both,
+    /// base game, packages.md §8.1]. Later packages are walked as before (Malcolm Holmes, [`crate::process`]).
     ///
     /// The loaded area ([`Ai::set_loaded`]) decides, not the process level: the engine hands
     /// an actor over and updates it in one frame, and sorts it into its level in the next.

@@ -77,14 +77,14 @@ const JUNK: u32 = 0x240;
 fn build_fixture() -> (FormStore, RefTable) {
     let tes4 = record(b"TES4", 1, 0, &[sub(b"HEDR", cat(&[&1.34f32.to_le_bytes(), &1u32.to_le_bytes(), &0x800u32.to_le_bytes()]))]);
     let weaps = cat(&[
-        &weap(PISTOL, "TestPistol", "9mm Pistol", 100, 1.5),
+        &weap(PISTOL, "TestPistol", "7mm Pistol", 100, 1.5),
         &weap(RIFLE, "TestRifle", "Varnish Rifle", 150, 5.5),
-        &weap(KNIFE, "TestKnife", "Combat Knife", 50, 1.0),
+        &weap(KNIFE, "TestKnife", "Carpet Knife", 50, 1.0),
     ]);
     let miscs = cat(&[
         &misc(NOTE_A, "TestNoteA", "Alpha Note"),
         &misc(NOTE_B, "TestNoteB", "Beta Note"),
-        &misc(JUNK, "TestJunk", "Tin Can"),
+        &misc(JUNK, "TestJunk", "Tin Lid"),
     ]);
     let keys = key(KEY_A, "TestKeyA", "Shack Key");
     let [ce, cf] = named("TestCardA", "Ace of Spades");
@@ -252,7 +252,7 @@ fn nested_weapon_categories_open_equip_and_back_restore_selection() {
     m.apply_ysi_options(true, true, tag_for);
     assert_eq!(m.folder, Some(Folder::Ysi(1)));
     let inside_pistols: Vec<&str> = m.list(Side::Player).rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(inside_pistols, vec!["Back", "9mm Pistol"]);
+    assert_eq!(inside_pistols, vec!["Back", "7mm Pistol"]);
 
     // Equip 9mm Pistol inside the nested subfolder.
     m.apply(&mut world, Command::Down);
@@ -286,7 +286,7 @@ fn misc_threshold_and_caravan_cards_use_ysi_categories_without_vanilla_duplicati
 
     // Only 1 note (min_count = 2), so Alpha Note stays flat; Keyring & Caravan Deck collapse.
     let names: Vec<&str> = m.list(Side::Player).rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, vec!["Tin Can", "Alpha Note", "Keyring", "Caravan Deck"]);
+    assert_eq!(names, vec!["Tin Lid", "Alpha Note", "Keyring", "Caravan Deck"]);
     assert!(m.list(Side::Player).rows.iter().all(|r| !matches!(r.folder, Some(FolderRow::Open(Folder::Keys | Folder::Cards)))));
 
     // Adding a second distinct note crosses count: 2 and collapses both into Notes (2).
@@ -294,7 +294,7 @@ fn misc_threshold_and_caravan_cards_use_ysi_categories_without_vanilla_duplicati
     m.refresh(&mut world).unwrap();
     m.apply_ysi_options(true, true, tag_for);
     let names_after: Vec<(&str, i32)> = m.list(Side::Player).rows.iter().map(|r| (r.name.as_str(), r.count)).collect();
-    assert_eq!(names_after, vec![("Tin Can", 1), ("Notes", 2), ("Keyring", 1), ("Caravan Deck", 1)]);
+    assert_eq!(names_after, vec![("Tin Lid", 1), ("Notes", 2), ("Keyring", 1), ("Caravan Deck", 1)]);
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn tab_switch_search_icons_off_and_vanilla_disabled_behave_cleanly() {
     m.set_search(&mut world, "pistol").unwrap();
     m.apply_ysi_options(true, true, tag_for);
     let search_names: Vec<&str> = m.list(Side::Player).rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(search_names, vec!["9mm Pistol"]);
+    assert_eq!(search_names, vec!["7mm Pistol"]);
 
     // Clearing search with bAddInventoryIcons = 0 still folds categories while stripping row icons.
     m.set_search(&mut world, "").unwrap();
@@ -336,7 +336,7 @@ fn tab_switch_search_icons_off_and_vanilla_disabled_behave_cleanly() {
     m.set_ysi_categories(None);
     m.refresh(&mut world).unwrap();
     let vanilla_weapons: Vec<&str> = m.list(Side::Player).rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(vanilla_weapons, vec!["9mm Pistol", "Combat Knife", "Varnish Rifle"]);
+    assert_eq!(vanilla_weapons, vec!["7mm Pistol", "Carpet Knife", "Varnish Rifle"]);
     m.apply(&mut world, Command::SetCategory(Side::Player, Category::Misc));
     assert_eq!(m.list(Side::Player).rows[0].folder, Some(FolderRow::Open(Folder::Keys)));
 }
