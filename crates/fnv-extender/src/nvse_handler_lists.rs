@@ -39,7 +39,7 @@ const KNOWN: &[&str] = &[
     "showoff:onpreactivateinventoryitem", "showoff:onpreactivateinventoryitemalt", "showoff:onpovchange",
     "showoff:oncompleteobjective", "showoff:ondisplayobjective", "showoff:onweaponunholster", "showoff:onfireweapon",
     "showoff:onprojectilecreate", "showoff:onprojectiledestroy", "showoff:onweaponholster",
-    "showoff:onshowcornermessage",
+    "showoff:onshowcornermessage", "showoff:onplayerjump",
 ];
 
 /// The StringMap of a handler's filters: "first"/"second" for SetEventHandler, the
