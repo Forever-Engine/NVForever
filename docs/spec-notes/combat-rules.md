@@ -1329,6 +1329,11 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   - is the hit of whoever set it off, with that weapon: the shooter of the projectile
     that exploded, the actor who detonated a placed charge, the attacker whose hit
     reached a destruction stage. A stage reached by burning down has no attacker
+    [design]. In a co-op game it has: burning down is the doing of the hit that took the
+    object to the stage it burns in, and what a hit's scripts do to an object (a gas
+    cloud's OnHitWith) is that hit's, so that the friendly fire setting covers these
+    blasts and their kills have an owner [design, co-op only, #5574]. There too, one a
+    script set burning, or that burned already when the save was made, has no attacker
     [design]. Until 2026-10-19 every blast was the player's, with the player's weapon:
     an NPC's Incinerator or grenade on another NPC gave the player XP and a hit marker,
     ran OnHit with the player as the attacker, and was left out of the `npc hits
@@ -1494,6 +1499,11 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
     its speed at each bounce [hypothesis: Bouncy Mult multiplies]. It used to keep the
     Bouncy Mult itself, 1.0 for the frag grenade and the frag mine, so they bounced at
     full speed until the fuse ran out (§11 "Checked") or, a mine, for ever.
+- **Placed mines float in the original** [observed: p137_do_placed_mines_settle_8593]: the
+  three frag mines on the bridge north of Primm (0x00172DB5, 0x00172DDA, 0x00172DDC) read
+  6.05 units above their placed height from the first moment they are loaded. They stay there
+  for the 20 s watched, with a gap under them that shows in the pictures. Nothing puts them
+  down. Where the 6.05 comes from, and whether other mines get it too, is not known.
 - **Drawn**: render streaming draws PGRE references (PROJ bases) with their projectile's
   model. The drawing code marks the light meshes (`MineLight`).
 - **Checked** [observed 2026-10-19, smoke `mines-placed` and `mines-thrown`]:

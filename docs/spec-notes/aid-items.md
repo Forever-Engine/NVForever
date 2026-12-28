@@ -402,8 +402,10 @@ Food:      fMagicSurvivalSkillBase + fMagicSurvivalSkillMult × Survival / 100  
 - Chems carry an effect `EFID` 0x0000014F that no master defines [observed: 15 items;
   magnitude 30 and duration 108,000 s on 12 (Buffout, Jet, Mentats, Psycho, Med-X's
   Morphine, Rocket, Slasher, Rebound, Steady …), 12 / 2,880 on two, 20 / 3,600 on Ant
-  Nectar]. It is the "UMON" usage monitor of the Addiction Formula page (see also the
-  [observed] note at the end of this file on Healing Systems.esp and PipBoyUITweaks).
+  Nectar]. It is the "UMON" usage monitor of the Addiction Formula page [hypothesis:
+  GetSpellUsageNum's example returns "the number of times Psycho has been used, multiplied
+  by 30", the magnitude these effects have]. See also the [hypothesis] note at the end of this file
+  on Healing Systems.esp and PipBoyUITweaks.
 - GetSpellUsageNum returns the uses while the monitor is active, times its magnitude
   [documented]. Modelled: the monitor is an active effect of the item; a use while it is
   active adds the magnitude to its count and its duration to its time (the rule for the
