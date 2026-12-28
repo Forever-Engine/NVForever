@@ -82,6 +82,13 @@ pub fn perk_due(g: &Game, level: i32) -> bool {
 
 /// Open the level-up menu for the player's level now.
 pub fn open(g: &mut Game) {
+    g.level_up_points = None;
+    g.open_menu(menus::LEVEL_UP);
+}
+
+/// ShowLevelUpMenuEx supplies the final budget for this opening (levelup.md §4).
+pub fn open_with_points(g: &mut Game, points: i32) {
+    g.level_up_points = Some(points.max(0));
     g.open_menu(menus::LEVEL_UP);
 }
 
@@ -161,7 +168,8 @@ impl SkillSheet {
         let start = skills.iter().map(|&s| actor::actor_value(g, FormId::PLAYER_REF, s).unwrap_or(0.0).round() as i32).collect();
         let per_point = skills.iter().map(|s| if g.player.tag_skills.contains(s) { tag_mult } else { 1 }).collect();
         let permanent: Vec<i32> = skills.iter().map(|&s| actor::permanent_value(g, FormId::PLAYER_REF, s).unwrap_or(0.0).round() as i32).collect();
-        let mut sheet = SkillSheet::new(skills, start, per_point, points_for(g, level));
+        let points = g.level_up_points.take().unwrap_or_else(|| points_for(g, level));
+        let mut sheet = SkillSheet::new(skills, start, per_point, points);
         sheet.permanent = permanent;
         // The player's tweak: each skill's most is its base and its governing attribute's
         // share and Luck's, at most the cap, tagged skills spared when asked [design: docs/design/tweaks.md].

@@ -119,6 +119,20 @@ pieces with the character-creation menus (chargen.md).
   experience (`fnv_game::experience::level_up`, experience.md §3) raises the level and
   opens it the same way.
 
+### ShowLevelUpMenuEx
+
+[observed: 2026-12-27, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9,
+JIP LN NVSE 57.30, 10 official base masters, Goodsprings exterior,
+read-only PrintToConsole script probes] In v7 both commands returned 0 and opened
+1027 on page 0 without changing level. At level 2 ShowLevelUpMenu supplied
+13 points. ShowLevelUpMenuEx supplied exactly its argument as _MaxPoints
+(-1, 0, 1, 2, 15, 20), still ending on page 1. At level 3 the extended
+command supplied 0, 1 or 15 and ended on page 0.
+
+[design] Use the supplied budget once when constructing the skill sheet.
+Clamp negative spendable points to zero so the page can complete. Discard
+an unused budget on close. Keep normal perk eligibility and skill caps.
+
 ## 5. Drawing and keys (`nvf_play::levelup`)
 
 - As §2–§3. Without the game's pictures the arrows are drawn as "+" and "−" signs.

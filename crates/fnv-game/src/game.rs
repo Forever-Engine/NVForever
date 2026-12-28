@@ -3467,6 +3467,8 @@ pub struct Game<'a> {
     /// the quest delay of GameMode) [observed: layer5-captures.md §8.3 e]. Part of the
     /// engine API, docs/spec-notes/scripts.md §7.2.
     pub menu: Option<u16>,
+    /// Explicit budget awaiting the level-up skills page. Not saved.
+    pub(crate) level_up_points: Option<i32>,
     /// Which function opened the race menu (1036): it is one menu for the race menu, the
     /// barber and the plastic surgeon, which change different parts of the look
     /// (docs/spec-notes/character-creator.md §10). Not saved.
@@ -5224,6 +5226,7 @@ impl<'a> Game<'a> {
             fighting: BTreeSet::new(),
             condition_target: None,
             menu: None,
+            level_up_points: None,
             race_menu: RaceMenu::Creator,
             race_menu_studio: false,
             menu_under: None,
@@ -9581,6 +9584,7 @@ impl<'a> Game<'a> {
             !std::mem::take(v).is_empty()
         }
         match code {
+            menus::LEVEL_UP => self.level_up_points.take().is_some(),
             menus::BARTER => drop(&mut self.barter_requests),
             menus::CONTAINER => drop(&mut self.teammate_containers),
             crate::crafting::RECIPE_MENU => drop(&mut self.recipe_requests),

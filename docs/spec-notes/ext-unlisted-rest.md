@@ -219,6 +219,8 @@ crashed ran alone]. Code: `crates/fnv-extender/src/nvse_unlisted2.rs`.
 - **SetAnimInterpPriority, CopyAnimPriorities, RemoveAnimTextKey, QueueNextAnim,
   SetAnimAdditiveInterpsWeightMult**: 0, and no getter showed a change (`knv2.setprio` then
   `prio.after` -1; `queue` then `queued.after` 0). NVForever answers 0.
+  [design] Without kNVSE override playback, keep the observed -1 priority after
+  setting 70 on the idle clip node Bip01 Head (kNVSE 37, knv2).
   SetAnimAdditiveInterpsWeightMult takes four numbers and an optional fifth [observed: the
   compile-shape run, §1]. That run used only zeros, so it does not tell an int from a float,
   and no page documents the command. The Additive Hit Reactions mod passes `0.1` to it
@@ -412,12 +414,36 @@ commands that touch the menus, the sky or the minimap ran one per launch].
 
 - **EnableImprovedRecipeMenu**: enables JIP LN's improved Recipe Menu behavior for the session (extending the crafting menu with usability improvements such as preserving menu selection state and streamlining crafting) and returns `0` [documented: https://geckwiki.com/index.php?title=EnableImprovedRecipeMenu (JIP LN NVSE); `0` return observed in the `rest5` probe in this section; no third-party DLL or source consulted]. NVForever's session-flag wiring (`Unlisted2State::improved_recipe_menu`) and concrete menu behavior — per-category filter and selection memory across re-opens, skipping the "How many?" prompt when `most == 1`, resetting on new session/load, and leaving vanilla RecipeMenu behavior unchanged until a script calls `EnableImprovedRecipeMenu` — are [design].
 
+**JIP session and menu commands** [observed: 2026-12-27, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9,
+JIP LN NVSE 57.30, 10 official base masters, Goodsprings exterior,
+read-only PrintToConsole script probes]
+
+- ShowLevelUpMenuEx (v7) opened menu 1027 and returned 0. See levelup.md.
+- ToggleNoMovementCombat (v2, v4) queried one flag across references. Setting
+  1 on the player returned 0, NPC and item queries returned 1, setting 0 on the
+  NPC returned 1 and the player query returned 0. With 1 set, a combat NPC
+  still moved (+10.2 x, +154.0 y over 25 ticks, v3). [design] Store a session
+  boolean, treating nonzero as enabled. [hypothesis] Any further effect is unknown.
+- ReloadCharController (v2, v4) returned 0. Grounded player and NPC remaining
+  fall times went from 3.678 and 4.907 to zero with unchanged height, scale and
+  grounded state. Airborne player elapsed/remaining fell from 0.2320/3.7230
+  to zero, IsInAir from 1 to 0, with less landing damage (822.31 vs 951.97).
+  An item showed no change. [design] Clear actor readings immediately and
+  request a new fall origin through ResetFallTime's queue. Physics supplies
+  subsequent readings. This does not rebuild a native controller.
+- ResetClouds (v2) returned 0 and preserved both SetWeatherTraitNumeric cloud
+  speeds (0.0204/0.0000 changed to 0.1000/0.1000 before reset).
+  [design] Coalesce requests to invalidate the sky layers' cached weather
+  identities. Refresh from the active weather on the next layer update,
+  retaining overrides and the shared cloud and shadow clock. The original
+  renderer's internal action was not measured.
+
 **Constant answers** (each [observed] for the inputs probed; what each changes is not seen):
 
 | Answer | Commands |
 |---|---|
 | 1 | GetQuestTargetsChanged |
-| 0 | GetScriptBlockDisabled, SetScriptBlockDisabled, IsAttackQueued, GetRecipeMenuNumSubcategories, SetWaterTrait, ToggleDepthClear, ToggleNoMovementCombat, ToggleNoZPosReset, ToggleNodeCollision, SuppressQuestMessages, UnlockRecipeMenuQuantity, SetItemFilter, InitItemFilter, SetTextureTransformKey, ClearModelAltTextures, InitRockItLauncher, SetWindSpeedMult, SwapObjectLOD, ScrollMouseWheel, InitMiniMap, UpdateMiniMap, ReloadCharController, ReloadCloudTextures, ResetClouds, ShowLevelUpMenuEx |
+| 0 | GetScriptBlockDisabled, SetScriptBlockDisabled, IsAttackQueued, GetRecipeMenuNumSubcategories, SetWaterTrait, ToggleDepthClear, ToggleNoZPosReset, ToggleNodeCollision, SuppressQuestMessages, UnlockRecipeMenuQuantity, SetItemFilter, InitItemFilter, SetTextureTransformKey, ClearModelAltTextures, InitRockItLauncher, SetWindSpeedMult, SwapObjectLOD, ScrollMouseWheel, InitMiniMap, UpdateMiniMap, ReloadCloudTextures |
 | no array | GetObjectiveTeleportLinks (quest VMS01, objective 10) |
 
 Note on **SetWaterTrait**: the historical `rest5` probe observation above (`0` return)
