@@ -539,7 +539,8 @@ Matched:
   target outdoors out to about 1,100 units, one of Perception 10 to about 2,100, so distance
   decides as it did there [hypothesis: that this is why 1,500 units went either way].
   Everything else goes by the value as for any target. How long a fight with one who sneaks
-  under a cloak goes on is our timers', not fitted to the 19 to 25 s.
+  under a cloak goes on is our timers', not fitted to the 19 to 25 s. Between NPCs the wider
+  rule of #9213 holds: noticed is enough, in view or not (actor-behaviour.md §2.3).
 
 Known differences, nothing changed:
 
