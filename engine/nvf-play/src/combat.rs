@@ -6121,7 +6121,9 @@ fn hit_on_corpse(r: Option<&HitResult>) -> bool {
 /// player's only. Another actor's armour keeps its condition [observed: Cook-Cook's
 /// armour stayed at health 85 and his DT at 13 through 60 hits, and the troopers' and
 /// Fiends' through theirs, AI observer campaign fight_stats_round 2026-10-19,
-/// npc-behaviour-compare.md §9].
+/// npc-behaviour-compare.md §9]. `wear`: the points a handler of One111's damage events
+/// left in place of the rule's (`one111_damage`).
+#[allow(clippy::too_many_arguments)]
 fn wear_armor(c: &Combat, script: Option<&mut ScriptState>, sim: &mut SimState, stats: &mut CombatStats, target: FormId, zone: Zone, through: f32, wear: Option<f32>) {
     if target != FormId::PLAYER_REF || keeps_condition(target, god_mode()) {
         return;
