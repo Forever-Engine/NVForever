@@ -17,7 +17,7 @@ use std::path::Path;
 
 /// The Tops greeter, her frisking trigger (activated by her it moves the player's weapons to
 /// the locker, activated by the player at the way out it gives them back) and the locker
-/// [observed: FalloutNV.esm REFR 0x001287E8, SCPT 0x001287E2 and 0x001287E4, script records].
+/// [observed: FalloutNV.esm REFR 0x001287E8, SCPT 0x001287E2 and 0x001287E4, fnvtool script decompile].
 const GREETER: FormId = FormId(0x0012_8594);
 const FRISK: FormId = FormId(0x0012_87E8);
 const LOCKER: FormId = FormId(0x0012_7D84);
