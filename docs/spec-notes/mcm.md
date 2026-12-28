@@ -348,13 +348,23 @@ for unmodded vanilla or baseline external-XML sessions):
     bounded with protocol synchronization if the user edits or the script does not answer
     [design]. Accepting writes `_Value1`–`_Value3` [documented: §1, §2.4] and mirrors
     packed `RRRGGGBBB` to `_Value` [design].
-  - `McmDriver::snapshot` captures `Option{i}/image` and `MCM_ModTitle/ModTitle1|2/image`
-    visibility/filenames for native `ImageNode` rendering in `mods_native` [design].
+  - `Option{i}/image` (`filename`/`visible`) and `MCM_ModTitle/ModTitle1|2/image`
+    (`filename`/`visible`) tile paths in the virtual tree and driver snapshot are
+    `[hypothesis]` pending observer check `8809-mcm-tile-tree-slots-and-capacities`;
+    rendering resolved filenames as native `ImageNode`s via `interface::Pictures` in
+    `mods_native` is `[design]`. Initializing `MCM_RGB/_Value1..3` to `255`/`182`/`66` in
+    the virtual tree is `[design]` (matching MCM's documented default `_RGB` amber in
+    §2.3; the `MCM_RGB` tile slot itself remains `[hypothesis]`).
 - **MCM Extender JSON parity (`crates/fnv-game/src/mcm_json.rs`):**
-  - External JSON schema extensions (`vars[].numVar`, multi-channel `scales` /
-    `scale1`–`scale3`, `enable == 2`, and JSON `type` `6` Action / `7` Text / `8`
-    MultiScale / `9` Color conventions) remain `[hypothesis]` pending a cited public
-    schema spec (observer check 8809-mcm-extender-json-schema).
+  - **Provenance of `[hypothesis]` schema extensions:** No extender or plugin source code,
+    DLL, or external mod archive was consulted. `enable == 2` and option `type` `6`
+    (custom toggle / action), `7` (fixed text), `8` (multi-scale), and `9` (RGB color)
+    were inferred by analogy with MCM 1.5's documented option protocol in §2.3–§2.4
+    (MCM Guide v6, Pelinor, 2012-05-10) and the existing §7.2 `[hypothesis]` keys (where
+    `vars[].numVar` was already listed), and `scales` / `scale1`–`scale3` were conjectured
+    as JSON analogues to MCM 1.5's `_scales` / `_Value1`–`_Value3`. All of these remain
+    `[hypothesis]` pending a cited public schema doc or real JSON mod inspection in
+    observer check `8809-mcm-extender-json-schema`.
   - Host behavior `[design]`: `numVar` reads/writes only declared numeric (`Int` /
     `FloatOrRef`) quest/object script variables via `Game::instance_of` / `var` / `store`
     (rejecting `VarType::Other` such as `string_var`/`array_var`); `scales` rejects empty,
@@ -362,10 +372,18 @@ for unmodded vanilla or baseline external-XML sessions):
     channel/variable cardinalities; partial per-channel defaults (`[Option<f64>; 3]`)
     preserve undeclared channels and normalize declared defaults through the same bounds/
     increment/decimal check used by sliders; single-var packed RGB refuses silent lossy
-    `f32` `GLOB` truncation; INI read/write paths enforce resolved-ancestor confinement
-    under the allowed root and reject symlinks; JSON `Action`, `MultiScale`, `Color`,
-    `Text`, and per-submenu `Defaults` execute through `script::with_world` against the
-    live played `SimState` world.
+    `f32` `GLOB` truncation; first home INI saves copy the installed `Data/Config` file
+    first so mod scripts reading the home override retain all untouched keys; symlinks are
+    allowed on read paths (INI reads and `requirements[].file`) so symlinked Data/mod
+    installs work and refused strictly on write paths (`ini_write_target_path`,
+    `confined_under_root`, `guard_write`); `IniCache` caches resolved read paths once per
+    session (zero per-frame `symlink_metadata`/`canonicalize` work while a JSON page is
+    open) and normalizes Windows case/separators; two-phase multi-channel commits publish
+    INI files atomically via exclusively created temp files (`sync_all`, `hard_link` with
+    `Unsupported`/`PermissionDenied` fallback to absence-checked `rename` for Linux FAT,
+    and guarded transaction-owned rollback); JSON `Action`, `MultiScale`, `Color`, `Text`,
+    and per-submenu `Defaults` execute through `script::with_world` against the live
+    played `SimState` world.
 - **Native Bevy Mods UI (`engine/nvf-play/src/pause/mods_native.rs`, `pause.rs`):**
   - **Graphical mouse-draggable sliders & multi-sliders:** visual slider tracks with
     proportional fill bars (`RelativeCursorPosition` click & continuous drag), `[-]`/`[+]`

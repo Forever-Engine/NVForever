@@ -1750,7 +1750,20 @@ fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_p
         "installed fallback Data/Config values (35, 85) must survive editing only Y"
     );
     let home_ini = std::fs::read_to_string(home_dir.join("FreshFallback.ini")).unwrap_or_default();
-    assert!(home_ini.contains("Y=75") && !home_ini.contains("X=") && !home_ini.contains("Z="));
+    assert!(
+        home_ini.contains("Y=75")
+            && home_ini.contains("X=35")
+            && home_ini.contains("Z=85")
+            && home_ini.contains("R=10")
+            && home_ini.contains("G=120")
+            && home_ini.contains("B=200"),
+        "first home save must copy installed Data/Config keys so scripts retain untouched settings; got:\n{home_ini}"
+    );
+    assert_eq!(
+        fb_cache.read_f64(&home_dir.join("FreshFallback.ini"), "P:X"),
+        Some(35.0),
+        "IniCache on home INI must see copied sibling keys immediately"
+    );
 
     // Same for fresh 3-var RGB: edit ONLY G to 180 -> AuxVar preserves fallback R=10 and B=200.
     assert!(fnv_game::mcm_json::write_option_channels_cached_with_fallback(

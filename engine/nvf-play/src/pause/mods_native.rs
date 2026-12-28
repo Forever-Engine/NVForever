@@ -1337,24 +1337,26 @@ pub(super) fn activate_selected_option(
                             McmOptionType::Toggle | McmOptionType::Checkbox => {
                                 let next = if cur != 0.0 { 0.0 } else { 1.0 };
                                 if let Some(g) = game {
-                                    mcm_json::write_option_value_cached(
+                                    mcm_json::write_option_value_cached_with_fallback(
                                         g,
                                         jm.save_file.as_deref(),
                                         opt,
                                         next,
                                         config_dir.as_deref(),
+                                        fallback_config_dir.as_deref(),
                                         &mut state.ini_cache,
                                     );
                                 }
                             }
                             McmOptionType::Action => {
                                 if let Some(g) = game {
-                                    mcm_json::write_option_value_cached(
+                                    mcm_json::write_option_value_cached_with_fallback(
                                         g,
                                         jm.save_file.as_deref(),
                                         opt,
                                         1.0,
                                         config_dir.as_deref(),
+                                        fallback_config_dir.as_deref(),
                                         &mut state.ini_cache,
                                     );
                                 }
@@ -1464,12 +1466,13 @@ pub(super) fn activate_selected_option(
                                 if opt.strings.len() == 2 {
                                     let next = if cur.round() as usize == 0 { 1.0 } else { 0.0 };
                                     if let Some(g) = game {
-                                        mcm_json::write_option_value_cached(
+                                        mcm_json::write_option_value_cached_with_fallback(
                                             g,
                                             jm.save_file.as_deref(),
                                             opt,
                                             next,
                                             config_dir.as_deref(),
+                                            fallback_config_dir.as_deref(),
                                             &mut state.ini_cache,
                                         );
                                     }
@@ -1494,12 +1497,13 @@ pub(super) fn activate_selected_option(
                                     state.focus = NativeMcmFocus::ListModal;
                                 } else if opt.call.is_some() {
                                     if let Some(g) = game {
-                                        mcm_json::write_option_value_cached(
+                                        mcm_json::write_option_value_cached_with_fallback(
                                             g,
                                             jm.save_file.as_deref(),
                                             opt,
                                             cur,
                                             config_dir.as_deref(),
+                                            fallback_config_dir.as_deref(),
                                             &mut state.ini_cache,
                                         );
                                     }
@@ -1600,12 +1604,13 @@ fn commit_scale_draft(
                         &mut state.ini_cache,
                     )
                 } else {
-                    mcm_json::write_option_value_cached(
+                    mcm_json::write_option_value_cached_with_fallback(
                         g,
                         jm.save_file.as_deref(),
                         opt,
                         committed.values[0],
                         config_dir.as_deref(),
+                        fallback_config_dir.as_deref(),
                         &mut state.ini_cache,
                     )
                 };
@@ -1694,15 +1699,17 @@ fn commit_keybind_scancode(
     commands: &mut Commands,
 ) {
     let config_dir = cfg.config_dir();
+    let fallback_config_dir = cfg.fallback_config_dir();
     if let Some((ji, smi, oi)) = state.awaiting_keybind_json.take() {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                let wrote = mcm_json::write_option_value_cached(
+                let wrote = mcm_json::write_option_value_cached_with_fallback(
                     g,
                     jm.save_file.as_deref(),
                     opt,
                     f64::from(dx),
                     config_dir.as_deref(),
+                    fallback_config_dir.as_deref(),
                     &mut state.ini_cache,
                 );
                 if !wrote {
@@ -1800,14 +1807,16 @@ fn commit_list_draft(
     if let Some((item_id, text, _)) = draft.items.get(draft.cursor) {
         if let Some((ji, smi, oi)) = draft.json_target {
             let config_dir = cfg.config_dir();
+            let fallback_config_dir = cfg.fallback_config_dir();
             if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
                 if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                    let wrote = mcm_json::write_option_value_cached(
+                    let wrote = mcm_json::write_option_value_cached_with_fallback(
                         g,
                         jm.save_file.as_deref(),
                         opt,
                         f64::from(draft.cursor as u32),
                         config_dir.as_deref(),
+                        fallback_config_dir.as_deref(),
                         &mut state.ini_cache,
                     );
                     if !wrote {

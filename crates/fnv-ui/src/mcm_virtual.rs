@@ -224,6 +224,8 @@ fn build_virtual_mcm_xml() -> String {
     s.push_str("</rect>\n");
 
     // 6. MCM_BG (*:6), 7. MCM_Bracket (*:7), 8. MCM_ModTitle (*:8)
+    // Child image tiles (`ModTitle1/image`, `ModTitle2/image`) are [hypothesis] pending
+    // observer check `8809-mcm-tile-tree-slots-and-capacities`.
     s.push_str(
         r#"<rect name="MCM_BG"><visible>0</visible></rect>
 <rect name="MCM_Bracket"><visible>0</visible></rect>
@@ -240,7 +242,9 @@ fn build_virtual_mcm_xml() -> String {
 "#,
     );
 
-    // 10..19
+    // 10..19 (`MCM_RGB` slot/spelling is [hypothesis] per `8809-mcm-tile-tree-slots-and-capacities`;
+    // initializing `MCM_RGB/_Value1..3` to 255/182/66 is [design], matching MCM's documented
+    // default `_RGB` amber in `docs/spec-notes/mcm.md` §2.3).
     s.push_str(
         r#"<hotrect name="MCM_Back"><visible>0</visible><_clicked>0</_clicked></hotrect>
 <hotrect name="MCM_Defaults"><visible>0</visible><_clicked>0</_clicked><_enable>0</_enable></hotrect>

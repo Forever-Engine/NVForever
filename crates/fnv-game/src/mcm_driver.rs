@@ -116,7 +116,8 @@ pub struct McmOptionRow {
     /// non-negative `_value1..3` (falling back to packed `_value` only when `_value1..3` hold
     /// the unset `-1` sentinel, never to presentation `_RGB`) [design].
     pub color_values: Option<[u8; 3]>,
-    /// Optional visible image filename from `Option{id}/image/filename` [design].
+    /// Optional visible image filename from `Option{id}/image/filename` [hypothesis:
+    /// observer check `8809-mcm-tile-tree-slots-and-capacities`].
     pub image: Option<String>,
 }
 
