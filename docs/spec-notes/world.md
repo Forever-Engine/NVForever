@@ -2520,8 +2520,23 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   emissive colour is black takes the source's colour in its place, at its own multiplier
   and through its glow map [hypothesis: scaled, black stays black, and lit windows and neon
   on the Strip that store it stayed dark at night; whether the original replaces every
-  emissive colour, and so also a coloured one, is not checked]. Shapes on references without
-  XEMI are unchanged. Before this the beam drew at full strength day and night and the rays were
+  emissive colour, and so also a coloured one, is not checked]. A driven lit shape with a
+  glow map shows glow map × colour × multiplier in display values, added to the lit surface
+  and clipped, without its diffuse texture or the image-space emissive scale [hypothesis,
+  fitted to two shapes in one screenshot of the original, the Strip at night, 2026-12-28:
+  the Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2, glow map mean
+  (170, 77, 97) where lit) shows (239, 147, 201), against (241, 144, 189) by this rule and
+  (142, 29, 53) when multiplied by its diffuse (106, 48, 69); the Tops' windows show their
+  glow map's near-white over a dark pane]. Other lit shapes keep the diffuse's share (nif.md
+  §6 "Emissive light"); a driven shape without a glow map does too. The driven material is
+  also given to the shapes of animated models, except those whose material a clip drives
+  (nvforever `emittance.rs` `rig_materials`): 62 models with a controller manager in the
+  game's archives have a shape with bit 29 [observed], among them the Silver Rush's windows and
+  the cave fungus. So Gomorrah's roof
+  lights (`gomorrahlights.nif`, reference 0x0013BA74, naming InvertedDaylightRegion) are lit at
+  night only: all its unlit shapes set bit 29, while the light shape of its sibling
+  `gomorrahlightsalwayson.nif` clears it [observed; that they are dark by day in the original
+  is not checked against a picture]. Shapes on references without XEMI are unchanged. Before this the beam drew at full strength day and night and the rays were
   white. References that scripts enable at run time (`nvf_play::script_draw`) take the
   same driven material (2026-10-23): the Strip's 32 street lamp beams
   (`StripLightBeamAct`, enable parents 0x0013BAE1-3, switched on at night) name the light

@@ -27,6 +27,7 @@ use fnv_extender::traits::*;
 use bevy::prelude::*;
 use fnv_world::lighting::{emittance, Emittance, RegionEmittance};
 use fnv_world::sky::{srgb_to_linear, weather, ColorType, Weather};
+use nvf_assets::nif_material::{display_emissive, emissive_in_display};
 use nvf_assets::NifMaterial;
 use std::collections::HashMap;
 
@@ -173,12 +174,24 @@ impl EmittanceState {
             m.base.emissive = LinearRgba::rgb(glow.level, glow.level, glow.level);
             m.base.emissive_texture = glow.mask;
         }
+        glow_map_alone(&mut m);
         let (base_color, emissive, unlit) = (m.base.base_color.to_linear(), m.base.emissive, m.base.unlit);
         let copy = materials.add(m);
         self.copies.insert((shared.id(), xemi), copy.clone());
         self.driven.push(Driven { copy: copy.clone(), source: xemi, base_color, emissive, unlit });
         self.hour = None;
         Some(copy)
+    }
+
+    /// The driven materials of an animated model's shapes, each with the entity `drawn` for
+    /// it. A shape whose material a clip of the rig drives keeps the clip's colour.
+    pub fn rig_materials(&mut self, world: &WorldData, materials: &mut Assets<NifMaterial>, rig: &nvf_assets::model::Rig, drawn: &[Entity], xemi: u32) -> Vec<(Entity, Handle<NifMaterial>)> {
+        rig.shapes
+            .iter()
+            .zip(drawn)
+            .filter(|(s, _)| s.external_emittance && !s.animated)
+            .filter_map(|(s, &e)| Some((e, self.material(world, materials, &s.material, xemi)?)))
+            .collect()
     }
 
     /// The copies held, for the stress census: each is held twice here (`copies`, `driven`).
@@ -322,6 +335,29 @@ fn note_weather_sources(state: &mut EmittanceState, sky: &SkyState) {
     }
 }
 
+/// A lit shape under a source glows by its glow map alone: map × colour × multiplier in
+/// display values, added to the lit surface and not multiplied by its texture. The
+/// image-space scale is left out [hypothesis, fitted to the original's gift shop neon and
+/// Tops windows; world.md §8 "External emittance"]. A shape without a glow map keeps its
+/// texture's share, and additive and multiply shapes their own display sums.
+fn glow_map_alone(m: &mut NifMaterial) {
+    if m.base.unlit || m.base.emissive_texture.is_none() || emissive_in_display(m.base.alpha_mode) {
+        return;
+    }
+    let e = m.base.emissive;
+    let level = e.red.max(e.green).max(e.blue);
+    if level <= 0.0 {
+        return;
+    }
+    // The step from the level to its display value goes to the shader (emissive_rule.y), so
+    // the bounce light, which reads the emissive colour, keeps the shape's own level.
+    let rise = display_emissive(level) / level;
+    let channel = |c: f32| display_emissive(c.max(0.0)) / rise;
+    m.base.emissive = LinearRgba::rgb(channel(e.red), channel(e.green), channel(e.blue));
+    m.extension.emissive_rule.x = 1.0;
+    m.extension.emissive_rule.y = rise;
+}
+
 fn scale(a: LinearRgba, b: LinearRgba) -> LinearRgba {
     LinearRgba::new(a.red * b.red, a.green * b.green, a.blue * b.blue, a.alpha)
 }
@@ -415,6 +451,35 @@ mod tests {
     fn scales_per_channel() {
         let s = scale(LinearRgba::new(1.0, 0.5, 0.25, 0.3), LinearRgba::rgb(0.5, 1.0, 0.0));
         assert_eq!((s.red, s.green, s.blue, s.alpha), (0.5, 0.5, 0.0, 0.3));
+    }
+
+    /// Only a lit shape with a glow map glows by the map alone, at its light in display values.
+    #[test]
+    fn a_driven_glow_map_shines_alone() {
+        let map: Handle<Image> = Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(9), default());
+        let shape = |mode, unlit, map: Option<Handle<Image>>| {
+            let mut m = NifMaterial::default();
+            (m.base.alpha_mode, m.base.unlit, m.base.emissive_texture) = (mode, unlit, map);
+            m.base.emissive = LinearRgba::rgb(3.0, 0.5, 0.0);
+            glow_map_alone(&mut m);
+            (m.extension.emissive_rule, m.base.emissive)
+        };
+        for mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::Blend] {
+            let (rule, e) = shape(mode, false, Some(map.clone()));
+            assert_eq!((rule.x, rule.z, rule.w), (1.0, 0.0, 0.0), "{mode:?}");
+            assert!((e.red - 3.0).abs() < 1e-4, "its level is kept: {e:?}");
+            for (drawn, stored) in [(e.red, 3.0f32), (e.green, 0.5), (e.blue, 0.0)] {
+                assert!((drawn * rule.y - stored.powf(2.2)).abs() < 1e-3, "{drawn} x {} for {stored}", rule.y);
+            }
+        }
+        for (what, other) in [
+            ("no glow map", shape(AlphaMode::Opaque, false, None)),
+            ("unlit", shape(AlphaMode::Opaque, true, Some(map.clone()))),
+            ("additive", shape(AlphaMode::Add, false, Some(map.clone()))),
+            ("multiply", shape(AlphaMode::Multiply, false, Some(map.clone()))),
+        ] {
+            assert_eq!(other, (Vec4::ZERO, LinearRgba::rgb(3.0, 0.5, 0.0)), "{what} keeps its rule");
+        }
     }
 
     /// A made-up lit window or neon tube: one square whose lit shader has these BSShaderFlags,
@@ -511,6 +576,25 @@ mod tests {
         };
         let (black, tinted, noflag, nomult) = (load("black"), load("tinted"), load("noflag"), load("nomult"));
         assert!(black.0 && tinted.0 && nomult.0 && !noflag.0, "world.rs drives the flagged shapes only");
+        // The same shape in an animated model takes the same driven copy; one without the flag,
+        // or whose colour a clip drives, keeps its own.
+        let entities: Vec<Entity> = (0..3).map(|_| app.world_mut().spawn_empty().id()).collect();
+        let shape = |external_emittance, animated| nvf_assets::model::RigShape {
+            node: 0, mesh: default(), material: black.1.clone(), skin: None, look: (String::new(), [0.0; 3], 6.0, 1.0),
+            refraction: 0.0, external_emittance, animated, morph: None, block: 0,
+        };
+        let rig = nvf_assets::model::Rig {
+            nodes: vec![], shapes: vec![shape(true, false), shape(false, false), shape(true, true)],
+            idle: None, door: None, groups: vec![], effect: None,
+        };
+        let drawn = entities.clone();
+        let driven = app
+            .world_mut()
+            .run_system_once(move |world: Res<WorldData>, mut state: ResMut<EmittanceState>, mut materials: ResMut<Assets<NifMaterial>>| {
+                state.rig_materials(&world, &mut materials, &rig, &drawn, 1)
+            })
+            .unwrap();
+        assert_eq!(driven, [(entities[0], black.2.clone())]);
         let mut schedule = Schedule::default();
         schedule.add_systems(update_emittance);
         let emissive = |app: &App, h: &Handle<NifMaterial>| {
