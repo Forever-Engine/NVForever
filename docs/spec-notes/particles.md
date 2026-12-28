@@ -295,6 +295,23 @@ names [hypothesis] unless tagged otherwise.
 - The flame model is a projectile model: its own systems are emitted while the
   projectile is drawn (`ModelEmitter` on projectiles, §3), as its add-on node 36 is.
 
+**The flamer in the original** (#10206), from the side at 1,000 units, at 01:00; distances
+along the flight from the muzzle, the picture ending at about 877 units [observed:
+p120a_flame_single_shot_10206, three shots at `sgtm 0.1`, times in game seconds;
+p120b_flame_burst_10206, six bursts of ten at normal speed]:
+- **Births**: new small puffs appear within about 30 units of the muzzle until 0.31 s after
+  a single shot, in all three.
+- **Speed**: the foremost puff slows from about 3,500 to 4,300 units/s to about 2,800 to
+  3,000 in the first 0.23 s; the first strip from about 2,700 to about 2,000. Most of the
+  light is slower and lies between 200 and 600 units at 0.4 s.
+- **End**: the light is brightest at 0.46 to 0.49 s; little is left at 0.75 s.
+- **A burst** reaches 655 to 876 units (middle value 776). 82 % of the light it adds lies
+  between 200 and 600 units, about 8 % beyond 600. It is gone about 0.8 s after the last shot.
+- **Strips** last about 0.2 to 0.25 s each. At normal speed the clear ones near the muzzle
+  are nearly level, about 100 to 150 units long and 10 to 30 high (by eye). At a tenth of the
+  speed they are upright streaks, 8 to 20 units long and 40 to 120 high. So the trail is
+  recorded in real time, not in game time [hypothesis, from the two lengths].
+
 ### 6.3 Bomb modifier (`NiPSysBombModifier`, 8 models)
 
 - Fields [documented]: `bomb_object` (a node), `bomb_axis`, `decay`, `delta_v`,

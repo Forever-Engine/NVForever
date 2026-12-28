@@ -49,6 +49,9 @@ Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 
 ## gilrs 0.11.2 (Apache-2.0 OR MIT, gilrs authors)
 
+The published crate carries no licence files; `LICENSE-APACHE` and `LICENSE-MIT` here are
+the gilrs repository's own, at the commit the crate was published from (07e286e2).
+
 Gamepad input under bevy_gilrs. One change (#3097), marked `NVForever patch` in
 `src/gamepad.rs` `Gilrs::next_event_priv`: a raw event for a pad id gilrs holds no data
 for (anything but the `Connected` that adds the next pad) is dropped, with one warning
@@ -1732,6 +1735,15 @@ envelope (`build_active_ortho_envelope`) when they support it.
 
 ## bevy_render 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
+[design] DX12 shader compiler (#10259), marked `NVForever patch (#10259)` in
+`src/settings.rs`: `WgpuSettings::default` takes `dxcompiler.dll` from the folder of the
+running exe (`std::env::current_exe`) and gives wgpu its full path, through the public
+`dx12_compiler_choice` and `dxc_beside`. Upstream looked for the file in the working
+folder, which is whatever folder the program starting the game chose, and passed wgpu the
+bare name. `WGPU_DX12_COMPILER` still comes first and the `statically-linked-dxc` feature
+second, as upstream; without the file it is FXC, as upstream. Tested in nvforever's
+`backend_note.rs` (this crate is no workspace member, so its own tests do not run).
+
 [design] Preserve the fourth global uniform word across Bevy upgrades.
 In `src/globals.rs`, `extract_time` copies the optional `SurfaceWeather` resource
 into the render world each frame. `GlobalsUniform::surface_weather` carries
@@ -2719,7 +2731,7 @@ rationale, and test notes are in `vendor/rapier3d/README.nvforever.md`.
 ## opus-rs 0.1.42+91f7e865 (BSD-3-Clause, restsend/opus-rs)
 
 Pure-Rust `#![forbid(unsafe_code)]` Opus audio codec used by co-op proximity voice chat
-(`engine/nvf-play/src/coop_voice/codec.rs`, #9995). Replaces `unsafe-libopus` 0.2.0
+(`engine/nvf-coop-voice/src/codec.rs`, #9995). Replaces `unsafe-libopus` 0.2.0
 (c2rust-transpiled libopus 1.3.1) so peer-supplied voice packets are decoded entirely in
 safe Rust without introducing a C toolchain or system library.
 
@@ -2727,7 +2739,7 @@ Vendored from `https://github.com/restsend/opus-rs` at commit
 `91f7e8651f6a758b8a2e892b8641b6b2f53a220c` (post-PR #119, which added
 `#![forbid(unsafe_code)]` and bit-for-bit parity fixes against libopus `f1afc4222a`;
 crates.io `0.1.42` predates PR #119 and `deny.toml` disallows git dependencies).
-`engine/Cargo.toml` excludes `vendor/opus-rs` and `engine/nvf-play/Cargo.toml` depends
+`engine/Cargo.toml` excludes `vendor/opus-rs` and `engine/nvf-coop-voice/Cargo.toml` depends
 on it by path (`opus-rs = { path = "../vendor/opus-rs" }`), matching the `wgpu-ffx`
 convention.
 
@@ -2738,5 +2750,5 @@ convention.
   `opusic-sys`) and `[[bench]]` (`benches/opus_bench.rs`), and the repository's non-library
   directories (`benches/`, `capi/`, `dnn-weights/`, `examples/`, `fixtures/`, `fuzz/`,
   `scripts/`, `tests/`) are omitted. Default features (`std`, `heap`) do not enable `dnn`.
-- Drop this vendor directory and switch `engine/nvf-play/Cargo.toml` to a crates.io
+- Drop this vendor directory and switch `engine/nvf-coop-voice/Cargo.toml` to a crates.io
   version once `restsend/opus-rs` publishes a post-`91f7e865` release (`0.1.43+`).
