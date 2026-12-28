@@ -8960,9 +8960,9 @@ mod tests {
     #[test]
     fn overhead_uses_the_character_unless_a_username_is_set() {
         assert_eq!(overhead_name(None, "Six", false), "Six");
-        assert_eq!(overhead_name(Some("Boone"), "Six", false), "Boone");
+        assert_eq!(overhead_name(Some("Brock"), "Six", false), "Brock");
         assert_eq!(overhead_name(Some("Courier"), "Six", false), "Courier");
-        assert_eq!(overhead_name(Some("Boone"), "Six", true), "Six");
+        assert_eq!(overhead_name(Some("Brock"), "Six", true), "Six");
     }
 
     #[test]
@@ -9000,7 +9000,7 @@ mod tests {
         // Cut to whole characters within NAME_MAX bytes.
         assert_eq!(decode_look(&b), Some((Some(l.clone()), "\u{d1}".repeat(NAME_MAX / 2))));
         assert_eq!(decode_look(&encode_look(None, "")), Some((None, String::new())));
-        assert_eq!(decode_look(&encode_look(None, "Cass")), Some((None, "Cass".into())));
+        assert_eq!(decode_look(&encode_look(None, "Cleo")), Some((None, "Cleo".into())));
         // A look from a game that sends no name.
         assert_eq!(decode_look(&look_only(Some(&l))), Some((Some(l), String::new())));
         assert_eq!(decode_look(&b[..b.len() - 1]), None);
@@ -9011,7 +9011,7 @@ mod tests {
     fn players_are_named_by_slot_until_their_names_arrive() {
         assert_eq!(label(0, ""), "The host");
         assert_eq!(label(2, ""), "Player 3");
-        assert_eq!(label(2, "Boone"), "Boone");
+        assert_eq!(label(2, "Brock"), "Brock");
     }
 
     #[test]

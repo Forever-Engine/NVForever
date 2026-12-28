@@ -192,7 +192,7 @@ fn record_talking_through(global: u32) -> Vec<Subrecord> {
 
 fn plugin_bytes() -> Vec<u8> {
     let perks = [
-        perk(CANNIBAL, "Cannibal", "Devour", vec![ctda(EQ, 0.0, HAS_BEEN_EATEN, 0), ctda(EQ, 1.0, GET_DEAD, 0)], on_player(0x107E)),
+        perk(CANNIBAL, "Cannibal", "Nibble", vec![ctda(EQ, 0.0, HAS_BEEN_EATEN, 0), ctda(EQ, 1.0, GET_DEAD, 0)], on_player(0x107E)),
         perk(SANDMAN, "MisterSandman", "Murder", vec![ctda(EQ, 0.0, GET_DEAD, 0)], on_player(0x107C)),
         perk_tabs(SHUTDOWN, "Shutdown", "Deactivate", vec![(0, vec![ctda(EQ, 1.0, IS_SNEAKING, 0)]), (1, vec![ctda(EQ, 0.0, GET_DEAD, 0)])], on_player(0x107C)),
     ]
@@ -200,7 +200,7 @@ fn plugin_bytes() -> Vec<u8> {
     let npcs = [
         record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]),
         record(b"NPC_", 0, NPC, &[sub(b"EDID", z("Settler")), sub(b"FULL", z("Settler"))]),
-        record(b"NPC_", 0, BENNY, &[sub(b"EDID", z("Benny")), sub(b"FULL", z("Benny"))]),
+        record(b"NPC_", 0, BENNY, &[sub(b"EDID", z("Benny")), sub(b"FULL", z("Lenny"))]),
         record(b"NPC_", 0, CHRIS, &[sub(b"EDID", z("Chris")), sub(b"FULL", z("Chris"))]),
     ]
     .concat();
@@ -435,7 +435,7 @@ fn activate_entries_are_read() {
     let f = fixture();
     let def = &f.data.perks[&FormId(CANNIBAL)];
     let fnv_game::data::PerkEffect::EntryPoint(ep) = &def.entries[0].effect else { panic!("not an entry point") };
-    assert_eq!((ep.point, ep.function, ep.button.as_deref(), ep.run_immediately), (27, 9, Some("Devour"), false));
+    assert_eq!((ep.point, ep.function, ep.button.as_deref(), ep.run_immediately), (27, 9, Some("Nibble"), false));
     assert!(ep.unit.is_some(), "the entry's script is found");
     assert_eq!(ep.conditions.as_ref().map(|c| c.iter().all(|(t, _)| *t == 1)), Some(true));
 }
@@ -453,11 +453,11 @@ fn cannibal_devours_a_corpse() {
     assert!(g.activate_choices(victim).is_empty(), "the living are not eaten");
     g.kill(victim, None);
     let c = g.activate_choices(victim);
-    assert_eq!(c.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Devour"]);
+    assert_eq!(c.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Nibble"]);
     assert!(g.open_activate_menu(victim));
     assert_eq!(g.menu, Some(menus::MESSAGE));
     let picked = g.pick_activate_choice(0);
-    assert!(matches!(picked, Some(Picked::Choice(ref c)) if c.label == "Devour"));
+    assert!(matches!(picked, Some(Picked::Choice(ref c)) if c.label == "Nibble"));
     assert_eq!(g.menu, None);
     no_errors(&g);
     // Eaten from the start (capture p52l_cannibal_ai_on_9523).
@@ -918,7 +918,7 @@ fn the_runner_picks_a_perks_activate_choice() {
             {"op": "perk_choice", "target": victim, "choice": "Deactivate", "label": "standing"},
             {"op": "player_sneak", "sneaking": true},
             {"op": "call", "line": "player.IsSneaking", "label": "sneaking"},
-            {"op": "perk_choice", "target": victim, "choice": "Devour", "label": "not offered"},
+            {"op": "perk_choice", "target": victim, "choice": "Nibble", "label": "not offered"},
             {"op": "perk_choice", "target": victim, "choice": "deactivate", "label": "crouched"},
             {"op": "get_menus", "menus": [1001], "label": "menus after"},
             {"op": "player_sneak", "sneaking": false},
