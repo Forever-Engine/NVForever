@@ -87,9 +87,12 @@ torque, wear, Force Lock, what opening and breaking do). Engine:
   a ring around it (§3).
 
 The lock itself is not in the menu file: the game draws the two models (§2.1) behind it,
-the room dim behind them [observed: screenshots]. NVForever draws the lock on black: a
-see-through shade let the interface under the menu (corner and quest messages) show
-through [design; open].
+the room dim behind them [observed: screenshots] and blurred [hypothesis: a player's memory
+of the original, #10563]. NVForever draws the lock over the room, half as bright (under the
+help box darker, as the lock is) and blurred at radius 3, as behind the menus drawn from
+their tiles (image-modifiers.md §5); both go with the menu's fade [design: the amounts, by
+eye]. Until #10563 the lock stood on black, because the corner and quest messages showed
+through; since #1239 they wait behind menus.
 
 ### 2.0 The help message the first time
 

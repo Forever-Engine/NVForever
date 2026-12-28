@@ -67,14 +67,21 @@ const DIM: f32 = 128.0;
 /// owner's screenshot; the value is a guess].
 pub const BUTTON_DIM: f32 = 160.0;
 /// How dark the world is behind the menu: with the engine's lock drawn over it, and
-/// without. The owner's screenshots show the room dim behind the lock [observed], but a
-/// see-through shade lets the interface drawn under the menu (corner and quest messages,
-/// the explorer's lines) show through, so the lock stands on black for now [design].
-const SHADE_BEHIND_LOCK: f32 = 1.0;
+/// without. The owner's screenshots show the room dim behind the lock [observed]; how dim is
+/// by eye [design]. The engine blurs it too (`lockpick_view`). It stood on black while the
+/// corner and quest messages showed through; those now wait behind menus (#1239, #10563).
+const SHADE_BEHIND_LOCK: f32 = 0.5;
 /// How bright the lock is drawn while the help box is up [observed: about half as bright
 /// on the owner's screenshot of the help, all over the screen].
 const UNDER_HELP: f32 = 0.47;
 const SHADE: f32 = 0.88;
+
+/// The shade over the room behind the lock. Under the help box the room is darker by as
+/// much as the lock is ([`UNDER_HELP`]).
+fn room_shade(help: bool) -> f32 {
+    let light = if help { UNDER_HELP } else { 1.0 };
+    1.0 - (1.0 - SHADE_BEHIND_LOCK) * light
+}
 
 /// The detect area: from the main rectangle's left plus 30 (the file centres a box as wide
 /// as the main rectangle on the screen's width, inside the main rectangle) over the main
@@ -330,7 +337,7 @@ fn spawn(commands: &mut Commands, c: &mut Ctx, s: &Session, view: Option<&LockVi
     match view {
         // The lock as the engine draws it fills the view, the room dim behind it.
         Some(v) => {
-            root.insert(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, SHADE_BEHIND_LOCK)));
+            root.insert(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, room_shade(s.help.is_some()))));
             // Under the help box the lock is drawn darker.
             let light = if s.help.is_some() { UNDER_HELP } else { 1.0 };
             root.with_children(|r| {
@@ -540,6 +547,14 @@ pub fn fade(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The room shows behind the lock, darker under the help box (#10563).
+    #[test]
+    fn the_room_shows_behind_the_lock() {
+        let (open, help) = (room_shade(false), room_shade(true));
+        assert_eq!(open, SHADE_BEHIND_LOCK);
+        assert!(open < help && help < 1.0, "{open} {help}");
+    }
 
     /// A drawing's lines as rectangles.
     pub(crate) fn rects(d: &crate::vector_menu::Drawing) -> Vec<Rect> {
