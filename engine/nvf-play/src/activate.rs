@@ -144,7 +144,7 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
     let id = FormId(form_id);
     let base = sim.world.activation_base(sim.base_of(form_id)?)?;
     let renamed = sim.world.renamed(id).filter(|n| !n.trim().is_empty());
-    let name = renamed.map(str::to_string).or_else(|| sim.name(base.id).map(str::to_string))?;
+    let name = renamed.map(str::to_string).or_else(|| sim.name(base.id).map(|n| n.into_owned()))?;
     let state = sim.world.peek(id);
     let placed = sim.refs.get(id);
     // The drinking contest's prop (`fnv_game::drink_table`, an Extra co-op game): the bottle
