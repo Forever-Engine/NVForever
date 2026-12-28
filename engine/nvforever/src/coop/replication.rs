@@ -5332,6 +5332,33 @@ mod tests {
     }
 
     #[test]
+    fn a_placed_body_still_waits_out_of_view_after_a_stream_restart() {
+        let (mut w, body) = guest_by_a_body(false, 1, -300.0);
+        w.resource_mut::<Coop>().repl.slow.entry(BODY).or_default().dead = true;
+        let bone = |z| PoseBone { at: nvf_play::space::to_game(Vec3::new(0.0, 0.0, z)), ..pose_bone(&fnv_collide::Iso::IDENTITY) };
+        let placed = |w: &World| w.resource::<crate::ragdoll::Ragdolls>().rest[&BODY][0].unwrap().translation;
+        tell_pose(&mut w, vec![Some(bone(300.0))]);
+        assert!(corpses_frame(&mut w, 0.1));
+        w.resource_mut::<Coop>().repl.restart_rests();
+        tell_pose(&mut w, vec![Some(bone(500.0))]);
+        corpses_frame(&mut w, 1.0);
+        assert_eq!(placed(&w), bone(300.0).at, "the drawn root is still in view");
+        w.entity_mut(body).insert(GlobalTransform::from_xyz(0.0, 0.0, 300.0));
+        corpses_frame(&mut w, 0.1);
+        assert_eq!(placed(&w), bone(300.0).at);
+        corpses_frame(&mut w, UNSEEN_FOR + 0.1);
+        assert_eq!(placed(&w), bone(500.0).at);
+
+        w.resource_mut::<Coop>().repl.restart_rests();
+        let rig = w.entity_mut(body).take::<crate::limbs::ActorRig>().unwrap();
+        w.despawn(body);
+        w.spawn((rig, crate::ragdoll::Corpse::with_bones(1), GlobalTransform::from_xyz(0.0, 0.0, -300.0)));
+        tell_pose(&mut w, vec![Some(bone(400.0))]);
+        corpses_frame(&mut w, 0.1);
+        assert_eq!(placed(&w), bone(400.0).at, "a new copy can take its first pose immediately");
+    }
+
+    #[test]
     fn a_body_that_got_up_is_not_laid_there_again() {
         use nvf_coop::acts::Lie;
         let (mut w, body) = guest_by_a_body(false, 1, -300.0);

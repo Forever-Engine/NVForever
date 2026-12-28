@@ -433,8 +433,8 @@ pub struct Corpse {
     pub(crate) body_of: Vec<Option<usize>>,
     /// The ragdoll is in the physics world.
     pub live: bool,
-    /// It died in sight here (`deaths.rs`): a co-op guest moves it to where the host's lies
-    /// only while nobody here sees it (`coop::replication::corpses_in`).
+    /// This copy fell in sight or was placed by the host. Even after a stream
+    /// restart, later placements wait until nobody here sees it [design].
     pub fell_here: bool,
     /// The velocity its bodies start with (game units a second, game space): a knockdown's
     /// shove (`knockouts.rs`); used once.
@@ -566,6 +566,7 @@ impl Corpse {
     /// A new pose can arrive without the actor's root moving. Write the bones
     /// again even then, and discard the launch of the fall that just ended.
     pub(crate) fn placed_by_host(&mut self) {
+        self.fell_here = true;
         self.live = false;
         self.laid_at = None;
         self.velocity = [0.0; 3];
@@ -1587,6 +1588,8 @@ pub(crate) fn lie_still(ragdolls: Res<Ragdolls>, mut corpses: Query<(&ActorRig, 
         }
         c.laid_at = at;
         if let (Some(at), Some(pose)) = (at, pose) {
+            // The host's pose may have arrived before this copy was drawn.
+            c.fell_here |= ragdolls.from_host.contains_key(&rig.reference);
             write_bones_under(at, rig, &c, |b| pose.get(b).copied().flatten(), &mut transforms);
         }
     }
@@ -2283,6 +2286,15 @@ pub(crate) mod tests {
             frame(&mut world);
         }
         assert!(world.resource::<Ragdolls>().designed.contains(&KILLED));
+    }
+
+    #[test]
+    fn a_host_pose_drawn_before_physics_loads_counts_as_placed() {
+        let (mut world, e, pelvis) = drawn_again(false);
+        world.resource_mut::<Ragdolls>().from_host.insert(KILLED, true);
+        frame(&mut world);
+        lies(&world, pelvis, "first drawing of the cached pose");
+        assert!(world.get::<Corpse>(e).unwrap().fell_here);
     }
 
     #[test]

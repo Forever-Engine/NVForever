@@ -173,7 +173,8 @@ these go in one.
   target and local comparison history, keeping new movement already heard.
 - **Lying in sight it is left as it lies.** Out of every camera's view for half a second, and
   not looked through, a body more than 10 units or 15° from the host's is moved there as one
-  piece. One that lay before the guest came can be moved at once. A whole pose takes
+  piece. One that lay before the guest came can be moved at once. [design] Once placed,
+  that drawn body waits out of view for later moves even across a stream restart. A whole pose takes
   precedence and has no distance threshold. Both placements wait while the body is looted.
   A whole pose may precede the first knockdown by up to a second. A rise clears pending
   poses. After a rise or repeat push, a tracked copy checks an ambiguous whole pose against
