@@ -637,6 +637,13 @@ impl<'a> Game<'a> {
     /// conversation, packages.md §3] (#6807: four players held in Camp McCarran). A
     /// script package (AddScriptPackage) is left to its own rule (`select_package`).
     ///
+    /// Not after a talk held `through` a talking activator: the package goes on, and its
+    /// talk is still to come. Chris Haversam (0x000840C8) was still in
+    /// REPCONIntercomDialogPackage (0x000CD681) after both his talks through the REPCONN
+    /// intercoms, and opened a conversation as the player came in [observed:
+    /// p146_chris_after_both_intercoms_10301, #10301]; as done, it never came again. He
+    /// then chooses as an actor in any other package does, below.
+    ///
     /// Running anything else, it makes its periodic choice now ([`Game::update_package`], so a
     /// Must Complete package still holds it) rather than up to an interval later
     /// [hypothesis, from the data: Doctor Lesko's line (Fallout 3's INFO 0x000C21CA) sets the
@@ -645,13 +652,13 @@ impl<'a> Game<'a> {
     /// ends; he walked off for 6 s first (#9605)]. With no package valid it keeps the one it
     /// runs until that periodic choice, so a Find on its way to a greeting ends by its own rule
     /// (`fnv-ai`'s talk tests) [design].
-    pub(crate) fn let_go_talked_package(&mut self, actor: FormId) {
+    pub(crate) fn let_go_talked_package(&mut self, actor: FormId, through: Option<FormId>) {
         if !self.runs_packages() || self.is_dead(actor) {
             return;
         }
         let Some(e) = self.extra.get(&actor) else { return };
         let Some(p) = e.current_package.filter(|p| e.script_package != Some(*p)) else { return };
-        if !self.package_def(&p).is_some_and(|d| d.ty == crate::package::PackageType::Dialogue) {
+        if through.is_some() || !self.package_def(&p).is_some_and(|d| d.ty == crate::package::PackageType::Dialogue) {
             if self.present(actor) && !self.ai_off(actor) && self.would_choose(actor).is_some() {
                 self.update_package(actor);
             }
