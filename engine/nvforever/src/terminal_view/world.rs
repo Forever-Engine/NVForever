@@ -33,6 +33,8 @@
 //!   so all of the canvas is fitted in and the rest is the screen's own colour ([`Fit`]).
 //! - The picture comes in over the idle screen as the view goes up to it, and goes again on
 //!   the way back ([`fade`]).
+//! - The mouse pointer is not shown and lights nothing before the view has come to the glass
+//!   (`nvf_play::terminal::PointerWait`).
 //! - The camera is put on the way to the glass after `control::place_camera` (as the darts
 //!   camera is) and gives way to the player's own view again once the terminal closes.
 
@@ -496,9 +498,13 @@ fn fade(mut commands: Commands, mut zoom: ResMut<Zoom>, mut materials: ResMut<As
     }
 }
 
-/// The window's pointer on the terminal's own glass.
+/// The window's pointer on the terminal's own glass, once the view is there.
 fn point(world: Res<WorldScreen>, zoom: Res<Zoom>, cams: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>, windows: Query<&Window, With<PrimaryWindow>>, mut pointer: ResMut<TerminalPointer>) {
     let Some(m) = zoom.at.as_ref().filter(|_| world.state == WorldScreenState::On) else { return };
+    if !world.there {
+        pointer.canvas = None;
+        return;
+    }
     let (Ok((cam, at)), Ok(window)) = (cams.single(), windows.single()) else { return };
     let ray = window.physical_cursor_position().and_then(|c| map_cursor_to_viewport(c, window, cam)).and_then(|c| cam.viewport_to_world(at, c).ok());
     pointer.canvas = ray.and_then(|r| m.glass.hit(r.origin, Vec3::from(r.direction))).and_then(|(_, uv)| m.fit.canvas(uv));
@@ -509,6 +515,13 @@ fn point(world: Res<WorldScreen>, zoom: Res<Zoom>, cams: Query<(&Camera, &Global
 /// (`crate::split::view`) [observed: a 2560x720 half cut the screen's first lines off].
 fn drawn_fov(fov: f32, half: Option<&HalfAspect>) -> f32 {
     half.and_then(|h| h.0).map_or(fov, |aspect| split_vertical_fov(fov, aspect))
+}
+
+/// Say whether the view has come to the glass.
+fn arrive(world: &mut ResMut<WorldScreen>, there: bool) {
+    if world.there != there {
+        world.there = there;
+    }
 }
 
 /// Put the camera on its way between the player's view and the glass. A glass that is gone,
@@ -526,6 +539,7 @@ fn drive(
     let Zoom { at, k, own, put, began } = &mut *zoom;
     let (Some(m), Ok((mut t, projection))) = (at.as_mut(), cams.single_mut()) else {
         (*k, *own, *put, *began) = (0.0, None, None, None);
+        arrive(&mut world, false);
         return;
     };
     // Where its node was drawn last: one that is gone (its cell left) lets the view go.
@@ -550,6 +564,7 @@ fn drive(
             m.take_down(&mut commands);
         }
         world.state = WorldScreenState::Off;
+        arrive(&mut world, false);
         (*k, *own, *put, *began) = (0.0, None, None, None);
         *t = view;
         return;
@@ -560,6 +575,7 @@ fn drive(
     if gone || moved {
         *k = 0.0;
     }
+    arrive(&mut world, on && *k >= 1.0);
     if was < 1.0 && *k >= 1.0 {
         info!("terminal zoom: at the glass");
     }
@@ -796,11 +812,11 @@ mod tests {
             reference: 1, entity, material: default(), picture: default(), cpu: Arc::new(cpu), world: Affine3A::IDENTITY,
             node: slides.then_some(node), cards: vec![(card, Visibility::Inherited)], shown: 1.0, glass: at, frame, fit,
         };
-        w.insert_resource(WorldScreen { enabled: true, state: WorldScreenState::On });
+        w.insert_resource(WorldScreen { enabled: true, state: WorldScreenState::On, there: false });
         w.insert_resource(Zoom { at: Some(m), k: 1.0, own: None, put: None, began: None });
         w.run_system_cached(drive).unwrap();
         assert!(w.get::<Transform>(camera).unwrap().translation.distance(own.translation) > 1.0, "at the glass");
-        assert!(w.resource::<WorldScreen>().on());
+        assert!(w.resource::<WorldScreen>().on() && w.resource::<WorldScreen>().there);
         (app, [camera, node, entity, card])
     }
 
@@ -853,11 +869,41 @@ mod tests {
         assert_eq!(w.resource::<Assets<NifMaterial>>().get(&own).unwrap().base.base_color.alpha(), 0.8);
     }
 
+    /// The pointer waits until the view has come to the glass, and again on the way back.
+    #[test]
+    fn the_pointer_waits_for_the_view() {
+        use nvf_play::terminal::{Page, PointerWait, Session};
+        let (mut app, _) = at_a_glass(false);
+        let w = app.world_mut();
+        w.insert_resource(TerminalScreen(Some(Session { reference: FormId(1), base: FormId(2), page: Page::LockedOut(default()) })));
+        let waits = |w: &mut World| w.run_system_cached(|p: PointerWait| p.waits()).unwrap();
+        let lit = |w: &mut World| {
+            w.insert_resource(TerminalPointer { canvas: Some(Vec2::ONE) });
+            w.run_system_cached(point).unwrap();
+            w.resource::<TerminalPointer>().canvas.is_some()
+        };
+        assert!(!waits(w), "at the glass");
+        // No time goes by in a test: the view stands where it is put.
+        w.resource_mut::<Zoom>().k = 0.9;
+        w.run_system_cached(drive).unwrap();
+        assert!(waits(w) && !lit(w), "on the way");
+        w.resource_mut::<Zoom>().k = 1.0;
+        w.run_system_cached(drive).unwrap();
+        assert!(!waits(w), "there again");
+        w.resource_mut::<WorldScreen>().state = WorldScreenState::Undecided;
+        w.run_system_cached(drive).unwrap();
+        assert!(!w.resource::<WorldScreen>().there, "on the way back");
+        // Nothing holds the pointer of any other menu, nor of the monitor.
+        w.insert_resource(TerminalScreen(None));
+        assert!(!waits(w), "no terminal is open");
+    }
+
     /// The glass was let go with its terminal still open: nothing keeps the monitor away.
     fn assert_let_go(app: &App, [camera, _, entity, card]: [Entity; 4], own: Transform) {
         let w = app.world();
         assert_eq!(w.resource::<WorldScreen>().state, WorldScreenState::Off);
         assert!(!w.resource::<WorldScreen>().holds_back(), "the monitor is drawn");
+        assert!(!w.resource::<WorldScreen>().there);
         assert!(w.resource::<Zoom>().at.is_none());
         assert_eq!(*w.get::<Transform>(camera).unwrap(), own, "the view is the player's");
         assert!(w.get_entity(entity).is_err(), "the picture is down");

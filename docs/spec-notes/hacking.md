@@ -535,6 +535,8 @@ How it is shown [design]:
 - The view takes 0.6 s in and 0.4 s back, and stops where the glass fills the picture's
   height or width but for a margin (1.15 times its size). A wide split-screen half is
   framed for the angle it is drawn with (`split::view`).
+- The mouse pointer is not shown and lights nothing until the view is at the glass: the
+  rows and characters move under it on the way, and each would sound.
 - The monitor is drawn instead for any other model, with touch controls, and from behind
   or far round the side (the cosine of the angle from straight in front under 0.2).
 - When the glass is gone (its cell left), or the player was moved more than 512 units, the
