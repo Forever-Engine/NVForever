@@ -45,6 +45,9 @@ const IMAD_WHITE: u32 = 0x881;
 const IMGS: u32 = 0x882;
 const WRLD: u32 = 0x900;
 const EXT_CELL: u32 = 0x910;
+/// A second worldspace and its cell, over a river from the first (#10423).
+const WRLD_2: u32 = 0x901;
+const EXT_CELL_2: u32 = 0x911;
 const CELL: u32 = 0x200;
 const ACTI_REF: u32 = 0x300;
 const SECOND_ACTI_REF: u32 = 0x302;
@@ -186,6 +189,9 @@ fn plugin_bytes() -> Vec<u8> {
     let wrld = record(b"WRLD", 0, WRLD, &[sub(b"EDID", z("TestWorld"))]);
     let ext = record(b"CELL", 0, EXT_CELL, &[sub(b"EDID", z("TestExterior")), sub(b"XCLC", [0i32.to_le_bytes(), 0i32.to_le_bytes()].concat())]);
     let world_children = group(WRLD.to_le_bytes(), 1, &group(0i32.to_le_bytes(), 4, &group(0i32.to_le_bytes(), 5, &ext)));
+    let wrld_2 = record(b"WRLD", 0, WRLD_2, &[sub(b"EDID", z("TestWorldAcross"))]);
+    let ext_2 = record(b"CELL", 0, EXT_CELL_2, &[sub(b"EDID", z("TestExteriorAcross")), sub(b"XCLC", [0i32.to_le_bytes(), 0i32.to_le_bytes()].concat())]);
+    let world_2_children = group(WRLD_2.to_le_bytes(), 1, &group(0i32.to_le_bytes(), 4, &group(0i32.to_le_bytes(), 5, &ext_2)));
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
     let refs = [
         placed(b"REFR", ACTI_REF, ACTI, [0.0; 3]),
@@ -223,7 +229,7 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"IMGS", &imgs),
         top(b"TACT", &tact),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
-        top(b"WRLD", &[wrld, world_children].concat()),
+        top(b"WRLD", &[wrld, world_children, wrld_2, world_2_children].concat()),
     ]
     .concat()
 }
@@ -1038,6 +1044,19 @@ fn ownership_destruction_regions_challenges_and_calendar() {
     g.player_entered(Some(FormId(CELL)));
     g.player_entered(Some(FormId(EXT_CELL)));
     assert!(!g.player.fast_travel.travel_disabled);
+    // #10423 (the raft back from the Fort): from one worldspace's exterior to another's,
+    // with no interior between, the ban stays [hypothesis: only an interior → exterior
+    // change is documented as lifting it; the Fort's own triggers ban it again on the way
+    // out, so its quests count on it lasting; observer check
+    // 10423-fast-travel-after-a-worldspace-change].
+    call(&mut g, 0x1111, None, &[n(0.0), n(1.0), n(0.0)]);
+    g.player_entered(Some(FormId(EXT_CELL_2)));
+    assert!(g.player.fast_travel.travel_disabled, "across worldspaces: still banned");
+    g.player_entered(Some(FormId(EXT_CELL)));
+    assert!(g.player.fast_travel.travel_disabled, "and back: still banned");
+    g.player_entered(Some(FormId(CELL)));
+    g.player_entered(Some(FormId(EXT_CELL_2)));
+    assert!(!g.player.fast_travel.travel_disabled, "out of an interior: allowed again");
     // 18 October 2281 (month 9 counted from 0) is a Friday on the game's calendar, five
     // days after Sunday 13 October (observed: 25 October 2281 read 5, a Friday).
     assert_eq!(call(&mut g, 0x10AA, None, &[]), 5.0);

@@ -68,7 +68,13 @@ are tried in, are NVForever's reading [hypothesis unless marked]:
 1. **A script forbade it**: `EnableFastTravel 0` until `EnableFastTravel 1`, or until
    the player goes from an interior out to an exterior, unless its keep flag was set
    [documented: GECK wiki EnableFastTravel; `fnv_game` keeps the flags]. Text
-   `sNoFastTravelScriptBlock`.
+   `sNoFastTravelScriptBlock`. A change from one worldspace's exterior to another's with
+   no interior between (the raft back from the Fort) leaves the ban as it is
+   [hypothesis: the page also says the player can travel "once they transition between
+   cells", which a change of worldspace may be; the Fort's tent exit (0x001630CC) and
+   main gate triggers (0x0014113E, 0x00141143) ban it again while the bunker is not done,
+   so VMQ02's ban after the chip (INFO 0x00152A06) looks meant to last past the raft;
+   #10423, observer check 10423-fast-travel-after-a-worldspace-change].
 2. **The place forbids it**: the worldspace's `DATA` flag "Can't Fast Travel" (bit 1) or
    the cell. Text `sNoFastTravelCell`. In FalloutNV.esm the worldspace flag is set on
    GamorrahWorld, TheFortWorld and Lucky38World; Dead Money sets it on its eight Sierra
