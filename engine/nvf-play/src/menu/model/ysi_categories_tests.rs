@@ -78,7 +78,7 @@ fn build_fixture() -> (FormStore, RefTable) {
     let tes4 = record(b"TES4", 1, 0, &[sub(b"HEDR", cat(&[&1.34f32.to_le_bytes(), &1u32.to_le_bytes(), &0x800u32.to_le_bytes()]))]);
     let weaps = cat(&[
         &weap(PISTOL, "TestPistol", "9mm Pistol", 100, 1.5),
-        &weap(RIFLE, "TestRifle", "Varmint Rifle", 150, 5.5),
+        &weap(RIFLE, "TestRifle", "Varnish Rifle", 150, 5.5),
         &weap(KNIFE, "TestKnife", "Combat Knife", 50, 1.0),
     ]);
     let miscs = cat(&[
@@ -239,12 +239,12 @@ fn nested_weapon_categories_open_equip_and_back_restore_selection() {
     // RowKey::at produces unique stable keys for distinct ySI category folders.
     assert_ne!(RowKey::at(root, 0), RowKey::at(root, 1));
 
-    // Open Guns -> Back + Pistols (1) subfolder + direct Varmint Rifle.
+    // Open Guns -> Back + Pistols (1) subfolder + direct Varnish Rifle.
     m.apply(&mut world, Command::One);
     m.apply_ysi_options(true, true, tag_for);
     assert_eq!(m.folder, Some(Folder::Ysi(0)));
     let inside_guns: Vec<(&str, i32)> = m.list(Side::Player).rows.iter().map(|r| (r.name.as_str(), r.count)).collect();
-    assert_eq!(inside_guns, vec![("Back", 0), ("Pistols", 1), ("Varmint Rifle", 1)]);
+    assert_eq!(inside_guns, vec![("Back", 0), ("Pistols", 1), ("Varnish Rifle", 1)]);
 
     // Open Pistols subfolder -> Back + 9mm Pistol.
     m.apply(&mut world, Command::Down);
@@ -336,7 +336,7 @@ fn tab_switch_search_icons_off_and_vanilla_disabled_behave_cleanly() {
     m.set_ysi_categories(None);
     m.refresh(&mut world).unwrap();
     let vanilla_weapons: Vec<&str> = m.list(Side::Player).rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(vanilla_weapons, vec!["9mm Pistol", "Combat Knife", "Varmint Rifle"]);
+    assert_eq!(vanilla_weapons, vec!["9mm Pistol", "Combat Knife", "Varnish Rifle"]);
     m.apply(&mut world, Command::SetCategory(Side::Player, Category::Misc));
     assert_eq!(m.list(Side::Player).rows[0].folder, Some(FolderRow::Open(Folder::Keys)));
 }
@@ -350,7 +350,7 @@ fn repair_mod_or_stats_refresh_inside_ysi_folder_preserves_back_subfolders_and_i
     m.apply(&mut world, Command::SetCategory(Side::Player, Category::Weapons));
     m.apply_ysi_options(true, true, tag_for);
 
-    // Enter Guns (Folder::Ysi(0)), which contains Back, Pistols subfolder, and Varmint Rifle.
+    // Enter Guns (Folder::Ysi(0)), which contains Back, Pistols subfolder, and Varnish Rifle.
     m.apply(&mut world, Command::One);
     m.apply_ysi_options(true, true, tag_for);
     assert_eq!(m.folder, Some(Folder::Ysi(0)));
@@ -372,7 +372,7 @@ fn repair_mod_or_stats_refresh_inside_ysi_folder_preserves_back_subfolders_and_i
         vec![
             ("Back", Some(FolderRow::Back)),
             ("Pistols", Some(FolderRow::Open(Folder::Ysi(1)))),
-            ("Varmint Rifle", None),
+            ("Varnish Rifle", None),
         ]
     );
     assert_eq!(

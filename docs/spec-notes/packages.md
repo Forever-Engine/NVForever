@@ -927,7 +927,18 @@ use?"; Combat Package Flags "travel behavior on the way to the fire location, th
   ingestible (the Stealth Boys of Lonesome Road) it uses from its inventory where it
   stands, if it carries one. It goes there and uses it: furniture it sits or lies on (the
   engine's furniture code); anything else (a marker) it stands at, facing the way the
-  object faces. Its goal is met [hypothesis for all of this].
+  object faces, and its goal is met [hypothesis for all of this].
+- **On furniture the package is under way, not done** (#9793): the actors on theirs read
+  procedure 28 (or 2), never 17 (§4) [observed], and an end script does not run on arrival:
+  Montgomery under DLC02MontgomeryInitiallyLeaves stood at its furniture for 61 s, and
+  neither then nor after his next package had come had it run [observed:
+  p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793, one run each, the quest's
+  variables set by script]. He read GetSitting 2 (getting on) and procedure 0 in all 113
+  samples there, an idle playing in each [observed: p118a], so he never got as far as 3, on
+  it; that alone may be why his package was not done [hypothesis]. Ours reads 3 and 28
+  there once he is on it. So here its end script and OnPackageDone do not run while the
+  furniture is used (`Game::package_in_use`). Must Complete, Must Reach Location and a
+  script package's hold let the actor go as at a met goal [design: not measured].
 - **Sit Down** [hypothesis: only furniture to sit on is chosen; the masters set it on
   HVMcNamaraWaitingPackage but not on HVMcNamaraDeskPackage, which name the same chair,
   so it may mean more].

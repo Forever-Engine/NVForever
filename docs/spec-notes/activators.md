@@ -258,8 +258,12 @@ script), and whether that base's model has a sequence named like the group.
   moved him (GetDistance 200) and left him disabled (GetDisabled 1 at once and after
   1 s and 2 s, not drawn), and `PlayIdle` right after the MoveTo did not show him either
   (IsAnimPlaying SpecialIdle 0 while disabled) [observed: o43b]. So MoveTo does not
-  enable an actor, as ours; what shows Montgomery in the vent is not known
-  [hypothesis].
+  enable an actor, as ours. Nothing has to show Montgomery in the vent: he is never
+  disabled (GetDisabled 0 in every sample from the cliffs to his jump), as the end script of
+  the package that takes him to the cliffs does not run [observed:
+  p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793; packages.md §3.1, Use Item
+  At]. Ours ran it on arrival until 0.10.2, and he was gone for good (#9793); a load brings
+  him back (`fnv_game::save_repairs`).
 - `LoopGroup <group> [flags]` loops a group a number of times on an actor, with the same
   flags [documented: GECK wiki LoopGroup]; no opcode is known for it and no shipped
   script calls it [observed: script-functions-catalogue.md has no opcode for it].
