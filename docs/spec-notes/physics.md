@@ -1590,7 +1590,16 @@ first, and the character waits while its cell is not loaded; the start drops the
 character on whatever a downward ray from the start eye finds (outdoors from far above if
 nothing; indoors the start moves to a door arrival, §6.7), on the hit's contact shell (§6.2); `Travel` puts the character where the arrival rule of
 §6.2 says (`PhysState::arrive_player` → `PhysWorld::arrival`); a character more than 1,000 units below the
-terrain is put back on the ground (logged as a warning); indoors, §6.7.
+terrain is put back on the ground (logged as a warning), unless the game itself put it
+there (a script's `MoveTo` or `SetPos`, a door, a co-op summons to a host moved so): then it
+is left there while it stands or swims, and for 30 s in the air (`fall_check`, #9615); water
+under the land counts, so in WastelandNV, where whoever sinks far enough ends in the
+worldspace's water (surface z -2300) [observed: NVForever's own run of smoke
+`put-under-the-land-by-a-script`, 2026-12-28], the 30 s do not end such a stay
+[hypothesis: scripts park the player far under the map for a scene, and the original has no
+such check]. A save made there keeps it (`player_put_there`): the load puts the player back
+there, not on the land above; a co-op guest whose host leaves meanwhile has the same 30 s,
+and its save is its own game's place [design]. A move typed at the console is caught at once; indoors, §6.7.
 
 References get collision by the same rule as `fnvtool phys cell`
 (`fnv_phys::ref_collision`); whether one is in the world is the simulation's: not
