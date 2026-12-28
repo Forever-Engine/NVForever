@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "stubs_b_refresh_current_climate",
-  "description": "Read-only observer probe for JIP LN RefreshCurrentClimate return value and climate trait/texture persistence across refresh.",
+  "description": "Read-only observer probe for JIP LN RefreshCurrentClimate return value and numeric climate trait persistence across refresh.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -22,7 +22,7 @@
   "batches": [
     {
       "id": "stubs_b_refresh_climate",
-      "title": "RefreshCurrentClimate after climate trait and texture edits",
+      "title": "RefreshCurrentClimate return value and numeric climate trait persistence",
       "extender": "JIP LN NVSE 57.30",
       "required_plugins": [
         "jip_nvse.dll"
