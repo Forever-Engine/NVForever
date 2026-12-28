@@ -1275,7 +1275,7 @@ pub fn draw(ctx: &egui::Context, w: &mut Wizard) -> Option<Decision> {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label("Folder name");
-            ui.add(egui::TextEdit::singleline(&mut w.folder_name).desired_width(220.0));
+            ui.add(theme::text_line(&mut w.folder_name).desired_width(220.0));
         });
         ui.horizontal(|ui| {
             if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
@@ -2164,41 +2164,50 @@ const EXTERNAL_UNPACK_FLOOR: u64 = 16 * 1024 * 1024;
 /// folder before `reject_links` looks, and an archive bomb would otherwise bypass
 /// `UNPACK_MAX_RATIO` [design]. A refused entry, an oversized total, or a listing with no
 /// names ends the install and no other tool gets the archive. A tool that is not installed,
-/// or cannot open the archive, gives way to the next.
+/// or cannot open the archive, gives way to the next. Which tools, where they are looked for
+/// and in what order: `archive_tools` (#10482).
 fn extract_external(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
     let limit = limit.max(EXTERNAL_UNPACK_FLOOR);
     let src_s = src.display().to_string();
     let dest_s = dest.display().to_string();
+    /// How a tool's listing is read.
+    type Reader = fn(&[String]) -> Result<Vec<ListedEntry>, String>;
     /// An outside tool: the program that lists the archive, the arguments of each listing it
     /// makes and how to read them, then the program and arguments that unpack.
     struct Tool {
-        lister: &'static str,
+        lister: std::ffi::OsString,
         listings: Vec<Vec<String>>,
-        entries: fn(&[String]) -> Result<Vec<ListedEntry>, String>,
-        bin: &'static str,
+        entries: Reader,
+        bin: std::ffi::OsString,
         args: Vec<String>,
     }
-    let list_7z = vec![vec!["l".to_string(), "-slt".into(), "-ba".into(), src_s.clone()]];
-    let unpack_7z = vec!["x".to_string(), "-y".into(), format!("-o{dest_s}"), src_s.clone()];
-    let attempts = [
-        Tool { lister: "7z", listings: list_7z.clone(), entries: entries_7z, bin: "7z", args: unpack_7z.clone() },
-        Tool { lister: "7zz", listings: list_7z, entries: entries_7z, bin: "7zz", args: unpack_7z },
-        Tool { lister: "bsdtar", listings: vec![vec!["-tf".into(), src_s.clone()], vec!["-tvf".into(), src_s.clone()]], entries: entries_bsdtar, bin: "bsdtar", args: vec!["-xf".into(), src_s.clone(), "-C".into(), dest_s.clone()] },
-        Tool { lister: "lsar", listings: vec![vec!["-j".into(), src_s.clone()]], entries: entries_lsar, bin: "unar", args: vec!["-f".into(), "-o".into(), dest_s.clone(), src_s.clone()] },
-        Tool { lister: "unrar", listings: vec![vec!["lt".into(), src_s.clone()]], entries: entries_unrar, bin: "unrar", args: vec!["x".into(), "-o+".into(), "-y".into(), src_s.clone(), format!("{dest_s}/")] },
-    ];
+    use crate::archive_tools::Syntax;
+    let sys = crate::archive_tools::Here;
+    let attempts: Vec<Tool> = crate::archive_tools::find(&sys, src)
+        .into_iter()
+        .map(|f| {
+            let (listings, entries, args): (Vec<Vec<String>>, Reader, Vec<String>) = match f.syntax {
+                Syntax::SevenZip => (vec![vec!["l".into(), "-slt".into(), "-ba".into(), src_s.clone()]], entries_7z, vec!["x".into(), "-y".into(), format!("-o{dest_s}"), src_s.clone()]),
+                Syntax::Bsdtar => (vec![vec!["-tf".into(), src_s.clone()], vec!["-tvf".into(), src_s.clone()]], entries_bsdtar, vec!["-xf".into(), src_s.clone(), "-C".into(), dest_s.clone()]),
+                Syntax::Unar => (vec![vec!["-j".into(), src_s.clone()]], entries_lsar, vec!["-f".into(), "-o".into(), dest_s.clone(), src_s.clone()]),
+                Syntax::Unrar => (vec![vec!["lt".into(), src_s.clone()]], entries_unrar, vec!["x".into(), "-o+".into(), "-y".into(), src_s.clone(), format!("{dest_s}/")]),
+            };
+            Tool { lister: f.lister, listings, entries, bin: f.unpacker, args }
+        })
+        .collect();
     let mut last = String::new();
     let mut missing = true;
     'tools: for Tool { lister, listings, entries, bin, args } in &attempts {
         let mut outputs = Vec::new();
         for list_args in listings {
+            let lister_s = std::path::Path::new(lister).display();
             match Command::new(lister).args(list_args).output() {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue 'tools,
-                Err(e) => return Err(format!("{lister}: {e}")),
+                Err(e) => return Err(format!("{lister_s}: {e}")),
                 Ok(out) if !out.status.success() => {
                     missing = false;
                     let err = String::from_utf8_lossy(&out.stderr);
-                    last = format!("{lister}: {}", err.lines().next().unwrap_or("could not open the archive"));
+                    last = format!("{lister_s}: {}", first_line(&err));
                     continue 'tools;
                 }
                 Ok(out) => outputs.push(String::from_utf8_lossy(&out.stdout).into_owned()),
@@ -2206,7 +2215,7 @@ fn extract_external(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
         }
         let listed = entries(&outputs).map_err(|e| format!("{src_s}: {e}"))?;
         if listed.is_empty() {
-            return Err(format!("{src_s}: {lister} listed no entries, so none could be checked"));
+            return Err(format!("{src_s}: {} listed no entries, so none could be checked", std::path::Path::new(lister).display()));
         }
         for entry in &listed {
             rel_path(&entry.name).map_err(|e| format!("{src_s}: entry {}: {e}", entry.name))?;
@@ -2226,15 +2235,21 @@ fn extract_external(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
             }
             Ok((false, err)) => {
                 missing = false;
-                last = format!("{bin}: {}", err.lines().next().unwrap_or("could not open the archive"));
+                last = format!("{}: {}", std::path::Path::new(bin).display(), first_line(&err));
             }
         }
     }
     if missing {
-        Err("Could not open that archive. Install 7z or unar, then try again.".into())
+        Err(crate::archive_tools::none_found(&sys))
     } else {
         Err(last)
     }
+}
+
+/// The first line of an outside tool's error output that says something: 7-Zip begins with an
+/// empty line [observed: #10497, 7-Zip on Windows 10, a file that is no archive].
+fn first_line(err: &str) -> &str {
+    err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("could not open the archive")
 }
 
 /// The most of an outside tool's error output kept for the message.
@@ -2246,7 +2261,7 @@ const TOOL_ERR_MAX: usize = 64 * 1024;
 /// limit [design]. Its stdin and stdout are not used (an unexpected question gets end of
 /// input; nothing fills a pipe), and stderr is read by a thread of its own that is never
 /// waited for after a kill, since a program the tool started may keep that pipe open.
-fn run_stoppable(bin: &str, args: &[String], size_cap: Option<(&Path, u64)>) -> std::io::Result<(bool, String)> {
+fn run_stoppable(bin: impl AsRef<std::ffi::OsStr>, args: &[String], size_cap: Option<(&Path, u64)>) -> std::io::Result<(bool, String)> {
     use std::io::Read as _;
     use std::process::Stdio;
     let mut child = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
@@ -4496,6 +4511,13 @@ mod tests {
         restore_aside(Some(aside.clone()), &dest).unwrap();
         assert!(dest.is_dir() && !aside.exists());
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn a_tools_error_is_its_first_line_that_says_something() {
+        assert_eq!(super::first_line("\r\n  \nERROR: Mod.7z\nCannot open the file as archive\n"), "ERROR: Mod.7z");
+        assert_eq!(super::first_line("one\ntwo"), "one");
+        assert_eq!(super::first_line("\n\n"), "could not open the archive");
     }
 
     #[cfg(unix)]

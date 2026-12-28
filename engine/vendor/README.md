@@ -2123,6 +2123,12 @@ each part marked by a comment starting `NVForever`:
   not on the async compute pool (at most 4 threads, shared with the game's loading). On a
   driver cache that has none of the pipelines (each 0.6-0.8 s), a Novac start's screen waited
   6.1 s for them on the async compute pool and 5.3 s on this pool.
+- `NVForever compile order` (#10436): the tasks of the compile pool wait in a queue of ours
+  (`NvfCompileQueue`), and each turn on the pool runs the first of it, so
+  `PipelineCache::nvf_compile_first(ids)` puts pipelines before the backlog, those already
+  waiting too. nvforever's `pipboy_ready.rs` does so while the first raise of the Pip-Boy is
+  held for its own. With none named the order is the one asked, as upstream. The crate depends
+  on `async-task` for it, which `bevy_tasks::Task` is from (already in the build).
 - `NVForever modules off the lock`: the pipeline tasks take their shader modules from
   bevy_shader's `ShaderCache::prepare` (below) under the lock, then make the ones left to them
   without it (`nvf_modules`: naga's parse, validation and SPIR-V, and `vkCreateShaderModule`)
@@ -2320,6 +2326,30 @@ sync change did. `present_mode` gives FIFO with a warning when the surface offer
 fallbacks (an empty list, e.g. capabilities not read); upstream panics there (`unreachable!`).
 FIFO is the one present mode every Vulkan surface must offer [documented: Vulkan spec,
 `VkPresentModeKHR`]. Nothing else changes.
+
+Batch sets of this frame (#10442, marked `NVForever batch sets of this frame`): a player's log
+had the shadow pass refused because an indirect draw's count lay at the very end of the draw
+count buffer (byte 9360 of 9360), and everything that submission would have drawn was lost.
+
+- `src/batching/gpu_preprocessing.rs` `batch_and_prepare_binned_render_phase` clears every
+  phase's batch sets (`prepare_for_new_frame`) before it makes the frame's. Upstream leaves
+  that to whoever prepares the views, and drops the phase of a view nobody prepared; the
+  kept shadow phases (above) outlive their views, so one whose light was left out kept an
+  earlier frame's batch sets, with their places in that frame's buffer [hypothesis: that this
+  is what the log shows; the way was read from the code, not seen in game].
+- `src/render_phase/mod.rs`: `BinnedRenderPhase::nvf_batch_set_indices`, for the test
+  (nvforever `light_shadows.rs` `every_shadow_batch_set_lies_inside_this_frames_draw_count_buffer`).
+- bevy_pbr `src/render/mesh.rs`: `DrawMesh` leaves out a draw whose count would lie past the
+  end of the buffer (`nvf_draw_count_fits`, one warning), whatever the cause.
+
+A lost device in the middle of a frame (marked `NVForever (#10017)`; the new
+`src/renderer/nvf_lost.rs`): `RenderDevice::create_buffer_with_data`, the slab allocator's large
+slabs (`src/slab_allocator.rs`) and `GpuShaderBuffer` (`src/storage.rs`) leave a buffer created
+mapped unfilled when the device is lost, and the diagnostics' readback
+(`src/diagnostic/internal.rs`) leaves the value out; upstream panics in each before the error
+handler is asked. The loss callback (`src/error_handler.rs`) notes the loss first. Without a loss
+a failed mapping at creation panics as upstream's does, at most 100 ms later. bevy_pbr's
+clustering readback (`src/cluster/gpu.rs`) skips a range it cannot read in the same way.
 
 Marks for the stall watch (marked `NVForever (#9254)` or by `crate::nvf_waits`; the new
 `src/nvf_waits.rs` holds them): counters around the calls that can hold a frame up
@@ -2717,6 +2747,11 @@ identifier, and the primary monitor's size, position and scale factor (upstream 
 origin and 1.0 for the last two); exclusive full screen on it becomes borderless on the
 window's own monitor [design]. Its refresh rate and video modes were none already. A valid
 handle answers as before. Drop it when winit handles these errors itself.
+
+## wasmtime-internal-fiber 51.0.2 (Apache-2.0 WITH LLVM-exception, Bytecode Alliance)
+
+Both workspaces use `vendor/wasmtime-internal-fiber` at the repository root so Windows
+fibers free the box holding each code mod call's closure. See its `README.nvforever.md`.
 
 ## rapier3d 0.36.1 (Apache-2.0, Dimforge)
 

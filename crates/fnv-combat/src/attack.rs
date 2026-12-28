@@ -299,6 +299,9 @@ pub struct Cycle {
     pub timing: Timing,
     /// The weapon's figures `timing` came from ([`pace_of`]).
     pace: [f32; 4],
+    /// The weapon's type, attack and reload animation: the clips `timing` came from.
+    #[serde(skip)]
+    clips: Box<[Option<String>; 3]>,
 }
 
 /// The figures of a weapon that set how fast it attacks ([`Timing::of`]).
@@ -334,17 +337,23 @@ impl Cycle {
             swap_reload: false,
             timing,
             pace: pace_of(w),
+            clips: Box::new([w.anim_type.clone(), w.attack_anim.clone(), w.reload_anim.clone()]),
         }
     }
 
     /// The weapon's figures may have changed while it is in use (a script's
     /// `SetWeaponClipRounds` and its kin): the magazine's size, the rounds a shot, automatic
     /// fire and the recharge follow `w`. Rounds past a smaller magazine go back to what is
-    /// carried; a larger one fills at the next reload [design]. True when the attack speed
-    /// or automatic fire changed, so `timing` is due again.
+    /// carried; a larger one fills at the next reload [design]. True when the attack speed,
+    /// automatic fire or the clips it plays changed, so `timing` is due again.
     pub fn restat(&mut self, w: &WeaponStats) -> bool {
         let pace = pace_of(w);
-        let retime = self.pace != pace || self.automatic != w.automatic;
+        let clips = [&w.anim_type, &w.attack_anim, &w.reload_anim];
+        let other_clips = self.clips.iter().zip(clips).any(|(a, b)| a != b);
+        if other_clips {
+            *self.clips = clips.map(Clone::clone);
+        }
+        let retime = other_clips || self.pace != pace || self.automatic != w.automatic;
         self.pace = pace;
         self.automatic = w.automatic;
         self.clip_size = w.clip_size.max(1);

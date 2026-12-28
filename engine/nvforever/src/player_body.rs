@@ -103,7 +103,7 @@ use fnv_actor::first_person::{self, is_first_person_shape, shape_shows, ArmsSour
 use fnv_actor::player_clips::{
     aim_clips, aim_variant, aim_weights, attack_clips, attack_stem, block_clips, blocks, direction_weights, equip_clips, holster_clips, idle_clips, jump_clips,
     limping_idle_clips, limping_move_clips, limping_turn_clips, move_clips, reload_clips, reload_open_clips, toddler_idle_clips, toddler_move_clips,
-    toddler_turn_clips, turn_clips, Aim, ClipKeys, Dir, HandEvent, Stance, Transition, WeaponHands, WeaponPhase, UNARMED,
+    toddler_turn_clips, turn_clips, weapon_group, Aim, ClipKeys, Dir, HandEvent, Stance, Transition, WeaponHands, WeaponPhase, UNARMED,
 };
 use fnv_actor::weapon::AnimType;
 use fnv_actor::Appearance;
@@ -1203,6 +1203,9 @@ struct Rig {
     /// kNVSE's replacement files for this view ([`apply_anim_overrides`]): a clip's name, in
     /// lower case, to the paths under meshes of the files that could stand for it.
     overrides: Overrides,
+    /// The player wears power armour: a weapon clip's `pa*` form plays before it
+    /// (`fnv_actor::weapon::power_armor_clip`, [`follow_power_armor`]).
+    power_armor: bool,
     /// The rig's current main body clip path (under meshes) and clip metadata, updated
     /// each frame in [`pose_rig`] for `anim_state.rs` (`GetPlayingAnimSequencePaths`,
     /// `GetAnimationAttributes`, `GetPlayingAnimBySequenceType`) [design].
@@ -1246,6 +1249,9 @@ struct Rig {
     idle_weapon_logged: Option<u32>,
     attached: Option<usize>,
     weapon_model: Option<Entity>,
+    /// The clips hide the `Weapon` node or scale it to nothing, and the weapon model is
+    /// hidden with it ([`show_weapon_parts`]): it has no muzzle, casing or particles then.
+    weapon_hidden: bool,
     /// The weapon model's particle systems, when it has any: the holder carrying their
     /// clip-driven emitter ([`crate::particles::ModelEmitter::held`]) and the systems'
     /// names (the dynamite's fuse sparks, [`drive_weapon_emitters`]).
@@ -1322,6 +1328,9 @@ struct Rig {
     wound_up: Option<Arc<Clip>>,
     /// The wound-up clip's `Hit` key, from its start (where a held throw waits).
     wound_hit: Option<f32>,
+    /// The group of the weapon clip this pose started, taken each frame
+    /// ([`PlayerBody::weapon_play`]).
+    began: Option<Arc<str>>,
     /// The attack clip last started and its `Eject` key, seconds into the clip, when it
     /// has one; and whether its layer passed the key in the last pose.
     attack_eject: Option<(Arc<Clip>, f32)>,
@@ -1575,6 +1584,12 @@ impl Rig {
         plays_sights_clips(self.view, aiming, self.no_first_person_is, self.has_sighting())
     }
 
+    /// Whether the rig's weapon, `in_hand` or not, has a muzzle and a casing port to fire
+    /// from: not one an idle has taken from the hand ([`show_weapon_parts`]).
+    fn gives_muzzle(&self, in_hand: bool) -> bool {
+        in_hand && !self.weapon_hidden
+    }
+
     /// Where the weapon's muzzle is in the last pose with the rig at `root` (game
     /// space): under the node the `Weapon` node hangs from, down the weapon model to its
     /// `ProjectileNode`, each node where the clips have it.
@@ -1627,6 +1642,10 @@ impl Rig {
         } else {
             (self.sighting.as_deref(), self.sighting_entity)
         };
+        // A gun an idle has scaled to nothing has no line to put on the eye.
+        if self.animator.locals.get(self.weapon_node?)?.scale.abs().max_element() < NO_WEAPON_SCALE {
+            return None;
+        }
         match (self.use_lens.then_some(self.scope_eye).flatten(), sighting) {
             (Some(e), _) => {
                 let model = self.weapon_node_at(Transform::IDENTITY, &[])?;
@@ -1910,6 +1929,8 @@ impl Rig {
             self.clips.insert(key, found.clone());
             return found;
         }
+        // In power armour each name after its `pa*` form.
+        let candidates = if self.power_armor { fnv_actor::weapon::power_armor_clips(key.candidates()) } else { key.candidates() };
         // A kNVSE replacement of a candidate's file comes first [documented:
         // SetActorAnimationPath, "the anim group that is overridden is specified in the
         // KF file"; hypothesis: a replacement file is named as the clip it replaces, as
@@ -1922,8 +1943,8 @@ impl Rig {
             let folder = format!("{}{}", self.folder, &c[..c.len() - name.len()]);
             pick_replacement(found, &c, |n| ctx.models.data.vfs.exists(&format!("{folder}{n}.kf"))).map(|p| format!("meshes\\{p}"))
         };
-        let replaced = key.candidates().into_iter().find_map(|c| replacement(&c));
-        let mut path = replaced.filter(|p| ctx.models.data.vfs.exists(p)).or_else(|| key.candidates().into_iter().map(|c| format!("{}{c}", self.folder)).find(|p| ctx.models.data.vfs.exists(p)));
+        let replaced = candidates.iter().find_map(|c| replacement(c));
+        let mut path = replaced.filter(|p| ctx.models.data.vfs.exists(p)).or_else(|| candidates.iter().map(|c| format!("{}{c}", self.folder)).find(|p| ctx.models.data.vfs.exists(p)));
         // A grip clip may carry the weapon's name after its number
         // (`2hrhandgrip3_combatshotgun.kf`): the folder's one for that prefix and number, or
         // its replacement.
@@ -2025,7 +2046,8 @@ impl Rig {
         } else {
             None
         };
-        let path = beside.or_else(|| exists(&key).then(|| key.clone()));
+        // A `pa*` clip without the form takes the one of the clip it is a form of.
+        let path = beside.or_else(|| exists(&key).then(|| key.clone())).or_else(|| fnv_actor::weapon::without_power_armor(&key).filter(|p| exists(p)));
         let found = path.and_then(|path| ctx.clip(&path).map(|clip| Arc::new(ClipInfo::new(path, clip, None))));
         debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, found.as_ref().map_or("none", |v| v.path.as_str()));
         self.variants.insert(key, found.clone());
@@ -2203,6 +2225,8 @@ struct Motion {
     bed_eye_pulled: bool,
     /// The attack, reload, reload round and spin-up counts last acted on (`WeaponAnim`).
     attacks_seen: u32,
+    /// How many weapon clips started and the last one's group ([`PlayerBody::weapon_play`]).
+    weapon_play: Option<(u32, Arc<str>)>,
     reloads_seen: u32,
     reload_rounds_seen: u32,
     jams_seen: u32,
@@ -2330,6 +2354,7 @@ impl Default for Motion {
             lying: None,
             bed_eye_pulled: false,
             attacks_seen: 0,
+            weapon_play: None,
             reloads_seen: 0,
             reload_rounds_seen: 0,
             jams_seen: 0,
@@ -2501,6 +2526,30 @@ impl PlayerBody {
         self.motion.falling
     }
 
+    /// The last attack, reload or jam clip started in the rig in view: how many started,
+    /// and its animation group (JIP's play-group event, `anim_state`).
+    pub fn weapon_play(&self) -> Option<(u32, Arc<str>)> {
+        self.motion.weapon_play.clone()
+    }
+
+    /// The attack, reload, jam, draw or holster clip playing in that view's rig, the last
+    /// started first, as the animation getters read it (`anim_state`).
+    pub fn weapon_clip(&self, first_person: bool) -> Option<(fnv_game::anim_state::WeaponClip, &Arc<Clip>)> {
+        let b = self.body.as_ref()?;
+        let rig = if first_person { b.first.as_ref().unwrap_or(&b.third) } else { &b.third };
+        // By the seconds each has run: a layer's time goes at its own rate.
+        let ran = |l: &nvf_assets::anim_blend::Layer| l.time / (l.rate * l.clip.frequency).max(0.01);
+        let layer = rig.animator.layers.iter().filter(|l| matches!(l.tag, TAG_ATTACK | TAG_RELOAD | TAG_EQUIP) && !l.finished() && !l.is_leaving())
+            .min_by(|a, b| ran(a).total_cmp(&ran(b)))?;
+        let info = rig.clips.values().flatten().find(|c| Arc::ptr_eq(&c.clip, &layer.clip))?;
+        // A draw or holster clip under a name of its own is told by the action
+        // (`AnimState::weapon_group`).
+        let equip = Some(&*info.clip.name).filter(|n| ["Equip", "Unequip", "Holster"].iter().any(|e| e.eq_ignore_ascii_case(n)));
+        let group = weapon_group(&info.clip.name, &info.path).or(equip).unwrap_or("");
+        let told = fnv_game::anim_state::WeaponClip { path: crate::anim_state::strip_meshes(&info.path).into(), group: group.into(), time: info.clip.start + layer.time };
+        Some((told, &info.clip))
+    }
+
     /// The rigs built with their animators and any held weapon's own idle/free material
     /// clip + elapsed clock (`actor_materials::pose_player`) [design].
     pub(crate) fn material_rigs(&self) -> Vec<MaterialRig<'_>> {
@@ -2597,14 +2646,14 @@ impl PlayerBody {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
-            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
+            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
             spawned_forms: Vec::new(), shown, seen: None, furniture: None, furniture_over: None,
-            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None,
+            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None, began: None,
             sighting2: None, sighting2_entity: None, attack_eject: None, ejected: false, carry: None,
         };
         Self {
@@ -2720,15 +2769,15 @@ impl PlayerBody {
             Rig {
                 view, root, lens: None, folder: String::new(), skeleton: actor.skeleton,
                 animator: Animator::new(actor.skel, actor.nodes, None),
-                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
                 eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None, script_used: None, translate: None,
                 weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
                 weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(),
-                idle_logged: false, crouch_kept: false, sights_turned: None, muzzle: None, muzzle_entity: None,
+                idle_logged: false, crouch_kept: false, weapon_hidden: false, sights_turned: None, muzzle: None, muzzle_entity: None,
                 casing: None, casing_entity: None, sighting: None, sighting_entity: None, scope_eye: None, sight_relief: None, sights_line: SightsLine::default(),
                 use_lens: false, no_first_person_is: false, drawn: Vec::new(), spawned_forms: Vec::new(), shown: Some(false), seen: None,
                 furniture: None, furniture_over: None, since_attack: f32::INFINITY, attack_loop: None,
-                wound_up: None, wound_hit: None, sighting2: None, sighting2_entity: None, attack_eject: None, ejected: false, carry: None,
+                wound_up: None, wound_hit: None, began: None, sighting2: None, sighting2_entity: None, attack_eject: None, ejected: false, carry: None,
             }
         }
         Self {
@@ -3006,7 +3055,7 @@ impl Plugin for PlayerBodyPlugin {
             .add_message::<crate::anim_sounds::PlayerFootstep>()
             .add_systems(Update, (collect_blows, collect_footsteps).in_set(nvf_play::player::BodySet).before(drive_body))
             .init_resource::<crate::script_sequences::PlayerSequences>()
-            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
+            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
             .add_systems(Update, toggle_iron_sights)
             .add_systems(PostUpdate, sync_dialogue_rig_visibility.before(VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, sync_hidden_biped_slots.after(crate::nif_mirror::MirrorSystems).before(VisibilitySystems::VisibilityPropagate))
@@ -3618,6 +3667,7 @@ fn ensure_body(
                     rig.weapon_parts.push(WeaponPart { entity: e, tags, on_bone: bone.is_some(), never, shown: Some(shown) });
                 }
                 rig.weapon_model = Some(holder);
+                rig.weapon_hidden = false;
                 rig.seen = None;
                 info!("{}", weapon_model_summary(rig.view, &path, pm.nodes.len(), shapes, extra.len(), rig.muzzle.as_ref().map(Vec::len)));
                 // The shapes hung from a bone of their own (the flamer's tank on the
@@ -4092,6 +4142,12 @@ fn split_shape(u: &mut PartUse, meshes: &mut Assets<Mesh>, si: usize, split: &[b
     u.meshes[si] = None;
     u.meshes.push(None);
     u.materials.push(u.materials[si].clone());
+    // The blend drawn over a solid core goes with both halves (`ActorCtx::worn_cores`):
+    // `layers` is empty or ends at the last shape that has one.
+    if let Some(layer) = u.layers.get(si).cloned().flatten() {
+        u.layers.resize(u.part.shapes.len(), None);
+        *u.layers.last_mut().expect("the moved shape's") = Some(layer);
+    }
 }
 
 /// The body part and cap flag of each partition of `s`, for the headless rules.
@@ -4421,6 +4477,10 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
                     handle
                 })
                 .collect();
+            // A sleeve's blended layer lies over its solid core at the core's squeezed depth.
+            for layer in u.layers.iter_mut().flatten() {
+                *layer = pipboy_arms_material(&mut ctx.models.materials, layer, false);
+            }
         }
     }
     // The first-person rig hangs under two nodes that can draw it bigger about the eye
@@ -4520,7 +4580,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         clips: HashMap::new(),
         clip_info_by_path: HashMap::new(),
         variants: HashMap::new(),
-        overrides: Arc::default(),
+        overrides: Arc::default(), power_armor: false,
         active_clip: None,
         pipboy_clip: None,
         head,
@@ -4540,7 +4600,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         weapon_emitter: None,
         weapon_materials: None,
         weapon_parts: Vec::new(),
-        idle_logged: false, crouch_kept: false,
+        idle_logged: false, crouch_kept: false, weapon_hidden: false,
         sights_turned: None,
         muzzle: None,
         muzzle_entity: None,
@@ -4563,7 +4623,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         since_attack: f32::INFINITY,
         attack_loop: None,
         wound_up: None,
-        wound_hit: None,
+        wound_hit: None, began: None,
         attack_eject: None,
         ejected: false,
         carry: None,
@@ -5120,6 +5180,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
                     rig.animator.smooth_jump();
                 }
                 rig.animator.layers[l].rate = f.attack_rate;
+                rig.began = weapon_group(&c.clip.name, &c.path).map(Arc::from);
                 debug!("player {:?} rig: {} moves the weapon's {:?}", rig.view, c.path, rig.animator.extra_driven(&c.clip));
                 // The attack's own up and down forms keep the body bent with the pitch while
                 // it plays, as the aim's do [observed: `2hrattackleftup.kf`, §9.6].
@@ -5158,6 +5219,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             }
             // At the player's reload rate, as the cycle times it (Agility, Rapid Reload).
             rig.animator.layers[layer].rate = f.reload_rate;
+            rig.began = weapon_group(&c.clip.name, &c.path).map(Arc::from);
             // The weapon shapes whose material it drives (That Gun's `##Lights:0` glow, #5822).
             let colours: Vec<&str> = c.clip.materials.iter().map(|m| m.shape.as_str()).collect();
             info!("player {:?} rig: {} moves the weapon's {:?} and drives the material of {colours:?} (reload at x{:.2})", rig.view, c.path, rig.animator.extra_driven(&c.clip), f.reload_rate);
@@ -5171,6 +5233,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             if first_inertia {
                 rig.animator.smooth_jump();
             }
+            rig.began = weapon_group(&c.clip.name, &c.path).map(Arc::from);
             debug!("player {:?} rig: jam clip {}", rig.view, c.path);
         }
     }
@@ -6186,6 +6249,51 @@ impl Seen {
     }
 }
 
+/// The posed scale of the `Weapon` node under which the held weapon counts as gone [design:
+/// a hundredth of its size is under a unit for the longest gun, and a clip's compressed
+/// scale need not come out at exactly 0].
+const NO_WEAPON_SCALE: f32 = 0.01;
+
+/// Show and hide the weapon model as the rig's playing clips say (`Animator::visible`):
+/// each part under a `##` node, which keeps its last state while no clip speaks for it
+/// (animation.md §9.7), and the whole model with the skeleton's `Weapon` node.
+///
+/// A clip's `NiVisController` track on a node shows and hides that node and everything
+/// under it [documented: nif.xml; nif.md "Visibility controllers"], and the weapon hangs
+/// from the `Weapon` node: a script's idle that switches the node off empties the hand
+/// while it plays (#9284: the item-use and pickup idles of mods). Before, only the `##`
+/// nodes of the model were asked for. With no playing clip speaking for the `Weapon` node
+/// it is shown again [design: a clip that ends must not take the weapon from the hand].
+///
+/// A clip that scales the `Weapon` node to nothing hides it as well ([`NO_WEAPON_SCALE`]):
+/// that is how the item-use idles do it (B42 Inject's stimpak) [observed: fnvtool nif
+/// decode of the mods' first-person clips, #9284]. The model is then hidden, not only
+/// drawn at no size, so its particles and its shadow go with it, and nothing asks for a
+/// muzzle ([`Rig::weapon_hidden`]). `with`: hidden with the weapon of the other rig, too:
+/// the third-person body, which in first person casts the shadow of what the arms do.
+fn show_weapon_parts(rig: &mut Rig, with: bool, visibility: &mut Query<&mut Visibility>) {
+    for p in &mut rig.weapon_parts {
+        for (tag, on) in &mut p.tags {
+            if let Some(v) = rig.animator.visible(tag) {
+                *on = v;
+            }
+        }
+        let shown = !p.never && p.tags.iter().all(|(_, on)| *on);
+        if p.shown != Some(shown) {
+            if let Ok(mut v) = visibility.get_mut(p.entity) {
+                *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+                p.shown = Some(shown);
+            }
+        }
+    }
+    let no_size = rig.weapon_node.and_then(|n| rig.animator.locals.get(n)).is_some_and(|l| l.scale.abs().max_element() < NO_WEAPON_SCALE);
+    let hidden = with || no_size || rig.animator.visible(crate::weapons::WEAPON_NODE) == Some(false);
+    let Some(mut v) = rig.weapon_model.filter(|_| rig.weapon_hidden != hidden).and_then(|e| visibility.get_mut(e).ok()) else { return };
+    *v = if hidden { Visibility::Hidden } else { Visibility::Inherited };
+    rig.weapon_hidden = hidden;
+    info!("player {:?} rig: a clip {} the weapon in the hand", rig.view, if hidden { "hides" } else { "no longer hides" });
+}
+
 /// Show the camera `seen` of the third-person rig, and the first-person rig or not.
 ///
 /// `hidden` (photo mode's Hide Player): neither is seen, whatever the view.
@@ -6219,10 +6327,12 @@ fn show_rigs(body: &mut Body, commands: &mut Commands, visibility: &mut Query<&m
 /// Apply the conversation's visibility to the arms and weapon together, after both
 /// activation and NPC packages have run. `show_rigs` still drives the rig root's
 /// visibility for the current pose and camera.
-fn sync_dialogue_rig_visibility(body: Res<PlayerBody>, script: Option<Res<ScriptState>>, mut visibility: Query<&mut Visibility>) {
+fn sync_dialogue_rig_visibility(body: Res<PlayerBody>, script: Option<Res<ScriptState>>, terminal: Option<Res<nvf_play::terminal::WorldScreen>>, mut visibility: Query<&mut Visibility>) {
     let Some([lens, _]) = body.body.as_ref().and_then(|b| b.first.as_ref()).and_then(|f| f.lens) else { return };
     let Ok(mut visible) = visibility.get_mut(lens) else { return };
-    let talking = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.dialogue.is_some());
+    let talking = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.dialogue.is_some())
+        // [design] The arms would stand before a terminal used on its own screen.
+        || terminal.is_some_and(|t| t.on());
     if visible.set_if_neq(if talking { Visibility::Hidden } else { Visibility::Inherited }) {
         debug!("player body: dialogue {} first-person rig (weapon {:?})", if talking { "hides" } else { "releases" }, body.motion.hands.phase);
     }
@@ -6499,6 +6609,20 @@ fn apply_anim_overrides(
     }
 }
 
+/// The player's rigs know whether power armour is worn ([`Rig::power_armor`]): a change
+/// makes each forget the clips it chose, as new replacement files do.
+fn follow_power_armor(sim: Option<Res<nvf_play::sim::SimState>>, mut state: ResMut<PlayerBody>) {
+    let Some(sim) = sim else { return };
+    let Some(body) = state.bypass_change_detection().body.as_mut() else { return };
+    let worn = nvf_play::tweaks::wears_power_armor(&sim.world, FormId::PLAYER_REF);
+    for rig in [Some(&mut body.third), body.first.as_mut()].into_iter().flatten().filter(|r| r.power_armor != worn) {
+        info!("player {:?} rig: {} power armour's weapon clips", rig.view, if worn { "takes" } else { "leaves" });
+        rig.power_armor = worn;
+        rig.clips.clear();
+        rig.variants.clear();
+    }
+}
+
 /// Bind `InsertNode` and `AttachModel` descendants of the player's rigs into each rig's
 /// `Animator` (`set_runtime_extra`) so KF clips can drive attachment points and attached
 /// item sub-parts (e.g. B42 Inject's `B42AttachPointL`, `##Needle_B42`, `##Stim_B42`,
@@ -6603,7 +6727,7 @@ fn drive_weapon_emitters(state: Res<PlayerBody>, mut emitters: Query<&mut crate:
         let Some((holder, names)) = &rig.weapon_emitter else { continue };
         let Ok(mut em) = emitters.get_mut(*holder) else { continue };
         let mut on: HashMap<String, Option<f32>> = HashMap::new();
-        for name in names.iter().filter(|_| seen) {
+        for name in names.iter().filter(|_| seen && !rig.weapon_hidden) {
             if rig.animator.visible(name) == Some(false) {
                 continue;
             }
@@ -6946,6 +7070,8 @@ fn drive_body(
         state.muzzle_entity = None;
         state.casing_entity = None;
         state.weapon_aim = None;
+        // Holstered on the body: one an idle hid before the seat is shown again.
+        show_weapon_parts(&mut body.third, false, &mut visibility);
         show_rigs(body, &mut commands, &mut visibility, Seen::on_furniture(third_view, own_body, state.out_of_view, o.lying), false, hidden);
         return;
     }
@@ -7590,6 +7716,11 @@ fn drive_body(
         f.animator.smooth_seams(smooth.then_some(SEAM_SECONDS));
     }
     let first = body.first.as_mut().and_then(|f| pose_rig(f, &frame, &events, first, &mut ctx, (&mut transforms, &parents, &script_edited)));
+    // The weapon clip that started, in the rig in view.
+    let (third_began, first_began) = (body.third.began.take(), body.first.as_mut().and_then(|f| f.began.take()));
+    if let Some(group) = if third_view { third_began } else { first_began.or(third_began) } {
+        m.weapon_play = Some((m.weapon_play.as_ref().map_or(0, |p| p.0).wrapping_add(1), group));
+    }
     if let Some(clip) = body.first.as_ref().and_then(|f| f.clips.get(&ClipKey::PipBoy(body.female))).and_then(|c| c.as_ref()) {
         let next_timing = pipboy_clip_timing(&clip.clip);
         if pip.timing != next_timing {
@@ -7794,21 +7925,10 @@ fn drive_body(
 
     // The weapon nodes' parents, and the weapon parts the clips show or hide (a part
     // no playing clip speaks for stays as it was).
-    for rig in std::iter::once(&mut body.third).chain(body.first.as_mut()) {
-        for p in &mut rig.weapon_parts {
-            for (tag, on) in &mut p.tags {
-                if let Some(v) = rig.animator.visible(tag) {
-                    *on = v;
-                }
-            }
-            let shown = !p.never && p.tags.iter().all(|(_, on)| *on);
-            if p.shown != Some(shown) {
-                if let Ok(mut v) = visibility.get_mut(p.entity) {
-                    *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
-                    p.shown = Some(shown);
-                }
-            }
-        }
+    let mut arms_hide = false;
+    for rig in body.first.as_mut().into_iter().chain(std::iter::once(&mut body.third)) {
+        show_weapon_parts(rig, arms_hide, &mut visibility);
+        arms_hide = rig.weapon_hidden && !third_view;
         if rig.attached != rig.weapon_parent {
             if let (Some(w), Some(p)) = (rig.weapon_node, rig.weapon_parent) {
                 commands.entity(rig.animator.nodes[w]).insert(ChildOf(rig.animator.nodes[p]));
@@ -7836,12 +7956,14 @@ fn drive_body(
         Some(f) if !third_view => f,
         _ => &body.third,
     };
-    anim.muzzle = if m.hands.in_hand { seen.muzzle_at(root).map(|p| p.to_array()) } else { None };
-    state.weapon_aim = if m.hands.in_hand { seen.weapon_aim_at(root) } else { None };
-    state.muzzle_entity = seen.muzzle_entity.filter(|_| m.hands.in_hand);
-    state.casing_entity = seen.casing_entity.filter(|_| m.hands.in_hand);
-    anim.casing = if m.hands.in_hand { seen.casing_at(root).map(|(p, d)| (p.to_array(), d.to_array())) } else { None };
-    if seen.ejected && m.hands.in_hand {
+    // A weapon an idle has taken from the hand has none: a shot then leaves from the eye.
+    let in_hand = seen.gives_muzzle(m.hands.in_hand);
+    anim.muzzle = if in_hand { seen.muzzle_at(root).map(|p| p.to_array()) } else { None };
+    state.weapon_aim = if in_hand { seen.weapon_aim_at(root) } else { None };
+    state.muzzle_entity = seen.muzzle_entity.filter(|_| in_hand);
+    state.casing_entity = seen.casing_entity.filter(|_| in_hand);
+    anim.casing = if in_hand { seen.casing_at(root).map(|(p, d)| (p.to_array(), d.to_array())) } else { None };
+    if seen.ejected && in_hand {
         anim.ejects = anim.ejects.wrapping_add(1);
     }
     let seen = if frame.upright {
@@ -7930,6 +8052,168 @@ fn can_use_true_sights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An idle whose clip switches the `Weapon` node off takes the whole weapon model out
+    /// of the hand while it says so, and the weapon is back when it says so or is gone
+    /// (#9284). A part on a bone of its own is not under the node.
+    #[test]
+    fn an_idle_that_hides_the_weapon_node_empties_the_hand_until_it_ends() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_nif::anim::BoolTrack;
+
+        let mut world = World::new();
+        let third_root = world.spawn(Transform::IDENTITY).id();
+        let root = world.spawn(Transform::IDENTITY).id();
+        let actor = |root| (root, crate::limbs::ActorRig {
+            reference: FormId::PLAYER_REF.0, base: FormId::PLAYER_BASE.0, body: FormId::PLAYER_BASE.0,
+            skeleton: String::new(), skel: Arc::new(PreparedSkeleton::default()), nodes: vec![root], base_scale: 1.0,
+        });
+        let mut pb = PlayerBody::synthetic_script_models(actor(third_root), Some(actor(root)));
+        let holder = world.spawn(Visibility::Inherited).id();
+        let parts: Vec<Entity> = (0..2).map(|_| world.spawn(Visibility::Inherited).id()).collect();
+        {
+            let rig = pb.body.as_mut().unwrap().first.as_mut().unwrap();
+            rig.weapon_model = Some(holder);
+            rig.weapon_parts = vec![
+                WeaponPart { entity: parts[0], tags: vec![("##OwnCap".into(), true)], on_bone: false, never: false, shown: Some(true) },
+                WeaponPart { entity: parts[1], tags: vec![], on_bone: true, never: false, shown: Some(true) },
+            ];
+        }
+        world.insert_resource(pb);
+        let clip = |visibility: Vec<(String, i32, BoolTrack)>| {
+            Arc::new(Clip {
+                name: "OwnPickup".into(), start: 0.0, stop: 2.0, frequency: 1.0, cycle_type: 2, tracks: vec![], priorities: vec![], skipped: 0,
+                accum_root: None, text_keys: vec![], visibility, emitters: vec![], materials: vec![], free: vec![], head_track: None, free_visibility: vec![], lights: vec![],
+            })
+        };
+        // Off from 0.25 s to 1.5 s, as a pickup idle might key it.
+        let keyed = clip(vec![("Weapon".into(), 40, BoolTrack { value: None, keys: vec![(0.0, true), (0.25, false), (1.5, true)] })]);
+        // Off to its end: only its going brings the weapon back.
+        let held_off = clip(vec![("Weapon".into(), 40, BoolTrack { value: Some(false), keys: vec![] })]);
+        let silent = clip(vec![]);
+        let mut hand = |playing: Option<(&Arc<Clip>, f32)>| -> [Visibility; 3] {
+            let rig = &mut world.resource_mut::<PlayerBody>().into_inner().body.as_mut().unwrap().first.as_mut().unwrap().animator;
+            rig.layers.clear();
+            if let Some((clip, at)) = playing {
+                let i = rig.want(clip, TAG_SPECIAL, 1.0, Mode::Once, 0.0);
+                (rig.layers[i].rate, rig.layers[i].time, rig.layers[i].ease) = (0.0, at, 1.0);
+            }
+            world
+                .run_system_once(|mut pb: ResMut<PlayerBody>, mut visibility: Query<&mut Visibility>| {
+                    show_weapon_parts(pb.body.as_mut().unwrap().first.as_mut().unwrap(), false, &mut visibility);
+                })
+                .unwrap();
+            [holder, parts[0], parts[1]].map(|e| *world.get::<Visibility>(e).unwrap())
+        };
+        let (on, off) = (Visibility::Inherited, Visibility::Hidden);
+        assert_eq!(hand(None), [on, on, on]);
+        assert_eq!(hand(Some((&silent, 1.0))), [on, on, on], "an idle that says nothing of the weapon leaves it");
+        assert_eq!(hand(Some((&keyed, 0.1))), [on, on, on], "before its key");
+        assert_eq!(hand(Some((&keyed, 1.0))), [off, on, on], "the model as a whole, not the part on its own bone");
+        assert_eq!(hand(Some((&keyed, 1.6))), [on, on, on], "shown again by its own key");
+        assert_eq!(hand(Some((&held_off, 1.9))), [off, on, on]);
+        assert_eq!(hand(None), [on, on, on], "back once the idle is gone");
+    }
+
+    /// An idle whose clip scales the `Weapon` node to nothing (how the item-use idles of
+    /// #9284 do it) hides the weapon model on the rig it plays on, first or third person,
+    /// its particles included, and the body's with it when the arms' is hidden in first
+    /// person (its shadow). Normal again once the idle is gone.
+    #[test]
+    fn an_idle_that_scales_the_weapon_node_to_nothing_hides_the_weapon_on_both_rigs() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_nif::anim::{Channel, TransformTrack};
+
+        let mut world = World::new();
+        let names = ["Scene Root", "Bip01 R Hand", "Weapon"];
+        let skel = Arc::new(PreparedSkeleton {
+            names: names.iter().map(|n| Some(n.to_string())).collect(),
+            parents: vec![None, Some(0), Some(1)],
+            locals: vec![Transform::IDENTITY, Transform::from_xyz(10.0, 20.0, 90.0), Transform::from_xyz(4.0, 1.0, 0.5)],
+            bind_world: vec![Affine3A::IDENTITY; 3],
+            by_name: names.iter().enumerate().map(|(i, n)| (n.to_string(), i)).collect(),
+            ..Default::default()
+        });
+        let mut actor = || {
+            let nodes: Vec<Entity> = (0..3).map(|_| world.spawn((Transform::IDENTITY, Visibility::Inherited)).id()).collect();
+            (nodes[0], crate::limbs::ActorRig {
+                reference: FormId::PLAYER_REF.0, base: FormId::PLAYER_BASE.0, body: FormId::PLAYER_BASE.0,
+                skeleton: String::new(), skel: skel.clone(), nodes, base_scale: 1.0,
+            })
+        };
+        let (third, first) = (actor(), actor());
+        let mut pb = PlayerBody::synthetic_script_models(third, Some(first));
+        let mut holders = Vec::new();
+        {
+            let body = pb.body.as_mut().unwrap();
+            body.third.seen = Some(Seen { body: true, head: true, arms: true, weapon: true });
+            let first = body.first.as_mut().unwrap();
+            first.shown = Some(true);
+            for rig in [first, &mut body.third] {
+                let holder = world.spawn((Visibility::Inherited, crate::particles::ModelEmitter::held("own\\torch.nif"))).id();
+                (rig.weapon_node, rig.weapon_parent) = (Some(2), Some(1));
+                (rig.weapon_model, rig.weapon_emitter) = (Some(holder), Some((holder, vec!["OwnSparks".into()])));
+                (rig.muzzle, rig.sighting) = (Some(vec![(None, Transform::from_xyz(30.0, 0.0, 2.0))]), Some(vec![(None, Transform::from_xyz(5.0, 0.0, 4.0))]));
+                holders.push(holder);
+            }
+        }
+        world.insert_resource(pb);
+        let clip = |scale: f32| {
+            let track = TransformTrack { translation: Channel::Static(None), rotation: Channel::Static(None), euler: None, scale: Channel::Static(Some([scale])), per_cycle: None };
+            let sparks = nvf_assets::anim_play::EmitterTrack { system: "OwnSparks".into(), priority: 0, rate: None, active: Some(fnv_nif::anim::BoolTrack { value: Some(true), keys: vec![] }), modifiers: vec![] };
+            Arc::new(Clip {
+                name: "OwnUse".into(), start: 0.0, stop: 2.0, frequency: 1.0, cycle_type: 2, tracks: vec![("Weapon".into(), Arc::new(track))], priorities: vec![40], skipped: 0,
+                accum_root: None, text_keys: vec![], visibility: vec![], emitters: vec![sparks], materials: vec![], free: vec![], head_track: None, free_visibility: vec![], lights: vec![],
+            })
+        };
+        let (full, small, gone) = (clip(1.0), clip(0.5), clip(0.0));
+        // `on_first`: the rig the idle plays on. Answers, of the first and third rig, whether
+        // the weapon shows, whether its sparks run, and whether it has a line of sights.
+        let mut frame = |on_first: bool, clip: &Arc<Clip>, third_view: bool| -> [(bool, bool, bool); 2] {
+            {
+                let mut pb = world.resource_mut::<PlayerBody>();
+                let body = pb.body.as_mut().unwrap();
+                for (rig, plays) in [(body.first.as_mut().unwrap(), on_first), (&mut body.third, !on_first)] {
+                    let a = &mut rig.animator;
+                    a.layers.clear();
+                    let i = a.want(if plays { clip } else { &full }, TAG_SPECIAL, 1.0, Mode::Once, 0.0);
+                    (a.layers[i].rate, a.layers[i].time, a.layers[i].ease) = (0.0, 1.0, 1.0);
+                    a.pose();
+                }
+            }
+            world
+                .run_system_once(move |mut pb: ResMut<PlayerBody>, mut visibility: Query<&mut Visibility>| {
+                    let body = pb.body.as_mut().unwrap();
+                    let first = body.first.as_mut().unwrap();
+                    show_weapon_parts(first, false, &mut visibility);
+                    let arms_hide = first.weapon_hidden && !third_view;
+                    show_weapon_parts(&mut body.third, arms_hide, &mut visibility);
+                })
+                .unwrap();
+            world.run_system_once(drive_weapon_emitters).unwrap();
+            let sights = world
+                .run_system_once(|pb: Res<PlayerBody>, parents: Query<&ChildOf>, transforms: Query<&mut Transform>, edited: ScriptEditedQuery| {
+                    let body = pb.body.as_ref().unwrap();
+                    [body.first.as_ref().unwrap(), &body.third].map(|r| r.sight_point((&parents, &transforms, &edited)).is_some())
+                })
+                .unwrap();
+            let body = world.resource::<PlayerBody>().body.as_ref().unwrap();
+            let muzzles = [body.first.as_ref().unwrap(), &body.third].map(|r| r.gives_muzzle(true));
+            [0, 1].map(|i| {
+                assert_eq!(muzzles[i], *world.get::<Visibility>(holders[i]).unwrap() != Visibility::Hidden, "a muzzle only where the weapon shows");
+                let sparks = world.get::<crate::particles::ModelEmitter>(holders[i]).unwrap().driven.as_ref().is_some_and(|d| !d.is_empty());
+                (*world.get::<Visibility>(holders[i]).unwrap() != Visibility::Hidden, sparks, sights[i])
+            })
+        };
+        let (seen, none) = ((true, true, true), (false, false, false));
+        assert_eq!(frame(true, &full, false), [seen, seen]);
+        assert_eq!(frame(true, &small, false), [seen, seen], "a smaller weapon is still a weapon");
+        assert_eq!(frame(true, &gone, false), [none, (false, false, true)], "the arms' weapon, and the body's that casts its shadow");
+        assert_eq!(frame(true, &full, false), [seen, seen], "back after the idle");
+        assert_eq!(frame(false, &gone, true), [seen, none], "third person: the body's own");
+        assert_eq!(frame(true, &gone, true), [none, seen], "the arms' clip does not hide the body's weapon in third person");
+        assert_eq!(frame(false, &full, true), [seen, seen]);
+    }
 
     /// #8917: a script's idle on the first-person rig started while sneaking (B42
     /// Interact, Inject and Loot) keeps the crouched eye and the sneaking from its start
@@ -8625,6 +8909,33 @@ mod tests {
         u.part.shapes[si].partitions.iter().map(|p| p.body_part).collect()
     }
 
+    /// A split shape drawn over a solid core keeps its blend on both halves, whether the
+    /// arms or the hood were split off; a shape without a core gets no layer.
+    #[test]
+    fn a_split_shape_keeps_its_blend_over_the_core_on_both_halves() {
+        let (mut meshes, mut materials) = (Assets::<Mesh>::default(), Assets::<nvf_assets::NifMaterial>::default());
+        let (core, blend) = (materials.add(nvf_assets::NifMaterial::default()), materials.add(nvf_assets::NifMaterial::default()));
+        let shapes: &[(&str, &[u16], &str)] = &[("Legs:0", &[7], "Bip01 Pelvis"), ("UpperBody:0", &[0, 5], "Bip01 Spine2"), ("Belt:0", &[0], "Bip01 Pelvis")];
+        let mut u = fixture_part(shapes);
+        u.materials[1] = core.clone();
+        u.layers = vec![None, Some(blend.clone()), None];
+        assert_eq!(body_arm_shapes(&mut u, &mut meshes, Some(Show::Arms), true), [false, false, false, true]);
+        assert_eq!(u.materials[1], core);
+        assert_eq!(u.materials[3], core);
+        assert_eq!(u.layers, [None, Some(blend.clone()), None, Some(blend.clone())]);
+
+        let mut hooded = fixture_part(&[("UpperBody:0", &[0, 1], "Bip01 Spine2")]);
+        hooded.materials[0] = core.clone();
+        hooded.layers = vec![Some(blend.clone())];
+        assert_eq!(body_head_shapes(&mut hooded, &mut meshes, false, true), [false, true]);
+        assert_eq!(hooded.materials, [core.clone(), core]);
+        assert_eq!(hooded.layers, [Some(blend.clone()), Some(blend)]);
+
+        let mut plain = fixture_part(shapes);
+        body_arm_shapes(&mut plain, &mut meshes, Some(Show::Arms), true);
+        assert!(plain.layers.iter().all(Option::is_none));
+    }
+
     /// #5863: while the arms rig's arms are up the third-person body hides every arm of the
     /// worn armour, the ones the arms rig draws by name too, whatever the weapon's pose puts
     /// in the view; its torso, legs and shoulder pads stay.
@@ -9199,14 +9510,14 @@ mod tests {
         let third_rig = Rig {
             view: View::Third, root: third_root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel, vec![third_root, bone], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
-            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
+            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
             spawned_forms: Vec::new(), shown: Some(false), seen: None, furniture: None, furniture_over: None,
-            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None,
+            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None, began: None,
             sighting2: None, sighting2_entity: None, attack_eject: None, ejected: false, carry: None,
         };
         let mut first_rig = Rig {
@@ -9214,14 +9525,14 @@ mod tests {
             animator,
             clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),
             clip_info_by_path: HashMap::new(),
-            variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
-            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
+            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
             spawned_forms: Vec::new(), shown: Some(false), seen: None, furniture: None, furniture_over: None,
-            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None,
+            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None, began: None,
             sighting2: None, sighting2_entity: None, attack_eject: None, ejected: false, carry: None,
         };
         first_rig.clips.insert(ClipKey::Idle(Stance::Stand, false, false), Some(Arc::new(ClipInfo::new("idle".into(), idle, None))));
@@ -9312,14 +9623,14 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
-            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
+            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
             spawned_forms: Vec::new(), shown, seen: None, furniture: None, furniture_over: None,
-            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None,
+            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None, began: None,
             sighting2: None, sighting2_entity: None, attack_eject: None, ejected: false, carry: None,
         };
         let pb = PlayerBody {
@@ -9788,7 +10099,11 @@ mod tests {
     }
 
     pub(super) fn player_refresh_fixture() -> (App, crate::outfits::tests::TestFiles) {
-        let (mut app, files) = crate::outfits::tests::asset_fixture();
+        player_refresh_fixture_with(|_| {})
+    }
+
+    fn player_refresh_fixture_with(more: impl FnOnce(&std::path::Path)) -> (App, crate::outfits::tests::TestFiles) {
+        let (mut app, files) = crate::outfits::tests::asset_fixture_with(more);
         {
             let mut world = app.world_mut().resource_mut::<ActorWorld>();
             let mut npc = world.actors.npcs[&crate::outfits::tests::OTHER].clone();
@@ -9815,6 +10130,44 @@ mod tests {
             "player weapon model built"
         );
         (app, files)
+    }
+
+    /// In power armour the rig plays a weapon clip's `pa*` form, a mod's file for the clip
+    /// before the game's, and the clip itself where there is none; the armour off, the rig
+    /// forgets them.
+    #[test]
+    fn the_player_in_power_armour_plays_the_pa_clips() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, _files) = player_refresh_fixture_with(|dir| {
+            let meshes = dir.join("meshes");
+            std::fs::create_dir_all(meshes.join("m")).unwrap();
+            for f in ["1hpaim.kf", "pa1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "2hraim.kf", "pa2hraim.kf", "m\\2hraim.kf"] {
+                std::fs::copy(meshes.join("mtidle.kf"), meshes.join(f.replace('\\', "/"))).unwrap();
+            }
+        });
+        let play = |app: &mut App, armored: bool| {
+            app.world_mut()
+                .run_system_once(move |mut state: ResMut<PlayerBody>, mut parts: ResMut<ActorParts>, mut models: ModelCtx| {
+                    let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
+                    let rig = &mut state.body.as_mut().unwrap().third;
+                    rig.power_armor = armored;
+                    rig.overrides = Arc::new(by_clip_name(&["m\\2hrAim.kf".to_string()]));
+                    rig.clips.clear();
+                    rig.variants.clear();
+                    let aim = rig.clip(&mut ctx, ClipKey::Aim(Stance::Stand, "1hp", Aim::Level, false)).unwrap();
+                    let up = rig.variant(&mut ctx, &aim, Aim::Up).unwrap();
+                    let equip = rig.clip(&mut ctx, ClipKey::Equip(Stance::Sneak, "1hp", true)).unwrap();
+                    let rifle = rig.clip(&mut ctx, ClipKey::Aim(Stance::Stand, "2hr", Aim::Level, false)).unwrap();
+                    [&aim, &up, &equip, &rifle].map(|c| c.path.rsplit_once("meshes\\").unwrap().1.to_ascii_lowercase())
+                })
+                .unwrap()
+        };
+        assert_eq!(play(&mut app, false), ["1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "m\\2hraim.kf"]);
+        assert_eq!(play(&mut app, true), ["pa1hpaim.kf", "1hpaimup.kf", "1hpequip.kf", "m\\2hraim.kf"]);
+        // The player of the fixture wears none.
+        app.world_mut().run_system_once(follow_power_armor).unwrap();
+        let rig = &app.world().resource::<PlayerBody>().body.as_ref().unwrap().third;
+        assert!(!rig.power_armor && rig.clips.is_empty() && rig.variants.is_empty());
     }
 
     #[test]
@@ -10758,14 +11111,14 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
-            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false,
+            weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
             spawned_forms: Vec::new(), shown, seen: None, furniture: None, furniture_over: None,
-            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None,
+            since_attack: f32::INFINITY, attack_loop: None, wound_up: None, wound_hit: None, began: None,
             sighting2: None, sighting2_entity: None, attack_eject: None, ejected: false, carry: None,
         };
         let pb = PlayerBody {
