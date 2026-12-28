@@ -2521,22 +2521,32 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   and through its glow map [hypothesis: scaled, black stays black, and lit windows and neon
   on the Strip that store it stayed dark at night; whether the original replaces every
   emissive colour, and so also a coloured one, is not checked]. A driven lit shape with a
-  glow map shows glow map × colour × multiplier in display values, added to the lit surface
-  and clipped, without its diffuse texture or the image-space emissive scale [hypothesis,
-  fitted to two shapes in one screenshot of the original, the Strip at night, 2026-12-28:
-  the Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2, glow map mean
-  (170, 77, 97) where lit) shows (239, 147, 201), against (241, 144, 189) by this rule and
-  (142, 29, 53) when multiplied by its diffuse (106, 48, 69); the Tops' windows show their
-  glow map's near-white over a dark pane]. Other lit shapes keep the diffuse's share (nif.md
-  §6 "Emissive light"); a driven shape without a glow map does too. The driven material is
+  glow map adds diffuse × glow map × colour × multiplier × image-space emissive scale to the
+  lit surface, all in display values, and clips [hypothesis, from screenshots of the
+  unmodded original at night, 2026-12-28. The Tops' windows (white × 0.7): inside a lit pane
+  the darkest twentieth shows (145, 123, 87) and most of the pane pure white, though the
+  glow map there stays above (206, 186, 132), so the diffuse takes part; their strength over
+  the multiplier comes to about 3.0, against the scale's 2.67 on the Strip at night.
+  Gomorrah's windows (`gamorrahwindows.nif`, black × 2) follow diffuse × (light + glow) at a
+  correlation of 0.94, but at a strength over the multiplier near 1.2. It is not the whole
+  rule. Same pixels, original against this rule (0.10.2, modded): the Tops' panes
+  (226, 215, 181) against (183, 174, 124), Gomorrah's (231, 203, 151) against
+  (255, 255, 159), the Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2)
+  (255, 158, 218) against (242, 59, 94), a Hoover Dam ceiling lamp (black × 1, image-space
+  Emissive Mult 1.0) (222, 163, 74) against (148, 110, 58). Leaving the diffuse and the
+  scale out comes closer on the neon, the Tops and the lamp but burns Gomorrah's glass flat.
+  That the strength differs between scenes is not explained; the original's eye adaptation
+  is a candidate]. Other lit shapes, and a driven one without a
+  glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
   also given to the shapes of animated models, except those whose material a clip drives
   (nvforever `emittance.rs` `rig_materials`): 62 models with a controller manager in the
   game's archives have a shape with bit 29 [observed], among them the Silver Rush's windows and
   the cave fungus. So Gomorrah's roof
   lights (`gomorrahlights.nif`, reference 0x0013BA74, naming InvertedDaylightRegion) are lit at
   night only: all its unlit shapes set bit 29, while the light shape of its sibling
-  `gomorrahlightsalwayson.nif` clears it [observed; that they are dark by day in the original
-  is not checked against a picture]. Shapes on references without XEMI are unchanged. Before this the beam drew at full strength day and night and the rays were
+  `gomorrahlightsalwayson.nif` clears it, and in screenshots of the original they are dark at
+  noon and lit at night [observed, 2026-12-28]. Shapes on references without XEMI are
+  unchanged. Before this the beam drew at full strength day and night and the rays were
   white. References that scripts enable at run time (`nvf_play::script_draw`) take the
   same driven material (2026-10-23): the Strip's 32 street lamp beams
   (`StripLightBeamAct`, enable parents 0x0013BAE1-3, switched on at night) name the light

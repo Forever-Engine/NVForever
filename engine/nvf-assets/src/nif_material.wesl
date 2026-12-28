@@ -484,9 +484,9 @@ fn hot_light(lit: vec3<f32>, e: vec3<f32>) -> vec3<f32> {
     return out;
 }
 
-// `lit` plus the light `e` of a glow map that shines alone (emissive_rule.y): the two are
-// summed as display values and clipped, as the original writes them [hypothesis, world.md
-// §8 "External emittance"], then passed through the tonemapper's inverse as a hot source is.
+// `lit` plus the light `e` of a glow map under an emittance source (emissive_rule.y): the
+// two are summed as display values and clipped, as the original writes them [hypothesis,
+// world.md §8 "External emittance"], then passed through the tonemapper's inverse as a hot source is.
 // Where the map is black, or its source is (by day), the lit colour is unchanged.
 fn glow_map_light(lit: vec3<f32>, e: vec3<f32>) -> vec3<f32> {
     let share = smoothstep(0.0, 0.05, max(e.r, max(e.g, e.b)));
@@ -1698,12 +1698,13 @@ fn nif_fragment(
     // display values, blew out white (nif.md §6 "Additive blend", 2026-10-25).
     // Unlit shapes without External Emittance and authored cut-out signs also bypass the scale [hypothesis, fitted
     // to the 2026-11-06 frames; nif.md §6 "Unlit shapes that are pictures, and cut-out signs"].
+    // A lit shape's glow map under an emittance source takes the multiplier and this scale in
+    // display values (emissive_rule.y, `glow_map_light`; world.md §8 "External emittance").
+    let glow_driven = surface.emissive_rule.y > 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u;
+    let glow_scale = surface.emissive_rule.y * pow(view_emissive_scale(), 2.2);
     let emissive_scale = select(view_emissive_scale(), 1.0, surface.emissive_rule.x > 0.5 || (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD);
-    let e = vec4(pbr_input.material.emissive.rgb * emissive_scale, pbr_input.material.emissive.a);
-    // A lit shape under an emittance source glows by its glow map alone (emissive_rule.y,
-    // `glow_map_light`); any other emitted light takes the surface colour.
-    let glow_alone = surface.emissive_rule.y > 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u;
-    pbr_input.material.emissive = vec4(e.rgb * select(pbr_input.material.base_color.rgb, vec3(surface.emissive_rule.y), glow_alone), e.a);
+    let e = vec4(pbr_input.material.emissive.rgb * select(emissive_scale, glow_scale, glow_driven), pbr_input.material.emissive.a);
+    pbr_input.material.emissive = vec4(e.rgb * pbr_input.material.base_color.rgb, e.a);
     // [design] Metal base colour (#2981; docs/spec-notes/pbr-materials.md "Metal base colour"):
     // in a view with a cube an authored material's base colour for both lighting calls is
     // lifted by its set's metal gain (NifSurface::metal_gain in the uniform's terrain.y;
@@ -1811,7 +1812,7 @@ fn nif_fragment(
         // The lit colour without the hot light, for the environment map's received-light
         // debug switch below.
         @if(!NIF_SURFACE_BLEND) let lit_rgb = out.color.rgb;
-        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if glow_alone { out.color = vec4(glow_map_light(out.color.rgb, hot_e), out.color.a); } else { out.color = vec4(hot_light(out.color.rgb, hot_e), out.color.a); }
+        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if glow_driven { out.color = vec4(glow_map_light(out.color.rgb, hot_e), out.color.a); } else { out.color = vec4(hot_light(out.color.rgb, hot_e), out.color.a); }
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) out.color = vec4(out.color.rgb + hot_e, out.color.a);
         // Environment map (nif_material.rs NifSurface::env, env_how; docs/spec-notes/nif.md
         // §6 "Window glass and environment maps", "Environment maps on other shapes"): the

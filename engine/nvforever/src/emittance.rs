@@ -174,7 +174,7 @@ impl EmittanceState {
             m.base.emissive = LinearRgba::rgb(glow.level, glow.level, glow.level);
             m.base.emissive_texture = glow.mask;
         }
-        glow_map_alone(&mut m);
+        glow_map_in_display(&mut m);
         let (base_color, emissive, unlit) = (m.base.base_color.to_linear(), m.base.emissive, m.base.unlit);
         let copy = materials.add(m);
         self.copies.insert((shared.id(), xemi), copy.clone());
@@ -335,12 +335,12 @@ fn note_weather_sources(state: &mut EmittanceState, sky: &SkyState) {
     }
 }
 
-/// A lit shape under a source glows by its glow map alone: map × colour × multiplier in
-/// display values, added to the lit surface and not multiplied by its texture. The
-/// image-space scale is left out [hypothesis, fitted to the original's gift shop neon and
-/// Tops windows; world.md §8 "External emittance"]. A shape without a glow map keeps its
-/// texture's share, and additive and multiply shapes their own display sums.
-fn glow_map_alone(m: &mut NifMaterial) {
+/// The glow map of a lit shape under a source is formed in display values: texture × map ×
+/// colour × multiplier × the image-space scale, added to the lit surface [hypothesis, from
+/// the original's Tops and Gomorrah windows, gift shop neon and Hoover Dam lamps at night;
+/// world.md §8 "External emittance"]. A shape without a glow map keeps the linear rule, and
+/// additive and multiply shapes their own display sums.
+fn glow_map_in_display(m: &mut NifMaterial) {
     if m.base.unlit || m.base.emissive_texture.is_none() || emissive_in_display(m.base.alpha_mode) {
         return;
     }
@@ -354,7 +354,6 @@ fn glow_map_alone(m: &mut NifMaterial) {
     let rise = display_emissive(level) / level;
     let channel = |c: f32| display_emissive(c.max(0.0)) / rise;
     m.base.emissive = LinearRgba::rgb(channel(e.red), channel(e.green), channel(e.blue));
-    m.extension.emissive_rule.x = 1.0;
     m.extension.emissive_rule.y = rise;
 }
 
@@ -453,20 +452,20 @@ mod tests {
         assert_eq!((s.red, s.green, s.blue, s.alpha), (0.5, 0.5, 0.0, 0.3));
     }
 
-    /// Only a lit shape with a glow map glows by the map alone, at its light in display values.
+    /// Only a lit shape with a glow map has its light formed in display values.
     #[test]
-    fn a_driven_glow_map_shines_alone() {
+    fn a_driven_glow_map_is_formed_in_display_values() {
         let map: Handle<Image> = Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(9), default());
         let shape = |mode, unlit, map: Option<Handle<Image>>| {
             let mut m = NifMaterial::default();
             (m.base.alpha_mode, m.base.unlit, m.base.emissive_texture) = (mode, unlit, map);
             m.base.emissive = LinearRgba::rgb(3.0, 0.5, 0.0);
-            glow_map_alone(&mut m);
+            glow_map_in_display(&mut m);
             (m.extension.emissive_rule, m.base.emissive)
         };
         for mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::Blend] {
             let (rule, e) = shape(mode, false, Some(map.clone()));
-            assert_eq!((rule.x, rule.z, rule.w), (1.0, 0.0, 0.0), "{mode:?}");
+            assert_eq!((rule.x, rule.z, rule.w), (0.0, 0.0, 0.0), "{mode:?}");
             assert!((e.red - 3.0).abs() < 1e-4, "its level is kept: {e:?}");
             for (drawn, stored) in [(e.red, 3.0f32), (e.green, 0.5), (e.blue, 0.0)] {
                 assert!((drawn * rule.y - stored.powf(2.2)).abs() < 1e-3, "{drawn} x {} for {stored}", rule.y);
