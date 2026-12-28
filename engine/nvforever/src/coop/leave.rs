@@ -31,6 +31,9 @@
 //!   A guest still on its main menu, as split screen's player 2 picking its character there,
 //!   also keeps the join on a load (the new run joins again), with no game of its own to
 //!   save yet [design].
+//! - **A staked darts or pool match** the session's end breaks off gives this player's stake
+//!   back first (`nvf_play::coop_tables::Tables::over`): the autosave waits for that, so it is
+//!   not written without those caps [design: #5457].
 //! - **The autosave is not held up** by a Pip-Boy or a message box left open, a conversation
 //!   or a script that turned saving off ([`nvf_play::save::LeaveSave`]): those would hold a
 //!   leaving guest's save for the whole of [`SAVE_WAIT`] and the experience it earned would
@@ -117,6 +120,13 @@ pub(super) fn wait(since: f64, now: f64, loading: bool) -> (f64, bool) {
     }
 }
 
+/// Whether a leaving guest goes on now: its autosave is written (`saved`), was waited for
+/// long enough (`late`), or will never be (`dead`: a dead player's game is not saved, and
+/// the autosave asked for is dropped).
+fn goes_on(saved: bool, late: bool, dead: bool) -> bool {
+    saved || late || dead
+}
+
 /// Whether a quit or a load of another save waits for the guest's autosave: only a guest
 /// whose own game is kept (`SoloBase`) has one to save; a host, a game that is no guest and a
 /// guest with nothing kept go as they always did. A guest on its main menu (`at_main_menu`)
@@ -138,6 +148,13 @@ impl Leaving {
         *self = Self::Ended { since, asked };
         true
     }
+}
+
+/// Whether the autosave waits for a staked match to give this player's caps back
+/// (`stake_held`): only when the session ended under it. A player that leaves by itself
+/// leaves the match too, and its stake with it.
+fn holds_for_stake(leaving: &Leaving, stake_held: bool) -> bool {
+    stake_held && matches!(leaving, Leaving::Ended { .. })
 }
 
 /// Whether a leaving guest's lobby ends once its autosave is written (`leaving`, before it
@@ -186,7 +203,8 @@ pub(super) fn guest_leaves(
     (mut saves, mut done): (MessageWriter<nvf_play::save::SaveRequest>, MessageReader<nvf_play::save::SaveDone>),
     solo: Option<Res<nvf_play::save::SoloBase>>,
     (loading, mut loads, mut exit): (Option<Res<nvf_play::loading::Loading>>, ResMut<Messages<nvf_play::save::LoadRequest>>, MessageWriter<AppExit>),
-    menu: Option<Res<nvf_play::main_menu::MainMenu>>,
+    (menu, script): (Option<Res<nvf_play::main_menu::MainMenu>>, Option<Res<nvf_play::script::ScriptState>>),
+    tables: Option<Res<nvf_play::coop_tables::Tables>>,
 ) {
     let now = real.elapsed_secs_f64();
     let quit = to_menu.read().last().is_some();
@@ -220,6 +238,7 @@ pub(super) fn guest_leaves(
         }
     }
     let busy = loading.as_deref().is_some_and(|l| l.active());
+    let staked = holds_for_stake(&coop.leaving, tables.is_some_and(|t| t.stake_held));
     let (since, asked) = match &mut coop.leaving {
         Leaving::No => return,
         Leaving::Ended { since, asked } | Leaving::Quit { since, asked } | Leaving::Left { since, asked } | Leaving::Exit { since, asked } | Leaving::Load { since, asked, .. } => (since, asked),
@@ -231,17 +250,24 @@ pub(super) fn guest_leaves(
         return;
     }
     if !*asked {
+        if staked && !late {
+            return;
+        }
+        // The save's own wait starts now.
+        *since = now;
         *asked = true;
         // The save is not held up by a menu, a conversation or a script (module notes).
         commands.insert_resource(nvf_play::save::LeaveSave);
         saves.write(nvf_play::save::SaveRequest { name: String::new(), kind: fnv_save::SaveKind::Auto });
         return;
     }
-    if saved.is_none() && !late {
+    let dead = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(fnv_sim::FormId::PLAYER_REF));
+    if !goes_on(saved.is_some(), late, dead) {
         return;
     }
     match &saved {
         Some(p) => info!("co-op: autosaved ({}): to the main menu", p.display()),
+        None if dead => info!("co-op: no autosave, the player is dead: going on without it"),
         None => warn!("co-op: no autosave after {SAVE_WAIT} s: to the main menu without it"),
     }
     commands.remove_resource::<nvf_play::save::LeaveSave>();
@@ -335,6 +361,15 @@ mod tests {
     }
 
     #[test]
+    fn the_autosave_waits_for_a_stake_only_when_the_session_ended_under_it() {
+        let ended = Leaving::Ended { since: 0.0, asked: false };
+        assert!(holds_for_stake(&ended, true), "the caps come back first, then the save");
+        assert!(!holds_for_stake(&ended, false));
+        assert!(!holds_for_stake(&Leaving::Exit { since: 0.0, asked: false }, true), "a player that quits left the match");
+        assert!(!holds_for_stake(&Leaving::No, true));
+    }
+
+    #[test]
     fn a_guest_in_the_hosts_world_loading_another_save_still_autosaves_first() {
         // #6688: a guest playing in the host's world (not on its main menu) that loads
         // another save is held for its own game's autosave, then loads it.
@@ -346,6 +381,14 @@ mod tests {
         // Player 2 joins from its main menu and picks a premade there (`crate::split`): the
         // load is not held as a leave (no autosave, no lobby ended), so the new run joins again.
         assert!(!waits_for_autosave(true, true, true));
+    }
+
+    #[test]
+    fn a_dead_guests_leave_does_not_wait_for_an_autosave() {
+        assert!(!goes_on(false, false, false), "the save is still coming");
+        assert!(goes_on(true, false, false));
+        assert!(goes_on(false, true, false));
+        assert!(goes_on(false, false, true), "it is never written");
     }
 
     #[test]

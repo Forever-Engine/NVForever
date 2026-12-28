@@ -45,9 +45,9 @@ pub fn has_perk(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     if a.num_or(1, 0.0) != 0.0 {
         return yes(g.player.teammate_perks.contains(&perk));
     }
-    // A co-op host's perk-trigger script run on another player's behalf: that player's
-    // character's perks (`crate::coop`, the trigger notes). Random encounters stay the
-    // host's.
+    // A co-op host's trigger script run on another player's behalf: that player's
+    // character's perks (`crate::coop`, the trigger notes). Blocks nobody walks into (a
+    // random encounter's GameMode) ask the host's.
     if let Some(p) = g.coop_acting.filter(|p| g.is_coop_actor(*p)) {
         return yes(g.coop_has_perk(p, perk));
     }
@@ -348,7 +348,10 @@ impl Game<'_> {
     /// The map markers the player has found (the engine's discovery, kept in its save
     /// too): they are on the map and fast-travel targets.
     pub fn set_found_markers(&mut self, found: impl IntoIterator<Item = FormId>) {
+        let code = crate::misc_stats::LOCATIONS_DISCOVERED;
+        let before = self.misc_stat(code);
         self.player.found_markers = found.into_iter().collect();
+        self.notify_misc_stat(code, before);
     }
 }
 
@@ -434,7 +437,7 @@ pub fn get_pc_misc_stat(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, Str
 }
 
 pub fn mod_pc_misc_stat(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
-    *g.player.misc_stats.entry(a.code(0)?).or_default() += a.num(1)?;
+    g.add_misc_stat(a.code(0)?, a.num(1)?);
     none()
 }
 

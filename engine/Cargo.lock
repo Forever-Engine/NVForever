@@ -1637,6 +1637,7 @@ version = "0.20.1"
 dependencies = [
  "ash",
  "async-channel",
+ "async-task",
  "bevy_app",
  "bevy_asset",
  "bevy_camera",
@@ -5864,8 +5865,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-base"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-esm",
+ "fnv-game",
+ "fnv-sim",
+ "fnv-ui",
+ "fnv-util",
+ "fnv-vfs",
+ "fnv-world",
+]
+
+[[package]]
 name = "nvf-build"
 version = "0.10.1"
+
+[[package]]
+name = "nvf-cli"
+version = "0.10.1"
+dependencies = [
+ "clap",
+]
 
 [[package]]
 name = "nvf-coop"
@@ -5886,6 +5908,20 @@ dependencies = [
  "socket2",
  "tungstenite",
  "ureq",
+]
+
+[[package]]
+name = "nvf-coop-voice"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-collide",
+ "fnv-phys",
+ "fnv-util",
+ "nvf-play",
+ "opus-rs",
+ "proptest",
+ "rodio",
 ]
 
 [[package]]
@@ -5929,7 +5965,6 @@ version = "0.10.1"
 dependencies = [
  "arboard",
  "bevy",
- "bevy_egui",
  "bevy_winit",
  "directories",
  "fnv-actor",
@@ -5945,7 +5980,6 @@ dependencies = [
  "fnv-nif",
  "fnv-phys",
  "fnv-save",
- "fnv-save-convert",
  "fnv-script",
  "fnv-sim",
  "fnv-ui",
@@ -5956,10 +5990,11 @@ dependencies = [
  "infinitier_bik_decoder",
  "jiff",
  "nvf-assets",
+ "nvf-base",
  "nvf-build",
  "nvf-coop",
  "nvf-settings-layout",
- "opus-rs",
+ "nvf-ui",
  "png",
  "proptest",
  "rand_chacha",
@@ -6043,6 +6078,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-tool-kit"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_egui",
+ "fnv-util",
+ "nvf-ui",
+]
+
+[[package]]
+name = "nvf-ui"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-font",
+ "fnv-ui",
+]
+
+[[package]]
 name = "nvf-viewer"
 version = "0.10.1"
 dependencies = [
@@ -6087,9 +6141,11 @@ dependencies = [
  "fnv-nif",
  "fnv-phys",
  "fnv-save",
+ "fnv-save-convert",
  "fnv-script",
  "fnv-sim",
  "fnv-spt",
+ "fnv-ui",
  "fnv-util",
  "fnv-vfs",
  "fnv-voice",
@@ -6100,9 +6156,12 @@ dependencies = [
  "libc",
  "libloading",
  "mimalloc",
+ "nonmax",
  "nvf-assets",
  "nvf-build",
+ "nvf-cli",
  "nvf-coop",
+ "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
  "nvf-rtgi",
@@ -6110,6 +6169,7 @@ dependencies = [
  "nvf-shader-types",
  "nvf-signal",
  "nvf-signal-server",
+ "nvf-tool-kit",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "objc2-metal-fx",
@@ -9102,8 +9162,6 @@ dependencies = [
 [[package]]
 name = "wasmtime-internal-fiber"
 version = "51.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98e4b3044447d281eee7c7525622b8ab0c8ca5e26dcd412238c3c3c5811ba782"
 dependencies = [
  "cc",
  "libc",

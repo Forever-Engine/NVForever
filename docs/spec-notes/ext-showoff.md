@@ -2,10 +2,9 @@
 
 Plain-language notes for `crates/fnv-extender/src/nvse_showoff.rs`. Sources: the GECK wiki
 pages of each function [documented] and the showoff1 probe set run in the original game on
-2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private). The pages of
-the ShowOff events themselves are not in the wiki dump, so their arguments come only from
-showoff1: each event had one handler taking no arguments and one taking two refs, and both
-ran.
+2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private). The ShowOff event
+pages are absent from the wiki dump. For events tested by showoff1, both the
+zero-argument and two-reference handlers ran. Later probes are cited separately.
 
 ## 1. ShowOff:OnAdd and GetAddedItemRefShowOff
 
@@ -80,6 +79,21 @@ this section).
     projectile-impact event, while the shot's reference is still there (its damage readable
     with `GetProjectileRefDamage`) [hypothesis: JIP's before ShowOff's]. The impacted
     reference is `0` for the terrain or anything not placed.
+- **`ShowOff:OnProjectileCreate`** and **`ShowOff:OnProjectileDestroy`** [documented: GECK
+  wiki, their pages, ShowOff 1.50]: run when a projectile is created and when it is about
+  to be destroyed. The calling reference is the projectile; the arguments are its source
+  actor and its source weapon (base form). Filters: `0::` the projectile's type, `1::` (or
+  `"first"::`) the owner. Flushed on load.
+  - NVForever runs the first from `Game::projectile_fired`, for each projectile of a shot,
+    after `ShowOff:OnFireWeapon` [hypothesis: the order], and the second from
+    `Game::projectile_gone` and `retire_deleted_projectile` while the shot's getters still
+    read (#10037).
+  - `PlaceAtMe` also runs `OnProjectileCreate` without an owner [documented: GECK
+    wiki ShowOff:OnProjectileCreate]. NVForever raises it once per placed `PROJ`
+    reference with owner and weapon both `0` [design]. `MarkForDelete` raises
+    `OnProjectileDestroy` with the same arguments before deleting a live non-shot
+    `PROJ` reference [design]. `Disable` is reversible. Creation through
+    `PlaceAtReticle` remains unprobed and does not raise the event.
 - **`ShowOff:OnPreProjectileExplode`** [documented: GECK wiki
   ShowOff:OnPreProjectileExplode, ShowOff 1.70]: runs when a projectile is about to
   explode. The calling reference is the projectile; the arguments are its owner and
@@ -367,7 +381,7 @@ their titles have a space where the name has an underscore).
 | Get/SetPlayerCanPickpocketEquippedItems (Get/SetPCCanStealEqItems) | off by default; on, the pickpocket menu lists the victim's equipped items, never a child's (`Game::pickpocket_worn`, `nvf_play::menu::model::Steal::worn`) [documented] |
 | ClearCinematicTextQueue (ClearQuestMessageQueue) | the quest lines waiting are dropped, as KillQuestUpdates [documented: "Clears the quest message queue"; hypothesis: the line on screen finishes] |
 | ToggleQuestMessages `[bOn]` | 0 hides every quest line (`UiRequests::quest_messages_off`, read by `nvf_play::script`), 1 shows them; 1 when that changed, 0 when unchanged; -1 or nothing reads 1 while they are on and 0 while off [documented; observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + ShowOffNVSE 184, 2026-11-23/24, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, read-only `PrintToConsole` probes `so_07_toggle_quest_messages` (`tools/capture/nvse/catalogs/wave4a_extenders.json`, #3679, calling `ToggleQuestMessages`, `-1`, `0`, `0`, no-arg, `1`, no-arg): `PROBE\|so_07_toggle_quest_messages\|1,1,1,0,0,1,1` and `w6d1_34_showoff_toggle_quest_msg_and_reset_int` (`tools/capture/nvse/catalogs/wave6d1_showoff_xnvse_events_observed.json`): `tqm=1,1,1,0,0,1\|ri=1,0\|fa=0,0,1\|ic(defLen=60,o0=[],ov=[interface\icons\w6d1.dds],clr=[])`; no DLL, PDB, or third-party source consulted] |
-| SetShowOffOnCornerMessageEventHandler (SetOnCornerMessageEventHandler) `1/0 handler [flag]` | each corner message queued (ShowMessage, MessageEx…) reaches the handlers with its text, icon type 0, icon path, sound path and seconds, an empty string as "<void>" [documented; observed: o49e, 2026-12-22]; ours run on the next frame, with the sound always "<void>" and without MessageExAlt's [design], where the original runs them in the frame the message is queued, passes a sound for an item's notice and sends MessageExAlt's too [observed: o49b, o49e; observer check 9041-itr-corner-message-arguments]; the lines `nvf-play`'s systems push straight into the corner (a challenge, a critical hit, a note) too, once each, not a repeat the corner leaves out [design, #9041]; a handler's SetUIString on the shown message's icon (`HUDMainMenu/Messages/*:2` `filename`) holds until the next message in ours [design, #9217]; in the original the message's own icon replaces it when the message comes on (hud.md §14.11) [observed: o49g, 2026-12-22; observer check 9217-corner-message-icon-tile] |
+| SetShowOffOnCornerMessageEventHandler (SetOnCornerMessageEventHandler) `1/0 handler [flag]` | each corner message queued (ShowMessage, MessageEx…) reaches the handlers with its text, icon type 0, icon path, sound path and seconds, an empty string as "<void>" [documented; observed: o49e, 2026-12-22]; run in the frame the message is queued, MessageExAlt's too, and not for quest notices [observed: o49b, o49e, #9310; ours: inside the queueing call]; ours always pass "<void>" for the sound [design], where the original passes one for an item's notice [observed: o49e]; the lines `nvf-play`'s systems push straight into the corner (a challenge, a critical hit, a note) too, once each, not a repeat the corner leaves out [design, #9041]; a handler's SetUIString on the shown message's icon (`HUDMainMenu/Messages/*:2` `filename`) holds until the next message in ours [design, #9217]; in the original the message's own icon replaces it when the message comes on (hud.md §14.11) [observed: o49g, 2026-12-22; observer check 9217-corner-message-icon-tile] |
 | FreezeAmmoRegen `[toggle]` | whether it was frozen; while frozen no regenerating weapon gains rounds (`fnv_combat::attack::Cycle::regen_frozen`) [documented] |
 | PatchFreezeTime | nothing to do: NVForever never stops loading cells while FreezeTime holds the clock [documented: the patch's only effect] |
 | ResetInteriorAlt (IWantThisRoomCleanRightNow) `cell` | ResetInterior that also brings back dead actors flagged to respawn (`FormChanges::expired_cells_full`, `crate::respawn`) [documented]; returns `1` for an interior cell and `0` for a non-cell `WEAP` or null form [observed: 2026-11-24, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, ShowOffNVSE 184, `GSDocMitchellHouse` (`0x00103DF9`) / `GSMapMarker` (`0x000CDF51`), 10 official base masters, `tools/capture/nvse/catalogs/wave6d1_showoff_xnvse_events_observed.json` probes `w6d1_34_showoff_toggle_quest_msg_and_reset_int` (`ri=1,0`) and `w6d1p3_34_ext_cell_and_quat_neg` (`ext(t=0,isInt=0,ri=0)`); no DLL, PDB, or third-party source consulted]; an exterior cell refused (0) [hypothesis, as ResetInterior] |
@@ -480,7 +494,14 @@ RemoveAllItemsShowOff.
   action, `set_weapon_out` / `hud_tick` still dispatches PRE-update while `IsWeaponOut`
   reads `0` [design]. Save restore writes `extra` directly without firing a spurious
   unholster event [design].
-- [design] All three events short-circuit on `Game::handled(...)` before allocating
+- **`ShowOff:OnWeaponHolster`** [documented: GECK wiki,
+  [ShowOff:OnWeaponHolster](https://geckwiki.com/index.php?title=ShowOff%3AOnWeaponHolster),
+  ShowOff 1.80]: runs whenever a weapon is holstered; the calling reference is the actor
+  and the single argument the weapon. NVForever runs it as IsWeaponOut goes from 1 to 0
+  (`Game::set_weapon_out`, `hud_tick` for `SetWeaponOut 0`, `HolsterWeapon`), which is
+  when the put-away begins on a drawn body, with IsWeaponOut still 1 inside [hypothesis:
+  from the unholster event's timing], and not for a dead actor [design] (#10037).
+- [design] All these events short-circuit on `Game::handled(...)` before allocating
   argument vectors or resolving weapon forms, leaving unmodded vanilla gameplay
   unchanged with zero allocations. No ShowOff NVSE DLL, PDB, or C++ source code was
   consulted.
@@ -540,5 +561,212 @@ RemoveAllItemsShowOff.
 ## Wave 6D-9 Live Observations (2026-11-25)
 
 - **Container transfers (`DuplicateAllItems`, `RemoveAllTypedItems`, `RemoveAllItemsShowOff`, `RemoveAllItems`, `ResetInventory`)** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_33_container_removeall_duplicateall_showoff_and_reset`: `PROBE|w6d9_33_container_removeall_duplicateall_showoff_and_reset|dup(s=4,d=4)|t0=4|t40(dG=0,sG=2)|so(r=1,dS=0,sS=6)|rmAll(s=0,d=4)|rst=0`]: confirms `RemoveAllTypedItems` with `typeCode=0` is a no-op (`t0=4`) while `40` transfers weapons (`t40(dG=0,sG=2)`), `RemoveAllItemsShowOff` returns `1` and transfers type `47` ingestibles (`so(r=1,dS=0,sS=6)`), `RemoveAllItems` empties the source, and `ResetInventory` resets the container.
+  - `DuplicateAllItems` [observed]: the probe measured four items in each container after the copy. [hypothesis] Copies retain ownership and condition, include quest and non-playable items, clear equipped state and fire `OnAdd` once per distinct base item. The probe measured counts only.
 - **`GetItemCanHaveHealth` & `AddItem` vs `AddItemOwnership` vs `AddItemHealthPercent`** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_40_item_health_base_object_and_additemhealthpercent`: `PROBE|w6d9_40_item_health_base_object_and_additemhealthpercent|bh(80->120)|can(11000)|add(79.92,0.999)|own=80.00|hp50(40.00,0.50,80.0)->60=60.00|hp150=79.92`]: confirms `GetItemCanHaveHealth` returns `1` for WEAP/ARMO and `0` for ALCH/MISC/KEYM (`can(11000)`), `AddItem` adds at `99.9%` (`79.92` of `80`), `AddItemOwnership` adds at `100%` (`80.00`), `AddItemHealthPercent 0.5` adds at `40.00` (`0.50`), and `AddItemHealthPercent 1.5` caps at `79.92` (`99.9%`).
 - **`Get/SetRepairList` & `GetCalculatedItemValue` condition curve** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `ShowOffNVSE Plugin 184`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`; no DLL, PDB, or third-party source consulted, probe `w6d9_42_repair_list_get_set_and_calc_item_value_cond`: `PROBE|w6d9_42_repair_list_get_set_and_calc_item_value_cond|rl(0=1,sw=1,bad=1,rst=1)|val(100=748,50=265,25=94,0=0,s1k0=0)`]: confirms `SetRepairList` swaps valid `FLST` lists and rejects non-`FLST` forms (`bad=1`), and confirms `GetCalculatedItemValue` follows `base * cond^1.5` (`748, 265, 94, 0` on 750-cap Weap10mmPistol).
+
+## 12. `ShowOff:OnShowCornerMessage`
+
+- **`ShowOff:OnShowCornerMessage`** [hypothesis: two mods' scripts in the Forever-Sunset
+  author's Nuclear Sunset list register it with `SetEventHandlerAlt`, 2026-12-13; exact
+  mod versions, files, and reader tool not recorded here; we have not read a page for it,
+  and no capture of the original was made]: a handler gets, in this order, the message's
+  text, its icon path, its sound path and its seconds [hypothesis: the parameters Smooth
+  Notifications' handler declares].
+- Sent for every corner message, NVForever's own too (challenges, "Game saved"), inside the
+  queueing call (§7). A message without an icon gives the default one's
+  path, the sound path is empty [hypothesis, both].
+- Such a mod draws the messages itself and moves the original's `HUDMainMenu/Messages` off the
+  screen once, when the game loads [hypothesis: the same script], so its `x` and `y` are written
+  only when their values change (`ui_hud::write`), as `Info`'s and `ReticleCenter`'s.
+- The mod moves its box half a row for each new message [hypothesis: the same mod's shift
+  function]: its pictures and texts copy the box's `x` and `y` inside a box with `locus` on,
+  so on screen the box's place counts twice. That is the layout's rule, not an error.
+
+## 13. ShowOff:OnPlayerJump
+
+[observed] 2026-12-27, Fallout: New Vegas 1.4.0.525 (`040020D0`), xNVSE 6.4.9,
+ShowOffNVSE 184, JohnnyGuitarNVSE 528, JIP LN NVSE 57.30 (`5730`), 10 official
+base masters, Goodsprings. Isolated staging copy, console-only `PrintToConsole`
+probe. No DLL, PDB or third-party source consulted.
+
+Both `SetEventHandler` and `SetEventHandlerAlt` returned 1. Each grounded
+`Player.Jump` fired once (count 1, then 2), with Player (`00000014`) as
+`GetSelfAlt` and no arguments (extra ref and float parameters read
+zero). An airborne retry (`IsInAir == 1`), `rNpc.Jump` on a spawned actor
+(`0x104C7F`) and a 120-unit `Player.SetPos Z` lift followed by a fall and
+landing produced no additional calls.
+
+Probe `jump_final` in `tools/capture/nvse/catalogs/issue10261_showoff_player_jump.json`.
+For the recorded run, stage this probe alone in an isolated copy. Set the loop
+interval to 1, center on Goodsprings and wait 60 ticks after enabling controls.
+Inside the loop's `wt > 0` branch, call the compiled `nvseprobe_jump_sample.gek`
+when `*np_ph == 2` before decrementing the wait counter. Console output:
+
+```text
+PROBE|jump_ready|r0=1 r1r=1 r1n=1 r2=1 rold=1 air=0 z=8283.41
+PROBE|after_jump1|air=0 z=8283.41 c0=0 c1r=0 c1n=0 c2=0 cold=0
+PROBE|jump_h0|c=1 self=00000014 isP=1 inAir=0 z=8283.43
+PROBE|jump_h1ref|c=1 self=00000014 isP=1 a1=00000000 a1IsP=0
+PROBE|jump_h1num|c=1 self=00000014 a1=0
+PROBE|jump_h2|c=1 self=00000014 a1=00000000 a2=00000000
+PROBE|jump_old|c=1 self=00000014 isP=1
+PROBE|jump_midair|air=1 z=8304.86 maxZ=8301.26 c0=1 c1r=1 c1n=1 c2=1 cold=1
+PROBE|after_midair_jump|air=1 c0=1
+PROBE|after_land|air=0 z=8288.54 c0=1
+PROBE|after_npc_jump|c0=1
+PROBE|after_fall|air=0 z=8284.34 c0=1
+PROBE|jump_h0|c=2 self=00000014 isP=1 inAir=0 z=8284.34
+PROBE|jump_h1ref|c=2 self=00000014 isP=1 a1=00000000 a1IsP=0
+PROBE|jump_h1num|c=2 self=00000014 a1=0
+PROBE|jump_h2|c=2 self=00000014 a1=00000000 a2=00000000
+PROBE|jump_old|c=2 self=00000014 isP=1
+PROBE|jump_final|air=1 maxZ=8301.26 z=8323.64 c0=2 c1r=2 c1n=2 c2=2 cold=2
+```
+
+## 14. Player statistics, skill books and the quest journal
+
+[documented: GECK wiki event pages linked below, public behavior documentation
+only, no extender source or binaries consulted] Register with SetEventHandler or
+SetEventHandlerAlt.
+
+- [ShowOff:OnPCMiscStatChange](https://geckwiki.com/index.php?title=ShowOff%3AOnPCMiscStatChange)
+  `begin Function { int iStatCode, int iModVal, int iNewVal }`
+  (1.50) runs on the player after a vanilla counter changes. Integer arguments
+  are the stat code, signed change and new value, in order. Extra stats are separate.
+  [design] Compare integer totals before and after, including discovered markers,
+  so fractional progress only reports a change when the whole counter changes.
+- [ShowOff:OnReadBook](https://geckwiki.com/index.php?title=ShowOff%3AOnReadBook)
+  `begin Function { rBaseBook }`
+  (1.60) runs on the player after reading and before the UI notice. Its sole
+  argument is the base book. [design] Use the successful skill-book read in
+  skill-books.md. Picking up a book or viewing BookMenu alone does not read it.
+- [ShowOff:OnQuestAdded](https://geckwiki.com/index.php?title=ShowOff%3AOnQuestAdded)
+  `begin Function { ref rQuest }`
+  (1.50) supplies the quest when it first appears in the journal or the added
+  notice appears. [design] No caller (None, 0). Use the journal rule in
+  quest-messages.md section 5, a named quest with a displayed or completed
+  objective. Remember insertion before calling handlers, even without listeners.
+  Older saves with a visible entry already count as listed. Earlier hidden
+  entries cannot be inferred when the save lacks insertion history.
+
+## 15. `ShowOff:OnLockpickMenuClose`
+
+[observed] 2026-12-27, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9,
+ShowOffNVSE 184, JIP LN NVSE 57.30, JohnnyGuitarNVSE 528, lStewieAl's Tweaks 1005,
+10 official base masters (listed in the catalog), starting in
+`GSProspectorSaloonInterior` in an isolated copy. No install or save writes.
+No DLL, PDB or third-party source consulted.
+
+Both `SetEventHandlerAlt` (h1i) and `SetEventHandler` (hold) registered.
+The one-integer handler saw the floor safe as `GetSelfAlt` (zero on practice
+Exit) with `GetActiveMenuMode` still 1014. JIP reported menu 1014 closing.
+
+- Manual pick: `OnLockpickSuccess`, then code 0 (unlocked).
+- Force success (3/3 in v8 B/E and v10): code 1 (locked), `OnLockpickSuccess`,
+  code 0 (unlocked).
+- Force failure (2/2 in v8 C and v11): code 1 (locked), `OnLockBroken`, then
+  menu close with `GetLocked` 2. No second ShowOff event.
+- Exit: code 3 with pins remaining, at zero pins or on practice Exit.
+- Scripted `CloseActiveMenu`: zero ShowOff calls (v8 D, c1i stayed at 4 as
+  cmc rose from 3 to 4). Code 2 was never observed.
+
+For #9045 the xNVSE handlers received the safe as their first argument.
+`OnLockpickBroken` saw one pin before removal. At zero pins the menu stayed
+open with no ShowOff call until Exit. Failed forcing in v11 left the pin
+intact and cpbrk at zero. The success lines show event order. Only the
+subsequent h1i sampled the unlocked state in those captures.
+
+Replay probe `lockpick_close_watch` in
+`tools/capture/nvse/catalogs/issue10340_showoff_lockpick_menu_close.json`.
+Stage it alone with its helpers and use `script_lines` as `gr_nvseprobe.txt`
+in place of the generated startup script. Enter the cell and wait for ready.
+The observer uses temporary counters and read-only `PrintToConsole` output.
+It samples menu and pin changes and adds a lock read inside the success
+handler. Supply the fixtures and inputs manually in fresh isolated sessions:
+
+1. Activate floor safe 0010873F with pins available. Choose Exit (button 10).
+   Reopen and use `CloseActiveMenu` separately.
+2. Try Force Lock (button 9) on level 1 at skill 115 and level 100 at skill
+   100. Repeat with one pin. Record both outcomes.
+3. Open `ShowLockPickMenu 1` and choose Exit.
+4. Pick a level 1 lock manually with A. On level 100 with one pin, hold A
+   off angle until it breaks. Wait for the zero-pin sample before Exit.
+
+The original runner used `WriteStringToFile` to write `nvseprobe_out.log`.
+These verbatim excerpts are grouped by capture file (v7, v8, v9, v10, v11,
+v15, v16, whose run header says v17). Counters include warmups and reset
+between runs. The replay replaces runner checkpoints with state samples.
+
+```text
+PROBE|ready|r0=1 r1i=1 r2i=1 rold=1 rmc=0 rbrk=1 rsuc=1 safe=0010873F locked=1 pins=20 lockpick=115 soVer=184
+PROBE|h1i|c=1 self=0010873F a1=3 safeLocked=1 mm=1014
+PROBE|hold|c=1 self=0010873F isSafe=1 safeLocked=1 mm=1014
+PROBE|onmenuclose|c=1 menu=1014 safeLocked=1 mm=0
+
+PROBE|ready|r1i=1 r2i=1 rmc=0 rbrk=1 rsuc=1 safe=0010873F pins=30 lockpick=115 soVer=184
+PROBE|caseA_click_exit|mm=1014 locked=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=3 safeLocked=1 mm=1014
+PROBE|onmenuclose|c=1 menu=1014 safeLocked=1 mm=0
+PROBE|caseA_done|mm=0 locked=1 c1i=1 cmc=1
+PROBE|caseB_click_force|mm=1014 locked=1 lockLvl=1 skill=115
+PROBE|h1i|c=2 self=0010873F isSafe=1 a1=1 safeLocked=1 mm=1014
+PROBE|onlockpicksuccess|c=1 a1=0010873F mm=1014
+PROBE|h1i|c=3 self=0010873F isSafe=1 a1=0 safeLocked=0 mm=1014
+PROBE|onmenuclose|c=2 menu=1014 safeLocked=0 mm=0
+PROBE|caseB_done|mm=1008 locked=0 c1i=3 cmc=2 cbrk=0 csuc=1
+PROBE|caseC_click_force|mm=1014 locked=1 lockLvl=100 skill=100
+PROBE|h1i|c=4 self=0010873F isSafe=1 a1=1 safeLocked=1 mm=1014
+PROBE|onlockbroken|c=1 a1=0010873F mm=1014
+PROBE|onmenuclose|c=3 menu=1014 safeLocked=2 mm=0
+PROBE|caseC_done|mm=0 locked=2 c1i=4 cmc=3 cbrk=1 csuc=1
+PROBE|caseD_closeactive|mm=1014 locked=1
+PROBE|onmenuclose|c=4 menu=1014 safeLocked=1 mm=1014
+PROBE|caseD_done|mm=0 locked=1 c1i=4 cmc=4
+PROBE|caseE_click_force|mm=1014 locked=1 lockLvl=1 skill=115
+PROBE|h1i|c=5 self=0010873F isSafe=1 a1=1 safeLocked=1 mm=1014
+PROBE|onlockpicksuccess|c=2 a1=0010873F mm=1014
+PROBE|h1i|c=6 self=0010873F isSafe=1 a1=0 safeLocked=0 mm=1014
+PROBE|onmenuclose|c=5 menu=1014 safeLocked=0 mm=0
+PROBE|caseE_done|mm=1008 locked=0 c1i=6 cmc=5 cbrk=1 csuc=2
+
+PROBE|case3_open_practice|mm=0
+PROBE|case3_before_exit|mm=1014
+PROBE|h1i|c=1 self=00000000 isSafe=0 a1=3 safeLocked=1 pins=21 mm=1014
+PROBE|onmenuclose|c=8 menu=1014 safeLocked=1 pins=21 mm=0
+PROBE|case3_done|mm=0 c1i=1 cmc=8
+
+PROBE|case3_force_lastpin|mm=1014 locked=1 pins=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=1 safeLocked=1 pins=1 mm=1014
+PROBE|onlockpicksuccess|c=1 a1=0010873F mm=1014
+PROBE|h1i|c=2 self=0010873F isSafe=1 a1=0 safeLocked=0 pins=1 mm=1014
+PROBE|onmenuclose|c=8 menu=1014 safeLocked=0 pins=1 mm=0
+PROBE|case3_done|mm=1008 locked=0 pins=1 c1i=2 cbrk=0 cpbrk=0 cmc=8
+
+PROBE|ready|r1i=1 rmc=0 rbrk=1 rpbrk=1 rsuc=1 safe=0010873F soVer=184
+PROBE|case3_force_lastpin|ftry=0 mm=1014 locked=1 pins=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=1 safeLocked=1 pins=1 mm=1014
+PROBE|onlockbroken|c=1 a1=0010873F pins=1 mm=1014
+PROBE|onmenuclose|c=8 menu=1014 safeLocked=2 pins=1 mm=0
+PROBE|case3_res|ftry=0 mm=0 locked=2 pins=1 c1i=1 cbrk=1 cpbrk=0 cmc=8
+
+PROBE|HOLD_A|tag=case2_1 mm=1014 locked=1 pins=25
+PROBE|onlockpicksuccess|c=1 a1=0010873F mm=1014
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=0 safeLocked=0 pins=25 mm=1014
+PROBE|onmenuclose|c=4 menu=1014 safeLocked=0 pins=25 mm=0
+PROBE|case2_res|try=1 mm=1008 locked=0 pins=25 c1i=1 cpbrk=1 csuc=1 cmc=4
+
+PROBE|ready|r1i=1 rmc=0 rpbrk=1 safe=0010873F soVer=184
+PROBE|onmenuclose|c=1 menu=1014 safeLocked=1 pins=5 mm=1014
+PROBE|HOLD_A|tag=lastpin mm=1014 locked=1 pins=1
+PROBE|onlockpickbroken|c=1 a1=0010873F pins=1 mm=1014
+PROBE|lastpin_before_exit|mm=1014 locked=1 pins=0 c1i=0 cpbrk=1 cmc=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=3 safeLocked=1 pins=0 mm=1014
+PROBE|onmenuclose|c=2 menu=1014 safeLocked=1 pins=0 mm=0
+PROBE|lastpin_after_exit|mm=0 locked=1 pins=0 c1i=1 cpbrk=1 cmc=2
+```
+
+[design] Emit at accepted Force input (also with the spare-lock tweak), successful
+opening and explicit Exit. Use the session target, never the object's identity.
+Practice uses a null caller throughout (only Exit probed). Generic teardown and
+unlocks outside the menu do not synthesize a ShowOff action.

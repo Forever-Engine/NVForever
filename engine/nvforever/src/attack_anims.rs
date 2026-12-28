@@ -58,7 +58,8 @@
 //!   its start for each round, without a fade in, running on past its `Hit` key to close
 //!   (docs/spec-notes/combat-rules.md §4). The clips' lengths and `Hit` key in the
 //!   actor's own rig go to `npc_combat` ([`AttackTimes::reloads`]), whose gun cycle
-//!   reloads for as long. Their `Sound:` keys play as any clip's (`anim_sounds`).
+//!   reloads for as long. Their `Sound:` keys play as any clip's (`anim_sounds`). They play
+//!   at 0.5 + 0.1 × the actor's Agility, cycle and keys with them (#10123).
 //! - **Shot timing of NPCs** (#2739): a semi-automatic gun's standing attack clip in the
 //!   actor's own rig (`player_clips::attack_clips` of the WEAP attack animation: the
 //!   sentry bot's `2hlattackleft.kf`) gives its length and `a:` key with the reload
@@ -123,9 +124,9 @@ use crate::npc_combat::Fighters;
 use crate::weapons::WeaponHold;
 use bevy::prelude::*;
 use fnv_actor::idle_play::DEFAULT_FADE;
-use fnv_actor::player_clips::{aim_variant, aim_weights, attack_clips, attack_stem, block_clips, reload_clips, reload_open_clips, Aim, ClipKeys, Stance};
+use fnv_actor::player_clips::{weapon_group, aim_variant, aim_weights, attack_clips, attack_stem, block_clips, reload_clips, reload_open_clips, Aim, ClipKeys, Stance};
 use fnv_actor::weapon::{AnimType, Stage};
-use fnv_game::anim_state::{shot_action, swing_action, AnimAction};
+use fnv_game::anim_state::{shot_action, swing_action, AnimAction, WeaponClip};
 use fnv_combat::melee::{swing_stem, NextAttack, PowerDir};
 use fnv_sim::FormId;
 use nvf_assets::actor::{bind_clip, ActorCtx, ActorParts, PreparedSkeleton};
@@ -337,7 +338,16 @@ pub struct AttackTimes {
     /// ClipTiming`), so its gun's cycle reloads for as long as the clip plays; for a
     /// semi-automatic gun also its standing attack clip's length and `a:` key, which time
     /// its shots (#2739).
+    ///
+    /// The reload clips' times are as they play at the actor's rate (`reload_rates`).
     pub reloads: HashMap<u32, (FormId, fnv_combat::attack::ClipTiming)>,
+    /// How fast each armed actor's reload clips play, 0.5 + 0.1 × its Agility when the weapon
+    /// was first drawn on it (`fnv_combat::attack::reload_rate`): people reload at it as the
+    /// player does and keep it while they hold that weapon [observed: combat-rules.md §2,
+    /// #9672, #10123, a Powder Ganger's pistol; hypothesis: that theirs is fixed as the
+    /// player's is]. No entry: 1 (creatures and co-op players' stand-ins, not measured
+    /// [design]).
+    pub reload_rates: HashMap<u32, f32>,
     /// The attacks begun by actors whose attack clips go in turn (a creature, a body weapon),
     /// each with the clip in turn it began with: a co-op host tells its guests, whose copies
     /// play the same one ([`SwingPick::turn`]). Taken by `coop.rs`; `None`: nobody asks.
@@ -352,6 +362,9 @@ pub struct Attack {
     pub down: Option<Arc<BoundClip>>,
     pub t: f32,
     pub len: f32,
+    /// How fast it plays, a multiple of the clip's own speed: a reload at its actor's rate
+    /// ([`AttackTimes::reload_rates`]), anything else 1. Its keys and sounds go by `t`.
+    pub rate: f32,
     /// The repeated part, from the `Fire` key to the `Loop` key (seconds into the clip),
     /// for a clip that has one.
     pub repeat: Option<(f32, f32)>,
@@ -375,6 +388,12 @@ pub struct Attack {
     /// the creature moved then) and kept for the whole blow, so the pose does not snap
     /// when the creature stops or sets off mid-blow.
     pub head_blow: Option<bool>,
+    /// A number of its own among all the clips started, and its animation group, for
+    /// JIP's play-group event (`fnv_game::anim_state::AnimState::weapon_play`).
+    pub play: Option<(u32, Arc<str>)>,
+    /// Its file, a path under meshes, for the animation getters
+    /// (`fnv_game::anim_state::WeaponClip`).
+    pub path: Arc<str>,
 }
 
 /// Whether a creature's bone is of its head or neck (the jaw, tongue, ears, muzzle and
@@ -396,6 +415,13 @@ pub fn head_only(bound: &BoundClip, names: &[Option<String>]) -> Option<BoundCli
 }
 
 impl Attack {
+    /// The clip as the animation getters read it.
+    pub fn told(&self) -> WeaponClip {
+        let clip = &self.clip.clip;
+        let group = self.play.as_ref().map_or_else(|| Arc::from(""), |(_, g)| g.clone());
+        WeaponClip { path: self.path.clone(), group, time: clip.start + self.t }
+    }
+
     /// GetAnimAction's code for it (`fnv_game::anim_state`), `dt` being the step the clip
     /// was advanced by this frame: a reload 9, its opening clip 17 when the weapon loads
     /// round by round (`AnimAction::ReloadOpen`, hypothesis), a blocked blow's recoil 8, a block's
@@ -603,7 +629,7 @@ impl CombatPose {
             return;
         };
         let before = a.t;
-        a.t += dt;
+        a.t += dt * a.rate;
         a.since += dt;
         // Its root's travel is the actor's (a carried clip's, `BoundClip::carried`).
         self.travel += a.clip.travel(before, a.t);
@@ -667,9 +693,14 @@ struct AttackClips {
     /// A body weapon's attack clips by (skeleton folder, stance prefix) ([`body_attack_names`]).
     body: HashMap<(String, String), Vec<String>>,
     turn: HashMap<u32, usize>,
+    /// How many clips started ([`Attack::play`]).
+    plays: u32,
     /// Each actor's kNVSE replacement files (`anim_paths::ActorAnimFiles`): its clips are
     /// taken from them where one stands for the clip by its name (module notes).
     files: HashMap<u32, Vec<String>>,
+    /// The actors in power armour (`anim_paths::PowerArmorWearers`): a clip's `pa*` form
+    /// plays before it (`fnv_actor::weapon::power_armor_clip`).
+    power_armor: std::collections::HashSet<u32>,
     /// What `start` reads of each skeleton path every frame, worked out once (#9317).
     skeletons: HashMap<String, Arc<SkeletonFacts>>,
     stats: Stats,
@@ -748,12 +779,19 @@ impl AttackClips {
 
     /// The clip at `path` for `actor` and the path it was read from: a kNVSE replacement
     /// of it (`anim_paths::replaced`) where the actor has one that loads (module notes),
-    /// else the clip itself.
+    /// else the clip itself; in power armour the clip's `pa*` form before the clip, among
+    /// the replacements and then among the game's (as `weapons::Stance::replacements`).
     fn resolve(&mut self, ctx: &mut ActorCtx, actor: u32, skeleton: &str, skel: &PreparedSkeleton, path: &str) -> Option<(String, Arc<BoundClip>)> {
-        if let Some(file) = self.files.get(&actor).and_then(|f| crate::anim_paths::replaced(f, path, |p| ctx.models.data.vfs.exists(p))) {
-            if let Some(c) = self.bind_file(ctx, skeleton, skel, &file) {
-                return Some((file, c));
+        let armored = self.power_armor.contains(&actor).then(|| fnv_actor::weapon::power_armor_clip(path)).flatten();
+        for p in armored.as_deref().into_iter().chain([path]) {
+            if let Some(file) = self.files.get(&actor).and_then(|f| crate::anim_paths::replaced(f, p, |p| ctx.models.data.vfs.exists(p))) {
+                if let Some(c) = self.bind_file(ctx, skeleton, skel, &file) {
+                    return Some((file, c));
+                }
             }
+        }
+        if let Some(found) = armored.and_then(|p| self.bind_file(ctx, skeleton, skel, &p).map(|c| (p, c))) {
+            return Some(found);
         }
         let key = (skeleton.to_string(), fnv_vfs::normalize(path));
         // A creature's clips may be in its `specialanims` folder (Mister Handy and Gutsy,
@@ -773,11 +811,12 @@ impl AttackClips {
 
     /// The up or down form of the attack that plays from `path`: for the clip of `folder` (the
     /// skeleton's) as any clip there; for a kNVSE replacement the one in its own folder
-    /// (`anim_paths::form_beside`, #9842), else the form of the clip it stands for.
+    /// (`anim_paths::form_beside`, #9842), else the form of the clip it stands for. A `pa*`
+    /// clip without the form takes the one of the clip it is a form of.
     #[allow(clippy::too_many_arguments)]
     fn form(&mut self, ctx: &mut ActorCtx, actor: u32, skeleton: &str, skel: &PreparedSkeleton, folder: &str, path: &str, aim: Aim) -> Option<Arc<BoundClip>> {
         if path.rsplit_once('\\').is_some_and(|(f, _)| f == folder) {
-            return self.bind(ctx, actor, skeleton, skel, &aim_variant(path, aim));
+            return self.bind_form(ctx, actor, skeleton, skel, &aim_variant(path, aim));
         }
         let in_folder = format!("{folder}\\");
         let exists = |p: &str| ctx.models.data.vfs.exists(p);
@@ -785,7 +824,12 @@ impl AttackClips {
         let own = aim_variant(&format!("{in_folder}{}.kf", fnv_actor::clip_names::clip_of(path, is_stock)), aim);
         let files = self.files.get(&actor).map(Vec::as_slice).unwrap_or_default();
         let beside = crate::anim_paths::form_beside(|_| files, path, aim, is_stock, exists);
-        beside.and_then(|p| self.bind_file(ctx, skeleton, skel, &p)).or_else(|| self.bind(ctx, actor, skeleton, skel, &own))
+        beside.and_then(|p| self.bind_file(ctx, skeleton, skel, &p)).or_else(|| self.bind_form(ctx, actor, skeleton, skel, &own))
+    }
+
+    /// The clip at `path`, else the one it is the power-armour form of.
+    fn bind_form(&mut self, ctx: &mut ActorCtx, actor: u32, skeleton: &str, skel: &PreparedSkeleton, path: &str) -> Option<Arc<BoundClip>> {
+        self.bind(ctx, actor, skeleton, skel, path).or_else(|| self.bind(ctx, actor, skeleton, skel, &fnv_actor::weapon::without_power_armor(path)?))
     }
 
     /// The first of `paths` (file names in `folder`) that loads, and the path it was read
@@ -818,7 +862,27 @@ pub fn attack_keys(len: f32, start: f32, text_keys: &[(f32, String)]) -> (Option
     (Some(len).filter(|l| *l > 0.0), next)
 }
 
+/// An actor's Agility for its reloads; `None` for a co-op player's stand-in and without a game.
+fn agility_of(script: Option<&mut nvf_play::script::ScriptState>, sim: Option<&mut nvf_play::sim::SimState>, actor: FormId) -> Option<f32> {
+    let (rt, sim) = (script?.rt.as_mut()?, sim?);
+    nvf_play::script::with_world(rt, sim, |rt| {
+        let g = &mut rt.game;
+        (!g.is_coop_player(actor)).then(|| fnv_game::functions::actor_value_capped(g, actor, fnv_game::actor_values::AGILITY) as f32)
+    })
+}
+
 impl AttackTimes {
+    /// `weapon` was drawn on actor `id`: its clips' times in its rig, the reload's as they
+    /// play at the rate its Agility gives now.
+    fn arm(&mut self, id: u32, weapon: FormId, mut timing: fnv_combat::attack::ClipTiming, agility: Option<f32>) {
+        let rate = agility.filter(|a| a.is_finite()).map_or(1.0, fnv_combat::attack::reload_rate);
+        for t in [&mut timing.reload_len, &mut timing.reload_hit, &mut timing.reload_open_len] {
+            *t = t.map(|t| t / rate);
+        }
+        self.reload_rates.insert(id, rate);
+        self.reloads.insert(id, (weapon, timing));
+    }
+
     /// The timing of the gun `weapon` (`ws`) drawn on actor `id` from its clips in its rig,
     /// once [`attack_anims`](self) has looked them up for that weapon: the reload clips,
     /// and for a semi-automatic weapon its attack clip as the player's
@@ -866,10 +930,21 @@ fn start(
     mut models: ModelCtx,
     mut rigs: Query<Rigs>,
     blocks: Option<ResMut<nvf_play::blocking::ActorBlocks>>,
-    files: Option<Res<crate::anim_paths::ActorAnimFiles>>,
+    (files, wearers): (Option<Res<crate::anim_paths::ActorAnimFiles>>, Option<Res<crate::anim_paths::PowerArmorWearers>>),
+    (mut script, mut sim): (Option<ResMut<nvf_play::script::ScriptState>>, Option<ResMut<nvf_play::sim::SimState>>),
 ) {
     if let Some(f) = files.filter(|f| f.is_changed()) {
         clips.files.clone_from(&f.0);
+    }
+    // Power armour put on or taken off: that actor's clips and their times are looked up again.
+    let mut changed: Vec<u32> = Vec::new();
+    if let Some(w) = wearers.filter(|w| w.is_changed()) {
+        changed.extend(w.0.symmetric_difference(&clips.power_armor));
+        clips.power_armor.clone_from(&w.0);
+        for id in &changed {
+            times.reloads.remove(id);
+            times.people_powers.remove(id);
+        }
     }
     // Who is in an attack now: their body blocks hold still (module notes).
     if let Some(mut b) = blocks {
@@ -884,16 +959,18 @@ fn start(
     for (e, rig, hold, pose, dying, lo) in &mut rigs {
         let id = rig.reference;
         let pitch = fighters.pitch(id);
+        // `try_`: a fighter killed and disabled in one frame is gone when these apply
+        // (#10440: an eyebot); a pose left on nothing is no fault.
         if dying {
             if pose.is_some() {
-                commands.entity(e).remove::<CombatPose>();
+                commands.entity(e).try_remove::<CombatPose>();
             }
             continue;
         }
         let mine: Vec<&PlayAttack> = asked.iter().filter(|a| a.actor == id).collect();
         let Some(pitch) = pitch.or(pose.as_ref().filter(|p| p.attack.is_some()).map(|p| p.pitch)) else {
             if pose.is_some() {
-                commands.entity(e).remove::<CombatPose>();
+                commands.entity(e).try_remove::<CombatPose>();
             }
             continue;
         };
@@ -909,6 +986,9 @@ fn start(
             Some(p) => p.into_inner(),
             None => fresh.insert(CombatPose::default()),
         };
+        if changed.contains(&id) {
+            new_pose.aim_of = None;
+        }
         new_pose.pitch = pitch;
         new_pose.fighting = fighters.pitch(id).is_some();
         new_pose.sights = fighters.sights(id);
@@ -976,7 +1056,8 @@ fn start(
                     timing.hit_time = release_time(&c.clip.text_keys, c.clip.start).or_else(|| hit_time(&c));
                 }
             }
-            times.reloads.insert(id, (w, timing));
+            let agility = if facts.creature { None } else { agility_of(script.as_deref_mut(), sim.as_deref_mut(), FormId(id)) };
+            times.arm(id, w, timing, agility);
         }
         // A creature's power attacks, once (module notes).
         let creature_rig = hold.is_none() && facts.creature;
@@ -1112,6 +1193,7 @@ fn start(
             }
             // A reload has no up or down forms: it plays over the level aim.
             let reloads = a.kind.reloads();
+            let rate = if reloads { times.reload_rates.get(&id).copied().unwrap_or(1.0) } else { 1.0 };
             // A replacement's own up and down forms where it has them, else the folder's.
             let mut form = |aim: Aim| clips.form(&mut ctx, id, &rig.skeleton, &skel, folder, &path, aim);
             let up = if reloads { None } else { form(Aim::Up) };
@@ -1148,7 +1230,7 @@ fn start(
             let name = path.rsplit('\\').next().unwrap_or(&path).to_string();
             let opening = a.kind == Move::Reload && opens_reload(&path);
             if st.logged.insert(path.to_ascii_lowercase()) {
-                info!("attack anims: {id:08X} plays {path} ({len:.2} s{}){}", hit_time(&clip).map_or(String::new(), |h| format!(", hit at {h:.2} s")), if new_pose.crouched { ", crouched" } else { "" });
+                info!("attack anims: {id:08X} plays {path} ({len:.2} s{}{}){}", if rate == 1.0 { String::new() } else { format!(" at x{rate:.2}") }, hit_time(&clip).map_or(String::new(), |h| format!(", hit at {h:.2} s")), if new_pose.crouched { ", crouched" } else { "" });
             }
             *st.clips.entry(name).or_default() += 1;
             let repeat = repeat_of(&clip).filter(|_| !a.melee && !reloads);
@@ -1176,12 +1258,15 @@ fn start(
                 }
             }
             let on_the_move = if biter && a.melee { head_only(&clip, &rig.skel.names).map(Arc::new) } else { None };
-            new_pose.attack = Some(Attack { clip, up, down, t, len, repeat, since: 0.0, fade_in, reload: reloads, kind: a.kind, opening, melee: a.melee, hit, on_the_move, head_blow: None });
+            clips.plays = clips.plays.wrapping_add(1);
+            let play = weapon_group(&clip.clip.name, &path).map(|g| (clips.plays, Arc::from(g)));
+            let path = Arc::from(crate::anim_state::strip_meshes(&path));
+            new_pose.attack = Some(Attack { play, path, clip, up, down, t, len, rate, repeat, since: 0.0, fade_in, reload: reloads, kind: a.kind, opening, melee: a.melee, hit, on_the_move, head_blow: None });
             new_pose.lunge_stopped = false;
             new_pose.lunge_last = 0.0;
         }
         if let Some(p) = fresh {
-            commands.entity(e).insert(p);
+            commands.entity(e).try_insert(p);
         }
     }
 }
@@ -1445,6 +1530,32 @@ mod tests {
         assert!(timed.attack_len.is_none() && (timing.interval - 1.0 / 15.0).abs() < 1e-5, "{timing:?}");
     }
 
+    /// #10123: an NPC's reload clips play at its Agility's rate as the weapon was drawn on it,
+    /// and its gun's cycle takes as long as they do then, each part of a round-by-round one
+    /// too; its shots do not change. Made-up clip lengths.
+    #[test]
+    fn an_npcs_reload_follows_its_agility() {
+        use super::AttackTimes;
+        use fnv_combat::attack::ClipTiming;
+        use fnv_combat::data::WeaponStats;
+        use fnv_combat::tuning::CombatTuning;
+        use fnv_sim::FormId;
+        let gun = WeaponStats { clip_size: 5, attack_shots_per_sec: 2.0, attack_mult: 1.0, anim_mult: 1.0, ..WeaponStats::default() };
+        let clips = ClipTiming { reload_len: Some(2.4), reload_hit: Some(1.2), reload_open_len: Some(0.6), attack_len: Some(0.5), ..ClipTiming::default() };
+        let mut times = AttackTimes::default();
+        for (agility, rate) in [(Some(1.0), 0.6), (Some(5.0), 1.0), (Some(10.0), 1.5), (Some(14.0), 1.5), (None, 1.0)] {
+            times.arm(7, FormId(0x10), clips, agility);
+            assert!((times.reload_rates[&7] - rate).abs() < 1e-6, "{agility:?}");
+            let (_, t) = times.gun_timing(7, FormId(0x10), &gun, &CombatTuning::default(), || 1.0).expect("stored");
+            assert!((t.reload - 2.4 / rate).abs() < 1e-4 && (t.interval - 0.5).abs() < 1e-5, "{agility:?}: {t:?}");
+            let whole = fnv_combat::attack::Timing::of(&gun, &clips, &CombatTuning::default()).with_reload_rate(rate);
+            assert_eq!(t.rounds.is_some(), whole.rounds.is_some());
+            if let (Some(a), Some(b)) = (t.rounds, whole.rounds) {
+                assert!((a.open - b.open).abs() < 1e-4 && (a.round - b.round).abs() < 1e-4 && (a.close - b.close).abs() < 1e-4, "{a:?} {b:?}");
+            }
+        }
+    }
+
     /// A lunge with room carries the actor by its clip's whole root travel, frame by
     /// frame; one that reaches its target's body stops there for the rest of the attack,
     /// its travel back included (`clamp_lunge`, actors.md §8.13).
@@ -1546,7 +1657,7 @@ mod tests {
         let mut clip = nvf_assets::anim_play::Clip::from_controllers(Vec::new(), Vec::new(), Vec::new());
         clip.stop = 0.167;
         let clip = Arc::new(BoundClip::bind(Arc::new(clip), |_| None));
-        let shot = Attack { clip: clip.clone(), up: None, down: None, t: 0.0, len: 0.167, repeat: None, since: 0.0, fade_in: true, reload: false, kind: Move::Attack, opening: false, melee: false, hit: 0.0, on_the_move: None, head_blow: None };
+        let shot = Attack { play: None, path: "".into(), clip: clip.clone(), up: None, down: None, t: 0.0, len: 0.167, rate: 1.0, repeat: None, since: 0.0, fade_in: true, reload: false, kind: Move::Attack, opening: false, melee: false, hit: 0.0, on_the_move: None, head_blow: None };
         let mut player = BlendPlayer::new(Vec::new(), Arc::new(Vec::new()));
         let mut pose = CombatPose { fighting: true, attack: Some(shot), ..Default::default() };
         let weight = |p: &BlendPlayer| p.layers[ATTACK_LAYER].as_ref().map_or(0.0, |l| l.weight);
@@ -1585,7 +1696,11 @@ mod tests {
         c.visibility.push(("##NifRound".into(), 0, fnv_nif::anim::BoolTrack { value: None, keys: vec![(3.0, false), (4.0, true)] }));
         let clip = Arc::new(BoundClip::bind(Arc::new(c), |_| None));
         for kind in [Move::Attack, Move::Reload, Move::ReloadRound, Move::BlockHit, Move::Recoil] {
-            let attack = Attack { clip: clip.clone(), up: None, down: None, t: 0.0, len: 1.0, repeat: None, since: 0.0, fade_in: true, reload: kind.reloads(), kind, opening: false, melee: false, hit: 0.0, on_the_move: None, head_blow: None };
+            let attack = Attack { play: None, path: "".into(), clip: clip.clone(), up: None, down: None, t: 0.0, len: 1.0, rate: 1.0, repeat: None, since: 0.0, fade_in: true, reload: kind.reloads(), kind, opening: false, melee: false, hit: 0.0, on_the_move: None, head_blow: None };
+            // At its rate the clip, with its keys and sounds, runs that much further (#10123).
+            let mut quick = CombatPose { attack: Some(Attack { rate: 1.5, ..attack.clone() }), ..Default::default() };
+            quick.layers(&mut BlendPlayer::new(Vec::new(), Arc::new(Vec::new())), true, 0.4);
+            assert!((quick.attack.as_ref().unwrap().t - 0.6).abs() < 1e-5);
             let mut pose = CombatPose { attack: Some(attack.clone()), ..Default::default() };
             let mut player = BlendPlayer::new(Vec::new(), Arc::new(Vec::new()));
             pose.layers(&mut player, true, 1.5);

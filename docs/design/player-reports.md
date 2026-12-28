@@ -142,8 +142,8 @@ The summary's fields:
 | `perf` | per worldspace/interior: frame-time histogram (fixed buckets 0–8, 8–12, 12–16.7, 16.7–25, 25–33, 33–50, 50–100, 100+ ms), p50/p95/p99, hitches > 100 ms count with the top 10 (time into session, cell, the phase that was longest if known), peak RAM and VRAM | performance regressions by place and hardware |
 | `loads` | count and p50/p95 of load times (new game, save load, door, fast travel) | loading regressions |
 | `warnings` | counts of warning/error log lines grouped by their message with numbers stripped (top 50 groups, each with one example line, redacted) | the most common problems without the whole log |
-| `script_stubs` | names of unimplemented script functions/commands called, with counts | what mods and quests still need |
-| `script_misses` | what the scripts asked for and did not get (#7896, `fnv_game::script_misses`, schema `nvf.script-misses/1`): `not_built_calls` and `not_built_functions` with `not_built` (calls by function name, the 100 most called: the dispatcher's unhandled functions and the extender calls the script VM skipped as "not built yet"), `fell_back_units` with `fell_back` (the first 50 unit keys whose source did not compile, which kept their extender bytes); absent before the scripts run. The same object ends the log's `scripts: at exit:` line | a release that raises them is visible (#6809: `script_loop` rose with no known cause) |
+| `script_stubs` | names of unimplemented script functions/commands called, with counts; an opcode the function table does not name goes by its number and the extender plugin whose documented range holds it, `0x3D55 (ShowOff NVSE)`, or by its number alone where no range is documented (#9938) | what mods and quests still need |
+| `script_misses` | what the scripts asked for and did not get (#7896, `fnv_game::script_misses`, schema `nvf.script-misses/1`): `not_built_calls` and `not_built_functions` with `not_built` (calls by function name, the 100 most called: the dispatcher's unhandled functions and the extender calls the script VM skipped as "not built yet"), `fell_back_units` with `fell_back` (the first 50 unit keys whose source did not compile, which kept their extender bytes), `unknown_opcodes` (#9938: the 20 most called opcodes without a name, each with `opcode`, `extender_plugin` (null where not documented), `calls`, `units` (how many units call it) and `called_by`, the 5 units that call it most by their keys, `<plugin file>\|<record> 0x<form ID> …`, with their calls); absent before the scripts run. The same object ends the log's `scripts: at exit:` line | a release that raises them is visible (#6809: `script_loop` rose with no known cause) |
 
 | `events` | the flight recorder's anomaly events of the session (§4.4), up to 500, each with time, cell, position and its context snapshot | soft bugs that never crash: stuck actors, falls through the world, stalled quests |
 | `log` | the whole run log, redacted, zstd-compressed, as a separate part (cap 2 MiB compressed; when its gzip is over that, the first 500 and last 5,000 lines, each cut to 4 KiB, then fewer last lines until the gzip fits, #8617) | the owner wants as much as helps (2026-11-10); the log is the richest source we have |
@@ -196,6 +196,16 @@ collection is still attempted when writing the text fails.
   Tweak III's `GTIII-OSD64-VK.dll` (#4958), and ReShade's `reshade64.dll` (#9767) so far; more as the store shows them]. While the game
   runs, the log also names each of them once it is loaded, wherever from (`overlay loaded in
   the game: ReShade, in reshade64.dll. …`, `foreign_modules.rs`).
+
+  A crash inside Qualcomm's Vulkan driver for Windows on Arm (`qcvkarm64xum.dll`) [observed in
+  a player's crash, #10017] gets a line naming it, whatever thread it was on (`native crash
+  inside the graphics driver: Qualcomm's driver for Adreno graphics, Snapdragon X, in
+  qcvkarm64xum.dll (Windows on Arm; NVForever is an x64 program and runs under emulation).
+  Update the graphics driver; …`); the next start and the launcher repeat it as they do an
+  overlay's (`DRIVER_CRASH`, the launcher's `DRIVER_MARKER`). On any Windows on Arm PC the run
+  log says at the start how the game runs (`system: Windows on Arm; …`), and a crash report
+  (`crash-….txt`) has the same line (`engine/nvforever/src/arm_pc.rs`). Why the driver fails is
+  a [hypothesis]: a fault of its own, perhaps after a lost device.
 
   Code other programs put into the game (#6058): the handler unwinds the crashing
   thread from the exception's context, and when none of its frames are in

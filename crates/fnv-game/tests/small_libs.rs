@@ -341,6 +341,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
         usage: 0.0,
         worn: None,
         inactive: false,
+        scripted: false,
         aid_state: Default::default(),
     });
     let info = "array_var a\narray_var e\nlet a := PlayerREF.GetActiveEffectsInfo";
@@ -455,6 +456,34 @@ fn clocks_add_up_frames_of_changing_length() {
         q(&mut g, "TestBoxRef.QueueRef3D");
     }
     assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF)]);
+}
+
+#[test]
+fn update3d_uses_the_calling_reference_and_coalesces_the_shared_queue() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "PlayerREF.Update3D");
+    assert!(g.take_rebuild_3d().is_empty());
+    q(&mut g, "TestBoxRef.Update3D\nTestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    q(&mut g, "TestBoxRef2.QueueRef3D\nTestBoxRef2.Update3D\nTestBoxRef.DeferRefUpdate3D 1");
+    g.tick();
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF2), FormId(BOX_REF)]);
+    g.tick();
+    assert!(g.take_rebuild_3d().is_empty());
+}
+
+#[test]
+fn update3d_preserves_model_overrides_and_skips_disabled_references() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "Test\Other.nif""#);
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(Some(r"Test\Other.nif")));
+    assert_eq!(g.ref_model(FormId(BOX_REF2)), None);
+    q(&mut g, "TestBoxRef.Disable\nTestBoxRef.Update3D");
+    assert!(g.take_rebuild_3d().is_empty());
 }
 
 #[test]
@@ -634,6 +663,27 @@ fn cached_ini_file_quotes_are_removed_without_changing_default_or_cached_values(
     q(&mut g, "SetINIString \"Template:Warm\" \"%qReloaded%q\" \"OwnedWarmQuotes.ini\"");
     q(&mut g, "ReloadIniCache \"OwnedWarmQuotes.ini\"");
     assert_eq!(q(&mut g, "SetFunctionValue (GetINIString_Cached \"Template:Warm\" \"OwnedWarmQuotes.ini\")"), XVal::Str("Reloaded".into()));
+}
+
+#[test]
+fn cached_ini_float_creation_keeps_the_first_value() {
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:New" "OwnedLocal.ini" 2.5 "example")"#), n(2.5));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFltOrCreateC "Main:New" "OwnedLocal.ini" 8)"#), n(2.5));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:Value" "OwnedLocal.ini" 8)"#), n(41.0));
+}
+
+#[test]
+fn clear_file_cache_reports_whether_a_matching_entry_was_evicted() {
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloat_Cached "Main:Value" "OwnedLocal.ini" -1)"#), n(41.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "Other.ini" 0)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedLocal.ini" 0)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 0)"#), n(0.0));
 }
 
 #[test]
@@ -823,6 +873,43 @@ fn play_animation_path_stops_at_its_reported_end() {
     for _ in 0..7 { g.tick(); }
     assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(0.0));
     assert!(g.anim_paths.sequences.is_empty());
+}
+
+/// Lengths and speeds where `length / speed * speed` rounds to just under the length: the
+/// time held at the clip's end still counts as the end.
+#[test]
+fn play_animation_path_stops_when_its_end_does_not_divide_evenly() {
+    use fnv_extender::nvse_knvse::SequenceInfo;
+    files();
+    let f = fixture();
+    for (end, frequency) in [(0.9, 1.2), (1.8, 1.5), (1.5, 0.7)] {
+        assert!(end / frequency * frequency < end, "a length that rounds short");
+        let mut g = game(&f);
+        g.cfg.frame_seconds = 0.1;
+        g.set_sequence_info("test\\b.kf",SequenceInfo {name:"Uneven".into(),accum_root:String::new(),frequency,begin:0.0,end,cycle:2,text_keys:vec![]});
+        assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.PlayAnimationPath \"test\\b.kf\" 1)"),n(1.0));
+        for _ in 0..40 { g.tick(); }
+        assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(0.0),"{end} s at {frequency}");
+        assert!(g.anim_paths.sequences.is_empty());
+    }
+}
+
+/// Realtime Pip-Boy Map: an ActivateAnim'd play-once clip holds at its end, and its time
+/// reads the clip's end exactly, so `GetAnimCurrentTime … == 2` lowers the Pip-Boy.
+#[test]
+fn activated_clamp_clip_time_holds_at_its_end() {
+    use fnv_extender::nvse_knvse::SequenceInfo;
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    g.cfg.frame_seconds = 0.1;
+    g.set_sequence_info("test\\b.kf",SequenceInfo {name:"Check".into(),accum_root:String::new(),frequency:1.0,begin:0.0,end:0.25,cycle:2,text_keys:vec![]});
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.ActivateAnim \"test\\b.kf\" 1)"),n(1.0));
+    for _ in 0..10 { g.tick(); }
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(1.0));
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.GetAnimCurrentTime \"test\\b.kf\" 2)"),n(0.25));
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.DeactivateAnim \"test\\b.kf\")"),n(1.0));
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(0.0));
 }
 
 #[test]

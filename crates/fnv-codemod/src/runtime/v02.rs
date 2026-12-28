@@ -2527,7 +2527,7 @@ pub(super) fn from_wit_damage_decision(
 }
 
 impl Data {
-    fn phase2b1_host(&self) -> Option<std::sync::Arc<dyn Phase2b1Host>> {
+    pub(super) fn phase2b1_host(&self) -> Option<std::sync::Arc<dyn Phase2b1Host>> {
         self.scope.state().phase2b1()
     }
 
@@ -2893,11 +2893,11 @@ pub(super) fn from_wit_dialogue_response(
 }
 
 impl Data {
-    fn phase2c_host(&self) -> Option<std::sync::Arc<dyn Phase2cHost>> {
+    pub(super) fn phase2c_host(&self) -> Option<std::sync::Arc<dyn Phase2cHost>> {
         self.scope.state().phase2c()
     }
 
-    fn define_runtime_form_inner(
+    pub(super) fn define_runtime_form_inner(
         &mut self,
         spec: phase2c::RuntimeFormSpec,
     ) -> Result<content::RuntimeFormResult, types::Error> {
@@ -3062,6 +3062,7 @@ impl content::Host for Data {
             min_level: spec.min_level,
             ranks: spec.ranks,
             playable: spec.playable,
+            extras: None,
         }))
     }
 

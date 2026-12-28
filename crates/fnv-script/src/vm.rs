@@ -17,11 +17,35 @@ mod itr;
 mod jip;
 mod quat;
 mod route;
-pub use jip::{JipStores, JIP_NAMES, JIP_VERSION};
+pub use jip::{JipStores, PluginSupport, JIP_NAMES, JIP_VERSION};
 
 /// The version NVForever reports for a supported extender plugin, matched case-insensitively.
 pub fn plugin_version(name: &str) -> Option<f64> {
-    jip::PLUGINS.iter().find(|(plugin, _)| plugin.eq_ignore_ascii_case(name)).map(|&(_, version)| version)
+    jip::PLUGINS.iter().find(|(plugin, _, _)| plugin.eq_ignore_ascii_case(name)).map(|&(_, _, support)| {
+        match support {
+            PluginSupport::Versioned(version) => version,
+            PluginSupport::PresentUnversioned => jip::UNOBSERVED_VERSION,
+        }
+    })
+}
+
+/// Resolve a registered name or DLL stem for native requirements. Scripts use only
+/// registered names via [`plugin_version`] and retain their compatibility version [design].
+pub fn plugin_support(stem: &str) -> Option<PluginSupport> {
+    jip::PLUGINS.iter().find_map(|&(name, aliases, support)| {
+        (name.eq_ignore_ascii_case(stem) || aliases.iter().any(|alias| alias.eq_ignore_ascii_case(stem)))
+            .then_some(support)
+    })
+}
+
+/// Canonical registered plugin name for a registered name or DLL/alias stem (used so
+/// `[PluginVersions]` overrides keyed by registered name apply to DLL-stem checks too)
+/// [design].
+pub fn canonical_plugin_name(stem: &str) -> Option<&'static str> {
+    jip::PLUGINS.iter().find_map(|&(name, aliases, _)| {
+        (name.eq_ignore_ascii_case(stem) || aliases.iter().any(|alias| alias.eq_ignore_ascii_case(stem)))
+            .then_some(name)
+    })
 }
 
 /// A script value. Numbers are kept as `f64` [observed: float variables keep
@@ -318,6 +342,13 @@ pub trait Host {
     /// GetModIndex, by the function's lower-case name) and read `answer`: for a host
     /// that keeps what the load order's scripts look for.
     fn plugin_asked(&mut self, _function: &str, _name: &str, _answer: f64) {}
+    /// User/config override for `IsPluginInstalled` / `GetPluginVersion`, checked BEFORE
+    /// the built-in table (`Some(Some(v))` reports installed at version `v`; `Some(None)`
+    /// reports absent `0` / `-1`; `None` falls through to built-in + dynamic lookup)
+    /// [design].
+    fn plugin_version_override(&self, _name: &str) -> Option<Option<f64>> {
+        None
+    }
     /// Dynamic plugin version override for plugins gated on installed mod data (for example
     /// `"yUI"` reported at `140.0` only when yUI/ySI files exist in Data, leaving unmodded
     /// vanilla sessions unchanged) [design].
@@ -4029,7 +4060,10 @@ impl Vm<'_, '_> {
             // (`jip::PLUGINS`): reported installed at the version their functions follow.
             "isplugininstalled" | "getpluginversion" => {
                 let p = text(val(self, 0)?).unwrap_or_default();
-                let found = plugin_version(&p).or_else(|| self.host.dynamic_plugin_version(&p));
+                let found = match self.host.plugin_version_override(&p) {
+                    Some(overridden) => overridden,
+                    None => plugin_version(&p).or_else(|| self.host.dynamic_plugin_version(&p)),
+                };
                 let answer = match (n, found) {
                     ("isplugininstalled", f) => f64::from(u8::from(f.is_some())),
                     (_, Some(v)) => v,

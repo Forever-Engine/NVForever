@@ -547,6 +547,22 @@ itself turns exactly as the mouse says.
     deepest dip and widest swing (`plain bob (Weapon Inertia off), deepest …`); "the arms
     last moved by Weapon Inertia" does not count it.
 
+- **Still under the pause menu (#10249)** [design]. The menu stops the clock, and the view, the
+  arms and the aim's zoom stay as the frame before it left them; after it they go on as if it
+  had not opened. Three things did not:
+  - The bob read the arms rig's stride phase before that frame's clips had gone on, so it ran a
+    frame behind, and the pause's first frame showed one more frame of it: a small jump of the
+    arms while the player moved, with Weapon Inertia on or off. `StridePhase` now holds through
+    a frame of no time.
+  - The sway forgot how fast the gun was being drawn, and jolted it as the menu closed.
+  - The aim's zoom runs on the real clock and the menu lets go of the aim: the view widened
+    behind the menu from its first frame, and a scope went down. Both are held until the menu
+    has closed (`aim_zoom::zoom`); with Block let go by then they go out after it.
+
+  Standing still, on foot or sneaking, the tests found nothing that moved. As the menu closes
+  the log says how far the view, the arms and the field of view moved under it (`PauseHeld`,
+  "the pause menu moved the view by …"); smoke `pause-menu-view-still`.
+
 ### 1.4a.2 Movement inertia and the eased crouch (owner, 2026-11-13)
 
 The original's player is at full speed from the first loop and stops dead (physics.md
@@ -641,10 +657,13 @@ brutal ... im at agility 10", "movement speed seems lower"; `MovementInertia::eq
 `aim_seconds`, kept from the player's current Agility and Strength by `combat::perk_speed`):
 
 - Draws and holsters play at the original's Agility rate, 0.5 + 0.1 × Agility (1 at 5,
-  1.5 at 10, 0.6 at 1) [observed 2026-12-26: as the reload's, save about 0.3 s
-  that does not scale, and fixed when the weapon is equipped: combat-rules.md §2 "Reload speed"], times the Equip Speed perks; with Advanced Movement off too. Logged `weapon
+  1.5 at 10, 0.6 at 1) [observed 2026-12-26: as the reload's, and as
+  it was when the weapon was equipped: combat-rules.md §2 "Reload speed"], but for 0.3 s of
+  each that take the same time at every Agility (`inertia::EQUIP_FIXED_SECONDS`,
+  `equip_rate_over`, #10123), times the Equip Speed perks; with Advanced Movement off too. Logged `weapon
   handling: draws at x<rate>, aims in <s>s (<lb> lb, Agility <a>, Strength <s>, ...)`.
-- With Weapon Handling each point of Agility or Strength from 5 adds or takes the
+- With Weapon Handling the attributes count as they are now, over the whole clip [design]:
+  each point of Agility or Strength from 5 adds or takes the
   original's tenth times its share for the weapon's class (`weight_class`: light to 3 lb,
   medium 8 to 10 lb, heavy from 18 lb, blended between): Agility 1 / 0.6 / 0.3 for light /
   medium / heavy, Strength 0.3 / 0.6 / 1 (`attribute_rate`, never under 0.6, the original's Agility 1 rate, so two low attributes cost no more than one). A light

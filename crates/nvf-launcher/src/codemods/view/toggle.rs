@@ -1,6 +1,7 @@
 //! Turning installed code mods on and off (#8187): the buttons' prompts and writes.
 
 use super::store::permission_list;
+use crate::skin_paint;
 use crate::theme;
 use super::*;
 use crate::codemods::needs::{self, Blocked, TurnOn};
@@ -154,17 +155,17 @@ impl Browser {
             let height = (ui.ctx().content_rect().height() - 120.0).max(120.0);
             let label = match &prompt {
                 Prompt::On(plan) => {
-                    ui.heading(format!("Turn on {}", local.name(&plan.id)));
+                    skin_paint::name(ui, format!("Turn on {}", local.name(&plan.id)));
                     // A bar that stays while there is more below.
                     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
                     egui::ScrollArea::vertical()
                         .id_salt("codemod-switch-list")
                         .max_height(height)
-                        .show(ui, |ui| turn_on_text(ui, local, plan));
+                        .show(ui, |ui| turn_on_text(ui, local, &self.extras, plan));
                     Some("Turn on all")
                 }
                 Prompt::Blocked(id, blocked) => {
-                    ui.heading(format!("Can't turn on {}", local.name(id)));
+                    skin_paint::name(ui, format!("Can't turn on {}", local.name(id)));
                     ui.label(blocked_words(local, blocked));
                     if let Blocked::Missing { id, .. }
                     | Blocked::Version { id, .. }
@@ -179,7 +180,7 @@ impl Browser {
                     None
                 }
                 Prompt::Off(id, dependents) => {
-                    ui.heading(format!("Turn off {}", local.name(id)));
+                    skin_paint::name(ui, format!("Turn off {}", local.name(id)));
                     ui.label("These code mods need it and are on:");
                     for other in dependents {
                         ui.label(format!("• {}", local.name(other)));
@@ -213,13 +214,19 @@ impl Browser {
     }
 }
 
-fn turn_on_text(ui: &mut egui::Ui, local: &Local, plan: &TurnOn) {
+fn turn_on_text(
+    ui: &mut egui::Ui,
+    local: &Local,
+    extras: &[(Repo, SourceExtras)],
+    plan: &TurnOn,
+) {
     if !plan.needed.is_empty() {
         ui.label("It needs these code mods, which are off:");
         for id in &plan.needed {
             ui.label(format!("• {}", local.name(id)));
         }
     }
+    let empty_reasons = BTreeMap::new();
     for id in plan.needed.iter().chain([&plan.id]) {
         let Some(permissions) = plan.permissions.get(id) else {
             continue;
@@ -227,9 +234,28 @@ fn turn_on_text(ui: &mut egui::Ui, local: &Local, plan: &TurnOn) {
         if permissions.is_empty() {
             continue;
         }
+        let reasons = if local
+            .package(id)
+            .is_some_and(|p| p.origin == install::Origin::Browser)
+        {
+            local
+                .installed
+                .get(id)
+                .and_then(Option::as_ref)
+                .and_then(|receipt| {
+                    extras
+                        .iter()
+                        .find(|(repo, _)| repo.matches(&receipt.repo))
+                        .and_then(|(_, src)| src.mods.get(id))
+                        .map(|m| &m.permission_reasons)
+                })
+                .unwrap_or(&empty_reasons)
+        } else {
+            &empty_reasons
+        };
         ui.separator();
         ui.strong(format!("{} may:", local.name(id)));
-        permission_list(ui, permissions, &BTreeSet::new());
+        permission_list(ui, permissions, &BTreeSet::new(), reasons);
     }
     if !plan.optional.is_empty() {
         ui.separator();

@@ -216,8 +216,8 @@ each the identity by default. Reading PERK records is a later step.
     the current value within 1 to 10 [observed: the same]. The body sets the reload layer's rate (`WeaponAnim::reload_rate`), so
     the clip and the cycle end together. Logged `combat: reloads at x<rate> (Agility
     <n>)` when the rate changes. Draws and
-    holsters take the same rate (docs/design/player-body.md). NPCs reload at their clips'
-    own speed.
+    holsters take the same rate, save 0.3 s of each (docs/design/player-body.md). NPCs
+    reload at their own Agility's rate, without the perks (`AttackTimes::reload_rates`).
   - **What the original does** [observed 2026-12-26: the two jobs above,
     p61b_agility_times_pistol_9672 and p61c_agility_times_shotgun_npc_9672, `GetAnimAction` 60 times a
     second]. A 10mm Pistol's reload took 2.17, 1.66, 1.35, 1.06 and 0.94 s at Agility 1, 3,
@@ -229,8 +229,12 @@ each the identity by default. Reading PERK records is a later step.
     Powder Ganger's pistol reload took 2.17 s at Agility 1 and 0.94 at 10. Rapid Reload acts
     at once and on the reload alone. Quick Draw, once the weapon is equipped again, acts on
     draws and holsters alone; added with the weapon in hand it sped the reload to 0.94 s
-    and left the draws, until the weapon was equipped again. Ours reads Agility all the
-    time and leaves NPCs out. Engine: see #9672.
+    and left the draws, until the weapon was equipped again. Ours
+    does as much since #10123 (`combat::agility_at_equip`), but for Quick Draw's odd effect
+    when it is added with the weapon in hand. After a load the weapon counts as equipped at
+    the Agility of then [design]; an NPC's rate is taken when the weapon is first drawn on
+    it [hypothesis: fixed as the player's]; creatures and co-op players' stand-ins reload at
+    their clips' speed [design: not measured].
 - **Round by round** (`Timing::rounds`, `RoundReload`). Some reloads load one round at
   a time and can be stopped:
   - The clips [observed: the base meshes archive, 2026-10-11]. Three reload
@@ -465,6 +469,12 @@ between them in the original [observed: owner playtest, #2739].
     settles; a thrown grenade (a fuse, no proximity, not Detonates) rolls instead, below. It explodes when its timer runs out, or, when it has a proximity radius,
     once armed (after the timer) when an actor other than the thrower comes within
     the radius.
+  - **A hit that is not finite** [design, #10431]. A grenade that meets a surface whose
+    place or normal is no number stays where it last was and goes off there on its fuse; a
+    mine or a remote charge settles there; a round that goes off where it lands takes a
+    surface with only its normal missing as facing it, and otherwise goes off where it last
+    was. A blast at a place that is not finite reaches nobody and pushes nothing. The log
+    names the object and the surface of such a hit (`combat: a ray from … met …`).
   - **A thrown grenade rolls** (issue #1785; owner 2026-11-06: only thrown grenades
     roll, launcher rounds go off where they first land). At a contact the speed into the
     surface keeps `fGrenadeRestitution` of itself, out of it (0.01 in FalloutNV.esm
@@ -805,7 +815,7 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   - Child races and Invulnerable creatures take nothing.
   - Essential actors (base flag or `SetActorRefEssential`) fall unconscious at 1 health
     instead of dying [design]; they get up again (docs/spec-notes/unconscious.md).
-  - At 0 health the actor dies as with `KillActor`: dead flag, killer, GetDeadCount,
+  - With less than 1 Health left (unconscious.md §2.2, #10011) the actor dies as with `KillActor`: dead flag, killer, GetDeadCount,
     OnDeath. `KillActor` now uses the same `Game::kill`.
 - **Kill XP** [documented: Experience Settings]. The target's level picks the class
   (the first `iXPLevelKill…` threshold at or above it), which gives the reward. There is
@@ -1014,6 +1024,28 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   targets retain 24; widened low creatures can be hit with a short weapon at the
   blocking stop, looking level or down. Candidate lookup expands by the same margin;
   the arc, height limits and first-hit obstruction rays remain unchanged.
+  [observed: 2026-12-26, #10187, original Steam Fallout: New Vegas 1.4.0.525 + xNVSE
+  6.4.9 + JIP LN 57.30, `FalloutNV.esm` only, `GSGasStation`, isolated disposable
+  session, global AI off, god mode on, combat stopped, two restrained actors, committed
+  probe `tools/capture/probes/melee_ordinary_target/` (`gr_melee.txt`, `meleeHit.gek`,
+  `meleeKey.gek`, `meleeTick.gek`, `extra.gek`, `strike.gek`) and printed output
+  `tools/capture/probes/melee_ordinary_target/summary.txt`] 18 standing ordinary lead-pipe swings (12 centered
+  across `±25`/`±32`/`±48` and reversed `±32`, plus 6 aimed `±18°` directly at either
+  actor) each produced one player `OnHit` event and damaged one actor. [observed: p126a_ordinary_swing_two_targets_10187,
+  original base game, maintainer's measurements in #10190] Ordinary super sledge
+  and machete swings also hit one of the two living actors per swing.
+  In the same measurements a super sledge's power attack (4) and a punch (6) at two people
+  side by side each hit one of them; the other lost no health and got no `OnHit` (#10289).
+  [design, #10187, #10289: `projectile::primary_swing_target`,
+  `nvf_play::combat::strikes_one_target`]
+  The player's swings, power attacks and unarmed attacks narrow `swing_reaching`'s eligible
+  hits to one primary target — living actors before dead bodies, then the actor met by the
+  straight-ahead crosshair ray, then most aligned horizontally across the ground with the
+  look direction, then nearest hit distance, then deterministic `ActorId` tie-break —
+  before impacts, weapon wear, `OnHit`, and damage. Not measured in the original, and
+  left as they were (each may strike everyone in reach): unarmed special moves, held
+  automatic melee weapons, and a V.A.T.S. swing that falls back to an ordinary one. NPCs'
+  blows were not measured either and are not changed.
   Measured 2026-11-01 (campaign o14_reach, `nvfairport` runway, god-mode player standing
   still, NCR troopers of the leveled list given one weapon each, every game loop) [observed]:
   the centre-to-centre distance at which a swing starts (GetAnimAction entering 2 or 3;
@@ -1325,6 +1357,11 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   - is the hit of whoever set it off, with that weapon: the shooter of the projectile
     that exploded, the actor who detonated a placed charge, the attacker whose hit
     reached a destruction stage. A stage reached by burning down has no attacker
+    [design]. In a co-op game it has: burning down is the doing of the hit that took the
+    object to the stage it burns in, and what a hit's scripts do to an object (a gas
+    cloud's OnHitWith) is that hit's, so that the friendly fire setting covers these
+    blasts and their kills have an owner [design, co-op only, #5574]. There too, one a
+    script set burning, or that burned already when the save was made, has no attacker
     [design]. Until 2026-10-19 every blast was the player's, with the player's weapon:
     an NPC's Incinerator or grenade on another NPC gave the player XP and a hit marker,
     ran OnHit with the player as the attacker, and was left out of the `npc hits
@@ -1490,6 +1527,11 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
     its speed at each bounce [hypothesis: Bouncy Mult multiplies]. It used to keep the
     Bouncy Mult itself, 1.0 for the frag grenade and the frag mine, so they bounced at
     full speed until the fuse ran out (§11 "Checked") or, a mine, for ever.
+- **Placed mines float in the original** [observed: p137_do_placed_mines_settle_8593]: the
+  three frag mines on the bridge north of Primm (0x00172DB5, 0x00172DDA, 0x00172DDC) read
+  6.05 units above their placed height from the first moment they are loaded. They stay there
+  for the 20 s watched, with a gap under them that shows in the pictures. Nothing puts them
+  down. Where the 6.05 comes from, and whether other mines get it too, is not known.
 - **Drawn**: render streaming draws PGRE references (PROJ bases) with their projectile's
   model. The drawing code marks the light meshes (`MineLight`).
 - **Checked** [observed 2026-10-19, smoke `mines-placed` and `mines-thrown`]:

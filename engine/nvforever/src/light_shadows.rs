@@ -4289,6 +4289,123 @@ mod tests {
         assert!([b, d].iter().all(|e| phase.nvf_is_binned(*e)) && !phase.nvf_is_binned(c));
     }
 
+    /// #10442 (vendored bevy_render, "batch sets of this frame"): the draw count buffer covers
+    /// every batch set any phase is drawn with, also one added in the frame, and a lamp's kept
+    /// phase that nothing prepared this frame holds none of an earlier, longer frame's.
+    #[test]
+    fn every_shadow_batch_set_lies_inside_this_frames_draw_count_buffer() {
+        use bevy::ecs::system::{RunSystemOnce, SystemParamItem};
+        use bevy::pbr::{nvf_draw_count_fits, MeshInputUniform, Shadow, ShadowBatchSetKey, ShadowBinKey};
+        use bevy::render::batching::gpu_preprocessing::{
+            batch_and_prepare_binned_render_phase, GpuPreprocessingMode, IndirectBatchSet, IndirectParametersBuffersSettings, PhaseBatchedInstanceBuffers, PhaseIndirectParametersBuffers,
+            UntypedPhaseIndirectParametersBuffers,
+        };
+        use bevy::render::batching::{GetBatchData, GetFullBatchData};
+        use bevy::render::mesh::allocator::MeshSlabs;
+        use bevy::render::render_phase::{BinnedRenderPhaseType, DrawFunctionId, InputUniformIndex, ViewBinnedRenderPhases};
+        use bevy::render::render_resource::CachedRenderPipelineId;
+        use bevy::render::sync_world::MainEntity;
+        use bevy::render::view::{ExtractedView, RetainedViewEntity};
+        use nonmax::NonMaxU32;
+
+        /// Batch data with nothing in it: the test is about the batch sets alone.
+        struct Plain;
+        impl GetBatchData for Plain {
+            type Param = ();
+            type BatchCompareData = ();
+            type BatchSetCompareData = ();
+            type BufferData = Vec4;
+            fn get_batch_data(_: &SystemParamItem<()>, _: (Entity, MainEntity)) -> Option<(Vec4, Option<((), ())>)> {
+                None
+            }
+        }
+        impl GetFullBatchData for Plain {
+            type BufferInputData = MeshInputUniform;
+            fn get_binned_batch_data(_: &SystemParamItem<()>, _: MainEntity) -> Option<Vec4> {
+                None
+            }
+            fn get_index_and_compare_data(_: &SystemParamItem<()>, _: MainEntity) -> Option<(NonMaxU32, Option<((), ())>)> {
+                None
+            }
+            fn get_binned_index(_: &SystemParamItem<()>, _: MainEntity) -> Option<NonMaxU32> {
+                None
+            }
+            fn write_batch_indirect_parameters_metadata(_: bool, _: u32, _: Option<NonMaxU32>, _: &mut UntypedPhaseIndirectParametersBuffers, _: u32) {}
+        }
+
+        let mut world = World::new();
+        world.insert_resource(IndirectParametersBuffersSettings { allow_copies_from_indirect_parameter_buffers: false });
+        world.init_resource::<PhaseIndirectParametersBuffers<Shadow>>();
+        world.init_resource::<PhaseBatchedInstanceBuffers<Shadow, Vec4>>();
+        world.init_resource::<ViewBinnedRenderPhases<Shadow>>();
+        let view_of = |world: &mut World| {
+            let light = MainEntity::from(world.spawn_empty().id());
+            RetainedViewEntity::new(light, None, 0)
+        };
+        let (lamp, sun) = (view_of(&mut world), view_of(&mut world));
+        let extracted = |retained_view_entity| ExtractedView {
+            retained_view_entity,
+            clip_from_view: Mat4::IDENTITY,
+            world_from_view: GlobalTransform::IDENTITY,
+            clip_from_world: None,
+            target_format: bevy::render::render_resource::TextureFormat::Depth32Float,
+            viewport: UVec4::new(0, 0, 64, 64),
+            color_grading: Default::default(),
+            invert_culling: false,
+        };
+        // One mesh in a batch set of its own (another draw function each).
+        let add = |world: &mut World, view: RetainedViewEntity, set: u32| {
+            let mesh = MainEntity::from(world.spawn_empty().id());
+            let key = ShadowBatchSetKey { pipeline: CachedRenderPipelineId::INVALID, draw_function: DrawFunctionId(set), material_bind_group_index: None, slabs: MeshSlabs::default() };
+            let bin = ShadowBinKey { asset_id: AssetId::<Mesh>::default().untyped() };
+            let mut phases = world.resource_mut::<ViewBinnedRenderPhases<Shadow>>();
+            phases.get_mut(&view).unwrap().add(key, bin, (Entity::PLACEHOLDER, mesh), InputUniformIndex(set), BinnedRenderPhaseType::MultidrawableMesh);
+        };
+        // A frame's batching, into draw count buffers begun anew as each frame's are.
+        let batch = |world: &mut World| {
+            world.resource_mut::<PhaseIndirectParametersBuffers<Shadow>>().buffers.clear();
+            world.run_system_once(batch_and_prepare_binned_render_phase::<Shadow, Plain>).unwrap();
+        };
+        let indices = |world: &World, view: RetainedViewEntity| world.resource::<ViewBinnedRenderPhases<Shadow>>()[&view].nvf_batch_set_indices();
+        let covered = |world: &World| {
+            let sets = world.resource::<PhaseIndirectParametersBuffers<Shadow>>().buffers.batch_set_count(false);
+            let each = size_of::<IndirectBatchSet>() as u64;
+            [lamp, sun].iter().flat_map(|v| indices(world, *v)).all(|i| nvf_draw_count_fits(u64::from(i) * each, sets as u64 * each))
+        };
+
+        for view in [lamp, sun] {
+            world.resource_mut::<ViewBinnedRenderPhases<Shadow>>().prepare_for_new_frame(view, GpuPreprocessingMode::Culling);
+        }
+        let lamp_view = world.spawn(extracted(lamp)).id();
+        for set in 0..3 {
+            add(&mut world, lamp, set);
+        }
+        batch(&mut world);
+        assert_eq!(indices(&world, lamp), [0, 1, 2]);
+        assert!(covered(&world));
+
+        // The lamp is left out, its phase kept as it is; the sun draws one batch set.
+        world.despawn(lamp_view);
+        world.spawn(extracted(sun));
+        world.resource_mut::<ViewBinnedRenderPhases<Shadow>>().prepare_for_new_frame(sun, GpuPreprocessingMode::Culling);
+        add(&mut world, sun, 0);
+        batch(&mut world);
+        assert_eq!(indices(&world, sun), [0]);
+        assert!(indices(&world, lamp).is_empty(), "none of the longer frame's: {:?}", indices(&world, lamp));
+        assert!(covered(&world));
+
+        // Back, without having been prepared, and with a batch set added in this frame.
+        world.spawn(extracted(lamp));
+        add(&mut world, lamp, 3);
+        add(&mut world, sun, 1);
+        batch(&mut world);
+        assert_eq!((indices(&world, lamp).len(), indices(&world, sun).len()), (4, 2), "each set once");
+        assert!(covered(&world));
+
+        // The player's log: a count at the very end of the buffer.
+        assert!(!nvf_draw_count_fits(9360, 9360) && nvf_draw_count_fits(9352, 9360) && !nvf_draw_count_fits(u64::MAX, 9360));
+    }
+
     #[test]
     fn lamps_out_of_view_are_shown_nearest_first_once_those_in_view_are_done() {
         let mut unseen = vec![(1, 900.0), (2, 0.0), (3, 300.0), (4, 2500.0)];
