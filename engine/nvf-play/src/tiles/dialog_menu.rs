@@ -89,8 +89,8 @@ const FILL: &str = "DialogMenu/NOGLOW_BRANCH/DM_TopicList/lb_highlight_box/NVF_S
 const HINT: &str = "DialogMenu/NOGLOW_BRANCH/NVF_GoodbyeHint";
 const HINT_BOX: &str = "DialogMenu/NOGLOW_BRANCH/NVF_GoodbyeHint/NVF_GoodbyeHintBox";
 const HINT_TEXT: &str = "DialogMenu/NOGLOW_BRANCH/NVF_GoodbyeHint/NVF_GoodbyeHintText";
-const OWN_TEMPLATES: &str = r#"<template name="NVF_SelectionFillTemplate"><rect name="NVF_SelectionFill">
-  <red>0</red><green>0</green><blue>0</blue></rect></template>
+const OWN_TEMPLATES: &str = r#"<template name="NVF_SelectionFillTemplate"><hotrect name="NVF_SelectionFill">
+  <red>0</red><green>0</green><blue>0</blue></hotrect></template>
 <template name="NVF_GoodbyeHintTemplate"><rect name="NVF_GoodbyeHint"><depth>3</depth><visible>0</visible>
   <image name="NVF_GoodbyeHintBox"><filename>Interface\Shared\Background\solid_black.dds</filename><zoom>-1</zoom></image>
   <text name="NVF_GoodbyeHintText"><font>6</font><depth>1</depth></text></rect></template>"#;
