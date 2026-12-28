@@ -863,7 +863,7 @@ fn listen(
 }
 
 pub(crate) fn push_to_talk(voice: Option<&crate::coop_voice::VoiceChat>) -> bool {
-    voice.is_some_and(|v| v.enabled && v.mode == crate::coop_voice::talk::TalkMode::PushToTalk)
+    voice.is_some_and(|v| v.enabled && v.mode == crate::coop_voice::TalkMode::PushToTalk)
 }
 
 pub(crate) fn voice_pad(input: &ControlInput, p: crate::pad::PadInput) -> bool {
