@@ -1023,13 +1023,12 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   session, global AI off, god mode on, combat stopped, two restrained actors, committed
   probe `tools/capture/probes/melee_ordinary_target/` (`gr_melee.txt`, `meleeHit.gek`,
   `meleeKey.gek`, `meleeTick.gek`, `extra.gek`, `strike.gek`) and printed output
-  `tools/capture/probes/melee_ordinary_target/swings.log` (summary in `summary.txt`,
-  e.g. `MELEE swing 3075` → `MELEE HIT 00096BCE frame 3093`, `MELEE swing 3453` →
-  `MELEE HIT 00104C7D frame 3471`)] 18 standing ordinary lead-pipe swings (12 centered
+  `tools/capture/probes/melee_ordinary_target/summary.txt`] 18 standing ordinary lead-pipe swings (12 centered
   across `±25`/`±32`/`±48` and reversed `±32`, plus 6 aimed `±18°` directly at either
-  actor) each produced one player `OnHit` event and damaged one actor. [hypothesis:
-  other ordinary melee weapons, including two-handed melee weapons, also hit one target
-  per ordinary swing; not yet probed in the original game] [design, #10187:
+  actor) each produced one player `OnHit` event and damaged one actor. [observed: p126a_ordinary_swing_two_targets_10187,
+  original base game, maintainer's measurements in #10190] Ordinary super sledge
+  and machete swings also hit one of the two living actors per swing.
+  [design, #10187:
   `projectile::primary_swing_target`, `nvf_play::combat::is_ordinary_melee_weapon_swing`]
   Ordinary (non-power, non-automatic, non-VATS, non-unarmed-special) player melee weapon
   swings narrow `swing_reaching`'s eligible hits to one primary target — living actors
