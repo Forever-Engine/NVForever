@@ -920,7 +920,7 @@ fn snapshots_round_trip() {
     g.provocations.forgiven.insert(FormId(ACT_REF), 7.5);
     // A gate a script opened (PlayGroup Forward) shows and collides open after a load
     // (issue #1396).
-    g.ask_anim(fnv_game::anims::AnimRequest { on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
+    g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
     let s = g.snapshot();
     let text = serde_json::to_string(&s).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&text).unwrap();
@@ -1872,6 +1872,13 @@ fn an_ai_that_runs_packages_runs_their_begin_end_and_change_scripts() {
     assert_eq!(g.evaluate_package(npc), Some(FormId(PACK_IDLE)));
     assert_eq!(global(&g), 23.0);
     assert_eq!(g.current_package(npc), Some(FormId(PACK_IDLE)));
+    // On the furniture a Use Item At names: under way, so no end script (#9793), and what a
+    // met goal lets go it lets go.
+    add(&mut g);
+    g.evaluate_package(npc);
+    g.package_in_use(npc);
+    assert_eq!(global(&g), 21.0);
+    assert!(g.extra[&npc].package_goal_met);
     // Without the interval a choice runs no package script (Layer 5 behaviour).
     let mut quiet = game(&f);
     quiet.extra.entry(npc).or_default().script_package = Some(FormId(PACK_EVENTS));
@@ -2459,6 +2466,62 @@ fn an_actor_whose_traits_come_from_a_leveled_list_speaks_with_the_picked_entrys_
     f.data.actors.get_mut(&FormId(NPC)).unwrap().template = Some(FormId(LIST));
     let g = game(&f);
     assert_eq!(g.voice_base(FormId(NPC), speaker), FormId(NPC));
+}
+
+#[test]
+fn the_records_own_voice_says_a_line_bound_to_it_that_the_picked_voice_lacks() {
+    // Issue #10439: a Freeside gambler's greeting is recorded in his record's own voice
+    // only, while his Traits come from a list. #1051 stays: the picked voice first, no
+    // stand-in for a bark, nor for an actor showing the other sex.
+    const LIST: u32 = 0x9F0;
+    const OWN: FormId = FormId(0x9F1);
+    const PICKED: FormId = FormId(0x9F2);
+    struct Sounds {
+        picked_too: bool,
+    }
+    impl fnv_game::voice::VoiceLengths for Sounds {
+        fn response_seconds(&self, info: FormId, _response: usize, speaker_base: Option<FormId>) -> Option<f64> {
+            (self.picked_too && info == FormId(INFO_A) && speaker_base == Some(FormId(NPC_AUTO))).then_some(0.75)
+        }
+        fn response_seconds_in_voice(&self, info: FormId, _response: usize, voice_type: FormId) -> Option<f64> {
+            (info == FormId(INFO_A) && voice_type == OWN).then_some(0.5)
+        }
+    }
+    let run = |bound: bool, by_id: bool, other_sex: bool, picked_too: bool| {
+        let mut f = fixture();
+        f.data.leveled_actors.insert(FormId(LIST), fnv_game::data::LeveledActorDef { entries: vec![(1, FormId(NPC_AUTO))], counts: vec![1], ..Default::default() });
+        let npc = f.data.actors.get_mut(&FormId(NPC)).unwrap();
+        npc.template = Some(FormId(LIST));
+        npc.template_traits = true;
+        npc.voice = Some(OWN);
+        let female = npc.female;
+        let entry = f.data.actors.get_mut(&FormId(NPC_AUTO)).unwrap();
+        entry.voice = Some(PICKED);
+        entry.female = female != other_sex;
+        let line = f.data.infos.get_mut(&FormId(INFO_A)).unwrap();
+        line.conditions.clear();
+        line.speaker = (bound && !by_id).then_some(FormId(NPC));
+        if bound && by_id {
+            line.conditions.push(fnv_game::cond::Condition {
+                cmp: fnv_game::cond::Cmp::Eq,
+                or: false,
+                run_on: fnv_game::cond::RunOn::Subject,
+                function: 0x48,
+                params: vec![fnv_script::vm::ArgValue::Value(fnv_script::vm::Value::Ref(NPC))],
+                rhs: fnv_game::cond::Operand::Value(1.0),
+            });
+        }
+        let mut g = game(&f);
+        g.new_game();
+        g.voice = Some(std::sync::Arc::new(Sounds { picked_too }));
+        g.response_seconds(FormId(NPC_REF), FormId(INFO_A), 0)
+    };
+    let silent = 1.7875;
+    assert_eq!(run(true, false, false, false), 0.5, "bound by ANAM");
+    assert_eq!(run(true, true, false, false), 0.5, "bound by GetIsID");
+    assert_eq!(run(true, false, false, true), 0.75, "the picked voice has a file: it wins");
+    assert_eq!(run(false, false, false, false), silent, "a line anyone can say");
+    assert_eq!(run(true, false, true, false), silent, "the actor shows the other sex");
 }
 
 #[test]
@@ -7066,7 +7129,7 @@ fn built_in_plugins_report_installed() {
     let f = udf_fixture();
     let mut g = game(&f);
     let q = |g: &mut fnv_game::Game, body: &str| g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({body})\nEnd\n"), Default::default());
-    for name in ["JIP NVSE Plugin", "JohnnyGuitarNVSE", "ShowOffNVSE Plugin", "SUP NVSE Plugin", "JIP PP LN", "CUI", "AnhNVSE", "Extensions for NVSE", "UI Organizer Plugin", "hNVSE", "Improved Console", "sup nvse plugin"] {
+    for name in ["JIP NVSE Plugin", "JohnnyGuitarNVSE", "ShowOffNVSE Plugin", "SUP NVSE Plugin", "JIP PP LN", "CUI", "AnhNVSE", "Extensions for NVSE", "UI Organizer Plugin", "hNVSE", "Improved Console", "MLF", "sup nvse plugin"] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(1.0)), "{name}");
         let Ok(XVal::Num(v)) = q(&mut g, &format!("GetPluginVersion \"{name}\"")) else { panic!("{name}") };
         assert!(v > 0.0, "{name}: {v}");
@@ -7075,9 +7138,12 @@ fn built_in_plugins_report_installed() {
     assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\" >= 250"), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"CUI\""), Ok(XVal::Num(120.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"Improved Console\""), Ok(XVal::Num(3.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"UI Organizer Plugin\""), Ok(XVal::Num(230.0)));
     // No script functions; the engine does their work itself (#4491).
     assert_eq!(q(&mut g, "GetPluginVersion \"Engine Optimizations\""), Ok(XVal::Num(100.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"HighResLocalMaps\""), Ok(XVal::Num(12.0)));
+    // FNV Mod Limit Fix: no open-file cap to lift here, so its checks pass.
+    assert_eq!(q(&mut g, "IsDLLLoaded \"mlf\""), Ok(XVal::Num(1.0)));
     for name in ["yUI", "NVTF", "No Such Plugin"] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(0.0)), "{name}");
         assert_eq!(q(&mut g, &format!("GetPluginVersion \"{name}\"")), Ok(XVal::Num(-1.0)), "{name}");

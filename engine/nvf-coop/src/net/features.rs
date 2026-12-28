@@ -12,6 +12,7 @@ pub(super) const GUEST_PLACE: u32 = 5942;
 pub(super) const RESTART: u32 = 5908;
 pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
+pub(super) const SCENE_CLONES: u32 = 9437;
 pub(super) const SNEAK: u32 = 8176;
 pub(super) const CHAT: u32 = 8124;
 /// A relayed Party-mode box carries its text's numbers (#8621): sent only to a guest that
@@ -39,6 +40,10 @@ pub(super) const OUT_COLD: u32 = 9276;
 /// of the reliable [`crate::repl::Blast`]. A peer without it gets the blast without them and
 /// draws it upright, as before.
 pub(super) const BLAST_TURN: u32 = 10059;
+/// A lock a guest opened with its key (#10433): [`super::Msg::KeyUnlock`], the reference and
+/// the key's FormID on the lane, guest to host only. A host without it is sent the plain
+/// [`super::Msg::Unlock`], as before, which it refuses for a lock only its key opens.
+pub(super) const KEY_UNLOCK: u32 = 10433;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -50,7 +55,9 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         JOIN_DIAG => Some("Join Diagnostics"),
         RESTART => Some("Host Restart Notice"),
         GUEST_PLACE => Some("Guest Placement"),
+        6000 => Some("Ash and Goo Piles"),
         5213 => Some("Casino Tables"),
+        5574 => Some("Destruction Stages"),
         6009 => Some("Shared Scene Skip"),
         STORY_WAIT => Some("Story Wait"),
         6382 => Some("Destroyed Doors"),
@@ -74,6 +81,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         8119 => Some("Friendly Fire Effects"),
         8120 => Some("Quest Log Sync"),
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
+        SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
         8167 => Some("Party Host Busy"),
         RADIO_SYNC => Some("Radio Sync"),
@@ -86,6 +94,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         LOCKOUT => Some("Terminal Lockout"),
         OUT_COLD => Some("Out-Cold Actors"),
         BLAST_TURN => Some("Placed Explosion Turn"),
+        KEY_UNLOCK => Some("Key Unlocks"),
         _ => None,
     }
 }
@@ -233,6 +242,19 @@ impl Offer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_clones_require_matching_optional_offers() {
+        let current = Offer::default();
+        let mut older = current.clone();
+        older.features.iter_mut().find(|f| f.id == SCENE_CLONES).unwrap().revision = 1;
+        assert!(!older.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!current.select(&older).unwrap().has(SCENE_CLONES));
+        older.without(SCENE_CLONES);
+        assert!(current.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!older.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!current.select(&older).unwrap().has(SCENE_CLONES));
+    }
 
     #[test]
     fn every_local_feature_has_a_name() {

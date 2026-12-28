@@ -233,6 +233,23 @@ fn an_open_gate_clear_of_the_way_is_walked_straight_through() {
     assert!(y.rounds.walks.is_empty());
 }
 
+/// #10153: one that opens no doors (`Walker::only_open`) is held at the shut gate on its way,
+/// which stays shut, however its way was planned; one standing open it goes through.
+#[test]
+fn one_that_opens_no_doors_is_held_at_a_shut_gate() {
+    let way = [[-100.0, 400.0, 0.0], [-100.0, 200.0, 0.0], [-100.0, -60.0, 0.0], [-100.0, -400.0, 0.0]];
+    for (only_open, opens) in [(None, true), (Some(Vec::new()), false), (Some(vec![GATE]), true)] {
+        let mut y = yard(&FENCE, Some(OPEN_NORTH), &way, Some(1));
+        y.doors = Doors::default();
+        y.doors.register(GATE, false, DoorTiming::new((0.0, 1.0, &[]), (0.0, 1.0, &[])));
+        y.walker.only_open = only_open.clone();
+        let last = (0..600).fold(None, |_, _| y.frame());
+        let started = y.doors.get(GATE).unwrap().motion.pose().0;
+        assert_eq!((started, last), (opens, Some(WalkEvent::WaitingForDoor(GATE))), "{only_open:?}");
+        assert!(y.walker.feet[1] > 150.0, "{only_open:?} at {:?}", y.walker.feet);
+    }
+}
+
 /// An actor truly stuck is still moved on past what blocks it: at a fence with no gate, and
 /// beside an open leaf whose opening is blocked.
 #[test]
@@ -303,6 +320,108 @@ fn a_creature_held_up_as_it_wanders_ends_its_walk_there() {
             assert!(again.jump > 30.0 && y.walker.feet[1] < -20.0, "boxed in, it is moved on: {again:?}");
         }
     }
+}
+
+/// #10285: an actor wedged in a nook its navmesh knows nothing of, with a way out only behind
+/// it on its right. Its first three detours do not free it and the fourth does, after more
+/// than 5 s and before the stuck rule moves it on: of all that only `walk_stall` tells.
+#[test]
+fn a_stand_only_the_last_detour_ends_is_told_with_what_blocks_it() {
+    use super::super::walk_stall::{ahead, Doing, Stalls, Tell};
+    let way = [[0.0, 40.0, 0.0], [0.0, -400.0, 0.0]];
+    // It walks south: a wall ahead, a long one on its left (east), a stub on its right.
+    let nook: [Box3; 3] = [([27.5, 0.0, 60.0], [72.5, 10.0, 60.0]), ([40.0, 70.0, 60.0], [10.0, 60.0, 60.0]), ([-37.5, 17.5, 60.0], [7.5, 8.5, 60.0])];
+    let mut y = yard(&nook, None, &way, None);
+    y.walker.speed = 350.0;
+    // The stuck rule alone: no walk round is looked for.
+    y.rounds.wait.insert(NPC.0, f32::INFINITY);
+    let (mut stalls, mut told, mut jump) = (Stalls::default(), Vec::new(), 0.0f32);
+    for _ in 0..480 {
+        let was = y.walker.feet;
+        y.frame();
+        jump = jump.max((y.walker.feet[0] - was[0]).hypot(y.walker.feet[1] - was[1]));
+        let detours = y.unstuck.get(&NPC.0).map_or(0, |u| u.detours);
+        let doing = Doing::of(NPC.0, &y.walker, None, false, Some(&y.phys));
+        if let Some(t) = stalls.step(NPC.0, y.walker.feet, doing, detours, DT) {
+            let why = y.walker.follower.as_ref().and_then(|f| ahead(&mut y.phys, NPC.0, f, |id| format!("name of {id}")));
+            told.push((t, why));
+        }
+    }
+    let [(Tell::Stands(stood), Some(why)), (Tell::GoesOn(_, on), _)] = &told[..] else { panic!("{told:?}") };
+    assert!(stood.detours == 3 && stood.cause(Some(why)).contains("asked to walk at 350 units/s"), "{stood:?}");
+    assert!(why.starts_with("blocked by 00000901 (name of "), "{why}");
+    assert!(on.detours == 4 && on.seconds < 7.0, "{on:?}");
+    assert!(jump < 30.0 && y.walker.feet[1] < -50.0, "walked out, not moved: {jump}, {:?}", y.walker.feet);
+}
+
+/// #10285: the arm of a street light too low for the body, over level ground and over a
+/// slope, and a pole alone, straight in a runner's way: it is past them in well under a
+/// second more than its way takes, by a walk and not by the stuck rule. Under an arm with
+/// room it runs on straight.
+#[test]
+fn a_runner_goes_round_a_low_arm_or_a_pole_at_once() {
+    let way = [[0.0, 260.0, 0.0], [0.0, -500.0, 0.0]];
+    let pole: Box3 = ([0.0, 0.0, 100.0], [6.0, 6.0, 100.0]);
+    // The post stands 60 to the side; the arm reaches from it over the way.
+    let light = |under: f32, deep: f32| -> [Box3; 2] { [([60.0, 0.0, 100.0], [6.0, 6.0, 100.0]), ([15.0, 0.0, under + 5.0], [45.0, deep, 5.0])] };
+    // A mound across the way, 30 high at its crest, there: under the arm, or before it so that
+    // the actor comes down its side and jams its head, with no room to either side of it.
+    let cases = [
+        ("pole", vec![pole], None, true),
+        ("arm", light(118.0, 5.0).to_vec(), None, true),
+        ("arm over a crest", light(118.0, 5.0).to_vec(), Some(0.0), true),
+        ("arm down a slope", light(137.0, 5.0).to_vec(), Some(50.0), true),
+        ("wide arm down a slope", light(137.0, 12.0).to_vec(), Some(50.0), true),
+        ("wide arm up a slope", light(141.0, 12.0).to_vec(), Some(-50.0), true),
+        ("high arm", light(150.0, 5.0).to_vec(), None, false),
+    ];
+    let mut wrong = Vec::new();
+    for (what, solid, crest, round) in cases {
+        for speed in [100.0, 350.0] {
+            let mut y = yard(&solid, None, &way, None);
+            if let Some(y0) = crest {
+                let v = [[-300.0, y0, 30.0], [300.0, y0, 30.0], [300.0, y0 + 100.0, 0.0], [-300.0, y0 + 100.0, 0.0], [-300.0, y0 - 100.0, 0.0], [300.0, y0 - 100.0, 0.0]];
+                assert!(y.phys.world.add_static_trimesh(0x980, &v, &[[0, 1, 2], [0, 2, 3], [4, 5, 1], [4, 1, 0]]));
+            }
+            y.walker.speed = speed;
+            let (mut went, mut most) = (false, 0);
+            let (mut at, mut jump, mut t) = (y.walker.feet, 0.0f32, 0.0);
+            while y.walker.feet[1] > -150.0 && t < 20.0 {
+                y.frame();
+                t += DT;
+                went |= y.rounds.walks.values().any(|r| r.door.is_none());
+                most = most.max(y.unstuck.get(&NPC.0).map_or(0, |u| u.detours));
+                jump = jump.max(flat(at, y.walker.feet));
+                at = y.walker.feet;
+            }
+            let more = t - 410.0 / speed;
+            println!("{what} at {speed}: {more:.2} s more, went round {went}, {most} detours, jump {jump:.1}, at {at:?}");
+            // Under an arm it has to step back first.
+            let limit = if what == "pole" { 0.8 } else { 1.0 } * if speed > 200.0 { 1.0 } else { 2.0 };
+            if (went, most) != (round, 0) || jump >= 12.0 || more >= limit {
+                wrong.push(format!("{what} at {speed}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The same for another actor in its way, a shut door and a free way.
+#[test]
+fn what_is_ahead_is_told_apart() {
+    use super::super::walk_stall::{ahead, Doing};
+    let way = [[-100.0, 90.0, 0.0], [-100.0, -400.0, 0.0]];
+    let said = |y: &mut Yard| ahead(&mut y.phys, NPC.0, y.walker.follower.as_ref().unwrap(), |id| format!("name of {id}")).unwrap();
+    let mut y = yard(&FENCE, None, &way, None);
+    y.frame();
+    assert_eq!(said(&mut y), "nothing solid ahead of it");
+    assert!(y.phys.add_npc(0x999, [-100.0, 10.0, 0.0]));
+    for _ in 0..50 {
+        y.frame();
+    }
+    assert!(said(&mut y).starts_with("blocked by actor 00000999 ("), "{}", said(&mut y));
+    assert!(matches!(Doing::of(NPC.0, &y.walker, None, false, Some(&y.phys)), Doing::Walks(v) if (v - 100.0).abs() < 1.0));
+    assert_eq!(Doing::of(NPC.0, &y.walker, Some(GATE), false, Some(&y.phys)), Doing::Door(GATE));
 }
 
 /// #9899: an item on a rock out of reach from the ground, the path's end under it. The
