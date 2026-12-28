@@ -492,13 +492,26 @@ pub fn mod_scale(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     none()
 }
 
-/// Catalogue-unnumbered vanilla object functions handled as named source calls
-/// (`docs/spec-notes/misc-stats.md` §5).
-pub(crate) fn handles_source(name: &str) -> bool {
-    name.eq_ignore_ascii_case("ModScale")
+/// One transient request for the reference, never its base or a future spawn.
+/// [design: docs/spec-notes/physics.md, Scripted reference mass]
+pub(super) fn set_rigid_body_mass(g: &mut Game, r: FormId, mass: f32) {
+    if !mass.is_finite() || mass <= 0.0 || r == FormId::PLAYER_REF || !g.world.present(r) {
+        return;
+    }
+    if base_of(g, r).is_some_and(|base| crate::ai::is_actor_base(g.world.forms, base)) {
+        return;
+    }
+    let mass = mass.min(100.0);
+    g.other.jip13.requests.push(crate::ext_state::nvse_jip13::PhysRequest::RigidBodyMass { r, mass });
 }
 
-/// Execute a catalogue-unnumbered vanilla object source call (`ModScale`).
+/// Catalogue-unnumbered vanilla object functions handled as named source calls
+/// (`docs/spec-notes/misc-stats.md` §5 and `docs/spec-notes/physics.md`).
+pub(crate) fn handles_source(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ModScale") || name.eq_ignore_ascii_case("SetRigidBodyMass")
+}
+
+/// Execute a catalogue-unnumbered vanilla object source call.
 /// An explicit empty or unknown receiver fails rather than falling back to `ctx.self_ref`.
 pub(crate) fn call_source(
     g: &mut Game,
@@ -507,23 +520,29 @@ pub(crate) fn call_source(
     name: &str,
     values: &[XVal],
 ) -> Option<Result<XVal, String>> {
-    if !name.eq_ignore_ascii_case("modscale") {
+    if !handles_source(name) {
         return None;
     }
     Some((|| {
+        let rigid_mass = name.eq_ignore_ascii_case("SetRigidBodyMass");
+        let command = if rigid_mass { "SetRigidBodyMass" } else { "ModScale" };
         let r = match receiver {
             Some(value) => value.as_form().map(FormId).ok_or("invalid calling reference")?,
-            None => ctx.self_ref.ok_or("ModScale requires a calling reference")?,
+            None => ctx.self_ref.ok_or_else(|| format!("{command} requires a calling reference"))?,
         };
         if values.len() != 1 {
-            return Err("ModScale expects 1 argument".into());
+            return Err(format!("{command} expects 1 argument"));
         }
-        let delta = match &values[0] {
+        let number = match &values[0] {
             XVal::Num(n) => *n,
-            _ => return Err("ModScale expects a numeric delta argument".into()),
+            _ => return Err(format!("{command} expects a numeric argument")),
         };
+        if rigid_mass {
+            set_rigid_body_mass(g, r, number as f32);
+            return Ok(XVal::Num(0.0));
+        }
         let call_ctx = Ctx { on: Some(r), ..ctx.clone() };
-        let arg = [ArgValue::Value(Value::Num(delta))];
+        let arg = [ArgValue::Value(Value::Num(number))];
         mod_scale(g, &call_ctx, &Args(&arg))?;
         Ok(XVal::Num(0.0))
     })())
