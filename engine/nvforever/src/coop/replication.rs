@@ -1452,8 +1452,14 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             }
             *r.changes_sent.entry(id).or_default() += changes.len() as u64;
             for item in repl::pack_changes(&changes, ITEM) {
-                // A full stream refuses it; the stream starts again and resends the whole state.
-                let _ = link.send_reliable(Some(id), item);
+                if !link.send_reliable(Some(id), item.clone()) {
+                    // A later area sweep may no longer include a distant parent.
+                    if let Some(batch) = repl::unpack_changes(&item) {
+                        r.forced.entry(id).or_default().extend(batch.into_iter().filter_map(|c| {
+                            matches!(c.value, Value::Enabled { .. }).then_some(c.reference)
+                        }));
+                    }
+                }
             }
         }
         // The syncing screen's answer, after the sweep's changes on the same stream.
