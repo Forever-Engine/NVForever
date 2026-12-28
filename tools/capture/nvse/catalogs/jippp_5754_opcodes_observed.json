@@ -408,9 +408,10 @@
             "UpdatePlayerScopeModel",
             "GetCalculatedWeaponDegradationCOND"
           ],
-          "claim": "Verify xNVSE CompileScript arity and return-type acceptance for undocumented JIP PP LN 57.54 commands via isolated .gek fixtures: GetSynchronizedChildren accepts 0-arg numeric assignment only (rejecting 1 arg and array_var/string_var assignment), UpdateNifBlock accepts 1..3 args, UpdatePlayerScopeModel and GetCalculatedWeaponDegradationCOND accept 0 args only, ModSynchronizedPosition accepts 3..4 args, and SynchronizePositionAlt accepts 0..4 args.",
-          "expected": "GetSynchronizedChildren compiles as 0-arg int only (g0i!=0, g0a=0, g1i=0, gra=0, grs=0); UpdateNifBlock compiles for 1..3 args only (unb0=0, unb1..3!=0, unb4=0); UpdatePlayerScopeModel compiles for 0 args only (ups0!=0, ups1=0); ModSynchronizedPosition compiles for 3..4 args only (msp2=0, msp3..4!=0, msp5=0); SynchronizePositionAlt compiles for 0..4 args only (spa0..4!=0, spa5=0); GetCalculatedWeaponDegradationCOND compiles for 0 args only (degc0!=0, degc1=0).",
+          "claim": "Verify xNVSE CompileScript arity and return-type acceptance for undocumented JIP PP LN 57.54 commands via self-contained helper_scripts (with a positive baseline control proving helper staging works): GetSynchronizedChildren accepts 0-arg numeric assignment only (rejecting 1 arg and array_var/string_var assignment), UpdateNifBlock accepts 1..3 args (rejecting 0 and 4), UpdatePlayerScopeModel and GetCalculatedWeaponDegradationCOND accept 0 args only (rejecting 1), ModSynchronizedPosition accepts 3..4 args (rejecting 2 and 5), and SynchronizePositionAlt accepts 0..4 args (rejecting 5).",
+          "expected": "ctrl!=0; GetSynchronizedChildren compiles as 0-arg int only (g0i!=0, g0a=0, g1i=0, gra=0, grs=0); UpdateNifBlock compiles for 1, 2, 3 args only (unb0=0, unb1..3!=0, unb4=0); UpdatePlayerScopeModel compiles for 0 args only (ups0!=0, ups1=0); ModSynchronizedPosition compiles for 3, 4 args only (msp2=0, msp3..4!=0, msp5=0); SynchronizePositionAlt compiles for 0, 1, 2, 3, 4 args only (spa0..4!=0, spa5=0); GetCalculatedWeaponDegradationCOND compiles for 0 args only (degc0!=0, degc1=0).",
           "script_lines": [
+            "ref ctrl = CompileScript \"nvseprobe_r13_ctrl.gek\"",
             "ref g0i = CompileScript \"nvseprobe_r13_g0i.gek\"",
             "ref g0a = CompileScript \"nvseprobe_r13_g0a.gek\"",
             "ref g1i = CompileScript \"nvseprobe_r13_g1i.gek\"",
@@ -418,6 +419,7 @@
             "ref grs = CompileScript \"nvseprobe_r13_grs.gek\"",
             "ref unb0 = CompileScript \"nvseprobe_r13_unb0.gek\"",
             "ref unb1 = CompileScript \"nvseprobe_r13_unb1.gek\"",
+            "ref unb2 = CompileScript \"nvseprobe_r13_unb2.gek\"",
             "ref unb3 = CompileScript \"nvseprobe_r13_unb3.gek\"",
             "ref unb4 = CompileScript \"nvseprobe_r13_unb4.gek\"",
             "ref ups0 = CompileScript \"nvseprobe_r13_ups0.gek\"",
@@ -427,15 +429,121 @@
             "ref msp4 = CompileScript \"nvseprobe_r13_msp4.gek\"",
             "ref msp5 = CompileScript \"nvseprobe_r13_msp5.gek\"",
             "ref spa0 = CompileScript \"nvseprobe_r13_spa0.gek\"",
+            "ref spa1 = CompileScript \"nvseprobe_r13_spa1.gek\"",
+            "ref spa2 = CompileScript \"nvseprobe_r13_spa2.gek\"",
+            "ref spa3 = CompileScript \"nvseprobe_r13_spa3.gek\"",
             "ref spa4 = CompileScript \"nvseprobe_r13_spa4.gek\"",
             "ref spa5 = CompileScript \"nvseprobe_r13_spa5.gek\"",
             "ref degc0 = CompileScript \"nvseprobe_r13_degc0.gek\"",
             "ref degc1 = CompileScript \"nvseprobe_r13_degc1.gek\"",
-            "PrintToConsole \"PROBE|jippp_06_compile_arity_matrix|gsc=%i/%i/%i/%i/%i|unb=%i/%i/%i/%i|ups=%i/%i\" g0i g0a g1i gra grs unb0 unb1 unb3 unb4 ups0 ups1",
-            "PrintToConsole \"PROBE|jippp_06_compile_arity_matrix|msp=%i/%i/%i/%i|spa=%i/%i/%i|degc=%i/%i\" msp2 msp3 msp4 msp5 spa0 spa4 spa5 degc0 degc1"
+            "PrintToConsole \"PROBE|jippp_06_compile_arity_matrix|ctrl=%i|gsc=%i/%i/%i/%i/%i|unb=%i/%i/%i/%i/%i\" ctrl g0i g0a g1i gra grs unb0 unb1 unb2 unb3 unb4",
+            "PrintToConsole \"PROBE|jippp_06_compile_arity_matrix|ups=%i/%i|msp=%i/%i/%i/%i|degc=%i/%i\" ups0 ups1 msp2 msp3 msp4 msp5 degc0 degc1",
+            "PrintToConsole \"PROBE|jippp_06_compile_arity_matrix|spa=%i/%i/%i/%i/%i/%i\" spa0 spa1 spa2 spa3 spa4 spa5"
           ],
           "wait_ticks_after": 1,
-          "extra_steps": []
+          "extra_steps": [],
+          "helper_scripts": {
+            "nvseprobe_r13_ctrl.gek": [
+              "begin Function {}",
+              "int x = 1"
+            ],
+            "nvseprobe_r13_g0i.gek": [
+              "begin Function {}",
+              "int v = Player.GetSynchronizedChildren"
+            ],
+            "nvseprobe_r13_g0a.gek": [
+              "begin Function {}",
+              "array_var a = Player.GetSynchronizedChildren"
+            ],
+            "nvseprobe_r13_g1i.gek": [
+              "begin Function {}",
+              "int v = Player.GetSynchronizedChildren 1"
+            ],
+            "nvseprobe_r13_gra.gek": [
+              "begin Function {}",
+              "array_var a = GetSynchronizedChildren"
+            ],
+            "nvseprobe_r13_grs.gek": [
+              "begin Function {}",
+              "string_var s = GetSynchronizedChildren"
+            ],
+            "nvseprobe_r13_unb0.gek": [
+              "begin Function {}",
+              "Player.UpdateNifBlock"
+            ],
+            "nvseprobe_r13_unb1.gek": [
+              "begin Function {}",
+              "Player.UpdateNifBlock \"Bip01 Head\""
+            ],
+            "nvseprobe_r13_unb2.gek": [
+              "begin Function {}",
+              "Player.UpdateNifBlock \"Bip01 Head\" 0"
+            ],
+            "nvseprobe_r13_unb3.gek": [
+              "begin Function {}",
+              "Player.UpdateNifBlock \"Bip01 Head\" 0 0"
+            ],
+            "nvseprobe_r13_unb4.gek": [
+              "begin Function {}",
+              "Player.UpdateNifBlock \"Bip01 Head\" 0 0 0"
+            ],
+            "nvseprobe_r13_ups0.gek": [
+              "begin Function {}",
+              "UpdatePlayerScopeModel"
+            ],
+            "nvseprobe_r13_ups1.gek": [
+              "begin Function {}",
+              "UpdatePlayerScopeModel 1"
+            ],
+            "nvseprobe_r13_msp2.gek": [
+              "begin Function {}",
+              "Player.ModSynchronizedPosition 1 2"
+            ],
+            "nvseprobe_r13_msp3.gek": [
+              "begin Function {}",
+              "Player.ModSynchronizedPosition 1 2 3"
+            ],
+            "nvseprobe_r13_msp4.gek": [
+              "begin Function {}",
+              "Player.ModSynchronizedPosition 1 2 3 0"
+            ],
+            "nvseprobe_r13_msp5.gek": [
+              "begin Function {}",
+              "Player.ModSynchronizedPosition 1 2 3 0 0"
+            ],
+            "nvseprobe_r13_spa0.gek": [
+              "begin Function {}",
+              "Player.SynchronizePositionAlt"
+            ],
+            "nvseprobe_r13_spa1.gek": [
+              "begin Function {}",
+              "Player.SynchronizePositionAlt 4"
+            ],
+            "nvseprobe_r13_spa2.gek": [
+              "begin Function {}",
+              "Player.SynchronizePositionAlt 4 Player"
+            ],
+            "nvseprobe_r13_spa3.gek": [
+              "begin Function {}",
+              "Player.SynchronizePositionAlt 4 Player \"Bip01 Head\""
+            ],
+            "nvseprobe_r13_spa4.gek": [
+              "begin Function {}",
+              "Player.SynchronizePositionAlt 4 Player \"Bip01 Head\" 0"
+            ],
+            "nvseprobe_r13_spa5.gek": [
+              "begin Function {}",
+              "Player.SynchronizePositionAlt 4 Player \"Bip01 Head\" 0 0"
+            ],
+            "nvseprobe_r13_degc0.gek": [
+              "begin Function {}",
+              "float d = Player.GetCalculatedWeaponDegradationCOND"
+            ],
+            "nvseprobe_r13_degc1.gek": [
+              "begin Function {}",
+              "float d = Player.GetCalculatedWeaponDegradationCOND Player"
+            ]
+          }
         }
       ]
     }

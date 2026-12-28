@@ -440,10 +440,13 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(130.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)"), n(25.0));
     // ModSyncedPos with mode == 1 clears IsSynchronized without changing position.
+    // SyncPosAlt immediately moves TestBoxRef back to Bip01 Head (X=30), and mode == 1
+    // detaches without applying the +50 X offset.
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"Bip01 Head\" 0)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(30.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.ModSyncedPos 50 0 0 1)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(130.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(30.0));
     // 3. UpdateNifBlock / ReloadNifBlock and UpdatePlayerScopeModel / UpdatePCScope.
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.UpdateNifBlock \"Bip01 Head\" 1 0)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.ReloadNifBlock \"Bip01 Head\")"), n(0.0));
