@@ -912,7 +912,12 @@ impl Game<'_> {
             })
         };
         if crate::functions::base_of(self, r).is_some() && !still_owned(self, r) {
-            self.scene.remove_inserted_node(r, ModelView::Reference, nm, as_parent);
+            if r == FormId::PLAYER_REF && self.scene.uses_separate_player_models() {
+                self.scene.remove_inserted_node(r, ModelView::ThirdPerson, nm, as_parent);
+                self.scene.remove_inserted_node(r, ModelView::FirstPerson, nm, as_parent);
+            } else {
+                self.scene.remove_inserted_node(r, ModelView::Reference, nm, as_parent);
+            }
         }
         if r != FormId::PLAYER_REF
             && crate::functions::items::equipped_weapon(self, FormId::PLAYER_REF) == Some(r)
@@ -1164,7 +1169,9 @@ pub fn attach_model_literals(table: &fnv_script::FunctionTable, p: &fnv_script::
 
 /// Match a JIP PP LN sparse node path (`"Ancestor\\...\\Leaf"`): the leaf matches the
 /// candidate node and each preceding segment appears in order along its parent chain
-/// [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, `SPARSE|mhb_p=1|mhb_s=1|mhb_bad=0`].
+/// [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+/// `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+/// (`jippp_03_sparse_nif_paths_and_translation_modes`)].
 fn find_sparse(t: &[SceneNode], path: &str, exact: bool) -> Option<usize> {
     let segs: Vec<&str> = path.split('\\').filter(|s| !s.is_empty()).collect();
     let (&leaf, ancestors) = segs.split_last()?;
@@ -1193,14 +1200,18 @@ fn find_sparse(t: &[SceneNode], path: &str, exact: bool) -> Option<usize> {
     None
 }
 
-/// The node of that name (or JIP PP LN sparse `"Ancestor\\...\\Leaf"` path): exact case
-/// first, else without regard to case [observed: "bip01 head|…" still inserted;
-/// ModelHasBlock is exact; 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54 sparse paths].
+/// The node of that name (literal name first, exact case then case-insensitive; falling
+/// back to JIP PP LN sparse `"Ancestor\\...\\Leaf"` path only when no literal node holds
+/// that name) [observed: "bip01 head|…" still inserted; ModelHasBlock is exact;
+/// 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, `jippp_03_sparse_nif_paths_and_translation_modes`].
 fn find(t: &[SceneNode], name: &str) -> Option<usize> {
+    if let Some(i) = t.iter().position(|n| n.name == name).or_else(|| t.iter().position(|n| n.name.eq_ignore_ascii_case(name))) {
+        return Some(i);
+    }
     if name.contains('\\') {
         return find_sparse(t, name, true).or_else(|| find_sparse(t, name, false));
     }
-    t.iter().position(|n| n.name == name).or_else(|| t.iter().position(|n| n.name.eq_ignore_ascii_case(name)))
+    None
 }
 
 /// Every node under `i`, depth first in order.
@@ -1977,10 +1988,12 @@ pub fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) ->
                 g.scene.tree_for(f, block_view).map(|nodes| {
                     if want.is_empty() {
                         false
+                    } else if nodes.iter().any(|node| node.name == want) {
+                        true
                     } else if want.contains('\\') {
                         find_sparse(nodes, &want, true).is_some()
                     } else {
-                        nodes.iter().any(|node| node.name == want)
+                        false
                     }
                 })
             } else {

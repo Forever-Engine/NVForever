@@ -870,11 +870,6 @@ fn name_of_ref<'a>(e: Entity, nodes: &'a NodeQuery, rig: &RigNamesRef<'a>) -> &'
 }
 
 fn find_ref(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNamesRef<'_>) -> Option<Entity> {
-    if name.contains('\\') {
-        let all = walk_ref(root, nodes, rig);
-        let names: Vec<&str> = all.iter().map(|&(e, _)| name_of_ref(e, nodes, rig)).collect();
-        return find_sparse(&all, &names, name, true).or_else(|| find_sparse(&all, &names, name, false));
-    }
     let mut ci_match = None;
     if rig.root == Some(root) {
         let n = name_of_ref(root, nodes, rig);
@@ -901,7 +896,15 @@ fn find_ref(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNamesRef<'_>) 
             stack.extend(ch.iter().rev());
         }
     }
-    ci_match
+    if ci_match.is_some() {
+        return ci_match;
+    }
+    if name.contains('\\') {
+        let all = walk_ref(root, nodes, rig);
+        let names: Vec<&str> = all.iter().map(|&(e, _)| name_of_ref(e, nodes, rig)).collect();
+        return find_sparse(&all, &names, name, true).or_else(|| find_sparse(&all, &names, name, false));
+    }
+    None
 }
 
 /// The node entities under `root`, depth first, with their parent's index; an actor's
@@ -994,15 +997,22 @@ fn find_sparse<S: AsRef<str>>(all: &[(Entity, Option<usize>)], names: &[S], path
     None
 }
 
-/// The node of that name (or JIP PP LN sparse `"Ancestor\\...\\Leaf"` path) under `root`:
-/// exact case first, else without regard to case.
+/// The node of that name (literal name first, exact case then case-insensitive; falling
+/// back to JIP PP LN sparse `"Ancestor\\...\\Leaf"` path only when no literal node holds
+/// that name) under `root`.
 pub(crate) fn find(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNames) -> Option<Entity> {
     let all = walk(root, nodes, rig);
+    let names: Vec<String> = all.iter().map(|&(e, _)| name_of(e, nodes, rig)).collect();
+    if let Some((e, _)) = all.iter().zip(&names).find(|&(_, n)| n == name).map(|(p, _)| *p) {
+        return Some(e);
+    }
+    if let Some((e, _)) = all.iter().zip(&names).find(|&(_, n)| n.eq_ignore_ascii_case(name)).map(|(p, _)| *p) {
+        return Some(e);
+    }
     if name.contains('\\') {
-        let names: Vec<String> = all.iter().map(|&(e, _)| name_of(e, nodes, rig)).collect();
         return find_sparse(&all, &names, name, true).or_else(|| find_sparse(&all, &names, name, false));
     }
-    all.iter().map(|(e, _)| *e).find(|&e| name_of(e, nodes, rig) == name).or_else(|| all.iter().map(|(e, _)| *e).find(|&e| name_of(e, nodes, rig).eq_ignore_ascii_case(name)))
+    None
 }
 
 type HeldModels = HashMap<(u32, ModelView, String), Held>;

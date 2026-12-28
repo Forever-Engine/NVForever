@@ -339,11 +339,13 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Mine\" 0)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Second_Barrel\" 0)"), n(1.0));
     // Wear per shot: the record's override 0.5, times the ammunition's 3; explicit non-WEAP
-    // falls back to equipped weapon (0 when unequipped) and explicit invalid ammo returns 0
-    // [observed: 2026-12-28 JIP PP LN 57.54, `jippp_5754_opcodes_observed.json` (`jippp_04`)].
+    // falls back to equipped weapon (0 when unequipped), explicit null ammo (0) returns 0,
+    // and non-zero non-AMMO falls back to weapon wear [observed: 2026-12-28 JIP PP LN 57.54,
+    // `jippp_5754_opcodes_observed.json` (`jippp_04`)].
     assert_eq!(q(&mut g, "SetFunctionValue (GetCalculatedWeaponDegradation TestGun TestAmmo)"), n(1.5));
     assert_eq!(q(&mut g, "SetFunctionValue (GetCalculatedWeaponDegradation TestBox)"), n(0.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (GetCalculatedWeaponDegradation TestGun TestBox)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetCalculatedWeaponDegradation TestGun TestBox)"), n(0.5));
+    assert_eq!(q(&mut g, "ref rNull\nSetFunctionValue (GetCalculatedWeaponDegradation TestGun rNull)"), n(0.0));
     // Active effects as maps, filtered and written back.
     g.effects.push(ActiveEffect {
         id: 77,
@@ -516,6 +518,23 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert!(g.scene.node_for_model(FormId::PLAYER_REF, fnv_game::nif_blocks::ModelView::FirstPerson, "WeapParent").is_some());
     fnv_extender::nvse_jippp::call_as(&mut g, "wmod.esp", "ClearRuntimeNodes", gun, &[XVal::Ref(WEAPON)]).unwrap().unwrap();
     assert!(g.scene.node_for_model(FormId::PLAYER_REF, fnv_game::nif_blocks::ModelView::FirstPerson, "WeapParent").is_none());
+    // Direct InsertNode on PlayerREF with separate player models leaves BOTH 3rd-person
+    // and 1st-person views on ClearRuntimeNodes (not just 3rd-person Reference view).
+    fnv_extender::nvse_jippp::call_as(
+        &mut g,
+        "wmod.esp",
+        "InsertNode",
+        None,
+        &[XVal::Ref(FormId::PLAYER_REF.0), XVal::Num(1.0), XVal::Str("Bip01 Head|PlayerDirectNode".into())],
+    ).unwrap().unwrap();
+    g.insert_runtime_nodes();
+    for view in [fnv_game::nif_blocks::ModelView::ThirdPerson, fnv_game::nif_blocks::ModelView::FirstPerson] {
+        assert!(g.scene.node_for_model(FormId::PLAYER_REF, view, "PlayerDirectNode").is_some());
+    }
+    fnv_extender::nvse_jippp::call_as(&mut g, "wmod.esp", "ClearRuntimeNodes", None, &[XVal::Ref(FormId::PLAYER_REF.0)]).unwrap().unwrap();
+    for view in [fnv_game::nif_blocks::ModelView::ThirdPerson, fnv_game::nif_blocks::ModelView::FirstPerson] {
+        assert!(g.scene.node_for_model(FormId::PLAYER_REF, view, "PlayerDirectNode").is_none());
+    }
     // Model-replacement safety: inserting on identified model 100 then replacing with
     // identified model 200 that natively owns a same-name node must never delete model 200's node.
     g.scene.set_identified_model_for(FormId::PLAYER_REF, fnv_game::nif_blocks::ModelView::ThirdPerson, 100, vec![
@@ -583,9 +602,13 @@ fn jippp_runtime_nodes_effects_and_wear() {
             mk("SharedLeaf", Some(3), [2.0, 0.0, 0.0]),
             branch_zero,
             mk("SharedLeaf", Some(5), [3.0, 0.0, 0.0]),
+            mk("Foo\\Bar", Some(0), [4.0, 0.0, 0.0]),
         ],
     );
     let _ = g.scene.take_edits();
+    // Literal backslash node name is matched directly before sparse-path fallback.
+    assert_eq!(q(&mut g, "SetFunctionValue (ModelHasBlock PlayerREF \"Foo\\Bar\")"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"Foo\\Bar\" \"x\")"), n(4.0));
     q(&mut g, "PlayerREF.SetNifBlockTranslation \"BranchB\\SharedLeaf\" 7 0 0 0 0");
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchA\\SharedLeaf\" \"x\")"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchB\\SharedLeaf\" \"x\")"), n(7.0));
@@ -600,16 +623,18 @@ fn jippp_runtime_nodes_effects_and_wear() {
     let wx = match q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchA\\SharedLeaf\" \"x\" 1)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let wy = match q(&mut g, "SetFunctionValue (PlayerREF.GetNifBlockTranslation \"BranchA\\SharedLeaf\" \"y\" 1)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     assert!((wx - 0.0).abs() < 1e-3 && (wy - 20.0).abs() < 1e-3, "world=({wx}, {wy})");
-    // 8. Rotated target sync: arg4 is ignored (z == 0), SyncPosAlt syncs pos+rot to BranchA
-    //    (90 deg Z), ModSyncedPos displaces in world axes while preserving rotation and
-    //    clearing IsSynchronized, a second ModSyncedPos without reattach is a no-op, and
-    //    an array arg3 syncs root position without rotating.
-    q(&mut g, "TestBoxRef.SetAngle Z 0");
+    // 8. Rotated target sync: SyncPosAlt moves immediately on the same tick, ignores arg4
+    //    (z == 0), syncs pos+rot to BranchA (90 deg Z), falls back to target root+rot for an
+    //    unknown node name ("NoSuchNodeXYZ"), ModSyncedPos displaces in world axes while
+    //    preserving rotation and clearing IsSynchronized, and a second ModSyncedPos without
+    //    reattach is a no-op.
+    q(&mut g, "TestBoxRef.SetPos X 200\nTestBoxRef.SetAngle Z 0");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"BranchA\" 5)"), n(1.0));
-    g.jip13_tick();
+    // Immediate same-tick movement without calling jip13_tick().
+    let x0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let z0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let az0 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    assert!(z0.abs() < 1e-3, "arg4 ignored: z0={z0}");
+    assert!(x0.abs() < 1e-3 && z0.abs() < 1e-3, "immediate move & arg4 ignored: x0={x0} z0={z0}");
     assert!((az0 - 90.0).abs() < 1e-2 || (az0 - 270.0).abs() < 1e-2 || (az0 + 90.0).abs() < 1e-2, "rot synced to BranchA: az0={az0}");
     q(&mut g, "TestBoxRef.ModSyncedPos 10 0 0 0");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
@@ -623,13 +648,12 @@ fn jippp_runtime_nodes_effects_and_wear() {
     q(&mut g, "TestBoxRef.ModSyncedPos 20 0 0 0");
     let x2 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     assert!((x2 - 10.0).abs() < 1e-3, "second ModSyncedPos must be no-op: x2={x2}");
-    // Array arg3 syncs root position without overwriting rotation.
-    q(&mut g, "TestBoxRef.SetAngle Z 33");
-    assert_eq!(q(&mut g, "array_var aOff\nlet aOff := ar_List 10, 20, 30\nSetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF aOff)"), n(1.0));
-    g.jip13_tick();
-    let x_arr = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    let az_arr = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
-    assert!(x_arr.abs() < 1e-3 && (az_arr - 33.0).abs() < 1e-2, "array arg3 root pos only: x={x_arr} az={az_arr}");
+    // Unknown node name ("NoSuchNodeXYZ") falls back to target root pos & rot immediately.
+    q(&mut g, "PlayerREF.SetAngle Z 45\nTestBoxRef.SetPos X 50\nTestBoxRef.SetAngle Z 33");
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"NoSuchNodeXYZ\" 0)"), n(1.0));
+    let x_unk = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    let az_unk = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
+    assert!(x_unk.abs() < 1e-3 && ((az_unk - 45.0).abs() < 1e-2 || (az_unk - 315.0).abs() < 1e-2 || (az_unk + 45.0).abs() < 1e-2), "unknown node root fallback: x={x_unk} az={az_unk}");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(1.0));
     // A control's key and mouse button; a pad's is unbound.
     assert_eq!(q(&mut g, "SetFunctionValue (GetControlCodeByID 7 0)"), q(&mut g, "SetFunctionValue (GetControl 7 0)"));

@@ -121,15 +121,18 @@ pub fn angles_of(m: &Mat) -> [f32; 3] {
     drawn_angles(m).map(f32::to_radians)
 }
 
-/// Resolve a sync anchor's world position and rotation: empty `node` uses the target
-/// reference's root transform directly (`ref_pos_rot`), while a non-empty `node` resolves
-/// that block on the target's published scene tree (`node_place`).
+/// Resolve a sync anchor's world position and rotation: non-empty `node` tries
+/// `node_place` first, and empty or unresolved `node` falls back to the target
+/// reference's root transform (`ref_pos_rot`) [observed: 2026-12-28 FNV 1.4.0.525 +
+/// JIP PP LN 57.54, `jippp_5754_opcodes_observed.json` (`jippp_05`)].
 fn sync_place(g: &mut Game, target: FormId, node: &str) -> Option<([f32; 3], Mat)> {
-    if node.is_empty() {
-        let (rp, ra) = g.ref_pos_rot(target)?;
-        return Some((rp, drawn(ra)));
+    if !node.is_empty() {
+        if let Some(place) = node_place(g, target, node, true) {
+            return Some(place);
+        }
     }
-    node_place(g, target, node, true)
+    let (rp, ra) = g.ref_pos_rot(target)?;
+    Some((rp, drawn(ra)))
 }
 
 impl Game<'_> {

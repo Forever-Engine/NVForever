@@ -1426,21 +1426,32 @@ fn sparse_path_pending_and_held_transforms_resolve_via_find_ref_across_duplicate
         .world_mut()
         .spawn((Name::new("SharedLeaf"), Transform::from_xyz(2.0, 0.0, 0.0), GlobalTransform::IDENTITY, ChildOf(branch_b)))
         .id();
+    let literal_bs = app
+        .world_mut()
+        .spawn((Name::new("Foo\\Bar"), Transform::from_xyz(3.0, 0.0, 0.0), GlobalTransform::IDENTITY, ChildOf(root)))
+        .id();
 
     app.update();
     assert!(app.world().resource::<CacheTestMemory>().0.pending_held.is_empty());
     assert_eq!(app.world().get::<Transform>(leaf_a).unwrap().translation, Vec3::new(1.0, 0.0, 0.0));
     assert_eq!(app.world().get::<Transform>(leaf_b).unwrap().translation, Vec3::new(7.0, 8.0, 9.0));
 
-    // Frame 3: subsequent sparse-path edit on BranchA\SharedLeaf leaves BranchB\SharedLeaf intact.
+    // Frame 3: subsequent sparse-path edit on BranchA\SharedLeaf leaves BranchB\SharedLeaf intact,
+    // and a node literally named "Foo\Bar" is found by literal match before sparse fallback.
     app.world_mut().resource_mut::<CacheTestGame>().0.scene.push_edit(SceneEdit::Translation {
         r: FormId(R),
         node: "brancha\\sharedleaf".into(),
         v: [4.0, 5.0, 6.0],
     });
+    app.world_mut().resource_mut::<CacheTestGame>().0.scene.push_edit(SceneEdit::Translation {
+        r: FormId(R),
+        node: "Foo\\Bar".into(),
+        v: [11.0, 12.0, 13.0],
+    });
     app.update();
     assert_eq!(app.world().get::<Transform>(leaf_a).unwrap().translation, Vec3::new(4.0, 5.0, 6.0));
     assert_eq!(app.world().get::<Transform>(leaf_b).unwrap().translation, Vec3::new(7.0, 8.0, 9.0));
+    assert_eq!(app.world().get::<Transform>(literal_bs).unwrap().translation, Vec3::new(11.0, 12.0, 13.0));
 }
 
 #[test]

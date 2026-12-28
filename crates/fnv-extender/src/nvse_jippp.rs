@@ -178,7 +178,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                         if n.attached {
                             if let Some((t, w)) = split_runtime_spec(&n.spec, true) {
                                 // Compose inner + outer suffix cleanly so `attach_spec`
-                                // never sees nested `*Outer**Inner*path` prefixes.
+                                // never sees nested `*Outer**Inner*path` prefixes [design].
                                 let (inner, path) = match w.strip_prefix('*').and_then(|rest| rest.split_once('*')) {
                                     Some((i, p)) => (i, p),
                                     None => ("", w),
@@ -376,8 +376,9 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             zero
         }
         // `[weapon] [ammo]` on an actor: explicit WEAP (non-WEAP falls back to equipped
-        // weapon, else 0); explicit ammo (must be valid AMMO when passed, else 0), else
-        // ammo in use when weapon was omitted, else weapon NAM0 default [documented:
+        // weapon, else 0); explicit null ammo (`0`) returns 0, valid AMMO (including
+        // `TempCloneForm` clones) uses that ammo, and non-zero non-AMMO or omitted ammo
+        // uses ammo in use (when weapon omitted) / weapon NAM0 default [documented:
         // GetCalculatedWeaponDegradation; observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN
         // 57.54, `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
         // (`jippp_04_sync_position_alt_and_degradation_cond`)].
@@ -388,14 +389,17 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 .filter(|w| g.data.sigs.get(&g.unclone(*w)).is_some_and(|s| s == b"WEAP"))
                 .or_else(|| fnv_game::functions::items::equipped_weapon(g, a));
             let Some(w) = weapon else { return Some(Ok(zero)) };
-            let ammo = if args.get(1).is_some() {
-                let Some(am) = form(args, 1)
+            let ammo = if let Some(arg1) = args.get(1) {
+                if matches!(arg1, XVal::Ref(0)) || matches!(arg1, XVal::Num(x) if *x == 0.0) {
+                    return Some(Ok(zero));
+                }
+                form(args, 1)
                     .map(|am| fnv_game::functions::base_of(g, am).unwrap_or(am))
                     .filter(|am| g.data.sigs.get(&g.unclone(*am)).is_some_and(|s| s == b"AMMO"))
-                else {
-                    return Some(Ok(zero));
-                };
-                Some(am)
+                    .or_else(|| match crate::nvse::record_value(g, w, "NAM0", "") {
+                        Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
+                        _ => None,
+                    })
             } else {
                 args.is_empty().then(|| g.ammo_in_use(a)).flatten().or_else(|| match crate::nvse::record_value(g, w, "NAM0", "") {
                     Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
@@ -466,12 +470,15 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // `child.SynchronizePositionAlt [mode] [targetRef] [nodeName] [extra]`:
         // 0 args detaches and returns 1 if `child` was synced else 0; `mode == 0` or
         // missing target detaches and returns 0; non-zero `mode` (`1..=8` observed on
-        // loaded refs) with a valid target continuously syncs position and rotation to
-        // `nodeName` (or target root when omitted) and returns 1 (passing an array as
-        // arg3 syncs root position without rotating; arg4 `0/1/10/50` had 0.0 observed
-        // Z/rotation effect) [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // loaded refs) with a valid target immediately moves `child` and continuously
+        // syncs position and rotation to `nodeName` (falling back to target root when
+        // omitted or unresolved, matching both unknown node names and non-string arg3;
+        // arg4 `0/1/10/50` had 0.0 observed Z/rotation effect) and returns 1 [observed:
+        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
         // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
-        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
+        // (`jippp_04_sync_position_alt_and_degradation_cond` &
+        // `jippp_05_sync_modes_rotation_and_arg4`); hypothesis: any per-mode differences
+        // on unloaded/cross-cell refs and any non-zero arg4 semantics remain unobserved].
         "synchronizepositionalt" | "syncposalt" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
             if args.is_empty() {
@@ -483,17 +490,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 g.other.jip13.syncs.remove(&r);
                 return Some(Ok(zero));
             };
-            let is_array_arg3 = matches!(args.get(2), Some(XVal::Array(_)));
-            let node = if is_array_arg3 { String::new() } else { text(args, 2) };
-            g.other.jip13.syncs.insert(
-                r,
-                fnv_game::ext_state::nvse_jip13::Sync {
-                    target,
-                    node,
-                    rotation: !is_array_arg3,
-                    z: 0.0,
-                },
-            );
+            let sync = fnv_game::ext_state::nvse_jip13::Sync {
+                target,
+                node: text(args, 2),
+                rotation: true,
+                z: 0.0,
+            };
+            g.other.jip13.syncs.insert(r, sync.clone());
+            g.apply_sync(r, &sync);
             XVal::Num(1.0)
         }
         // `child.ModSynchronizedPosition x y z [mode]`: detaches `child` from active sync
@@ -522,20 +526,22 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let synced = subject.is_some_and(|r| g.other.jip13.syncs.contains_key(&r));
             XVal::Num(f64::from(u8::from(synced)))
         }
-        // `GetSynchronizedChildren`: 0-arg command registered with default numeric return
-        // (rejects arguments and rejects `array_var`/`string_var` assignment in xNVSE);
-        // returned 0 on parent, child, and bare calls across all observed classic
-        // `SynchronizePosition` and `SynchronizePositionAlt` setups [observed: 2026-12-28
-        // FNV 1.4.0.525 + JIP PP LN 57.54,
-        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
-        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
+        // `GetSynchronizedChildren`: 0-arg numeric-returning command (arguments and
+        // `array_var`/`string_var` assignment fail to compile in xNVSE); returned 0 on
+        // parent, child, and bare calls across all observed classic `SynchronizePosition`
+        // and `SynchronizePositionAlt` setups [observed: 2026-12-28 FNV 1.4.0.525 +
+        // JIP PP LN 57.54, `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_04_sync_position_alt_and_degradation_cond` &
+        // `jippp_06_compile_arity_matrix`)].
         "getsynchronizedchildren" | "getsyncedchildren" => zero,
         // `ref.UpdateNifBlock blockName [pcModel] [flags]`: partial — checks `blockName`
         // (including sparse paths and `pcModel`) on the caller's published tree and replays
         // pending runtime nodes, returning 0; full NIF block mesh reload is not yet wired
         // [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
         // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
-        // (`jippp_03_sparse_nif_paths_and_translation_modes`)].
+        // (`jippp_03_sparse_nif_paths_and_translation_modes` &
+        // `jippp_06_compile_arity_matrix`); hypothesis: `pcModel` follows JIP's 1=3rd/2=1st
+        // convention and `flags` semantics remain unobserved].
         "updatenifblock" | "reloadnifblock" => {
             let block = text(args, 0);
             let pc_model = num(args, 1, 0.0) as i64;
