@@ -849,6 +849,18 @@ fn take_allowed(kind: Kind, target: u32, block: bool, sim: &mut SimState, rt: Op
     }
 }
 
+/// Hotkeys toggle worn apparel off. Quick Use must only equip it.
+fn row_quick_use(id: FormId, sim: &mut SimState) -> Option<&'static str> {
+    let item = sim.forms.item(id)?;
+    let verb = crate::activate::quick_use_verb(&item)?;
+    if item.kind == fnv_sim::forms::ItemKind::Armor
+        && sim.world.inventory_mut(FormId::PLAYER_REF).is_ok_and(|inv| inv.is_equipped(id))
+    {
+        return None;
+    }
+    Some(verb)
+}
+
 type Overlays<'w> = (
     Option<Res<'w, crate::weapon_wheel::WeaponWheel>>,
     Option<Res<'w, crate::vats_mode::VatsMode>>,
@@ -999,9 +1011,7 @@ pub(crate) fn follow(
     s.quick_use_verb = if quick_held {
         s.rows()
             .get(s.selected())
-            .and_then(|r| sim.forms.item(r.item))
-            .as_deref()
-            .and_then(crate::activate::quick_use_verb)
+            .and_then(|r| row_quick_use(r.item, &mut sim))
     } else {
         None
     };
@@ -1037,8 +1047,8 @@ pub(crate) fn follow(
         .then(|| {
             s.rows()
                 .get(s.selected())
-                .filter(|r| sim.forms.item(r.item).as_deref().and_then(crate::activate::quick_use_verb).is_some())
-                .map(|r| (r.item, r.name.clone()))
+                .filter(|r| row_quick_use(r.item, &mut sim).is_some())
+                .map(|r| (r.item, r.name.clone(), crate::hotkeys::Slot { item: r.item.0, mods: r.mods, condition: r.condition }))
         })
         .flatten();
     if quick_use_item.is_some() {
@@ -1079,13 +1089,13 @@ pub(crate) fn follow(
         return;
     }
     // Quick Use: equip weapon / 0-DT apparel or consume aid/book taken with Shift+E [design].
-    if let Some((item_id, item_name)) = quick_use_item.filter(|_| !a.taken.is_empty() || !a.picked.is_empty()) {
+    if let Some((item_id, item_name, slot)) = quick_use_item.filter(|_| !a.taken.is_empty() || !a.picked.is_empty()) {
         let allowed = match script.as_deref_mut().and_then(|st| st.rt.as_mut()).filter(|rt| rt.game.has_pre_activate_inventory_handlers()) {
             Some(rt) => crate::script::with_world(rt, &mut sim, |rt| rt.game.pre_activate_inventory_item(FormId::PLAYER_REF, item_id, 0, true)),
             None => true,
         };
         if allowed {
-            let r = crate::hotkeys::use_live_slot(&mut sim, script.as_deref_mut(), Some(crate::hotkeys::Slot::new(item_id.0, 0)));
+            let r = crate::hotkeys::use_live_slot(&mut sim, script.as_deref_mut(), Some(slot));
             if let crate::hotkeys::Used::UsedUp(u) = r {
                 if let Some(m) = used.as_mut() {
                     m.write(crate::ItemUsed { item: u.0, limb: None });
@@ -2136,6 +2146,23 @@ End");
     }
 
     #[test]
+    fn quick_use_leaves_worn_apparel_on() {
+        use crate::sim::test_world::{item_base, sim};
+        let id = FormId(0x810);
+        let mut base = item_base(id.0);
+        let BaseData::Item(item) = &mut base.data else { unreachable!() };
+        item.kind = fnv_sim::forms::ItemKind::Armor;
+        item.armor_dt = Some(0.0);
+        let mut sim = sim(vec![base], Vec::new());
+        assert_eq!(row_quick_use(id, &mut sim), Some("Equip"));
+        let inv = sim.world.inventory_mut(FormId::PLAYER_REF).unwrap();
+        inv.add(id, 2);
+        assert!(inv.set_equipped(id));
+        assert_eq!(row_quick_use(id, &mut sim), None);
+        assert!(sim.world.inventory_mut(FormId::PLAYER_REF).unwrap().is_equipped(id));
+    }
+
+    #[test]
     fn quick_use_verb_matches_bquickuse_rules() {
         use fnv_sim::forms::{Item, ItemKind};
         let item = |kind: ItemKind, armor_dt: Option<f32>| {
@@ -2145,7 +2172,10 @@ End");
         };
         assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Weapon, None)), Some("Equip"));
         assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Aid, None)), Some("Use"));
-        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Book, None)), Some("Use"));
+        let mut book = item(ItemKind::Book, None);
+        assert_eq!(crate::activate::quick_use_verb(&book), None);
+        book.teaches = Some(32);
+        assert_eq!(crate::activate::quick_use_verb(&book), Some("Use"));
         assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Armor, None)), Some("Equip"));
         assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Armor, Some(0.0))), Some("Equip"));
         assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Armor, Some(6.0))), None);

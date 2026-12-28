@@ -948,7 +948,8 @@ pub(crate) fn quick_use_held() -> bool {
 pub(crate) fn quick_use_verb(item: &fnv_sim::forms::Item) -> Option<&'static str> {
     match item.kind {
         ItemKind::Weapon => Some("Equip"),
-        ItemKind::Aid | ItemKind::Book => Some("Use"),
+        ItemKind::Aid => Some("Use"),
+        ItemKind::Book if item.teaches.is_some() => Some("Use"),
         ItemKind::Armor if item.armor_dt.is_none_or(|dt| dt <= 0.0) => Some("Equip"),
         _ => None,
     }
