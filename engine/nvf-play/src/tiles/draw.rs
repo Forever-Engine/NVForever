@@ -815,7 +815,7 @@ pub enum Source {
 /// What one drawn tile looks like.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Look {
-    /// A `rect` with its own `red`, `green` or `blue`: a filled box.
+    /// A filled hotrect.
     Box,
     /// An `image`'s `filename`, read as `source` says, filling its box as `fit` says.
     Picture { name: String, source: Source, fit: Fit },
