@@ -446,9 +446,9 @@ mod tests {
     #[test]
     fn prompts() {
         let p = |a: &str, b: &str| (a.to_string(), b.to_string());
-        assert_eq!(prompt("Stimpak", &Action::Take { count: 3 }), p("Take", "Stimpak (3)"));
-        assert_eq!(prompt("Stimpak", &Action::Take { count: 1 }), p("Take", "Stimpak"));
-        assert_eq!(prompt("Door", &Action::Travel { to: Some("Goodsprings".into()) }), p("Open", "Goodsprings"));
+        assert_eq!(prompt("Stimlet", &Action::Take { count: 3 }), p("Take", "Stimlet (3)"));
+        assert_eq!(prompt("Stimlet", &Action::Take { count: 1 }), p("Take", "Stimlet"));
+        assert_eq!(prompt("Door", &Action::Travel { to: Some("Dustyhollow".into()) }), p("Open", "Dustyhollow"));
         assert_eq!(prompt("Door", &Action::Travel { to: None }), p("Open", "Door"));
         assert_eq!(prompt("Safe", &Action::Locked { level: 50 }), p("Locked (Average)", "Safe"));
         assert_eq!(Action::Locked { level: 255 }.label(), "Locked (Requires Key)");

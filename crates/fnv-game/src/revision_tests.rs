@@ -97,7 +97,7 @@ fn data_with_traits() -> (GameData, FormStore, RefTable) {
     data.perks.insert(
         BASE_TRAIT,
         PerkDef {
-            name: "Trigger Discipline".into(),
+            name: "Steady Thumbs".into(),
             description: String::new(),
             icon: None,
             is_trait: true,

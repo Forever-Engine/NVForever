@@ -6,7 +6,7 @@ use super::*;
 use bevy::ecs::system::SystemState;
 use fnv_ui::MemSource;
 
-const LONG: &str = "Sunset Sarsaparilla Crate";
+const LONG: &str = "Meadow Raspberryade Crate";
 
 /// Font 7 read (a picture), font 1 a stand-in when `stand_in` (no picture).
 fn with_fonts(stand_in: bool, test: impl FnOnce(&mut FontKit<'_>)) {
