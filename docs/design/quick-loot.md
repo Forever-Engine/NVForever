@@ -147,11 +147,15 @@ or what overlaps; the unit tests run it for every combination of columns in both
   mouse only.
 - MenuMode 1008 scripts (GetMenuTargetRef), the menu's open and close events and a
   container's open animation and sounds do not run for the list; T's full menu runs them.
-  Each take from a container or a body (E or R) is the player's activation of it without
-  the menu: the extender's OnActivate and ShowOff:OnPreActivate run first, as for E's full
-  menu, and a veto from the latter stops that take (`Game::quick_loot_activation`) [design,
-  #9036: so that loot-animation mods such as B42 Loot hear a take; which event B42 Loot uses
-  is [hypothesis], observer check 9036-b42-loot-container-hook]. A pocket's take sends none,
-  as E's pickpocket menu sends none. On a target whose OnActivate block passes the
-  activation on (§2, #9700) the first take of a showing is the whole activation, block
-  included; the later ones send the events only.
+  Each take from a container or a body (E or R) notifies the extender's `OnActivate`
+  handlers and checks whether activation on the target is refused
+  (`Game::quick_loot_activation`), without firing `ShowOff:OnPreActivate` [design, #9036].
+  T still uses the cancellable opening path. [hypothesis] B42 Interact may veto an
+  opening there. B42 Loot may listen to `ShowOff:OnAdd`, but the missing calling
+  reference may prevent animation. See `docs/handoff/observer-checks/9036-b42-loot-container-hook.md`.
+  The first take through a pass-through script keeps the veto because it executes a
+  real activation including the block's side effects. Skipping that guard could run
+  a script that a handler blocked [design]. A
+  pocket's take sends none, as E's pickpocket menu sends none. On a target whose OnActivate
+  block passes the activation on (§2, #9700) the first take of a showing is the whole
+  activation, block included; the later ones send the `OnActivate` event only.

@@ -167,8 +167,17 @@ use PluginSupport::{PresentUnversioned, Versioned};
 ///   1.2 for both; GetPluginVersion, "usually the version times 100"]. The numbers read
 ///   on the owner's install for the plugins above are at or over the same figure for
 ///   theirs (JIP 57.30 = 57.30, JohnnyGuitar 528 = 5.28, ShowOff 184 ≥ 1.83, kNVSE 37 ≥ 30).
-/// - SUP, JIP PP LN, AnhNVSE, NX, UIO and ClimateControl at [`UNOBSERVED_VERSION`]:
+/// - SUP, JIP PP LN, AnhNVSE, NX and ClimateControl at [`UNOBSERVED_VERSION`]:
 ///   their catalogue functions have no documented version floor or observed version.
+/// - UI Organizer (`"UI Organizer Plugin"`) at `230.0` [documented: ext-version.md §2a
+///   registered name `"UI Organizer Plugin"`; observed: 2026-12-27, Fallout: New Vegas
+///   1.4.0.525 (040020D0) + xNVSE 6.4.9 + UIO - User Interface Organizer v2.30 (Nexus
+///   57174), 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated
+///   staging copy, probe `w4c_b4_10_optional_dll_versions` in
+///   `tools/capture/nvse/catalogs/wave4c_extenders.json`
+///   (`GetPluginVersion "UI Organizer Plugin"` returned `230`); zero DLL or source consulted].
+///   UIO has no script functions of its own; the engine reads `uio\supported.txt` and
+///   `uio\public\*.txt` directly (`menu-xml.md`).
 /// - Improved Console (`"Improved Console"`) at `3.0` [documented: ext-version.md §2a
 ///   registered name `"Improved Console"`; observed: Fallout: New Vegas 1.4.0.525 +
 ///   xNVSE 6.4.9 + Improved Console v3 (10 official masters), `nvse.log` version `3`,
@@ -217,7 +226,12 @@ pub const PLUGINS: &[(&str, &[&str], PluginSupport)] = &[
     ("JIP PP LN", &[], PresentUnversioned),
     ("AnhNVSE", &[], PresentUnversioned),
     ("Extensions for NVSE", &[], PresentUnversioned),
-    ("UI Organizer Plugin", &["ui_organizer", "uio"], PresentUnversioned),
+    // UIO v2.30 (Nexus 57174) [observed: 2026-12-27, FNV 1.4.0.525 (040020D0) +
+    // xNVSE 6.4.9 + UIO v2.30, 10 official base masters, `GSDocMitchellHouse`,
+    // probe `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
+    // (`GetPluginVersion "UI Organizer Plugin"` returned `230`);
+    // zero DLL or source consulted].
+    ("UI Organizer Plugin", &["ui_organizer", "uio"], Versioned(230.0)),
     ("ClimateControl", &[], PresentUnversioned),
     ("Improved Console", &["improvedconsole"], Versioned(3.0)),
     // No script functions of their own; their work (engine speed-ups, a sharper local map)
@@ -233,6 +247,12 @@ pub const PLUGINS: &[(&str, &[&str], PluginSupport)] = &[
     ("Plugins+", &[], PresentUnversioned),
     // ITR NVSE 2.3.0 [observed, operator report: itr230 capture, `itr-nvse` 20300].
     ("itr-nvse", &[], Versioned(20300.0)),
+    // FNV Mod Limit Fix registers "MLF" [documented: GetPluginVersion's list,
+    // ext-version.md §2a]. It lifts the original's cap on files open at once; NVForever
+    // has no such cap, so the work is the engine's own and mods' "Mod Limit Fix is not
+    // installed correctly" checks must pass [observed: a tester's start-up message box,
+    // 2026-11-27; design]. Its number is not read yet.
+    ("MLF", &["mlf"], PresentUnversioned),
 ];
 
 /// The version reported for a plugin the engine builds whose own number is neither
