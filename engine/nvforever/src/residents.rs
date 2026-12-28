@@ -4830,10 +4830,12 @@ impl Core {
                         | AiEvent::FollowNoWay { .. }
                         | AiEvent::RoundTrip { .. }
                         | AiEvent::Talk { .. }
+                        | AiEvent::TalkOver { .. }
                         | AiEvent::NoTalk { .. }
                         | AiEvent::TalkUnseen { .. }
                         | AiEvent::AwaitsTrigger { .. }
                         | AiEvent::TalkTargetLeft { .. }
+                        | AiEvent::TalkTargetOutOfTrigger { .. }
                         | AiEvent::WalkUp { .. }
                         | AiEvent::WalkedUp { .. }
                         | AiEvent::PushedBack { .. }
@@ -5231,6 +5233,7 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
         AiEvent::NoTalk { package, why } => format!("does not talk ({}): {why}", n(package)),
         AiEvent::AwaitsTrigger { package, away } => format!("waits for the player to step into its trigger location ({}): {away:.0} units away; the player is not walked", n(package)),
         AiEvent::TalkTargetLeft { package, target } => format!("stops walking up to {}, who left for another space; back to its wait location ({})", n(target), n(package)),
+        AiEvent::TalkTargetOutOfTrigger { package, target, away } => format!("does not talk to {} {away:.0} units away, who is not in its trigger location; back to its wait location ({})", n(target), n(package)),
         AiEvent::TalkUnseen { package, target, away } => format!("waits to talk to {} ({}): {away:.0} units away, with something solid between", n(target), n(package)),
         AiEvent::Hello { line, away } => format!("says hello to the player from {away:.0} units, line {line}"),
         AiEvent::IdleChatter { line, away } => format!("chatters ({away:.0} units from the player), line {line}"),

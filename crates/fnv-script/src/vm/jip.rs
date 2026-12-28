@@ -247,6 +247,12 @@ pub const PLUGINS: &[(&str, &[&str], PluginSupport)] = &[
     ("Plugins+", &[], PresentUnversioned),
     // ITR NVSE 2.3.0 [observed, operator report: itr230 capture, `itr-nvse` 20300].
     ("itr-nvse", &[], Versioned(20300.0)),
+    // FNV Mod Limit Fix registers "MLF" [documented: GetPluginVersion's list,
+    // ext-version.md §2a]. It lifts the original's cap on files open at once; NVForever
+    // has no such cap, so the work is the engine's own and mods' "Mod Limit Fix is not
+    // installed correctly" checks must pass [observed: a tester's start-up message box,
+    // 2026-11-27; design]. Its number is not read yet.
+    ("MLF", &["mlf"], PresentUnversioned),
 ];
 
 /// The version reported for a plugin the engine builds whose own number is neither

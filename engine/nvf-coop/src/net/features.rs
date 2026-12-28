@@ -51,6 +51,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         JOIN_DIAG => Some("Join Diagnostics"),
         RESTART => Some("Host Restart Notice"),
         GUEST_PLACE => Some("Guest Placement"),
+        6000 => Some("Ash and Goo Piles"),
         5213 => Some("Casino Tables"),
         5574 => Some("Destruction Stages"),
         6009 => Some("Shared Scene Skip"),

@@ -423,6 +423,15 @@ impl Picking {
         (base + self.settings.force_near_bonus * near).clamp(0.0, self.settings.force_max)
     }
 
+    /// [observed: ext-showoff.md §15] Force reports the attempt while still
+    /// locked, before either outcome. Ignored input has no event.
+    pub fn force_in_menu(&mut self, g: &mut Game, target: Option<FormId>, roll: f32) -> Option<bool> {
+        if self.phase == Phase::Picking {
+            g.dispatch_showoff_lockpick_menu_close(target, 1);
+        }
+        self.force(roll)
+    }
+
     /// Force the lock with a roll in [0, 100): it opens when the roll is under the
     /// chance, else it breaks for good and the pin in it with it [documented: the help
     /// message; design: that the pin is lost]. Only with a pin in.
@@ -537,17 +546,21 @@ pub fn opening(g: &mut Game, reference: FormId, skill: f32) -> Opening {
     }
 }
 
-/// Take a broken pin out of the player's inventory. With the lock's `reference` (none for
-/// a practice lock, `ShowLockPickMenu`, where nothing in the world is picked [design]),
-/// xNVSE's `OnLockpickBroken` runs with it as the handler's argument, after the pin is gone
-/// [documented: NVSE Event Handling, "a pick breaks", the object; hypothesis: the object is
-/// the handler's one argument, as OnApplyIMOD's modifier is (observed), and the handler
-/// runs after the pin is taken].
+/// [observed: observer check 9045] The handler still counts the snapped pin.
+/// Practice and forced lock breakage supply no pin-break target.
 pub fn pin_broke(g: &mut Game, reference: Option<FormId>) {
-    let _ = g.world.remove_item(FormId::PLAYER_REF, BOBBY_PIN, 1);
     if let Some(r) = reference {
         g.dispatch_event("OnLockpickBroken", vec![fnv_script::vm::XVal::Ref(r.0)], None);
     }
+    let _ = g.world.remove_item(FormId::PLAYER_REF, BOBBY_PIN, 1);
+}
+
+/// [observed: ext-showoff.md §15] Report success after the unlock and xNVSE
+/// event. Only a menu action sends code 0. Practice has no world lock.
+pub fn menu_opened(g: &mut Game, target: Option<FormId>, level: Level, picked: bool) -> Option<FormId> {
+    let owner = target.and_then(|reference| opened(g, reference, level, picked));
+    g.dispatch_showoff_lockpick_menu_close(target, 0);
+    owner
 }
 
 /// The XP for picking a lock of `level` [documented: GECK wiki Experience Settings,
@@ -563,20 +576,16 @@ pub fn xp(g: &Game, level: Level) -> f64 {
 /// player gets the XP (picked, not forced [hypothesis]). Returns the owner of the lock,
 /// whose lock it was a crime to pick (the crime itself is not built).
 ///
-/// A picked lock (`picked`; the skip-easy-locks tweak's too, which stands in for the
-/// game [design]) runs xNVSE's `OnLockpickSuccess` with the reference, once it is unlocked
-/// and the XP given [documented: NVSE Event Handling, "a lock is picked", the object;
-/// hypothesis: after the unlock, the object as the handler's one argument (as
-/// OnApplyIMOD), and nothing for a lock forced open; docs/handoff/observer-checks/
-/// 9045-lock-terminal-repair-events.md].
+/// [observed: observer check 9045] Both manual and forced opens send the
+/// unlocked reference. XP ordering and pick-only rewards remain hypotheses.
 pub fn opened(g: &mut Game, reference: FormId, level: Level, picked: bool) -> Option<FormId> {
     let _ = g.world.unlock(reference);
     if picked {
         g.count_stat(crate::misc_stats::LOCKS_PICKED, 1.0);
         let x = xp(g, level);
         crate::experience::award(g, crate::experience::Source::PickLock, x);
-        g.dispatch_event("OnLockpickSuccess", vec![fnv_script::vm::XVal::Ref(reference.0)], None);
     }
+    g.dispatch_event("OnLockpickSuccess", vec![fnv_script::vm::XVal::Ref(reference.0)], None);
     owner(g, reference)
 }
 
@@ -584,9 +593,8 @@ pub fn opened(g: &mut Game, reference: FormId, level: Level, picked: bool) -> Op
 /// [documented: GECK wiki GetLocked, GetIsLockBroken]. The pin goes too.
 ///
 /// xNVSE's `OnLockBroken` then runs with the reference forced (not the door whose lock it
-/// shares) [documented: NVSE Event Handling, "a lock is broken", the object; hypothesis:
-/// after the lock is marked broken, the object as the handler's one argument, and no
-/// `OnLockpickBroken` for the pin that goes with it].
+/// shares) [observed: observer check 9045, object first and no pin-break
+/// event; hypothesis: already marked broken inside the handler].
 pub fn broke(g: &mut Game, reference: FormId) {
     // Broken/second-try state belongs to the applicable lock [hypothesis, #2538].
     let source = g.world.lock_source(reference);

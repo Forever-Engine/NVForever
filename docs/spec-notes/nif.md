@@ -478,6 +478,17 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   and `Update`, which calls the rule's own code]. Other blended shapes still write no depth (some have a core while the
   light in the air is drawn; observer check 6174-aer14-blend-writes-depth asks the original).
 
+  Worn shapes of that kind have a core as well. The placed shapes' cores leave everything under an actor's rig out,
+  so an outfit, hat or creature part that blends over a mostly solid texture wrote no depth and drew see-through: its far
+  side over its near side. An actor's part now gets its core when it is put on (`nif_spawn::worn_core`, nvforever
+  `actors.rs` `worn_cores`): the texels from 0.88 on as a cut-out, in the depth prepass and casting a shadow, and the shape's
+  own blend over it, as a hair model is drawn, so lenses and soft edges stay see-through [engineering choice; that the
+  original writes depth there is a hypothesis]. In the base game's archives such are Jason Bright's outfit
+  (`armor\jasonbright\brightbody.nif`) and the goggles of `goggleswastelandclothing03.nif`, both flags 4333, threshold 0, no
+  environment map [observed 2026-12-27: a survey with `blend_opaque_survey`'s rules]. An optimised mesh pack stores the same
+  property (flags 4845, threshold 0) on many more outfits [observed]. Not the Pip-Boy, whose screen layers have an
+  order of their own.
+
   One kind of shape is cut by alpha without a NiAlphaProperty: object LOD blocks, whose
   shader sets BSShaderFlags2 bit 2 "LOD_Building" [documented: nif.xml]. The renderers
   alpha-test those at alpha above 128 [hypothesis; evidence in world.md §7 "Objects"].

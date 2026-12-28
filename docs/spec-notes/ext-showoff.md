@@ -2,10 +2,9 @@
 
 Plain-language notes for `crates/fnv-extender/src/nvse_showoff.rs`. Sources: the GECK wiki
 pages of each function [documented] and the showoff1 probe set run in the original game on
-2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private). The pages of
-the ShowOff events themselves are not in the wiki dump, so the initial argument evidence comes from
-showoff1: each event had one handler taking no arguments and one taking two refs, and both
-ran.
+2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private). The ShowOff event
+pages are absent from the wiki dump. For events tested by showoff1, both the
+zero-argument and two-reference handlers ran. Later probes are cited separately.
 
 ## 1. ShowOff:OnAdd and GetAddedItemRefShowOff
 
@@ -650,3 +649,124 @@ SetEventHandlerAlt.
   objective. Remember insertion before calling handlers, even without listeners.
   Older saves with a visible entry already count as listed. Earlier hidden
   entries cannot be inferred when the save lacks insertion history.
+
+## 15. `ShowOff:OnLockpickMenuClose`
+
+[observed] 2026-12-27, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9,
+ShowOffNVSE 184, JIP LN NVSE 57.30, JohnnyGuitarNVSE 528, lStewieAl's Tweaks 1005,
+10 official base masters (listed in the catalog), starting in
+`GSProspectorSaloonInterior` in an isolated copy. No install or save writes.
+No DLL, PDB or third-party source consulted.
+
+Both `SetEventHandlerAlt` (h1i) and `SetEventHandler` (hold) registered.
+The one-integer handler saw the floor safe as `GetSelfAlt` (zero on practice
+Exit) with `GetActiveMenuMode` still 1014. JIP reported menu 1014 closing.
+
+- Manual pick: `OnLockpickSuccess`, then code 0 (unlocked).
+- Force success (3/3 in v8 B/E and v10): code 1 (locked), `OnLockpickSuccess`,
+  code 0 (unlocked).
+- Force failure (2/2 in v8 C and v11): code 1 (locked), `OnLockBroken`, then
+  menu close with `GetLocked` 2. No second ShowOff event.
+- Exit: code 3 with pins remaining, at zero pins or on practice Exit.
+- Scripted `CloseActiveMenu`: zero ShowOff calls (v8 D, c1i stayed at 4 as
+  cmc rose from 3 to 4). Code 2 was never observed.
+
+For #9045 the xNVSE handlers received the safe as their first argument.
+`OnLockpickBroken` saw one pin before removal. At zero pins the menu stayed
+open with no ShowOff call until Exit. Failed forcing in v11 left the pin
+intact and cpbrk at zero. The success lines show event order. Only the
+subsequent h1i sampled the unlocked state in those captures.
+
+Replay probe `lockpick_close_watch` in
+`tools/capture/nvse/catalogs/issue10340_showoff_lockpick_menu_close.json`.
+Stage it alone with its helpers and use `script_lines` as `gr_nvseprobe.txt`
+in place of the generated startup script. Enter the cell and wait for ready.
+The observer uses temporary counters and read-only `PrintToConsole` output.
+It samples menu and pin changes and adds a lock read inside the success
+handler. Supply the fixtures and inputs manually in fresh isolated sessions:
+
+1. Activate floor safe 0010873F with pins available. Choose Exit (button 10).
+   Reopen and use `CloseActiveMenu` separately.
+2. Try Force Lock (button 9) on level 1 at skill 115 and level 100 at skill
+   100. Repeat with one pin. Record both outcomes.
+3. Open `ShowLockPickMenu 1` and choose Exit.
+4. Pick a level 1 lock manually with A. On level 100 with one pin, hold A
+   off angle until it breaks. Wait for the zero-pin sample before Exit.
+
+The original runner used `WriteStringToFile` to write `nvseprobe_out.log`.
+These verbatim excerpts are grouped by capture file (v7, v8, v9, v10, v11,
+v15, v16, whose run header says v17). Counters include warmups and reset
+between runs. The replay replaces runner checkpoints with state samples.
+
+```text
+PROBE|ready|r0=1 r1i=1 r2i=1 rold=1 rmc=0 rbrk=1 rsuc=1 safe=0010873F locked=1 pins=20 lockpick=115 soVer=184
+PROBE|h1i|c=1 self=0010873F a1=3 safeLocked=1 mm=1014
+PROBE|hold|c=1 self=0010873F isSafe=1 safeLocked=1 mm=1014
+PROBE|onmenuclose|c=1 menu=1014 safeLocked=1 mm=0
+
+PROBE|ready|r1i=1 r2i=1 rmc=0 rbrk=1 rsuc=1 safe=0010873F pins=30 lockpick=115 soVer=184
+PROBE|caseA_click_exit|mm=1014 locked=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=3 safeLocked=1 mm=1014
+PROBE|onmenuclose|c=1 menu=1014 safeLocked=1 mm=0
+PROBE|caseA_done|mm=0 locked=1 c1i=1 cmc=1
+PROBE|caseB_click_force|mm=1014 locked=1 lockLvl=1 skill=115
+PROBE|h1i|c=2 self=0010873F isSafe=1 a1=1 safeLocked=1 mm=1014
+PROBE|onlockpicksuccess|c=1 a1=0010873F mm=1014
+PROBE|h1i|c=3 self=0010873F isSafe=1 a1=0 safeLocked=0 mm=1014
+PROBE|onmenuclose|c=2 menu=1014 safeLocked=0 mm=0
+PROBE|caseB_done|mm=1008 locked=0 c1i=3 cmc=2 cbrk=0 csuc=1
+PROBE|caseC_click_force|mm=1014 locked=1 lockLvl=100 skill=100
+PROBE|h1i|c=4 self=0010873F isSafe=1 a1=1 safeLocked=1 mm=1014
+PROBE|onlockbroken|c=1 a1=0010873F mm=1014
+PROBE|onmenuclose|c=3 menu=1014 safeLocked=2 mm=0
+PROBE|caseC_done|mm=0 locked=2 c1i=4 cmc=3 cbrk=1 csuc=1
+PROBE|caseD_closeactive|mm=1014 locked=1
+PROBE|onmenuclose|c=4 menu=1014 safeLocked=1 mm=1014
+PROBE|caseD_done|mm=0 locked=1 c1i=4 cmc=4
+PROBE|caseE_click_force|mm=1014 locked=1 lockLvl=1 skill=115
+PROBE|h1i|c=5 self=0010873F isSafe=1 a1=1 safeLocked=1 mm=1014
+PROBE|onlockpicksuccess|c=2 a1=0010873F mm=1014
+PROBE|h1i|c=6 self=0010873F isSafe=1 a1=0 safeLocked=0 mm=1014
+PROBE|onmenuclose|c=5 menu=1014 safeLocked=0 mm=0
+PROBE|caseE_done|mm=1008 locked=0 c1i=6 cmc=5 cbrk=1 csuc=2
+
+PROBE|case3_open_practice|mm=0
+PROBE|case3_before_exit|mm=1014
+PROBE|h1i|c=1 self=00000000 isSafe=0 a1=3 safeLocked=1 pins=21 mm=1014
+PROBE|onmenuclose|c=8 menu=1014 safeLocked=1 pins=21 mm=0
+PROBE|case3_done|mm=0 c1i=1 cmc=8
+
+PROBE|case3_force_lastpin|mm=1014 locked=1 pins=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=1 safeLocked=1 pins=1 mm=1014
+PROBE|onlockpicksuccess|c=1 a1=0010873F mm=1014
+PROBE|h1i|c=2 self=0010873F isSafe=1 a1=0 safeLocked=0 pins=1 mm=1014
+PROBE|onmenuclose|c=8 menu=1014 safeLocked=0 pins=1 mm=0
+PROBE|case3_done|mm=1008 locked=0 pins=1 c1i=2 cbrk=0 cpbrk=0 cmc=8
+
+PROBE|ready|r1i=1 rmc=0 rbrk=1 rpbrk=1 rsuc=1 safe=0010873F soVer=184
+PROBE|case3_force_lastpin|ftry=0 mm=1014 locked=1 pins=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=1 safeLocked=1 pins=1 mm=1014
+PROBE|onlockbroken|c=1 a1=0010873F pins=1 mm=1014
+PROBE|onmenuclose|c=8 menu=1014 safeLocked=2 pins=1 mm=0
+PROBE|case3_res|ftry=0 mm=0 locked=2 pins=1 c1i=1 cbrk=1 cpbrk=0 cmc=8
+
+PROBE|HOLD_A|tag=case2_1 mm=1014 locked=1 pins=25
+PROBE|onlockpicksuccess|c=1 a1=0010873F mm=1014
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=0 safeLocked=0 pins=25 mm=1014
+PROBE|onmenuclose|c=4 menu=1014 safeLocked=0 pins=25 mm=0
+PROBE|case2_res|try=1 mm=1008 locked=0 pins=25 c1i=1 cpbrk=1 csuc=1 cmc=4
+
+PROBE|ready|r1i=1 rmc=0 rpbrk=1 safe=0010873F soVer=184
+PROBE|onmenuclose|c=1 menu=1014 safeLocked=1 pins=5 mm=1014
+PROBE|HOLD_A|tag=lastpin mm=1014 locked=1 pins=1
+PROBE|onlockpickbroken|c=1 a1=0010873F pins=1 mm=1014
+PROBE|lastpin_before_exit|mm=1014 locked=1 pins=0 c1i=0 cpbrk=1 cmc=1
+PROBE|h1i|c=1 self=0010873F isSafe=1 a1=3 safeLocked=1 pins=0 mm=1014
+PROBE|onmenuclose|c=2 menu=1014 safeLocked=1 pins=0 mm=0
+PROBE|lastpin_after_exit|mm=0 locked=1 pins=0 c1i=1 cpbrk=1 cmc=2
+```
+
+[design] Emit at accepted Force input (also with the spare-lock tweak), successful
+opening and explicit Exit. Use the session target, never the object's identity.
+Practice uses a null caller throughout (only Exit probed). Generic teardown and
+unlocks outside the menu do not synthesize a ShowOff action.
