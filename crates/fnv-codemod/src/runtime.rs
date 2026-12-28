@@ -58,6 +58,10 @@ pub use visual::{
     VisualSkeletonView, VisualVec3, WorldQueryHost,
 };
 mod visual_log;
+mod log_repeat;
+pub use log_repeat::take_failing as take_failing_mods;
+#[cfg(any(test, feature = "test-support"))]
+pub use log_repeat::mark_failing_for_test as mark_failing_mod_for_test;
 mod wasi;
 
 use epoch::{TickerLease, TICKERS};
@@ -275,6 +279,8 @@ struct Data {
     kernels: crate::motion_kernels::Matrices,
     /// `anim-events` keys of the motion call running now; `None` outside one.
     keys: Option<crate::phase4a::CallBuffer>,
+    /// The mod's log texts counted, so one that repeats is not written each time (#10443).
+    repeats: log_repeat::RepeatLog,
 }
 
 impl types::Host for Data {}
@@ -286,12 +292,21 @@ impl log::Host for Data {
             }
         }
         let id = &self.id;
-        match level {
-            log::Level::Trace => tracing::trace!("codemod[{id}]: {msg}"),
-            log::Level::Debug => tracing::debug!("codemod[{id}]: {msg}"),
-            log::Level::Info => tracing::info!("codemod[{id}]: {msg}"),
-            log::Level::Warn => tracing::warn!("codemod[{id}]: {msg}"),
-            log::Level::Error => tracing::error!("codemod[{id}]: {msg}"),
+        let serious = matches!(level, log::Level::Warn | log::Level::Error);
+        // The same text again is counted, not written each time (log_repeat.rs, #10443).
+        let (line, note) = match self.repeats.note(id, self.api.as_str(), &msg, serious) {
+            log_repeat::Write::Line(note) => (Some(msg), note),
+            log_repeat::Write::Note(note) => (None, Some(note)),
+            log_repeat::Write::Quiet => return,
+        };
+        for text in line.into_iter().chain(note) {
+            match level {
+                log::Level::Trace => tracing::trace!("codemod[{id}]: {text}"),
+                log::Level::Debug => tracing::debug!("codemod[{id}]: {text}"),
+                log::Level::Info => tracing::info!("codemod[{id}]: {text}"),
+                log::Level::Warn => tracing::warn!("codemod[{id}]: {text}"),
+                log::Level::Error => tracing::error!("codemod[{id}]: {text}"),
+            }
         }
     }
 }
@@ -1722,6 +1737,7 @@ impl Host {
                 motion: tier == TierKind::Motion,
                 kernels: Default::default(),
                 keys: None,
+                repeats: Default::default(),
                 rng,
                 loaded: Arc::clone(&self.loaded),
                 loaded_api: Arc::clone(&self.loaded_api),
@@ -2175,6 +2191,7 @@ impl Host {
                 motion: false,
                 kernels: Default::default(),
                 keys: None,
+                repeats: Default::default(),
                 rng,
                 loaded: Arc::clone(&self.loaded),
                 loaded_api: Arc::clone(&self.loaded_api),
