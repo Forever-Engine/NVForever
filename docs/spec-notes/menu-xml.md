@@ -636,6 +636,10 @@ stands unchanged: every picture stretched, the shared atlas only.
   at 100, from the box's top left, cut to the box: the compass window (345 x 64, zoom 100)
   then shows 345 of the 1024-texel strip, which turns 1024 units [observed: hud.md §14.4
   `filewidth` 1024, §14.5 the scale]. The anchor is not observed.
+- [design] With neither zoom nor tiling, stretch standalone `solid.dds` and
+  `solid_black.dds` over the box by file name. [hypothesis] The original fills the
+  box too. The layout in `generic_background.xml` uses the 8 × 8 texture over larger
+  boxes without zoom. Atlas pieces already stretch.
 - [hypothesis, T12c] No `zoom` (`draw::Fit::Natural`, `draw::placed`): an atlas piece
   is stretched over its box, a picture read from its own file stands at its texels' size
   (zoom's default 100) from the box's top left, cut to the box. The corner brackets'
