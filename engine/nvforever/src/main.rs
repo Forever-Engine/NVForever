@@ -55,6 +55,7 @@ mod log_queue;
 mod lost_exit;
 mod run_end;
 mod stall_watch;
+mod system_marks;
 #[cfg(target_os = "linux")]
 mod native_crash_unix;
 mod camera_overlay;
@@ -2991,6 +2992,10 @@ impl Plugin for SingleThreadedSchedulesPlugin {
             }
             ScheduleExecutorMode::Multi => {}
         }
+        // Here for the same reason: every schedule is there and none has run.
+        let main = system_marks::install(app.world_mut());
+        let render = app.get_sub_app_mut(bevy::render::RenderApp).map_or(0, |r| system_marks::install(r.world_mut()));
+        info!("stall watch: {main} systems of the main world marked, {render} of the renderer's");
     }
 }
 

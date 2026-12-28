@@ -304,6 +304,13 @@ tells them apart is the process's exit code, which only another process can read
     the memory. Fixed names and numbers only: no path and nothing typed. The dump goes only
     with a run that ended uncleanly, so this line is what a report of a stall the game came
     out of has.
+  - The same line names the systems that were running, each with its thread and schedule
+    (`main thread in PostUpdate: nvforever::…`), those found in the most looks first (#9544)
+    [design] (`system_marks.rs`): function paths of the program, nothing of the player's.
+  - Under a loading screen the stall is said after a minute, and the player may close the game
+    before that. After 8 s without a frame there the log gets `loading: no frame for 8 s under
+    the loading screen so far` and the looks up to then, once a wait; no dump is asked (#9544)
+    [design].
   - Once a run, it asks the watcher for a minidump by writing `<run log>.hang`, which holds
     the dump's path. The watcher writes the dump from its own process (`crash-<stamp>-<pid>.dmp`,
     a native crash's name), because a dump written inside the frozen process can deadlock on
