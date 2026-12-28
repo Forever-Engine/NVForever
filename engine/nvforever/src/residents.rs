@@ -4479,7 +4479,7 @@ impl Core {
         if let Some(p) = phys.as_deref_mut() {
             self.fall(game, &nav.graph, p, now);
         }
-        self.tell_stalls(game, phys.as_deref(), &held, now);
+        self.tell_stalls(game, phys.as_deref_mut(), &held, dt);
         // No character is kept for an actor that is not on its way, nor for one that is
         // dead, restrained or out cold: the AI no longer walks it (`fnv_ai`), so its
         // character would go on at the velocity of its last step, the body drawn gliding
@@ -4705,8 +4705,9 @@ impl Core {
         }
     }
 
-    /// Log who is on its way and goes nowhere, with the reason (`walk_stall`, #9214).
-    fn tell_stalls(&mut self, game: &Game, phys: Option<&PhysState>, held: &HashSet<u32>, now: f32) {
+    /// Log who is on its way and goes nowhere, with the reason, and who of them gets on
+    /// (`walk_stall`, #9214, #10285).
+    fn tell_stalls(&mut self, game: &Game, mut phys: Option<&mut PhysState>, held: &HashSet<u32>, dt: f32) {
         let mut on_way = HashSet::new();
         for r in self.list.iter().filter(|r| r.joined && !r.failed && r.present && self.ai.is_high(r.actor)) {
             let Some(a) = self.ai.agents.get(&r.actor).filter(|a| a.activity == Activity::Travelling && a.walker.follower.is_some()) else { continue };
@@ -4715,10 +4716,17 @@ impl Core {
             }
             let (id, w) = (r.actor.0, &a.walker);
             on_way.insert(id);
-            if !self.stalls.step(id, w.feet, now) {
-                continue;
-            }
-            let why = walk_stall::reason(&walk_stall::Facts {
+            let doing = walk_stall::Doing::of(id, w, a.waiting_at, held.contains(&id), phys.as_deref());
+            let detours = self.unstuck.get(&id).map_or(0, |u| u.detours);
+            let stood = match self.stalls.step(id, w.feet, doing, detours, dt) {
+                None => continue,
+                Some(walk_stall::Tell::GoesOn(from, stood)) => {
+                    info!("ai [{}] {} {id:08X}: gets on after {:.1} s, from ({:.0}, {:.0}, {:.0}) where it came to a stop to ({:.0}, {:.0}, {:.0}): {}", self.clock_text, r.label, stood.seconds, from[0], from[1], from[2], w.feet[0], w.feet[1], w.feet[2], stood.spent());
+                    continue;
+                }
+                Some(walk_stall::Tell::Stands(stood)) => stood,
+            };
+            let holds = walk_stall::holds(&walk_stall::Facts {
                 line: game.in_say_to_between_actors(r.actor),
                 talk: held_by_talk(game, &self.ai, r.actor),
                 furniture: matches!(r.seat, Seat::Ordered(..) | Seat::GettingUp(_)),
@@ -4727,11 +4735,18 @@ impl Core {
                 idle: self.posed.contains(&id),
                 held: held.contains(&id),
                 speed: w.moving_speed(),
-                physics: phys.is_some_and(|p| in_loaded_space(w, p) && p.ready_at(w.feet)),
+                physics: phys.as_deref().is_some_and(|p| in_loaded_space(w, p) && p.ready_at(w.feet)),
             });
+            let why = holds.map_or_else(
+                || {
+                    let ahead = phys.as_deref_mut().zip(w.follower.as_ref()).and_then(|(p, f)| walk_stall::ahead(p, id, f, |who| walk_stall::ref_name(game, who)));
+                    stood.cause(ahead.as_deref())
+                },
+                String::from,
+            );
             let state = game.awareness.state(r.actor).name();
             let package = game.extra.get(&r.actor).and_then(|e| e.current_package).map_or("no package".to_string(), |p| game.data.name(p));
-            info!("ai [{}] {} {id:08X}: stands still on its way at ({:.0}, {:.0}, {:.0}), {state}, package {package}: {why}", self.clock_text, r.label, w.feet[0], w.feet[1], w.feet[2]);
+            info!("ai [{}] {} {id:08X}: stands still on its way at ({:.0}, {:.0}, {:.0}), {state}, package {package}: {why} ({})", self.clock_text, r.label, w.feet[0], w.feet[1], w.feet[2], stood.spent());
         }
         self.stalls.keep(&on_way);
     }
