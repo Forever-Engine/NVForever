@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "stubs_b_actor_tilt_angle",
-  "description": "Read-only observer probe for JIP LN GetActorTiltAngle and SetActorTiltAngle on PlayerRef, DocMitchellREF (0x104C0F), and a non-actor placed weapon reference.",
+  "description": "Isolated-staging probe for JIP LN GetActorTiltAngle and SetActorTiltAngle on PlayerRef, DocMitchellREF (0x104C0F), and a non-actor placed weapon reference, including next-frame persistence.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -71,6 +71,21 @@
             "rProp.MarkForDelete",
             "PrintToConsole \"PROBE|sb_03_actor_tilt_angle|p0=%.2f,%.2f,%.2f|p1=%.2f,%.2f,%.2f|ret=%g/%g/%g\" fPX0 fPY0 fPZ0 fPX1 fPY1 fPZ1 iRX iRY iRZ",
             "PrintToConsole \"PROBE|sb_03_actor_tilt_angle_npc|doc=%.2f->%.2f(r=%g)|prop=%.2f->%.2f(r=%g)\" fDX0 fDX1 iRD fWX0 fWX1 iRW"
+          ],
+          "wait_ticks_after": 1,
+          "extra_steps": [
+            {
+              "suffix": "next_frame",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rDoc = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",
+                "float fPX = Player.GetActorTiltAngle X",
+                "float fPY = Player.GetActorTiltAngle Y",
+                "float fPZ = Player.GetActorTiltAngle Z",
+                "float fDX = rDoc.GetActorTiltAngle X",
+                "PrintToConsole \"PROBE|sb_03_actor_tilt_angle|next|px=%.2f,py=%.2f,pz=%.2f|doc=%.2f\" fPX fPY fPZ fDX"
+              ]
+            }
           ]
         }
       ]
