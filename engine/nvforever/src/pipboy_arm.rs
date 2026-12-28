@@ -461,6 +461,7 @@ pub(crate) struct MenusWorn(Option<Handle<NifMaterial>>);
 
 /// Estimate the active lamp from the posed cap, in the same world space as the
 /// casing fragments. No visible glow or missing geometry means no spill [hypothesis].
+#[allow(clippy::too_many_arguments)]
 fn cloak_lamp(
     field: Option<Res<StealthField>>,
     worn: Res<MenusWorn>,
