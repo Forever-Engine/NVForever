@@ -577,7 +577,7 @@ pub struct Muzzle {
 pub fn spawn_muzzle(commands: &mut Commands, actor: &SpawnedActor, weapon_node: usize, part: &PreparedPart, reference: u32) -> Option<Entity> {
     let at = part.muzzle?;
     let e = commands.spawn((Name::new("Muzzle"), Muzzle { reference }, Transform::from_matrix(Mat4::from(at)), Visibility::Inherited)).id();
-    commands.entity(actor.nodes[weapon_node]).add_child(e);
+    attach(commands, actor.nodes[weapon_node], e);
     Some(e)
 }
 
@@ -673,7 +673,7 @@ pub fn spawn_model(
         if let Some(n) = &s.name {
             commands.entity(e).insert((nvf_assets::actor::ShapeName(n.to_ascii_lowercase()), s.stored_look()));
         }
-        commands.entity(actor.nodes[bone.unwrap_or(weapon_node)]).add_child(e);
+        let node = actor.nodes[bone.unwrap_or(weapon_node)];
         if bone.is_some() {
             commands.entity(e).insert(OnBack);
             out.back.push(e);
@@ -691,9 +691,25 @@ pub fn spawn_model(
         if let Some(drawn) = bone.is_none().then(|| drawn_place(held, s)).flatten() {
             out.posed.push((e, tr, Transform::from_matrix(Mat4::from(drawn))));
         }
+        // Last, after the shape's own components: with the body gone it goes too.
+        attach(commands, node, e);
         out.all.push(e);
     }
     out
+}
+
+/// `child` under `parent` when the command applies. A body can go in the frame it is armed
+/// in (an actor's body despawned by a system whose commands apply first, #10440): then
+/// `child` goes too, and nothing is reported, as there is nothing wrong with the child.
+/// A plain `add_child` failed there, after the `CreatureArms` insert it came with.
+pub fn attach(commands: &mut Commands, parent: Entity, child: Entity) {
+    commands.queue(move |world: &mut World| {
+        if let Ok(mut p) = world.get_entity_mut(parent) {
+            p.add_child(child);
+        } else {
+            let _ = world.try_despawn(child);
+        }
+    });
 }
 
 /// Shape `s`'s place below the model's root with the weapon in the hand: each part above

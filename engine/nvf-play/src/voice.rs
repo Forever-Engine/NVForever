@@ -415,10 +415,14 @@ pub struct VoiceState {
     pub started: u64,
     /// Responses that started without a file, leaving out the silent ones ([`silent_text`]:
     /// no words to say, so no file is expected) and those no voice has a file of
-    /// ([`VoiceBank::recorded`]); the reports' `audio` anomaly reads this.
+    /// ([`VoiceBank::recorded`]) or whose speaker has no voice type; the reports' `audio` anomaly reads this.
     pub missing: u64,
     /// Responses that started with no file in any voice (never recorded, #6810).
     pub unrecorded: u64,
+    /// Responses that another voice has a file of, said by a speaker whose record names no
+    /// voice type (Black Mountain's Nightkin, #10438): not missing, there is no folder to
+    /// look in [hypothesis: silent in the original too, voice.md §7].
+    pub voiceless: u64,
     /// The last of those responses (the reports' `audio` anomaly names it, #6810).
     pub last_missing: Option<MissingLine>,
     /// Responses that started out of the player's hearing (no sound, no subtitle).
@@ -835,7 +839,10 @@ fn play(
             Some(vt) => bank.file_for_voice(s.info.0, k, vt.0),
             None => base.and_then(|b| bank.file(s.info.0, k, b.0)),
         };
-        let file = own.or_else(|| fixed.and_then(|f| bank.file(s.info.0, k, f.0)));
+        // Last, the placed record's own voice, for a line bound to it (#10439).
+        let file = own
+            .or_else(|| fixed.and_then(|f| bank.file(s.info.0, k, f.0)))
+            .or_else(|| bank.file_for_voice(s.info.0, k, g.record_voice(placed, base, s.info)?.0));
         // A line outside the conversation is heard from where it is said, or not at all;
         // a 2D one (Say's is2D) as the conversation's.
         // How far: from the nearer listener (`crate::sfx::heard_distance`).
@@ -1021,6 +1028,10 @@ fn play(
                     // No voice has a file of it: never recorded, nothing to find (#6810).
                     st.unrecorded += 1;
                     info!("voice: {who} line {} response {number} has no recording in any voice (said silent, for its text's length)", g.data.name(s.info));
+                } else if vt.is_none() {
+                    // The speaker's record names no voice type: no file to look for (#10438).
+                    st.voiceless += 1;
+                    info!("voice: {who} has no voice type: line {} response {number} is said silent", g.data.name(s.info));
                 } else {
                     info!("voice: no file for {who} line {} response {number} (voice type {}; tried {})", g.data.name(s.info), line.voice_type.as_deref().unwrap_or("none"), line.tried.as_deref().unwrap_or("no path"));
                     if !silent_text(text) {
@@ -1109,8 +1120,8 @@ impl Plugin for VoicePlugin {
 fn report(mut exit: MessageReader<AppExit>, state: Res<VoiceState>) {
     if exit.read().next().is_some() {
         info!(
-            "voice summary: {} responses started with a file, {} without one, {} started out of the player's hearing (silent, no subtitle while out of it), {} through the voice filter, {} through the room's reverb, {} long generic death files cut to one cry, {} with no recording in any voice",
-            state.started, state.missing, state.unheard, state.filtered, state.reverbed, state.one_cry, state.unrecorded
+            "voice summary: {} responses started with a file, {} without one, {} started out of the player's hearing (silent, no subtitle while out of it), {} through the voice filter, {} through the room's reverb, {} long generic death files cut to one cry, {} with no recording in any voice, {} by a speaker without a voice type",
+            state.started, state.missing, state.unheard, state.filtered, state.reverbed, state.one_cry, state.unrecorded, state.voiceless
         );
     }
 }

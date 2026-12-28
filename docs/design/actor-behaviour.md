@@ -1032,7 +1032,10 @@ Now (`fnv_ai::process`, the residents' `process_levels`):
     cell is moved every frame, still without the high process's extras, so it comes
     through a load door when it would have in sight [design: the original's rule for
     actors heading to the player's area is not documented]. Smoke scenario
-    `ringo-comes-out`.
+    `ringo-comes-out`. It chooses its package at its periodic turn (about every 10 s), as
+    in sight, not at each of these updates: a random condition was drawn again every frame
+    until a package that kept the actor at home won (#10408). The 18 s and 120 s updates
+    choose before they walk (#3041).
 
   Moving between the two keeps the share of the interval the actor is owed.
 - **No Low Level Processing**: no update at all out of the loaded area, not even for

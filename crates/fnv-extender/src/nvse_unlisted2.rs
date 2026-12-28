@@ -248,7 +248,12 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         "getanimpathbysequencetype" => {
             let Some(a) = subject else { return Some(Err("GetAnimPathBySequenceType: no actor".into())) };
             let t = args.first().and_then(|v| if let XVal::Num(n) = v { Some(*n) } else { None }).unwrap_or(0.0);
-            let clip = if t == 0.0 { g.playing_sequences(a).into_iter().next() } else { None };
+            let clip = if t == 0.0 {
+                let body = g.anim_state(a).and_then(|s| s.clip.clone());
+                body.or_else(|| g.playing_sequences(a).into_iter().find(|p| g.weapon_clip_at(a, g.senses.first_person, p).is_none()))
+            } else {
+                g.anim_state(a).and_then(|s| s.weapon_clip.as_ref()).filter(|_| t == crate::nvse_knvse::WEAPON_SEQUENCE as f64).map(|c| c.path.to_string())
+            };
             XVal::Str(clip.unwrap_or_default())
         }
         // The answers kNVSE gave for vanilla animations, even the one playing [observed:
@@ -320,7 +325,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let Some(group) = code else { return Some(Ok(XVal::Num(0.0))) };
             let flag = args.get(1).and_then(|v| if let XVal::Num(n) = v { Some(*n as i32) } else { None }).unwrap_or(0);
             let name = g.anim_group_name(group);
-            g.ask_anim(fnv_game::anims::AnimRequest { on, group, name, start: fnv_game::anims::Start::from_flag(flag) });
+            g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on, group, name, start: fnv_game::anims::Start::from_flag(flag) });
             XVal::Num(1.0)
         }
         // `pattern [n]`: the paths a wildcard pattern matches, folders and the `.` and

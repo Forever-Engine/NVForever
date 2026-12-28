@@ -43,8 +43,11 @@ fn list(g: &mut Game, items: Vec<XVal>) -> XVal {
 /// The script extender files NVForever stands in for, by name without `.dll`, without
 /// regard to case; a name with `.dll` is not found [observed: plugins1 and plugins2, the
 /// five plugins of the owner's Data\NVSE\Plugins and the extender's own nvse_1_4 and
-/// nvse_steam_loader give 1, "jip_nvse.dll" 0].
-const DLLS: [&str; 7] = ["jip_nvse", "johnnyguitar", "showoffnvse", "knvse", "mcm", "nvse_1_4", "nvse_steam_loader"];
+/// nvse_steam_loader give 1, "jip_nvse.dll" 0]. `mlf` is FNV Mod Limit Fix, whose work
+/// (more files open at once than the original allows) NVForever has without it: it has
+/// no such limit [design; observed: the plugin's file is `NVSE\Plugins\mlf.dll` in
+/// Nuclear Sunset's "[DB] - FNV Mod Limit Fix" mod folder].
+const DLLS: [&str; 8] = ["jip_nvse", "johnnyguitar", "showoffnvse", "knvse", "mcm", "nvse_1_4", "nvse_steam_loader", "mlf"];
 
 /// ShowOff's easing of `t` (0–1) by name and mode, 0 in, 1 out, 2 in-out, the Penner
 /// curves; an unknown name gives -1 [observed: plugins1 and plugins2, quad, cubic, quart,
@@ -721,7 +724,7 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             // every sub-type answered "moving", so Enhanced Movement's sprint, which
             // stays off while `IsAnimPlayingEx 2 5` (a jump) holds, never started.
             let group = st.group.unwrap_or("");
-            let jump = group.starts_with("Jump");
+            let jump = st.jump.is_some() || group.starts_with("Jump");
             let flags = num(args, 2, 0.0) as i64;
             let variation = (flags & 1 == 0 || group.starts_with("Fast")) && flags & 2 == 0 && (flags & 4 == 0 || group.starts_with("Turn"));
             // Miscellaneous (category 1): sub-type 0 any, 1 Idle, 2 (Un-)Equip/Holster,
@@ -740,8 +743,19 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                 (2, 0) => (moving || jump) && variation,
                 (2, 5) => jump,
                 (2, s) => variation && st.moving == [MoveDir::None, MoveDir::Forward, MoveDir::Backward, MoveDir::Left, MoveDir::Right].get(s.clamp(0, 4) as usize).copied().unwrap_or(MoveDir::None) && moving,
-                (3, _) => st.action.is_some_and(|x| matches!(x, AnimAction::Attack | AnimAction::FollowThrough | AnimAction::AttackReturn)),
-                (4, _) => st.action.is_some_and(|x| matches!(x, AnimAction::Reload | AnimAction::ReloadOpen)),
+                // Attack: the sub-type and the variation flags from the attack clip's group
+                // [documented: GECK wiki IsAnimPlayingEx].
+                (3, sub) => {
+                    let attacking = st.action.is_some_and(|x| matches!(x, AnimAction::Attack | AnimAction::FollowThrough | AnimAction::AttackReturn));
+                    let clip = st.weapon_group().and_then(attack_type);
+                    (sub == 0 && flags == 0 && attacking) || clip.is_some_and(|(is, has)| (sub == 0 || sub == is) && has & flags == flags)
+                }
+                (4, _) => {
+                    st.action.is_some_and(|x| matches!(x, AnimAction::Reload | AnimAction::ReloadOpen))
+                        || st.weapon_group().is_some_and(|g| g.get(..6).is_some_and(|r| r.eq_ignore_ascii_case("reload")))
+                }
+                // Weapon jam [documented: the same page].
+                (5, _) => st.action == Some(AnimAction::Jam) || st.weapon_group().is_some_and(|g| g.get(..3).is_some_and(|j| j.eq_ignore_ascii_case("jam"))),
                 _ => false,
             })
         }
@@ -814,3 +828,45 @@ mod w6d10_mapmarker_rep_tests;
 #[cfg(test)]
 #[path = "w6d11_listaddarray_tests.rs"]
 mod w6d11_listaddarray_tests;
+
+/// IsAnimPlayingEx's attack sub-types from 1, and `AttackPower` 23 [documented: GECK wiki
+/// IsAnimPlayingEx].
+const ATTACK_TYPES: [&str; 22] = [
+    "AttackLeft", "AttackRight", "Attack3", "Attack4", "Attack5", "Attack6", "Attack7", "Attack8", "Attack9", "AttackLoop", "AttackSpin",
+    "AttackSpin2", "AttackThrow", "AttackThrow2", "AttackThrow3", "AttackThrow4", "AttackThrow5", "AttackThrow6", "AttackThrow7", "AttackThrow8",
+    "PlaceMine", "PlaceMine2",
+];
+
+/// The sub-type and variation flags (1 up, 2 down, 4 iron sights) IsAnimPlayingEx gives the
+/// attack group spelt `group`; `None` for another group. Every power attack is `AttackPower`
+/// [hypothesis: the page has one sub-type for the directional and custom ones].
+fn attack_type(group: &str) -> Option<(i64, i64)> {
+    let mut name = group.to_ascii_lowercase();
+    let mut flags = 0;
+    for (end, flag) in [("up", 1), ("down", 2), ("is", 4)] {
+        if let Some(cut) = name.strip_suffix(end) {
+            name = cut.to_string();
+            flags |= flag;
+        }
+    }
+    if name.starts_with("attack") && name.ends_with("power") {
+        return Some((23, flags));
+    }
+    ATTACK_TYPES.iter().position(|t| t.eq_ignore_ascii_case(&name)).map(|k| (k as i64 + 1, flags))
+}
+
+#[cfg(test)]
+mod attack_type_tests {
+    use super::attack_type;
+
+    #[test]
+    fn an_attack_group_gives_its_sub_type_and_flags() {
+        assert_eq!(attack_type("AttackLeft"), Some((1, 0)));
+        assert_eq!(attack_type("attackrightis"), Some((2, 4)));
+        assert_eq!(attack_type("AttackSpin2ISDown"), Some((12, 6)));
+        assert_eq!(attack_type("Attack9Up"), Some((9, 1)));
+        assert_eq!(attack_type("PlaceMine2"), Some((22, 0)));
+        assert_eq!(attack_type("AttackForwardPower"), Some((23, 0)));
+        assert_eq!(attack_type("ReloadA"), None);
+    }
+}
