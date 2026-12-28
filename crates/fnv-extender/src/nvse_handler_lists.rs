@@ -32,7 +32,7 @@ const KNOWN: &[&str] = &[
     "oncombatend", "ondeath", "ondrop", "onhit", "onhitwith", "onload", "onmagiceffecthit", "onmurder",
     "onpackagestart", "onpackagechange", "onpackagedone", "onreset", "onsell", "onstartcombat", "ontrigger",
     "ontriggerenter", "ontriggerleave", "onapplyimod", "onremoveimod", "onlockbroken", "onlockpicksuccess",
-    "onlockpickbroken", "onterminalhacked", "onterminalhackfailed", "onrepair", "ondisable", "onenable",
+    "onlockpickbroken", "onterminalhacked", "onterminalhackfailed", "onrepair", "ondisable", "onenable", "saytodone",
     "loadgame", "postloadgame", "savegame", "newgame", "exitgame", "exittomainmenu", "qqq", "runtimescripterror",
     "deletegame", "renamegame", "renamenewgame", "deletegamename", "renamegamename", "renamenewgamename",
     "showoff:onadd", "showoff:onexplosionhit", "showoff:onpreactivate", "showoff:onprescriptedactivate",
@@ -40,7 +40,7 @@ const KNOWN: &[&str] = &[
     "showoff:onpcmiscstatchange", "showoff:onreadbook", "showoff:onquestadded",
     "showoff:oncompleteobjective", "showoff:ondisplayobjective", "showoff:onweaponunholster", "showoff:onfireweapon",
     "showoff:onprojectilecreate", "showoff:onprojectiledestroy", "showoff:onweaponholster",
-    "showoff:onshowcornermessage",
+    "showoff:onshowcornermessage", "showoff:onplayerjump",
 ];
 
 /// The StringMap of a handler's filters: "first"/"second" for SetEventHandler, the
