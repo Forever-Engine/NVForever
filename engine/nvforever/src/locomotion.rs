@@ -2618,7 +2618,7 @@ mod tests {
     /// on it when the draw ends, and until the weapon's own step has faded in.
     #[test]
     fn the_unarmed_step_to_the_left_shows_until_the_weapons_own_has_faded_in() {
-        let stand = set();
+        let stand = Arc::new(with(&set(), &[(Move::Left, r"locomotion\mtleft.kf")]));
         let moves = |moves: &[(Move, &str)]| {
             let mut s = with(&stand, moves);
             s.clips.retain(|m, _| moves.iter().any(|(k, _)| k == m));
