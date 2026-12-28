@@ -296,14 +296,21 @@ moves too, once for each item of the host's world, whoever takes it (issue #6105
   so each further copy improves the note whoever takes it.
 - **Once.** The host saves how many units at each source it counted for guests (`coop-save.md` §5).
   Each guest starts at the first unit of its private stack. Two guests taking their first unit count
-  once. The next unit counts when either reaches it. A fresh stream starts that guest at the first
-  unit again and keeps the saved count. A private pickup marks units only if a block ran.
+  once. The next unit counts when either reaches it. A new game or a new occupant of a slot
+  starts at the first unit and keeps the saved count. A stream reset in the same game keeps
+  the guest's position but discards any unfinished request group. A private pickup marks
+  units only if a block ran.
 - **What a guest drops or puts into a shared container** is known to the story only for as many as
   guests took and the host counted. When the host picks up more than that (an item the guest bought or
   brought along), the script runs in full, as for any item new to the host.
 - **Shared loot on.** Quick Loot on a body or container uses the same host decisions as the full
   menu, including ordinary items. The host counts only grants, using the stock left at each move.
   It processes takes, puts and drops in receive order and clears deleted drops after the batch.
+  [design] Each direction keeps refused enqueues in order per peer, including menu closes
+  and answers. Once accepted, only the reliable stream retransmits a word. A reset discards
+  the old queue. The guest settles answers already received and reverses shared edits that
+  never entered the stream. A move accepted just before a reset can lose its answer. Its
+  outcome is unknown, so the guest leaves it alone and requests fresh stock on the next open.
 - **Shared loot off.** The guest reports successful transfers of story items from either list.
   A weapon lying beside a body goes through the loose pickup path. The host keeps its copy.
   The guest remembers up to 32 recent private container or body requests (`OWN_TAKES_MAX`) to

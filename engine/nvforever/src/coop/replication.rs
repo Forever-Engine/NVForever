@@ -159,6 +159,29 @@ pub(super) fn solo_perf() -> bool {
 }
 
 impl Repl {
+    // A disconnect can pre-empt guest_side while the solo snapshot is pending.
+    // Only replies before the first boundary can settle this guest's old edits.
+    fn finish_loot(&mut self, sim: &mut nvf_play::sim::SimState) {
+        let mut replies = std::mem::take(&mut self.loot_in);
+        let mut current = true;
+        self.inbox.retain(|e| {
+            match e {
+                Event::RelReset { id: 0 } => current = false,
+                Event::Reliable { id: 0, item } if item.first() == Some(&repl::kind::LOOT) => {
+                    if current {
+                        if let Some(l) = nvf_coop::loot::unpack_loot(item) {
+                            replies.push((0, Incoming::Menu(l)));
+                        }
+                    }
+                    return false;
+                }
+                _ => {}
+            }
+            true
+        });
+        super::loot::finish_stream(&mut self.loot, sim, replies);
+    }
+
     /// A guest's digest goes on its next frame (the syncing screen's ask follows it on
     /// the same stream, so what its own save changed in its area is sent back first).
     pub(super) fn digest_now(&mut self) {
@@ -832,6 +855,9 @@ pub(super) fn replicate(
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             rt.game.coop_effects = None;
         }
+        if let Some(s) = sim.as_deref_mut() {
+            coop.repl.finish_loot(s);
+        }
         // The link is gone with pickups still waiting for the host: nothing will answer
         // them, the units go back in the inventory before the state is dropped.
         if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty()) {
@@ -1185,11 +1211,12 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     drain_start_backlog(r, host_checks, now, |rf| world_values(&sim.world, rf, shared_items), |rf| sim.ref_name(None, rf).as_deref().unwrap_or("?").to_string());
     for e in std::mem::take(&mut r.inbox) {
         match e {
+            Event::Restarted { id } => r.loot_in.push((id, Incoming::Restart)),
             Event::RelReset { id } => {
                 r.rules_sent = None;
                 r.hit_companions_sent = None;
                 r.games_sent = None;
-                r.loot_in.push((id, Incoming::Restart));
+                r.loot_in.push((id, Incoming::Resync));
                 r.lobby_sent = None;
                 r.standing_sent = None;
                 if !r.anims_for.contains(&id) {
@@ -1618,7 +1645,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                     g.coop_vitals.clear();
                 }
                 r.perks_sent = None;
-                r.loot.host_restarted();
+                super::loot::finish_stream(&mut r.loot, sim, std::mem::take(&mut r.loot_in));
                 // A host started again counts its clock from zero: the lag is measured over
                 // the new run's lowest (124204 ms read after a load's handoff, 2-6 ms
                 // before, otherwise [observed: buckallobill, in game, FNV 1.4.0.525]). Only the perf line reads it.
@@ -1673,7 +1700,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         // lacks: not a put into a body the player has open (`loot::flush`).
                         let dressing = matches!(c.value, Value::Look { .. }) && r.loot.watching(c.reference);
                         if dressing {
-                            super::loot::flush(link, &mut r.loot, sim, c.reference);
+                            super::loot::flush(&mut r.loot, sim, c.reference);
                         }
                         let applied = apply_heard(sim, r, &c, residents.as_deref_mut(), commands);
                         if dressing {

@@ -2934,6 +2934,8 @@ fn take_events(
     for e in link.events() {
         if let Some(id) = guest_started_over(&e, is_host) {
             forget_player(&coop.social_open, id);
+            // Keep a change of occupant in order with the old and new games' loot.
+            coop.repl.inbox.push(Event::Restarted { id });
         }
         match e {
             Event::Welcomed(id) => {
@@ -3079,6 +3081,7 @@ fn take_events(
                 coop.state_logged.remove(&id);
                 coop.checks.forget(id);
                 coop.repl.loot.stream_restarted(id);
+                coop.repl.loot.forget_answers(id);
                 coop.progress.checks.left(id);
                 if id == 0 {
                     coop.host = None;
@@ -6705,7 +6708,7 @@ mod tests {
         assert_eq!(coop.joining, Joining::Failed("That is not a lobby code: check it with the host.".into()));
     }
 
-    struct NoTransport;
+    pub(super) struct NoTransport;
     impl nvf_coop::seam::Transport for NoTransport {
         fn send_to(&self, bytes: &[u8], _to: std::net::SocketAddr) -> std::io::Result<usize> {
             Ok(bytes.len())
