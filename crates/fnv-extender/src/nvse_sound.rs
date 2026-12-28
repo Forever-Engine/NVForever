@@ -140,11 +140,24 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             }
             zero
         }
-        // JohnnyGuitar's `sound ref`: returns 0 and leaves the sound playing [observed:
-        // sound1, a PlaySound3D on the player still playing 6 frames on; hypothesis: it
-        // stops only sounds the game attached to the reference itself; observed: gaps4,
-        // returns 0]. nvse_gaps also had an arm for it, which never ran (#7895).
-        "stopsoundalt" => zero,
+        // JohnnyGuitar's `sound source [fadeTime]`: stops playings of `sound` bound to
+        // `source` without stopping other references playing the same SOUN; returns 1 when
+        // a matching playing was stopped, else 0 [documented: GECK wiki StopSoundAlt;
+        // observed: gaps4, returns 0 when nothing is playing; note: the earlier sound1
+        // player-source probe observed IsSoundPlaying still 1 immediately/6 frames on and
+        // is revisited by committed probe `sa_03_stop_sound_alt_per_ref`].
+        "stopsoundalt" => {
+            let (Some(s), Some(src)) = (form(args, 0), form(args, 1)) else { return Some(Ok(zero)) };
+            let stopped = g.gaps.sounds.stop_source(s, src, frame);
+            if stopped {
+                if let Some(XVal::Num(fade)) = args.get(2) {
+                    if *fade > 0.0 && fade.is_finite() {
+                        g.other.jg9.fades_out.push((s, *fade as f32));
+                    }
+                }
+            }
+            yes(stopped)
+        }
         // JIP's `sound flagID [newValue]` (`0..=31`, SNDD/SNDX flags; `0..=13` documented,
         // `14`/`15` observed in `w6d2_08_sound_flag_oob_and_clone`, `16..=31` [design])
         // [documented: GECK wiki GetSoundFlag, SetSoundFlag; observed: gaps4, SetSoundFlag
@@ -218,7 +231,7 @@ mod tests {
         // PlaySound, then StopSound in the same frame: the stop covers that play.
         let first = st.ask(FormId(7), None, 10);
         st.stop(FormId(7), 10);
-        assert_eq!(st.stops, vec![(FormId(7), first)]);
+        assert_eq!(st.stops, vec![(FormId(7), None, first)]);
         // StopSound, then PlaySound: the new one is asked for after it, a higher id.
         let second = st.ask(FormId(7), None, 10);
         assert!(second > first);
@@ -226,5 +239,27 @@ mod tests {
         st.stops.clear();
         st.stop(FormId(8), 10);
         assert!(st.stops.is_empty());
+    }
+
+    #[test]
+    fn stop_source_stops_only_matching_reference() {
+        let mut st = SoundState::default();
+        let ref_a = FormId(0x100);
+        let ref_b = FormId(0x200);
+        let s = FormId(7);
+        let _id_2d = st.ask(s, None, 10);
+        let _id_a = st.ask(s, Some(ref_a), 10);
+        let id_b = st.ask(s, Some(ref_b), 10);
+        assert!(st.stop_source(s, ref_a, 12));
+        assert_eq!(st.stops, vec![(s, Some(ref_a), id_b)]);
+        // Second stop on ref_a finds nothing active and pushes no stop.
+        st.stops.clear();
+        assert!(!st.stop_source(s, ref_a, 12));
+        assert!(st.stops.is_empty());
+        // On the next frame, ref_a is gone while ref_b and 2D remain playing.
+        st.tick(0.02, 13);
+        assert!(!st.played.iter().any(|p| p.source == Some(ref_a)));
+        assert!(st.played.iter().any(|p| p.source == Some(ref_b) && st.playing(p, 13)));
+        assert!(st.played.iter().any(|p| p.source.is_none() && st.playing(p, 13)));
     }
 }

@@ -95,7 +95,7 @@ fn named_animation_sound_visibility_is_isolated_from_other_sound_commands() {
     g.frame = 21;
     assert_player_array(&mut g);
     assert_eq!(stop_looping(&mut g), PLAYING);
-    assert_eq!(g.gaps.sounds.stops, [(SOUND, script_id)]);
+    assert_eq!(g.gaps.sounds.stops, [(SOUND, None, script_id)]);
     g.frame = 22;
     visible(&mut g, SILENT);
     assert_eq!(players(&mut g), SILENT);
@@ -109,4 +109,21 @@ fn named_animation_sound_visibility_is_isolated_from_other_sound_commands() {
     visible(&mut g, PLAYING);
     assert_eq!(players(&mut g), SILENT);
     assert_eq!(stop_looping(&mut g), SILENT);
+
+    // StopSoundAlt stops only the named source reference, leaving other references playing.
+    g.gaps.sounds.stops.clear();
+    let other_ref = FormId(0x999);
+    let _id_p = g.gaps.sounds.ask(SOUND, Some(PLAYER), g.frame);
+    let id_o = g.gaps.sounds.ask(SOUND, Some(other_ref), g.frame);
+    g.frame = 27;
+    assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), PLAYING);
+    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), PLAYING);
+    assert_eq!(g.gaps.sounds.stops, [(SOUND, Some(PLAYER), id_o)]);
+    // Second StopSoundAlt on player returns 0.
+    assert_eq!(query(&mut g, "SetFunctionValue (StopSoundAlt TestSound player)"), SILENT);
+    g.frame = 28;
+    g.gaps.sounds.tick(0.02, g.frame);
+    assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound player)"), SILENT);
+    // Sound is still playing overall because other_ref was not stopped.
+    assert_eq!(query(&mut g, "SetFunctionValue (IsSoundPlaying TestSound)"), PLAYING);
 }
