@@ -2494,7 +2494,16 @@ fn free_number(r: &mut Repl, sim: &mut nvf_play::sim::SimState, script: Option<&
         let _ = settle_pickup(sim, held, true);
     }
     match script.and_then(|s| s.rt.as_mut()) {
-        Some(rt) => nvf_play::script::with_world(rt, sim, |rt| rt.game.free_created_number(rf)),
+        Some(rt) => nvf_play::script::with_world(rt, sim, |rt| {
+            // The reset cleared the old flags. A global destroyed flag can reach
+            // us in the new stream before its creation comes into range.
+            let destroyed = r.untold.contains(&id) && rt.game.extra.get(&rf).is_some_and(|e| e.destroyed);
+            let removed = rt.game.free_created_number(rf);
+            if destroyed {
+                rt.game.follow_host_destroyed(rf, true);
+            }
+            removed
+        }),
         None => sim.world.remove_created(rf),
     };
     r.untold.remove(&id);
@@ -4014,6 +4023,16 @@ mod tests {
             assert_eq!(r.freed, [TWICE.0], "the pile's collision goes");
             assert!(r.untold.is_empty());
         }
+    }
+
+    #[test]
+    fn a_new_streams_destroyed_flag_can_arrive_before_its_creation() {
+        let mut world = guest_of_an_older_run(&[(TWICE, PILE)]);
+        hear(&mut world, true, says(TWICE, &[Value::Destroyed(true)]));
+        hear(&mut world, false, says(TWICE, &[made(BOX), THERE]));
+        assert_eq!(state(&world, TWICE).unwrap().base.0, BOX);
+        let game = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
+        assert!(game.extra.get(&TWICE).is_some_and(|e| e.destroyed));
     }
 
     /// The pile's link goes from both ends with the pile, though no stream started again.
