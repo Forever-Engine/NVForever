@@ -3670,7 +3670,7 @@ what follows was found on synthetic shapes, and that the reported places are the
   from the foot of the stair). At a sprint (520) along a wall a step can sink the feet about 2.5
   into a floor without thickness, and the character then stalls [observed: 1 synthetic walk].
 
-### 6.9.8 Flights of tall risers, a pillar beside a ledge, a point overhead (issue #9495, 2026-12-28)
+### 6.9.8 Flights of tall risers, a wall beside a ledge, a point overhead (issue #9495, 2026-12-28)
 
 The reported places were measured with game data [observed: walks in the game on main of
 2026-12-27, and `fnvtool phys cell` rays, reported on the issue's work]:
@@ -3678,9 +3678,13 @@ The reported places were measured with game data [observed: walks in the game on
 - **Rivet City lab stairs** (`RCLgStairs01` 0x0A053E87): a low lip, a first riser of about 25,
   then risers of about 30 every 24 units; the treads are 24 deep and tilt up about 7.5°. The
   walk stood still for about 1.5 s on the first tread, the sprint further up.
-- **Project Purity's rotunda** (`PPurity01`): the way between a pillar's slanted face and a
-  ledge about 21 high narrows to less than the character's width. It stood there, and did not
-  step up onto the ledge.
+- **The same stairs, walked with the first version of this change** [observed: game runs and
+  `fnvtool phys walk` on the maintainer's PC, pull request #10410]: treads 21 deep, tilted by
+  about 7°, risers of 29 to 30, a wall along the side. At 100 steps a second and more the
+  walk was held for good where it slid along that wall.
+- **Project Purity's rotunda** (`PPurity01`) [observed: rays, the same]: the floor between a
+  pillar's slanted face (0x0A056575) and a plate about 27 high (0x0A07CBE8) closes to about
+  25, less than the character's width. It stood there, leaning on the plate's edge.
 - **The gift shop's rubble** (`PPurity02`, 0x0A09C060): the walk stops where a slope of 24°
   turns into one of 10°. Over it hangs a static (0x0A09C07C) whose underside is a point,
   its faces about 41° from level, lowest about 13 beside the way and some 128 above the
@@ -3701,6 +3705,13 @@ The reported places were measured with game data [observed: walks in the game on
   clearance met the pillar's face first and never reported the ledge's edge. Pressed against
   the pillar closer than the clearance, the cast up took the pillar for a ceiling: no headroom,
   no step.
+- A tread had to reach 22 from its edge, so one 21 deep, or one under a leaning riser, was
+  none. In the corner of a riser and a side wall the cone comes only 0.1 to 0.2 up the edge
+  in a step, less than the 0.25 asked for, and the wedge rule puts it back. Sliding along a
+  riser used up the 64 a climb lasts. A sprint goes from edge to edge without standing on a
+  tread, and its next riser was measured from the ground before the stairs.
+- The rotunda's plate is above `step_height` and no stair, so no step rule covered it. Whether
+  a step got further was compared in the wrong unit, which refused short steps along a wall.
 - Between the face overhead and the ground the controller's sweep slid from the one to the
   other and back until its 20 sweeps were spent, and made no headway at all, though the way
   along both was open.
@@ -3710,7 +3721,14 @@ The reported places were measured with game data [observed: walks in the game on
 - A top also counts for the tall step when it reaches 22 from its own edge, level or tilted by
   up to 11° (looked at in two parts, each within 2). The limits of §6.9.6 stay: at most 34 above
   the tread, no thin wall, no crest.
-- A tall step goes at least 1.2 forward (the gap and 0.5).
+- With another riser behind it a tread needs to reach only 16. Any rise counts for a tall step.
+- Steps that were held back do not use up the climb, and a tread whose edge the character leans
+  on is the one the next riser is measured from (without a climb under way: only when that
+  riser is part of a flight).
+- A tall step goes at least 1.7 forward (the gap and 1).
+- A ledge of up to 30 that reaches 22 back from its edge is climbed when a wall presses the
+  character against its side (`PRESSED_LEDGE`): as high as it gets onto a ledge straight ahead
+  at a walk (§6.9.6).
 - From level ground a riser of up to 34 is climbed when it starts a flight: its tread is such a
   top, and within 48 of its edge walkable ground lies another 12 to 34 higher. A single ledge
   stays as it was.
@@ -3728,7 +3746,11 @@ with no hold over 0.25 s. Before, 75 of 140 of these walks for each were held lo
 risers of 37 and 44 stop a walk. A mound under a hanging point 6 to 19 beside the way, with
 120 to 132 of room, is walked with no hold; of 1,540 such walks, straight at the point
 included, 506 were held before and 15 now, all 15 straight at it. The crate's other tests are
-unchanged. Not run on the machine that made the change: anything with game data.
+unchanged. `crates/fnv-phys/tests/pressed_steps.rs` has the two shapes measured since, at 30,
+60, 75, 100, 144 and 240 steps a second and 75 to 520 units/s: stairs of 21 at slants up to 30°
+along a wall, and the closing floor beside a plate of 21 to 28.5, from six ways, all walked; a
+plate of 32, or one 14 deep, still stops the character. Not run on the machine that made the
+change: anything with game data.
 
 **Open**: whether the original's player passes the gift shop's rubble at all is not known.
 At a run risers over 34 are climbed by the cone's perch on their edge, as before (§6.9.6). What the original does on the lab stairs:

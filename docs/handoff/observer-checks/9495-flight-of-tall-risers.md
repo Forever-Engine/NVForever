@@ -6,7 +6,7 @@ walk; `tcl` off; the debug position every few frames
 Spec: #9495, [physics.md](../../spec-notes/physics.md) §6.9.8
 
 NVForever climbs risers of up to 34 in a flight, also as its first riser, and steps up from the
-gap between a pillar and a ledge no higher than 24 [design]. The heights at both places are
+gap between a pillar and a ledge no higher than 30 [design]. The heights at both places are
 measured, the original's walk there is not.
 
 1. Rivet City lab, the stairs at 0x0A053E87: walk, run and sprint up them, straight on. Report
