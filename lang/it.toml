@@ -1226,6 +1226,7 @@ name = "Italiano"
 "Kick {name}" = "Espelli {name}"
 "Ban {name}" = "Banna {name}"
 "Close Lobby" = "Chiudi lobby"
+"Finish or leave the staked match before closing the lobby." = "Termina o lascia la partita con puntata prima di chiudere la lobby."
 # [design; engine/nvf-play/src/lobby.rs and engine/nvforever/src/coop.rs] Split screen's lobby: opened to online players, and closed again.
 "This lobby is for player 2 on this PC only. Open it to online players and friends can join with a code." = "Questa lobby è solo per il giocatore 2 su questo PC. Aprila ai giocatori online e gli amici potranno unirsi con un codice."
 "Open to online players" = "Apri ai giocatori online"

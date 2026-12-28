@@ -142,6 +142,12 @@ impl Tables {
     pub fn waits_for(&self, players: &[u8]) -> Option<u8> {
         players.iter().copied().find(|p| self.lost.contains(p))
     }
+
+    /// A bare view marks a joined seat. Keep the host's link until its game
+    /// has acted on the owner's result, even if the view is already here.
+    pub fn waits_to_close(&self) -> bool {
+        (self.stake_held || self.stake_offered) && self.out.as_ref().is_some_and(|(_, g, b)| is_beat_game(*g) && b.is_empty())
+    }
 }
 
 /// How the staked match in a view of game `g` ended, if it did.
@@ -851,6 +857,12 @@ pub(crate) fn presence(mut tables: ResMut<Tables>, real: Res<Time<Real>>, mut mi
     }
 }
 
+/// An earlier offer can cross a later one. Once agreed, only the actual
+/// debit matters, including a match agreed for nothing.
+fn offered_caps(st: &crate::stake::Stake) -> bool {
+    st.open() && st.offers.iter().any(|&v| v > 0)
+}
+
 /// What this player's table shows, for the others: whichever match table is open.
 #[allow(clippy::type_complexity)]
 pub(crate) fn publish(
@@ -864,11 +876,13 @@ pub(crate) fn publish(
     let me = tables.me.unwrap_or(0);
     let mut out: Option<(u32, u8, Vec<u8>)> = None;
     let mut at: Option<(u8, u32)> = None;
+    let mut offered = false;
     if let Some(d) = darts.as_deref().and_then(|d| d.0.as_ref()) {
         at = Some((game::DARTS, d.board));
         let foe = foe.as_deref().and_then(|o| o.0.as_ref()).filter(|o| o.board == d.board && !o.gone).map(|o| o.actor.0);
         out = crate::minigames::darts_view(d, me, now, foe).map(|v| (d.board, game::DARTS, v.encode()));
         if d.joined.is_some() {
+            offered = d.bets.as_ref().is_some_and(offered_caps);
             out = Some((d.board, game::DARTS, Vec::new()));
         }
     }
@@ -880,6 +894,7 @@ pub(crate) fn publish(
         at = Some((game::POOL, p.table_ref));
         out = crate::pool::pool_view(p, me, now).map(|v| (p.table_ref, game::POOL, v.encode()));
         if p.joined.is_some() {
+            offered = p.stakes.bets.as_ref().is_some_and(offered_caps);
             out = Some((p.table_ref, game::POOL, Vec::new()));
         }
     }
@@ -887,6 +902,9 @@ pub(crate) fn publish(
     let held = darts.as_deref().and_then(|d| d.0.as_ref()).is_some_and(|d| d.staked()) || pool.as_deref().and_then(|p| p.0.as_ref()).is_some_and(|p| p.stakes.open());
     if tables.stake_held != held {
         tables.stake_held = held;
+    }
+    if tables.stake_offered != offered {
+        tables.stake_offered = offered;
     }
     if tables.out != out {
         if out.is_none() {
@@ -1102,6 +1120,26 @@ mod tests {
         let mut v = view(0, vec![0, 1, 2, 3]);
         v.bets = Some(StakeView { seats: Vec::new(), agreed: Some(50), end });
         view_blob(game::DARTS, &v.encode())
+    }
+
+    #[test]
+    fn closing_waits_for_a_joined_offer_until_the_stake_is_known() {
+        let mut st = crate::stake::Stake::new(false, 600, [1]);
+        st.heard(1, 600, Some(0), false);
+        assert_eq!(st.accept(), Some(0));
+        let mut t = Tables { on: true, host: true, me: Some(0), out: Some((7, game::POOL, Vec::new())), stake_offered: offered_caps(&st), ..default() };
+        assert!(!t.waits_to_close());
+        assert!(st.raise());
+        assert_eq!(st.accept(), Some(60));
+        t.stake_offered = offered_caps(&st);
+        assert!(t.waits_to_close());
+        st.heard(1, 600, Some(0), true);
+        assert_eq!(st.agreed, Some(0));
+        t.stake_offered = offered_caps(&st);
+        assert!(!t.waits_to_close(), "the earlier zero offer won the race");
+        t.stake_held = true;
+        t.out = Some((7, game::DARTS, view(0, vec![0, 1]).encode()));
+        assert!(!t.waits_to_close(), "the host owns this board");
     }
 
     #[test]
