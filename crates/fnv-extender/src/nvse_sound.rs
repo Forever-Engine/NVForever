@@ -151,10 +151,12 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         // sounds) [documented: GECK wiki StopSoundAlt; observed: Fallout: New Vegas
         // 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30 + JohnnyGuitar 5.28, 2026-12-28, isolated
         // clean-room staging, `sa_03_stop_sound_alt_per_ref`
-        // (`tools/capture/nvse/catalogs/stubs_a_stop_sound_alt.json`): non-Loop 0x4460 &
-        // 0xA538B return 1 and stop only the targeted ref (sibling stays 1; fade 0.05
-        // returns 1 and stops sibling), while Loop 0x174325 & 0x17AE34 return 0 and stay 1;
-        // zero DLL, PDB, or third-party source consulted].
+        // (`tools/capture/nvse/catalogs/stubs_a_stop_sound_alt.json`): non-Loop 0xA538B
+        // returns 0 when idle and 1 while playing, stopping only the targeted ref (sibling
+        // stays 1; fade 0.05 returns 1 and stops sibling), while Loop-flagged 0x174325
+        // returns 0 and stays 1 until StopSound; hypothesis: generalising the refusal rule
+        // to the `SNDD` `Loop` flag bit and following `SetSoundFlag` overrides; zero DLL,
+        // PDB, or third-party source consulted].
         "stopsoundalt" => {
             let (Some(s), Some(src)) = (form(args, 0), form(args, 1)) else { return Some(Ok(zero)) };
             if g.sound_flag(s, SOUND_FLAG_LOOP) {

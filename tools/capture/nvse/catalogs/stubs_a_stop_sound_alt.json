@@ -52,7 +52,7 @@
             "PlaySound3D"
           ],
           "claim": "Verify StopSoundAlt stops only the targeted source reference (with optional fade) on non-Loop SOUN 0xA538B while leaving sibling ref 0x104C0F active, and returns 0 without stopping Loop-flagged SOUN 0x174325 (which JIP StopSound stops).",
-          "expected": "Non-Loop 0xA538B: pre(p=1,d=1), stopP=1, post(p=0,d=1), repeatP=0, stopDFade=1, postFade(d=0); Loop 0x174325: pre(l=1), stopLoopAlt=0, postAlt(l=1), after StopSound(l=0).",
+          "expected": "Verbatim harness.py emit output: start(idle=0), pre(p=1,d=1,l=1)|ret(sP=1,sP2=1,sL=0), mid(p=0,d=1,l=1)|fadeD=1, end(p=0,d=0,l=0).",
           "script_lines": [
             "ref rFnt = GetFormFromMod \"FalloutNV.esm\" \"A538B\"",
             "ref rLoop = GetFormFromMod \"FalloutNV.esm\" \"174325\"",
