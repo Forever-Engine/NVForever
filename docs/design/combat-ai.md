@@ -2842,10 +2842,25 @@ fighter or a creature had no answer at all.
   walked). With one it drops its hiding post, logs `can reach … again: it closes in`, and
   chases as before. Another target ends it too.
 - **The look for a way** asks the walkable areas first (`NavGraph::can_reach`, cheap) and then
-  searches the way itself (`alert::finds_way`). The areas alone say nothing of ground closed
+  searches the way itself (`alert::find_way`). The areas alone say nothing of ground closed
   to a large body, a closed gate, deep water or a steep slope, so a behemoth could reach its
   target `again` every 2 s and had no way to it, twice, right after [observed: player reports,
   #10153; hypothesis: that this is why].
+- **A way not found is not searched for again while nothing has changed** (#10300,
+  `fnv_ai::lost_way`): a search that fails is the dear kind, and in a fight across a river
+  each fighter asked for the same one again and again, from the chase, the 2 s look, the
+  enemies it could turn to and the posts to flank or take cover at. Each fighter's last 12
+  failed searches of 1,000 triangles or more (`DEAR`) are kept, with their ends, what the path was allowed (the keys and open
+  doors that matter to the graph) and `NavGraph::ways_stamp`, a number that changes with the
+  navmeshes switched, the obstacles and any door's lock or presence. The same question gets
+  the same answer without a search, for at most 16 s (`LOST_WAY_SECONDS`): both ends within
+  128 units (`SAME_ENDS`) of where they were. So a gate that opens or a target that comes
+  over is found at the next look, as before.
+- **What one search may cost** (#10300): in a fight a leg gives up after 50,000 triangles
+  (`FIGHT_SEARCH_LIMIT`), one to a combat post after 20,000 (`POST_SEARCH_LIMIT`), instead
+  of a journey's 400,000. Two large banks parted by water, a slope or a gap the actor
+  cannot cross are told apart after 10,000 (navmesh.md, "Ground one kind of actor can
+  cross"), and after that at once for every fighter of that kind.
 - **Another enemy in reach** (#10227, #10153): a fighter that can neither reach its target nor
   strike it from where it stands (`OutOfReach::helpless`, set by `npc_combat` when
   `hides_out_of_reach`) looks, at the same 2 s, for an enemy it has a way to: of those it
