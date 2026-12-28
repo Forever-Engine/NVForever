@@ -94,7 +94,11 @@ use bevy::camera::visibility::{NoFrustumCulling, RenderLayers, VisibilitySystems
 use bevy::light::CascadeShadowConfigBuilder;
 use bevy::math::Affine3A;
 use bevy::mesh::VertexAttributeValues;
+use bevy::pbr::NvfArmsShade;
 use bevy::prelude::*;
+use bevy::render::sync_world::RenderEntity;
+use bevy::render::{Extract, ExtractSchedule, RenderApp};
+use fnv_actor::clip_names;
 use fnv_actor::first_person::{self, is_first_person_shape, shape_shows, ArmsSource, Show};
 use fnv_actor::player_clips::{
     aim_clips, aim_variant, aim_weights, attack_clips, attack_stem, block_clips, blocks, direction_weights, equip_clips, holster_clips, idle_clips, jump_clips,
@@ -609,6 +613,26 @@ fn no_arms_shade() -> bool {
     *OFF.get_or_init(|| std::env::var("NVF_PLAY_TEST_NO_ARMS_SHADE").is_ok_and(|v| v == "1"))
 }
 
+/// Mirror [`ArmsShade`] onto the light's render-world entity as [`NvfArmsShade`], so
+/// `prepare_lights` flags its GPU light and the PBR shader skips it on non-`SHADE_LIGHT`
+/// world pixels (#5883).
+fn extract_arms_shade(
+    mut commands: Commands,
+    shades: Extract<Query<RenderEntity, With<ArmsShade>>>,
+    marked: Query<Entity, With<NvfArmsShade>>,
+) {
+    for e in &marked {
+        if !shades.iter().any(|s| s == e) {
+            commands.entity(e).try_remove::<NvfArmsShade>();
+        }
+    }
+    for e in &shades {
+        if !marked.contains(e) {
+            commands.entity(e).try_insert(NvfArmsShade);
+        }
+    }
+}
+
 /// Keep the [`ArmsShade`] light: there while the arms rig is drawn and the sun casts
 /// shadows, so that nothing pays for it otherwise.
 ///
@@ -1086,8 +1110,34 @@ struct WeaponPart {
     shown: Option<bool>,
 }
 
-/// kNVSE replacement files by a clip file's name, in lower case (`Rig::overrides`).
+/// kNVSE replacement files by a clip file's name, in lower case (`Rig::overrides`): each
+/// file under every name it could stand for ([`by_clip_name`]).
 type Overrides = Arc<HashMap<String, Vec<String>>>;
+
+/// `paths` (replacement files under meshes, in stack order) by the names of the clips each
+/// could stand for (`2hlaim.kf` for `2hlAim v1.9.kf`, #9842: `fnv_actor::clip_names`), in
+/// stack order under each. [`pick_replacement`] tells which of a name's files is its own.
+fn by_clip_name(paths: &[String]) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for p in paths {
+        for name in clip_names::names(p) {
+            map.entry(format!("{name}.kf")).or_default().push(p.clone());
+        }
+    }
+    map
+}
+
+/// The file among `found` (a clip name's in [`by_clip_name`]) that plays for `clip`, a
+/// candidate's path under the rig's folder in lower case. One whose folder ends as the
+/// candidate's does (`locomotion\female\mtforward.kf`) beats one that only shares the name,
+/// so a folder with `male` and `female` files gives each body its own; among equals the later
+/// file (the stack's top) wins, one of exactly the clip's name first within a folder
+/// (`clip_names::replacement`; `is_stock`: whether the game has a clip of that name there).
+fn pick_replacement<'a>(found: &'a [String], clip: &str, is_stock: impl Fn(&str) -> bool) -> Option<&'a String> {
+    let tail = format!("\\{}", &clip[..clip.rfind('\\').map_or(0, |i| i + 1)]);
+    let other_sex = if clip.contains("female\\") { "\\male\\" } else { "\\female\\" };
+    clip_names::replacement_by(found, clip, is_stock, |folder| if folder.ends_with(&tail) { Some(0) } else { (!folder.contains(other_sex)).then_some(1) })
+}
 
 #[cfg(test)]
 mod override_prefetch_tests;
@@ -1127,8 +1177,8 @@ struct Rig {
     clip_info_by_path: HashMap<String, Option<Arc<ClipInfo>>>,
     /// The up and down forms of clips, by path (failures too).
     variants: HashMap<String, Option<Arc<ClipInfo>>>,
-    /// kNVSE's replacement files for this view ([`apply_anim_overrides`]): a clip's file
-    /// name, in lower case, to the replacement's path under meshes.
+    /// kNVSE's replacement files for this view ([`apply_anim_overrides`]): a clip's name, in
+    /// lower case, to the paths under meshes of the files that could stand for it.
     overrides: Overrides,
     /// The rig's current main body clip path (under meshes) and clip metadata, updated
     /// each frame in [`pose_rig`] for `anim_state.rs` (`GetPlayingAnimSequencePaths`,
@@ -1263,7 +1313,8 @@ struct Rig {
 /// is one of kNVSE's replacement files in `overrides` (their paths under meshes).
 fn is_replacement(overrides: &HashMap<String, Vec<String>>, path: &str) -> bool {
     let Some(rest) = path.get(7..).filter(|_| path.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("meshes\\"))) else { return false };
-    overrides.values().flatten().any(|p| p.eq_ignore_ascii_case(rest))
+    // Every file is under its own name too (`by_clip_name`).
+    overrides.get(&format!("{}.kf", clip_names::stem(path))).is_some_and(|f| f.iter().any(|p| p.eq_ignore_ascii_case(rest)))
 }
 
 /// Whether a rig in `view` plays the down-the-sights clips (`…aimis…`, `…attack…is`)
@@ -1839,26 +1890,24 @@ impl Rig {
         // A kNVSE replacement of a candidate's file comes first [documented:
         // SetActorAnimationPath, "the anim group that is overridden is specified in the
         // KF file"; hypothesis: a replacement file is named as the clip it replaces, as
-        // in the mods' folders (`mtfastforward.kf`)].
-        // A replacement whose path ends as the candidate does (`locomotion\female\
-        // mtforward.kf`) beats one that only shares the file's name, so a folder with
-        // `male` and `female` files gives each body its own; among equals the later file
-        // (the stack's top) wins.
-        let replaced = key.candidates().into_iter().find_map(|c| {
+        // in the mods' folders (`mtfastforward.kf`), or with more after that name
+        // (`2hlAim v1.9.kf`, #9842)]. Which of several: `pick_replacement`.
+        let replacement = |c: &str| {
             let c = c.to_ascii_lowercase();
             let name = c.rsplit('\\').next().unwrap_or(&c);
             let found = self.overrides.get(name)?;
-            let tail = format!("\\{c}");
-            let other_sex = if c.contains("female\\") { "\\male\\" } else { "\\female\\" };
-            let pick = found.iter().rev().find(|p| p.to_ascii_lowercase().ends_with(&tail)).or_else(|| found.iter().rev().find(|p| !p.to_ascii_lowercase().contains(other_sex)));
-            pick.map(|p| format!("meshes\\{p}"))
-        });
+            let folder = format!("{}{}", self.folder, &c[..c.len() - name.len()]);
+            pick_replacement(found, &c, |n| ctx.models.data.vfs.exists(&format!("{folder}{n}.kf"))).map(|p| format!("meshes\\{p}"))
+        };
+        let replaced = key.candidates().into_iter().find_map(|c| replacement(&c));
         let mut path = replaced.filter(|p| ctx.models.data.vfs.exists(p)).or_else(|| key.candidates().into_iter().map(|c| format!("{}{c}", self.folder)).find(|p| ctx.models.data.vfs.exists(p)));
         // A grip clip may carry the weapon's name after its number
-        // (`2hrhandgrip3_combatshotgun.kf`): the folder's one for that prefix and number.
+        // (`2hrhandgrip3_combatshotgun.kf`): the folder's one for that prefix and number, or
+        // its replacement.
         if let (None, ClipKey::Grip(p, n)) = (&path, key) {
             let stem = format!("{}{p}handgrip{n}_", self.folder);
             path = ctx.models.data.vfs.paths(|x| x.starts_with(&stem) && x.ends_with(".kf") && !x[self.folder.len()..].contains('\\')).into_iter().min();
+            path = path.map(|p| replacement(&p[self.folder.len()..]).filter(|r| ctx.models.data.vfs.exists(r)).unwrap_or(p));
         }
         let found = path.and_then(|path| {
             // The check keeps to the upper body: the legs walk on. Cache that
@@ -1939,15 +1988,24 @@ impl Rig {
     }
 
     /// The up or down form of clip `c` (`2hrattackleftup.kf` beside `2hrattackleft.kf`),
-    /// if its folder has one (cached, failures too).
+    /// if its folder has one (cached, failures too); for a kNVSE replacement a file there that
+    /// stands for that form by its name (`anim_paths::form_beside`, #9842).
     fn variant(&mut self, ctx: &mut ActorCtx, c: &ClipInfo, aim: Aim) -> Option<Arc<ClipInfo>> {
-        let path = aim_variant(&c.path, aim);
-        if let Some(v) = self.variants.get(&path) {
+        let key = aim_variant(&c.path, aim);
+        if let Some(v) = self.variants.get(&key) {
             return v.clone();
         }
-        let found = if ctx.models.data.vfs.exists(&path) { ctx.clip(&path) } else { None }.map(|clip| Arc::new(ClipInfo::new(path.clone(), clip, None)));
-        debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, if found.is_some() { &path } else { "none" });
-        self.variants.insert(path, found.clone());
+        let exists = |p: &str| ctx.models.data.vfs.exists(p);
+        let beside = if is_replacement(&self.overrides, &c.path) {
+            let files = |form: &str| self.overrides.get(&format!("{form}.kf")).map(Vec::as_slice).unwrap_or_default();
+            crate::anim_paths::form_beside(files, &c.path, aim, |n| exists(&format!("{}{n}.kf", self.folder)), exists)
+        } else {
+            None
+        };
+        let path = beside.or_else(|| exists(&key).then(|| key.clone()));
+        let found = path.and_then(|path| ctx.clip(&path).map(|clip| Arc::new(ClipInfo::new(path, clip, None))));
+        debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, found.as_ref().map_or("none", |v| v.path.as_str()));
+        self.variants.insert(key, found.clone());
         found
     }
 
@@ -2026,6 +2084,54 @@ impl StepCount {
     }
 }
 
+/// The first person as drawn: the eye, the view's turn, the right hand (the arms' node in a
+/// rig without one) as the camera node sees it, and the camera's vertical field of view.
+#[derive(Debug, Clone, Copy)]
+struct FirstPersonSeen {
+    eye: Vec3,
+    view: Quat,
+    hand: (Vec3, Quat),
+    fov: f32,
+}
+
+impl FirstPersonSeen {
+    fn of(player: &Player, rig: &Rig, fov: f32) -> Option<FirstPersonSeen> {
+        let a = &rig.animator;
+        let hand = a.skel.by_name.get("Bip01 R Hand").copied().or(rig.translate)?;
+        let (_, turn, at) = (a.model_space(rig.camera?).inverse() * a.model_space(hand)).to_scale_rotation_translation();
+        let view = player.body_view.unwrap_or_else(|| crate::sprint_view::rolled_view(player.heading, player.pitch, 0.0));
+        Some(FirstPersonSeen { eye: Vec3::from(player.body_eye?), view, hand: (at, turn), fov })
+    }
+}
+
+/// How far the pause menu has moved the first person since the frame before it (#10249):
+/// said as it closes, so a run or a player's log shows whether the picture stood still.
+#[derive(Debug, Clone, Copy)]
+struct PauseHeld {
+    from: FirstPersonSeen,
+    /// The most so far: the eye (units), the view's turn (degrees), the hand (units), its
+    /// turn (degrees), the field of view (degrees).
+    moved: [f32; 5],
+}
+
+impl PauseHeld {
+    fn see(&mut self, now: FirstPersonSeen) {
+        // From the turn between the two (`angle_between`'s arc cosine reads 0.03 degrees and
+        // more for two equal turns).
+        let turned = |a: Quat, b: Quat| 2.0 * (a.inverse() * b).xyz().length().min(1.0).asin().to_degrees();
+        let f = self.from;
+        let moved = [f.eye.distance(now.eye), turned(f.view, now.view), f.hand.0.distance(now.hand.0), turned(f.hand.1, now.hand.1), (f.fov - now.fov).abs().to_degrees()];
+        for (most, m) in self.moved.iter_mut().zip(moved) {
+            *most = most.max(m);
+        }
+    }
+
+    fn line(&self) -> String {
+        let [eye, view, hand, turn, fov] = self.moved;
+        format!("player view: the pause menu moved the view by {eye:.3} units and {view:.3} degrees, the arms by {hand:.3} units and {turn:.3} degrees, the field of view by {fov:.3} degrees")
+    }
+}
+
 /// State kept across body rebuilds (an outfit change rebuilds the body).
 struct Motion {
     weapon: Option<FormId>,
@@ -2088,6 +2194,8 @@ struct Motion {
     /// The stride's phase the walking bob and the head bob follow: the arms rig's, else the
     /// ground covered (`view_sway::StridePhase`, #7866).
     stride: crate::view_sway::StridePhase,
+    /// The first-person view under the pause menu ([`PauseHeld`]), while it is open.
+    pause_held: Option<PauseHeld>,
     /// The arms' bob with Weapon Inertia off (`view_sway::PlainBob`, #9603).
     plain_bob: crate::view_sway::PlainBob,
     /// Under the full Pip-Boy: seconds of its clock since it came up, and whether the
@@ -2208,6 +2316,7 @@ impl Default for Motion {
             velocity: Vec2::ZERO,
             sway: ViewSway::default(),
             stride: crate::view_sway::StridePhase::default(),
+            pause_held: None,
             plain_bob: crate::view_sway::PlainBob::default(),
             pipboy_rig: None,
             head: crate::head_bob::HeadBob::default(),
@@ -2362,6 +2471,11 @@ impl PlayerBody {
     /// The landing clip after a jump or fall is playing (GetAnimAction 12, `anim_state`).
     pub fn landing(&self) -> bool {
         self.body.as_ref().is_some_and(|b| b.third.animator.layers.iter().any(|l| l.tag == TAG_LAND && !l.finished()))
+    }
+
+    /// In the air long enough for the jump loop (JIP's play-group event, `anim_state`).
+    pub fn falling(&self) -> bool {
+        self.motion.falling
     }
 
     /// The rigs built with their animators and any held weapon's own idle/free material
@@ -2723,7 +2837,8 @@ fn equip_curve_inv(y: f32) -> f32 {
 /// turn (yaw, pitch, roll), the true iron sights' share, aiming, falling, sneaking, the
 /// ground speed and a weapon out; at the end the true iron sights' turn of the arms and,
 /// while a clip moves the gun, how far off the held gun's they are ([`SightsLine`]), and
-/// the right elbow from the camera node.
+/// the right elbow from the camera node, then the mouse counts the frame's look had (right and
+/// down positive), to set the heading and pitch against (#8269).
 #[derive(Default)]
 struct MotionTrace {
     file: Option<std::io::BufWriter<std::fs::File>>,
@@ -2743,7 +2858,7 @@ impl MotionTrace {
                 match std::fs::File::create(&path) {
                     Ok(f) => {
                         let mut w = std::io::BufWriter::new(f);
-                        let _ = std::io::Write::write_all(&mut w, b"t,dt,heading,pitch,eye_x,eye_y,eye_z,hand_x,hand_y,hand_z,hand_rx,hand_ry,hand_rz,sway_x,sway_y,sway_z,sway_yaw,sway_pitch,sway_roll,sights,aiming,falling,sneaking,speed,drawn,feet_z,airborne,lhand_x,lhand_y,lhand_z,lens,rgrip_x,rgrip_y,rgrip_z,rgrip_turn,lgrip_x,lgrip_y,lgrip_z,sights_turn,gun_off_hold,arms_off_hold,relbow_x,relbow_y,relbow_z\n");
+                        let _ = std::io::Write::write_all(&mut w, b"t,dt,heading,pitch,eye_x,eye_y,eye_z,hand_x,hand_y,hand_z,hand_rx,hand_ry,hand_rz,sway_x,sway_y,sway_z,sway_yaw,sway_pitch,sway_roll,sights,aiming,falling,sneaking,speed,drawn,feet_z,airborne,lhand_x,lhand_y,lhand_z,lens,rgrip_x,rgrip_y,rgrip_z,rgrip_turn,lgrip_x,lgrip_y,lgrip_z,sights_turn,gun_off_hold,arms_off_hold,relbow_x,relbow_y,relbow_z,mouse_x,mouse_y\n");
                         info!("motion trace: writing {path}");
                         self.file = Some(w);
                         self.layers = std::fs::File::create(format!("{path}.layers")).ok().map(std::io::BufWriter::new);
@@ -2756,7 +2871,7 @@ impl MotionTrace {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn write(&mut self, t: f64, dt: f32, player: &Player, eye: Option<Vec3>, hand: Option<(Vec3, Vec3)>, sway: SwayPose, flags: (f32, bool, bool, bool, f32, bool), airborne: f32, left: Option<Vec3>, lens: f32, grips: Option<(Vec3, f32, Vec3)>, line: SightsLine, elbow: Option<Vec3>) {
+    fn write(&mut self, t: f64, dt: f32, player: &Player, eye: Option<Vec3>, hand: Option<(Vec3, Vec3)>, sway: SwayPose, flags: (f32, bool, bool, bool, f32, bool), airborne: f32, left: Option<Vec3>, lens: f32, grips: Option<(Vec3, f32, Vec3)>, line: SightsLine, elbow: Option<Vec3>, mouse: Vec2) {
         let Some(w) = self.file.as_mut() else { return };
         let e = eye.unwrap_or(Vec3::NAN);
         let (h, r) = hand.unwrap_or((Vec3::NAN, Vec3::NAN));
@@ -2767,8 +2882,8 @@ impl MotionTrace {
         let (sights, aiming, falling, sneaking, speed, drawn) = flags;
         let b = |v: bool| u8::from(v);
         let line = format!(
-            "{t:.5},{dt:.5},{:.5},{:.5},{:.3},{:.3},{:.3},{:.4},{:.4},{:.4},{:.6},{:.6},{:.6},{:.4},{:.4},{:.4},{yaw:.5},{pitch:.5},{roll:.5},{sights:.4},{},{},{},{speed:.1},{},{:.3},{airborne:.3},{:.4},{:.4},{:.4},{lens:.5},{:.3},{:.3},{:.3},{rt:.2},{:.3},{:.3},{:.3},{:.2},{:.2},{:.2},{:.3},{:.3},{:.3}\n",
-            player.heading, player.pitch, e.x, e.y, e.z, h.x, h.y, h.z, r.x, r.y, r.z, sway.offset.x, sway.offset.y, sway.offset.z, b(aiming), b(falling), b(sneaking), b(drawn), player.feet[2], l.x, l.y, l.z, rg.x, rg.y, rg.z, lg.x, lg.y, lg.z, line.turn, line.gun_off_hold, line.arms_off_hold, el.x, el.y, el.z
+            "{t:.5},{dt:.5},{:.5},{:.5},{:.3},{:.3},{:.3},{:.4},{:.4},{:.4},{:.6},{:.6},{:.6},{:.4},{:.4},{:.4},{yaw:.5},{pitch:.5},{roll:.5},{sights:.4},{},{},{},{speed:.1},{},{:.3},{airborne:.3},{:.4},{:.4},{:.4},{lens:.5},{:.3},{:.3},{:.3},{rt:.2},{:.3},{:.3},{:.3},{:.2},{:.2},{:.2},{:.3},{:.3},{:.3},{:.3},{:.3}\n",
+            player.heading, player.pitch, e.x, e.y, e.z, h.x, h.y, h.z, r.x, r.y, r.z, sway.offset.x, sway.offset.y, sway.offset.z, b(aiming), b(falling), b(sneaking), b(drawn), player.feet[2], l.x, l.y, l.z, rg.x, rg.y, rg.z, lg.x, lg.y, lg.z, line.turn, line.gun_off_hold, line.arms_off_hold, el.x, el.y, el.z, mouse.x, mouse.y
         );
         let _ = std::io::Write::write_all(w, line.as_bytes());
     }
@@ -2883,6 +2998,9 @@ impl Plugin for PlayerBodyPlugin {
             .add_systems(PostUpdate, near_shade_casters.after(bevy::light::SimulationLightSystems::CheckLightVisibility))
             .add_systems(PostUpdate, sequence_pose_aid::observe.after(bevy::transform::TransformSystems::Propagate))
             .add_systems(Last, report);
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.add_systems(ExtractSchedule, extract_arms_shade);
+        }
     }
 }
 
@@ -6268,10 +6386,10 @@ fn apply_anim_overrides(
     for (i, paths) in now.into_iter().enumerate() {
         let current = &mut current[i];
         if forced || current.paths != paths {
-            // By file name, in stack order (a later file wins, `Rig::clip`).
-            let mut map: HashMap<String, Vec<String>> = HashMap::new();
+            // By clip name, in stack order (a later file wins, `Rig::clip`).
+            let map = by_clip_name(&paths);
+            crate::anim_paths::note_own_rules(&paths);
             for p in &paths {
-                map.entry(p.rsplit('\\').next().unwrap_or(p).to_ascii_lowercase()).or_default().push(p.clone());
                 // [design] Start reading replacement KF clips ahead of the next clip pick.
                 if let (Some(parts), Some(data)) = (parts.as_deref_mut(), data.as_deref()) {
                     parts.prefetch_clip(data, &format!("meshes\\{p}"));
@@ -6437,7 +6555,7 @@ type TimeAndReal<'w> = (Res<'w, Time>, Option<Res<'w, Time<Real>>>);
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn drive_body(
     mut commands: Commands,
-    (time, play_clock, paused, turbo, sim, mut told_scale, sequences, mut trace, stance_motion): (TimeAndReal, Option<Res<nvf_play::pause::PlayClock>>, Option<Res<nvf_play::pause::Paused>>, Option<Res<nvf_play::script::PlayerTimeScale>>, Option<Res<nvf_play::sim::SimState>>, Local<Option<f32>>, Res<crate::script_sequences::PlayerSequences>, Local<MotionTrace>, Option<Res<nvf_play::stance::StanceMotion>>),
+    (time, play_clock, paused, turbo, sim, mut told_scale, sequences, mut trace, stance_motion, mouse): (TimeAndReal, Option<Res<nvf_play::pause::PlayClock>>, Option<Res<nvf_play::pause::Paused>>, Option<Res<nvf_play::script::PlayerTimeScale>>, Option<Res<nvf_play::sim::SimState>>, Local<Option<f32>>, Res<crate::script_sequences::PlayerSequences>, Local<MotionTrace>, Option<Res<nvf_play::stance::StanceMotion>>, Option<Res<bevy::input::mouse::AccumulatedMouseMotion>>),
     d: Res<PlayWorld>,
     intent: Res<MoveIntent>,
     control: Res<PlayerControl>,
@@ -6479,6 +6597,18 @@ fn drive_body(
     }
     // Photo mode's Hide Player: no rig is drawn (the shadow stays).
     let hidden = photo.as_deref().is_some_and(|p| p.hides_player());
+    // Under the pause menu: the view as the frame before the menu left it ([`PauseHeld`]).
+    // The clock stops a frame after the menu is asked for; that frame still moves.
+    let pause_open = paused.as_deref().is_some_and(|p| p.0) && time.0.delta_secs() == 0.0;
+    let seen_fov = || cams.single().ok().and_then(|p| if let Projection::Perspective(p) = p { Some(p.fov) } else { None }).unwrap_or(0.0);
+    if !pause_open {
+        if let Some(held) = state.motion.pause_held.take() {
+            info!("{}", held.line());
+        }
+    } else if state.motion.pause_held.is_none() && !control.third_person_view() {
+        let rig = state.body.as_ref().and_then(|b| b.first.as_ref());
+        state.motion.pause_held = rig.and_then(|r| FirstPersonSeen::of(&player, r, seen_fov())).map(|from| PauseHeld { from, moved: [0.0; 5] });
+    }
     player.body_view = None;
     // Set again below while the body's attack clip carries the player.
     let was_carrying = std::mem::replace(&mut lunge.carrying, false);
@@ -6751,8 +6881,10 @@ fn drive_body(
     // The Equip Speed perks (Quick Draw): the draw and holster take 1 ÷ the rate as long;
     // times the player's Agility (the original's), or with Weapon Handling the weapon's
     // weight and the attributes by its class (`nvf_play::inertia::MovementInertia::equip_rate`).
-    let equip_pace = inertia.as_deref().map_or(1.0, |i| i.equip_rate());
-    let eq = if anim.equip_rate > 0.0 { anim.equip_rate } else { 1.0 } * equip_pace;
+    // Part of each takes the same time at every Agility, so the two have a rate each.
+    let equip_perks = if anim.equip_rate > 0.0 { anim.equip_rate } else { 1.0 };
+    let pace = |t: &fnv_actor::player_clips::Transition| equip_perks * inertia.as_deref().map_or(1.0, |i| i.equip_rate_over(t.length));
+    let (draw_eq, away_eq) = (pace(&draw_t), pace(&away_t));
     // With movement inertia the clip is played along its curve (`equip_curve`, `Frame::equip_at`):
     // the weapon changes hands when the curve reaches the clip's own moment for it.
     let warped = inertia.as_deref().is_some_and(|i| i.smooth_hands());
@@ -6760,13 +6892,13 @@ fn drive_body(
     // done by then.
     let (draw_c, away_c) = (timing_rig.clip(&mut ctx, ClipKey::Equip(stance, prefix, true)), timing_rig.clip(&mut ctx, ClipKey::Equip(stance, prefix, false)));
     let skel = timing_rig.animator.skel.clone();
-    let quick = |t: fnv_actor::player_clips::Transition, c: Option<&Arc<ClipInfo>>| {
+    let quick = |t: fnv_actor::player_clips::Transition, c: Option<&Arc<ClipInfo>>, eq: f32| {
         let length = t.length / eq;
         let moved = |x: f32| c.map_or(x, |c| c.motion(&skel).done_at(x));
         let switch_at = if warped && t.length > 0.0 { length * equip_curve_inv(moved(t.switch_at / t.length)) } else { t.switch_at / eq };
         fnv_actor::player_clips::Transition { length, switch_at }
     };
-    let (draw_t, away_t) = (quick(draw_t, draw_c.as_ref()), quick(away_t, away_c.as_ref()));
+    let (draw_t, away_t) = (quick(draw_t, draw_c.as_ref(), draw_eq), quick(away_t, away_c.as_ref(), away_eq));
     let want_out = control.weapon_out && stance != Stance::Swim;
     let mut events = std::mem::take(&mut m.events);
     m.hands.update(want_out, dt, draw_t, away_t, &mut events);
@@ -6953,7 +7085,7 @@ fn drive_body(
         reload_round_now,
         reload_rate: if anim.reload_rate > 0.0 { anim.reload_rate } else { 1.0 },
         attack_rate: if anim.attack_rate > 0.0 { anim.attack_rate } else { 1.0 },
-        equip_rate: eq,
+        equip_rate: if m.hands.phase == WeaponPhase::Holstering { away_eq } else { draw_eq },
         spin_now,
         wind_now,
         throw_held: anim.throw_held,
@@ -7497,6 +7629,11 @@ fn drive_body(
         Some(e)
     });
     player.body_eye = eye.map(|e| e.to_array());
+    if let Some(held) = m.pause_held.as_mut() {
+        if let Some(now) = body.first.as_ref().and_then(|r| FirstPersonSeen::of(&player, r, seen_fov())) {
+            held.see(now);
+        }
+    }
     // Test aid: one line a frame of the first-person motion (`MotionTrace`).
     if trace.wanted() {
         let left = body.first.as_ref().and_then(|f| {
@@ -7524,7 +7661,7 @@ fn drive_body(
             Some(Vec3::from(f.animator.model_space(bone("Bip01 R Forearm")?).translation) - Vec3::from(f.animator.model_space(bone("Camera1st")?).translation))
         });
         let sights_line = body.first.as_ref().map(|f| f.sights_line).unwrap_or_default();
-        trace.write(time.elapsed_secs_f64(), dt, &player, eye, hand, sway, (m.sights_share, control.aiming, m.falling, stance == Stance::Sneak, m.speed, m.hands.phase == WeaponPhase::Drawn), m.airborne, left, lens_k, grips, sights_line, elbow);
+        trace.write(time.elapsed_secs_f64(), dt, &player, eye, hand, sway, (m.sights_share, control.aiming, m.falling, stance == Stance::Sneak, m.speed, m.hands.phase == WeaponPhase::Drawn), m.airborne, left, lens_k, grips, sights_line, elbow, mouse.map_or(Vec2::ZERO, |m| m.delta));
         trace.write_layers(time.elapsed_secs_f64(), &m.hands, body.first.as_ref().map(|f| &f.animator));
     }
     state.head_eye = third_eye.filter(|_| third_view).map(|e| e.to_array());
@@ -7535,6 +7672,8 @@ fn drive_body(
         // From the feet without the drawn ground's share of the lift, as the eye.
         let base = feet[2] - ground_lift;
         let up = e.z - base;
+        // A lying head is too near the ground for the camera.
+        let up = if control.knockdown_cam { up.max(nvf_play::control::KNOCKDOWN_HEAD) } else { up };
         let up = if third_view { m.head.pivot_height(up, dt) } else { up };
         [feet[0], feet[1], base + up + 5.0 + body_motion.pivot_z]
     });
@@ -7737,7 +7876,7 @@ mod tests {
         };
         let clip = |name: &str, stop: f32, cycle_type: i64, tracks: Vec<(String, Arc<TransformTrack>)>, priorities: Vec<i32>| Clip {
             name: name.into(), start: 0.0, stop, frequency: 1.0, cycle_type, tracks, priorities, skipped: 0, accum_root: None,
-            text_keys: vec![], visibility: vec![], emitters: vec![], materials: vec![], free: vec![], free_visibility: vec![], lights: vec![],
+            text_keys: vec![], visibility: vec![], emitters: vec![], materials: vec![], free: vec![], head_track: None, free_visibility: vec![], lights: vec![],
         };
         // `sneakmtidle.kf`: the node 40 units down, at 28, with the camera node.
         let sneak_idle = Arc::new(clip("sneakmtidle", 2.0, 0, vec![(CROUCH_NODE.into(), at(-40.0)), (crate::idles::CAMERA_NODE.into(), at(118.0))], vec![28, 20]));
@@ -7860,12 +7999,49 @@ mod tests {
         assert!(!is_replacement(&HashMap::new(), "meshes\\animgroupoverride\\rock_singleshotgun\\_1stperson\\2hraimis.kf"));
     }
 
+    /// #9842: a replacement with more in its name than the clip's plays for that clip.
+    #[test]
+    fn a_replacement_with_more_in_its_name_plays_for_its_clip() {
+        let own = |f: &str| format!("AnimGroupOverride\\Rock\\_1stPerson\\{f}");
+        let paths: Vec<String> = ["2hlAim v1.9.kf", "2hlAimIS v1.9.kf", "2hrAttack3_a.kf", "1hmAttackRight_a.kf", "2haAim.kf", "2haAim v2.kf", "2haEquip_partial.kf"].map(own).to_vec();
+        let map = by_clip_name(&paths);
+        let stock = |n: &str| ["2hlaim", "2hlaimis", "2hrattack3", "1hmattackright_a", "2haaim", "2haequip"].contains(&n);
+        let pick = |clip: &str| map.get(clip).and_then(|f| pick_replacement(f, clip, stock)).cloned();
+        assert_eq!(pick("2hlaim.kf"), Some(own("2hlAim v1.9.kf")));
+        assert_eq!(pick("2hlaimis.kf"), Some(own("2hlAimIS v1.9.kf")));
+        assert_eq!(pick("2hrattack3.kf"), Some(own("2hrAttack3_a.kf")));
+        assert_eq!(pick("1hmattackright.kf"), None, "1hmattackright_a is a clip of its own");
+        assert_eq!(pick("1hmattackright_a.kf"), Some(own("1hmAttackRight_a.kf")));
+        assert_eq!(pick("2haaim.kf"), Some(own("2haAim.kf")), "the clip's own name first in a folder");
+        assert_eq!(pick("2haequip.kf"), None);
+        assert!(is_replacement(&map, "meshes\\animgroupoverride\\rock\\_1stperson\\2hlaim v1.9.kf"));
+        // A weapon's set over a general one, and a Mod1 folder over the plain files.
+        for over in ["AnimGroupOverride\\Launcher\\_1stPerson\\2hlAim v1.9.KF", "AnimGroupOverride\\Rock\\_1stPerson\\Mod1\\2hlAim_a.kf"] {
+            let map = by_clip_name(&[own("2hlAim.kf"), over.to_string()]);
+            assert_eq!(pick_replacement(&map["2hlaim.kf"], "2hlaim.kf", stock).map(String::as_str), Some(over));
+        }
+    }
+
+    /// The folder a file lies in still tells the sexes apart, whatever follows its name.
+    #[test]
+    fn a_replacement_keeps_to_its_sexs_folder() {
+        let paths: Vec<String> = ["X\\_male\\Locomotion\\Male\\mtForward v2.kf", "X\\_male\\Locomotion\\Female\\mtForward v2.kf"].map(String::from).to_vec();
+        let map = by_clip_name(&paths);
+        let pick = |clip: &str| pick_replacement(&map["mtforward.kf"], clip, |_| false);
+        assert_eq!(pick("locomotion\\female\\mtforward.kf"), Some(&paths[1]));
+        assert_eq!(pick("locomotion\\male\\mtforward.kf"), Some(&paths[0]));
+        assert_eq!(pick("locomotion\\mtforward.kf"), Some(&paths[0]));
+        let map = by_clip_name(&paths[1..]);
+        assert_eq!(pick_replacement(&map["mtforward.kf"], "locomotion\\male\\mtforward.kf", |_| false), None);
+    }
+
     /// #6620: the player's third-person rig keeps the Pip-Boy light's glow shape that
     /// `part_uses` leaves out (spawned hidden, shown with the light), and leaves every
     /// other hidden shape (the other sleeve, the hair's hat shape) hidden.
     #[test]
     fn the_third_person_rig_keeps_the_pipboy_light_glow() {
         let use_of = |hidden: &[&str]| PartUse {
+            shaped: Vec::new(),
             part: Arc::new(nvf_assets::actor::PreparedPart::default()),
             materials: vec![],
             layers: vec![],
@@ -8236,6 +8412,7 @@ mod tests {
         let mut shape = nvf_assets::actor::PartShape::skinned_cpu(Some("Arms06".into()), Arc::new(mesh), Vec::new(), Vec::new());
         shape.partitions = Arc::new(partitions.to_vec());
         let mut uses = PartUse {
+            shaped: Vec::new(),
             materials: vec![shape.material.clone()],
             part: Arc::new(PreparedPart { shapes: vec![shape], ..default() }),
             layers: Vec::new(),
@@ -8299,6 +8476,7 @@ mod tests {
             Some("Armor:0".into()), mesh, Vec::new(), partitions.to_vec(),
         );
         let mut body = PartUse {
+            shaped: Vec::new(),
             materials: vec![cuff.material.clone(), armour.material.clone()],
             part: Arc::new(PreparedPart { shapes: vec![cuff, armour], ..default() }),
             layers: Vec::new(),
@@ -8346,6 +8524,7 @@ mod tests {
             .collect::<Vec<_>>();
         let n = shapes.len();
         PartUse {
+            shaped: Vec::new(),
             part: Arc::new(nvf_assets::actor::PreparedPart { shapes, ..Default::default() }),
             materials: vec![Handle::default(); n],
             layers: vec![],
@@ -8813,6 +8992,7 @@ mod tests {
             lights: Vec::new(),
             free: Vec::new(),
             free_visibility: Vec::new(),
+            head_track: None,
         };
         assert_eq!(pipboy_clip_timing(&vanilla), PipBoyTiming::default());
 
@@ -8916,6 +9096,7 @@ mod tests {
                 materials: vec![],
                 free: vec![],
                 free_visibility: vec![],
+                head_track: None,
                 lights: vec![],
             })
         };
@@ -9880,6 +10061,7 @@ mod tests {
         // First-person rig: extracts arm triangles by weights.
         let mut meshes = Assets::<Mesh>::default();
         let mut fp_use = PartUse {
+            shaped: Vec::new(),
             part: part.clone(),
             materials: Vec::new(),
             layers: Vec::new(),
@@ -9900,6 +10082,7 @@ mod tests {
 
         // Third-person rig with `--first-person-body` OFF: no mesh split and no extra draws.
         let mut tp_default_uses = vec![PartUse {
+            shaped: Vec::new(),
             part: part.clone(),
             materials: Vec::new(),
             layers: Vec::new(),
@@ -9921,6 +10104,7 @@ mod tests {
 
         // Third-person rig with `--first-person-body` ON: splits torso (`arm: false`) from arms (`arm: true`).
         let mut tp_uses = vec![PartUse {
+            shaped: Vec::new(),
             part,
             materials: Vec::new(),
             layers: Vec::new(),
@@ -9972,6 +10156,7 @@ mod tests {
             Partition { body_part: 0, cap: false, indices: vec![3, 4, 5] },
         ]);
         let part = PartUse {
+            shaped: Vec::new(),
             part: Arc::new(PreparedPart { shapes: vec![shape], ..Default::default() }),
             materials: Vec::new(),
             layers: Vec::new(),
@@ -10012,6 +10197,7 @@ mod tests {
         let skel = PreparedSkeleton::default();
         let mut meshes = Assets::<Mesh>::default();
         let mut fp_use = PartUse {
+            shaped: Vec::new(),
             part,
             materials: Vec::new(),
             layers: Vec::new(),

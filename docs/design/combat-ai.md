@@ -31,7 +31,7 @@ shots are aimed from the eyes and drawn from the weapon's muzzle (§9).
   hit volume of its own, so a hit counts as the torso [design]. The player's own shots
   and other rays (blasts, picks) pass it as before.
 - Damage goes through `Game::hit` on the player's Health; armour the player wears counts.
-- At 0 health the player dies: every control is held (`ScriptState::locks`), the screen
+- With less than 1 health left the player dies: every control is held (`ScriptState::locks`), the screen
   says "You are dead." The death camera (`engine/nvforever/src/death_cam.rs`, owner
   request 2026-10-16) [design, every constant]: the body drops as a ragdoll; in first
   person the view stays fixed to its head, in third person the camera keeps its place
@@ -354,10 +354,8 @@ Silver Rush scene (p55w_silver_rush_viewb_9901, viewc_9901) the customer had not
 player before his fight, had no target in it, and nobody joined [observed]. Whether the
 allies themselves detect the player does not count [observed: the cloaked runs].
 
-**Known difference: the target comes at once in ours** (#10064). StartCombat puts the player
-on the actor's target list in the same call, so only detection is left to wait for. In the
-original IsInCombat is true at once (0.03 to 0.05 s), but the target waits until the actor
-is on its feet [observed: captures `p56i_startcombat_ranger_*_9952` and
+**The target comes after the order** (#10064). In the original IsInCombat is true at once
+(0.03 to 0.05 s), but the target waits until the actor is on its feet [observed: captures `p56i_startcombat_ranger_*_9952` and
 `p56i_startcombat_settler_*_9952`, 25 runs, tools/capture/jobs/make_observer_o56_jobs.py]:
 
 | The actor at the order | Runs | Its target, seconds after the order |
@@ -368,8 +366,25 @@ is on its feet [observed: captures `p56i_startcombat_ranger_*_9952` and
 
 The weapon is out about 1.4 s after the target. The actor had not detected the player when the
 target came, in any run. GetCurrentAIProcedure makes no difference: 17 (DONE) before the order
-was fast standing and slow seated. Why a Sandbox seat is left a second sooner is not known. So
-ours can have the allies of a seated actor join about 4 s too soon.
+was fast standing and slow seated. Why a Sandbox seat is left a second sooner is not known.
+
+Ours waits the same way (`Awareness::awaiting`, `Game::give_awaited_targets`; log
+`awareness: … as its combat target … s after its StartCombat`). A script's StartCombat puts an
+actor that was not fighting in Combat at once; it has its target 0.12 s later or, on
+furniture, once it is off it, however long its getting-off animation takes. It gets up before
+anything else, also when its package would hold it. Until then it has no combat target and
+stands, its fight draws no weapon, and nobody helps it or hears its alarm. In ours also:
+
+- a hit ends the wait, seated or not [observed: one run of p55v_rule_*_9901];
+- one its fight's end finds waiting (the customer, below) never gets a target; he flees at
+  once all the same, as his fight is over within the wait [design];
+- an actor nothing gets up has its target after 15 s, one with its AI off after 0.12 s [design];
+- an order the engine gives itself (a package's attack) gives the target at once [design: only
+  the script function was measured].
+
+**Known differences**: a seated Sandbox actor is not up a second sooner than another (no cause
+known), and the target of one with a script package from before the order, below, comes after
+0.12 s here, not 0.03 s, and is not dropped at 6.3 s.
 
 In ours:
 
@@ -395,14 +410,19 @@ In ours:
   fight was over within about 0.1 s (6 of 6 runs without a hit) [observed: p55v_rule_*_9901].
   That its conditions make the difference is [hypothesis]; one of them is function 289,
   IsInCombat [observed: PACK 0x00124270, #9901; the number: schemas/script/functions.json]. One without
-  conditions (0x0010747C) ends the fight in ours in either order. In the original it did given
-  after StartCombat (2 runs) and did not given 1 s before it: it was the actor's package, the
+  conditions (0x0010747C) ends the fight given after StartCombat (2 runs), and does not given
+  1 s before it: it was the actor's package, the
   target came at 0.03 s, and he was still in combat 8.4 s on, his target gone from 6.3 s
-  (3 runs) [observed: `p56g_startcombat_q2_9952`, `p56i_startcombat_ranger_q2_9952`; #10064]. Hit by the player, he stays in it and his allies help him; his script's
+  (3 runs) [observed: `p56g_startcombat_q2_9952`, `p56i_startcombat_ranger_q2_9952`; #10064].
+  So in ours no script package the actor already had when the order came ends that fight
+  (`RefExtra::script_package_before_fight`); a valid one stays its package and holds it on its
+  way as before. Hit by the player, he stays in it and his allies help him; his script's
   OnHit (SCPT 0x0012424C) sets the Van Graffs against the player besides.
 - **The player's companions** stand for the player here: the actor is after them by its
   order alone, so its allies do not take a companion for its attacker, unless the companion
   hit it [design].
+- **In co-op** a guest's stand-in counts as the player, and is detected or not by itself:
+  spec-notes/combat-groups.md, "Scripted fights in co-op" [design, #8571].
 
 Before #2520 Jean-Baptiste took up the customer's fight and his own OnStartCombat failed
 Birds of a Feather (VMS29a stage 200) on every first visit.
@@ -1033,7 +1053,12 @@ Not checked: comrades with no sight of the player, and a group indoors.
   steps back from a gunman, and out of its own weapon's blast, where it could not fire.
   A Foolhardy protectron had walked backwards at a crawl from a mutant with a bat until
   it died, which looked like fleeing [observed: player report R-EB9TP39G's log]. The
-  original's rule is not known: observer check 9221-foolhardy-gunman-against-melee. Log:
+  original does step back: a protectron and a rifleman at Confidence 4 and at 2, each with
+  the player kept at 52 to 81 units, walk backwards facing the player and firing, at 37-38
+  units/s (protectron, 88 to 94 % of the time) and 78-111 (the rifleman, without a pause or
+  in bursts, either Confidence), whether the player holds a melee weapon or a rifle; the distance at which it
+  starts and ends was not measured [observed 2026-12-26: jobs
+  p62b_gunman_against_melee_9221, p62b_gunman_against_rifle_9221]. So ours is a departure. Log:
   `stands and fires at … , in melee … units away: no step back`; the battle summary
   counts `stood instead`.
   Accepted as built, Foolhardy people included (owner decision 2026-12-22, #9623): an exception to the
@@ -2816,6 +2841,22 @@ fighter or a creature had no answer at all.
   reaches (the chase's own aim, `chase_goal`, searched with `NavGraph::can_reach`, not
   walked). With one it drops its hiding post, logs `can reach … again: it closes in`, and
   chases as before. Another target ends it too.
+- **The look for a way** asks the walkable areas first (`NavGraph::can_reach`, cheap) and then
+  searches the way itself (`alert::finds_way`). The areas alone say nothing of ground closed
+  to a large body, a closed gate, deep water or a steep slope, so a behemoth could reach its
+  target `again` every 2 s and had no way to it, twice, right after [observed: player reports,
+  #10153; hypothesis: that this is why].
+- **Another enemy in reach** (#10227, #10153): a fighter that can neither reach its target nor
+  strike it from where it stands (`OutOfReach::helpless`, set by `npc_combat` when
+  `hides_out_of_reach`) looks, at the same 2 s, for an enemy it has a way to: of those it
+  detects, or that hit it within `STRUCK_LATELY` (10 s), in its space, first those hitting it,
+  then the nearest, at most `TURN_TRIES` (3) at a time. With one it turns to it
+  (`Awareness::turn_from`), its hiding post goes, log `turns from …, out of its reach, to …`
+  (`, who is hitting it`). It passes the first one over (`Awareness::passed_over`) while it
+  has another, however well it detects it, and looks for a way to it every
+  `PASSED_OVER_PROBE_SECONDS` (5); with one, that is a target as any other. With nobody in
+  reach it hides, as below. A gunman that still has its shot does not turn. A hit from an
+  enemy it did not detect tells such a fighter where that one is.
 - **A gunman whose gun still reaches** (`npc_combat::hides_out_of_reach`): no path is no
   reason to stop shooting. A gunman so marked hides only when its gun cannot reach the
   target from where it stands: beyond its gun's reach (`GunReach::holds` says `Far`), or no
@@ -2854,6 +2895,9 @@ fighter or a creature had no answer at all.
   again …: it leaves its hiding place to attack` and the fighter fights as usual.
 - **Summary**: the `npc combat summary` line ends `N hid from a target out of reach (M moved
   to a new spot, K moved away with nowhere to hide, J reached it again)`.
+- **Checks** for the turn to another enemy and the closed gate:
+  `crates/fnv-ai/tests/carry/turn_from_unreachable.rs`; smoke
+  `combat-out-of-reach-turns-to-attacker`.
 - **Checks**: unit tests in `crates/fnv-ai/tests/carry.rs` (a target off the navmesh and one
   on a roof over it: out of reach only on the second try, no more closing in, a hiding post
   walked to, a new one taken, attacked once it comes down; a target running about on the

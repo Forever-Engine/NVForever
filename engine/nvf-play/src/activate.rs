@@ -679,6 +679,10 @@ impl TargetPicker<'_,'_,'_>{
     // name where the template supplies it (playtest list 4, item 20). A destroyed door
     // or activator gives no rollover text (`fnv_game::Game::activation_refused`).
     let mut rt = script.as_deref_mut().and_then(|s| s.rt.as_mut());
+    // What stands behind see-through collision, when it is an activator by its base
+    // (ACTI, TACT, TERM; a terminal's prompt is Access and furniture's base is no
+    // activator, so neither passes `see_through::talk_through` below; #8964).
+    let through_activator = through.filter(|b| !b.is_actor).map(|b| b.actor).filter(|&id| sim.base_of(id).and_then(|b| sim.forms.get(b)).is_some_and(|f| matches!(f.data, BaseData::Activator)));
     let mut describe_once = |id: u32| {
         described
             .entry(id)
@@ -792,7 +796,13 @@ impl TargetPicker<'_,'_,'_>{
     let picked = pick::to_load_twin(picked, plain, twin, |id| describe_once(id).is_some());
     // Nothing offered and the ray stopped on bars: talk to whoever stands behind them
     // (#3233). Only Talk passes; GetCrosshairRef (above) stays the first collision hit.
-    let (picked, through) = see_through::talk_through(picked, through, REACH, |id| matches!(describe_once(id), Some((_, Action::Talk))));
+    // An activator (ACTI, TACT) by its own collision passes too (#8964: Harold's Heart in its
+    // roots); E activates it as usual.
+    let (picked, through) = see_through::talk_through(picked, through, REACH, |id, actor| match describe_once(id) {
+        Some((_, Action::Talk)) => actor,
+        Some((_, Action::Activate)) => !actor && Some(id) == through_activator,
+        _ => false,
+    });
     let chosen = picked.and_then(|p| describe_once(p.form_id).map(|d| (p, d)));
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     let chosen = chosen.map(|(Pick { form_id, distance, source }, (name, action))| {
@@ -950,7 +960,10 @@ fn actor_action_in(g: &mut fnv_game::Game, creature: bool, id: u32, talkers: &mu
     // buckallobill, in game, NVForever co-op: the Powder Gangers fighting in Goodsprings
     // offered Talk on the guest], and its scripts make factions neutral the guest's table
     // keeps hostile (Hidden Valley's Brotherhood, #8264).
-    if fighting_player || g.would_attack_player_in_view(r) {
+    // One lying pushed down and in no fight with the player can be searched
+    // (unconscious.md §5.2 rule 7), an enemy too (#10202: it still counts as one).
+    let searchable = !g.coop_guest && g.knockout(r).is_some_and(|k| k.pushed && k.lying());
+    if fighting_player || (!searchable && g.would_attack_player_in_view(r)) {
         return Action::Hostile;
     }
     // In a conversation with another player (co-op): no second one, "Wait for <them>"
@@ -1124,12 +1137,15 @@ pub fn water_label(name: &str, h2o: Option<f64>) -> String {
 pub const HOLD_ACTIVATE: f32 = 0.5;
 
 /// Seconds between two sips from a water source (#5896) [hypothesis: the original paces
-/// drinking, about one sip a second; observer check 5896-drinking-pace].
+/// drinking, about one sip a second; observer check 5896-drinking-pace]. Where the drinking
+/// animation plays (about 2.4 s) it holds the player until it ends, and that sets the pace
+/// (#8582); this is the pace where none plays.
 pub const SIP_SECONDS: f32 = 1.0;
 
 /// The pace of drinking from water sources (#5896): a press drinks once, and no sooner
 /// than [`SIP_SECONDS`] after the last sip, so tapping faster drinks no faster; Activate
-/// held on the same water source drinks again every [`SIP_SECONDS`]. Before, every press
+/// held on the same water source drinks again every [`SIP_SECONDS`], or once the drinking
+/// animation has let the player go when that is later (#10051). Before, every press
 /// was a whole drink (presses 0.09 s apart in a report) and holding did nothing.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct SipPace {
@@ -1139,8 +1155,14 @@ pub struct SipPace {
 
 impl SipPace {
     /// Whether the player drinks from `source` now: `pressed` Activate was pressed this
-    /// frame, `down` it is held; `now` in seconds. A sip taken is remembered.
-    pub fn sip(&mut self, source: u32, pressed: bool, down: bool, now: f32) -> bool {
+    /// frame, `down` it is held; `now` in seconds. A sip taken is remembered. While the
+    /// player's movement is `locked` (the last drink's animation, a script) nothing can be
+    /// activated: a held key asks for nothing, and a press goes on to be turned down with
+    /// the lock's reason, no sip.
+    pub fn sip(&mut self, source: u32, pressed: bool, down: bool, locked: bool, now: f32) -> bool {
+        if locked {
+            return pressed;
+        }
         let ready = self.last.is_none_or(|(_, at)| now - at >= SIP_SECONDS);
         let held_on = down && self.last.is_some_and(|(id, _)| id == source);
         let drink = ready && (pressed || held_on);
@@ -1157,7 +1179,20 @@ impl SipPace {
         self.last = None;
     }
 
-    /// Activate let go or the crosshair off the water: a hold no longer goes on drinking.
+    /// The crosshair is on no water. While the last drink's animation holds the player
+    /// (`locked`) and Activate stays `down`, the hold goes on: the animation moves the view,
+    /// and with it the crosshair, so the same water may be the target again when it lets go
+    /// (#10229). Otherwise the hold ends. Returns whether it goes on.
+    pub fn off_water(&mut self, down: bool, locked: bool) -> bool {
+        let goes_on = down && locked;
+        if !goes_on {
+            self.release();
+        }
+        goes_on
+    }
+
+    /// Activate let go, or the crosshair off the water with the player free
+    /// ([`SipPace::off_water`]): a hold no longer goes on drinking.
     pub fn release(&mut self) {
         if let Some((_, at)) = self.last {
             // Keeps the time, so a fresh press waits out the sip in progress.
@@ -1325,13 +1360,14 @@ pub(crate) fn activate(
         *hold = None;
     }
     // Drinking is paced, and goes on while Activate is held on the water ([`SipPace`],
-    // #5896). After the Hold to Activate tweak: its completed hold is the press.
+    // #5896), also when the drinking animation takes the crosshair off it (#10229). After the Hold to Activate tweak: its completed hold is the press.
+    let locked = locks.as_deref().is_some_and(|l| l.movement);
     match target.0.as_ref().filter(|t| t.action == Action::Drink && queued.is_none() && touched.is_none() && !fired) {
         Some(t) => {
             let down = input.pressed(crate::bindings::Control::Activate);
             let now = elapsed;
             let pressed = pressed_now;
-            pressed_now = sips.sip(t.form_id, pressed, down && needs_hold.is_none(), now);
+            pressed_now = sips.sip(t.form_id, pressed, down && needs_hold.is_none(), locked, now);
             if pressed && !pressed_now {
                 debug!("activate 0x{:08X} {}: still drinking ({SIP_SECONDS} s a sip)", t.form_id, t.name);
             } else if pressed_now && !pressed {
@@ -1346,8 +1382,11 @@ pub(crate) fn activate(
             }
         }
         None => {
-            end_drink_hold(&mut script);
-            sips.release();
+            // A press here is on something else, a new hold.
+            let down = input.pressed(crate::bindings::Control::Activate) && !input.just_pressed(crate::bindings::Control::Activate);
+            if !sips.off_water(down, locked) {
+                end_drink_hold(&mut script);
+            }
         }
     }
     // Quick Loot has Activate while its list shows (it takes); its Wait asks for the
@@ -1634,9 +1673,10 @@ pub(crate) fn activate(
     let before = sim.world.peek(FormId::PLAYER_REF).map(|p| (p.cell, p.pos, p.rot));
     // The player's Quick Use tweak: Shift held as an item is taken [design: docs/design/tweaks.md].
     let quick = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.quick_use) && input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    // Picked through bars or a fence (#3233, [`see_through`]): E only opens the
-    // conversation; no OnActivate block, perks' choices, companion wheel or waking.
-    if let Some(bars) = t.through {
+    // Talked to through bars or a fence (#3233, [`see_through`]): E only opens the
+    // conversation; no OnActivate block, perks' choices, companion wheel or waking. An
+    // activator reached through them (#8964) is activated as usual below.
+    if let Some(bars) = t.through.filter(|_| t.action == Action::Talk) {
         match crate::script::talk_by_hand(script.map(|s| s.into_inner()), &mut sim, t.form_id) {
             Ok(crate::script::ByHand::Talk(_)) => info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): a conversation started", t.form_id, t.name),
             Ok(crate::script::ByHand::Greeted) => info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): it said its greeting, no conversation", t.form_id, t.name),

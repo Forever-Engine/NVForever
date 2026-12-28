@@ -97,6 +97,7 @@ const OWNED_BOX_REF: u32 = 0x306; // a second Cash Box, owned by CAN, authored i
 const FACTION_BOX_REF: u32 = 0x307; // a third, owned by SELL_FACTION
 const HOLD_CELL: u32 = 0x201; // a holding cell (as Gun Runners' Arsenal's vendor chests cell)
 const MOVED_BOX_REF: u32 = 0x308; // a fourth, owned by CAN, authored in HOLD_CELL
+const UNOWNED_BOX_REF: u32 = 0x309; // a fifth, owned by no one, authored in CELL (#8955)
 const SELL_FACTION: u32 = 0x190; // stands in for a faction with Allow Sell (never loaded)
 
 fn owned_refr(fid: u32, base: u32, owner: u32) -> Vec<u8> {
@@ -176,7 +177,7 @@ fn plugin_bytes() -> Vec<u8> {
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
     let label = CELL.to_le_bytes();
     let persistent = group(label, 8, &owned_refr(CHIP_LOOSE_REF, CHIP, CAN));
-    let temporary = group(label, 9, &cat(&[&refr(BOX_REF, BOX), &refr(CAN_REF, CAN), &owned_refr(BOOK_LOOSE_REF, PLAIN_BOOK, CAN), &owned_refr(BOOK_LOOSE_REF2, PLAIN_BOOK, CAN), &refr(CAN_LOOSE_REF, CAN), &owned_refr_at(OWNED_BOX_REF, BOX, CAN, 1000.0), &owned_refr_at(FACTION_BOX_REF, BOX, SELL_FACTION, 1000.0)]));
+    let temporary = group(label, 9, &cat(&[&refr(BOX_REF, BOX), &refr(CAN_REF, CAN), &owned_refr(BOOK_LOOSE_REF, PLAIN_BOOK, CAN), &owned_refr(BOOK_LOOSE_REF2, PLAIN_BOOK, CAN), &refr(CAN_LOOSE_REF, CAN), &owned_refr_at(OWNED_BOX_REF, BOX, CAN, 1000.0), &owned_refr_at(FACTION_BOX_REF, BOX, SELL_FACTION, 1000.0), &refr(UNOWNED_BOX_REF, BOX)]));
     let children = group(label, 6, &cat(&[&persistent, &temporary]));
     let hold = record(b"CELL", 0, HOLD_CELL, &[sub(b"EDID", z("TestHoldCell"))]);
     let hold_label = HOLD_CELL.to_le_bytes();
@@ -544,6 +545,9 @@ fn nearest_container_in_an_interior() {
     let near = nearest_container(&w, &f.refs, Some(FormId(CELL)), FormId(0), [3.0, 4.0, 0.0]);
     assert_eq!(near, Some((FormId(BOX_REF), 5.0)));
     w.set_enabled(FormId(BOX_REF), false).unwrap();
+    // The unowned box added by #8955 sits at the origin too; disable it so the remaining
+    // test stays about #6167's owned containers.
+    w.set_enabled(FormId(UNOWNED_BOX_REF), false).unwrap();
     // The cell's other boxes (#6167's owned containers) are far off, but nearest_container
     // has no reach: they go too, leaving the cell without one.
     assert_eq!(nearest_container(&w, &f.refs, Some(FormId(CELL)), FormId(0), [0.0; 3]).map(|n| n.0), Some(FormId(OWNED_BOX_REF)));
@@ -987,6 +991,31 @@ fn barter_does_not_sell_from_an_unmoved_personally_owned_container() {
     assert!(!owned_stock(&w, can, stock, &[]).contains(&FormId(MOVED_BOX_REF)));
 }
 
+/// An unmoved container that a script's SetOwnership gives to the merchant in place is
+/// sold from, as Fallout 3's `HD01QuestScript` gives `MoiraBrown` (NPC_ 0x0002D3C0) the
+/// two Megaton house containers (#8955); one whose authored XOWN names the merchant
+/// (Blake's stand boxes) still is not.
+#[test]
+fn barter_sells_from_an_unmoved_container_given_to_the_merchant_at_run_time() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let (can, stock) = (FormId(CAN_REF), FormId(BOX_REF));
+    assert!(!owned_stock(&w, can, stock, &[]).contains(&FormId(UNOWNED_BOX_REF)));
+    // SetOwnership stores the owner in the reference's live state; its authored XOWN is none.
+    w.get(FormId(UNOWNED_BOX_REF)).unwrap().extra.owner = Some(FormId(CAN));
+    assert_eq!(owned_stock(&w, can, stock, &[]), vec![FormId(UNOWNED_BOX_REF)]);
+    // Touch the authored container too, so its live state takes the Some(s) branch with
+    // s.extra.owner == the plugin's XOWN: it must still stay out of the sale.
+    w.get(FormId(OWNED_BOX_REF)).unwrap();
+    assert!(!owned_stock(&w, can, stock, &[]).contains(&FormId(OWNED_BOX_REF)), "authored ownership alone is not sold");
+    // The run-time owner is saved state and still counts after a save and load.
+    let saved = serde_json::to_string(&w.snapshot()).unwrap();
+    let snap: fnv_sim::Snapshot = serde_json::from_str(&saved).unwrap();
+    let back = World::restore(&f.forms, &f.refs, &snap).unwrap();
+    assert_eq!(owned_stock(&back, can, stock, &[]), vec![FormId(UNOWNED_BOX_REF)]);
+    assert!(!owned_stock(&back, can, stock, &[]).contains(&FormId(OWNED_BOX_REF)), "authored ownership stays unsold after reload");
+}
+
 const EMPTY_BOX: u32 = 0x1A0; // CONT "Test Box": no items (the case of #9608)
 const SHOP_BOX: u32 = 0x1A1; // CONT "Shop Goods": CAN 3, Respawns
 const EMPTY_BOX_REF: u32 = 0x3A0; // the footlocker, owned by no one
@@ -1263,6 +1292,67 @@ fn the_pointer_never_scrolls_the_list() {
     assert!(m.visible(Side::Player).contains(&1));
 }
 
+/// A row standing for `item` at condition `at`, for [`selection_after`]'s test.
+fn sample_row(item: u32, at: Option<f32>, bartered: bool) -> Row {
+    Row { item: FormId(item), at, bartered, folder: None, ..Row::of_folder(FolderRow::Back, 1) }
+}
+
+/// #10129: when the selected row is gone the selection goes by what the rows are, not by place.
+#[test]
+fn the_selection_goes_to_the_next_row_that_is_still_there() {
+    let plain = |items: &[u32]| items.iter().map(|&i| sample_row(i, None, false)).collect::<Vec<Row>>();
+    let after = |before: &[Row], selected: usize, now: &[Row]| {
+        let ids: Vec<RowId> = before.iter().map(RowId::of).collect();
+        selection_after(&ids, selected, now).map(|i| now[i].item.0)
+    };
+    let before = plain(&[1, 2, 3, 4, 5]);
+    // The stack of 3 is used up, and the use put another thing at the top of the list: 4, where
+    // the same place would be 2's.
+    assert_eq!(after(&before, 2, &plain(&[9, 1, 2, 4, 5])), Some(4));
+    // The next row went with it; the last row's neighbour is the one before.
+    assert_eq!(after(&before, 2, &plain(&[1, 2, 5])), Some(5));
+    assert_eq!(after(&before, 4, &plain(&[1, 2, 3, 4])), Some(4));
+    // The list read in another order, sorted only later.
+    assert_eq!(after(&before, 1, &plain(&[5, 4, 3, 1])), Some(3));
+    assert_eq!(after(&before, 2, &plain(&[7, 8])), None, "nothing of it is left");
+    // A repaired item is still that item, another of its kind the list had already is not.
+    let guns = [sample_row(1, None, false), sample_row(2, Some(0.4), false), sample_row(2, Some(0.9), false), sample_row(3, None, false)];
+    let repaired = [sample_row(1, None, false), sample_row(2, Some(0.9), false), sample_row(2, Some(1.0), false), sample_row(3, None, false)];
+    let ids: Vec<RowId> = guns.iter().map(RowId::of).collect();
+    assert_eq!(selection_after(&ids, 1, &repaired), Some(2));
+    // A thing bought is the player's own now.
+    let offered = [sample_row(4, Some(0.5), true), sample_row(1, None, false)];
+    let bought = [sample_row(1, None, false), sample_row(4, Some(0.5), false)];
+    let ids: Vec<RowId> = offered.iter().map(RowId::of).collect();
+    assert_eq!(selection_after(&ids, 0, &bought), Some(1));
+}
+
+/// #10129 through the menu: a stack stored whole hands the selection to the next item, although
+/// the lists are sorted by their icons' tags only after they are read.
+#[test]
+fn a_stack_that_goes_hands_the_selection_to_the_next_row_in_a_tag_sorted_list() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+    // Tags against the names' order.
+    let tags = |id: FormId| {
+        let tag = match id.0 { AID => "(d)", BULLETS => "(c)", CAPS => "(b)", _ => "(a)" };
+        Some(fnv_game::ui_ysi::YsiItemDisplay { tag: Some(tag.into()), icon: None, template: fnv_game::ui_ysi::YSI_DEFAULT_TEMPLATE.into() })
+    };
+    m.apply_ysi(tags);
+    let order: Vec<u32> = m.list(Side::Player).rows.iter().map(|r| r.item.0).collect();
+    assert_eq!(order, [PISTOL, CAPS, BULLETS, AID]);
+    m.apply(&mut w, Command::Focus(Side::Player));
+    select(&mut m, Side::Player, "Bottle Cap");
+    m.apply(&mut w, Command::Stack);
+    m.apply_ysi(tags);
+    assert_eq!(count(&mut w, 0x14, CAPS), 0);
+    assert_eq!(m.selected_row(Side::Player).unwrap().item, FormId(BULLETS));
+    // Another category starts at its first row, whatever was chosen.
+    m.apply(&mut w, Command::SetCategory(Side::Player, Category::Weapons));
+    assert_eq!(m.selected[Side::Player as usize], 0);
+}
+
 #[test]
 fn stacks_of_more_than_five_ask_how_many() {
     let f = fixture();
@@ -1520,6 +1610,42 @@ fn misc_folders_and_skill_books() {
     m.apply(&mut w, Command::SetCategory(Side::Player, Category::Misc));
     assert_eq!(m.folder, None);
     assert_eq!(count(&mut w, 0x14, KEY_A), 1);
+}
+
+/// Enter on ammo (#10053): the type the weapon in hand fires is loaded and marked at once;
+/// the loaded one is loaded again, one it cannot fire is left alone, and the equip hint
+/// says so.
+#[test]
+fn enter_on_ammo_loads_it_into_the_weapon_in_hand() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut m = MenuModel::open_inventory(&mut w).unwrap();
+    m.apply(&mut w, Command::SetCategory(Side::Player, Category::Ammo));
+    let row = |m: &MenuModel| m.list(Side::Player).rows.iter().find(|r| r.item == FormId(BULLETS)).unwrap().clone();
+    // The weapon in hand fires it and has another type in: loaded, and marked.
+    m.firable_ammo = Some(vec![FormId(BULLETS), FormId(0x9F0)]);
+    m.current_ammo = Some(FormId(0x9F0));
+    m.refresh(&mut w).unwrap();
+    select(&mut m, Side::Player, "Ammo");
+    assert!(enter_acts(&w, &row(&m)) && !row(&m).loaded);
+    let before = crate::ui_sounds::MenuBefore::of(&m);
+    let a = m.apply(&mut w, Command::One);
+    assert_eq!((a.load_ammo, a.used, a.changed), (Some(FormId(BULLETS)), None, true));
+    assert_eq!(crate::ui_sounds::menu_event(Command::One, &before, &m, &a), Some(crate::ui_sounds::UiEvent::Equipped { item: FormId(BULLETS), on: true }));
+    assert!(row(&m).loaded && enter_acts(&w, &row(&m)));
+    // The loaded one again.
+    let a = m.apply(&mut w, Command::One);
+    assert_eq!((a.load_ammo, a.changed), (Some(FormId(BULLETS)), true));
+    // Fists or a weapon that does not fire it: dim, refused.
+    for firable in [vec![], vec![FormId(0x9F0)]] {
+        (m.firable_ammo, m.current_ammo) = (Some(firable), None);
+        m.refresh(&mut w).unwrap();
+        select(&mut m, Side::Player, "Ammo");
+        assert!(row(&m).dim && !enter_acts(&w, &row(&m)));
+        let a = m.apply(&mut w, Command::One);
+        assert_eq!((a.load_ammo, a.changed), (None, false));
+    }
+    assert_eq!(count(&mut w, 0x14, BULLETS), 10, "no round is used up");
 }
 
 /// The Pip-Boy's equip hint is bright exactly when Enter does something (#1896): it reads

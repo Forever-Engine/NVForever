@@ -116,6 +116,16 @@ fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+/// How far over a radius around `q` feet put down right on it can read: twice the spacing
+/// of the coordinates' own values, 0.001 at least. A step that stops at the radius
+/// ([`Walker::update_with`]) is rounded to those values, 1/256 unit apart from 32,768 units
+/// out: with 0.001 alone a walker could stand there a hair outside, with a step left too
+/// short to move it, and mark time for good (#10140) [design].
+fn rounding(feet: [f32; 3], q: [f32; 3]) -> f32 {
+    let far = [feet[0], feet[1], q[0], q[1]].iter().fold(0.0f32, |m, c| m.max(c.abs()));
+    (2.0 * f32::EPSILON * far).max(1e-3)
+}
+
 /// Whether feet are at a height that fits the end of a path `goal` (a point on the
 /// navmesh: the path's own end, where the destination was snapped to) [design,
 /// docs/design/navmesh.md §4.1].
@@ -168,7 +178,7 @@ impl Follower {
                 (feet[0] - q[0]) * sx + (feet[1] - q[1]) * sy >= 0.0
             };
             // A hair over, from a step that stopped at the radius (`Walker::update_with`).
-            if d <= radius + 1e-3 || passed {
+            if d <= radius + rounding(feet, q) || passed {
                 if let Some(s) = stop {
                     self.holding = true;
                     return Steer::OpenDoor { door: s.door, at: q };
@@ -324,6 +334,12 @@ impl Follower {
     /// [`NavGraph::usable`]).
     pub fn blocked(&self, nav: &NavGraph) -> bool {
         self.path.legs.iter().skip(self.leg).flat_map(|l| &l.corridor).any(|&t| (t as usize) < nav.tris.len() && !nav.usable(t))
+    }
+
+    /// Whether the rest of the path crosses a triangle under a high part of an enabled
+    /// obstacle, closed to large creatures (`crate::obstacles`).
+    pub fn under_obstacle(&self, nav: &NavGraph) -> bool {
+        self.crosses(&nav.cut_overhead)
     }
 
     /// Whether the rest of the path (the leg being walked and those after it) crosses one
@@ -734,6 +750,12 @@ pub struct Walker {
     /// (`Follower::passed`; issue #2123).
     #[serde(skip)]
     pub passed: Vec<u32>,
+    /// For one that opens no doors itself: the doors that open in place it may go through
+    /// now, those standing open. `None`: it opens what it comes to. Whoever moves a walker
+    /// asks [`Walker::may_pass`] before it has a door opened, whatever the path was planned
+    /// for [design, #10153]. Set by its owner before each step.
+    #[serde(skip)]
+    pub only_open: Option<Vec<u32>>,
 }
 
 /// Where a [`Walker`] was last asked to go: the place as asked for, not where the path
@@ -853,7 +875,14 @@ impl Walker {
             height_searches: 0,
             height_waivers: 0,
             passed: Vec::new(),
+            only_open: None,
         }
+    }
+
+    /// Whether it may go through `door`, one that opens in place, or have it opened
+    /// ([`Self::only_open`]). Where not, it is held at the door.
+    pub fn may_pass(&self, door: u32) -> bool {
+        self.only_open.as_ref().is_none_or(|open| open.contains(&door))
     }
 
     /// The speed it moves at: [`Self::speed`] times [`Self::pace`].
@@ -1003,7 +1032,7 @@ impl Walker {
                 }
                 Steer::Arrived | Steer::OffPath => return if moved { WalkEvent::Arrived } else { WalkEvent::Idle },
                 Steer::OpenDoor { door, .. } => {
-                    if open(door) {
+                    if self.may_pass(door) && open(door) {
                         f.door_opened();
                         continue;
                     }

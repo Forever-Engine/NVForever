@@ -709,6 +709,14 @@ pub fn engine_menu_opened_in_world(script: Option<&mut ScriptState>, sim: Option
     }
 }
 
+/// The engine shows a container menu the scripts have open already
+/// (`Game::open_held_container`): only the container's OnOpen is left to queue.
+pub fn container_opened(script: Option<&mut ScriptState>, mode: Mode) {
+    if let (Some(rt), Mode::Container(c)) = (script.and_then(|s| s.rt.as_mut()), mode) {
+        rt.game.queue_ref_event(c, event::ON_OPEN, Some(FormId::PLAYER_REF));
+    }
+}
+
 /// The container or inventory menu closed (menu.rs): `Game::close_menu` when it is still
 /// the runtime's open menu (the Pip-Boy by any of its page codes; a message box shown
 /// meanwhile then opens), or forgotten when it waits under the tutorial menu
@@ -962,11 +970,11 @@ fn with_ray_and_p2b_dyn(
     f: &mut dyn FnMut(),
 ) {
     let filter = fnv_phys::world::Filter { exclude: phys.player.as_ref().map(|c| vec![c.key()]).unwrap_or_default(), no_terrain: true, ..Default::default() };
-    let phys_cell = std::cell::RefCell::new(phys);
+    let phys_cell = std::sync::Mutex::new(phys);
     let caster = |a: [f32; 3], b: [f32; 3], kind: fnv_game::ray::CastKind| {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        let mut p = phys_cell.borrow_mut();
+        let mut p = phys_cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let w = &mut p.world;
         let hit = match kind {
             fnv_game::ray::CastKind::Scene => w.queries_for_ray(a, d, len, &filter).ray(a, d, len, &filter),
@@ -1453,7 +1461,7 @@ impl Runtime {
     /// OnEquip / OnUnequip, OnDrop for items that left as new created references
     /// [hypothesis: the item's script runs on the player's copy, per change, not per
     /// unit; items stored into a container run nothing here].
-    fn observe_inventory(&mut self) {
+    pub(crate) fn observe_inventory(&mut self) {
         let g = &mut self.game;
         let now = InvView::of(g.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()));
         let changes = script_events::inventory_changes(&self.inventory, &now);
@@ -1851,15 +1859,7 @@ impl Runtime {
                 done = Some(ByHand::Woken(request));
                 continue;
             }
-            // A script's `Activate Player` on it: the script's scene, not held by the
-            // co-op story gate (`Game::script_talks`).
-            let scripted = g.script_talks.iter().position(|t| *t == actor).map(|k| g.script_talks.remove(k)).is_some();
-            let started = if scripted {
-                g.start_script_dialogue(actor, None).map(|info| (info, None))
-            } else {
-                g.start_dialogue_with_serial(actor, None)
-            };
-            match started {
+            match g.start_activated_dialogue(actor) {
                 Ok((info, serial)) => {
                     // The activation's own effect (the "nothing to say" line) is void.
                     self.skip.insert(i);
@@ -4050,7 +4050,7 @@ pub(crate) fn run_scripts(
         rt.game.loading = loading;
         rt.game.player.live_capsule = player_capsule.map(|c| [c.radius, c.height]);
         if !rt.game.paused() {
-            let objects = crate::script_trigger::objects_on_traps(&rt.triggers, &rt.game, &mut phys);
+            let objects = crate::script_trigger::objects_on_traps(&mut rt.triggers, &rt.game, &mut phys);
             crate::script_trigger::update(rt, &play, &phys, assets.as_deref(), player_capsule, joining.is_some(), &objects);
             if let Some(contacts) = crate::phys::itr_contacts::collect(&rt.game, &mut phys, &rt.triggers.inside) {
                 with_ray_caster(&mut phys, &play.0, location.world, || rt.game.update_itr_contacts(contacts));

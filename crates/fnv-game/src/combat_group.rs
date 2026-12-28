@@ -133,6 +133,10 @@ pub struct OutOfReach {
     pub since: f64,
     /// When the AI looks for a way to it again (game seconds).
     pub probe_at: f64,
+    /// Nor can it strike it from where it stands (a melee fighter; a gun out of range or
+    /// with no line of fire): set by the engine's combat AI while it is so. The AI then
+    /// looks for another enemy that it can reach ([`crate::awareness::Awareness::turn_from`]).
+    pub helpless: bool,
 }
 
 /// While a fighter's target is out of its reach, a way to it is looked for this often,
@@ -591,6 +595,8 @@ impl Game<'_> {
     pub fn never_fights(&self, actor: FormId) -> bool {
         actor != FormId::PLAYER_REF
             && self.actor_race(actor).is_some_and(|race| self.data.child_races.contains(&race))
+            // Nor while that target is still to come (#10064).
+            && !self.awaits_target(actor)
             && !self.combat_target_of(actor).is_some_and(|t| self.awareness.forced.contains(&(actor, t)))
     }
 
@@ -814,7 +820,8 @@ impl Game<'_> {
             // A fight a script gave it against a player who did not provoke it and whom it
             // has not detected yet: its allies stay out so far (`crate::provocation`,
             // "Assistance").
-            if self.allies_stay_out(c.actor, about) {
+            // Nor before it has the target a script's StartCombat gave it (#10064).
+            if self.allies_stay_out(c.actor, about) || self.awaits_target(c.actor) {
                 if c.to == State::Combat {
                     self.provocations.held_alarms.insert((c.actor, about));
                 }
