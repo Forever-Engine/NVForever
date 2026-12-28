@@ -127,6 +127,23 @@ fn q(g: &mut Game<'_>, body: &str) -> XVal {
 }
 
 #[test]
+fn reset_clouds_requests_one_refresh_and_keeps_layer_speeds() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(!g.take_cloud_resets());
+    for layer in [0, 1] {
+        q(&mut g, &format!("SetWeatherTraitNumeric OwnedWeatherA {layer} 0.1"));
+    }
+    assert_eq!(q(&mut g, "SetFunctionValue (ResetClouds)"), XVal::Num(0.0));
+    assert!(g.take_cloud_resets());
+    assert!(!g.take_cloud_resets());
+    for layer in [0, 1] {
+        let value = q(&mut g, &format!("SetFunctionValue (GetWeatherTraitNumeric OwnedWeatherA {layer})"));
+        assert_eq!(value, XVal::Num(0.1));
+    }
+}
+
+#[test]
 fn imagespace_and_weather_fog_tokens_track_live_edits_and_isolate_instances() {
     let f = fixture();
     let mut g = game(&f);

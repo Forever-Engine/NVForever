@@ -4199,3 +4199,25 @@ actor and power-armor multipliers, before the engine applies damage.
 `FallDamageInput` carries the landing actor's form ID and the resulting damage
 in health points. The output must be finite and within `0..=f32::MAX` health
 points.
+
+## Scripted reference mass
+
+[documented: schemas/script/functions.json and schemas/script/notes.json,
+SetRigidBodyMass, schemas/script/command_opcodes.json, 4438] The calling
+object takes one float in the range 0 to 100. At 100 the object does not
+move. The command map identifies 0x1156. The catalogue has no observed
+script calls.
+
+[design] Treat values strictly between 0 and 100 as kilograms per dynamic
+body. Ignore non-finite and non-positive inputs, including zero until its
+effect is known. Clamp larger finite values to 100. At 100, release grabs
+and fix each dynamic body in place. A later positive value below 100
+restores only bodies pinned by this command to dynamic motion at the new
+mass. Ordinary mass changes update an existing grip. The separate collision
+object mass property remains in kilograms without this endpoint.
+
+[design] Named source, classic calls and console commands enqueue the same
+change for the current physics world. Skip actors, disabled or deleted
+references and missing, authored fixed or keyframed bodies. Removing the
+body loses the change. Rebuilding it uses its loaded motion and mass again.
+There is no saved override or retry on later spawn.

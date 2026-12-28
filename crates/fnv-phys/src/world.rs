@@ -459,6 +459,8 @@ pub struct PhysWorld {
     pub(crate) refs: BTreeMap<u32, Vec<RigidBodyHandle>>,
     /// The node each body of a reference hangs on, in `refs`' order (`crate::script`).
     pub(crate) ref_nodes: BTreeMap<u32, Vec<Option<String>>>,
+    /// Only these fixed bodies may return to dynamic motion via SetRigidBodyMass.
+    pub(crate) script_pins: HashSet<RigidBodyHandle>,
     /// The moving bodies (reference, object) whose own model puts them on a layer that
     /// sets off no trap (`crate::trap_zones`).
     pub(crate) off_traps: BTreeSet<(u32, u16)>,
@@ -595,6 +597,7 @@ impl PhysWorld {
             terrain_friction: ColliderBuilder::default_friction(),
             refs: BTreeMap::new(),
             ref_nodes: BTreeMap::new(),
+            script_pins: HashSet::new(),
             off_traps: BTreeSet::new(),
             keyframed: BTreeMap::new(),
             wind: BTreeMap::new(),
@@ -878,7 +881,9 @@ impl PhysWorld {
             }
             if o.motion == Motion::Dynamic {
                 self.set_mass(body, o.material.mass);
-                self.heavy_unpushed(body);
+                if self.w.bodies[body].mass() > crate::character::PUSH_MAX_MASS {
+                    self.update_push_groups(body);
+                }
             }
             if o.motion == Motion::Dynamic && !blown {
                 // Sleeps under `PLACED_SLEEP_SPEED`. rapier counts a step as still while
@@ -950,13 +955,16 @@ impl PhysWorld {
     /// between it and the characters' kinematic bodies, so a character walking into it
     /// does not shove it (the character controller stops at it as at a wall; physics.md
     /// §6.10). Everything else still meets it as before.
-    fn heavy_unpushed(&mut self, body: RigidBodyHandle) {
+    pub(crate) fn update_push_groups(&mut self, body: RigidBodyHandle) {
         let b = &self.w.bodies[body];
-        if b.mass() <= crate::character::PUSH_MAX_MASS {
-            return;
-        }
-        let groups = InteractionGroups::new(Group::ALL, Group::ALL.difference(crate::character::CHARACTER_SOLVER), InteractionTestMode::And);
-        for c in b.colliders().to_vec() {
+        let heavy = InteractionGroups::new(Group::ALL, Group::ALL.difference(crate::character::CHARACTER_SOLVER), InteractionTestMode::And);
+        let groups = if b.mass() > crate::character::PUSH_MAX_MASS { heavy } else { InteractionGroups::all() };
+        for &c in b.colliders() {
+            // Only switch between ordinary and heavy clutter. Keep unrelated filters.
+            let current = self.w.colliders[c].collision_groups();
+            if current == groups || (current != heavy && current != InteractionGroups::all()) || self.w.colliders[c].solver_groups() != current {
+                continue;
+            }
             // No contact pair at all: a character's touch neither shoves it nor wakes it
             // (awake, a car resting a little off its rest slid a few units). Queries see
             // it still (they test no groups), so the controller stops at it.
@@ -980,6 +988,11 @@ impl PhysWorld {
             self.w.colliders[c].set_density(d * mass / m0);
         }
         self.w.bodies[body].recompute_mass_properties_from_colliders(&self.w.colliders);
+    }
+
+    /// A pinned body must not resume a spring grab when it becomes dynamic again.
+    pub(crate) fn drop_mod_grabs_on(&mut self, body: RigidBodyHandle) {
+        self.mod_grabs.retain(|_, (_, target)| *target != body);
     }
 
     /// Remove a reference from the world: its bodies and its placed water.
@@ -1026,6 +1039,7 @@ impl PhysWorld {
     }
 
     pub(crate) fn remove_body(&mut self, b: RigidBodyHandle) {
+        self.script_pins.remove(&b);
         if let Some(body) = self.w.bodies.get(b) {
             for c in body.colliders() {
                 self.materials.remove(c);
@@ -2124,6 +2138,7 @@ impl PhysWorld {
             terrain_friction: self.terrain_friction,
             refs: self.refs.clone(),
             ref_nodes: self.ref_nodes.clone(),
+            script_pins: self.script_pins.clone(),
             off_traps: self.off_traps.clone(),
             keyframed: self.keyframed.clone(),
             wind: self.wind.clone(),
