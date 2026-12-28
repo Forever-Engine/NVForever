@@ -226,6 +226,9 @@ pub struct QuickLoot {
     /// The target a caught pickpocketing closed the list on: not shown on it again until
     /// the crosshair leaves it.
     closed_on: Option<u32>,
+    /// The target last seen with zero listable items: not reopened every frame until the
+    /// crosshair leaves it (lets the native `[Empty]` crosshair prompt show instead) [design].
+    empty_on: Option<u32>,
 }
 
 /// The rows' words: what [`layout`] lays out.
@@ -753,6 +756,11 @@ fn kind_of(action: &Action, container: bool) -> Option<Kind> {
 /// The list's kind for target `t`, or none; `container`: its base is a container.
 fn wanted(t: &crate::activate::Targeted, container: bool, g: &mut fnv_game::Game) -> Option<Kind> {
     let kind = kind_of(&t.action, container)?;
+    // Empty containers and bodies fall back to the native crosshair prompt (`E) Search [Empty]`),
+    // so Activate still opens empty containers natively without an empty Quick Loot box [design].
+    if t.empty {
+        return None;
+    }
     let id = FormId(t.form_id);
     // A pocket follows what E does while sneaking: `activate::activate` opens the pickpocket
     // menu for `Action::Steal` before `script::activate_by_hand`, asking only
@@ -938,7 +946,10 @@ pub(crate) fn follow(
     if ql.closed_on.is_some() && t.map(|t| t.form_id) != ql.closed_on {
         ql.closed_on = None;
     }
-    let t = t.filter(|t| Some(t.form_id) != ql.closed_on);
+    if ql.empty_on.is_some() && t.map(|t| t.form_id) != ql.empty_on {
+        ql.empty_on = None;
+    }
+    let t = t.filter(|t| Some(t.form_id) != ql.closed_on && Some(t.form_id) != ql.empty_on);
     // The list on the target: kept while it stays what it was, opened anew on another or when
     // the same reference's action changed (a pocket whose owner stood up, died or was
     // spotted; a knocked-out body that woke) or its theft did.
@@ -948,6 +959,13 @@ pub(crate) fn follow(
         let opened = match (t, script.as_mut().and_then(|s| s.rt.as_mut())) {
             (Some(t), Some(rt)) => crate::script::with_world(rt, &mut sim, |rt| wanted(t, container, &mut rt.game)).and_then(|kind| open(t, kind, &mut sim, rt)),
             _ => None,
+        };
+        let opened = match opened {
+            Some(s) if s.rows().is_empty() => {
+                ql.empty_on = Some(s.target);
+                None
+            }
+            other => other,
         };
         if let Some(s) = &opened {
             info!("quick loot: shown on 0x{:08X} \"{}\" ({:?}{}, {} rows)", s.target, s.title, s.kind, if s.crime { ", theft" } else { "" }, s.rows().len());
@@ -972,6 +990,13 @@ pub(crate) fn follow(
         s.since_read = 0.0;
         if let Err(e) = s.model.refresh(&mut sim.world) {
             warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
+        }
+        if s.rows().is_empty() {
+            info!("quick loot: 0x{:08X} \"{}\" became empty: hidden", s.target, s.title);
+            ql.empty_on = Some(s.target);
+            ql.shown = None;
+            HOLDS.store(false, Ordering::Relaxed);
+            return;
         }
     }
     // The wheel moves the selection, up moving it up; with a controller the D-pad's up and
@@ -1049,6 +1074,13 @@ pub(crate) fn follow(
     }
     if let Err(e) = s.model.refresh(&mut sim.world) {
         warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
+    }
+    if s.rows().is_empty() {
+        info!("quick loot: 0x{:08X} \"{}\" is now empty: hidden", s.target, s.title);
+        ql.empty_on = Some(s.target);
+        ql.shown = None;
+        // `HOLDS` stays set this frame so the Activate that took the last item does not also
+        // open the now-empty container menu; next frame falls back to the `[Empty]` prompt.
     }
 }
 
@@ -2084,5 +2116,29 @@ End");
         assert_eq!(per_weight_text(Some(2.0), Some(5)), "2.5");
         assert_eq!(per_weight_text(None, Some(5)), "--");
         assert_eq!(per_weight_text(Some(1.0), None), "--");
+    }
+
+    #[test]
+    fn empty_targets_are_not_shown_by_quick_loot() {
+        use crate::script::ScriptState;
+        use crate::script_draw::tests::{play_over, record, sub, top};
+        let text = |sig: &[u8; 4], s: &str| sub(sig, [s.as_bytes(), &[0]].concat());
+        let play = play_over(&[
+            top(b"NPC_", &record(b"NPC_", 0, 7, &[text(b"EDID", "Player")])),
+            top(b"CONT", &record(b"CONT", 0, 0x810, &[text(b"EDID", "EmptyTrunk")])),
+        ]);
+        let mut scripts = ScriptState::over_plugins(play.lo.plugins);
+        let rt = scripts.rt.as_mut().unwrap();
+        let t = crate::activate::Targeted {
+            form_id: 0x810,
+            name: "Trunk".into(),
+            action: Action::Open,
+            distance: 50.0,
+            source: crate::activate::pick::Source::Collision,
+            crime: false,
+            empty: true,
+            through: None,
+        };
+        assert_eq!(wanted(&t, true, &mut rt.game), None, "empty container falls back to native [Empty] prompt");
     }
 }
