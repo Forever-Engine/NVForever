@@ -29,6 +29,32 @@ def changes_script() -> str:
 
 
 class Workflow(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_sdk_host_test_passes_once_across_all_harnesses(self):
+        step = jobs()["core"].split("- name: Rust SDK template component\n", 1)[1].split("\n      - ", 1)[0]
+        # Feed synthetic libtest output through the workflow's actual pipeline and assertions.
+        script = 'set -euo pipefail\nsdk_dir=.\ncomponent=fixture\ncargo() { cat; }\n'
+        script += step.split('test -f "$component"\n', 1)[1]
+        name = "runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls"
+        empty = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out\n"
+        passed = f"test {name} ... ok\n" + empty.replace("0 passed", "1 passed")
+        other = passed.replace(name, "other_test")
+        cases = [
+            (empty + passed + empty, True),
+            (empty, False),
+            (other, False),
+            (passed + empty + passed, False),
+            (passed + other, False),
+            (passed.replace("1 passed", "2 passed"), False),
+            (passed.replace("... ok", "... FAILED"), False),
+            (passed + f"test {name} ... ok\n", False),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for log, expected in cases:
+                with self.subTest(log=log):
+                    result = subprocess.run(["bash", "-c", script], cwd=tmp, input=log.encode(), capture_output=True)
+                    self.assertEqual(result.returncode == 0, expected, result.stdout + result.stderr)
+
     def test_marking_a_draft_ready_starts_a_run(self):
         m = re.search(r"(?m)^  pull_request:\n(?:    #.*\n)*    types: \[(.*)\]$", CI)
         self.assertIsNotNone(m, "pull_request has no types list")

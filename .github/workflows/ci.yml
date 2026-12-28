@@ -184,9 +184,19 @@ jobs:
           cargo build --manifest-path "$sdk_dir/Cargo.toml" --target wasm32-wasip2 --release --target-dir "$sdk_dir/target"
           component="$sdk_dir/target/wasm32-wasip2/release/my_codemod.wasm"
           test -f "$component"
-          NVF_RUST_SDK_COMPONENT="$component" cargo test --workspace --tests --release --locked -- runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
-          grep -Eq "^test runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls \.\.\. ok$" "$sdk_dir/test.log"
-          grep -q "test result: ok\. 1 passed" "$sdk_dir/test.log"
+          sdk_test=runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls
+          NVF_RUST_SDK_COMPONENT="$component" cargo test --workspace --tests --release --locked -- "$sdk_test" --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
+          # Each harness prints its own summary, including those that ran zero tests.
+          awk -v expected="test $sdk_test ... ok" '
+            $0 == expected { matches++ }
+            /^test result: ok\. [0-9]+ passed;/ { passed += $4 }
+            END {
+              if (matches != 1 || passed != 1) {
+                printf "Expected exactly one SDK test pass, got %d matching and %d total\n", matches, passed
+                exit 1
+              }
+            }
+          ' "$sdk_dir/test.log"
       - name: Core clippy
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
 
