@@ -48,11 +48,13 @@ pub(super) struct StaggerRun {
     pub short: f32,
     /// The farthest the feet got from where they were, game units.
     pub far: f32,
+    /// Where they were then, game x, y.
+    pub far_at: [f32; 2],
 }
 
 impl StaggerRun {
     pub fn new(step: &Step, feet: [f32; 3]) -> StaggerRun {
-        StaggerRun { at: step.at, from: [feet[0], feet[1]], off: [0.0; 2], want: [feet[0], feet[1]], short: 0.0, far: 0.0 }
+        StaggerRun { at: step.at, from: [feet[0], feet[1]], off: [0.0; 2], want: [feet[0], feet[1]], short: 0.0, far: 0.0, far_at: [feet[0], feet[1]] }
     }
 
     /// The movement to ask of the character this frame, its feet at `feet`: towards where
@@ -67,7 +69,10 @@ impl StaggerRun {
             *self = StaggerRun::new(step, feet);
         }
         self.short = self.short.max((self.want[0] - feet[0]).hypot(self.want[1] - feet[1]));
-        self.far = self.far.max((feet[0] - self.from[0]).hypot(feet[1] - self.from[1]));
+        let far = (feet[0] - self.from[0]).hypot(feet[1] - self.from[1]);
+        if far > self.far {
+            (self.far, self.far_at) = (far, [feet[0], feet[1]]);
+        }
         let by = [step.off[0] - self.off[0], step.off[1] - self.off[1]];
         self.off = step.off;
         self.want = [self.want[0] + by[0], self.want[1] + by[1]];

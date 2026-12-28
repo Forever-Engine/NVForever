@@ -4154,7 +4154,7 @@ impl Core {
             if !travel.contains_key(&id) && !staggers.contains_key(&id) {
                 let _ = stop_body(Some(&mut *phys), id);
                 if let Some(run) = self.stagger_runs.get(&id) {
-                    info!("ai [{}] {} {id:08X}: its stagger ends, moved up to {:.0} units, kept back by up to {:.0}", self.clock_text, game.data.name(FormId(id)), run.far, run.short);
+                    info!("ai [{}] {} {id:08X}: its stagger ends, moved up to {:.0} units, to ({:.0}, {:.0}), kept back by up to {:.0}", self.clock_text, game.data.name(FormId(id)), run.far, run.far_at[0], run.far_at[1], run.short);
                 }
                 info!(
                     "ai [{}] {} {id:08X}: {} carried it {:.0} units of {asked:.0}, from ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0})",

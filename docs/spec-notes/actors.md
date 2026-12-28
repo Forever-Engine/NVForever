@@ -2465,8 +2465,8 @@ as their clips.
 - What is given to the actor is that movement alone: 20 to 60 units backwards for the
   people's six, up to about 150 for the cazador, and back to where it began by the clip's
   end [observed: the same tracks].
-- Logged as the reaction ends: `its stagger ends, moved up to N units, kept back by up
-  to M`.
+- Logged as the reaction ends: `its stagger ends, moved up to N units, to (x, y), kept
+  back by up to M`.
 - **Smoke**: `stagger-beside-a-wall`.
 
 ## 9. Weapons: holstering and drawing (part H)
