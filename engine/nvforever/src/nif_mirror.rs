@@ -1732,6 +1732,8 @@ fn mirror_game_impl(
                 }
                 if let Some(original) = data {
                     crate::lights::attach_script_light(&mut commands, new, game, light, original);
+                    let radius = game.session_light_data(light, original).radius;
+                    info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, radius);
                 }
                 commands.entity(t).add_child(new);
             }
