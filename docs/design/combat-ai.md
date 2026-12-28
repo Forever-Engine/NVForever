@@ -1793,10 +1793,10 @@ A player found melee enemies relentless: a melee super mutant with a Super Sledg
 14 times 1.14-1.35 s apart, never holding back while in reach [observed: player report
 R-6U2SY7BV, 0.9.1, quoted in #6083]. The cause: every fighter in reach made the melee
 decision each 1.2 s (÷ attack speed; a creature's at its clip's key or end), and the
-Hold Timer came only after a failed attack roll. CSSupermutantMelee and CSDeathclaw have
-Attack 100 % [observed: FalloutNV.esm, `fnvtool esm decode`], so with the skill modifier
-the roll never fails; CSNVGecko's 60 % (+5 hand to hand, + the skill modifier) seldom does,
-and its Hold Timer is 0.1-0.35 s.
+Hold Timer came only after a failed attack roll. The attack roll of
+CSSupermutantMelee and CSDeathclaw cannot fail, so they never held; CSNVGecko's seldom
+does, and it holds the shortest of the styles compared here [observed: FalloutNV.esm,
+`fnvtool esm decode`].
 
 Now [design; combat is not a parity target, combat.md]: after a **run of blows** (a blow,
 or a combo of up to `MAX_COMBO_BLOWS`, 3) the fighter **recovers** for a time drawn from
@@ -1810,10 +1810,12 @@ without a recovery); a hold, a block or a recoil clears it. The recovery begins 
 swing has played out (`swing_rest`: the rest of its clip, and at least the base 1.2 s ÷
 attack speed), so a run cut off at a creature's early `a:` key (a gecko's at about 0.5 s)
 does not recover from mid-swing; a hold decided in the window (a failed attack roll) ends
-the run the same way, after the swing. So the pace comes from the records: a super mutant (Hold
-0.5-0.75) begins a new run once its 1.65 s swing has played out plus 0.5-0.75 s, 2.2-2.4 s after its last blow [observed: smoke melee-pace-recovery, CrSuperMutant3MeleeA, 2026-12-10]; a deathclaw
-(0.2-0.4) its clip's end plus 0.2-0.4 s; a gecko (0.1-0.35, a quick biter by its data);
-a molerat (0.5-2.0, attack 40 %) much slower. The original's pause after a radscorpion's
+the run the same way, after the swing. So the pace comes from the records: a super mutant begins
+a new run once its swing has played out and its style's Hold Timer has passed, 2.2-2.4 s
+after its last blow [observed: smoke melee-pace-recovery, CrSuperMutant3MeleeA,
+2026-12-10]. A deathclaw holds for less than the mutant, a gecko for the shortest time of
+the four, and a mole rat is much the slowest: it can hold the longest and its attack roll
+fails the most often [observed: the records, as above]. The original's pause after a radscorpion's
 attack (observer check 244: 0.1-2.1 s after its follow-through) fits a Hold-Timer pause
 [hypothesis].
 

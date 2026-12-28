@@ -278,7 +278,7 @@ fn hold_seconds(hold: (f32, f32), u: f32) -> f32 {
 /// or its run has [`MAX_COMBO_BLOWS`]). The recovery lasts the style's Hold Timer
 /// ([`hold_seconds`]) and is a hold: the maneuver decision is made with it, and the
 /// attack chance is rolled after it [design: the attack chance alone never stops a style
-/// whose Attack % reaches 100, CSSupermutantMelee and CSDeathclaw in FalloutNV.esm].
+/// whose roll cannot fail, as CSSupermutantMelee's and CSDeathclaw's].
 fn owes_recovery(recover: bool, swing: Option<&NpcSwing>) -> bool {
     recover && !in_combo_window(swing)
 }
@@ -5446,16 +5446,14 @@ mod tests {
     /// whose Attack % reaches 100 still spaces its runs of blows.
     #[test]
     fn the_recovery_lasts_the_styles_hold_timer() {
-        // CSSupermutantMelee: Attack 100 %, Hold Timer 0.5-0.75 [observed: FalloutNV.esm,
-        // fnvtool esm decode]. Its blows come 1.2 s apart at attack speed 1, the runs
-        // at least 1.7 s apart with the recovery (2.2-2.4 with its swing played out).
-        let mutant = (0.5, 0.75);
-        assert_eq!(hold_seconds(mutant, 0.0), 0.5);
-        assert_eq!(hold_seconds(mutant, 1.0), 0.75);
-        assert!((STRIKE_SECONDS + hold_seconds(mutant, 0.5) - 1.825).abs() < 1e-5);
-        // CSNVGecko 0.1-0.35, CSDeathclaw 0.2-0.4, CSMolerat 0.5-2.0 [observed: as above].
-        assert!((hold_seconds((0.1, 0.35), 1.0) - 0.35).abs() < 1e-6);
-        assert!((hold_seconds((0.5, 2.0), 0.5) - 1.25).abs() < 1e-6);
+        // Made-up timers, not a record's.
+        let style = (0.6, 1.0);
+        assert_eq!(hold_seconds(style, 0.0), 0.6);
+        assert!((hold_seconds(style, 1.0) - 1.0).abs() < 1e-6);
+        // Blows come 1.2 s apart at attack speed 1; the recovery comes on top.
+        assert!((STRIKE_SECONDS + hold_seconds(style, 0.5) - 2.0).abs() < 1e-5);
+        assert!((hold_seconds((0.15, 0.3), 1.0) - 0.3).abs() < 1e-6);
+        assert!((hold_seconds((1.0, 3.0), 0.5) - 2.0).abs() < 1e-6);
         // A reversed or zero timer: its minimum, never under 0.1 s.
         assert_eq!(hold_seconds((0.8, 0.2), 0.7), 0.8);
         assert_eq!(hold_seconds((0.0, 0.0), 0.5), 0.1);

@@ -135,11 +135,11 @@ table, their values are not copied here. No row has been run in NVForever yet.
 | Row | What the original did [observed] | Under the rule |
 |---|---|---|
 | Mk I template (its style leaves the ranges as they are) | SMG at 200 and 800; launcher at 1,094 and 1,286; changed to the SMG at about 1,024 and kept to it | fits: the SMG's Max Range is under about 1,094 [observed: the records], and within it the launcher gives way. **By the ranges alone it did not fit**: the launcher's Min Range and blast are both well below 800 [observed: the records], so it suits there too, would have taken the SMG's turn, and closing in would have stayed in use after the SMG suited |
-| Strip securitron (mults 0.2 and 1.2) | SMG at 200, 800, and at 1,005-1,318 when placed at 2,000; the launcher equipped for part of the 800 and 2,000 runs, never fired | **missed in part**: 1.2 carries the SMG further out, but beyond that the launcher suits and would fire while it closes in |
+| Strip securitron (its style shortens the Min Range and lengthens the Max Range [observed: the records]) | SMG at 200, 800, and at 1,005-1,318 when placed at 2,000; the launcher equipped for part of the 800 and 2,000 runs, never fired | **missed in part**: the longer Max Range carries the SMG further out, but beyond that the launcher suits and would fire while it closes in |
 | Mk II template | laser at every distance; missiles at 748-782 and 1,051, none at 200 | fits as turns: the missile's Min Range or blast lies between 200 and about 750 [observed: the records]. Its missile sinks slower than the world's gravity [observed: the PROJ], so it is not lobbed and keeps its turns |
 
 **The Min Range multiplier is left out of the choice** [design]. The page names both
-multipliers. With 0.2 the Strip's launcher would suit from a fifth of its Min Range, and
+multipliers. With its own the Strip's launcher would suit from much nearer, and
 would take turns with the SMG at 800 units. The original had it *equipped* there and not
 on the Mk I, so its choice may well read the multiplier; but it never *fired* it, for a
 reason not known, and NVForever fires what it holds. Applying it would add the grenades

@@ -21,7 +21,7 @@
 //!   Range Mult ([`max_range`], #7143): the style's multipliers "modify the
 //!   minimum/maximum range value on the combatant's weapon when doing range calculations"
 //!   [documented: GECK wiki Combat Style], and `npc_combat` fires and closes in by that
-//!   range. The Min Range is taken as it is [design: with the Strip securitrons' 0.2 a
+//!   range. The Min Range is taken as it is [design: with the Strip securitrons' multiplier a
 //!   launcher would suit near targets, where the original's never fired it; what the
 //!   observer's table says for and against: docs/spec-notes/creature-weapon-list.md §5].
 //! - A gun that lobs its rounds ([`Arm::lobs`]) is for a target no straight-shooting gun

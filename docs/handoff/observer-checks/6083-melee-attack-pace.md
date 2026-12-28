@@ -9,11 +9,13 @@ Spec: #6083, [combat-ai.md](../../design/combat-ai.md) §15.1,
 Ours (since #6083): after a run of blows (one blow, or a combo of up to 3) a melee
 fighter recovers for its combat style's Hold Timer before its next decision, then rolls
 its attack chance as before [design]. So a super mutant with a Super Sledge
-(CSSupermutantMelee: Attack 100 %, Hold Timer 0.5-0.75 s [observed: FalloutNV.esm])
-starts a new run 2.2-2.4 s after its last blow (its swing played out, then the hold) instead of every 1.2 s; a deathclaw
-(CSDeathclaw: 100 %, 0.2-0.4 s) after its clip plus 0.2-0.4 s; a gecko (CSNVGecko: 60 %,
-0.1-0.35 s) and a molerat (CSMolerat: 40 %, 0.5-2.0 s) likewise. Before, every melee
-fighter in reach decided every 1.2 s, and a style of 100 % never held [observed: player
+(CSSupermutantMelee) starts a new run 2.2-2.4 s after its last blow (its swing played out,
+then the hold) instead of every 1.2 s; a deathclaw (CSDeathclaw), a gecko (CSNVGecko) and
+a molerat (CSMolerat) likewise after their own clips and holds. The mutant's and the
+deathclaw's attack rolls cannot fail; the gecko holds the shortest of the four, and the
+molerat can hold the longest and fails its roll the most often [observed: FalloutNV.esm,
+`fnvtool esm decode`]. Before, every melee fighter in reach decided every 1.2 s, and a
+style whose roll cannot fail never held [observed: player
 report R-6U2SY7BV, 0.9.1: a super mutant's 14 swings 1.14-1.35 s apart]. Observer check
 244 measured radscorpions only: attack starts a median 2.0 s apart (least 1.28), the
 attack action followed by GetAnimAction 4 for 0.44-1.10 s and a pause of 0.1-2.1 s that

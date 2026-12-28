@@ -461,8 +461,8 @@ impl Game<'_> {
 
     /// How far `actor`'s alarm reaches from where it stands, game units (#8021):
     /// [`ALARM_REACH_INTERIOR`] in an interior, [`ALARM_REACH_EXTERIOR`] outdoors or where
-    /// its cell is not known. The same for one that starts fighting (measured) and one that
-    /// only notices a hostile [design: the latter was not measured].
+    /// its cell is not known. Only one that starts fighting sends it; one that only notices a
+    /// hostile calls nobody (module notes).
     pub fn alarm_reach(&self, actor: FormId) -> f32 {
         if self.cell_of(actor).is_none_or(|c| crate::functions::fo3::exterior(self, c)) {
             ALARM_REACH_EXTERIOR
