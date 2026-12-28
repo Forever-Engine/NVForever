@@ -1875,6 +1875,19 @@ struct Trip {
 }
 
 impl Trip {
+    /// Whether `actor`, not drawn yet, is kept from being drawn until this trip has looked at
+    /// it: the player is there, the place around it still loads, and the AI has the actor on
+    /// its furniture already (the low process brought it there). Drawn before the look, it
+    /// was told to walk up to its seat and then counted as on its way to it, so the look
+    /// left it to that (the Goodsprings settler's bar stool in the Prospector Saloon, #10399).
+    /// Only behind the loading screen, which the caller checks: with the screen gone nobody
+    /// is kept away [design]. Not one the trip leaves as it is ([`Trip::before`]).
+    fn looks_first(&self, actor: FormId, agent: &fnv_ai::Agent) -> bool {
+        self.travelled && agent.using.is_some() && agent.activity == Activity::There && !self.before.contains(&actor) && !self.seen.contains(&actor)
+    }
+}
+
+impl Trip {
     /// `label` took `ms` to look at ([`Trip::longest`]).
     fn took(&mut self, label: &str, ms: f64) {
         if self.longest.as_ref().is_none_or(|l| l.1 < ms) {
@@ -3628,7 +3641,8 @@ impl Core {
     /// dinosaur on a fast travel to Novac at 5am, Cass at the Mojave Outpost's bar on
     /// entering) [observed, owner; the placing itself: hypothesis]. They join the AI and
     /// are drawn under the screen, so the screen waits for their bodies
-    /// (`readahead::actors_waiting`). They are put once the cells around the player have
+    /// (`readahead::actors_waiting`); one already on its furniture is drawn only once it
+    /// was looked at here ([`Trip::looks_first`]). They are put once the cells around the player have
     /// all loaded (`Streamer::settled`, which the screen waits for too), each resident
     /// looked at once; the others are not touched (the low process keeps them). A
     /// resident a script moved this frame (MoveTo) stays where it was put. The trip ends
@@ -5801,6 +5815,7 @@ pub fn drive(
     // Reuse `core.on_furniture` already populated from `seated` above instead of allocating a duplicate HashSet [design].
     // Above 60 fps a frame gets the same share of itself (stream_pace.rs).
     let mut budget = pace.count(SPAWNS_PER_FRAME);
+    let behind_screen = screen.as_deref().is_some_and(|l| l.active());
     let lying: HashSet<u32> = knocked_out.iter().filter(|(_, k)| k.stays_put()).map(|(v, _)| v.0).collect();
     // Getting up where the ground under the body is not as high as where it will stand:
     // drawn this far over its feet's ground, less and less ([`KnockedOut::lift`]).
@@ -5878,6 +5893,11 @@ pub fn drive(
             (Some(Root::Staged), Some((e, _))) => e,
             _ => root,
         };
+        // On its furniture for the AI, and the arrival has not looked at it yet: drawn once
+        // it has, so on its seat at once ([`Trip::looks_first`]).
+        if visible && !r.spawned && behind_screen && core.trip.as_ref().is_some_and(|t| t.looks_first(r.actor, agent)) {
+            continue;
+        }
         if visible && !r.spawned && !r.at_once {
             if budget == 0 {
                 continue;
@@ -8040,3 +8060,7 @@ mod wait_door_tests;
 #[cfg(test)]
 #[path = "residents/moved_seat_tests.rs"]
 mod moved_seat_tests;
+
+#[cfg(test)]
+#[path = "residents/arrival_seat_tests.rs"]
+mod arrival_seat_tests;
