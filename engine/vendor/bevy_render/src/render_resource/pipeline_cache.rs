@@ -1793,7 +1793,7 @@ fn create_pipeline_task(
 
 /// NVForever compile order: the pipelines waiting for a thread of the compile pool, in the
 /// order asked, those of `first` before the rest ([`PipelineCache::nvf_compile_first`]).
-struct NvfCompileQueue<T>(Mutex<NvfWaiting<T>>);
+pub struct NvfCompileQueue<T>(Mutex<NvfWaiting<T>>);
 
 struct NvfWaiting<T> {
     tasks: std::collections::VecDeque<(CachedPipelineId, T)>,
@@ -1802,7 +1802,8 @@ struct NvfWaiting<T> {
 
 #[allow(dead_code, reason = "only the compile pool queues tasks; macOS and wasm have none")]
 impl<T> NvfCompileQueue<T> {
-    const fn new() -> Self {
+    /// An empty queue.
+    pub const fn new() -> Self {
         Self(Mutex::new(NvfWaiting { tasks: std::collections::VecDeque::new(), first: Vec::new() }))
     }
 
@@ -1810,18 +1811,21 @@ impl<T> NvfCompileQueue<T> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn push(&self, id: CachedPipelineId, task: T) {
+    /// Put a pipeline's task at the end.
+    pub fn push(&self, id: CachedPipelineId, task: T) {
         self.waiting().tasks.push_back((id, task));
     }
 
-    fn set_first(&self, ids: &[CachedPipelineId]) {
+    /// Take these before the others from now on.
+    pub fn set_first(&self, ids: &[CachedPipelineId]) {
         let mut waiting = self.waiting();
         if waiting.first != ids {
             waiting.first = ids.to_vec();
         }
     }
 
-    fn next(&self) -> Option<T> {
+    /// The task whose turn it is.
+    pub fn next(&self) -> Option<T> {
         let mut waiting = self.waiting();
         let NvfWaiting { tasks, first } = &mut *waiting;
         let at = if first.is_empty() { 0 } else { tasks.iter().position(|(id, _)| first.contains(id)).unwrap_or(0) };
@@ -2026,23 +2030,7 @@ mod task_output_tests {
         }
     }
 
-    // NVForever compile order.
-    #[test]
-    fn the_pipelines_wanted_first_are_taken_before_the_backlog() {
-        let queue = super::NvfCompileQueue::new();
-        for id in 0..6 {
-            queue.push(id, id);
-        }
-        assert_eq!(queue.next(), Some(0), "the order asked");
-        // 4 and 2 wait already, 9 is still to come.
-        queue.set_first(&[4, 9, 2]);
-        assert_eq!((queue.next(), queue.next()), (Some(2), Some(4)));
-        queue.push(9, 9);
-        assert_eq!((queue.next(), queue.next()), (Some(9), Some(1)));
-        queue.set_first(&[]);
-        assert_eq!((queue.next(), queue.next(), queue.next()), (Some(3), Some(5), None));
-    }
-
+    // NVForever compile order (which goes first: nvforever `pipeline_gate.rs`, whose tests CI runs).
     #[test]
     fn every_task_runs_once_and_a_dropped_one_is_let_go() {
         let queue: &'static super::NvfCompileQueue<async_task::Runnable> = Box::leak(Box::new(super::NvfCompileQueue::new()));

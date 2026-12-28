@@ -748,4 +748,22 @@ mod tests {
         assert_eq!(gate.frames(), 2);
         assert_eq!(gate.pending_uploads(), 0);
     }
+
+    /// The vendored `bevy_render`'s compile order (#10436), tested here because CI does not
+    /// run that crate's own tests.
+    #[test]
+    fn the_pipelines_wanted_first_are_taken_before_the_backlog() {
+        let queue = bevy::render::render_resource::NvfCompileQueue::new();
+        for id in 0..6 {
+            queue.push(id, id);
+        }
+        assert_eq!(queue.next(), Some(0), "the order asked");
+        // 4 and 2 wait already, 9 is still to come.
+        queue.set_first(&[4, 9, 2]);
+        assert_eq!((queue.next(), queue.next()), (Some(2), Some(4)));
+        queue.push(9, 9);
+        assert_eq!((queue.next(), queue.next()), (Some(9), Some(1)));
+        queue.set_first(&[]);
+        assert_eq!((queue.next(), queue.next(), queue.next()), (Some(3), Some(5), None));
+    }
 }

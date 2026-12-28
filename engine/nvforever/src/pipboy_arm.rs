@@ -1497,7 +1497,8 @@ pub(crate) mod tests {
     /// #10435: 32 of the warnings in the 0.10.2 logs came with the Pip-Boy going down.
     #[test]
     fn the_menus_with_nowhere_to_show_are_not_reported_on_the_way_down() {
-        let mut pip = PipBoy { frame: Frame::Device, ..default() };
+        let mut pip = PipBoy::default();
+        pip.frame = Frame::Device;
         pip.raise();
         assert!(!nowhere_counts(&pip), "coming up");
         pip.lower();
