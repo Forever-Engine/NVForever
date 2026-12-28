@@ -2522,7 +2522,7 @@ releasebutton	nvse_jip2	partial	Clears the given bits from the script-held gamep
 releasecontrol	script_input	implemented	Lets go a control held with HoldControl from the next frame. The engine releases its bound key or mouse button.
 releasekey	script_input	implemented	Releases a script-held key.
 releasetrigger	nvse_jip2	partial	Clears the script held flag for the trigger seen by IsTriggerHeld, the trigger getters and trigger events. Real trigger actions do not follow that flag.
-reloadcharcontroller	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+reloadcharcontroller	nvse_unlisted2	partial	Clears actor fall readings and resets the fall origin without rebuilding the physics controller.
 reloadcloudtextures	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 reloadequippedmodels	nvse_gaps	implemented	Queues a model reload for one equipment slot or all slots on the calling reference.
 reloadinicache	mod_files	review	Re-reads the cache from the file and returns 1, 0 when the file is missing (documented and tested for both returns). That a missing file leaves the old cache untouched is [hypothesis] and untested.
@@ -2574,7 +2574,7 @@ replaceitemininventory	nvse_pp	review	On an inventory reference, replaces entrie
 replacerecipeinputform	nvse_lutana	partial	Replaces the item of the first matching entry in the session recipe input copy read by the recipe getters, but the crafting menu and recipe use still read the original record lists.
 replacerecipeoutputform	nvse_lutana	partial	Replaces the item of the first matching entry in the session recipe output copy read by the recipe getters, but the crafting menu and recipe use still read the original record lists.
 resetallvariables	nvse_items	implemented	Clears every script variable of the calling reference or quest instance, probed by setting a quest variable to 7, resetting it to 0 and reading 0 again the next frame.
-resetclouds	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+resetclouds	nvse_unlisted2	partial	Requests a sky layer refresh and preserves weather overrides. Original rendering details are unknown.
 resetfalltime	nvse_jip11	implemented	Queues the actor so the engine measures the fall again from the actor's current position.
 resetinterioralt	nvse_showoff4	review	Marks interior CELL in expired_cells_full for reset at next load with respawning dead recreated. Exterior-cell refusal is [hypothesis].
 restoreactorvaluealt	nvse_jg6	implemented	Restores the coded actor value via the watched vanilla RestoreAV handler. Out-of-range codes are rejected without change.
@@ -3411,7 +3411,7 @@ showbookmenu	nvse_small	implemented	Opens BookMenu 1026 for a BOOK subject/base/
 showingoffdisable	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 showingoffenable	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 showlevelupmenu	nvse_rest	implemented	Opens the level-up menu for the player's current level without advancing the player's level.
-showlevelupmenuex	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+showlevelupmenuex	nvse_unlisted2	implemented	Opens the current level with the supplied skill budget, clamped at zero, and normal perk eligibility.
 showpausemenu	nvse_showoff5	intentional	opens pause page by mode (1 load, 2 save, 3 settings). 4 opens main (no help page by design). Returns 0
 showperkmenu	nvse_showoff5	intentional	opens perks-only menu (1 observed while LevelUpMenu open). Refuses while another menu open by design, unprobed there
 showquantitymenu	nvse_jip12	partial	Opens the quantity prompt and calls back with the choice, but returns zero even on success.
@@ -3526,7 +3526,7 @@ togglemousemovement	nvse_jip9	implemented	Returns the previous axis flags and ke
 togglemuzzleflashlights	nvse_small	partial	Updates a switch in Game.small. No menu or lighting consumer reads that switch.
 togglenodecollision	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 togglenohealthreset	nvse_amata	partial	Toggles the no_health_reset flag. No code reads that flag to change health resets.
-togglenomovementcombat	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+togglenomovementcombat	nvse_unlisted2	partial	Queries or swaps the session flag and returns its previous value. Further gameplay effects are unknown.
 togglenozposreset	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 togglenthpipboylight	nvse_jg7	partial	Checks the button and stores a light state. No rendering code reads pipboy_lights.
 toggleobjectcollision	nvse_jip13	implemented	Switches every collider of the reference on or off through the engine.

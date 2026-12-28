@@ -453,6 +453,7 @@ fn knvse_answers_and_play_group_alt() {
     for (call, want) in [
         ("NpcRef.GetAnimWeight \"characters/_male/locomotion/mtidle.kf\"", 0.0),
         ("NpcRef.GetAnimHandType \"characters/_male/locomotion/mtidle.kf\"", -1.0),
+        ("NpcRef.SetAnimInterpPriority \"characters/_male/locomotion/mtidle.kf\" \"Bip01 Head\" 70", 0.0),
         ("NpcRef.GetAnimInterpPriority \"characters/_male/locomotion/mtidle.kf\" \"Bip01 Head\"", -1.0),
         ("NpcRef.GetAnimTextKeyTime \"characters/_male/locomotion/mtidle.kf\" \"Start\"", -1.0),
         ("NpcRef.IsAnimQueued \"x.kf\"", 0.0),
@@ -500,6 +501,69 @@ fn batch_four_answers() {
 }
 
 // ---- #2326, batch 5: JIP ----
+
+#[test]
+fn extended_skill_budget_keeps_level_and_perk_page() {
+    use fnv_game::levelup::{perk_due, points_for, SkillSheet};
+
+    let f = fixture();
+    for (level, perk) in [(2, true), (3, false)] {
+        let mut g = game(&f);
+        g.player.level = Some(level);
+        for (input, budget) in [(0, 0), (1, 1), (15, 15), (-1, 0)] {
+            assert_eq!(n(&mut g, &format!("ShowLevelUpMenuEx {input}")), 0.0);
+            assert_eq!(g.open_menu_code(), Some(fnv_game::game::menus::LEVEL_UP));
+            assert_eq!(g.player_level(), f64::from(level));
+            let sheet = SkillSheet::of_player(&mut g, level);
+            assert_eq!(sheet.remaining(), budget);
+            assert_eq!(perk_due(&g, level), perk);
+            if budget == 0 {
+                assert!(sheet.complete());
+            }
+            g.close_menu();
+        }
+        n(&mut g, "ShowLevelUpMenuEx 1");
+        assert_eq!(g.drop_undrawn_menus(), Some(fnv_game::game::menus::LEVEL_UP));
+        q(&mut g, "ShowLevelUpMenu");
+        let normal = points_for(&mut g, level);
+        assert_eq!(SkillSheet::of_player(&mut g, level).points, normal);
+    }
+}
+
+#[test]
+fn combat_movement_toggle_swaps_one_session_flag() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(n(&mut g, "PlayerREF.ToggleNoMovementCombat 1"), 0.0);
+    assert_eq!(n(&mut g, "NpcRef.ToggleNoMovementCombat"), 1.0);
+    assert_eq!(n(&mut g, "BoxRef.ToggleNoMovementCombat"), 1.0);
+    assert_eq!(n(&mut g, "NpcRef.ToggleNoMovementCombat 0"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.ToggleNoMovementCombat"), 0.0);
+    assert_eq!(n(&mut g, "BoxRef.ToggleNoMovementCombat 2"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.ToggleNoMovementCombat"), 1.0);
+    assert_eq!(n(&mut game(&f), "PlayerREF.ToggleNoMovementCombat"), 0.0);
+}
+
+#[test]
+fn controller_reload_clears_only_actor_fall_readings() {
+    let f = fixture();
+    let mut g = game(&f);
+    for (name, actor) in [("PlayerREF", FormId::PLAYER_REF), ("NpcRef", FormId(NPC_REF))] {
+        g.set_fall_time_remaining(actor, Some(3.5));
+        g.gaps.air_times.insert(actor, 0.25);
+        g.senses.motion.entry(actor).or_default().in_air = true;
+        assert_eq!(n(&mut g, &format!("{name}.ReloadCharController")), 0.0);
+        for getter in ["GetFallTimeRemaining", "GetFallTimeElapsed", "IsInAir"] {
+            assert_eq!(n(&mut g, &format!("{name}.{getter}")), 0.0);
+        }
+        assert_eq!(g.take_fall_resets(), [actor]);
+        assert!(g.take_fall_resets().is_empty());
+    }
+    g.set_fall_time_remaining(FormId(BOX_REF), Some(2.5));
+    assert_eq!(n(&mut g, "BoxRef.ReloadCharController"), 0.0);
+    assert_eq!(g.fall_time_remaining(FormId(BOX_REF)), 2.5);
+    assert!(g.take_fall_resets().is_empty());
+}
 
 #[test]
 fn batch_five_answers() {
