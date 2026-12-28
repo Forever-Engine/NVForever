@@ -1785,7 +1785,15 @@ fn json_missing_trait_unavailable_ini_malformed_ini_and_packed_global_plus_ini_p
         ])
     );
     let home_ini2 = std::fs::read_to_string(home_dir.join("FreshFallback.ini")).unwrap_or_default();
-    assert!(home_ini2.contains("G=180") && !home_ini2.contains("R=") && !home_ini2.contains("B="));
+    assert!(
+        home_ini2.contains("G=180")
+            && home_ini2.contains("R=10")
+            && home_ini2.contains("B=200")
+            && home_ini2.contains("X=35")
+            && home_ini2.contains("Y=75")
+            && home_ini2.contains("Z=85"),
+        "second edit on copied home INI must preserve all untouched keys; got:\n{home_ini2}"
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

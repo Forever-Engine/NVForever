@@ -333,7 +333,8 @@ for unmodded vanilla or baseline external-XML sessions):
     `_enable == 2` is visible-but-greyed (`visible_disabled: true`, `enabled: false`) and
     publishes `MCM_Options/_optionID = 0` on hover [documented: §2.3, §2.4].
   - Option text readback checks `Option{i}/_value`, falling back to
-    `Option{i}/value/text/string` (`*:1/*:N/value/*:1/string`), and reads
+    `Option{i}/value/text/string` (`*:1/*:N/value/*:1/string`), checks `Option{i}/_title`
+    falling back to `Option{i}/title/string` (cleared on `clear_options`) [design], and reads
     `Option{i}/_prefix` alongside `_suffix`/`_suffixText` [documented: §2.1, §2.3].
   - `_type == 6` flips `_Value = 1 - _value` and sets `_NewValue = 1` while rendering
     `_textOn`/`_textOff` [documented: §2.3].
@@ -372,16 +373,19 @@ for unmodded vanilla or baseline external-XML sessions):
     channel/variable cardinalities; partial per-channel defaults (`[Option<f64>; 3]`)
     preserve undeclared channels and normalize declared defaults through the same bounds/
     increment/decimal check used by sliders; single-var packed RGB refuses silent lossy
-    `f32` `GLOB` truncation; first home INI saves copy the installed `Data/Config` file
-    first so mod scripts reading the home override retain all untouched keys; symlinks are
+    `f32` `GLOB` truncation; first home INI saves copy the installed `Data/Config` file (or
+    loaded VFS `Config/<rel>` from `mods/<Mod>/Config`, MO2, or BSAs via `mod_files::read_data`)
+    first so mod scripts reading the home override retain all untouched keys, and initial
+    reads fall back to VFS `Config/<rel>` once per session when neither home nor
+    `<game>/Data/Config` has the file; symlinks are
     allowed on read paths (INI reads and `requirements[].file`) so symlinked Data/mod
     installs work and refused strictly on write paths (`ini_write_target_path`,
     `confined_under_root`, `guard_write`); `IniCache` caches resolved read paths once per
     session (zero per-frame `symlink_metadata`/`canonicalize` work while a JSON page is
     open) and normalizes Windows case/separators; two-phase multi-channel commits publish
     INI files atomically via exclusively created temp files (`sync_all`, `hard_link` with
-    `Unsupported`/`PermissionDenied` fallback to absence-checked `rename` for Linux FAT,
-    and guarded transaction-owned rollback); JSON `Action`, `MultiScale`, `Color`, `Text`,
+    `Unsupported`/`PermissionDenied` fallback to kernel-atomic `O_CREAT|O_EXCL`
+    `create_new` for Linux FAT, and guarded transaction-owned rollback); JSON `Action`, `MultiScale`, `Color`, `Text`,
     and per-submenu `Defaults` execute through `script::with_world` against the live
     played `SimState` world.
 - **Native Bevy Mods UI (`engine/nvf-play/src/pause/mods_native.rs`, `pause.rs`):**

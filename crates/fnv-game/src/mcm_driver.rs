@@ -322,6 +322,7 @@ impl McmDriver {
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_enable"), 0.0);
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_type"), 0.0);
             set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_title"), "");
+            set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/title/string"), "");
             set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value"), "");
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value1"), -1.0);
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_value2"), -1.0);
@@ -574,7 +575,10 @@ impl McmDriver {
         for i in 1..=OPTION_SLOTS {
             let base = format!("StartMenu/MCM/MCM_Options/Option{i}");
             let raw_enable = get_num(g, &format!("{base}/_enable")).round() as i32;
-            let title = get_str(g, &format!("{base}/_title"));
+            let mut title = get_str(g, &format!("{base}/_title"));
+            if title.is_empty() {
+                title = get_str(g, &format!("{base}/title/string"));
+            }
             let kind = McmOptionType::from_legacy_float(get_num(g, &format!("{base}/_type")));
             // `_enable == 0` hides non-header rows regardless of title (§2.3); headers with a
             // non-empty title remain visible even when a mod leaves `_enable` at 0.

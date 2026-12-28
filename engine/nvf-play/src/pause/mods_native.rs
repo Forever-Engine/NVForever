@@ -764,6 +764,8 @@ pub struct NativeMcmState {
     /// Last observed `(runtime_id, session_epoch)` so runtime replacement / new-game /
     /// save-load transitions invalidate discovery and transient state [design].
     pub last_session: Option<(u64, u64)>,
+    /// Last logged option summary under `NVF_PLAY_TEST_MOD_LOG=1` (change-only) [design].
+    pub last_mod_log: String,
 }
 
 /// Filter installed code mods down to those that are currently enabled, grant `"config"`,
@@ -804,6 +806,7 @@ impl NativeMcmState {
         self.search.clear();
         self.was_open = false;
         self.last_session = None;
+        self.last_mod_log.clear();
     }
 
     /// Clear transient modal / keybind / INI cache state when leaving `Page::Mods` [design].
@@ -821,6 +824,7 @@ impl NativeMcmState {
         self.active_json_multi.clear();
         self.ini_cache.clear();
         self.focus = NativeMcmFocus::ModRail;
+        self.last_mod_log.clear();
     }
 
     /// Return indices into `self.mods` matching the current `search` filter.
@@ -2888,6 +2892,38 @@ fn draw_keybind_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox) {
     });
 }
 
+fn mod_log_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NVF_PLAY_TEST_MOD_LOG").is_some())
+}
+
+fn active_mod_log_summary(state: &NativeMcmState) -> Option<String> {
+    match state.mods.get(state.selected_mod)? {
+        ModSource::LegacyMcm { name, .. } => {
+            let mut parts = Vec::new();
+            for opt in state.legacy_snapshot.options.iter().take(6) {
+                parts.push(format!("{} {:?}={}", opt.id, opt.title, opt.value_num));
+            }
+            Some(format!("native mcm: mod {name:?} [Legacy] options: {}", parts.join(", ")))
+        }
+        ModSource::McmJson { json_index, name } => {
+            let jm = state.json_mods.get(*json_index)?;
+            let (_, sm) = active_json_submenu(jm, state.selected_submenu)?;
+            let mut parts = Vec::new();
+            for (i, opt) in sm.options.iter().enumerate().take(6) {
+                let val = state
+                    .active_json_values
+                    .iter()
+                    .find_map(|(idx, v)| (*idx == i).then_some(*v))
+                    .unwrap_or(0.0);
+                parts.push(format!("{} {:?}={}", opt.id, opt.title, val));
+            }
+            Some(format!("native mcm: mod {name:?} [JSON] options: {}", parts.join(", ")))
+        }
+        ModSource::CodeMod { .. } => None,
+    }
+}
+
 /// Borrow `rt.game` against the real played `SimState::world` (via [`crate::script::with_world`])
 /// whenever `SimState` is present so live JSON globals, dynamic `numVar` instances, and
 /// world-dependent callbacks operate on the played world rather than the stand-in world [design].
@@ -3044,6 +3080,17 @@ pub(super) fn sync_native_mcm(
                             state.active_json_multi.push((i, mv));
                         }
                     }
+                }
+            }
+        }
+
+        // Under `NVF_PLAY_TEST_MOD_LOG=1`, log the active mod's visible option values whenever
+        // they change so live smoke runs can assert before/after/reloaded values [design].
+        if mod_log_enabled() {
+            if let Some(summary) = active_mod_log_summary(&state) {
+                if summary != state.last_mod_log {
+                    info!("{summary}");
+                    state.last_mod_log = summary;
                 }
             }
         }

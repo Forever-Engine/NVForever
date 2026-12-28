@@ -1008,6 +1008,19 @@ fn ini_read_target_path(dir: &Path, save_file: Option<&str>, var: &McmJsonVar) -
     safe
 }
 
+/// Resolve a lexically safe VFS `Config/<rel>` path for reading or first-save seeding from
+/// mounted mod folders (`NVFOREVER_HOME/mods/<Mod>/Config`, MO2 mod folders, `Data/Config`,
+/// or archives via `mod_files::read_data`) [design].
+fn ini_vfs_config_rel(save_file: Option<&str>, var: &McmJsonVar) -> Option<String> {
+    let raw = var
+        .ini_path
+        .as_deref()
+        .filter(|p| !p.trim().is_empty())
+        .or_else(|| save_file.filter(|sf| !sf.trim().is_empty()))?;
+    let safe = safe_join(Path::new("Config"), raw)?;
+    Some(safe.to_string_lossy().replace('\\', "/"))
+}
+
 /// Resolve a writable INI path underneath `config_dir`, refusing both lexical escapes and
 /// symlinks anywhere in `config_dir` or the target path via [`confined_under_root`] [design].
 fn ini_write_target_path(config_dir: &Path, save_file: Option<&str>, var: &McmJsonVar) -> Option<PathBuf> {
@@ -1065,6 +1078,7 @@ fn ini_cache_key(path: &Path) -> PathBuf {
 #[derive(Clone, Debug, Default)]
 pub struct IniCache {
     files: BTreeMap<PathBuf, BTreeMap<(String, String), f64>>,
+    vfs_files: BTreeMap<String, BTreeMap<(String, String), f64>>,
     read_paths: BTreeMap<(PathBuf, String), Option<PathBuf>>,
     loads: usize,
 }
@@ -1074,12 +1088,29 @@ impl IniCache {
     /// replacing `Runtime`).
     pub fn clear(&mut self) {
         self.files.clear();
+        self.vfs_files.clear();
         self.read_paths.clear();
     }
 
     /// Number of times this cache has read an INI file from disk (useful for regression tests).
     pub fn load_count(&self) -> usize {
         self.loads
+    }
+
+    /// Read a cached numeric `[Section]\nKey=Value` entry from the mounted VFS
+    /// (`NVFOREVER_HOME/mods/<Mod>/Config/...`, MO2 mod folders, `Data/Config`, or archives),
+    /// loading at most once per session [design].
+    fn read_vfs_f64(&mut self, vfs_rel: &str, section_key: &str) -> Option<f64> {
+        let (section, key) = section_key.split_once(':')?;
+        let lookup = (section.trim().to_ascii_lowercase(), key.trim().to_ascii_lowercase());
+        let cache_key = vfs_rel.to_ascii_lowercase();
+        if !self.vfs_files.contains_key(&cache_key) {
+            let parsed = crate::mod_files::read_data(vfs_rel)
+                .map(|bytes| parse_ini_f64_map(&decode_ini_bytes(&bytes)))
+                .unwrap_or_default();
+            self.vfs_files.insert(cache_key.clone(), parsed);
+        }
+        self.vfs_files.get(&cache_key).and_then(|m| m.get(&lookup).copied())
     }
 
     /// Resolve a read-only INI path once per `(dir, relative_spec)` for this session without
@@ -1330,8 +1361,6 @@ fn patch_ini_bytes(
 
 #[derive(Clone, Copy)]
 enum ExpectedDiskState<'a> {
-    /// Unconstrained overwrite/create (used by single-file `write_ini_f64`).
-    Any,
     /// Destination must not exist yet (exclusive creation; aborts on external file).
     Absent,
     /// Destination must exist with these exact bytes (aborts on external edit/deletion).
@@ -1360,7 +1389,6 @@ fn check_destination_state(path: &Path, expected: ExpectedDiskState<'_>) -> std:
                 ));
             }
             match expected {
-                ExpectedDiskState::Any => Ok(()),
                 ExpectedDiskState::Absent => Err(std::io::Error::new(
                     std::io::ErrorKind::AlreadyExists,
                     format!("INI destination {} was created externally before publication", path.display()),
@@ -1378,7 +1406,7 @@ fn check_destination_state(path: &Path, expected: ExpectedDiskState<'_>) -> std:
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => match expected {
-            ExpectedDiskState::Any | ExpectedDiskState::Absent => Ok(()),
+            ExpectedDiskState::Absent => Ok(()),
             ExpectedDiskState::Exact(_) => Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("INI destination {} was removed externally before publication", path.display()),
@@ -1461,14 +1489,26 @@ where
                     ) =>
                 {
                     // Linux FAT/exFAT filesystems return EPERM (PermissionDenied) for hard
-                    // links, and other non-POSIX filesystems return Unsupported; re-check
-                    // destination absence and publish via atomic rename [design].
-                    check_destination_state(path, ExpectedDiskState::Absent)?;
-                    std::fs::rename(&tmp, path)
+                    // links, and other non-POSIX filesystems return Unsupported. Remove the
+                    // staged temp file and fall back to kernel-atomic `O_CREAT | O_EXCL`
+                    // (`create_new`) so concurrent external creation can never be clobbered,
+                    // removing our newly created file if `write_fn` fails [design].
+                    let _ = std::fs::remove_file(&tmp);
+                    guard_ini_path(path, config_dir, game_root)?;
+                    let mut created = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(path)?;
+                    if let Err(we) = write_fn(&mut created, bytes) {
+                        drop(created);
+                        let _ = std::fs::remove_file(path);
+                        return Err(we);
+                    }
+                    Ok(())
                 }
                 Err(e) => Err(e),
             },
-            ExpectedDiskState::Any | ExpectedDiskState::Exact(_) => std::fs::rename(&tmp, path),
+            ExpectedDiskState::Exact(_) => std::fs::rename(&tmp, path),
         }
     })();
     if res.is_err() {
@@ -1513,18 +1553,30 @@ fn publish_ini_bytes(
     })
 }
 
-/// Read the initial bytes to patch when creating a brand-new home INI override: if the
-/// installed fallback copy (`Data/Config`) exists, start from its full bytes so the mod's
-/// scripts retain every untouched key when reading the home override [design].
-fn read_fallback_seed_bytes(fallback_path: Option<&Path>) -> std::io::Result<Vec<u8>> {
-    let Some(fb) = fallback_path else {
-        return Ok(Vec::new());
-    };
-    match std::fs::read(fb) {
-        Ok(bytes) => Ok(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e),
+#[derive(Clone, Copy, Default)]
+struct IniFallbackSeed<'a> {
+    disk_path: Option<&'a Path>,
+    vfs_rel: Option<&'a str>,
+}
+
+/// Read the initial bytes to patch when creating a brand-new home INI override: check the
+/// explicit `disk_path` (`Data/Config`) first, then fall back to the mounted VFS
+/// (`mod_files::read_data("Config/...")`, covering `NVFOREVER_HOME/mods/<Mod>/Config`,
+/// MO2 mod folders, and archives) so the mod's scripts retain every untouched key [design].
+fn read_fallback_seed_bytes(seed: IniFallbackSeed<'_>) -> std::io::Result<Vec<u8>> {
+    if let Some(fb) = seed.disk_path {
+        match std::fs::read(fb) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
     }
+    if let Some(rel) = seed.vfs_rel {
+        if let Some(bytes) = crate::mod_files::read_data(rel) {
+            return Ok(bytes);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// Write or update a numeric INI setting, refusing writes inside `game_root` (in addition to
@@ -1537,25 +1589,33 @@ pub(crate) fn write_ini_f64_checked(
     decimals: u8,
     game_root: Option<&Path>,
 ) -> std::io::Result<()> {
-    write_ini_f64_checked_with_fallback(path, None, section_key, value, decimals, game_root)?;
+    write_ini_f64_checked_with_fallback(
+        path,
+        IniFallbackSeed::default(),
+        section_key,
+        value,
+        decimals,
+        game_root,
+    )?;
     Ok(())
 }
 
-/// Like [`write_ini_f64_checked`], seeding a brand-new home INI from `fallback_path`
-/// (`Data/Config`) when `path` does not exist yet so untouched mod settings are preserved
-/// for scripts, and returning the full written bytes for cache synchronization [design].
+/// Like [`write_ini_f64_checked`], seeding a brand-new home INI from `seed` (`Data/Config`
+/// or VFS `Config/<rel>`) when `path` does not exist yet so untouched mod settings are
+/// preserved for scripts, and returning the full written bytes for cache synchronization
+/// [design].
 fn write_ini_f64_checked_with_fallback(
     path: &Path,
-    fallback_path: Option<&Path>,
+    seed: IniFallbackSeed<'_>,
     section_key: &str,
     value: f64,
     decimals: u8,
     game_root: Option<&Path>,
 ) -> std::io::Result<Vec<u8>> {
     guard_ini_path(path, None, game_root)?;
-    let existing = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => read_fallback_seed_bytes(fallback_path)?,
+    let (orig_bytes, existing) = match std::fs::read(path) {
+        Ok(bytes) => (Some(bytes.clone()), bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, read_fallback_seed_bytes(seed)?),
         Err(e) => return Err(e),
     };
     let out = patch_ini_bytes(&existing, section_key, value, decimals)?;
@@ -1564,7 +1624,11 @@ fn write_ini_f64_checked_with_fallback(
             std::fs::create_dir_all(parent)?;
         }
     }
-    publish_ini_bytes(path, &out, ExpectedDiskState::Any, None, game_root)?;
+    let expected = match orig_bytes.as_deref() {
+        Some(orig) => ExpectedDiskState::Exact(orig),
+        None => ExpectedDiskState::Absent,
+    };
+    publish_ini_bytes(path, &out, expected, None, game_root)?;
     crate::mod_files::files_changed();
     Ok(out)
 }
@@ -1693,6 +1757,11 @@ fn read_single_var_cached_with_fallback(
                 if let Some(v) = cache.read_f64(&path, ini_key) {
                     return v;
                 }
+            }
+        }
+        if let Some(vfs_rel) = ini_vfs_config_rel(save_file, var) {
+            if let Some(v) = cache.read_vfs_f64(&vfs_rel, ini_key) {
+                return v;
             }
         }
     }
@@ -1979,11 +2048,15 @@ fn write_single_var_cached(
                 let fallback_path = ctx
                     .fallback_config_dir
                     .and_then(|fb| ini_read_target_path(fb, ctx.save_file, var));
+                let vfs_rel = ini_vfs_config_rel(ctx.save_file, var);
                 let game_root =
                     crate::mod_files::data_dir().and_then(|d| d.parent().map(Path::to_path_buf));
                 match write_ini_f64_checked_with_fallback(
                     &path,
-                    fallback_path.as_deref(),
+                    IniFallbackSeed {
+                        disk_path: fallback_path.as_deref(),
+                        vfs_rel: vfs_rel.as_deref(),
+                    },
                     ini_key,
                     value,
                     ctx.decimals,
@@ -2347,6 +2420,11 @@ fn same_ini_path(a: &Path, b: &Path) -> bool {
     ini_cache_key(a) == ini_cache_key(b)
 }
 
+struct CommittedIniBatch {
+    files: Vec<(PathBuf, Vec<u8>)>,
+    cache_updates: Vec<(PathBuf, String, f64)>,
+}
+
 struct StagedIniBatch<'a> {
     config_dir: Option<&'a Path>,
     game_root: Option<&'a Path>,
@@ -2367,7 +2445,7 @@ impl<'a> StagedIniBatch<'a> {
     fn stage_write(
         &mut self,
         path: &Path,
-        fallback_path: Option<&Path>,
+        seed: IniFallbackSeed<'_>,
         section_key: &str,
         value: f64,
         decimals: u8,
@@ -2382,9 +2460,7 @@ impl<'a> StagedIniBatch<'a> {
         }
         let (orig_bytes, base_bytes) = match std::fs::read(path) {
             Ok(bytes) => (Some(bytes.clone()), bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                (None, read_fallback_seed_bytes(fallback_path)?)
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, read_fallback_seed_bytes(seed)?),
             Err(e) => return Err(e),
         };
         let staged_bytes = patch_ini_bytes(&base_bytes, section_key, value, decimals)?;
@@ -2398,7 +2474,7 @@ impl<'a> StagedIniBatch<'a> {
         Ok(())
     }
 
-    fn commit(mut self) -> Result<(Vec<(PathBuf, Vec<u8>)>, Vec<(PathBuf, String, f64)>), ()> {
+    fn commit(mut self) -> Result<CommittedIniBatch, ()> {
         // Flush required files before optional mirror files so a required I/O failure aborts
         // before touching optional destinations.
         self.files.sort_by_key(|f| !f.required_by_channel);
@@ -2482,7 +2558,10 @@ impl<'a> StagedIniBatch<'a> {
             .into_iter()
             .filter(|(p, _, _)| committed_files.iter().any(|(c, _)| same_ini_path(c, p)))
             .collect();
-        Ok((committed_files, updates))
+        Ok(CommittedIniBatch {
+            files: committed_files,
+            cache_updates: updates,
+        })
     }
 }
 
@@ -2574,9 +2653,13 @@ fn commit_multichannel_writes(
                         .ctx
                         .fallback_config_dir
                         .and_then(|fb| ini_read_target_path(fb, ch.ctx.save_file, ch.var));
+                    let vfs_rel = ini_vfs_config_rel(ch.ctx.save_file, ch.var);
                     match staged.stage_write(
                         &path,
-                        fallback_path.as_deref(),
+                        IniFallbackSeed {
+                            disk_path: fallback_path.as_deref(),
+                            vfs_rel: vfs_rel.as_deref(),
+                        },
                         ini_key,
                         ch.value,
                         ch.ctx.decimals,
@@ -2605,7 +2688,7 @@ fn commit_multichannel_writes(
     };
 
     // Phase 1b: flush all staged INI files before mutating any in-memory game/UI/cache state.
-    let Ok((committed_files, committed_cache_updates)) = staged.commit() else {
+    let Ok(committed) = staged.commit() else {
         return false;
     };
 
@@ -2614,10 +2697,10 @@ fn commit_multichannel_writes(
     for ch in channels {
         write_single_var_memory_only(g, ch.var, ch.value, ch.ctx);
     }
-    for (path, bytes) in committed_files {
+    for (path, bytes) in committed.files {
         cache.record_written_bytes(&path, &bytes);
     }
-    for (path, ini_key, value) in committed_cache_updates {
+    for (path, ini_key, value) in committed.cache_updates {
         cache.record_write(&path, &ini_key, value);
     }
     true
@@ -2907,13 +2990,22 @@ mod tests {
             has_default: false,
         };
 
-        // Safe relative names (including subfolders with `/` or `\`) are accepted.
+        // Safe relative names (including subfolders with `/` or `\`) are accepted on both read
+        // and write path resolvers.
         assert_eq!(
-            ini_target_path(base, Some("DemoMenu_Config.ini"), &empty_var),
+            ini_read_target_path(base, Some("DemoMenu_Config.ini"), &empty_var),
             Some(base.join("DemoMenu_Config.ini"))
         );
         assert_eq!(
-            ini_target_path(base, Some(r"sub\DemoMenu_Config.ini"), &empty_var),
+            ini_write_target_path(base, Some("DemoMenu_Config.ini"), &empty_var),
+            Some(base.join("DemoMenu_Config.ini"))
+        );
+        assert_eq!(
+            ini_read_target_path(base, Some(r"sub\DemoMenu_Config.ini"), &empty_var),
+            Some(base.join("sub").join("DemoMenu_Config.ini"))
+        );
+        assert_eq!(
+            ini_write_target_path(base, Some(r"sub\DemoMenu_Config.ini"), &empty_var),
             Some(base.join("sub").join("DemoMenu_Config.ini"))
         );
 
@@ -2943,18 +3035,28 @@ mod tests {
 
         for bad in unsafe_paths {
             assert_eq!(
-                ini_target_path(base, Some(bad), &empty_var),
+                ini_read_target_path(base, Some(bad), &empty_var),
                 None,
-                "saveFile {bad:?} should be rejected"
+                "saveFile {bad:?} should be rejected on read"
+            );
+            assert_eq!(
+                ini_write_target_path(base, Some(bad), &empty_var),
+                None,
+                "saveFile {bad:?} should be rejected on write"
             );
             let mut bad_override = empty_var.clone();
             bad_override.ini_path = Some(bad.into());
             // Non-empty unsafe iniPath must fail closed instead of falling back to saveFile.
             if !bad.trim().is_empty() {
                 assert_eq!(
-                    ini_target_path(base, Some("DemoMenu_Config.ini"), &bad_override),
+                    ini_read_target_path(base, Some("DemoMenu_Config.ini"), &bad_override),
                     None,
-                    "iniPath {bad:?} should fail closed without falling back to saveFile"
+                    "iniPath {bad:?} should fail closed on read without falling back to saveFile"
+                );
+                assert_eq!(
+                    ini_write_target_path(base, Some("DemoMenu_Config.ini"), &bad_override),
+                    None,
+                    "iniPath {bad:?} should fail closed on write without falling back to saveFile"
                 );
             }
         }
@@ -3279,8 +3381,8 @@ mod tests {
         std::fs::write(&second, b"[Main]\nB=2\n").unwrap();
 
         let mut batch = StagedIniBatch::new(Some(&root), None);
-        batch.stage_write(&first, None, "Main:A", 10.0, 0, true).unwrap();
-        batch.stage_write(&second, None, "Main:B", 20.0, 0, true).unwrap();
+        batch.stage_write(&first, IniFallbackSeed::default(), "Main:A", 10.0, 0, true).unwrap();
+        batch.stage_write(&second, IniFallbackSeed::default(), "Main:B", 20.0, 0, true).unwrap();
 
         // External edit arrives after staging but before commit.
         std::fs::write(&second, b"[Main]\nB=999\n").unwrap();
@@ -3299,8 +3401,8 @@ mod tests {
         // Case 2: originally absent file created externally between staging and commit.
         let fresh = root.join("Fresh.ini");
         let mut batch2 = StagedIniBatch::new(Some(&root), None);
-        batch2.stage_write(&first, None, "Main:A", 11.0, 0, true).unwrap();
-        batch2.stage_write(&fresh, None, "Main:C", 30.0, 0, true).unwrap();
+        batch2.stage_write(&first, IniFallbackSeed::default(), "Main:A", 11.0, 0, true).unwrap();
+        batch2.stage_write(&fresh, IniFallbackSeed::default(), "Main:C", 30.0, 0, true).unwrap();
 
         std::fs::write(&fresh, b"[Main]\nC=external\n").unwrap();
         assert!(batch2.commit().is_err(), "commit must fail when absent file appears externally");
@@ -3334,10 +3436,10 @@ mod tests {
             assert_eq!(cache.load_count(), 1, "Windows case/separator spellings must share one cache entry");
 
             let mut batch = StagedIniBatch::new(Some(&tmp), None);
-            batch.stage_write(&upper, None, "Main:X", 42.0, 0, true).unwrap();
-            batch.stage_write(&lower, None, "Main:Y", 77.0, 0, true).unwrap();
-            let (_files, updates) = batch.commit().expect("deduped staged commit succeeds");
-            for (p, k, v) in updates {
+            batch.stage_write(&upper, IniFallbackSeed::default(), "Main:X", 42.0, 0, true).unwrap();
+            batch.stage_write(&lower, IniFallbackSeed::default(), "Main:Y", 77.0, 0, true).unwrap();
+            let committed = batch.commit().expect("deduped staged commit succeeds");
+            for (p, k, v) in committed.cache_updates {
                 cache.record_write(&p, &k, v);
             }
             assert_eq!(cache.read_f64(&upper, "Main:X"), Some(42.0));
@@ -3367,7 +3469,10 @@ mod tests {
         // 1. Single-value write_ini_f64_checked_with_fallback copies installed fallback first.
         let written = write_ini_f64_checked_with_fallback(
             &home_ini,
-            Some(&fb_ini),
+            IniFallbackSeed {
+                disk_path: Some(&fb_ini),
+                vfs_rel: None,
+            },
             "Main:Key02",
             25.0,
             0,
@@ -3387,8 +3492,20 @@ mod tests {
         let fb_ini2 = fb_dir.join("MultiMod.ini");
         std::fs::write(&fb_ini2, installed).unwrap();
         let mut batch = StagedIniBatch::new(Some(&home_dir), None);
-        batch.stage_write(&home_ini2, Some(&fb_ini2), "Main:Key01", 11.0, 0, true).unwrap();
-        let (_files, _updates) = batch.commit().expect("seeded staged commit succeeds");
+        batch
+            .stage_write(
+                &home_ini2,
+                IniFallbackSeed {
+                    disk_path: Some(&fb_ini2),
+                    vfs_rel: None,
+                },
+                "Main:Key01",
+                11.0,
+                0,
+                true,
+            )
+            .unwrap();
+        let _committed = batch.commit().expect("seeded staged commit succeeds");
         let text2 = std::fs::read_to_string(&home_ini2).unwrap();
         assert!(text2.contains("Key01=11") && text2.contains("Key03=3") && text2.contains("Untouched=99"));
 
@@ -3396,7 +3513,7 @@ mod tests {
     }
 
     #[test]
-    fn publish_ini_bytes_falls_back_to_rename_when_hard_link_returns_permission_denied() {
+    fn publish_ini_bytes_falls_back_to_create_new_when_hard_link_returns_permission_denied() {
         use std::io::Write as _;
 
         let tmp = std::env::temp_dir().join(format!("nvf-mcm-fat-link-{}", std::process::id()));
@@ -3423,10 +3540,10 @@ mod tests {
                 ))
             },
         )
-        .expect("PermissionDenied on hard_link must fall back to atomic rename when dest is absent");
+        .expect("PermissionDenied on hard_link must fall back to O_CREAT|O_EXCL when dest is absent");
         assert_eq!(std::fs::read(&dest).unwrap(), b"[Main]\nX=5\n");
 
-        // If an external file appeared before the fallback rename, check_destination_state still rejects it!
+        // If an external file appeared before the fallback, create_new atomically returns AlreadyExists!
         let conflict = root.join("FatConflict.ini");
         let err = publish_ini_bytes_with_hooks(
             &conflict,
@@ -3446,7 +3563,7 @@ mod tests {
                 ))
             },
         )
-        .expect_err("external creation before fallback rename must fail");
+        .expect_err("external creation before fallback create_new must fail");
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&conflict).unwrap(), b"[Main]\nX=external\n");
 
