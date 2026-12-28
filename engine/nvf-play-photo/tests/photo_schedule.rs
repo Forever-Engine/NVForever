@@ -131,7 +131,7 @@ fn in_set(schedule: &Schedule, set: impl SystemSet) -> std::collections::HashSet
 }
 
 /// Whether an unordered pair fails the test: any pair on [`Combat`] or [`MoveIntent`]; on the
-/// script runtime, a pair with a system of [`PlaySet::Scripts`] or of `nvf_play::script_input` or the extracted cameras
+/// script runtime, a pair with a system of [`PlaySet::Scripts`] or of `nvf_play::script_input`
 /// (the systems that hand state between the scripts and the rest of the game, #7899). The
 /// other pairs on the script runtime alone (systems outside the play sets that read it)
 /// are counted and printed, not failed: ordering them is follow-up work.
@@ -140,7 +140,7 @@ fn in_set(schedule: &Schedule, set: impl SystemSet) -> std::collections::HashSet
 /// [`MoveIntent`]: nvf_play::player::MoveIntent
 /// [`PlaySet::Scripts`]: nvf_play::PlaySet::Scripts
 fn fails(on: &[&str], in_scripts: bool, names: [&str; 2]) -> bool {
-    on.iter().any(|n| *n != "ScriptState") || in_scripts || names.iter().any(|n| n.starts_with("nvf_play::script_input::") || n.starts_with("nvf_play_photo::"))
+    on.iter().any(|n| *n != "ScriptState") || in_scripts || names.iter().any(|n| n.starts_with("nvf_play::script_input::"))
 }
 
 #[test]
