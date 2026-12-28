@@ -4589,7 +4589,7 @@ impl Core {
             let stood = match self.stalls.step(id, w.feet, doing, detours, dt) {
                 None => continue,
                 Some(walk_stall::Tell::GoesOn(from, stood)) => {
-                    info!("ai [{}] {} {id:08X}: gets on after {:.1} s at ({:.0}, {:.0}, {:.0}): {}", self.clock_text, r.label, stood.seconds, from[0], from[1], from[2], stood.spent());
+                    info!("ai [{}] {} {id:08X}: gets on after {:.1} s, from ({:.0}, {:.0}, {:.0}) where it came to a stop to ({:.0}, {:.0}, {:.0}): {}", self.clock_text, r.label, stood.seconds, from[0], from[1], from[2], w.feet[0], w.feet[1], w.feet[2], stood.spent());
                     continue;
                 }
                 Some(walk_stall::Tell::Stands(stood)) => stood,

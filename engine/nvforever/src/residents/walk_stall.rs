@@ -144,7 +144,7 @@ impl Stall {
 pub(super) enum Tell {
     /// It has made no progress for [`STALL_AFTER`].
     Stands(Stood),
-    /// One told of gets on, from this spot.
+    /// One told of gets on; this is where it came to a stop.
     GoesOn([f32; 3], Stood),
 }
 
