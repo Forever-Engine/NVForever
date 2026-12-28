@@ -3352,11 +3352,18 @@ pub enum SpawnMode {
     Scenery,
 }
 
+fn refresh_drawable(model: &PreparedModel, rig: Option<&nvf_assets::model::Rig>) -> bool {
+    rig.map_or_else(|| !model.shapes.is_empty(), |r| !r.shapes.is_empty())
+        || model.particles
+        || model.nodes.iter().any(|n| n.addon.is_some())
+}
+
 /// Draw a reference's model as children of `parent`, `rt` being the reference's
 /// transform in the parent's space: an exterior or interior cell, or the world root for
 /// imposters (`imposters.rs`); `mode`: [`SpawnMode`]. Whether a shape of the model was
 /// spawned (false: no model, hidden, a marker, a model that did not load or has no shape;
-/// the full-detail ring's Scenery mode then spawns nothing at all). `ajar_doors`: whether
+/// the full-detail ring's Scenery mode then spawns nothing at all). Refresh also counts
+/// particle systems and add-on nodes. `ajar_doors`: whether
 /// every load door with bounds swings as one piece under a holder for the seamless ajar pose (doors.rs).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_model(
@@ -3448,7 +3455,7 @@ pub fn spawn_model(
         false => (rig.idle.is_some() && idle.is_some()) || role.is_some() || scripted || jointed || wreck,
     };
     let rig = model.rig.as_ref().filter(rigged);
-    if mode == SpawnMode::Refresh && rig.map_or_else(|| model.shapes.is_empty(), |r| r.shapes.is_empty()) {
+    if mode == SpawnMode::Refresh && !refresh_drawable(&model, rig) {
         return false;
     }
     if let Some(rig) = rig {
@@ -3673,10 +3680,9 @@ pub fn spawn_model(
             None => spawn_emitters(commands, parent, r, &model, &path, rt),
         }
     }
-    // A model without shapes draws nothing (counted as drawn by the loaded cells, as
-    // before; not by the full-detail ring).
+    // Refresh already rejected empty models. Scenery never spawns emitters.
     stats.refs_drawn += usize::from(!scenery || !model.shapes.is_empty());
-    !model.shapes.is_empty()
+    mode == SpawnMode::Refresh || !model.shapes.is_empty()
 }
 
 /// [design] The mesh terrain blend's census of a STAT or SCOL reference (#2661;
@@ -4237,6 +4243,21 @@ pub(crate) mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn refresh_draws_particle_or_addon_only_models() {
+        let mut model = PreparedModel::default();
+        assert!(!refresh_drawable(&model, None));
+        model.particles = true;
+        assert!(refresh_drawable(&model, None));
+        model.particles = false;
+        model.nodes.push(nvf_assets::model::ModelNode {
+            name: None, parent: None, local: Affine3A::IDENTITY, billboard: None, addon: Some(7), damage_stages: None,
+        });
+        assert!(refresh_drawable(&model, None));
+        model.nodes[0].addon = None;
+        assert!(!refresh_drawable(&model, None));
+    }
 
     /// #7331: a screen still compiling restarts its pipeline cap whenever a pipeline is made
     /// (fewer busy than the frame before), on every platform; more asked, or none made, does not.

@@ -16,7 +16,7 @@
 //! again`; `damage stage: <ref> shape <name> shown/hidden at model stage <n>`.
 
 use fnv_extender::traits::*;
-use crate::world::{base_object_with_model, ref_affine, spawn_model, CellEntity, Streamer, WorldData};
+use crate::world::{base_object_with_model, ref_affine, spawn_model, CellEntity, SpawnMode, Streamer, WorldData};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use fnv_world::placed::base_object;
@@ -72,6 +72,30 @@ fn staged_shapes(script: Option<Res<ScriptState>>, mut shapes: Query<(&mut Stage
     }
 }
 
+/// A changed override supersedes even a simultaneous Update3D. An empty stage
+/// removes the old model, whereas a failed Update3D must leave it in place.
+fn replace_model(
+    commands: &mut Commands,
+    changed: bool,
+    old: impl IntoIterator<Item = Entity>,
+    spawn: impl FnOnce(&mut Commands, SpawnMode) -> bool,
+) -> bool {
+    let retire = |commands: &mut Commands| {
+        for e in old {
+            commands.entity(e).try_despawn();
+        }
+    };
+    if changed {
+        retire(commands);
+        return spawn(commands, SpawnMode::Full);
+    }
+    let drew = spawn(commands, SpawnMode::Refresh);
+    if drew {
+        retire(commands);
+    }
+    drew
+}
+
 #[allow(clippy::too_many_arguments)]
 fn swap_models(
     mut commands: Commands,
@@ -102,7 +126,7 @@ fn swap_models(
             want.insert(r.0, m.clone());
         }
     }
-    let mut changed: std::collections::BTreeSet<u32> = want
+    let changed: std::collections::BTreeSet<u32> = want
         .keys()
         .chain(streamer.model_overrides.keys())
         .copied()
@@ -111,9 +135,8 @@ fn swap_models(
     if !changed.is_empty() {
         streamer.model_overrides = want.clone();
     }
-    changed.extend(&requests);
     let ajar_doors = crate::doors::ajar_drawn(seamless.as_deref());
-    for &r in &changed {
+    for &r in changed.union(&requests) {
         // The full-detail ring's copies are redrawn below, once their model is prepared.
         if let Some(ring) = ring.as_deref_mut().filter(|ring| ring.radius > 0 || !ring.cells.is_empty()) {
             ring.pending_swaps.insert(r);
@@ -142,15 +165,12 @@ fn swap_models(
         };
         let rt = Affine3A::from_translation(-cell.translation) * ref_affine(&p);
         let Streamer { hide, stats, .. } = &mut *streamer;
-        if spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, hide, stats, crate::world::SpawnMode::Refresh, ajar_doors) {
-            for (e, parent) in mine {
-                if parent == cell_e {
-                    commands.entity(e).try_despawn();
-                }
-            }
-            if let Some(batch) = refresh.as_deref_mut().filter(|b| b.requested(r)) {
-                batch.replaced.insert(r);
-            }
+        let old = mine.into_iter().filter_map(|(e, parent)| (parent == cell_e).then_some(e));
+        let drew = replace_model(&mut commands, changed.contains(&r), old, |commands, mode| {
+            spawn_model(commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, hide, stats, mode, ajar_doors)
+        });
+        if let Some(batch) = refresh.as_deref_mut().filter(|b| drew && b.requested(r)) {
+            batch.replaced.insert(r);
         }
     }
     // The ring's copies (full_detail.rs, #2701): drawn only, never preparing a model on this
@@ -191,7 +211,7 @@ fn swap_models(
         for (cell_e, old) in targets {
             let Ok((cell, _)) = ring_cells.get(cell_e) else { continue };
             let rt = Affine3A::from_translation(-cell.translation) * ref_affine(&p);
-            let drew = spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, &streamer.hide, ring.redraw_stats(), crate::world::SpawnMode::Scenery, false);
+            let drew = spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, &streamer.hide, ring.redraw_stats(), SpawnMode::Scenery, false);
             if crate::full_detail::swap_outcome(true, Some(drew)) == crate::full_detail::SwapOutcome::Replaced {
                 for e in &old {
                     commands.entity(*e).try_despawn();
@@ -205,4 +225,29 @@ fn swap_models(
         }
     }
     ring.stats.ms += started.elapsed().as_secs_f64() * 1000.0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_stage_retires_the_intact_model_but_failed_refresh_keeps_it() {
+        for (changed, particles) in [(false, false), (true, false), (true, true)] {
+            let mut world = World::new();
+            let cell = world.spawn_empty().id();
+            let intact = world.spawn((RefVisual(7), ChildOf(cell))).id();
+            let stage = nvf_assets::model::PreparedModel { particles, ..default() };
+            let drew = replace_model(&mut world.commands(), changed, [intact], |commands, mode| {
+                assert_eq!(mode, if changed { SpawnMode::Full } else { SpawnMode::Refresh });
+                crate::world::spawn_emitters(commands, cell, 7, &stage, "stage.nif", Affine3A::IDENTITY);
+                !stage.shapes.is_empty()
+            });
+            world.flush();
+            assert!(!drew);
+            assert_eq!(world.get_entity(intact).is_err(), changed);
+            assert_eq!(world.query::<&RefVisual>().iter(&world).count(), usize::from(!changed || particles));
+            assert_eq!(world.query::<&crate::particles::ModelEmitter>().iter(&world).count(), usize::from(particles));
+        }
+    }
 }
