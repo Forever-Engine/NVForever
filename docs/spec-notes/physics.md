@@ -3670,6 +3670,63 @@ what follows was found on synthetic shapes, and that the reported places are the
   from the foot of the stair). At a sprint (520) along a wall a step can sink the feet about 2.5
   into a floor without thickness, and the character then stalls [observed: 1 synthetic walk].
 
+### 6.9.8 Flights of tall risers, and the gap between a pillar and a ledge (issue #9495, 2026-12-28)
+
+The reported places were measured with game data [observed: walks in the game on main of
+2026-12-27, and `fnvtool phys cell` rays, reported on the issue's work]:
+
+- **Rivet City lab stairs** (`RCLgStairs01` 0x0A053E87): a low lip, a first riser of about 25,
+  then risers of about 30 every 24 units; the treads are 24 deep and tilt up about 7.5°. The
+  walk stood still for about 1.5 s on the first tread, the sprint further up.
+- **Project Purity's rotunda** (`PPurity01`): the way between a pillar's slanted face and a
+  ledge about 21 high narrows to less than the character's width. It stood there, and did not
+  step up onto the ledge.
+- **The gift shop's rubble** (`PPurity02`, 0x0A09C060): the walk stops where a slope of 24°
+  turns into one of 10°. **Not explained**, see Open.
+
+**Causes** [observed: synthetic walks and debug traces, `CharacterParams::default()`]:
+
+- The tall step of §6.9.6 asked for a top that goes on level for `step_width` (22) past a
+  probe 24 ahead, 46 in all: a landing, never the next tread of the flight itself. The
+  character got up only where the cone's face crept up the edge until the ordinary step-up
+  took it.
+- A riser over 29.7 is met with the cone's full radius. A slow step at a high rate (87 units/s
+  at 144 Hz: 0.6) is shorter than the gap kept from the riser (0.7), so the lifted shape came
+  down in front of it again, step after step.
+- A first riser over 24 starts no climb, so the tall step was not tried on it.
+- Between the pillar and the ledge the wedge rule (§6.1) stops the walk while the ledge is
+  still up to 1.2 away. The step-up then found level ground and gave up, or its cast with
+  clearance met the pillar's face first and never reported the ledge's edge. Pressed against
+  the pillar closer than the clearance, the cast up took the pillar for a ceiling: no headroom,
+  no step.
+
+**Now** [design; what the original does at these places is not measured]:
+
+- A top also counts for the tall step when it reaches 22 from its own edge, level or tilted by
+  up to 11° (looked at in two parts, each within 2). The limits of §6.9.6 stay: at most 34 above
+  the tread, no thin wall, no crest.
+- A tall step goes at least 1.2 forward (the gap and 0.5).
+- From level ground a riser of up to 34 is climbed when it starts a flight: its tread is such a
+  top, and within 48 of its edge walkable ground lies another 12 to 34 higher. A single ledge
+  stays as it was.
+- The step-up's cast with clearance starts as far off the walls the lifted shape slid along.
+  A wedge that the lifted shape passes, coming down on the level it left, is passed on that
+  level. A wall beside the shape is no ceiling (`headroom`).
+
+**Checked**: `crates/fnv-phys/tests/low_lips.rs`, made-up shapes of those ratios, the player and
+an actor, 60 to 520 units/s: flights of four kinds and pillar gaps of sixteen kinds are walked
+with no hold over 0.25 s. Before, 75 of 140 of these walks for each were held longer than that,
+68 of them to the end. A ledge of 34 or more beside the pillar still holds the character, and
+risers of 37 and 44 stop a walk. The crate's other tests are unchanged. Not run on the
+machine that made the change: anything with game data.
+
+**Open**: the gift shop. The two measured slopes alone hold nobody (80 synthetic walks, and some
+10,000 over random gentle triangle heaps). With something overhead, a mound 14 high holds the
+character near its top when the room above it is about its height (130) or too little; whether
+anything hangs there is not measured [hypothesis]. At a run risers over 34 are climbed by the
+cone's perch on their edge, as before (§6.9.6). What the original does on the lab stairs:
+observer check `9495-flight-of-tall-risers`.
+
 ### 6.10 Heavy bodies do not give way to characters (playtest list 7 item 37, 2026-10-23)
 
 The cars could be pushed by running into them; the owner reports that in the game they

@@ -1747,15 +1747,14 @@ impl PhysWorld {
                 stop_at_penetration: false,
                 compute_impact_geometry_on_penetration: true,
             };
-            let lift = q
-                .cast_shape(&pos, Vector::Z, c.shape.as_ref(), opts)
-                .map_or(c.params.step_height, |(_, hit)| (hit.time_of_impact / k - STEP_UP_MARGIN).clamp(0.0, c.params.step_height));
+            let lift = headroom(&q, c, &pos, opts, c.params.step_height, k);
             let want = Vector::new(desired.x, desired.y, 0.0) * k;
+            let wedge = wedged_from.is_some();
             let further = |t: Vector| t.x * want.x + t.y * want.y > moved.translation.x * want.x + moved.translation.y * want.y + 1e-3 * k;
             let mut stepped = None;
             if lift >= MIN_STEP_UP {
                 let base = crest_base(&q, c, walkable, k);
-                if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, lift, walkable, base, k, dt, step_hits, None) {
+                if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, lift, walkable, base, k, dt, step_hits, None, wedge) {
                     if further(t) {
                         stepped = Some((t, base));
                     }
@@ -1763,20 +1762,29 @@ impl PhysWorld {
             }
             // A stair's taller riser (issue #5797): during a stair climb a riser up to
             // `stair_step_height` is climbed onto a deep walkable top; a thin wall, a
-            // crest or a ledge met from level ground stays at `step_height`.
-            if stepped.is_none() && c.stair.run.is_some() && c.params.stair_step_height > c.params.step_height && lift >= c.params.step_height {
+            // crest or a ledge met from level ground stays at `step_height`. A flight's first
+            // riser may be as tall: more of the flight must then rise behind it (issue #9495).
+            if stepped.is_none() && c.params.stair_step_height > c.params.step_height && lift >= c.params.step_height {
                 // Measured from the tread the character stands on: a cone perched on a
                 // tread's edge (treads shallower than its radius) rests below the tread.
                 let rest = c.feet[2] - c.gap;
-                let tread = stair_tread(&q, c, &pos, walkable, k).filter(|&z| c.stair.next_tread(z, c.params.step_height)).map_or(rest, |z| z.max(rest));
-                let tall = tread - rest + c.params.stair_step_height;
+                let base = crest_base(&q, c, walkable, k);
+                let climbing = c.stair.run.is_some();
+                let tread = if climbing {
+                    stair_tread(&q, c, &pos, walkable, k).filter(|&z| c.stair.next_tread(z, c.params.step_height)).map_or(rest, |z| z.max(rest))
+                } else {
+                    // The ground it last stood on, not feet that a perch has raised.
+                    c.stair.footing.map_or(base, |f| f.max(base))
+                };
+                let tall = (tread - rest).max(0.0) + c.params.stair_step_height;
                 let tall_opts = ShapeCastOptions { max_time_of_impact: (tall + offset) * k, ..opts };
-                let tall_lift = q
-                    .cast_shape(&pos, Vector::Z, c.shape.as_ref(), tall_opts)
-                    .map_or(tall, |(_, hit)| (hit.time_of_impact / k - STEP_UP_MARGIN).clamp(0.0, tall));
+                let tall_lift = headroom(&q, c, &pos, tall_opts, tall, k);
                 if tall_lift > lift {
-                    let base = crest_base(&q, c, walkable, k);
-                    if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, tall_lift, walkable, base, k, dt, step_hits, Some(tread)) {
+                    // At least past the gap kept from the riser: a riser this high is met
+                    // with the full radius, and a slow step at a high rate would only come
+                    // down in front of it again (issue #9495).
+                    let want = want * ((WALL_GAP + TALL_STEP_PAST) * k / want.length()).max(1.0);
+                    if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, tall_lift, walkable, base, k, dt, step_hits, Some(TallStep { tread, climbing }), false) {
                         if further(t) {
                             stepped = Some((t, base));
                         }
@@ -1795,7 +1803,7 @@ impl PhysWorld {
                     .map_or(c.params.step_height, |(_, hit)| (hit.time_of_impact / k - STEP_UP_MARGIN).clamp(0.0, c.params.step_height));
                 if tucked_lift >= MIN_STEP_UP && tucked_lift > lift {
                     let base = crest_base(&q, c, walkable, k);
-                    if let Some(t) = step_up_move(&q, &kcc, c, &tucked_pos, want, tucked_lift, walkable, base, k, dt, step_hits, None) {
+                    if let Some(t) = step_up_move(&q, &kcc, c, &tucked_pos, want, tucked_lift, walkable, base, k, dt, step_hits, None, false) {
                         // A step up, not a slide under a lintel into the support's shell.
                         if further(t) && t.z >= MIN_STEP_RISE * k {
                             stepped = Some((t, base));
@@ -2437,7 +2445,8 @@ fn step_up_move(
     k: f32,
     dt: f32,
     hits: &mut Vec<CharacterCollision>,
-    tall: Option<f32>,
+    tall: Option<TallStep>,
+    wedge: bool,
 ) -> Option<Vector> {
     let flat = KinematicCharacterController { autostep: None, snap_to_ground: None, ..*kcc };
     let up = Vector::Z * lift * k;
@@ -2453,11 +2462,27 @@ fn step_up_move(
     // [design, #2511] If the bare cast misses or only reaches level ground without a
     // rise, try the horizontal sweep's gap: a small cone can still be just outside the
     // edge. This fallback must meet a crest off the flat tip, never just flat ground.
-    let (down, offset) = match q.cast_shape(&ahead, -Vector::Z, c.shape.as_ref(), opts) {
+    let bare = q.cast_shape(&ahead, -Vector::Z, c.shape.as_ref(), opts);
+    // Past a low edge the wedge rule took for a wall while it was still a little way off
+    // (issue #9495): nothing the lifted shape slid along wedges it, and it comes down on the
+    // level it left.
+    let past = (wedge && bare.is_some_and(|(_, d)| d.normal1.z >= walkable && (lift * k - d.time_of_impact + c.gap * k).abs() < MIN_STEP_RISE * k)).then(|| {
+        let walls: Vec<[f32; 2]> = hits.iter().map(|h| h.hit.normal1).filter(|n| n.z.abs() < walkable && n.x.hypot(n.y) > 1e-3).map(|n| [n.x / n.x.hypot(n.y), n.y / n.x.hypot(n.y)]).collect();
+        (!wedged([want.x / k, want.y / k], &walls)).then_some(across)
+    }).flatten();
+    let (down, offset) = match bare {
         Some((_, down)) if down.normal1.z < LEVEL || lift * k - down.time_of_impact + c.gap * k >= MIN_STEP_RISE * k => (down, 0.0),
         _ => {
             let offset = c.gap.min(WALL_GAP).max(c.params.skin);
-            let (_, down) = q.cast_shape(&ahead, -Vector::Z, c.shape.as_ref(), ShapeCastOptions { target_distance: offset * k, ..opts })?;
+            // Held off the upright walls the lifted move slid along by as much: the cast's
+            // clearance would meet them first, and hide a low edge on the other side (the
+            // gap between a pillar and a ledge, issue #9495, physics.md §6.9.8).
+            let clear = hits.iter().map(|h| h.hit.normal1).filter(|n| n.z.abs() < GROUND_EDGE_MIN_Z).fold(Vector::ZERO, |off, n| {
+                let n = Vector::new(n.x, n.y, 0.0) / n.x.hypot(n.y);
+                off + n * ((offset + CLEAR_MARGIN) * k - off.dot(n)).max(0.0)
+            });
+            let from = Pose::from_translation(ahead.translation + clear);
+            let Some((_, down)) = q.cast_shape(&from, -Vector::Z, c.shape.as_ref(), ShapeCastOptions { target_distance: offset * k, ..opts }) else { return past };
             (down, offset)
         }
     };
@@ -2470,12 +2495,12 @@ fn step_up_move(
     // beyond a threshold's lip (issue #2494). It must then be a crest (`on_crest`).
     let off_axis = (down.witness1.x - ahead.translation.x).hypot(down.witness1.y - ahead.translation.y) / k;
     if offset > 0.0 && off_axis <= c.params.bottom_flat + CREST_OFF_TIP {
-        return None;
+        return past;
     }
     let low = rise < MIN_STEP_RISE * k;
     let sunk_onto_edge = off_axis > c.params.bottom_flat + CREST_OFF_TIP && rise > -CREST_SINK * k;
     if low && !sunk_onto_edge {
-        return None;
+        return past;
     }
     let feet = ahead.translation - Vector::Z * (drop + c.params.height / 2.0 * k);
     let dir = across / across.length();
@@ -2484,7 +2509,7 @@ fn step_up_move(
         q.cast_ray_and_get_normal(&ray, (c.params.step_height + STEP_TOP_BELOW) * k, true).filter(|(_, r)| r.normal.z >= walkable).map(|(_, r)| (from.z + c.params.step_height * k - r.time_of_impact) / k)
     };
     let feet_z = feet.z / k;
-    if let Some(tread) = tall {
+    if let Some(TallStep { tread, climbing }) = tall {
         // A stair's taller riser (issue #5797): only onto a walkable top no more than
         // `stair_step_height` above the tread, that a character can stand on: no crest,
         // no thin edge, and the top reaches `step_width` past the probe at about the same
@@ -2500,7 +2525,30 @@ fn step_up_move(
         let probe = STEP_PROBE.max(c.params.radius + STAIR_PROBE_PAST);
         let deep = |z: f32| tall_top(feet + dir * ((probe + c.params.step_width) * k)).is_some_and(|d| (d - z).abs() <= STAIR_TOP_LEVEL);
         let landing = [feet, feet + dir * (probe * k)].into_iter().find_map(|p| tall_top(p).filter(|&z| z > lowest));
-        if low || offset > 0.0 || !landing.is_some_and(deep) {
+        // Or a stair's next tread (issue #9495, physics.md §6.9.8): shallower than the probe
+        // and `step_width` together, it reaches `step_width` from its own edge, level or
+        // tilted a little, before the next riser.
+        let tread_deep = || {
+            let mut before = down.witness1.z / k;
+            (0..=TREAD_LOOKS).all(|i| {
+                let d = STAIR_TREAD_LOOK + (c.params.step_width - STAIR_TREAD_LOOK) * i as f32 / TREAD_LOOKS as f32;
+                tall_top(Vector::new(down.witness1.x, down.witness1.y, 0.0) + dir * (d * k)).is_some_and(|z| (z - std::mem::replace(&mut before, z)).abs() <= STAIR_TOP_LEVEL)
+            })
+        };
+        // From level ground, only onto a flight: past this tread another rises.
+        let flight = || {
+            let edge = down.witness1.z / k;
+            (1..=(FLIGHT_REACH / FACE_LOOK) as usize).any(|i| {
+                let at = down.witness1 + dir * (i as f32 * FACE_LOOK * k);
+                let from = edge + c.params.stair_step_height + STAIR_TOP_LEVEL;
+                let ray = rapier3d::geometry::Ray::new(Vector::new(at.x, at.y, from * k), -Vector::Z);
+                q.cast_ray_and_get_normal(&ray, (c.params.stair_step_height + STAIR_TOP_LEVEL - STAIR_MIN_RISE) * k, true).is_some_and(|(_, r)| r.normal.z >= walkable && r.time_of_impact > 0.0)
+            })
+        };
+        if !climbing && !(tread_deep() && flight()) {
+            return None;
+        }
+        if low || offset > 0.0 || !(landing.is_some_and(deep) || tread_deep()) {
             return None;
         }
         return Some(Vector::new(across.x, across.y, lift * k - drop));
@@ -2511,12 +2559,33 @@ fn step_up_move(
         // it is taken however small, as long as it is one.
         let rises = offset == 0.0 && rise > MIN_FACE_RISE * k;
         if !rises || !on_low_face(q, c, &down, dir, base, k) {
-            return None;
+            return past;
         }
     }
     let lowered = Vector::new(across.x, across.y, lift * k - drop);
     // The step's contacts, for pushing and the touched list.
     Some(lowered)
+}
+
+/// A stair's taller riser, for [`step_up_move`]: the height of the tread it counts from,
+/// and whether a stair climb is under way ([`StairClimb`]).
+#[derive(Debug, Clone, Copy)]
+struct TallStep {
+    tread: f32,
+    climbing: bool,
+}
+
+/// How far the shape at `pos` can be lifted, at most `most`, game units. `opts` keep a gap
+/// from what is overhead; a wall beside the shape already closer than that gap is none
+/// (issue #9495: a pillar the character leaned on left it no headroom at all).
+fn headroom(q: &rapier3d::pipeline::QueryPipeline, c: &Character, pos: &Pose, opts: ShapeCastOptions, most: f32, k: f32) -> f32 {
+    let mut gap = 0.0;
+    let mut hit = q.cast_shape(pos, Vector::Z, c.shape.as_ref(), opts);
+    if hit.is_some_and(|(_, h)| h.normal1.z.abs() < GROUND_EDGE_MIN_Z) {
+        gap = opts.target_distance / k;
+        hit = q.cast_shape(pos, Vector::Z, c.shape.as_ref(), ShapeCastOptions { target_distance: 0.0, ..opts });
+    }
+    hit.map_or(most, |(_, h)| (h.time_of_impact / k - gap - STEP_UP_MARGIN).clamp(0.0, most))
 }
 
 /// Whether walkable ground [`STEP_PROBE`] ahead of `c`'s feet along `v` lies a step
@@ -2793,6 +2862,17 @@ impl StairClimb {
         self.run = self.run.map(|r| r - across).filter(|&r| r > 0.0);
     }
 }
+/// How far past the gap kept from a riser a tall step goes at least, game units, and how
+/// far beyond a flight's first tread edge its next tread is looked for [design: past a
+/// tread as deep as [`STAIR_RUN`] allows for].
+const TALL_STEP_PAST: f32 = 0.5;
+const FLIGHT_REACH: f32 = 48.0;
+/// In how many parts [`step_up_move`] looks over a tread's depth: each may rise or fall
+/// [`STAIR_TOP_LEVEL`], so a tread tilted by up to 11 degrees is one [design].
+const TREAD_LOOKS: usize = 2;
+/// How much farther than the cast's own clearance [`step_up_move`] holds the shape off an
+/// upright wall it slid along, game units [engineering choice: above the casts' rounding].
+const CLEAR_MARGIN: f32 = 0.05;
 /// How far a tall step's top may vary in height between the probe and `step_width`
 /// beyond it, game units [design: a level landing, not a sloping or stepped surface].
 const STAIR_TOP_LEVEL: f32 = 2.0;
