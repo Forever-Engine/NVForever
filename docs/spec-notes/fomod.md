@@ -76,8 +76,12 @@ sources leave a rule open, the launcher's choice is tagged `[design]`.
   with no names, ends the install [design; `extract_external`].
 - The launcher's own readers refuse an archive whose entries add up to more than 100 times the
   archive's size; an archive inside it counts against the same limit, and each entry counts as at
-  least 4 KiB (a disk block), so many empty entries are not free. The outside programs are not
-  limited this way [design; `unpack_limit`, `entry_cost`].
+  least 4 KiB (a disk block), so many empty entries are not free [design; `unpack_limit`,
+  `entry_cost`]. For a `.7z` (the launcher's own 7z reader) and for the outside programs the
+  limit is never below 64 MiB, so a small archive of highly compressible files still installs
+  [design; `fomod::UNPACK_FLOOR`; observed: #10524, one real mod unpacks from about 190 KB to
+  about 35 MB]. The outside programs' listed sizes are checked against it before they unpack,
+  and the folder they unpack into is measured while they run.
 - A tar's long name or extended header is held whole in memory while it is read, so a tar is
   read no further than twice that limit plus 1 MiB; a longer one is refused [design;
   `unpack_tar`].
