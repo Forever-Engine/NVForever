@@ -4411,6 +4411,10 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
                     handle
                 })
                 .collect();
+            // A sleeve's blended layer lies over its solid core at the core's squeezed depth.
+            for layer in u.layers.iter_mut().flatten() {
+                *layer = pipboy_arms_material(&mut ctx.models.materials, layer, false);
+            }
         }
     }
     // The first-person rig hangs under two nodes that can draw it bigger about the eye

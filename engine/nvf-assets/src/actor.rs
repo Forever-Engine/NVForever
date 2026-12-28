@@ -662,6 +662,19 @@ pub struct ActorCtx<'a, 'w> {
     pub models: &'a mut ModelCtx<'w>,
 }
 
+/// Log each base texture whose worn shapes have a solid core ([`ActorCtx::worn_cores`]) once a
+/// run (the smoke scenario `worn-blend-solid-core` reads the line).
+fn note_worn_core(texture: &str) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let t = texture.to_ascii_lowercase();
+    if let Ok(mut seen) = SEEN.lock() {
+        if !seen.contains(&t) {
+            info!("worn blended shape drawn over its solid core: {t}");
+            seen.push(t);
+        }
+    }
+}
+
 /// One part to assemble, with its per-actor choices.
 #[derive(Debug, Clone)]
 pub struct PartUse {
@@ -670,7 +683,8 @@ pub struct PartUse {
     pub materials: Vec<Handle<NifMaterial>>,
     /// Per shape, a second material the shape is drawn with again, from an entity of its
     /// own beside the first (the blended layer of a hair model over its solid core,
-    /// `nif_spawn::hair_model_layer`); empty or `None`: drawn once.
+    /// `nif_spawn::hair_model_layer`, or a worn blended shape over its own,
+    /// [`ActorCtx::worn_cores`]); empty or `None`: drawn once.
     pub layers: Vec<Option<Handle<NifMaterial>>>,
     /// Per shape, a replacement mesh (e.g. FaceGen-morphed), or `None` for the prepared one.
     pub meshes: Vec<Option<Handle<Mesh>>>,
@@ -988,6 +1002,26 @@ impl ActorCtx<'_, '_> {
         };
         self.cache.parts.insert(key, p.clone());
         p
+    }
+
+    /// Give the blended shapes of `part` that have solid texels their solid core
+    /// (`nif_spawn::worn_core`): `materials` gets the core and the returned list
+    /// ([`PartUse::layers`]) the blended material drawn over it. Empty when no shape has one.
+    /// Dismemberment caps are left as they are.
+    pub fn worn_cores(&mut self, part: &PreparedPart, materials: &mut [Handle<NifMaterial>]) -> Vec<Option<Handle<NifMaterial>>> {
+        let mut layers = Vec::new();
+        for (i, handle) in materials.iter_mut().enumerate() {
+            if part.shapes.get(i).is_none_or(|s| s.cap) {
+                continue;
+            }
+            let Some(texture) = self.models.materials.get(&*handle).and_then(|m| m.extension.solid_core.as_ref()).map(|s| s.texture.clone()) else { continue };
+            let solid = self.models.textures.worker_textures().solid_texels(&texture, &self.models.data);
+            let Some(core) = self.models.materials.get(&*handle).and_then(|m| crate::nif_spawn::worn_core(m, solid)) else { continue };
+            note_worn_core(&texture);
+            layers.resize(part.shapes.len(), None);
+            layers[i] = Some(std::mem::replace(handle, self.models.materials.add(core)));
+        }
+        layers
     }
 
     /// The part at `path` with a record's alternate textures on the shapes they name

@@ -1675,6 +1675,19 @@ pub fn solid_core(m: &NifMaterial, cut: f32) -> Option<NifMaterial> {
     Some(core)
 }
 
+/// The solid core of a blended shape an actor wears or is made of, `solid` telling how solid
+/// its base texture is: the shape is then drawn as a hair model is ([`hair_model_cut_out`]),
+/// the core first and its own blended material over it (`actor::PartUse::layers`). Placed
+/// shapes have their cores from nvforever `solid_cores.rs`, which leaves everything under an
+/// actor's rig out; without one a worn blended shape wrote no depth, so its far side drew
+/// over its near side and the clothes looked see-through [observed: outfit meshes with flags
+/// 4845, threshold 0]. The core takes only the texels from [`SOLID_CORE_CUT`] on
+/// (`texture::SolidTexels::cut`), so lenses, visors and the soft ends of fur stay the
+/// blend's [engineering choice].
+pub fn worn_core(m: &NifMaterial, solid: crate::texture::SolidTexels) -> Option<NifMaterial> {
+    solid.cut().and_then(|cut| solid_core(m, cut))
+}
+
 /// The base textures of the materials [`blend_writes_depth`] took this run, each logged once
 /// (the smoke scenario `aer14-blend-writes-depth` reads the line).
 static BLEND_WRITES_DEPTH: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -3220,6 +3233,24 @@ mod tests {
     }
 
     /// `hairbase.nif`'s NiAlphaProperty: blended, no test (flags 4333) [observed].
+    /// A worn blended shape is drawn over a core of its solid texels: a cut-out, which writes
+    /// depth and casts a shadow. Where nothing is solid, or the material fades, there is none.
+    #[test]
+    fn a_worn_blended_shape_has_a_core_of_its_solid_texels() {
+        use crate::texture::SolidTexels;
+        let outfit = Props { alpha: Some((4845, 0)), z_write: true, textures: vec!["textures\\armor\\a.dds".into()], ..Default::default() };
+        let (mut m, _) = shape_material_with(&outfit, &mut triangle(), &mut SolidityTextures, Tangents::Generate);
+        assert!(matches!(m.base.alpha_mode, AlphaMode::Blend) && !m.extension.depth_write);
+        for (solid, cut) in [(SolidTexels::Whole, SOLID_CORE_CUT), (SolidTexels::Surface, SOLID_CORE_CUT), (SolidTexels::Mostly, SOLID_CORE_CUT), (SolidTexels::Some, SOLID_CORE_CUT_THIN)] {
+            let core = worn_core(&m, solid).expect("a core");
+            assert_eq!(core.base.alpha_mode, AlphaMode::Mask(cut), "{solid:?}");
+            assert!(!crate::nif_material::see_through(&core), "it casts a shadow");
+        }
+        assert!(worn_core(&m, SolidTexels::None).is_none(), "glass");
+        m.base.base_color.set_alpha(0.5);
+        assert!(worn_core(&m, SolidTexels::Whole).is_none(), "a fade");
+    }
+
     #[test]
     fn blended_hair_writes_depth_above_its_cut() {
         let hair = Props { hair: true, alpha: Some((4333, 0)), ..Default::default() };
