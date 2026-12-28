@@ -135,50 +135,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The settings page's Distant objects row (`Graphics::distant_objects`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DistantObjects {
-    /// Past the loaded cells only the LOD blocks (as the original).
-    #[default]
-    Off,
-    /// Out to [`REACH_NEAR`] grid steps.
-    Eight,
-    /// Out to [`REACH_FAR`] grid steps.
-    Twelve,
-}
-
-/// The nearer reach (grid steps from the camera's cell) [design].
-pub const REACH_NEAR: i32 = 8;
-/// The farther reach [design].
-pub const REACH_FAR: i32 = 12;
-
-impl DistantObjects {
-    /// The row's choices in its order, by the names it shows and saves.
-    pub const CHOICES: [(&'static str, DistantObjects); 3] = [("Off", DistantObjects::Off), ("8 cells", DistantObjects::Eight), ("12 cells", DistantObjects::Twelve)];
-
-    /// Grid steps from the camera's cell the distant objects reach (0: off).
-    pub fn reach(self) -> i32 {
-        match self {
-            DistantObjects::Off => 0,
-            DistantObjects::Eight => REACH_NEAR,
-            DistantObjects::Twelve => REACH_FAR,
-        }
-    }
-
-    /// The row's name of the choice.
-    pub fn name(self) -> &'static str {
-        Self::CHOICES.iter().find(|(_, d)| *d == self).map_or("Off", |(n, _)| n)
-    }
-
-    /// For `Graphics::describe` (empty while off).
-    pub fn describe(self) -> &'static str {
-        match self {
-            DistantObjects::Off => "",
-            DistantObjects::Eight => "distant objects 8 cells",
-            DistantObjects::Twelve => "distant objects 12 cells",
-        }
-    }
-}
+pub use nvf_render::seams::{lod_model, DistantObjects};
+#[cfg(test)]
+use nvf_render::seams::{REACH_FAR, REACH_NEAR};
 
 /// A reference without a LOD model is drawn from its full model when its scaled bound
 /// radius is at least this part of its distance: 328 units at 8 cells, 492 at 12
@@ -227,16 +186,6 @@ pub const MAX_LISTING: usize = 8;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DistantCell {
     pub grid: Grid,
-}
-
-/// The LOD model of a full model (`meshes\...\name.nif`): `name_lod.nif` beside it when
-/// `exists` says so, else `name_lod_0.nif` (one community pack's naming), else none.
-pub fn lod_model(full: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
-    let stem = full.strip_suffix(".nif").or_else(|| full.strip_suffix(".NIF"))?;
-    if stem.to_ascii_lowercase().ends_with("_lod") {
-        return None;
-    }
-    [format!("{stem}_lod.nif"), format!("{stem}_lod_0.nif")].into_iter().find(|p| exists(p))
 }
 
 /// One reference of a cell list, as a worker thread found it.

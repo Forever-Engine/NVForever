@@ -138,7 +138,7 @@ including its 8 KiB base record. Optional header strings over 1,024 UTF-8 bytes 
 | `render_cpu_origin` | string | None; no | Is `source_frame_unavailable_from_bevy_0_20_1`: render CPU observations also lack source frame identity. |
 
 [documented] AdapterInfo exposes these identity fields (`wgpu-types-30.0.1/src/adapter.rs:145-185`).
-FramePace computes caps and applies modes (`engine/nvforever/src/frame_pace.rs:134-167`).
+FramePace computes caps and applies modes (`engine/nvf-render/src/frame_pace.rs:134-167`).
 [hypothesis] Snapshot after initial settings application. Stop with `settings_changed` before admitting
 a later frame with different resolution or presentation settings; the game and legacy output continue.
 

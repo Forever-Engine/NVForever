@@ -240,7 +240,7 @@ Maps tuned for other renderers need these notes:
 
 - The diffuse light follows the engine's model of the original's: lights are summed in
   display values and the diffuse is multiplied by that sum raised to 2.2, not by a linear
-  light sum (`engine/nvforever/src/lights/display_shader.rs`). That the original lights
+  light sum (`engine/nvf-render/src/lights/display_shader.rs`). That the original lights
   surfaces this way is itself a [hypothesis, fitted to the original's frames]
   (docs/spec-notes/world.md, "Light on surfaces in display values").
 - Ambient occlusion (ORM red) darkens only the ambient part of that sum, not the sun or
@@ -727,7 +727,7 @@ it acts only with Authored materials on, and changes no picture without a pack.
     under `NVF_TONEMAP=tony`; the cube holds the same value, so a mirror shows the dome as
     drawn;
   - lit ground (`ground_texel`): the fork's display-value sum writes a diffuse surface as
-    min(diffuse x (ambient + direct)^2.2, 1) (`engine/nvforever/src/lights/display_shader.rs`,
+    min(diffuse x (ambient + direct)^2.2, 1) (`engine/nvf-render/src/lights/display_shader.rs`,
     the edit before "Total light"), with the ambient as the view's (display value x 0.9) and
     the light as `nvf_directional_display` gives it for an upward normal;
   - indoors (`texel`): no sky is drawn, so the ambient-matched identity stays: a display
@@ -792,7 +792,7 @@ code does today. Nothing here changes a picture, and nothing is [observed] yet.
 
 - **The aid.** [design] `NVF_PLAY_DEBUG_ENV_LIGHT_LOG=1` in a build with the developer aids
   (`cargo build --release -p nvforever --features dev-aids`; tests and debug builds have them
-  too; `engine/nvforever/src/dev_aids.rs`). With the variable unset, or in a build without
+  too; `engine/nvf-render/src/dev_aids.rs`). With the variable unset, or in a build without
   the aids, no system is added. It logs one line `env light: ...` each time a source of the
   world camera changes: the place (outdoors or the interior cell), a source's content (a
   rebuild of the sky's cubes, a fill of the synthetic cube; never during the synthetic cube's
@@ -959,7 +959,7 @@ start that asked for it and has none says why in one line, `scene cube: off (...
   faces still draw at the unit). The identity holds term by term, not for the picture:
   under Physical lighting several parts of the light sit on the world camera's view and not on the capture camera's,
   so the same surface can come out otherwise in the reflection [hypothesis: from the code
-  (the per-view bindings of `engine/nvforever/src/physical_aerial.rs`, `ssao.rs`,
+  (the per-view bindings of `engine/nvf-render/src/physical_aerial.rs`, `ssao.rs`,
   `rtgi_volume/gpu.rs`, `sun_visibility.rs`); no capture under Physical lighting has been
   looked at yet]: no aerial perspective table (the capture compiles the older fog, so
   distant terrain is fogged differently in a reflection), no ambient occlusion, no RTGI

@@ -80,9 +80,7 @@ impl PlayRate {
     }
 }
 
-/// The menu's cap the limiter keeps now (0: none, in play).
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MenuCap(pub u32);
+pub(crate) use nvf_render::seams::MenuCap;
 
 /// The frames and real seconds since the menu's cap was set, for the line as it ends.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]

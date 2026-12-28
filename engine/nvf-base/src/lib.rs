@@ -10,11 +10,14 @@
 use bevy::prelude::*;
 
 pub mod clock;
+pub mod graphics_resume;
 pub mod labels;
 pub mod loading;
 pub mod locks;
+pub mod perf_probe;
 pub mod player;
 pub mod sim;
+pub mod smooth_terrain;
 pub mod space;
 
 pub use clock::{Paused, PlayClock};
@@ -100,3 +103,44 @@ impl Travel {
         }
     }
 }
+
+/// Whether the character creator studio is open, synced by `nvforever` from
+/// `nvf_play::creator::CreatorMenu::in_studio()` so `nvf-render` does not depend on
+/// `nvf-play` (#9331).
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenderStudioState(pub bool);
+
+/// Seamless crossings so far: a camera cut for every temporal history.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwapCount(pub u32);
+
+/// Whether a debug switch's value turns it on: anything but unset, empty, `0`, `off`,
+/// `false` and `no`.
+pub fn debug_switch(value: Option<&str>) -> bool {
+    value.map(|v| v.trim().to_ascii_lowercase()).is_some_and(|v| !matches!(v.as_str(), "" | "0" | "off" | "false" | "no"))
+}
+
+/// The game's FOV setting (degrees across 4:3) as Bevy's vertical angle (radians), which
+/// stays fixed at other aspects ("Hor+") [hypothesis; docs/spec-notes/camera.md].
+pub fn vertical_fov(setting_deg: f32) -> f32 {
+    2.0 * ((setting_deg.to_radians() / 2.0).tan() * 3.0 / 4.0).atan()
+}
+
+/// Match FPS's ceiling, before it is held to 60-160: the frame-rate cap
+/// in effect (`cap`: the page's limit, variable refresh's and frame generation's
+/// real-frame cap, the lowest of them; 0 for none); with vertical sync no more than the
+/// refresh rate; with no cap the display's refresh rate (`refresh_mhz`, millihertz),
+/// whether vsync holds the frames to it or not. `None`: no cap and no known refresh rate.
+pub fn display_hz(cap: u32, vsync: bool, refresh_mhz: Option<u32>) -> Option<u32> {
+    let refresh = refresh_mhz.filter(|&m| m > 0).map(|m| (m + 500) / 1000);
+    match (cap, refresh) {
+        (0, r) => r,
+        (c, Some(r)) if vsync => Some(c.min(r)),
+        (c, _) => Some(c),
+    }
+}
+
+/// The display's pace, as the renderer (`frame_pace`) last told it: the frame
+/// rate Match FPS goes up to at most ([`display_hz`]).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisplayPace(pub Option<u32>);

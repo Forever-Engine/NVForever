@@ -180,7 +180,7 @@ pub mod location_markers;
 pub mod lockpick;
 pub mod roulette;
 pub mod slots;
-pub mod smooth_terrain;
+pub use nvf_base::smooth_terrain;
 pub mod softlock;
 pub mod blackjack;
 pub mod borders;
@@ -210,8 +210,8 @@ pub mod pause;
 pub mod vector_font;
 pub mod vector_hud;
 pub mod vector_menu;
-pub mod graphics_resume;
-pub mod perf_probe;
+pub use nvf_base::graphics_resume;
+pub use nvf_base::perf_probe;
 pub mod phys;
 pub mod phys_load;
 pub mod phys_rate;
@@ -725,6 +725,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
+        sources(&root.join("../nvf-render/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()

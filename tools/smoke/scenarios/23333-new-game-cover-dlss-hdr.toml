@@ -5,7 +5,7 @@ note = "needs NVF_DLSS_DIR (NVIDIA's files). NVF_HDR=1 asks for HDR output; on a
 areas = ["main-menu", "renderer", "graphics"]
 requires = ["NVF_DLSS_DIR"]
 platforms = ["windows"]
-paths = ["engine/nvf-play/src/intro.rs", "engine/nvforever/src/cover_audit.rs", "engine/nvforever/src/menu_view.rs", "engine/nvforever/src/imagespace.rs", "engine/nvforever/src/hdr.rs", "engine/nvforever/src/dlss/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**"]
+paths = ["engine/nvf-play/src/intro.rs", "engine/nvforever/src/cover_audit.rs", "engine/nvforever/src/menu_view.rs", "engine/nvforever/src/imagespace.rs", "engine/nvforever/src/hdr.rs", "engine/nvf-render/src/dlss/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**"]
 env = { WGPU_BACKEND = "vulkan", NVF_HDR = "1", NVFOREVER_HOME = "new-game-cover-dlss-hdr-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MAIN_MENU = "6:new", NVF_PLAY_TEST_INTRO_SKIP = "14", NVF_PIPELINE_CACHE = "0", NVF_PLAY_TEST_SPIRV_SALT = "run" }
 args = ["--play", "--menu", "--no-voice", "--upscaler", "dlss", "--upscaler-quality", "native-aa"]
 run_seconds = 40

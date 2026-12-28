@@ -483,8 +483,7 @@ mod tests {
     #[test]
     fn follow_sun_leaves_the_strength_to_the_sun() {
         let mut app = App::new();
-        let mut sky = SkyState::default();
-        sky.interior = None;
+        let mut sky = SkyState { interior: None, ..Default::default() };
         sky.climate.sunrise = (6.0, 7.0);
         sky.climate.sunset = (18.0, 19.0);
         sky.hour = 13.0;
@@ -501,8 +500,7 @@ mod tests {
     #[test]
     fn follow_sun_turns_off_when_submerged() {
         let mut app = App::new();
-        let mut sky = SkyState::default();
-        sky.interior = None;
+        let mut sky = SkyState { interior: None, ..Default::default() };
         sky.climate.sunrise = (6.0, 7.0);
         sky.climate.sunset = (18.0, 19.0);
         sky.hour = 13.0;

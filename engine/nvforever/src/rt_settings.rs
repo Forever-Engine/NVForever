@@ -60,51 +60,21 @@ pub(crate) const OUTDOORS_NOTE: &str = "On: alleys, porches and spots under roof
 pub(crate) const LOOK_NOTE: &str = "Softer and Pronounced deepen the shade under ledges; with Physical lighting they make the bounce stronger instead. Takes effect at the next start.";
 pub(crate) const LAMP_SHADOWS_NOTE: &str = "On: up to four lamps in view cast sharp shadows indoors, traced on the GPU. Actors do not cast them yet. Takes effect at the next start. Not in the original.";
 
-/// The bounce light's look (the Bounce light look row).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Look {
-    /// The fit and the light as tuned first: no look of [`LOOKS`].
-    #[default]
-    Faithful,
-    Softer,
-    Pronounced,
+pub use nvf_render::seams::RtBounceLook as Look;
+
+pub(crate) trait LookExt {
+    fn preset(self) -> Option<Tuning>;
+    fn physical(self) -> PhysicalLook;
 }
 
-impl Look {
-    /// The row's choices, in its order.
-    pub const ALL: [Look; 3] = [Look::Faithful, Look::Softer, Look::Pronounced];
-
-    /// The name the row shows and the INI keeps.
-    pub fn name(self) -> &'static str {
-        match self {
-            Look::Faithful => "Faithful",
-            Look::Softer => "Softer",
-            Look::Pronounced => "Pronounced",
-        }
-    }
-
-    /// The look of this name (any case, spaces around it ignored).
-    pub fn of(text: &str) -> Option<Look> {
-        let t = text.trim();
-        Look::ALL.into_iter().find(|l| l.name().eq_ignore_ascii_case(t))
-    }
-
-    /// Its words for the log's list of improvements (`Graphics::describe`).
-    pub fn describe(self) -> &'static str {
-        match self {
-            Look::Faithful => "faithful bounce light look",
-            Look::Softer => "softer bounce light look",
-            Look::Pronounced => "pronounced bounce light look",
-        }
-    }
-
+impl LookExt for Look {
     /// Its display values ([`LOOKS`]); none for Faithful.
-    pub(crate) fn preset(self) -> Option<Tuning> {
+    fn preset(self) -> Option<Tuning> {
         LOOKS.iter().find(|(l, ..)| *l == self).and_then(|(_, t, _)| *t)
     }
 
     /// Its values under Physical lighting ([`LOOKS`]).
-    pub(crate) fn physical(self) -> PhysicalLook {
+    fn physical(self) -> PhysicalLook {
         LOOKS.iter().find(|(l, ..)| *l == self).map_or(FAITHFUL_PHYSICAL, |(.., p)| *p)
     }
 }
@@ -173,21 +143,6 @@ pub(crate) const LOOKS: [(Look, Option<Tuning>, PhysicalLook); 3] = [
         PhysicalLook { gain: 4.0, floor: 0.1 },
     ),
 ];
-
-/// Each look's openness of the exterior window's bounce [design, the project lead's call of
-/// 2026-11-28]: the weight on the window's bounce is mix(1 - V, 1, open), V the sky the surface sees
-/// (rtgi_volume.wesl `nvf_rtgi_sky_light`). Faithful 0: the bounce only gives back what the sky's
-/// shadowing took, so open ground and open walls keep the stock light; Softer 0.5; Pronounced 1, the
-/// street's light on the walls in the open too. Read by the window's driver (rtgi_window/driver.rs
-/// `sun_open`, where its aid wins).
-pub(crate) const SUN_OPEN: [(Look, f32); 3] = [(Look::Faithful, 0.0), (Look::Softer, 0.5), (Look::Pronounced, 1.0)];
-
-impl Look {
-    /// Its openness of the exterior window's bounce ([`SUN_OPEN`]).
-    pub(crate) fn sun_open(self) -> f32 {
-        SUN_OPEN.iter().find(|(l, _)| *l == self).map_or(0.0, |(_, o)| *o)
-    }
-}
 
 /// The values the aids fall back on where `NVF_PLAY_DEBUG_RTGI_LOOK=pronounced` asks for the look
 /// by hand: the code's defaults from before the rows (the contact rays only with their own aid on),

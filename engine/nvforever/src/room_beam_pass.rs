@@ -384,7 +384,7 @@ pub(crate) fn room_beam_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::medium_air_grid::tests::{block, plain_wgsl, validate};
+    use crate::medium_air_grid::test_support::{block, plain_wgsl, validate};
 
     const ACCUMULATE_SOURCE: &str = include_str!("room_beam.wesl");
     const COMPOSE_SOURCE: &str = include_str!("room_beam_compose.wesl");

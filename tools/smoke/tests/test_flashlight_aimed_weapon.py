@@ -57,7 +57,7 @@ class FlashlightAimedWeaponScenarioTests(unittest.TestCase):
         for changed in (
             "engine/nvforever/src/flashlight.rs",
             "engine/nvforever/src/lights.rs",
-            "engine/nvforever/src/lights/display_shader.rs",
+            "engine/nvf-render/src/lights/display_shader.rs",
             "engine/nvf-play/src/flashlight.rs",
         ):
             with self.subTest(changed=changed):

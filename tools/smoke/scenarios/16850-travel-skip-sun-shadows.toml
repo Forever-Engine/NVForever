@@ -1,8 +1,8 @@
 [[scenario]]
 name = "travel-skip-sun-shadows"
-source = "#1732: test aid NVF_PLAY_TEST_TRAVEL_SKIP_SUN_SHADOWS has a travel's screen not wait for the sun's shadow pipelines (engine/nvforever/src/pipeline_gate.rs), to compare both ways by measuring; their label alone cannot tell them from a camera's prepass, so this also checks that the test finds some"
+source = "#1732: test aid NVF_PLAY_TEST_TRAVEL_SKIP_SUN_SHADOWS has a travel's screen not wait for the sun's shadow pipelines (engine/nvf-render/src/pipeline_gate.rs), to compare both ways by measuring; their label alone cannot tell them from a camera's prepass, so this also checks that the test finds some"
 areas = ["renderer"]
-paths = ["engine/nvforever/src/pipeline_gate.rs"]
+paths = ["engine/nvf-render/src/pipeline_gate.rs"]
 env = { NVF_PLAY_TEST_TRAVEL_SKIP_SUN_SHADOWS = "1", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "2:cow WastelandNV -6 3;2.3:close" }
 args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--hour", "12"]
 run_seconds = 12

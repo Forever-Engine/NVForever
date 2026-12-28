@@ -108,41 +108,30 @@ pub(crate) fn soft_streak_image() -> Image {
     )
 }
 
-/// Resolved per-frame override installed on [`SkyState::codemod_override`] when
-/// at least one `weather-sky` layer is active. `None` on [`SkyState`] is the
-/// empty-layer fast path.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CodemodSkyOverride {
-    pub sky_zenith: Option<[f32; 3]>,
-    pub sky_horizon: Option<[f32; 3]>,
-    pub sky_lower: Option<[f32; 3]>,
-    pub sun_color: Option<[f32; 3]>,
-    /// Normalized game-space direction towards the sun.
-    pub sun_direction_game: Option<[f32; 3]>,
-    pub ambient_color: Option<[f32; 3]>,
-    pub ambient_intensity: Option<f32>,
-    pub directional_color: Option<[f32; 3]>,
-    pub directional_intensity: Option<f32>,
-    pub rtgi_tint: Option<[f32; 3]>,
-    pub rtgi_bounce_multiplier: Option<f32>,
-    pub fog_start: Option<f32>,
-    pub fog_end: Option<f32>,
-    pub fog_density: Option<f32>,
-    pub fog_color: Option<[f32; 3]>,
-    pub cloud_speed: Option<f32>,
-    /// Continuously integrated UV scroll phase (0..1) when `cloud_speed` is overridden.
-    pub cloud_phase: f32,
-    pub cloud_coverage: Option<f32>,
-    pub cloud_opacity: Option<f32>,
-    pub cloud_tint: Option<[f32; 3]>,
-    /// Unified effective wind vector in game space (units/s).
-    pub wind_vector_game: Option<[f32; 3]>,
-    pub wind_turbulence: Option<f32>,
-    /// `None` = absent (vanilla WTHR precipitation), `Some(None)` = suppress,
-    /// `Some(kind)` = active bounded camera-relative precipitation particles.
-    pub precipitation: Option<PrecipitationSpec>,
-    /// Additive linear flash light from mod `trigger-lightning` calls this frame.
-    pub lightning_flash: [f32; 3],
+pub use nvf_render::sky::{CodemodSkyOverride, SkyPrecipitation, SkyPrecipitationKind};
+
+fn to_sky_precip(p: PrecipitationSpec) -> SkyPrecipitation {
+    let kind = match p.kind {
+        PrecipitationKind::None => SkyPrecipitationKind::None,
+        PrecipitationKind::Rain => SkyPrecipitationKind::Rain,
+        PrecipitationKind::Snow => SkyPrecipitationKind::Snow,
+        PrecipitationKind::Ash => SkyPrecipitationKind::Ash,
+        PrecipitationKind::Sandstorm => SkyPrecipitationKind::Sandstorm,
+        PrecipitationKind::RadStorm => SkyPrecipitationKind::RadStorm,
+    };
+    SkyPrecipitation { kind, density: p.density, speed: p.speed, tint: [p.tint.r, p.tint.g, p.tint.b] }
+}
+
+fn from_sky_precip(p: SkyPrecipitation) -> PrecipitationSpec {
+    let kind = match p.kind {
+        SkyPrecipitationKind::None => PrecipitationKind::None,
+        SkyPrecipitationKind::Rain => PrecipitationKind::Rain,
+        SkyPrecipitationKind::Snow => PrecipitationKind::Snow,
+        SkyPrecipitationKind::Ash => PrecipitationKind::Ash,
+        SkyPrecipitationKind::Sandstorm => PrecipitationKind::Sandstorm,
+        SkyPrecipitationKind::RadStorm => PrecipitationKind::RadStorm,
+    };
+    PrecipitationSpec { kind, density: p.density, speed: p.speed, tint: Rgb::new(p.tint[0], p.tint[1], p.tint[2]) }
 }
 
 #[derive(Clone, Debug)]
@@ -344,7 +333,7 @@ pub(crate) fn fold_weather_layers(
         fold_scalar(&mut out.wind_turbulence, 0.0, p.wind_turbulence, w, m);
         if let Some(precip) = p.precipitation {
             if w > 0.0 {
-                out.precipitation = Some(precip);
+                out.precipitation = Some(to_sky_precip(precip));
             }
         }
     }
@@ -619,6 +608,7 @@ pub fn sync_and_fold(
         sky.codemod_override
             .as_deref()
             .and_then(|o| o.precipitation)
+            .map(from_sky_precip)
             .filter(|p| p.kind != PrecipitationKind::None && p.density > 0.0)
             .or_else(|| front_rain.map(|density| PrecipitationSpec {
                 kind: PrecipitationKind::Rain,
@@ -791,7 +781,7 @@ pub fn sync_and_fold(
         let eff_precip = sky
             .codemod_override
             .as_deref()
-            .and_then(|o| o.precipitation.map(|p| p.kind))
+            .and_then(|o| o.precipitation.map(|p| from_sky_precip(p).kind))
             .unwrap_or_else(|| {
                 if sky.weather.rainy || sky.weather.classification & 0x08 != 0 {
                     PrecipitationKind::Rain
@@ -906,7 +896,7 @@ mod tests {
         assert_eq!(folded.wind_vector_game, Some([100.0, 0.0, 0.0]));
         assert_eq!(
             folded.precipitation.unwrap().kind,
-            PrecipitationKind::Sandstorm
+            SkyPrecipitationKind::Sandstorm
         );
         assert_eq!(folded.cloud_phase, 0.25);
 

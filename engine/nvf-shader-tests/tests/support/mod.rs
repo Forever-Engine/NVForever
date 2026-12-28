@@ -9,12 +9,12 @@ use bevy_asset::{AssetId, Assets};
 use bevy_shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
 use std::{collections::HashMap, fs, path::Path, sync::Arc};
 
-#[path = "../../../nvforever/src/lights/display_shader.rs"]
+#[path = "../../../nvf-render/src/lights/display_shader.rs"]
 pub mod production_display_shader;
 
-#[path = "../../../nvforever/src/lights/hook_resolve.rs"]
+#[path = "../../../nvf-render/src/lights/hook_resolve.rs"]
 pub mod production_hook_resolve;
-#[path = "../../../nvforever/src/physical_aerial_hook.rs"]
+#[path = "../../../nvf-render/src/physical_aerial_hook.rs"]
 pub mod production_physical_aerial_hook;
 
 pub struct Compiled {
@@ -188,6 +188,7 @@ impl Compiler {
             ("bevy_pbr", "vendor/bevy_pbr/src"),
             ("bevy_render", "vendor/bevy_render/src"),
             ("nvforever", "nvforever/src"),
+            ("nvforever", "nvf-render/src"),
         ];
         if all_assets || physical_pbr {
             packages.push(("nvf_assets", "nvf-assets/src"));

@@ -12,7 +12,7 @@ Off is the default. The player's page (install, choosing it, the greyed-out reas
 The work went in ten steps ("Steps", at the end); all ten are built. A spike proved the route
 first, behind a development switch (`NVF_DLSS_SPIKE=1`) that step 8 replaced with the player's
 setting. Code: `engine/nvforever/src/upscaler.rs` and `upscaler/prep.rs` (shared with FSR),
-`engine/nvforever/src/dlss/` (DLSS's own).
+`engine/nvf-render/src/dlss/` (DLSS's own).
 
 ## Why Streamline, and why the player's files
 
@@ -21,7 +21,7 @@ setting. Code: `engine/nvforever/src/upscaler.rs` and `upscaler/prep.rs` (shared
   RTX SDKs licence forbids using the SDK in a way that would put it under an open-source licence
   (§4e; NVIDIA/DLSS `LICENSE.txt`). [design] So it cannot sit inside the GPL program. Streamline
   is MIT-licensed headers over DLLs loaded at run time: NVForever translates the few declarations
-  it calls (`engine/nvforever/src/dlss/ffi.rs`, `security.rs`; the MIT notice beside them in
+  it calls (`engine/nvf-render/src/dlss/ffi.rs`, `security.rs`; the MIT notice beside them in
   `dlss/LICENSE-MIT`, carried into the releases' `THIRD-PARTY-LICENSES.txt` by
   `tools/release/third_party_licenses.py`) and loads NVIDIA's DLLs from the player's folder.
 - [design] Windows only. Streamline is published for Windows (its DLLs are Windows DLLs); other

@@ -88,50 +88,7 @@ use std::time::{Duration, Instant};
 
 pub type Grid = (i32, i32);
 
-/// The settings page's Full-detail scenery row (`Graphics::full_detail`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FullDetail {
-    /// Only the loaded cells draw full models (as the original).
-    #[default]
-    Off,
-    /// Out to 3 grid steps: 7 x 7 cells.
-    Seven,
-    /// Out to 4 grid steps: 9 x 9 cells.
-    Nine,
-}
-
-impl FullDetail {
-    /// The row's choices in its order, by the names it shows and saves.
-    pub const CHOICES: [(&'static str, FullDetail); 3] = [("Off", FullDetail::Off), ("7 x 7", FullDetail::Seven), ("9 x 9", FullDetail::Nine)];
-
-    /// Grid steps from the camera's cell the ring reaches (0: off) [design].
-    pub fn radius(self) -> i32 {
-        match self {
-            FullDetail::Off => 0,
-            FullDetail::Seven => 3,
-            FullDetail::Nine => 4,
-        }
-    }
-
-    /// Cells along a side of the square the ring reaches.
-    pub fn side(self) -> i32 {
-        2 * self.radius() + 1
-    }
-
-    /// The row's name of the choice.
-    pub fn name(self) -> &'static str {
-        Self::CHOICES.iter().find(|(_, f)| *f == self).map_or("Off", |(n, _)| n)
-    }
-
-    /// For `Graphics::describe` (empty while off).
-    pub fn describe(self) -> &'static str {
-        match self {
-            FullDetail::Off => "",
-            FullDetail::Seven => "full-detail scenery 7 x 7",
-            FullDetail::Nine => "full-detail scenery 9 x 9",
-        }
-    }
-}
+pub use nvf_render::seams::FullDetail;
 
 /// Main-thread time a frame spends spawning ring cells [engineering choice: half the
 /// loaded cells' 3 ms (`world::SPAWN_BUDGET`); the ring is never waited for].

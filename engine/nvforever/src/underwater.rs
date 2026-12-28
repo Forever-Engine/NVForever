@@ -22,8 +22,7 @@ use std::collections::HashMap;
 
 /// Whether the main camera is under water this frame (set by [`underwater_fog`], so in
 /// `PostUpdate`, where the app has the resource: the volumetric clouds are not drawn while it is).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CameraSubmerged(pub bool);
+pub use nvf_render::seams::CameraSubmerged;
 
 /// Apply the water override to the same camera transform the renderer extracts.
 pub struct UnderwaterFogPlugin;

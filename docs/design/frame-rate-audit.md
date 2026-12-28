@@ -625,7 +625,7 @@ What this says:
 Two changes. Neither changes what is recorded or the order it is submitted in.
 
 - **wgpu's clean-up of finished frames runs on a thread of its own**
-  (`engine/nvforever/src/gpu_poll.rs`). [documented: wgpu-core 30.0.1 `Queue::submit`,
+  (`engine/nvf-render/src/gpu_poll.rs`). [documented: wgpu-core 30.0.1 `Queue::submit`,
   `triage_submissions`] Every submit ends by polling the device, which drops the
   submissions the GPU has finished and every resource reference their command buffers
   held. Bevy polls nowhere else, so this ran inside every frame's `queue_submit`. A

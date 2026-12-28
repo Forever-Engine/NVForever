@@ -67,8 +67,7 @@ const MOD_POST_UNIFORM_BYTES: u64 = 144;
 const MOD_POST_CAMERA_BYTES: u64 = 64;
 
 /// Marker component on secondary RTT cameras spawned by `render-fx`.
-#[derive(Component)]
-pub struct CodemodRttCamera;
+pub use nvf_render::seams::CodemodRttCamera;
 
 /// Marker component on the HUD PiP root container for `bind-render-camera-to-hud`.
 #[derive(Component)]
@@ -1709,12 +1708,12 @@ fn surface_weather(
     sky: Option<Res<crate::sky::SkyState>>,
     mut weather: ResMut<bevy::render::globals::SurfaceWeather>,
 ) {
-    use fnv_codemod::phase2a::PrecipitationKind;
+    use nvf_render::sky::SkyPrecipitationKind;
     let wet = bridge.as_deref().filter(|_| sky.as_deref().is_none_or(|s| s.interior.is_none()))
         .map_or(0.0, Phase3cBridge::global_wetness);
     let rain = sky.as_deref().filter(|s| s.interior.is_none() && wet > 0.0).map_or(0.0, |s| {
         match s.codemod_override.as_deref().and_then(|o| o.precipitation) {
-            Some(p) if p.kind == PrecipitationKind::Rain => p.density.clamp(0.0, 1.0),
+            Some(p) if p.kind == SkyPrecipitationKind::Rain => p.density.clamp(0.0, 1.0),
             Some(_) => 0.0,
             None => f32::from(s.raining()),
         }

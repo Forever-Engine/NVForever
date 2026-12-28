@@ -19,7 +19,7 @@ existing clean-room synthetic regression coverage and gaps backfilled in
 | MCM Extender JSON menus & `gx_` flush | MCM, MCM Extender | `crates/fnv-game/tests/native_mcm.rs`, `script_runner.rs` | Covered |
 | ySI folder counts & yUI data-gated version (`140`) | yUI, ySI, JAM, Pip-Boy UI Tweaks | `crates/fnv-game/tests/yui_plugin_version.rs`, `ui_ysi_duplicate_row_tests.rs`, `ysi_categories_tests.rs` | Covered |
 | Stewie modular INIs & `StewVal` whitespace guard | lStewieAl's Tweaks 9.70–9.75 | `crates/fnv-game/tests/stewie_modular_inis.rs`, `small_libs/stewie_get_value_whitespace.rs` | Covered |
-| `MoonlightNVSE.ini` / `CloudUpgrade.ini` | MoonlightNVSE, Cloud Upgrade NVSE | `engine/nvforever/src/sky_ini.rs` (9 unit tests) | Covered |
+| `MoonlightNVSE.ini` / `CloudUpgrade.ini` | MoonlightNVSE, Cloud Upgrade NVSE | `engine/nvf-render/src/sky_ini.rs` (9 unit tests) | Covered |
 | `BetterFlashlightNVSE.ini` + Tweaks precedence | Better Flashlight NVSE | `engine/nvforever/src/flashlight_ini.rs` (6 unit tests) | Covered |
 | `BetterCaravan.ini` | Better Caravan | `crates/fnv-game/src/caravan.rs` (23 unit tests) | Covered |
 | `ManOnFireNVSE.ini` | Man On Fire NVSE | `crates/fnv-game/tests/man_on_fire.rs` | Covered |

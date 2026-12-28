@@ -265,8 +265,13 @@ impl ScreenModifiers {
 
     /// The HDR values on the screen now, modifiers included (the image space's own before
     /// the first frame is graded).
+    #[cfg(test)]
     pub fn graded_hdr(&self) -> Option<Hdr> {
         self.hdr.map(|(_, g)| g)
+    }
+
+    pub fn hdr_pair(&self) -> Option<(Hdr, Hdr)> {
+        self.hdr
     }
 
     #[cfg(test)]

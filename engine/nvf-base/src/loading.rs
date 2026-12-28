@@ -6,6 +6,20 @@
 use crate::{PlayState, Travel};
 use bevy::prelude::*;
 
+/// Real seconds (and at least [`SETTLE_FRAMES`] frames) the screen stays after the last
+/// cell is in [engineering choice].
+pub const SETTLE_SECS: f64 = 0.25;
+pub const SETTLE_FRAMES: u32 = 3;
+// The textures' turn ([`Loading::textures_turn`]) is read by nvforever's streamer one frame
+// after it is given; its wait must arrive before the screen can settle.
+const _: () = assert!(SETTLE_FRAMES >= 2);
+
+/// Real seconds a screen waits for pipelines alone once all else is in, counted from their
+/// last progress ([`Loading::pipelines_progressed`]): a pipeline that never comes must not
+/// hold the game for `TIMEOUT_SECS` [engineering choice: about four times the longest
+/// wait measured, a Goodsprings start's 3.7 s].
+pub const PIPELINE_CAP_SECS: f64 = 15.0;
+
 /// Real seconds the world waits for that at most [engineering choice: a start must not
 /// depend on it; about twice the 2-2.9 s measured, and the scripts take about 5 s beside it].
 pub const PICTURE_CAP_SECS: f64 = 5.0;

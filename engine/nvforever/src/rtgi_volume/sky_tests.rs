@@ -6,7 +6,7 @@ use super::made::{made_sky, sky_keeps, sky_low, sky_open, sky_texels, SKY_OPEN, 
 use super::*;
 use crate::lights::unix_lines;
 use crate::sky::cartographer_live_tests::test_streamer;
-use crate::sun_visibility::tests::{block_after, resolve_known};
+use crate::sun_visibility::test_support::{block_after, resolve_known};
 
 const OUT: Place = Place { cell: 0x000D_A726, travels: 2, game: Some(7) };
 

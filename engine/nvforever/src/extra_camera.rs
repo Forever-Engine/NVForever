@@ -82,8 +82,7 @@ fn safe_camera_transform(anchor: &GlobalTransform) -> Option<Transform> {
 }
 
 /// Marker on Bevy secondary camera entities managed by [`ExtraCameraPlugin`].
-#[derive(Component, Debug, Clone, Copy)]
-pub(crate) struct ExtraCameraTag;
+pub(crate) use nvf_render::seams::ExtraCameraTag;
 
 /// Per-target-entity ownership record ensuring multi-camera contention on one geometry
 /// entity never overwrites `original_material` with another camera's projected clone [design].

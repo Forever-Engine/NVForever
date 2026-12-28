@@ -2029,7 +2029,7 @@ pub(crate) fn prefetch(sfx: &mut Sfx, vfs: &Arc<fnv_vfs::Vfs>, path: &str, name:
     // behind those reads, the smoke runs of 2026-11-03 had starts up to about 100 frames
     // late on the compute pool]. Bevy's `AssetServer` loads on the I/O pool
     // too, but this engine loads only its embedded shaders through it, at start-up (the
-    // `RenderStartup` systems, e.g. engine/nvforever/src/post.rs `init_pipelines`, and
+    // `RenderStartup` systems, e.g. engine/nvf-render/src/post.rs `init_pipelines`, and
     // the materials' shaders when their plugins are built, grass.rs, tree.rs, sky.rs);
     // the game's files are read by nvf-assets on its read pool and added to
     // `Assets` directly (nvf-assets/src/model.rs, actor.rs) [design]. During play the

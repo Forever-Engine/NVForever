@@ -132,11 +132,7 @@ impl Plugin for FreeCamPlugin {
     }
 }
 
-/// The game's FOV setting (degrees across 4:3) as Bevy's vertical angle (radians), which
-/// stays fixed at other aspects ("Hor+") [hypothesis; docs/spec-notes/camera.md].
-pub fn vertical_fov(setting_deg: f32) -> f32 {
-    2.0 * ((setting_deg.to_radians() / 2.0).tan() * 3.0 / 4.0).atan()
-}
+pub use nvf_base::vertical_fov;
 
 /// The console's requests: toggles of the free camera, the field of view, the HUD.
 #[allow(clippy::too_many_arguments)]

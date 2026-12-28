@@ -385,9 +385,13 @@ mod tests {
         std::fs::read_to_string(format!("{}/../../engine/nvforever/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()
     }
 
+    fn render(file: &str) -> String {
+        std::fs::read_to_string(format!("{}/../../engine/nvf-render/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
     #[test]
     fn lists_match_the_games_words_and_values() {
-        let src = engine("frame_pace.rs");
+        let src = render("frame_pace.rs");
         for c in sync_choices() {
             assert!(src.contains(&format!("=> \"{}\"", c.label)), "Display sync: {} is not a name in frame_pace.rs", c.label);
             assert!(src.contains(&format!("=> \"{}\"", c.stored)), "Display sync: {} is not stored by frame_pace.rs", c.stored);
@@ -506,21 +510,21 @@ mod tests {
         assert!(st.contains("save: upscaler_chosen,") && st.contains("save: quality_chosen,") && st.contains("save: model_chosen,"));
         assert!(st.contains("const FSR_LIBRARY_BUILT_IN: &str = \"Built-in\";") && st.contains("const FSR_LIBRARY_FOLDER: &str = \"Game folder\";"));
         assert!(st.contains("const FRAMES_CHOICES: [&str; 3] = [\"2x\", \"3x\", \"4x\"];"));
-        let up = engine("upscaler.rs");
+        let up = render("upscaler.rs");
         for key in ["upscaler-quality", "dlss-model"] {
             for c in named_choices(key).unwrap() {
                 assert!(up.contains(&format!("=> \"{}\"", c.label)), "{key}: {c:?}");
             }
         }
-        let fg = engine("frame_gen.rs");
+        let fg = render("frame_gen.rs");
         for c in frame_gen_choices() {
             assert!(fg.contains(&format!("=> \"{}\"", c.label)) && fg.contains(&format!("=> \"{}\"", c.stored)), "{c:?}");
         }
-        let gr = engine("graphics.rs");
+        let gr = render("graphics.rs");
         for w in steps("anti-aliasing").unwrap().iter().chain(steps("shadow-filter").unwrap().iter()).chain(steps("shadow-resolution").unwrap().iter()) {
             assert!(gr.contains(&format!("(\"{w}\", ")), "graphics.rs: {w}");
         }
-        assert!(engine("shadow_rate.rs").contains("pub const SUN_SHADOW_CHOICES: [&str; 3] = [\"Off\", \"Performance\", \"Quality\"];"));
+        assert!(render("shadow_rate.rs").contains("pub const SUN_SHADOW_CHOICES: [&str; 3] = [\"Off\", \"Performance\", \"Quality\"];"));
         assert!(gr.contains("pub const AA_CHOICES: [(&str, ScreenAa, Msaa); 7]") && gr.contains("pub const SHADOW_FILTERS: [(&str, ShadowFilteringMethod); 3]"));
         assert!(gr.contains("pub const SHADOW_RESOLUTIONS: [(&str, usize); 2]"));
         assert!(engine("light_shadows.rs").contains("pub const CHOICES: [&str; 3] = [\"Off\", \"Performance\", \"Quality\"];"));
@@ -535,7 +539,7 @@ mod tests {
         }
         assert!(dob.contains("pub const CHOICES: [(&'static str, DistantObjects); 3]"));
         // #4727 part B: the Cloud height row's names, in the game's order.
-        let ch = engine("cloud_height.rs");
+        let ch = render("cloud_height.rs");
         let names: Vec<String> = named_choices("cloud-height").unwrap().into_iter().map(|c| c.label).collect();
         let head = format!("pub const CHOICES: [(&str, f32); {}] = [", names.len());
         let line = ch.lines().find(|l| l.starts_with(&head)).unwrap_or_else(|| panic!("cloud_height.rs: {head}"));

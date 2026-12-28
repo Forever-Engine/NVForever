@@ -1948,7 +1948,7 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
   stills at a plain and on a peak (14 Dec 2026) [design]. Not in the original.
 - Kept in the INI by name (`cloud-height=Higher`); no command-line switch.
 - More: docs/design/graphics-enhanced.md §3.23 ("Cloud height")
-- Registered in `engine/nvforever/src/settings.rs` (engine/nvforever/src/cloud_height.rs)
+- Registered in `engine/nvforever/src/settings.rs` (engine/nvf-render/src/cloud_height.rs)
 
 ### `light-shafts`: Sun shafts
 
@@ -2633,7 +2633,7 @@ graphics preset leaves the switch off. Enhanced turns it on.
   smooths for one run without changing this row or its saved default.
 - Command-line switches: `--smooth-terrain <off|2x2|4x4|4x4-near>`, `--no-smooth-terrain`
 - More: docs/spec-notes/world.md §3 "Smoothing"
-- Registered in `engine/nvforever/src/settings.rs` (state in `engine/nvf-play/src/smooth_terrain.rs`)
+- Registered in `engine/nvforever/src/settings.rs` (state in `engine/nvf-base/src/smooth_terrain.rs`)
 
 ### `decal-limit`: World decal limit
 
@@ -3410,7 +3410,7 @@ brightness, beam and shadows), on their body, and see it change as they change t
   original.
 - Command-line switches: none (`NVF_TEST_DEFERRED_PRESENT` is a test aid)
 - More: docs/spec-notes/deferred-present.md
-- Registered in `engine/nvforever/src/settings.rs`, `engine/nvforever/src/deferred_present.rs`
+- Registered in `engine/nvforever/src/settings.rs`, `engine/nvf-render/src/deferred_present.rs`
 
 ## Code Mods › Asset budget
 

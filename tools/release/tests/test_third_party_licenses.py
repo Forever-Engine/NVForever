@@ -44,7 +44,7 @@ class StreamlineNotice(unittest.TestCase):
 
     def test_the_licence_file_beside_the_translation_is_streamlines_mit_text(self):
         text = STREAMLINE.file.read_text(encoding="utf-8")
-        self.assertEqual(STREAMLINE.file, tpl.REPO / "engine" / "nvforever" / "src" / "dlss" / "LICENSE-MIT")
+        self.assertEqual(STREAMLINE.file, tpl.REPO / "engine" / "nvf-render" / "src" / "dlss" / "LICENSE-MIT")
         self.assertTrue(text.startswith("The FFI declarations in this folder"), "its first line says what it covers")
         self.assertIn("Streamline v2.14.16", text)
         self.assertIn("Copyright (c) 2023 NVIDIA CORPORATION. All rights reserved", text)
@@ -57,11 +57,11 @@ class StreamlineNotice(unittest.TestCase):
         self.assertEqual(missing, [])
         self.assertIn("- alpha 1.0.0: MIT (https://example.invalid/alpha)", out)
         self.assertIn(
-            "- NVIDIA Streamline 2.14.16 (FFI declarations translated from its headers, in engine/nvforever/src/dlss/ and crates/nvf-dlss-files/): MIT "
+            "- NVIDIA Streamline 2.14.16 (FFI declarations translated from its headers, in engine/nvf-render/src/dlss/ and crates/nvf-dlss-files/): MIT "
             "(https://github.com/NVIDIA-RTX/Streamline)",
             out,
         )
-        self.assertIn("From: NVIDIA Streamline 2.14.16 (engine/nvforever/src/dlss/LICENSE-MIT)", out)
+        self.assertIn("From: NVIDIA Streamline 2.14.16 (engine/nvf-render/src/dlss/LICENSE-MIT)", out)
         whole = STREAMLINE.file.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
         self.assertEqual(out.count(whole), 1, "the notice's full text, once")
         self.assertIn("MIT text of alpha", out, "the packages' texts are still there")

@@ -1337,7 +1337,7 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   by log2(Target LUM / 1.4) with the image space and its adapters (Puesta del Sol −5.2,
   the saloon −7.7). Adaptation runs at 3 EV a second either way [engineering choice; Eye
   Adapt Speed is not used]. It needs the HDR view, so it is on with the light glow (the
-  default) and off without it (`nvforever/src/eye_adapt.rs`). With the fog changes
+  default) and off without it (`nvf-render/src/eye_adapt.rs`). With the fog changes
   below, the Dead Money frames come out within 1 EV of the original's; the lab's frames
   move by under 0.1 EV.
   Until #2892 the exposure worked out from the meter was not exactly the lift: Bevy's
@@ -1394,7 +1394,7 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   light (lit shapes' emissive and unlit shapes' emissive brightness) is scaled by the
   adapted value over the worldspace base image space's own (the Mojave 1, the Villa
   3.5, Puesta del Sol 2); indoors 1. Carried to the NIF shader in the view's fog
-  uniform (`nvforever/src/fog.rs`).
+  uniform (`nvf-render/src/fog.rs`).
   Not on additive shapes since 2026-10-25 (nif.md §6 "Additive blend"): the Strip's lamp
   beams blew out under the Strip's night value 4. Dead Money's lantern glow card (additive)
   lost its scaling with it: its halo is smaller than in #643's frames, the glass as bright.
@@ -1779,7 +1779,7 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   a power under 1 fogs near things more than a straight line. Outdoors the fog colour is
   blended in display values (gamma 2.2), indoors in linear light. Every world shader
   reaches it through Bevy's fog function, which the renderer patches
-  (`nvforever/src/fog.rs`); the weather's fog colour, distances and fades are as before.
+  (`nvf-render/src/fog.rs`); the weather's fog colour, distances and fades are as before.
   Evidence (original frames against renders of the same cameras; SSIM as the lab's
   frame scenarios score it):
   - Dead Money's Villa (NVDLC01VillaWeather 0..75,000, power 0.35, fog (119, 46, 28)):

@@ -16,9 +16,9 @@ it says of the map's edge is the near map's edge. `NVF_PLAY_DEBUG_TERRAIN_SHADOW
 the placed statics' full models, in both lighting modes (far-shadows.md §9, with the same cut
 out of the cascades' cells); `NVF_PLAY_DEBUG_TERRAIN_SHADOWS_STATICS=off` leaves them out.
 
-Stages: T0 the height source (`engine/nvforever/src/sun_heightfield.rs`), T1 the
-shadow-height producer (`engine/nvforever/src/terrain_shadows.rs`, `terrain_shadows.wesl`),
-T2 the receivers (`engine/nvforever/src/sun_visibility.wesl`, through the sun visibility of
+Stages: T0 the height source (`engine/nvf-render/src/sun_heightfield.rs`), T1 the
+shadow-height producer (`engine/nvf-render/src/terrain_shadows.rs`, `terrain_shadows.wesl`),
+T2 the receivers (`engine/nvf-render/src/sun_visibility.wesl`, through the sun visibility of
 [sun-visibility.md](sun-visibility.md)) and the settings row Terrain shadows (experimental)
 (`terrain-shadows`, Graphics › Shadows, off by default and in every preset).
 

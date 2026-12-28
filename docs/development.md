@@ -348,6 +348,7 @@ engine/         Bevy workspace (its own):
   nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts
   nvf-shader-types  shared GPU uniform types
   nvf-tool-kit      shared egui widgets for live tools
+  nvf-render        rendering subsystems beside nvf-play (upscaling, frame gen, clouds, atmosphere, fog, post, shadows)
 schemas/fnv/    record layouts as data (fnv.schema/1)
 schemas/nif/    NIF block layouts as data (fnv.nif.schema/1)
 schemas/script/ script function catalogue as data

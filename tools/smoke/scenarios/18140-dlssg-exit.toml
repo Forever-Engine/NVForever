@@ -3,7 +3,7 @@ name = "dlssg-exit"
 source = "#2317, docs/design/dlss-frame-generation.md \"Exit\": the run ends in play with DLSS Frame Generation on: mode off for AppExit's last frame or immediately on WindowClosing, then shutdown mode off, null tags, the drain, DLSS's and DLSS-G's resources freed and slShutdown, in that order"
 note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on."
 areas = ["graphics"]
-paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**"]
+paths = ["engine/nvf-render/src/dlss/**", "crates/nvf-dlss-files/**"]
 requires = ["NVF_DLSS_DIR"]
 front = true
 env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-exit-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

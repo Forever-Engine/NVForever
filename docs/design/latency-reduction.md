@@ -9,8 +9,8 @@ code in NVForever:
 
 | GPU | Technique | Extension | Code |
 |---|---|---|---|
-| AMD | Anti-Lag | `VK_AMD_anti_lag` | `engine/nvforever/src/anti_lag.rs` |
-| NVIDIA | Low latency mode (what NVIDIA's own SDK calls Reflex) | `VK_NV_low_latency2` | `engine/nvforever/src/nv_low_latency.rs` |
+| AMD | Anti-Lag | `VK_AMD_anti_lag` | `engine/nvf-render/src/anti_lag.rs` |
+| NVIDIA | Low latency mode (what NVIDIA's own SDK calls Reflex) | `VK_NV_low_latency2` | `engine/nvf-render/src/nv_low_latency.rs` |
 
 `anti_lag.rs` owns the switch, the frame indices and the points in the frame; it calls into
 `nv_low_latency.rs` from the same points.

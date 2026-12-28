@@ -5,7 +5,7 @@
 use super::*;
 use crate::lights::unix_lines;
 use crate::mesh_blend_shader_tests::{compose, declaration_difference, declarations, nif_defs, sources, terrain_defs, vendored_modules};
-use crate::sun_visibility::tests::{balanced, block_after, code, code_lines, resolve_known};
+use crate::sun_visibility::test_support::{balanced, block_after, code, code_lines, resolve_known};
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::mesh::BaseMeshPipelineKey;
 use bevy::pbr::{
@@ -623,7 +623,7 @@ pub(super) fn modules(hook: bool) -> Vec<(String, String)> {
     let mut modules = vendored_modules();
     modules.iter_mut().find(|(p, _)| p == PBR_FUNCTIONS).expect("pbr_functions").1 = functions;
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (package, root) in [("nvf_assets", src.join("../nvf-assets/src")), ("nvforever", src.join("src"))] {
+    for (package, root) in [("nvf_assets", src.join("../nvf-assets/src")), ("nvforever", src.join("src")), ("nvforever", src.join("../nvf-render/src"))] {
         sources(&root, package, &root, &mut modules);
     }
     if !hook {

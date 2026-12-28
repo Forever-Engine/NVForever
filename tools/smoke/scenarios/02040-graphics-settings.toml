@@ -4,8 +4,8 @@ source = "docs/design/graphics-enhanced.md §3.6, §3.9, §3.10: the settings pa
 areas = ["renderer", "graphics", "settings"]
 paths = [
   "engine/nvf-shader-types/src/lib.rs",
-  "engine/nvforever/src/graphics.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/settings.rs",
-  "engine/nvforever/src/taa*", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs",
+  "engine/nvforever/src/graphics.rs", "engine/nvf-render/src/frame_pace.rs", "engine/nvforever/src/settings.rs",
+  "engine/nvf-render/src/taa*", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs",
   "engine/nvf-play/src/settings_layout.rs", "engine/vendor/naga/**",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:anti-aliasing=0.667,12:anti-aliasing=0.833,13:anti-aliasing=1,14:anti-aliasing=0.5,15:shadow-filter=0,16:shadow-filter=1,17:shadow-filter=0.5,17.5:field-of-view=0.667,18:frame-cap=0.4,18.5:display-sync=Off,19:frame-cap=0,19.5:field-of-view=0.417" }

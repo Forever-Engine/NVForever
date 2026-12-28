@@ -3,7 +3,7 @@ name = "dlssg-resize"
 source = "#2317, docs/design/dlss-frame-generation.md \"Window changes\": the window resized during play with DLSS Frame Generation on (test aid NVF_DLSSG_RESIZE): DLSS-G's mode off and presented once before Bevy reconfigures the surface (the vendored HoldSurfaceReconfigure), on again at the new size, and back"
 note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on. NVF_DLSSG_RESIZE's seconds count from the app's start, so 16 s is a few seconds into play."
 areas = ["graphics"]
-paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/vendor/bevy_render/src/view/window/**", "engine/nvforever/src/window_mode.rs"]
+paths = ["engine/nvf-render/src/dlss/**", "crates/nvf-dlss-files/**", "engine/vendor/bevy_render/src/view/window/**", "engine/nvforever/src/window_mode.rs"]
 requires = ["NVF_DLSS_DIR"]
 front = true
 env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-resize-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_DLSSG_RESIZE = "16:1600x900,26:1280x720" }

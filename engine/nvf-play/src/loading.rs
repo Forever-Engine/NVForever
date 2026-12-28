@@ -73,14 +73,6 @@ use nvf_assets::{GameData, TextureCache};
 /// it is spawned in and one more, so the picture is on screen before the long frames].
 pub const SHOW_FRAMES: u32 = 2;
 
-/// Real seconds (and at least [`SETTLE_FRAMES`] frames) the screen stays after the last
-/// cell is in [engineering choice].
-pub const SETTLE_SECS: f64 = 0.25;
-pub const SETTLE_FRAMES: u32 = 3;
-// The textures' turn ([`Loading::textures_turn`]) is read by nvforever's streamer one frame
-// after it is given; its wait must arrive before the screen can settle.
-const _: () = assert!(SETTLE_FRAMES >= 2);
-
 /// The most real seconds a settled screen stays up for the volumetric clouds
 /// ([`Loading::clouds_busy`]), counted with the settle time from when everything else was in
 /// [design: their nine casts take 0.15 s at 60 frames a second, inside the settle time, and fit
@@ -90,11 +82,6 @@ pub const CLOUDS_HOLD_SECS: f64 = 1.0;
 /// Real seconds after which a loading screen comes down whatever is still missing
 /// (logged as a warning), so a cell that never loads cannot hold the game forever.
 pub const TIMEOUT_SECS: f64 = 120.0;
-/// Real seconds a screen waits for pipelines alone once all else is in, counted from their
-/// last progress ([`Loading::pipelines_progressed`]): a pipeline that never comes must not
-/// hold the game for [`TIMEOUT_SECS`] [engineering choice: about four times the longest
-/// wait measured, a Goodsprings start's 3.7 s].
-pub const PIPELINE_CAP_SECS: f64 = 15.0;
 /// The same for the start's screen, which a loaded save comes up behind, and for the opening
 /// after New Game (`crate::intro`). Longer, since all the view's pipelines may still be to
 /// compile there and the view is one flat colour without them: on DX12 with FXC one mesh
@@ -122,7 +109,7 @@ pub const PLACE_CAP_SECS: f64 = 3.0;
 
 // The screen's state is in `nvf-base` (#9334), under its old names here; the systems
 // below are the only ones that write the fields it marks as theirs.
-pub use nvf_base::loading::{LoadPhases, Loading, StartActors, PICTURE_CAP_SECS};
+pub use nvf_base::loading::{LoadPhases, Loading, StartActors, PICTURE_CAP_SECS, PIPELINE_CAP_SECS, SETTLE_FRAMES, SETTLE_SECS};
 use nvf_base::loading::{StartHold, Trip};
 
 /// Move the player to another place behind a loading screen; see [`Travel`] for the

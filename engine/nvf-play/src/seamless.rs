@@ -518,9 +518,7 @@ pub struct PlaceSwap {
     pub mode: SwapMode,
 }
 
-/// Seamless crossings so far: a camera cut for every temporal history.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SwapCount(pub u32);
+pub use nvf_base::SwapCount;
 
 /// Take the `seamless-door-transition` row's choice by its name.
 fn pick_transition(w: &mut World, name: &str) -> bool {

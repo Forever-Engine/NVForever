@@ -442,7 +442,7 @@ pub fn list_choices() -> HashMap<&'static str, &'static [&'static str]> {
         ("ambient-occlusion", &["Off", "Performance", "Quality"][..]),
         // volumetric_clouds.rs `CLOUD_CHOICES` (2026-11-23); the engine also reads its older 1/0.
         ("volumetric-clouds", &["Off", "Performance", "Normal", "High"][..]),
-        // nvforever graphics.rs `Reflections::name` (#6035, 2026-12-11); the engine also reads its older 1/0.
+        // nvf-render graphics.rs `Reflections::name` (#6035, 2026-12-11); the engine also reads its older 1/0.
         ("authored-reflections", &["Off", "Sky and room", "Scene"][..]),
         // nvforever flashlight.rs `LightKind::name` (the Tweaks › Flashlight Type row, #3280).
         ("flashlight-type", &["Spot", "Point"][..]),
@@ -788,15 +788,15 @@ mod tests {
             assert!(src.contains(&format!("=> \"{name}\"")), "difficulty: {name} is no longer a level in fnv-game's difficulty.rs");
         }
         // The Ambient occlusion row's, as the engine lists them (ssao.rs `AO_CHOICES`).
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/ssao.rs")).unwrap();
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-render/src/ssao.rs")).unwrap();
         let listed = list_choices()["ambient-occlusion"].iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
         assert!(src.contains(&format!("pub const AO_CHOICES: [&str; 3] = [{listed}];")), "ambient-occlusion: the engine's AO_CHOICES are no longer {listed}");
         // The Volumetric clouds row's (volumetric_clouds.rs `CLOUD_CHOICES`).
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/volumetric_clouds.rs")).unwrap();
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-render/src/volumetric_clouds.rs")).unwrap();
         let listed = list_choices()["volumetric-clouds"].iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
         assert!(src.contains(&format!("pub const CLOUD_CHOICES: [&str; 4] = [{listed}];")), "volumetric-clouds: the engine's CLOUD_CHOICES are no longer {listed}");
         // The Reflections on authored materials row's (graphics.rs `Reflections::name`).
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/graphics.rs")).unwrap();
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-render/src/graphics.rs")).unwrap();
         let variants = [("Off", "Off"), ("SkyAndRoom", "Sky and room"), ("Scene", "Scene")];
         assert_eq!(variants.map(|(_, name)| name), list_choices()["authored-reflections"]);
         for (variant, name) in variants {
@@ -925,7 +925,7 @@ mod tests {
             assert!(settings.contains(line), "the game's with_older_scene_row changed (engine/nvforever/src/settings.rs): update stored_rows to match; missing {line}");
         }
         assert!(read("nvf-play/src/settings.rs").contains("nvf_settings_layout::parse_switch(v)"), "the game's parse_switch no longer hands on to nvf_settings_layout's, which stored_rows uses");
-        let graphics = read("nvforever/src/graphics.rs");
+        let graphics = read("nvf-render/src/graphics.rs");
         assert!(graphics.contains("pub const AUTHORED_REFLECTIONS_KEY: &str = \"authored-reflections\";") && graphics.contains("Reflections::Scene => \"Scene\""));
     }
 }

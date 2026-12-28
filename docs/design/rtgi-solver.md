@@ -61,7 +61,7 @@ points that can be reached with what is gathered at each (`Reached`), without a 
 with the same set-up and refuse the same input.
 
 **The sum** at a surface is the same formula as the engine's
-[documented: `engine/nvforever/src/lights/display_shader.rs`]:
+[documented: `engine/nvf-render/src/lights/display_shader.rs`]:
 
 ```text
 S    = ambient + sum over directionals (display x saturate(N.L))

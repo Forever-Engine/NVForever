@@ -678,11 +678,7 @@ pub fn report_progress_fixture(step: usize) -> DialogueScreen {
     }
 }
 
-/// Whether a debug switch's value turns it on: anything but unset, empty, `0`, `off`,
-/// `false` and `no`.
-pub fn debug_switch(value: Option<&str>) -> bool {
-    value.map(|v| v.trim().to_ascii_lowercase()).is_some_and(|v| !matches!(v.as_str(), "" | "0" | "off" | "false" | "no"))
-}
+pub use nvf_base::debug_switch;
 
 /// What the player (or the aid) does this frame.
 #[derive(Debug, Clone, Copy, PartialEq)]

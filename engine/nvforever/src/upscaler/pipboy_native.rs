@@ -30,7 +30,9 @@
 use bevy::prelude::*;
 use nvf_play::pipboy::{Phase, PipBoy, PipBoyScreen};
 
+#[cfg(test)]
 use super::prep::UpscaleSettings;
+#[cfg(test)]
 use super::UpscaleQuality;
 
 /// The Sharp Pip-Boy screen row's settings key (`settings.rs`).
@@ -64,27 +66,11 @@ pub(crate) fn say(native: bool) {
     }
 }
 
-/// The settings the world camera is drawn with: `settings` as chosen, or, while `native`, the
-/// same upscaler at Native AA (render size = the window's) and no plain render scale (`None`:
-/// the view is drawn at the window's size with no preparation).
-pub(crate) fn settings(settings: UpscaleSettings, native: bool) -> Option<UpscaleSettings> {
-    if !native {
-        return Some(settings);
-    }
-    match settings {
-        UpscaleSettings::Fsr(fsr) => Some(UpscaleSettings::Fsr(crate::fsr::FsrUpscaling { quality: UpscaleQuality::NativeAa, ..fsr })),
-        UpscaleSettings::Dlss(_) => Some(UpscaleSettings::Dlss(UpscaleQuality::NativeAa)),
-        UpscaleSettings::Sgsr2(_) => Some(UpscaleSettings::Sgsr2(UpscaleQuality::NativeAa)),
-        // Bilinear has nothing to rebuild at Native AA: the view at the window's size, as
-        // without it.
-        UpscaleSettings::Bilinear(_) | UpscaleSettings::Scale(_) => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fsr::FsrUpscaling;
+    use nvf_render::seams::RenderPipBoyNative;
 
     fn screen(on_model: bool) -> PipBoyScreen {
         PipBoyScreen { image: Handle::default(), camera: Entity::PLACEHOLDER, on_model, pointer: None, scale: 1.0 }
@@ -132,17 +118,17 @@ mod tests {
     #[test]
     fn native_keeps_the_upscaler_at_native_aa_and_drops_a_render_scale() {
         let fsr = FsrUpscaling { quality: UpscaleQuality::Performance, sharpness: 0.2, metalfx: true };
-        let Some(UpscaleSettings::Fsr(native)) = settings(UpscaleSettings::Fsr(fsr), true) else { panic!("FSR stays FSR") };
+        let Some(UpscaleSettings::Fsr(native)) = RenderPipBoyNative::settings(UpscaleSettings::Fsr(fsr), true) else { panic!("FSR stays FSR") };
         assert_eq!((native.quality, native.sharpness, native.metalfx), (UpscaleQuality::NativeAa, 0.2, true), "only the quality changes");
-        assert!(matches!(settings(UpscaleSettings::Dlss(UpscaleQuality::UltraPerformance), true), Some(UpscaleSettings::Dlss(UpscaleQuality::NativeAa))));
-        assert!(matches!(settings(UpscaleSettings::Sgsr2(UpscaleQuality::Balanced), true), Some(UpscaleSettings::Sgsr2(UpscaleQuality::NativeAa))));
-        assert!(settings(UpscaleSettings::Scale(UVec2::new(1280, 720)), true).is_none());
+        assert!(matches!(RenderPipBoyNative::settings(UpscaleSettings::Dlss(UpscaleQuality::UltraPerformance), true), Some(UpscaleSettings::Dlss(UpscaleQuality::NativeAa))));
+        assert!(matches!(RenderPipBoyNative::settings(UpscaleSettings::Sgsr2(UpscaleQuality::Balanced), true), Some(UpscaleSettings::Sgsr2(UpscaleQuality::NativeAa))));
+        assert!(RenderPipBoyNative::settings(UpscaleSettings::Scale(UVec2::new(1280, 720)), true).is_none());
     }
 
     #[test]
     fn off_leaves_the_choice_alone() {
-        assert!(matches!(settings(UpscaleSettings::Dlss(UpscaleQuality::Performance), false), Some(UpscaleSettings::Dlss(UpscaleQuality::Performance))));
-        assert!(matches!(settings(UpscaleSettings::Scale(UVec2::new(1280, 720)), false), Some(UpscaleSettings::Scale(s)) if s == UVec2::new(1280, 720)));
+        assert!(matches!(RenderPipBoyNative::settings(UpscaleSettings::Dlss(UpscaleQuality::Performance), false), Some(UpscaleSettings::Dlss(UpscaleQuality::Performance))));
+        assert!(matches!(RenderPipBoyNative::settings(UpscaleSettings::Scale(UVec2::new(1280, 720)), false), Some(UpscaleSettings::Scale(s)) if s == UVec2::new(1280, 720)));
     }
 
     /// The size the view is drawn at while native: the window's own, for every temporal

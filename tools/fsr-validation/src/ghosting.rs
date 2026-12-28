@@ -1,5 +1,5 @@
 //! Ghosting behind blended shapes under FSR 3.1: the engine's own mask shader
-//! (`engine/nvforever/src/fsr_reactive.wgsl`) and the wgpu-ffx upscaler, on a synthetic scene.
+//! (`engine/nvf-render/src/fsr_reactive.wgsl`) and the wgpu-ffx upscaler, on a synthetic scene.
 //!
 //! A textured background (static, or panned with Bevy-convention motion vectors) carries a
 //! soft disc drawn over it as the transparent phase would: alpha-blended smoke or an

@@ -4,7 +4,7 @@ source = "[design, #2550] engine/nvforever/src/terrain.rs \"Height blending\": s
 areas = ["renderer", "graphics", "terrain"]
 paths = [
   "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
-  "engine/nvforever/src/graphics.rs", "engine/nvforever/src/pipeline_gate.rs",
+  "engine/nvforever/src/graphics.rs", "engine/nvf-render/src/pipeline_gate.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_HEIGHT_BLEND = "0.10:4:local" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "terrain-height-blend"]

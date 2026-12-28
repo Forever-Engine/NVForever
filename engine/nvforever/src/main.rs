@@ -82,7 +82,7 @@ mod codemod_visual;
 mod codemod_weather;
 mod codemod_world_builder;
 mod codemod_render_fx;
-mod surface_sim;
+pub use nvf_render::surface_sim;
 mod surface_weather;
 mod weather_curtains;
 mod view_hold;
@@ -110,27 +110,27 @@ mod authored_pose;
 mod cell_buffer;
 mod cell_resets;
 mod change_ticks;
-mod cloud_noise;
-mod cloud_ground_carve;
-mod cloud_shadows;
-mod medium;
-mod medium_air;
-mod medium_air_compose;
-mod medium_air_grid;
-mod medium_air_local;
+pub use nvf_render::cloud_noise;
+pub use nvf_render::cloud_ground_carve;
+pub use nvf_render::cloud_shadows;
+pub use nvf_render::medium;
+pub use nvf_render::medium_air;
+pub use nvf_render::medium_air_compose;
+pub use nvf_render::medium_air_grid;
+pub use nvf_render::medium_air_local;
 mod mesh_asset_sync;
-mod medium_air_light;
-mod volumetric_clouds;
-mod volumetric_clouds_light;
-mod volumetric_clouds_lightvol;
-mod volumetric_clouds_model2;
+pub use nvf_render::medium_air_light;
+pub use nvf_render::volumetric_clouds;
+pub use nvf_render::volumetric_clouds_light;
+pub use nvf_render::volumetric_clouds_lightvol;
+pub use nvf_render::volumetric_clouds_model2;
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
-mod volumetric_clouds_tune;
-mod volumetric_clouds_wisp;
-mod medium_air_demand;
+pub use nvf_render::volumetric_clouds_tune;
+pub use nvf_render::volumetric_clouds_wisp;
+pub use nvf_render::medium_air_demand;
 mod alert;
 mod anim_sounds;
-mod dev_aids;
+pub use nvf_render::dev_aids;
 mod cpu_placement;
 mod crash;
 /// The process end the `nvforever` bin uses: `_exit(2)` on Linux, past the driver's teardown
@@ -145,7 +145,7 @@ mod death_cam;
 mod deaths;
 mod decals;
 #[cfg(not(target_os = "android"))]
-mod deferred_present;
+pub use nvf_render::deferred_present;
 mod dismember;
 mod distant_lights;
 mod knockouts;
@@ -168,26 +168,28 @@ mod face_morphs;
 mod facegen;
 mod flashlight;
 mod flashlight_ini;
-mod eye_adapt;
-mod fog;
-mod haze;
+pub use nvf_render::eye_adapt;
+pub use nvf_render::fog;
+#[cfg(test)]
+mod fog_parity_tests;
+pub use nvf_render::haze;
 mod hdr;
 mod hdr_calibrate;
-mod aerial;
+pub use nvf_render::aerial;
 mod fly;
 mod foot_ik;
 mod npc_diagonal;
 mod upright;
 mod foreign_modules;
-mod anti_lag;
-mod dlss;
+pub use nvf_render::anti_lag;
+pub use nvf_render::dlss;
 mod dlss_download;
-mod nv_low_latency;
-mod frame_pace;
+pub use nvf_render::nv_low_latency;
+pub use nvf_render::frame_pace;
 mod frame_parts;
 mod menu_pace;
 mod frame_telemetry;
-mod blit_warm;
+pub use nvf_render::blit_warm;
 mod benchmark;
 mod handoff;
 mod distant_objects;
@@ -197,7 +199,7 @@ mod game_digest;
 mod graphics;
 mod grass;
 mod grass_fire_fx;
-mod ground_dust;
+pub use nvf_render::ground_dust;
 mod head_look;
 mod rigid_head_probe;
 mod idles;
@@ -208,27 +210,28 @@ mod light_shadow_detail;
 mod light_shadows;
 mod lights;
 mod photo_lights;
-mod atmo_luts;
-mod cloud_archetypes;
-mod cloud_height;
-mod physical_aerial;
-mod physical_aerial_hook;
+pub use nvf_render::atmo_luts;
+pub use nvf_render::cloud_archetypes;
+pub use nvf_render::cloud_height;
+pub use nvf_render::physical_aerial;
+pub use nvf_render::physical_aerial_hook;
 mod environment_light;
 mod physical_ibl;
-mod lut;
+pub use nvf_render::lut;
 mod tone_presets;
 mod tool_panel;
 mod preset_editor;
 mod limbs;
 mod lips;
 mod memory_budget;
-mod wine;
-mod gpu_poll;
+pub use nvf_render::wine;
+pub use nvf_render::gpu_poll;
+mod render_bridge;
 // Bounded waits for threads at exit (#8480).
-mod exit_wait;
+pub use nvf_render::exit_wait;
 mod pilot;
 mod pilot_frame;
-mod pipeline_gate;
+pub use nvf_render::pipeline_gate;
 // Why the renderer is not on Vulkan, said once at start (#7294).
 mod backend_note;
 mod pipeline_disk_cache;
@@ -277,7 +280,7 @@ mod use_weapon;
 mod ui_attach;
 mod provoked;
 mod weapons;
-mod lodgen;
+pub use nvf_render::lodgen;
 mod nav;
 mod object_anims;
 mod outfits;
@@ -290,7 +293,7 @@ mod pipboy_ready;
 mod player_body;
 mod stealth_field;
 mod stray_commands;
-mod post;
+pub use nvf_render::post;
 mod quality;
 mod quality_probe;
 mod particles;
@@ -327,19 +330,19 @@ mod third_motion;
 mod setup;
 mod shadow_anchor;
 mod shadow_probe;
-mod shadow_rate;
+pub use nvf_render::shadow_rate;
 mod shadow_thin;
 mod shafts;
 mod heat_haze;
-mod sun_heightfield;
+pub use nvf_render::sun_heightfield;
 mod bokeh;
 mod imagespace;
 mod imposters;
 mod sky;
 mod solid_cores;
-mod night_sky;
+pub use nvf_render::night_sky;
 mod start_times;
-mod sun_visibility;
+pub use nvf_render::sun_visibility;
 mod weather_fx;
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
 mod weather_preview;
@@ -347,18 +350,18 @@ mod limping;
 mod nav_bodies;
 mod sneaking;
 mod swimming;
-mod ssao;
-mod ssao_lighting;
-mod sss;
-mod ssgi;
+pub use nvf_render::ssao;
+pub use nvf_render::ssao_lighting;
+pub use nvf_render::sss;
+pub use nvf_render::ssgi;
 // The thin surface buffer (#6151), slice S1: plumbing behind a developer aid.
 mod surface_buffer;
-mod taa;
-mod fg_presenter;
-mod ffx_api;
-mod fg_ui_layer;
-mod frame_gen;
-mod fsr;
+pub use nvf_render::taa;
+pub use nvf_render::fg_presenter;
+pub use nvf_render::ffx_api;
+pub use nvf_render::fg_ui_layer;
+pub use nvf_render::frame_gen;
+pub use nvf_render::fsr;
 mod upscaler;
 mod speech_look;
 mod stream_pace;
@@ -383,7 +386,7 @@ mod mesh_blend_rule;
 mod mesh_terrain_blend;
 mod terrain_lod;
 mod terrain_parallax_ab;
-mod terrain_shadows;
+pub use nvf_render::terrain_shadows;
 mod terrain_wireframe;
 mod texture_swap;
 mod effect_particles;
@@ -1275,7 +1278,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         .is_some_and(|bytes| fnv_world::audio::parse_hnvse_merge_region_lists(&String::from_utf8_lossy(&bytes)));
     let t0 = std::time::Instant::now();
     let seed = args.weather_seed.unwrap_or(sky::DEFAULT_WEATHER_SEED);
-    let mut world = match WorldData::open(&args.esm_schema, opened, &args.world, bos_sources, hnvse_merge_region_lists, benchmarking.then_some(seed)) {
+    let mut world = match world::open_world(&args.esm_schema, opened, &args.world, bos_sources, hnvse_merge_region_lists, benchmarking.then_some(seed)) {
         Ok(w) => w,
         // A scene-folder scene whose worldspace the load order lacks is skipped, not a failed
         // run (benchmark `Job::skip`, #5088).
@@ -1824,6 +1827,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         let ini = given.as_ref().and_then(|_| settings::settings_text_at_start());
         settings::frame_generation_after_ini(args.frame_generation.unwrap_or_default(), ini.as_deref(), given.as_ref())
     };
+    render_bridge::install_host_hooks();
     dlss::set_frame_generation_at_start(start_frame_generation == frame_gen::FrameGenKind::Dlss);
     // The GPU row (#6636): decided before the DLSS loader (which pins no GPU over the
     // player's) and the renderer (which is asked for it, gpu_choice.rs).
@@ -1971,6 +1975,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_plugins(perf_overlay::PerfOverlayPlugin(args.fps, play_settings.then(|| settings::given_switches(&args, &command_line()))))
     // Vsync as Bevy's default, off while frame times are measured; no frame-rate cap unless
     // --frame-cap asks for one (a measuring run only: the page's row decides otherwise).
+    .add_plugins(render_bridge::RenderBridgePlugin)
     .add_plugins(frame_pace::FramePacePlugin(frame_pace))
     .add_plugins(anti_lag::AntiLagPlugin(args.latency_reduction))
     // Defaults snapshots this command-line/default choice before apply_stored reads the INI.
@@ -4251,6 +4256,8 @@ fn android_mesh_allocator_settings() -> bevy::render::mesh::allocator::MeshAlloc
 
 #[cfg(test)]
 mod mesh_blend_shader_tests;
+#[cfg(test)]
+mod render_tests;
 
 // A dev-dependency only for its feature (Cargo.toml, #6725): it keeps `-p nvforever --lib`
 // on the whole workspace's feature set.

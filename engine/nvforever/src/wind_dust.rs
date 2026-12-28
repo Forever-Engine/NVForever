@@ -393,8 +393,7 @@ mod tests {
     }
 
     fn sky(w: Weather) -> SkyState {
-        let mut sky = SkyState::default();
-        sky.weather = w;
+        let mut sky = SkyState { weather: w, ..Default::default() };
         sky.look.fade = 1.0;
         sky.hour = 12.0;
         sky

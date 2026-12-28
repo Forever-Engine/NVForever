@@ -63,8 +63,7 @@ impl WindowChoice {
 /// borderless full screen on the same display and comes back when it is `false` again.
 /// `frame_pace` sets it while the window's present mode changes (#7875): the swapchain is
 /// reconfigured for the new present mode in borderless full screen, not in exclusive.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ExclusiveStepDown(pub bool);
+pub use nvf_render::seams::ExclusiveStepDown;
 
 /// Full screen's resolution: `None` the monitor's own (borderless), else that size
 /// (exclusive full screen).
