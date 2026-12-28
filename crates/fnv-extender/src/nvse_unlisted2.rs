@@ -320,7 +320,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let Some(group) = code else { return Some(Ok(XVal::Num(0.0))) };
             let flag = args.get(1).and_then(|v| if let XVal::Num(n) = v { Some(*n as i32) } else { None }).unwrap_or(0);
             let name = g.anim_group_name(group);
-            g.ask_anim(fnv_game::anims::AnimRequest { on, group, name, start: fnv_game::anims::Start::from_flag(flag) });
+            g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on, group, name, start: fnv_game::anims::Start::from_flag(flag) });
             XVal::Num(1.0)
         }
         // `pattern [n]`: the paths a wildcard pattern matches, folders and the `.` and

@@ -1973,7 +1973,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                             g.anims.show_asked(FormId(on), group, name);
                                         }
                                     } else {
-                                        g.ask_anim(fnv_game::anims::AnimRequest { on: FormId(on), group, name, start: fnv_game::anims::Start::from_flag(i32::from(flag)) });
+                                        g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on: FormId(on), group, name, start: fnv_game::anims::Start::from_flag(i32::from(flag)) });
                                     }
                                 }
                                 Effect::AnimReset { on } => g.anims.reset(FormId(on)),

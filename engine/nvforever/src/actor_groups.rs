@@ -19,7 +19,8 @@
 //!   idle replaces it, `PlayGroup Idle`, or the actor walks [design: the actor's own
 //!   animation takes over when it moves]. Flag 0 waits for what plays in the slot (a
 //!   loop leaves its loop at the end of its pass); flags 1 and 2 start at once
-//!   [documented flag meanings, as for objects; flag 2 is taken as 1, design].
+//!   [design]. LoopGroup supplies a finite pass count and flag 2 skips the intro
+//!   when the clip has loop keys. PlayGroup still takes flag 2 as 1.
 //! - **What the rules see**: a group counts as playing from the call on
 //!   (`ObjectAnims::driven`) until its clip ends or is replaced, or it cannot be played
 //!   (no clip, the actor not drawn); `IsAnimPlaying` answers from that. An actor's idles
@@ -126,10 +127,12 @@ fn find_clip(
     None
 }
 
-fn play_of(clip: &BoundClip) -> IdlePlay {
-    let c = &clip.clip;
-    let keys = IdleKeys::read(c.start, c.stop, &c.text_keys);
-    IdlePlay::new(keys, (c.cycle_type == CLAMP).then_some(1))
+fn play_of(keys: IdleKeys, clamped: bool, request: &AnimRequest) -> IdlePlay {
+    let mut play = IdlePlay::new(keys, request.passes.or(clamped.then_some(1)));
+    if let (Some(_), Start::ImmediateLoop, Some((from, _))) = (request.passes, request.start, keys.loop_range) {
+        play.advance(from);
+    }
+    play
 }
 
 fn describe(clip: &BoundClip, from: &str) -> String {
@@ -203,8 +206,9 @@ pub fn drive(
             continue;
         }
         let Some((r, clip)) = st.waiting.remove(&actor) else { continue };
-        let serial = start(&mut commands, e, idle.map(|i| i.into_inner()), r.group, clip.clone());
+        let serial = start(&mut commands, e, idle.map(|i| i.into_inner()), &r, clip.clone());
         st.told.insert(actor, (r.group, serial));
+        game.anims.set_playing(r.on, Some(r.group));
         st.stats.started += 1;
         info!("actor group: {} plays {}, its turn come", game.data.name(r.on), describe(&clip, "queue"));
     }
@@ -289,7 +293,7 @@ pub fn drive(
         let playing_it = st.told.get(&r.on.0).is_some_and(|(g, serial)| {
             *g == r.group && idle.as_ref().is_some_and(|i| i.0.playing().is_some_and(|c| c.serial == *serial && c.play.endless()))
         });
-        if playing_it {
+        if playing_it && r.passes.is_none() {
             crate::anim_probe::add(crate::anim_probe::K::GroupAlready, 1);
             st.stats.already += 1;
             continue;
@@ -297,7 +301,7 @@ pub fn drive(
         let busy = idle.as_ref().is_some_and(|i| i.0.playing().is_some());
         if r.start == Start::Normal && busy {
             if let Some(mut i) = idle {
-                if let Some(c) = i.0.cur.as_mut().filter(|c| c.play.endless()) {
+                if let Some(c) = i.0.cur.as_mut().filter(|c| c.play.endless() || (r.passes.is_some() && c.group.is_some())) {
                     c.play.leave_loop();
                 }
             }
@@ -308,7 +312,7 @@ pub fn drive(
             st.stats.queued += 1;
             continue;
         }
-        let serial = start(&mut commands, e, idle.map(|i| i.into_inner()), r.group, clip.clone());
+        let serial = start(&mut commands, e, idle.map(|i| i.into_inner()), &r, clip.clone());
         st.waiting.remove(&r.on.0);
         st.told.insert(r.on.0, (r.group, serial));
         game.anims.set_playing(r.on, Some(r.group));
@@ -320,8 +324,10 @@ pub fn drive(
 }
 
 /// Start `clip` in the actor's idle slot (made if it has none); the slot entry's serial.
-fn start(commands: &mut Commands, e: Entity, idle: Option<&mut ActorIdle>, group: u16, clip: Arc<BoundClip>) -> u32 {
-    let play = play_of(&clip);
+fn start(commands: &mut Commands, e: Entity, idle: Option<&mut ActorIdle>, request: &AnimRequest, clip: Arc<BoundClip>) -> u32 {
+    let group = request.group;
+    let c = &clip.clip;
+    let play = play_of(IdleKeys::read(c.start, c.stop, &c.text_keys), c.cycle_type == CLAMP, request);
     match idle {
         Some(i) => i.0.start_group(group, clip, play),
         None => {
@@ -358,6 +364,27 @@ pub fn report(mut exit: MessageReader<AppExit>, st: Res<ActorGroups>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loop_group_repeats_the_interval_then_releases_the_slot() {
+        let keys = IdleKeys { length: 4.0, loop_range: Some((1.0, 3.0)), blend_in: 0.0, blend_out: 0.25 };
+        for start in [Start::Normal, Start::Immediate, Start::ImmediateLoop] {
+            let r = AnimRequest { on: FormId(1), group: 3, name: Some("Forward".into()), start, passes: Some(2) };
+            let mut slot = crate::idles::IdleSlot::default();
+            slot.start_group(r.group, (), play_of(keys, true, &r));
+            let intro = if start == Start::ImmediateLoop { 0.0 } else { 1.0 };
+            slot.advance(intro + 2.5);
+            assert_eq!(slot.playing().unwrap().play.time(), 1.5);
+            slot.advance(1.5);
+            assert_eq!(slot.playing().unwrap().play.time(), 3.0);
+            slot.advance(1.0);
+            assert!(slot.playing().is_none());
+
+            let mut whole = play_of(IdleKeys { loop_range: None, ..keys }, false, &r);
+            assert!(!whole.advance(4.0));
+            assert!(whole.advance(4.0));
+        }
+    }
 
     #[test]
     fn files_tried_for_a_group() {

@@ -189,6 +189,9 @@ master script calls are counted by `console::unhandled_unused`. The test
 wiki's "Console Functions" category, **90** others. Implementing one lowers a number
 there; a catalogue update that adds one raises it. Sorted (2026-10-31):
 
+A selected actor's LoopGroup uses the same numbered script dispatch as PlayGroup.
+The count and optional flag follow the group (activators.md §5, hypothesis).
+
 **Console functions players use**: all built (`cow`, `coe`, `saq`, `rdf`, `rat`, `zap`,
 `slpm`, `bat`, `tfow`, `temo`, `tlik`, `MFG`, `plm`, `clm`, `s1st`, `SetVel`; in the
 tables above), and with them `tst`, `prc`, `TestRaceSexTerimnal`, `ClearScreenBlood`,

@@ -920,7 +920,7 @@ fn snapshots_round_trip() {
     g.provocations.forgiven.insert(FormId(ACT_REF), 7.5);
     // A gate a script opened (PlayGroup Forward) shows and collides open after a load
     // (issue #1396).
-    g.ask_anim(fnv_game::anims::AnimRequest { on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
+    g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
     let s = g.snapshot();
     let text = serde_json::to_string(&s).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&text).unwrap();

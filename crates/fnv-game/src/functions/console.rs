@@ -1189,9 +1189,10 @@ unhandled other vanilla functions: {other:?}");
             "SameRace",
             "SameRaceAsPC",
             "GetPCIsClass",
+            "LoopGroup",
         ]
             .into_iter()
-            .filter(|name| super::super::lookup_name(name).is_some())
+            .filter(|name| super::super::lookup_name(name).is_some() || lookup(name).is_some())
             .count();
         assert_eq!((console.len(), other.len()), (33, 74 - implemented), "docs/design/console.md, What the console does not handle, sorts them");
         // `killall` reaches KillAllActors by its alias.
