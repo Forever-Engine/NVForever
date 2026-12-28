@@ -340,6 +340,21 @@ fn faithful_keeps_its_composed_text() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Compose the first-person variants separately from the pinned world shader.
+#[test]
+fn rt_shadows_hook_first_person_display_variants() {
+    let mut compiler = Compiler::with_rt_shadows_hook();
+    for defs in [
+        &["FIRST_PERSON_DEPTH", "PIPBOY_SCREEN"][..],
+        &["FIRST_PERSON_DEPTH", "PIPBOY_SCREEN", "TRANSMITTING_DISPLAY", "NIF_MAY_DISCARD", "FIRST_PERSON_DEPTH_CUT", "VIEW_TRANSMISSION_TEXTURE"],
+        &["FIRST_PERSON_DEPTH", "NIF_MAY_DISCARD", "FIRST_PERSON_DEPTH_CUT", "PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA", "VIEW_TRANSMISSION_TEXTURE"],
+    ] {
+        let shader = compiler.compile(NIF, defs);
+        assert_eq!(shader.wgsl.contains("display_scene"), defs.contains(&"TRANSMITTING_DISPLAY"));
+        assert_eq!(shader.wgsl.contains("add_peak"), defs.contains(&"BLEND_PREMULTIPLIED_ALPHA"));
+    }
+}
+
 #[test]
 fn the_half_contact_receiver_keeps_its_site_counts() {
     let mut compiler = Compiler::with_rt_shadows_hook();

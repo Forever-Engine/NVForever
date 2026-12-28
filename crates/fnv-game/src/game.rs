@@ -12237,6 +12237,41 @@ impl<'a> Game<'a> {
         self.image_modifiers.iter().any(|m| m.modifier == modifier)
     }
 
+    /// Effective session override for an `IMAD` trait (`SetImageSpaceModTrait`),
+    /// walking `TempCloneForm` parents with cycle-safe bounds; returns `None` if clone
+    /// ancestry is cyclic [design].
+    pub fn image_modifier_trait_override(&self, mut form: FormId, trait_id: i64) -> Option<f64> {
+        if self.traits.values.is_empty() {
+            return None;
+        }
+        self.unclone_checked(form)?;
+        for _ in 0..=self.clones.len() {
+            if let Some(v) = self.traits.image_modifier_override(form, trait_id) {
+                return Some(v);
+            }
+            let Some(&parent) = self.clones.get(&form) else { break };
+            form = parent;
+        }
+        None
+    }
+
+    /// Effective `(animatable, duration)` of an `IMAD` form or `TempCloneForm` clone,
+    /// overlaying live `SetImageSpaceModTrait` overrides (`0` duration, `64` animatable);
+    /// returns `None` for cyclic clone ancestry or non-`IMAD` forms [design].
+    pub fn image_modifier_timing(&self, form: FormId) -> Option<(bool, f64)> {
+        let base = self.unclone_checked(form)?;
+        let def = self.data.image_modifiers.get(&base)?;
+        let animatable = self
+            .image_modifier_trait_override(form, 64)
+            .filter(|v| v.is_finite())
+            .map_or(def.animatable, |v| v != 0.0);
+        let duration = self
+            .image_modifier_trait_override(form, 0)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(f64::from(def.duration));
+        Some((animatable, duration))
+    }
+
     /// Age the modifiers; an animatable one whose duration has passed ends [hypothesis
     /// from the shipped scripts: 29 lines wait for IsImageSpaceActive to read 0 on
     /// FadeToBlackISFX (4 s), which no script removes; image-modifiers.md §3].
@@ -12247,26 +12282,37 @@ impl<'a> Game<'a> {
     /// 0.4 s + ~1.5 s wait -> `OnRemoveIMOD` with `IsImageSpaceActive == 1`, then `0`)
     /// in #3679].
     fn update_image_modifiers(&mut self, dt: f64) {
-        let data = self.data;
-        let mut expired = Vec::new();
         for m in &mut self.image_modifiers {
             m.elapsed += dt;
-            if data.image_modifiers.get(&m.modifier).is_some_and(|d| d.animatable && m.elapsed + 1e-9 >= d.duration as f64) {
-                expired.push(m.modifier);
-            }
         }
+        let expired: Vec<FormId> = self
+            .image_modifiers
+            .iter()
+            .filter(|m| {
+                self.image_modifier_timing(m.modifier)
+                    .is_some_and(|(animatable, duration)| animatable && m.elapsed + 1e-9 >= duration)
+            })
+            .map(|m| m.modifier)
+            .collect();
         for modifier in expired {
-            let is_expired = |m: &ActiveImageModifier| {
+            let expired_pos = self.image_modifiers.iter().position(|m| {
                 m.modifier == modifier
-                    && data.image_modifiers.get(&m.modifier).is_some_and(|d| d.animatable && m.elapsed + 1e-9 >= d.duration as f64)
-            };
-            if !self.image_modifiers.iter().any(is_expired) {
+                    && self
+                        .image_modifier_timing(m.modifier)
+                        .is_some_and(|(animatable, duration)| animatable && m.elapsed + 1e-9 >= duration)
+            });
+            if expired_pos.is_none() {
                 continue;
             }
             if self.handled("onremoveimod") {
                 self.dispatch_event("OnRemoveIMOD", vec![fnv_script::vm::XVal::Ref(modifier.0)], None);
             }
-            if let Some(pos) = self.image_modifiers.iter().position(is_expired) {
+            if let Some(pos) = self.image_modifiers.iter().position(|m| {
+                m.modifier == modifier
+                    && self
+                        .image_modifier_timing(m.modifier)
+                        .is_some_and(|(animatable, duration)| animatable && m.elapsed + 1e-9 >= duration)
+            }) {
                 self.image_modifiers.remove(pos);
                 self.emit(EventKind::ImageModifierRemoved { modifier, ended: true });
             }
