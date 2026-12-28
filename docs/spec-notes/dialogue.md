@@ -711,7 +711,25 @@ A speaker **can say** a line when:
     (GREETING, Hit, Death, Dog's kitchen barks), so they pick as before. Only the two
     script functions do this: combat barks, package and patrol topics keep the check,
     so an actor with no Hit line does not say Mobius's. Calls whose speaker is the
-    script's own reference (no reference before the dot) were not surveyed.
+    script's own reference (no reference before the dot) were not surveyed;
+  - **Say's Actor argument** (`Game::say_by_script_as`, `Speech::speaks_as`, #10224) names an
+    actor base, and what it does depends on the caller:
+    - *An NPC or a creature:* nothing. It says its own line for as long as that lasts,
+      whoever is named, and nothing if it has none [observed: capture
+      p123b_say_as_another_actor_10224 and its second round].
+    - *An activator, talking or plain:* the named actor's line is said, and its result script
+      runs at once [observed: captures p134_say_from_a_talking_activator_10224, 2 of 2, and
+      p135_say_from_two_kinds_of_activator_10224, 6 of 6 over three activators, with Tale of
+      Two Wastelands and a line that only the named NPC has]; with nobody named nothing is
+      said and no script runs [observed: p134]. Tale of Two Wastelands' hallucination scripts
+      (SCPT 0A0107AF and 0A0107B0 to 0A0107B3) have a plain one say lines naming
+      DLC04MisterBurke, one of which (INFO 0A01072C) tests GetIsID on him [observed].
+
+    For an activator this check, the conditions on the speaker (GetIsID, faction, voice type)
+    and the voice are the named base's, while the sound, the result scripts and the
+    SayToDone blocks stay the caller's [hypothesis for the voice, its place and whom the
+    scripts run on; observer check 10224-say-as-another-actor]. A named actor with no line of the topic
+    leaves the call as it is without the argument [design].
 - the line's quest is running **and the quest's own conditions pass**
   [owner statement 2026-10-10: "every actor has the line as long as the quest is active
   and the conditions are met on both the topic and the quest itself"; not yet captured;
