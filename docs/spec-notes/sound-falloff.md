@@ -73,7 +73,8 @@ ground-reflection comb filtering.
   `delay >= 0.005` s (5 ms, ~1.7 m) enter `Sfx::delayed`.
 - `[design]` `Sfx::delayed` is capped at `MAX_DELAYED_ONE_SHOTS = 128` in-flight
   entries. A full queue refuses the incoming shot through the normal decision path.
-  Flight pauses in menus and queued shots are cancelled on world or cell changes.
+  Flight pauses in menus and queued shots are cancelled when the world instance, worldspace
+  or interior changes. Crossing an exterior grid border preserves queued shots.
 - `[design]` Gain, panning, and sneak `sound_cover` are evaluated when the wavefront
   arrives in `start_delayed`, not at emission.
 - `[design]` `StopSound` cancels matching script sounds still in `Sfx::delayed` in both
@@ -133,8 +134,8 @@ patterns supported by `classify_sound_edid` were checked with
   `JSRS2wpnBrowningHPFire3DDIST`, `JSRS2wpn10mmsilFire3D`).
   - `[hypothesis]` Note: `19` non-interior `Fire3D` records contain the substring `sil`
     — `17` silenced weapon records plus `JSRS2wpnMissileLauncherFire3D` and
-    `JSRS2wpnMissileLauncherFire3DDIST`, which currently match `gunshot_suppressed`
-    because `missile` contains `sil`.
+    `JSRS2wpnMissileLauncherFire3DDIST`, which are excluded from `gunshot_suppressed`
+    despite the substring in `missile`.
 - `[observed: 2026-12-26, fnvtool esm inventory]` **MNTL's Energy Weapons Sound Pack**
   v1.3 (Nexus Mods 52684, `https://www.nexusmods.com/newvegas/mods/52684`, author `MNTL`):
   - `MNTL-EWSP.esp`: `21` `SOUN` records (`11` containing `Fire3D`, `1` containing

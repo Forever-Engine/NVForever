@@ -2832,16 +2832,31 @@ struct DelayedOneShot {
 /// Cap on simultaneously in-flight speed-of-sound delayed one-shots.
 const MAX_DELAYED_ONE_SHOTS: usize = 128;
 
-/// Flight time stops in menus. A wave cannot cross a world or cell change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TransitScene {
+    Interior(u64, u32),
+    Exterior(u64, u32),
+}
+
+fn transit_scene(instance: u64, space: crate::phys::cells::Space, worldspace: u32) -> TransitScene {
+    use crate::phys::cells::Space;
+    match space {
+        Space::Interior(cell) => TransitScene::Interior(instance, cell),
+        Space::Exterior => TransitScene::Exterior(instance, worldspace),
+    }
+}
+
+/// Flight pauses in menus. Exterior grid borders do not interrupt a wave.
 fn sync_transit(
     sfx: Option<ResMut<Sfx>>,
     sim: Option<Res<crate::sim::SimState>>,
     paused: Option<Res<crate::pause::Paused>>,
     state: Option<Res<State<crate::PlayState>>>,
-    mut scene: Local<Option<(u64, Option<FormId>)>>,
+    phys: Option<Res<crate::phys::PhysState>>,
+    mut scene: Local<Option<TransitScene>>,
 ) {
     let Some(mut sfx) = sfx else { return };
-    let current = sim.map(|sim| (sim.world.instance_id(), sim.world.peek(FormId::PLAYER_REF).and_then(|p| p.cell)));
+    let current = sim.zip(phys).map(|(sim, phys)| transit_scene(sim.world.instance_id(), phys.space, phys.worldspace));
     let mode = state.as_ref().map(|s| *s.get());
     if *scene != current || mode == Some(crate::PlayState::Loading) {
         sfx.cancel_delayed(|_| true);
@@ -3319,6 +3334,23 @@ impl Plugin for SfxPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_shots_cross_exterior_grid_borders_only_in_the_same_world() {
+        use crate::phys::cells::Space;
+        let walk = |x| {
+            let space = Space::Exterior;
+            (space.cell_at([x, 0.0, 0.0]), transit_scene(1, space, 42))
+        };
+        let (west, before) = walk(4095.0);
+        let (east, after) = walk(4097.0);
+        assert_ne!(west, east);
+        assert_eq!(before, after);
+        assert_ne!(before, transit_scene(1, Space::Exterior, 43));
+        assert_ne!(before, transit_scene(2, Space::Exterior, 42));
+        assert_ne!(before, transit_scene(1, Space::Interior(42), 42));
+        assert_ne!(transit_scene(1, Space::Interior(7), 42), transit_scene(1, Space::Interior(8), 42));
+    }
 
     #[test]
     fn the_voice_limit_holds_back_a_crowd() {
