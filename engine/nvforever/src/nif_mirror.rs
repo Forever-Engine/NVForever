@@ -475,9 +475,9 @@ fn material_table(data: &GameData, model: &str) -> HashMap<String, [f32; 9]> {
 }
 
 /// A shape's material drawn with these values: the specular tint, the emitted light
-/// (colour times mult), the roughness of the glossiness, the alpha [hypothesis: the
-/// spawn's own display tuning of the emitted light is not redone here]. `changed` is the
-/// index of the value the script set (the others are written back as they were). On a
+/// (colour times mult, with spawn's display tuning for unlit additive shapes
+/// [design]), the roughness of the glossiness and the alpha. `changed` is the
+/// index of the value the script set. Only colour or multiplier edits rewrite emission. On a
 /// material shaded from an authored set (#2981) the glossiness and the specular colour go to
 /// its legacy look, so an edit of another value leaves the set's roughness and highlight as
 /// they are, and the scripted values apply if the set comes off
@@ -488,7 +488,14 @@ fn material_table(data: &GameData, model: &str) -> HashMap<String, [f32; 9]> {
 /// `AlphaMode::Opaque` without altering pre-existing `Mask`/`Blend` modes [hypothesis, #6760].
 fn set_material(m: &mut NifMaterial, v: &[f32; 9], changed: usize, promoted_opaque: &mut bool) {
     nvf_assets::authored::set_legacy_specular_tint(m, Color::linear_rgb(v[0], v[1], v[2]), changed < 3);
-    m.base.emissive = LinearRgba::rgb(v[3] * v[8], v[4] * v[8], v[5] * v[8]);
+    // Live material values can already contain display-adjusted emission.
+    if matches!(changed, 3..=5 | 8) {
+        m.base.emissive = if m.base.unlit && m.base.alpha_mode == AlphaMode::Add {
+            nvf_assets::nif_spawn::unlit_additive_emission([v[3], v[4], v[5]], v[8])
+        } else {
+            LinearRgba::rgb(v[3] * v[8], v[4] * v[8], v[5] * v[8])
+        };
+    }
     nvf_assets::authored::set_legacy_roughness(m, nvf_assets::nif_spawn::gloss_roughness(v[6]));
     let alpha = v[7].clamp(0.0, 1.0);
     m.base.base_color.set_alpha(alpha);
@@ -1820,9 +1827,6 @@ fn mirror_game_impl(
                     let mut promoted = alpha_promoted_opaque.contains(&member);
                     mutate_shape_material(member, &drawn, assets.as_deref_mut(), owned, &mut made_now, &mut commands, |m| {
                         set_material(m, &vals, id, &mut promoted);
-                        if group.is_some() && m.base.unlit && m.base.alpha_mode == AlphaMode::Add {
-                            m.base.emissive = nvf_assets::nif_spawn::unlit_additive_emission([vals[3], vals[4], vals[5]], vals[8]);
-                        }
                     });
                     if promoted {
                         alpha_promoted_opaque.insert(member);
@@ -2712,6 +2716,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn standalone_material_edit_scales_only_unlit_additive_emission() {
+        use fnv_script::vm::XVal;
+
+        let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
+        let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
+        let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+        let r = FormId(1);
+        game.scene.set_tree(r, vec![SceneNode {
+            name: "Card".into(),
+            parent: None,
+            translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: 1.0,
+            flags: 0,
+            material: Some([0.0, 0.0, 0.0, 0.5, 0.25, 0.0, 10.0, 1.0, 1.0]),
+            info: None,
+        }]);
+        let args = [XVal::Str("Card".into()), XVal::Num(8.0), XVal::Num(3.0)];
+        fnv_game::nif_blocks::call(&mut game, "setmaterialpropertyvalue", Some(r), &args).unwrap().unwrap();
+        let values = game.scene.node_now(r, "Card").unwrap().material.unwrap();
+        let glow = nvf_assets::nif_spawn::unlit_additive_emission([0.5, 0.25, 0.0], 3.0);
+        let linear = LinearRgba::rgb(1.5, 0.75, 0.0);
+        assert_ne!(glow, linear);
+        for (unlit, alpha_mode, expected) in [
+            (true, AlphaMode::Add, glow),
+            (false, AlphaMode::Add, linear),
+            (true, AlphaMode::Blend, linear),
+        ] {
+            let mut m = nvf_assets::nif_material(StandardMaterial { unlit, alpha_mode, ..default() });
+            let mut promoted = false;
+            set_material(&mut m, &values, 8, &mut promoted);
+            assert_eq!(m.base.emissive, expected);
+        }
+    }
+
     /// Runtime `SetMaterialPropertyValue` trait 7 (material alpha) below `1.0` promotes an
     /// `AlphaMode::Opaque` shape to `AlphaMode::Blend`, restores `AlphaMode::Opaque` when
     /// raised back to `>= 1.0`, and preserves pre-existing `Mask`/`Blend`/`Add` modes.
@@ -2755,6 +2795,34 @@ mod tests {
             assert_eq!(mat.base.alpha_mode, initial_mode);
             assert!(!mat_promoted);
         }
+    }
+
+    #[test]
+    fn alpha_edit_preserves_live_unlit_additive_emission() {
+        let mut world = World::new();
+        let mut assets = Assets::<NifMaterial>::default();
+        let emissive = LinearRgba::rgb(2.44, 0.53, 0.0);
+        let handle = assets.add(nvf_assets::nif_material(StandardMaterial {
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            emissive,
+            ..default()
+        }));
+        let shape = world.spawn((Transform::IDENTITY, MeshMaterial3d(handle.clone()))).id();
+        world.insert_resource(assets);
+
+        let mut values = world
+            .run_system_once(move |drawn: DrawnMaterials, assets: Res<Assets<NifMaterial>>| {
+                live_material_values(shape, &drawn, Some(&assets)).unwrap()
+            })
+            .unwrap();
+        values[7] = 0.25;
+        let mut assets = world.resource_mut::<Assets<NifMaterial>>();
+        let m = assets.get_mut(&handle).unwrap();
+        let mut promoted = false;
+        set_material(m, &values, 7, &mut promoted);
+        assert_eq!(m.base.base_color.alpha(), 0.25);
+        assert_eq!(m.base.emissive, emissive);
     }
 
     #[test]
