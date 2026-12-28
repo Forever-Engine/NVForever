@@ -3227,20 +3227,29 @@ fn equipped(sim: &SimState, world: &ActorWorld, keep_zero_slot: Option<&[FormId]
 
 /// Snapshot of the equipped pieces whose effective model differs from the authored
 /// one. The same snapshot is used as the rig key and by both appearance resolutions.
-pub(crate) fn equipped_biped_models<'a>(
+pub(crate) fn equipped_biped_models(
     actors: &fnv_actor::ActorForms,
     worn: &[FormId],
-    overrides: impl Fn(FormId) -> [Option<&'a str>; 2],
+    game: &fnv_game::Game<'_>,
 ) -> fnv_actor::resolve::BipedModels {
+    let mut snapshot = fnv_actor::resolve::BipedModels::default();
+    for &id in worn {
+        let Some(armor) = actors.armors.get(&id) else { continue };
+        let Some(addons) = game.biped_model_list_override(id) else { continue };
+        if addons != armor.addons {
+            snapshot.addons.insert(id, addons);
+        }
+    }
     let pieces = worn.iter().copied().flat_map(|id| {
-        let addons = actors.armors.get(&id).map(|a| a.addons.as_slice())
+        let addons = snapshot.addons.get(&id).map(Vec::as_slice)
+            .or_else(|| actors.armors.get(&id).map(|a| a.addons.as_slice()))
             .or_else(|| actors.weapons.get(&id).map(|w| w.addons.as_slice()))
             .unwrap_or_default();
         std::iter::once(id).chain(addons.iter().copied())
     });
-    pieces.filter_map(|id| {
+    snapshot.models = pieces.filter_map(|id| {
         let armor = actors.armors.get(&id)?;
-        let [male, female] = overrides(id);
+        let [male, female] = game.biped_model_path_overrides(id);
         if male.is_none() && female.is_none() {
             return None;
         }
@@ -3251,7 +3260,8 @@ pub(crate) fn equipped_biped_models<'a>(
         let effective = [male, female.or(authored_female).or(male)].map(|path| path.map(model));
         let authored = [authored_male, authored_female.or(authored_male)].map(|path| path.map(model));
         (effective != authored).then_some((id, effective))
-    }).collect()
+    }).collect();
+    snapshot
 }
 
 #[cfg(test)]
@@ -3337,7 +3347,7 @@ fn ensure_body(
     let keep_zero_slot = lowering.then(|| state.body.as_ref().map(|b| b.worn.as_slice())).flatten();
     let (worn, weapon, weapon_mods) = equipped(&sim, &world, keep_zero_slot);
     let biped_models = script.as_deref().and_then(|s| s.rt.as_ref()).map_or_else(Default::default, |rt| {
-        equipped_biped_models(&world.actors, &worn, |id| rt.game.biped_model_path_overrides(id))
+        equipped_biped_models(&world.actors, &worn, &rt.game)
     });
     // The look chosen in the character creator (docs/spec-notes/character-creator.md §5).
     let look = script.as_deref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.player.look.as_ref()).map(nvf_play::creator::actor_look);
@@ -3713,7 +3723,7 @@ fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut 
     };
     // Of those, the ones the built rig drew a shape of (none without a rig).
     let first_addons = first.as_ref().map_or_else(Vec::new, |r| {
-        first_person::worn_addons(&world.actors, &first_worn, &fa)
+        first_person::worn_addons_with_biped_models(&world.actors, &first_worn, &fa, &biped_models)
             .into_iter()
             .filter(|x| r.spawned_forms.contains(x))
             .map(|x| world.actors.armors.get(&x).and_then(|x| x.edid.clone()).unwrap_or_else(|| x.to_string()))
