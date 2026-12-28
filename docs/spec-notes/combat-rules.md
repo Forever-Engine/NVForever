@@ -1028,15 +1028,18 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   actor) each produced one player `OnHit` event and damaged one actor. [observed: p126a_ordinary_swing_two_targets_10187,
   original base game, maintainer's measurements in #10190] Ordinary super sledge
   and machete swings also hit one of the two living actors per swing.
-  [design, #10187:
-  `projectile::primary_swing_target`, `nvf_play::combat::is_ordinary_melee_weapon_swing`]
-  Ordinary (non-power, non-automatic, non-VATS, non-unarmed-special) player melee weapon
-  swings narrow `swing_reaching`'s eligible hits to one primary target — living actors
-  before dead bodies, then the actor met by the straight-ahead crosshair ray, then most
-  aligned horizontally across the ground with the look direction, then nearest hit
-  distance, then deterministic `ActorId` tie-break — before impacts, weapon wear,
-  `OnHit`, and damage. Power attacks, automatic melee weapons, unarmed attacks/special
-  moves, and VATS keep their existing paths.
+  In the same measurements a super sledge's power attack (4) and a punch (6) at two people
+  side by side each hit one of them; the other lost no health and got no `OnHit` (#10289).
+  [design, #10187, #10289: `projectile::primary_swing_target`,
+  `nvf_play::combat::strikes_one_target`]
+  The player's swings, power attacks and unarmed attacks narrow `swing_reaching`'s eligible
+  hits to one primary target — living actors before dead bodies, then the actor met by the
+  straight-ahead crosshair ray, then most aligned horizontally across the ground with the
+  look direction, then nearest hit distance, then deterministic `ActorId` tie-break —
+  before impacts, weapon wear, `OnHit`, and damage. Not measured in the original, and
+  left as they were (each may strike everyone in reach): unarmed special moves, held
+  automatic melee weapons, and a V.A.T.S. swing that falls back to an ordinary one. NPCs'
+  blows were not measured either and are not changed.
   Measured 2026-11-01 (campaign o14_reach, `nvfairport` runway, god-mode player standing
   still, NCR troopers of the leveled list given one weapon each, every game loop) [observed]:
   the centre-to-centre distance at which a swing starts (GetAnimAction entering 2 or 3;
