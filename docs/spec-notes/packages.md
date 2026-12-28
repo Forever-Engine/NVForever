@@ -327,12 +327,12 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
   actor is moved goes on, or is over if the move ended it [design].
 - **A talk through a talking activator is not the package's talk** (#10301). Chris Haversam
   (0x000840C8) was in REPCONIntercomDialogPackage (0x000CD681: at the player, no conditions,
-  no trigger location, target distance 500) before the player's talks with him through the
+  no trigger location) before the player's talks with him through the
   two REPCONN intercoms and still after them. On the player's first entry of `RocketLabTop`
   he opened a conversation about a second later, with the third of his opening lines (INFO
-  0x000CD87F; VMS01 then goes to stage 20), 371 units away behind a wall, from where he
-  stood. Without the intercoms he did the same with the first (0x000CD87D; the stage stays
-  at 15) and then kept the package without talking again by himself for the 45 s left
+  0x000CD87F; VMS01 then goes to stage 20), 371 units away behind a wall, within his
+  package's target distance, from where he stood. Without the intercoms he did the same with
+  the first (0x000CD87D; the stage stays at 15) and then kept the package without talking again by himself for the 45 s left
   [observed: p146_chris_after_both_intercoms_10301, p139f_chris_without_the_intercom_10301;
   the player put at the door's arrival point by a script]. So in ours the end of such a talk
   leaves the speaker's Dialogue package as it was (`Game::let_go_talked_package`); before, he

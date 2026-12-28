@@ -4,7 +4,7 @@ Priority: P2
 Needs: a save on Come Fly With Me (VMS01, stage 15) with Chris Haversam (0x000840C8) not met, base game; unattended for 1 and 2, a person at the keyboard for 3.
 Spec: #10301; [packages.md](../../spec-notes/packages.md) §3 (Dialogue packages)
 
-Known: with the player put at the arrival point of `RocketLabTop`, he talks from 371 units away behind a wall, without a walk; his package's target distance is 500 [observed: p146_chris_after_both_intercoms_10301].
+Known: with the player put at the arrival point of `RocketLabTop`, he talks from 371 units away behind a wall, without a walk, within his package's target distance [observed: p146_chris_after_both_intercoms_10301].
 
 NVForever now: within the target distance but with something solid between, he walks up and greets once the line is clear [owner statement 2026-10-23]; farther away he walks up to within the distance [documented: GECK wiki, Dialogue Package].
 

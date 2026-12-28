@@ -440,7 +440,7 @@ the bullet and note the ruling in the spec it links to.
 - **An NPC's greeting through a wall (#10301): keep your rule of 2026-10-23?** Your rule: an
   NPC does not start a conversation through a wall or a closed door (Davison, Harland). In
   the original Chris Haversam does: he opened it 371 units away behind a wall, a second after
-  the player came in, within his package's distance of 500 [observed:
+  the player came in, within his package's target distance [observed:
   p146_chris_after_both_intercoms_10301]. Ours keeps the rule, so he walks up until nothing
   is between and greets then. Rule for the original's way and every NPC with such a package
   greets from behind walls again, those two among them.
