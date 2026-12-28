@@ -3733,6 +3733,9 @@ impl Core {
     /// door yet (#9464). Nobody the host, or another guest, has around it is moved or put
     /// there; such a walk is walked. No screen of the host's hides the work, so a frame
     /// places for about [`STAGED_ARRIVAL_BUDGET`], as a staged place's does [design].
+    /// The budget is looked at between two residents: one path search is one call and runs to
+    /// its end. The actor's next update would make the same search and does not make it
+    /// again (`arrival_searches` in fnv-ai's tests); one cut short here would be made twice.
     fn arrive_guests(&mut self, game: &mut Game, nav: &NavState, world: &WorldData, streamer: &Streamer, staged: Option<&Streamer>, mut phys: Option<&mut PhysState>) {
         if self.guest_arrivals.is_empty() {
             return;
