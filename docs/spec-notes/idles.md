@@ -1415,6 +1415,29 @@ own clock when Inspect is interrupted during the blend.
 [hypothesis] Original-game Inspect cancellation timing and blending remain
 unprobed and may differ for these three interruptions.
 
+## The held weapon under a script's first-person idle (#9284)
+
+- **The report** [observed: player report R-V7RL463Y, 0.10.1, a TTW install with B42 Loot,
+  Interact and Inject]: a frag mine held in first person shows through the hands while
+  those mods' idles play on the first-person rig.
+- **What the sources say.** A visibility track (`NiVisController`) shows and hides its node
+  and everything under it [documented: nif.xml; nif.md "Visibility controllers"], and the
+  held weapon hangs under the skeleton's `Weapon` node. No text key and no function page in
+  our notes says that an idle, or `ForcePlayIdle`, puts the weapon away or hides it.
+- **As built** (`player_body.rs` `show_weapon_parts`, both rigs): a playing clip whose
+  visibility track switches the `Weapon` node off hides the weapon's model while it does;
+  before #9284 such a track was read and dropped, and only the model's `##` nodes were
+  asked for (animation.md §9.7). With no playing clip speaking for the node the weapon is
+  shown [design: so an idle that ends hidden does not take the weapon away for good]. The
+  shapes on a bone of their own are not under the node and stay. Whether any vanilla or mod
+  clip has such a track was not measured.
+- **Not settled**: what the original does under a clip that says nothing of the weapon. It
+  stays drawn here, as before (observer check 9284-held-weapon-under-a-script-idle).
+- **Log**: `idle: <idle> says of the held weapon: …` when a script's idle starts on the
+  first-person rig (whether its clip moves the `Weapon` node, how small it scales it, which
+  nodes it switches off), and `player First rig: a clip hides the weapon in the hand` /
+  `… no longer hides …` when that changes.
+
 ## A first-person idle while sneaking (#8917)
 
 - **The report** [observed: player report R-CSSYCXFY, 0.10.0, a TTW install with B42
