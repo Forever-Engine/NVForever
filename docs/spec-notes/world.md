@@ -2533,15 +2533,15 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   glow map there stays above (206, 186, 132), so the diffuse takes part; their strength over
   the multiplier comes to about 3.0, against the scale's 2.67 on the Strip at night.
   Gomorrah's windows (`gamorrahwindows.nif`, black × 2) follow diffuse × (light + glow) at a
-  correlation of 0.94, but at a strength over the multiplier near 1.2. It is not the whole
-  rule. Same pixels, original against this rule (0.10.2, modded): the Tops' panes
-  (226, 215, 181) against (183, 174, 124), Gomorrah's (231, 203, 151) against
-  (255, 255, 159), the Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2)
-  (255, 158, 218) against (242, 59, 94), a Hoover Dam ceiling lamp (black × 1, image-space
-  Emissive Mult 1.0) (222, 163, 74) against (148, 110, 58). Leaving the diffuse and the
-  scale out comes closer on the neon, the Tops and the lamp but burns Gomorrah's glass flat.
-  That the strength differs between scenes is not explained; the original's eye adaptation
-  is a candidate]. Other lit shapes, and a driven one without a
+  correlation of 0.94, at a strength over the multiplier near 1.2, against a scale of 1.0:
+  the night sky in that screenshot matches the world's own weather, NVUrbanClear, whose night
+  leaves the scale alone. It is not the whole rule. Same pixels, original against this rule
+  (unmodded, same camera, hour and weather, the original's weather judged by its sky): the
+  Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2) (255, 162, 219) against
+  (255, 151, 218), the Tops' panes (226, 215, 181) against (198, 181, 149), Gomorrah's
+  (231, 198, 149) against (174, 171, 155), a Hoover Dam ceiling lamp (black × 1,
+  image-space Emissive Mult 1.0) (222, 163, 74) against (168, 122, 55). The last three are
+  too dark; why is not known]. Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
   also given to the shapes of animated models, except those whose material a clip drives
   (nvforever `emittance.rs` `rig_materials`): 62 models with a controller manager in the
