@@ -298,9 +298,12 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Weapon\\BarrelDevice|Second_Barrel\" 1)"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Weapon\\BarrelDevice|Second_Barrel\" 2)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Weapon|test\\scope.nif\" 2)"), n(1.0));
-    // Mode 0 matches the inserted node name (RHS after `|`), not the target path or AttachModel
-    // [observed: 2026-12-28 JIP PP LN 57.54, probes r6 & hrn0]; matching is case-sensitive.
+    // Explicit mode 0 matches the exact inserted node name (RHS after `|`, caret stripped),
+    // not substrings, target path, or AttachModel; omitting mode returns 0 [observed:
+    // 2026-12-28 JIP PP LN 57.54, `jippp_5754_opcodes_observed.json` (`jippp_01`) & `jipppln`].
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Second_Barrel\")"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Second_Barrel\" 0)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Second\" 0)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"second_barrel\" 0)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"BarrelDevice\" 0)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Weapon\\BarrelDevice|Second_Barrel\" 0)"), n(0.0));
@@ -313,7 +316,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
     let (gun, box_, light) = (Some(FormId(WEAPON)), XVal::Ref(BOX), XVal::Ref(LIGHT));
     let as_mod = |g: &mut Game, name: &str, args: &[XVal]| fnv_extender::nvse_jippp::call_as(g, "small.esp", name, None, args).unwrap().unwrap();
     assert_eq!(as_mod(&mut g, "CopyRuntimeNodes", &[XVal::Ref(WEAPON), box_.clone(), n(0.0)]), n(1.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Second_Barrel\")"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Second_Barrel\" 0)"), n(1.0));
     assert_eq!(as_mod(&mut g, "InsertNode", &[XVal::Ref(WEAPON), n(1.0), s("Bip01|Mine")]), n(0.0));
     let _ = g.scene.take_attachment_changes();
     assert_eq!(as_mod(&mut g, "AttachFormModel", &[light.clone(), box_.clone(), n(1.0), s("Root|*_X*")]), n(1.0));
@@ -335,10 +338,11 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert!(clr_rems.iter().any(|c| c.reference == FormId(LIGHT) && c.model == "Test\\Box.nif" && c.mode == 2), "{clr_rems:?}");
     // The copied entries are the query's (no plugin), so only the mod's own one goes.
     assert_eq!(fnv_extender::nvse_jippp::call_as(&mut g, "small.esp", "ClearRuntimeNodes", gun, &[XVal::Ref(WEAPON)]).unwrap().unwrap(), n(1.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Mine\")"), n(0.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Second_Barrel\")"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Mine\" 0)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Second_Barrel\" 0)"), n(1.0));
     // Wear per shot: the record's override 0.5, times the ammunition's 3; explicit non-WEAP
-    // or explicit invalid ammo returns 0 [observed: 2026-12-28 JIP PP LN 57.54 probe r6].
+    // falls back to equipped weapon (0 when unequipped) and explicit invalid ammo returns 0
+    // [observed: 2026-12-28 JIP PP LN 57.54, `jippp_5754_opcodes_observed.json` (`jippp_04`)].
     assert_eq!(q(&mut g, "SetFunctionValue (GetCalculatedWeaponDegradation TestGun TestAmmo)"), n(1.5));
     assert_eq!(q(&mut g, "SetFunctionValue (GetCalculatedWeaponDegradation TestBox)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (GetCalculatedWeaponDegradation TestGun TestBox)"), n(0.0));
@@ -376,7 +380,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!((e.magnitude, e.elapsed, e.flags), (20, 0.0, 6));
     assert_eq!(q(&mut g, &format!("{info} 2\nlet e := a[0]\nSetFunctionValue e[\"Flags\"]")), n(6.0));
     // JIP PP LN sparse node paths + SetNifBlockTranslation mode 0/1/2 on published scene tree
-    // [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, SPARSE & SETTRANS_MODE].
+    // [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, `jippp_5754_opcodes_observed.json` (`jippp_03`)].
     let mk = |name: &str, parent: Option<usize>, translation: [f32; 3]| fnv_game::nif_blocks::SceneNode {
         name: name.into(),
         parent,
@@ -415,29 +419,42 @@ fn jippp_runtime_nodes_effects_and_wear() {
     // 2. SynchronizePositionAlt / SyncPosAlt, IsSynchronized / IsSynced,
     //    GetSynchronizedChildren / GetSyncedChildren, ModSynchronizedPosition / ModSyncedPos.
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (ar_Size (PlayerREF.GetSynchronizedChildren))"), n(-1.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 1 PlayerREF \"Bip01 Head\" 5)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetSynchronizedChildren)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"Bip01 Head\" 5)"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynced)"), n(1.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (ar_Size (PlayerREF.GetSyncedChildren))"), n(1.0));
-    let ch0 = "array_var ch\nlet ch := PlayerREF.GetSynchronizedChildren\nSetFunctionValue (ch[0] == TestBoxRef)";
-    assert_eq!(q(&mut g, ch0), n(1.0));
-    // ModSyncedPos moves TestBoxRef immediately relative to PlayerREF's Bip01 Head (at X=30).
-    q(&mut g, "TestBoxRef.ModSyncedPos 100 0 0");
-    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(130.0));
-    // Detach via SyncPosAlt flags=0 or 0 args.
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetSyncedChildren)"), n(0.0));
+    // 0-arg SyncPosAlt detaches and returns 1 when synced, then 0 when already detached.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
+    // mode == 0 detaches and returns 0.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 1 PlayerREF \"Bip01 Head\" 0)"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SynchronizePositionAlt 0 PlayerREF)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (ar_Size (PlayerREF.GetSynchronizedChildren))"), n(-1.0));
+    // ModSyncedPos (mode != 1) moves immediately to target node world pos + (dx, dy, dz)
+    // in world axes (replacing any prior classic z offset) and clears IsSynchronized.
+    q(&mut g, "TestBoxRef.SynchronizePosition PlayerREF 1 5 \"Bip01 Head\"");
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynced)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.ModSyncedPos 100 0 25 0)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(130.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos Z)"), n(25.0));
+    // ModSyncedPos with mode == 1 clears IsSynchronized without changing position.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"Bip01 Head\" 0)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.ModSyncedPos 50 0 0 1)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsSynchronized)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)"), n(130.0));
     // 3. UpdateNifBlock / ReloadNifBlock and UpdatePlayerScopeModel / UpdatePCScope.
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.UpdateNifBlock \"Bip01 Head\" 1 0)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.ReloadNifBlock \"Bip01 Head\")"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (UpdatePlayerScopeModel)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (UpdatePCScope)"), n(0.0));
     // 4. GetCalculatedWeaponDegradationCOND (0-arg condition-callable form on actor):
-    //    matches 0-arg GetCalculatedWeaponDegradation (0.5 equipped, 0.0 unequipped).
+    //    matches equipped GetCalculatedWeaponDegradation and non-WEAP fallback (0.5 equipped, 0.0 unequipped).
     q(&mut g, "PlayerREF.AddItem TestGun 1 1\nPlayerREF.EquipItem TestGun 0 1");
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetCalculatedWeaponDegradationCOND)"), n(0.5));
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetCalculatedWeaponDegradation)"), n(0.5));
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetCalculatedWeaponDegradation TestBox)"), n(0.5));
     // 5. Equipped-weapon inserted node symmetric removal on ClearRuntimeNodes (both player
     //    views when separate player models are active, plus re-insert after clear):
     //    - Child helper (`WeapHelper`) is removed from both views of PLAYER_REF

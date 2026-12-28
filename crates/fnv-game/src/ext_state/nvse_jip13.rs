@@ -1,7 +1,7 @@
 //! What `nvse_jip13` and the rules share: plain data, apart from the functions that work
 //! on it (#9648).
 
-use crate::nif_blocks::{Mat, apply, drawn_angles, node_place};
+use crate::nif_blocks::{Mat, drawn_angles, node_place};
 use crate::game::Game;
 use fnv_sim::FormId;
 use std::collections::BTreeMap;
@@ -64,15 +64,13 @@ pub enum PhysRequest {
 }
 
 /// SynchronizePosition / SynchronizePositionAlt follow: the reference kept at the
-/// target's node plus vertical `z_world` (legacy Z offset) and rotated `local_offset`
-/// (`ModSynchronizedPosition`).
+/// target's node plus vertical `z` offset.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sync {
     pub target: FormId,
     pub node: String,
     pub rotation: bool,
-    pub z_world: f32,
-    pub local_offset: [f32; 3],
+    pub z: f32,
 }
 
 #[derive(Debug, Default)]
@@ -125,16 +123,26 @@ pub fn angles_of(m: &Mat) -> [f32; 3] {
 
 impl Game<'_> {
     /// Apply one [`Sync`] entry immediately, moving `r` to `s.target`'s `s.node` plus
-    /// rotated `s.local_offset` and vertical `s.z_world` (continuous across zero/nonzero
-    /// local X/Y on tilted targets) [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54
-    /// `T5_AFTER_MSP`].
+    /// vertical `s.z`.
     pub fn apply_sync(&mut self, r: FormId, s: &Sync) -> bool {
         let Some((pos, rot)) = node_place(self, s.target, &s.node, true) else { return false };
         let cell = self.cell_of(s.target);
-        let off = apply(&rot, s.local_offset);
-        let pos = [pos[0] + off[0], pos[1] + off[1], pos[2] + off[2] + s.z_world];
+        let pos = [pos[0], pos[1], pos[2] + s.z];
         let angles = if s.rotation { Some(angles_of(&rot)) } else { None };
         crate::functions::refs::put_ref(self, r, cell, pos, angles);
+        true
+    }
+
+    /// Move `r` immediately to `s.target`'s `s.node` world position plus `world_offset`
+    /// (world axes, replacing `s.z` and leaving rotation unchanged), used by
+    /// `ModSynchronizedPosition` [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+    /// `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+    /// (`jippp_04_sync_position_alt_and_degradation_cond`)].
+    pub fn reposition_synced_world(&mut self, r: FormId, s: &Sync, world_offset: [f32; 3]) -> bool {
+        let Some((pos, _)) = node_place(self, s.target, &s.node, true) else { return false };
+        let cell = self.cell_of(s.target);
+        let pos = [pos[0] + world_offset[0], pos[1] + world_offset[1], pos[2] + world_offset[2]];
+        crate::functions::refs::put_ref(self, r, cell, pos, None);
         true
     }
 

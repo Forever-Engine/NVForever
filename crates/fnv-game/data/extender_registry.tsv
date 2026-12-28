@@ -873,7 +873,7 @@ getcalculatedspread	nvse_jg9	partial	Returns the calling actor's last engine-pub
 getcalculatedspreadalt	nvse_one111	partial	Wobble (spread-formula terms) plus weapon Min Spread/vector2. Omits crippled arms/perks, full-sum is hypothesis
 getcalculatedweaponattackapcost	nvse_showoff5	implemented	weapon AP cost (override or animation setting, with AP-cost perks, unrounded). Melee attack 1 reads VATS AP
 getcalculatedweapondamage	nvse_gaps	implemented	Calculates hit damage using weapon data, condition, attached mods, actor skill and perk modifiers.
-getcalculatedweapondegradation	nvse_jippp	implemented	Computes per-shot wear from WEAP override or fDamageToWeaponValue then ammunition Weapon Condition Mod effects, using NAM0 ammo when omitted and returning 0 for explicit invalid weapon/ammo arguments as observed in JIP PP LN 57.54. Tested.
+getcalculatedweapondegradation	nvse_jippp	implemented	Computes per-shot wear from WEAP override or fDamageToWeaponValue then ammunition Weapon Condition Mod effects, falling back to equipped weapon on non-WEAP and returning 0 for explicit invalid ammo as observed in JIP PP LN 57.54. Tested.
 getcalculatedweapondegradationcond	nvse_jippp	implemented	0-arg condition-callable form of GetCalculatedWeaponDegradation for the actor equipped weapon and current ammo, matching live JIP PP LN 57.54 observation. Tested.
 getcalculatedweapondps	nvse_gaps	implemented	Calculates weapon DPS using skill, condition, attached mods, attack rate and critical damage.
 getcallingscript	script	implemented	Returns the form of the script that called the running user-defined function, or 0 outside such a call (dialogue/stage results and top level).
@@ -1720,8 +1720,8 @@ getsupdatecheckercurrentstage	nvse_unlisted2	intentional	Returns 0 without invok
 getsupdatecheckerdonestage	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 getsupversion	nvse_sup1	implemented	Returns the documented constant -1 per GetSUPVersion's wiki note; tested.
 getswitchnodeindex	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-getsyncedchildren	nvse_jippp	implemented	Alias of GetSynchronizedChildren; returns a list array of child references synced to the caller or ar_Null when none. Tested.
-getsynchronizedchildren	nvse_jippp	implemented	Returns a list array of child references synced to the caller in Jip13State::syncs, or ar_Null when none. Tested.
+getsyncedchildren	nvse_jippp	review	Alias of GetSynchronizedChildren; 0-arg numeric command returning 0 across all observed JIP PP LN 57.54 sync setups (rejects arguments and array_var assignment in xNVSE). Tested.
+getsynchronizedchildren	nvse_jippp	review	0-arg default-return command returning 0 across all observed JIP PP LN 57.54 classic and SynchronizePositionAlt sync setups (rejects arguments and array_var assignment in xNVSE). Tested.
 getsystemcolor	nvse_jg8	partial	Packs session SetSystemColor overrides for IDs 1–5. Fixed defaults for IDs 1 and 4 differ from the colors observed in w6_t1_08. The source of the original defaults remains uncertain.
 getsystemcoloralt	nvse_jg8	partial	Writes RGB for IDs 1–5 and leaves outputs unchanged for invalid IDs. Session overrides work. Fixed defaults for 1 and 4 differ from original probe w6_t1_08.
 gettalkingactivatoractor	nvse_jg6	review	Returns actor set by SetTalkingActivatorActor or 0 (tested for 0 in jg6.rs). Resolving a base form to its first placed reference by FormID is [hypothesis] and untested.
@@ -1940,7 +1940,7 @@ haskeywordcond	nvse_jip14	implemented	Tests the shared keyword table case-insens
 hasownership	nvse_actor	implemented	Returns 1 when the calling actor counts as owner of the item argument through its live or cell ownership at the required faction rank, tested in crime tests.
 hasperkrank	nvse_plugins	partial	Returns the player's perk rank only. Other actors return zero and the teammate option is ignored.
 hasprimitive	nvse_jip14	implemented	Returns 1 for a script-added or record primitive and 0 otherwise.
-hasruntimenode	nvse_jippp	implemented	Modes 1 and 2 match exact case-sensitive InsertNode and AttachModel specs, and default mode 0 matches the inserted node name after '|' as observed in JIP PP LN 57.54. Tested.
+hasruntimenode	nvse_jippp	implemented	Modes 1 and 2 match exact case-sensitive InsertNode and AttachModel specs, explicit mode 0 matches the exact inserted node name after '|' (caret stripped), and omitted/other modes return 0 as observed in JIP PP LN 57.54 and jipppln. Tested.
 hasscriptblock	nvse_gaps	implemented	Checks for the requested event block on the reference or base script.
 hasscriptcommand	nvse_other	partial	Scans compiled script blocks by opcode and optional event. Base form lookup ignores runtime script replacements.
 hasvariable	call	implemented	Checks for a named script variable on the specified parent or calling reference.
@@ -2309,8 +2309,8 @@ modlogprint	nvse_jip10	review	Appends a tab-indented line (indent clamped 0..=32
 modnthtempeffecttimeleft	nvse_jg6	implemented	Adds modifier seconds (by reducing elapsed time) to the Nth temporary effect, dispelling it at once when remaining time reaches zero or below. 1 on a hit, 0 otherwise.
 modnumericgamesetting	nvse_showoff2	implemented	Adds the amount to the named numeric game setting and returns 1 on success. 0 when the setting does not exist.
 modnumericinisetting	nvse_showoff3	implemented	Adds the amount to the numeric INI setting and sets it back, returning the set result (0 when there is no such setting).
-modsyncedpos	nvse_jippp	implemented	Alias of ModSynchronizedPosition; updates the synced child 3D offset and repositions immediately. Tested.
-modsynchronizedposition	nvse_jippp	implemented	Updates the synced child 3D offset (and optional rotation flag) and immediately moves the reference relative to the synced node, matching live JIP PP LN 57.54 observations. Tested.
+modsyncedpos	nvse_jippp	implemented	Alias of ModSynchronizedPosition; detaches active sync and (for mode != 1) moves to target node world position plus (x, y, z) offset in world axes. Tested.
+modsynchronizedposition	nvse_jippp	implemented	Detaches active sync (IsSynchronized -> 0), moves to target node world position plus (x, y, z) world-axis offset when mode != 1 (replacing prior offset, preserving rotation), and leaves position/rotation unchanged for mode == 1 as observed in JIP PP LN 57.54. Tested.
 moduifloat	ui_functions	implemented	Adds the value to the numeric trait at the path (counted from the last child) and returns 1 when written, 0 when the tile or trait is not found.
 moveawayfrom	nvse_jip13	partial	Travels straight away from the reference to a newly made marker. Each call leaves another marker in the world.
 moveawayfromplayer	nvse_unlisted	stub	Returns 0 without issuing a movement request.
@@ -3492,7 +3492,7 @@ swapconditionformtwo	nvse_one111	partial	Swaps in session copy. MESG buttons re-
 swapobjectlod	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 swaptextureex	nvse_jip14	partial	Swaps only the diffuse texture at slot 0. Other slots are ignored.
 synchronizeposition	nvse_jip13	review	Stores an unsaved follow entry and updates position/optional rotation each tick to the target node (default "Scene Root") plus Z offset; no target detaches. Tested in jip13.rs. Frame-by-frame follow/detach semantics remain hypotheses and syncs are not persisted in saves.
-synchronizepositionalt	nvse_jippp	implemented	Registers (flags != 0 with target, optional node and Z offset, returning 1) or detaches (0 args / flags == 0 / no target, returning 0) a position sync, matching live JIP PP LN 57.54 observations. Tested.
+synchronizepositionalt	nvse_jippp	implemented	0-arg detaches returning 1 if synced else 0; mode == 0 or missing target detaches returning 0; non-zero mode with target continuously syncs position and rotation to optional node (or root) returning 1, matching live JIP PP LN 57.54 observations. Tested.
 syncpos	nvse_jip13	review	Alias of SynchronizePosition (shared arm, listed in nif_blocks.rs mirror table). Frame-by-frame follow/detach semantics remain hypotheses and this spelling is untested.
 syncposalt	nvse_jippp	implemented	Alias of SynchronizePositionAlt. Tested.
 tanh	script	implemented	Returns the hyperbolic tangent of the argument in radians.

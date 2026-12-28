@@ -1991,7 +1991,7 @@ ModLogPrint	JIP	-	0x27C0	indent:int/int; textLine:formattedString/string; format
 ModNthTempEffectTimeLeft	JohnnyGuitar	-	0x3190	index:int/int; modifier:float/float
 ModNumericGameSetting	ShowOff	-	-	settingName:string/string; valueModifier:float/float
 ModNumericINISetting	ShowOff	-	-	settingName:string/string; valueModifier:float/float
-ModSynchronizedPosition	JIPPPLN	-	0x294C	offsetX:float/float; offsetY:float/float; offsetZ:float/float; flags:int/int?
+ModSynchronizedPosition	JIPPPLN	-	0x294C	offsetX:float/float; offsetY:float/float; offsetZ:float/float; mode:int/int?
 ModUIFloat	NVSE	-	0x163A	traitName:string/string; newValue:float/float
 MoveAwayFrom	JIP	-	0x288E	target:ref/reference; maxDistance:float/float; flags:int/int?
 MoveAwayFromPlayer	JIP	-	0x2781	-
@@ -3025,7 +3025,7 @@ SwapConditionFormTwo	One111	-	-	FormTwoEntity:ref/reference; First:int/int; Cond
 SwapObjectLOD	JIP	-	0x287D	object:form/form; a:int/int; b:int/int
 SwapTextureEx	JIP	-	0x278B	objectRef:ref/reference; nifBlockName:string/string; texturePath:string/string; texSlotIndex:int/int
 SynchronizePosition	JIP	-	0x28D5	targetRef:reference/reference?; syncRot(lock view to bone angle):1/0/int?; z_offset_from_bone:float/float?; nodeName:string/string?
-SynchronizePositionAlt	JIPPPLN	-	0x294B	flags:int/int?; targetRef:reference/reference?; nodeName:string/string?; zOffset:float/float?
+SynchronizePositionAlt	JIPPPLN	-	0x294B	mode:int/int?; targetRef:reference/reference?; nodeName:string/string?; extra:float/float?
 Tanh	Anh	-	0x160D	Angle:int (in radians)/int
 TapButton	JIP	-	0x27FD	button:int/int
 TapControl	FOSE1	-	0x1464	controlCode:int/int

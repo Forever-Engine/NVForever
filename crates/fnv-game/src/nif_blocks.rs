@@ -1704,7 +1704,9 @@ pub fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) ->
             let mut v = [num(args, 1, 0.0) as f32, num(args, 2, 0.0) as f32, num(args, 3, 0.0) as f32];
             // JIP PP LN 6th arg `mode` on SetNifBlockTranslation: 0 local (default), 1
             // additive local, 2 world [documented: SetNifBlockTranslation; observed:
-            // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, `SETTRANS_MODE|after_m0_10=10.00|after_m1_add5=15.00`].
+            // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+            // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+            // (`jippp_03_sparse_nif_paths_and_translation_modes`)].
             let trans_mode = if name == "setnifblocktranslation" { num(args, 5, 0.0) as i64 } else { 0 };
             let ref_place = (trans_mode == 2).then(|| g.ref_pos_rot(r)).flatten();
             if trans_mode == 2 && ref_place.is_none() {

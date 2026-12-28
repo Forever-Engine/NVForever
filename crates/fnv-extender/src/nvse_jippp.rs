@@ -1,9 +1,10 @@
-//! JIP PP LN's functions (#1019): the runtime node lists (AttachFormModel,
-//! CopyRuntimeNodes, ClearRuntimeNodes, HasRuntimeNode), the active effects as arrays,
-//! a weapon's wear per shot, a control's code, ClampToGround and RefreshInventoryWeight
-//! [documented: each page in the wiki export; docs/spec-notes/ext-jippp.md]. JIP PP LN
-//! is not installed in the probe game (its jip_nvse.dll is JIP LN's), so nothing here is
-//! observed.
+//! JIP PP LN's functions (#1019, #10505): runtime node lists (AttachFormModel,
+//! CopyRuntimeNodes, ClearRuntimeNodes, HasRuntimeNode, GetRuntimeNodes), active effects
+//! as arrays, weapon wear per shot (plus COND form), control codes, ClampToGround,
+//! RefreshInventoryWeight, position sync helpers, and NIF/scope update commands
+//! [documented: GECK wiki; observed: `tools/capture/jip-probes/jipppln.steps.json` and
+//! `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`; see
+//! `docs/spec-notes/ext-jippp.md`].
 
 use crate::traits::*;
 use fnv_game::game::{Game, RunCtx};
@@ -254,19 +255,28 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             XVal::Num(gone.len() as f64)
         }
         // `object query [mode]`: 2 an AttachModel entry, 1 an InsertNode entry, of exactly
-        // that spec (case-sensitive); 0 (default) matches an inserted node's name (the RHS
-        // after `|`, stripping optional `^`, exact case) [documented: HasRuntimeNode;
-        // observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probes r6 & hrn0:
-        // m1=1/m1L=0, att_full2=1, ins_rhs0=1, ins_full0=0, att_lhs0=0, att_rhs0=0].
+        // that spec (case-sensitive); explicit 0 matches an inserted node's exact name
+        // (the RHS after `|`, stripping optional `^`, case-sensitive, not substrings or
+        // AttachModel); omitting `mode` or passing other values returns 0 [documented:
+        // HasRuntimeNode; observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_01_has_and_get_runtime_nodes`), reconciling 2026-11-01 `jipppln`
+        // where omitted-mode queries also returned 0].
         "hasruntimenode" => {
             let Some(f) = form(args, 0) else { return Some(Ok(zero)) };
             let q = text(args, 1);
-            let mode = num(args, 2, 0.0) as i64;
+            let Some(mode) = args.get(2).and_then(|v| match v {
+                XVal::Num(x) => Some(*x as i64),
+                _ => None,
+            }) else {
+                return Some(Ok(zero));
+            };
             let list = g.jippp.nodes.get(&f).map(Vec::as_slice).unwrap_or(&[]);
             let found = match mode {
                 2 => list.iter().any(|n| n.attached && n.spec == q),
                 1 => list.iter().any(|n| !n.attached && n.spec == q),
-                _ => !q.is_empty() && list.iter().any(|n| !n.attached && added_name(&n.spec).is_some_and(|nm| nm.contains(&q))),
+                0 => !q.is_empty() && list.iter().any(|n| !n.attached && added_name(&n.spec) == Some(q.as_str())),
+                _ => false,
             };
             XVal::Num(f64::from(u8::from(found)))
         }
@@ -360,28 +370,19 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
-        // `[weapon] [ammo]` on an actor: explicit weapon (must be WEAP, else 0), else
-        // equipped weapon when omitted; explicit ammo (must be valid AMMO when passed,
-        // else 0), else ammo in use / weapon NAM0 default [documented:
-        // GetCalculatedWeaponDegradation; observed: 2026-12-28 JIP PP LN 57.54 probe r6:
-        // `w_noammo=0.20000`, `w_ammo=0.20000`, explicit null ammo `w_jsp=0.00000`,
-        // `shotgun=0.20000`].
+        // `[weapon] [ammo]` on an actor: explicit WEAP (non-WEAP falls back to equipped
+        // weapon, else 0); explicit ammo (must be valid AMMO when passed, else 0), else
+        // ammo in use when weapon was omitted, else weapon NAM0 default [documented:
+        // GetCalculatedWeaponDegradation; observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN
+        // 57.54, `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
         "getcalculatedweapondegradation" => {
             let a = subject.unwrap_or(FormId::PLAYER_REF);
-            let w = if args.first().is_some() {
-                let Some(w) = form(args, 0)
-                    .map(|w| fnv_game::functions::base_of(g, w).unwrap_or(w))
-                    .filter(|w| g.data.sigs.get(w).is_some_and(|s| s == b"WEAP"))
-                else {
-                    return Some(Ok(zero));
-                };
-                w
-            } else {
-                let Some(w) = fnv_game::functions::items::equipped_weapon(g, a) else {
-                    return Some(Ok(zero));
-                };
-                w
-            };
+            let weapon = form(args, 0)
+                .map(|w| fnv_game::functions::base_of(g, w).unwrap_or(w))
+                .filter(|w| g.data.sigs.get(w).is_some_and(|s| s == b"WEAP"))
+                .or_else(|| fnv_game::functions::items::equipped_weapon(g, a));
+            let Some(w) = weapon else { return Some(Ok(zero)) };
             let ammo = if args.get(1).is_some() {
                 let Some(am) = form(args, 1)
                     .map(|am| fnv_game::functions::base_of(g, am).unwrap_or(am))
@@ -391,7 +392,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 };
                 Some(am)
             } else {
-                (args.first().is_none()).then(|| g.ammo_in_use(a)).flatten().or_else(|| match crate::nvse::record_value(g, w, "NAM0", "") {
+                args.is_empty().then(|| g.ammo_in_use(a)).flatten().or_else(|| match crate::nvse::record_value(g, w, "NAM0", "") {
                     Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
                     _ => None,
                 })
@@ -438,9 +439,9 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         "refreshinventoryweight" => zero,
         // `form`: StringMap of runtime node entries (`"\\<target><what>"` -> `3` for
         // InsertNode, `2` for AttachModel), or `ar_Null` when none [observed: 2026-12-28
-        // FNV 1.4.0.525 + JIP PP LN 57.54, probe r2: `GRN_EMPTY|sz=-1`,
-        // `GRN2_KV|k=\Bip01 SpineTestGRN|v=3`, `k=\Bip01 Spine^ParentGRN|v=3`,
-        // `k=\Bip01 Spineweapons\1handmelee\combatknife.nif|v=2`].
+        // FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_01_has_and_get_runtime_nodes`)].
         "getruntimenodes" => {
             let Some(f) = form(args, 0) else { return Some(Ok(XVal::Array(0))) };
             let Some(list) = g.jippp.nodes.get(&f).filter(|l| !l.is_empty()) else {
@@ -457,75 +458,80 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             XVal::Array(g.ext.new_array(ArrayKind::StringMap, entries))
         }
-        // `child.SynchronizePositionAlt [flags] [targetRef] [nodeName] [zOffset]`:
-        // 0 args or flags == 0 or missing target detaches and returns 0; non-zero flags
-        // with a valid target registers the sync and returns 1 [observed: 2026-12-28
-        // FNV 1.4.0.525 + JIP PP LN 57.54, probe r6: `SPA_1|r=1|isO=1`, `SPA_F0|r=0|isO=0`].
+        // `child.SynchronizePositionAlt [mode] [targetRef] [nodeName] [extra]`:
+        // 0 args detaches and returns 1 if `child` was synced else 0; `mode == 0` or
+        // missing target detaches and returns 0; non-zero `mode` (`1..=8` observed on
+        // loaded refs) with a valid target continuously syncs position and rotation to
+        // `nodeName` (or target root when omitted) and returns 1 (passing an array as
+        // arg3 syncs root position without rotating; arg4 `0/1/10/50` had 0.0 observed
+        // Z/rotation effect) [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
         "synchronizepositionalt" | "syncposalt" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
-            let flags = num(args, 0, 0.0) as i64;
-            let Some(target) = (flags != 0).then(|| form(args, 1)).flatten() else {
+            if args.is_empty() {
+                let was_synced = g.other.jip13.syncs.remove(&r).is_some();
+                return Some(Ok(XVal::Num(f64::from(u8::from(was_synced)))));
+            }
+            let mode = num(args, 0, 0.0) as i64;
+            let Some(target) = (mode != 0).then(|| form(args, 1)).flatten() else {
                 g.other.jip13.syncs.remove(&r);
                 return Some(Ok(zero));
             };
+            let is_array_arg3 = matches!(args.get(2), Some(XVal::Array(_)));
             let node = text(args, 2);
             let node = if node.is_empty() { "Scene Root".to_string() } else { node };
-            let z = num(args, 3, 0.0) as f32;
             g.other.jip13.syncs.insert(
                 r,
                 fnv_game::ext_state::nvse_jip13::Sync {
                     target,
                     node,
-                    rotation: (flags & 2) != 0,
-                    z_world: z,
-                    local_offset: [0.0; 3],
+                    rotation: !is_array_arg3,
+                    z: 0.0,
                 },
             );
             XVal::Num(1.0)
         }
-        // `child.ModSynchronizedPosition x y z [flags]`: updates the synced child's 3D
-        // local offset and moves it immediately relative to the synced node [observed:
-        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r5 `T5_AFTER_MSP`].
+        // `child.ModSynchronizedPosition x y z [mode]`: detaches `child` from active sync
+        // (`IsSynchronized -> 0`); for omitted/0/2 `mode` (`!= 1`), immediately moves
+        // `child` to `target_node_world_pos + (x, y, z)` in world axes (replacing any
+        // prior offset and preserving rotation); for `mode == 1`, detaches with zero
+        // immediate position or rotation change; returns 0 [observed: 2026-12-28 FNV
+        // 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
         "modsynchronizedposition" | "modsyncedpos" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
-            let offset = [num(args, 0, 0.0) as f32, num(args, 1, 0.0) as f32, num(args, 2, 0.0) as f32];
-            let Some(sync) = g.other.jip13.syncs.get_mut(&r) else { return Some(Ok(zero)) };
-            sync.local_offset = offset;
-            if args.get(3).is_some() {
-                sync.rotation = (num(args, 3, 0.0) as i64 & 1) != 0;
+            let Some(sync) = g.other.jip13.syncs.remove(&r) else { return Some(Ok(zero)) };
+            let mode = num(args, 3, 0.0) as i64;
+            if mode != 1 {
+                let offset = [num(args, 0, 0.0) as f32, num(args, 1, 0.0) as f32, num(args, 2, 0.0) as f32];
+                g.reposition_synced_world(r, &sync, offset);
             }
-            let snap = sync.clone();
-            g.apply_sync(r, &snap);
             zero
         }
         // `ref.IsSynchronized`: 1 while `ref` is synced to a target, else 0 [observed:
-        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r2 `SYNC2_0/1/2` & r6 `SPA_1`].
+        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
         "issynchronized" | "issynced" => {
             let synced = subject.is_some_and(|r| g.other.jip13.syncs.contains_key(&r));
             XVal::Num(f64::from(u8::from(synced)))
         }
-        // `parent.GetSynchronizedChildren`: list of child references synced to `parent`,
-        // or `ar_Null` when none [design: backed by `Jip13State::syncs`].
-        "getsynchronizedchildren" | "getsyncedchildren" => {
-            let Some(parent) = subject else { return Some(Ok(XVal::Array(0))) };
-            let children: Vec<(XKey, XVal)> = g
-                .other
-                .jip13
-                .syncs
-                .iter()
-                .filter(|(_, s)| s.target == parent)
-                .enumerate()
-                .map(|(i, (child, _))| (XKey::Num(i as f64), XVal::Ref(child.0)))
-                .collect();
-            if children.is_empty() {
-                return Some(Ok(XVal::Array(0)));
-            }
-            XVal::Array(g.ext.new_array(ArrayKind::List, children))
-        }
+        // `GetSynchronizedChildren`: 0-arg command registered with default numeric return
+        // (rejects arguments and rejects `array_var`/`string_var` assignment in xNVSE);
+        // returned 0 on parent, child, and bare calls across all observed classic
+        // `SynchronizePosition` and `SynchronizePositionAlt` setups [observed: 2026-12-28
+        // FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
+        "getsynchronizedchildren" | "getsyncedchildren" => zero,
         // `ref.UpdateNifBlock blockName [pcModel] [flags]`: partial — checks `blockName`
         // (including sparse paths and `pcModel`) on the caller's published tree and replays
-        // pending runtime nodes; full NIF block mesh reload is not yet wired [observed:
-        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r2 `UNB1/2|res=0`].
+        // pending runtime nodes, returning 0; full NIF block mesh reload is not yet wired
+        // [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_03_sparse_nif_paths_and_translation_modes`)].
         "updatenifblock" | "reloadnifblock" => {
             let block = text(args, 0);
             let pc_model = num(args, 1, 0.0) as i64;
@@ -537,16 +543,19 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             zero
         }
         // `UpdatePlayerScopeModel`: partial — 0 args; replays pending runtime nodes on
-        // player models; dedicated scope-overlay model reload is not yet wired [observed:
-        // 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r2 `UPS0|res=0`].
+        // player models, returning 0; dedicated scope-overlay model reload is not yet wired
+        // [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_03_sparse_nif_paths_and_translation_modes`)].
         "updateplayerscopemodel" | "updatepcscope" => {
             g.insert_runtime_nodes();
             zero
         }
         // `actor.GetCalculatedWeaponDegradationCOND`: 0-arg condition-callable form of
         // `GetCalculatedWeaponDegradation` for the actor's equipped weapon and current
-        // ammo [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54, probe r1
-        // `DEGC_0|d=0.20000`].
+        // ammo [observed: 2026-12-28 FNV 1.4.0.525 + JIP PP LN 57.54,
+        // `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`
+        // (`jippp_04_sync_position_alt_and_degradation_cond`)].
         "getcalculatedweapondegradationcond" => {
             return call(g, ctx, "getcalculatedweapondegradation", subject, &[]);
         }
