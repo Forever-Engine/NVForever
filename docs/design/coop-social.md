@@ -430,6 +430,11 @@ Each game moves only its own player's caps, so every seat has to settle alike.
   Hellos the host heard meanwhile), so about one new run in 32 is not noticed.
 - **The owner gone.** The seats then go by what the host passed on: the owner said it left (its
   stake is shared), its game started again or it is out of the session (every stake goes back).
+- **Close Lobby at a guest's table.** While the host has caps at stake or a
+  positive offer still open, leave the lobby running. The owner may already
+  have paid a win whose view is on the way. Finish or leave the match, then
+  ask to close again. There is no queued close to cut off the table's Leave.
+  Ending split screen still closes its private lobby immediately.
 - **The session over.** Every game takes its own stake back at once, and a guest's autosave
   waits for it (`leave::holds_for_stake`), so the save has the caps.
 - **A lost link.** While a seated player's link is lost, a staked match takes no throw and no

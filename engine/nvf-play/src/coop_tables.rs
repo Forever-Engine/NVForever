@@ -156,6 +156,8 @@ pub struct Tables {
     /// This player's caps are in a staked match not settled yet: a guest's autosave as the
     /// session ends waits for them to come back.
     pub stake_held: bool,
+    /// A joined seat has offered caps the owner could still agree to.
+    pub(crate) stake_offered: bool,
     /// The view last sent and when (real seconds).
     pub(crate) sent: Option<(f32, Option<TableView>)>,
 }
