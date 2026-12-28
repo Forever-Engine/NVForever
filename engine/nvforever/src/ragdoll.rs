@@ -859,21 +859,22 @@ fn start(
         // Its severed parts lie where they lie: each is measured and moved by itself.
         // One a script put somewhere falls from there, and did not lie on the ground there yet.
         let (nodes, dropped) = if falling && to.is_none() { set_down(&mut phys, rig.reference, nodes, &apart) } else { (nodes, false) };
-        let (nodes, lifted) = out_of_terrain(&mut phys, rig.reference, &c, nodes, &apart, stored.is_some() && !dropped && to.is_none());
-        let parts = body_parts(rig, &c, limbs);
         // A saved pose lifted out of the ground starts awake, to come down onto it: held at
         // rest it would hover where it was lifted to. So does a designer's pose on a
         // skeleton its reading was not checked on (`settle_from_stored`, #3408): held, the
         // Capital Wasteland's dead brahmin at Arefu hung in the air upside down.
         let settle = stored.is_some() && ragdolls.settle_from_stored.contains(&rig.reference);
-        let still = stored.is_some() && !lifted && !settle && !falling;
+        let at_rest = stored.is_some() && !settle && !falling;
         // What it lay on is gone (a save loaded without it, a floor taken away meanwhile):
         // it falls. Not one a designer hung there. Its severed parts carry nothing.
-        let hangs = still && !ragdolls.designed.contains(&rig.reference) && nothing_under(&mut phys, &trunk);
+        let hangs = at_rest && !ragdolls.designed.contains(&rig.reference) && nothing_under(&mut phys, &trunk);
+        let at_rest = at_rest && !hangs;
+        let (nodes, lifted) = out_of_terrain(&mut phys, rig.reference, &c, nodes, &apart, stored.is_some() && !dropped && to.is_none(), at_rest);
+        let parts = body_parts(rig, &c, limbs);
         if hangs {
             info!("ragdoll: actor {:08X}: nothing within {GONE_UNDER:.0} units under where it lay: it falls", rig.reference);
         }
-        let asleep = still && !hangs;
+        let asleep = at_rest && !lifted;
         if settle && !lifted {
             info!("ragdoll: actor {:08X} starts awake from the pose its reference stores, to settle: a skeleton the stored poses' reading was not checked on", rig.reference);
         }
@@ -1112,13 +1113,19 @@ fn drop_onto(grounds: &[Ground]) -> Option<(f32, &str)> {
 /// is lifted the same way onto that surface (`PhysState::lift_onto_deck`), with the same
 /// depth for a saved pose.
 /// Each part dismemberment cut apart (`parts`) is lifted by itself: a severed head in the
-/// ground does not lift the corpse (#9270).
+/// ground does not lift the corpse (#9270). Nor does it wake one about to be put back at
+/// rest (`at_rest`): its severed parts stay where they came to rest, in the ground too, as
+/// they do while it lies there ([`raise_severed`]), unless its trunk is lifted.
 /// Returns the pose and whether any of it was lifted.
-fn out_of_terrain(phys: &mut PhysState, id: u32, c: &Corpse, mut nodes: Vec<Iso>, parts: &[usize], stored: bool) -> (Vec<Iso>, bool) {
+fn out_of_terrain(phys: &mut PhysState, id: u32, c: &Corpse, mut nodes: Vec<Iso>, parts: &[usize], stored: bool, at_rest: bool) -> (Vec<Iso>, bool) {
     use nvf_play::phys::sinking::SANK_NOTE;
     let min_depth = if stored { SANK_NOTE } else { 0.0 };
     let mut lifted = false;
     for part in 0..part_count(parts) {
+        // The trunk is part 0.
+        if at_rest && part > 0 && !lifted {
+            break;
+        }
         let points: Vec<(usize, [f32; 3])> = bodies_of(parts, part).into_iter().filter_map(|i| nodes.get(i).map(|n| (i, n.translation))).collect();
         let (lift, under) = match phys.lift_from_under(&points, min_depth) {
             Some(lift) => (lift, "the terrain"),
@@ -2572,6 +2579,37 @@ pub(crate) mod tests {
         run_pose(&mut world);
         assert_eq!(world.get::<Corpse>(e).unwrap().part_lifts, 0);
         assert!((body_z(&world, 1) - 400.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_corpse_put_back_at_rest_is_not_woken_by_its_severed_head_under_the_ground() {
+        // Its head lies 200 under the ground there, given up, or its corpse drawn anew since
+        // or `loaded` from a save, its cut known from the game's record; its trunk lies on
+        // its own.
+        let (trunk, head) = ([2000.0, 2000.0, 808.0], [1500.0, 2000.0, 400.0]);
+        for (raises, loaded) in [(0, false), (MAX_LIFTS, false), (0, true)] {
+            let (mut world, e) = set_aside_on_a_slope(trunk, head, false);
+            if loaded {
+                world.resource_mut::<PhysState>().world.remove_ragdoll(KILLED);
+                game_record(&mut world, true);
+            }
+            world.get_mut::<Corpse>(e).unwrap().part_lifts = raises;
+            run_start(&mut world);
+            run_pose(&mut world);
+            let c = world.get::<Corpse>(e).unwrap();
+            assert_eq!((c.live, c.put_back, c.lifts, c.part_lifts, c.capped), (true, true, 0, raises, 0.0));
+            assert_eq!((world.resource::<Ragdolls>().restored, world.resource::<Ragdolls>().started), (1, 0));
+            assert!(world.resource::<PhysState>().world.ragdoll_asleep(KILLED));
+            assert!((body_z(&world, 0) - 808.0).abs() < 0.1 && (body_z(&world, 1) - 400.0).abs() < 0.1, "left where they lay");
+        }
+        // Still falling, its trunk under the ground too, or nothing left under its trunk (its
+        // head in the ground carries nothing): it starts awake, both above the ground.
+        for (trunk_z, falling) in [(808.0, true), (700.0, false), (1000.0, false)] {
+            let (mut world, e) = set_aside_on_a_slope([2000.0, 2000.0, trunk_z], head, falling);
+            run_start(&mut world);
+            assert!(!world.get::<Corpse>(e).unwrap().put_back && !world.resource::<PhysState>().world.ragdoll_asleep(KILLED), "trunk at {trunk_z}");
+            assert!(body_z(&world, 0) > 800.0 && body_z(&world, 1) > 600.0, "{} {}", body_z(&world, 0), body_z(&world, 1));
+        }
     }
 
     /// Where the killed actor of [`killed`] lay, on its side 40 units from its feet.
