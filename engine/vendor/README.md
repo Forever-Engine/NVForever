@@ -2321,6 +2321,15 @@ fallbacks (an empty list, e.g. capabilities not read); upstream panics there (`u
 FIFO is the one present mode every Vulkan surface must offer [documented: Vulkan spec,
 `VkPresentModeKHR`]. Nothing else changes.
 
+A lost device in the middle of a frame (marked `NVForever (#10017)`; the new
+`src/renderer/nvf_lost.rs`): `RenderDevice::create_buffer_with_data`, the slab allocator's large
+slabs (`src/slab_allocator.rs`) and `GpuShaderBuffer` (`src/storage.rs`) leave a buffer created
+mapped unfilled when the device is lost, and the diagnostics' readback
+(`src/diagnostic/internal.rs`) leaves the value out; upstream panics in each before the error
+handler is asked. The loss callback (`src/error_handler.rs`) notes the loss first. Without a loss
+a failed mapping at creation panics as upstream's does, at most 100 ms later. bevy_pbr's
+clustering readback (`src/cluster/gpu.rs`) skips a range it cannot read in the same way.
+
 Marks for the stall watch (marked `NVForever (#9254)` or by `crate::nvf_waits`; the new
 `src/nvf_waits.rs` holds them): counters around the calls that can hold a frame up
 (`block_on_render_pipeline`, a pipeline's compile task from its asking to its end, the

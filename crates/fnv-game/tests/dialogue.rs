@@ -5695,3 +5695,53 @@ fn the_sides_of_an_actor_conversation_choose_again_as_it_ends() {
     g.frames(2);
     assert_eq!(current_package(&g), Some(FormId(P_LEAVE)));
 }
+
+/// The talk of [`leaving_speaker_fixture`]'s NPC1 with NPC2, carried by its package P_STAY
+/// (its end script counts); the end script of `line` asks NPC1 for a new package. Returns
+/// how often P_STAY's end script had run by the time the package changed, and in all.
+fn package_ends_asked_by(line: u32) -> (f32, f32) {
+    let mut f = leaving_speaker_fixture();
+    let evp = f.data.infos[&FormId(0xFB2)].begin;
+    let count = f.data.infos[&FormId(B_BYE)].end;
+    assert!(evp.is_some() && count.is_some());
+    f.data.infos.get_mut(&FormId(line)).unwrap().end = evp;
+    f.data.packages.insert(FormId(P_STAY), [None, count, None]);
+    let (a, b) = (FormId(NPC1_REF), FormId(NPC2_REF));
+    let mut g = game(&f);
+    // No periodic choice comes in between.
+    g.cfg.package_interval = Some(10_000.0);
+    g.evaluate_package(a);
+    assert_eq!(current_package(&g), Some(FormId(P_STAY)));
+    g.start_ai_conversation(a, b, Some(FormId(T_ARGUE))).unwrap();
+    g.begin_package_talk(a, FormId(P_STAY), b, None);
+    g.extra.entry(a).or_default().script_package = Some(FormId(P_LEAVE));
+    let ends = |g: &Game| g.world.global(FormId(G_COUNT)).unwrap();
+    let mut at_change = None;
+    for _ in 0..20_000 {
+        if g.speech.is_empty() {
+            break;
+        }
+        g.tick();
+        if at_change.is_none() && current_package(&g) == Some(FormId(P_LEAVE)) {
+            at_change = Some(ends(&g));
+        }
+    }
+    g.frames(3);
+    assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::ActorConversationEnded { reason: "goodbye", lines: 3, .. })), "the talk goes to its end");
+    (at_change.expect("the script's choice is obeyed"), ends(&g))
+}
+
+/// The end script of a package's talk's last line asks for a new choice: the talk is over,
+/// so the package is done first, its end script run once. Before, the choice dropped the
+/// package and its end script never ran.
+#[test]
+fn a_choice_asked_for_by_the_talks_last_line_comes_after_the_packages_end() {
+    assert_eq!(package_ends_asked_by(K_LAST), (1.0, 1.0));
+}
+
+/// Asked for by an earlier line, the talk still going on, the choice drops the package at
+/// once, without its end (GECK wiki: EvaluatePackage drops even a Must Complete package).
+#[test]
+fn a_choice_asked_for_in_the_middle_of_the_talk_drops_the_package() {
+    assert_eq!(package_ends_asked_by(K_REPLY), (0.0, 0.0));
+}

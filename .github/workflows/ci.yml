@@ -151,7 +151,15 @@ jobs:
           # and evicts main's from the repo's 10 GB; pull requests restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Core tests
-        run: cargo test --workspace --release --locked
+        run: cargo test --workspace --release --locked --timings
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-timings
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
       # The Rust SDK template end to end (#7222 nit 5): build the checked-in
       # template as a wasm32-wasip2 component on this job's default stable
       # toolchain, then run its one ignored host test with the component
@@ -452,9 +460,17 @@ jobs:
           # and evicts main's from the repo's 10 GB; pull requests restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Play library tests (Windows-only paths)
-        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support --timings -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
         working-directory: engine
         timeout-minutes: 75
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-play-tests-timings
+          path: engine/target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Runs on docs-only pull requests too: the Python suites catch a renamed doc (#2000).
   tools:
