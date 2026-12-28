@@ -2516,8 +2516,12 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   colour times its fade (the GECK tutorials: emittance takes the light's colour and
   brightness, level-design.md section 2) and scales by its sunlight colour at the current
   hour (that colour times fade for a LIGH): the surface colour of unlit shapes with bit 29, the emitted light of lit ones,
-  and the colour of LIGH references [hypothesis]. Shapes on references without XEMI are
-  unchanged. Before this the beam drew at full strength day and night and the rays were
+  and the colour of LIGH references [hypothesis]. A lit shape with bit 29 whose own
+  emissive colour is black takes the source's colour in its place, at its own multiplier
+  and through its glow map [hypothesis: scaled, black stays black, and lit windows and neon
+  on the Strip that store it stayed dark at night; whether the original replaces every
+  emissive colour, and so also a coloured one, is not checked]. Shapes on references without
+  XEMI are unchanged. Before this the beam drew at full strength day and night and the rays were
   white. References that scripts enable at run time (`nvf_play::script_draw`) take the
   same driven material (2026-10-23): the Strip's 32 street lamp beams
   (`StripLightBeamAct`, enable parents 0x0013BAE1-3, switched on at night) name the light

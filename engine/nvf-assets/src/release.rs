@@ -291,6 +291,7 @@ pub fn material_images(m: &crate::NifMaterial) -> impl Iterator<Item = &Handle<I
     ]
     .into_iter()
     .chain(legacy)
+    .chain(m.extension.outside_glow.iter().map(|g| &g.mask))
     .flatten()
 }
 

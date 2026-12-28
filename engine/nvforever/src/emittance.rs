@@ -5,7 +5,7 @@
 //! brightness, level-design.md §2), drives them [hypothesis]. It scales:
 //! - shapes whose shader property sets BSShaderFlags bit 29 "External_Emittance": the
 //!   surface colour of unlit shapes (light beams and rays), the emitted light of lit ones
-//!   (glowing windows);
+//!   (glowing windows), where a black emissive colour gives way to the source's;
 //! - the colour of LIGH references.
 //!
 //! The Prospector Saloon shows why: its porch lamp beam and the two lights above the porch
@@ -165,7 +165,14 @@ impl EmittanceState {
         if let Some(h) = self.copies.get(&(shared.id(), xemi)) {
             return Some(h.clone());
         }
-        let m = materials.get(shared)?.clone();
+        let mut m = materials.get(shared)?.clone();
+        // A black emissive colour gives way to the source's: the copy starts from white at
+        // the shape's multiplier, with its glow map, and is scaled like any other
+        // [hypothesis, world.md §8].
+        if let Some(glow) = m.extension.outside_glow.take() {
+            m.base.emissive = LinearRgba::rgb(glow.level, glow.level, glow.level);
+            m.base.emissive_texture = glow.mask;
+        }
         let (base_color, emissive, unlit) = (m.base.base_color.to_linear(), m.base.emissive, m.base.unlit);
         let copy = materials.add(m);
         self.copies.insert((shared.id(), xemi), copy.clone());
@@ -408,6 +415,124 @@ mod tests {
     fn scales_per_channel() {
         let s = scale(LinearRgba::new(1.0, 0.5, 0.25, 0.3), LinearRgba::rgb(0.5, 1.0, 0.0));
         assert_eq!((s.red, s.green, s.blue, s.alpha), (0.5, 0.5, 0.0, 0.3));
+    }
+
+    /// A made-up lit window or neon tube: one square whose lit shader has these BSShaderFlags,
+    /// over a material with this emissive colour and multiplier. Synthetic, no game data.
+    fn lit_square(shader_flags: u32, emissive: [f32; 3], mult: f32) -> Vec<u8> {
+        use crate::outfits::tests::{av_object, floats, nif, words};
+        let mut root = av_object(0);
+        words(&mut root, &[1, 1, 0]); // one child, effects
+        let mut shape = av_object(1);
+        shape.truncate(shape.len() - 8); // its property count and collision, written again
+        words(&mut shape, &[2, 3, 4, u32::MAX]); // two properties, no collision
+        words(&mut shape, &[2, u32::MAX, 0, u32::MAX]); // data, skin, materials, active
+        shape.push(0); // material needs update
+        let mut data = vec![];
+        words(&mut data, &[0]); // group id
+        data.extend(4u16.to_le_bytes());
+        data.extend([0, 0, 1]); // keep, compress, has vertices
+        floats(&mut data, &[0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0]);
+        data.extend(1u16.to_le_bytes()); // one UV set
+        data.push(0); // no normals
+        floats(&mut data, &[50.0, 50.0, 0.0, 71.0]); // bounding sphere
+        data.push(0); // no vertex colours
+        floats(&mut data, &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        data.extend(0u16.to_le_bytes()); // consistency
+        words(&mut data, &[u32::MAX]); // additional data
+        for v in [2u16, 1, 4] {
+            data.extend(v.to_le_bytes()); // triangles, strips, strip length
+        }
+        data.push(1); // has points
+        for v in [0u16, 1, 2, 3] {
+            data.extend(v.to_le_bytes());
+        }
+        let mut material = vec![];
+        words(&mut material, &[u32::MAX, 0, u32::MAX]);
+        floats(&mut material, &[0.0, 0.0, 0.0, emissive[0], emissive[1], emissive[2], 10.0, 1.0, mult]);
+        let mut shader = vec![];
+        words(&mut shader, &[u32::MAX, 0, u32::MAX]);
+        shader.extend(1u16.to_le_bytes());
+        words(&mut shader, &[1, shader_flags, 0]);
+        floats(&mut shader, &[1.0]);
+        words(&mut shader, &[3, 5]); // clamp mode, texture set
+        floats(&mut shader, &[0.0]);
+        words(&mut shader, &[0]);
+        floats(&mut shader, &[4.0, 1.0]);
+        let mut textures = vec![];
+        words(&mut textures, &[0]); // no textures
+        nif(
+            &[("NiNode", root), ("NiTriStrips", shape), ("NiTriStripsData", data), ("NiMaterialProperty", material), ("BSShaderPPLightingProperty", shader), ("BSShaderTextureSet", textures)],
+            &["Root", "Pane"],
+        )
+    }
+
+    /// A lit shape with External Emittance whose own emissive colour is black takes the
+    /// source's colour at its own multiplier: lit at night under a region that is black by
+    /// day, and dark by day. One with a colour of its own is scaled as before, and a black
+    /// one without the flag, or on a reference without a source, stays dark.
+    #[test]
+    fn a_black_emissive_colour_takes_the_sources() {
+        use crate::outfits::tests::{asset_fixture_with, empty_world_data};
+        use bevy::ecs::system::RunSystemOnce;
+        const FLAG: u32 = 1 << 29;
+        const NIGHT: [u8; 3] = [255, 207, 117];
+        let (mut app, _files) = asset_fixture_with(|dir| {
+            for (name, bytes) in [
+                ("black", lit_square(FLAG, [0.0; 3], 6.0)),
+                ("tinted", lit_square(FLAG, [1.0, 0.5, 0.0], 6.0)),
+                ("noflag", lit_square(0, [0.0; 3], 6.0)),
+                ("nomult", lit_square(FLAG, [0.0; 3], 0.0)),
+            ] {
+                std::fs::write(dir.join("meshes").join(format!("{name}.nif")), bytes).unwrap();
+            }
+        });
+        let mut w = Weather { form_id: 0x15e, colors: vec![vec![[0; 3]; 4]; 10], ..Default::default() };
+        // 4 times: sunrise, day, sunset, night.
+        w.colors[ColorType::Sunlight as usize] = vec![[0; 3], [0; 3], [0; 3], NIGHT];
+        let region = RegionEmittance { listed: vec![w.form_id], best: w.form_id };
+        let mut sky = SkyState::default();
+        (sky.climate.sunrise, sky.climate.sunset, sky.hour) = ((5.0, 7.0), (18.0, 20.0), 23.5);
+        sky.weather.form_id = w.form_id;
+        let mut state = EmittanceState::default();
+        state.sources.insert(1, Some(Source::Weather(region, HashMap::from([(w.form_id, w)]))));
+        app.insert_resource(empty_world_data()).insert_resource(sky).insert_resource(state);
+        // (flagged, shared material, driven copy) of a model's one shape.
+        let mut load = |name: &str| {
+            let path = format!("meshes\\{name}.nif");
+            app.world_mut()
+                .run_system_once(move |world: Res<WorldData>, mut state: ResMut<EmittanceState>, mut models: nvf_assets::model::ModelCtx| {
+                    let model = models.model(&path).expect("the synthetic model loads");
+                    let [shape] = &model.shapes[..] else { panic!("one shape") };
+                    let copy = state.material(&world, &mut models.materials, &shape.material, 1).unwrap();
+                    (shape.external_emittance, shape.material.clone(), copy)
+                })
+                .unwrap()
+        };
+        let (black, tinted, noflag, nomult) = (load("black"), load("tinted"), load("noflag"), load("nomult"));
+        assert!(black.0 && tinted.0 && nomult.0 && !noflag.0, "world.rs drives the flagged shapes only");
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_emittance);
+        let emissive = |app: &App, h: &Handle<NifMaterial>| {
+            let e = app.world().resource::<Assets<NifMaterial>>().get(h).unwrap().base.emissive;
+            [e.red, e.green, e.blue]
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+        let night = NIGHT.map(srgb_to_linear);
+
+        schedule.run(app.world_mut());
+        let got = emissive(&app, &black.2);
+        assert!(near(got, night.map(|c| c * 6.0)), "black takes the source's colour x 6 at night: {got:?}");
+        let got = emissive(&app, &tinted.2);
+        assert!(near(got, [night[0] * 6.0, night[1] * 3.0, 0.0]), "a colour of its own is scaled: {got:?}");
+        assert_eq!(emissive(&app, &nomult.2), [0.0; 3], "a multiplier of 0 emits nothing");
+        for shared in [&black.1, &noflag.1] {
+            assert_eq!(emissive(&app, shared), [0.0; 3], "undriven: dark, as its own colour says");
+        }
+
+        app.world_mut().resource_mut::<SkyState>().hour = 12.0;
+        schedule.run(app.world_mut());
+        assert_eq!(emissive(&app, &black.2), [0.0; 3], "the region is black by day");
     }
 
     #[test]
