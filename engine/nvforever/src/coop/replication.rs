@@ -2150,7 +2150,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         // [observed: buckallobill, in game, FNV 1.4.0.525]).
                         if let Value::Enabled { enabled, deleted } = c.value {
                             r.enabled_heard.insert(c.reference, now);
-                            if coop.host_disabled.hear(&mut coop.npcs, c.reference, enabled && !deleted) {
+                            if coop.host_disabled.hear(&mut coop.npcs, c.reference, !super::host_hides(&sim.world, FormId(c.reference), enabled, deleted)) {
                                 info!("replication: the host disabled {:#010X}: not followed here any more", c.reference);
                             }
                         }
@@ -2472,6 +2472,41 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
         }
     }
     moved
+}
+
+impl Repl {
+    /// A guest: whether the host said which space actor `r` is in (its places go unused
+    /// until then).
+    pub(super) fn knows_place_of(&self, r: u32) -> bool {
+        self.slow.get(&r).is_some_and(|s| s.space != 0)
+    }
+
+    /// A guest: ask the host to send `rf`, and the enable parents that show or hide it,
+    /// again, whole (#10425). No message of its own: a digest entry that is made to differ
+    /// from what the host holds, which every host answers so. Not before this game's first
+    /// digest, which the host judges by other rules ([`host_digest`]). Whether it was asked.
+    pub(super) fn ask_again(&self, link: &nvf_coop::net::Link, world: &fnv_sim::World, rf: FormId) -> bool {
+        if self.last_digest <= 0.0 {
+            return false;
+        }
+        for item in repl::pack_digest(&unlike(world, rf, self.shared_items), ITEM) {
+            // A full stream refuses it; the stream starts again and resends the whole state.
+            let _ = link.send_reliable(None, item);
+        }
+        true
+    }
+}
+
+/// A digest that has `rf` and its enable parents unlike this world holds them.
+fn unlike(world: &fnv_sim::World, rf: FormId, shared_items: bool) -> Digest {
+    let mut refs: Vec<(u32, u32)> = Vec::new();
+    let mut next = Some(rf);
+    // A chain that turns back on itself, or never ends, stops here.
+    while let Some(r) = next.filter(|r| refs.len() < 8 && !refs.iter().any(|(seen, _)| *seen == r.0)) {
+        refs.push((r.0, world_values(world, r, shared_items).map_or(0, |v| !digest_of_ref(r, &v))));
+        next = world.enable_parent(r).map(|p| p.reference);
+    }
+    Digest { refs }
 }
 
 /// The place reference `rf` has here, as the stream carries it.
@@ -6494,6 +6529,26 @@ mod tests {
         let book = FormId(0x1234);
         let (here, there) = ([Value::Place { cell: 1, pos: [0.0; 3], rot: [0.0; 3], scale: 0.0 }], [Value::Place { cell: 1, pos: [5.0, 0.0, 0.0], rot: [0.0; 3], scale: 0.0 }]);
         assert_ne!(digest_of_ref(book, &here), digest_of_ref(book, &there));
+    }
+
+    /// #10425: what a guest asks for again is out of step for the host whatever the two
+    /// hold, the reference and each enable parent up its chain, one that turns back too.
+    #[test]
+    fn asking_again_is_a_digest_unlike_any_world() {
+        const CHILD: u32 = 0x0010_4E01;
+        const PARENT: u32 = 0x0010_4E02;
+        let mut table = fnv_sim::RefTable::default();
+        for (id, parent) in [(CHILD, PARENT), (PARENT, CHILD)] {
+            let p = placed_in(id, 0x0010_0100, true, Some(parent));
+            table.refs.insert(p.id, p);
+        }
+        let forms = fnv_sim::FormStore::default();
+        let world = fnv_sim::World::new(&forms, &table, Default::default());
+        let asked = unlike(&world, FormId(CHILD), false);
+        assert_eq!(asked.refs.iter().map(|&(r, _)| r).collect::<Vec<_>>(), vec![CHILD, PARENT]);
+        // The host's world is the same here, and it sends both again all the same.
+        let again = out_of_step(&asked.refs, &HashMap::new(), 100.0, |rf| world_values(&world, rf, false));
+        assert_eq!(again.iter().map(|(r, _)| *r).collect::<Vec<_>>(), vec![CHILD, PARENT]);
     }
 
     /// A digest of 300 references the guest holds unlike the host goes in three items;

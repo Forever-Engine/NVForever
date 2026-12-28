@@ -40,6 +40,10 @@ pub(super) const OUT_COLD: u32 = 9276;
 /// of the reliable [`crate::repl::Blast`]. A peer without it gets the blast without them and
 /// draws it upright, as before.
 pub(super) const BLAST_TURN: u32 = 10059;
+/// A lock a guest opened with its key (#10433): [`super::Msg::KeyUnlock`], the reference and
+/// the key's FormID on the lane, guest to host only. A host without it is sent the plain
+/// [`super::Msg::Unlock`], as before, which it refuses for a lock only its key opens.
+pub(super) const KEY_UNLOCK: u32 = 10433;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -90,6 +94,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         LOCKOUT => Some("Terminal Lockout"),
         OUT_COLD => Some("Out-Cold Actors"),
         BLAST_TURN => Some("Placed Explosion Turn"),
+        KEY_UNLOCK => Some("Key Unlocks"),
         _ => None,
     }
 }
