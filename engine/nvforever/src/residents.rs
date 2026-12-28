@@ -5723,7 +5723,8 @@ pub fn drive(
     // The game state: this module's, or the game being played (once its data is in).
     // Under the start's screen, the residents not handed to the AI yet, to draw.
     res.core.instant_speaker = None;
-    let start_bodies = match (res.own.as_deref_mut(), script, sim.as_deref_mut()) {
+    let mut script = script;
+    let start_bodies = match (res.own.as_deref_mut(), script.as_deref_mut(), sim.as_deref_mut()) {
         (Some(game), _, _) => {
             if all {
                 let _span = info_span!("ai::take_cells").entered();
@@ -5742,7 +5743,7 @@ pub fn drive(
             // Without `--play` there is no start's screen.
             None
         }
-        (None, Some(mut script), Some(sim)) => {
+        (None, Some(script), Some(sim)) => {
             let script = &mut *script;
             let Some(rt) = script.rt.as_mut() else {
                 if let (Some(why), false) = (&script.off, res.warned) {
@@ -6043,8 +6044,13 @@ pub fn drive(
                 }
             }
         }
+        let tilt = script
+            .as_deref()
+            .and_then(|s| s.rt.as_ref())
+            .and_then(|rt| rt.game.gaps.actor_tilt.get(&r.actor).copied())
+            .map_or([0.0, 0.0], |[x, y]| [x.to_radians() as f32, y.to_radians() as f32]);
         let stage = (&mut r.spawned, &mut r.root);
-        if let Err(e) = nav::show_actor(&mut commands, place_root, visible, actor_world.as_deref(), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe, air: agent.walker.air.is_some() || remote.and_then(|m| m.get(&r.actor.0)).is_some_and(|p| p.in_air), jumped: moved, at_once: r.at_once, lying: lying.contains(&r.actor.0) }, stage, (feet, heading), moving, dt) {
+        if let Err(e) = nav::show_actor(&mut commands, place_root, visible, actor_world.as_deref(), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe, air: agent.walker.air.is_some() || remote.and_then(|m| m.get(&r.actor.0)).is_some_and(|p| p.in_air), jumped: moved, at_once: r.at_once, lying: lying.contains(&r.actor.0), tilt }, stage, (feet, heading), moving, dt) {
             if r.named {
                 warn!("ai: {} could not be drawn ({e})", r.label);
             }
@@ -6096,7 +6102,7 @@ pub fn drive(
                 want.push(b);
             } else if !visible && r.spawned {
                 // Out of view since (a travel under the start's screen): its body goes.
-                let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false };
+                let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false, tilt: [0.0, 0.0] };
                 let _ = nav::show_actor(&mut commands, root, false, Some(aw), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut r.spawned, &mut r.root), (b.feet, b.heading), false, 0.0);
             }
         }
@@ -6116,7 +6122,7 @@ pub fn drive(
                     f
                 })
             });
-            let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false };
+            let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false, tilt: [0.0, 0.0] };
             match nav::show_actor(&mut commands, root, true, Some(aw), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut r.spawned, &mut r.root), (feet, b.heading), false, 0.0) {
                 Err(e) => {
                     if r.named {
@@ -7218,7 +7224,7 @@ pub(crate) mod tests {
 
         /// An actor of the fixture, standing.
         pub(super) fn who(reference: u32) -> crate::nav::Who {
-            crate::nav::Who { reference, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: false, at_once: true, lying: false }
+            crate::nav::Who { reference, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: false, at_once: true, lying: false, tilt: [0.0, 0.0] }
         }
 
         pub(super) fn frame_at(app: &mut App, world_root: Entity, state: (bool, Option<Entity>), door: bool, reference: u32, pose: ([f32; 3], f32), dt: f32) -> (bool, Option<Entity>) {
@@ -7421,7 +7427,7 @@ pub(crate) mod tests {
                         let (mut spawned, mut root) = state;
                         super::clear_other_place_body(&mut commands, other_root, &roots, (&mut spawned, &mut root));
                         let mut stats = crate::actors::ActorStats::default();
-                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false };
+                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false, tilt: [0.0, 0.0] };
                         crate::nav::show_actor(&mut commands, place_root, true, Some(&aw), None, &mut ahead, &mut stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut spawned, &mut root), (feet, 0.0), false, 1.0 / 60.0).unwrap();
                         (spawned, root)
                     },
@@ -7511,7 +7517,7 @@ pub(crate) mod tests {
                         let mut next_fastest = init_fastest.clone();
                         super::record_turn_rate(&mut next_fastest, &mut next_snaps, "Ganger", &mut next_last, spawned, (shared_xy, heading, dt));
                         let mut stats = crate::actors::ActorStats::default();
-                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false };
+                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false, tilt: [0.0, 0.0] };
                         crate::nav::show_actor(&mut commands, place_root, true, Some(&aw), None, &mut ahead, &mut stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut spawned, &mut root), (shared_xy, heading), false, dt).unwrap();
                         (spawned, root, next_last, next_fastest, next_snaps)
                     },

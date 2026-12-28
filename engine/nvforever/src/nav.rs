@@ -550,7 +550,7 @@ pub fn drive(
         let moving = ev == WalkEvent::Moved;
         let stage = (&mut tr.spawned, &mut tr.root);
         let air = tr.walker.air.is_some();
-        if let Err(e) = show_actor(&mut commands, root, visible, actor_world.as_deref(), sim.as_deref().map(|s| &s.world), &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, Who { reference: tr.reference, base: tr.base, creature: false, scale: tr.scale, strafe: false, air, jumped: false, at_once: false, lying: false }, stage, (tr.walker.feet, tr.walker.heading), moving, dt) {
+        if let Err(e) = show_actor(&mut commands, root, visible, actor_world.as_deref(), sim.as_deref().map(|s| &s.world), &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, Who { reference: tr.reference, base: tr.base, creature: false, scale: tr.scale, strafe: false, air, jumped: false, at_once: false, lying: false, tilt: [0.0, 0.0] }, stage, (tr.walker.feet, tr.walker.heading), moving, dt) {
             warn!("nav: {} could not be drawn", tr.label);
             tr.failed = Some(e.into());
         }
@@ -583,6 +583,19 @@ pub(crate) struct Who {
     /// Knocked out and lying ([`crate::knockouts::KnockedOut::stays_put`]): its body stays
     /// where it is, whatever its walker does, unless it is put somewhere (`jumped`).
     pub lying: bool,
+    /// Per-actor X/Y root tilt angles in radians (`SetActorTiltAngle`).
+    pub tilt: [f32; 2],
+}
+
+/// Root orientation of an actor at compass `heading` (radians) with optional X/Y `tilt`
+/// (radians, from `SetActorTiltAngle`).
+pub(crate) fn actor_rotation(heading: f32, tilt: [f32; 2]) -> Quat {
+    let yaw = Quat::from_rotation_z(-heading);
+    if tilt == [0.0, 0.0] {
+        yaw
+    } else {
+        yaw * Quat::from_rotation_x(tilt[0]) * Quat::from_rotation_y(tilt[1])
+    }
 }
 
 /// A drawn actor's move in one frame longer than this (units) is a jump, not a step:
@@ -620,7 +633,7 @@ pub(crate) fn show_actor(
     moving: bool,
     dt: f32,
 ) -> Result<(), &'static str> {
-    let Who { reference, base, creature, scale, strafe, air, jumped, at_once, lying } = who;
+    let Who { reference, base, creature, scale, strafe, air, jumped, at_once, lying, tilt } = who;
     if !visible {
         if let Some(e) = root.take() {
             commands.entity(e).despawn();
@@ -645,7 +658,7 @@ pub(crate) fn show_actor(
     }
     if !*spawned {
         let at = Vec3::from_array(feet);
-        let rt = bevy::math::Affine3A::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_z(-heading), at);
+        let rt = bevy::math::Affine3A::from_scale_rotation_translation(Vec3::splat(scale), actor_rotation(heading, tilt), at);
         let mut ctx = ActorCtx { cache: parts, models };
         // Drawn once its parts are read, on a worker thread, rather than reading them in
         // the frame it comes into view (`readahead::ready_to_draw`) [engineering choice: it
@@ -718,7 +731,7 @@ pub(crate) fn show_actor(
     }
     let before = (t.translation, tr_heading(&t));
     t.translation = Vec3::from_array(feet);
-    t.rotation = Quat::from_rotation_z(-heading);
+    t.rotation = actor_rotation(heading, tilt);
     // Locomotion takes the velocity in the actor's axes and own scale (y forward)
     // and the turn rate (positive = left, counter-clockwise; the compass heading
     // turns the other way).
@@ -1097,5 +1110,17 @@ mod tests {
         assert_eq!(obs.npc_combat_tris, vec![2, 2, 2], "npc_combat::fight must always see full NavGraph");
         assert!(obs.codemod_waypoints.iter().all(|&n| n >= 2), "codemod find_navmesh_path must return waypoints");
         assert_eq!(obs.residents_got_mut, vec![true, true, true], "residents::drive must get zero-copy &mut NavGraph");
+    }
+
+    #[test]
+    fn actor_rotation_applies_xy_tilt_and_preserves_zero_tilt_yaw() {
+        let heading = 0.75_f32;
+        assert_eq!(actor_rotation(heading, [0.0, 0.0]), Quat::from_rotation_z(-heading));
+        let tilted = actor_rotation(heading, [15.0_f32.to_radians(), -10.0_f32.to_radians()]);
+        let expected = Quat::from_rotation_z(-heading)
+            * Quat::from_rotation_x(15.0_f32.to_radians())
+            * Quat::from_rotation_y(-10.0_f32.to_radians());
+        assert!(tilted.abs_diff_eq(expected, 1e-6));
+        assert!(!tilted.abs_diff_eq(Quat::from_rotation_z(-heading), 1e-3));
     }
 }

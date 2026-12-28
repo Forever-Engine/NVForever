@@ -318,6 +318,21 @@ fn yes(b: bool) -> XVal {
     XVal::Num(f64::from(u8::from(b)))
 }
 
+/// An axis argument: X, Y, Z as letters, ASCII codes, or 0-2.
+fn axis(args: &[XVal], k: usize) -> Option<usize> {
+    match args.get(k)? {
+        XVal::Str(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "x" => Some(0),
+            "y" => Some(1),
+            "z" => Some(2),
+            _ => None,
+        },
+        XVal::Num(x) if (0.0..3.0).contains(x) => Some(*x as usize),
+        XVal::Num(x) if [88.0, 89.0, 90.0, 120.0, 121.0, 122.0].contains(x) => Some(((*x as u32 - 88) % 32) as usize),
+        _ => None,
+    }
+}
+
 fn parse_json_form(v: Option<&Json>) -> Option<FormId> {
     let s = v?.as_str()?.strip_prefix("0x")?;
     let id = u32::from_str_radix(s, 16).ok()?;
@@ -1660,10 +1675,35 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             g.teleported.insert(r);
             zero
         }
-        // No tilt shows on a person [observed: gaps10, Doc reads 0 before and after
-        // SetActorTiltAngle X 20].
-        "getactortiltangle" => zero,
-        "setactortiltangle" => zero,
+        // Per-actor X/Y tilt angles in degrees; Z always reads 0, non-actor refs ignore
+        // writes and read 0, and SetActorTiltAngle always returns 0 [documented:
+        // GetActorTiltAngle / SetActorTiltAngle; observed: 2026-12-28, FNV 1.4.0.525 +
+        // xNVSE 6.4.9 + JIP LN 57.30, sb_03_actor_tilt_angle:
+        // p0=0,0,0 -> p1=15,-10,0 ret=0/0/0, doc=0->20(r=0), prop=0->0(r=0), persists
+        // across frames].
+        "getactortiltangle" => {
+            let v = subject
+                .filter(|&r| r == FormId::PLAYER_REF || fnv_game::ai::is_actor_base(g.world.forms, base(g, r)))
+                .and_then(|r| axis(args, 0).filter(|&a| a < 2).map(|a| g.gaps.actor_tilt.get(&r).map_or(0.0, |t| t[a])))
+                .unwrap_or(0.0);
+            XVal::Num(v)
+        }
+        "setactortiltangle" => {
+            if let (Some(r), Some(a)) = (
+                subject.filter(|&r| r == FormId::PLAYER_REF || fnv_game::ai::is_actor_base(g.world.forms, base(g, r))),
+                axis(args, 0).filter(|&a| a < 2),
+            ) {
+                let angle = num(args, 1, 0.0);
+                if angle.is_finite() {
+                    let entry = g.gaps.actor_tilt.entry(r).or_insert([0.0, 0.0]);
+                    entry[a] = angle;
+                    if *entry == [0.0, 0.0] {
+                        g.gaps.actor_tilt.remove(&r);
+                    }
+                }
+            }
+            zero
+        }
         // On an inventory reference: its condition, 1 as a fraction of the base health;
         // returns 1 [observed: gaps11, 50 reads 50; 0.5 1 reads 40 of the pistol's 80].
         "setitemrefcurrenthealth" | "setweaponrefmodflags" => {

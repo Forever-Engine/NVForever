@@ -459,3 +459,44 @@ fn actor_velocity_first_question_is_answered_by_the_lent_physics_and_marks_the_a
     let y = fnv_game::phys_ask::with_phys(&PlayerMoving, || n(&mut g, "player.GetActorVelocity Y"));
     assert!((y - 20.0).abs() < 1e-4);
 }
+
+#[test]
+fn actor_tilt_angle_stores_xy_on_actors_ignores_z_and_non_actors() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    // Initial values on PlayerRef and NPC (MarkRef) are 0.
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle X"), 0.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Y"), 0.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Z"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+
+    // SetActorTiltAngle returns 0, stores X and Y, and ignores Z.
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle X 15.0"), 0.0);
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle Y -10.0"), 0.0);
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle Z 25.0"), 0.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle X"), 15.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Y"), -10.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Z"), 0.0);
+
+    assert_eq!(n(&mut g, "MarkRef.SetActorTiltAngle X 20.0"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+    assert_eq!(g.gaps.actor_tilt.get(&FormId(MARK)), Some(&[20.0, 0.0]));
+
+    // Persists across game ticks.
+    g.tick();
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle X"), 15.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Y"), -10.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+
+    // Non-actor reference (placed armor HatRef) reads 0 and ignores SetActorTiltAngle.
+    assert_eq!(n(&mut g, "HatRef.GetActorTiltAngle X"), 0.0);
+    assert_eq!(n(&mut g, "HatRef.SetActorTiltAngle X 12.0"), 0.0);
+    assert_eq!(n(&mut g, "HatRef.GetActorTiltAngle X"), 0.0);
+    assert!(!g.gaps.actor_tilt.contains_key(&FormId(HAT_REF)));
+
+    // Zeroing both axes cleans up the actor_tilt map entry.
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle X 0.0"), 0.0);
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle Y 0.0"), 0.0);
+    assert!(!g.gaps.actor_tilt.contains_key(&FormId::PLAYER_REF), "zeroed tilt cleans up entry");
+}
