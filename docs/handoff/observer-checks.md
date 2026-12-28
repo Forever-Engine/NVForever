@@ -1477,7 +1477,8 @@ north-north-west until they rest; wind.md §2). Open:
     Answered [observed, 2026-11-25, job o32_tumble]: a dust storm's 127 rolls them no
     faster than the usual 50 (wind.md §2.1), so NVForever rolls them at 200 units a second
     in any windy weather (#4924). They do start again without a load, rarely: one wake in
-    an hour, three at once, no actor near. What woke them is check 300.
+    an hour, three at once, no actor near. What woke them is observer check
+    1401-what-wakes-a-tumbleweed.
 95. **Holotapes: subtitles and the radio.** (P2; holotapes.md §3, #986.) Tried
     2026-11-06 (o27_holotape, `nvfairport`): the job gives VMQ01BeagleJournalNote and
     waits; the Pip-Boy was to be driven by hand (computer use) with the game's sound
@@ -4425,21 +4426,3 @@ capture setup, so every part of a check that needs an interior is still open.
      10 % health (`SetEquippedCurrentHealth <points> 5`): the card's DAM and DPS. Ours
      moves the card to the heading's figure if (a) shows the card falling below half
      condition [hypothesis: the issue's "done when"].
-
-## Added 2026-12-27 (what wakes a resting tumbleweed, #1401)
-
-300. **What wakes a tumbleweed at rest without a load, and does a still weather roll
-     them?** (P3; wind.md §4, #1401, observer check 94.) The same ten `TumbleweedNV`
-     references as o27_tumble and o32_tumble, the same way (TimeScale 30, a position every
-     ~0.2 s), but over 3–4 game hours without reloading the cell, and logging at each
-     sample the weather (`GetCurrentWeather`) and whether a weather change or a cell load
-     happened since the last one. Let all ten settle (about 60 s after the load), then
-     note every wake: the time, which refs moved and how far, and what coincided with it.
-     This tests the guess from o32_tumble (three refs woke at the same moment, ~106 s
-     after the load, no actor within 3,000 units): a weather change, a gust on a timer, or
-     a cell update. Repeat across weathers: NVWastelandClear (50), HVDustStorm (127), and
-     a still weather (WTHR DATA wind speed 0): (a) loaded under the still weather, do they
-     roll at all; (b) loaded under wind and then changed to the still one, do the wake-ups
-     stop; (c) does a change of weather wake the resting ones. If wakes follow no weather
-     or cell event, record the interval between them over the watch.
-
