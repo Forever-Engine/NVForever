@@ -270,7 +270,7 @@ fn show_knockouts(
                     if let Some(p) = phys.as_deref_mut() {
                         p.world.remove_ragdoll(r.0);
                     }
-                    ragdolls.rest.remove(&r.0);
+                    ragdolls.forget(r.0);
                     commands.entity(e).remove::<Corpse>();
                 }
                 let side = usize::from(ko.face_up == Some(false));

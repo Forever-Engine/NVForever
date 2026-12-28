@@ -97,11 +97,12 @@ fn show_resurrections(
         // rest (capture rs1: the reference follows the ragdoll and stands up there).
         let pelvis = ragdoll_bodies.iter().find(|(r, _)| r.reference == id).map_or(0, |(_, c)| pelvis_body(c));
         let live = phys.as_deref().and_then(|p| p.world.ragdoll_nodes(id)).and_then(|n| n.get(pelvis).copied().flatten().map(|b| b.translation));
-        let body = live.or_else(|| ragdolls.rest.get(&id).and_then(|r| r.get(pelvis).copied().flatten().map(|i| i.translation)));
+        // One a script moved and not drawn there yet: at the place it was given.
+        let body = live.or_else(|| ragdolls.moved_to(id)).or_else(|| ragdolls.rest.get(&id).and_then(|r| r.get(pelvis).copied().flatten().map(|i| i.translation)));
         if let Some(at) = body {
             rt.game.stand_where_the_body_lies(res.actor, at);
         }
-        ragdolls.rest.remove(&id);
+        ragdolls.forget(id);
         if let Some(p) = phys.as_deref_mut() {
             p.world.remove_ragdoll(id);
         }

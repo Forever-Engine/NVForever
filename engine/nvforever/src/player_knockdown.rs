@@ -277,7 +277,7 @@ fn watch(
                 if let Some(p) = phys.as_deref_mut() {
                     p.world.remove_ragdoll(me.0);
                 }
-                ragdolls.rest.remove(&me.0);
+                ragdolls.forget(me.0);
             }
         }
         info!("player knockdown: over without getting up ({})", if rt.game.is_dead(me) { "the player died" } else { "the knockdown ended" });
@@ -300,7 +300,7 @@ fn watch(
             return;
         }
         let was_first = !kd.outside_before;
-        ragdolls.rest.remove(&me.0);
+        ragdolls.forget(me.0);
         let templates = crate::ragdoll::worn_templates(actor_world.as_deref(), body.worn());
         let mut corpse = body.third_rig().and_then(|(root, rig)| Some((root, data.as_deref().and_then(|d| ragdolls.corpse(d, &rig, &templates))?, rig)));
         let shove = rt.game.take_shove(me);
@@ -371,7 +371,7 @@ fn watch(
                 if let Some(p) = phys.as_deref_mut() {
                     p.world.remove_ragdoll(me.0);
                 }
-                ragdolls.rest.remove(&me.0);
+                ragdolls.forget(me.0);
             }
             let side = usize::from(d.face_up.or(k.facing_up) == Some(false));
             let idle = d.body.as_ref().and_then(|_| rt.game.data.by_edid(GETUP_IDLES[side]).or_else(|| rt.game.data.by_edid(GETUP_IDLES[1 - side])));

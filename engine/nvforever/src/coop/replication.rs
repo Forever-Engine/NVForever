@@ -2917,8 +2917,8 @@ pub(super) fn corpses_out(mut coop: ResMut<Coop>, ragdolls: Res<crate::ragdoll::
     }
     *last = now;
     let r = &mut coop.repl;
-    r.host_rest.retain(|id, _| ragdolls.rest.contains_key(id) && !ragdolls.falling.contains(id));
-    for (&id, rest) in ragdolls.rest.iter().filter(|(id, _)| !ragdolls.falling.contains(id) && **id != FormId::PLAYER_REF.0) {
+    r.host_rest.retain(|id, _| ragdolls.rest.contains_key(id) && !ragdolls.falling.contains_key(id));
+    for (&id, rest) in ragdolls.rest.iter().filter(|(id, _)| !ragdolls.falling.contains_key(id) && **id != FormId::PLAYER_REF.0) {
         let pose = Value::Pose { bones: rest.iter().map(|b| b.as_ref().map(pose_bone)).collect() };
         if r.host_rest.get(&id) != Some(&pose) {
             r.host_rest.insert(id, pose);
@@ -2958,13 +2958,14 @@ pub(super) fn corpses_in(
                 c.live = false;
             }
         }
+        // At rest there: no longer falling, nor on its way to where a script moved it.
+        ragdolls.falling.remove(&id);
         if ragdolls.rest.get(&id) == Some(&pose) {
             continue;
         }
         let at = pose.iter().flatten().next().map(|i| i.translation).unwrap_or_default();
         info!("replication: the host's body {id:#010X} lies at rest at ({:.0}, {:.0}, {:.0}): laid down here in its pose", at[0], at[1], at[2]);
         ragdolls.rest.insert(id, pose);
-        ragdolls.falling.remove(&id);
     }
 }
 
