@@ -362,7 +362,7 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
 
 ### 3.1.1 Layout interpretation (T5 part A)
 
-- [design] `nvf-play/src/tiles/layout.rs` produces screen-unit rectangles without
+- [design] `nvf-ui/src/tiles/layout.rs` produces screen-unit rectangles without
   loading assets or drawing. A subtree root retains the contributions of all its
   ancestors. Hidden items remain in the result with `visible = false`.
 - [hypothesis] `x` and `y` add to the parent's top-left; missing values are zero.
@@ -398,7 +398,7 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
   yellow px, `mean_rgb [157.29, 157.29, 0.0]`) identically (`GetUIFloat` confirmed
   `alpha=0` on the three `alpha=0` parents). A parent `<rect>`'s `alpha` is not passed to
   its children regardless of `locus` or color traits. [design] In
-  `nvf-play/src/tiles/layout.rs`, apply this `<rect>` non-propagation in
+  `nvf-ui/src/tiles/layout.rs`, apply this `<rect>` non-propagation in
   `layout_hud_overlay` (`Locus::ExplicitFalse`, fixing HUD overlays such as Loot Menu for
   FNV, Nexus `#61723`, `menus\prefabs\lootmenu\text_box.xml`, no DLL or source consulted)
   while leaving standard `layout()` (`Locus::Additive`) and `layout_by_locus()`
@@ -778,7 +778,7 @@ What the traits mean, as read:
   turns counter-clockwise on the screen (the view's y runs down). Without the axis traits
   the point is the tile's top left (0, 0) [hypothesis: no file turns a tile without them].
 
-What the code does (`nvf-play/src/tiles/layout.rs` `Turn`, `tiles/draw.rs` `turned`):
+What the code does (`nvf-ui/src/tiles/layout.rs` `Turn`, `tiles/draw.rs` `turned`):
 
 - [design] Layout keeps the tile's unturned box and adds its turn (angle, and the point
   from the box's top left in interface units) to its item; none at angle 0 or an angle that
