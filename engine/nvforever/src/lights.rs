@@ -683,16 +683,18 @@ pub(crate) fn attach_script_light(
     game: &fnv_game::Game<'_>,
     light: fnv_sim::FormId,
     original: fnv_world::lighting::LightData,
-) {
+) -> f32 {
     let mut instance = SessionLight {
         base: light.0, original, radius_offset: None, scale: 1.0,
         model_color: None, model_driven: false, seed: 0.0,
         seen: Some(game.gaps.jip4.light_revision), base_intensity: 0.0, preset_scale: 1.0,
     };
-    let values = light_values(game.session_light_data(light, original), &instance);
+    let session = game.session_light_data(light, original);
+    let values = light_values(session, &instance);
     instance.base_intensity = values.intensity;
     commands.entity(entity).insert((instance, crate::light_shadows::ShadowSource(crate::light_shadows::SourceKind::Attached)));
     apply_light_values(commands, entity, values, None, None);
+    session.radius
 }
 
 fn apply_light_values(

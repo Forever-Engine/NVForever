@@ -1722,7 +1722,7 @@ fn mirror_game_impl(
             // JIP's AttachLight: a node of that name under the target at the offset, lit
             // by the LIGH's colour, brightness and radius as a muzzle flash's light is
             // (`crate::shot_fx`; docs/spec-notes/ext-unlisted-commands.md §2.1).
-            SceneEdit::Light { name, light, offset, .. } => {
+            SceneEdit::Light { target, name, light, offset, .. } => {
                 let Some(t) = entity else { continue };
                 let data = world.as_deref().and_then(|w| fnv_world::lighting::light_data(w.lo, w.schema, light.0));
                 let new = commands.spawn((Name::new(name), Transform::from_translation(Vec3::from(offset)), Visibility::Inherited)).id();
@@ -1731,8 +1731,7 @@ fn mirror_game_impl(
                     commands.entity(new).insert(OnActor);
                 }
                 if let Some(original) = data {
-                    crate::lights::attach_script_light(&mut commands, new, game, light, original);
-                    let radius = game.session_light_data(light, original).radius;
+                    let radius = crate::lights::attach_script_light(&mut commands, new, game, light, original);
                     info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, radius);
                 }
                 commands.entity(t).add_child(new);
