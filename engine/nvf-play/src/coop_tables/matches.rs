@@ -268,6 +268,22 @@ pub struct StakeView {
 const NO_OFFER: u32 = u32::MAX;
 
 impl StakeView {
+    /// Only the original seats may make offers. A later view cannot add a
+    /// player to the pot by naming it in the list of offers.
+    pub(crate) fn update_offers(&self, stake: &mut crate::stake::Stake) {
+        for &(id, funds, offer) in &self.seats {
+            if stake.others.contains_key(&id) {
+                stake.heard(id, funds, offer, false);
+            }
+        }
+    }
+
+    /// A terminal view can already have cleared the board's players. The
+    /// agreed stake still names the seats, even after a roster update.
+    pub(crate) fn keep_seats(&self, stake: &mut crate::stake::Stake) {
+        stake.keep(|id| self.seats.iter().any(|s| s.0 == id));
+    }
+
     pub fn write(&self, w: &mut W) {
         w.u8(self.seats.len().min(4) as u8);
         for (p, funds, offer) in self.seats.iter().take(4) {
@@ -1086,6 +1102,48 @@ mod tests {
         let mut v = view(0, vec![0, 1, 2, 3]);
         v.bets = Some(StakeView { seats: Vec::new(), agreed: Some(50), end });
         view_blob(game::DARTS, &v.encode())
+    }
+
+    #[test]
+    fn the_agreed_seats_survive_a_roster_change_and_a_closed_board() {
+        let b = StakeView {
+            seats: vec![(0, 100, Some(30)), (1, 100, Some(30)), (2, 100, Some(30)), (4, 100, Some(30))],
+            agreed: Some(30),
+            end: Some(End::Left(vec![2])),
+        };
+        // Seat 3 left before agreement. Seat 4 was never at the board.
+        for me in [0, 1] {
+            let mut stake = crate::stake::Stake::new(false, 100, (0..4).filter(|p| *p != me));
+            b.update_offers(&mut stake);
+            b.keep_seats(&mut stake);
+            let end = b.end.clone().unwrap().among(&stake.seats(me));
+            assert_eq!(stake.players(), 3);
+            assert_eq!(end.pays(me, 30, stake.players()), 45);
+        }
+    }
+
+    #[test]
+    fn first_agreement_in_the_final_view_costs_the_leaver_the_stake() {
+        let mut guest = crate::stake::Stake::new(false, 600, [0]);
+        guest.heard(0, 600, Some(60), false);
+        guest.auto_match();
+        assert_eq!(guest.accept(), Some(60));
+        let mut v = view(0, Vec::new());
+        v.bets = Some(StakeView {
+            seats: vec![(0, 600, Some(60)), (1, 600, Some(60))],
+            agreed: Some(60),
+            end: Some(End::Left(vec![1])),
+        });
+        let last = DartsView::decode(&v.encode()).unwrap();
+        assert!(last.players.is_empty());
+        let b = last.bets.unwrap();
+        b.update_offers(&mut guest);
+        guest.heard(0, 600, b.agreed, true);
+        assert_eq!(guest.agreed, Some(60));
+        b.keep_seats(&mut guest);
+        let end = b.end.unwrap().among(&guest.seats(1));
+        assert_eq!(end.pays(1, 60, guest.players()), 0);
+        assert_eq!(end.pays(0, 60, guest.players()), 120);
     }
 
     #[test]

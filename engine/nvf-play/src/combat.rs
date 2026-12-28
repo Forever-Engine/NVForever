@@ -6496,7 +6496,16 @@ fn remote_hits(
             let info = HitInfo { attacker: Some(by), weapon: hit.weapon, location: -1, ..HitInfo::default() };
             let r = hit.target;
             let before = scripted_changes(script.as_deref());
-            let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.hit_object(r, info)));
+            let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+                with_world(rt, &mut sim, |rt| {
+                    // The guest leaves a destructible's hit blocks to this world, including
+                    // those for the weapon's current object effect.
+                    let effect = combat.as_deref().filter(|_| rt.game.is_destructible(r)).and_then(|c| {
+                        hit.weapon.and_then(|w| hit_effects::object_effect(&c.forms, Some(&rt.game), w))
+                    });
+                    rt.game.hit_object(r, info) | effect.is_some_and(|e| rt.game.magic_effect_hits(r, &[e], Some(by)))
+                })
+            });
             if let Some(c) = combat.as_deref_mut() {
                 credit_scripted_changes(c, &sim, script.as_deref_mut(), before, cause);
                 damage_destructible(c, &mut sim, script.as_deref_mut(), r, hit.dealt, Some(cause));
@@ -6543,9 +6552,20 @@ fn remote_hits(
             Some(c) => (remote_hit_items(c, script.as_deref_mut(), &mut sim, &mut stats, by, &hit), crit_effect(c, hit.weapon).filter(|_| more.blast.is_none())),
             None => (Vec::new(), None),
         };
-        // The shove on the body part struck, as a shot's or a blow's of this game's own:
-        // a dead actor's ragdoll falls the way the hit went.
-        if let (Some(point), Some(dir), false) = (info.hit_pos, info.hit_dir, hit.target == FormId::PLAYER_REF) {
+        if hit.target == FormId::PLAYER_REF {
+            // As with local hits, record the point for Get3DDistanceFromHitToNiNode.
+            // A hit that tells none does not leave the one before's to be read as its own.
+            match info.hit_pos {
+                Some(point) => note_hit_point(script.as_deref_mut(), hit.target, point),
+                None => forget_hit_point(script.as_deref_mut(), hit.target),
+            }
+            match (info.hit_pos, info.hit_dir) {
+                (Some(p), d) => debug!("combat: {by}'s hit (another game's) on the player struck at ({:.0}, {:.0}, {:.0}), heading {}", p[0], p[1], p[2], d.map_or("unknown".to_string(), |d| format!("({:.2}, {:.2}, {:.2})", d[0], d[1], d[2]))),
+                (None, _) => debug!("combat: {by}'s hit (another game's) on the player carried no point"),
+            }
+        } else if let (Some(point), Some(dir)) = (info.hit_pos, info.hit_dir) {
+            // The shove on the body part struck, as a shot's or a blow's of this game's own:
+            // a dead actor's ragdoll falls the way the hit went.
             let swung = combat.as_deref().is_some_and(|c| is_blow(&c.forms, hit.weapon));
             pushes.write(ActorPush { form_id: hit.target.0, point, dv: vec::scale(dir, if swung { MELEE_PUSH } else { SHOT_PUSH }) });
             note_hit_point(script.as_deref_mut(), hit.target, point);
@@ -6894,6 +6914,13 @@ fn remote_push(phys: &mut PhysState, c: &Combat, sim: &SimState, by: FormId, r: 
 fn note_hit_point(script: Option<&mut ScriptState>, target: FormId, at: [f32; 3]) {
     if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
         rt.game.note_hit_point(target, at);
+    }
+}
+
+/// The last hit on `target` told no place it struck ([`note_hit_point`]).
+fn forget_hit_point(script: Option<&mut ScriptState>, target: FormId) {
+    if let Some(e) = script.and_then(|s| s.rt.as_mut()).and_then(|rt| rt.game.extra.get_mut(&target)) {
+        e.hit_point = None;
     }
 }
 
@@ -7705,11 +7732,15 @@ fn melee(
             let r = FormId(obj as u32);
             if !sim.is_actor(r.0) && sim.present(r.0) {
                 let follows = follows_host_destruction(script.as_deref(), &sim, r);
-                let info = HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(id), location: -1, ..HitInfo::default() };
                 let before = scripted_changes(script.as_deref());
-                let ran = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.hit_object(r, info)));
-                let items: Vec<FormId> = hit_effects::object_effect(&c.forms, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game), id).into_iter().collect();
-                let ran = ran | script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.magic_effect_hits(r, &items, Some(FormId::PLAYER_REF))));
+                let ran = !follows && script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+                    with_world(rt, &mut sim, |rt| {
+                        let info = HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(id), location: -1, ..HitInfo::default() };
+                        let ran = rt.game.hit_object(r, info);
+                        let effect = hit_effects::object_effect(&c.forms, Some(&rt.game), id);
+                        ran | effect.is_some_and(|e| rt.game.magic_effect_hits(r, &[e], Some(FormId::PLAYER_REF)))
+                    })
+                });
                 let a = attacker(script.as_deref_mut(), &mut sim, &c.rules, FormId::PLAYER_REF, &w, false);
                 let h = HitInput { weapon: &w, projectiles: 1, condition: weapon_condition, ammo_effects: &[], part: HitPart::default(), power: power_mult };
                 let roll = c.rng.next_f32();

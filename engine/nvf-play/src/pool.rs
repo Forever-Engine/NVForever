@@ -630,9 +630,7 @@ fn guest_stake(p: &mut Pool, b: &crate::coop_tables::StakeView, owner: u8, me: u
         info!("pool: stake: this player has {} caps (sent)", st.funds);
     }
     if st.open() {
-        for (x, funds, offer) in b.seats.iter().filter(|s| s.0 != me) {
-            st.heard(*x, *funds, *offer, false);
-        }
+        b.update_offers(st);
     }
     if let (Some(v), true) = (b.agreed, st.open()) {
         if !st.offers.contains(&v) || v > st.max() {
@@ -652,8 +650,7 @@ fn guest_stake(p: &mut Pool, b: &crate::coop_tables::StakeView, owner: u8, me: u
             give_caps(rt, sim, -(v as i64));
         }
         (ts.taken, ts.held) = (true, v);
-        // The seats are set now (as darts).
-        st.keep(|x| p.players.contains(&x) && tables.as_deref().is_none_or(|t| t.names.contains_key(&x)));
+        b.keep_seats(st);
         // What an earlier game here ended as is not this one's end.
         if let Some(t) = tables {
             t.joined_stake(owner);
