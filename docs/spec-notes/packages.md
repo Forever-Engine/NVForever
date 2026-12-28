@@ -407,6 +407,11 @@ location, in cell (radius ignored), near reference; the radius is editable.
     is a chain of one-point patrols to `XMarkerHeading` references 0x0A03A557-0x0A03A55A
     [observed: `fnvtool world refs`]; she gave each stop's talk with her back to the
     visitor. At a point it walks on from without waiting it does not stop to turn.
+    Whoever says a line to someone meanwhile, or is turned by a script's Look, turns to
+    that one first; the marker's heading (an idle marker's too) waits, and after a line it
+    is taken again while the actor still stands there (`Ai::face_listeners`, #10468)
+    [design]. After StopLook a heading already reached is not taken again: nothing turned
+    the body back in the original [observed: RingoRef, campaign `knockdown_look`].
     [design, #2526: `fnv_ai::goal::location_reference`, `carry::marker_heading`]
     Near reference, near linked reference, near object ID and near object type share
     the destination-reference resolver. `Goal::Near` retains the selected reference
@@ -627,13 +632,27 @@ location, in cell (radius ignored), near reference; the radius is editable.
     `HarlandTalked` to 0 [observed: `fnvtool script decompile --form 0x0008F6FE`]. The
     package taken up afresh found the leaving player within 1200 units and outside the
     doorway box, walked them back into it (the walk of #2465, since removed), greeted,
-    and so on for every try: the player could not leave. Scripts count on it: Paladin Ramos's "Follow me" (INFO
+    and so on for every try: the player could not leave. Scripts count on it: Paladin Ramos's line (INFO
     000A3CE0, HVRamosEntryDialogPackage, activate distance 300) disables the controls
     and leaves the escort to the OnTrigger block of HVRamosTargetDialogTrigger, which
     moves Ramos and the player to HiddenValley02 and gives the controls back only
     while the player is inside the box; the box ends 218 units from Ramos's wait
     marker, so a player greeted at 296 units stood outside it for good (issue #2453)
-    [observed: the scripts, `fnvtool script decompile --form 15E57A`]. **No
+    [observed: the scripts, `fnvtool script decompile --form 15E57A`]. The same holds
+    for an actor already on its way: a player who steps into the trigger location and
+    out of it again (through a room's opening, not a load door) before the actor gets
+    there is not talked to outside it; the actor goes back to its wait location and
+    waits for the trigger location again (`AiEvent::TalkTargetOutOfTrigger`), the rule
+    above applying whenever the talk is due (cases 1 and 2 with the flag off). A player
+    who sneaked past Ramos into his office was talked to there, and agreeing to follow
+    him left the controls off for good (issue #10422; in our game, player report
+    R-7F4XTH23). The original does the same: with the player out of the box (his
+    office twice, the north hall once) Ramos came within 40 units, turned round, walked
+    back to his place and said nothing, with no second try in 80 s; when the player
+    walked back towards him the talk opened with him 216 units away [observed: captures
+    p153b, p153c, p153d; observer check 10422-dialogue-target-leaves-the-trigger].
+    Whether the controls come back after that talk is still to be seen (the run
+    crashed; it is being repeated). **No
     HeadTracking**: speaker and target "will not be forced to look at each other by the
     package". FOV: the dialogue menu's zoom when the target is the player. Topic: the
     first topic of a conversation between two NPCs, or the Say To line.

@@ -353,6 +353,24 @@ impl PreparedPart {
     }
 }
 
+/// The core of `source` ([`crate::nif_spawn::worn_core`]) another actor still draws, else a
+/// new one, noted in `cores`; `None` when it has none. Cores that are gone leave the notes
+/// when a new one is made.
+fn shared_core(
+    cores: &mut HashMap<AssetId<NifMaterial>, AssetId<NifMaterial>>,
+    materials: &mut Assets<NifMaterial>,
+    source: &Handle<NifMaterial>,
+    solid: crate::texture::SolidTexels,
+) -> Option<Handle<NifMaterial>> {
+    if let Some(core) = cores.get(&source.id()).and_then(|&id| materials.get_strong_handle(id)) {
+        return Some(core);
+    }
+    let core = materials.add(crate::nif_spawn::worn_core(materials.get(source)?, solid)?);
+    cores.retain(|_, id| materials.contains(*id));
+    cores.insert(source.id(), core.id());
+    Some(core)
+}
+
 /// Prepared skeletons and parts by archive path; `None` remembers a failure. Materials
 /// with a replaced base texture are cached by (path, shape, texture).
 #[derive(Resource, Default)]
@@ -360,6 +378,10 @@ pub struct ActorParts {
     skeletons: HashMap<String, Option<Arc<PreparedSkeleton>>>,
     parts: HashMap<String, Option<Arc<PreparedPart>>>,
     materials: HashMap<(String, usize, String), Handle<NifMaterial>>,
+    /// The solid core made of a worn blended material ([`ActorCtx::worn_cores`]), by its
+    /// source, so everyone in the same outfit draws one core material. Weak: the actors
+    /// hold the cores, and one nobody wears any more is made again when asked for.
+    cores: HashMap<AssetId<NifMaterial>, AssetId<NifMaterial>>,
     clips: HashMap<String, Option<Arc<Clip>>>,
     /// Skeletons read and parsed on a worker thread ([`ActorCtx::parts_ready`]), waiting
     /// for [`ActorCtx::skeleton`], with when they came in; and the reads under way.
@@ -662,6 +684,19 @@ pub struct ActorCtx<'a, 'w> {
     pub models: &'a mut ModelCtx<'w>,
 }
 
+/// Log each base texture whose worn shapes have a solid core ([`ActorCtx::worn_cores`]) once a
+/// run (the smoke scenario `worn-blend-solid-core` reads the line).
+fn note_worn_core(texture: &str) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let t = texture.to_ascii_lowercase();
+    if let Ok(mut seen) = SEEN.lock() {
+        if !seen.contains(&t) {
+            info!("worn blended shape drawn over its solid core: {t}");
+            seen.push(t);
+        }
+    }
+}
+
 /// One part to assemble, with its per-actor choices.
 #[derive(Debug, Clone)]
 pub struct PartUse {
@@ -670,7 +705,8 @@ pub struct PartUse {
     pub materials: Vec<Handle<NifMaterial>>,
     /// Per shape, a second material the shape is drawn with again, from an entity of its
     /// own beside the first (the blended layer of a hair model over its solid core,
-    /// `nif_spawn::hair_model_layer`); empty or `None`: drawn once.
+    /// `nif_spawn::hair_model_layer`, or a worn blended shape over its own,
+    /// [`ActorCtx::worn_cores`]); empty or `None`: drawn once.
     pub layers: Vec<Option<Handle<NifMaterial>>>,
     /// Per shape, a replacement mesh (e.g. FaceGen-morphed), or `None` for the prepared one.
     pub meshes: Vec<Option<Handle<Mesh>>>,
@@ -988,6 +1024,26 @@ impl ActorCtx<'_, '_> {
         };
         self.cache.parts.insert(key, p.clone());
         p
+    }
+
+    /// Give the blended shapes of `part` that have solid texels their solid core
+    /// (`nif_spawn::worn_core`): `materials` gets the core and the returned list
+    /// ([`PartUse::layers`]) the blended material drawn over it. Empty when no shape has one.
+    /// Dismemberment caps are left as they are.
+    pub fn worn_cores(&mut self, part: &PreparedPart, materials: &mut [Handle<NifMaterial>]) -> Vec<Option<Handle<NifMaterial>>> {
+        let mut layers = Vec::new();
+        for (i, handle) in materials.iter_mut().enumerate() {
+            if part.shapes.get(i).is_none_or(|s| s.cap) {
+                continue;
+            }
+            let Some(texture) = self.models.materials.get(&*handle).and_then(|m| m.extension.solid_core.as_ref()).map(|s| s.texture.clone()) else { continue };
+            let solid = self.models.textures.worker_textures().solid_texels(&texture, &self.models.data);
+            let Some(core) = shared_core(&mut self.cache.cores, &mut self.models.materials, handle, solid) else { continue };
+            note_worn_core(&texture);
+            layers.resize(part.shapes.len(), None);
+            layers[i] = Some(std::mem::replace(handle, core));
+        }
+        layers
     }
 
     /// The part at `path` with a record's alternate textures on the shapes they name
@@ -2209,6 +2265,33 @@ mod rigid_hierarchy_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Everyone in the same outfit draws one core material; one that is gone is made again,
+    /// and leaves no note behind.
+    #[test]
+    fn actors_share_the_core_of_a_worn_material() {
+        use crate::texture::SolidTexels;
+        let (mut cores, mut materials) = (HashMap::new(), Assets::<NifMaterial>::default());
+        let mut blend = NifMaterial::default();
+        blend.base.alpha_mode = AlphaMode::Blend;
+        let image = Handle::<Image>::default();
+        blend.extension.solid_core = Some(crate::nif_material::SolidCoreSource { texture: "textures\\armor\\a.dds".into(), image: image.id(), animated: false });
+        blend.base.base_color_texture = Some(image);
+        let (a, b) = (materials.add(blend.clone()), materials.add(blend));
+        let first = shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole).expect("a core");
+        assert_eq!(shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole), Some(first.clone()));
+        let other = shared_core(&mut cores, &mut materials, &b, SolidTexels::Whole).expect("a core");
+        assert_ne!(other, first, "another material has its own");
+        assert_eq!(materials.len(), 4);
+        materials.remove(&first);
+        let again = shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole).expect("made again");
+        assert!(materials.contains(&again) && again != first);
+        materials.remove(&other);
+        materials.remove(&again);
+        shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole).expect("made again");
+        assert_eq!(cores.len(), 1, "the other's note is gone");
+        assert!(shared_core(&mut HashMap::new(), &mut materials, &a, SolidTexels::None).is_none(), "glass");
+    }
 
     #[test]
     fn missing_pauldron_vertices_follow_their_own_arm() {
