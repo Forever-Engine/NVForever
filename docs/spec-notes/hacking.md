@@ -524,8 +524,9 @@ decode` of the models they name, 2026-12-27]:
 
 How it is shown [design]:
 
-- The picture is drawn on a copy of the glass 0.08 units in front of the placed one; the
-  still text cards are hidden meanwhile. Of a shape's separate pieces only those at least
+- The picture is drawn on a copy of the glass 0.08 units in front of the placed one. It
+  comes in over the idle screen as the view goes up to it, and goes again on the way back;
+  the still text cards go as it comes. Of a shape's separate pieces only those at least
   half as large as the largest count as glass, and of two the one nearer to where the
   player looks is used. Up is the room's up, whichever way the texture runs.
 - The glass is seldom as wide for its height as the canvas, so all of the canvas is
