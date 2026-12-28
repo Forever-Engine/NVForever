@@ -57,6 +57,10 @@ hand. They see nothing they could not see at a real table.
 ## 4. The table on the screen
 
 It is a `PlayState::Menu`, as lockpicking is: the world and the game clock stand still.
+The game has no menu code for poker, and game time is held by the open menu's code, so the
+table is opened under the blackjack menu's (1081), which it is to the game's scripts:
+effects, needs and the people around the table wait, and go on when the player leaves. In
+co-op the shared world goes on while another player is in play, as under any menu.
 
 - **The view** (nvforever `poker_view.rs`): a camera of its own on render layer 11 draws
   the table into a picture shown behind the menu's text, from the player's seat, looking
