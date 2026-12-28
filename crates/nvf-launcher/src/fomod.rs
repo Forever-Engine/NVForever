@@ -1885,10 +1885,10 @@ impl UnpackHooks for FomodHooks {
     }
 }
 
-/// Unpack `src` into `dest`. The built-in zip and tar readers come first, and unpack at most
-/// `limit` bytes. An outside tool (`extract_external`) is used only for a format they do not
-/// read (`.7z`, `.rar`) or a file they cannot read as that format at all; an entry they
-/// refused stays refused.
+/// Unpack `src` into `dest`. The built-in zip, 7z and tar readers come first, and unpack at
+/// most `limit` bytes. An outside tool (`extract_external`) is used only for a format they do
+/// not read (`.rar`), a 7z packed in a way the 7z reader does not decode, or a file they cannot
+/// read as that format at all; an entry they refused stays refused.
 fn extract_archive(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -1901,6 +1901,18 @@ fn extract_archive(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
             Err(ReadFail::Unreadable(e)) => match extract_external(src, dest, limit) {
                 Ok(()) => reject_links(dest),
                 Err(_) => Err(e),
+            },
+        };
+    }
+    // A .7z by its first bytes or its name: the launcher's own reader first; one packed in a
+    // way it does not decode (or encrypted) goes to an installed 7-Zip (#10482).
+    if kind == Some("7z") || (kind.is_none() && name.ends_with(".7z")) {
+        return match crate::mod_archive::extract_7z_with(src, dest, limit, &mut FomodHooks) {
+            Ok(()) => reject_links(dest),
+            Err(ReadFail::Refused(e)) => Err(e),
+            Err(ReadFail::Unreadable(e)) => match extract_external(src, dest, limit) {
+                Ok(()) => reject_links(dest),
+                Err(outside) => Err(format!("{e}. {outside}")),
             },
         };
     }
@@ -3268,6 +3280,34 @@ mod tests {
         let e = stage_error(&archive);
         assert!(e.ends_with(&super::not_file_or_folder("Mod/link")), "{e}");
         assert_eq!(std::fs::read_dir(t.join("inside")).unwrap().count(), 1, "only the archive");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// A .7z installs with the launcher's own reader, whatever is installed; a damaged one ends
+    /// the install with a message (#10482).
+    #[test]
+    fn a_7z_mod_installs_without_7_zip_and_a_damaged_one_does_not() {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+        let t = std::env::temp_dir().join(format!("nvf-fomod-7z-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let archive = t.join("Mod.7z");
+        let body: Vec<u8> = (0..60_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let mut w = ArchiveWriter::create(&archive).unwrap();
+        w.push_archive_entry(ArchiveEntry::new_file("Data/Plugin.esp"), Some(&body[..])).unwrap();
+        w.finish().unwrap();
+        let facts = || FactsInput { active: HashSet::new(), present: HashSet::new(), paths: HashSet::new() };
+        let Staged::Tree { from, temp, .. } = stage(&archive, facts()).unwrap() else { panic!("one plugin is not a choice") };
+        assert_eq!(std::fs::read(from.join("Plugin.esp")).unwrap(), body, "{}", from.display());
+        discard(&temp);
+        let mut bytes = std::fs::read(&archive).unwrap();
+        for b in &mut bytes[200..400] {
+            *b ^= 0xA5;
+        }
+        std::fs::write(&archive, &bytes).unwrap();
+        let e = stage_error(&archive);
+        assert!(e.contains("Mod.7z"), "{e}");
+        assert_eq!(std::fs::read_dir(&t).unwrap().count(), 1, "only the archive");
         let _ = std::fs::remove_dir_all(&t);
     }
 

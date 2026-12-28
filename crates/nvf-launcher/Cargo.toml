@@ -16,6 +16,7 @@ desktop = [
     "dep:nvf-dlss-files", "dep:uuid", "dep:eframe", "dep:egui_extras", "dep:image",
     "dep:egui_commonmark", "dep:ureq", "dep:sha2", "dep:zip", "dep:tar", "dep:flate2",
     "dep:rfd", "dep:windows-sys", "dep:winit", "dep:winresource", "dep:trash", "dep:bytemuck",
+    "dep:sevenz-rust2",
 ]
 mobile = ["dep:zip", "dep:tar", "dep:flate2"]
 # Developer testing of the Code Mods page only: NVF_LAUNCHER_CODEMODS_DIR reads sources from a
@@ -70,6 +71,11 @@ sha2 = { version = "0.10", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"], optional = true }
+# The Mods page's .7z archives, read inside the launcher so no 7-Zip is needed (#10482). Its
+# default features off: it decodes COPY, LZMA, LZMA2, the BCJ/BCJ2 filters and DELTA, what
+# 7-Zip writes by default; an archive packed otherwise (PPMd, BZip2, AES, ...) goes to an
+# installed 7-Zip (src/archive_tools.rs). Apache-2.0, as is its lzma-rust2.
+sevenz-rust2 = { version = "0.30", default-features = false, optional = true }
 
 # Remove mod (right-click on the Mods page): the folder goes to the system's bin, the Recycle
 # Bin on Windows and the freedesktop Trash on Linux (files only, no `portal`: that brings zbus;
@@ -100,3 +106,6 @@ winresource = { version = "0.1", optional = true }
 # The tests of the version words (#8692) check them against the rule as fnv-codemod reads it,
 # the same crate and version as there. MIT/Apache-2.0.
 semver = "1"
+# The .7z reader's tests make their own small archives (src/mod_archive.rs), one packed with
+# PPMd, which the launcher's reader leaves to 7-Zip. ppmd-rust: CC0-1.0 OR MIT-0.
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress", "ppmd"] }
