@@ -1872,6 +1872,13 @@ fn an_ai_that_runs_packages_runs_their_begin_end_and_change_scripts() {
     assert_eq!(g.evaluate_package(npc), Some(FormId(PACK_IDLE)));
     assert_eq!(global(&g), 23.0);
     assert_eq!(g.current_package(npc), Some(FormId(PACK_IDLE)));
+    // On the furniture a Use Item At names: under way, so no end script (#9793), and what a
+    // met goal lets go it lets go.
+    add(&mut g);
+    g.evaluate_package(npc);
+    g.package_in_use(npc);
+    assert_eq!(global(&g), 21.0);
+    assert!(g.extra[&npc].package_goal_met);
     // Without the interval a choice runs no package script (Layer 5 behaviour).
     let mut quiet = game(&f);
     quiet.extra.entry(npc).or_default().script_package = Some(FormId(PACK_EVENTS));
@@ -7075,6 +7082,7 @@ fn built_in_plugins_report_installed() {
     assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\" >= 250"), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"CUI\""), Ok(XVal::Num(120.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"Improved Console\""), Ok(XVal::Num(3.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"UI Organizer Plugin\""), Ok(XVal::Num(230.0)));
     // No script functions; the engine does their work itself (#4491).
     assert_eq!(q(&mut g, "GetPluginVersion \"Engine Optimizations\""), Ok(XVal::Num(100.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"HighResLocalMaps\""), Ok(XVal::Num(12.0)));

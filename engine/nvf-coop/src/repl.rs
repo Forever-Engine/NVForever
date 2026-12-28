@@ -142,12 +142,53 @@ pub mod comp {
     /// Destroyed (`SetDestroyed`: a door or activator that can no longer be activated).
     pub const DESTROYED: u8 = 10;
     pub const HEALTH: u8 = 11;
-    pub const COUNT: usize = 12;
+    pub const SCENE: u8 = 12;
+    pub const SCENE_GONE: u8 = 13;
+    /// 14 and 15 are kept for other records in work (the ash piles'), which this build
+    /// does not read.
+    pub const DESTRUCTION: u8 = 16;
+    pub const COUNT: usize = 17;
+}
+
+/// Room for the fixed placement and record headers in a 1000-byte reliable item [design].
+pub const MAX_SCENE_FIELDS: usize = 940;
+
+/// Session budgets apply to the live set, including frozen models [design].
+pub const MAX_SCENES: usize = 512;
+pub const MAX_SCENE_ALIASES: usize = 256;
+pub const MAX_SCENE_BYTES: usize = 256 * 1024;
+
+/// A single atomic placement. The game owns the versioned field encoding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub alias: u32,
+    pub original: u32,
+    pub cell: u32,
+    pub count: i32,
+    pub pos: [f32; 3],
+    pub rot: [f32; 3],
+    pub scale: f32,
+    pub enabled: bool,
+    pub deleted: bool,
+    pub fields: Vec<u8>,
+}
+
+impl Scene {
+    pub fn valid(&self) -> bool {
+        (1..=32767).contains(&self.count)
+            && (self.scale == 0.0 || (0.01..=100.0).contains(&self.scale))
+            && self.pos.iter().all(|v| v.abs() <= 1_000_000.0)
+            && self.rot.iter().all(|v| v.abs() <= 3600.0)
+            && self.fields.len() <= MAX_SCENE_FIELDS
+    }
 }
 
 /// A component's value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
+    Scene(Box<Scene>),
+    /// Forget this placement. Reference zero starts a complete scene set.
+    SceneGone,
     /// Enabled, and taken away (deleted).
     Enabled { enabled: bool, deleted: bool },
     /// Where it is: its cell (0: a worldspace's persistent reference with none), position,
@@ -185,6 +226,13 @@ pub enum Value {
     /// host's world decides it (`Game::set_destroyed`'s co-op rule: a guest's quest scripts
     /// do not destroy references).
     Destroyed(bool),
+    /// How far a destructible (a car, a barrel, a gas cloud) is destroyed in the host's
+    /// world, which alone damages it: `stage` counted as GetDestructionStage counts it (-1
+    /// whole, 0 damaged above every stage, else the stage's DSTD index + 1). A guest draws
+    /// the stage's model and takes its collision; it runs no block and sets off no
+    /// explosion for it. `fresh`: the host's object reached it just now, so its debris
+    /// flies; not set for a guest that comes by afterwards. Required feature 5574.
+    Destruction { stage: i16, fresh: bool },
     /// An actor's health in the host's world, for the enemy health bar and the rest that
     /// reads it on a guest (the host owns it): its current and full Health, the DT and DR
     /// of the armour it wears (Living Anatomy's line), and whether it fights this guest's
@@ -192,6 +240,9 @@ pub enum Value {
     /// and once more, with `full` 0, when it no longer is (the guest forgets it).
     Health { cur: f32, full: f32, dt: f32, dr: f32, fighting: bool },
 }
+
+/// The highest stage a [`Value::Destruction`] carries (a DSTD index is a byte, counted from 1).
+pub const MAX_DESTRUCTION_STAGE: i16 = 256;
 
 /// One ragdoll body of a [`Value::Pose`]: its bone's place (game units, game space) and
 /// turn (a unit quaternion x, y, z, w, each times [`PoseBone::Q`]).
@@ -233,11 +284,14 @@ impl Value {
             Value::Lock { .. } => comp::LOCK,
             Value::Life { .. } => comp::LIFE,
             Value::Look { .. } => comp::LOOK,
+            Value::Scene(_) => comp::SCENE,
+            Value::SceneGone => comp::SCENE_GONE,
             Value::Exists { .. } => comp::EXISTS,
             Value::Anim { .. } => comp::ANIM,
             Value::Item { .. } => comp::ITEM,
             Value::Pose { .. } => comp::POSE,
             Value::Destroyed(_) => comp::DESTROYED,
+            Value::Destruction { .. } => comp::DESTRUCTION,
             Value::Health { .. } => comp::HEALTH,
         }
     }
@@ -258,6 +312,10 @@ impl Value {
             }
             Value::Life { dead } => b.push(u8::from(*dead)),
             Value::Destroyed(d) => b.push(u8::from(*d)),
+            Value::Destruction { stage, fresh } => {
+                b.extend_from_slice(&stage.to_le_bytes());
+                b.push(u8::from(*fresh));
+            }
             Value::Look { base, level, all_levels, rolls, worn } => {
                 b.extend_from_slice(&base.to_le_bytes());
                 b.extend_from_slice(&level.to_le_bytes());
@@ -268,6 +326,18 @@ impl Value {
                 for w in &worn[..n] {
                     b.extend_from_slice(&w.to_le_bytes());
                 }
+            }
+            Value::SceneGone => {}
+            Value::Scene(s) => {
+                for n in [s.alias, s.original, s.cell, s.count as u32] {
+                    b.extend_from_slice(&n.to_le_bytes());
+                }
+                for v in s.pos.iter().chain(&s.rot).chain([&s.scale]) {
+                    b.extend_from_slice(&v.to_le_bytes());
+                }
+                b.push(u8::from(s.enabled) | u8::from(s.deleted) << 1);
+                b.extend_from_slice(&(s.fields.len() as u16).to_le_bytes());
+                b.extend_from_slice(&s.fields);
             }
             Value::Exists { base, cell, pos, rot } => {
                 b.extend_from_slice(&base.to_le_bytes());
@@ -338,6 +408,10 @@ impl Value {
             }
             comp::LIFE => Value::Life { dead: r.u8()? != 0 },
             comp::DESTROYED => Value::Destroyed(r.u8()? != 0),
+            comp::DESTRUCTION => {
+                let stage = Some(r.u16()? as i16).filter(|s| (-1..=MAX_DESTRUCTION_STAGE).contains(s))?;
+                Value::Destruction { stage, fresh: r.u8()? != 0 }
+            }
             comp::LOOK => {
                 let base = r.u32()?;
                 let level = r.u16()?;
@@ -349,6 +423,24 @@ impl Value {
                 }
                 let worn = (0..n).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
                 Value::Look { base, level, all_levels, rolls, worn }
+            }
+            comp::SCENE_GONE => Value::SceneGone,
+            comp::SCENE => {
+                let (alias, original, cell, count) = (r.u32()?, r.u32()?, r.u32()?, r.i32()?);
+                let (pos, rot, scale) = (r.finite3()?, r.finite3()?, r.finite()?);
+                let flags = r.u8()?;
+                let len = usize::from(r.u16()?);
+                if flags > 3 || len > MAX_SCENE_FIELDS {
+                    return None;
+                }
+                let scene = Scene {
+                    alias, original, cell, count, pos, rot, scale,
+                    enabled: flags & 1 != 0, deleted: flags & 2 != 0, fields: r.take(len)?.to_vec(),
+                };
+                if !scene.valid() {
+                    return None;
+                }
+                Value::Scene(Box::new(scene))
             }
             comp::EXISTS => {
                 let base = r.u32()?;
@@ -414,6 +506,9 @@ pub fn pack_changes(changes: &[Change], max: usize) -> Vec<Vec<u8>> {
     let mut cur = vec![kind::CHANGES];
     let mut rec = Vec::with_capacity(64);
     for c in changes {
+        if matches!(&c.value, Value::Scene(s) if s.fields.len() > MAX_SCENE_FIELDS) {
+            continue;
+        }
         rec.clear();
         rec.extend_from_slice(&c.reference.to_le_bytes());
         rec.push(c.value.comp());
@@ -1196,6 +1291,15 @@ pub fn unpack_effects(item: &[u8]) -> Option<Vec<Effect>> {
 #[derive(Default)]
 pub struct Shadow {
     held: HashMap<(u32, u8), Value>,
+    /// What the guest was last told of the components only the host's list ends
+    /// ([`comp::DESTROYED`], [`comp::DESTRUCTION`]) and that must go again: the guest may
+    /// hold it still, and one no longer so must be told as over.
+    owed: HashMap<(u32, u8), Value>,
+}
+
+/// Whether a value of `comp` holds on the guest until the host says it is over.
+fn ends_by_word(comp: u8) -> bool {
+    matches!(comp, comp::DESTROYED | comp::DESTRUCTION)
 }
 
 impl Shadow {
@@ -1205,6 +1309,7 @@ impl Shadow {
         if self.held.get(&key) == Some(value) {
             return false;
         }
+        self.owed.remove(&key);
         self.held.insert(key, value.clone());
         true
     }
@@ -1212,7 +1317,28 @@ impl Shadow {
     /// The guest no longer has `reference` as sent (a digest said otherwise): every
     /// component goes again.
     pub fn forget(&mut self, reference: u32) {
-        self.held.retain(|(r, _), _| *r != reference);
+        self.owe(|r| r == reference);
+    }
+
+    /// Everything goes again (the syncing screen's ask): as [`Shadow::forget`] for each
+    /// reference. The stream goes on, so the guest keeps what it was told
+    /// ([`Shadow::told`]); one whose stream starts again gets a new shadow.
+    pub fn forget_all(&mut self) {
+        self.owe(|_| true);
+    }
+
+    fn owe(&mut self, which: impl Fn(u32) -> bool) {
+        for (key, value) in self.held.extract_if(|(r, _), _| which(*r)) {
+            if ends_by_word(key.1) {
+                self.owed.insert(key, value);
+            }
+        }
+    }
+
+    /// The references the guest was told a value of component `comp` for, those that must
+    /// go again among them.
+    pub fn told(&self, comp: u8) -> impl Iterator<Item = (u32, &Value)> {
+        self.held.iter().chain(&self.owed).filter(move |((_, c), _)| *c == comp).map(|((r, _), v)| (*r, v))
     }
 
     /// The references the guest holds a value of component `comp` for, as sent.
@@ -1225,13 +1351,9 @@ impl Shadow {
         self.held.iter().filter(move |((r, _), _)| *r == reference).map(|(_, v)| v)
     }
 
-    /// The references the guest holds a value of component `comp` for, as sent.
-    pub fn holding(&self, comp: u8) -> impl Iterator<Item = (u32, &Value)> {
-        self.held.iter().filter(move |((_, c), _)| *c == comp).map(|((r, _), v)| (*r, v))
-    }
-
     pub fn clear(&mut self) {
         self.held.clear();
+        self.owed.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -1426,6 +1548,30 @@ pub fn fnv1a(b: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn scene_placement_round_trips_and_rejects_truncation() {
+        let scene = Scene {
+            alias: 0x00FE_0001, original: 42, count: 2, cell: 17, pos: [1.0; 3], rot: [0.5; 3],
+            scale: 1.5, enabled: false, deleted: true, fields: vec![7; MAX_SCENE_FIELDS],
+        };
+        let encode = |s| pack_changes(&[Change { reference: 1, value: Value::Scene(Box::new(s)) }], 1000);
+        for scale in [-1.0, 0.001, 101.0, f32::NAN] {
+            assert!(unpack_changes(&encode(Scene { scale, ..scene.clone() })[0]).is_none());
+        }
+        for count in [0, i32::MAX] {
+            assert!(unpack_changes(&encode(Scene { count, ..scene.clone() })[0]).is_none());
+        }
+        assert!(unpack_changes(&encode(Scene { pos: [1_000_001.0; 3], ..scene.clone() })[0]).is_none());
+        assert!(unpack_changes(&encode(Scene { count: 32767, scale: 100.0, ..scene.clone() })[0]).is_some());
+        let gone = vec![Change { reference: 1, value: Value::SceneGone }];
+        assert_eq!(unpack_changes(&pack_changes(&gone, 1000)[0]), Some(gone));
+        let changes = vec![Change { reference: 0xFF00_0001, value: Value::Scene(Box::new(scene)) }];
+        let packets = pack_changes(&changes, 1000);
+        assert!(packets[0].len() <= 1000);
+        assert_eq!(unpack_changes(&packets[0]), Some(changes));
+        assert!(unpack_changes(&packets[0][..packets[0].len() - 1]).is_none());
+    }
+
+    #[test]
     fn item_kinds_are_unique() {
         // Each reliable item kind byte names one item: two pieces of co-op sharing a byte
         // (the shot and the mines once did) would read each other's items.
@@ -1573,6 +1719,8 @@ mod tests {
             Change { reference: 0x7, value: Value::Lock { has: true, locked: false, level: 50 } },
             Change { reference: 0x8, value: Value::Life { dead: true } },
             Change { reference: 0x0013_3881, value: Value::Destroyed(true) },
+            Change { reference: 0x0010_2233, value: Value::Destruction { stage: 4, fresh: true } },
+            Change { reference: 0x0010_2234, value: Value::Destruction { stage: -1, fresh: false } },
             Change { reference: 0x9, value: Value::Look { base: 0x1F, level: 12, all_levels: true, rolls: 2, worn: vec![0x10, 0x11, 0x12] } },
             Change { reference: 0xFF00_0001, value: Value::Exists { base: 0x22, cell: 0x33, pos: [1.0; 3], rot: [0.5; 3] } },
             Change { reference: 0xA, value: Value::Anim { furniture: 0x44, weapon: 0x55, hostile: true, space: 0x0010_4C00 } },
@@ -1610,6 +1758,30 @@ mod tests {
         assert!(s.take(1, &Value::Open(false)));
         s.clear();
         assert!(s.is_empty());
+    }
+
+    /// #5574: what a guest was told as destroyed goes again after a resend, and stays known
+    /// as told until then: one whole again meanwhile must be told as whole.
+    #[test]
+    fn a_forgotten_shadow_still_knows_what_only_the_host_can_end() {
+        let gone = Value::Destroyed(true);
+        let stage = Value::Destruction { stage: 3, fresh: false };
+        for all in [false, true] {
+            let mut s = Shadow::default();
+            assert!(s.take(1, &gone) && s.take(1, &stage) && s.take(1, &Value::Open(true)) && s.take(2, &gone));
+            if all { s.forget_all() } else { s.forget(1) }
+            assert_eq!(s.of(1).count(), 0, "every component goes again");
+            assert_eq!(s.told(comp::DESTRUCTION).collect::<Vec<_>>(), [(1, &stage)]);
+            assert_eq!(s.told(comp::DESTROYED).count(), 2);
+            assert_eq!(s.told(comp::OPEN).count(), 0);
+            // Told once more, it is no longer owed.
+            assert!(s.take(1, &Value::Destroyed(false)) && s.take(1, &stage));
+            assert!(s.told(comp::DESTROYED).any(|(r, v)| r == 1 && *v == Value::Destroyed(false)));
+            assert_eq!(s.told(comp::DESTRUCTION).count(), 1);
+            assert!(!s.take(1, &stage));
+            s.clear();
+            assert_eq!(s.told(comp::DESTROYED).count(), 0, "a new stream: the guest starts from nothing");
+        }
     }
 
     #[test]
@@ -1661,6 +1833,24 @@ mod tests {
         ];
         assert_eq!(unpack_changes(&pack_changes(&both, 1100).remove(0)).unwrap(), both);
         assert_ne!(v.hash(), Value::Health { cur: 38.0, full: 120.0, dt: 15.0, dr: 0.25, fighting: true }.hash());
+    }
+
+    /// The bytes of a stage are pinned, and one no destructible can have does not parse.
+    #[test]
+    fn a_destruction_stage_keeps_its_bytes_and_its_bounds() {
+        // Reference 1 at stage 4 just now, reference 2 whole again, then a door opening.
+        let item = vec![kind::CHANGES, 1, 0, 0, 0, 16, 4, 0, 1, 2, 0, 0, 0, 16, 0xFF, 0xFF, 0, 3, 0, 0, 0, comp::OPEN, 1];
+        let want = vec![
+            Change { reference: 1, value: Value::Destruction { stage: 4, fresh: true } },
+            Change { reference: 2, value: Value::Destruction { stage: -1, fresh: false } },
+            Change { reference: 3, value: Value::Open(true) },
+        ];
+        assert_eq!(unpack_changes(&item).unwrap(), want);
+        assert_eq!(pack_changes(&want, 1100), [item]);
+        for (stage, reads) in [(-2, false), (-1, true), (0, true), (MAX_DESTRUCTION_STAGE, true), (MAX_DESTRUCTION_STAGE + 1, false)] {
+            let item = pack_changes(&[Change { reference: 1, value: Value::Destruction { stage, fresh: false } }], 1100).remove(0);
+            assert_eq!(unpack_changes(&item).is_some(), reads, "{stage}");
+        }
     }
 
     /// The world components' lists keep to their bounds, and their floats are finite.
