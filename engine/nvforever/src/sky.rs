@@ -4211,6 +4211,7 @@ pub fn set_shadows(world: &mut World, on: bool) {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_clouds(
     sky: Res<SkyState>,
+    mut script: Option<ResMut<nvf_play::script::ScriptState>>,
     time: Res<Time>,
     data: Res<GameData>,
     mut textures: ResMut<TextureCache>,
@@ -4229,11 +4230,17 @@ pub fn update_clouds(
         }
         return;
     }
+    // ResetClouds refreshes both sets without disturbing the shared shadow clock.
+    let refresh = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| rt.game.take_cloud_resets());
     // Elapsed seconds, or the frozen phase of NVF_PLAY_DEBUG_CLOUD_PHASE (cloud_shadows.rs).
     let secs = crate::cloud_shadows::cloud_seconds(&time);
     // Set 0 shows the current weather while no fade runs; during a fade the set whose
     // texture already shows the new weather keeps it.
     for (mut cl, m, mut t, mut vis) in &mut clouds {
+        if refresh {
+            // Hidden layers refresh when they next appear.
+            cl.shows = None;
+        }
         t.translation = cam_t.translation;
         let (w, alpha) = match (&sky.look.prev, cl.set) {
             _ if sky.interior.is_some() => (None, 0.0),

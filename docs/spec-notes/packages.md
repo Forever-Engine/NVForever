@@ -325,6 +325,25 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
   observer check 10009-talked-package-after-a-door]. What asks for the talk again still
   has it: ResetAI, the package chosen anew, or added again (next). A talk going on as its
   actor is moved goes on, or is over if the move ended it [design].
+- **A talk through a talking activator is not the package's talk** (#10301). Chris Haversam
+  (0x000840C8) was in REPCONIntercomDialogPackage (0x000CD681: at the player, no conditions,
+  no trigger location) before the player's talks with him through the
+  two REPCONN intercoms and still after them. On the player's first entry of `RocketLabTop`
+  he opened a conversation about a second later, with the third of his opening lines (INFO
+  0x000CD87F; VMS01 then goes to stage 20), 371 units away behind a wall, within his
+  package's target distance, from where he stood. Without the intercoms he did the same with
+  the first (0x000CD87D; the stage stays at 15) and then kept the package without talking again by himself for the 45 s left
+  [observed: p146_chris_after_both_intercoms_10301, p139f_chris_without_the_intercom_10301;
+  the player put at the door's arrival point by a script]. So in ours the end of such a talk
+  leaves the speaker's Dialogue package as it was (`Game::let_go_talked_package`); before, he
+  was left in his sandbox for good. A talk in person still finishes it: he then takes another
+  package, where the original's stayed in the finished one, without a second talk either way.
+  Ours differs on the wall: a force greet needs a clear line [owner statement 2026-10-23,
+  actor-behaviour.md, "Sight and loading screens"], so he walks up until there is one and
+  greets then; owner-review.md, "An NPC's greeting through a wall". From farther than the
+  target distance, and by the real door: observer check 10301-greeting-behind-a-wall. A save
+  in which an earlier build had used the package up is repaired as it loads
+  (`fnv_game::save_repairs`).
 - The same package added again while it is still the actor's current one and its goal
   was met (no choice has dropped it yet) begins afresh: the goal is forgotten and the AI
   takes it up anew, as after ResetAI, and as a newly given package its schedule duration
@@ -930,15 +949,17 @@ use?"; Combat Package Flags "travel behavior on the way to the fire location, th
   object faces, and its goal is met [hypothesis for all of this].
 - **On furniture the package is under way, not done** (#9793): the actors on theirs read
   procedure 28 (or 2), never 17 (§4) [observed], and an end script does not run on arrival:
-  Montgomery under DLC02MontgomeryInitiallyLeaves stood at its furniture for 61 s, and
+  Montgomery under DLC02MontgomeryInitiallyLeaves was on its furniture for 61 s, and
   neither then nor after his next package had come had it run [observed:
   p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793, one run each, the quest's
   variables set by script]. He read GetSitting 2 (getting on) and procedure 0 in all 113
   samples there, an idle playing in each [observed: p118a], so he never got as far as 3, on
   it; that alone may be why his package was not done [hypothesis]. Put at that furniture (a
-  climbing marker) again, he read 2 to the end: the climb plays once, about 37 s and
-  1,190 units up, and he holds its last pose there [observed:
-  p118c_montgomery_at_his_spot_9793, one run]. Ours reads 3 and 28
+  climbing marker) again, he plays a climb once and then holds its last pose: his head and
+  hands rose by about 1,190 units over the first 37 s read, then stayed within 0.02 units
+  for the last 10 s, with GetSitting 2, procedure 0 and IsIdlePlaying 1 unchanged, so
+  IsIdlePlaying 1 does not mean that the clip still moves [observed:
+  p118c_montgomery_at_his_spot_9793, one run; his own GetPos was not read]. Ours reads 3 and 28
   there once he is on it. So here its end script and OnPackageDone do not run while the
   furniture is used (`Game::package_in_use`). Must Complete, Must Reach Location and a
   script package's hold let the actor go as at a met goal [design: not measured].
@@ -1418,7 +1439,7 @@ packages, packages in no list, placed actors whose base lists packages).
   or does the conversation open from 343 units? Is the player held meanwhile ("Do Not
   Control Target Movement" off)? Also: what a stored distance of 0 means, how fast an
   actor goes up to its target, whether a package whose conversation is over starts
-  again while it stays valid (NVForever: the actor chooses again as the conversation
+  again while it stays valid (one held in person; through an activator, §3, #10301. NVForever: the actor chooses again as the conversation
   ends and leaves that list package out while its conditions pass, until ResetAI,
   `Game::let_go_talked_package` [hypothesis, from the data: Camp McCarran's
   V22AngelaWilliamsTalkTrigger, SCPT 0x0017B776, takes the controls every frame
@@ -1785,6 +1806,20 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   skipped, so nobody appears in sight (`fnv_ai::Ai::arrive_unseen`, engine `residents.rs`
   `Core::arrive_staged`). The crossing moves nobody; meanwhile the place's residents go on
   in the high process (observer check 5771-npc-followed-through-a-door).
+- **Counted from the place arrived in** (#9464): the trip is known some frames before the
+  player moves, and the interiors "behind a door" are looked up only after the move. Looked
+  up before, they were those of the place left, and nobody behind the new place's doors
+  was put anywhere: the two day guards of Camp McCarran's monorail (0x000FC20A, 0x000FC20C),
+  placed in CampMCTermInt01 with posts beside the monorail door of CampMCTermInt02
+  [observed: FalloutNV.esm, read with fnvtool], set off on a walk of about 9,000 units as the player came in
+  [observed: our runs].
+- **A co-op guest away from the host** (#9464) [design]: the host runs that place, so the
+  host gives the guest's arrival (joining there, a load door, another worldspace, or a move
+  of more than three cells) the same treatment: the residents of the guest's surroundings and
+  of the interiors behind their doors that no player had around them in the last game hour
+  are put at their package's place. Nobody whom the host or another guest has in sight is
+  moved, and nobody is put there. No screen of the host's hides the work, so it is spread
+  over frames (`Core::arrive_guests`, `coop/areas.rs` `came_by_travel`).
 - **Open** (docs/handoff/observer-checks.md, check 68): whether the original puts the
   actor exactly at the walk's end or somewhere part-way / within the package's radius;
   whether a short fast travel inside the loaded area moves anybody (ours: nobody,
@@ -1825,6 +1860,11 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   within 0.7 s and those whose package is elsewhere were there in the same reading: Shorty
   and Red in the police station, Birch (0x0602A2C5) outside the Oasis gate, in another
   worldspace. None was read on the way.
+- **In co-op, and behind a seamless door** [design, #10218]: for this rule the loaded area
+  takes in the surroundings of every guest away from the host and the far side of a seamless
+  door loaded ahead, at both ends of the walk. An actor beside a guest walks, and nobody
+  appears beside one. Behind the seamless door the arrival of §8 puts the actors at their
+  places instead.
 - **Locked doors and an actor nobody sees** (issue #10201) [observed: base game, a Travel
   package to a goal behind the door; load door 0x00158428 in runs p109b, p109c, p110b and
   p113b, door 0x000CE892, which opens in place, in p114b and p115a; the whole table is on the
