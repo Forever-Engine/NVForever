@@ -624,7 +624,7 @@ impl Radio {
                 // A non-seekable MP3 probe keeps a tagged frame count but skips
                 // Symphonia's extrapolation from the opening frames (#10087).
                 let d = open_decoder(&bytes, !mp3_path(path))?;
-                radio_file_seconds(path, d.total_duration(), || {
+                radio_file_seconds(path, bytes.len(), d.total_duration(), || {
                     let (ch, rate) = (d.channels().get() as f64, d.sample_rate().get() as f64);
                     d.count() as f64 / (ch * rate)
                 })
@@ -639,12 +639,19 @@ fn mp3_path(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mp3"))
 }
 
-/// Use the MP3 length probe's nonzero duration, else count samples
-/// [design, #10087, docs/spec-notes/radio.md §6].
-fn radio_file_seconds(path: &str, duration: Option<Duration>, count_seconds: impl FnOnce() -> f64) -> f64 {
+/// Use the MP3 length probe's nonzero duration if a file of `bytes` can last that long,
+/// else count samples [design, #10087, docs/spec-notes/radio.md §6].
+fn radio_file_seconds(
+    path: &str,
+    bytes: usize,
+    duration: Option<Duration>,
+    count_seconds: impl FnOnce() -> f64,
+) -> f64 {
     if mp3_path(path) {
-        if let Some(d) = duration.filter(|d| !d.is_zero()) {
-            return d.as_secs_f64();
+        // The lowest MP3 bitrate, 8 kbit/s, takes 1,000 bytes a second.
+        let longest = bytes as f64 / 1_000.0;
+        if let Some(d) = duration.map(|d| d.as_secs_f64()).filter(|&d| d > 0.0 && d <= longest) {
+            return d;
         }
     }
     count_seconds()
@@ -1873,10 +1880,14 @@ mod tests {
     #[test]
     fn mp3_duration_skips_the_sample_count_only_when_available() {
         let known = Some(Duration::from_millis(1250));
-        assert_eq!(radio_file_seconds("song.Mp3", known, || panic!("counted a whole MP3")), 1.25);
-        assert_eq!(radio_file_seconds("song.mp3", None, || 2.0), 2.0);
-        assert_eq!(radio_file_seconds("song.mp3", Some(Duration::ZERO), || 3.0), 3.0);
-        assert_eq!(radio_file_seconds("song.mp3.wav", known, || 4.0), 4.0);
+        assert_eq!(radio_file_seconds("song.Mp3", 1_250, known, || panic!("counted a whole MP3")), 1.25);
+        assert_eq!(radio_file_seconds("song.mp3", 1_250, None, || 2.0), 2.0);
+        assert_eq!(radio_file_seconds("song.mp3", 1_250, Some(Duration::ZERO), || 3.0), 3.0);
+        assert_eq!(radio_file_seconds("song.mp3.wav", 1_250, known, || 4.0), 4.0);
+        // Longer than the file can hold, by a little and by a frame count of 0 that wrapped round.
+        assert_eq!(radio_file_seconds("song.mp3", 1_249, known, || 5.0), 5.0);
+        let wrapped = Some(Duration::from_secs(u64::MAX / 48_000));
+        assert_eq!(radio_file_seconds("song.mp3", 5_000_000, wrapped, || 6.0), 6.0);
     }
 
     // MPEG-1 Layer III, mono, 48 kHz, no padding. The two frame sizes are
@@ -1939,6 +1950,16 @@ mod tests {
         no_count[21..25].copy_from_slice(b"Xing");
         no_count.extend_from_slice(&audio);
         check_mp3_length(no_count, false);
+    }
+
+    #[test]
+    fn mp3_length_counts_samples_when_the_tag_is_longer_than_the_file() {
+        let mut bytes = silent_mp3_frame(false);
+        bytes[21..25].copy_from_slice(b"Xing");
+        bytes[25..29].copy_from_slice(&1u32.to_be_bytes());
+        bytes[29..33].copy_from_slice(&u32::MAX.to_be_bytes());
+        bytes.extend(silent_mp3_frame(false).repeat(40));
+        check_mp3_length(bytes, true);
     }
 
     /// The stations received once go with the save and come back with it.
