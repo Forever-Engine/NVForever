@@ -208,9 +208,6 @@ pub fn is_script_menu(code: u16) -> bool {
 /// Default of `NVF_PLAY_TEST_SCRIPT_MENUS` in unattended runs, seconds.
 pub const UNATTENDED_MENU_SECONDS: f32 = 0.25;
 
-/// The game's periodic package choice, seconds [documented: GECK wiki; packages.md §3].
-pub const PACKAGE_INTERVAL: f64 = 10.0;
-
 /// `nvforever --play --no-messages`: message boxes that ask nothing are answered at once;
 /// scripts' never open (inserted before the play plugin).
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -1177,7 +1174,7 @@ impl Runtime {
         // `GameConfig::modal_message_boxes`). With actors living by their packages, the
         // packages' scripts and idles run from the first frame (the residents ask for the
         // same interval when they start).
-        let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(PACKAGE_INTERVAL), resolve_scripted_dismemberment: true, native_mcm, ..GameConfig::default() };
+        let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(fnv_game::ai::PACKAGE_INTERVAL), resolve_scripted_dismemberment: true, native_mcm, ..GameConfig::default() };
         let mut game = fnv_extender::new_game(data, World::new(sim.forms, sim.refs, sim.world.config()), cfg);
         if let Some(tweaks) = tweaks {
             game.bind_stewie_stat_settings(tweaks);

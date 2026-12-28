@@ -222,8 +222,11 @@ fn destroyed_refs_from_the_index_match_the_full_walk() {
     both_ways(&mut g, &[a, b]);
 }
 
+/// Actors new to the periodic choice (created, enabled, resurrected, their AI back on) get
+/// their first package within a second, not at the turn the others wait for together
+/// (#10481).
 #[test]
-fn newly_eligible_actors_choose_at_the_next_periodic_scan_in_form_id_order() {
+fn newly_eligible_actors_choose_within_a_second_in_form_id_order() {
     use crate::{data::ActorDef, package::PackageDef, trace::EventKind};
 
     let (mut data, mut forms, refs) = empty_game();
@@ -239,7 +242,7 @@ fn newly_eligible_actors_choose_at_the_next_periodic_scan_in_form_id_order() {
     g.loaded_cells.insert(cell);
     g.time = 1.0;
     g.tick_packages();
-    assert_eq!(g.package_scan_due, 11.0);
+    assert_eq!(g.package_scan_due, 2.0);
 
     let actors = std::array::from_fn::<_, 4, _>(|_| g.create_at(base, Some(cell), [0.0; 3], [0.0; 3]).unwrap());
     let [_, enabled, resurrected, unpaused] = actors;
@@ -247,7 +250,7 @@ fn newly_eligible_actors_choose_at_the_next_periodic_scan_in_form_id_order() {
     g.extra.entry(resurrected).or_default().dead = true;
     g.extra.entry(unpaused).or_default().ai_off = true;
 
-    g.time = 5.0;
+    g.time = 1.5;
     crate::functions::refs::enable_ref(&mut g, enabled, false).unwrap();
     g.resurrect(resurrected, false);
     g.extra.entry(unpaused).or_default().ai_off = false;
@@ -262,9 +265,9 @@ fn newly_eligible_actors_choose_at_the_next_periodic_scan_in_form_id_order() {
     };
     g.tick_packages();
     assert!(chosen(&g).is_empty());
-    assert_eq!(g.package_scan_due, 11.0);
+    assert_eq!(g.package_scan_due, 2.0);
 
-    g.time = 11.0;
+    g.time = 2.0;
     g.tick_packages();
     assert_eq!(chosen(&g), actors);
 }

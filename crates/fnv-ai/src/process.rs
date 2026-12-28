@@ -459,12 +459,15 @@ impl Ai {
         // area, updated every frame: the periodic choice is often enough for its short steps,
         // as in sight. Chosen every frame, packages with a random condition were drawn again
         // each time, until one that keeps the actor at home won (#10408) [documented: GECK
-        // wiki, packages "seem to be re-evaluated every 10 seconds"; a change of process
-        // level is not among what asks for a choice].
+        // wiki, a change of process level is not among what asks for a choice].
         self.no_door_out_of_sight(game, actor);
         let periodic = self.coming.contains(&actor) && game.current_package(actor).is_some();
-        if !periodic && game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
+        if periodic {
+            game.package_turn_with_loaded(actor);
+        } else if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
             game.update_package(actor);
+            // This is its periodic choice out here: every 18 s or 120 s (#10481).
+            game.package_chosen_far(actor);
         }
         let mut left = seconds;
         let package = self.agents.get(&actor).and_then(|a| a.package);

@@ -5669,3 +5669,29 @@ fn a_line_that_links_from_its_own_topic_does_not_answer_itself() {
     assert_eq!(lines, vec![0xF83, 0xF84], "the chain runs to its last line, said once");
     assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::ActorConversationEnded { reason: "no_links", lines: 2, .. })));
 }
+
+/// At the end of a conversation between two actors both choose their package at once, not
+/// at their next turn [observed: job p150a_random_package_beside_10408] (#10481).
+#[test]
+fn the_sides_of_an_actor_conversation_choose_again_as_it_ends() {
+    let f = leaving_speaker_fixture();
+    let (a, b) = (FormId(NPC1_REF), FormId(NPC2_REF));
+    let mut g = game(&f);
+    // No turn of the periodic choice comes in between.
+    g.cfg.package_interval = Some(10_000.0);
+    g.evaluate_package(a);
+    g.frames(60);
+    assert_eq!(current_package(&g), Some(FormId(P_STAY)));
+    g.start_actor_conversation(a, b, Some(FormId(T_ARGUE))).unwrap();
+    g.extra.entry(a).or_default().script_package = Some(FormId(P_LEAVE));
+    for _ in 0..20_000 {
+        g.tick();
+        if !g.in_actor_conversation(a) {
+            break;
+        }
+        assert_eq!(current_package(&g), Some(FormId(P_STAY)), "while they talk");
+    }
+    assert!(!g.in_actor_conversation(a));
+    g.frames(2);
+    assert_eq!(current_package(&g), Some(FormId(P_LEAVE)));
+}

@@ -393,7 +393,7 @@ pub struct GameConfig {
     /// change scripts run when it starts, finishes and is replaced. `None` (the
     /// default): packages change only when a script or an input asks
     /// (`EvaluatePackage`, the runner's `package` input), as in Layer 5. The game's
-    /// interval is about 10 seconds [documented: GECK wiki, How Are Packages Evaluated].
+    /// is [`crate::ai::PACKAGE_INTERVAL`].
     #[serde(default)]
     pub package_interval: Option<f64>,
     /// A Goodbye line the player chooses closes the conversation at once and the actor

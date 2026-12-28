@@ -104,6 +104,22 @@ pub enum SandboxPhase {
 /// The least time between two scans for actors whose choice is due, in seconds.
 const SCAN_STEP: f64 = 0.25;
 
+/// The most time between two such scans, in seconds: how long an actor new to the loaded
+/// area waits for its first package at most [design].
+const NEWCOMER_SCAN: f64 = 1.0;
+
+/// How often an actor in the loaded area chooses its package again, seconds of play, the
+/// value of [`crate::game::GameConfig::package_interval`] for the game and the tools
+/// [observed: jobs p150a_random_package_beside_10408 (a random condition was drawn again about
+/// every 20 s) and p152a_fixed_condition_beside_10408 (a changed condition showed after 1.4
+/// to 18.9 s); the GECK wiki has "seem to be re-evaluated every 10 seconds"].
+pub const PACKAGE_INTERVAL: f64 = 20.0;
+
+/// How often one out of the loaded area does that the low process does not choose for
+/// (`fnv_ai::process`), seconds [observed: a changed condition showed after 20 to 125 s, job
+/// p152b_fixed_condition_away_10408; design: that it is the Low level's 120 s].
+pub const UNLOADED_PACKAGE_INTERVAL: f64 = 120.0;
+
 impl<'a> Game<'a> {
     /// The AI package list of an actor reference: its base form's `PKID` list, or its
     /// template's when the template supplies the AI packages, followed through
@@ -1184,9 +1200,9 @@ impl<'a> Game<'a> {
         None
     }
 
-    /// The periodic choice the game makes for an actor (about every 10 seconds
-    /// [documented: "seem to be", GECK wiki; observed: actors switched 0.4 to 26 real
-    /// seconds after a schedule boundary]): choose again unless the current package is
+    /// The periodic choice the game makes for an actor (about every 20 seconds near the
+    /// player [observed: [`PACKAGE_INTERVAL`]; actors switched 0.4 to 26 real seconds after a
+    /// schedule boundary]): choose again unless the current package is
     /// held ([`Game::package_held`]) or a Dialogue package's talk with another actor
     /// holds it ([`Game::in_package_talk`]).
     pub fn update_package(&mut self, actor: FormId) -> Option<FormId> {
@@ -1357,9 +1373,11 @@ impl<'a> Game<'a> {
     }
 
     /// The periodic package choice, from [`Game::tick`]: every actor chooses when it is
-    /// first seen and then every `package_interval` seconds. Actors do not all choose
-    /// in the same frame: each has a fixed phase within the interval, from its FormID
-    /// [our choice; observed: switch delays after a boundary are spread, not equal].
+    /// first seen; one in the loaded area then every `package_interval` seconds, in step
+    /// with the others there ([`Game::package_turn`]), one out of it every
+    /// [`UNLOADED_PACKAGE_INTERVAL`] unless its low process chooses for it first
+    /// ([`Game::package_chosen_far`]). With no cells loaded (a headless run) every actor
+    /// counts as in the loaded area.
     pub(crate) fn tick_packages(&mut self) {
         let Some(interval) = self.cfg.package_interval.filter(|i| *i > 0.0) else { return };
         self.end_timed_packages();
@@ -1367,7 +1385,10 @@ impl<'a> Game<'a> {
             return;
         }
         let now = self.time;
-        let mut next = now + interval;
+        // Not only when the next turn comes: the others wait for theirs together, so an
+        // actor new here (enabled, created, come in by a door) would stand without a
+        // package for most of the interval.
+        let mut next = now + NEWCOMER_SCAN;
         for a in self.package_actors() {
             if !self.present(a) || self.extra.get(&a).is_some_and(|e| e.dead) || self.ai_off(a) {
                 continue;
@@ -1376,13 +1397,17 @@ impl<'a> Game<'a> {
             // there (`Game::outfit_loaded_actors`).
             let _ = self.world.outfit(a);
             self.maybe_apply_npc_weapon_mods(a);
-            let due = match self.extra.get(&a).and_then(|e| e.package_due) {
+            let loaded = self.loaded_cells.is_empty() || self.cell_of(a).is_some_and(|c| self.loaded_cells.contains(&c));
+            let turn = if loaded { package_turn(now, a, interval) } else { now + UNLOADED_PACKAGE_INTERVAL };
+            let had = self.extra.get(&a).and_then(|e| e.package_due);
+            let due = match had {
+                // One that came into the loaded area keeps step there from now on.
+                Some(d) if loaded => d.min(turn),
                 Some(d) => d,
                 None => {
-                    // First sight: choose now, then keep to the actor's phase.
-                    let phase = (a.0.wrapping_mul(2_654_435_761) >> 22) as f64 / 1024.0;
+                    // First sight: choose now.
                     self.update_package(a);
-                    now + interval * phase
+                    turn
                 }
             };
             let due = if now >= due {
@@ -1391,15 +1416,58 @@ impl<'a> Game<'a> {
                 if let Some(p) = self.extra.get(&a).and_then(|e| e.current_package) {
                     self.package_location_doors(a, p);
                 }
-                due + interval * ((now - due) / interval).floor().max(0.0) + interval
+                turn
             } else {
                 due
             };
-            self.extra.entry(a).or_default().package_due = Some(due);
+            if had != Some(due) {
+                self.extra.entry(a).or_default().package_due = Some(due);
+            }
             next = next.min(due);
         }
         self.package_scan_due = next.max(now + SCAN_STEP);
     }
+
+    /// The low process has just chosen `actor`'s package at its own update out of the loaded
+    /// area (`fnv_ai::process`): the periodic choice leaves the actor to it, and comes only if
+    /// no such update does for longer than the slowest of them.
+    pub fn package_chosen_far(&mut self, actor: FormId) {
+        if self.runs_packages() {
+            self.extra.entry(actor).or_default().package_due = Some(self.time + UNLOADED_PACKAGE_INTERVAL + SCAN_STEP + NEWCOMER_SCAN);
+        }
+    }
+
+    /// `actor`, out of the loaded area but on its way into it, has its periodic choice with
+    /// those inside rather than at the pace of the unloaded.
+    pub fn package_turn_with_loaded(&mut self, actor: FormId) {
+        let Some(interval) = self.cfg.package_interval.filter(|i| *i > 0.0) else { return };
+        let turn = package_turn(self.time, actor, interval);
+        if self.extra.get(&actor).is_some_and(|e| e.package_due.is_none_or(|d| d > turn)) {
+            self.extra.entry(actor).or_default().package_due = Some(turn);
+        }
+    }
+
+    /// `actor`'s periodic choice comes at the next tick rather than at its turn: a
+    /// conversation between actors it was in is over [observed: job p150a_random_package_beside_10408,
+    /// a random condition was drawn again when a conversation ended].
+    pub(crate) fn choose_package_next(&mut self, actor: FormId) {
+        if self.runs_packages() && self.extra.get(&actor).is_some_and(|e| e.current_package.is_some()) {
+            self.extra.entry(actor).or_default().package_due = Some(self.time);
+            self.package_scan_due = self.time;
+        }
+    }
+}
+
+/// When `actor`, in the loaded area, next has its periodic choice after `now`: the turns come
+/// `interval` apart for everybody, each actor a little after the start of its turn by its
+/// FormID, all within a twentieth of the interval (1 s of the 20) [observed: job
+/// p152a_fixed_condition_beside_10408, all changed actors took it up within about 1 s of
+/// each other; design: the order].
+fn package_turn(now: f64, actor: FormId, interval: f64) -> f64 {
+    let phase = (actor.0.wrapping_mul(2_654_435_761) >> 22) as f64 / 1024.0 * interval / 20.0;
+    let turn = (((now - phase) / interval).floor() + 1.0) * interval + phase;
+    // Rounding can land on `now` itself.
+    if turn > now { turn } else { turn + interval }
 }
 
 /// Whether `base` is an actor base: an NPC_, a CREA, or a leveled list of them (LVLN,
