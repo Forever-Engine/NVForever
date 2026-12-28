@@ -579,6 +579,13 @@ Five pushes: force 10 three times (the session restarted twice for a plugin faul
 
 ### Wave 6D-7 Live Observation (2026-11-25)
 - **`GetLifeState` and `SetUnconscious 1` on dead actors** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 528`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging, catalog `tools/capture/nvse/catalogs/wave6d7_actors_avs_aid_slots_observed.json`, probe `w6d7_40_set_unconscious_dead_and_get_life_state_all`]: `GetLifeState` returns `0` alive, `2` dead, and `3` unconscious; calling `SetUnconscious 1` on a dead actor transitions it into unconscious state and `Resurrect 0` restores alive state (`ls(init=0,u=3/1,a=0,d=2,td=0.0000,dU=1/3,res=0/0/d=0)`).
+  - **`SetUnconscious 0` on a dead actor leaves it dead** and changes nothing else
+    [observed: capture p123a_set_unconscious_0_on_the_dead_10223, two actors in each of four
+    cases: an ordinary actor, one unconscious when killed, a robot, and a robot on which it
+    was called in every frame; #10223]. The GECK wiki's note ("Using this on dead actors will
+    cause them to be resurrected") names no flag, and holds for 1. Tale of Two Wastelands' lab Protectrons run `SetUnconscious 0` in every GameMode
+    frame while they fight [observed: SCPT 0A00B855]; brought back by it, none of them could
+    be killed.
 
 ## Wave 6D-8 Live Observation (2026-11-25)
 
