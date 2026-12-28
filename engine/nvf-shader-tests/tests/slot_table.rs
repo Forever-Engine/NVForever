@@ -145,7 +145,7 @@ fn no_two_nvforever_slots_share_a_number() {
         bevy_view.iter().filter(|(_, n)| !n.starts_with("nvf_")).map(|(b, _)| *b).collect();
     let bevy_top = *bevy_numbers.iter().max().expect("Bevy's mesh view bindings");
     let mut files = Vec::new();
-    for dir in ["nvforever/src", "nvf-assets/src", "nvf-play/src", "nvf-rtgi-live/src", "vendor/bevy_pbr/src"] {
+    for dir in ["nvforever/src", "nvf-render/src", "nvf-assets/src", "nvf-play/src", "nvf-rtgi-live/src", "vendor/bevy_pbr/src"] {
         shader_files(dir, &mut files);
     }
     let mut owners: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
@@ -181,7 +181,7 @@ fn no_two_nvforever_slots_share_a_number() {
             failures.push(format!("sky material binding {binding} is declared more than once in sky.wesl: {names:?}"));
         }
     }
-    let sky_rs = read("nvforever/src/sky.rs");
+    let sky_rs = read("nvf-render/src/sky.rs");
     let start = sky_rs.find("pub struct SkyDisplay {").expect("SkyDisplay in sky.rs");
     let display = &sky_rs[start..start + sky_rs[start..].find("\n}\n").expect("the end of SkyDisplay")];
     // `#[uniform(100)]`, `#[texture(101)]`, `#[sampler(102)]`, `#[storage(105, read_only)]`:

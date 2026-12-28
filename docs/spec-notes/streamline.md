@@ -2,7 +2,7 @@
 
 An optional renderer feature of NVForever's own, not a claim about the original game. What
 NVIDIA Streamline 2.14.16 expects of a host and does on its side, as far as
-`engine/nvforever/src/dlss/` relies on it. Design, decisions and the spike's results:
+`engine/nvf-render/src/dlss/` relies on it. Design, decisions and the spike's results:
 [dlss-upscaling](../design/dlss-upscaling.md).
 
 Sources: the public repository NVIDIA-RTX/Streamline at tag v2.14.16 (MIT). `include/…` and the
@@ -113,7 +113,7 @@ words; no NVIDIA text or code is reproduced here beyond names.
   gives a base of 8 phases times the square of the display-to-render ratio, with a minimum per
   mode in its table: 8 for DLAA, 18 for Quality, 24 for Balanced, 32 for Performance and 72
   for Ultra Performance. NVForever rounds the product up and takes at least the minimum
-  (`engine/nvforever/src/dlss/sizing.rs`).
+  (`engine/nvf-render/src/dlss/sizing.rs`).
 - [documented] The texture mip bias: the same guide (§3.5 "Mip-Map Bias", p. 14) gives the
   native bias plus log2 of the render width over the display width, minus one, plus a small
   tuning term. NVForever uses a native bias and tuning term of 0 (`dlss/sizing.rs`).
@@ -190,7 +190,7 @@ words; no NVIDIA text or code is reproduced here beyond names.
 ## DLSS Frame Generation
 
 What Streamline 2.14.16 documents of DLSS Frame Generation (DLSS-G), Reflex and PCL as
-`engine/nvforever/src/dlss/` relies on it (#2317; design:
+`engine/nvf-render/src/dlss/` relies on it (#2317; design:
 [dlss-frame-generation](../design/dlss-frame-generation.md)). Sources beside the above:
 `include/sl_dlss_g.h`, `include/sl_reflex.h`, `include/sl_pcl.h`, `docs/ProgrammingGuideDLSS_G.md`
 (DG), `docs/ProgrammingGuideReflex.md` (RG), `docs/ProgrammingGuidePCL.md`, the Reflex plugin's
@@ -302,5 +302,5 @@ v2.14.16, commit 94da85b6594e6c5109e84f995f5969811014c71f (MIT), read 2026-11-24
   `nvngx_dlss.dll`, which it then used. [hypothesis] A DLSS in that cache for NVForever's ids
   would be used instead of the player's file; NVIDIA does not document the choice.
 
-Sources, licences and NVForever's translation of the headers: `engine/nvforever/src/dlss/`
+Sources, licences and NVForever's translation of the headers: `engine/nvf-render/src/dlss/`
 (ffi.rs, security.rs); the vendored change for the Vulkan library: `engine/vendor/README.md`.

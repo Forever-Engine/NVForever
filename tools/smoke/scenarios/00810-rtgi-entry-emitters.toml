@@ -3,7 +3,7 @@ name = "rtgi-entry-emitters"
 source = "[design, #3009] docs/design/rtgi-solver.md, Glowing surfaces. The Prospector Saloon's entry counts the emitting materials, glow maps and placed shapes in the assembled ray scene."
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
-paths = ["engine/nvf-rtgi/src/**", "engine/nvf-rtgi-live/src/**", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_collect/**", "engine/nvforever/src/dev_aids.rs"]
+paths = ["engine/nvf-rtgi/src/**", "engine/nvf-rtgi-live/src/**", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_collect/**", "engine/nvf-render/src/dev_aids.rs"]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages"]
 run_seconds = 15

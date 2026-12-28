@@ -2,7 +2,7 @@
 
 Status 2026-11-17: cloud shadows (#2670) built as a player's switch: the plumbing (stage
 C0, the base for terrain shadows #2671) with a debug view and a test producer, the cloud
-producer (C1, `engine/nvforever/src/cloud_shadows.rs`) and the settings row with the
+producer (C1, `engine/nvf-render/src/cloud_shadows.rs`) and the settings row with the
 water highlight and the first-person arms (C2, §7); the relative transmittance (§7a) after the
 contributor's play-test of 2026-11-17. Terrain shadows (#2671, T0-T2) fill the terrain
 slot: the receivers and the row Terrain shadows (experimental) are built (§5a,
@@ -18,7 +18,7 @@ choice, not a fact about the original game.
 
 ## 1. The interface
 
-Producers write the main-world resource `SunVisibility` (`engine/nvforever/src/sun_visibility.rs`):
+Producers write the main-world resource `SunVisibility` (`engine/nvf-render/src/sun_visibility.rs`):
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -29,7 +29,7 @@ Producers write the main-world resource `SunVisibility` (`engine/nvforever/src/s
 | `debug` | `DebugMode` (`Off`, `Cloud`, `Terrain`, `Combined`) | the debug view |
 
 Axes are Bevy's world axes (y up), units game units. In the shader
-(`engine/nvforever/src/sun_visibility.wesl`):
+(`engine/nvf-render/src/sun_visibility.wesl`):
 
 - `nvf_sun_visibility(world_position, direction_to_light, cascade_shadow, view_z) -> f32`
   gives V; `nvf_sun_visibility_parts` gives K, T, Vsolid and V together.

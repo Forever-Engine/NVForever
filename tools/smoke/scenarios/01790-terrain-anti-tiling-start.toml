@@ -4,7 +4,7 @@ source = "[design, #2551] engine/nvforever/src/terrain.rs \"Anti-tiling\": start
 areas = ["renderer", "graphics", "terrain"]
 paths = [
   "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvf-assets/src/terrain_sampling.wesl",
-  "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/pipeline_gate.rs",
+  "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvforever/src/graphics.rs", "engine/nvf-render/src/pipeline_gate.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "terrain-anti-tiling"]

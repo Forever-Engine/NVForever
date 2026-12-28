@@ -72,7 +72,7 @@ smoke command refuses to run.
 - `data_files = ["Mod.esp", …]`: the scenario is skipped unless the Data folder holds these
   files (a mod the repository cannot ship, such as Just Assorted Mods; names without case).
 - NVF_SMOKE_DEV_AIDS=1 says the exe was built with the developer aids (`cargo build --release
-  -p nvforever --features dev-aids`; engine/nvforever/src/dev_aids.rs): scenarios that set one
+  -p nvforever --features dev-aids`; engine/nvf-render/src/dev_aids.rs): scenarios that set one
   of those aids require it, the one that checks a release build ignores them runs only
   without it.
 - `front = true` (game scenarios): the runner holds the launch's window in front while it

@@ -7,7 +7,7 @@ choice, none of it a claim about the original game, which has no bounce light. *
 for**: the Graphics row Ray-traced bounce light (`rt-bounce-light`, off in every preset, read at
 the start; with it live updates and the Pip-Boy light's full transient lane, and its look from the
 Bounce light look row: `engine/nvforever/src/rt_settings.rs`) turns it on, or in a build with the
-aids (`engine/nvforever/src/dev_aids.rs`) the developer aid `NVF_PLAY_DEBUG_RTGI_ENTRY=1`, which wins
+aids (`engine/nvf-render/src/dev_aids.rs`) the developer aid `NVF_PLAY_DEBUG_RTGI_ENTRY=1`, which wins
 where it is set; the developer keys (F7, F8) and the debug line exist only with the aids. A refusal
 of the device's stage one greys the row for the run. With it off
 nothing here runs: no capture, no worker, no thread, no request and no hold, and the loading screen

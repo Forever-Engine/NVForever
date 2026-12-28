@@ -1,9 +1,9 @@
 [[scenario]]
 name = "night-sky-detail"
-source = "[design, #2995] engine/nvforever/src/night_sky.rs, sky.wesl, docs/design/graphics-enhanced.md §3.19: the Night sky detail switch (off by default and in every preset) turned on in the pause menu outdoors at Goodsprings at 23:00 on day 0 (a full moon) works its figures from the shown weather and the moon (the debug multiplier 2 read once) and logs them, puts a twinkle into the stars' materials and a glow into the dome's (its applied line), and stays on after the game resumes; the sky parts' shader (with the twinkle, the moon glow and the moonlit clouds) compiles, without a rendering error"
+source = "[design, #2995] engine/nvf-render/src/night_sky.rs, sky.wesl, docs/design/graphics-enhanced.md §3.19: the Night sky detail switch (off by default and in every preset) turned on in the pause menu outdoors at Goodsprings at 23:00 on day 0 (a full moon) works its figures from the shown weather and the moon (the debug multiplier 2 read once) and logs them, puts a twinkle into the stars' materials and a glow into the dome's (its applied line), and stays on after the game resumes; the sky parts' shader (with the twinkle, the moon glow and the moonlit clouds) compiles, without a rendering error"
 areas = ["renderer", "graphics", "settings", "sky"]
 paths = [
-  "engine/nvforever/src/night_sky.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/sky.wesl",
+  "engine/nvf-render/src/night_sky.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/sky.wesl",
   "engine/nvf-shader-tests/tests/sky.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:night-sky-detail", NVF_PLAY_DEBUG_NIGHT_SKY = "2" }

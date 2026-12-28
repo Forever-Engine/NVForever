@@ -1,9 +1,9 @@
 [[scenario]]
 name = "desert-haze"
-source = "[design, #2675] engine/nvforever/src/haze.rs, fog.rs GAME_FOG, docs/design/graphics-enhanced.md §3.16: the Desert haze switch (off by default and in every preset) turned on while the game runs outdoors at Goodsprings at noon writes the haze's figures, worked from the shown weather, into the fog and logs them; turned off it logs off; the shader edits it rides on (pbr_functions.wesl apply_fog, fog.wesl) are in place and every world pipeline compiles, without a rendering error"
+source = "[design, #2675] engine/nvf-render/src/haze.rs, fog.rs GAME_FOG, docs/design/graphics-enhanced.md §3.16: the Desert haze switch (off by default and in every preset) turned on while the game runs outdoors at Goodsprings at noon writes the haze's figures, worked from the shown weather, into the fog and logs them; turned off it logs off; the shader edits it rides on (pbr_functions.wesl apply_fog, fog.wesl) are in place and every world pipeline compiles, without a rendering error"
 areas = ["renderer", "graphics", "settings"]
-paths = [
-  "engine/nvforever/src/haze.rs", "engine/nvforever/src/fog.rs", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl",
+paths = ["engine/nvforever/src/render_tests/haze.rs",
+  "engine/nvf-render/src/haze.rs", "engine/nvf-render/src/fog.rs", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl",
   "engine/vendor/bevy_pbr/src/render/fog.wesl",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:desert-haze,13:desert-haze" }

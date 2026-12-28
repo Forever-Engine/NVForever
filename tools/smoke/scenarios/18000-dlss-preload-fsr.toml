@@ -3,7 +3,7 @@ name = "dlss-preload-fsr"
 source = "#2198, docs/design/dlss-upscaling.md: NVF_DLSS_PRELOAD=1 loads Streamline with FSR chosen; FSR Quality and FSR's frame generation then run with the device made through Streamline's interposer, and DLSS never evaluates"
 note = "needs NVF_DLSS_DIR (NVIDIA's files)"
 areas = ["graphics"]
-paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/fsr*", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_presenter.rs", "engine/vendor/wgpu-ffx/**"]
+paths = ["engine/nvf-render/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvf-render/src/upscaler/**", "engine/nvf-render/src/fsr*", "engine/nvf-render/src/frame_gen.rs", "engine/nvf-render/src/fg_presenter.rs", "engine/vendor/wgpu-ffx/**"]
 requires = ["NVF_DLSS_DIR"]
 env = { WGPU_BACKEND = "vulkan", NVF_DLSS_PRELOAD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MOVE = "4:0:1,9:0.5:-1" }
 args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--fsr", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]

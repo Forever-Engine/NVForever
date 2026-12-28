@@ -5,7 +5,7 @@ areas = ["renderer", "graphics", "terrain"]
 paths = [
   "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvf-assets/src/nif_material.rs",
   "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvf-assets/src/terrain_sampling.wesl",
-  "engine/nvforever/src/pipeline_gate.rs",
+  "engine/nvf-render/src/pipeline_gate.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--terrain-tile", "300", "--graphics-only", "terrain-anti-tiling"]

@@ -3,7 +3,7 @@ name = "frame-generation-hud-compare"
 source = "docs/design/frame-generation.md \"The HUD and menus\": NVF_FG_UI_LAYER=0 keeps AMD's HUD-less mode (the HUD taken where the frame differs from its copy without it), for side-by-side checks against the UI layer"
 manual = "Against frame-generation: walk with the HUD up; with this switch the HP bar's and compass's faint parts smear or double in motion, with the UI layer they stay sharp. Screenshots take the real frame only; NVF_FRAME_GEN_CAPTURE_DIR writes the generated ones."
 areas = ["graphics"]
-paths = ["engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_ui_layer.rs"]
+paths = ["engine/nvf-render/src/frame_gen.rs", "engine/nvf-render/src/fg_ui_layer.rs"]
 env = { WGPU_BACKEND = "vulkan", NVF_FG_UI_LAYER = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MOVE = "4:0:1,9:0.5:-1" }
 args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--fsr", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]
 run_seconds = 20

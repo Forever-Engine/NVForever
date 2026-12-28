@@ -1,0 +1,67 @@
+[package]
+name = "nvf-render"
+description = "NVForever: rendering subsystems (upscaling, frame generation, clouds, atmosphere, fog, post-processing, shadows, LOD) building beside nvf-play"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Nothing here may depend on nvf-play, nvforever, fnv-codemod or wasmtime (#9331; tests/no_host.rs).
+# nvf-render sits beside nvf-play so both compile in parallel above nvf-base.
+[dependencies]
+bevy.workspace = true
+bevy_egui.workspace = true
+nvf-shader-types.workspace = true
+nvf-base.workspace = true
+nvf-assets.workspace = true
+nvf-rtgi.workspace = true
+nvf-dlss-files.workspace = true
+nvf-build.workspace = true
+fnv-nif.workspace = true
+fnv-esm.workspace = true
+fnv-world.workspace = true
+fnv-dds.workspace = true
+fnv-vfs.workspace = true
+fnv-install.workspace = true
+fnv-util.workspace = true
+fnv-sim.workspace = true
+fnv-game.workspace = true
+texpresso.workspace = true
+clap.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+rayon = "1"
+half = "2"
+png = "0.18"
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+wgpu-ffx = { path = "../vendor/wgpu-ffx/wgpu-ffx" }
+ash = { version = "0.38", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8.9"
+libc = "0.2"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2 = "0.6"
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLPixelFormat", "MTLResource", "MTLCommandBuffer"] }
+objc2-metal-fx = { version = "0.3", default-features = false, features = ["std", "MTLFXSpatialScaler", "MTLFXTemporalScaler"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+wgpu = { version = "30", default-features = false, features = ["noop"] }
+nvf-assets = { workspace = true, features = ["test-support"] }
+bevy_winit = { version = "=0.20.1", features = ["cursor-test-support"] }
+
+[features]
+# Shader fixtures shared with nvforever unit tests.
+test-support = []
+# Developer aids (dev_aids.rs), forwarded from nvforever's dev-aids feature.
+dev-aids = []

@@ -62,7 +62,9 @@
 //! target no frame meets forces the steps down.
 
 use crate::mobile_performance::policy::{Level, Policy, Sample};
+#[cfg(test)]
 use crate::upscaler::{UpscaleQuality, UpscalerChoice};
+#[cfg(test)]
 use crate::volumetric_clouds::CloudLevel;
 use bevy::prelude::*;
 use nvf_play::settings::{self, ChoiceList, Setting};
@@ -178,54 +180,29 @@ fn mode_in_force(row: Mode) -> Mode {
     AID.unwrap_or(row)
 }
 
-/// What the governor holds in force over the rows. Each lever only lowers the row's value.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Overrides {
-    /// The sun's shadows in Performance mode.
-    pub shadows: bool,
-    /// Levels the volumetric clouds are drawn below the row's.
-    pub cloud_steps: u8,
-    /// Steps the upscaling mode is drawn below the row's.
-    pub upscale_steps: u8,
+// Publish the same Bevy resource the cloud and upscaler systems read.
+use nvf_render::seams::{Overrides, QualityOverrides};
+
+trait GovernorPolicy {
+    const ONE: Overrides;
+    const TWO: Overrides;
+    fn for_level(mode: Mode, level: Level) -> Overrides;
+    fn steps(self) -> u8;
+    fn describe(self) -> String;
 }
 
-impl Overrides {
-    /// Nothing in force: the rows as they are.
-    pub const NONE: Overrides = Overrides { shadows: false, cloud_steps: 0, upscale_steps: 0 };
+impl GovernorPolicy for Overrides {
     const ONE: Overrides = Overrides { shadows: true, cloud_steps: 1, upscale_steps: 1 };
     const TWO: Overrides = Overrides { shadows: true, cloud_steps: 2, upscale_steps: 2 };
 
     /// The overrides for the policy's level in `mode`: none at Manual (or Off), one step at
     /// Warm (and at Hot in Balanced), two at Hot in Aggressive.
-    pub fn for_level(mode: Mode, level: Level) -> Overrides {
+    fn for_level(mode: Mode, level: Level) -> Overrides {
         match (mode, level) {
             (Mode::Off, _) | (_, Level::Manual) => Overrides::NONE,
             (Mode::Aggressive, Level::Hot) => Overrides::TWO,
             _ => Overrides::ONE,
         }
-    }
-
-    /// The clouds' level in force for the row's `chosen` level: [`Self::cloud_steps`] lower,
-    /// no lower than Performance.
-    pub fn cloud_level(self, chosen: CloudLevel) -> CloudLevel {
-        const ORDER: [CloudLevel; 3] = [CloudLevel::Performance, CloudLevel::Normal, CloudLevel::High];
-        let i = ORDER.iter().position(|&l| l == chosen).unwrap_or(1);
-        ORDER[i.saturating_sub(usize::from(self.cloud_steps))]
-    }
-
-    /// The upscaler request in force for the row's `requested`: the same upscaler,
-    /// [`Self::upscale_steps`] modes lower, no lower than Performance (a mode already at or
-    /// past it stays). Off stays Off: the governor never turns an upscaler on.
-    pub fn upscale(self, requested: UpscalerChoice) -> UpscalerChoice {
-        let Some(quality) = requested.quality() else { return requested };
-        let rank = |q: UpscaleQuality| UpscaleQuality::ALL.iter().position(|&a| a == q).unwrap_or(0);
-        let most = rank(UpscaleQuality::Performance);
-        let now = rank(quality);
-        if self.upscale_steps == 0 || now >= most {
-            return requested;
-        }
-        let to = (now + usize::from(self.upscale_steps)).min(most);
-        UpscalerChoice::new(requested.upscaler(), UpscaleQuality::ALL[to])
     }
 
     /// How many steps: 0, 1 or 2.
@@ -251,12 +228,6 @@ impl Overrides {
         parts.join(", ")
     }
 }
-
-/// The overrides in force, read by the levers' own systems (upscaler.rs `follow_request`,
-/// volumetric_clouds.rs `follow_volume`; the shadows are switched by command, shadow_rate.rs
-/// `govern_performance`).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct QualityOverrides(pub Overrides);
 
 /// What a frame was, for whether it counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -869,6 +840,7 @@ mod tests {
     /// while it holds, they come on in Performance, and letting go gives back Quality.
     #[test]
     fn governed_shadows_wait_while_the_sun_casts_none() {
+        crate::render_bridge::install_host_hooks();
         use crate::shadow_rate::{govern_performance, set_sun_shadow_choice, sun_shadow_choice, GovernedShadows, PerformanceShadows};
         let mut world = World::new();
         world.init_resource::<PerformanceShadows>();

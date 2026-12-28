@@ -6013,6 +6013,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-render"
+version = "0.10.1"
+dependencies = [
+ "ash",
+ "bevy",
+ "bevy_egui",
+ "bevy_winit",
+ "clap",
+ "fnv-dds",
+ "fnv-esm",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nif",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-vfs",
+ "fnv-world",
+ "half",
+ "libc",
+ "libloading",
+ "nvf-assets",
+ "nvf-base",
+ "nvf-build",
+ "nvf-dlss-files",
+ "nvf-rtgi",
+ "nvf-shader-types",
+ "objc2 0.6.5",
+ "objc2-metal 0.3.2",
+ "objc2-metal-fx",
+ "png",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "texpresso",
+ "toml",
+ "wgpu",
+ "wgpu-ffx",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "nvf-rtgi"
 version = "0.10.1"
 
@@ -6156,12 +6199,14 @@ dependencies = [
  "libloading",
  "mimalloc",
  "nvf-assets",
+ "nvf-base",
  "nvf-build",
  "nvf-cli",
  "nvf-coop",
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
+ "nvf-render",
  "nvf-rtgi",
  "nvf-rtgi-live",
  "nvf-shader-types",

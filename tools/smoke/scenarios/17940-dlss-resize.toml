@@ -3,7 +3,7 @@ name = "dlss-resize"
 source = "#2198, docs/design/dlss-upscaling.md: the window resized to 1600x900 with DLSS on, then Ultra Performance and back to Quality: DLSS's options set again for each output size and mode after the GPU is drained, as fsr-resize does for FSR"
 note = "needs NVF_DLSS_DIR (NVIDIA's files)."
 areas = ["graphics", "ui"]
-paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/window_mode.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+paths = ["engine/nvf-render/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/window_mode.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
 requires = ["NVF_DLSS_DIR"]
 env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:21", NVF_PLAY_TEST_SETTINGS = "11:resolution=1600x900,15:fsr-upscaling=DLSS Ultra Performance,17:fsr-upscaling=DLSS Quality", NVF_PLAY_TEST_PAUSE_MENU = "13:keep" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--no-voice", "--no-lodgen"]

@@ -3,7 +3,7 @@ name = "sun-shadow-resolution"
 source = "docs/design/frame-rate-audit.md §12 (#2843; nvforever graphics.rs SHADOW_RESOLUTIONS, sky.rs shadow_cascade_layout): the settings page's Shadow resolution row goes to 4096 and back to 2048 while the game runs on Sun shadows Quality: the sun's maps change size, a new shadow texture draws every cascade, and the cascades' far bounds follow the size in the same frame (700, 2,000, 5,000 with 2048; without Longer shadows 1,500, 2,400, 4,800 with 4096, the middle two capped at 0.3 and 0.6 of the last), without a rendering error"
 areas = ["renderer", "graphics", "settings"]
 paths = [
-  "engine/nvforever/src/graphics.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/shadow_rate.rs", "engine/nvforever/src/shadow_anchor.rs",
+  "engine/nvforever/src/graphics.rs", "engine/nvforever/src/sky.rs", "engine/nvf-render/src/shadow_rate.rs", "engine/nvforever/src/shadow_anchor.rs",
   "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/vendor/bevy_pbr/src/render/light.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:12,17:19", NVF_PLAY_TEST_SETTINGS = "11:shadow-resolution=4096,18:shadow-resolution=2048" }

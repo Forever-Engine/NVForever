@@ -135,24 +135,7 @@ pub fn parse_arg(t: &str) -> Result<RateChoice, String> {
     RateChoice::parse(t).ok_or_else(|| format!("{t:?}: a whole number of steps a second from {MIN_HZ} to {MAX_HZ}, or fps"))
 }
 
-/// Match FPS's ceiling, before it is held to 60-160: the frame-rate cap
-/// in effect (`cap`: the page's limit, variable refresh's and frame generation's
-/// real-frame cap, the lowest of them; 0 for none); with vertical sync no more than the
-/// refresh rate; with no cap the display's refresh rate (`refresh_mhz`, millihertz),
-/// whether vsync holds the frames to it or not. `None`: no cap and no known refresh rate.
-pub fn display_hz(cap: u32, vsync: bool, refresh_mhz: Option<u32>) -> Option<u32> {
-    let refresh = refresh_mhz.filter(|&m| m > 0).map(|m| (m + 500) / 1000);
-    match (cap, refresh) {
-        (0, r) => r,
-        (c, Some(r)) if vsync => Some(c.min(r)),
-        (c, _) => Some(c),
-    }
-}
-
-/// The display's pace, as the renderer (nvforever `frame_pace`) last told it: the frame
-/// rate Match FPS goes up to at most ([`display_hz`]).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisplayPace(pub Option<u32>);
+pub use nvf_base::{display_hz, DisplayPace};
 
 /// `--physics-hz` for this run: wins over the setting.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]

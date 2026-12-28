@@ -4,7 +4,7 @@ source = "#2317, docs/design/dlss-frame-generation.md \"Per frame\" item 3: the 
 note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on."
 manual = "Watch the HUD while the view turns (13 to 14 s into play): it should stay sharp, the HP bar's and compass's faint parts too, without the smear generated frames gave it before the UI buffer. Screenshots cannot show it: they take the real frame, never a generated one."
 areas = ["graphics"]
-paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/fg_ui_layer.rs"]
+paths = ["engine/nvf-render/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvf-render/src/fg_ui_layer.rs"]
 requires = ["NVF_DLSS_DIR"]
 front = true
 env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-ui-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "13:220:-6.4,13.2:235:-6.4,13.4:250:-6.4,13.6:265:-6.4" }

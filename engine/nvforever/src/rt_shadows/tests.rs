@@ -826,7 +826,7 @@ mod hard {
         use crate::lights::{hook_text, PbrFunctionsRun};
         let rt = hook_text::hooked(PbrFunctionsRun { physical: false, sss: false, rt_hard: true, pairing: false });
         let plain = hook_text::display();
-        assert!(crate::sun_visibility::tests::balanced(&rt));
+        assert!(crate::sun_visibility::test_support::balanced(&rt));
         assert_eq!(rt.matches("@if(NVF_RT_SHADOWS)\n        let nvf_rt_slot = nvf_rt_slot_of(light_id);").count(), 2, "the point and the spot loops");
         assert!(!plain.contains("nvf_rt_slot"), "nothing of the hook without the arm");
         let stock = plain.matches("@if(NVF_AMBIENT_OCCLUSION)\n        if nvf_display").count();

@@ -1694,8 +1694,7 @@ mod tests {
         let sky_out = crate::sky::SkyState::default();
         assert!(!crate::sky::indoors(Some(&s_ext), Some(&sky_out)));
 
-        let mut sky_in = crate::sky::SkyState::default();
-        sky_in.interior = zero_esp_cell_lighting(&bridge, id_int);
+        let sky_in = crate::sky::SkyState { interior: zero_esp_cell_lighting(&bridge, id_int), ..Default::default() };
         assert!(crate::sky::indoors(Some(&s_ext), Some(&sky_in)));
 
         s_ext.interior = Some(0x0000_1234);

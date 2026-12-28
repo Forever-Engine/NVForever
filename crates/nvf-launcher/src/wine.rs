@@ -1,6 +1,6 @@
 //! Whether the launcher (a Windows build) runs under Wine or Proton, for the ray-traced rows'
 //! known-crash hint (#8367): under Wine the game's rule does not apply (the driver beneath is
-//! Linux's), as the game decides by the same test (`engine/nvforever/src/wine.rs`).
+//! Linux's), as the game decides by the same test (`engine/nvf-render/src/wine.rs`).
 //!
 //! Wine's `ntdll.dll` exports `wine_get_version`, which Windows' does not [documented: WineHQ
 //! Developer FAQ, "How can I detect Wine?"]. Proton is Wine underneath, so it answers the same.

@@ -7,7 +7,10 @@
 //! with the text its four readers had, on skies with no fog, a plain weather, fades, `--fog`, a
 //! script's fog and a code mod's.
 
-use super::*;
+use crate::fog::{share, span_t, weather_curve, weather_parts, FogCurve};
+use crate::sky::SkyState;
+use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::prelude::*;
 use crate::medium_air::AirFog;
 use fnv_world::sky::Weather;
 
@@ -615,10 +618,11 @@ fn squash(text: &str) -> String {
 fn no_live_code_decodes_the_weather_fog_or_spans_the_curve_elsewhere() {
     const DECODE: [&str; 2] = ["fog_override.map(", ".or_else(||sky.fog())"];
     const SPAN: &str = "near).max(1.0)";
-    let decode_homes = ["fog.rs", "sky.rs"];
-    let span_homes = ["fog.rs", "medium_air_local.rs", "water.rs", "nvf-assets/reflection_room.rs"];
+    let decode_homes = ["nvf-render/fog.rs", "sky.rs", "nvf-render/sky.rs"];
+    let span_homes = ["nvf-render/fog.rs", "nvf-render/medium_air_local.rs", "water.rs", "nvf-assets/reflection_room.rs"];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files: Vec<(String, String)> = live_sources(&root.join("src"));
+    files.extend(live_sources(&root.join("../nvf-render/src")).into_iter().map(|(n, t)| (format!("nvf-render/{n}"), t)));
     files.extend(live_sources(&root.join("../nvf-assets/src")).into_iter().map(|(n, t)| (format!("nvf-assets/{n}"), t)));
     assert!(files.len() > 100, "the sources were found: {}", files.len());
     let mut found = Vec::new();
@@ -636,9 +640,9 @@ fn no_live_code_decodes_the_weather_fog_or_spans_the_curve_elsewhere() {
     assert!(found.is_empty(), "{found:#?}");
     // The needles are the text of fog.rs's own live code, and night_sky.rs's test that holds the
     // decode is left out.
-    let fog = files.iter().find(|(n, _)| n == "fog.rs").map(|(_, t)| squash(t)).expect("fog.rs");
+    let fog = files.iter().find(|(n, _)| n == "nvf-render/fog.rs").map(|(_, t)| squash(t)).expect("fog.rs");
     assert!(DECODE.iter().all(|n| fog.contains(n)) && fog.contains(SPAN));
     assert!(!fog.contains("modparity_tests;"), "fog.rs's test module is left out");
-    let night = files.iter().find(|(n, _)| n == "night_sky.rs").map(|(_, t)| squash(t)).expect("night_sky.rs");
+    let night = files.iter().find(|(n, _)| n == "nvf-render/night_sky.rs").map(|(_, t)| squash(t)).expect("night_sky.rs");
     assert!(!night.contains(".or_else(||sky.fog())") && night.contains("pubfnhaze_share("));
 }

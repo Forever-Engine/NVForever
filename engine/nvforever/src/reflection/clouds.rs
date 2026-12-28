@@ -1,6 +1,5 @@
 //! The water camera's cloud dome and the small linear image it composes.
 //! Its trace comes from the mirrored eye. The scope keeps seeing the flat layers.
-use std::sync::{Arc, Mutex};
 
 use bevy::camera::visibility::{RenderLayers, VisibilitySystems};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -12,26 +11,7 @@ use crate::volumetric_clouds::{compose_uniform, CloudVolumeMaterial, CloudVolume
 
 pub(crate) const MIRROR_CLOUD_LAYER: usize = 23;
 
-/// The render world reports the image it wrote after the proxy's own draw pipeline is ready.
-/// Every replacement gets a fresh report slot too, so a late render cannot acknowledge it.
-#[derive(Resource, Default)]
-pub(crate) struct ReflectedClouds {
-    pub image: Option<Handle<Image>>,
-    pub ready: Arc<Mutex<Option<AssetId<Image>>>>,
-    pub proxy: Option<Entity>,
-    target: Option<Target>,
-    material: Option<Handle<CloudVolumeMaterial>>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct Target {
-    plane: (u32, f32),
-    size: UVec2,
-    main_proxy: Entity,
-    mesh: AssetId<Mesh>,
-    sky_cuts: u32,
-    epoch: u32,
-}
+pub(crate) use nvf_render::seams::{ReflectedClouds, ReflectedCloudsTarget as Target};
 
 /// One quarter of each mirror dimension, limited to 256 by 144 with the same aspect.
 fn trace_size(mirror: UVec2) -> UVec2 {
@@ -52,22 +32,6 @@ pub(super) fn install(app: &mut App) {
             .before(bevy::asset::AssetEventSystems)
             .before(VisibilitySystems::VisibilityPropagate),
     );
-}
-
-impl ReflectedClouds {
-    fn release(&mut self, commands: &mut Commands, images: &mut Assets<Image>, materials: &mut Assets<CloudVolumeMaterial>) {
-        if let Some(e) = self.proxy.take() {
-            commands.entity(e).try_despawn();
-        }
-        if let Some(m) = self.material.take() {
-            materials.remove(&m);
-        }
-        if let Some(image) = self.image.take() {
-            images.remove(&image);
-        }
-        self.target = None;
-        self.ready = Arc::default();
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

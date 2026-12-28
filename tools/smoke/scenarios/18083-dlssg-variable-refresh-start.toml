@@ -3,7 +3,7 @@ name = "dlssg-variable-refresh-start"
 source = "docs/spec-notes/display-sync.md, docs/design/dlss-frame-generation.md, #9543: the second half of dlssg-variable-refresh: a new start in its home takes Variable refresh from NVForever.ini, so DLSS-G stays loaded and runs; the window presents with vsync off while it is asked for and variable refresh's cap stays (through Reflex)"
 note = "needs NVF_DLSS_DIR with the four DLSS Frame Generation files (docs/dlss.md), an RTX 40 series or newer and Windows' GPU scheduling on; front = true as dlssg-on. Reads the choice dlssg-variable-refresh stored."
 areas = ["graphics", "settings"]
-paths = ["engine/nvforever/src/dlss/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/frame_pace.rs"]
+paths = ["engine/nvf-render/src/dlss/**", "engine/nvf-render/src/frame_gen.rs", "engine/nvf-render/src/frame_pace.rs"]
 requires = ["NVF_DLSS_DIR"]
 front = true
 env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-variable-refresh-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

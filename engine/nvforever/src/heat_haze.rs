@@ -807,9 +807,7 @@ mod tests {
 
     #[test]
     fn the_live_sky_gives_strength_by_day_and_none_at_night_or_indoors() {
-        let mut sky = SkyState::default();
-        sky.climate = climate();
-        sky.weather = record([255, 227, 170]);
+        let mut sky = SkyState { climate: climate(), weather: record([255, 227, 170]), ..Default::default() };
         sky.look.fade = 1.0;
         sky.hour = 13.0;
         let day = sky_heat(&sky);
@@ -865,9 +863,7 @@ mod tests {
 
     /// A live sky at 13:00 under `w`, outside a fade.
     fn live_sky(w: Weather) -> SkyState {
-        let mut sky = SkyState::default();
-        sky.climate = made_up_climate();
-        sky.weather = w;
+        let mut sky = SkyState { climate: made_up_climate(), weather: w, ..Default::default() };
         sky.look.fade = 1.0;
         sky.hour = 13.0;
         sky

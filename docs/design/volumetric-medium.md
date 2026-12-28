@@ -6,7 +6,7 @@ dome), never a parity item, and never to be used to explain a
 difference from the original's frames. The clouds are switched by the row "Volumetric clouds
 (experimental)" (`--graphics-only volumetric-clouds`), the sunlight in the air by "Volumetric light
 (experimental)" (`--graphics-only volumetric-light`), each alone, off by default and in every preset.
-Code: `engine/nvforever/src/medium.rs`, `medium_trace.wesl`, `medium_resolve.wesl`,
+Code: `engine/nvf-render/src/medium.rs`, `medium_trace.wesl`, `medium_resolve.wesl`,
 `medium_upsample.wesl`; the cloud source in `volumetric_clouds.rs` and
 `volumetric_clouds_march.wesl` (graphics-enhanced.md §3.23); the light in the air in `medium_air*`.
 
@@ -555,7 +555,7 @@ beside a 28-step march].
 
 ## Debug aids
 
-Developer aids (engine/nvforever/src/dev_aids.rs): they exist only in tests, in debug builds and in a build
+Developer aids (engine/nvf-render/src/dev_aids.rs): they exist only in tests, in debug builds and in a build
 with the `dev-aids` feature (in engine/: `cargo build --release -p nvforever --features dev-aids`). A release
 build without `dev-aids` reads none of these variables, has neither the tune file's follower nor the turn's system, and runs with
 the defaults given here. Read once at the start, usable in a played run (they do not make a run unattended):
@@ -681,7 +681,7 @@ render side then releases its volumes and buffers; the pipelines asked for and a
 time, as does which materials were found animated and which textures solid. The drawn weather fade's
 cadence is the clouds' alone (`sky::fade_cadence`): the light without them changes nothing of it (the
 game's fade takes the clock's half-minute steps whatever is drawn, #5492). Code:
-`engine/nvforever/src/medium_air.rs` (the pure maths, the aids, the tune file, the gate and the
+`engine/nvf-render/src/medium_air.rs` (the pure maths, the aids, the tune file, the gate and the
 log line; CPU mirrors and tests), `medium_air_demand.rs` (the switch), `medium_air_light.rs`
 (the main world's side: the tune file, the sunlit share, the gate), `medium_air_grid.rs` with
 `medium_air_grid.wesl` and `medium_air_filter.wesl` (the plugin, the volume, the grid and filter
@@ -1625,7 +1625,7 @@ amount within a second with no rain to see.
 [design] An engineering choice for the enhanced look, like the dust itself: not a fact about the
 original. The ground dust that is drawn (#6130; graphics-enhanced.md §3.25, "Ground dust" and "Both
 hazes") lives in the froxel grid's local pass (`medium_air_local.wesl`, Physical lighting with
-Volumetric light on). Its terms are one WESL module, `engine/nvforever/src/ground_dust.wesl`, that
+Volumetric light on). Its terms are one WESL module, `engine/nvf-render/src/ground_dust.wesl`, that
 the pass imports as `nvforever::ground_dust` (registered by `ground_dust.rs`, as the shared lookups
 of sun_visibility_lookup.wesl are):
 

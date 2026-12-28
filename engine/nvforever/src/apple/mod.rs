@@ -3,7 +3,7 @@
 //! (`uikit`: physical keyboard, mouse and game controllers through GameController). `build.rs`
 //! sets both names.
 
-pub(crate) mod metalfx;
+pub(crate) use nvf_render::apple::metalfx;
 #[cfg(any(uikit, test))]
 pub(crate) mod gamepad;
 #[cfg(uikit)]

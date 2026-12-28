@@ -273,7 +273,7 @@ comparisons, native profile semantics and full Stewie compatibility remain open.
 
 ## 4. Sky plugin INI configs (`MoonlightNVSE.ini` and `CloudUpgrade.ini`)
 
-Built in `engine/nvforever/src/sky_ini.rs` and wired into `engine/nvforever/src/sky.rs`,
+Built in `engine/nvf-render/src/sky_ini.rs` and wired into `engine/nvforever/src/sky.rs`,
 `worldspace.rs`, `cloud_shadows.rs`, and `main.rs`.
 
 **Provenance.** Neither plugin's DLL nor source code was ever consulted or disassembled.

@@ -3,7 +3,7 @@
 Not a behaviour of the original game: how NVForever's frames meet the screen's refresh
 (#1082). Tags: **[documented]** cites a public vendor, Microsoft, Khronos or crate source,
 **[observed]** was measured here, **[hypothesis]** needs checking, **[design]** is our
-choice. Code: `engine/nvforever/src/frame_pace.rs`, the settings row in
+choice. Code: `engine/nvf-render/src/frame_pace.rs`, the settings row in
 `engine/nvforever/src/settings.rs`; design: docs/design/graphics-enhanced.md §3.10.
 
 ## 1. What NVForever does

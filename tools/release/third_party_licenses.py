@@ -66,10 +66,10 @@ class Notice:
 NOTICES = (
     Notice(
         name="NVIDIA Streamline 2.14.16",
-        what="FFI declarations translated from its headers, in engine/nvforever/src/dlss/ and crates/nvf-dlss-files/",
+        what="FFI declarations translated from its headers, in engine/nvf-render/src/dlss/ and crates/nvf-dlss-files/",
         licence="MIT",
         source="https://github.com/NVIDIA-RTX/Streamline",
-        file=REPO / "engine" / "nvforever" / "src" / "dlss" / "LICENSE-MIT",
+        file=REPO / "engine" / "nvf-render" / "src" / "dlss" / "LICENSE-MIT",
     ),
     Notice(
         name="Roboto Condensed (variable font, weight axis)",

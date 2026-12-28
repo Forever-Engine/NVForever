@@ -859,7 +859,7 @@ class RequiresTests(unittest.TestCase):
 
     def test_repo_developer_aid_scenarios(self):
         """A scenario of the volumetric clouds or the light in the air that sets a developer aid (a debug variable a release
-        build does not read: engine/nvforever/src/dev_aids.rs) says which build it is for."""
+        build does not read: engine/nvf-render/src/dev_aids.rs) says which build it is for."""
         suite = load(HERE / "scenarios")
         aids = ("NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS", "NVF_PLAY_DEBUG_MEDIUM", "NVF_PLAY_DEBUG_FAIR_SUN", "NVF_PLAY_DEBUG_CLOUD_SHADOWS_SOURCE",
                 "NVF_PLAY_DEBUG_SOLID_CORES", "NVF_PLAY_TEST_SHOT_DIFF")

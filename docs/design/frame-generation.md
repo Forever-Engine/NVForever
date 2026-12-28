@@ -8,7 +8,7 @@ waits while DLSS-G is loaded. `--frame-generation` with no value (or `fsr`) choo
 
 FSR 3.1's: a frame is generated between each two real frames, so motion looks
 smoother. It is the second half of #1778, after [latency reduction](latency-reduction.md),
-and builds on [FSR 3.1 upscaling](fsr-upscaling.md). Code: `engine/nvforever/src/frame_gen.rs`;
+and builds on [FSR 3.1 upscaling](fsr-upscaling.md). Code: `engine/nvf-render/src/frame_gen.rs`;
 the passes are in the vendored `wgpu-ffx` (`opticalflow.rs`, `frameinterpolation.rs`).
 
 ## Using it
@@ -123,7 +123,7 @@ stops interpolation for four frames after a detected cut; such frames show the r
 
 ### Presentation and pacing
 
-**A presenter thread** (`engine/nvforever/src/fg_presenter.rs`, 2026-11-08, h9x000/NVForever#1).
+**A presenter thread** (`engine/nvf-render/src/fg_presenter.rs`, 2026-11-08, h9x000/NVForever#1).
 While frame generation runs, the window's images are not Bevy's: the vendored bevy_render's
 `DeferredSwapchain` gives the frame a stand-in texture instead of a swapchain image
 (three, used in turn), and `SharedSurface` lets one other thread take and present the

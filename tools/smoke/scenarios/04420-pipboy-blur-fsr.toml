@@ -1,9 +1,9 @@
 [[scenario]]
 name = "pipboy-blur-fsr"
-source = "#7346: under an upscaler the main passes draw at the render size into the top left of the display-size depth, and the image space blur runs after the upscaler at the display size. Since #6598 it reads the main passes' depth, which is now expanded to the display size first (engine/nvforever/src/upscaler/prep.rs expand_main_depth), as the depth prepass's already was. Without it only the top-left render_size/output_size of the Pip-Boy stayed sharp"
+source = "#7346: under an upscaler the main passes draw at the render size into the top left of the display-size depth, and the image space blur runs after the upscaler at the display size. Since #6598 it reads the main passes' depth, which is now expanded to the display size first (engine/nvf-render/src/upscaler/prep.rs expand_main_depth), as the depth prepass's already was. Without it only the top-left render_size/output_size of the Pip-Boy stayed sharp"
 note = "Goodsprings at noon at 1280x720 with FSR Performance (640x360 -> 1280x720): the Pip-Boy is up from 12 to 17 s. Shot pipboy_blur_fsr.png at 15 s. No WGPU_BACKEND: the default backend, Metal on macOS, where the bug was seen"
 areas = ["renderer", "imagespace", "pipboy"]
-paths = ["engine/nvforever/src/imagespace*", "engine/nvforever/src/upscaler/prep.rs"]
+paths = ["engine/nvforever/src/imagespace*", "engine/nvf-render/src/upscaler/prep.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,17:close", NVF_PLAY_TEST_SHOTS = "15:pipboy_blur_fsr.png" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--fsr", "performance"]
 run_seconds = 19

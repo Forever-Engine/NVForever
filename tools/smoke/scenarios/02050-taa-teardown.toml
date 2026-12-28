@@ -4,7 +4,7 @@ source = "#2955, docs/design/graphics-enhanced.md §3.6 (Temporal anti-aliasing)
 areas = ["renderer", "graphics", "settings"]
 paths = [
   "engine/nvf-shader-types/src/lib.rs",
-  "engine/nvforever/src/taa*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/fsr*",
+  "engine/nvf-render/src/taa*", "engine/nvforever/src/graphics.rs", "engine/nvf-render/src/fsr*",
   "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**",
 ]
 env = { WGPU_BACKEND = "vulkan", NVF_FFX_API = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:21", NVF_PLAY_TEST_SETTINGS = "11:anti-aliasing=0.667,12.5:anti-aliasing=1,14:anti-aliasing=0,15.5:anti-aliasing=1,17:fsr-upscaling=Quality,19:fsr-upscaling=Off" }

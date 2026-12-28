@@ -3,7 +3,7 @@ name = "dlss-frame-generation"
 source = "#2198, docs/design/frame-generation.md: FSR 3.1 frame generation asked for with DLSS drawing runs alongside DLSS Super Resolution"
 note = "needs NVF_DLSS_DIR (NVIDIA's files)"
 areas = ["graphics"]
-paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_presenter.rs"]
+paths = ["engine/nvf-render/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvf-render/src/upscaler/**", "engine/nvf-render/src/frame_gen.rs", "engine/nvf-render/src/fg_presenter.rs"]
 requires = ["NVF_DLSS_DIR"]
 env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]

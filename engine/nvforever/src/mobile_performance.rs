@@ -295,13 +295,14 @@ fn preset_label(world: &World, name: &str) -> String {
 pub fn register(app: &mut App) {
     app.init_resource::<ThermalSettings>()
         .init_resource::<ThermalRuntime>()
+        .init_resource::<nvf_render::seams::RenderThermalRuntime>()
         .init_resource::<Time<Real>>()
         .add_message::<bevy::window::AppLifecycle>()
         .add_message::<bevy::window::WindowFocused>()
         .add_systems(
             Update,
             (
-                thermal_update.before(crate::upscaler::follow_request),
+                (thermal_update, crate::render_bridge::sync_thermal_runtime).chain().before(crate::upscaler::follow_request),
                 log_reading,
             ),
         );
@@ -441,14 +442,6 @@ impl Default for ThermalRuntime {
     }
 }
 impl ThermalRuntime {
-    /// A runtime whose policy stands at `level` (other modules' tests).
-    #[cfg(test)]
-    pub(crate) fn at_level(level: Level) -> Self {
-        let mut runtime = Self::default();
-        runtime.policy.level = level;
-        runtime
-    }
-
     /// The limiter's cap in force for the page's `requested` ([`runtime_cap`]).
     pub(crate) fn cap(&self, requested: u32) -> u32 {
         self.policy.cap(requested)

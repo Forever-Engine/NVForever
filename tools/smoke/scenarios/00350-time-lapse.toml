@@ -3,7 +3,7 @@ name = "time-lapse"
 source = "CLAUDE.md: after sky or lighting changes, the day/night time-lapse (a full day in about 20 s)"
 areas = ["sky", "lighting"]
 paths = [
-  "engine/nvforever/src/sky*", "engine/nvforever/src/lights.rs", "crates/fnv-world/src/sky.rs",
+  "engine/nvforever/src/sky*", "engine/nvf-render/src/sky*", "engine/nvforever/src/lights.rs", "crates/fnv-world/src/sky.rs",
   "crates/fnv-world/src/lighting.rs", "crates/fnv-sim/src/clock.rs",
 ]
 args = ["--cell", "Goodsprings", "--play", "--hour", "17", "--time-scale", "1.2"]

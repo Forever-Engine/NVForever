@@ -79,8 +79,7 @@ use crate::player_body::PlayerBody;
 use crate::sky::SkyState;
 
 /// Marks the flashlight's light entity.
-#[derive(Component)]
-pub struct PlayerFlashlight;
+pub use nvf_render::seams::PlayerFlashlight;
 
 /// Marks the Pip-Boy light's glow shape on the player's third-person body (module docs;
 /// `player_body.rs` puts it on, hidden): drawn while [`Flashlight::on`]
@@ -789,7 +788,7 @@ mod tests {
     /// themselves (that file is compiled alone too): they are these.
     #[test]
     fn the_display_shaders_tests_use_this_light() {
-        use crate::lights::display_shader::tests as shader;
+        use nvf_render::lights::flashlight_fixture as shader;
         assert_eq!((shader::RANGE, shader::BRIGHTNESS, shader::COLOUR_RGB), (RANGE, BRIGHTNESS, COLOUR_RGB));
     }
 
@@ -1057,8 +1056,7 @@ mod tests {
 
         // Also verify SkyState::interior fallback when Location resource is absent.
         app.world_mut().remove_resource::<Location>();
-        let mut sky = SkyState::default();
-        sky.interior = Some(fnv_world::lighting::CellLighting::default());
+        let sky = SkyState { interior: Some(fnv_world::lighting::CellLighting::default()), ..Default::default() };
         app.insert_resource(sky);
         step_app(&mut app, 0.016);
         let (_, sky_int_spot) = current_spot(&mut app).expect("sky interior spotlight");

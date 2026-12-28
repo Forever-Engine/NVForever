@@ -84,7 +84,7 @@ Code: `graphics.rs` (preset, switches, applying them), `ssao.rs`/`ssao.wesl`,
 `sky.rs` (`shadow_reach`), `nvf_assets::texture::set_anisotropy`, `frame_pace.rs`, the rows in
 `settings.rs`.
 
-[design: `engine/nvf-play/src/graphics_resume.rs`, `settings.rs`, `pause.rs`;
+[design: `engine/nvf-base/src/graphics_resume.rs`, `settings.rs`, `pause.rs`;
 `engine/nvforever/src/settings.rs`, `pipeline_gate.rs`] **Resuming after graphics edits
 (pipeline portion of #1820).** Effective edits to the registered renderer rows latch for
 the pause session, including Defaults. Continue, Esc and the timed resume aid use one
@@ -3337,7 +3337,7 @@ fog.rs `GAME_FOG`, a patch of the vendored bevy_pbr fog uniform.
   `nvf_params[1].rgb` the weights, `nvf_params[2]` the sun colour and the lobe's weight).
   `GAME_FOG`'s first outdoor branch, taken only on that -2, blends **once**, per channel, in
   the values the fog is blended in outdoors (the pow(1/2.2) encoding: the main view is HDR,
-  but the outdoor fog blend is in that encoding [documented: engine/nvforever/src/fog.rs], and
+  but the outdoor fog blend is in that encoding [documented: engine/nvf-render/src/fog.rs], and
   the colours are encoded on the CPU the same way; `dome_color` mixes in the sRGB curve, a
   small difference), then applies the lobe in linear light. Interiors (the linear blend) are
   untouched, and the CPU writes zeros indoors.
@@ -5008,7 +5008,7 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
   - The producer's own `cloud shadows: layers ...` line comes with the volume alone too.
 - **Debug aids** (variables `NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_<KEY>`, `..._CLOUDS=<0..4>` for `DENSITY`;
   read once at the start; they do not make a run unattended). Developer aids: they exist only in tests, in
-  debug builds and in a build with the `dev-aids` feature (engine/nvforever/src/dev_aids.rs; in engine/:
+  debug builds and in a build with the `dev-aids` feature (engine/nvf-render/src/dev_aids.rs; in engine/:
   `cargo build --release -p nvforever --features dev-aids`). A release build without `dev-aids` reads none of them, has no tune
   file follower and starts from the values below; nor does it know `--preview-weather <EDID>` (with `--play
   --weather`: a fade to that weather and back), which it answers as any unknown option. The start values (`START_VALUES`,
@@ -8085,7 +8085,7 @@ default, under both lighting modes.
 ### 8.6 Dust haze lives in the froxel grid; near dust is a later pass of its own
 
 - Why: the ground dust on main (#6130) starts 320 units from the camera
-  (`HAZE_NEAR_FADE`, engine/nvforever/src/medium_air_local.rs) and is the "far dust in the
+  (`HAZE_NEAR_FADE`, engine/nvf-render/src/medium_air_local.rs) and is the "far dust in the
   grid" half of the #3032 design; nothing draws near dust, so the two were never in
   conflict.
 - Follows: near dust is a separate depth-sliced pass with its own issue, under Later: it

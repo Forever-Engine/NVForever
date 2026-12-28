@@ -376,7 +376,7 @@ in the scan account for 1,047 references.
 | EquipMe, MoveToContainer | [EquipMe](../../crates/fnv-extender/src/nvse_items.rs) acts on a holder and base item. [MoveToContainer](../../crates/fnv-extender/src/nvse_jip3.rs) transfers the base and count without copying stack details or reading clearOwner. |
 | GetIsRagdolled | The [query](../../crates/fnv-extender/src/nvse_jip3.rs) treats death and knockout as ragdoll indicators. It cannot distinguish other physics states. |
 | HasPerkRank | The [handler](../../crates/fnv-extender/src/nvse_plugins.rs) checks player ranks only. [Perk tests](../../crates/fnv-game/tests/lutana3.rs) show that NPCs can hold their own ranks. |
-| SetClimateNightSkyModel | The [override](../../crates/fnv-extender/src/nvse_gaps.rs) reaches the script getter. The [night sky](../../engine/nvforever/src/night_sky.rs) does not consult it. |
+| SetClimateNightSkyModel | The [override](../../crates/fnv-extender/src/nvse_gaps.rs) reaches the script getter. The [night sky](../../engine/nvf-render/src/night_sky.rs) does not consult it. |
 
 ### Other behavior checks
 

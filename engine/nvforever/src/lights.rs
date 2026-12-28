@@ -14,7 +14,9 @@ use fnv_world::lighting::{light_data, light_flags, placed_light_radius, ref_xrds
 use fnv_world::placed::Placement;
 use nvf_assets::model::ModelLightDimmer;
 use nvf_play::RefVisual;
-use std::{f32::consts::PI, sync::Arc};
+#[cfg(test)]
+use std::f32::consts::PI;
+use std::sync::Arc;
 
 use crate::world::WorldData;
 
@@ -24,37 +26,17 @@ const PBR_LIGHTING: &str = "embedded://bevy_pbr/render/pbr_lighting.wesl";
 /// The embedded asset path under which bevy_pbr registers `bevy_pbr::pbr_functions`.
 const PBR_FUNCTIONS: &str = "embedded://bevy_pbr/render/pbr_functions.wesl";
 
-pub(crate) mod display_shader;
+pub use nvf_render::lights::{
+    active_tone_curve, display_ambient, display_clip, display_color, display_shader, linear_to_display,
+    linear_tonemap_active, lumens, physical_tony, set_display_clip, tone_curve,
+    unix_lines, with_pbr_functions_defs, LightMotion, MovingLight, PbrFunctionsRun, FLAME_REACH,
+};
 #[cfg(test)]
-pub(crate) use self::display_shader::{
-    lighting_patched, flashlight_display_scale, flashlight_specular_scale, BEVY_ATTENUATION,
-    FIRST_PERSON_FLASHLIGHT_DIFFUSE, FIRST_PERSON_FLASHLIGHT_SPECULAR, FRESNEL_EDIT,
+pub(crate) use nvf_render::lights::{
+    flashlight_display_scale, flashlight_specular_scale, pbr_functions_defs, ToneCurve, hook_text, lighting_patched,
+    BEVY_ATTENUATION, FIRST_PERSON_FLASHLIGHT_DIFFUSE, FIRST_PERSON_FLASHLIGHT_SPECULAR, FRESNEL_EDIT,
     GAME_ATTENUATION, PHYSICAL_ATTENUATION, SPECULAR_EDITS,
 };
-pub use self::display_shader::unix_lines;
-#[cfg(test)]
-pub(crate) mod hook_resolve;
-#[cfg(test)]
-pub(crate) mod hook_text;
-
-/// A light colour of a world view as display values (bytes / 255, or a model's stored
-/// colour): handed to Bevy unconverted, for the display-value sum (`display_shader`).
-pub fn display_color(c: [f32; 3]) -> Color {
-    Color::LinearRgba(LinearRgba::rgb(c[0], c[1], c[2]))
-}
-
-/// The display value (0..1, sRGB) of a linear colour channel: the inverse of
-/// `fnv_world::sky::srgb_to_linear`, so a record's byte b comes back as b / 255.
-pub fn linear_to_display(v: f32) -> f32 {
-    let v = v.max(0.0);
-    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
-}
-
-/// A world view's ambient light colour (display values) for `GlobalAmbientLight`, with
-/// the negative alpha that marks the view for the display-value sum.
-pub fn display_ambient(c: [f32; 3]) -> Color {
-    Color::LinearRgba(LinearRgba::new(c[0], c[1], c[2], -1.0))
-}
 
 /// The embedded asset path under which bevy_core_pipeline registers its tonemapping
 /// functions (`bevy_core_pipeline::tonemapping`).
@@ -76,95 +58,6 @@ const GAME_CLIP: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = 
 /// apart from its clipped picture and the HDR pass maps them between paper white and the
 /// screen's peak. Everything at or below 1 is the same as with [`GAME_CLIP`].
 const GAME_HDR: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = max(color, vec3(0.0));";
-
-/// Set once the clip is in place (`NVF_TONEMAP=tony` keeps Bevy's curve, a test aid);
-/// sky.rs then leaves out its inverse of Tony McMapface.
-static CLIP_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether the main view shows display values clipped (see [`GAME_CLIP`]).
-pub fn display_clip() -> bool {
-    CLIP_INSTALLED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// The main view's tonemapper curve, which everything that writes display values into the
-/// HDR picture (the sky, the volumetric clouds) maps them for (nvf_assets tone_input.wesl
-/// `to_tonemap_input`). One place to ask. When linear-light tonemapping is active and a
-/// visual preset overrides the camera's `Tonemapping` to `AgX` or `BlenderFilmic`
-/// (`tone_presets.rs`), [`active_tone_curve`] reports that curve so `tone_input.wesl` uses
-/// its matching inverse and weather sky colours stay faithful [design, #7524].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToneCurve {
-    /// Display values clipped ([`GAME_CLIP`], [`GAME_HDR`]): the value is the input.
-    Clipped,
-    /// Bevy's Tony McMapface: Physical lighting ([`physical_tony`]) and `NVF_TONEMAP=tony`.
-    TonyMcMapface,
-    /// Bevy's AgX 3D LUT (visual preset override under linear-light tonemapping) [design, #7524].
-    AgX,
-    /// Bevy's Blender Filmic 3D LUT (visual preset override under linear-light tonemapping) [design, #7524].
-    BlenderFilmic,
-}
-
-impl ToneCurve {
-    /// The code the shaders take (tone_input.wesl `TONE_TONY` / `TONE_CLIPPED` /
-    /// `TONE_AGX` / `TONE_BLENDER_FILMIC`).
-    pub fn code(self) -> f32 {
-        match self {
-            ToneCurve::TonyMcMapface => 0.0,
-            ToneCurve::Clipped => 1.0,
-            ToneCurve::AgX => 2.0,
-            ToneCurve::BlenderFilmic => 3.0,
-        }
-    }
-
-    /// Resolve the curve for `display_clip`, `linear_tonemap`, and a visual preset `curve`
-    /// override. Matches `PresetCurve::effective_bevy`: when `linear_tonemap` is false (e.g.
-    /// startup frames before `patch_clip` installs `GAME_CLIP` / `GAME_HDR`), the camera still
-    /// runs `Tonemapping::TonyMcMapface` rather than a preset's `AgX` / `BlenderFilmic` LUT.
-    pub fn from_preset(display_clip: bool, linear_tonemap: bool, curve: crate::tone_presets::PresetCurve) -> Self {
-        if display_clip {
-            return ToneCurve::Clipped;
-        }
-        if !linear_tonemap {
-            return ToneCurve::TonyMcMapface;
-        }
-        match curve {
-            crate::tone_presets::PresetCurve::Default | crate::tone_presets::PresetCurve::TonyMcMapface => ToneCurve::TonyMcMapface,
-            crate::tone_presets::PresetCurve::AgX => ToneCurve::AgX,
-            crate::tone_presets::PresetCurve::BlenderFilmic => ToneCurve::BlenderFilmic,
-        }
-    }
-}
-
-/// The main view's mode curve this frame (without visual preset curve overrides).
-pub fn tone_curve() -> ToneCurve {
-    if display_clip() { ToneCurve::Clipped } else { ToneCurve::TonyMcMapface }
-}
-
-/// The main view's active curve this frame, accounting for a visual preset's `curve` override
-/// under linear-light tonemapping (falls back to [`tone_curve`] when absent, `Default`,
-/// bypassed, in display-value mode, or inside the character creator studio) [design, #7524].
-pub fn active_tone_curve(presets: Option<&crate::tone_presets::TonePresets>, in_studio: bool) -> ToneCurve {
-    let curve = presets.map_or(crate::tone_presets::PresetCurve::Default, |t| t.effective_for_scene_ref(in_studio).curve);
-    ToneCurve::from_preset(display_clip(), linear_tonemap_active(), curve)
-}
-
-/// Whether the main world view keeps Bevy's Tony McMapface curve under Physical lighting:
-/// its light is linear and runs above 1, which the display-value clip would cut off. The
-/// volumetric clouds and the air tonemap with the same curve (graphics-enhanced.md §3.25);
-/// a choice of tonemapper for every view is #4690's.
-pub fn physical_tony() -> bool {
-    nvf_assets::authored::physical_pbr()
-}
-
-/// Whether the main view runs a linear-light tonemapper curve (Physical lighting or
-/// `NVF_TONEMAP=tony`) rather than the display-value clip (`GAME_CLIP` / `GAME_HDR`).
-/// Visual preset curve overrides (`tone_presets.rs`) only swap Bevy's `Tonemapping` LUT
-/// when this is true, so display-value scenes are never double-curved and HDR output's
-/// unclipped `GAME_HDR` headroom is preserved.
-pub fn linear_tonemap_active() -> bool {
-    static FORCE_TONY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    physical_tony() || *FORCE_TONY.get_or_init(|| std::env::var("NVF_TONEMAP").is_ok_and(|v| v.eq_ignore_ascii_case("tony")))
-}
 
 pub struct LightsPlugin;
 
@@ -273,7 +166,7 @@ fn patch_clip(mut state: ResMut<TonemapShader>, mut shaders: ResMut<Assets<Shade
     if state.patched {
         // HDR output switched live (hdr.rs): the clip for the other output in its place.
         let hdr = bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed);
-        if hdr == state.hdr || !CLIP_INSTALLED.load(std::sync::atomic::Ordering::Relaxed) {
+        if hdr == state.hdr || !display_clip() {
             return;
         }
         let Some(shader) = shaders.get(&state.handle) else { return };
@@ -316,7 +209,7 @@ fn patch_clip(mut state: ResMut<TonemapShader>, mut shaders: ResMut<Assets<Shade
     state.hdr = hdr;
     let patched = crate::fog::with_source(shader, source.replace(BEVY_TONY, if hdr { GAME_HDR } else { GAME_CLIP }));
     let _ = shaders.insert(&state.handle, patched);
-    CLIP_INSTALLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    set_display_clip(true);
     if let Some(mut sky) = sky {
         sky.refresh();
     }
@@ -327,54 +220,6 @@ fn patch_clip(mut state: ResMut<TonemapShader>, mut shaders: ResMut<Assets<Shade
 struct FunctionsShader {
     handle: Handle<Shader>,
     patched: bool,
-}
-
-/// The run's choices that decide which of the vendored `pbr_functions.wesl` hooks act
-/// (engine/vendor/README.md, bevy_pbr "Light loop hooks"; #6219).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PbrFunctionsRun {
-    /// Physical lighting (`nvf_assets::authored::physical_pbr`), else the display-value sum
-    /// with the reflection gate.
-    pub physical: bool,
-    /// Subsurface scattering (`nvf_assets::authored::sss_enabled`, sss.rs).
-    pub sss: bool,
-    /// The RT lamp shadows' hard arm (rt_shadows.rs); its hook edits the display-value lamp
-    /// loop, so it is not made under Physical lighting.
-    pub rt_hard: bool,
-    /// Physical lighting in a run whose world camera gets the reflection cube (#5367): the
-    /// reflection pairing.
-    pub pairing: bool,
-}
-
-/// The shader defs that turn on `run`'s hooks in the vendored `pbr_functions.wesl`: set on
-/// that shader, they reach every shader that imports it (Bevy's shader cache takes an
-/// imported shader's own defs into the composition). `NVF_LIGHTS_DISPLAY` holds the
-/// display-value sum, the ambient occlusion's and the bounce light's display-value hooks and
-/// the reflection gate; `NVF_LIGHTS_PHYSICAL` the physical light loop and the same two hooks
-/// for it. The sun visibility's hook is in the file for both.
-pub(crate) fn pbr_functions_defs(run: PbrFunctionsRun) -> Vec<&'static str> {
-    let mut defs = vec![if run.physical { "NVF_LIGHTS_PHYSICAL" } else { "NVF_LIGHTS_DISPLAY" }];
-    if run.sss {
-        defs.push("NVF_LIGHTS_SSS");
-    }
-    if run.rt_hard && !run.physical {
-        defs.push("NVF_LIGHTS_RT_SHADOWS");
-    }
-    if run.pairing && run.physical {
-        defs.push("NVF_LIGHTS_PAIRING");
-    }
-    defs
-}
-
-/// `shader` with `run`'s hooks turned on ([`pbr_functions_defs`]); any def of its own kept.
-pub(crate) fn with_pbr_functions_defs(shader: &Shader, run: PbrFunctionsRun) -> Shader {
-    let mut out = shader.clone();
-    for def in pbr_functions_defs(run) {
-        if !out.shader_defs.iter().any(|d| matches!(d, bevy::shader::ShaderDefVal::Bool(name, _) if name == def)) {
-            out.shader_defs.push(bevy::shader::ShaderDefVal::Bool(def.into(), true));
-        }
-    }
-    out
 }
 
 /// Once bevy_pbr's `pbr_functions` has loaded, turn on the run's hooks in it: the
@@ -477,81 +322,10 @@ fn reflection_gate_failed() {
 /// Light: "Pulse and Pulse Slow makes the light pulsate, growing brighter and dimming.
 /// Flicker and Flicker Slow gives the light a flickering effect, such as a candle would
 /// emit"]. 655 placed lights of FalloutNV.esm flicker (fire barrels, broken tubes) and
-/// 209 pulse [observed: `crates/fnv-world/examples/light_flags_survey.rs`,
-/// docs/spec-notes/effects-animation-audit.md §4].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LightMotion {
-    Flicker,
-    FlickerSlow,
-    Pulse,
-    PulseSlow,
-}
-
-impl LightMotion {
-    /// The motion a LIGH's DATA flags give it (the first of the four flags set).
-    pub fn of(flags: u32) -> Option<LightMotion> {
-        [(light_flags::FLICKER, LightMotion::Flicker), (1 << 6, LightMotion::FlickerSlow), (1 << 7, LightMotion::Pulse), (1 << 8, LightMotion::PulseSlow)]
-            .into_iter()
-            .find(|(f, _)| flags & f != 0)
-            .map(|(_, m)| m)
-    }
-
-    /// The share of its brightness the light gives at `t` seconds, `seed` keeping
-    /// lights out of step [hypothesis: the curves are not documented; a flicker is
-    /// smoothed random steps between [`FLICKER_LOW`] and 1, 12 a second (slow: 3), a pulse a sine
-    /// between 0.5 and 1 over 1.5 s (slow: 4 s); the record's fade is the brightest it
-    /// gets. Owner review: docs/owner-review.md, "Light flicker and pulse"].
-    pub fn factor(self, t: f32, seed: f32) -> f32 {
-        match self {
-            LightMotion::Flicker => FLICKER_LOW + (1.0 - FLICKER_LOW) * noise(t * 12.0 + seed * 97.0),
-            LightMotion::FlickerSlow => FLICKER_LOW + (1.0 - FLICKER_LOW) * noise(t * 3.0 + seed * 97.0),
-            LightMotion::Pulse => 0.75 + 0.25 * (std::f32::consts::TAU * (t / 1.5 + seed)).sin(),
-            LightMotion::PulseSlow => 0.75 + 0.25 * (std::f32::consts::TAU * (t / 4.0 + seed)).sin(),
-        }
-    }
-
-    /// The middle of [`Self::factor`]'s range, where the bounce light's capture holds a moving
-    /// light (rtgi_collect/capture.rs) [design].
-    pub fn mean(self) -> f32 {
-        match self {
-            LightMotion::Flicker | LightMotion::FlickerSlow => (FLICKER_LOW + 1.0) / 2.0,
-            LightMotion::Pulse | LightMotion::PulseSlow => 0.75,
-        }
-    }
-}
-
-/// The dimmest a flickering light gets, as a share of its brightness [hypothesis, fitted
-/// to the owner's frames of the Abandoned Shack's fire barrel (2026-10-27), where the
-/// glow on the wall behind it stays steady across five frames; 0.55 before].
-const FLICKER_LOW: f32 = 0.8;
-
-/// How much further than its record radius a flickering light (a fire) reaches
-/// [hypothesis, fitted to the same frames: the barrel's 128-unit light warms the wall
-/// behind it about 190 units out from the flames; owner 2026-10-27: light sources like
-/// the fire should brighten the place]. Steady lights keep the record radius.
-pub const FLAME_REACH: f32 = 1.5;
-
-/// Smoothed random steps in 0..1: a value per whole `x`, eased between neighbours.
-fn noise(x: f32) -> f32 {
-    let hash = |i: f32| ((i * 12.9898).sin() * 43_758.547).rem_euclid(1.0);
-    let i = x.floor();
-    let f = x - i;
-    let f = f * f * (3.0 - 2.0 * f);
-    hash(i) + (hash(i + 1.0) - hash(i)) * f
-}
-
 /// Leaves out a reference's light sources: they carry its [`RefVisual`] to follow its
 /// enabled state ([`spawn_light`]), but are no part of its model, neither its root nor a
 /// shape to swap for another model's.
 pub type NotLightSource = (Without<PointLight>, Without<SpotLight>, Without<SessionLight>);
-
-/// On a placed light that flickers or pulses: its motion, full intensity and phase.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct MovingLight {
-    pub motion: LightMotion,
-    pub full: f32,
-    pub seed: f32,
-}
 
 /// Standalone dimmer playback for a LIGH source, including script-created sources.
 #[derive(Component)]
@@ -926,13 +700,6 @@ fn patch_attenuation(mut state: ResMut<LightingShader>, mut shaders: ResMut<Asse
     } else {
         info!("lights: game attenuation and display-value Fresnel installed");
     }
-}
-
-/// Bevy lumens for a light that adds `brightness` × colour × attenuation × N·L on screen:
-/// Bevy divides lumens by 4π (candela) and Lambert diffuse by π; the camera exposure is
-/// undone by the light unit.
-pub fn lumens(brightness: f32, unit: f32) -> f32 {
-    4.0 * PI * PI * brightness * unit
 }
 
 /// A LIGH reference's light: a point light (spot light for spot types) with the light's
@@ -1380,7 +1147,7 @@ mod tests {
     fn physical_pairing_keeps_the_cube_to_authored_fragments() {
         for sss in [false, true] {
             let paired = hook_text::hooked(PbrFunctionsRun { physical: true, sss, rt_hard: false, pairing: true });
-            assert!(crate::sun_visibility::tests::balanced(&paired));
+            assert!(crate::sun_visibility::test_support::balanced(&paired));
             let body = &paired[paired.find("fn nvf_apply_pbr_lighting(").expect("the physical light loop")..];
             let body = &body[..body.find("\nfn ").unwrap_or(body.len())];
             assert!(!body.contains("    if specular_occlusion > 0.0 {\n"), "no display-value gate");
@@ -2267,7 +2034,7 @@ mod tests {
                 assert_eq!(gated.matches(&format!("@if(ENVIRONMENT_MAP && {}) {{", nvf_assets::reflection_cube::REFLECT_DEF)).count(), 2, "the def the NIF pipelines set");
                 assert_eq!(gated.matches("    if specular_occlusion > 0.0 {\n").count(), 2, "both cube lookups skipped at weight 0, the reflection and the transmitted light");
                 assert_eq!(gated.matches("    var transmitted_environment_light: environment_map::EnvironmentMapLight;\n").count(), 1);
-                assert!(crate::sun_visibility::tests::balanced(&gated));
+                assert!(crate::sun_visibility::test_support::balanced(&gated));
             }
         }
         // Physical lighting keeps both blocks for every surface (the sky's light).
@@ -2281,7 +2048,7 @@ mod tests {
     #[test]
     fn first_person_flashlight_hook_scales_the_flashlight_only() {
         let chained = hook_text::display();
-        assert!(crate::sun_visibility::tests::balanced(&chained));
+        assert!(crate::sun_visibility::test_support::balanced(&chained));
         let diffuse_lit = format!(
             "let nvf_fp_scale = select(1.0, {:.2}, nvf_is_flashlight(light_id));",
             FIRST_PERSON_FLASHLIGHT_DIFFUSE,

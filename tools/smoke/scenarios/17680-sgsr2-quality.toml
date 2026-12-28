@@ -2,7 +2,7 @@
 name = "sgsr2-quality"
 source = "[design] docs/design/sgsr2-upscaling.md: dispatch both passes with a non-multiple-of-eight view"
 areas = ["graphics"]
-paths = ["engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/vendor/sgsr2/**"]
+paths = ["engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvf-render/src/upscaler/**", "engine/vendor/sgsr2/**"]
 env = { WGPU_BACKEND = "vulkan" }
 args = ["--cell", "Goodsprings", "--size", "1281x721", "--upscaler", "sgsr2", "--upscaler-quality", "quality", "--no-voice", "--no-lodgen"]
 run_seconds = 18

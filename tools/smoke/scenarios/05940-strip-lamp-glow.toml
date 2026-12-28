@@ -4,7 +4,7 @@ source = "docs/spec-notes/nif.md §6 \"Soft intersections\", \"Emissive multipli
 areas = ["renderer", "effects", "lights"]
 paths = [
   "engine/nvf-assets/src/nif_material*", "engine/nvf-assets/src/nif_prepass.wesl", "engine/nvforever/src/emittance.rs",
-  "engine/nvf-play/src/script_draw.rs", "engine/nvforever/src/post.rs", "crates/fnv-world/src/imagespace.rs",
+  "engine/nvf-play/src/script_draw.rs", "engine/nvf-render/src/post.rs", "crates/fnv-world/src/imagespace.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "12:strip_lamp_glow.png" }
 args = ["--play", "--world", "TheStripWorldNew", "--pos=-250,8600,1150", "--heading", "185", "--pitch", "0", "--hour", "22", "--no-voice", "--no-messages"]

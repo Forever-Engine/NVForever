@@ -14,7 +14,7 @@ Design and measurements: [fsr-upscaling](../design/fsr-upscaling.md).
   sequence. Source: the same guide, and the MIT shaders in
   `engine/vendor/wgpu-ffx/shaders/include/fsr3upscaler`.
 - [documented: `engine/Cargo.lock`, `nvf-assets/src/first_person_depth.wesl`,
-  `nvforever/src/taa.rs`] NVForever uses Bevy 0.20.1 and wgpu 30.0.1, reverse infinite-Z
+  `nvf-render/src/taa.rs`] NVForever uses Bevy 0.20.1 and wgpu 30.0.1, reverse infinite-Z
   perspective cameras, and its own depth encoding for first-person meshes. Its TAA
   reprojects with the camera alone, which is not enough for FSR's moving objects.
 - [documented: `engine/vendor/bevy_pbr/src/prepass/prepass.wesl`,

@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-smoothing-fit-s4-b12"
-source = "[design, #2149] pass 2: the smoothing recipe the test aids choose (engine/nvf-play/src/smooth_terrain.rs; crates/fnv-world/src/land_surface.rs SmoothParams), for the maintainer's comparison of variants; the default is now detail, 4 x 4, bound 8, thresholds 2:6 (the contributor's pick of 2026-11-15, for the maintainer to confirm)"
+source = "[design, #2149] pass 2: the smoothing recipe the test aids choose (engine/nvf-base/src/smooth_terrain.rs; crates/fnv-world/src/land_surface.rs SmoothParams), for the maintainer's comparison of variants; the default is now detail, 4 x 4, bound 8, thresholds 2:6 (the contributor's pick of 2026-11-15, for the maintainer to confirm)"
 note = "Fitted, 4 x 4, within 12 units: the start names the recipe, every drawn cell is smoothed with it, the player is placed and does not fall through the collision"
 areas = ["rendering", "terrain"]
-paths = ["crates/fnv-world/src/land_surface.rs", "engine/nvf-play/src/smooth_terrain.rs", "engine/nvf-play/src/phys/prepare.rs", "engine/nvforever/src/terrain.rs"]
+paths = ["crates/fnv-world/src/land_surface.rs", "engine/nvf-base/src/smooth_terrain.rs", "engine/nvf-play/src/phys/prepare.rs", "engine/nvforever/src/terrain.rs"]
 env = { NVF_PLAY_TEST_SMOOTH_MODE = "fit", NVF_PLAY_TEST_SMOOTH_SUBDIV = "4", NVF_PLAY_TEST_SMOOTH_BOUND = "12" }
 args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages"]
 run_seconds = 20

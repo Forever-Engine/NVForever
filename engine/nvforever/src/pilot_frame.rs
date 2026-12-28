@@ -18,12 +18,6 @@ pub const FRAME_CAP: u32 = 60;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct PilotFrame;
 
-pub fn first_substep(world: &World) -> bool {
-    world
-        .get_resource::<FirstRenderSubstep>()
-        .is_none_or(|step| step.0)
-}
-
 #[derive(Default)]
 struct TickBudget(f64);
 

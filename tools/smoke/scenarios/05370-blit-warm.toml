@@ -2,9 +2,9 @@
 
 [[scenario]]
 name = "blit-warm"
-source = "owner's playtest 2026-10-27 (heavy hitching): a 1.3 s frame entering Primm was Bevy's upscaling pass blocking on the water reflection camera's first pipeline (engine/nvforever/src/blit_warm.rs, docs/design/streaming-hitches.md §3)"
+source = "owner's playtest 2026-10-27 (heavy hitching): a 1.3 s frame entering Primm was Bevy's upscaling pass blocking on the water reflection camera's first pipeline (engine/nvf-render/src/blit_warm.rs, docs/design/streaming-hitches.md §3)"
 areas = ["graphics"]
-paths = ["engine/nvforever/src/blit_warm.rs"]
+paths = ["engine/nvf-render/src/blit_warm.rs"]
 args = ["--cell", "GSDocMitchellHouse"]
 run_seconds = 8
 expect = [

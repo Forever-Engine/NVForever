@@ -310,8 +310,8 @@ cancellation and a cold New Game gift at 16:9 and 4:3 after this review revision
 
 ## 4. Scope and open points
 
-- [design: `engine/nvf-play/src/graphics_resume.rs`, `pause.rs`;
-  `engine/nvforever/src/pipeline_gate.rs`] The pause menu reuses the pipeline cap and
+- [design: `engine/nvf-base/src/graphics_resume.rs`, `pause.rs`;
+  `engine/nvf-render/src/pipeline_gate.rs`] The pause menu reuses the pipeline cap and
   settling constants for effective graphics edits (#1820), retaining its own picture
   and pause state. Its bridge always counts shadows and requires fresh render samples.
   See [graphics settings](graphics-enhanced.md#3-what-was-built) for the policy and tests.
@@ -325,7 +325,7 @@ cancellation and a cold New Game gift at 16:9 and 4:3 after this review revision
 - The game's rules for choosing a screen are open (spec note §3).
 - Whether a travel's screen should wait for the sun's shadow pipelines is open (#1732): test
   aid `NVF_PLAY_TEST_TRAVEL_SKIP_SUN_SHADOWS=1` has it not wait, so that both can be measured
-  (`engine/nvforever/src/pipeline_gate.rs`, `sun_shadow`). The start's screen always waits.
+  (`engine/nvf-render/src/pipeline_gate.rs`, `sun_shadow`). The start's screen always waits.
 - Test aid: `NVF_PLAY_TEST_LOADING_SHOT=<png>` saves the window when the travel goes out
   (the screen is up); later screens of the run go to `<name>-2.png`, and so on.
 
