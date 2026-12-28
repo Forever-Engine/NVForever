@@ -258,7 +258,7 @@ impl CloudUpgradeConfig {
         // put whole-sky panoramas there (Desert Natural Weathers' `supreme\skyboxes\…`
         // on FalloutWeather8 and NVColoradoRiverWeather); scrolled as a tiling texture,
         // the panorama's rim crept into view after about 15 minutes as a hard line
-        // overhead and an arch on the horizon [observed: Nuclear Sunset, Goodsprings,
+        // overhead and an arch on the horizon [observed: NVForever with the Nuclear Sunset mod list, Goodsprings,
         // 2026-12-03]. The weather record has no other sign of a panorama.
         if layer >= 4 || weather.cloud_speeds[layer] == 0 {
             return (0.0, 0.0);
