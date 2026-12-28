@@ -866,7 +866,7 @@ pub(crate) mod tests {
         (app, dir)
     }
 
-    fn spawn_fixture(dead: bool) -> (App, Entity, TestFiles) {
+    pub(crate) fn spawn_fixture(dead: bool) -> (App, Entity, TestFiles) {
         spawn_fixture_as(dead, |_| {})
     }
 

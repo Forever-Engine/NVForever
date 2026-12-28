@@ -156,12 +156,15 @@ pub(crate) fn respawn(
     let to_parent = transforms.get(parent).map_or(Affine3A::IDENTITY, |t| t.compute_affine()).inverse();
     let m = Mat3::from_cols_array(&fnv_world::transform::ref_rotation(rot)).transpose();
     let rt_affine = to_parent * Affine3A::from_mat3_translation(m * p.scale, Vec3::from_array(pos));
-    crate::stray_commands::despawn(commands, root, "resurrect, old body");
-    Some(match &base.sig {
+    let drawn = match &base.sig {
         b"NPC_" => crate::actors::spawn(commands, parent, rt_affine, Vec3::from_array(pos), id, base.form_id, aw, sim, ctx, stats, hidden),
         b"CREA" => crate::actors::spawn_creature(commands, parent, rt_affine, id, base.form_id, aw, ctx, stats, hidden),
         _ => false,
-    })
+    };
+    if drawn {
+        crate::stray_commands::despawn(commands, root, "resurrect, old body");
+    }
+    Some(drawn)
 }
 
 /// The ragdoll body on the pelvis (the body the actor's place is read from), else the
