@@ -177,12 +177,21 @@ pub struct Weapon {
     pub limb_mult: f32,
 }
 
+/// An explosion's numbers, as far as a blast hit's bounds go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blast {
+    pub damage: f32,
+    pub radius: f32,
+}
+
 /// The view of the host's world the checks need.
 pub trait HostWorld {
     /// The thing `reference` is, when it is loaded in the host's world.
     fn thing(&self, reference: u32) -> Option<Thing>;
     /// Weapon `form`'s numbers, when the host's load order has it.
     fn weapon(&self, form: u32) -> Option<Weapon>;
+    /// The explosion `explosion`, when a round weapon `weapon` can fire sets it off.
+    fn blast(&self, weapon: u32, explosion: u32) -> Option<Blast>;
     /// Whether weapon `weapon` loads the ammunition `ammo`, by the host's load order.
     fn fires(&self, weapon: u32, ammo: u32) -> bool;
 }
@@ -228,6 +237,39 @@ pub fn hit(w: &dyn HostWorld, g: &Guest, h: &HitView) -> Verdict {
         return Err(why::HIT_SPACE);
     }
     let weapon = (h.weapon != 0).then(|| w.weapon(h.weapon)).flatten();
+    if dist(g.feet, t.pos) > hit_reach(w, h) + SLACK {
+        return Err(why::HIT_RANGE);
+    }
+    if h.dealt > hit_most(w, h) {
+        return Err(why::HIT_DEALT);
+    }
+    // (A weapon this world cannot resolve gives a hit no effects either way.)
+    if h.ammo != 0 && weapon.is_some() && !w.fires(h.weapon, h.ammo) {
+        return Err(why::HIT_AMMO);
+    }
+    Ok(())
+}
+
+/// `explosion`'s numbers, when a round `weapon` can fire sets it off: its default round's, or
+/// that of another ammunition it loads (one may bring its own projectile).
+fn blast_in(forms: &fnv_combat::CombatForms, weapon: fnv_sim::FormId, explosion: fnv_sim::FormId) -> Option<Blast> {
+    let wp = forms.weapons.get(&weapon)?;
+    let sets_off = |ammo| forms.chain(weapon, ammo).and_then(|ch| ch.explosion) == Some(explosion);
+    if !sets_off(None) && !forms.ammo_choices(wp).into_iter().any(|a| sets_off(Some(a))) {
+        return None;
+    }
+    forms.explosions.get(&explosion).map(|e| Blast { damage: e.damage.max(0.0), radius: e.radius.max(0.0) })
+}
+
+/// The explosion of a blast hit (`HitView::blast`), when its weapon can set it off by the
+/// host's own records; None for any other hit.
+fn blast_of(w: &dyn HostWorld, h: &HitView) -> Option<Blast> {
+    (h.weapon != 0 && h.blast != 0).then(|| w.blast(h.weapon, h.blast)).flatten()
+}
+
+/// How far from the guest the target of hit `h` may stand, before [`SLACK`] (units).
+fn hit_reach(w: &dyn HostWorld, h: &HitView) -> f32 {
+    let weapon = (h.weapon != 0).then(|| w.weapon(h.weapon)).flatten();
     let reach = match weapon {
         Some(wp) if wp.melee => MELEE_REACH * wp.reach.max(1.0) + MELEE_LUNGE,
         // A gun fires out to its projectile's range, not its Max Range (the engine's own
@@ -240,22 +282,45 @@ pub fn hit(w: &dyn HostWorld, g: &Guest, h: &HitView) -> Verdict {
         // unarmed reach [design].
         None => MELEE_REACH + MELEE_LUNGE,
     };
-    if dist(g.feet, t.pos) > reach + SLACK {
-        return Err(why::HIT_RANGE);
-    }
-    let most = match weapon {
-        Some(wp) => (wp.damage.max(1.0) * wp.projectiles.max(1.0) * wp.crit_mult.max(1.0) * DAMAGE_BONUS).max(UNARMED_DEALT_MAX),
+    // A round that goes off at the end of its flight still strikes what stands within its
+    // blast's radius beyond (#10437).
+    reach + blast_of(w, h).map_or(0.0, |b| b.radius)
+}
+
+/// The most hit `h` may deal.
+fn hit_most(w: &dyn HostWorld, h: &HitView) -> f32 {
+    match (h.weapon != 0).then(|| w.weapon(h.weapon)).flatten() {
+        // A blast's damage is its explosion's, not its weapon's (#10437): a launcher's or a
+        // grenade's own damage is a small part of what it deals.
+        Some(wp) => ((wp.damage + blast_of(w, h).map_or(0.0, |b| b.damage)).max(1.0) * wp.projectiles.max(1.0) * wp.crit_mult.max(1.0) * DAMAGE_BONUS).max(UNARMED_DEALT_MAX),
         // Unarmed, or a weapon with no numbers here: the unarmed bound.
         None => UNARMED_DEALT_MAX,
-    };
-    if h.dealt > most {
-        return Err(why::HIT_DEALT);
     }
-    // (A weapon this world cannot resolve gives a hit no effects either way.)
-    if h.ammo != 0 && weapon.is_some() && !w.fires(h.weapon, h.ammo) {
-        return Err(why::HIT_AMMO);
+}
+
+/// The numbers behind a refused hit, for its log line (#10437: the reason alone did not say
+/// whether the target stands elsewhere here, or the limit is too tight): how far the
+/// target is from the guest and how far it may be, how far from the target the guest's game
+/// says it struck, the damage's limit, and both spaces when they differ. `guest`: None when
+/// the host cannot tell where the guest is.
+pub fn hit_numbers(w: &dyn HostWorld, guest: Option<&Guest>, h: &HitView) -> String {
+    let mut out = Vec::new();
+    match (guest, w.thing(h.target)) {
+        (None, _) => out.push("the guest is loading or not heard from".to_string()),
+        (_, None) => out.push("the target is not in the host's world, or is disabled".to_string()),
+        (Some(g), Some(t)) if g.space != t.space => out.push(format!("the guest is in {:08X}, the target in {:08X}", g.space, t.space)),
+        (Some(g), Some(t)) => {
+            out.push(format!("the target is {:.0} units from the guest here, at most {:.0}", dist(g.feet, t.pos), hit_reach(w, h) + SLACK));
+            if let Some(at) = h.at {
+                out.push(format!("it struck {:.0} units from the target's place here and {:.0} from the guest", dist(at.point, t.pos), dist(at.point, g.feet)));
+            }
+        }
     }
-    Ok(())
+    out.push(format!("damage at most {:.1}", hit_most(w, h)));
+    if h.blast != 0 {
+        out.push(format!("blast {:08X}{}", h.blast, if blast_of(w, h).is_some() { "" } else { " (not one its weapon sets off here)" }));
+    }
+    out.join("; ")
 }
 
 /// Where a guest's hit says it struck, when that is within [`HIT_POINT_REACH`] of its
@@ -600,6 +665,10 @@ impl HostWorld for SimWorld<'_> {
         Some(Weapon { melee, reach, range: wp.max_range, projectile_range, damage: wp.base_damage as f32, projectiles: wp.projectile_count.max(1) as f32, crit_mult: wp.crit_mult.max(1.0), limb_mult: wp.limb_dmg_mult })
     }
 
+    fn blast(&self, weapon: u32, explosion: u32) -> Option<Blast> {
+        blast_in(&self.combat?.forms, fnv_sim::FormId(weapon), fnv_sim::FormId(explosion))
+    }
+
     fn fires(&self, weapon: u32, ammo: u32) -> bool {
         let Some(c) = self.combat else { return false };
         c.forms.weapons.get(&fnv_sim::FormId(weapon)).is_some_and(|w| c.forms.ammo_choices(w).contains(&fnv_sim::FormId(ammo)))
@@ -615,6 +684,8 @@ mod tests {
     struct Fake {
         things: HashMap<u32, Thing>,
         weapons: HashMap<u32, Weapon>,
+        /// The explosion each weapon's round sets off.
+        blasts: HashMap<(u32, u32), Blast>,
         /// The ammunition each weapon loads.
         loads: HashMap<u32, Vec<u32>>,
     }
@@ -625,6 +696,9 @@ mod tests {
         }
         fn weapon(&self, form: u32) -> Option<Weapon> {
             self.weapons.get(&form).copied()
+        }
+        fn blast(&self, weapon: u32, explosion: u32) -> Option<Blast> {
+            self.blasts.get(&(weapon, explosion)).copied()
         }
         fn fires(&self, weapon: u32, ammo: u32) -> bool {
             self.loads.get(&weapon).is_some_and(|a| a.contains(&ammo))
@@ -820,6 +894,75 @@ mod tests {
         let mut w = w;
         w.things.insert(NPC, thing(ThingKind::Actor, [120.0, 0.0, 0.0]));
         assert_eq!(hit(&w, &guest(), &shot(NPC, 0, UNARMED_DEALT_MAX + 1.0)), Err(why::HIT_DEALT));
+    }
+
+    /// #10437: a launcher whose own damage is small deals its explosion's, and its round may
+    /// go off at the end of its flight beside a target further on.
+    #[test]
+    fn a_blast_is_bounded_by_its_explosion_too() {
+        const LAUNCHER: u32 = 0x203;
+        const BOOM: u32 = 0x220;
+        let mut w = world();
+        w.weapons.insert(LAUNCHER, Weapon { melee: false, reach: 1.0, range: 1000.0, projectile_range: 4000.0, damage: 5.0, projectiles: 1.0, crit_mult: 1.0, limb_mult: 1.0 });
+        w.blasts.insert((LAUNCHER, BOOM), Blast { damage: 200.0, radius: 500.0 });
+        let boom = |dealt| HitView { blast: BOOM, ..shot(NPC, LAUNCHER, dealt) };
+        // (5 + 200) x 12 at most; the same damage as a plain hit is the weapon's own bound.
+        assert_eq!(hit(&w, &guest(), &boom(2400.0)), Ok(()));
+        assert_eq!(hit(&w, &guest(), &boom(2500.0)), Err(why::HIT_DEALT));
+        assert_eq!(hit(&w, &guest(), &shot(NPC, LAUNCHER, 900.0)), Err(why::HIT_DEALT));
+        // Beyond the round's flight, within its blast.
+        w.things.insert(NPC, thing(ThingKind::Actor, [4000.0 + SLACK + 400.0, 0.0, 0.0]));
+        assert_eq!(hit(&w, &guest(), &boom(100.0)), Ok(()));
+        assert_eq!(hit(&w, &guest(), &shot(NPC, LAUNCHER, 100.0)), Err(why::HIT_RANGE));
+        w.things.insert(NPC, thing(ThingKind::Actor, [4000.0 + SLACK + 600.0, 0.0, 0.0]));
+        assert_eq!(hit(&w, &guest(), &boom(100.0)), Err(why::HIT_RANGE));
+        // An explosion the weapon cannot set off here gives no room.
+        let other = HitView { blast: BOOM + 1, ..shot(NPC, LAUNCHER, 900.0) };
+        w.things.insert(NPC, thing(ThingKind::Actor, [1000.0, 0.0, 0.0]));
+        assert_eq!(hit(&w, &guest(), &other), Err(why::HIT_DEALT));
+        assert!(hit_numbers(&w, Some(&guest()), &other).contains("not one its weapon sets off"));
+    }
+
+    /// The host's own records say which explosion a weapon's round sets off: the default
+    /// round's, or one its other ammunition brings.
+    #[test]
+    fn a_weapons_blast_is_read_from_the_hosts_records() {
+        use fnv_combat::data::{AmmoStats, ExplosionStats, ProjectileStats, WeaponStats};
+        use fnv_sim::FormId;
+        let (gun, list, plain, special) = (FormId(0x400), FormId(0x401), FormId(0x402), FormId(0x403));
+        let mut forms = fnv_combat::CombatForms::default();
+        let round = |boom| ProjectileStats { flags: vec!["Explosion".into()], explosion: Some(FormId(boom)), ..Default::default() };
+        forms.projectiles.insert(FormId(0x410), round(0x420));
+        forms.projectiles.insert(FormId(0x411), round(0x421));
+        forms.explosions.insert(FormId(0x420), ExplosionStats { damage: 80.0, radius: 300.0, ..Default::default() });
+        forms.explosions.insert(FormId(0x421), ExplosionStats { damage: 150.0, radius: 450.0, ..Default::default() });
+        forms.explosions.insert(FormId(0x422), ExplosionStats { damage: 9000.0, radius: 9000.0, ..Default::default() });
+        forms.ammo.insert(plain, AmmoStats::default());
+        forms.ammo.insert(special, AmmoStats { projectile: Some(FormId(0x411)), ..Default::default() });
+        forms.form_lists.insert(list, vec![plain, special]);
+        forms.weapons.insert(gun, WeaponStats { ammo: Some(list), projectile: Some(FormId(0x410)), ..Default::default() });
+        let blast = |weapon, explosion| blast_in(&forms, weapon, FormId(explosion));
+        assert_eq!(blast(gun, 0x420), Some(Blast { damage: 80.0, radius: 300.0 }));
+        assert_eq!(blast(gun, 0x421), Some(Blast { damage: 150.0, radius: 450.0 }));
+        assert_eq!(blast(gun, 0x422), None, "no round of its sets this off");
+        assert_eq!(blast(FormId(0x999), 0x420), None);
+    }
+
+    /// #10437: the refusal's line carries the numbers that tell a target standing elsewhere
+    /// here from a limit that is too tight.
+    #[test]
+    fn a_refused_hits_numbers_say_where_and_how_much() {
+        let w = world();
+        let struck = HitView { at: Some(nvf_coop::net::HitAt { point: [120.0, 0.0, 0.0], dir: [1.0, 0.0, 0.0] }), ..shot(NPC, KNIFE, 10.0) };
+        assert_eq!(hit(&w, &guest(), &struck), Err(why::HIT_RANGE));
+        let line = hit_numbers(&w, Some(&guest()), &struck);
+        assert!(line.contains("1000 units from the guest here, at most 696"), "{line}");
+        assert!(line.contains("struck 880 units from the target's place here and 120 from the guest"), "{line}");
+        assert!(line.contains("damage at most 400.0"), "{line}");
+        let away = hit_numbers(&w, Some(&Guest { space: 0x1234, ..guest() }), &struck);
+        assert!(away.contains("the guest is in 00001234, the target in 000DA726"), "{away}");
+        assert!(hit_numbers(&w, Some(&guest()), &shot(0x999, KNIFE, 1.0)).contains("not in the host's world"));
+        assert!(hit_numbers(&w, None, &struck).contains("loading"));
     }
 
     #[test]

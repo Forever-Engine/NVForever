@@ -2992,8 +2992,8 @@ fn space_of(place: Place) -> u32 {
 /// The host's log line for a guest's hit it refused: who, what it was said to hit and with
 /// what, the damage and why, and that the guest's own game has already shown the hit (the
 /// wire has no reply to tell it, so nothing on the guest says it did not count).
-fn refused_hit_line(id: u8, hit: &net::HitView, why: &str) -> String {
-    format!("co-op: HIT REFUSED: player {}'s hit on {:08X} (weapon {:08X}, {:.1} damage) was not applied: {why}; the guest saw it land", id + 1, hit.target, hit.weapon, hit.dealt)
+fn refused_hit_line(id: u8, hit: &net::HitView, why: &str, numbers: &str) -> String {
+    format!("co-op: HIT REFUSED: player {}'s hit on {:08X} (weapon {:08X}, {:.1} damage) was not applied: {why} ({numbers}); the guest saw it land", id + 1, hit.target, hit.weapon, hit.dealt)
 }
 
 /// A guest's message the host's checks refused (module notes of [`checks`]): counted,
@@ -3013,10 +3013,11 @@ fn revive_answer_of(why: &str) -> u8 {
 
 /// A guest's hit the host refused: counted as [`refused`] does, and logged as a HIT REFUSED
 /// warning through the same once-a-second gate per reason (in place of the general line).
-fn refused_hit(coop: &mut Coop, id: u8, hit: &net::HitView, why: &'static str, now: f32) {
+/// `numbers`: what the check went by ([`checks::hit_numbers`]).
+fn refused_hit(coop: &mut Coop, id: u8, hit: &net::HitView, why: &'static str, numbers: impl FnOnce() -> String, now: f32) {
     coop.checks.bad.push(id);
     if coop.checks.refuse(why, now) {
-        warn!("{} ({} refused in all)", refused_hit_line(id, hit, why), coop.checks.total());
+        warn!("{} ({} refused in all)", refused_hit_line(id, hit, why, &numbers()), coop.checks.total());
     }
 }
 
@@ -3354,7 +3355,8 @@ fn take_events(
                 }
                 // The host's world: the target loaded and in reach, the damage the
                 // weapon's (`checks::hit`). The host's own player is checked by its feet.
-                let verdict = match (sim.as_deref(), guest_at(coop, id)) {
+                let from = guest_at(coop, id);
+                let verdict = match (sim.as_deref(), from) {
                     (Some(sim), Some(g)) => {
                         let w = checks::SimWorld { sim, combat: combat.as_deref(), phys: phys.as_deref() };
                         checks::hit(&w, &g, &hit_view(&h))
@@ -3362,7 +3364,11 @@ fn take_events(
                     _ => Err(nvf_coop::world::why::NO_STATE),
                 };
                 if let Err(why) = verdict {
-                    refused_hit(coop, id, &hit_view(&h), why, now);
+                    let numbers = || match sim.as_deref() {
+                        Some(sim) => checks::hit_numbers(&checks::SimWorld { sim, combat: combat.as_deref(), phys: phys.as_deref() }, from.as_ref(), &hit_view(&h)),
+                        None => "no world here yet".to_string(),
+                    };
+                    refused_hit(coop, id, &hit_view(&h), why, numbers, now);
                     continue;
                 }
                 if let Some(sim) = sim.as_deref() {
@@ -7546,8 +7552,8 @@ mod tests {
     #[test]
     fn a_refused_hit_says_who_what_and_why() {
         let hit = net::HitView { target: 0x00AB_C104, dealt: 12.5, weapon: 0x0E37, location: 1, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0, poison: 0, at: None };
-        let line = refused_hit_line(1, &hit, "out of reach");
-        for part in ["HIT REFUSED", "player 2", "00ABC104", "00000E37", "12.5", "out of reach", "not applied"] {
+        let line = refused_hit_line(1, &hit, "out of reach", "900 units");
+        for part in ["HIT REFUSED", "900 units", "player 2", "00ABC104", "00000E37", "12.5", "out of reach", "not applied"] {
             assert!(line.contains(part), "{part} in {line}");
         }
     }
