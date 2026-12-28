@@ -2036,3 +2036,26 @@ menu layouts.
   genericmenu` warning. Each menu's `<menu name="...">` entry (`path(name)`) and all 40
   `MENU_CLASSES` lookups (`code_path(code)`) are unchanged, and duplicate `<menu name="...">`
   collisions still emit `duplicate menu ...` warnings as before.
+
+### Pagination and pointer trait ownership
+
+- [documented] The GECK wiki [UI index](https://geckwiki.com/index.php/Category:User_Interface)
+  lists `pagecount`, `dragoffsetx` and `dragoffsety`. An XML read alone does not
+  establish a producer. [observed: Python BSA archive reader, FNV,
+  `Fallout - Misc.bsa`, XML structure only, installed TTW profile, archive
+  revision unknown] Book navigation compares against a paginated body text tile's
+  count. Both scrollbar axes subtract an offset from a drag coordinate. The button
+  prefab reads parent `mousedown` into a separate custom `_mousedown`. This is not
+  evidence that the two names are aliases.
+- [design] The viewer already paginates the loaded body. Its script-phase sync
+  lacked that result. Publish the measured number of individual pages on text
+  with `pagenum` copying the root body directly into `string`, regardless of
+  tile names. Use the next input pass after layout. Do not infer a total from a
+  list, an unrelated text block or an unmeasured book. Leave authored counts
+  alone and withdraw only our own writes when the source goes away.
+- [hypothesis] The offsets could be local grab distances, but the difference
+  alone does not establish either origin or release behavior (observer check 90f).
+  A parent read likewise leaves the ownership, encoding and duration of
+  `mousedown` unresolved. Retain ordinary XML evaluation for those names.
+  Probe both axes on a displaced parent and sample parent and target through
+  press, movement outside and release before adding pointer writes.
