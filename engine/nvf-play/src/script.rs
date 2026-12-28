@@ -3398,6 +3398,12 @@ fn near_move(from: [f32; 3], to: [f32; 3]) -> NearMove {
     }
 }
 
+/// Whether script unit `unit` (`Game::player_moved_by`) is a line run as the console runs
+/// it. A script's own `Console "…"` has the same unit and counts too [design, #9615].
+fn at_the_console(unit: &str) -> bool {
+    unit == "console" || unit.starts_with("console|")
+}
+
 /// Put the player at `t` within the loaded interior they are in ([`NearMove::Within`]), as a
 /// travel puts them (`phys::travel`) without the reload: furniture holding them lets go
 /// (kept, the next step put them back on it, #9791), and the interior safety net counts the
@@ -3409,7 +3415,7 @@ fn move_within(phys: &mut PhysState, player: Option<&mut crate::player::Player>,
     }
     phys.arrive_player(t.feet);
     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
-    phys.placed_at = Some(at);
+    phys.put_by_game(at);
     phys.moved_within = true;
     if let Some(p) = player {
         p.feet = at;
@@ -3523,6 +3529,14 @@ mod script_move_tests {
         assert_eq!((seat.hold, seat.moved_away), (None, true));
         assert_eq!((at, player.feet, player.placed), (t.feet, t.feet, Some(t.feet)));
         assert_eq!((player.heading, player.pitch), (90f32.to_radians(), 0.0));
+    }
+
+    /// #9615: only a console line's unit is the console's.
+    #[test]
+    fn a_console_line_is_told_from_a_script() {
+        use super::at_the_console;
+        assert!(at_the_console("console") && at_the_console("console|CONS 00000000"));
+        assert!(!at_the_console("Test.esp|TestSCRIPT") && !at_the_console("consoles.esp|TestSCRIPT"));
     }
 
     /// Nobody seated: the holder is told nothing.
@@ -4223,6 +4237,7 @@ pub(crate) fn run_scripts(
         if let ScriptEffect::Travel(t) = &e {
             let by = mover.as_ref().map_or_else(|| "not a script's SetPos or MoveTo".to_string(), |(unit, function)| format!("{function} in {unit}"));
             phys.script_move = Some((by, t.feet));
+            phys.typed_move = mover.as_ref().is_some_and(|(unit, _)| at_the_console(unit)).then_some(t.feet);
         }
         // The player's own trip through a door, not a script's MoveTo (`Loading::arriving`).
         let door = match e {
@@ -4250,10 +4265,16 @@ pub(crate) fn run_scripts(
                 // the player is put there too, facing the marker, with no loading screen.
                 let near = script_move(*location, &t, feet, phys.ready_around(t.feet));
                 if near == NearMove::Here {
+                    if let Some(at) = feet.filter(|_| phys.typed_move.take().is_none()) {
+                        phys.put_by_game(at);
+                    }
                     info!("script: the player is moved to where they stand ({:?}); no travel", t.feet);
                 } else if near == NearMove::Step {
                     phys.arrive_player(t.feet);
                     let at = phys.player.as_ref().map_or(t.feet, |c| c.feet);
+                    if phys.typed_move.take().is_none() {
+                        phys.put_by_game(at);
+                    }
                     info!("script: the player is moved a step to {:?} (asked {:?}); no travel", at, t.feet);
                 } else if near == NearMove::Within {
                     let at = move_within(&mut phys, player.as_deref_mut(), seat.as_deref_mut(), &t);
