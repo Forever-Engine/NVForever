@@ -122,6 +122,41 @@ fn nobody_appears_or_vanishes_in_the_loaded_area() {
     }
 }
 
+/// A co-op guest far from the host (#10218), beside the actor or beside its place: it walks,
+/// and is not taken away from beside the guest or put down there.
+fn walks_with_a_guest_at(guest: Space) {
+    let f = two_packages();
+    let area = |space| fnv_ai::LoadedArea { space, cells: Default::default() };
+    let mut s = handed_over(&f, D);
+    // Not the only place given: every one counts.
+    s.ai.set_also_loaded(vec![area(B), area(guest)]);
+    s.run(1.0);
+    let ev = s.events(R_TRAVEL);
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::StartedThere { .. })), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::Trip { .. })), "it sets off: {ev:?}");
+    assert_eq!((s.ai.agents[&ACTOR].walker.space, s.ai.process_stats.started_there), (A, 0), "{ev:?}");
+}
+
+#[test]
+fn nobody_vanishes_beside_a_guest() {
+    walks_with_a_guest_at(A);
+}
+
+#[test]
+fn nobody_appears_beside_a_guest() {
+    walks_with_a_guest_at(C);
+}
+
+/// A guest who is at neither end changes nothing, as no guest does.
+#[test]
+fn a_guest_elsewhere_changes_nothing() {
+    let f = two_packages();
+    let mut s = handed_over(&f, D);
+    s.ai.set_also_loaded(vec![fnv_ai::LoadedArea { space: B, cells: Default::default() }]);
+    s.run(0.5);
+    assert_eq!((s.ai.agents[&ACTOR].walker.space, s.ai.process_stats.started_there), (C, 1), "{:?}", s.events(R_TRAVEL));
+}
+
 /// One that is not where it was placed (on its way when a save was made, or moved) goes on
 /// from where it is.
 #[test]

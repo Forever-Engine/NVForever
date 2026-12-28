@@ -261,6 +261,10 @@ dir = "engine/nvf-coop"
 baseline = ["coop-online-local-duo-browse"]
 
 [[crate]]
+dir = "engine/nvf-cli"
+baseline = ["auto-fly", "codemod-hello"]
+
+[[crate]]
 dir = "engine/nvf-base"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "save-load", "pipboy-menu-pause"]
 
