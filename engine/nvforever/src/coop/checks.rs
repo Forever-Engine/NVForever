@@ -298,10 +298,11 @@ pub fn unlock(w: &dyn HostWorld, g: &Guest, reference: u32, terminal: bool) -> V
     Ok(())
 }
 
-/// A guest's door (`Msg::Door`): a loaded door, not locked, within reach to activate.
+/// A guest's door (`Msg::Door`): a loaded door, or a container (its lid: a safe, a first aid
+/// box, a refrigerator, #10432), not locked, within reach to activate.
 pub fn door(w: &dyn HostWorld, g: &Guest, reference: u32) -> Verdict {
     let t = w.thing(reference).ok_or(why::DOOR_TARGET)?;
-    if t.kind != ThingKind::Door {
+    if !matches!(t.kind, ThingKind::Door | ThingKind::Container) {
         return Err(why::DOOR_KIND);
     }
     if t.locked {
@@ -840,12 +841,24 @@ mod tests {
         assert_eq!(unlock(&w, &guest(), SAFE, false), Err(why::UNLOCK_KEY));
     }
 
+    /// #10432: a container's lid passes as a door does, and a locked container's does not.
+    #[test]
+    fn a_container_lid_passes_as_a_door_does() {
+        const FRIDGE: u32 = 0x108;
+        let mut w = world();
+        w.things.insert(FRIDGE, thing(ThingKind::Container, [100.0, 0.0, 0.0]));
+        assert_eq!(door(&w, &guest(), FRIDGE), Ok(()));
+        assert_eq!(door(&w, &guest(), SAFE), Err(why::DOOR_LOCKED));
+        let far = Guest { feet: [2000.0, 0.0, 0.0], ..guest() };
+        assert_eq!(door(&w, &far, FRIDGE), Err(why::DOOR_REACH));
+    }
+
     #[test]
     fn a_door_in_reach_passes_and_others_are_refused() {
         let mut w = world();
         assert_eq!(door(&w, &guest(), DOOR), Ok(()));
         assert_eq!(door(&w, &guest(), 0x999), Err(why::DOOR_TARGET));
-        assert_eq!(door(&w, &guest(), SAFE), Err(why::DOOR_KIND));
+        assert_eq!(door(&w, &guest(), BED), Err(why::DOOR_KIND));
         let far = Guest { feet: [2000.0, 0.0, 0.0], ..guest() };
         assert_eq!(door(&w, &far, DOOR), Err(why::DOOR_REACH));
         w.things.insert(DOOR, Thing { locked: true, ..thing(ThingKind::Door, [100.0, 0.0, 0.0]) });
