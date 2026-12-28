@@ -98,9 +98,28 @@ impl Game<'_> {
 /// as the list itself (resolving it into an actor is Layer 6 actor spawning). Returns
 /// the last reference made.
 pub fn place_at_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    place_near_caller(g, ctx, a.form(0)?, a.num_or(1, 1.0).max(1.0) as i32, None)
+}
+
+/// [observed] Individual references, unclamped item condition and unchanged actor HP
+/// (docs/spec-notes/vanilla-placement-and-movement.md).
+pub fn place_at_me_health_percent(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    let Some(base) = a.opt_form(0) else { return Ok(Value::NONE) };
+    let original = g.clones.get(&base).copied().unwrap_or(base);
+    let Some(sig) = g.world.forms.sig(original) else { return Ok(Value::NONE) };
+    // World::place also admits non-scene records such as cells. Only accept bases
+    // and scene types outside the simulation's interpreted base set here.
+    if !fnv_sim::forms::BASE_SIGS.contains(&&sig)
+        && !matches!(&sig, b"STAT" | b"SCOL" | b"PWAT" | b"TREE" | b"FLOR"
+            | b"LVLC" | b"LVLN" | b"EXPL" | b"SOUN" | b"IDLM")
+    {
+        return Ok(Value::NONE);
+    }
+    place_near_caller(g, ctx, base, a.int(2)?.max(1), Some(a.num(1)? as f32))
+}
+
+fn place_near_caller(g: &mut Game, ctx: &Ctx, base: FormId, count: i32, health: Option<f32>) -> Result<Value, String> {
     let at = ctx.subject_or_player();
-    let base = a.form(0)?;
-    let count = a.num_or(1, 1.0).max(1.0) as i32;
     let s = g.world.get(at).map_err(|e| e.to_string())?;
     let (cell, pos, mut rot) = (s.cell, s.pos, s.rot);
     // The player's X angle is its view's pitch (`refs::get_angle`): what is placed at it
@@ -108,7 +127,8 @@ pub fn place_at_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     if at == FormId::PLAYER_REF {
         rot = [0.0, 0.0, rot[2]];
     }
-    let (refs, each) = if is_item(g, base) { (1, count) } else { (count, 1) };
+    let condition = health.filter(|_| g.world.forms.item(base).and_then(|item| item.health).is_some_and(|hp| hp > 0));
+    let (refs, each) = if health.is_none() && is_item(g, base) { (1, count) } else { (count, 1) };
     // A placed explosion goes off where it is placed [observed: jip-hits and showoff1, a
     // MineFragExplosion PlaceAtMe'd at the player hit the player; hypothesis: that it is
     // nobody's blast]. Its reference is the blast's own and goes with it (#9550).
@@ -128,6 +148,9 @@ pub fn place_at_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let mut last = None;
     for _ in 0..refs {
         let r = g.place_scene_base(base, cell, pos, rot, each)?;
+        if let Some(fraction) = condition {
+            g.world.get(r).map_err(|e| e.to_string())?.extra.condition = Some(fraction);
+        }
         note_created(g, r);
         g.guest_tool_made(ctx.inst, r);
         if sig == Some(*b"PROJ") {

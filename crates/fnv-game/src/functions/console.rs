@@ -1177,6 +1177,10 @@ mod tests {
 unhandled other vanilla functions: {other:?}");
         // #5258, #5444, #6306, #5605, #7376, #8788 and #9047 land as independent registrations. Account for whichever are present.
         let implemented = [
+            "GetForceRun",
+            "SetForceRun",
+            "PlaceAtMeHealthPercent",
+            "ResetFallDamageTimer",
             "GetWindSpeed",
             "GetIsPlayableRace",
             "GetArmorRatingUpperBody",
