@@ -207,6 +207,29 @@ impl Prompt {
         self
     }
 
+    /// Whether a mod's second action joins this prompt: it has an action to stand beside
+    /// and no second one of the engine's own.
+    fn takes_mod_second(&self, claim: Option<&crate::codemod_p2c::ModSecondAction>) -> bool {
+        claim.is_some() && self.second.is_none() && !self.action.is_empty()
+    }
+
+    /// With the second action a code mod claimed on this reference (`second-action-v04`,
+    /// `crate::codemod_second_action`): the mod's word on Ready Item, and its word for
+    /// Activate when it gave one. The engine's own second action, where there is one,
+    /// stays; without a claim the prompt is left as it is.
+    pub(crate) fn with_mod_second(mut self, claim: Option<&crate::codemod_p2c::ModSecondAction>, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
+        if !self.takes_mod_second(claim) {
+            return self;
+        }
+        let Some(claim) = claim else { return self };
+        if let Some(word) = &claim.activate_word {
+            self.action = word.clone();
+        }
+        let key = bindings.map(|b| b.prompt(crate::codemod_second_action::SECOND)).unwrap_or_else(|| "R)".into());
+        self.second = Some((key, claim.word.clone()));
+        self
+    }
+
     pub fn of(t: &Targeted, sim: &SimState) -> Prompt {
         let (mut action, mut name) = outcome::prompt(&t.name, &t.action);
         if crate::poker_tables::is_poker_table(sim, fnv_sim::FormId(t.form_id)) {
@@ -853,7 +876,7 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut kit: Local<Option<Kit>>,
-    (mut shown, mut sweep, campfires): (Local<Option<Prompt>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>),
+    (mut shown, mut mod_second, mut sweep, campfires, p2c): (Local<Option<Prompt>>, Option<ResMut<crate::codemod_second_action::ShownSecond>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>),
     mut root: Query<&mut Visibility, With<Root>>,
     (mut crosses, mut bars, mut rings): (
         Query<(&Cross, &mut Visibility, &mut Node, Option<&mut ImageNode>), (Without<Root>, Without<look::Ring>)>,
@@ -862,6 +885,10 @@ fn draw(
     ),
     (texts, (roots, mut rebuild, mut seen), glance, arm, arm_seat, script, fx): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::armwrestle::ArmScreen>>, Option<Res<crate::armwrestle_coop::ArmSeat>>, Option<Res<crate::script::ScriptState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
 ) {
+    // A mod's second action is on the screen only if this pass gets to draw it.
+    if let Some(m) = mod_second.as_deref_mut().filter(|m| m.0.is_some()) {
+        m.0 = None;
+    }
     // Record only what this drawing pass shows, including early hidden returns
     // [design: #2528, test_aid/activation_sweep.rs].
     if let Some(s) = sweep.as_deref_mut() {
@@ -1072,7 +1099,17 @@ fn draw(
     // Quick Loot's list stands for the prompt while it shows (`crate::quick_loot`);
     // a HUD mod that hides or moves `HUDMainMenu/Info` (or `InfoWrap`) offscreen
     // suppresses the hand-built prompt so no duplicate draws alongside its replacement.
-    let want = target.0.as_ref().filter(|t| !info_hidden && !locks.rollover && t.prompted() && !barred(t) && !crate::quick_loot::holds_input()).map(|t| Prompt::bound(t, &sim, bindings.as_deref()).with_second(t, campfires.as_deref(), bindings.as_deref()));
+    let want = target.0.as_ref().filter(|t| !info_hidden && !locks.rollover && t.prompted() && !barred(t) && !crate::quick_loot::holds_input()).map(|t| {
+        let claim = p2c.as_deref().and_then(|b| b.second_action_for(t.form_id));
+        let own = Prompt::bound(t, &sim, bindings.as_deref()).with_second(t, campfires.as_deref(), bindings.as_deref());
+        // The Tweaks tab's crosshair key hides the prompt with the crosshair (`Root` above).
+        if own.takes_mod_second(claim.as_ref()) && !tweaks.as_ref().is_some_and(|t| t.crosshair_hidden) {
+            if let Some(m) = mod_second.as_deref_mut() {
+                m.0 = Some(t.form_id);
+            }
+        }
+        own.with_mod_second(claim.as_ref(), bindings.as_deref())
+    });
     if *shown != want {
         let Ok(e) = texts.single() else { return };
         commands.entity(e).despawn_related::<Children>().with_children(|p| {
@@ -1254,6 +1291,23 @@ mod tests {
         }
     }
 
+    /// A code mod's second action (`second-action-v04`, #9732): its word on the second
+    /// key, its word for Activate when it gave one; nothing for no claim, for a prompt
+    /// with no action, and where the engine's own second action already stands.
+    #[test]
+    fn a_mods_second_action_joins_the_prompt() {
+        use crate::codemod_p2c::ModSecondAction;
+        let claim = |activate: Option<&str>| ModSecondAction { mod_id: "mod-a".into(), target: 0x501, word: "Light fire".into(), activate_word: activate.map(str::to_owned) };
+        let p = prompt("Activate", "Campfire", None).with_mod_second(Some(&claim(Some("Craft"))), None);
+        assert_eq!((p.action.as_str(), p.second.clone()), ("Craft", Some(("R)".to_string(), "Light fire".to_string()))));
+        let p = prompt("Activate", "Campfire", None).with_mod_second(Some(&claim(None)), None);
+        assert_eq!((p.action.as_str(), p.second.is_some()), ("Activate", true), "Activate's word is kept");
+        assert_eq!(prompt("Activate", "Campfire", None).with_mod_second(None, None), prompt("Activate", "Campfire", None));
+        assert_eq!(prompt("", "Rock", None).with_mod_second(Some(&claim(None)), None).second, None, "no action to stand beside");
+        let own = Prompt { second: Some(("R)".into(), "Light fire".into())), ..prompt("Craft", "Campfire", None) };
+        assert_eq!(own.clone().with_mod_second(Some(&ModSecondAction { mod_id: "m".into(), target: 0x501, word: "Other".into(), activate_word: None }), None), own);
+    }
+
     fn prompt(action: &str, name: &str, figures: Option<[&str; 2]>) -> Prompt {
         Prompt { action: action.into(), name: name.into(), figures: figures.map(|f| f.map(String::from)), crime: false, key: String::new(), note: None, grey: false, second: None }
     }
@@ -1357,7 +1411,7 @@ mod tests {
     #[test]
     fn the_sharp_lines_are_centred_by_their_ink() {
         let ink = font7_ink();
-        let p = prompt("Take", "Antivenom", Some(["0.5", "25"]));
+        let p = prompt("Take", "Sting-Eze", Some(["0.5", "25"]));
         let l = layout_inked(&p, &font(), &ink);
         let [key, action, name, ..] = &l.texts[..] else { panic!("{:?}", l.texts) };
         // The row from the key's ink to the action's, and the name's ink, on the middle line.
@@ -1373,7 +1427,7 @@ mod tests {
         assert_eq!(first_capital("WEIGHT"), "Weight");
         // A glyph in the key's place ("Cross)": the glyph, then ")"): the row from the
         // glyph's left edge to the action's ink, and the glyph moved with its ")".
-        let ps = Prompt { key: "Cross)".into(), ..prompt("Take", "Antivenom", None) };
+        let ps = Prompt { key: "Cross)".into(), ..prompt("Take", "Sting-Eze", None) };
         let l = layout_inked(&ps, &font(), &ink);
         let action = &l.texts[1];
         let (_, corner, _) = l.glyph.unwrap();
@@ -1385,7 +1439,7 @@ mod tests {
     #[test]
     fn the_game_fonts_layout_is_untouched_by_the_sharp_pass() {
         // `layout` is the game font's: the places measured on the original's screen.
-        let l = layout(&prompt("Take", "Antivenom", Some(["0.5", "25"])), &font());
+        let l = layout(&prompt("Take", "Sting-Eze", Some(["0.5", "25"])), &font());
         let [_, action, name, ..] = &l.texts[..] else { panic!("{:?}", l.texts) };
         assert_eq!(action.x + action.line.width / 2.0, ACTION_X);
         assert_eq!(name.x + name.line.width / 2.0, NAME_X);
@@ -1410,7 +1464,7 @@ mod tests {
 
     #[test]
     fn an_items_figures_stand_either_side_of_the_stem() {
-        let l = layout(&prompt("Take", "Bottle Cap", Some(["--", "1"])), &font());
+        let l = layout(&prompt("Take", "Button Cap", Some(["--", "1"])), &font());
         let corner = l.divider.unwrap();
         assert_eq!(corner.x + STEM_IN_PICTURE, STEM_X);
         assert_eq!(corner.y, ACTION_BASE + LINE_PITCH + DIVIDER_BELOW);
@@ -1445,7 +1499,7 @@ mod tests {
         // A text's box: its advances across, a font size up from its line.
         let boxed = |s: &Set| (s.x, s.base - f.size, s.x + s.line.width, s.base);
         let meet = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
-        for name in ["Sunset Sarsaparilla Crate", "Sunset Sarsaparilla Crate Sunset Sarsaparilla Crate"] {
+        for name in ["Meadow Raspberryade Crate", "Meadow Raspberryade Crate Meadow Raspberryade Crate"] {
             let empty = Prompt { note: Some(EMPTY.into()), ..prompt("Open", name, None) };
             let item = prompt("Take", name, Some(["123.5", "1234"]));
             for p in [empty, item] {
@@ -1476,7 +1530,7 @@ mod tests {
 
     #[test]
     fn the_prompt_steps_aside_for_the_bar_over_the_same_actor() {
-        let t = Targeted { form_id: 0x1234, name: "Cazador".into(), action: Action::Name, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
+        let t = Targeted { form_id: 0x1234, name: "Stinger".into(), action: Action::Name, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
         assert!(under_bar(&t, 0x1234));
         assert!(!under_bar(&t, 0x5678));
     }
@@ -1485,7 +1539,7 @@ mod tests {
     /// no word for E); a peaceful creature with nothing to say keeps its name.
     #[test]
     fn a_hostile_actor_has_no_prompt() {
-        let of = |action| Targeted { form_id: 0x1234, name: "Radscorpion".into(), action, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
+        let of = |action| Targeted { form_id: 0x1234, name: "Fenscorpion".into(), action, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
         assert!(!of(Action::Hostile).prompted());
         assert_eq!(Action::Hostile.label(), "");
         for shown in [Action::Name, Action::Talk, Action::Steal, Action::Search] {

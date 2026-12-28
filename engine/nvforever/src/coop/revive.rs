@@ -86,6 +86,11 @@ impl Reviving {
         Ok(())
     }
 
+    /// What the revive of `target` that waits here would use; None when none waits.
+    pub(crate) fn waiting_item(&self, target: u8) -> Option<FormId> {
+        self.pending.as_ref().filter(|p| p.target == target).map(|p| p.item)
+    }
+
     /// The downed player waited on, if any.
     #[cfg(test)]
     pub(crate) fn waiting_on(&self) -> Option<u8> {
@@ -254,7 +259,7 @@ pub(super) fn bodies(
             Rising::Up { start, length, turn, shift } => {
                 // Toward where its player stands now (as the puppet will be drawn when
                 // the clip ends), the lay-over taken off as the body rises.
-                if let Some((_, feet, yaw, _)) = p.pose(now - super::DELAY) {
+                if let Some((_, feet, yaw, _)) = p.pose(p.drawn_time(now)) {
                     let k = left(now - start, length);
                     t.rotation = (Quat::IDENTITY.slerp(turn, k) * Quat::from_rotation_z(-yaw)).normalize();
                     t.translation = Vec3::from_array(feet) + shift * k;
@@ -309,7 +314,7 @@ mod tests {
         }
 
         fn kit() -> Option<(FormId, String)> {
-            Some((STIMPAK, "Stimpak".into()))
+            Some((STIMPAK, "Stimlet".into()))
         }
 
         /// The report's case (#7747): pressed again and again on a teammate whose game
@@ -352,7 +357,7 @@ mod tests {
             assert_eq!(r.answered(&mut w, 3, revive_answer::UP), None);
             assert_eq!(carried(&w, STIMPAK), 2);
             let said = r.answered(&mut w, WICK, revive_answer::UP).expect("said once it took");
-            assert_eq!(said, "You revived Wick (Stimpak used, 1 left)");
+            assert_eq!(said, "You revived Wick (Stimlet used, 1 left)");
             assert_eq!(carried(&w, STIMPAK), 1, "one item for one revive");
             assert_eq!(r.answered(&mut w, WICK, revive_answer::UP), None, "a late copy uses nothing more");
             assert_eq!(carried(&w, STIMPAK), 1);

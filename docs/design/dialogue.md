@@ -259,7 +259,7 @@ hold kept it on its spot for good [observed in NVForever, 2026-12-26, smoke
 `ttw-mq01-ambush-mutant-runs` with and without the change]. What the original does with a pair whose packages have
 neither, or only one, of those flags is not measured [hypothesis: they stand].
 An actor that is on its way and has not moved for 5 s is logged with the reason
-(`stands still on its way`, nvforever `residents/walk_stall.rs`).
+(`stands still on its way`, nvforever `residents/walk_stall.rs`; docs/design/navmesh.md §4).
 
 **Plain Say across the pause menu (#2714).** [design: `nvf-play/script.rs::run_scripts`,
 `voice.rs::play`, `script_hud.rs::subtitles`; `fnv-game/game.rs::tick`, `end_line`]

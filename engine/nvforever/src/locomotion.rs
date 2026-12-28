@@ -747,6 +747,30 @@ impl Locomotion {
         Some((&a.moves.prefix, mv, path.clone()))
     }
 
+    /// Whether the unarmed step to the left still shows on an actor whose drawn weapon has
+    /// one of its own in `moves`. The unarmed ones (`mtleft.kf`, `mtfastleft.kf`) turn the
+    /// whole body 76° and 90° from the actor's heading
+    /// (`fnv_actor::locomotion::weapon_moves`), and they play until the draw ends and then
+    /// fade out, so the weapon points that far off what the actor faces (#10252).
+    pub fn unarmed_side_step_shows(&self, moves: &WeaponMoves) -> bool {
+        let turned = |set: &ClipSet, m: Move| {
+            let path = |s: &ClipSet| s.clips.get(&m).map(|c| c.path.clone());
+            let unarmed = path(&self.stand);
+            matches!(m, Move::Left | Move::FastLeft) && unarmed.is_some() && path(set) == unarmed && path(&moves.stand).is_some_and(|own| Some(own) != unarmed)
+        };
+        // A held pose never fades on.
+        !self.hold && (turned(&self.set, self.blend.cur.mv) || self.blend.prev.is_some_and(|p| turned(self.prev_set.as_ref().unwrap_or(&self.set), p.mv)))
+    }
+
+    /// The movement clips showing now, their shares, and whether the drawn weapon's moves
+    /// play (for the log).
+    pub fn pose_news(&self) -> String {
+        let clip = |set: &ClipSet, m: Move| set.clips.get(&m).map_or("no clip".to_string(), |c| c.path.rsplit('\\').next().unwrap_or(&c.path).to_string());
+        let w = self.blend.weight();
+        let old = self.blend.prev.map_or(String::new(), |p| format!(" over {} at {:.2}", clip(self.prev_set.as_ref().unwrap_or(&self.set), p.mv), 1.0 - w));
+        format!("legs {} at {w:.2}{old}, {}", clip(&self.set, self.blend.cur.mv), if self.armed_on { "armed" } else { "unarmed" })
+    }
+
     /// Change to another set (crouching, standing up, a limp starting or ending), fading
     /// from the old set's pose as the player's body does between its stances: the move
     /// goes on in the new set (a walk at the old walk's footfall phase), or the new set's
@@ -2069,6 +2093,49 @@ mod tests {
         (c.tracks, c.held_frames, c.finished_sampled_frames, c.dead_tracks)
     }
 
+    /// An actor (reference 7) killed without a hit, by KillActor or the console, has the
+    /// bones of its death pose's end by the end of that frame, where its ragdoll starts from
+    /// (`ragdoll::start`, in PostUpdate): not those it stood in (#10151). One that is drawn
+    /// dead has them in its first frame.
+    #[test]
+    fn one_killed_without_a_hit_is_in_its_death_pose_before_its_ragdoll_starts() {
+        use nvf_play::script::ScriptState;
+        let dead = |app: &mut App| {
+            let mut s = app.world_mut().resource_mut::<ScriptState>();
+            s.rt.as_mut().unwrap().game.extra.entry(fnv_sim::FormId(7)).or_default().dead = true;
+        };
+        for drawn_dead in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Time>().init_resource::<ActorAnimCost>()
+                .init_resource::<crate::ragdoll::Ragdolls>()
+                .insert_resource(ScriptState::over_plugins(&[]))
+                .add_message::<nvf_play::combat::ActorHit>()
+                .add_message::<nvf_play::combat::ForcedHitReaction>()
+                .add_message::<nvf_play::dismember::Dismembered>()
+                .add_systems(Update, (walk_test, drive).chain())
+                .add_plugins(crate::deaths::DeathsPlugin);
+            let mut clips = (*set()).clone();
+            clips.death = vec![death_clip(9.0)];
+            let bone = app.world_mut().spawn(Transform::IDENTITY).id();
+            let rig = crate::limbs::ActorRig { reference: 7, base: 8, body: 8, skeleton: String::new(), skel: default(), nodes: vec![bone], base_scale: 1.0 };
+            let player = BlendPlayer::new(vec![bone], Arc::new(vec![Transform::IDENTITY]));
+            if drawn_dead {
+                dead(&mut app);
+            }
+            let actor = app.world_mut().spawn((rig, nvf_play::RefVisual(7), Transform::IDENTITY, GlobalTransform::IDENTITY, Locomotion::new(Arc::new(clips), 0.0), player)).id();
+            let frame = |app: &mut App| {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+                app.update();
+                (app.world().get::<Dying>(actor).is_some(), app.world().get::<Transform>(bone).unwrap().translation.x)
+            };
+            if !drawn_dead {
+                assert_eq!(frame(&mut app), (false, 0.0), "alive");
+                dead(&mut app);
+            }
+            assert_eq!(frame(&mut app), (true, 9.0), "drawn dead: {drawn_dead}");
+        }
+    }
+
     #[test]
     fn a_finished_death_pose_is_not_sampled_again() {
         let clip = death_clip(9.0);
@@ -2545,6 +2612,39 @@ mod tests {
         // A stance without movement clips changes nothing.
         assert!(!lo.set_armed(Some(&Arc::new(WeaponMoves::default()))));
         assert!(Arc::ptr_eq(&lo.set, &stand));
+    }
+
+    /// #10252: a fighter that side-steps while it draws has the unarmed step's quarter turn
+    /// on it when the draw ends, and until the weapon's own step has faded in.
+    #[test]
+    fn the_unarmed_step_to_the_left_shows_until_the_weapons_own_has_faded_in() {
+        let stand = Arc::new(with(&set(), &[(Move::Left, r"locomotion\mtleft.kf")]));
+        let moves = |moves: &[(Move, &str)]| {
+            let mut s = with(&stand, moves);
+            s.clips.retain(|m, _| moves.iter().any(|(k, _)| k == m));
+            Arc::new(WeaponMoves { prefix: "2hh".into(), stand: s, ..WeaponMoves::default() })
+        };
+        let own = moves(&[(Move::Left, r"locomotion\2hhleft.kf"), (Move::Forward, r"locomotion\2hhforward.kf")]);
+        let stepping = |mv: Move| {
+            let mut lo = Locomotion::new(stand.clone(), 0.0);
+            lo.blend.cur.mv = mv;
+            lo
+        };
+        let mut lo = stepping(Move::Left);
+        assert!(lo.unarmed_side_step_shows(&own), "the draw has just ended");
+        assert!(lo.set_armed(Some(&own)));
+        assert!(lo.unarmed_side_step_shows(&own), "fading out");
+        lo.blend.prev = None;
+        lo.prev_set = None;
+        assert!(!lo.unarmed_side_step_shows(&own), "the weapon's own step");
+        // Standing or walking on, nothing is turned; a stance without a step of its own
+        // keeps the unarmed one and has nothing to wait for; a held pose never changes.
+        assert!(!stepping(Move::Idle).unarmed_side_step_shows(&own));
+        assert!(!stepping(Move::Forward).unarmed_side_step_shows(&own));
+        assert!(!stepping(Move::Left).unarmed_side_step_shows(&moves(&[(Move::Forward, r"locomotion\2hhforward.kf")])));
+        let mut held = stepping(Move::Left);
+        held.hold = true;
+        assert!(!held.unarmed_side_step_shows(&own));
     }
 
     #[test]

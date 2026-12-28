@@ -1313,7 +1313,8 @@ page's:
 | Cancel | `Back` inside a folder; ignored outside one (the button is hidden and does not close the Pip-Boy, #3915) [design] |
 | Equip, Drop (a script's click: not shown) | `One`, `Drop` |
 | Repair, Mod | `RepairInput::Open`, `ModInput::Open` |
-| The bar's arrows, page areas, marker | The list's view, no command of the model's |
+| The bar's arrows, page areas, marker | The list's view, no command of the model's. A press beside the marker at its height, within the bar's width, holds the marker too, in every list drawn from its tiles: its picture is a narrow strip in the middle of the bar. While it is held the pointer chooses no row (`list::press_beside_marker`) [design, #10129] |
+| An item gone or changed (used, sold, bought, repaired) | The selection stays on the same item if it is there under another condition or owner, else goes to the next row that was after it, else to the nearest before it (`menu::model::selection_after`) [design, #10129] |
 
 The keys and the wheel stay `items::keys`', `repair::keys`', `item_mod::keys`' and `pipboy::keys`'
 (`HAND_BUILT_KEYS`): a file's binding acts for a script's tap, not for a physical press, and never
@@ -1349,6 +1350,18 @@ verified when parity is declared.
 rules, tested), `data/read.rs` (records). Sources: `menus\main\map_menu.xml` (places, sizes,
 fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
 `NVF_PLAY_TEST_SHOTS` runs; px below are those screenshots' pixels, about 0.62 to a unit.
+
+**Social (co-op only, NVForever's own) [design, #6648].** When a co-op session has negotiated
+chat, DATA shows Local Map, World Map, Quests, Social, Misc and Radio (`Page::order`). Social
+uses number 5 (`data::SOCIAL`) so the original tabs keep their numbers. Both tab bars use
+this order, with `_CurrentTab` giving the position in the file's bar. Social itself is drawn
+by hand. The device's knob stays at Quests. Losing chat or leaving the session returns a
+selected Social tab to Quests.
+
+The left list shows the other players. Click Chat or press Y (unless rebound) to open a public line.
+The right pane shows the newest lines that fit, oldest first, with the open line below them. Enter
+sends and Escape closes the line while leaving the Pip-Boy open. Use `NVF_PLAY_TEST_PIPBOY`
+with `page=data` and `tab=5` in a negotiated session.
 
 - **Heading** [documented: map_menu.xml]: the title 70 in after a line of 50; a line from
   180, 470 long; the place right-aligned at 630 and the date and time at 845, both 20 down
@@ -1746,6 +1759,14 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     empty spot, whether it asks first) is [hypothesis] (docs/handoff/observer-checks.md
     #262). Log: `pipboy map: a click on the <world|local>
     map away from any marker: Place Marker`, then Place Marker's own lines.
+  - **A right click** (#10133) [design; hypothesis: a player reports the original's gesture
+    so]: the right button pressed and let go on a map's window under the same rules (6
+    units, no hint, no question box up) does what X does of the place under the highlight
+    box whatever stands there. On the World Map it so marks a place that has a map marker,
+    explored or not, where the left click asks to travel; it summons no companions, asks no
+    travel, and wins over Enter and a left click of the same frame. A right press moved
+    further does nothing (it pans no map). Log: `pipboy map: a right click on the
+    <world|local> map: Place Marker` (`data.rs::clicked_map`, `take_click`).
   - The words are game settings by name: `sSetMarkerQuestion` (no marker yet),
     `sMoveMarkerQuestion` (one placed), `sYes`, `sNo`, `sMoveMarker`, `sRemoveMarker`,
     `sLeaveMarker` [documented: the GECK wiki's Complete List of GameSettings names
@@ -2618,3 +2639,63 @@ still need runtime checks after this review revision.
     while cold (no previous outline image on screen yet) with `res_scale > 1` scales the
     per-frame budget by `res_scale^2` clamped to `6x` (`1..=6`).
 
+### First-person Pip-Boy blended/additive glow depth-write
+
+- [design] In `nvforever::player_body` (`pipboy_arms_material`),
+  `nvf_assets::nif_material` (`FIRST_PERSON_DEPTH_CUT`), and
+  `nvf_assets::nif_material.wesl`, non-refracting `AlphaMode::Blend` and `AlphaMode::Add`
+  shapes qualify only if a first-person rig has an unbacked `PipBoyPart::Screen`
+  (see below), even if the screen and floating panels are separate parts.
+  A material-backed CRT alone keeps the original depth and alpha cut on soft
+  button glows and other blends. On a transmitting rig, shapes in the Pip-Boy
+  biped slot (`1 << 6`), `PipBoyPart::Glow(_)` and bound glow siblings — excluding `PipBoyPart::Screen` and `PipBoyPart::Glare`, which
+  are handled separately — enable squeezed first-person `depth_write = true`
+  with `alpha_cut = alpha_cut.max(BLEND_DEPTH_CUT)` (`0.05`). On forward first-person
+  depth-writing pipelines (`FIRST_PERSON_DEPTH_CUT`), `AlphaMode::Add` defers the
+  `alpha_cut` test to post-lighting/emissive evaluation (`pow(max(out.color.rgb), 1/2.2) *
+  saturate(add_a) < alpha_cut`, using the final `add_whole`/`falloff` alpha convention),
+  discarding transparent corners while preserving dark lit highlights, reflections, and
+  emissive glows and leaving ordinary world additive materials unchanged.
+- [hypothesis] Original-game depth-write behavior for additive Pip-Boy subshapes is
+  inferred from NIF `BSShaderFlags2::ZBuffer_Write` and visual comparison; no game
+  executable was inspected.
+
+
+### Unbacked device screens (#5474)
+
+- [documented: nif.xml, NiAVObject Properties, NiMaterialProperty Alpha,
+  NiAlphaProperty Flags and BSShaderNoLightingProperty] The shader, material
+  and blend properties are separate references on a shape. Alpha one on
+  an existing material and an absent material can be distinguished.
+- [design] On a claimed first-person menu display only, NVForever treats
+  an unlit surface without either material or alpha property as transmitting
+  the scene. A backed display keeps its opaque undercoat. This is a renderer
+  choice, not a general transparency rule for unlit NIF geometry.
+- [design] Clear the transmitting canvas to transparent black. Retain the
+  actual background, scanline and UI coverage drawn into it. Combine its
+  light with the uncovered share of the opaque scene copy, filtered at the
+  current image-space blur radius. Replace the scene once at the far
+  end of first-person depth before blending the model's other layers.
+  Keep the sharp foreground depth and
+  screen grade marker separate from canvas alpha. The screen has no built-in
+  frame or controls. The model supplies those layers.
+- [design] Evaluate coverage of depth-writing additive cards in the same
+  display units as their blend. Applying a linear-light threshold to their
+  display contribution erased low-coverage edges before blending.
+- [design] For an unbacked display, a separate initially hidden lit
+  shape under the same source parent with the same base texture and
+  no explicit blend is treated as a shade when revealed. Use the
+  background layer's opacity as the shade strength. No sibling is
+  invented and visibility still comes from the model and script.
+- [design] A visible additive sibling of a page glow under the same
+  source parent in an unbacked display part follows the page's visibility
+  and culling policy. It adds no pointer hit target. Hidden inputs and
+  live hide flags stay under script control.
+- [design] The transmitted scene uses a normalized nine-by-nine tent
+  over the blur reach, with a half-texel paired sample footprint to
+  avoid repeating sharp edges on a coarse regular grid.
+- [design] The beam and particle near-eye fade belongs to effects in
+  the world. A first-person page's additive companion retains the
+  texture's coverage at the arm's distance, as does the glare layer.
+  Its material alpha, visibility, depth test and contribution cutoff
+  still apply.

@@ -571,6 +571,9 @@ pub fn set_actor_value(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Strin
 /// where the value is written ([`told`]) [observed: data3, ModAV Luck +1 gave (11, 10,
 /// 11), -1 (11, 11, 10)].
 fn watched(g: &mut Game, ctx: &Ctx, a: &Args, f: fn(&mut Game, &Ctx, &Args) -> Result<Value, String>) -> Result<Value, String> {
+    if keeps_karma(ctx, a) {
+        return none();
+    }
     let target = ctx.subject().ok().zip(a.code(0).ok()).filter(|_| g.jg8_listening(crate::ext_state::nvse_jg8::Ev::NpcActorValue));
     let before = target.and_then(|(r, c)| underlying_current(g, r, c).ok());
     let out = f(g, ctx, a)?;
@@ -584,7 +587,19 @@ fn watched(g: &mut Game, ctx: &Ctx, a: &Args, f: fn(&mut Game, &Ctx, &Args) -> R
     Ok(out)
 }
 
+/// Whether SetActorValue, ForceActorValue, ModActorValue, DamageActorValue and
+/// RestoreActorValue leave this value alone: the player's karma, which only RewardKarma and
+/// the player's own deeds change ([`Game::change_karma`]) [observed: crime-karma.md §4,
+/// Limits, jobs p61d_reads_resist_karma_addiction and p61f_karma_addiction, from the console
+/// and from a script].
+fn keeps_karma(ctx: &Ctx, a: &Args) -> bool {
+    ctx.subject().is_ok_and(|r| r == FormId::PLAYER_REF) && a.code(0).is_ok_and(|c| c == crate::actor_values::KARMA)
+}
+
 pub fn set_actor_value_watched(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    if keeps_karma(ctx, a) {
+        return none();
+    }
     // UnsetAV's base to go back to (`crate::nvse_jg6`).
     (crate::ext_calls::EXTENDER.note_set_av)(g, ctx, a);
     watched(g, ctx, a, set_actor_value)
@@ -1165,18 +1180,29 @@ pub fn get_ghost(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
 }
 
 flag!(set_restrained, get_restrained, restrained);
-flag!(set_unconscious_flag, get_unconscious, unconscious);
+flag!(set_unconscious_flag, get_unconscious_flag, unconscious);
+
+/// `GetUnconscious`: SetUnconscious's flag, or a code mod's hold
+/// (`RefExtra::set_unconscious`).
+pub fn get_unconscious(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    let r = ctx.subject()?;
+    yes(g.extra.get(&r).is_some_and(|e| e.set_unconscious()))
+}
 
 /// `SetUnconscious flag`. On a dead actor it brings it back first, with no get-up
 /// animation [documented: GECK wiki SetUnconscious notes, "Using this on dead actors will
 /// cause them to be resurrected, but will not cause them to play a "get up" animation"];
-/// that it then lies unconscious under a flag of 1 is [hypothesis]. Unconscious, it
-/// detects no one from this call on (`Game::forget_detected_by`). Set by the actor's own
-/// OnLoad block it is noted as such (`RefExtra::unconscious_on_load`, #9541); a later 1
-/// from elsewhere keeps the note, a 0 from anywhere ends it.
+/// a flag of 1 leaves it back and unconscious [observed: capture
+/// w6d7_40_set_unconscious_dead_and_get_life_state_all]. A flag of 0 leaves the dead dead:
+/// it changes nothing on them [observed: capture p123a_set_unconscious_0_on_the_dead_10223;
+/// #10223: Tale of Two Wastelands' lab Protectrons run it in every frame of a fight,
+/// observed: SCPT 0A00B855]. Unconscious, an actor detects no one from this call on
+/// (`Game::forget_detected_by`). Set by the actor's own OnLoad block it is noted as such
+/// (`RefExtra::unconscious_on_load`, #9541); a later 1 from elsewhere keeps the note, a 0
+/// from anywhere ends it.
 pub fn set_unconscious(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
-    if g.is_dead(r) {
+    if a.num_or(0, 1.0) != 0.0 && g.is_dead(r) {
         g.resurrect(r, false);
     }
     let done = set_unconscious_flag(g, ctx, a)?;

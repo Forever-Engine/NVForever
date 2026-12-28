@@ -72,6 +72,10 @@
 // fragment that would leave the frame exactly as it is is dropped before the lighting
 // (`blended_draws_nothing`), and an added one whose lit colour is exactly black before the
 // fog and the read of the frame behind.
+//
+// NIF_MAY_DISCARD (nif_material.rs `NifSurfaceKey::may_discard`): the extension's alpha cut
+// or holes test can discard. Opaque shapes without either compile both tests out, leaving no
+// `discard` in the fragment shader so hidden fragments retain hardware Early-Z (#5883).
 
 import bevy_pbr::{
     render::pbr_fragment::pbr_input_from_standard_material,
@@ -367,7 +371,7 @@ import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_mate
 // Every tap is read inside the canvas: wrapped up and down while it rolls, then held half a
 // texel inside its edges, so the filter never reads the image beyond it (the undercoat, or the
 // far side of the texture, which the sampler repeats).
-@if(PIPBOY_SCREEN) fn pipboy_picture(instance_index: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, a: vec4<f32>, b: vec4<f32>, pixel: vec2<f32>) -> vec3<f32> {
+@if(PIPBOY_SCREEN) fn pipboy_picture(instance_index: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, a: vec4<f32>, b: vec4<f32>, pixel: vec2<f32>) -> vec4<f32> {
     let canvas = vec2(select(1.0, b.z, b.z > 0.0), select(1.0, a.w, a.w > 0.0));
     let half = 0.5 / vec2<f32>(max(base_color_size(instance_index), vec2(1u)));
     let rolling = a.x != 0.0;
@@ -375,7 +379,7 @@ import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_mate
     if rolling {
         at.y = fract(uv.y / canvas.y + a.x) * canvas.y;
     }
-    var sum = vec3(0.0);
+    var sum = vec4(0.0);
     for (var j = -1; j <= 1; j += 1) {
         for (var i = -1; i <= 1; i += 1) {
             let w = f32((2 - abs(i)) * (2 - abs(j)));
@@ -384,14 +388,40 @@ import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_mate
                 p.y = fract(p.y / canvas.y) * canvas.y;
             }
             p = clamp(p, half, max(canvas - half, half));
-            sum += w * base_color_texel_level(instance_index, p, 0.0).rgb;
+            sum += w * base_color_texel_level(instance_index, p, 0.0);
         }
     }
-    var d = screen_display(sum / 16.0) * (1.0 - a.y) + vec3(a.z);
+    var d = screen_display(sum.rgb / 16.0) * (1.0 - a.y) + vec3(a.z);
     let cell = vec2<u32>(max(pixel, vec2(0.0)));
     let n = screen_noise(cell, globals.frame_count, 0u) + screen_noise(cell, globals.frame_count, 1u) - 1.0;
     d += vec3(n * b.y);
-    return screen_light(clamp(d, vec3(0.0), vec3(1.0)));
+    return vec4(screen_light(clamp(d, vec3(0.0), vec3(1.0))), sum.a / 16.0);
+}
+
+// A sharp display writes foreground depth, so the later image-space blur cannot
+// reach the scene underneath. Approximate its Gaussian here with a 9x9 tent
+// over the opaque copy. Clamp each tap to this view (including split-screen).
+@if(TRANSMITTING_DISPLAY) fn display_scene(uv: vec2<f32>, radius: f32, coverage: f32) -> vec3<f32> {
+    if coverage >= 1.0 { return vec3(0.0); }
+    var blurred: vec3<f32>;
+    if radius > 0.0 {
+        // Pair adjacent texels with filtered reads. At the nominal menu
+        // radius and 720p the taps straddle texel centres at half-pixels.
+        let step_uv = (radius / 1260.0) * view.main_pass_viewport.w / view.main_pass_viewport.zw;
+        var sum = vec3(0.0);
+        for (var j = -4; j <= 4; j += 1) {
+            for (var i = -4; i <= 4; i += 1) {
+                let w = f32((5 - abs(i)) * (5 - abs(j)));
+                let offset = vec2(f32(i), f32(j));
+                let tap = transmission_uv(uv + (offset + 0.25 * sign(offset)) * step_uv);
+                sum += w * textureSampleLevel(view_transmission_texture, view_transmission_sampler, tap, 0.0).rgb;
+            }
+        }
+        blurred = sum / 625.0;
+    } else {
+        blurred = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(uv), 0.0).rgb;
+    }
+    return blurred * (1.0 - saturate(coverage));
 }
 
 // A texel `texel` (linear, as sampled) with the offset `offset` (colour units) added to
@@ -503,6 +533,32 @@ fn add_display(colour: vec3<f32>, a: f32, behind: vec3<f32>) -> vec3<f32> {
 // behind is kept (nif_material.rs BLEND_ALPHA_POWER).
 fn blend_colour_scale(a: f32) -> f32 {
     return sqrt(saturate(a));
+}
+
+// A particle system's square of colour `colour` and alpha `a`, one of `deep` that lie on one
+// another, over the opaque frame `behind` (NifSurface::emissive_rule.z below 0, the depth
+// negated; CPU mirror and the reasons: nif_material.rs `stacked_blend`, #10052). The colour
+// and the alpha that make Bevy's linear blend of `deep` such squares come to what the same
+// blend of display values comes to. Squares beyond the depth at which less than 1/255 of
+// the frame is left are not counted (STACK_FRAME_LEFT: a deeper stack's share is lost in
+// 32-bit floats).
+fn stacked_blend(colour: vec3<f32>, a: f32, behind: vec3<f32>, estimate: f32) -> vec4<f32> {
+    let b = max(select(vec3(0.0), behind, finite3(behind)), vec3(0.0));
+    let c = max(select(vec3(0.0), colour, finite3(colour)), vec3(0.0));
+    let each = 1.0 - saturate(a);
+    let deep = max(min(estimate, log(1.0 / 255.0) / log(clamp(each, 1e-6, 0.999999))), 1.0);
+    let kept = pow(each, deep);
+    let shown = pow(b, vec3(1.0 / 2.2));
+    let own = pow(c, vec3(1.0 / 2.2));
+    let whole = pow(shown * kept + own * (1.0 - kept), vec3(2.2));
+    // What is left of the difference between the frame and the colour, by channel; where the
+    // two are near one another, the slope there, which is `kept`.
+    // Through the same powers as `whole`, so that their rounding cancels.
+    let c2 = pow(own, vec3(2.2));
+    let apart = pow(shown, vec3(2.2)) - c2;
+    let left = select(vec3(kept), (whole - c2) / select(vec3(1.0), apart, abs(shown - own) > vec3(0.01)), abs(shown - own) > vec3(0.01));
+    let k = clamp(dot(left, vec3(1.0 / 3.0)), 0.0, 0.9999);
+    return vec4(max(whole - b * k, vec3(0.0)) / (1.0 - k), 1.0 - pow(k, 1.0 / deep));
 }
 
 // [design, #6502] Whether a blended fragment of base colour `c` (texture × vertex colour ×
@@ -984,8 +1040,12 @@ fn fragment(
     @builtin(front_facing) is_front: bool,
 ) -> FirstPersonOutput {
     let out = nif_fragment(in, is_front);
-    @if(!NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));
-    @if(NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z), vec4(0.0), vec4(0.0));
+    // Reserve the far end of the arms range for the projected canvas. A
+    // model's own glow and shade cards can then draw at their actual depth.
+    @if(TRANSMITTING_DISPLAY) let z = 0.0;
+    @if(!TRANSMITTING_DISPLAY) let z = in.position.z;
+    @if(!NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(z));
+    @if(NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(z), vec4(0.0), vec4(0.0));
 }
 @if(!FIRST_PERSON_DEPTH) @fragment
 fn fragment(
@@ -1068,12 +1128,13 @@ fn nif_fragment(
     let surface = nif_surface(in.instance_index);
     // NifSurface::pipboy_screen: the picture's texture coordinates and their change across a
     // view pixel, taken here, before anything can discard (pipboy_picture).
+    @if(TRANSMITTING_DISPLAY) var canvas_coverage = 1.0;
     @if(PIPBOY_SCREEN && VERTEX_UVS_A) let screen_uv = (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy;
     @if(PIPBOY_SCREEN && VERTEX_UVS_A) let screen_dx = dpdx(screen_uv);
     @if(PIPBOY_SCREEN && VERTEX_UVS_A) let screen_dy = dpdy(screen_uv);
     // Holes (nif_material.rs "Holes"): 1 in the edge band, 0 elsewhere.
     var holes_band = 0.0;
-    @if(VERTEX_UVS_A) if surface.holes.x >= 0.0 && surface.holes.x < 255.0 {
+    @if(NIF_MAY_DISCARD && VERTEX_UVS_A) if surface.holes.x >= 0.0 && surface.holes.x < 255.0 {
         let h = holes_alpha(in.instance_index, in.uv) * 255.0;
         let cut_out = (surface.holes.z > 0.5);
         if select((h >= surface.holes.x), (h < surface.holes.x), cut_out) {
@@ -1419,7 +1480,12 @@ fn nif_fragment(
         var factor = standard.base_color.rgb;
         @if(PIPBOY_SCREEN && VERTEX_UVS_A && VERTEX_COLORS) factor *= vin.color.rgb;
         let picture = pipboy_picture(in.instance_index, screen_uv, screen_dx, screen_dy, surface.pipboy_a, surface.pipboy_b, in.position.xy);
-        pbr_input.material.base_color = vec4(factor * picture, pbr_input.material.base_color.a);
+        pbr_input.material.base_color = vec4(factor * picture.rgb, pbr_input.material.base_color.a);
+        @if(TRANSMITTING_DISPLAY) {
+            canvas_coverage = picture.a;
+            // The canvas already contains premultiplied light.
+            pbr_input.material.base_color.a = 1.0;
+        }
     }
     @if(REFRACT) var tilt = (view.view_from_world * vec4(pbr_input.N, 0.0)).xy;
     @if(REFRACT && STANDARD_MATERIAL_NORMAL_MAP && VERTEX_UVS_A) if surface.fire_period != 0.0 {
@@ -1432,7 +1498,7 @@ fn nif_fragment(
         tilt += normal_map_texel(in.instance_index, scrolled).rg * 2.0 - 1.0;
     }
     // A cut-out (hair, a refracting actor's alpha-tested parts) keeps its outline.
-    @if(REFRACT) if pbr_input.material.base_color.a < surface.alpha_cut {
+    @if(REFRACT && NIF_MAY_DISCARD) if pbr_input.material.base_color.a < surface.alpha_cut {
         discard;
     }
     @if(REFRACT) let shifted = clamp(frag_coord_to_uv(in.position.xy) + vec2(tilt.x, -tilt.y) * surface.refraction, vec2(0.0), vec2(1.0));
@@ -1448,8 +1514,18 @@ fn nif_fragment(
     // the view-angle falloff out): the PREPASS_COVERAGE drop below must agree with the
     // samples the prepass wrote.
     @if(PREPASS_COVERAGE) let prepass_alpha = pbr_input.material.base_color.a;
+    // A blended particle system that tests alpha as well: its whole alpha counts twice
+    // (NifSurface::emissive_rule.y below 0; particles.md §2, #10052).
+    @if(!PREPASS_PIPELINE) if surface.emissive_rule.y < 0.0 {
+        pbr_input.material.base_color.a *= pbr_input.material.base_color.a;
+    }
     pbr_input.material.base_color.a *= falloff;
-    if pbr_input.material.base_color.a < surface.alpha_cut {
+    @if(NIF_MAY_DISCARD && !FIRST_PERSON_DEPTH_CUT) if pbr_input.material.base_color.a < surface.alpha_cut {
+        discard;
+    }
+    @if(NIF_MAY_DISCARD && FIRST_PERSON_DEPTH_CUT) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD
+        && pbr_input.material.base_color.a < surface.alpha_cut
+    {
         discard;
     }
     // Alpha-tested shape in a multisampled view (nif_material.rs `soft_edges`): the share
@@ -1830,7 +1906,7 @@ fn nif_fragment(
     // Physical lighting: a blended unlit colour is scaled before the fog and tonemapping
     // (the original-look order scales it after them, below).
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) let blend_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
-    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) if blend_mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
+    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) if blend_mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u && surface.emissive_rule.z >= 0.0 {
         out.color = vec4(out.color.rgb * blend_colour_scale(out.color.a), out.color.a);
     }
     // The colour is a factor, not light: no fog and no tonemapping. Bevy's multiply blend
@@ -1853,6 +1929,17 @@ fn nif_fragment(
         // keeps Bevy's copy of it in every view). A ONE / ONE shape adds its colour whole,
         // faded only by the view-angle falloff.
         let add_a = select(out.color.a, falloff, surface.add_whole > 0.5);
+        // [design] First-person depth-writing additive shapes (`FIRST_PERSON_DEPTH_CUT`):
+        // discard fragments whose post-lighting/emissive additive contribution falls below
+        // `surface.alpha_cut` so transparent corners write no depth while dark lit highlights
+        // and emissive glows stay intact.
+        @if(NIF_MAY_DISCARD && FIRST_PERSON_DEPTH_CUT) if surface.alpha_cut > 0.0 {
+            let add_peak = max(out.color.r, max(out.color.g, out.color.b));
+            // add_display applies coverage after the display transfer.
+            if pow(max(add_peak, 0.0), 1.0 / 2.2) * saturate(add_a) < surface.alpha_cut {
+                discard;
+            }
+        }
         // [design, #6502] NVF_BLENDED: nothing to add (no alpha to add by, or the lit colour
         // exactly black, which fogs to black less fogged black, 0): dropped before the fog,
         // the read of the frame behind and the display sum, lit shapes included. Not with soft
@@ -1918,7 +2005,17 @@ fn nif_fragment(
         out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     }
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) let blend_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
-    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if blend_mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
+    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if blend_mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u && surface.emissive_rule.z >= 0.0 {
+        out.color = vec4(out.color.rgb * blend_colour_scale(out.color.a), out.color.a);
+    }
+    // A blended particle system's squares: the original's display-value blend, over the
+    // opaque frame behind them (`stacked_blend`), after the fog in both lighting orders.
+    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !BLEND_PREMULTIPLIED_ALPHA && VIEW_TRANSMISSION_TEXTURE) if surface.emissive_rule.z < 0.0 {
+        let stack_behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
+        out.color = stacked_blend(out.color.rgb, out.color.a, stack_behind, -surface.emissive_rule.z);
+    }
+    // A view without the copy of the frame: the single sheet's factor.
+    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !BLEND_PREMULTIPLIED_ALPHA && !VIEW_TRANSMISSION_TEXTURE) if surface.emissive_rule.z < 0.0 {
         out.color = vec4(out.color.rgb * blend_colour_scale(out.color.a), out.color.a);
     }
     // Every lit alpha-blended shape, glass and any other (nif_material.rs
@@ -1931,6 +2028,10 @@ fn nif_fragment(
     }
     // NifSurface::pipboy_screen: the mark that keeps these pixels out of the image-space grade
     // (imagespace.wesl SCREEN_MARK).
+    @if(TRANSMITTING_DISPLAY) {
+        let scene = display_scene(frag_coord_to_uv(in.position.xy), surface.pipboy_b.w, canvas_coverage);
+        out.color = vec4(out.color.rgb + scene, out.color.a);
+    }
     @if(PIPBOY_SCREEN) out.color.a = 0.25;
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && SOFT_EDGES) out.color.a = edge;
     // NVF_PBR_VIEW: the input taken above in place of the colour; alpha, discards, coverage

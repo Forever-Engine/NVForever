@@ -161,9 +161,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `vats-style`: V.A.T.S. style
 
-- On the page: What the V.A.T.S. key starts. Classic: the world stops while you pick body
-  parts. Mark and Fire: time runs very slowly while you mark. Real Time: you move and your
-  attacks auto-aim at the lit part.
+- On the page: Classic: the world stops while you pick body parts. Mark and Fire: time
+  crawls while you mark. Real Time: you move, and your attacks auto-aim at the lit part.
 - In full: What the V.A.T.S. key starts. Classic (the default): the world stops, you pick a
   target and its body parts from their chances to hit, then the queued attacks play. Mark and Fire:
   time runs very slowly while you mark targets under the crosshair. Real Time: the
@@ -2788,7 +2787,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   voices play from their characters through the world's sound and the room's reverb.
   docs/design/coop-voice.md
 - Greyed while Co-op is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-input`: Input device
 
@@ -2797,7 +2796,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Its choices: the system's microphones, the first (the default) kept as "the default" so a new
   default follows.
 - Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-mode`: Talk mode
 
@@ -2806,27 +2805,27 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Its choices: Push to Talk (the default), Open Mic. The Push to Talk control starts on B
   (V is the original's V.A.T.S. key and a control never shares its key).
 - Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-threshold`: Open mic threshold
 
 - On the page: How loud you must be for Open Mic to send, on the level meter's scale. Sending carries on
   a moment after you stop.
 - Shown only with Open Mic; greyed while Voice chat is off. Default 20%; 200 ms hang.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-mic`: Mic volume
 
 - On the page: How loud your voice is sent: half is the microphone as it is, full is twice that.
 - A slider, default 50%. Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-volume`: Voice volume
 
 - On the page: How loud the other players' voices are, before their distance. Dialogue has its own Voice
   volume in Sound.
 - A slider, default 100%. Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-skip-scenes`: Who can skip scenes
 
@@ -2851,7 +2850,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `advanced-movement`: Global Toggle
 
-- On the page: On: the movement switches below act. Off: they don't, as in the original, and each keeps its own choice. Weapon Inertia and Advanced Recoil go by their own switches alone.
+- On the page: On: the movement switches below act. Off: they don't, as in the original, but keep their choices. Weapon Inertia and Advanced Recoil are separate.
 - Command-line switches: `--no-advanced-movement`
 - On by default; with the parts' own defaults none of those under it acts.
 - Until 2026-12-23 it switched Weapon Inertia and Advanced Recoil off too (#9744). An INI saved
@@ -3126,9 +3125,8 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `seamless-door-transition`: Door transition
 
-- On the page: Instant: a ready door cuts at once; an unready one fades to black. Fade:
-  every door fades to black and back. Fade, door opens a little: the door opens a little
-  as it fades.
+- On the page: Instant: a ready door cuts at once, others fade to black. Fade: every door
+  fades. Fade, door opens a little: it also opens a little as it fades.
 - In full: How a seamless door crossing looks, in three choices. Instant (the default):
   as before the row — a door whose far side is loaded ahead and drawn before takes you
   there at once in the next frame, and any other door fades to black over 0.18 s, stays

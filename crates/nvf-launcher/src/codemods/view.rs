@@ -1,8 +1,7 @@
 use super::{
     developer,
     install::{self, Local, Receipt},
-    needs,
-    UNREADABLE, *,
+    needs, UNREADABLE, *,
 };
 use crate::theme;
 use eframe::egui::{self, RichText};
@@ -11,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
+mod pictures;
 mod sources;
 mod store;
 mod toggle;
@@ -28,6 +28,8 @@ enum Tab {
 pub(crate) struct Browser {
     sources: Vec<Repo>,
     catalogs: Vec<(Repo, Result<Catalog, String>)>,
+    extras: Vec<(Repo, SourceExtras)>,
+    pictures: pictures::PictureCache,
     local: Option<Local>,
     refresh: Option<Receiver<Fetched>>,
     /// The sources switched off: not fetched, and their mods are not in Browse.
@@ -57,6 +59,7 @@ pub(crate) struct Browser {
     confirmation: Option<Confirm>,
     search: String,
     source_filter: Option<Repo>,
+    tag_filter: Option<TagFilter>,
     tier_filter: Option<Tier>,
     permission_filter: Option<&'static str>,
     state_filter: StatusFilter,
@@ -91,9 +94,16 @@ struct DeveloperPopup {
 /// Room the heading's row keeps beside the search box for "Refresh", the spinner and "Checking…".
 const REFRESH_ROOM: f32 = 200.0;
 /// The filter row's fixed widths, so it stays one row in the smallest window.
-const SOURCE_WIDTH: f32 = 116.0;
-const STATUS_WIDTH: f32 = 140.0;
-const SORT_WIDTH: f32 = 106.0;
+const SOURCE_WIDTH: f32 = 104.0;
+const TAG_WIDTH: f32 = 94.0;
+const STATUS_WIDTH: f32 = 108.0;
+const SORT_WIDTH: f32 = 94.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TagFilter {
+    Untagged,
+    Tag(Tag),
+}
 
 /// A combo box exactly `width` wide, its selected text cut with an ellipsis.
 fn filter_combo(
@@ -145,23 +155,74 @@ struct Done {
     sources_changed: bool,
 }
 
-/// One source's fetch: its catalog or the error, and the saved copy shown in its place.
-/// The last is why the catalog just read could not be kept, if it could not.
-type Fetched = (Repo, Result<Catalog, String>, Option<Offline>, Option<String>);
+/// One source's fetch: its catalog or the error, the saved copy shown in its place,
+/// why the catalog just read could not be kept (if it could not), and its optional extras.
+struct Fetched {
+    repo: Repo,
+    catalog: Result<Catalog, String>,
+    offline: Option<Offline>,
+    kept: Option<String>,
+    extras: SourceExtras,
+}
 
 /// A fetch's outcome as the page keeps it: a catalog just read is saved for later; a failed
 /// fetch is shown from the saved copy when there is a readable one, with why and its date.
-fn fetched(home: &EngineHome, repo: Repo, result: Result<(Catalog, Vec<u8>), String>) -> Fetched {
+fn fetched(
+    home: &EngineHome,
+    repo: Repo,
+    result: Result<(Catalog, Vec<u8>), String>,
+    extras_result: Result<Option<Vec<u8>>, String>,
+) -> Fetched {
     match result {
         Ok((catalog, index)) => {
             // Kept for when a fetch fails; the page says when it could not be.
             let kept = install::save_catalog(home, &repo, &index, &install::today()).err();
             let kept = kept.map(|e| format!("Could not keep a copy of {}'s catalog: {e}", repo.0));
-            (repo, Ok(catalog), None, kept)
+            let extras = match extras_result {
+                Ok(Some(raw_bytes)) => match SourceExtras::parse(&raw_bytes, &repo) {
+                    Ok(extras) => {
+                        let _ = install::save_extras(home, &repo, &raw_bytes);
+                        extras
+                    }
+                    Err(_) => {
+                        install::remove_extras(home, &repo);
+                        SourceExtras::default()
+                    }
+                },
+                Ok(None) => {
+                    install::remove_extras(home, &repo);
+                    SourceExtras::default()
+                }
+                Err(_) => SourceExtras::default(),
+            };
+            Fetched {
+                repo,
+                catalog: Ok(catalog),
+                offline: None,
+                kept,
+                extras,
+            }
         }
         Err(error) => match saved_catalog(home, &repo) {
-            Some((catalog, date)) => (repo, Ok(catalog), Some(Offline { date, error }), None),
-            None => (repo, Err(error), None, None),
+            Some((catalog, date)) => {
+                let extras = install::read_saved_extras(home, &repo)
+                    .and_then(|bytes| SourceExtras::parse(&bytes, &repo).ok())
+                    .unwrap_or_default();
+                Fetched {
+                    repo,
+                    catalog: Ok(catalog),
+                    offline: Some(Offline { date, error }),
+                    kept: None,
+                    extras,
+                }
+            }
+            None => Fetched {
+                repo,
+                catalog: Err(error),
+                offline: None,
+                kept: None,
+                extras: SourceExtras::default(),
+            },
         },
     }
 }
@@ -178,6 +239,8 @@ struct Checked {
     repo: Repo,
     catalog: Catalog,
     index: Vec<u8>,
+    extras: SourceExtras,
+    extras_bytes: Option<Vec<u8>>,
 }
 
 /// The Manage sources panel and its Add part.
@@ -323,7 +386,10 @@ impl Browser {
             self.set_developer_mode(home, on);
         }
         if ui
-            .add_enabled(idle, theme::button(theme::Kind::Regular, "Developer options…"))
+            .add_enabled(
+                idle,
+                theme::button(theme::Kind::Regular, "Developer options…"),
+            )
             .clicked()
         {
             self.open_developer_options(false);
@@ -420,7 +486,10 @@ impl Browser {
             ui.heading("Code Mods");
             ui.add_space(12.0);
             for (tab, label) in [(Tab::Browse, "Browse"), (Tab::Installed, "Installed")] {
-                if ui.add(theme::selectable(theme::Kind::Tab,self.tab == tab, label)).clicked() {
+                if ui
+                    .add(theme::selectable(theme::Kind::Tab, self.tab == tab, label))
+                    .clicked()
+                {
                     self.tab = tab;
                     self.selected = None;
                     self.back_to = None;
@@ -441,7 +510,7 @@ impl Browser {
                 if ui
                     .add_enabled(
                         self.refresh.is_none() && self.operation.is_none(),
-                    theme::button(theme::Kind::Regular, "Refresh"),
+                        theme::button(theme::Kind::Regular, "Refresh"),
                     )
                     .clicked()
                 {
@@ -463,6 +532,7 @@ impl Browser {
             ui.label("NVForever needs a home folder before it can manage code mods.");
             return;
         };
+        self.pictures.begin_frame();
         self.poll(ui);
         if self.local.is_none() {
             match developer::read(home) {
@@ -487,7 +557,10 @@ impl Browser {
             }) {
                 Ok(local) => self.local = Some(local),
                 Err(error) => {
-                    ui.colored_label(theme::p().bad, format!("Could not read installed code mods: {error}"));
+                    ui.colored_label(
+                        theme::p().bad,
+                        format!("Could not read installed code mods: {error}"),
+                    );
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs(2));
                 }
@@ -525,7 +598,10 @@ impl Browser {
                 self.filters(ui);
             }
             if ui
-                .add_enabled(self.operation.is_none(), theme::button(theme::Kind::Regular, "Manage sources…"))
+                .add_enabled(
+                    self.operation.is_none(),
+                    theme::button(theme::Kind::Regular, "Manage sources…"),
+                )
                 .clicked()
             {
                 self.panel.get_or_insert_with(Panel::default);
@@ -533,11 +609,21 @@ impl Browser {
             self.developer_row(ui, home);
         });
         if let Some((note, error)) = &self.note {
-            ui.colored_label(if *error { theme::p().bad } else { theme::p().good }, note);
+            ui.colored_label(
+                if *error {
+                    theme::p().bad
+                } else {
+                    theme::p().good
+                },
+                note,
+            );
         }
         if let Some(id) = self.review.clone() {
             if ui
-                .add_enabled(self.can_change(), theme::button(theme::Kind::Regular, "Review and turn on"))
+                .add_enabled(
+                    self.can_change(),
+                    theme::button(theme::Kind::Regular, "Review and turn on"),
+                )
                 .clicked()
             {
                 self.asked = Some((id, true));
@@ -546,16 +632,17 @@ impl Browser {
         self.open_from_aid();
         let action = if self.selected.is_some() {
             ui.separator();
-            self.details(ui)
+            self.details(ui, home)
         } else {
             self.source_note(ui);
             // The third-party line takes the separator's place, to keep the first card row in.
             if !self.copies_row(ui) {
                 ui.separator();
             }
-            self.grid(ui);
+            self.grid(ui, home);
             None
         };
+        self.pictures.end_frame();
         if let Some(action) = action {
             self.run(home.clone(), ui.ctx().clone(), ini, action);
         }
@@ -568,28 +655,36 @@ impl Browser {
     }
 
     fn poll(&mut self, ui: &mut egui::Ui) {
+        self.pictures.poll(ui.ctx());
         if let Some(receiver) = &self.refresh {
+            let mut items = Vec::new();
+            let mut disconnected = false;
             loop {
                 match receiver.try_recv() {
-                    Ok((repo, result, offline, kept)) => {
-                        if let Some(kept) = kept {
-                            self.note = Some((kept, true));
-                        }
-                        // Switched off while its fetch ran: its mods stay out of Browse.
-                        if self.is_off(&repo) {
-                            continue;
-                        }
-                        if let Some(offline) = offline {
-                            self.offline.push((repo.clone(), offline));
-                        }
-                        self.catalogs.push((repo, result));
-                    }
+                    Ok(fetched) => items.push(fetched),
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        self.refresh = None;
+                        disconnected = true;
                         break;
                     }
                 }
+            }
+            if disconnected {
+                self.refresh = None;
+            }
+            for fetched in items {
+                if let Some(kept) = fetched.kept {
+                    self.note = Some((kept, true));
+                }
+                // Switched off while its fetch ran: its mods stay out of Browse.
+                if self.is_off(&fetched.repo) {
+                    continue;
+                }
+                if let Some(offline) = fetched.offline {
+                    self.offline.push((fetched.repo.clone(), offline));
+                }
+                self.upsert_extras(fetched.repo.clone(), fetched.extras);
+                self.catalogs.push((fetched.repo, fetched.catalog));
             }
         }
         if let Some(receiver) = &self.operation {
@@ -633,16 +728,42 @@ impl Browser {
         };
     }
 
+    pub(super) fn upsert_extras(&mut self, repo: Repo, extras: SourceExtras) {
+        if let Some((_, slot)) = self.extras.iter_mut().find(|(r, _)| r.matches(&repo)) {
+            *slot = extras;
+        } else {
+            self.extras.push((repo, extras));
+        }
+    }
+
+    pub(super) fn mod_extras(&self, repo: &Repo, id: &str) -> Option<&ModExtras> {
+        self.extras
+            .iter()
+            .find(|(r, _)| r.matches(repo))
+            .and_then(|(_, extras)| extras.mods.get(id))
+    }
+
+    pub(super) fn is_offline(&self, repo: &Repo) -> bool {
+        self.offline.iter().any(|(r, _)| r.matches(repo))
+    }
+
     fn reload(&mut self, home: &EngineHome, ctx: &egui::Context) {
         self.ready = true;
         self.read_sources(home);
         self.catalogs.clear();
+        self.extras.clear();
         self.offline.clear();
+        self.pictures.clear_failed();
         self.source_filter = self
             .source_filter
             .take()
             .filter(|r| self.sources.iter().any(|s| s.matches(r)));
-        let on: Vec<Repo> = self.sources.iter().filter(|r| !self.is_off(r)).cloned().collect();
+        let on: Vec<Repo> = self
+            .sources
+            .iter()
+            .filter(|r| !self.is_off(r))
+            .cloned()
+            .collect();
         self.fetch_sources(home, ctx, on);
     }
 
@@ -655,7 +776,13 @@ impl Browser {
         let home = home.clone();
         std::thread::spawn(move || {
             for repo in repos {
-                let fetched = fetched(&home, repo.clone(), fetch_index(&repo));
+                let catalog = fetch_index(&repo);
+                let extras = if catalog.is_ok() {
+                    fetch_extras_raw(&repo)
+                } else {
+                    Ok(None)
+                };
+                let fetched = fetched(&home, repo.clone(), catalog, extras);
                 if send.send(fetched).is_err() {
                     return;
                 }
@@ -694,6 +821,7 @@ impl Browser {
         !self.search.trim().is_empty()
             || self.state_filter != StatusFilter::All
             || self.source_filter.is_some()
+            || self.tag_filter.is_some()
             || self.tier_filter.is_some()
             || self.permission_filter.is_some()
     }
@@ -702,12 +830,16 @@ impl Browser {
         self.search.clear();
         self.state_filter = StatusFilter::All;
         self.source_filter = None;
+        self.tag_filter = None;
         self.tier_filter = None;
         self.permission_filter = None;
     }
 
     /// The filters, in the row the caller has open.
     fn filters(&mut self, ui: &mut egui::Ui) {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().button_padding.x = 7.0;
         let source = self.source_filter.as_ref().map(|r| r.0.clone());
         let shown = source.clone().unwrap_or_else(|| "All sources".to_owned());
         let response = filter_combo(ui, "codemod-source", SOURCE_WIDTH, shown, |ui| {
@@ -719,6 +851,29 @@ impl Browser {
         if let Some(source) = source {
             response.on_hover_text(source);
         }
+        let tag_shown = match self.tag_filter {
+            None => "All tags",
+            Some(TagFilter::Untagged) => "Untagged",
+            Some(TagFilter::Tag(tag)) => tag.label(),
+        };
+        filter_combo(ui, "codemod-tag", TAG_WIDTH, tag_shown.to_owned(), |ui| {
+            theme::selectable_value(ui, &mut self.tag_filter, None, "All tags");
+            theme::selectable_value(
+                ui,
+                &mut self.tag_filter,
+                Some(TagFilter::Untagged),
+                "Untagged",
+            );
+            for tag in Tag::ALL {
+                theme::selectable_value(
+                    ui,
+                    &mut self.tag_filter,
+                    Some(TagFilter::Tag(tag)),
+                    tag.label(),
+                );
+            }
+        })
+        .on_hover_text(tag_shown);
         let choices = [
             (StatusFilter::All, "All statuses"),
             (StatusFilter::Compatible, "Compatible"),
@@ -736,10 +891,7 @@ impl Browser {
             }
         })
         .on_hover_text(name);
-        let sorts = [
-            (SortBy::Name, "By name"),
-            (SortBy::Source, "By source"),
-        ];
+        let sorts = [(SortBy::Name, "By name"), (SortBy::Source, "By source")];
         let shown = sorts[usize::from(self.sort == SortBy::Source)].1;
         filter_combo(ui, "codemod-sort", SORT_WIDTH, shown.to_owned(), |ui| {
             for (sort, name) in sorts {
@@ -747,10 +899,14 @@ impl Browser {
             }
         })
         .on_hover_text(shown);
-        self.more_filters_button(ui);
-        if self.filtered() && ui.add(theme::button(theme::Kind::Regular, "Clear filters")).clicked() {
+        if self.filtered()
+            && ui
+                .add(theme::button(theme::Kind::Regular, "Clear filters"))
+                .clicked()
+        {
             self.clear_filters();
         }
+        self.more_filters_button(ui);
     }
 
     /// The tier and permission filters, in a pop-up so they take no room from the cards.
@@ -782,7 +938,12 @@ impl Browser {
                 ui.horizontal(|ui| {
                     theme::selectable_value(ui, &mut self.tier_filter, None, "All tiers");
                     for tier in [Tier::Visual, Tier::Gameplay] {
-                        theme::selectable_value(ui, &mut self.tier_filter, Some(tier), tier_name(tier));
+                        theme::selectable_value(
+                            ui,
+                            &mut self.tier_filter,
+                            Some(tier),
+                            tier_name(tier),
+                        );
                     }
                 });
                 ui.separator();
@@ -791,7 +952,12 @@ impl Browser {
                     .max_height(height)
                     .min_scrolled_height(height)
                     .show(ui, |ui| {
-                        theme::selectable_value(ui, &mut self.permission_filter, None, "All permissions");
+                        theme::selectable_value(
+                            ui,
+                            &mut self.permission_filter,
+                            None,
+                            "All permissions",
+                        );
                         for (&(permission, words), count) in PERMISSIONS.iter().zip(counts) {
                             // Only what a mod on this tab has, and the one selected.
                             if count == 0 && self.permission_filter != Some(permission) {
@@ -892,9 +1058,8 @@ impl Browser {
         let ini = ini.to_owned();
         std::thread::spawn(move || {
             // Read when asked: a game may have started during the download.
-            let may_change = || {
-                toggle::unless_running(&running, aid || started.load(Ordering::Relaxed), ticked)
-            };
+            let may_change =
+                || toggle::unless_running(&running, aid || started.load(Ordering::Relaxed), ticked);
             let result = apply(&home, &ini, action, &may_change);
             let _ = send.send(result);
             ctx.request_repaint();
@@ -930,7 +1095,10 @@ fn after_install(
     }
     let (name, version) = (&info.name, &info.version);
     let off = needs::keep_on(home, data, before, id, updating).map_err(|error| {
-        format!("Installed {name} {version}, but these are left off: {}: {error}", names())
+        format!(
+            "Installed {name} {version}, but these are left off: {}: {error}",
+            names()
+        )
     })?;
     let mut note = format!("Installed {name} {version}.");
     if !updating {
@@ -942,7 +1110,10 @@ fn after_install(
     }
     let others: Vec<_> = off.mods.iter().filter(|m| *m != id).cloned().collect();
     if !others.is_empty() {
-        note.push_str(&format!(" Turned off as they need it: {}.", others.join(", ")));
+        note.push_str(&format!(
+            " Turned off as they need it: {}.",
+            others.join(", ")
+        ));
     }
     let review = updating && off.mods.iter().any(|m| m == id);
     Ok(Done {
@@ -991,7 +1162,10 @@ fn apply(
         Action::Pin(id, expected, pinned) => {
             may_change()?;
             install::set_pin(home, &id, &expected, pinned)?;
-            Ok(done(format!("{id} {}.", if pinned { "pinned" } else { "unpinned" })))
+            Ok(done(format!(
+                "{id} {}.",
+                if pinned { "pinned" } else { "unpinned" }
+            )))
         }
         Action::Uninstall(id, receipt, dependents) => {
             may_change()?;

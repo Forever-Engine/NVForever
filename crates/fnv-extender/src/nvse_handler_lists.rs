@@ -25,19 +25,21 @@ use fnv_script::vm::{ArrayKind, XKey, XVal};
 /// `PROBE|w6t2_16_xnvse_get_event_handlers_filter_keys|empty(cross=-1,soAdd=0)|std(first,second)|alt(0,1)`
 /// confirming `GetEventHandlers "ShowOff:OnAdd"` returns an empty Map (`ar_Size == 0`)
 /// while `GetEventHandlers "OnCrosshairOn"` returns `ar_Null` (`ar_Size == -1`); zero
-/// DLL, PDB, or third-party source consulted; hypothesis: the other 10 implemented
+/// DLL, PDB, or third-party source consulted; hypothesis: the other implemented
 /// `ShowOff:*` events are registered with xNVSE the same way as `ShowOff:OnAdd`].
-const KNOWN: [&str; 60] = [
+const KNOWN: &[&str] = &[
     "onactivate", "onactorequip", "onequip", "onactorunequip", "onunequip", "onadd", "onclose", "onopen",
     "oncombatend", "ondeath", "ondrop", "onhit", "onhitwith", "onload", "onmagiceffecthit", "onmurder",
     "onpackagestart", "onpackagechange", "onpackagedone", "onreset", "onsell", "onstartcombat", "ontrigger",
     "ontriggerenter", "ontriggerleave", "onapplyimod", "onremoveimod", "onlockbroken", "onlockpicksuccess",
-    "onlockpickbroken", "onterminalhacked", "onterminalhackfailed", "onrepair", "ondisable", "onenable",
+    "onlockpickbroken", "onterminalhacked", "onterminalhackfailed", "onrepair", "ondisable", "onenable", "saytodone",
     "loadgame", "postloadgame", "savegame", "newgame", "exitgame", "exittomainmenu", "qqq", "runtimescripterror",
     "deletegame", "renamegame", "renamenewgame", "deletegamename", "renamegamename", "renamenewgamename",
     "showoff:onadd", "showoff:onexplosionhit", "showoff:onpreactivate", "showoff:onprescriptedactivate",
     "showoff:onpreactivateinventoryitem", "showoff:onpreactivateinventoryitemalt", "showoff:onpovchange",
     "showoff:oncompleteobjective", "showoff:ondisplayobjective", "showoff:onweaponunholster", "showoff:onfireweapon",
+    "showoff:onprojectilecreate", "showoff:onprojectiledestroy", "showoff:onweaponholster",
+    "showoff:onshowcornermessage", "showoff:onplayerjump",
 ];
 
 /// The StringMap of a handler's filters: "first"/"second" for SetEventHandler, the
