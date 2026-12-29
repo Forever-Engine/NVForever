@@ -6,7 +6,9 @@ use bevy::prelude::*;
 use bevy::render::view::ColorGrading;
 use nvf_play::bindings::{Bindings, Control, ControlInput};
 use nvf_play::settings::{add_choice_list, ChoiceList, Setting};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 pub struct TonePresetsPlugin;
 

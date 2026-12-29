@@ -15,7 +15,6 @@ use fnv_util::words::{tr, trf};
 use nvf_play::bindings::{Control, ModeInput};
 use nvf_play::live_tool::LiveTool;
 use nvf_play::PlayState;
-use std::path::PathBuf;
 
 /// The editor's name on [`LiveTool`].
 const WHO: &str = "visual preset editor";
@@ -459,6 +458,27 @@ fn apply(world: &mut World, intent: Intent) {
     }
 }
 
+fn draw(
+    mut contexts: EguiContexts,
+    tool: Res<ToolPanel>,
+    mut editor: ResMut<PresetEditor>,
+    presets: Option<Res<TonePresets>>,
+    sky: Option<Res<SkyState>>,
+) -> Result {
+    let Some(presets) = presets else { return Ok(()) };
+    if !tool.ready() {
+        return Ok(());
+    }
+    let ctx = contexts.ctx_mut()?;
+    let preview = sky.as_deref().map(|s| PreviewHour {
+        hour: s.hour,
+        outdoors: s.interior.is_none(),
+        active: s.is_previewing_hour(),
+    });
+    ui(ctx, &mut editor, &presets, crate::lights::linear_tonemap_active(), preview);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,25 +816,4 @@ mod tests {
         assert!(!app.world().resource::<SkyState>().is_previewing_hour());
         assert_eq!(app.world().resource::<SkyState>().hour, 12.5);
     }
-}
-
-fn draw(
-    mut contexts: EguiContexts,
-    tool: Res<ToolPanel>,
-    mut editor: ResMut<PresetEditor>,
-    presets: Option<Res<TonePresets>>,
-    sky: Option<Res<SkyState>>,
-) -> Result {
-    let Some(presets) = presets else { return Ok(()) };
-    if !tool.ready() {
-        return Ok(());
-    }
-    let ctx = contexts.ctx_mut()?;
-    let preview = sky.as_deref().map(|s| PreviewHour {
-        hour: s.hour,
-        outdoors: s.interior.is_none(),
-        active: s.is_previewing_hour(),
-    });
-    ui(ctx, &mut editor, &presets, crate::lights::linear_tonemap_active(), preview);
-    Ok(())
 }

@@ -828,13 +828,13 @@ pub(crate) const FPS_SPLIT_SWITCHES: &str = "";
 const TREE_DISTANCE_NOTE: &str = "How far from you trees beyond the loaded cells are drawn as flat pictures, at most as far as distant objects are drawn. Farther runs slower.";
 
 /// The field of view's least and greatest degrees on the settings page, in steps of 5.
-pub(crate) use nvf_platform::settings::FOV_MIN;
-pub(crate) use nvf_platform::settings::FOV_MAX;
 const FOV_CHOICES: usize = 13;
 
 /// The viewmodel field of view's least and greatest degrees, in steps of 5 (the original's
 /// 55, `player_body::FIRST_PERSON_FOV`, among them).
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::VIEWMODEL_FOV_MIN;
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::VIEWMODEL_FOV_MAX;
 const VIEWMODEL_FOV_CHOICES: usize = 13;
 
@@ -2051,6 +2051,7 @@ pub(crate) const TERRAIN_PARALLAX_DEPTH_NOTE: &str = "How deep ground relief loo
 
 /// The NEEDS words of the Terrain parallax depth row while Terrain parallax is off
 /// (nvf_settings_layout `NEEDS`).
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::PARALLAX_DEPTH_NEEDS;
 
 /// The Terrain parallax depth's slider: the part factor / 2 (0..=1) in steps of 0.05 (10 %),
@@ -2108,12 +2109,15 @@ fn parallax_contrast_slider() -> Slider {
 }
 
 /// The NEEDS words of the Eye adaptation row (nvf_settings_layout `NEEDS`).
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::EYE_NEEDS;
 
 /// The NEEDS words of the Terrain parallax row (nvf_settings_layout `NEEDS`).
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::PARALLAX_NEEDS;
 
 /// What the Terrain parallax row says while Authored materials waits for the next start.
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::PARALLAX_RESTART;
 
 /// The Authored materials row's note (#2981): it takes effect at the next start, as the run's
@@ -2141,13 +2145,16 @@ const PHYSICAL_PBR_NOTE: &str = "On: light, sky, fog and exposure follow physica
 
 /// The NEEDS words of the Cloud height row while Volumetric clouds is Off (nvf_settings_layout
 /// `NEEDS`).
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::CLOUD_HEIGHT_NEEDS_CLOUDS;
 
 /// The NEEDS words of the Cloud height row while Physical lighting's row is off
 /// (nvf_settings_layout `NEEDS`, the same words as Subsurface scattering's rule).
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::CLOUD_HEIGHT_NEEDS_PHYSICAL;
 
 /// What the Cloud height row says while Physical lighting is on but waits for the next start.
+#[cfg(test)]
 pub(crate) use nvf_platform::settings::CLOUD_HEIGHT_RESTART;
 
 /// Where a run's asked-for Physical lighting came from ([`physical_pbr_asked`]).

@@ -53,7 +53,6 @@ mod apple;
 mod fos_start;
 mod reports;
 mod exit_watch;
-use nvf_platform::log_queue;
 // Android ends a lost device through its own GPU stop (crash.rs `stop_android_gpu`).
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod lost_exit;
