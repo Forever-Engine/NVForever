@@ -2527,7 +2527,7 @@ mod tests {
     fn mesh_terrain_blend_is_off_in_both_looks_and_not_enhanced() {
         assert!(!Graphics::preset(Preset::Vanilla).mesh_terrain_blend);
         assert!(!Graphics::preset(Preset::Enhanced).mesh_terrain_blend);
-        assert!(!crate::quality::enhanced_keys().contains(&"mesh-terrain-blend"), "not an enhanced effect");
+        assert!(!crate::platform_host_tests::enhanced_keys().contains(&"mesh-terrain-blend"), "not an enhanced effect");
         let on = Graphics::only(&["mesh-terrain-blend".into()]).expect("a --graphics-only key");
         assert!(on.mesh_terrain_blend);
         assert_eq!(on.describe(), "light glow, meshes blended into the ground");

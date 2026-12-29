@@ -20,9 +20,11 @@ pub struct Host {
     pub events_log_path: fn() -> Option<&'static Path>,
     pub profile_layer: fn() -> Option<BoxedLayer>,
     pub foreign_modules_line_written: fn() -> bool,
+    pub arm_pc_install: fn(),
+    pub arm_pc_said: fn() -> Option<&'static str>,
     pub mesh_blend_loss_note: fn() -> Option<&'static str>,
     #[cfg(not(target_os = "android"))]
-    pub lost_exit_end_run: fn(&mut dyn FnMut(), bool, &mut dyn FnMut()),
+    pub lost_exit_end_run: fn(&mut dyn FnMut(), bool, &mut dyn FnMut(), &mut dyn FnMut()),
 
     // Handoff & CLI
     pub command_line: fn() -> Vec<String>,

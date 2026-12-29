@@ -1529,7 +1529,7 @@ impl TonePreset {
     }
 
     /// The built-in Default preset, built once.
-    fn default_static() -> &'static Self {
+    pub fn default_static() -> &'static Self {
         &Self::builtins_static()[0]
     }
 

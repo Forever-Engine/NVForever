@@ -83,7 +83,7 @@ fn the_table_sets_the_files_rows_and_keeps_effects_off_in_vanilla() {
             Entry::Files => continue,
             Entry::AtMost(c) => vec![c],
             Entry::Effect { vanilla, enhanced } => {
-                assert_eq!(*vanilla, VANILLA, "{key}: every effect is off in the Vanilla look at every tier");
+                assert_eq!(*vanilla, nvf_platform::quality::VANILLA, "{key}: every effect is off in the Vanilla look at every tier");
                 vec![vanilla, enhanced]
             }
         };
@@ -94,7 +94,7 @@ fn the_table_sets_the_files_rows_and_keeps_effects_off_in_vanilla() {
         assert_eq!((tiers.last().unwrap()[high], tiers.last().unwrap()[very_high]), (Free, Free), "{key}");
         // Slice 1 lowers no row (owner decision 2026-12-13, #7813): no tier sets a most
         // in the Enhanced look.
-        assert_eq!(*tiers.last().unwrap(), &FREE, "{key}: slice 1 sets no most in the Enhanced look");
+        assert_eq!(*tiers.last().unwrap(), &nvf_platform::quality::FREE, "{key}: slice 1 sets no most in the Enhanced look");
     }
     for tier in TIERS {
         assert_eq!(caps(tier, Look::Enhanced), [], "{tier}: slice 1 turns nothing down");

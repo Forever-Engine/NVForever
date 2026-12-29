@@ -64,6 +64,20 @@ impl UpscaleQuality {
             Self::UltraPerformance => "Ultra Performance",
         }
     }
+
+    pub fn ratio(self) -> f32 {
+        match self {
+            Self::NativeAa => 1.0,
+            Self::Quality => 1.5,
+            Self::Balanced => 1.7,
+            Self::Performance => 2.0,
+            Self::UltraPerformance => 3.0,
+        }
+    }
+
+    pub fn render_size(self, output: bevy::math::UVec2) -> bevy::math::UVec2 {
+        (output.as_vec2() / self.ratio()).as_uvec2().max(bevy::math::UVec2::ONE)
+    }
 }
 
 /// Which DLSS Super Resolution model DLSS uses (the DLSS model row, `--dlss-model`,

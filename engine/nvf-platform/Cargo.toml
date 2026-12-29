@@ -44,6 +44,7 @@ jni = "0.21"
 libc = "0.2"
 
 [dev-dependencies]
+nvf-cli.workspace = true
 nvf-play = { workspace = true, features = ["test-support", "report-test-support", "test-fixtures", "dev-aids"] }
 nvf-assets = { workspace = true, features = ["test-support"] }
 tempfile = "3"

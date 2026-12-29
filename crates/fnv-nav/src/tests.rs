@@ -13,6 +13,7 @@ mod budget;
 mod detour;
 mod dear;
 mod drops;
+mod ground;
 mod reach;
 
 /// A navmesh over a grid of `nx` × `ny` squares of side `size` from `origin`, each
@@ -1158,6 +1159,18 @@ fn open_locked_in_place_door_does_not_refuse_paths_or_raycasts() {
     assert!(g.walkable_line(W, t, from.pos, to.pos, 0.0, &p).is_some());
     let closed = PathParams { open_doors: Vec::new(), ..p };
     assert!(g.find_path(from, to, &closed).is_err());
+}
+
+/// #10153: one that opens no doors goes through an unlocked gate only while it stands open.
+#[test]
+fn a_shut_gate_is_no_way_for_one_that_opens_no_doors() {
+    let g = corridor_with_door(None);
+    let (from, to) = (Place { space: W, pos: [350.0, 50.0, 0.0] }, Place { space: W, pos: [650.0, 50.0, 0.0] });
+    assert!(g.find_path(from, to, &PathParams::default()).is_ok());
+    let shy = PathParams { opens_doors: false, ..Default::default() };
+    assert!(g.find_path(from, to, &shy).is_err());
+    assert_eq!(g.doors_closing(from, to, &shy), Some(vec![0xD00]));
+    assert!(g.find_path(from, to, &PathParams { open_doors: vec![0xD00], ..shy }).is_ok());
 }
 
 #[test]
@@ -2499,4 +2512,19 @@ fn as_far_towards_a_place_as_there_is_a_way() {
     g.set_door_lock(7, Some(crate::graph::DoorLock { level: 255, key: None }));
     let end = g.towards(island, room, &p).unwrap();
     assert!(end.space == W && (end.pos[0] - 1050.0).hypot(end.pos[1] - 150.0) < 100.0, "{end:?}");
+}
+
+/// #10552: a step towards the place it keeps from ends at its distance; across it or away
+/// from it nothing slows it.
+#[test]
+fn a_walker_keeps_its_distance_from_the_place_it_keeps_from() {
+    let mut w = Walker::new(Space::Interior(1), [0.0; 3], 0.0, 200.0);
+    assert_eq!(w.kept_speed([0.0; 3], [0.0, 1.0], 200.0, 0.05), 200.0, "none set");
+    w.keep_from = Some(([0.0, 75.0], 70.0));
+    let speed = |dir: [f32; 2]| w.kept_speed([0.0; 3], dir, 200.0, 0.05);
+    assert!((speed([0.0, 1.0]) - 100.0).abs() < 1e-3, "5 units in 0.05 s");
+    assert_eq!(speed([1.0, 0.0]), 200.0);
+    assert_eq!(speed([0.0, -1.0]), 200.0);
+    assert_eq!(w.kept_speed([0.0, 20.0, 0.0], [0.0, 1.0], 200.0, 0.05), 0.0, "nearer already");
+    assert_eq!(w.kept_speed([0.0, -500.0, 0.0], [0.0, 1.0], 200.0, 0.05), 200.0, "far off");
 }

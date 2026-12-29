@@ -222,7 +222,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             }
         }
         // [documented: ListReplaceNthForm] the form that was there; without an index the
-        // last [hypothesis, as ListRemoveNthForm].
+        // last [hypothesis; ListRemoveNthForm removes index 0 when omitted].
         "listreplacenthform" => {
             let (l, with) = (form(args, 0).unwrap_or(FormId(0)), form(args, 1));
             let list = g.edited_list(l);

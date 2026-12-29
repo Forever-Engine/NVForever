@@ -230,9 +230,9 @@ use Cap::{At, Free};
 
 const OFF: Cap = At("Off");
 /// No limit at any tier.
-const FREE: [Cap; 5] = [Free; 5];
+pub const FREE: [Cap; 5] = [Free; 5];
 /// The Vanilla look of every effect: off at every tier.
-const VANILLA: [Cap; 5] = [OFF; 5];
+pub const VANILLA: [Cap; 5] = [OFF; 5];
 
 /// An effect off in the Vanilla look whose Enhanced look each tier caps at `enhanced`.
 const fn effect(enhanced: [Cap; 5]) -> Entry {

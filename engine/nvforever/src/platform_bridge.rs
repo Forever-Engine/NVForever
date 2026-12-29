@@ -9,13 +9,14 @@ fn lost_exit_end_run(
     report: &mut dyn FnMut(),
     shows_player: bool,
     tell: &mut dyn FnMut(),
+    stop: &mut dyn FnMut(),
 ) {
     crate::lost_exit::end_run(
         report,
         crate::lost_exit::arm,
         shows_player,
         tell,
-        || {},
+        stop,
         || crate::lost_exit::end_process(crate::lost_exit::NO_WATCHDOG),
     );
 }
@@ -35,6 +36,8 @@ pub fn connect() {
         events_log_path: crate::events_log::path,
         profile_layer: crate::profile::layer,
         foreign_modules_line_written: crate::foreign_modules::line_written,
+        arm_pc_install: crate::arm_pc::install,
+        arm_pc_said: crate::arm_pc::said,
         mesh_blend_loss_note: crate::mesh_blend_rule::loss_note,
         #[cfg(not(target_os = "android"))]
         lost_exit_end_run,

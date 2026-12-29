@@ -40,7 +40,9 @@
 //! line ([`note_device_lost`]), and from then on a panic is the loss's consequence: its
 //! crash report says `graphics device lost` (with the panic under it), the player is told
 //! the driver stopped ([`DEVICE_LOST_TEXT`]) and the run ends. Without a panic,
-//! [`render_error`] writes the same report and says the same. A loss that comes after a GPU
+//! [`render_error`] writes the same report and says the same, also when what Bevy asks about
+//! first is another error the loss caused ([`is_loss`], #10017). One thread does it, whichever
+//! comes first; the others wait for the end ([`first_to_end`]). A loss that comes after a GPU
 //! allocation failed ([`OOM_LINE`]) is the memory's: the report says `graphics device out
 //! of memory`, with the loss under it, and the player is told that instead (#9620).
 //!
@@ -328,6 +330,8 @@ pub fn install(data: &Path, previous_running: bool) {
     crate::native_crash_unix::install();
     set_hook();
     test_panic();
+    // Before the crash handler, which only reads what this found (#10017).
+    (crate::seams::host().arm_pc_install)();
     crate::native_crash::install(&dir, &run_stamp);
     // A main loop that stops drawing frames (#5370): logged, and dumped by the exit watcher.
     if let Some(dump) = crate::native_crash::dump_path().filter(|_| path.is_file()) {
@@ -340,6 +344,7 @@ pub fn install(data: &Path, previous_running: bool) {
         let exit = (crate::seams::host().exit_watch_said)(&text);
         let _ = OUTSIDE.set((crate::seams::host().run_end_said)(&text));
         let _ = OVERLAY.set(overlay_said(&text).map(str::to_string));
+        let _ = DRIVER.set(driver_said(&text).map(str::to_string));
         Some((p, exit))
     });
     let _ = UNCLEAN.set(unclean);
@@ -357,6 +362,14 @@ static OVERLAY: OnceLock<Option<String>> = OnceLock::new();
 /// What a run log's overlay line says (the overlay and the advice), when it has one.
 fn overlay_said(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.split_once(OVERLAY_CRASH)).map(|(_, said)| said.trim())
+}
+
+/// The graphics driver the run before this one crashed inside ([`DRIVER_CRASH`]), when it did.
+static DRIVER: OnceLock<Option<String>> = OnceLock::new();
+
+/// What a run log's driver line says (the driver and the advice), when it has one.
+fn driver_said(text: &str) -> Option<&str> {
+    text.lines().find_map(|l| l.split_once(DRIVER_CRASH)).map(|(_, said)| said.trim())
 }
 
 /// Lines an allocation failure may write (a loop of failing allocations must not fill the log).
@@ -519,8 +532,33 @@ pub const DEVICE_LOST_TEXT: &str = "The graphics driver stopped responding, so N
 
 /// The lost device's reason and text, once Bevy has logged it.
 static DEVICE_LOST: Mutex<Option<String>> = Mutex::new(None);
+/// Set with the first line that says the device is lost, before the line is on the screen:
+/// asked from other threads at any rate ([`device_is_lost`]).
+static DEVICE_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// One owner for the loss notification, including a racing panic or Android GPU OOM.
 static LOST_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long the panic hook lets a save being written get to its file before it ends the process:
+/// less than the watchdog's grace (lost_exit.rs) [our choice].
+const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The panic hook has [`LOST_ENDING`]: it writes the report and ends the process.
+static HOOK_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the caller is the first to end the run for a lost device: it writes the report and
+/// ends the process, and every other thread leaves both to it. Asked before the report is
+/// written: a second panicking thread found the first one's file there, took the report for
+/// written, and could end the process while it was still being written (#10017).
+fn first_to_end(ending: &std::sync::atomic::AtomicBool) -> bool {
+    !ending.swap(true, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Wait for the thread that ends the process.
+fn wait_for_the_end() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
 
 /// The reason and text of a lost device in a log line, when the line is Bevy's.
 fn lost_in_line(line: &str) -> Option<&str> {
@@ -534,6 +572,7 @@ fn note_device_lost(line: &str) {
         OOM_FIRST.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     if let Some(what) = lost_in_line(line) {
+        DEVICE_GONE.store(true, std::sync::atomic::Ordering::SeqCst);
         // Never waits: a line logged while the lock is held is not the first.
         if let Ok(mut lost) = DEVICE_LOST.try_lock() {
             if lost.is_none() {
@@ -548,6 +587,12 @@ fn note_device_lost(line: &str) {
 /// The lost device's reason and text, when the device is lost.
 pub fn device_lost() -> Option<String> {
     DEVICE_LOST.try_lock().ok().and_then(|l| l.clone())
+}
+
+/// Whether the graphics device is lost. Takes no lock, unlike [`device_lost`], whose lock a
+/// thread asking every millisecond could hold just when [`note_device_lost`] tries it.
+pub fn device_is_lost() -> bool {
+    DEVICE_GONE.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// A crash report's message for a lost device: the same words whatever panic followed, so
@@ -601,8 +646,12 @@ fn write_sidecars(dir: &Path, when: &str) {
 /// Test aid `NVF_PLAY_TEST_DEVICE_LOST=<seconds>`: the graphics device is destroyed that
 /// long after the start, so what the game does about a lost device can be checked. The
 /// frames after it fail as they do after a real loss (the same panic as the player report
-/// of #2934) [observed, this aid, GTX 1050]; wgpu 30 does not call the loss callback for a
-/// device destroyed this way, so the aid logs the loss in Bevy's words itself.
+/// of #2934) [observed, this aid, GTX 1050]. A real loss calls Bevy's loss callback at once; a
+/// device destroyed this way calls it from the first poll that finds the queue empty
+/// [documented: wgpu-core 30.0.1 `device/resource.rs`, `lose` and the end of `maintain`]. The
+/// `gpu poll` thread no longer polls a lost device (#10017), so the aid polls itself, waiting
+/// for the queue at most a second, and Bevy hears of the loss as it does of a real one. The
+/// aid also logs the loss in Bevy's words, before anything can fail for it.
 pub fn test_device_lost(time: Res<Time>, device: Option<Res<bevy::render::renderer::RenderDevice>>, mut at: Local<Option<Option<f32>>>) {
     let wanted = *at.get_or_insert_with(|| std::env::var("NVF_PLAY_TEST_DEVICE_LOST").ok().and_then(|v| v.trim().parse::<f32>().ok()));
     let (Some(secs), Some(device)) = (wanted, device) else { return };
@@ -610,7 +659,12 @@ pub fn test_device_lost(time: Res<Time>, device: Option<Res<bevy::render::render
         *at = Some(None);
         warn!("test aid: destroying the graphics device (NVF_PLAY_TEST_DEVICE_LOST)");
         error!("{LOST_LINE} Destroyed by the test aid NVF_PLAY_TEST_DEVICE_LOST");
+        bevy::render::renderer::nvf_note_device_lost();
         device.wgpu_device().destroy();
+        let _gate = bevy::render::render_resource::RENDER_DEVICE_API_GATE.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(e) = device.wgpu_device().poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(1)) }) {
+            warn!("test aid: the destroyed device's queue did not empty ({e})");
+        }
     }
 }
 
@@ -893,8 +947,28 @@ const THREAD_MODULES_AT_MOST: usize = 8;
 /// The graphics drivers' user-mode modules, lower case: a driver's worker thread runs no
 /// NVForever code by design (#9503) [documented: `nvoglv64.dll` is NVIDIA's Vulkan driver
 /// (#5441, #5855); hypothesis: `nvgpucomp64.dll` NVIDIA's shader compiler, `amdvlk64.dll`
-/// AMD's and `igvk64.dll` Intel's Vulkan drivers].
-const GPU_DRIVER_MODULES: &[&str] = &["nvoglv64.dll", "nvgpucomp64.dll", "amdvlk64.dll", "igvk64.dll"];
+/// AMD's and `igvk64.dll` Intel's Vulkan drivers]; Qualcomm's is [`ADRENO_MODULE`].
+const GPU_DRIVER_MODULES: &[&str] = &["nvoglv64.dll", "nvgpucomp64.dll", "amdvlk64.dll", "igvk64.dll", ADRENO_MODULE];
+
+/// Qualcomm's Vulkan driver for the Adreno graphics of Windows on Arm PCs, lower case
+/// [observed in a player's crash, #10017: the module the fault was in; hypothesis: that those
+/// PCs are the Snapdragon X ones, and that other versions of the driver keep the name].
+const ADRENO_MODULE: &str = "qcvkarm64xum.dll";
+
+/// The start of the line naming a graphics driver known by its module that a native crash was
+/// in; the next run repeats it, and the launcher tells the player what follows it
+/// (`crates/nvf-launcher/src/watch.rs` `DRIVER_MARKER`, #10017).
+const DRIVER_CRASH: &str = "native crash inside the graphics driver: ";
+
+/// The line for a crash inside Qualcomm's driver, on whatever thread: which driver, how
+/// NVForever runs on that PC (`arm`, arm_pc.rs) and what the player can do. What makes the
+/// driver fail is not known [hypothesis, #10017: a fault of its own while it is asked about a
+/// device, perhaps a lost one], and the line does not say otherwise.
+fn driver_line(code: u32, at: Option<&FaultAt<'_>>, arm: Option<&str>) -> Option<String> {
+    let at = at.filter(|at| code != IN_PAGE_ERROR && at.module.eq_ignore_ascii_case(ADRENO_MODULE))?;
+    let arm = arm.map(|a| format!(" ({a})")).unwrap_or_default();
+    Some(format!("{DRIVER_CRASH}Qualcomm's driver for Adreno graphics, Snapdragon X, in {}{arm}. Update the graphics driver; if it happens again, lower the graphics settings (resolution, shadows, draw distances)", at.module))
+}
 
 /// Windows' own modules that every thread's stack ends in, lower case [design].
 const WINDOWS_MODULES: &[&str] = &["kernel32.dll", "kernelbase.dll", "ntdll.dll", "ucrtbase.dll"];
@@ -956,7 +1030,8 @@ fn native_lines(code: u32, dump: Option<&str>, at: Option<&FaultAt<'_>>, thread:
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn native_crash_line(code: u32, dump: Option<&Path>, at: Option<&FaultAt<'_>>, thread: Option<&ThreadFrames<'_>>) {
     let dump = dump.map(|p| redact(&p.display().to_string()).into_owned());
-    let lines = native_lines(code, dump.as_deref(), at, thread, (crate::seams::host().foreign_modules_line_written)());
+    let mut lines = native_lines(code, dump.as_deref(), at, thread, (crate::seams::host().foreign_modules_line_written)());
+    lines.extend(driver_line(code, at, (crate::seams::host().arm_pc_said)()));
     // The console too, after its queued lines when they can be had at once: the smoke runner
     // reads it.
     let to_console = |e: &mut dyn Write| {
@@ -1023,11 +1098,13 @@ pub fn run_log_path() -> Option<&'static Path> {
 /// The text of a crash report.
 fn report_text(thread: &str, message: &str, location: &str, place: &str, command: &str, run_log: Option<&Path>, backtrace: &str) -> String {
     format!(
-        "NVForever {} crashed (panic)\ntime (UTC): {}\nthread: {thread}\nmessage: {message}\nat: {location}\nwhere: {}\ncommand line: {command}\nrun log: {}\n\nbacktrace:\n{backtrace}\n",
+        "NVForever {} crashed (panic)\ntime (UTC): {}\nthread: {thread}\nmessage: {message}\nat: {location}\nwhere: {}\ncommand line: {command}\nrun log: {}\n{}\nbacktrace:\n{backtrace}\n",
         nvf_build::describe(),
         stamp(now_secs()),
         if place.is_empty() { "not known yet (before the first frame)" } else { place },
         run_log.map_or_else(|| "none".to_string(), |p| p.display().to_string()),
+        // Only on a Windows on Arm PC (#10017); any other's report is as it was.
+        (crate::seams::host().arm_pc_said)().map(|s| format!("system: {s}\n")).unwrap_or_default(),
     )
 }
 
@@ -1074,11 +1151,10 @@ fn set_hook() {
         if let Some(what) = &lost {
             // Another thread is already ending the run for it (the player may be reading
             // its message): this one waits for the process to end.
-            if LOST_ENDING.load(std::sync::atomic::Ordering::SeqCst) {
-                loop {
-                    std::thread::park();
-                }
+            if !first_to_end(&LOST_ENDING) {
+                wait_for_the_end();
             }
+            HOOK_ENDING.store(true, std::sync::atomic::Ordering::SeqCst);
             error!("render: the graphics device was lost ({what}); the panic below is its consequence and the game stops");
         }
         let text = match &lost {
@@ -1116,13 +1192,14 @@ fn set_hook() {
         }
         // A lost device: the player is told why the game closes, and it closes here (the
         // frame cannot be finished, and the threads still drawing would only panic too).
-        if lost.is_some() && !LOST_ENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // (This thread is the one that ends it: the others wait above.)
+        if lost.is_some() {
             #[cfg(target_os = "android")]
             stop_android_gpu(lost_text(oom_first()));
             // The report is written above; the watchdog ends the process should the message
             // box go unanswered or the exit below not return (#4926, lost_exit.rs).
             #[cfg(not(target_os = "android"))]
-            (crate::seams::host().lost_exit_end_run)(&mut || {}, shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false));
+            (crate::seams::host().lost_exit_end_run)(&mut || {}, shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false), &mut || { let _ = nvf_play::save::wait_for_writers(SAVE_WAIT); });
             // On Linux the process ends without the C runtime's exit path (#5282): `exit` runs
             // the libraries' destructors with every other thread still going, and NVIDIA's
             // driver tore its state down under the `gpu poll` thread's poll [observed: smoke
@@ -1135,8 +1212,8 @@ fn set_hook() {
             // any DLL detaches (gpu_poll.rs), and macOS keeps its usual exit. A real
             // loss reaches here by the same gate (wgpu's loss callback logs Bevy's line before
             // any panic); the smoke scenario covers the test aid's route, which logs it itself.
-            // Outside Android, a loss with no panic takes `render_error` below (#2934): it sends
-            // `AppExit`, so `main` returns and stops the poll thread (`gpu_poll::stop`) first.
+            // Outside Android, a loss with no panic takes `render_error` below (#2934), which ends
+            // the process too ([`end_lost_run`]); the poll thread stops by itself at the loss.
             // The one end of the process ([`end_process`], #8480) closes a running frame
             // capture first: the App's teardown, which otherwise writes its trailer, is skipped.
             #[cfg(not(target_os = "android"))]
@@ -1181,6 +1258,9 @@ pub fn report_start(mut commands: Commands) {
         }
         if let Some(Some(said)) = OVERLAY.get() {
             warn!("run log: the previous run crashed inside an overlay another program puts into the game: {said}");
+        }
+        if let Some(Some(said)) = DRIVER.get() {
+            warn!("run log: the previous run crashed inside the graphics driver: {said}");
         }
     }
     commands.insert_resource(bevy::render::error_handler::RenderErrorHandler(render_error));
@@ -1228,6 +1308,32 @@ fn report_device_loss(description: &str) {
     write_gpu_report(&lost_report_message(&what, oom), &lost_detail(&what, oom, "none: no panic followed the loss"));
 }
 
+/// Whether a GPU error of this kind ends the run as a lost device: the loss itself, or any
+/// error once the device is known to be `lost`, which is the loss's consequence and no broken
+/// file's (#10017). Let through, such an error had Bevy draw on with the lost device
+/// ([`bevy::render::error_handler::RenderErrorPolicy::Ignore`]), and the next buffer made
+/// panicked in wgpu.
+fn is_loss(ty: &bevy::render::error_handler::ErrorType, lost: bool) -> bool {
+    lost || matches!(ty, bevy::render::error_handler::ErrorType::DeviceLost)
+}
+
+/// End the process for a lost device, the report written and the player told (#10017). Not by
+/// `AppExit`: the App's teardown drops the window's surface, which panics in wgpu-hal when the
+/// last frame's image is still held [observed: smoke `device-lost-report`, 2026-12-28,
+/// `swapchain/native.rs:460` on the main thread, 1 of 5], and which waits for the lost device
+/// (lost_exit.rs). What that teardown did for the player is done here: a save under way gets
+/// to its file, and a new run a handoff waits for is ended with this one. The watchdog is
+/// armed by now, should either hang.
+#[cfg(not(target_os = "android"))]
+fn end_lost_run(main: &mut World) -> ! {
+    nvf_play::save::write_out_now(main);
+    drop(main.remove_resource::<crate::handoff::Handoff>());
+    info!("render: the process ends here, without the renderer's teardown on the lost device (exit code 1)");
+    (crate::seams::host().events_log_flush)();
+    flush_logs();
+    end_process(1, EndBy::Terminate)
+}
+
 /// What the game does on a GPU error. Bevy's own choice is to close the game on any;
 /// the images made from files are checked before they reach the GPU
 /// (nvf_assets::texture::checked_image), so a validation error left is most likely one
@@ -1238,22 +1344,25 @@ fn render_error(error: &bevy::render::error_handler::RenderError, main: &mut Wor
     use bevy::render::error_handler::{ErrorType, RenderErrorPolicy};
     use std::sync::atomic::{AtomicU32, Ordering};
     static SEEN: AtomicU32 = AtomicU32::new(0);
-    if matches!(error.ty, ErrorType::Validation) {
+    let loss = is_loss(&error.ty, device_is_lost());
+    if matches!(error.ty, ErrorType::Validation) && !loss {
         let n = SEEN.fetch_add(1, Ordering::Relaxed) + 1;
         if n <= VALIDATION_ERRORS_LET_THROUGH {
             warn!("render: GPU validation error {n} of {VALIDATION_ERRORS_LET_THROUGH} let through (most likely a broken file): {}", error.description);
             return RenderErrorPolicy::Ignore;
         }
     }
-    if matches!(error.ty, ErrorType::DeviceLost) && oom_first() {
+    if loss && oom_first() {
         // Bevy asks about the loss first; the memory ran out before it (#9620).
         error!("render: OutOfMemory GPU error, the game stops: the device was lost after it: {}", error.description);
+    } else if loss && !matches!(error.ty, ErrorType::DeviceLost) {
+        error!("render: DeviceLost GPU error, the game stops: a {:?} error after the loss: {}", error.ty, error.description);
     } else {
         error!("render: {:?} GPU error, the game stops: {}", error.ty, error.description);
     }
     #[cfg(target_os = "android")]
-    if let Some(reason) = android_gpu_reason(&error.ty, &LOST_ENDING) {
-        if matches!(error.ty, ErrorType::DeviceLost) {
+    if let Some(reason) = android_gpu_reason(if loss { &ErrorType::DeviceLost } else { &error.ty }, &LOST_ENDING) {
+        if loss {
             report_device_loss(&error.description);
             stop_android_gpu(lost_text(oom_first()));
         } else {
@@ -1270,16 +1379,22 @@ fn render_error(error: &bevy::render::error_handler::RenderError, main: &mut Wor
         }
     }
     #[cfg(not(target_os = "android"))]
-    if matches!(error.ty, ErrorType::OutOfMemory) {
+    if HOOK_ENDING.load(Ordering::SeqCst) {
+        // A panic for the loss came first: its thread is writing the report and ends the
+        // process. Going on here could end it before the report is whole (#10017).
+        wait_for_the_end();
+    }
+    #[cfg(not(target_os = "android"))]
+    if matches!(error.ty, ErrorType::OutOfMemory) && !loss {
         // The player must see why the game closes (#2754); none in unattended runs.
         tell_player_at_start(GPU_MEMORY_TEXT, false);
-    } else if matches!(error.ty, ErrorType::DeviceLost) && !LOST_ENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    } else if loss && first_to_end(&LOST_ENDING) {
         // No panic came first (#2934): the loss gets its crash report here, and the
         // player is told. Bevy asks again every frame until the game has stopped; once.
-        // Then the run ends within a few seconds whatever the shutdown below waits for
-        // (#4926): the watchdog is armed once the report is on disk and before the message
+        // Then the process ends ([`end_lost_run`]), within a few seconds whatever that waits
+        // for (#4926): the watchdog is armed once the report is on disk and before the message
         // box, which holds the end only while the player reads it (lost_exit.rs).
-        (crate::seams::host().lost_exit_end_run)(&mut || report_device_loss(&error.description), shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false));
+        (crate::seams::host().lost_exit_end_run)(&mut || report_device_loss(&error.description), shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false), &mut || end_lost_run(main));
     }
     main.write_message(AppExit::error());
     RenderErrorPolicy::StopRendering
@@ -1520,6 +1635,28 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_inside_qualcomms_driver_is_named_with_how_we_run() {
+        // #10017: an access violation at qcvkarm64xum.dll+0x77C1D4, with a frame of ours under it.
+        let at = FaultAt { address: 0x7FFA_0077_C1D4, module: "qcvkarm64xum.dll", offset: 0x77_C1D4 };
+        let emulated = "Windows on Arm; NVForever is an x64 program and runs under emulation";
+        let line = driver_line(0xC000_0005, Some(&at), Some(emulated)).unwrap();
+        assert!(line.starts_with(DRIVER_CRASH) && line.contains("Adreno") && line.contains("Snapdragon X") && line.contains(&format!("in qcvkarm64xum.dll ({emulated}). Update the graphics driver")), "{line}");
+        assert!(driver_line(0xC000_0005, Some(&at), None).unwrap().contains("in qcvkarm64xum.dll. Update"));
+        assert_eq!(driver_said(&format!("a\n20261224-101500 ERROR nvforever::crash: {line}\n")), line.strip_prefix(DRIVER_CRASH));
+        assert_eq!(driver_said("no such line\n"), None);
+        // The next run's warning about it is no crash line of its own.
+        assert_eq!(driver_said("WARN run log: the previous run crashed inside the graphics driver: x"), None);
+        // Another module, a page the disk did not give back, or no module found: nothing.
+        let other = FaultAt { address: 0x10, module: "nvforever.exe", offset: 0x10 };
+        assert_eq!((driver_line(0xC000_0005, Some(&other), Some(emulated)), driver_line(IN_PAGE_ERROR, Some(&at), None), driver_line(0xC000_0005, None, None)), (None, None, None));
+        // On a thread of the driver's own, the driver advice, not another program's.
+        let modules = ["qcvkarm64xum.dll", "ntdll.dll"].map(String::from).to_vec();
+        assert!(native_lines(0xC000_0005, None, Some(&at), Some(&ThreadFrames { ours: false, modules: &modules }), false)[1].ends_with(DRIVER_THREAD));
+        // The launcher looks for the same words on the game's console.
+        assert!(include_str!("../../../crates/nvf-launcher/src/watch.rs").contains(&format!("\"{DRIVER_CRASH}\"")));
+    }
+
+    #[test]
     fn a_page_that_could_not_be_read_blames_the_disk_and_no_one_else() {
         // #9936. An overlay's code met it, on a thread with no frame of ours.
         let at = FaultAt { address: 0x7FFA_0000_1000, module: "RTSSHooks64.dll", offset: 0x1000 };
@@ -1628,6 +1765,41 @@ mod tests {
         let blend = with_known_crash(lost_message("Unknown Device is lost", false), Some(note));
         assert_eq!(blend, format!("{plain}; {note}"));
         assert!(note.contains("#8607") && !note.contains('\n'), "one line, naming the issue");
+    }
+
+    /// #10017: after the loss a validation error is its consequence, not a broken file's; before
+    /// it, one is still let through and running out of memory is told as such.
+    #[test]
+    fn any_gpu_error_after_the_loss_ends_the_run_as_the_loss() {
+        use bevy::render::error_handler::ErrorType::{DeviceLost, Internal, OutOfMemory, Validation};
+        assert!([DeviceLost, Internal, OutOfMemory, Validation].iter().all(|ty| is_loss(ty, true)));
+        assert!(is_loss(&DeviceLost, false));
+        assert!(![Internal, OutOfMemory, Validation].iter().any(|ty| is_loss(ty, false)));
+    }
+
+    /// #10017: the frame in flight at the loss makes its buffers without a panic, so the game
+    /// comes to the error handler. Upstream panicked on the first (run 7 of ten).
+    #[test]
+    fn a_buffer_made_on_a_lost_device_does_not_panic() {
+        use bevy::render::renderer::RenderDevice;
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let device = RenderDevice::from(device);
+        let make = |contents: &[u8]| device.create_buffer_with_data(&wgpu::util::BufferInitDescriptor { label: Some("a frame's uniforms"), contents, usage: wgpu::BufferUsages::UNIFORM });
+        assert_eq!([make(&[]).size(), make(&[1]).size(), make(&[1; 8]).size()], [0, 4, 8]);
+        device.wgpu_device().on_uncaptured_error(std::sync::Arc::new(|_| {}));
+        bevy::render::renderer::nvf_note_device_lost();
+        device.wgpu_device().destroy();
+        let raw = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor { label: None, size: 8, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: true });
+        assert!(raw.get_mapped_range_mut(..).is_err(), "what upstream panics on");
+        make(&[1; 8]);
+    }
+
+    /// #10017: of the threads that panic for one loss, one writes the report and ends the run.
+    #[test]
+    fn one_thread_alone_ends_the_run_for_a_loss() {
+        let ending = std::sync::atomic::AtomicBool::new(false);
+        let first = std::thread::scope(|s| (0..8).map(|_| s.spawn(|| usize::from(first_to_end(&ending)))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).sum::<usize>());
+        assert_eq!((first, first_to_end(&ending)), (1, false));
     }
 
     #[test]

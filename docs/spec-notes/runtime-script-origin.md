@@ -39,3 +39,7 @@ and strict lint checks.
 only. It does not prove ShowOff AuxStringMap private temporary behavior, the B42 Loot or
 ItemCards consumers, map persistence, real native plugin-private semantics or a complete
 save/reload contract. Those need their own public-interface controls and receipts.
+
+## Wave 2 Top-20 Real-Mod Review Live Observation (`GetCurrentScript`, 2026-12-29)
+
+- **`GetCurrentScript` inside runtime-compiled `CompileScript` UDFs** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `JohnnyGuitar 528` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/review_grad_top20_wave2_20261229.json`; no DLL or source consulted]: both the outer runtime-compiled script and a nested `CompileScript` UDF returned non-zero `SCPT` forms (`GetType == 17`), with the nested UDF returning its own compiled script FormID (`eq=1`, distinct from caller `diff=1`) — disproving the `0`-return assumption in NVForever's `game.rs::current_script` (`PROBE|w2_13_getcurrentscript|cur(z=0,ty=17)|sub(z=0,eq=1,ty=17,diff=1)`).
