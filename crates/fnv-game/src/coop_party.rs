@@ -1998,7 +1998,7 @@ impl Game<'_> {
     /// The host's change to this player's items (a key item delivered, a reward): taken and
     /// given on this game's player as they are. They are the character's own, not the host's
     /// story's, so they are not undone when the guest leaves.
-    pub fn party_apply_items(&mut self, items: &[(FormId, i32)]) {
+    pub(crate) fn party_apply_items(&mut self, items: &[(FormId, i32)]) {
         for &(item, n) in items {
             let r = if n < 0 { self.world.remove_item(FormId::PLAYER_REF, item, -n).map(|_| ()) } else { self.world.add_item(FormId::PLAYER_REF, item, n).map(|_| ()) };
             if let Err(e) = r {
@@ -2008,7 +2008,6 @@ impl Game<'_> {
             if n > 0 {
                 self.emit(EventKind::ItemAdded { to: FormId::PLAYER_REF, item, count: n, silent: false });
             } else {
-                self.prune_unowned_stored_ammo();
                 self.emit(EventKind::ItemRemoved { from: FormId::PLAYER_REF, item, count: -n, silent: false });
             }
         }

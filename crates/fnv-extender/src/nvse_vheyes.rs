@@ -291,23 +291,30 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             g.vheyes.armed = Some(g.frame + delay);
             XVal::Num(1.0)
         }
-        // Stewie's Tweaks `bRememberWeaponAmmos` stored clip rounds and ammo form on a
-        // player weapon inventory reference [observed: 2026-12-29,
+        // Stewie's Tweaks `bRememberWeaponAmmos` (+ `[Remember Weapon Ammos]
+        // bIncludeCount` for counts) stored clip rounds and ammo form on a player weapon
+        // inventory reference [observed: 2026-12-29,
         // `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
-        // `vh_sa_01_stored_ammo_lifecycle`]. Returns -1 / 0 when disabled, non-player,
-        // non-inventory, or no stored data exists for that weapon.
+        // `vh_sa_01_stored_ammo_lifecycle`; documented: GECK wiki `GetStoredAmmoRounds`
+        // requires both `bRememberWeaponAmmos` and `bIncludeCount`]. Returns -1 / 0 when
+        // disabled, non-player, non-inventory, or no engine-published data exists for that
+        // weapon.
         "getstoredammorounds" | "getstoredclip" => {
             let rounds = subject
                 .and_then(|r| g.temp_item(r))
-                .filter(|&(owner, _)| owner == FormId::PLAYER_REF && g.remember_weapon_ammos_enabled())
-                .and_then(|(_, item)| g.stored_ammo_of(item).map(|(_, rounds)| rounds));
+                .filter(|&(owner, _)| {
+                    owner == FormId::PLAYER_REF
+                        && g.remember_weapon_ammos_enabled()
+                        && g.remember_weapon_ammo_count_enabled()
+                })
+                .and_then(|(_, item)| g.stored_ammo_rounds_of(item));
             XVal::Num(f64::from(rounds.unwrap_or(-1)))
         }
         "getstoredammotype" | "getstoredammoform" | "getstoredammo" => {
             let ammo = subject
                 .and_then(|r| g.temp_item(r))
                 .filter(|&(owner, _)| owner == FormId::PLAYER_REF && g.remember_weapon_ammos_enabled())
-                .and_then(|(_, item)| g.stored_ammo_of(item).map(|(ammo, _)| ammo.0));
+                .and_then(|(_, item)| g.stored_ammo_type_of(item).map(|ammo| ammo.0));
             XVal::Ref(ammo.unwrap_or(0))
         }
         _ => return None,

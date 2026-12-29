@@ -47,15 +47,15 @@
           "requires_fixture": false,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-vheyes.md",
-          "spec_line": 85,
+          "spec_line": 99,
           "functions_tested": [
             "GetStoredAmmoRounds",
             "GetStoredClip",
             "GetStoredAmmoType",
             "GetStoredAmmo"
           ],
-          "claim": "Verify GetStoredAmmoRounds/GetStoredClip and GetStoredAmmoType/GetStoredAmmo return -1/0 on unprefixed SetGameMainLoopCallback (PlayerREF) calls, explicit Player/NPC/door refs, never-equipped player weapon inventory ref, and NPC-equipped weapon inventory ref; across two Stewie INI runs, return stored clip count and ammo FormID on the player weapon inventory ref while equipped and after unequipping when bRememberWeaponAmmos=1, and -1/0 throughout when bRememberWeaponAmmos=0.",
-          "expected": "Unprefixed/non-weapon/pre-equip/NPC return -1 and 0 in both runs; with bRememberWeaponAmmos=1, player weapon inventory ref returns 12 and 00004241 both while equipped and after unequipping; with bRememberWeaponAmmos=0, player weapon inventory ref returns -1 and 0 throughout.",
+          "claim": "Verify GetStoredAmmoRounds/GetStoredClip and GetStoredAmmoType/GetStoredAmmo return -1/0 on unprefixed SetGameMainLoopCallback (PlayerREF) calls, explicit Player/NPC/door refs, never-equipped player weapon inventory ref, and NPC-equipped weapon inventory ref; across two Stewie INI runs (toggling [Tweaks] bRememberWeaponAmmos=1 vs 0 without overriding [Remember Weapon Ammos] bIncludeCount, so Stewie's Tweaks default bIncludeCount=1 applied), return stored clip count and ammo FormID on the player weapon inventory ref while equipped and after unequipping when bRememberWeaponAmmos=1, and -1/0 throughout when bRememberWeaponAmmos=0.",
+          "expected": "Unprefixed/non-weapon/pre-equip/NPC return -1 and 0 in both runs; with bRememberWeaponAmmos=1 (and default bIncludeCount=1; no separate bIncludeCount=0 run), player weapon inventory ref returns 12 and 00004241 both while equipped and after unequipping; with bRememberWeaponAmmos=0, player weapon inventory ref returns -1 and 0 throughout.",
           "script_lines": [
             "ref rDoc = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",
             "ref rDoor = GetFormFromMod \"FalloutNV.esm\" \"103E61\"",

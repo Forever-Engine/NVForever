@@ -406,7 +406,8 @@ fn script_input(
     }
 }
 
-/// The rounds in the player's magazine for GetPlayerCurrentAmmoRounds.
+/// The rounds in the player's magazine for GetPlayerCurrentAmmoRounds, and remembered
+/// per-weapon ammo types (`Combat::chosen_ammo`) for VHeyes `GetStoredAmmoType`.
 fn tell_magazine(mut combat: Option<ResMut<crate::combat::Combat>>, mut script: Option<ResMut<crate::script::ScriptState>>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     // SetPlayerCurrentAmmoRounds: the rounds go in the weapon in hand.
@@ -415,7 +416,10 @@ fn tell_magazine(mut combat: Option<ResMut<crate::combat::Combat>>, mut script: 
             c.restore_magazine((w, n), None);
         }
     }
-    rt.game.player_magazine = combat.and_then(|c| c.magazine_for_save()).map(|m| m.1);
+    rt.game.player_magazine = combat.as_deref().and_then(|c| c.magazine_for_save()).map(|m| m.1);
+    if let Some(c) = combat.as_deref() {
+        rt.game.sync_stored_ammo_types(c.chosen_ammo());
+    }
 }
 
 /// The player's speed resources script_moves reads back for GetRunSpeed.

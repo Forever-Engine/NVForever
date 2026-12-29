@@ -900,10 +900,9 @@ fn vheyes_moon_stamps_and_queued_command() {
 }
 
 #[test]
-fn vheyes_stored_ammo_getters_respect_remember_weapon_ammos_and_persist_after_unequip() {
+fn vheyes_stored_ammo_getters_gate_on_engine_switches_and_do_not_prune_on_drop() {
     let f = fixture();
     let mut g = game(&f);
-    // Give TestGun an ammo type and add weapon + ammo to the player.
     q(&mut g, "SetWeaponAmmo TestAmmo TestGun\nPlayerREF.AddItem TestGun 1 1\nPlayerREF.AddItem TestAmmo 24 1");
 
     let query_inv = |g: &mut Game, fn_name: &str| {
@@ -915,98 +914,76 @@ fn vheyes_stored_ammo_getters_respect_remember_weapon_ammos_and_persist_after_un
         )
     };
 
-    // With bRememberWeaponAmmos disabled: returns -1 / 0 even after equip.
+    // Base nvse_stewie_tweaks.ini alone must NOT enable VHeyes stored-ammo getters; only
+    // engine-published TweakSettings::keep_chosen_ammo / keep_chosen_ammo_include_count do.
+    assert!(g.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", b"[Tweaks]\nbRememberWeaponAmmos = 1\n[Remember Weapon Ammos]\nbIncludeCount = 1\n"));
+    let chosen = std::collections::BTreeMap::from([(FormId(WEAPON), FormId(AMMO))]);
+    g.sync_stored_ammo_types(&chosen);
+    g.set_stored_ammo_rounds(FormId(WEAPON), 9);
+
+    // Script EquipItem alone does not fabricate stale counts or bypass the engine switch.
     q(&mut g, "PlayerREF.EquipItem TestGun 0 1");
     assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
     assert_eq!(query_inv(&mut g, "GetStoredClip"), n(-1.0));
     assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
     assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(0));
     assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.UnequipItem TestGun 0 1");
 
-    // Enable bRememberWeaponAmmos via Stewie INI in mod_files: still -1 / 0 before equipping.
-    assert!(g.mod_files.write_bytes("NVSE/Plugins/Tweaks/INIs/10_remember.ini", b"[Tweaks]\nbRememberWeaponAmmos = 1\n"));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-
-    // Bare, PlayerREF, and placed non-weapon ref return -1 / 0.
+    // Bare, PlayerREF, and placed non-weapon ref return -1 / 0 even when both switches are on.
+    g.set_remember_weapon_ammos(true);
+    g.set_remember_weapon_ammo_count(true);
     assert_eq!(q(&mut g, "SetFunctionValue (GetStoredAmmoRounds)"), n(-1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetStoredAmmoRounds)"), n(-1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetStoredAmmoType)"), XVal::Ref(0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetStoredAmmo)"), XVal::Ref(0));
 
-    // Equipping TestGun records its ammo form and clip size (12) and persists across UnequipItem.
-    q(&mut g, "PlayerREF.EquipItem TestGun 0 1");
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(12.0));
-    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(12.0));
+    // With keep_chosen_ammo=true and bIncludeCount=false: type answers, count returns -1.
+    g.set_remember_weapon_ammo_count(false);
     assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
     assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO));
     assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(-1.0));
 
-    // Partial-clip preservation on re-equip: re-equipping must NOT overwrite a stored partial clip.
-    g.set_stored_ammo(FormId(WEAPON), FormId(AMMO), 5);
-    q(&mut g, "PlayerREF.UnequipItem TestGun 0 1");
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(5.0));
-    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(5.0));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(AMMO));
-    q(&mut g, "PlayerREF.EquipItem TestGun 0 1");
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(5.0));
-
-    // Host override precedence: explicit host false overrides INI=1; explicit host true overrides INI=0.
+    // With keep_chosen_ammo=false and bIncludeCount=true: both return 0 / -1.
     g.set_remember_weapon_ammos(false);
+    g.set_remember_weapon_ammo_count(true);
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
     assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    g.clear_remember_weapon_ammos_override();
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(5.0));
-    assert!(g.mod_files.write_bytes("NVSE/Plugins/Tweaks/INIs/20_disable.ini", b"[Tweaks]\nbRememberWeaponAmmos = 0\n"));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    g.set_remember_weapon_ammos(true);
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(5.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(-1.0));
 
-    // Removing the last copy clears stored ammo; reacquiring a fresh copy returns -1 / 0 until equipped.
-    q(&mut g, "PlayerREF.UnequipItem TestGun 0 1\nPlayerREF.RemoveItem TestGun 1 1\nPlayerREF.AddItem TestGun 1 1");
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.EquipItem TestGun 0 1");
-    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(12.0));
+    // With both switches on: both type and engine-published rounds answer.
+    g.set_remember_weapon_ammos(true);
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(9.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(9.0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
+
+    // Stored entries survive unequip, drop, and removal (no inventory pruning, matching
+    // Combat::chosen_ammo).
+    q(&mut g, "PlayerREF.UnequipItem TestGun 0 1\nPlayerREF.Drop TestGun 1\nPlayerREF.AddItem TestGun 1 1");
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
     assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(9.0));
 }
 
 #[test]
-fn vheyes_stored_ammo_selects_carried_list_ammo_and_ignores_npc_inventory() {
-    const AMMO_ALT: u32 = 0x900;
-    const AMMO_LIST: u32 = 0x901;
-    const GUN_LIST: u32 = 0x902;
+fn vheyes_stored_ammo_ignores_npc_inventory_and_returns_no_data_without_engine_counts() {
     const NPC_BASE: u32 = 0x903;
     const NPC_REF: u32 = 0x904;
 
     let mut dnam = vec![0u8; 204];
     dnam[104..108].copy_from_slice(&38u32.to_le_bytes());
     let weap_data = [&10i32.to_le_bytes()[..], &100i32.to_le_bytes(), &0.5f32.to_le_bytes(), &10i16.to_le_bytes(), &[8u8]].concat();
-    let ammo_a = record(b"AMMO", 0, AMMO, &[sub(b"EDID", z("AmmoFirst"))]);
-    let ammo_b = record(b"AMMO", 0, AMMO_ALT, &[sub(b"EDID", z("AmmoSecond"))]);
-    let flst = record(
-        b"FLST",
-        0,
-        AMMO_LIST,
-        &[
-            sub(b"EDID", z("AmmoChoices")),
-            sub(b"LNAM", AMMO.to_le_bytes().to_vec()),
-            sub(b"LNAM", AMMO_ALT.to_le_bytes().to_vec()),
-        ],
-    );
+    let ammo = record(b"AMMO", 0, AMMO, &[sub(b"EDID", z("AmmoFirst"))]);
     let weap = record(
         b"WEAP",
         0,
-        GUN_LIST,
+        WEAPON,
         &[
             sub(b"EDID", z("ListGun")),
             sub(b"DATA", weap_data),
             sub(b"DNAM", dnam),
-            sub(b"NAM0", AMMO_LIST.to_le_bytes().to_vec()),
+            sub(b"NAM0", AMMO.to_le_bytes().to_vec()),
         ],
     );
     let npc = record(b"NPC_", 0, NPC_BASE, &[sub(b"EDID", z("TestNpc"))]);
@@ -1015,8 +992,7 @@ fn vheyes_stored_ammo_selects_carried_list_ammo_and_ignores_npc_inventory() {
     let children = group(INSIDE.to_le_bytes(), 6, &group(INSIDE.to_le_bytes(), 9, &npc_ref));
     let bytes = [
         tes4(),
-        top(b"AMMO", &[ammo_a, ammo_b].concat()),
-        top(b"FLST", &flst),
+        top(b"AMMO", &ammo),
         top(b"WEAP", &weap),
         top(b"NPC_", &[record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))]), npc].concat()),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[inside, children].concat()))),
@@ -1035,20 +1011,23 @@ fn vheyes_stored_ammo_selects_carried_list_ammo_and_ignores_npc_inventory() {
     let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(INSIDE)));
     g.set_remember_weapon_ammos(true);
+    g.set_remember_weapon_ammo_count(true);
+    g.sync_stored_ammo_types(&std::collections::BTreeMap::from([(FormId(WEAPON), FormId(AMMO))]));
 
-    // Player carries only the second compatible ammo in the FormList (5 rounds < clip_size 8).
-    q(&mut g, "PlayerREF.AddItem ListGun 1 1\nPlayerREF.AddItem AmmoSecond 5 1\nPlayerREF.EquipItem ListGun 0 1");
+    // Player weapon with engine-published ammo type but no engine-published round count
+    // returns the ammo form and -1 ("no data") for rounds even after script EquipItem.
+    q(&mut g, "PlayerREF.AddItem ListGun 1 1\nPlayerREF.AddItem AmmoFirst 16 1\nPlayerREF.EquipItem ListGun 0 1");
     assert_eq!(
         q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmoRounds)"),
-        n(5.0)
+        n(-1.0)
     );
     assert_eq!(
         q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmo)"),
-        XVal::Ref(AMMO_ALT)
+        XVal::Ref(AMMO)
     );
 
-    // NPC-owned weapon inventory ref always returns -1 / 0 even when equipped with ammo.
-    q(&mut g, "TestNpcRef.AddItem ListGun 1 1\nTestNpcRef.AddItem AmmoSecond 20 1\nTestNpcRef.EquipItem ListGun 0 1");
+    // NPC-owned weapon inventory ref always returns -1 / 0 even when the player has a stored entry.
+    q(&mut g, "TestNpcRef.AddItem ListGun 1 1\nTestNpcRef.AddItem AmmoFirst 20 1\nTestNpcRef.EquipItem ListGun 0 1");
     assert_eq!(
         q(&mut g, "array_var a\nref r\nlet a := TestNpcRef.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmoRounds)"),
         n(-1.0)
@@ -1057,87 +1036,6 @@ fn vheyes_stored_ammo_selects_carried_list_ammo_and_ignores_npc_inventory() {
         q(&mut g, "array_var a\nref r\nlet a := TestNpcRef.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmo)"),
         XVal::Ref(0)
     );
-
-    let q_gun = |g: &mut Game, fn_name: &str| {
-        q(
-            g,
-            &format!(
-                "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.{fn_name})"
-            ),
-        )
-    };
-
-    // Partial removal with another copy still carried preserves stored_ammo.
-    q(&mut g, "PlayerREF.AddItem ListGun 1 1\nPlayerREF.AddItem AmmoSecond 20 1");
-    g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 4);
-    q(&mut g, "PlayerREF.RemoveItem ListGun 1 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(4.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO_ALT));
-
-    // RemoveAllItems (destroy) clears stored_ammo; reacquisition returns -1/0 until re-equipped,
-    // and re-equip records a fresh clip (8) rather than stale 4.
-    q(&mut g, "PlayerREF.RemoveAllItems\nPlayerREF.AddItem ListGun 1 1\nPlayerREF.AddItem AmmoSecond 20 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(q_gun(&mut g, "GetStoredClip"), n(-1.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO_ALT));
-
-    // RemoveAllItems (transfer to NPC) clears stored_ammo; reacquisition returns -1/0 until re-equipped.
-    g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 3);
-    q(&mut g, "PlayerREF.RemoveAllItems TestNpcRef\nPlayerREF.AddItem ListGun 1 1\nPlayerREF.AddItem AmmoSecond 20 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
-
-    // RemoveAllTypedItems (type 40 = WEAP) clears stored_ammo; reacquisition returns -1/0 until re-equipped.
-    g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 2);
-    q(&mut g, "PlayerREF.RemoveAllTypedItems 0 0 0 40\nPlayerREF.AddItem ListGun 1 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
-
-    // Drop clears stored_ammo when the last copy leaves player inventory.
-    g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 1);
-    q(&mut g, "PlayerREF.Drop ListGun 1\nPlayerREF.AddItem ListGun 1 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
-
-    // Self-transfer (RemoveItemTarget / RemoveMeIR / RemoveMeIRAlt back to PlayerREF) preserves stored_ammo.
-    g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 3);
-    q(&mut g, "PlayerREF.RemoveItemTarget ListGun PlayerREF 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(3.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO_ALT));
-    q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nr.RemoveMeIR PlayerREF");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(3.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO_ALT));
-    q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nr.RemoveMeIRAlt 1 0 PlayerREF");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(3.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO_ALT));
-
-    // Co-op party_apply_items last-copy negative delta clears stored_ammo; reacquisition returns -1/0 before re-equip.
-    g.party_apply_items(&[(FormId(GUN_LIST), -1)]);
-    q(&mut g, "PlayerREF.AddItem ListGun 1 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
-
-    // Guest checkpoint (coop_check_in / guest RemoveAllTypedItems) clears stored_ammo on
-    // last-copy extraction; reacquiring before checkout returns -1/0 until freshly equipped.
-    g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 2);
-    assert_eq!(g.coop_check_in(FormId(NPC_REF), 40, None), 1);
-    q(&mut g, "PlayerREF.AddItem ListGun 1 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
-    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));
-    q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
-    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
 }
 
 #[test]

@@ -71,15 +71,29 @@ reference, returning `-1` and `0` when disabled, on unprefixed `SetGameMainLoopC
 references, or before a weapon has been equipped [observed: 2026-12-29,
 `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
 `vh_sa_01_stored_ammo_lifecycle`; true absent-subject (`GetSelf == 0`) behavior remains
-unverified]. NVForever records per-weapon `(ammo, rounds)` in `vheyes.stored_ammo` on
-first player `EquipItem` when `bRememberWeaponAmmos` is enabled (explicit host override
-via `Game::set_remember_weapon_ammos` takes precedence over Stewie INI files), picking
-the first carried compatible ammo and `min(clip_size, carried)` when no runtime clip
-state exists yet, preserving any existing stored entry on re-equip, persisting across
-`UnequipItem`, and clearing when the player no longer carries the weapon
-[design/partial: `nvf-play` live reload/ammo-switch sync is not wired yet].
+unverified]. Per the GECK wiki and Stewie's Tweaks 10.00 `Stewie Tweaks Readme.txt`,
+`GetStoredAmmoRounds` / `GetStoredClip` require both `[Tweaks] bRememberWeaponAmmos`
+and `[Remember Weapon Ammos] bIncludeCount`; the 2026-12-29 probe toggled only
+`[Tweaks] bRememberWeaponAmmos` (`1` vs `0`) without overriding `[Remember Weapon Ammos]
+bIncludeCount`, so Stewie's Tweaks' default `bIncludeCount = 1` was active in the `= 1`
+run (no separate `bIncludeCount = 0` probe run was executed).
 
-With `bRememberWeaponAmmos = 1`:
+In NVForever, `nvf-play` publishes `TweakSettings::keep_chosen_ammo`
+(`bRememberWeaponAmmos`, respecting modular `Tweaks\INIs\*.ini` overrides and Settings /
+`NVForever.ini`, while base `nvse_stewie_tweaks.ini` alone leaves the tweak off),
+`TweakSettings::keep_chosen_ammo_include_count` (`[Remember Weapon Ammos] bIncludeCount`,
+off by default, settable via modular `Tweaks\INIs\*.ini`), and `Combat::chosen_ammo` into
+`Game::vheyes`. `Combat::chosen_ammo` records the initial loaded ammo on first player
+equip and updates on ammo swap, Pip-Boy Ammo tab selection, weapon-wheel swap, and reload
+swap, surviving weapon switches, unequips, drops, and save/load via
+`EngineSnapshot::chosen_ammo` (including load-order FormID remapping). `GetStoredAmmoType`
+/ `GetStoredAmmoForm` / `GetStoredAmmo` read that live, saved `Combat::chosen_ammo` map
+when `keep_chosen_ammo` is on. `GetStoredAmmoRounds` / `GetStoredClip` are gated on both
+`keep_chosen_ammo` and `keep_chosen_ammo_include_count` and currently return `-1` ("no
+data") because `Combat` does not yet persist per-weapon partial magazine counts across
+unequip/switch or in saves (`EngineSnapshot`) [design].
+
+With `bRememberWeaponAmmos = 1` (and Stewie's Tweaks default `bIncludeCount = 1`):
 
 ```text
 PROBE|vh_sa_01_stored_ammo_lifecycle|bare=-1,-1,z=1,1|non=-1,-1,-1|pre=-1,z=1

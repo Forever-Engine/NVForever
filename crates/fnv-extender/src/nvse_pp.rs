@@ -699,19 +699,13 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             let Some((c, item)) = g.temp_item(r) else { return Some(Ok(zero)) };
             let copy = num(args, 1).unwrap_or(0.0) != 0.0;
             let count = num(args, 2).map_or(i32::MAX, |n| n.max(0.0) as i32);
-            let taken_any = {
-                let Ok(inv) = g.world.inventory_mut(c) else { return Some(Ok(zero)) };
-                let taken = inv.take(item, count);
-                for (e, n) in &taken {
-                    let extra = if copy { *e } else { fnv_sim::inventory::Extra { equipped: e.equipped, ..Default::default() } };
-                    inv.add_extra(new, *n, extra);
-                }
-                !taken.is_empty()
-            };
-            if c == FormId::PLAYER_REF && taken_any {
-                g.prune_unowned_stored_ammo();
+            let Ok(inv) = g.world.inventory_mut(c) else { return Some(Ok(zero)) };
+            let taken = inv.take(item, count);
+            for (e, n) in &taken {
+                let extra = if copy { *e } else { fnv_sim::inventory::Extra { equipped: e.equipped, ..Default::default() } };
+                inv.add_extra(new, *n, extra);
             }
-            yes(taken_any)
+            yes(!taken.is_empty())
         }
         // `node`: the player's weapon lines up on that node until it changes [documented:
         // SetSightingNode]; GetCurrentSightingNode reads it [documented].

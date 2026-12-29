@@ -2,9 +2,8 @@
 //! work on it (#9648).
 
 use crate::game::Game;
-use fnv_script::vm::XVal;
 use fnv_sim::FormId;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// vheyes-nvse's session state.
 #[derive(Debug, Default)]
@@ -24,95 +23,67 @@ pub struct VheyesState {
     pub clone_queue: Vec<FormId>,
     /// ArmQueuedConsoleCommand: the frame the queued lines run at.
     pub armed: Option<u64>,
-    /// Stewie's Tweaks `bRememberWeaponAmmos` stored ammo per player weapon base form:
-    /// weapon base `FormId` -> `(ammo_form, clip_rounds)`.
-    pub stored_ammo: HashMap<FormId, (FormId, i32)>,
-    /// Optional host override for `bRememberWeaponAmmos` (`keep_chosen_ammo`):
-    /// `Some(v)` overrides Stewie INI files; `None` defers to Stewie INI files.
-    pub remember_weapon_ammos: Option<bool>,
+    /// Whether Stewie's Tweaks `bRememberWeaponAmmos` (`TweakSettings::keep_chosen_ammo`)
+    /// is active, as published by `nvf-play`'s `tweaks::sync`.
+    pub remember_weapon_ammos: bool,
+    /// Whether Stewie's Tweaks `[Remember Weapon Ammos] bIncludeCount`
+    /// (`TweakSettings::keep_chosen_ammo_include_count`) is active, as published by
+    /// `nvf-play`'s `tweaks::sync`.
+    pub remember_weapon_ammo_count: bool,
+    /// Player's remembered ammo form per weapon base form, mirrored from `nvf-play`'s
+    /// `Combat::chosen_ammo` (persisted across save/load in `EngineSnapshot::chosen_ammo`).
+    pub stored_ammo_type: BTreeMap<FormId, FormId>,
+    /// Player's remembered clip round count per weapon base form, if published by the
+    /// engine (currently unpopulated until `bIncludeCount` clip-count persistence exists
+    /// in `Combat`, so `GetStoredAmmoRounds` / `GetStoredClip` return `-1` / "no data").
+    pub stored_ammo_rounds: BTreeMap<FormId, i32>,
 }
 
 impl Game<'_> {
-    /// Whether Stewie's Tweaks `bRememberWeaponAmmos` is active: an explicit host
-    /// override (`set_remember_weapon_ammos`) takes precedence over Stewie INI files in
-    /// `mod_files`.
+    /// Whether Stewie's Tweaks `bRememberWeaponAmmos` (`TweakSettings::keep_chosen_ammo`)
+    /// is active, as published by the engine.
     pub fn remember_weapon_ammos_enabled(&self) -> bool {
-        match self.vheyes.remember_weapon_ammos {
-            Some(enabled) => enabled,
-            None => crate::stewie_inis::query_value(&self.mod_files, "bRememberWeaponAmmos", "Tweaks")
-                .and_then(|v| crate::stewie_inis::parse_ini_bool(&v))
-                .unwrap_or(false),
-        }
+        self.vheyes.remember_weapon_ammos
     }
 
-    /// Explicitly override `bRememberWeaponAmmos` tracking for VHeyes stored-ammo
-    /// getters (`true` or `false` takes precedence over Stewie INI files).
+    /// Publish `TweakSettings::keep_chosen_ammo` (`bRememberWeaponAmmos`) into `Game`.
     pub fn set_remember_weapon_ammos(&mut self, enabled: bool) {
-        self.vheyes.remember_weapon_ammos = Some(enabled);
+        self.vheyes.remember_weapon_ammos = enabled;
     }
 
-    /// Clear any explicit host override so `remember_weapon_ammos_enabled` defers to
-    /// Stewie INI files again.
-    pub fn clear_remember_weapon_ammos_override(&mut self) {
-        self.vheyes.remember_weapon_ammos = None;
+    /// Whether Stewie's Tweaks `[Remember Weapon Ammos] bIncludeCount` is active, as
+    /// published by the engine.
+    pub fn remember_weapon_ammo_count_enabled(&self) -> bool {
+        self.vheyes.remember_weapon_ammo_count
     }
 
-    /// Record stored ammo `(ammo, rounds)` for a player weapon base form.
-    pub fn set_stored_ammo(&mut self, weapon: FormId, ammo: FormId, rounds: i32) {
-        self.vheyes.stored_ammo.insert(weapon, (ammo, rounds));
+    /// Publish `TweakSettings::keep_chosen_ammo_include_count` (`bIncludeCount`) into `Game`.
+    pub fn set_remember_weapon_ammo_count(&mut self, enabled: bool) {
+        self.vheyes.remember_weapon_ammo_count = enabled;
     }
 
-    /// Read stored ammo `(ammo, rounds)` for a player weapon base form, if any.
-    pub fn stored_ammo_of(&self, weapon: FormId) -> Option<(FormId, i32)> {
-        self.vheyes.stored_ammo.get(&weapon).copied()
+    /// Mirror the engine's per-weapon remembered ammo types (`Combat::chosen_ammo`) into
+    /// `Game` for VHeyes `GetStoredAmmoType` / `GetStoredAmmoForm` / `GetStoredAmmo`.
+    pub fn sync_stored_ammo_types(&mut self, chosen: &BTreeMap<FormId, FormId>) {
+        if self.vheyes.stored_ammo_type != *chosen {
+            self.vheyes.stored_ammo_type.clone_from(chosen);
+        }
     }
 
-    /// Prune stored-ammo entries whose weapon base form is no longer carried by the
-    /// player (`count == 0`), preserving entries while at least one copy remains.
-    pub fn prune_unowned_stored_ammo(&mut self) {
-        if self.vheyes.stored_ammo.is_empty() {
-            return;
-        }
-        self.vheyes.stored_ammo.retain(|&weapon, _| {
-            self.world.item_count(FormId::PLAYER_REF, weapon).unwrap_or(0) > 0
-        });
+    /// Read the engine-published stored ammo form for a player weapon base form, if any.
+    pub fn stored_ammo_type_of(&self, weapon: FormId) -> Option<FormId> {
+        self.vheyes.stored_ammo_type.get(&weapon).copied()
     }
 
-    /// Snapshot the player's loaded ammo type and clip rounds on first equip of `weapon`
-    /// while `bRememberWeaponAmmos` is enabled [observed: 2026-12-29,
-    /// `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
-    /// `vh_sa_01_stored_ammo_lifecycle`; design/partial: preserves any existing stored
-    /// entry on re-equip rather than overwriting a partial clip, and when no runtime clip
-    /// state exists yet falls back to the first carried compatible ammo and
-    /// `min(clip_size, carried)`].
-    pub(crate) fn record_stored_ammo_on_equip(&mut self, weapon: FormId) {
-        if !self.remember_weapon_ammos_enabled() {
-            return;
-        }
-        if self.vheyes.stored_ammo.contains_key(&weapon) {
-            return;
-        }
-        if !self.world.resolve_item(weapon).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon) {
-            return;
-        }
-        let choices = self.weapon_ammo(weapon);
-        let mut chosen = None;
-        let mut first = None;
-        for a in choices {
-            first = first.or(Some(a));
-            let carried = self.world.inventory_mut(FormId::PLAYER_REF).map(|inv| inv.count(a)).unwrap_or(0);
-            if carried > 0 {
-                chosen = Some((a, carried));
-                break;
-            }
-        }
-        let Some((ammo, carried)) = chosen.or_else(|| first.map(|a| (a, 0))) else { return };
-        let clip_size = match crate::live_reads::record_value(self, weapon, "DATA", "clip_size") {
-            Some(XVal::Num(x)) if x > 0.0 => x as i32,
-            _ => 0,
-        };
-        let rounds = clip_size.min(carried.max(0));
-        self.vheyes.stored_ammo.insert(weapon, (ammo, rounds));
+    /// Record an engine-published stored clip round count for a player weapon base form.
+    pub fn set_stored_ammo_rounds(&mut self, weapon: FormId, rounds: i32) {
+        self.vheyes.stored_ammo_rounds.insert(weapon, rounds);
+    }
+
+    /// Read the engine-published stored clip round count for a player weapon base form,
+    /// if any.
+    pub fn stored_ammo_rounds_of(&self, weapon: FormId) -> Option<i32> {
+        self.vheyes.stored_ammo_rounds.get(&weapon).copied()
     }
 }
 

@@ -179,9 +179,6 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             if let (Some(to), true) = (form(args, 2), gone > 0) {
                 let _ = g.world.add_item(to, item, gone);
             }
-            if c == FormId::PLAYER_REF && gone > 0 {
-                g.prune_unowned_stored_ammo();
-            }
             zero
         }
         // `[count] [clearOwner]`: the inventory reference's items dropped beside their

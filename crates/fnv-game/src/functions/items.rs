@@ -222,9 +222,6 @@ fn remove_item_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
             g.emit(EventKind::ItemRemoved { from, item, count: n, silent });
         }
     }
-    if from == FormId::PLAYER_REF {
-        g.prune_unowned_stored_ammo();
-    }
     mark_item_menu_refresh(g);
     none()
 }
@@ -321,9 +318,6 @@ fn remove_all_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Stri
     for (item, count) in stacks {
         g.emit(EventKind::ItemRemoved { from, item, count, silent });
     }
-    if from == FormId::PLAYER_REF {
-        g.prune_unowned_stored_ammo();
-    }
     for (to, item) in added {
         g.item_event(to, item, event::ON_ADD, Some(Value::Ref(to.0)));
     }
@@ -376,7 +370,6 @@ pub fn equip_item(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         // engine's own otherwise (#9038).
         if g.world.resolve_item(item).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon) {
             tracing::info!("script: {} equips {} ({item}) on the player (EquipItem), taking off {:?}", ctx.unit, g.data.name(item), e.unequipped);
-            g.record_stored_ammo_on_equip(item);
         }
     }
     for u in e.unequipped {
@@ -508,9 +501,6 @@ pub fn remove_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     }
     if g.world.item_count(holder, item).unwrap_or(0) == 0 {
         g.instances.remove(&key);
-    }
-    if holder == FormId::PLAYER_REF {
-        g.prune_unowned_stored_ammo();
     }
     mark_item_menu_refresh(g);
     g.request_return();
@@ -674,9 +664,6 @@ pub fn remove_all(g: &mut Game, from: FormId, how: &RemoveAll) -> Result<(), Str
             }
             g.emit(EventKind::ItemAdded { to, item, count: n, silent });
         }
-    }
-    if from == FormId::PLAYER_REF {
-        g.prune_unowned_stored_ammo();
     }
     Ok(())
 }
