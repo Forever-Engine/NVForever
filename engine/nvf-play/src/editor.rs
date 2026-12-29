@@ -1433,7 +1433,7 @@ editor=1
     #[test]
     fn picker_finds_placeable_records_only() {
         let ix = vec![
-            rec(1, b"MISC", "NukaColaBottleEmpty", Some("Nuka-Cola bottle")),
+            rec(1, b"MISC", "NukaColaBottleEmpty", Some("Fizz-Cola bottle")),
             rec(2, b"STAT", "BottleRack01", None),
             rec(3, b"NPC_", "BottleNPC", Some("Bottle Man")),
             rec(4, b"QUST", "BottleQuest", Some("Bottle")),

@@ -22,7 +22,7 @@
 //! up is +z (rapier's gravity is set along -z).
 
 use crate::caravan_view::{Money, Piece, MM};
-use nvf_play::caravan::screen::FRAME_W;
+use nvf_minigames::caravan::screen::FRAME_W;
 use bevy::prelude::{Quat, Vec2, Vec3};
 use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::*;
@@ -802,7 +802,7 @@ impl PotSim {
 mod tests {
     use super::*;
     use crate::caravan_view::money;
-    use nvf_play::caravan::screen::{money_zones, text_zones};
+    use nvf_minigames::caravan::screen::{money_zones, text_zones};
 
     /// The most a piece at rest leans (rad, 40 degrees): one leaning on a heap may lie past
     /// [`FLAT_TIP`] (from where it is turned, while it can be), one on its rim stands near 90.
@@ -859,7 +859,7 @@ mod tests {
         // On the table, none through the planks, none sunk into another.
         for (kind, sh) in &shown {
             assert!(sh.at.z > 0.0, "{kind:?} under the planks: {sh:?}");
-            assert!(sh.at.x > -50.0 && sh.at.x < nvf_play::caravan::screen::FRAME_W + 50.0 && sh.at.y < 50.0 && sh.at.y > -1010.0, "{kind:?} off the table: {sh:?}");
+            assert!(sh.at.x > -50.0 && sh.at.x < nvf_minigames::caravan::screen::FRAME_W + 50.0 && sh.at.y < 50.0 && sh.at.y > -1010.0, "{kind:?} off the table: {sh:?}");
         }
         assert!(s.deepest() < 0.0015, "pieces sink into each other: {} m", s.deepest());
         // No cap, coin or note rests on its rim or edge: each lies on a face, crown up or

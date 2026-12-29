@@ -197,7 +197,7 @@ Scripts given to `CompileScript` on the owner's install (xNVSE 6.4.9, game 1.4.0
   [observed: jip_ev_trial2, jip_ev_trial3; jip-events set].
 - Globals are set with console lines (`set <Global> to <n>`), as a player would.
 - **Crash when the clock moves at a low TimeScale**: with TimeScale 1 the game crashed
-  (access violation, FalloutNV.exe+0x477C6D, every time) when `set GameHour` moved the
+  (an access violation in the game itself, every time) when `set GameHour` moved the
   clock back (crash test 3, freshly loaded save) and at the end of a 6-hour Wait (a 24-hour
   Wait just before had worked); TimeScale 0 crashed the same way. Lowering TimeScale
   alone (30, 10, 5, 2, 1) never crashed, and at TimeScale 30 setting the clock back and
@@ -228,6 +228,10 @@ base, `rScan.GetSourceModIndex` and `MenuMode 1008` in an expression all compile
 closes the container menu a scripted `Activate` opened (`MenuMode` 0 afterwards). A
 function called on an empty ref variable is reported by xNVSE ("Attempting to call a
 function on a NULL reference") and the step fails without harm.
+
+Scripts with the ref variables `rA`, `rN` and `rO` did not compile either, the same ones with
+`refActA`, `refNew` and `refObj` did [observed: the detection jobs, 2026-12-24, #9907]: give
+variables longer names.
 
 ## 6. Open points
 

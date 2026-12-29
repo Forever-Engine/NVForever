@@ -208,9 +208,14 @@ pub struct WheelHoldSet;
 pub struct QuantitySelectShortKeys(pub bool);
 
 /// Keep the active menu's `qtt_select_short_keys` flag aligned with the live Gameplay
-/// setting (so toggling it from the pause menu takes effect immediately).
-pub(crate) fn sync_quantity_select_short_keys(setting: Option<Res<QuantitySelectShortKeys>>, mut active: ResMut<ActiveMenu>) {
-    let want = setting.as_deref().is_some_and(|s| s.0);
+/// setting and any `SetOptionalPatch "bQttSelectShortKeys"` script override.
+pub(crate) fn sync_quantity_select_short_keys(
+    setting: Option<Res<QuantitySelectShortKeys>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+    mut active: ResMut<ActiveMenu>,
+) {
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let want = crate::script::optional_patch_setting(&mut script, "bQttSelectShortKeys", setting_on);
     if let Some(m) = active.bypass_change_detection().0.as_mut() {
         if m.qtt_select_short_keys != want {
             m.qtt_select_short_keys = want;
@@ -545,7 +550,7 @@ type CombatGate<'w> = (Option<Res<'w, crate::after_combat::AfterCombat>>, Option
 /// container still opens (a script's own `Activate` asks for it). The barter menu also
 /// opens over a conversation, and so does the companion's inventory its line asked for.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn open_menus(
+pub fn open_menus(
     (mut containers, mut steals): (MessageReader<OpenContainer>, MessageReader<crate::pickpocket::OpenPickpocket>),
     mut inventory: MessageReader<OpenInventory>,
     mut barters: MessageReader<OpenBarter>,
@@ -718,6 +723,11 @@ pub(crate) fn open_menus(
             if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
                 sync_ysi_model(&mut m, &mut rt.game);
             }
+            if m.trade.is_some() {
+                if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                    price_barter_with_hook(&mut m, rt, &mut sim);
+                }
+            }
             // Scripts run MenuMode 1008 / 1002 / 1053 from now on (layer5-play.md).
             // ShowBarterMenu already dispatched its open callback, which can open
             // a tutorial over Barter before this request reaches the engine.
@@ -809,6 +819,7 @@ fn center_released_cursor(
     mut commands: Commands,
     state: Res<State<PlayState>>,
     pad: Option<Res<crate::pad::pointer::PadPointer>>,
+    terminal: crate::terminal::PointerWait,
     mut windows: Query<MenuCursorWindow>,
 ) {
     for (entity, pending, mut window, cursor, primary, scripted) in &mut windows {
@@ -816,7 +827,7 @@ fn center_released_cursor(
         // Last to clear the old Win32 clip before sending a position.
         let size = window.resolution.physical_size();
         let valid = primary && !scripted && *state.get() == PlayState::Menu
-            && window.focused && cursor.visible && cursor.grab_mode == CursorGrabMode::None
+            && window.focused && (cursor.visible || terminal.waits()) && cursor.grab_mode == CursorGrabMode::None
             && !crate::pad::pointer::asleep(pad.as_deref()) && size.min_element() > 0
             && window.physical_cursor_position() == pending.0;
         if valid && pending.is_added() {
@@ -1465,6 +1476,9 @@ pub(crate) fn sync_refresh_items_list(
             warn!("menu: RefreshItemsList could not refresh active item list: {e}");
         } else {
             sync_ysi_model(m, &mut rt.game);
+            if m.trade.is_some() {
+                price_barter_with_hook(m, rt, &mut sim);
+            }
         }
     }
     if let Some(open) = recipe.as_deref_mut().and_then(|r| r.0.as_mut()) {
@@ -1578,6 +1592,23 @@ fn publish_menu_picks(
     publish_pipboy_sub_menu_picks(&mut rt.game, repairing.as_deref(), modding.as_deref(), true);
 }
 
+/// Price the open barter menu's rows through the Code Mods `barter-price` hook
+/// (`fnv_game::code_mod::Hook::BarterPrice`, #9697): the shown prices, the trade's balance
+/// and what Accept settles all carry the same quote. `Game::barter_quote` reads the game's
+/// world, so the played world is swapped in for the hook's call; with no code-mod host
+/// the quote is the value it was given.
+fn price_barter_with_hook(m: &mut MenuModel, rt: &mut crate::script::Runtime, sim: &mut SimState) {
+    let mut quote = |world: &mut fnv_sim::World<'static>, vendor: FormId, item: FormId, buying: bool, caps: f32| {
+        std::mem::swap(&mut rt.game.world, world);
+        let quoted = rt.game.barter_quote(vendor, item, buying, f64::from(caps)) as f32;
+        std::mem::swap(&mut rt.game.world, world);
+        quoted
+    };
+    if let Err(e) = m.refresh_with_quote(&mut sim.world, &mut quote) {
+        warn!("barter: the trade cannot be listed again: {e}");
+    }
+}
+
 /// Pull script-set barter price multipliers and hidden-item lists into the open barter
 /// menu before [`apply_input`] runs, so an Accept on the same frame honors them.
 fn apply_jip_barter_overrides(
@@ -1603,6 +1634,7 @@ fn apply_jip_barter_overrides(
             warn!("barter: the trade cannot be listed again: {e}");
         } else {
             sync_ysi_model(m, &mut rt.game);
+            price_barter_with_hook(m, rt, sim);
         }
     }
 }
@@ -1796,11 +1828,13 @@ fn apply_input(
             continue;
         }
         let normal_token=if let Command::CommitNormalBarter(token)=cmd {Some(token)} else {None};
+        // #9718: pass &mut ScriptState so resolve can price through the Code Mod hook
+        // while still checking menu_allows internally.
         let commands = if let Command::CommitBarter(token) = cmd {
-            let Some(commands) = mobile_barter.resolve(token, m, &mut sim.world, script.as_deref()) else { continue };
+            let Some(commands) = mobile_barter.resolve(token, m, &mut sim.world, script.as_deref_mut()) else { continue };
             commands
         } else if let Command::CommitNormalBarter(token) = cmd {
-            let Some(commands) = normal_barter.resolve(token, m, &mut sim.world, script.as_deref()) else { continue };
+            let Some(commands) = normal_barter.resolve(token, m, &mut sim.world, script.as_deref_mut()) else { continue };
             commands
         } else { [Some(cmd), None] };
         for cmd in commands.into_iter().flatten() {
@@ -1926,6 +1960,9 @@ fn apply_input(
             if refreshed_rows {
                 if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
                     sync_ysi_model(m, &mut rt.game);
+                    if m.trade.is_some() {
+                        price_barter_with_hook(m, rt, &mut sim);
+                    }
                 }
             }
             for mut paint in &mut physical_meter {paint.applied(cmd,quantity_before,m);}
@@ -2500,6 +2537,27 @@ mod wheel_hold_tests {
                 app.update();
                 assert_eq!(app.world().get::<Window>(id).unwrap().cursor_position(), Some(moved));
             }
+        }
+    }
+
+    /// Hidden while the view goes up to a terminal's own screen, the pointer is put in the
+    /// middle all the same: there it shows once the view has come.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_pointer_that_waits_for_a_terminals_screen_is_centred_unseen() {
+        use crate::terminal::{Page, Session, TerminalScreen, WorldScreen, WorldScreenState};
+        use fnv_sim::FormId;
+        for (there, moved) in [(false, true), (true, false)] {
+            let (mut app, id) = menu_release_app(1920, 1080, 1.0);
+            let page = Page::LockedOut(Default::default());
+            app.insert_resource(TerminalScreen(Some(Session { reference: FormId(1), base: FormId(2), page })))
+                .insert_resource(WorldScreen { enabled: true, state: WorldScreenState::On, there })
+                .add_systems(Update, |mut c: Single<&mut CursorOptions>| c.visible = false);
+            let before = app.world().get::<Window>(id).unwrap().physical_cursor_position();
+            app.update();
+            app.update();
+            let now = app.world().get::<Window>(id).unwrap().physical_cursor_position();
+            assert_eq!(now, if moved { Some(Vec2::new(960.0, 540.0)) } else { before });
         }
     }
 

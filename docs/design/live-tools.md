@@ -24,7 +24,7 @@ The kit shares one colour/font/scale language in two surfaces (`Surface::Soft` a
 `Surface::Framed`), both drawn strictly in the player's HUD colour and Roboto Condensed
 (`tool_kit/look.rs`, each token with where it comes from) [design]:
 
-- **`Surface::Soft`** (Photo Mode's model [observed: `engine/nvf-play/src/photo_mode.rs`]):
+- **`Surface::Soft`** (Photo Mode's model [observed: `engine/nvf-play-photo/src/photo_mode.rs`]):
   a borderless, wide-feathered dark sheet (`SHEET_RINGS = 4`, ~160-unit fade), roomy text
   (`ENTRY_EM = 31`), underlined tabs, and bare-text buttons.
 - **`Surface::Framed`** (utilitarian tools such as the visual preset editor [design]): a

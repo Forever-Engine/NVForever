@@ -512,6 +512,13 @@ path. Both rigs use the normalized model paths, and the first-person rig still
 checks for its usual 1st variant. An effective path change rebuilds the rigs even
 when the equipment is unchanged.
 
+[design] For equipped player armour, use the current members of a session
+SetBipedModelList list for slot coverage, rendered parts and first-person addon
+selection. Re-read the list when comparing rig and dialogue Pip-Boy snapshots
+so edits such as ListAddForm take effect without re-equipping. With no override
+use the loaded BIPL. Omitting the list clears it, while an explicit zero leaves
+it unchanged (setter evidence in [jip-records-7.md](jip-records-7.md)).
+
 Owner statement 2026-10-08: an NPC carrying two outfits wears the one with the better
 protection by DT and DR. Rule as implemented [hypothesis for the details]:
 
@@ -2405,7 +2412,10 @@ as their clips.
   velocity replaces it). A lunge carries its actor no nearer its target than where
   their bodies touch (`npc_combat::Fighters::lunge_room`; the melee spacing where the
   walk stops when the bodies are not known): a deathclaw strikes from where its walk
-  stops, so a clamp at the walk's stop left its lunge nothing to carry. The dog's
+  stops, so a clamp at the walk's stop left its lunge nothing to carry. A creature drawn
+  longer than its body is carried no nearer than its length (`npc_combat::lunge_end`)
+  [design, #10552: a mole rat 73 units from the player was carried on to 46, its head
+  inside them; observed in NVForever: smoke `molerat-stands-off-after-a-chase`]. The dog's
   `h2hattackforwardpower` goes 900 units, and carried in full it ran a dog past the
   player and back (smoke `combat-dogs`); biters no longer carry [design]. The room is the fight's distance less
   the travel given the frame before (the distance is a frame old); once a lunge reaches
@@ -2432,6 +2442,42 @@ as their clips.
 - **Smoke**: `deathclaw-lunge-carries` (a deathclaw set on the player south of
   Goodsprings: the lunge clip carries it 523 units, and each carried blow ends forward);
   `perk-legion-lunge` (the player's Legion Assault).
+
+### 8.14 Hit reactions that travel (#10463)
+
+- **What the clips do** [observed: the `mt_hit…` clips' own tracks in the base
+  `Fallout - Meshes.bsa`, 2026-12-28, measured by us; rounded, before the actor's scale].
+  The people's six reactions move `Bip01` along the ground, nearly all of it backwards:
+  the legs by about a quarter to a third of a body's height, the arms and the torso by
+  a little more, the head by about a whole one. The legs' and the arms' come back part of
+  the way or stay, the head's and the torso's end about where they are farthest.
+  `Bip01 NonAccum` does not move sideways in any of them. The creatures' differ: most
+  move `Bip01` (the cazador's the farthest), some move `Bip01 NonAccum` instead, by up to
+  60 units (the radscorpion's and the feral ghoul's legs, the yao guai's torso).
+- **What was wrong.** §8.2's rule left the rest of that movement in the pose (the root's
+  travel less its average, and all of the `Bip01 NonAccum`'s) while the actor's character
+  stood still, so with a wall at its back the body went through it, and shots at the body
+  behind the wall met nothing.
+- **Rule** [design]. The movement that the pose showed is the actor's now
+  (`BoundClip::drifting`, `BoundClip::drift`): the pose keeps the body over the actor and
+  the actor's character makes the movement (`residents::Core::carry`, §8.13), so walls,
+  the player and other actors stop it, and its collision and hit capsules are where the
+  body is. In the open the picture is what it was. It holds for every reaction played as
+  a `Flinch`: a crippling hit's, a broken block's, a script's; people and creatures.
+  - An actor that a wall stopped waits there until the clip's return reaches it
+    (`residents/stagger_run.rs`): it does not end in front of where it began.
+  - It stops before a drop deeper than a step (8 units looked ahead), so a stagger pushes
+    nobody off a ledge. A knockback (combat-rules.md §12) is asked apart and adds to it.
+  - On furniture nothing moves: the body stays in its seat.
+- [hypothesis] Whether the original moves the actor by all of `Bip01`'s travel, as it
+  does for a walk, instead of by what is left of it after §8.2's average, is not known.
+  Moving by all of it would change how a stagger looks in the open.
+- What is given to the actor is that movement alone: 20 to 60 units backwards for the
+  people's six, up to about 150 for the cazador, and back to where it began by the clip's
+  end [observed: the same tracks].
+- Logged as the reaction ends: `its stagger ends, moved up to N units, to (x, y), kept
+  back by up to M`.
+- **Smoke**: `stagger-beside-a-wall`.
 
 ## 9. Weapons: holstering and drawing (part H)
 
@@ -2474,8 +2520,26 @@ Per prefix (length of equip / unequip in seconds; where the weapon hangs, §9.2)
   skeleton lacks].
 - The unarmed locomotion clips are priority 30 (walk, run) and 10 (`mtidle.kf`), and none
   of them drives `Weapon` [observed: `kf_bind_check`].
-- `pa*` (power armour) variants exist for several prefixes; not used. The `sneak*`
-  (crouched) variants are §9.4's "Crouched with the weapon".
+- **Power armour (`pa*`):** `Fallout - Meshes.bsa` has 37 `pa*` weapon clips, all in
+  `characters\_male\` (none in `_1stperson\`): `pa2ha` 20 (aim, attacks 3, left, right and
+  loop with their up and down forms, jam and reload E, equip, holster, unequip), `pa2hr` 6
+  (aim with up and down, equip, holster, unequip), `pa2hm` 3 (equip, holster, unequip) and
+  `pasneak*` 8 (equip and unequip of the three, holster of `2ha` and `2hr`) [observed: the archive's file list, 2026-12-27]. Mods ship more: Titans of the New
+  West 2.0 has them for every weapon type, in kNVSE's folders [observed: its file list].
+  - An actor whose upper-body armour has the `Power Armor` flag (or got it by
+    `SetIsPowerArmor`) plays a weapon clip's `pa*` form where there is one, else the clip
+    (`fnv_actor::weapon::power_armor_clip`) [hypothesis: the flag picks them, in both
+    views; no official page found says when the original does].
+  - Each name of a choice comes after its own `pa*` form, so the posture and the sights
+    come before the armour (`sneak2haaim.kf` before `pa2haaim.kf`) [hypothesis].
+  - A kNVSE replacement for the `pa*` name plays first, then one for the plain name, then
+    the game's `pa*` clip, then its plain one [design: a mod's clips for a weapon stay in
+    power armour, as before].
+  - The player's rigs: `player_body.rs` `follow_power_armor`; everyone else:
+    `anim_paths.rs` `PowerArmorWearers` (the draw cycle through `Stance::replacements`, the
+    attacks, reloads and aim forms in `attack_anims.rs`).
+  - `pamtidle.kf` and `pamtforward.kf` (§8.1), the unarmed idle and walk, are not used.
+- The `sneak*` (crouched) variants are §9.4's "Crouched with the weapon".
 
 ### 9.2 Where the weapon hangs
 
