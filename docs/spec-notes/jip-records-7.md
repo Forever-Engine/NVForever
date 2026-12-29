@@ -148,8 +148,10 @@ each over 63063063, read back; GetImpactDataTrait 17 on every impact without DOD
 - **Checked by:** 256000 reads 1, 999000 reads 231003, 254999999 reads 254232002,
   16777215 reads 16009218, and 300, 1256, 65535 and 65536 read back as set. 255255255 is
   kept and 255255256 sets nothing. The two impacts gave the same rows.
-- **An impact without DODT** reads its texture set's decal colour if available.
-  See #10591 below for the other decal fields.
+- **An impact without DODT** reads its texture set's decal colour if available (see #10591
+  below for the other decal fields). An impact with no texture set reads all four colour
+  bytes as `FF`: R `255`, G `255`, B `65535`, which gives `255320535` [observed:
+  `rules2039`, `GetImpactDataTrait 17` on impacts lacking both DODT and DNAM].
 - **Probe side effect:** the attempted colour restore exceeded the setter range,
   so the edited colour persisted for the session. Nothing was saved.
 
@@ -162,20 +164,20 @@ probe `impact`. The callback runs with PlayerREF. The private stage mirrors cons
 Each row starts with trait 5. The baseline continues with traits 8-17. The remaining rows
 sample 8, 9, 12, 16 and 17 except restored (omits 12) and added (8 only).
 `fnvtool esm decode` confirms the first IPCT lacks DODT, carries No Decal Data and links
-to a TXST with DODT. The replacement TXST lacks DODT. The second IPCT has neither DNAM
-nor DODT. Swapping the form changes the texture readback while sampled decal fields
-stay put. A width write changes that field alone. Adding the original texture to the
-second impact leaves its width at the default.
+to a TXST (`0001A32C`) with DODT. The replacement TXST (`0000444F`) lacks DODT. The
+second IPCT has neither DNAM nor DODT.
+- **Baseline (`base`):** trait 5 reads `0001A32C`; traits 8 to 15 and 17 read the linked
+  TXST's DODT, and trait 16 reads its whole flag byte shifted left one plus the impact's
+  own bit 0.
+- **Texture swap (`empty`, `restored`):** swapping trait 5 to `0000444F` and back to
+  `0001A32C` updates trait 5 readback, while sampled traits 8, 9, 12, 16 and 17 read the
+  same as before.
+- **Numeric write (`numeric`, `switched`):** after width `13` is written to trait 8, only
+  trait 8 changes (reading `13`), and swapping trait 5 to `0000444F` again leaves trait 8
+  at `13` and the other sampled decal traits unchanged.
+- **Texture added (`added`):** setting trait 5 to `0001A32C` on the second IPCT updates
+  trait 5 to `0001A32C` while trait 8 stays at the no-data default `8`.
 [decision] Prefer each IPCT field including session writes, then the winning authored
 DNAM texture set, then the existing defaults. Trait 16 combines the low IPCT flag bit
 with the full texture decal flag byte shifted left one [inferred from the baseline].
 Clone isolation is a synthetic control, unverified in the original game.
-
-```text
-PROBE|impact|base=0001A32C,2.0000,2.0000,2.0000,2.0000,10.0000,65.0000,1.0000,4.0000,341.0000,100000052.0000
-PROBE|impact|empty=0000444F,2.0000,2.0000,10.0000,341.0000,100000052.0000
-PROBE|impact|restored=0001A32C,2.0000,2.0000,341.0000,100000052.0000
-PROBE|impact|numeric=0001A32C,13.0000,2.0000,10.0000,341.0000,100000052.0000
-PROBE|impact|switched=0000444F,13.0000,2.0000,10.0000,341.0000,100000052.0000
-PROBE|impact|added=0001A32C,8.0000
-```

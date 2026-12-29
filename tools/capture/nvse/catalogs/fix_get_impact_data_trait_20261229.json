@@ -43,7 +43,7 @@
           "requires_fixture": false,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/jip-records-7.md",
-          "spec_line": 175,
+          "spec_line": 158,
           "functions_tested": [
             "GetImpactDataTrait",
             "SetImpactDataTraitForm",
