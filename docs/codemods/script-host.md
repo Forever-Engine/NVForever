@@ -96,7 +96,13 @@ calls are not preflighted at load and remain enforced per call at runtime in the
 mod's store (`Denied: permission <token> is required`; this is not equivalent to
 Wasm link-time import completeness).
 
-- Log with `log.info(text)` and `log.warn(text)`.
+- Log with `log.info(text)` and `log.warn(text)`. The same text again is written
+  three times, then only counted: the log says when it came 10, 100, 1000 times and
+  so on (#10443). A warning or error, a script error included, that comes 10 times
+  tells the player once that the mod is not working. The first
+  `attempt to index nil with 'name'` gets a line saying what the API knows of `name`:
+  a global installed only at a newer API than the manifest declares, or a member of
+  `os`, `io` or `debug`, which mods do not have.
 - Request `save` for `storage.get(key)`, `storage.set(key, bytes)`, and
   `storage.remove(key)`. Lua strings hold the bytes. A missing key yields
   `nil`.

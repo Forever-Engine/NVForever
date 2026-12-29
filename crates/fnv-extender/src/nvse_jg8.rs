@@ -141,7 +141,8 @@ impl NvseJg8Own for Game<'_> {
         let path = self.voice.as_ref().and_then(|v| match self.voice_override(base) {
             Some(vt) => v.response_path_in_voice(info, index, vt),
             None => v.response_path(info, index, base),
-        });
+        }
+        .or_else(|| v.response_path_in_voice(info, index, self.record_voice(fnv_game::functions::base_of(self, speaker), base, info)?)));
         let path = path.unwrap_or_default();
         let args = vec![XVal::Str(resp.text.clone()), XVal::Str(path), XVal::Num(f64::from(resp.emotion)), XVal::Num(f64::from(resp.emotion_value)), XVal::Num(f64::from(resp.number))];
         self.jg8_fire(Ev::NpcResponse, &[XVal::Num(f64::from(resp.emotion))], args);

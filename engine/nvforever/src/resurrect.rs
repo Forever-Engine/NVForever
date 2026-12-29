@@ -162,7 +162,7 @@ pub(crate) fn respawn(
         _ => false,
     };
     if drawn {
-        commands.entity(root).try_despawn();
+        crate::stray_commands::despawn(commands, root, "resurrect, old body");
     }
     Some(drawn)
 }

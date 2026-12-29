@@ -449,6 +449,10 @@ pub enum AiEvent {
     /// it goes back to its wait location and waits for the trigger again
     /// ([`Ai::talk_target_left`]).
     TalkTargetLeft { package: FormId, target: FormId },
+    /// It came up to the player, who had left its trigger location on the way, `away`
+    /// units off: its talk is due only there, so it goes back to its wait location and
+    /// waits for the trigger again (#10422).
+    TalkTargetOutOfTrigger { package: FormId, target: FormId, away: f32 },
     /// A script's StartConversation sent it to the player (`Game::walk_up_greet`): it sets
     /// off, `away` units from the player, a way of `length` units.
     WalkUp { away: Option<f32>, length: f32 },
@@ -751,6 +755,16 @@ pub fn keep_step_speed(target_pace: f32, away: f32, keep: f32, walk: f32, run: f
 /// for again, and not more often than every [`REPLAN_SECONDS`] [our choice].
 const REPLAN_DISTANCE: f32 = 64.0;
 const REPLAN_SECONDS: f64 = 0.5;
+/// How long a greeter stands with its line to the player blocked before it closes in
+/// ([`Ai::close_in_unseen`]), seconds [design: four of the engine's measurements of the
+/// line, which come every 0.25 s; the first may be from before a wait or a load, #10491].
+const UNSEEN_STAND: f32 = 1.0;
+/// The most one update counts towards [`UNSEEN_STAND`], seconds: a slow frame is one look
+/// at the line, not several [design].
+const UNSEEN_STAND_STEP: f32 = 0.25;
+/// A gap in the count of [`UNSEEN_STAND`] longer than this starts it again, seconds of game
+/// time beyond the update's own length [design].
+const UNSEEN_STAND_GAP: f64 = 0.5;
 
 /// Seconds between two looks of an actor waiting for its package's furniture, which others
 /// hold ([`Ai::look_for_freed_seat`]): as long as one the engine refused waits
@@ -933,6 +947,10 @@ pub struct Agent {
     /// spot's): turned to on the spot at the standing turn rate, not taken at once
     /// [design; owner's playtest 2026-10-11: actors turned half about in a frame].
     pub face_to: Option<f32>,
+    /// The heading [`Agent::face_to`] asked for, once reached, and where the actor stood:
+    /// turned to a listener, it takes the heading again afterwards
+    /// (`crate::social`, `Ai::face_listeners`, #10468).
+    pub(crate) faced: Option<(f32, [f32; 3])>,
     /// A Follow or Accompany package: where the target was when the way to it was last
     /// planned, from when (`Game::time`) it may be planned again, and how fast the
     /// target went before that plan, when known.
@@ -1137,6 +1155,9 @@ pub struct Ai {
     /// ends no nearer (a player the navmesh cannot reach, snapped onto it within
     /// `fnv_nav::path::SNAP_RADIUS`) is not planned again from the same spot during that approach.
     pub(crate) closed_in: BTreeMap<FormId, (Place, [f32; 3])>,
+    /// How long each actor in [`Ai::unseen_greets`] has stood for want of a clear line to
+    /// the player ([`UNSEEN_STAND`]), seconds, and the game time it was last counted.
+    unseen_for: BTreeMap<FormId, (f32, f64)>,
     /// Actors in the loaded area whose package's place no door leads to
     /// ([`AiEvent::NoDoorInSight`]): put there at their first update out of sight.
     no_door: std::collections::BTreeSet<FormId>,
@@ -1346,7 +1367,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -1986,7 +2007,7 @@ impl Ai {
         }
         walker.pace = self.paces.get(&actor).copied().unwrap_or(1.0);
         let was_in_combat = game.awareness.state(actor).in_combat();
-        self.agents.insert(actor, Agent { first_low: false, unstarted: true, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, short_of: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, escort_no_way: None, reach_fails: None, was_in_combat, face_to: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
+        self.agents.insert(actor, Agent { first_low: false, unstarted: true, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, short_of: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, escort_no_way: None, reach_fails: None, was_in_combat, face_to: None, faced: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
         Ok(())
     }
 
@@ -2690,6 +2711,9 @@ impl Ai {
                 }
             }
             self.log(game, actor, AiEvent::Package { package: current });
+            // The old package's walk closer to the player is no part of the new one's.
+            self.closed_in.remove(&actor);
+            self.unseen_for.remove(&actor);
             let a = self.agents.get_mut(&actor).expect("listed");
             a.package = current;
             a.goal = None;
@@ -2785,6 +2809,12 @@ impl Ai {
         if mode == StepMode::Wait && self.agents[&actor].sandbox.as_ref().and_then(|s| s.pending.as_ref()).is_some_and(|choice| choice.missed_schedule(game)) {
             self.interrupt_sandbox(game, actor);
         }
+        if !quiet && !alerted && !ordered && self.line_cleared(game, actor) {
+            // It came closer only for a clear line to the player: not a step further, however
+            // long the frame, and it talks from here (`talk_step` below, #10491).
+            let a = self.agents.get_mut(&actor).expect("listed");
+            (a.walker.follower, a.activity) = (None, Activity::There);
+        }
         match self.agents[&actor].activity {
             Activity::Travelling => {
                 if !quiet && !alerted && !ordered {
@@ -2796,7 +2826,8 @@ impl Ai {
                 self.sandbox_step_in(game, nav, actor, true);
             }
             Activity::There if !quiet && !chatting && !alerted && !ordered => {
-                if let Some(h) = self.agents[&actor].face_to {
+                // Whom it speaks or listens to comes first: the heading waits for that (#10468).
+                if let Some(h) = self.agents[&actor].face_to.filter(|_| !self.turned_to_someone(actor)) {
                     self.face_heading(game, actor, h, dt);
                 }
                 if self.agents[&actor].wait_until.is_some_and(|t| game.time >= t) {
@@ -2812,6 +2843,8 @@ impl Ai {
         }
         if !alerted && !ordered && self.agents[&actor].talk.is_some() {
             if quiet {
+                // The line to the player is not measured while time passes: counted anew.
+                self.unseen_for.remove(&actor);
                 // Wait-menu hours in the loaded area leave it as it is.
                 if !self.is_high(actor) {
                     self.talk_step_far(game, nav, actor);
@@ -2996,8 +3029,8 @@ impl Ai {
                 // to initiate dialogue" [documented: GECK wiki, Dialogue Package], so
                 // with the flag off and the player as the target, the actor waits for
                 // the player to step into it and greets there. End scripts count on the
-                // player standing in it: Ramos's "Follow me" (INFO 000A3CE0) leaves the
-                // escort to an OnTrigger block of the trigger location itself
+                // player standing in it: Ramos's line INFO 000A3CE0, which takes the
+                // player's controls for the escort, leaves the rest to an OnTrigger block of the trigger location itself
                 // (HVRamosTargetDialogTrigger), which runs only with the player inside it
                 // (issue #2453) [hypothesis: that the original waits rather than greets
                 // at the activate distance; observer check 186].
@@ -3007,13 +3040,12 @@ impl Ai {
                 // activate distance of 1200 his package, taken up afresh, greeted again
                 // every time the player stepped back in: he talks where the player
                 // stands, once (its end script then holds the doorway's evp).
-                let recent = self.talk_ended.get(&actor).is_some_and(|&t| game.time - t < TRIGGER_AGAIN_SECONDS);
-                let awaits = on_the_spot && talk.control_target && talk.target == FormId::PLAYER_REF && talk.trigger.has_room(game) && !recent;
+                let awaits = on_the_spot && self.talk_needs_trigger(game, actor, &talk);
                 if near && (triggered || (on_the_spot && !awaits)) {
                     self.awaiting_trigger.remove(&actor);
                     self.talk_start(game, actor, package, &talk, away);
                     if !stays {
-                        self.close_in_unseen(game, nav, actor, package, &talk, target);
+                        self.close_in_unseen(game, nav, actor, package, &talk, target, dt);
                     }
                 } else if near && awaits {
                     if self.awaiting_trigger.insert(actor) {
@@ -3033,14 +3065,34 @@ impl Ai {
                 // Farther than the end of any way to an actor or an activator: the walk
                 // was cut short (`Ai::fell_short`).
                 let short = talk.target != FormId::PLAYER_REF && away > talk.distance.max(self.cfg.arrive) + fnv_nav::path::SNAP_RADIUS;
+                // Near enough, or as near as the navmesh lets it get, or its line to the
+                // player clear again on a walk closer only for that.
+                let up_to_it = near || (!travelling && !moved) || self.line_cleared(game, actor);
                 if !near && !travelling && !moved && short {
                     self.fell_short(game, actor, package, &talk, away);
-                } else if near || (!travelling && !moved) {
-                    // Near enough, or as near as the navmesh lets it get.
+                } else if up_to_it && talk.target == FormId::PLAYER_REF && self.talk_needs_trigger(game, actor, &talk) && !talk.trigger.holds_actor(game, feet, talk.target, target) {
+                    // Up to the player, who has left its trigger location on the way
+                    // (#10422): the talk is due only there, as it is for one that waits
+                    // (`Talking::Waiting`), so it goes back to wait for the trigger again.
+                    // Ramos's line INFO 000A3CE0 takes the player's controls and leaves
+                    // the escort to an OnTrigger block of the trigger location
+                    // (HVRamosTargetDialogTrigger), which never runs with the player
+                    // outside it: talked to in his office, the player kept no controls
+                    // (in our game, player report R-7F4XTH23). The original gives up so:
+                    // with the player out of the box Ramos came within 40 units, turned
+                    // round, walked back to his place and said nothing, with no second
+                    // try in 80 s; walking back towards him, the talk opened with him 216
+                    // units away [observed: captures p153b, p153c, p153d].
+                    let a = self.agents.get_mut(&actor).expect("listed");
+                    a.walker.follower = None;
+                    a.activity = Activity::There;
+                    self.log(game, actor, AiEvent::TalkTargetOutOfTrigger { package, target: talk.target, away });
+                    self.talk_to_wait(game, nav, actor, package, &talk, feet);
+                } else if up_to_it {
                     self.talk_start(game, actor, package, &talk, away);
                     // Stopped short of a player it cannot see: closer, once a replan is due.
                     if !stays && !travelling && game.time >= replan && away > self.cfg.arrive {
-                        self.close_in_unseen(game, nav, actor, package, &talk, target);
+                        self.close_in_unseen(game, nav, actor, package, &talk, target, dt);
                     }
                 } else if moved && game.time >= replan {
                     self.approach(game, nav, actor, package, &talk, target, GreetWalk::Replan);
@@ -3048,6 +3100,23 @@ impl Ai {
             }
             _ => {}
         }
+    }
+
+    /// Whether a Dialogue package's talk with the player is due only with the player in
+    /// its trigger location (`Talking::Waiting`'s rules): a trigger location with a wait
+    /// location of some radius (case 1), or on the spot (case 2) with the player's movement
+    /// controlled, a trigger location with room in it and no conversation with the actor
+    /// just over (#3464). A target that is not the player: whether it has a trigger location.
+    fn talk_needs_trigger(&self, game: &Game, actor: FormId, talk: &Talk) -> bool {
+        if talk.trigger == goal::Trigger::None {
+            return false;
+        }
+        let on_the_spot = talk.wait_radius == 0.0;
+        if !on_the_spot {
+            return true;
+        }
+        let recent = self.talk_ended.get(&actor).is_some_and(|&t| game.time - t < TRIGGER_AGAIN_SECONDS);
+        talk.control_target && talk.target == FormId::PLAYER_REF && talk.trigger.has_room(game) && !recent
     }
 
     /// A Dialogue package out of the high process ([`crate::process`]): the actor
@@ -3468,6 +3537,10 @@ impl Ai {
     /// ([`Ai::follow_no_way`], #7047).
     #[allow(clippy::too_many_arguments)]
     fn approach(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, talk: &Talk, target: Place, walk: GreetWalk) {
+        if walk != GreetWalk::CloseIn {
+            // An ordinary walk to its talking distance, not one only for a clear line.
+            self.closed_in.remove(&actor);
+        }
         let running = game.force_run(actor) || game.package_def(&package).is_some_and(|d| d.has(flags::ALWAYS_RUN));
         let params = self.path_params(game, actor);
         let speed = self.pace(game, actor, running);
@@ -3526,10 +3599,23 @@ impl Ai {
     /// what gives them back as it begins [observed: FalloutNV.esm INFO 0x001579D7, `fnvtool
     /// script decompile`, 2026-12-24], so both co-op players stayed locked [observed: user
     /// report ede-repair-lock-1217; rel-0.10.0 run edr1].
+    /// Not for a moment's blocked view: it stands [`UNSEEN_STAND`] first. Before, one
+    /// measurement was enough, and Malcolm Holmes, brought to his talking distance by an
+    /// hour's wait with the line last measured on the way, ran on into the player and
+    /// talked from 39 units [observed: in game, smoke `wait-greeter-stops-short`,
+    /// 2026-12-28, #10491]. Once the line is clear it stops ([`Ai::line_cleared`]).
     /// Seated or restrained it stays (`stays`); with no way it waits and tries again as
     /// any approach does ([`Ai::approach`]).
-    fn close_in_unseen(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, talk: &Talk, target: Place) {
-        if talk.target != FormId::PLAYER_REF || !self.unseen_greets.contains(&actor) || self.no_way_pending(game, actor, package, talk.target) {
+    #[allow(clippy::too_many_arguments)]
+    fn close_in_unseen(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, talk: &Talk, target: Place, dt: f32) {
+        if talk.target != FormId::PLAYER_REF || !self.unseen_greets.contains(&actor) {
+            self.unseen_for.remove(&actor);
+            return;
+        }
+        let (stood, _) = self.unseen_for.get(&actor).copied().filter(|(_, last)| (0.0..=dt as f64 + UNSEEN_STAND_GAP).contains(&(game.time - last))).unwrap_or((0.0, game.time));
+        let stood = stood + dt.min(UNSEEN_STAND_STEP);
+        self.unseen_for.insert(actor, (stood, game.time));
+        if stood < UNSEEN_STAND || self.no_way_pending(game, actor, package, talk.target) {
             return;
         }
         // Not again from where the last close-in toward the same spot left it: the way
@@ -3548,6 +3634,18 @@ impl Ai {
         if matches!(self.agents[&actor].talk, Some(Talking::Approaching { .. })) {
             self.closed_in.insert(actor, (target, feet));
         }
+    }
+
+    /// Whether `actor`, on its way closer to the player only for want of a clear line
+    /// ([`Ai::close_in_unseen`]), has one now, no farther off than where it would have
+    /// talked had the line been clear.
+    fn line_cleared(&self, game: &Game, actor: FormId) -> bool {
+        let Some(&(at, from)) = self.closed_in.get(&actor) else { return false };
+        let a = &self.agents[&actor];
+        if !matches!(a.talk, Some(Talking::Approaching { .. })) || a.walker.space != at.space || !game.greet_sight(actor, FormId::PLAYER_REF) {
+            return false;
+        }
+        goal::place_of_ref(game, FormId::PLAYER_REF).is_some_and(|p| p.space == at.space && goal::dist(a.walker.feet, p.pos) <= goal::dist(from, at.pos))
     }
 
     /// `actor` is near enough to the one it is to talk to: it stops and talks. A
@@ -3697,6 +3795,7 @@ impl Ai {
         let a = self.agents.get_mut(&actor).expect("listed");
         if a.walker.face(heading, dt) {
             a.face_to = None;
+            a.faced = Some((heading, a.walker.feet));
         }
         let (feet, heading) = (Place { space: a.walker.space, pos: a.walker.feet }, a.walker.heading);
         let cell = goal::cell_of_place(game.world.placed, &feet);
@@ -5982,6 +6081,7 @@ mod tests {
                 reach_fails: Some((ENEMY, 1)),
                 was_in_combat: true,
                 face_to: None,
+                faced: None,
                 following: None,
                 rooted: false,
                 fixed: false,
@@ -6051,6 +6151,7 @@ mod tests {
                 reach_fails: Some((ENEMY, 1)),
                 was_in_combat: false,
                 face_to: None,
+                faced: None,
                 following: None,
                 rooted: false,
                 fixed: false,
@@ -6111,6 +6212,7 @@ mod tests {
                 reach_fails: Some((ENEMY, 1)),
                 was_in_combat: true,
                 face_to: None,
+                faced: None,
                 following: None,
                 rooted,
                 fixed: false,

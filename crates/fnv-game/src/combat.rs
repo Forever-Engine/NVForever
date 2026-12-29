@@ -937,7 +937,7 @@ impl Game<'_> {
         }
         let mods = crate::aid::Mods { hit: true, ..crate::aid::Mods::default() };
         let applied = self.apply_magic_item_with(target, item, caster, false, &mods);
-        // OnFire, Poisoned (`crate::combat_lines`).
+        // Poisoned (`crate::combat_lines`).
         self.effect_started_lines(target, caster, &applied);
         applied
     }

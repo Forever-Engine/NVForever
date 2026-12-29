@@ -122,6 +122,25 @@ pub struct LockOpened {
     pub how: OpenedBy,
 }
 
+/// The player's own activation opened a lock with the key it carries: for co-op, which
+/// opens the lock in the other players' games too (#10433). Not a [`LockOpened`]: opening a
+/// lock with its key is no crime and gives nothing.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyUsed {
+    pub reference: u32,
+    pub key: u32,
+}
+
+/// The key the player's activation of `reference` opened its lock with: `before` is the
+/// lock as it was just before (`World::lock_of`). None when it was not locked, still is, or
+/// the player carries no key of it (a script opened it).
+pub(crate) fn opened_with_key(world: &fnv_sim::World, reference: FormId, before: Option<fnv_sim::world::LockState>) -> Option<FormId> {
+    let key = before.filter(|l| l.locked)?.key?;
+    let open = world.lock_of(reference).is_none_or(|l| !l.locked);
+    let carried = world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).is_some_and(|inv| inv.count(key) > 0);
+    (open && carried).then_some(key)
+}
+
 /// How a lock was opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenedBy {
@@ -377,7 +396,8 @@ impl Plugin for LockpickPlugin {
             .insert_resource(LockpickAid { steps, skill: None })
             .add_message::<OpenLockpick>()
             .add_message::<LockpickInput>()
-            .add_message::<LockOpened>();
+            .add_message::<LockOpened>()
+            .add_message::<KeyUsed>();
         #[cfg(target_os = "android")]
         app.add_systems(
             Update,
