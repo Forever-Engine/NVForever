@@ -43,10 +43,10 @@
         libxkbcommon
         alsa-lib
         udev
-        xorg.libX11
-        xorg.libXcursor
-        xorg.libXi
-        xorg.libXrandr
+        libx11
+        libxcursor
+        libxi
+        libxrandr
       ];
 
       # The checkout without build output (the crates include files from docs/ and schemas/

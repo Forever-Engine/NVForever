@@ -50,9 +50,13 @@ Nix and NixOS (#6629): `flake.nix` builds the four programs with the pinned Rust
 time (Vulkan, X11, Wayland, xkbcommon, ALSA, udev, GL). `nix build` builds them (one
 package); `nix run` starts the launcher, `nix run .#nvforever -- --data ~/FalloutNV` the
 game, `.#nvf-viewer` and `.#fnvtool` the others; `nix develop` opens a shell with the
-toolchain, `pkg-config` and those libraries for the `cargo` commands above. The package runs no tests (CI does), and no
-CI job builds the flake yet: a full `nix build` of the engine half has not been seen to pass.
-`flake.lock` pins nixpkgs and rust-overlay; `nix flake update` moves them.
+toolchain, `pkg-config` and those libraries for the `cargo` commands above. The package runs
+no tests (CI does), and no CI job builds the flake yet: a full `nix build` of the engine half
+has not been seen to pass. It needs much memory: `nvf-play` and `nvforever` compile side by
+side at about 7 GB each, and two builds with 14 GB ran out (2026-12-29). With 16 GB or less,
+try `nix build --max-jobs 1 --cores 1`, which compiles one crate at a time.
+`flake.lock` pins nixpkgs and rust-overlay; `nix flake update` moves them. After a new Rust in
+`rust-toolchain.toml`, run `nix flake update rust-overlay`: an older lock does not know it.
 
 Optional, for several worktrees or a cold `target/`: [kache](https://github.com/kunobi-ninja/kache)
 caches compiled crates (and, where eligible, executables) in one store that every checkout
