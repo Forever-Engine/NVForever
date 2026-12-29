@@ -427,7 +427,7 @@ fn script_input(
             .fold(0, |mask, (c, (control, _, _))| mask | (u32::from(crate::bindings::script_closes_pad(b, &blocked, *control)) << c))
     });
     if let Some(b) = bindings.as_deref() {
-        let down = |x: GamepadButton| pads.iter().any(|g| g.pressed(x) || g.just_released(x));
+        let down = |x: GamepadButton| pads.iter_without_script_block().any(|g| g.pressed(x) || g.just_released(x));
         let latched = std::mem::take(&mut blocked.pad_latched);
         blocked.pad_latched = GAME_CONTROLS.iter().map(|(c, _, _)| *c).filter(|&c| {
             let (_, buttons) = crate::bindings::pad_buttons_of(b, c);
@@ -1662,7 +1662,9 @@ mod pad_trigger_event_tests {
         assert_eq!(s.left_stick, Vec2::ZERO);
         assert!((s.right_stick.y + 0.6).abs() < 1e-4);
 
-        // EnableTrigger 0 + SetStickDisabled 0 0 restore left trigger, binding, and left stick.
+        // EnableTrigger 0 + SetStickDisabled 0 0 restore the raw trigger and left stick,
+        // while Aim stays latched closed until the held trigger is released and pressed again
+        // (ext-input.md §3, #8723).
         {
             let mut st = app.world_mut().resource_mut::<ScriptState>();
             let game = &mut st.rt.as_mut().unwrap().game;
@@ -1670,9 +1672,31 @@ mod pad_trigger_event_tests {
         }
         app.update();
         let s = app.world().resource::<Seen>();
-        assert!(s.lt_pressed && s.rt_pressed && s.aim_control && s.attack_control);
+        assert!(s.lt_pressed && s.rt_pressed && !s.aim_control && s.attack_control, "held press stays closed after EnableTrigger until release");
         assert!((s.lt_val - 0.9).abs() < 1e-4);
         assert!((s.left_stick.x - 0.7).abs() < 1e-4);
+
+        // Release LT, let the release frame clear pad_latched, then press LT again -> Aim activates.
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
+            g.digital_mut().release(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.0);
+        }
+        app.update();
+        assert!(!app.world().resource::<Seen>().aim_control);
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        app.update();
+        assert!(!app.world().resource::<Seen>().aim_control);
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+        }
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(s.lt_pressed && s.rt_pressed && s.aim_control && s.attack_control, "fresh press after release restores Aim");
+        assert!((s.lt_val - 0.9).abs() < 1e-4);
     }
 
     #[test]
@@ -1765,53 +1789,83 @@ mod pad_trigger_event_tests {
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 0.0);
 
         // Frame 2: DisableTrigger 0 + SetStickDisabled 0 1 while still holding LT/LS.
-        // Gameplay ActionPads reads 0 / Vec2::ZERO; script getters still see live input;
-        // no false triggerup fires.
+        // Gameplay ActionPads reads 0 / Vec2::ZERO; script getters and IsControlPressed with
+        // ignoreStatus=2 still see live input; plain IsControlPressed reads 0; no false triggerup fires.
         run(&mut app, "DisableTrigger 0\nSetStickDisabled 0 1");
         app.update();
         assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
         assert_eq!(app.world().resource::<GameplaySeen>().left_stick, Vec2::ZERO);
         assert!(!app.world().resource::<GameplaySeen>().aim_control);
+        assert_eq!(num(&mut app, "IsControlPressed 6"), 0.0);
+        assert_eq!(num(&mut app, "IsControlPressed 6 2"), 1.0, "ignoreStatus=2 still sees a trigger closed by DisableTrigger");
         assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
         assert!((num(&mut app, "GetLeftStickX") - 0.7).abs() < 1e-4);
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 1.0);
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 0.0);
 
         // Frame 3: EnableTrigger 0 + SetStickDisabled 0 0 while still holding LT/LS.
-        // Gameplay resumes; NO duplicate triggerdown fires on re-enable.
+        // Raw trigger/stick resume, Aim stays latched closed until release + new press,
+        // and NO duplicate triggerdown fires on re-enable.
         run(&mut app, "EnableTrigger 0\nSetStickDisabled 0 0");
         app.update();
         assert!((app.world().resource::<GameplaySeen>().lt_val - 0.9).abs() < 1e-4);
         assert!((app.world().resource::<GameplaySeen>().left_stick.x - 0.7).abs() < 1e-4);
-        assert!(app.world().resource::<GameplaySeen>().aim_control);
+        assert!(!app.world().resource::<GameplaySeen>().aim_control, "held press stays closed after EnableTrigger until release");
         assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 1.0);
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 0.0);
 
-        // Frame 4-5: While disabled, releasing and re-pressing LT still fires script
-        // triggerup/triggerdown while gameplay ActionPads stays at 0.0.
-        run(&mut app, "DisableTrigger 0");
+        // Frame 3b: Release LT, let pad_latched clear, then press LT again -> Aim activates.
         {
             let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
             g.digital_mut().release(GamepadButton::LeftTrigger2);
             g.analog_mut().set(GamepadButton::LeftTrigger2, 0.0);
         }
         app.update();
-        assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
-        assert_eq!(num(&mut app, "GetLeftTrigger"), 0.0);
-        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 1.0);
+        assert!(!app.world().resource::<GameplaySeen>().aim_control);
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 1.0);
-
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        app.update();
+        assert!(!app.world().resource::<GameplaySeen>().aim_control);
         {
             let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
             g.digital_mut().press(GamepadButton::LeftTrigger2);
             g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
         }
         app.update();
-        assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
-        assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+        assert!(app.world().resource::<GameplaySeen>().aim_control, "fresh press after release activates Aim");
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 2.0);
         assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 1.0);
+
+        // Frame 4-5: While disabled, releasing and re-pressing LT still fires script
+        // triggerup/triggerdown while gameplay ActionPads stays at 0.0.
+        run(&mut app, "DisableTrigger 0");
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
+            g.digital_mut().release(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.0);
+        }
+        app.update();
+        assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
+        assert_eq!(num(&mut app, "GetLeftTrigger"), 0.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 2.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 2.0);
+
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+        }
+        app.update();
+        assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
+        assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+        assert_eq!(num(&mut app, "IsControlPressed 6"), 0.0);
+        assert_eq!(num(&mut app, "IsControlPressed 6 2"), 1.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 3.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 2.0);
 
         // Frame 6: PlatformInputGate still blocks script pad reads too.
         app.world_mut().resource_mut::<PlatformInputGate>().set_blocked(true);
