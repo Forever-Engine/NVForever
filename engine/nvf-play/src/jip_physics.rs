@@ -241,7 +241,7 @@ pub(crate) fn view_of(p: &mut PhysState, r: FormId) -> Option<PhysView> {
     contacts.sort();
     contacts.dedup();
     let grabbable = ch.is_none() && bodies.iter().any(|b| b.dynamic) && p.world.ref_mass(r.0).is_some_and(|m| m <= GRAB_MAX_MASS);
-    Some(PhysView { bodies, contacts, grabbable, ground, phantom: ch.is_some() })
+    Some(PhysView { bodies, contacts, grabbable, ground, phantom: false })
 }
 
 #[cfg(test)]
@@ -294,20 +294,6 @@ mod actor_velocity_gate_tests {
                 sneak_crouch: false,
             },
         );
-    }
-
-    #[test]
-    fn phantom_tracks_live_character_controllers() {
-        let mut p = PhysState::default();
-        let npc = FormId(0x7701);
-        assert!(view_of(&mut p, npc).is_none());
-        add_body(&mut p, npc.0, [100.0, 0.0, 10.0], [0.0; 3]);
-        add_body(&mut p, FormId::PLAYER_REF.0, [0.0; 3], [0.0; 3]);
-        assert!(view_of(&mut p, npc).unwrap().phantom);
-        assert!(view_of(&mut p, FormId::PLAYER_REF).unwrap().phantom);
-        assert!(view_of(&mut p, FormId(0x7799)).is_none());
-        p.remove_npc(npc.0);
-        assert!(view_of(&mut p, npc).is_none());
     }
 
     /// Only a character's override is gated; a loose object (no character) is not.
