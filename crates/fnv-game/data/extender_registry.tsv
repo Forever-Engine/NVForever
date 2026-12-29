@@ -2155,7 +2155,7 @@ isscriptmarkedonload	nvse_sup4	implemented	1 when the given script form is in th
 isscriptwaiting	nvse_ttw	implemented	Returns 1 while the given quest's script, else the calling reference's or running quest's script, has a waiting block.
 isskillmagazine	nvse_lu2	review	Checks effect conditions for HasPerk with Retention or Comprehension by editor ID ([hypothesis]: custom/renamed perks remain untested). Live probe w2_06_isskillmagazine verified 1 on a magazine ALCH and 0 on a BOOK, non-magazine ALCH, MISC, WEAP, NPC_, null 0, and placed ref arg (0-arg fails to compile).
 issoundplaying	nvse_sound	implemented	Checks active instances by sound and optional source, including the stop frame and excluding the first two playback frames.
-issoundplayingfrompath	nvse_sound	stub	Always returns 0 and ignores the path and source arguments. No path form can make it report a playing sound.
+issoundplayingfrompath	nvse_sound	partial	Checks acknowledged 2D and 3D path playback, optionally by source, through expiry and stop. Returns 0 for record sounds played via PlaySound3D (observed in sound1); PlaySoundFile remains untested.
 isspelltargetalt	nvse_amata	implemented	Checks whether the actor has an active effect from the specified source after synchronizing effects.
 isspelltargetlist	nvse_jip14	implemented	Syncs the actor's effects and returns 1 if any active effect source is in the FormList, mirroring vanilla IsSpellTarget and sibling IsSpellTargetAlt (implemented) with no open hypotheses. No direct behavior test covers this spelling.
 isstabled	script	partial	Returns 1 for a registered horse subject. Live roster writers are pending, so registered horses only come from seeded or saved state and it reads 0 in a normal game.
