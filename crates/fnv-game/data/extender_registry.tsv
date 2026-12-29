@@ -1274,7 +1274,7 @@ getlevelupmenupoints	nvse_showoff5	implemented	skill/perk points to allot or all
 getlevelupmenuunspentpoints	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 getlevitemindexbyform	nvse_leveled	implemented	Returns the first entry index holding the form in the session list, or -1 when absent or not a leveled list.
 getlevitemindexbylevel	nvse_leveled	implemented	Returns the first entry index at exactly the given level, or -1 when none matches or not a leveled list.
-getlifestate	nvse_jg6	review	Live probe t15_05_getlifestate caught discrepancies vs nvse_jg6.rs: returns 1 (dying) immediately after Kill, -1 on non-actors, and 0 on fatigue knockdown; SetUnconscious 1 while still dying (GetDead==0) read 3 (precedence on GetDead==1 unverified by t15_05).
+getlifestate	nvse_jg6	partial	Live-verified (fix_ls_01_getlifestate): 0 alive/fatigue/push knockdown, 1 dying (immediate and subsequent scheduled samples in dye(1,1)), 2 dead, 3 SetUnconscious (overriding dying/dead/restrained), 5 restrained, -1 non-actor ref; essential knockout 6 is [documented], while exact dying->dead transition timing and unprobed precedence combos remain [hypothesis].
 getlightamountatpoint	nvse_jip12	partial	Measures base light plus point lights within reach from the last detection round, scaled 0 to 100. Outdoors it casts no sun occlusion ray and returns 0 before the first round.
 getlightflag	nvse_jip4	partial	Reads LIGH DATA flag bits 0-31 including session sets, but no LIGH check on arg 0.
 getlightingtemplatecell	nvse_jg6	review	Returns session cell set by SetLightingTemplateCell or 0 (tested in jg6.rs). Original read 0 even after the setter (jg6.ltmp.set), so the link rule remains unexplained/unverified.
