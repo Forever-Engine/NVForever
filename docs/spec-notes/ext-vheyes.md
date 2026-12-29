@@ -1,8 +1,10 @@
 # vheyes-nvse's functions (2026-11-01, #1016)
 
 The 21 vheyes-nvse functions, built in `crates/fnv-extender/src/nvse_vheyes.rs`. Sources:
-the GECK wiki export [documented: the page named]. vheyes-nvse is not installed in the
-probe game, so nothing here is `[observed]`.
+the GECK wiki export [documented: the page named], plus clean-room black-box observations
+against `vheyes-nvse.dll` 2.2 (registered version `22`) alongside `jip_nvse.dll` 57.30
+(`5730`) and `nvse_stewie_tweaks.dll` 10.00 (`1005`) on Fallout: New Vegas 1.4.0.525
+(`040020D0`) + xNVSE 6.4.9 with the 10 canonical base masters.
 
 ## 1. The moon
 
@@ -37,9 +39,32 @@ NVForever loads a reference's 3D without the original's background clone queue
 
 ## 3. Stored ammunition
 
-GetStoredAmmoRounds (GetStoredClip) −1 and GetStoredAmmoType (GetStoredAmmoForm) 0, the
-pages' "no stored data" [decision: NVForever keeps no Stewie's Tweaks "Remember Weapon
-Ammos" data].
+`GetStoredAmmoRounds` (alias `GetStoredClip`) and `GetStoredAmmoType` (wiki alias
+`GetStoredAmmoForm`; `vheyes-nvse.dll` 2.2 registers short alias `GetStoredAmmo` at
+opcode `0x3701`) read Stewie's Tweaks `bRememberWeaponAmmos` stored clip rounds and ammo
+form on a player weapon inventory reference, returning `-1` and `0` when disabled, on bare
+or non-weapon references, on NPC inventory references, or before a weapon has been equipped
+[observed: 2026-12-29, `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
+`vh_sa_01_stored_ammo_lifecycle`]. NVForever records per-weapon `(ammo, rounds)` in
+`vheyes.stored_ammo` on player `EquipItem` when `bRememberWeaponAmmos` is enabled (via
+Stewie INI or `Game::set_remember_weapon_ammos`) and persists it across `UnequipItem`;
+`nvf-play` live reload/ammo-switch sync is not wired yet.
+
+With `bRememberWeaponAmmos = 1`:
+
+```text
+PROBE|vh_sa_01_stored_ammo_lifecycle|bare=-1,-1,z=1,1|non=-1,-1,-1|pre=-1,z=1
+PROBE|vh_sa_01b_equipped|ir=12,12,z=0,0,id=00004241,00004241|doc=-1,z=1
+PROBE|vh_sa_01c_unequipped|ir=12,12,z=0,0,id=00004241,00004241|pl=-1,z=1
+```
+
+With `bRememberWeaponAmmos = 0`:
+
+```text
+PROBE|vh_sa_01_stored_ammo_lifecycle|bare=-1,-1,z=1,1|non=-1,-1,-1|pre=-1,z=1
+PROBE|vh_sa_01b_equipped|ir=-1,-1,z=1,1,id=00000014,00000014|doc=-1,z=1
+PROBE|vh_sa_01c_unequipped|ir=-1,-1,z=1,1,id=00000014,00000014|pl=-1,z=1
+```
 
 The sky does not yet read `moon_look` or tell the angle. The renderer drains
 `take_rebuild_3d` (see [reference model refresh](update3d.md)). Each frame,

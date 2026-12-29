@@ -370,6 +370,7 @@ pub fn equip_item(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         // engine's own otherwise (#9038).
         if g.world.resolve_item(item).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon) {
             tracing::info!("script: {} equips {} ({item}) on the player (EquipItem), taking off {:?}", ctx.unit, g.data.name(item), e.unequipped);
+            g.record_stored_ammo_on_equip(item);
         }
     }
     for u in e.unequipped {

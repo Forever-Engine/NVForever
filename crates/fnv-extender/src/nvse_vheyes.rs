@@ -263,10 +263,25 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             g.vheyes.armed = Some(g.frame + delay);
             XVal::Num(1.0)
         }
-        // [decision: NVForever keeps no Stewie's Tweaks "Remember Weapon Ammos" data]:
-        // the pages' "no stored data" values, -1 and 0.
-        "getstoredammorounds" | "getstoredclip" => XVal::Num(-1.0),
-        "getstoredammotype" | "getstoredammoform" => XVal::Ref(0),
+        // Stewie's Tweaks `bRememberWeaponAmmos` stored clip rounds and ammo form on a
+        // player weapon inventory reference [observed: 2026-12-29,
+        // `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
+        // `vh_sa_01_stored_ammo_lifecycle`]. Returns -1 / 0 when disabled, non-player,
+        // non-inventory, or no stored data exists for that weapon.
+        "getstoredammorounds" | "getstoredclip" => {
+            let rounds = subject
+                .and_then(|r| g.temp_item(r))
+                .filter(|&(owner, _)| owner == FormId::PLAYER_REF && g.remember_weapon_ammos_enabled())
+                .and_then(|(_, item)| g.stored_ammo_of(item).map(|(_, rounds)| rounds));
+            XVal::Num(f64::from(rounds.unwrap_or(-1)))
+        }
+        "getstoredammotype" | "getstoredammoform" => {
+            let ammo = subject
+                .and_then(|r| g.temp_item(r))
+                .filter(|&(owner, _)| owner == FormId::PLAYER_REF && g.remember_weapon_ammos_enabled())
+                .and_then(|(_, item)| g.stored_ammo_of(item).map(|(ammo, _)| ammo.0));
+            XVal::Ref(ammo.unwrap_or(0))
+        }
         _ => return None,
     };
     Some(Ok(v))

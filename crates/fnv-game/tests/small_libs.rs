@@ -900,6 +900,54 @@ fn vheyes_moon_stamps_and_queued_command() {
 }
 
 #[test]
+fn vheyes_stored_ammo_getters_respect_remember_weapon_ammos_and_persist_after_unequip() {
+    let f = fixture();
+    let mut g = game(&f);
+    // Give TestGun an ammo type and add weapon + ammo to the player.
+    q(&mut g, "SetWeaponAmmo TestAmmo TestGun\nPlayerREF.AddItem TestGun 1 1\nPlayerREF.AddItem TestAmmo 24 1");
+
+    let query_inv = |g: &mut Game, fn_name: &str| {
+        q(
+            g,
+            &format!(
+                "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem TestGun\nlet r := a[0]\nSetFunctionValue (r.{fn_name})"
+            ),
+        )
+    };
+
+    // With bRememberWeaponAmmos disabled: returns -1 / 0 even after equip.
+    q(&mut g, "PlayerREF.EquipItem TestGun 0 1");
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(0));
+    q(&mut g, "PlayerREF.UnequipItem TestGun 0 1");
+
+    // Enable bRememberWeaponAmmos via Stewie INI in mod_files: still -1 / 0 before equipping.
+    assert!(g.mod_files.write_bytes("NVSE/Plugins/Tweaks/INIs/10_remember.ini", b"[Tweaks]\nbRememberWeaponAmmos = 1\n"));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
+
+    // Bare, PlayerREF, and placed non-weapon ref return -1 / 0.
+    assert_eq!(q(&mut g, "SetFunctionValue (GetStoredAmmoRounds)"), n(-1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetStoredAmmoRounds)"), n(-1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetStoredAmmoType)"), XVal::Ref(0));
+
+    // Equipping TestGun records its ammo form and clip size (12) and persists across UnequipItem.
+    q(&mut g, "PlayerREF.EquipItem TestGun 0 1");
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(12.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(12.0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(AMMO));
+
+    q(&mut g, "PlayerREF.UnequipItem TestGun 0 1");
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(12.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(12.0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(AMMO));
+}
+
+#[test]
 fn interactive_console_evaluation_prints_compiled_results_before_cleanup() {
     let f = fixture();
     let mut g = game(&f);
