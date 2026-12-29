@@ -83,6 +83,7 @@ pub struct ActiveCodemodDialogue {
     pub choices: Vec<EvaluatedDialogueChoice>,
     pub selected: usize,
     pub close_after_line: bool,
+    pub goodbye_reply: bool,
 }
 
 /// Pending voice line + subtitle + PCM jaw-motion envelope request.
@@ -2400,7 +2401,7 @@ fn apply_spec_to_base_form(base: &mut BaseForm, spec: &RuntimeFormSpec) {
 #[allow(clippy::too_many_arguments)]
 fn codemod_dialogue_input(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
     bridge: Res<Phase2cBridge>,
     mut sim: ResMut<crate::sim::SimState>,
     mut script: ResMut<crate::script::ScriptState>,
@@ -2437,6 +2438,7 @@ fn codemod_dialogue_input(
                     choices: evaluated,
                     selected: 0,
                     close_after_line: false,
+                    goodbye_reply: false,
                 }));
             }
         }
@@ -2446,9 +2448,14 @@ fn codemod_dialogue_input(
         return;
     };
 
+    let exiting = keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab);
     // 2. Advance spoken line timer if a voiced response line is playing.
     if active.line_remaining > 0.0 {
         active.line_remaining = (active.line_remaining - dt).max(0.0);
+        if active.goodbye_reply && exiting {
+            keys.clear_just_pressed(KeyCode::Escape);
+            active.line_remaining = 0.0;
+        }
         if active.line_remaining <= 0.0 {
             if active.close_after_line {
                 bridge.set_active_dialogue(None);
@@ -2461,43 +2468,39 @@ fn codemod_dialogue_input(
         return;
     }
 
-    // 3. Handle Escape / Tab to close, Up/Down to navigate, Enter/Space or click to pick.
-    if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab) {
-        bridge.set_active_dialogue(None);
-        menu.view = None;
-        return;
-    }
+    // A shortcut picks the first offered goodbye, even if another row is highlighted.
     let count = active.choices.len();
-    if count > 0 {
+    let mut picked = None;
+    if exiting {
+        let Some(idx) = active.choices.iter().position(|c| c.goodbye) else {
+            bridge.set_active_dialogue(None);
+            menu.view = None;
+            return;
+        };
+        picked = Some(idx);
+    } else if count > 0 {
         if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::KeyW) {
             active.selected = active.selected.saturating_sub(1);
         }
         if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::KeyS) {
             active.selected = (active.selected + 1).min(count - 1);
         }
-    }
-    let mut picked: Option<usize> = None;
-    for (ptr, btn) in &clicks {
-        if *ptr == crate::ui_pointer::PointerState::Pressed && btn.0 < count {
-            picked = Some(btn.0);
+        for (ptr, btn) in &clicks {
+            if *ptr == crate::ui_pointer::PointerState::Pressed && btn.0 < count {
+                picked = Some(btn.0);
+            }
         }
-    }
-    if picked.is_none()
-        && count > 0
-        && (keys.just_pressed(KeyCode::Enter)
-            || keys.just_pressed(KeyCode::NumpadEnter)
-            || keys.just_pressed(KeyCode::Space))
-    {
-        picked = Some(active.selected);
+        if picked.is_none()
+            && (keys.just_pressed(KeyCode::Enter)
+                || keys.just_pressed(KeyCode::NumpadEnter)
+                || keys.just_pressed(KeyCode::Space))
+        {
+            picked = Some(active.selected);
+        }
     }
 
     if let Some(idx) = picked {
-        let choice = active.choices[idx].clone();
-        if choice.goodbye {
-            bridge.set_active_dialogue(None);
-            menu.view = None;
-            return;
-        }
+        let choice = &active.choices[idx];
         let event = fnv_codemod::phase2c::DialogueChoiceEvent {
             npc: active.npc,
             node_id: active.node_id.clone(),
@@ -2508,7 +2511,8 @@ fn codemod_dialogue_input(
             crate::codemods::run_dialogue_choice(rt, &mut sim, &active.owner_mod_id, &event)
         });
         if let Some(resp) = resp {
-            if !resp.text.is_empty() && resp.duration_secs > 0.0 {
+            let has_line = !resp.text.is_empty() && resp.duration_secs > 0.0;
+            if has_line {
                 let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
                 push_pending_voice_bounded(
                     &mut st.pending_voice,
@@ -2516,10 +2520,27 @@ fn codemod_dialogue_input(
                         owner_mod_id: active.owner_mod_id.clone(),
                         actor: active.npc,
                         text: resp.text.clone(),
-                        audio_asset: resp.audio_asset.clone(),
+                        audio_asset: resp.audio_asset,
                         duration_secs: resp.duration_secs,
                     },
                 );
+            }
+            if choice.goodbye {
+                if has_line {
+                    // Do not let the same Escape open the pause menu over the reply.
+                    keys.clear_just_pressed(KeyCode::Escape);
+                    active.line_text = Some(resp.text);
+                    active.line_remaining = resp.duration_secs;
+                    active.choices.clear();
+                    active.selected = 0;
+                    active.close_after_line = true;
+                    active.goodbye_reply = true;
+                    bridge.set_active_dialogue(Some(active));
+                } else {
+                    bridge.set_active_dialogue(None);
+                    menu.view = None;
+                }
+                return;
             }
             if resp.close && resp.duration_secs <= 0.0 {
                 bridge.set_active_dialogue(None);
@@ -2824,6 +2845,7 @@ mod tests {
             choices: Vec::new(),
             selected: 0,
             close_after_line: false,
+            goodbye_reply: false,
         }));
 
         let dlg_res = fnv_codemod::owned_handles::OwnedResource::new(
@@ -3117,6 +3139,127 @@ mod tests {
         world.init_resource::<Messages<crate::save::SaveDone>>();
         world.init_resource::<Messages<AppExit>>();
         world
+    }
+
+    #[test]
+    fn goodbye_replies_close_once_and_silent_exits_still_close_immediately() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(dir.path());
+        let package = home.root.join("codemods").join("exit-test");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("codemod.toml"),
+            r#"id = "exit-test"
+name = "Exit test"
+version = "0.2.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Test dialogue exits."
+permissions = ["dialogue.write"]
+function-prefix = "ExitTest_"
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("main.luau"),
+            r#"
+local calls = 0
+function on_dialogue_choice(ev)
+    calls += 1
+    if ev.choice_id == "silent" then return nil end
+    return { text = ev.choice_id .. calls, duration_secs = 0.4,
+             choices = { { id = "more", text = "More" } } }
+end
+"#,
+        )
+        .unwrap();
+        let bridge = Phase2cBridge::default();
+        let mut launch = crate::codemods::Launch::discover(
+            Some(&home),
+            Arc::new(fnv_vfs::Vfs::open(&home.root, &[]).unwrap()),
+            &[],
+            None,
+        )
+        .unwrap();
+        launch.set_phase2c_bridge(bridge.clone());
+        launch
+            .set_enabled("exit-test", Some("dialogue.write"))
+            .unwrap();
+        let mut world = build_actor_play_world(dir.path(), &bridge);
+        world.insert_resource(launch);
+        world.init_resource::<crate::dialogue_menu::DialogueMenu>();
+        assert!(crate::codemods::sync_live_session(&mut world));
+
+        let open = |id: &str, goodbye| {
+            bridge.set_active_dialogue(Some(ActiveCodemodDialogue {
+                owner_mod_id: "exit-test".into(),
+                root_token: None,
+                npc: SYNC_NPC_REF,
+                speaker_name: "Guide".into(),
+                node_id: "start".into(),
+                line_text: None,
+                line_remaining: 0.0,
+                choices: vec![EvaluatedDialogueChoice {
+                    id: id.into(),
+                    label: "Leave".into(),
+                    check_passed: true,
+                    has_check: false,
+                    goodbye,
+                }],
+                selected: 0,
+                close_after_line: false,
+                goodbye_reply: false,
+            }));
+        };
+        let mut step = |key| {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            if let Some(key) = key {
+                keys.press(key);
+            }
+            world.insert_resource(keys);
+            world
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(250));
+            world.run_system_once(codemod_dialogue_input).unwrap();
+        };
+        open("ask", false);
+        step(Some(KeyCode::Tab));
+        assert!(bridge.active_dialogue().is_none());
+        assert!(bridge.drain_pending_voice().is_empty());
+
+        open("bye", true);
+        step(Some(KeyCode::Enter));
+        let reply = bridge.active_dialogue().unwrap();
+        assert_eq!(reply.line_text.as_deref(), Some("bye1"));
+        assert!(reply.goodbye_reply && reply.close_after_line && reply.choices.is_empty());
+        assert_eq!(bridge.drain_pending_voice().len(), 1);
+        step(None);
+        assert!(bridge.active_dialogue().is_some());
+        step(None);
+        assert!(bridge.active_dialogue().is_none());
+
+        open("bye", true);
+        step(Some(KeyCode::Tab));
+        assert_eq!(bridge.drain_pending_voice()[0].text, "bye2");
+        step(Some(KeyCode::Tab));
+        assert!(bridge.active_dialogue().is_none());
+        assert!(bridge.drain_pending_voice().is_empty());
+
+        open("bye", true);
+        step(Some(KeyCode::Escape));
+        assert_eq!(bridge.drain_pending_voice()[0].text, "bye3");
+        step(Some(KeyCode::Escape));
+        assert!(bridge.active_dialogue().is_none());
+
+        open("silent", true);
+        step(Some(KeyCode::Enter));
+        assert!(bridge.active_dialogue().is_none());
+        assert!(bridge.drain_pending_voice().is_empty());
     }
 
     fn save_and_read_body(world: &mut World, name: &str) -> crate::save::SaveBody {

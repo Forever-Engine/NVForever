@@ -441,6 +441,7 @@ fn codemod_talk(rt: &mut crate::script::Runtime, sim: &mut SimState, bridge: &cr
         choices: evaluated,
         selected: 0,
         close_after_line: false,
+        goodbye_reply: false,
     }));
     true
 }

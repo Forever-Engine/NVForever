@@ -1579,6 +1579,7 @@ pub(crate) fn activate(
                     choices: evaluated,
                     selected: 0,
                     close_after_line: false,
+                    goodbye_reply: false,
                 }));
             }
             return;
