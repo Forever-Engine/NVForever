@@ -181,6 +181,7 @@ mod short_hex_receivers;
 mod showoff3;
 mod set_class;
 mod set_faction_rank_base;
+mod set_ref_name;
 mod showoff4;
 mod showoff5;
 mod showoff_aux_timer_frames;
