@@ -282,6 +282,8 @@ pub struct DrawnRef {
     /// The cell entity it was spawned under.
     pub cell_entity: Entity,
     pub at: Placed,
+    /// The base form it was drawn as.
+    pub base: FormId,
 }
 
 /// Drawn created references by FormID.
@@ -403,6 +405,16 @@ fn sync_drawn(
         }
         kept
     });
+    // Another reference has the number now (a co-op host that loaded a save gives its
+    // numbers again): drawn anew, not moved.
+    drawn.0.retain(|id, r| {
+        let kept = sim.world.peek(FormId(*id)).is_none_or(|s| s.base == r.base);
+        if !kept {
+            commands.entity(r.root).try_despawn();
+            info!("dropped reference 0x{id:08X} no longer drawn (its number is another reference's)");
+        }
+        kept
+    });
     // Created actors (PlaceAtMe of an actor base) are actors, drawn and moved by the
     // engine's residents (nvforever `residents.rs`), not dropped items.
     let forms = sim.world.forms;
@@ -462,7 +474,7 @@ fn sync_drawn(
             }
             let root = commands.spawn((Name::new(format!("Dropped {id:08X}")), DroppedRoot(id), DroppedLight { reference: id, base: base.0 }, t, Visibility::default(), ChildOf(cell_e))).id();
             info!("dropped reference 0x{id:08X} drawn: light {base}, no model, in {:?} at ({:.1}, {:.1}, {:.1})", w.cell, w.pos[0], w.pos[1], w.pos[2]);
-            drawn.0.insert(id, DrawnRef { root, cell_entity: cell_e, at: w });
+            drawn.0.insert(id, DrawnRef { root, cell_entity: cell_e, at: w, base });
             continue;
         }
         // Known from the records alone, so asked once: such a reference is in the plan every frame.
@@ -529,7 +541,9 @@ fn sync_drawn(
                 drawn_shapes.len()
             }
             _ => {
-                for s in &model.shapes {
+                let mut shapes = 0;
+                for (_, s) in model.shapes_at_rest() {
+                    shapes += 1;
                     let e = commands.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(s.material.clone()), Transform::from_matrix(Mat4::from(s.transform)), RefVisual(id), ChildOf(root))).id();
                     if let Some(l) = crate::mines::MineLight::of(s.name.as_deref(), &s.ancestors) {
                         commands.entity(e).insert(l);
@@ -546,7 +560,7 @@ fn sync_drawn(
                     }
                     commands.spawn((Transform::from_matrix(Mat4::from(at)), Visibility::Inherited, AddonNode { reference: id, index }, ChildOf(root)));
                 }
-                model.shapes.len()
+                shapes
             }
         };
         if let (Some(old), Some(batch)) = (old, refresh.as_deref_mut()) {
@@ -560,7 +574,7 @@ fn sync_drawn(
             "dropped reference 0x{id:08X} drawn: {path}, {shapes} shapes, in {:?} at ({:.1}, {:.1}, {:.1})",
             w.cell, w.pos[0], w.pos[1], w.pos[2]
         );
-        drawn.0.insert(id, DrawnRef { root, cell_entity: cell_e, at: w });
+        drawn.0.insert(id, DrawnRef { root, cell_entity: cell_e, at: w, base });
     }
     *last_sync = next_sync_key(
         pending_spawn,

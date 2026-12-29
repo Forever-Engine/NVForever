@@ -137,6 +137,8 @@ pub const FAMILY: u32 = 256;
 
 /// Negotiated optional text chat lane (`engine/nvf-coop/features/coop-chat.wire`).
 pub const CHAT_FEATURE: u32 = features::CHAT;
+/// Negotiated optional Listen to Conversation (`engine/nvf-coop/features/coop-listen.wire`).
+pub const LISTEN_FEATURE: u32 = features::LISTEN;
 /// Negotiated optional Party-mode box numbers (`engine/nvf-coop/features/party-box-vars.wire`, #8621).
 pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 /// Negotiated optional early quest reward lane (`engine/nvf-coop/features/reward-early.wire`).
@@ -389,6 +391,10 @@ fn door_key(reference: u32, open: bool) -> (u8, u32, u8) {
 
 fn lockout_key(reference: u32) -> (u8, u32, u8) {
     (4, reference, 0)
+}
+
+fn key_unlock_key(reference: u32) -> (u8, u32, u8) {
+    (5, reference, 0)
 }
 
 fn revive_key(target: u8, by: u8, perks: u8) -> (u8, u32, u8) {
@@ -811,6 +817,9 @@ pub enum Msg {
     /// A terminal's hacking game was lost: it is locked out for good (#9277). Its own
     /// optional lane ([`features::LOCKOUT`]): a build without it is not told.
     Lockout { reference: u32 },
+    /// A guest opened the lock of `reference` with the key `key` (#10433), guest to host
+    /// only. Its own optional lane ([`features::KEY_UNLOCK`]).
+    KeyUnlock { reference: u32, key: u32 },
     /// The host's game clock.
     Clock(ClockView),
     /// What the host's scripts do to the host's player now ([`SceneView`]).
@@ -889,7 +898,7 @@ impl Msg {
             Msg::Npcs { .. } => Kind::Npcs,
             Msg::Hit { .. } => Kind::Hit,
             // A lockout ends a terminal's hacking the other way: the same rate as an unlock.
-            Msg::Unlock { .. } | Msg::Lockout { .. } => Kind::Unlock,
+            Msg::Unlock { .. } | Msg::Lockout { .. } | Msg::KeyUnlock { .. } => Kind::Unlock,
             Msg::Clock(_) => Kind::Clock,
             Msg::Scene(_) | Msg::StoryWait(_) => Kind::Scene,
             Msg::Lines { .. } => Kind::Lines,
@@ -980,6 +989,10 @@ pub enum Event {
     /// (#9277). Each comes once ([`COPY_WINDOW`]); on the host, a guest's reaches the other
     /// guests only through [`Session::relay_lockout`], once the game's checks pass.
     LockedOut { id: u8, reference: u32 },
+    /// Guest `id` opened the lock of `reference` with `key` (#10433; the host only). The
+    /// other guests hear of it as an unlock, once the game's checks pass
+    /// ([`Session::relay_unlock`]).
+    KeyUnlocked { id: u8, reference: u32, key: u32 },
     /// The host's game clock, each time it comes (guests only).
     Clock(ClockView),
     /// The host's [`SceneView`], each time it comes (guests only).
@@ -1048,7 +1061,7 @@ impl Event {
             Event::Welcomed(id) | Event::Lost(id) | Event::Back(id) | Event::Left(id) => Some(*id),
             Event::Joined { id, .. } | Event::State { id, .. } | Event::Look { id, .. } | Event::Named { id, .. } | Event::Reliable { id, .. } | Event::RelReset { id } | Event::Restarted { id } | Event::CodemodUnreliable { id, .. } => Some(*id),
             Event::Incompatible(_) | Event::JoinRejected(_) | Event::WrongPassword | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostNewRun | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
-            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) | Event::LockedOut { .. } | Event::OutCold(_) | Event::RewardEarly(_) => None,
+            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::KeyUnlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) | Event::LockedOut { .. } | Event::OutCold(_) | Event::RewardEarly(_) => None,
         }
     }
 
@@ -1790,6 +1803,17 @@ impl Session {
         self.to_all_copies(&Msg::Unlock { reference, terminal });
     }
 
+    /// This player opened the lock of `reference` with `key`: a guest tells the host which
+    /// key it was, so a lock only its key opens is unlocked there too (#10433). The host's
+    /// own, and a guest's to a host without the lane, goes as a plain unlock.
+    pub fn send_key_unlock(&mut self, reference: u32, key: u32) {
+        if !self.is_host() && self.supports_peer(0, features::KEY_UNLOCK) {
+            self.to_all_copies(&Msg::KeyUnlock { reference, key });
+        } else {
+            self.send_unlock(reference, false);
+        }
+    }
+
     /// This player was locked out of terminal `reference`: to the host, or from the host to
     /// every guest ([`COPIES`] times).
     pub fn send_lockout(&mut self, reference: u32) {
@@ -2353,6 +2377,9 @@ impl Session {
         if matches!(msg, Msg::Lockout { .. }) && !self.supports(to, features::LOCKOUT) {
             return;
         }
+        if matches!(msg, Msg::KeyUnlock { .. }) && !self.supports(to, features::KEY_UNLOCK) {
+            return;
+        }
         if matches!(msg, Msg::OutCold(_)) && !self.supports(to, features::OUT_COLD) {
             return;
         }
@@ -2782,6 +2809,14 @@ impl Session {
                 }
                 let id = p.id;
                 self.push_event(Event::LockedOut { id, reference });
+            }
+            Msg::KeyUnlock { reference, key } => {
+                let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
+                if !p.copies.first(key_unlock_key(reference), now) {
+                    return;
+                }
+                let id = p.id;
+                self.push_event(Event::KeyUnlocked { id, reference, key });
             }
             Msg::Door { reference, open } => {
                 let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
@@ -3325,7 +3360,7 @@ impl Session {
                 }
             }
             // A guest's messages, for the host only; the host's restart is taken above.
-            Msg::Incompatible { .. } | Msg::Hello { .. } | Msg::PasswordRequest { .. } | Msg::PasswordReply { .. } | Msg::Ping | Msg::Restarting => {}
+            Msg::Incompatible { .. } | Msg::Hello { .. } | Msg::PasswordRequest { .. } | Msg::PasswordReply { .. } | Msg::Ping | Msg::Restarting | Msg::KeyUnlock { .. } => {}
         }
     }
 
@@ -3773,6 +3808,11 @@ impl Link {
     /// [`Session::send_door`].
     pub fn send_door(&self, reference: u32, open: bool) {
         self.with(|s| s.send_door(reference, open));
+    }
+
+    /// [`Session::send_key_unlock`].
+    pub fn send_key_unlock(&self, reference: u32, key: u32) {
+        self.with(|s| s.send_key_unlock(reference, key));
     }
 
     /// [`Session::send_unlock`].
@@ -4243,6 +4283,13 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
             b.extend_from_slice(&4u16.to_le_bytes());
             b.extend_from_slice(&reference.to_le_bytes());
         }
+        Msg::KeyUnlock { reference, key } => {
+            b.push(32);
+            b.extend_from_slice(&features::KEY_UNLOCK.to_le_bytes());
+            b.extend_from_slice(&8u16.to_le_bytes());
+            b.extend_from_slice(&reference.to_le_bytes());
+            b.extend_from_slice(&key.to_le_bytes());
+        }
         Msg::ItemUse(u) => {
             if let Some(body) = item_use::encode(u) {
                 b.push(32);
@@ -4577,6 +4624,7 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
                 (features::SNEAK, body) => Msg::Sneak(sneak::decode(body)?),
                 (features::STEALTH, body) => Msg::Stealth(stealth::decode(body)?),
                 (features::LOCKOUT, &[a, b, c, d]) => Msg::Lockout { reference: u32::from_le_bytes([a, b, c, d]) },
+                (features::KEY_UNLOCK, &[a, b, c, d, e, f, g, h]) => Msg::KeyUnlock { reference: u32::from_le_bytes([a, b, c, d]), key: u32::from_le_bytes([e, f, g, h]) },
                 (features::OUT_COLD, body) => Msg::OutCold(out_cold::decode(body)?),
                 _ => return None,
             };
@@ -4904,6 +4952,7 @@ mod tests {
             Msg::Hit { id: 2, by: 0x00AB_C106, hit: HitView { power: true, blast: 0x0001_540D, ..hit(0x00AB_C104) } },
             Msg::Unlock { reference: 0x0001_2345, terminal: true },
             Msg::Lockout { reference: 0x0001_2346 },
+            Msg::KeyUnlock { reference: 0x0001_2347, key: 0x0001_2348 },
             Msg::Clock(ClockView { year: 2281.0, month: 9.0, day: 19.0, hour: 13.25, days_passed: 6.05 }),
             Msg::Scene(SceneView::default()),
             Msg::Scene(scene()),
@@ -5279,6 +5328,38 @@ mod tests {
         short[5 + 1 + 4] = 3;
         short.pop();
         assert!(decode(&short).is_none());
+    }
+
+    /// A guest's key goes to the host once, with the lock and the key it names (#10433); no
+    /// other guest hears it before the host passes the unlock on. A host without the lane is
+    /// told of a plain unlock, and the host's own key is a plain unlock to every guest.
+    #[test]
+    fn a_guests_key_reaches_the_host_and_an_older_host_hears_an_unlock() {
+        let (door, key) = (0x0001_7A21, 0x0001_7A22);
+        for old_host in [false, true] {
+            let hub = Hub::new();
+            let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+            if old_host {
+                host.offer.without_feature(features::KEY_UNLOCK);
+            }
+            let mut a = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "A", 1);
+            let mut b = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(secret()), &[addr(1)], 0, "B", 2);
+            let mut clock = Instant::now();
+            let step = Duration::from_millis(10);
+            run(&mut [&mut host, &mut a, &mut b], &mut clock, step, |seen| welcomed(&seen[1]) && welcomed(&seen[2]));
+            let ida = a.id().unwrap();
+            a.send_key_unlock(door, key);
+            let seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+            let keyed = seen[0].iter().filter(|e| **e == Event::KeyUnlocked { id: ida, reference: door, key }).count();
+            let plain = seen[0].iter().filter(|e| **e == Event::Unlocked { id: ida, reference: door, terminal: false }).count();
+            assert_eq!((keyed, plain), if old_host { (0, 1) } else { (1, 0) }, "{:?}", seen[0]);
+            assert!(!seen[2].iter().any(|e| matches!(e, Event::KeyUnlocked { .. } | Event::Unlocked { .. })), "{:?}", seen[2]);
+            host.send_key_unlock(door, key);
+            let seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+            for g in [1, 2] {
+                assert_eq!(seen[g].iter().filter(|e| **e == Event::Unlocked { id: 0, reference: door, terminal: false }).count(), 1, "{:?}", seen[g]);
+            }
+        }
     }
 
     /// A guest's revive of another guest reaches the host's game, and its target only once

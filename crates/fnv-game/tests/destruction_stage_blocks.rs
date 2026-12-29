@@ -100,6 +100,7 @@ fn a_stage_block_runs_for_its_stage_only() {
     let wreck = FormId(WRECK);
     let c = g.damage_object(wreck, 1000.0).unwrap();
     assert_eq!((c.before, c.after, c.destroyed), (-1, 1, true));
+    assert!(!g.disabled_by_damage(wreck), "destroyed, still standing");
     assert_eq!(counts(&g), (1.0, 1.0, 0.0));
     // 375 left at 4 a second: not there after 90 s, there after 94.
     let mut changes = Vec::new();
@@ -113,6 +114,7 @@ fn a_stage_block_runs_for_its_stage_only() {
     }
     assert_eq!(changes.len(), 1);
     assert_eq!((changes[0].1.before, changes[0].1.after, changes[0].1.disabled), (1, 2, true));
+    assert!(g.disabled_by_damage(wreck));
     assert_eq!(counts(&g), (2.0, 1.0, 1.0));
     // Nothing more: it no longer burns.
     for _ in 0..10 {

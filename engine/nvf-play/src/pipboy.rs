@@ -364,13 +364,25 @@ pub const SETTING_KEY: &str = "UsePipBoy";
 const PIPBOY_GLOVE: u32 = 0x0002_5B83;
 const PIPBOY: u32 = 0x0001_5038;
 
-/// The frame the menus use: the screen when the setting says so or no Pip-Boy is worn.
-pub fn frame_for(on_screen: bool, wears_pipboy: bool) -> Frame {
-    if on_screen || !wears_pipboy {
+/// The frame the menus use: the screen when the setting says so, no Pip-Boy is worn or
+/// furniture holds the player. Seated or lying down the view is the body's own and the
+/// first-person arms are neither posed nor drawn (nvforever `player_body.rs`), so the device
+/// has nothing to come up on: raised all the same, it waited out its clip (and, the first time,
+/// the hold for the arm's pipelines) with nothing to see [design, #10435; the glance stays down
+/// for the same reason, `glance::allowed`].
+pub fn frame_for(on_screen: bool, wears_pipboy: bool, held: bool) -> Frame {
+    if on_screen || !wears_pipboy || held {
         Frame::Screen
     } else {
         Frame::Device
     }
+}
+
+/// Whether furniture has the player (getting on, on it, getting off) or a code mod's vehicle
+/// seats them ([`frame_for`]). Not `PlayerSeat::hold` alone: the player's idle scenes set it
+/// too, with the first-person arms drawn (nvforever `player_body.rs`).
+fn held(seat: Option<&crate::furniture::PlayerSeat>) -> bool {
+    seat.is_some_and(|s| s.on.is_some() || s.seated)
 }
 
 /// The Pip-Boy's body slot among an armour's biped flags [documented: ARMO BMDT; the same
@@ -1138,7 +1150,7 @@ fn setup_screen(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 /// The Pip-Boy is up while the player's inventory is open, and in first person (on the
 /// arm; the screen menu leaves the view alone).
-fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>, tweaks: Option<Res<crate::tweaks::TweakSettings>>) {
+fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>, tweaks: Option<Res<crate::tweaks::TweakSettings>>, seat: Option<Res<crate::furniture::PlayerSeat>>) {
     if pip.manual_pose { return; }
     let inventory = active.0.as_ref().is_some_and(|m| m.mode == Mode::Inventory);
     if inventory && !matches!(pip.phase, Phase::Raising | Phase::Up) {
@@ -1152,8 +1164,9 @@ fn follow_menu(active: Res<ActiveMenu>, mut pip: ResMut<PipBoy>, mut control: Re
                 pip.page = page;
                 pip.tabs[page.index()] = tab;
             }
-            pip.frame = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy));
-            info!("pipboy: frame {:?}", pip.frame);
+            let held = held(seat.as_deref());
+            pip.frame = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy), held);
+            info!("pipboy: frame {:?}{}", pip.frame, if held { " (furniture holds the player)" } else { "" });
             if pip.frame == Frame::Device && !keeps_view(&pip, &control) {
                 pip.saved_pov = Some(control.pov);
             }
@@ -1182,15 +1195,15 @@ pub fn keeps_view(pip: &PipBoy, control: &PlayerControl) -> bool {
     pip.live && control.pov == Pov::Third
 }
 
-/// While the menus are up, follow the setting and the Pip-Boy being put on or taken off
-/// (ITEMS > Apparel): to the screen menu, the view goes back to what it was and the arm
+/// While the menus are up, follow the setting, the Pip-Boy being put on or taken off
+/// (ITEMS > Apparel) and furniture taking or leaving the player: to the screen menu, the view goes back to what it was and the arm
 /// is gone; to a warm device, the arm is up at once. A cold device raises from the
 /// bottom so the hidden hold can precede it [design: nvforever/pipboy_arm.rs, #1803].
-fn follow_frame(mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>) {
+fn follow_frame(mut pip: ResMut<PipBoy>, mut control: ResMut<PlayerControl>, use_pipboy: Res<UsePipBoy>, sim: Option<Res<crate::sim::SimState>>, seat: Option<Res<crate::furniture::PlayerSeat>>) {
     if pip.phase != Phase::Up {
         return;
     }
-    let want = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy));
+    let want = frame_for(!use_pipboy.on, sim.as_deref().is_some_and(wears_pipboy), held(seat.as_deref()));
     if want == pip.frame {
         return;
     }
@@ -1501,7 +1514,11 @@ pub struct FlatPresentation<'w, 's> {
 /// The scale of the image for the frame in use: 1 on the device; in the screen menu as
 /// many of the window's pixels as the canvas is drawn over, so the picture is not
 /// magnified, at most [`MAX_SCALE`]. The image is made again at that size, and the
-/// camera told, so the menus still lay out on the canvas's units.
+/// camera told, so the menus still lay out on the canvas's units. Made again as a new asset,
+/// never resized in place: a material keeps the texture it was bound with until it changes
+/// itself, and the arm's screen showed the picture from before the resize [observed: smoke
+/// `pipboy-seated`, 2026-12-28, #10435]. Whoever shows the image sees by its handle that it
+/// is another one.
 fn image_scale(pip: Res<PipBoy>, sizing: Option<Res<touch_presentation::PipBoySize>>, screen: Option<ResMut<PipBoyScreen>>, windows: Query<&Window, With<PrimaryWindow>>, mut images: ResMut<Assets<Image>>, mut targets: Query<&mut RenderTarget>) {
     let Some(mut screen) = screen else { return };
     let want = match (pip.shown() && pip.warming.is_none() && pip.frame == Frame::Screen, windows.single()) {
@@ -1514,8 +1531,9 @@ fn image_scale(pip: Res<PipBoy>, sizing: Option<Res<touch_presentation::PipBoySi
         return;
     }
     let size = Extent3d { width: (TARGET.x as f32 * want).round() as u32, height: (TARGET.y as f32 * want).round() as u32, ..default() };
-    let Some(mut image) = images.get_mut(&screen.image) else { return };
+    let Some(mut image) = images.get(&screen.image).cloned() else { return };
     image.resize(size);
+    screen.image = images.add(image);
     screen.scale = want;
     if let Ok(mut t) = targets.get_mut(screen.camera) {
         *t = RenderTarget::Image(screen.target());
@@ -2427,10 +2445,20 @@ mod tests {
 
     #[test]
     fn the_screen_menu_is_used_without_a_pipboy() {
-        assert_eq!(frame_for(false, true), Frame::Device);
-        assert_eq!(frame_for(true, true), Frame::Screen);
-        assert_eq!(frame_for(false, false), Frame::Screen);
-        assert_eq!(frame_for(true, false), Frame::Screen);
+        assert_eq!(frame_for(false, true, false), Frame::Device);
+        assert_eq!(frame_for(true, true, false), Frame::Screen);
+        assert_eq!(frame_for(false, false, false), Frame::Screen);
+        assert_eq!(frame_for(true, false, false), Frame::Screen);
+        assert_eq!(frame_for(false, true, true), Frame::Screen, "on furniture there is no arm to show it on (#10435)");
+    }
+
+    #[test]
+    fn an_idle_scene_that_holds_the_player_is_not_furniture() {
+        use crate::furniture::PlayerSeat;
+        assert!(!held(None) && !held(Some(&PlayerSeat::default())));
+        assert!(!held(Some(&PlayerSeat { hold: Some([1.0; 3]), ..Default::default() })), "an idle scene: the arms are drawn");
+        assert!(held(Some(&PlayerSeat { on: Some(1), ..Default::default() })), "getting on or off");
+        assert!(held(Some(&PlayerSeat { seated: true, ..Default::default() })), "a code mod's vehicle");
     }
 
     #[test]
@@ -2514,6 +2542,7 @@ mod tests {
 
         let screen_scale = app.world().resource::<PipBoyScreen>().scale;
         assert_eq!(screen_scale, 1.0);
+        let small = app.world().resource::<PipBoyScreen>().image.clone();
         {
             let mut q = app.world_mut().query_filtered::<(&FlatCrop, &ImageNode), With<FlatScreen>>();
             let (crop, img) = q.single(app.world()).expect("initial FlatScreen spawned");
@@ -2541,10 +2570,16 @@ mod tests {
             app.world().resource::<Assets<Image>>().get(&screen.image).unwrap().texture_descriptor.size,
             expected_extent
         );
+        // Another asset, so that a material bound to the first is made again (#10435).
+        let screen_image = screen.image.clone();
+        assert_ne!(screen_image, small);
+        let camera = screen.camera;
+        assert!(matches!(app.world().get::<RenderTarget>(camera), Some(RenderTarget::Image(t)) if t.handle == screen_image && t.scale_factor == 1.625), "the camera draws into it");
         {
             let mut q = app.world_mut().query_filtered::<(&FlatCrop, &ImageNode), With<FlatScreen>>();
             let (crop, img) = q.single(app.world()).expect("FlatScreen rebuilt in same frame on resize");
             assert_eq!(crop.scale, 1.625);
+            assert_eq!(img.image, screen_image);
             assert_eq!(
                 img.rect,
                 Some(Rect::new(0.0, 0.0, SCREEN_CROP.x * 1.625, SCREEN_CROP.y * 1.625))

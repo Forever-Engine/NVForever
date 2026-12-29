@@ -315,6 +315,17 @@ after House's death: the murder made it a crime enemy (`Game::crime_enemy` comes
 before Aggression) or a script's StartCombat or a hit did [hypothesis: which one the
 owner's game took is not in the report]. Observer check 181.
 
+**What the screens are struck as** (`Game::is_screen_base`, #10555) [design]: the
+screens' records give an organic Impact Material Type [observed: FalloutNV.esm, #10555],
+so a hit drew blood. The owner wants sparks or broken glass, so a fixture (by its records,
+as above) that also never turns (Turning Speed 0) counts as glass where the hit picks its
+impact, if its own material is an organic one (`nvf_play::combat::shown_material`): shots,
+blows, their sounds and co-op's impacts alike, and with no organic material no blood on
+the wall behind. The Turning Speed leaves out Mr. House in his chamber and Festus, who keep
+their own material. The models name no collision material that could tell screen from frame,
+so the whole monitor is glass. What the original shows is not known: observer check
+10555-house-screen-struck.
+
 **Whose Immobile flag** (#9900): the creature's own, as for Is Ghost and Invulnerable
 (§3): no actor template supplies it, and a leveled list, placed or supplying the Base
 Data, stands for its pick (`Game::is_immobile`, `GameData::own_flags_source_at_with`).

@@ -13,6 +13,7 @@ the crosshair. The game does not stop for it.
 | Key (the player's binding) | What it does |
 |---|---|
 | Activate (E) | takes the selected stack (a pocket: steals it, rolling its chance); on an empty list, opens the full menu as Wait does (#9163) |
+| Shift + Activate (E) | With Quick Use on, take one and use aid or a skill book, or equip the selected weapon or zero-DT apparel. Match weapon mods and condition. Already-worn apparel and non-teaching books keep the normal take action. |
 | Ready Item (R) | takes everything; not from a pocket, where each item is its own roll |
 | Wait (T) | opens the full container or pickpocket menu, as Activate would without Quick Loot |
 | mouse wheel | moves the selection (up moves it up) |

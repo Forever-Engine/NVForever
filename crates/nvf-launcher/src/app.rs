@@ -9,11 +9,11 @@ use crate::intro;
 use crate::launch::{self, Start};
 use crate::news::{self, Post, Source};
 use crate::path_box::{self, PathBox, PathKind};
-use crate::skin_paint::{self, card};
+use crate::skin_paint::{self, card as skin_card};
 use crate::system_dialog;
 use crate::theme;
 use crate::tools::{self, Tool};
-use crate::update::{self, Msg, Phase};
+use crate::update::{self, Msg, Phase, Place};
 
 mod mods_warning;
 mod parts;
@@ -76,6 +76,18 @@ struct IniForm {
     close: bool,
 }
 
+/// Whether `path` lies in `tree`, as typed or resolved (the runtime's mount path keeps `TMPDIR`
+/// as given, while the launcher's own path is resolved).
+fn in_tree(path: &Path, tree: &Path) -> bool {
+    path.starts_with(tree) || std::fs::canonicalize(path).is_ok_and(|p| std::fs::canonicalize(tree).is_ok_and(|t| p.starts_with(t)))
+}
+
+/// Why the game program `exe` cannot be stored, when it lies in the running AppImage's mounted
+/// tree `mount` (#6630): for every way of setting `[Launcher] Exe`.
+fn mounted_exe_refusal(exe: &Path, mount: Option<&Path>) -> Option<String> {
+    mount.filter(|m| in_tree(exe, m)).map(|_| format!("{} is inside the running AppImage, which goes away when it closes", exe.display()))
+}
+
 impl IniForm {
     /// The form as the INI `text` has it, with the launcher's defaults for keys it lacks.
     fn read(text: &str) -> IniForm {
@@ -95,11 +107,18 @@ impl IniForm {
 
     /// Why this form cannot be saved over `was` (the INI as read), if it cannot. Only a
     /// changed program is checked, so a saved one that went missing (an unplugged drive) does
-    /// not stop the other keys being saved. An empty program clears `Exe`.
-    fn check(&self, was: &IniForm, is_file: impl Fn(&str) -> bool) -> Result<(), String> {
+    /// not stop the other keys being saved. An empty program clears `Exe`. `mount` is the
+    /// running AppImage's mounted tree: a program there goes away when the AppImage closes, and
+    /// another local user could put a file at that path later, so it is refused (#6630).
+    fn check(&self, was: &IniForm, is_file: impl Fn(&str) -> bool, mount: Option<&Path>) -> Result<(), String> {
         let now = self.trimmed();
         if now.exe != was.exe && !now.exe.is_empty() && !is_file(&now.exe) {
             return Err(format!("{} is not a file.", now.exe));
+        }
+        if now.exe != was.exe {
+            if let Some(why) = mounted_exe_refusal(Path::new(&now.exe), mount) {
+                return Err(format!("{why}: leave the box empty to start the AppImage's own game."));
+            }
         }
         Ok(())
     }
@@ -138,23 +157,36 @@ enum Upd {
     /// Downloaded and checked; installs as soon as the game is not running.
     Ready(update::Ready),
     Installing,
+    /// The new AppImage was started and is watched until it is up (`App::watch_start`).
+    Starting,
     /// The swap is done and the new launcher was started: this window is closing (#3117).
     Closing,
     Failed(String),
 }
 
 impl Upd {
-    /// Whether a close of the window is refused: only during the swap itself. The launcher's
+    /// Whether a close of the window is refused: only during the swap itself, and for the
+    /// moment in which a new AppImage that does not start is replaced by the old one. The launcher's
     /// own close after the swap arrives as a close request one frame later, so the state has
     /// to have left `Installing` by then or the launcher cancels its own close (#3117).
     fn refuses_close(&self) -> bool {
-        matches!(self, Upd::Installing)
+        matches!(self, Upd::Installing | Upd::Starting)
     }
 
     /// The state once the swap went in, by whether the new launcher could be started.
     fn installed(restarted: &Result<(), String>) -> Upd {
         if restarted.is_ok() { Upd::Closing } else { Upd::Idle }
     }
+}
+
+/// The AppImage started after its file was replaced, until it is known to run.
+struct Started {
+    child: std::process::Child,
+    at: std::time::Instant,
+    /// The version now in the file.
+    version: String,
+    /// What this window says when it has to ask before closing ([`App::close_self`]).
+    why: &'static str,
 }
 
 /// Where Remove mod puts a mod folder, as the player knows it.
@@ -190,6 +222,12 @@ pub fn hand_over_to_wanted_channel() -> bool {
         .current_dir(dir)
         .spawn()
         .is_ok()
+}
+
+/// Whether the updater started this launcher, a moment after it replaced the files. The launcher
+/// before it is still open then and may need the version it kept.
+fn after_a_swap(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|a| a == "--updated" || a == "--rolled-back")
 }
 
 /// The test aid `NVF_LAUNCHER_UPDATE=now` (debug builds and tests only, like the other updater
@@ -581,6 +619,18 @@ pub struct App {
     /// The INI's `[Launcher] Exe` is inside the game folder and so not used
     /// ([`launch::find_game`]).
     exe_in_game_folder: bool,
+    /// Started from the AppImage, the INI's `[Launcher] Exe` names a program outside it: another
+    /// NVForever build (a tarball's) starts instead of this AppImage's game (#6630).
+    exe_outside_appimage: bool,
+    /// How this launcher runs from the AppImage, looked up once at the start (#6630).
+    appimage: Option<update::AppImage>,
+    /// The AppImage file this launcher runs from, which an update replaces; `None` for a release
+    /// folder and an unpacked AppImage.
+    image: Option<update::ImageFile>,
+    /// The AppImage's mounted tree this launcher runs from (the folder holding `AppRun`).
+    appimage_mount: Option<PathBuf>,
+    /// The new AppImage's launcher, while [`Upd::Starting`].
+    started: Option<Started>,
     /// The game started with Play, watched off the window's thread (src/watch.rs, #6520).
     child: Option<crate::watch::Watch>,
     // The Benchmark page (#5085, src/bench.rs).
@@ -1216,6 +1266,11 @@ impl App {
             saves: Vec::new(),
             exe: None,
             exe_in_game_folder: false,
+            exe_outside_appimage: false,
+            appimage: update::appimage(),
+            image: None,
+            started: None,
+            appimage_mount: update::appimage_mount(),
             child: None,
             bench: None,
             bench_mine: false,
@@ -1320,6 +1375,13 @@ impl App {
                 None => {}
             }
         }
+        if let Some(update::AppImage::Mounted(f)) = &app.appimage {
+            let image = update::ImageFile::new(f);
+            if !after_a_swap(std::env::args().skip(1)) {
+                image.tidy(version(), app.game().as_ref());
+            }
+            app.image = Some(image);
+        }
         // Started by the updater (update::restart): say what changed.
         for a in std::env::args_os().skip(1) {
             match a.to_str().unwrap_or_default() {
@@ -1389,6 +1451,59 @@ impl App {
         result
     }
 
+    /// Start the replaced AppImage and watch it ([`App::watch_start`]): the file was tried out
+    /// before the swap, but only its launcher shows whether that one runs here.
+    fn start_image(&mut self, image: &update::ImageFile, version: &str, reason: &str, why: &'static str) {
+        self.inbox = None;
+        if let Some(i) = &mut self.image {
+            i.remember_installed();
+        }
+        match image.restart(reason) {
+            Ok(child) => {
+                self.started = Some(Started { child, at: std::time::Instant::now(), version: version.to_string(), why });
+                self.upd = Upd::Starting;
+            }
+            Err(e) => self.start_failed(version, &e.to_string()),
+        }
+    }
+
+    /// Close this window once the AppImage just started is up, or put the version before back.
+    fn watch_start(&mut self, ctx: &egui::Context) {
+        let Some(s) = &mut self.started else { return };
+        match update::start_of(s.child.try_wait(), s.at.elapsed()) {
+            update::Start::Waiting => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+            update::Start::Up => {
+                let why = s.why;
+                self.started = None;
+                self.upd = Upd::Closing;
+                self.close_self(ctx, why, true);
+            }
+            update::Start::Failed(e) => {
+                let version = s.version.clone();
+                self.started = None;
+                self.start_failed(&version, &e);
+            }
+        }
+    }
+
+    /// The AppImage put in place (`new`) does not start: this launcher's own version gets its
+    /// place back, and this window goes on.
+    fn start_failed(&mut self, new: &str, e: &str) {
+        self.inbox = self.home.as_ref().and_then(crate::protocol::reacquire);
+        self.upd = Upd::Idle;
+        self.upd_open = false;
+        let (new, old) = (shown_version(new), shown_version(version()));
+        let game = self.game();
+        let back = self.image.as_mut().map_or(Ok(()), |i| i.put_back(version(), game.as_ref()));
+        self.message = Some((
+            match back {
+                Ok(()) => format!("{new} did not start ({e}), so {old} was put back."),
+                Err(b) => format!("{new} did not start ({e}), and {old} could not be put back ({b}): download the AppImage from the release page."),
+            },
+            true,
+        ));
+    }
+
     pub fn with_inbox(mut self, inbox: Option<crate::protocol::Inbox>) -> Self {
         self.inbox = inbox;
         self
@@ -1423,6 +1538,8 @@ impl App {
         let game = self.game();
         self.exe_in_game_folder = configured.as_deref().is_some_and(|p| launch::in_game_folder(p, game.as_ref()));
         self.exe = launch::find_game(configured.as_deref(), game.as_ref());
+        let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+        self.exe_outside_appimage = self.appimage.is_some() && configured.is_some() && self.exe == configured && !here.is_some_and(|h| self.exe.as_deref().is_some_and(|e| in_tree(e, &h)));
         // The game folder may have changed: the Benchmark page looks for its quality presets again.
         self.bench_tiers = None;
         // The DLSS folder is beside the game this INI starts (crate::dlss::folder_for).
@@ -1617,7 +1734,7 @@ impl App {
     /// edits saved (a "My settings" benchmark reads them), a game folder known (else its page
     /// asks), the program found. The program, when the start may go ahead.
     fn ready_to_start(&mut self, bench: bool) -> Option<PathBuf> {
-        if matches!(self.upd, Upd::Installing | Upd::Closing) {
+        if matches!(self.upd, Upd::Installing | Upd::Starting | Upd::Closing) {
             let then = if bench { "run the benchmark" } else { "play" };
             self.message = Some((format!("The update is being installed: {then} once it is done."), true));
             return None;
@@ -1919,23 +2036,23 @@ impl App {
         ui.add_space(8.0);
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Run").strong());
-            ui.label(bench_scenes_line(ttw));
-            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Run").strong());
+                ui.label(bench_scenes_line(ttw));
+            });
             ui.label(RichText::new("Settings").strong());
             ui.add_enabled_ui(self.bench.is_none(), |ui| {
-                ui.horizontal(|ui| {
+                control_row(ui, |ui| {
                     ui.radio_value(&mut self.bench_mine, false, "Fixed look");
                     ui.add_enabled_ui(!self.bench_mine, |ui| {
                         for p in [crate::bench::Preset::Vanilla, crate::bench::Preset::Enhanced] {
                             theme::selectable_value(ui, &mut self.bench_preset, p, p.label());
                         }
                     });
-                });
-                let tiers = self.bench_tiers();
-                if !tiers.is_empty() {
-                    let at = self.bench_tier();
-                    ui.horizontal(|ui| {
+                    let tiers = self.bench_tiers();
+                    if !tiers.is_empty() {
+                        let at = self.bench_tier();
+                        ui.add_space(8.0);
                         ui.add_enabled_ui(!self.bench_mine, |ui| {
                             ui.label("Quality");
                             for t in tiers {
@@ -1944,8 +2061,8 @@ impl App {
                                 }
                             }
                         });
-                    });
-                }
+                    }
+                });
                 ui.label(RichText::new(BENCH_FIXED).small().color(theme::p().weak));
                 if !self.bench_mine {
                     ui.label(RichText::new(if self.bench_tier().is_some() { BENCH_QUALITY } else { BENCH_NO_QUALITY }).small().color(theme::p().weak));
@@ -1953,14 +2070,13 @@ impl App {
                 ui.radio_value(&mut self.bench_mine, true, "My settings");
                 ui.label(RichText::new(BENCH_MINE).small().color(theme::p().weak));
             });
-            ui.add_space(6.0);
+            ui.add_space(2.0);
             ui.label(RichText::new(BENCH_BASE_ONLY).small().color(theme::p().weak));
             if ttw {
                 ui.label(RichText::new(BENCH_TTW_MODS).small().color(theme::p().weak));
             }
             let minutes: u64 = suites.iter().map(|s| s.minutes()).sum();
             ui.label(RichText::new(BENCH_TIME.replace("{n}", &minutes.to_string())).small().color(theme::p().weak));
-            ui.add_space(6.0);
             if reports_on(&self.ini_text) {
                 ui.add_enabled_ui(self.bench.is_none(), |ui| {
                     ui.checkbox(&mut self.bench_upload, BENCH_UPLOAD);
@@ -2172,8 +2288,18 @@ impl eframe::App for App {
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Popup) {
             self.theme_popup_window(ctx);
         }
-        let margin = skin_paint::content_margin(ui);
-        egui::CentralPanel::default().frame(Frame::new().fill(theme::clear(theme::p().bg)).inner_margin(margin)).show(ui, |ui| theme::backed(ui, theme::p().bg, |ui| { let page = ui.clip_rect(); skin_paint::page(ui); match self.page {
+        let margin = if skin_paint::metrics(ui).is_some() {
+            skin_paint::content_margin(ui)
+        } else {
+            Margin::symmetric(12, 8)
+        };
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(theme::clear(theme::p().bg)).inner_margin(margin))
+            .show(ui, |ui| {
+                theme::backed(ui, theme::p().bg, |ui| {
+                    let page = ui.clip_rect();
+                    skin_paint::page(ui);
+                    match self.page {
             Page::Home => self.home_page(ui),
             Page::Settings => self.settings_page(ui),
             Page::Mods if self.warning.pending() => {
@@ -2212,9 +2338,11 @@ impl eframe::App for App {
                 });
             }
         }
-        if theme::p().scanlines {
-            skin_paint::scanlines(ui, page, self.scanlines);
-        } }));
+                    if theme::p().scanlines {
+                        skin_paint::scanlines(ui, page, self.scanlines);
+                    }
+                })
+            });
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Separator) {
             self.separator_window(ctx);
         }
@@ -2353,37 +2481,38 @@ impl App {
         let styled = sizes.is_some();
         let panel = egui::Panel::top("top");
         let panel = if let Some(m) = &sizes { panel.exact_size(m.top_bar_height) } else { panel };
-        let margin = if styled { Margin::symmetric(12, 3) } else { Margin::symmetric(16, 8) };
+        let margin = if styled { Margin::symmetric(12, 3) } else { Margin::symmetric(12, 6) };
         skin_paint::bar(root, "top_bar", panel, margin, true, |ui| {
             skin_paint::row(ui, styled, |ui| {
-                ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(if styled { 42.0 } else { 44.0 })));
+                ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(if styled { 42.0 } else { 36.0 })));
                 let title = |ui: &mut egui::Ui| {
                     let p = theme::p();
                     let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(ink)));
                     skin_paint::title_ornament(ui, name.rect);
                 };
-                let picker = |ui: &mut egui::Ui| {
+                let mut picker = |ui: &mut egui::Ui| {
                     let p = theme::p();
                     skin_paint::words(ui, "top_bar", p.panel, p.weak, p.text, |ui, ink| ui.label(RichText::new("Launcher").small().color(ink)));
                     self.theme_picker(ui);
                 };
-                skin_paint::column(ui, styled, |ui| {
-                    if styled {
+                if styled {
+                    skin_paint::column(ui, true, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                    } else {
-                        ui.add_space(2.0);
-                    }
-                    title(ui);
-                    if styled {
                         // The box as high as the row, so that the word before it stands in its middle.
                         ui.spacing_mut().interact_size.y = 24.0;
                         ui.spacing_mut().button_padding.y = 2.0;
-                    }
-                    ui.horizontal(picker);
-                });
+                        title(ui);
+                        ui.horizontal(picker);
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        title(ui);
+                        picker(ui);
+                    });
+                }
                 // A style's ground for it stands between the title and the buttons, so it waits for both.
                 let waits = skin_paint::has_readout(ui);
-                let shown = !waits && self.countdown(ui, None);
+                let shown = waits && self.countdown(ui, None);
                 let left = ui.min_rect().right().max(skin_paint::title_end(ui));
                 let buttons = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(h) = &self.home {
@@ -2399,7 +2528,7 @@ impl App {
                     }
                 });
                 let right = buttons.response.rect.left();
-                if !shown && !(waits && self.countdown(ui, Some((left, right)))) {
+                if !shown && !self.countdown(ui, Some((left, right))) {
                     skin_paint::centre(ui, left, right);
                 }
             });
@@ -2527,25 +2656,34 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         draw_countdown(ui, &n.version, time, room)
     }
+}
 
+/// Horizontal centre for the top-bar countdown pill between `left` and `right` with an 8 pt
+/// margin on each side. Stays at `bar_center_x` when it fits, shifts into the remaining gap when
+/// tight, and returns `None` when it cannot fit without overlapping.
+fn countdown_pill_x(bar_center_x: f32, left: f32, right: f32, width: f32) -> Option<f32> {
+    let min_x = left + 8.0;
+    let max_x = right - 8.0;
+    if width <= 0.0 || width > max_x - min_x {
+        return None;
+    }
+    Some(bar_center_x.clamp(min_x + width / 2.0, max_x - width / 2.0))
+}
+
+impl App {
     fn nav(&mut self, root: &mut egui::Ui) {
         let sizes = skin_paint::metrics(root);
         let styled = sizes.is_some();
-        let margin = sizes.as_ref().map_or(12, |m| m.side_bar_margin as i8);
-        let width = if styled { crate::skin_geometry::SIDE_BAR_WIDTH } else { 210.0 };
+        let margin = sizes.as_ref().map_or(10, |m| m.side_bar_margin as i8);
+        let width = if styled { crate::skin_geometry::SIDE_BAR_WIDTH } else { 180.0 };
         skin_paint::bar(root, "side_bar", egui::Panel::left("nav").exact_size(width).resizable(false), Margin::same(margin), false, |ui| {
             skin_paint::list_fade(ui, "side_bar");
-            // Closer together in a low window with a style, so that the last ones stay in sight.
+            // Closer together in a low window, so that the last ones stay in sight.
             let each = (ui.available_height() - NAV_LINE) / (nav_pages().len() + NAV_LINKS.len()) as f32;
             let gap = (each - NAV_BUTTON).clamp(2.0, 4.0);
             egui::ScrollArea::vertical().id_salt("nav").auto_shrink([false, false]).show(ui, |ui| {
-            if styled {
-                ui.spacing_mut().item_spacing.y = gap;
-                ui.spacing_mut().interact_size.y = NAV_BUTTON;
-            } else {
-                ui.add_space(4.0);
-                ui.spacing_mut().interact_size.y = 42.0;
-            }
+            ui.spacing_mut().item_spacing.y = gap;
+            ui.spacing_mut().interact_size.y = NAV_BUTTON;
             for (page, name) in nav_pages() {
                 if nav_button(ui, name, self.page == page).clicked() {
                     self.page = page;
@@ -2566,13 +2704,7 @@ impl App {
                     }
                 }
             }
-            if !styled {
-                ui.add_space(6.0);
-            }
             ui.separator();
-            if !styled {
-                ui.add_space(6.0);
-            }
             for (link, name) in NAV_LINKS {
                 let (on, hover) = match link {
                     NavLink::Website => (false, news::SITE),
@@ -2595,13 +2727,12 @@ impl App {
         let pad_y = sizes.as_ref().map_or(4, |m| m.bottom_bar_padding as i8);
         let style_h = sizes.as_ref().map(|m| m.bottom_bar_height);
         let h = skin_paint::bar_height(self.bar_h, style_h);
-        skin_paint::bar(root, "bottom_bar", egui::Panel::bottom("bottom").exact_size(h).resizable(false), Margin::symmetric(12, pad_y), true, |ui| {
+        let margin = Margin { left: 12, right: 12, top: pad_y, bottom: if style_h.is_some() { pad_y } else { 8 } };
+        skin_paint::bar(root, "bottom_bar", egui::Panel::bottom("bottom").exact_size(h).resizable(false), margin, true, |ui| {
             let (bar, strip, ground) = (ui.clip_rect(), skin_paint::strip_slot(ui), skin_paint::bottom_words(ui));
             // The top edge resizes the bar. There is no drawn grip; the buttons fill the rest.
             let gap = ui.spacing().item_spacing.y;
-            if style_h.is_some() {
-                ui.spacing_mut().item_spacing.y = 0.0;
-            }
+            ui.spacing_mut().item_spacing.y = 0.0;
             let (grip, grip_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::drag());
             if grip_resp.hovered() || grip_resp.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
@@ -3195,6 +3326,17 @@ pub(crate) fn conflict_counts(notes: &[Clash]) -> (usize, usize, usize, usize) {
     (wins.len(), loses.len(), files(&wins), files(&loses))
 }
 
+/// A row of controls and short words that wraps where it has to: as high as a button from its start,
+/// so that words before the first button stand in its middle.
+pub(crate) fn control_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal_wrapped(|ui| {
+        let button = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+        ui.set_row_height(button);
+        add(ui)
+    })
+    .inner
+}
+
 /// Draws the countdown to `version` (`time` left; None: no date yet) in the middle of the bar whose
 /// content `ui` is. `room`: what is free there, for a style with a ground of its own for it, where it
 /// says less, or stands beside the middle, rather than lie over its neighbours. False: no room for it.
@@ -3207,7 +3349,9 @@ fn draw_countdown(ui: &mut egui::Ui, version: &str, time: Option<String>, room: 
     };
     let whole = time.as_ref().map_or_else(|| full.clone(), |t| format!("{full} {t}"));
     let time = time.map(|t| ui.painter().layout_no_wrap(t, time_id, p.accent_text));
-    let room = room.filter(|_| skin_paint::has_readout(ui));
+    let has_readout = skin_paint::has_readout(ui);
+    let readout = room.filter(|_| has_readout);
+    let plain_room = if has_readout { None } else { room };
     for (i, lead) in [Some(full), Some(short), None].into_iter().enumerate() {
         let lead = lead.map(|t| ui.painter().layout_no_wrap(t, lead_id.clone(), p.weak));
         let gap = if lead.is_some() && time.is_some() { 12.0 } else { 0.0 };
@@ -3216,12 +3360,17 @@ fn draw_countdown(ui: &mut egui::Ui, version: &str, time: Option<String>, room: 
         if width <= 0.0 {
             break;
         }
-        let (at, inks) = if let Some((left, right)) = room {
+        let (at, inks) = if let Some((left, right)) = readout {
             let Some(at) = skin_paint::readout(ui, left, right, width) else { continue };
             (at, skin_paint::ground(ui, "top_bar_readout", at.expand2(Vec2::new(6.0, 0.0)), p.selected, [p.weak, p.accent_text], p.text))
         } else {
-            // The middle of the whole bar, not of what the row has left after the logo.
-            let pill = egui::Rect::from_center_size(ui.clip_rect().center(), Vec2::new(width + 40.0, 34.0));
+            let center_x = if let Some((left, right)) = plain_room {
+                let Some(center_x) = countdown_pill_x(ui.clip_rect().center().x, left, right, width + 40.0) else { continue };
+                center_x
+            } else {
+                ui.clip_rect().center().x
+            };
+            let pill = egui::Rect::from_center_size(egui::pos2(center_x, ui.clip_rect().center().y), Vec2::new(width + 40.0, 34.0));
             ui.painter().rect(pill, CornerRadius::same(p.radius(17)), p.selected, Stroke::new(1.0, p.gold_dim), egui::StrokeKind::Inside);
             (pill.shrink2(Vec2::new(16.0, 0.0)), [p.weak, p.accent_text])
         };
@@ -3607,6 +3756,19 @@ fn part_text(v: f32) -> String {
 
 // ---- The pages ----
 
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if skin_paint::metrics(ui).is_some() {
+        return skin_card(ui, add);
+    }
+    Frame::new()
+        .fill(theme::box_fill(ui, theme::p().card))
+        .corner_radius(theme::p().radius(6))
+        .stroke(Stroke::new(1.0, theme::p().line))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, add)
+        .inner
+}
+
 impl App {
     fn home_page(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -3657,7 +3819,7 @@ impl App {
                     ui.set_width(ui.available_width());
                     if let Some(bytes) = img {
                         let w = ui.available_width();
-                        ui.add(egui::Image::from_bytes(format!("bytes://news/{i}/{}", post.title), Bytes::Shared(bytes)).max_width(w).max_height(360.0).corner_radius(4));
+                        ui.add(egui::Image::from_bytes(format!("bytes://news/{i}/{}", post.title), Bytes::Shared(bytes)).max_width(w).max_height(300.0).corner_radius(4));
                     }
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&post.title).font(crate::fonts::title(24.0)).color(theme::p().accent_text));
@@ -3674,7 +3836,7 @@ impl App {
                         let s = ui.style_mut();
                         s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
                         s.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(14.0));
-                        s.spacing.item_spacing.y = 10.0;
+                        s.spacing.item_spacing.y = 8.0;
                         CommonMarkViewer::new().show(ui, &mut self.md, text);
                     });
                     ui.horizontal(|ui| {
@@ -3692,7 +3854,7 @@ impl App {
                         }
                     });
                 });
-                ui.add_space(12.0);
+                ui.add_space(4.0);
             }
         });
     }
@@ -3766,7 +3928,7 @@ impl App {
                     }
                     if heading.as_ref() != Some(&r.heading) {
                         if let Some(h) = &r.heading {
-                            ui.add_space(8.0);
+                            ui.add_space(if skin_paint::metrics(ui).is_some() { 8.0 } else { 4.0 });
                             skin_paint::section(ui, &h.to_uppercase());
                         }
                         heading = Some(r.heading.clone());
@@ -3784,7 +3946,7 @@ impl App {
 
     fn backup_max_picker(&mut self, ui: &mut egui::Ui) {
         let files = self.home.as_ref().map(plugin_backups).unwrap_or_default();
-        egui::ComboBox::from_id_salt("plugin-backup-max").selected_text(self.backup_max.to_string()).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("plugin-backup-max").width(36.0).selected_text(self.backup_max.to_string()).show_ui(ui, |ui| {
             for n in BACKUP_MAX {
                 if ui.add(theme::selectable(theme::Kind::Regular,self.backup_max == *n, n.to_string())).clicked() && self.backup_max != *n {
                     let extra = files.len().saturating_sub(*n as usize);
@@ -3801,7 +3963,7 @@ impl App {
 
     /// The NVForever.ini card's `[Launcher] Exe` box.
     fn exe_row(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
+        control_row(ui, |ui| {
             ui.label(RichText::new("Game program").small()).on_hover_text("[Launcher] Exe. Empty uses the program beside the launcher.");
             ui.add(theme::text_line(&mut self.ini.exe).hint_text("beside the launcher").desired_width((ui.available_width() - 160.0).max(120.0)));
             if ui.add(theme::button(theme::Kind::Regular, "Choose…")).clicked() {
@@ -3817,6 +3979,9 @@ impl App {
         if self.exe_in_game_folder {
             ui.label(RichText::new("This program is inside the game folder: it is the original game's, which Steam refuses to start this way. The program beside the launcher starts instead; empty the box and Save.").small().color(theme::p().bad));
         }
+        if self.exe_outside_appimage {
+            ui.label(RichText::new("This program is not the AppImage's own game: another NVForever build starts. To play this AppImage's version, empty the box and Save.").small().color(theme::p().bad));
+        }
     }
 
     /// The Game folder page's NVForever.ini card: the new game's start (#4313), the `[Launcher]`
@@ -3831,14 +3996,18 @@ impl App {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             self.start_row(ui, ttw);
-            ui.checkbox(&mut self.ini.news, "Fetch news").on_hover_text("[Launcher] News. Ask nv-forever.com (and GitHub) for the news when the launcher opens.");
-            ui.checkbox(&mut self.ini.close, "Close the launcher when the game starts").on_hover_text("[Launcher] CloseOnPlay.");
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.ini.news, "Fetch news").on_hover_text("[Launcher] News. Ask nv-forever.com (and GitHub) for the news when the launcher opens.");
+                ui.checkbox(&mut self.ini.close, "Close the launcher when the game starts").on_hover_text("[Launcher] CloseOnPlay.");
+            });
             self.exe_row(ui);
             let device = ini_get(&self.ini_text, "Controls", "Input Device").filter(|s| !s.is_empty()).unwrap_or_else(|| "not set".into());
-            ui.label(RichText::new(format!("Input device: {device}")).small().color(theme::p().weak)).on_hover_text("[Controls] Input Device. The game writes this. It is not changed here.");
-            if let Some(path) = self.ini_path() {
-                ui.label(RichText::new(path.display().to_string()).small().color(theme::p().weak)).on_hover_text("The file these values are saved in. Its folder is NVFOREVER_HOME when that is set, else Documents\\My Games\\NVForever on Windows, ~/Library/Application Support/NVForever on macOS, and ~/.local/share/nvforever (or $XDG_DATA_HOME/nvforever) on Linux.");
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("Input device: {device}")).small().color(theme::p().weak)).on_hover_text("[Controls] Input Device. The game writes this. It is not changed here.");
+                if let Some(path) = self.ini_path() {
+                    ui.label(RichText::new(path.display().to_string()).small().color(theme::p().weak)).on_hover_text("The file these values are saved in. Its folder is NVFOREVER_HOME when that is set, else Documents\\My Games\\NVForever on Windows, ~/Library/Application Support/NVForever on macOS, and ~/.local/share/nvforever (or $XDG_DATA_HOME/nvforever) on Linux.");
+                }
+            });
             let dirty = self.ini_form_dirty();
             ui.horizontal(|ui| {
                 if ui.add_enabled(dirty, gold_button("Save", dirty)).on_hover_text("Writes the values you changed into NVForever.ini.").clicked() {
@@ -3913,7 +4082,7 @@ impl App {
     fn save_ini_form(&mut self, ctx: &egui::Context) {
         let was = IniForm::read(&self.ini_text);
         let form = self.ini.trimmed();
-        if let Err(e) = form.check(&was, |f| PathBuf::from(f).is_file()) {
+        if let Err(e) = form.check(&was, |f| PathBuf::from(f).is_file(), self.appimage_mount.as_deref()) {
             self.message = Some((e, true));
             return;
         }
@@ -3947,7 +4116,16 @@ impl App {
         let listed = matches!(key, "monitor" | "language") && self.display_choices(key).is_some();
         let value = own.or_else(|| r.start_value().map(str::to_string)).or_else(|| listed.then(String::new));
         let at_default = self.current(key).is_none() && value.is_some() && key != "reports-delete";
-        Frame::new().fill(theme::box_fill(ui, theme::p().card)).corner_radius(theme::p().radius(4)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        let margin = if skin_paint::metrics(ui).is_some() {
+            Margin::symmetric(12, 8)
+        } else {
+            Margin::symmetric(10, 6)
+        };
+        Frame::new()
+            .fill(theme::box_fill(ui, theme::p().card))
+            .corner_radius(theme::p().radius(4))
+            .inner_margin(margin)
+            .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 // Greyed as the game greys it: shown, its value kept, not changed here.
@@ -3956,8 +4134,14 @@ impl App {
                 }
                 let control_w = 260.0;
                 // Resolution's two lists carry their names to the left: room for them.
-                let column_w = if key == "resolution" { control_w + 90.0 } else { control_w };
+                let column_w = match key {
+                    "resolution" => control_w + 90.0,
+                    // Only the words "game default" stand there: the note takes the rest.
+                    _ if value.is_none() && key != "reports-delete" => 100.0,
+                    _ => control_w,
+                };
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
                     ui.set_width((ui.available_width() - column_w - 16.0).max(200.0));
                     let changed = self.edits.contains_key(key);
                     ui.horizontal_wrapped(|ui| {
@@ -4881,7 +5065,10 @@ impl App {
         let mut switch_to: Option<String> = None;
         ui.horizontal(|ui| {
             ui.add(egui::Label::new(RichText::new(theme::heading_text(&heading)).heading()).truncate()).on_hover_text(help);
-            ui.add(egui::Label::new(RichText::new("drag to reorder; lower mods win a shared file").small().color(theme::p().weak)).truncate()).on_hover_text(help);
+            // Left out where it would run under the buttons; the page's name shows the whole hint.
+            if ui.available_width() > 720.0 {
+                ui.add(egui::Label::new(RichText::new("drag to reorder; lower mods win a shared file").small().color(theme::p().weak)).truncate()).on_hover_text(help);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme::menu_button(ui, "…", |ui| {
                     if let Some(h) = &self.home {
@@ -4970,6 +5157,8 @@ impl App {
     /// The tabs on the right of the Mods page.
     fn right_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().button_padding.x = 7.0;
             for &(id, label, tip) in MOD_TABS {
                 if ui.add(theme::selectable(theme::Kind::Tab,self.right_tab == id, label)).on_hover_text(tip).clicked() {
                     self.right_tab = id;
@@ -6711,7 +6900,10 @@ impl App {
             PathFor::IniExe => self.ini.exe = path.display().to_string(),
             PathFor::GameFolder => self.game_edit = path.display().to_string(),
             PathFor::HomeFolder => self.home_pending = Some(home_folder::Pending { to: path, copy: true }),
-            PathFor::LauncherExe => self.set_launcher_key("Exe", &path.display().to_string()),
+            PathFor::LauncherExe => match mounted_exe_refusal(&path, self.appimage_mount.as_deref()) {
+                Some(why) => self.message = Some((format!("{why}: the game program was not changed."), true)),
+                None => self.set_launcher_key("Exe", &path.display().to_string()),
+            },
             PathFor::ThemePicture { editor, part } => self.picture_chosen(editor, part, path),
         }
     }
@@ -9504,7 +9696,10 @@ impl App {
     fn backup_row(&mut self, ui: &mut egui::Ui) {
         let Some(home) = self.home.clone() else { return };
         let files = plugin_backups(&home);
-        ui.horizontal_wrapped(|ui| {
+        control_row(ui, |ui| {
+            // Close together: all of it on one line beside the mod list.
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding.x = 4.0;
             ui.label(RichText::new("Backups").small().color(theme::p().weak)).on_hover_text("The most load-order copies to keep. Not how many exist now.");
             self.backup_max_picker(ui);
             let shown = self.backup_pick.clone().unwrap_or_else(|| if files.is_empty() { "no backups".into() } else { "choose a backup".into() });
@@ -9516,6 +9711,14 @@ impl App {
                     }
                 }
             });
+            ui.spacing_mut().button_padding.x = 7.0;
+            // The two buttons stay beside each other: both on this row, or both on the next.
+            let pad = ui.spacing().button_padding.x;
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let words: f32 = ["Load backup", "Save backup"].map(|t| ui.painter().layout_no_wrap(t.into(), font.clone(), Color32::WHITE).size().x).iter().sum();
+            if ui.available_size_before_wrap().x < words + 4.0 * pad + ui.spacing().item_spacing.x {
+                ui.end_row();
+            }
             if ui.add_enabled(self.backup_pick.is_some(), theme::button(theme::Kind::Regular, "Load backup")).on_hover_text("Writes a profile from this backup. Nothing is linked into Data.").clicked() {
                 self.load_dated_backup();
             }
@@ -9876,29 +10079,38 @@ impl App {
                 Err(_) => {}
             }
         });
-        ui.add_space(12.0);
+        let section_gap = if skin_paint::metrics(ui).is_some() { 12.0 } else { 4.0 };
+        ui.add_space(section_gap);
         skin_paint::section(ui, "PROGRAM");
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            match &self.exe {
-                Some(p) => ui.label(format!("Starts {}", p.display())),
-                None => skin_paint::warning(ui, &format!("{} was not found beside the launcher.", launch::GAME_EXE)),
-            };
-            if ui.add(theme::button(theme::Kind::Regular, "Choose the game program…")).clicked() {
-                if cfg!(windows) {
-                    if let Some(f) = pick_file("nvforever") {
-                        self.set_launcher_key("Exe", &f.display().to_string());
+            control_row(ui, |ui| {
+                match &self.exe {
+                    // The mount path goes away at exit: name the AppImage file instead (#6630).
+                    Some(p) => match (&self.appimage, &self.appimage_mount) {
+                        (Some(update::AppImage::Mounted(f)), Some(m)) if in_tree(p, m) => ui.label(format!("Starts the game inside {}", f.display())),
+                        _ => ui.label(format!("Starts {}", p.display())),
+                    },
+                    None => skin_paint::warning(ui, &format!("{} was not found beside the launcher.", launch::GAME_EXE)),
+                };
+                if ui.add(theme::button(theme::Kind::Regular, "Choose the game program…")).clicked() {
+                    if cfg!(windows) {
+                        if let Some(f) = pick_file("nvforever") {
+                            self.set_launcher_key("Exe", &f.display().to_string());
+                        }
+                    } else {
+                        // The AppImage's own game is not offered: its mount path cannot be stored.
+                        let stored = self.exe.as_ref().filter(|p| mounted_exe_refusal(p, self.appimage_mount.as_deref()).is_none());
+                        let shown = stored.map(|p| p.display().to_string()).unwrap_or_default();
+                        self.ask_path(PathBox::new("Game program", PathKind::File, PathFor::LauncherExe).with_text(&shown));
                     }
-                } else {
-                    let shown = self.exe.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-                    self.ask_path(PathBox::new("Game program", PathKind::File, PathFor::LauncherExe).with_text(&shown));
                 }
-            }
+            });
         });
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "NVFOREVER.INI");
         self.ini_card(ui);
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "VERSION");
         card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -9909,14 +10121,14 @@ impl App {
                 }
             });
             self.channel_row(ui);
-            let install = install_dir(self.game().as_ref());
-            let kept = install.as_ref().ok().and_then(|d| update::previous_version(d));
+            let install = self.place();
+            let kept = install.as_ref().ok().and_then(|p| p.previous_version(version()));
             match (&install, kept) {
-                (Ok(dir), Some((v, _))) => {
+                (Ok(place), Some(v)) => {
                     let busy = !matches!(self.upd, Upd::Idle | Upd::Failed(_));
                     let b = ui.add_enabled(!busy, theme::button(theme::Kind::Regular, format!("Roll back to {}", shown_version(&v))));
                     if b.on_hover_text("Put the version the last update replaced back (this one is kept in its place). Saves, settings and mods are not touched.").clicked() {
-                        self.roll_back(dir.clone(), ui.ctx());
+                        self.roll_back(place.clone(), ui.ctx());
                     }
                 }
                 (Ok(_), None) => {
@@ -9934,10 +10146,10 @@ impl App {
                 }
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "HOME FOLDER");
         self.home_card(ui);
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "FOLDERS");
         if let Some(h) = self.home.clone() {
             ui.horizontal_wrapped(|ui| {
@@ -9967,12 +10179,12 @@ impl App {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Where NVForever keeps its settings, load order, saves, logs, mods and screenshots.").small().color(theme::p().weak));
-            ui.label(home_folder::source_line(&choice));
             if let Some(m) = home_folder::missing_line(&choice) {
                 ui.label(RichText::new(m).color(theme::p().bad));
             }
             let env = choice.source == fnv_install::home_location::HomeSource::Env;
-            ui.horizontal(|ui| {
+            control_row(ui, |ui| {
+                ui.label(home_folder::source_line(&choice));
                 if ui.add_enabled(!env && !busy, theme::button(theme::Kind::Regular, "Change…")).clicked() {
                     act = Some(HomeAct::Change);
                 }
@@ -10109,6 +10321,9 @@ fn megabytes(b: u64) -> String {
     format!("{:.1} MB", b as f64 / 1_048_576.0)
 }
 
+/// Why the Stable / Nightly switch is off in the AppImage (docs/linux-appimage.md).
+const APPIMAGE_NO_NIGHTLY: &str = "Nightly builds have no AppImage. The .tar.gz from the release page has the switch; both use the same settings and mods.";
+
 /// The NIGHTLY mark beside the version (docs/design/nightly-channel.md §7).
 fn nightly_badge(ui: &mut egui::Ui, size: f32) {
     Frame::new().fill(theme::p().gold).corner_radius(theme::p().radius(3)).inner_margin(Margin::symmetric(5, 1)).show(ui, |ui| {
@@ -10148,7 +10363,9 @@ impl App {
             });
         });
         if let Err(e) = &here {
-            ui.label(RichText::new(format!("Switching builds: {e}")).small().color(theme::p().weak));
+            // The AppImage says why it does not switch; why it does not update stands below.
+            let why = self.appimage.as_ref().map_or_else(|| e.clone(), |_| APPIMAGE_NO_NIGHTLY.to_string());
+            ui.label(RichText::new(format!("Switching builds: {why}")).small().color(theme::p().weak));
         }
         if this == Channel::Stable && nightly_installed {
             let b = ui.add_enabled(!busy, theme::button(theme::Kind::Regular, "Remove Nightly"));
@@ -10260,7 +10477,7 @@ impl App {
                     Upd::Ready(_) => {
                         ui.label(RichText::new("Downloaded. It installs as soon as the game is closed.").color(theme::p().good));
                     }
-                    Upd::Installing | Upd::Closing => {
+                    Upd::Installing | Upd::Starting | Upd::Closing => {
                         ui.add(egui::ProgressBar::new(1.0).animate(true).text(Phase::Installing.words()));
                     }
                     Upd::Failed(e) => {
@@ -10348,8 +10565,8 @@ impl App {
             self.pick_rx = None;
             self.pick_list = Some(r);
         }
-        let install = install_dir(self.game().as_ref());
-        let kept = install.as_ref().ok().and_then(|d| update::previous_version(d)).map(|(v, _)| v);
+        let install = self.place();
+        let kept = install.as_ref().ok().and_then(|p| p.previous_version(version()));
         let mut open = true;
         let mut chosen: Option<news::Latest> = None;
         let mut back = false;
@@ -10400,8 +10617,8 @@ impl App {
         }
         if back {
             open = false;
-            if let Ok(dir) = install.clone() {
-                self.roll_back(dir, ctx);
+            if let Ok(place) = install.clone() {
+                self.roll_back(place, ctx);
             }
         }
         if let Some(l) = chosen {
@@ -10454,12 +10671,29 @@ impl App {
 // ---- The updater ----
 
 impl App {
-    /// Download, check and unpack the newest release in the background.
+    /// What an update of this launcher replaces, when it may: the AppImage it runs from, else
+    /// its folder.
+    fn place(&self) -> Result<Place, String> {
+        let game = self.game();
+        match &self.image {
+            Some(i) => i.check(game.as_ref()).map(|()| Place::Image(i.clone())),
+            None => install_dir(game.as_ref()).map(Place::Folder),
+        }
+    }
+
+    /// Download and check the newest release in the background.
     fn start_update(&mut self, ctx: &egui::Context) {
         // The first nightly downloads into the nightly's cache (§6), from the nightly repository.
         let latest = if self.upd_new_nightly { self.nightly_latest.clone() } else { self.upd_pick.clone().or_else(|| self.latest.clone()) };
         let home = self.home.as_ref().map(|h| if self.upd_new_nightly { h.for_channel(nvf_build::Channel::Nightly) } else { h.clone() });
         let (Some(latest), Some(home)) = (latest, home) else { return };
+        let place = match self.place() {
+            Ok(p) => p,
+            Err(e) => {
+                self.upd = Upd::Failed(e);
+                return;
+            }
+        };
         let game = self.game();
         let (tx, rx) = channel();
         self.upd_cancel = Arc::new(AtomicBool::new(false));
@@ -10469,7 +10703,7 @@ impl App {
                 let _ = tx.send(m);
                 c.request_repaint();
             };
-            let r = update::prepare(&latest, &home.cache(), game.as_ref(), &send, &cancel);
+            let r = update::prepare(&latest, &place, &home.cache(), game.as_ref(), &send, &cancel);
             send(Msg::Ready(r));
         });
         self.upd_rx = Some(rx);
@@ -10478,8 +10712,8 @@ impl App {
 
     fn start_install(&mut self, ctx: &egui::Context, ready: update::Ready) {
         let game = self.game();
-        let dir = match install_dir(game.as_ref()) {
-            Ok(d) => d,
+        let place = match self.place() {
+            Ok(p) => p,
             Err(e) => {
                 self.upd = Upd::Failed(e);
                 return;
@@ -10487,7 +10721,8 @@ impl App {
         };
         let (tx, rx) = channel();
         let c = ctx.clone();
-        if self.upd_new_nightly {
+        if let (true, Place::Folder(dir)) = (self.upd_new_nightly, &place) {
+            let dir = dir.clone();
             // The first nightly: into `<install>/nightly`, then the saves copied if asked (§5, §6).
             let copy = self.switch_copy_saves.then(|| self.home.as_ref().map(|h| (h.for_channel(nvf_build::Channel::Stable).saves(), h.for_channel(nvf_build::Channel::Nightly).saves()))).flatten();
             std::thread::spawn(move || {
@@ -10503,29 +10738,37 @@ impl App {
             return;
         }
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Installed(update::install(&dir, &ready, version(), game.as_ref())));
+            let _ = tx.send(Msg::Installed(place.install(&ready, version(), game.as_ref())));
             c.request_repaint();
         });
         self.upd_rx = Some(rx);
         self.upd = Upd::Installing;
     }
 
-    fn roll_back(&mut self, dir: PathBuf, ctx: &egui::Context) {
+    fn roll_back(&mut self, place: Place, ctx: &egui::Context) {
         if self.running() {
             let first = if self.bench.is_some() { "Wait for the benchmark to finish" } else { "Close the game first" };
             self.message = Some((format!("{first}, then roll back."), true));
             return;
         }
-        match update::roll_back(&dir, version(), self.game().as_ref()) {
-            Ok(v) => match self.restart_launcher(&dir, "--rolled-back") {
-                Ok(()) => self.close_self(ctx, "The older version is back and its launcher is open, so this one closes.", true),
-                Err(e) => self.message = Some((format!("Rolled back to {}; start the launcher again ({e}).", shown_version(&v)), false)),
+        const WHY: &str = "The older version is back and its launcher is open, so this one closes.";
+        match place.roll_back(version(), self.game().as_ref()) {
+            Ok(v) => match &place {
+                Place::Folder(dir) => match self.restart_launcher(dir, "--rolled-back") {
+                    Ok(()) => self.close_self(ctx, WHY, true),
+                    Err(e) => self.message = Some((format!("Rolled back to {}; start the launcher again ({e}).", shown_version(&v)), false)),
+                },
+                Place::Image(image) => {
+                    self.start_image(image, &v, "--rolled-back", WHY);
+                    self.watch_start(ctx);
+                }
             },
             Err(e) => self.message = Some((format!("Roll back failed, nothing was changed: {e}"), true)),
         }
     }
 
     fn poll_update(&mut self, ctx: &egui::Context, running: bool) {
+        self.watch_start(ctx);
         while let Some(m) = self.upd_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             match m {
                 Msg::Phase(p) => {
@@ -10550,10 +10793,16 @@ impl App {
                 }
                 Msg::Installed(Ok(v)) => {
                     self.upd_rx = None;
+                    const WHY: &str = "The update is in and the new launcher is open, so this one closes.";
+                    if let Some(image) = self.image.clone() {
+                        self.start_image(&image, &v, "--updated", WHY);
+                        self.watch_start(ctx);
+                        return;
+                    }
                     let restarted = install_dir(self.game().as_ref()).and_then(|d| self.restart_launcher(&d, "--updated").map_err(|e| e.to_string()));
                     self.upd = Upd::installed(&restarted);
                     match restarted {
-                        Ok(()) => self.close_self(ctx, "The update is in and the new launcher is open, so this one closes.", true),
+                        Ok(()) => self.close_self(ctx, WHY, true),
                         Err(e) => {
                             self.latest = None;
                             self.message = Some((format!("Updated to {}; start the launcher again ({e}).", shown_version(&v)), false));
@@ -10579,7 +10828,7 @@ impl App {
         }
         let picked = self.upd_pick.is_some();
         let Some(l) = self.upd_pick.clone().or_else(|| self.latest.clone()) else { return };
-        let size = update::target().and_then(|t| update::choose_asset(&l.assets, &l.tag, t)).map(|(a, _)| a.size);
+        let size = update::download_of(&l, self.appimage.is_some()).map(|a| a.size);
         let mut open = true;
         // A set width (most of the launcher's, at most 760): a window left to size itself
         // shrinks to its text and wraps the notes into a narrow column.
@@ -10625,7 +10874,10 @@ impl App {
                     });
                 }
                 ui.add_space(14.0);
-                let install = install_dir(self.game().as_ref());
+                let install = match (&self.image, update::no_appimage(&l.assets, &shown_version(&l.version))) {
+                    (Some(_), Some(none)) => Err(none),
+                    _ => self.place(),
+                };
                 match &self.upd {
                     Upd::Idle => {
                         let note = match &install {
@@ -10665,7 +10917,7 @@ impl App {
                             _ => "Downloaded.",
                         }).color(theme::p().good));
                     }
-                    Upd::Installing | Upd::Closing => {
+                    Upd::Installing | Upd::Starting | Upd::Closing => {
                         ui.add(egui::ProgressBar::new(1.0).animate(true).text(Phase::Installing.words()));
                     }
                     Upd::Failed(e) => {
@@ -10964,6 +11216,17 @@ mod tests {
     /// #5085: the Benchmark page names TTW only when it runs TTW's scenes, and its fixed look's
     /// window is the engine's benchmark window (`--size`'s default).
     #[test]
+    fn countdown_pill_avoids_overlap() {
+        // Wide bar (1216 pt): stays centred at 608.
+        assert_eq!(countdown_pill_x(608.0, 320.0, 1000.0, 260.0), Some(608.0));
+        // Tight bar (900 pt) where centred would touch the left side: shifts right without touching right.
+        let cx = countdown_pill_x(450.0, 360.0, 700.0, 260.0).unwrap();
+        assert!(cx - 130.0 >= 368.0 && cx + 130.0 <= 692.0, "{cx}");
+        // Too narrow at 900 pt with wide controls: skipped rather than overlapping.
+        assert_eq!(countdown_pill_x(450.0, 360.0, 620.0, 260.0), None);
+    }
+
+    #[test]
     fn benchmark_page_words() {
         assert_eq!(bench_scenes_line(false), "The 8 New Vegas scenes.");
         assert!(!bench_scenes_line(false).contains("Tale of Two") && !bench_scenes_line(false).contains("TTW"));
@@ -10998,6 +11261,8 @@ mod tests {
         assert!(!auto_update(Some("later"), true, args(&[])));
         assert!(!auto_update(Some("now"), true, args(&["--updated"])), "the started launcher does not update again");
         assert!(!auto_update(Some("now"), true, args(&["--rolled-back"])));
+        assert!(after_a_swap(args(&["--updated"])) && after_a_swap(args(&["--rolled-back"])));
+        assert!(!after_a_swap(args(&[])) && !after_a_swap(args(&["--channel"])));
     }
 
     #[test]
@@ -11010,6 +11275,9 @@ mod tests {
         let after = Upd::installed(&Err("no such file".into()));
         assert!(matches!(after, Upd::Idle));
         assert!(!after.refuses_close());
+        // An AppImage just started is watched until it is up: this window can still put the
+        // version before back, so it stays.
+        assert!(Upd::Starting.refuses_close());
         for u in [Upd::Idle, Upd::Working { phase: Phase::Checking, done: 0, total: 0 }, Upd::Failed(String::new())] {
             assert!(!u.refuses_close());
         }
@@ -11026,23 +11294,48 @@ mod tests {
         let no = |_: &str| false;
         let yes = |_: &str| true;
         // Nothing changed: nothing checked, the text as it was.
-        assert!(was.check(&was, no).is_ok());
+        assert!(was.check(&was, no, None).is_ok());
         assert_eq!(was.apply(&was, text), text);
         // CloseOnPlay alone, though the saved program is not there now.
         let close = IniForm { close: true, ..was.clone() };
-        assert!(close.check(&was, no).is_ok());
+        assert!(close.check(&was, no, None).is_ok());
         assert_eq!(
             close.apply(&was, text),
             "; mine\n[Game]\nPath=F:\\FNV\n\n[Launcher]\nExe=D:\\gone\\nvforever.exe\nCloseOnPlay=1\n\n[Settings]\nhud-colour=Amber\n"
         );
         // A changed program must be a file; an empty one clears the key.
         let exe = IniForm { exe: " C:\\NVF\\nvforever.exe ".into(), ..was.clone() };
-        assert!(exe.check(&was, no).is_err());
-        assert!(exe.check(&was, yes).is_ok());
+        assert!(exe.check(&was, no, None).is_err());
+        assert!(exe.check(&was, yes, None).is_ok());
         assert!(exe.apply(&was, text).contains("\nExe=C:\\NVF\\nvforever.exe\n"));
         let cleared = IniForm { exe: String::new(), ..was.clone() };
-        assert!(cleared.check(&was, no).is_ok());
+        assert!(cleared.check(&was, no, None).is_ok());
         assert!(cleared.apply(&was, text).contains("\nExe=\n"));
+        // A program inside the running AppImage's mount is refused; elsewhere it is not (#6630).
+        let mount = Path::new("/tmp/.mount_NVForeABC");
+        let mounted = IniForm { exe: "/tmp/.mount_NVForeABC/usr/lib/nvforever/nvforever".into(), ..was.clone() };
+        assert!(mounted.check(&was, yes, Some(mount)).unwrap_err().contains("inside the running AppImage"));
+        assert!(mounted.check(&was, yes, None).is_ok());
+        assert!(exe.check(&was, yes, Some(mount)).is_ok());
+        // The "Choose the game program…" box asks the same question before it stores a path.
+        assert!(mounted_exe_refusal(Path::new(&mounted.exe), Some(mount)).is_some());
+        assert!(mounted_exe_refusal(Path::new(&mounted.exe), None).is_none());
+        assert!(mounted_exe_refusal(Path::new("/opt/nvf/nvforever"), Some(mount)).is_none());
+        #[cfg(unix)]
+        {
+            let dir = std::env::temp_dir().join(format!("nvf-in-tree-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let tree = dir.join(".mount_real");
+            let prog = tree.join("usr/lib/nvforever/nvforever");
+            std::fs::create_dir_all(prog.parent().unwrap()).unwrap();
+            std::fs::write(&prog, b"").unwrap();
+            let link = dir.join("mount-link");
+            std::os::unix::fs::symlink(&tree, &link).unwrap();
+            assert!(in_tree(&prog, &link));
+            assert!(in_tree(&link.join("usr/lib/nvforever/nvforever"), &tree));
+            assert!(!in_tree(&dir.join("outside"), &link));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
         // A file without a [Launcher] section gets one at the end.
         let bare = "[Game]\nPath=F:\\FNV\n";
         let was = IniForm::read(bare);
@@ -11147,7 +11440,7 @@ mod tests {
         assert!(was.start.is_ttw());
         // TTW off: the base game's two lines, nothing else changed.
         let off = IniForm { start: Fields::original(), ..was.clone() };
-        assert!(off.check(&was, |_| false).is_ok());
+        assert!(off.check(&was, |_| false, None).is_ok());
         assert_eq!(off.apply(&was, text), "[General]\nsCharGenQuest=00102037\nsIntroMovie=FNVIntro.bik\n\n[Launcher]\nNews=0\n\n[Settings]\nhud-colour=Amber\n");
         assert_eq!(IniForm::read(&off.apply(&was, text)), off);
         // Another mod's start, from the Custom… window.

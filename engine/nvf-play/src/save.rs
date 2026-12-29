@@ -1325,6 +1325,43 @@ fn finish_save_shot(bridge: Res<ShotBridge>, mut state: ResMut<RenderSaveShot>) 
     }
 }
 
+/// The writer threads whose saves are not on disk yet.
+static WRITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counted in [`WRITERS`] from before the thread starts until it ends, a panic included.
+struct Writing(&'static std::sync::atomic::AtomicUsize);
+
+impl Writing {
+    fn start(count: &'static std::sync::atomic::AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Wait at most `limit` for the saves being written, from a thread without the world (a panic
+/// after the graphics device was lost, nvforever's crash.rs, #10017). A save still waiting for
+/// its picture is not among them.
+pub fn wait_for_writers(limit: std::time::Duration) {
+    wait_for(&WRITERS, limit);
+}
+
+fn wait_for(count: &std::sync::atomic::AtomicUsize, limit: std::time::Duration) -> bool {
+    let from = std::time::Instant::now();
+    while count.load(Ordering::SeqCst) > 0 {
+        if from.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
+}
+
 fn start_writer(w: &mut SaveWrites, batch: Vec<Unwritten>, shot: Option<Shot>) {
     if batch.is_empty() {
         return;
@@ -1335,7 +1372,9 @@ fn start_writer(w: &mut SaveWrites, batch: Vec<Unwritten>, shot: Option<Shot>) {
     // saves (e.g. travel autosave followed closely by a quicksave or second autosave) never
     // race on the same path or `.bak` file, without blocking the main thread.
     let prior: Vec<_> = w.threads.drain(..).filter(|t| !t.is_finished()).collect();
+    let writing = Writing::start(&WRITERS);
     w.threads.push(std::thread::spawn(move || {
+        let _writing = writing;
         for prev in prior {
             let _ = prev.join();
         }
@@ -1430,7 +1469,16 @@ fn report_written(world: &mut World) {
 /// Quitting (or starting again for a load) while saves are not on disk: write those still
 /// waiting for their picture without one and wait for the writer threads.
 pub(crate) fn flush_on_exit(world: &mut World) {
-    if world.resource::<Messages<AppExit>>().is_empty() || !world.resource::<SaveWrites>().busy() {
+    if !world.resource::<Messages<AppExit>>().is_empty() {
+        write_out_now(world);
+    }
+}
+
+/// Write the saves still waiting for their picture without one, and wait for the writer
+/// threads: for a run that ends here and now, a lost graphics device's too (nvforever's
+/// crash.rs, #10017), where no `Last` schedule runs again.
+pub fn write_out_now(world: &mut World) {
+    if !world.get_resource::<SaveWrites>().is_some_and(SaveWrites::busy) {
         return;
     }
     let mut w = world.resource_mut::<SaveWrites>();
@@ -1720,6 +1768,9 @@ fn apply_engine(world: &mut World) {
     }
     if let Some(mut falls) = world.get_resource_mut::<crate::falls::Falls>() {
         falls.reset_landing_airtime();
+    }
+    if let Some(mut radio) = world.get_resource_mut::<crate::radio::Radio>() {
+        radio.clear_itr_injected();
     }
     // Before the trigger part, which a save from before #7353 does not have (#8724).
     crate::script_trigger::loading(world);
@@ -2444,6 +2495,41 @@ mod tests {
         drop(world);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    /// #10017: a thread that ends the run waits for the save being written, and no longer than
+    /// it says.
+    #[test]
+    fn the_wait_for_a_save_ends_with_its_writer_or_at_the_limit() {
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        assert!(wait_for(&COUNT, std::time::Duration::ZERO));
+        let writing = Writing::start(&COUNT);
+        assert!(!wait_for(&COUNT, std::time::Duration::from_millis(20)));
+        std::thread::spawn(move || {
+            let _writing = writing;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        });
+        assert!(wait_for(&COUNT, std::time::Duration::from_secs(20)));
+    }
+
+    /// #10017: a lost graphics device ends the run with no `AppExit` and no `Last` schedule;
+    /// a save still waiting for its picture gets to its file all the same.
+    #[test]
+    fn a_save_under_way_is_written_out_without_an_exit_message() {
+        let (mut world, path, previous) = csty_save_world("lost-device", "SetCombatStyleTraitNumeric OwnedSaveStyle 42 2");
+        world.init_resource::<SaveLog>();
+        world.init_resource::<Messages<SaveDone>>();
+        world.init_resource::<Messages<AppExit>>();
+        save_now(&mut world, &SaveRequest { name: "lost-device".into(), kind: SaveKind::Manual }).unwrap();
+        flush_on_exit(&mut world);
+        assert!(world.resource::<SaveWrites>().busy(), "no exit was asked for");
+        write_out_now(&mut world);
+        assert!(!world.resource::<SaveWrites>().busy());
+        assert_ne!(std::fs::read(&path).unwrap(), previous);
+        // Nothing to write, and a world with no saves at all.
+        write_out_now(&mut world);
+        write_out_now(&mut World::new());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// Exercise the real save entry point, including its SaveGame callback. A
