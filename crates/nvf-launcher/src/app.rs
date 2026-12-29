@@ -9,7 +9,7 @@ use crate::intro;
 use crate::launch::{self, Start};
 use crate::news::{self, Post, Source};
 use crate::path_box::{self, PathBox, PathKind};
-use crate::skin_paint::{self, card};
+use crate::skin_paint::{self, card as skin_card};
 use crate::system_dialog;
 use crate::theme;
 use crate::tools::{self, Tool};
@@ -1919,23 +1919,23 @@ impl App {
         ui.add_space(8.0);
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Run").strong());
-            ui.label(bench_scenes_line(ttw));
-            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Run").strong());
+                ui.label(bench_scenes_line(ttw));
+            });
             ui.label(RichText::new("Settings").strong());
             ui.add_enabled_ui(self.bench.is_none(), |ui| {
-                ui.horizontal(|ui| {
+                control_row(ui, |ui| {
                     ui.radio_value(&mut self.bench_mine, false, "Fixed look");
                     ui.add_enabled_ui(!self.bench_mine, |ui| {
                         for p in [crate::bench::Preset::Vanilla, crate::bench::Preset::Enhanced] {
                             theme::selectable_value(ui, &mut self.bench_preset, p, p.label());
                         }
                     });
-                });
-                let tiers = self.bench_tiers();
-                if !tiers.is_empty() {
-                    let at = self.bench_tier();
-                    ui.horizontal(|ui| {
+                    let tiers = self.bench_tiers();
+                    if !tiers.is_empty() {
+                        let at = self.bench_tier();
+                        ui.add_space(8.0);
                         ui.add_enabled_ui(!self.bench_mine, |ui| {
                             ui.label("Quality");
                             for t in tiers {
@@ -1944,8 +1944,8 @@ impl App {
                                 }
                             }
                         });
-                    });
-                }
+                    }
+                });
                 ui.label(RichText::new(BENCH_FIXED).small().color(theme::p().weak));
                 if !self.bench_mine {
                     ui.label(RichText::new(if self.bench_tier().is_some() { BENCH_QUALITY } else { BENCH_NO_QUALITY }).small().color(theme::p().weak));
@@ -1953,14 +1953,13 @@ impl App {
                 ui.radio_value(&mut self.bench_mine, true, "My settings");
                 ui.label(RichText::new(BENCH_MINE).small().color(theme::p().weak));
             });
-            ui.add_space(6.0);
+            ui.add_space(2.0);
             ui.label(RichText::new(BENCH_BASE_ONLY).small().color(theme::p().weak));
             if ttw {
                 ui.label(RichText::new(BENCH_TTW_MODS).small().color(theme::p().weak));
             }
             let minutes: u64 = suites.iter().map(|s| s.minutes()).sum();
             ui.label(RichText::new(BENCH_TIME.replace("{n}", &minutes.to_string())).small().color(theme::p().weak));
-            ui.add_space(6.0);
             if reports_on(&self.ini_text) {
                 ui.add_enabled_ui(self.bench.is_none(), |ui| {
                     ui.checkbox(&mut self.bench_upload, BENCH_UPLOAD);
@@ -2172,8 +2171,18 @@ impl eframe::App for App {
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Popup) {
             self.theme_popup_window(ctx);
         }
-        let margin = skin_paint::content_margin(ui);
-        egui::CentralPanel::default().frame(Frame::new().fill(theme::clear(theme::p().bg)).inner_margin(margin)).show(ui, |ui| theme::backed(ui, theme::p().bg, |ui| { let page = ui.clip_rect(); skin_paint::page(ui); match self.page {
+        let margin = if skin_paint::metrics(ui).is_some() {
+            skin_paint::content_margin(ui)
+        } else {
+            Margin::symmetric(12, 8)
+        };
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(theme::clear(theme::p().bg)).inner_margin(margin))
+            .show(ui, |ui| {
+                theme::backed(ui, theme::p().bg, |ui| {
+                    let page = ui.clip_rect();
+                    skin_paint::page(ui);
+                    match self.page {
             Page::Home => self.home_page(ui),
             Page::Settings => self.settings_page(ui),
             Page::Mods if self.warning.pending() => {
@@ -2212,9 +2221,11 @@ impl eframe::App for App {
                 });
             }
         }
-        if theme::p().scanlines {
-            skin_paint::scanlines(ui, page, self.scanlines);
-        } }));
+                    if theme::p().scanlines {
+                        skin_paint::scanlines(ui, page, self.scanlines);
+                    }
+                })
+            });
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Separator) {
             self.separator_window(ctx);
         }
@@ -2353,37 +2364,38 @@ impl App {
         let styled = sizes.is_some();
         let panel = egui::Panel::top("top");
         let panel = if let Some(m) = &sizes { panel.exact_size(m.top_bar_height) } else { panel };
-        let margin = if styled { Margin::symmetric(12, 3) } else { Margin::symmetric(16, 8) };
+        let margin = if styled { Margin::symmetric(12, 3) } else { Margin::symmetric(12, 6) };
         skin_paint::bar(root, "top_bar", panel, margin, true, |ui| {
             skin_paint::row(ui, styled, |ui| {
-                ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(if styled { 42.0 } else { 44.0 })));
+                ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(if styled { 42.0 } else { 36.0 })));
                 let title = |ui: &mut egui::Ui| {
                     let p = theme::p();
                     let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(ink)));
                     skin_paint::title_ornament(ui, name.rect);
                 };
-                let picker = |ui: &mut egui::Ui| {
+                let mut picker = |ui: &mut egui::Ui| {
                     let p = theme::p();
                     skin_paint::words(ui, "top_bar", p.panel, p.weak, p.text, |ui, ink| ui.label(RichText::new("Launcher").small().color(ink)));
                     self.theme_picker(ui);
                 };
-                skin_paint::column(ui, styled, |ui| {
-                    if styled {
+                if styled {
+                    skin_paint::column(ui, true, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                    } else {
-                        ui.add_space(2.0);
-                    }
-                    title(ui);
-                    if styled {
                         // The box as high as the row, so that the word before it stands in its middle.
                         ui.spacing_mut().interact_size.y = 24.0;
                         ui.spacing_mut().button_padding.y = 2.0;
-                    }
-                    ui.horizontal(picker);
-                });
+                        title(ui);
+                        ui.horizontal(picker);
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        title(ui);
+                        picker(ui);
+                    });
+                }
                 // A style's ground for it stands between the title and the buttons, so it waits for both.
                 let waits = skin_paint::has_readout(ui);
-                let shown = !waits && self.countdown(ui, None);
+                let shown = waits && self.countdown(ui, None);
                 let left = ui.min_rect().right().max(skin_paint::title_end(ui));
                 let buttons = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(h) = &self.home {
@@ -2399,7 +2411,7 @@ impl App {
                     }
                 });
                 let right = buttons.response.rect.left();
-                if !shown && !(waits && self.countdown(ui, Some((left, right)))) {
+                if !shown && !self.countdown(ui, Some((left, right))) {
                     skin_paint::centre(ui, left, right);
                 }
             });
@@ -2527,25 +2539,34 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         draw_countdown(ui, &n.version, time, room)
     }
+}
 
+/// Horizontal centre for the top-bar countdown pill between `left` and `right` with an 8 pt
+/// margin on each side. Stays at `bar_center_x` when it fits, shifts into the remaining gap when
+/// tight, and returns `None` when it cannot fit without overlapping.
+fn countdown_pill_x(bar_center_x: f32, left: f32, right: f32, width: f32) -> Option<f32> {
+    let min_x = left + 8.0;
+    let max_x = right - 8.0;
+    if width <= 0.0 || width > max_x - min_x {
+        return None;
+    }
+    Some(bar_center_x.clamp(min_x + width / 2.0, max_x - width / 2.0))
+}
+
+impl App {
     fn nav(&mut self, root: &mut egui::Ui) {
         let sizes = skin_paint::metrics(root);
         let styled = sizes.is_some();
-        let margin = sizes.as_ref().map_or(12, |m| m.side_bar_margin as i8);
-        let width = if styled { crate::skin_geometry::SIDE_BAR_WIDTH } else { 210.0 };
+        let margin = sizes.as_ref().map_or(10, |m| m.side_bar_margin as i8);
+        let width = if styled { crate::skin_geometry::SIDE_BAR_WIDTH } else { 180.0 };
         skin_paint::bar(root, "side_bar", egui::Panel::left("nav").exact_size(width).resizable(false), Margin::same(margin), false, |ui| {
             skin_paint::list_fade(ui, "side_bar");
-            // Closer together in a low window with a style, so that the last ones stay in sight.
+            // Closer together in a low window, so that the last ones stay in sight.
             let each = (ui.available_height() - NAV_LINE) / (nav_pages().len() + NAV_LINKS.len()) as f32;
             let gap = (each - NAV_BUTTON).clamp(2.0, 4.0);
             egui::ScrollArea::vertical().id_salt("nav").auto_shrink([false, false]).show(ui, |ui| {
-            if styled {
-                ui.spacing_mut().item_spacing.y = gap;
-                ui.spacing_mut().interact_size.y = NAV_BUTTON;
-            } else {
-                ui.add_space(4.0);
-                ui.spacing_mut().interact_size.y = 42.0;
-            }
+            ui.spacing_mut().item_spacing.y = gap;
+            ui.spacing_mut().interact_size.y = NAV_BUTTON;
             for (page, name) in nav_pages() {
                 if nav_button(ui, name, self.page == page).clicked() {
                     self.page = page;
@@ -2566,13 +2587,7 @@ impl App {
                     }
                 }
             }
-            if !styled {
-                ui.add_space(6.0);
-            }
             ui.separator();
-            if !styled {
-                ui.add_space(6.0);
-            }
             for (link, name) in NAV_LINKS {
                 let (on, hover) = match link {
                     NavLink::Website => (false, news::SITE),
@@ -2595,13 +2610,12 @@ impl App {
         let pad_y = sizes.as_ref().map_or(4, |m| m.bottom_bar_padding as i8);
         let style_h = sizes.as_ref().map(|m| m.bottom_bar_height);
         let h = skin_paint::bar_height(self.bar_h, style_h);
-        skin_paint::bar(root, "bottom_bar", egui::Panel::bottom("bottom").exact_size(h).resizable(false), Margin::symmetric(12, pad_y), true, |ui| {
+        let margin = Margin { left: 12, right: 12, top: pad_y, bottom: if style_h.is_some() { pad_y } else { 8 } };
+        skin_paint::bar(root, "bottom_bar", egui::Panel::bottom("bottom").exact_size(h).resizable(false), margin, true, |ui| {
             let (bar, strip, ground) = (ui.clip_rect(), skin_paint::strip_slot(ui), skin_paint::bottom_words(ui));
             // The top edge resizes the bar. There is no drawn grip; the buttons fill the rest.
             let gap = ui.spacing().item_spacing.y;
-            if style_h.is_some() {
-                ui.spacing_mut().item_spacing.y = 0.0;
-            }
+            ui.spacing_mut().item_spacing.y = 0.0;
             let (grip, grip_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::drag());
             if grip_resp.hovered() || grip_resp.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
@@ -3195,6 +3209,17 @@ pub(crate) fn conflict_counts(notes: &[Clash]) -> (usize, usize, usize, usize) {
     (wins.len(), loses.len(), files(&wins), files(&loses))
 }
 
+/// A row of controls and short words that wraps where it has to: as high as a button from its start,
+/// so that words before the first button stand in its middle.
+pub(crate) fn control_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal_wrapped(|ui| {
+        let button = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+        ui.set_row_height(button);
+        add(ui)
+    })
+    .inner
+}
+
 /// Draws the countdown to `version` (`time` left; None: no date yet) in the middle of the bar whose
 /// content `ui` is. `room`: what is free there, for a style with a ground of its own for it, where it
 /// says less, or stands beside the middle, rather than lie over its neighbours. False: no room for it.
@@ -3207,7 +3232,9 @@ fn draw_countdown(ui: &mut egui::Ui, version: &str, time: Option<String>, room: 
     };
     let whole = time.as_ref().map_or_else(|| full.clone(), |t| format!("{full} {t}"));
     let time = time.map(|t| ui.painter().layout_no_wrap(t, time_id, p.accent_text));
-    let room = room.filter(|_| skin_paint::has_readout(ui));
+    let has_readout = skin_paint::has_readout(ui);
+    let readout = room.filter(|_| has_readout);
+    let plain_room = if has_readout { None } else { room };
     for (i, lead) in [Some(full), Some(short), None].into_iter().enumerate() {
         let lead = lead.map(|t| ui.painter().layout_no_wrap(t, lead_id.clone(), p.weak));
         let gap = if lead.is_some() && time.is_some() { 12.0 } else { 0.0 };
@@ -3216,12 +3243,17 @@ fn draw_countdown(ui: &mut egui::Ui, version: &str, time: Option<String>, room: 
         if width <= 0.0 {
             break;
         }
-        let (at, inks) = if let Some((left, right)) = room {
+        let (at, inks) = if let Some((left, right)) = readout {
             let Some(at) = skin_paint::readout(ui, left, right, width) else { continue };
             (at, skin_paint::ground(ui, "top_bar_readout", at.expand2(Vec2::new(6.0, 0.0)), p.selected, [p.weak, p.accent_text], p.text))
         } else {
-            // The middle of the whole bar, not of what the row has left after the logo.
-            let pill = egui::Rect::from_center_size(ui.clip_rect().center(), Vec2::new(width + 40.0, 34.0));
+            let center_x = if let Some((left, right)) = plain_room {
+                let Some(center_x) = countdown_pill_x(ui.clip_rect().center().x, left, right, width + 40.0) else { continue };
+                center_x
+            } else {
+                ui.clip_rect().center().x
+            };
+            let pill = egui::Rect::from_center_size(egui::pos2(center_x, ui.clip_rect().center().y), Vec2::new(width + 40.0, 34.0));
             ui.painter().rect(pill, CornerRadius::same(p.radius(17)), p.selected, Stroke::new(1.0, p.gold_dim), egui::StrokeKind::Inside);
             (pill.shrink2(Vec2::new(16.0, 0.0)), [p.weak, p.accent_text])
         };
@@ -3607,6 +3639,19 @@ fn part_text(v: f32) -> String {
 
 // ---- The pages ----
 
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if skin_paint::metrics(ui).is_some() {
+        return skin_card(ui, add);
+    }
+    Frame::new()
+        .fill(theme::box_fill(ui, theme::p().card))
+        .corner_radius(theme::p().radius(6))
+        .stroke(Stroke::new(1.0, theme::p().line))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, add)
+        .inner
+}
+
 impl App {
     fn home_page(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -3657,7 +3702,7 @@ impl App {
                     ui.set_width(ui.available_width());
                     if let Some(bytes) = img {
                         let w = ui.available_width();
-                        ui.add(egui::Image::from_bytes(format!("bytes://news/{i}/{}", post.title), Bytes::Shared(bytes)).max_width(w).max_height(360.0).corner_radius(4));
+                        ui.add(egui::Image::from_bytes(format!("bytes://news/{i}/{}", post.title), Bytes::Shared(bytes)).max_width(w).max_height(300.0).corner_radius(4));
                     }
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&post.title).font(crate::fonts::title(24.0)).color(theme::p().accent_text));
@@ -3674,7 +3719,7 @@ impl App {
                         let s = ui.style_mut();
                         s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
                         s.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(14.0));
-                        s.spacing.item_spacing.y = 10.0;
+                        s.spacing.item_spacing.y = 8.0;
                         CommonMarkViewer::new().show(ui, &mut self.md, text);
                     });
                     ui.horizontal(|ui| {
@@ -3692,7 +3737,7 @@ impl App {
                         }
                     });
                 });
-                ui.add_space(12.0);
+                ui.add_space(4.0);
             }
         });
     }
@@ -3766,7 +3811,7 @@ impl App {
                     }
                     if heading.as_ref() != Some(&r.heading) {
                         if let Some(h) = &r.heading {
-                            ui.add_space(8.0);
+                            ui.add_space(if skin_paint::metrics(ui).is_some() { 8.0 } else { 4.0 });
                             skin_paint::section(ui, &h.to_uppercase());
                         }
                         heading = Some(r.heading.clone());
@@ -3784,7 +3829,7 @@ impl App {
 
     fn backup_max_picker(&mut self, ui: &mut egui::Ui) {
         let files = self.home.as_ref().map(plugin_backups).unwrap_or_default();
-        egui::ComboBox::from_id_salt("plugin-backup-max").selected_text(self.backup_max.to_string()).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("plugin-backup-max").width(36.0).selected_text(self.backup_max.to_string()).show_ui(ui, |ui| {
             for n in BACKUP_MAX {
                 if ui.add(theme::selectable(theme::Kind::Regular,self.backup_max == *n, n.to_string())).clicked() && self.backup_max != *n {
                     let extra = files.len().saturating_sub(*n as usize);
@@ -3801,7 +3846,7 @@ impl App {
 
     /// The NVForever.ini card's `[Launcher] Exe` box.
     fn exe_row(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
+        control_row(ui, |ui| {
             ui.label(RichText::new("Game program").small()).on_hover_text("[Launcher] Exe. Empty uses the program beside the launcher.");
             ui.add(theme::text_line(&mut self.ini.exe).hint_text("beside the launcher").desired_width((ui.available_width() - 160.0).max(120.0)));
             if ui.add(theme::button(theme::Kind::Regular, "Choose…")).clicked() {
@@ -3831,14 +3876,18 @@ impl App {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             self.start_row(ui, ttw);
-            ui.checkbox(&mut self.ini.news, "Fetch news").on_hover_text("[Launcher] News. Ask nv-forever.com (and GitHub) for the news when the launcher opens.");
-            ui.checkbox(&mut self.ini.close, "Close the launcher when the game starts").on_hover_text("[Launcher] CloseOnPlay.");
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.ini.news, "Fetch news").on_hover_text("[Launcher] News. Ask nv-forever.com (and GitHub) for the news when the launcher opens.");
+                ui.checkbox(&mut self.ini.close, "Close the launcher when the game starts").on_hover_text("[Launcher] CloseOnPlay.");
+            });
             self.exe_row(ui);
             let device = ini_get(&self.ini_text, "Controls", "Input Device").filter(|s| !s.is_empty()).unwrap_or_else(|| "not set".into());
-            ui.label(RichText::new(format!("Input device: {device}")).small().color(theme::p().weak)).on_hover_text("[Controls] Input Device. The game writes this. It is not changed here.");
-            if let Some(path) = self.ini_path() {
-                ui.label(RichText::new(path.display().to_string()).small().color(theme::p().weak)).on_hover_text("The file these values are saved in. Its folder is NVFOREVER_HOME when that is set, else Documents\\My Games\\NVForever on Windows, ~/Library/Application Support/NVForever on macOS, and ~/.local/share/nvforever (or $XDG_DATA_HOME/nvforever) on Linux.");
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("Input device: {device}")).small().color(theme::p().weak)).on_hover_text("[Controls] Input Device. The game writes this. It is not changed here.");
+                if let Some(path) = self.ini_path() {
+                    ui.label(RichText::new(path.display().to_string()).small().color(theme::p().weak)).on_hover_text("The file these values are saved in. Its folder is NVFOREVER_HOME when that is set, else Documents\\My Games\\NVForever on Windows, ~/Library/Application Support/NVForever on macOS, and ~/.local/share/nvforever (or $XDG_DATA_HOME/nvforever) on Linux.");
+                }
+            });
             let dirty = self.ini_form_dirty();
             ui.horizontal(|ui| {
                 if ui.add_enabled(dirty, gold_button("Save", dirty)).on_hover_text("Writes the values you changed into NVForever.ini.").clicked() {
@@ -3947,7 +3996,16 @@ impl App {
         let listed = matches!(key, "monitor" | "language") && self.display_choices(key).is_some();
         let value = own.or_else(|| r.start_value().map(str::to_string)).or_else(|| listed.then(String::new));
         let at_default = self.current(key).is_none() && value.is_some() && key != "reports-delete";
-        Frame::new().fill(theme::box_fill(ui, theme::p().card)).corner_radius(theme::p().radius(4)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        let margin = if skin_paint::metrics(ui).is_some() {
+            Margin::symmetric(12, 8)
+        } else {
+            Margin::symmetric(10, 6)
+        };
+        Frame::new()
+            .fill(theme::box_fill(ui, theme::p().card))
+            .corner_radius(theme::p().radius(4))
+            .inner_margin(margin)
+            .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 // Greyed as the game greys it: shown, its value kept, not changed here.
@@ -3956,8 +4014,14 @@ impl App {
                 }
                 let control_w = 260.0;
                 // Resolution's two lists carry their names to the left: room for them.
-                let column_w = if key == "resolution" { control_w + 90.0 } else { control_w };
+                let column_w = match key {
+                    "resolution" => control_w + 90.0,
+                    // Only the words "game default" stand there: the note takes the rest.
+                    _ if value.is_none() && key != "reports-delete" => 100.0,
+                    _ => control_w,
+                };
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
                     ui.set_width((ui.available_width() - column_w - 16.0).max(200.0));
                     let changed = self.edits.contains_key(key);
                     ui.horizontal_wrapped(|ui| {
@@ -4881,7 +4945,10 @@ impl App {
         let mut switch_to: Option<String> = None;
         ui.horizontal(|ui| {
             ui.add(egui::Label::new(RichText::new(theme::heading_text(&heading)).heading()).truncate()).on_hover_text(help);
-            ui.add(egui::Label::new(RichText::new("drag to reorder; lower mods win a shared file").small().color(theme::p().weak)).truncate()).on_hover_text(help);
+            // Left out where it would run under the buttons; the page's name shows the whole hint.
+            if ui.available_width() > 720.0 {
+                ui.add(egui::Label::new(RichText::new("drag to reorder; lower mods win a shared file").small().color(theme::p().weak)).truncate()).on_hover_text(help);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme::menu_button(ui, "…", |ui| {
                     if let Some(h) = &self.home {
@@ -4970,6 +5037,8 @@ impl App {
     /// The tabs on the right of the Mods page.
     fn right_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().button_padding.x = 7.0;
             for &(id, label, tip) in MOD_TABS {
                 if ui.add(theme::selectable(theme::Kind::Tab,self.right_tab == id, label)).on_hover_text(tip).clicked() {
                     self.right_tab = id;
@@ -9504,7 +9573,10 @@ impl App {
     fn backup_row(&mut self, ui: &mut egui::Ui) {
         let Some(home) = self.home.clone() else { return };
         let files = plugin_backups(&home);
-        ui.horizontal_wrapped(|ui| {
+        control_row(ui, |ui| {
+            // Close together: all of it on one line beside the mod list.
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding.x = 4.0;
             ui.label(RichText::new("Backups").small().color(theme::p().weak)).on_hover_text("The most load-order copies to keep. Not how many exist now.");
             self.backup_max_picker(ui);
             let shown = self.backup_pick.clone().unwrap_or_else(|| if files.is_empty() { "no backups".into() } else { "choose a backup".into() });
@@ -9516,6 +9588,14 @@ impl App {
                     }
                 }
             });
+            ui.spacing_mut().button_padding.x = 7.0;
+            // The two buttons stay beside each other: both on this row, or both on the next.
+            let pad = ui.spacing().button_padding.x;
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let words: f32 = ["Load backup", "Save backup"].map(|t| ui.painter().layout_no_wrap(t.into(), font.clone(), Color32::WHITE).size().x).iter().sum();
+            if ui.available_size_before_wrap().x < words + 4.0 * pad + ui.spacing().item_spacing.x {
+                ui.end_row();
+            }
             if ui.add_enabled(self.backup_pick.is_some(), theme::button(theme::Kind::Regular, "Load backup")).on_hover_text("Writes a profile from this backup. Nothing is linked into Data.").clicked() {
                 self.load_dated_backup();
             }
@@ -9876,29 +9956,32 @@ impl App {
                 Err(_) => {}
             }
         });
-        ui.add_space(12.0);
+        let section_gap = if skin_paint::metrics(ui).is_some() { 12.0 } else { 4.0 };
+        ui.add_space(section_gap);
         skin_paint::section(ui, "PROGRAM");
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            match &self.exe {
-                Some(p) => ui.label(format!("Starts {}", p.display())),
-                None => skin_paint::warning(ui, &format!("{} was not found beside the launcher.", launch::GAME_EXE)),
-            };
-            if ui.add(theme::button(theme::Kind::Regular, "Choose the game program…")).clicked() {
-                if cfg!(windows) {
-                    if let Some(f) = pick_file("nvforever") {
-                        self.set_launcher_key("Exe", &f.display().to_string());
+            control_row(ui, |ui| {
+                match &self.exe {
+                    Some(p) => ui.label(format!("Starts {}", p.display())),
+                    None => skin_paint::warning(ui, &format!("{} was not found beside the launcher.", launch::GAME_EXE)),
+                };
+                if ui.add(theme::button(theme::Kind::Regular, "Choose the game program…")).clicked() {
+                    if cfg!(windows) {
+                        if let Some(f) = pick_file("nvforever") {
+                            self.set_launcher_key("Exe", &f.display().to_string());
+                        }
+                    } else {
+                        let shown = self.exe.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                        self.ask_path(PathBox::new("Game program", PathKind::File, PathFor::LauncherExe).with_text(&shown));
                     }
-                } else {
-                    let shown = self.exe.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-                    self.ask_path(PathBox::new("Game program", PathKind::File, PathFor::LauncherExe).with_text(&shown));
                 }
-            }
+            });
         });
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "NVFOREVER.INI");
         self.ini_card(ui);
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "VERSION");
         card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -9934,10 +10017,10 @@ impl App {
                 }
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "HOME FOLDER");
         self.home_card(ui);
-        ui.add_space(12.0);
+        ui.add_space(section_gap);
         skin_paint::section(ui, "FOLDERS");
         if let Some(h) = self.home.clone() {
             ui.horizontal_wrapped(|ui| {
@@ -9967,12 +10050,12 @@ impl App {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Where NVForever keeps its settings, load order, saves, logs, mods and screenshots.").small().color(theme::p().weak));
-            ui.label(home_folder::source_line(&choice));
             if let Some(m) = home_folder::missing_line(&choice) {
                 ui.label(RichText::new(m).color(theme::p().bad));
             }
             let env = choice.source == fnv_install::home_location::HomeSource::Env;
-            ui.horizontal(|ui| {
+            control_row(ui, |ui| {
+                ui.label(home_folder::source_line(&choice));
                 if ui.add_enabled(!env && !busy, theme::button(theme::Kind::Regular, "Change…")).clicked() {
                     act = Some(HomeAct::Change);
                 }
@@ -10963,6 +11046,17 @@ mod tests {
 
     /// #5085: the Benchmark page names TTW only when it runs TTW's scenes, and its fixed look's
     /// window is the engine's benchmark window (`--size`'s default).
+    #[test]
+    fn countdown_pill_avoids_overlap() {
+        // Wide bar (1216 pt): stays centred at 608.
+        assert_eq!(countdown_pill_x(608.0, 320.0, 1000.0, 260.0), Some(608.0));
+        // Tight bar (900 pt) where centred would touch the left side: shifts right without touching right.
+        let cx = countdown_pill_x(450.0, 360.0, 700.0, 260.0).unwrap();
+        assert!(cx - 130.0 >= 368.0 && cx + 130.0 <= 692.0, "{cx}");
+        // Too narrow at 900 pt with wide controls: skipped rather than overlapping.
+        assert_eq!(countdown_pill_x(450.0, 360.0, 620.0, 260.0), None);
+    }
+
     #[test]
     fn benchmark_page_words() {
         assert_eq!(bench_scenes_line(false), "The 8 New Vegas scenes.");

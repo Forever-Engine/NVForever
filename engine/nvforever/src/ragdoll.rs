@@ -1721,7 +1721,7 @@ pub(crate) mod tests {
             root: None,
             root_track: None,
             carried: None,
-            hold_xy: None,
+            hold_xy: None, drifts: None,
             unbound: Default::default(),
         })
     }
