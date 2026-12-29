@@ -1157,7 +1157,7 @@ getgrassmodel	nvse_jip4	partial	Returns MODL session override or authored string
 getgrasstraitnumeric	nvse_jip4	partial	Reads GRAS DATA traits 0-9 including session sets, but no GRAS check on arg 0.
 getgrenadeholdtime	nvse_jg9	implemented	Returns the seconds the engine measured the player holding a thrown weapon trigger, kept after the throw until the next hold.
 getgrenadetimeheld	nvse_sup6	implemented	Returns the seconds the engine accumulated while the attack was held with a throwable weapon in hand, kept after the throw until the next press.
-getgridstoload	nvse_items	stub	Hardcodes the default of 5 without querying settings.
+getgridstoload	nvse_items	implemented	Reads the loaded General grid count including session overrides. Falls back to five when missing or malformed.
 getgroundmaterial	nvse_jip13	partial	Returns the ground material, defaulting to dirt when terrain material data is missing.
 gethair	call	implemented	Returns the hair form from the actor base HNAM field for the argument or calling reference, including SetHair session edits, or a null form when absent.
 gethaircolor	call	implemented	Returns one HCLR channel or the packed RGB hair color for the actor argument or calling reference, including SetHairColor session edits. Code 0 and codes other than 1, 2 and 3 return the packed value.
