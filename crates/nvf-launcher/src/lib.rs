@@ -3,6 +3,8 @@
 #[cfg(feature = "desktop")]
 mod app;
 #[cfg(feature = "desktop")]
+mod blend;
+#[cfg(feature = "desktop")]
 pub mod protocol;
 pub mod bench;
 pub mod catalog;
@@ -17,6 +19,8 @@ pub mod display;
 mod custom_theme;
 #[cfg(feature = "desktop")]
 mod dlss;
+#[cfg(feature = "desktop")]
+mod archive_tools;
 #[cfg(feature = "desktop")]
 mod fomod;
 #[cfg(feature = "desktop")]
@@ -50,7 +54,11 @@ mod picture_loader;
 #[cfg(feature = "desktop")]
 mod reports;
 #[cfg(feature = "desktop")]
+mod skin;
+#[cfg(feature = "desktop")]
 pub mod skin_geometry;
+#[cfg(feature = "desktop")]
+mod skin_paint;
 pub mod start;
 #[cfg(feature = "desktop")]
 mod system_dialog;

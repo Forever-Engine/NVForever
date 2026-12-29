@@ -317,7 +317,8 @@ fn faithful_keeps_its_composed_text() {
     // are made linear by the power 2.2 (`emissive_rule.z` 2),
     // and for #10052, whose only change to the composed text is `nif_material.wesl`'s `stacked_blend`, a particle
     // system's blended squares (`emissive_rule.z` below 0) kept from the single sheet's factor, and that factor in a view
-    // without the copy of the frame),
+    // without the copy of the frame, and again for its second part: the squared alpha of a blended system that tests
+    // alpha (`emissive_rule.y` below 0)),
     // and for #5883, whose first-person arms shade light adds the `NvfArmsShade` skip to
     // `pbr_functions.wesl` and its flag (bit 7) to `mesh_view_types.wesl` and `light.rs`, with
     // the four sets of definitions
@@ -325,8 +326,8 @@ fn faithful_keeps_its_composed_text() {
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0xdffa_6d2e_f0ef_ee7fu64), (true, false, 0x71a4_805b_c9b9_9015),
-        (false, true, 0xc063_55da_0250_71f3), (true, true, 0x2e53_67df_9b9e_dd55),
+        (false, false, 0xd02a_5c0d_34fc_31d6u64), (true, false, 0x77d0_9850_9a28_b880),
+        (false, true, 0xf6e2_3b91_891c_936e), (true, true, 0x6b5e_2258_25e6_5ebc),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }
@@ -346,10 +347,16 @@ fn rt_shadows_hook_first_person_display_variants() {
     let mut compiler = Compiler::with_rt_shadows_hook();
     for defs in [
         &["FIRST_PERSON_DEPTH", "PIPBOY_SCREEN"][..],
+        &["FIRST_PERSON_DEPTH", "PIPBOY_SCREEN", "NVF_CLOAK_MENU", "NIF_MAY_DISCARD", "FIRST_PERSON_DEPTH_CUT", "VIEW_TRANSMISSION_TEXTURE"],
+        &["FIRST_PERSON_DEPTH", "REFRACT", "VIEW_TRANSMISSION_TEXTURE"],
+        &["FIRST_PERSON_DEPTH", "REFRACT", "NVF_CLOAK_VECTOR", "NVF_SURFACE_WEATHER", "VIEW_TRANSMISSION_TEXTURE"],
+        &["FIRST_PERSON_DEPTH", "REFRACT", "NVF_CLOAK_VECTOR", "NIF_MAY_DISCARD", "VIEW_TRANSMISSION_TEXTURE"],
+        &["FIRST_PERSON_DEPTH", "REFRACT", "NVF_CLOAK_VECTOR", "VIEW_TRANSMISSION_TEXTURE"],
         &["FIRST_PERSON_DEPTH", "PIPBOY_SCREEN", "TRANSMITTING_DISPLAY", "NIF_MAY_DISCARD", "FIRST_PERSON_DEPTH_CUT", "VIEW_TRANSMISSION_TEXTURE"],
         &["FIRST_PERSON_DEPTH", "NIF_MAY_DISCARD", "FIRST_PERSON_DEPTH_CUT", "PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA", "VIEW_TRANSMISSION_TEXTURE"],
     ] {
         let shader = compiler.compile(NIF, defs);
+        assert_eq!(shader.wgsl.contains(".cloak_lamp"), defs.contains(&"NVF_CLOAK_VECTOR"));
         assert_eq!(shader.wgsl.contains("display_scene"), defs.contains(&"TRANSMITTING_DISPLAY"));
         assert_eq!(shader.wgsl.contains("add_peak"), defs.contains(&"BLEND_PREMULTIPLIED_ALPHA"));
     }

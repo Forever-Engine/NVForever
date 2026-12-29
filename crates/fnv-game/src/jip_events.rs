@@ -631,8 +631,11 @@ impl Game<'_> {
     }
 
     /// Resolve a materialized clone's declared type, keeping its own list edits.
-    /// Unmaterialized clones cannot use an absent copied list as a wildcard
-    /// (docs/spec-notes/jip-cloned-list-wildcard.md).
+    /// `TempCloneForm` now snapshots every cloned `FLST`'s members into `list_edits`
+    /// at clone time, so an untouched clone of a populated list uses its copied
+    /// members while an untouched clone of an empty list acts as an any-actor
+    /// wildcard [design] (docs/spec-notes/jip-cloned-list-wildcard.md). Unmaterialized
+    /// clones still fail closed instead of treating an absent list as a wildcard.
     fn jip_empty_form_list(&self, list: FormId) -> bool {
         if self.clones.contains_key(&list) && !self.list_edits.contains_key(&list) && !self.form_lists.contains_key(&list) {
             return false;

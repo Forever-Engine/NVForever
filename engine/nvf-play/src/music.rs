@@ -435,9 +435,9 @@ fn mix(t: &mut Track, dt: f32, volume: f32, duck: f32) {
 /// Whether the place's music is silenced: under the main menu, which plays its own
 /// theme, under the intro film, which has its own sound, under a scripted film that
 /// pauses it (PlayBink), and at the poker table, which plays its casino's station
-/// (`crate::poker`).
-fn in_front(main_menu: Option<&crate::main_menu::MainMenu>, intro: Option<&crate::intro::Intro>, poker: Option<&crate::poker::PokerScreen>) -> bool {
-    main_menu.is_some_and(|m| m.open) || intro.is_some_and(|i| i.silences_music()) || poker.is_some_and(|p| p.0.is_some())
+/// (`nvf_minigames::poker`).
+fn in_front(main_menu: Option<&crate::main_menu::MainMenu>, intro: Option<&crate::intro::Intro>, minigames: Option<&crate::minigame_hooks::MinigameState>) -> bool {
+    main_menu.is_some_and(|m| m.open) || intro.is_some_and(|i| i.silences_music()) || minigames.is_some_and(|m| m.poker_open)
 }
 
 /// Day for a set without a controller (an incidental set).
@@ -1025,7 +1025,7 @@ fn play(
     (main_menu, intro): (Option<Res<crate::main_menu::MainMenu>>, Option<Res<crate::intro::Intro>>),
     (tweaks, shared): (Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::coop_audio::SharedAudio>>),
     sfx: Option<Res<crate::sfx::Sfx>>,
-    poker: Option<Res<crate::poker::PokerScreen>>,
+    minigames: Option<Res<crate::minigame_hooks::MinigameState>>,
     sinks: Query<&AudioSink, With<MusicSound>>,
     mut grids: Local<MarkerGrids>,
 ) {
@@ -1035,7 +1035,7 @@ fn play(
     let now = time.elapsed_secs();
     let eye = player.eye();
     let hour = game_hour(&sim);
-    let front = in_front(main_menu.as_deref(), intro.as_deref(), poker.as_deref());
+    let front = in_front(main_menu.as_deref(), intro.as_deref(), minigames.as_deref());
     let audible = settings.play && settings.volume > 0.0 && !front;
 
     let was_paused = music.paused;
@@ -1393,7 +1393,7 @@ fn play(
 }
 
 /// The screens that hold the place's music down ([`mix_tracks`]).
-type Screens<'a> = (Option<Res<'a, crate::main_menu::MainMenu>>, Option<Res<'a, crate::intro::Intro>>, Option<Res<'a, crate::poker::PokerScreen>>);
+type Screens<'a> = (Option<Res<'a, crate::main_menu::MainMenu>>, Option<Res<'a, crate::intro::Intro>>, Option<Res<'a, crate::minigame_hooks::MinigameState>>);
 
 /// Each frame after [`play`]: the tracks' fades moved on and their levels handed to the
 /// mixer, at the player's volume, the conversation tweak and, for the place's music
@@ -1409,7 +1409,7 @@ fn mix_tracks(
     music: Option<ResMut<Music>>,
     state: Res<State<PlayState>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    (main_menu, intro, poker): Screens,
+    (main_menu, intro, minigames): Screens,
     radio: Option<Res<crate::radio::Radio>>,
 ) {
     let Some(mut music) = music else { return };
@@ -1425,7 +1425,7 @@ fn mix_tracks(
         }
     }
     let dt = time.delta_secs();
-    let front = in_front(main_menu.as_deref(), intro.as_deref(), poker.as_deref());
+    let front = in_front(main_menu.as_deref(), intro.as_deref(), minigames.as_deref());
     // The player's tweak turns the music down in a conversation [design: docs/design/tweaks.md].
     let talk = if *state.get() == PlayState::Dialogue { tweaks.as_ref().map_or(1.0, |t| t.dialogue_music_volume) } else { 1.0 };
     let volume = if settings.play && !front { settings.volume.max(0.0) * talk } else { 0.0 };
@@ -1644,7 +1644,7 @@ pub fn sync_codemod_music_stems(
         }
         let mut buffers = Vec::with_capacity(stems.len());
         for (_, asset, _) in &stems {
-            match bridge.read_package_asset(&owner_mod_id, asset) {
+            match bridge.read_mod_asset(&owner_mod_id, asset) {
                 Ok(bytes) => buffers.push(Arc::<[u8]>::from(bytes)),
                 Err(err) => {
                     warn!("codemod_p4b[music]: failed to load stem {asset:?} for {owner_mod_id}: {err}");
