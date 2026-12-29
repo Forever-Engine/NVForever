@@ -671,6 +671,7 @@ def wait_for_staging_game(
     loader_done_at: float | None = None
     seen_game = direct_game
     tracked: dict[int, Any] = {}
+    exited_handles: dict[int, Any] = {}
 
     try:
         while True:
@@ -678,13 +679,16 @@ def wait_for_staging_game(
             elapsed = now - start
             loader_rc = proc.poll()
 
-            # Check already-tracked verified handles first.
+            # Check already-tracked verified handles first; keep exited handles open
+            # until wait_for_staging_game returns so Windows cannot reuse those PIDs
+            # and later scans skip them instead of re-opening a dying process.
             for pid in list(tracked.keys()):
                 if not tracked[pid].is_alive():
-                    tracked.pop(pid).close()
+                    exited_handles[pid] = tracked.pop(pid)
 
             # Discover any newly spawned staging FalloutNV.exe instances.
-            for handle in _open_staging_game_handles(game_dir, known_pids=set(tracked.keys())):
+            known_pids = set(tracked.keys()) | set(exited_handles.keys())
+            for handle in _open_staging_game_handles(game_dir, known_pids=known_pids):
                 tracked[handle.pid] = handle
                 seen_game = True
 
@@ -709,7 +713,8 @@ def wait_for_staging_game(
                                 except subprocess.TimeoutExpired:
                                     return 1, "loader did not exit after staging game closed", False
                     # Rescan after loader exit in case the loader spawned a replacement game instance.
-                    replacements = _open_staging_game_handles(game_dir, known_pids=set(tracked.keys()))
+                    known_pids = set(tracked.keys()) | set(exited_handles.keys())
+                    replacements = _open_staging_game_handles(game_dir, known_pids=known_pids)
                     if replacements:
                         for handle in replacements:
                             tracked[handle.pid] = handle
@@ -760,7 +765,7 @@ def wait_for_staging_game(
                 for pid in list(tracked.keys()):
                     try:
                         if tracked[pid].wait(kill_wait_s):
-                            tracked.pop(pid).close()
+                            exited_handles[pid] = tracked.pop(pid)
                         else:
                             still_alive = True
                     except ProcessObservationError as err:
@@ -772,7 +777,8 @@ def wait_for_staging_game(
 
                 if not still_alive and not term_errors:
                     try:
-                        stragglers = _open_staging_game_handles(game_dir)
+                        known_pids = set(tracked.keys()) | set(exited_handles.keys())
+                        stragglers = _open_staging_game_handles(game_dir, known_pids=known_pids)
                         if stragglers:
                             still_alive = True
                             _close_handles(stragglers)
@@ -801,6 +807,8 @@ def wait_for_staging_game(
     finally:
         _close_handles(tracked.values())
         tracked.clear()
+        _close_handles(exited_handles.values())
+        exited_handles.clear()
 
 
 def _job_records(path: Path) -> list[dict[str, Any]]:

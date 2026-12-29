@@ -508,7 +508,9 @@ class ModCaptureTests(unittest.TestCase):
                     "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest",
                     "--use-nvse-loader", "--out", str(out),
                 ])
-            self.assertEqual(dll_present_while_game_alive, [True, True])
+            # Call 2 = discovery; Call 3 = alive poll; Call 4 = post-exit scan; Call 5 = post-loader rescan.
+            # PID 4242 stays in known_pids (tracked or exited_handles) through all post-discovery scans.
+            self.assertEqual(dll_present_while_game_alive, [True, True, True, True])
             self.assertTrue(h_game.closed)
             self.assertFalse(staged_dll.exists())
             self.assertEqual(rc, 1)  # mocked game wrote no JSONL
@@ -684,6 +686,125 @@ class ModCaptureTests(unittest.TestCase):
             self.assertTrue(h_first.closed)
             self.assertTrue(h_repl.closed)
             self.assertEqual(h_repl._alive, [], "replacement handle must be polled until confirmed exit")
+
+    def test_exited_process_still_listed_is_skipped_and_handle_kept_open_until_return(self) -> None:
+        class FakeHandle:
+            def __init__(self, pid: int, alive_polls: list[bool]) -> None:
+                self.pid = pid
+                self._alive = list(alive_polls)
+                self.closed = False
+
+            def is_alive(self) -> bool:
+                if self._alive:
+                    return self._alive.pop(0)
+                return False
+
+            def wait(self, _timeout_s: float) -> bool:
+                return True
+
+            def terminate(self) -> None:
+                pass
+
+            def close(self) -> None:
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            staging = root / "staging_fnv"
+            staging.mkdir()
+            (staging / "nvse_loader.exe").write_bytes(b"LOADER")
+            (staging / "FalloutNV.exe").write_bytes(b"GAME")
+            (staging / mod_capture.STAGING_MARKER).write_text("staging\n", encoding="utf-8")
+            iso_prof = root / "iso_profile"
+            iso_prof.mkdir()
+            dll = root / "nvf_capture.dll"
+            dll.write_bytes(b"DLL")
+            job = root / "extender_versions.steps.json"
+            job.write_text(
+                '{"format":"fnv.capture.steps/1","name":"extender_versions","steps":[{"frames":5}]}\n',
+                encoding="utf-8",
+            )
+            out = root / "out"
+            iso_kf = {
+                "Documents": str((iso_prof / "Documents").resolve()),
+                "LocalAppData": str((iso_prof / "AppData" / "Local").resolve()),
+            }
+
+            # Case 1 (loader path): PID 5151 ends while still listed in later scans.
+            # Re-opening PID 5151 would raise winerr=5; handle must stay open until return and then close.
+            h_game = FakeHandle(5151, [True, False])
+            handle_closed_during_scan: list[bool] = []
+            scan_count = [0]
+
+            def scan_with_zombie(_g: Path, known_pids: set[int] | None = None) -> list[FakeHandle]:
+                scan_count[0] += 1
+                skip = known_pids or set()
+                if scan_count[0] == 1:
+                    return [h_game]
+                # On every subsequent scan, PID 5151 is still listed by the OS.
+                handle_closed_during_scan.append(h_game.closed)
+                if 5151 not in skip:
+                    raise mod_capture.ProcessObservationError(
+                        f"OpenProcess failed for {mod_capture.GAME_EXE} PID 5151: winerr=5"
+                    )
+                return []
+
+            fake_loader = mock.MagicMock()
+            fake_loader.poll.return_value = 0
+            fake_loader.wait.return_value = 0
+            with mock.patch.object(mod_capture, "_open_staging_game_handles", side_effect=scan_with_zombie):
+                rc, err, conf = mod_capture.wait_for_staging_game(
+                    fake_loader,
+                    staging,
+                    direct_game=False,
+                    timeout=30,
+                    clock=lambda: 0.0,
+                    sleep=lambda _: None,
+                )
+            self.assertEqual((rc, err, conf), (0, None, True))
+            self.assertGreaterEqual(scan_count[0], 3, "must run post-exit and post-loader scans while PID 5151 is listed")
+            self.assertTrue(all(c is False for c in handle_closed_during_scan), "handle must stay open during later scans")
+            self.assertTrue(h_game.closed, "exited handle must be closed in finally before returning")
+
+            # Case 2 (direct game non-zero exit code / exit-time crash while PID still listed):
+            # Reports failure cleanly AND restores staged files.
+            h_crash = FakeHandle(6262, [True, False])
+            crash_closed_during_scan: list[bool] = []
+            crash_scans = [0]
+
+            def scan_crash(_g: Path, known_pids: set[int] | None = None) -> list[FakeHandle]:
+                crash_scans[0] += 1
+                skip = known_pids or set()
+                if crash_scans[0] == 1:
+                    return []  # preflight
+                if crash_scans[0] == 2:
+                    return [h_crash]
+                crash_closed_during_scan.append(h_crash.closed)
+                if 6262 not in skip:
+                    raise mod_capture.ProcessObservationError(
+                        f"OpenProcess failed for {mod_capture.GAME_EXE} PID 6262: winerr=5"
+                    )
+                return []
+
+            fake_crashed_game = mock.MagicMock()
+            fake_crashed_game.poll.side_effect = [None, -1073741819, -1073741819]
+            staged_dll = staging / "Data" / "NVSE" / "Plugins" / "nvf_capture.dll"
+            staged_ini = staging / "Data" / "NVSE" / "Plugins" / "nvf_capture.ini"
+            with mock.patch.object(mod_capture, "_probe_windows_known_folders", return_value=iso_kf), mock.patch.object(
+                mod_capture, "_open_staging_game_handles", side_effect=scan_crash
+            ), mock.patch.object(
+                mod_capture.subprocess, "Popen", return_value=fake_crashed_game
+            ), mock.patch.object(mod_capture.time, "sleep", return_value=None):
+                rc_crash = mod_capture.main([
+                    "run", "--staging-game-dir", str(staging), "--profile-dir", str(iso_prof),
+                    "--capture-dll", str(dll), "--job", str(job), "--load-save", "nvftest",
+                    "--out", str(out),
+                ])
+            self.assertEqual(rc_crash, -1073741819)
+            self.assertTrue(all(c is False for c in crash_closed_during_scan))
+            self.assertTrue(h_crash.closed)
+            self.assertFalse(staged_dll.exists(), "staged DLL must be restored on non-zero exit code")
+            self.assertFalse(staged_ini.exists(), "staged INI must be restored on non-zero exit code")
 
     def test_open_staging_handles_checks_process32next_error_and_closes_on_keyboard_interrupt(self) -> None:
         import ctypes
