@@ -214,7 +214,7 @@ pub struct PlayerControl {
     pub crosshair: Option<Crosshair>,
     /// The character creator's camera, while it is open.
     pub portrait: Option<Portrait>,
-    /// A kill camera has the view (`crate::kill_cam`): it counts as a third-person view,
+    /// A kill camera has the view (`nvf_play_photo::kill_cam`): it counts as a third-person view,
     /// so the body is drawn and the first-person arms are not.
     pub cinematic: bool,
     /// A minigame's camera has the view (the slot machine's, nvforever `slots_view.rs`):

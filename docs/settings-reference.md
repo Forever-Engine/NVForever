@@ -189,7 +189,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: When a VATS shot kills its last mark, a cinematic camera can show the kill. Last
   enemy: only when no other enemy is still fighting you. Every kill: whoever is left. Off:
   never.
-- Registered in `engine/nvf-play/src/kill_cam.rs`
+- Registered in `engine/nvf-play-photo/src/kill_cam.rs`
 
 ## Gameplay › Camera
 
@@ -428,17 +428,6 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   no further. Off by default; real explosions shake the view either way (the Tweaks tab's
   Scale Explosion Shake sizes that shake).
 - Registered in `engine/nvf-play/src/shake.rs`
-
-### `real-terminals`: Use real terminal screens (experimental)
-
-- On the page: On: using a terminal moves the view up to its own screen in the world. Off: a
-  close-up monitor is shown, as in the original.
-- In full: Experimental, off by default. On: the view moves up to the glass of the terminal you
-  use, which shows its live screen, and back to you when you close it. Menus, hacking, sounds
-  and controls are the same. The close-up monitor is still shown from behind the terminal or
-  far to its side, with touch controls, and for a terminal model NVForever does not know (a
-  mod's own). In co-op another player standing before the terminal can block your view of it.
-- Registered in `engine/nvf-play/src/terminal.rs`
 
 ## Gameplay › Dialogue
 
@@ -1044,7 +1033,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 - On the page: On: the Caravan table explains the chosen card and why one can't be played; the menu has Tips.
   Off: the game's messages. Not in the original.
-- Registered in `engine/nvf-play/src/caravan.rs`
+- Registered in `engine/nvf-minigames/src/caravan.rs`
 
 ### `location-load-screens`: Location-specific loading screens
 
@@ -2738,7 +2727,8 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 
 Who can skip scenes (`coop-skip-scenes`, below) is the one host's choice on this page: the host's row decides
 for its session. The host's other choices for a lobby (friendly fire, extra co-op games, players killing NPCs in conversation, asking before
-players join, the difficulty lock, sharing quest progress) are not rows of this page or of the launcher: they are the Lobby menu's, on its
+players join, the difficulty lock, sharing quest progress, whether listeners' skills count in conversations) and each player's own
+switch to listen in on conversations (Listen to Conversation, #5218) are not rows of this page or of the launcher: they are the Lobby menu's, on its
 Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-op and Photo Mode, with Co-op on), and are kept in `coop-lobby.ini` beside
 `NVForever.ini` (module notes of `engine/nvf-play/src/lobby_settings.rs`).
 
@@ -2936,7 +2926,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 - On the page: On: a few of the Strip casinos' blackjack tables become poker tables. Off:
   every table plays blackjack, as in the original.
-- Registered in `engine/nvf-play/src/poker_tables.rs`
+- Registered in `engine/nvf-minigames/src/poker_tables.rs`
 
 ### `PipBoyGlance`: Pip-Boy glance
 
@@ -2986,6 +2976,17 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   so it is the same size at any field of view and aspect. The pointer follows the resized
   screen. Not in the original (#6621).
 - Registered in `engine/nvf-play/src/pipboy/glance.rs`
+
+### `real-terminals`: Use real terminal screens (experimental)
+
+- On the page: On: using a terminal moves the view up to its own screen in the world. Off: a
+  close-up monitor is shown, as in the original.
+- In full: Experimental, off by default. On: the view moves up to the glass of the terminal you
+  use, which shows its live screen, and back to you when you close it. Menus, hacking, sounds
+  and controls are the same. The close-up monitor is still shown from behind the terminal or
+  far to its side, with touch controls, and for a terminal model NVForever does not know (a
+  mod's own). In co-op another player standing before the terminal can block your view of it.
+- Registered in `engine/nvf-play/src/terminal.rs`
 
 ## NVF Features › Visual Only
 

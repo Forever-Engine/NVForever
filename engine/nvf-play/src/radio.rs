@@ -155,7 +155,7 @@ const TABLE: u32 = u32::MAX - 2;
 const MATE_PIPBOY: u32 = u32::MAX - 16;
 
 /// A station heard at the listener, flat, wherever the player is: the casino's music at
-/// NVForever's poker table (`crate::poker`, docs/design/poker.md §4). While it is set
+/// NVForever's poker table (`nvf_minigames::poker`, docs/design/poker.md §4). While it is set
 /// the world's receivers, actors and the Pip-Boy are not heard [design: the player is
 /// at the table, away from them].
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
@@ -2057,7 +2057,7 @@ pub fn sync_codemod_radio_stations(
         radio.codemod_playing = None;
     }
 
-    match bridge.read_package_asset(&owner_mod_id, &asset) {
+    match bridge.read_mod_asset(&owner_mod_id, &asset) {
         Ok(bytes) => {
             let arc: Arc<[u8]> = Arc::from(bytes);
             if let Some((source, levels)) = crate::music::LayeredMusic::single(arc, false) {

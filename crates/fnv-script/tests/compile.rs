@@ -237,7 +237,7 @@ fn x(e: &XExpr) -> String {
         XExpr::Unary { op, e } => format!("({op:?} {})", x(e)),
         XExpr::Binary { op, l, r } => format!("({} {op:?} {})", x(l), x(r)),
         XExpr::Member { l, key } => format!("{}->{key}", x(l)),
-        XExpr::Assign { op, target, value } => format!("({} {op:?}= {})", x(target), x(value)),
+        XExpr::Assign { op, target, value, .. } => format!("({} {op:?}= {})", x(target), x(value)),
         XExpr::Lambda { params, body, value, .. } => format!(
             "lambda[{}]({})",
             params.len(),
