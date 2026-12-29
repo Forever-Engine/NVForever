@@ -628,8 +628,13 @@ impl ScriptState {
         // player's home keeps them in memory, as the settings (fnv_game::mod_files), and so
         // does a benchmark's play mode, which writes nothing into the home (#5421).
         let own_home = std::env::var_os(fnv_install::HOME_ENV).is_some_and(|h| !h.is_empty());
-        let write = (!crate::benchmark_run() && (!unattended || own_home)).then(|| fnv_install::EngineHome::default_root().map(|r| fnv_install::EngineHome::new(r).overwrite())).flatten();
-        fnv_game::mod_files::update_roots(|r| r.write = write);
+        let home = (!crate::benchmark_run() && (!unattended || own_home))
+            .then(|| fnv_install::EngineHome::default_root().map(fnv_install::EngineHome::new))
+            .flatten();
+        fnv_game::mod_files::update_roots(|r| {
+            r.write = home.as_ref().map(fnv_install::EngineHome::overwrite);
+            r.legacy = home.as_ref().map(fnv_install::EngineHome::mods);
+        });
         let loader = off.is_none().then(|| Mutex::new(start_loading(d, refs)));
         ScriptState { loader, rt: None, off, trace, aids, aids_started: false, gates: HashMap::new(), auto_close, no_messages, on_screen: None, walks: Vec::new(), new_game, start: GameStart::default(), used: Vec::new(), console: Vec::new(), console_out: Vec::new(), query_job: crate::query_job::QueryJob::from_env(), observe_job: crate::observe_job::ObserveJob::from_env(), pending_game: None, held: false, mod_log: None, separate_player_models: false, error_log: Default::default() }
     }

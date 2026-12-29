@@ -59,10 +59,11 @@ come from MO2; its code does not. Only this page changes.
     save use it; a plugin that does not load, or one past the 255th, shows a dash.
   - Conflicts: which mod wins each file.
   - Overwrite: every file below the launcher home's `overwrite` folder, with its size and a
-    **Make a mod from it** button that moves them into a new mod at the bottom of the list, the
-    highest priority, where its files win [design: maintainer decision on #7235, 2026-12-29: the
-    engine layers `<home>/overwrite` above all enabled mods and routes runtime mod-generated
-    writes there, keeping `<home>/mods/` readable below it for legacy files].
+    **Make a mod from it** button that moves them (leaving `GameRoot` in `overwrite`, since
+    mods under `<home>/mods/<name>` do not read `GameRoot`) into a new mod at the bottom of
+    the list, the highest priority, where its files win [design: maintainer decision on #7235,
+    2026-12-29: the engine layers `<home>/overwrite` above all enabled mods and routes runtime
+    mod-generated writes there, keeping `<home>/mods/` readable below it for legacy files].
   - Downloads: the archives kept in the launcher home's `downloads` folder, with their size
     and the mod each one made. A copy of an archive (or of a single file installed by itself,
     such as a plugin) is put there after its install succeeds; one of another size under the

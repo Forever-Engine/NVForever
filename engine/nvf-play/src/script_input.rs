@@ -744,7 +744,9 @@ fn init_mod_file_roots_with_home(d: &nvf_assets::GameData, home: Option<&fnv_ins
     // the HUD and Pip-Boy were coloured 0 0 0, black]. (Walking the 1,665 mod folders on disk
     // instead was tried: every lookup then walked them, and the start never finished.)
     let list_vfs = d.vfs.clone();
+    let legacy = home.map(fnv_install::EngineHome::mods);
     fnv_game::mod_files::update_roots(move |r| {
+        r.legacy = legacy;
         r.list = Some(std::sync::Arc::new(move |prefix: &str| {
             let pre = prefix.to_ascii_lowercase();
             list_vfs.loose_paths_under(&pre)
@@ -1028,12 +1030,15 @@ mod kill_cam_state_tests {
         let home = fnv_install::EngineHome::new(&home_dir);
         std::fs::create_dir_all(home.overwrite().join("Config")).unwrap();
         std::fs::create_dir_all(home.mods().join("Config")).unwrap();
+        std::fs::create_dir_all(home.mods().join("GameRoot/Data/NVSE")).unwrap();
         std::fs::create_dir_all(&data_dir).unwrap();
         let _guard = Guard { root: root.clone(), previous };
 
         std::fs::write(home.overwrite().join("Config/shared.ini"), b"overwrite").unwrap();
         std::fs::write(home.mods().join("Config/shared.ini"), b"mods").unwrap();
         std::fs::write(home.mods().join("Config/legacy.ini"), b"legacy").unwrap();
+        std::fs::write(home.mods().join("GameRoot/legacy_root.txt"), b"legacy-root").unwrap();
+        std::fs::write(home.mods().join("GameRoot/Data/NVSE/legacy_data.txt"), b"legacy-data").unwrap();
 
         let data = nvf_assets::GameData::new(
             std::sync::Arc::new(fnv_vfs::Vfs::open(&data_dir, &[]).unwrap()),
@@ -1047,9 +1052,25 @@ mod kill_cam_state_tests {
         assert_eq!(r.hosted_from, Some(2));
         assert_eq!(r.read.first(), Some(&home.overwrite()));
         assert_eq!(r.read.get(1), Some(&home.mods()));
+        assert_eq!(r.legacy, Some(home.mods()));
         assert_eq!(r.read.last(), Some(&data_dir));
         assert_eq!(fnv_game::mod_files::read_loose_data_file("Config\\shared.ini").as_deref(), Some(&b"overwrite"[..]));
         assert_eq!(fnv_game::mod_files::read_loose_data_file("Config\\legacy.ini").as_deref(), Some(&b"legacy"[..]));
+        let files = fnv_game::mod_files::ModFiles::default();
+        assert_eq!(files.read_root_text("legacy_root.txt").as_deref(), Some("legacy-root"));
+        assert_eq!(files.read_root_text("Data\\NVSE\\legacy_data.txt").as_deref(), Some("legacy-data"));
+        let (len, disk) = files.root_file("legacy_root.txt").expect("legacy_root size");
+        assert_eq!(len, b"legacy-root".len() as u64);
+        assert_eq!(disk, Some(home.mods().join("GameRoot/legacy_root.txt")));
+        let mut state = crate::script::ScriptState::over_no_plugins();
+        let game = &mut state.rt.as_mut().unwrap().game;
+        assert_eq!(
+            game.run_query(
+                "Begin Function {}\nSetFunctionValue (FileExists \"NVSE\\legacy_data.txt\")\nEnd",
+                fnv_game::game::RunCtx::default(),
+            ),
+            Ok(fnv_script::vm::XVal::Num(1.0)),
+        );
     }
 }
 

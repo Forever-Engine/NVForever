@@ -37,6 +37,10 @@ pub struct Roots {
     /// A folder standing for `Data\Config` before the read roots (`fnvtool --config`).
     pub config: Option<PathBuf>,
     pub write: Option<PathBuf>,
+    /// The legacy NVForever layer (`<home>/mods`) kept readable for `GameRoot` files and
+    /// removable by [`ModFiles::delete`] below `write` (`<home>/overwrite`); never a mod
+    /// folder or the game's `Data`.
+    pub legacy: Option<PathBuf>,
     pub lookup: Option<Lookup>,
     pub reader: Option<Reader>,
     /// The host's loose files under a folder ([`Lister`]), for the listings.
@@ -76,6 +80,36 @@ impl Roots {
     /// Whether some read roots are left to the host's index ([`Roots::disk_roots`]).
     fn hosted(&self) -> bool {
         self.disk_roots().len() < self.read.len()
+    }
+
+    /// NVForever's own layer roots in precedence order, without duplicates:
+    /// `write` (`<home>/overwrite`), `legacy` (`<home>/mods`), and any unhosted
+    /// prefix before `hosted_from`.
+    pub fn nvf_roots(&self) -> Vec<&PathBuf> {
+        let mut out: Vec<&PathBuf> = Vec::new();
+        for p in self.write.iter().chain(self.legacy.iter()).chain(
+            self.hosted_from
+                .into_iter()
+                .flat_map(|i| self.read.iter().take(i.min(self.read.len()))),
+        ) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// Disk roots [`ModFiles::delete`] may remove files from: `write` and `legacy`,
+    /// only when disk writes are enabled (`write` is `Some`).
+    fn delete_roots(&self) -> Vec<&PathBuf> {
+        let Some(w) = &self.write else {
+            return Vec::new();
+        };
+        let mut out = vec![w];
+        if let Some(l) = self.legacy.as_ref().filter(|l| *l != w) {
+            out.push(l);
+        }
+        out
     }
 }
 
@@ -139,10 +173,14 @@ pub fn files_changed() {
 /// mod writing its INI every few frames would otherwise rebuild each time).
 fn forget_write_root() {
     DISK_WRITES.fetch_add(1, Ordering::Release);
-    let Some(w) = roots().write.clone() else { return };
+    let r = roots();
+    let nvf = r.nvf_roots();
+    if nvf.is_empty() {
+        return;
+    }
     let mut ix = INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(ix) = ix.as_mut() {
-        ix.dirs.retain(|dir, _| !path_under(dir, &w));
+        ix.dirs.retain(|dir, _| !nvf.iter().any(|w| path_under(dir, w)));
     }
 }
 
@@ -807,7 +845,7 @@ impl ModFiles {
         }
         let rel = rel.replace('/', "\\");
         let r = roots();
-        if let Some(b) = r.write.as_ref().and_then(|w| find_file(&w.join(GAME_ROOT), &rel)).and_then(|p| std::fs::read(p).ok()) {
+        if let Some(b) = r.nvf_roots().into_iter().find_map(|w| find_file(&w.join(GAME_ROOT), &rel).and_then(|p| std::fs::read(p).ok())) {
             return Some(disk(b));
         }
         let in_data = rel.get(..5).filter(|d| d.eq_ignore_ascii_case("data\\")).map(|_| &rel[5..]);
@@ -989,8 +1027,9 @@ impl ModFiles {
         on_disk(Path::new(""), rel).is_some() && self.write_raw(norm(rel), rel, None, latin1(bytes), bytes)
     }
 
-    /// Remove a Data file NVForever's layer holds (this session's write and its disk
-    /// copy); never a file of the game's own Data. Whether there was one.
+    /// Remove a Data file NVForever's layers hold (this session's write and its disk
+    /// copies in the write root and legacy root); never a file of the game's own Data or
+    /// a mod folder. Whether there was one.
     pub fn delete(&mut self, rel: &str) -> bool {
         if on_disk(Path::new(""), rel).is_none() {
             return false;
@@ -999,13 +1038,20 @@ impl ModFiles {
         self.invalidate_plugin_ini_cache(&key);
         let mut gone = self.written.remove(&key).is_some();
         gone |= self.written_bytes.remove(&key).is_some();
-        if let Some((w, p)) = roots().write.as_ref().and_then(|w| Some((w.clone(), find_file(w, rel)?))) {
-            if has_link_under(&w, &p) || !may_write(&p) {
-                tracing::warn!("mod_files: refusing delete of {} (outside write root or through a link)", p.display());
-            } else if std::fs::remove_file(&p).is_ok() {
-                gone = true;
-                forget_write_root();
+        let r = roots();
+        let mut removed_disk = false;
+        for root in r.delete_roots() {
+            if let Some(p) = find_file(root, rel) {
+                if has_link_under(root, &p) || !may_write(&p) {
+                    tracing::warn!("mod_files: refusing delete of {} (outside write root or through a link)", p.display());
+                } else if std::fs::remove_file(&p).is_ok() {
+                    gone = true;
+                    removed_disk = true;
+                }
             }
+        }
+        if removed_disk {
+            forget_write_root();
         }
         if gone {
             self.generation = self.generation.wrapping_add(1);
@@ -1031,7 +1077,7 @@ impl ModFiles {
             return Some((t.chars().count() as u64, disk));
         }
         let r = roots();
-        let mine = r.write.as_ref().and_then(|w| find_file(&w.join(GAME_ROOT), rel));
+        let mine = r.nvf_roots().into_iter().find_map(|w| find_file(&w.join(GAME_ROOT), rel));
         let game = r.read.last().and_then(|d| d.parent()).and_then(|d| find_file(d, rel));
         let p = mine.or(game)?;
         Some((std::fs::metadata(&p).ok()?.len(), Some(p)))
@@ -2373,7 +2419,7 @@ fn fileexists_known(files: &ModFiles, r: &Roots, p: &str, folder: bool, host: u8
 #[cfg(test)]
 fn fileexists_on_disk(r: &Roots, p: &str, folder: bool) -> bool {
     let found = |base: &Path| if folder { find_dir(base, p).is_some() } else { find_file(base, p).is_some() };
-    r.write.as_ref().and_then(|w| find_dir(&w.join(GAME_ROOT), "Data")).is_some_and(|data_dir| found(&data_dir))
+    r.nvf_roots().into_iter().any(|w| find_dir(&w.join(GAME_ROOT), "Data").is_some_and(|data_dir| found(&data_dir)))
         || (if folder { r.disk_roots() } else { r.disk_roots_for(p) }).into_iter().any(|root| found(root.as_path()))
 }
 
@@ -2613,7 +2659,7 @@ impl DiskIndex {
     /// `fileexists_on_disk` from the listings: NVForever's `GameRoot\Data`, then the read
     /// roots (every one for a file at Data's top level, [`DiskIndex::top_file`]).
     fn fileexists_on_disk(&mut self, r: &Roots, p: &str, folder: bool) -> bool {
-        if let Some(w) = &r.write {
+        for w in r.nvf_roots() {
             if let Some(data) = self.find_dir(&w.join(GAME_ROOT), "Data") {
                 if self.found(&data, p, folder) {
                     return true;
@@ -2640,7 +2686,7 @@ impl DiskIndex {
             let mut files = std::collections::HashSet::new();
             let mut live = Vec::new();
             for root in &r.read {
-                if r.write.as_ref().is_some_and(|w| path_under(root, w) || path_under(w, root)) {
+                if r.nvf_roots().into_iter().any(|w| path_under(root, w) || path_under(w, root)) {
                     live.push(root.clone());
                     continue;
                 }
@@ -2717,7 +2763,7 @@ mod fileexists_tests {
     fn eager(files: &ModFiles, r: &Roots, p: &str, folder: bool) -> bool {
         let hosted = if folder { r.hosted() && !host_listing(r, p).is_empty() } else { r.lookup.as_ref().is_some_and(|f| f(p) == 1) };
         let written_root_data = !folder && files.written.contains_key(&format!("<root>\\data\\{}", norm(p)));
-        let in_game_root_data = r.write.as_ref().and_then(|w| find_dir(&w.join(GAME_ROOT), "Data")).is_some_and(|d| if folder { find_dir(&d, p).is_some() } else { find_file(&d, p).is_some() });
+        let in_game_root_data = r.nvf_roots().into_iter().any(|w| find_dir(&w.join(GAME_ROOT), "Data").is_some_and(|d| if folder { find_dir(&d, p).is_some() } else { find_file(&d, p).is_some() }));
         hosted
             || (!folder && files.written.contains_key(&norm(p)))
             || written_root_data
@@ -3052,5 +3098,118 @@ mod on_disk_tests {
 
         assert_eq!(super::ini_remove_section("[OnlySec]\nk=1\n", "onlysec").as_deref(), Some(""));
         assert_eq!(super::ini_remove_section("[OnlySec]\r\nk=1", "onlysec").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn legacy_gameroot_fallback_and_delete_across_nvf_roots() {
+        use super::{fileexists_loose, set_roots, update_roots, DiskIndex, ModFiles, Roots, GAME_ROOT};
+        let mut prev = None;
+        update_roots(|r| prev = Some(std::mem::take(r)));
+        struct Guard {
+            root: std::path::PathBuf,
+            prev: Option<Roots>,
+        }
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(p) = self.prev.take() {
+                    set_roots(p);
+                }
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("nvf-legacy-gr-del-{}-{stamp}", std::process::id()));
+        let overwrite = root.join("home/overwrite");
+        let legacy = root.join("home/mods");
+        let mod_a = root.join("home/mods/ModA");
+        let data = root.join("game/Data");
+        let _guard = Guard { root: root.clone(), prev };
+
+        for d in [
+            overwrite.join(GAME_ROOT).join("Data/NVSE"),
+            overwrite.join("Config"),
+            legacy.join(GAME_ROOT).join("Data/NVSE"),
+            legacy.join("Config"),
+            mod_a.join("Config"),
+            data.join("Config"),
+        ] {
+            std::fs::create_dir_all(&d).unwrap();
+        }
+        std::fs::write(legacy.join(GAME_ROOT).join("legacy_only.txt"), b"legacy-root").unwrap();
+        std::fs::write(legacy.join(GAME_ROOT).join("shared.txt"), b"from-legacy").unwrap();
+        std::fs::write(overwrite.join(GAME_ROOT).join("shared.txt"), b"from-overwrite").unwrap();
+        std::fs::write(legacy.join(GAME_ROOT).join("Data/NVSE/legacy_data.txt"), b"legacy-data").unwrap();
+        std::fs::write(overwrite.join("Config/both.ini"), b"over").unwrap();
+        std::fs::write(legacy.join("Config/both.ini"), b"leg").unwrap();
+        std::fs::write(legacy.join("Config/legacy_del.ini"), b"leg-only").unwrap();
+        std::fs::write(legacy.join("TopOnly.ini"), b"top-leg").unwrap();
+        std::fs::write(mod_a.join("Config/mod_file.ini"), b"mod").unwrap();
+        std::fs::write(data.join("Config/game_file.ini"), b"game").unwrap();
+
+        let r = Roots {
+            read: vec![overwrite.clone(), legacy.clone(), mod_a.clone(), data.clone()],
+            write: Some(overwrite.clone()),
+            legacy: Some(legacy.clone()),
+            hosted_from: Some(2),
+            ..Roots::default()
+        };
+        set_roots(r.clone());
+
+        let mut files = ModFiles::default();
+        // Item 1: legacy GameRoot fallback order for read, size, and FileExists.
+        assert_eq!(files.read_root_text("legacy_only.txt").as_deref(), Some("legacy-root"));
+        assert_eq!(files.read_root_text("shared.txt").as_deref(), Some("from-overwrite"));
+        assert_eq!(files.read_root_text("Data\\NVSE\\legacy_data.txt").as_deref(), Some("legacy-data"));
+        let (sz, disk) = files.root_file("legacy_only.txt").expect("legacy_only size");
+        assert_eq!(sz, b"legacy-root".len() as u64);
+        assert_eq!(disk, Some(legacy.join(GAME_ROOT).join("legacy_only.txt")));
+        let (sz_shared, disk_shared) = files.root_file("shared.txt").expect("shared size");
+        assert_eq!(sz_shared, b"from-overwrite".len() as u64);
+        assert_eq!(disk_shared, Some(overwrite.join(GAME_ROOT).join("shared.txt")));
+        assert!(fileexists_loose(&files, &r, "NVSE\\legacy_data.txt", false, 0));
+        assert!(DiskIndex::default().fileexists(&files, &r, "NVSE\\legacy_data.txt", false, 0));
+
+        // Warm the memo before deleting.
+        assert!(super::with_index(|ix, r| ix.fileexists(
+            &files, r, "Config\\both.ini", false, 0
+        )));
+        assert!(super::with_index(|ix, r| ix.fileexists(
+            &files, r, "TopOnly.ini", false, 0
+        )));
+
+        // Item 2: delete removes copies in BOTH overwrite and legacy, invalidating the memo.
+        assert!(files.delete("Config\\both.ini"));
+        assert!(!overwrite.join("Config/both.ini").exists());
+        assert!(!legacy.join("Config/both.ini").exists());
+        assert_eq!(files.read("Config\\both.ini"), None);
+        assert!(!super::with_index(|ix, r| ix.fileexists(
+            &files, r, "Config\\both.ini", false, 0
+        )));
+
+        assert!(files.delete("Config\\legacy_del.ini"));
+        assert!(!legacy.join("Config/legacy_del.ini").exists());
+        assert_eq!(files.read("Config\\legacy_del.ini"), None);
+
+        assert!(files.delete("TopOnly.ini"));
+        assert!(!legacy.join("TopOnly.ini").exists());
+        assert!(!super::with_index(|ix, r| ix.fileexists(
+            &files, r, "TopOnly.ini", false, 0
+        )));
+
+        // Never deletes from game Data.
+        assert!(!files.delete("Config\\game_file.ini"));
+        assert!(data.join("Config/game_file.ini").exists());
+
+        // When write is None (unattended/benchmark), delete does not touch disk.
+        std::fs::write(legacy.join("Config/keep_ro.ini"), b"keep").unwrap();
+        update_roots(|roots| roots.write = None);
+        assert!(!files.delete("Config\\keep_ro.ini"));
+        assert!(legacy.join("Config/keep_ro.ini").exists());
+        // Read/size/exists still see legacy GameRoot when write is None via `legacy` / `hosted_from`.
+        assert_eq!(files.read_root_text("legacy_only.txt").as_deref(), Some("legacy-root"));
+        assert_eq!(files.root_file("legacy_only.txt").map(|(n, _)| n), Some(b"legacy-root".len() as u64));
     }
 }

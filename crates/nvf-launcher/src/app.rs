@@ -2906,6 +2906,51 @@ fn overwrite_files(dir: &Path) -> Vec<(String, u64)> {
     out
 }
 
+/// Whether a top-level entry in `<home>/overwrite` is `GameRoot` (case-insensitive), which
+/// stays in `overwrite` when turning the folder into a mod because mods under `<home>/mods/<name>`
+/// do not read `GameRoot`.
+fn is_overwrite_game_root_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|s| s.eq_ignore_ascii_case("GameRoot"))
+}
+
+/// Whether a relative forward-slash path from `overwrite_files` sits under `GameRoot`.
+fn is_overwrite_game_root_rel(rel: &str) -> bool {
+    rel.split('/').next().is_some_and(|first| first.eq_ignore_ascii_case("GameRoot"))
+}
+
+/// Moves every top-level entry of `dir` (`<home>/overwrite`) except `GameRoot` into `dest`
+/// (`<home>/mods/<name>`), keeping `dir` and any `dir/GameRoot` in place. Returns `Ok(false)`
+/// without creating `dest` when there are no movable files outside `GameRoot`.
+fn move_overwrite_to_mod(dir: &Path, dest: &Path) -> std::io::Result<bool> {
+    if !dir.is_dir() || !overwrite_files(dir).iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel)) {
+        return Ok(false);
+    }
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !is_overwrite_game_root_name(&name) {
+            entries.push((entry.path(), dest.join(name)));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(dest)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(entries.len());
+    for (src, dst) in entries {
+        if let Err(e) = std::fs::rename(&src, &dst) {
+            for (orig, placed) in moved.into_iter().rev() {
+                let _ = std::fs::rename(&placed, &orig);
+            }
+            let _ = std::fs::remove_dir(dest);
+            return Err(e);
+        }
+        moved.push((src, dst));
+    }
+    Ok(true)
+}
+
 /// One archive copy into the Downloads folder running off the UI thread (`keep_download`).
 struct KeepJob {
     /// The mod the archive was installed as, for the message when the copy fails.
@@ -5218,12 +5263,15 @@ impl App {
                 launch::open_folder(&dir);
             }
             let running = self.running();
-            let can_make = !running && !files.is_empty();
+            let has_movable = files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel));
+            let can_make = !running && has_movable;
             let make = ui.add_enabled(can_make, theme::button(theme::Kind::Regular, "Make a mod from it"));
             let make = if can_make {
-                make.on_hover_text("Moves everything here into a new mod at the bottom of the list, where its files win.")
+                make.on_hover_text("Moves everything here except GameRoot into a new mod at the bottom of the list, where its files win.")
             } else if running {
                 make.on_disabled_hover_text("The game is running.")
+            } else if !files.is_empty() {
+                make.on_disabled_hover_text("Nothing to move yet: only GameRoot files are in Overwrite, which stay there.")
             } else {
                 make.on_disabled_hover_text("Nothing to move yet: Overwrite is empty.")
             };
@@ -9290,8 +9338,14 @@ impl App {
             self.message = Some(("Overwrite is not available.".into(), true));
             return;
         };
-        if !dir.is_dir() || mod_file_keys(&dir).is_empty() {
-            self.message = Some(("Overwrite is empty.".into(), true));
+        let files = if dir.is_dir() { overwrite_files(&dir) } else { Vec::new() };
+        if !files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel)) {
+            let msg = if files.is_empty() {
+                "Overwrite is empty."
+            } else {
+                "Only GameRoot files are in Overwrite; they stay there because mods do not read GameRoot."
+            };
+            self.message = Some((msg.into(), true));
             return;
         }
         let Some(home) = self.home.clone() else { return };
@@ -9306,9 +9360,8 @@ impl App {
             return;
         }
         let _ = std::fs::create_dir_all(home.mods());
-        match std::fs::rename(&dir, &dest) {
-            Ok(()) => {
-                let _ = std::fs::create_dir_all(&dir);
+        match move_overwrite_to_mod(&dir, &dest) {
+            Ok(true) => {
                 let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
                 let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
@@ -9318,6 +9371,7 @@ impl App {
                 let where_ = if bottom { "at the bottom of the list" } else { "under this row" };
                 self.message = Some((format!("Made {name} {where_}. The game folder was not used. Rename it from the menu if you want another name."), false));
             }
+            Ok(false) => self.message = Some(("Overwrite has no movable files outside GameRoot.".into(), true)),
             Err(e) => self.message = Some((format!("{}: {e}", dir.display()), true)),
         }
     }
@@ -12605,5 +12659,42 @@ mod codemods_gate_tests {
         assert!(nav.contains(&(Page::CodeMods, "CODE MODS")), "no environment switch hides it (#8194)");
         let at = |p: Page| nav.iter().position(|(page, _)| *page == p).unwrap();
         assert_eq!(at(Page::CodeMods), at(Page::Mods) + 1, "CODE MODS follows MODS");
+    }
+}
+
+#[cfg(test)]
+mod overwrite_mod_tests {
+    use super::*;
+
+    #[test]
+    fn move_overwrite_to_mod_leaves_gameroot_in_place() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("nvf-overwrite-mod-{}-{stamp}", std::process::id()));
+        let overwrite = root.join("overwrite");
+        let dest = root.join("mods/Overwrite");
+        std::fs::create_dir_all(overwrite.join("Config")).unwrap();
+        std::fs::create_dir_all(overwrite.join("GameRoot")).unwrap();
+        std::fs::write(overwrite.join("Config/a.ini"), b"cfg").unwrap();
+        std::fs::write(overwrite.join("Over.esp"), b"esp").unwrap();
+        std::fs::write(overwrite.join("GameRoot/settings.txt"), b"stay").unwrap();
+
+        assert!(move_overwrite_to_mod(&overwrite, &dest).unwrap());
+        assert_eq!(std::fs::read(dest.join("Config/a.ini")).unwrap(), b"cfg");
+        assert_eq!(std::fs::read(dest.join("Over.esp")).unwrap(), b"esp");
+        assert!(!dest.join("GameRoot").exists());
+        assert!(!overwrite.join("Config").exists());
+        assert!(!overwrite.join("Over.esp").exists());
+        assert_eq!(std::fs::read(overwrite.join("GameRoot/settings.txt")).unwrap(), b"stay");
+
+        // GameRoot-only overwrite is a no-op and does not create dest.
+        let dest2 = root.join("mods/Overwrite 2");
+        assert!(!move_overwrite_to_mod(&overwrite, &dest2).unwrap());
+        assert!(!dest2.exists());
+        assert_eq!(std::fs::read(overwrite.join("GameRoot/settings.txt")).unwrap(), b"stay");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
