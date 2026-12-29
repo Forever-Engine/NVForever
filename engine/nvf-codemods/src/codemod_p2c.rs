@@ -1708,7 +1708,7 @@ pub(crate) fn sync_phase2c_world(
     mut combat: Option<ResMut<nvf_play::combat::Combat>>,
     mut pcm_assets: Option<ResMut<Assets<nvf_play::sfx::PcmSound>>>,
     bridge2a: Option<Res<crate::codemod_p2a::Phase2aBridge>>,
-    mut changed: Option<ResMut<Messages<crate::RefChanged>>>,
+    mut changed: Option<ResMut<Messages<nvf_play::RefChanged>>>,
 ) {
     {
         let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2090,7 +2090,7 @@ pub(crate) fn sync_phase2c_world(
     // what is present: its collision follows a `RefChanged` (`phys::sync_ref`, #8647).
     if let Some(changed) = changed.as_mut() {
         for &ref_id in &despawns {
-            changed.write(crate::RefChanged::new(ref_id));
+            changed.write(nvf_play::RefChanged::new(ref_id));
         }
     }
 
@@ -2649,11 +2649,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bridge = Phase2cBridge::default();
         let mut world = build_actor_play_world(dir.path(), &bridge);
-        world.init_resource::<Messages<crate::RefChanged>>();
+        world.init_resource::<Messages<nvf_play::RefChanged>>();
         bridge.state.lock().unwrap().pending_despawn_refs.push(SYNC_NPC_REF);
         world.run_system_once(sync_phase2c_world).unwrap();
         let changed: Vec<u32> = world
-            .resource::<Messages<crate::RefChanged>>()
+            .resource::<Messages<nvf_play::RefChanged>>()
             .iter_current_update_messages()
             .map(|m| m.form_id)
             .collect();

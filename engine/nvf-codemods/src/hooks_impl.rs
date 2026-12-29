@@ -845,7 +845,7 @@ impl CombatVatsAudioHooks for CombatHooksImpl {
         self.p4b
             .as_ref()
             .ok_or_else(|| "Phase4bBridge unavailable".to_string())?
-            .read_package_asset(owner_mod_id, asset)
+            .read_mod_asset(owner_mod_id, asset)
     }
 }
 
