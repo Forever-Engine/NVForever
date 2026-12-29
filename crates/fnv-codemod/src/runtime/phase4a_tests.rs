@@ -181,6 +181,29 @@ fn wit_v04_mirror_is_byte_identical() {
 }
 
 #[test]
+fn luau_maps_every_import_of_the_v04_guest_world() {
+    let wit = include_str!("../../../../schemas/codemod/wit-v04/world.wit");
+    let bindings = include_str!("../../luau-host/src/lib.rs");
+    let (_, guest) = wit.split_once("world code-mod-v04 {").unwrap();
+    for line in guest.lines().take_while(|line| *line != "}") {
+        if let Some(name) = line
+            .trim()
+            .strip_prefix("import ")
+            .and_then(|s| s.strip_suffix(';'))
+        {
+            let mapping = format!(
+                "\"nvforever:api/{name}@0.4.0\": nvforever_codemod::v04::{}",
+                name.replace('-', "_")
+            );
+            assert!(
+                bindings.contains(&mapping),
+                "missing Luau mapping for {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn existing_motion_component_needs_no_dust_permission() {
     let tmp = tempdir().unwrap();
     let pkg = write_m1_package(tmp.path(), "m1-legacy", "0.4", ALL_PERMS);

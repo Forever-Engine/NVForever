@@ -798,7 +798,8 @@ pub fn drive_vfx(
         Option<Res<nvf_play::script::ScriptState>>,
     ),
 ) {
-    if state.dust.running() && !nvf_play::codemods::host_active(script) {
+    // Standalone VFX apps have no script resource and still advance their own particles.
+    if state.dust.running() && script.is_some() && !nvf_play::codemods::host_active(script) {
         state.dust.retire(&mut commands, None);
         return;
     }
@@ -814,15 +815,17 @@ pub fn drive_vfx(
         .ok()
         .map_or(Quat::IDENTITY, |gt| gt.to_scale_rotation_translation().1);
 
-    if state.dust.running() {
-        let moved = travels.is_some_and(|mut events| events.read().count() > 0);
-        let reset = play.is_some_and(|s| {
+    // Consume travel even with an empty pool. Queued puffs on the transition
+    // frame belong to the old place, and the first puff after it should survive.
+    let reset_dust = travels.is_some_and(|mut events| events.read().count() > 0)
+        || play.is_some_and(|s| {
             matches!(
                 s.get(),
                 nvf_play::PlayState::Loading | nvf_play::PlayState::Menu
             )
         });
-        if moved || reset {
+    if state.dust.running() {
+        if reset_dust {
             state.dust.retire(&mut commands, None);
         } else {
             let eye = cam
@@ -1057,6 +1060,9 @@ pub fn drive_vfx(
                         motion,
                         facing_light,
                     } => {
+                        if reset_dust {
+                            continue;
+                        }
                         let VfxAnchor::World(pos) = &spec.anchor else {
                             continue;
                         };
@@ -2130,6 +2136,7 @@ mod tests {
     #[test]
     fn idle_dust_is_free_and_only_nearby_puffs_take_a_slot() {
         let (mut app, bridge) = setup_bone_vfx_test_app(1, &[]);
+        app.add_message::<nvf_play::Travel>();
         app.world_mut().spawn((
             crate::FlyCam {
                 yaw: 0.0,
@@ -2156,6 +2163,24 @@ mod tests {
         assert!(!state.dust.running());
         assert!(state.particle_tex.is_none());
         assert_eq!(state.particles_emitted, 0);
+        let travel = nvf_play::Travel {
+            world: Some(7),
+            interior: None,
+            feet: [0.0; 3],
+            heading_deg: 0.0,
+            pitch_deg: None,
+        };
+        for active in [false, true] {
+            if active {
+                emit(1.0);
+                app.update();
+                assert_eq!(app.world().resource::<CodemodVfxState>().dust.len(), 3);
+            }
+            app.world_mut().write_message(travel);
+            emit(1.0);
+            app.update();
+            assert!(!app.world().resource::<CodemodVfxState>().dust.running());
+        }
         for _ in 0..2 {
             for _ in 0..150 {
                 emit(5.0);
@@ -2166,7 +2191,9 @@ mod tests {
                 app.world().resource::<Assets<StandardMaterial>>().len(),
                 384
             );
-            for _ in 0..4 {
+            app.update();
+            assert!(app.world().resource::<CodemodVfxState>().dust.running());
+            for _ in 0..3 {
                 app.update();
             }
             assert!(!app.world().resource::<CodemodVfxState>().dust.running());

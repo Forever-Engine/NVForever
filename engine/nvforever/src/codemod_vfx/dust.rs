@@ -27,18 +27,24 @@ struct Flow {
     phase: f32,
 }
 
+// Integral of velocity relaxing to a constant target. exp_m1 keeps small
+// positive drag effective even on short frames.
+fn advect(pos: &mut Vec3, vel: &mut Vec3, target: Vec3, drag: f32, dt: f32) {
+    if drag == 0.0 {
+        *pos += *vel * dt;
+        return;
+    }
+    let lost = -(-drag * dt).exp_m1();
+    *pos += target * dt + (*vel - target) * (lost / drag);
+    *vel += (target - *vel) * lost;
+}
+
 impl Flow {
     /// The puff's middle after `dt` more seconds: its speed gives way to the wind and the rise.
     fn drift(&mut self, vel: &mut Vec3, wind: Vec2, dt: f32) {
         let m = &self.motion;
-        if m.drag <= 1e-3 {
-            self.middle += *vel * dt;
-            return;
-        }
         let to = Vec3::new(wind.x * m.wind, m.rise, wind.y * m.wind);
-        let kept = (-m.drag * dt).exp();
-        self.middle += to * dt + (*vel - to) * ((1.0 - kept) / m.drag);
-        *vel = to + (*vel - to) * kept;
+        advect(&mut self.middle, vel, to, m.drag, dt);
     }
 
     /// Its size over the first one, `t` of its life gone: quick at first, then slower.
@@ -228,7 +234,6 @@ impl Pool {
     ) {
         let (eye, rotation) = camera;
         let drift = Vec3::new(wind.x, 0.0, wind.y) * 0.24;
-        let drag = 1.0 - (-2.3 * dt).exp();
         self.active.retain_mut(|s| {
             s.age += dt;
             let t = s.age / s.lifetime;
@@ -236,8 +241,7 @@ impl Pool {
                 flow.drift(&mut s.vel, wind, dt);
                 s.pos = flow.place(s.size, s.age, t.min(1.0));
             } else {
-                s.vel = s.vel.lerp(drift, drag);
-                s.pos += s.vel * dt;
+                advect(&mut s.pos, &mut s.vel, drift, 2.3, dt);
             }
             if s.age >= s.lifetime || !nearby(s.pos, eye) {
                 commands.entity(s.entity).try_despawn();
@@ -321,6 +325,23 @@ mod tests {
             "{}",
             f.middle
         );
+    }
+
+    #[test]
+    fn small_drag_still_rises_and_default_drift_is_frame_independent() {
+        let mut f = flow(0.001);
+        let mut vel = Vec3::ZERO;
+        f.drift(&mut vel, Vec2::ZERO, 10.0);
+        assert!((f.middle.y - 1.0).abs() < 0.01);
+        let run = |steps: u32, drag| {
+            let (mut pos, mut vel) = (Vec3::ZERO, Vec3::X * 100.0);
+            for _ in 0..steps {
+                advect(&mut pos, &mut vel, Vec3::Z * 20.0, drag, 1.0 / steps as f32);
+            }
+            pos
+        };
+        assert_eq!(run(1, 0.0), Vec3::X * 100.0);
+        assert!(run(1, 2.3).distance(run(64, 2.3)) < 0.001);
     }
 
     #[test]
