@@ -382,17 +382,6 @@ impl<'a> Game<'a> {
         self.waiting_script_idles.remove(&actor);
     }
 
-    /// Drop queued or async-loading special-idle requests for `actor` matching `idle`,
-    /// returning whether an async-loading request was removed [design].
-    pub fn clear_pending_idle_request(&mut self, actor: FormId, idle: FormId) -> bool {
-        self.idle_requests.retain(|r| !(r.actor == actor && r.idle == idle));
-        if self.waiting_script_idles.get(&actor) == Some(&idle) {
-            self.waiting_script_idles.remove(&actor);
-            return true;
-        }
-        false
-    }
-
     /// Publish the script-requested special idles still waiting on async `.kf` loading in
     /// the animating layer [design]. Replaces the previous snapshot each `drive` pass;
     /// does not touch `idle_playing` or `last_idle`.

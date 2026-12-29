@@ -1528,8 +1528,10 @@ pub fn drive(
         if let Some(c) = idle.0.cur.as_mut().filter(|c| stops_when_out_cold(c.source) && out_cold(game, v.0)) {
             c.play.stop();
         }
-        if let Some(c) = idle.0.cur.as_mut().filter(|c| script_stop_matches(&stops, v.0, c.idle) || pov_stops.iter().any(|(a, _)| a.0 == v.0)) {
-            c.play.stop();
+        if stops.contains(&FormId(v.0)) || pov_stops.iter().any(|(a, _)| a.0 == v.0) {
+            if let Some(c) = idle.0.cur.as_mut() {
+                c.play.stop();
+            }
         }
         // A collection's idle ends when its actor walks off or is drawn into a
         // conversation, so it can turn to the other and gesture (idles.md §12) [design].
@@ -1659,8 +1661,8 @@ pub fn drive(
     if let Some(c) = pi.third.cur.as_mut().filter(|c| c.source == IdleSource::FurnitureFidget && !player_seated) {
         c.play.stop();
     }
-    for slot in [&mut pi.first.cur, &mut pi.third.cur].into_iter().flatten() {
-        if script_stop_matches(&stops, player_ref, slot.idle) {
+    if stops.contains(&FormId(player_ref)) {
+        for slot in [&mut pi.first.cur, &mut pi.third.cur].into_iter().flatten() {
             slot.play.stop();
         }
     }
@@ -1680,8 +1682,8 @@ pub fn drive(
     for r in &game.idle_requests {
         busy.insert(r.actor.0, true);
     }
-    // So is one waiting for its clip; a script's StopIdle drops only matching waits.
-    st.waiting.retain(|(r, _)| !script_stop_matches(&stops, r.actor.0, r.idle.0));
+    // So is one waiting for its clip; a script's StopIdle drops it.
+    st.waiting.retain(|(r, _)| !stops.contains(&r.actor));
     for (r, _) in &st.waiting {
         busy.insert(r.actor.0, true);
     }
@@ -2461,13 +2463,6 @@ fn drop_stale_gesture_waits(waiting: &mut Vec<(IdleRequest, std::time::Instant)>
 /// [design].
 fn waiting_script_idles(waiting: &[(IdleRequest, std::time::Instant)]) -> impl Iterator<Item = (FormId, FormId)> + '_ {
     waiting.iter().filter(|(r, _)| r.source == IdleSource::Script).map(|(r, _)| (r.actor, r.idle))
-}
-
-/// Whether any script stop entry `(actor, target_idle)` matches `(actor, idle)`:
-/// `None` matches any idle for `actor` (`StopIdle` with no form / `ForceStopIdle`);
-/// `Some(target)` matches only that specific idle form [hypothesis].
-fn script_stop_matches(stops: &[(FormId, Option<FormId>)], actor: u32, idle: u32) -> bool {
-    stops.iter().any(|&(a, target)| a.0 == actor && target.is_none_or(|t| t.0 == idle))
 }
 
 /// Whether an actor stands still and upright, as the standing fidgets want it. Their clips
@@ -4067,56 +4062,5 @@ mod tests {
         // Clearing the wait list produces an empty snapshot for Game::set_waiting_script_idles.
         let cleared: Vec<(FormId, FormId)> = waiting_script_idles(&[]).collect();
         assert!(cleared.is_empty());
-    }
-
-    #[test]
-    fn stop_idle_specific_form_cancels_only_matching_active_or_waiting_idle() {
-        let actor = FormId::PLAYER_REF;
-        let other = FormId(0x2005);
-        let idle_a = FormId(0x0000_0A01);
-        let idle_b = FormId(0x0000_0A02);
-        let t = std::time::Instant::now();
-        let req = |a: FormId, idle: FormId| (IdleRequest { actor: a, idle, source: IdleSource::Script, pov: None, package: None }, t);
-
-        // Direction 1: active idle A + asynchronously waiting idle B, StopIdle B ->
-        // removes waiting idle B while active idle A stays playing.
-        let mut slot: IdleSlot<u8> = IdleSlot::default();
-        slot.start(idle_a.0, IdleSource::Script, None, 1, play(10.0, 0.0, None));
-        let mut waiting = vec![req(actor, idle_b), req(other, idle_b)];
-        let stops = vec![(actor, Some(idle_b))];
-        if let Some(c) = slot.cur.as_mut().filter(|c| script_stop_matches(&stops, actor.0, c.idle)) {
-            c.play.stop();
-        }
-        waiting.retain(|(r, _)| !script_stop_matches(&stops, r.actor.0, r.idle.0));
-        assert!(slot.playing().is_some(), "stopping waiting idle B must NOT stop unrelated active idle A");
-        let left: Vec<(FormId, FormId)> = waiting.iter().map(|(r, _)| (r.actor, r.idle)).collect();
-        assert_eq!(left, [(other, idle_b)], "only actor's waiting idle B is removed");
-
-        // Direction 2: active idle A + asynchronously waiting idle B, StopIdle A ->
-        // stops active idle A while asynchronously waiting idle B stays queued.
-        let mut slot2: IdleSlot<u8> = IdleSlot::default();
-        slot2.start(idle_a.0, IdleSource::Script, None, 1, play(10.0, 0.0, None));
-        let mut waiting2 = vec![req(actor, idle_b)];
-        let stops2 = vec![(actor, Some(idle_a))];
-        if let Some(c) = slot2.cur.as_mut().filter(|c| script_stop_matches(&stops2, actor.0, c.idle)) {
-            c.play.stop();
-        }
-        waiting2.retain(|(r, _)| !script_stop_matches(&stops2, r.actor.0, r.idle.0));
-        assert!(slot2.playing().is_none(), "active idle A must stop when StopIdle A is issued");
-        assert_eq!(waiting2.len(), 1, "stopping active idle A must NOT discard unrelated waiting idle B");
-        assert_eq!(waiting2[0].0.idle, idle_b);
-
-        // Direction 3: no-arg StopIdle / ForceStopIdle (None) stops BOTH active idle A and waiting idle B.
-        let mut slot3: IdleSlot<u8> = IdleSlot::default();
-        slot3.start(idle_a.0, IdleSource::Script, None, 1, play(10.0, 0.0, None));
-        let mut waiting3 = vec![req(actor, idle_b), req(other, idle_b)];
-        let stops3 = vec![(actor, None)];
-        if let Some(c) = slot3.cur.as_mut().filter(|c| script_stop_matches(&stops3, actor.0, c.idle)) {
-            c.play.stop();
-        }
-        waiting3.retain(|(r, _)| !script_stop_matches(&stops3, r.actor.0, r.idle.0));
-        assert!(slot3.playing().is_none(), "no-arg StopIdle stops active idle A");
-        let left3: Vec<(FormId, FormId)> = waiting3.iter().map(|(r, _)| (r.actor, r.idle)).collect();
-        assert_eq!(left3, [(other, idle_b)], "no-arg StopIdle clears actor's waiting idle B without touching other actors");
     }
 }

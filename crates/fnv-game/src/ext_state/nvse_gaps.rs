@@ -30,11 +30,9 @@ pub struct GapsState {
     pub interaction_disabled: HashSet<FormId>,
     /// SetNthEffectBase's bases: (item, effect index).
     pub effect_bases: HashMap<(FormId, usize), FormId>,
-    /// Actors whose special idle scripts stopped (`StopIdle [idleForm]`, `ForceStopIdle`),
-    /// for the engine to take. `(actor, None)` stops any active/waiting idle for `actor`;
-    /// `(actor, Some(idle))` cancels only an active or asynchronously waiting idle matching
-    /// `idle` without disturbing unrelated active or waiting idles [design].
-    pub idle_stops: Vec<(FormId, Option<FormId>)>,
+    /// Actors whose special idle scripts stopped (StopIdle, ForceStopIdle), for the
+    /// engine to take.
+    pub idle_stops: Vec<FormId>,
     /// POV-scoped `ForceStopIdle` requests (`1` third-person, `2` first-person), for the
     /// engine to take without stopping the other player rig [documented: ForceStopIdle].
     pub idle_stop_pov: Vec<(FormId, crate::idles::IdlePov)>,
