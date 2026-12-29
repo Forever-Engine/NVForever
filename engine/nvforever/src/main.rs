@@ -1155,18 +1155,17 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         let mut profile_archives_handled = false;
         if let Some(profile_name) = args.profile.as_deref() {
             let Some(home) = fnv_install::EngineHome::user() else {
-                eprintln!("error: no NVForever home folder found for --profile {profile_name}");
-                return AppExit::error();
+                return fail(format!("no NVForever home folder found for --profile {profile_name}"));
             };
             let profile_dir = match home.launcher_profile_dir(profile_name) {
                 Ok(dir) => dir,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return AppExit::error();
-                }
+                Err(e) => return fail(e.to_string()),
             };
             if !profile_dir.is_dir() {
-                eprintln!("setup: launcher profile {} not found; using default archive list", profile_dir.display());
+                eprintln!(
+                    "setup: launcher profile {} not found; falling back to NVForever.ini SArchiveList or shipped default archive list",
+                    profile_dir.display()
+                );
             } else if let Some((list, from)) = fnv_install::read_launcher_profile_archives(&profile_dir) {
                 profile_archives_handled = true;
                 if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
