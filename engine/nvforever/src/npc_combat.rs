@@ -379,14 +379,20 @@ pub const CREATURE_BODY_REACH: f32 = 59.0;
 /// swing start against the standing god-mode player on the airport runway (start ÷
 /// scale − RNAM, the creatures' leveled-list forms as `fnvtool esm decode` reads them)
 /// [observed 2026-11-01, AI observer campaigns o14_reach and o12_reach, #1076;
-/// docs/spec-notes/npc-behaviour-compare.md §3]; any other skeleton gets
+/// docs/spec-notes/npc-behaviour-compare.md §3], the deathclaw, mole rat and giant rat to
+/// three or more 60 s fights each there [observed 2026-12-28, campaign creature_blows,
+/// #10552]; any other skeleton gets
 /// [`CREATURE_BODY_REACH`] [hypothesis: that the reach beyond RNAM belongs to the
 /// skeleton and grows with the creature's scale, as RNAM's does].
 pub fn creature_body_reach(skeleton: Option<&str>) -> f32 {
-    let Some(path) = skeleton else { return CREATURE_BODY_REACH };
+    skeleton.and_then(measured_body_reach).unwrap_or(CREATURE_BODY_REACH)
+}
+
+/// [`creature_body_reach`] of a skeleton with a measured row of its own.
+fn measured_body_reach(path: &str) -> Option<f32> {
     let path = path.to_ascii_lowercase().replace('/', "\\");
     let folder = path.rsplit('\\').nth(1).unwrap_or("");
-    match folder {
+    Some(match folder {
         // Gecko (VCrTier2GeckoMed, RNAM 35 × 0.8): 81.
         "nvgecko" => 66.0,
         // Young cazador (VCrTier3CazadorSmall, 100 × 0.5): 80.
@@ -402,8 +408,14 @@ pub fn creature_body_reach(skeleton: Option<&str>) -> f32 {
         // Coyotes (48 × 1.0) 109 (campaign melee_spacing; o12_reach 84-117) and Violet's
         // dogs (48 × 1.2) 133.
         "dog" => 62.0,
-        _ => CREATURE_BODY_REACH,
-    }
+        // Deathclaw (VCrTier4DeathClawMed, 192 × 1.0): 284, 109 swings.
+        "deathclaw" => 92.0,
+        // Mole rat (VCrTier1MoleRatMed, 25 × 1.0): 111.5, 60 swings.
+        "molerat" => 86.0,
+        // Giant rat (VCrTier1GiantRatMed, 25 × 1.1): 88.5, 62 swings.
+        "nvgiantrat" => 55.0,
+        _ => return None,
+    })
 }
 
 /// A creature's reach with its body in, centre to centre ([`creature_spacing`]): (its
@@ -1647,6 +1659,16 @@ pub fn drawn_ahead(skeleton: Option<&str>, scale: f32, target_radius: f32) -> f3
 /// already is not carried ([`Fighters::lunge_room`]).
 pub fn lunge_end(bodies: f32, ahead: f32) -> f32 {
     if ahead <= bodies + MELEE_STOP_GAP { bodies } else { ahead }
+}
+
+/// Where a creature's lunge ends, centre to centre: at `end` ([`lunge_end`]'s), or, for one
+/// whose reach was measured in the original (`measured`), where its walk stops (`stop`,
+/// [`creature_spacing`]'s) at a target that does not back away (`backs`). Such a creature
+/// strikes from there and mostly stands between its blows
+/// (docs/spec-notes/npc-behaviour-compare.md §3); a lunge that took it farther in left it
+/// there, as only a chase is followed by a step back ([`step_back`]) [design, #10552].
+pub fn lunge_stop(stop: f32, end: f32, measured: bool, backs: bool) -> f32 {
+    if measured && !backs { stop.max(end) } else { end }
 }
 
 /// Whether a target moving away at `retreat` units/s ([`target_away`]) backs away from the
@@ -4229,15 +4251,21 @@ pub(crate) fn fight(
                         fighter.run_up = RunUp::default();
                     }
                     fighter.target_feet = Some((target, tfeet));
-                    // Where its walk stops short of the target: a lunge carries it no nearer.
+                    // Where its walk stops short of the target, and where a lunge does.
                     let stop = match (&arm, gap) {
                         (Arm::Creature(..), gap) => creature_spacing(gap.map(|gap| away - gap), reach).0,
                         (_, Some(gap)) => melee_spacing(away - gap, radii.unwrap_or(away - gap), reach).0,
                         (_, None) => reach * MELEE_SPACING_SHARE,
                     };
+                    let lunge_to = gap.map(|gap| {
+                        let end = lunge_end(away - gap, ahead);
+                        let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
+                        let measured = matches!(arm, Arm::Creature(..)) && rigs.get(&id).is_some_and(|r| measured_body_reach(&r.skeleton).is_some());
+                        lunge_stop(stop, end, measured, backs_away(target_away(fighter.target_velocity, to)))
+                    });
                     if let Some(p) = f.poses.get_mut(&id) {
                         p.stop = Some(stop);
-                        p.contact = gap.map(|gap| lunge_end(away - gap, ahead));
+                        p.contact = lunge_to;
                     }
                     f.stats.melee_closest = Some(f.stats.melee_closest.map_or(away, |c| c.min(away)));
                     // The blow's own time: its clip's, which a script may have moved.
@@ -4325,7 +4353,7 @@ pub(crate) fn fight(
                         let (stop_at, strike_at) = creature_spacing(gap.map(|gap| away - gap), reach);
                         let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
                         // Where a lunge stops (`Fighters::lunge_room`).
-                        let contact = gap.map_or(stop_at, |gp| lunge_end(away - gp, ahead));
+                        let contact = lunge_to.unwrap_or(stop_at);
                         let retreat = target_away(fighter.target_velocity, to);
                         let run = residents.as_deref().map_or(f32::INFINITY, |r| r.alert_speeds(me).run * g.awareness.pace_of(me));
                         let closing = closing_speed(fighter.velocity, fighter.target_velocity, to, run * 1.1);
@@ -5305,6 +5333,11 @@ mod tests {
             ("creatures/nvbighorner/skeleton.nif", 50.0, 1.7, 232.0),
             ("creatures/dog/skeleton.nif", 48.0, 1.2, 133.0),
             ("creatures/dog/skeleton.nif", 48.0, 1.0, 109.0),
+            ("creatures/deathclaw/skeleton.nif", 192.0, 1.0, 284.0),
+            ("creatures/molerat/skeleton.nif", 25.0, 1.0, 111.5),
+            ("creatures/nvgiantrat/skeleton.nif", 25.0, 1.1, 88.5),
+            // The adult of a row fitted to its young (2026-12-28).
+            ("creatures/nvcazadores/skeleton.nif", 100.0, 1.0, 162.0),
             // No row of its own: the giant mantis (100, 1.0) 163.
             ("creatures/nvmantis/skeleton.nif", 100.0, 1.0, 163.0),
         ];
@@ -5929,6 +5962,22 @@ mod tests {
         assert_eq!(lunge_end(63.0, 64.0), 63.0);
         // A person: always the bodies.
         assert_eq!(lunge_end(44.0, 0.0), 44.0);
+    }
+
+    /// #10552: a lunge at a standing target does not carry a creature nearer than it strikes
+    /// from in the original, where it then stayed.
+    #[test]
+    fn a_measured_creatures_lunge_ends_where_it_strikes_from() {
+        // A medium cazador (reach 160, blocks 72 apart).
+        let (stop, _) = creature_spacing(Some(72.0), 160.0);
+        assert_eq!(stop, 154.0);
+        assert_eq!(lunge_stop(stop, 82.0, true, false), stop, "it stays where its reach takes it");
+        assert_eq!(lunge_stop(stop, 82.0, true, true), 82.0, "a target backing away is followed");
+        assert_eq!(lunge_stop(stop, 82.0, false, false), 82.0, "a guessed reach does not hold it off");
+        assert_eq!(lunge_stop(70.0, 82.0, true, false), 82.0, "never nearer than its length");
+        for (path, measured) in [("nvgecko", true), ("deathclaw", true), ("nvmantis", false)] {
+            assert_eq!(measured_body_reach(&format!("creatures/{path}/skeleton.nif")).is_some(), measured, "{path}");
+        }
     }
 
     /// #10552: once the target has stopped, it goes back to its usual distance.

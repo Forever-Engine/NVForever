@@ -2257,7 +2257,8 @@ its blows), `crippled-torso-arms` (the player is held).
   (`attack_anims::clamp_lunge`) and its legs wait for the clip, so a target moving away
   gains `speed away × hit time` on it before the `Hit` key. A creature lunges (on the run
   or within reach) only when that stays within the room between where its lunge ends (the
-  bodies touching, or a long creature's length, `npc_combat::lunge_end`, #10552) and its
+  bodies touching, or a long creature's length, `npc_combat::lunge_end`, #10552; at a
+  standing target a measured creature's usual stop, `npc_combat::lunge_stop`) and its
   strike distance; otherwise it keeps running and strikes with ordinary blows, whose
   clips do not stop its legs. Before, a feral ghoul lunged from 223 units at a player
   running backwards (273 units/s), stopped at the body in the clip's first frames, missed,

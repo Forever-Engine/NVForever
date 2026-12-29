@@ -134,19 +134,40 @@ engine resolves them) [observed]:
 | Bighorner bull (VCrTier3BigHornerLarge) | NVBigHorner | 50 × 1.7 | 232 | 185 | 86 |
 | Coyote (VCrTier1CoyoteMed) | Dog | 48 × 1.0 | 84-117 (109 on 2026-10-17) | 107 | 61 |
 | Violet's dogs (above) | Dog | 48 × 1.2 | 133 | 128 | 63 |
-| Deathclaw (VCrTier4DeathClawMed, template CrDeathClaw) | DeathClaw | 192 × 1.0 | 88 (one start; its hit at 108) | 251 | - |
+| Deathclaw (VCrTier4DeathClawMed, template CrDeathClaw) | DeathClaw | 192 × 1.0 | 88 (one start; its hit at 108); 284 on 2026-12-28 (below) | 251 | 92 |
 | Dog (VCrTier1DogMed) | Dog | 48 × 0.8 | 172 (one start, still closing; its hit at 69) | 86 | - |
 
 Which exact forms the campaigns spawned is read from the names they logged; the forms
 above are the leveled-list ones of those names [hypothesis]. The reach beyond RNAM is not
 one number: 42 (the ghoul) to 124 (the radscorpion, whose tail strikes over its body).
 Ours now takes it from the skeleton (`npc_combat::creature_body_reach`): Gecko 66,
-cazadores 60, night stalker 88, radscorpion 124, ghoul 42, bighorner 86, dog 62; any
+cazadores 60, night stalker 88, radscorpion 124, ghoul 42, bighorner 86, dog 62, and
+since 2026-12-28 (below) deathclaw 92, mole rat 86, giant rat 55; any
 other skeleton keeps 59 (the mantis's own fit) [hypothesis: that this reach belongs to
 the skeleton and grows with the creature's scale, as RNAM's does, so a young and an
-adult of one skeleton share it]. Not refitted: the deathclaw (one start, far nearer than
-its RNAM 192 gives: open, to measure again) and the giant rat (two starts, 84 against
-92).
+adult of one skeleton share it].
+
+**Six creatures measured again (#10552, 2026-12-28).** Campaign creature_blows (one
+creature at a time against a player standing still on the `nvfairport` runway, Health
+50,000, 60 s each, every game loop), three fights each, the mole rat four [observed].
+Distances are centre to centre; "closest" is each swing's nearest point:
+
+| Creature (form) | RNAM × scale | Swings | Start: 10 % / median / 90 % | Closest: 10 % / median / 90 % | Start ÷ scale − RNAM |
+|---|---|---|---|---|---|
+| Deathclaw (VCrTier4DeathClawMed) | 192 × 1.0 | 109 | 214 / 284 / 458 | 214 / 281 / 299 | 92 |
+| Mole rat (VCrTier1MoleRatMed) | 25 × 1.0 | 60 | 110 / 112 / 112 | 110 / 111 / 112 | 86 |
+| Giant rat (VCrTier1GiantRatMed) | 25 × 1.1 | 62 | 87 / 88 / 89 | 87 / 88 / 89 | 55 |
+| Gecko (VCrTier2GeckoMed) | 35 × 0.8 | 68 | 83 / 83 / 84 | 82 / 83 / 83 | 69 |
+| Cazador (VCrTier4CazadorMed) | 100 × 1.0 | 101 | 125 / 162 / 200 | 86 / 107 / 154 | 62 |
+| Night stalker (VCrTier4NightStalkerMed) | 48 × 1.0 | 70 | 109 / 126 / 133 | 109 / 124 / 133 | 78 |
+
+The first three rows are new in `creature_body_reach`. The gecko and the adult cazador
+agree with the rows fitted before (66 and 60, the latter to a young one, so there the
+reach does grow with the scale); the adult night stalker began a little nearer than its
+young one's 88 gives (136), and its row stays. The deathclaw stood at 284 through one
+fight and at 214 through much of another; the one start at 88 did not come back. The
+cazador moves in as it strikes, to 86 at the nearest tenth, and out again between blows;
+ours does not do that yet.
 
 The people's rows (same rounds: knife 95, sledgehammer 120, super sledge 150, bumper
 sword 175, lead pipe 180, about 45 + 107 × Reach) moved `fCombatDistance` to 107 and
@@ -156,6 +177,14 @@ distance to 6 units inside it
 (`MELEE_STOP_SHORT`, the knife rows' start 96 against closest 92), its walk ending 0.9
 of that in: with the old 0.9 stop Violet's dogs began at 115 (original 133), now 133-134
 [observed: smoke combat-dogs, 2026-11-06].
+
+**Lunges (#10552, 2026-12-28).** A forward power attack carried a creature past that
+distance until the blocks touched, and nothing took it back: against a still god-mode
+player on the airport runway the later blows began at a median 72 units (cazador, reach
+160), 82 (fire gecko, reach 249; the original's 200-240), 54 (gecko, 81), 93 (giant
+radscorpion, 188) and 46 (mole rat, 84) [observed in NVForever]. A lunge of a creature
+with a measured skeleton (since the rows of 2026-12-28 also the mole rat and the
+deathclaw) now ends at its stop (`npc_combat::lunge_stop`, actors.md §8.13).
 
 ## 4. Encounters
 
