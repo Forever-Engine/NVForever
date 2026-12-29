@@ -110,3 +110,16 @@ PROBE|w6d6p3_05_cond_penalty_curve_invref|orig=0.670|set0(0.000,0.000)|set1(0.00
 ## Wave 6D-8 Live Observation (2026-11-25)
 
 - **`ForceActorDetectionValue` baseline (`GetDetectionValue` / `GetDetected` / `GetDetectionLevel`)** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probe `w6d8_43_force_detection_value_and_pc_detection_state`: `PROBE|w6d8_43_force_detection_value_and_pc_detection_state|pc0=0 pc1=0 lt=100.0 v0=-42 v1=-42 d1=0 v2=-42 d2=0 l2=0 v3=-42 v4=-42`]: calling `ForceActorDetectionValue` and clearing with `0` completed cleanly with `GetDetectionValue` returning `-42` and `GetDetected` / `GetDetectionLevel` returning `0` on the same tick (`v0=-42 v1=-42 d1=0 v2=-42 d2=0 l2=0 v3=-42 v4=-42`).
+
+## `GetActorTiltAngle` & `SetActorTiltAngle` (2026-12-28)
+
+- **`GetActorTiltAngle` / `SetActorTiltAngle`** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (`PrintToConsole`; zero writes to game install or Saves), exact `harness.py emit` run of catalog `tools/capture/nvse/catalogs/stubs_b_actor_tilt_angle.json` (`sb_03_actor_tilt_angle`); no DLL, PDB, or third-party source consulted]:
+  - Same-tick output:
+    - `PROBE|sb_03_actor_tilt_angle|p0=0.00,0.00,0.00|p1=15.00,-10.00,0.00|ret=0/0/0`
+    - `PROBE|sb_03_actor_tilt_angle_npc|doc=0.00->20.00(r=0)|prop=0.00->0.00(r=0)`
+  - Follow-up step (`extra_steps` `next_frame` after `wait_ticks_after: 1`, which skips one runner invocation to verify persistence across frames):
+    - `PROBE|sb_03_actor_tilt_angle|next|px=15.00,py=-10.00,pz=0.00|doc=20.00`
+  - [observed] In the house, the loaded actor retained X = 20 across frames. The player retained X and Y, Z read zero, and a non-actor ignored the write.
+  - [observed: FNV, `L5.ext.gaps10`, `tools/capture/jip-probes/gaps10.steps.json`] In the earlier airport save Doc Mitchell was unloaded. Both `tilt.doc.x` and `tilt.doc.set` read zero, before and after `SetActorTiltAngle X 20`.
+  - [documented: GECK Wiki, SetActorTiltAngle] Positive X leans forward and positive Y leans left. [design] Apply the tilt to the drawn NPC or creature body about its feet, leaving collision unchanged. The player rig supports script readback only. Tilt is unsaved and local to the machine running the script in co-op.
+  - [hypothesis] Compose local Y then local X before heading. Treat a present non-player actor in a loaded cell as loaded. While unloaded, reads return zero and writes are ignored. Reloading the cell in the same game reveals the previous loaded value. The probes did not follow one actor through this transition.

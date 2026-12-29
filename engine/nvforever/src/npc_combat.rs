@@ -740,6 +740,8 @@ struct Fighter {
     /// [`RUN_ATTACK_AGAIN`] after the roll (`lunge_at`, clock).
     lunge_rolled: bool,
     lunge_at: f32,
+    /// A creature's way up to its target, until its first blow there ([`RunUp`]).
+    run_up: RunUp,
     /// Where its target's feet were last frame and how the target moves on the ground,
     /// units/s, for how fast it gains on it ([`closing_speed`]).
     target_feet: Option<(FormId, V3)>,
@@ -1528,6 +1530,50 @@ pub fn lunge_band(closing: f32, hit: f32) -> f32 {
         0.0
     } else {
         (closing * hit.max(0.0)).min(RUN_ATTACK_MAX)
+    }
+}
+
+/// A creature's way up to its target: how long its first blow comes after it is within
+/// reach, for the log and smoke `combat-ghoul-lunge` (owner's playtest list 7 item 36:
+/// ghouls stood next to the player, then swung after a pause; #10588).
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct RunUp {
+    /// It was further off than any blow on the run begins, and has not struck since.
+    coming: bool,
+    /// When it came within reach (clock).
+    reached: Option<f32>,
+    /// Its melee decision there was not to strike yet (its style's attack roll, a block).
+    held: bool,
+}
+
+/// The first blow after a creature ran up to its target ([`RunUp::blow`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FirstBlow {
+    /// Begun on the run, before it was within reach.
+    OnTheRun,
+    /// This long after it came within reach, seconds, and whether it decided to hold first.
+    InReach(f32, bool),
+}
+
+impl RunUp {
+    /// A frame: `beyond` where any blow on the run begins, or within `in_reach`.
+    fn see(&mut self, beyond: bool, in_reach: bool, clock: f32) {
+        if beyond {
+            *self = RunUp { coming: true, ..Default::default() };
+        } else if self.coming && in_reach && self.reached.is_none() {
+            self.reached = Some(clock);
+        }
+    }
+
+    /// It decided not to strike yet.
+    fn hold(&mut self) {
+        self.held |= self.reached.is_some();
+    }
+
+    /// It strikes: the approach is over. None when it did not come from afar.
+    fn blow(&mut self, clock: f32) -> Option<FirstBlow> {
+        let was = std::mem::take(self);
+        was.coming.then(|| was.reached.map_or(FirstBlow::OnTheRun, |at| FirstBlow::InReach(clock - at, was.held)))
     }
 }
 
@@ -2726,6 +2772,7 @@ pub(crate) fn fight(
                         rush: None,
                         lunge_rolled: false,
                         lunge_at: 0.0,
+                        run_up: RunUp::default(),
                         target_feet: None,
                         target_velocity: [0.0, 0.0],
                         chased: None,
@@ -4178,6 +4225,9 @@ pub(crate) fn fight(
                         Some((t, _)) if t == target => fighter.target_velocity,
                         _ => [0.0, 0.0],
                     };
+                    if fighter.target_feet.is_some_and(|(t, _)| t != target) {
+                        fighter.run_up = RunUp::default();
+                    }
                     fighter.target_feet = Some((target, tfeet));
                     // Where its walk stops short of the target: a lunge carries it no nearer.
                     let stop = match (&arm, gap) {
@@ -4301,6 +4351,7 @@ pub(crate) fn fight(
                         if !near && (away > strike_at + RUN_ATTACK_MAX || clock - fighter.lunge_at >= RUN_ATTACK_AGAIN) {
                             fighter.lunge_rolled = false;
                         }
+                        fighter.run_up.see(away > strike_at + RUN_ATTACK_MAX, in_reach, clock);
                         let in_band = !near && band > 0.0 && away <= strike_at + band;
                         if in_band && !fighter.lunge_rolled && ready && !fleeing && fighter.strike_in <= 0.0 && (feet[2] - tfeet[2]).abs() < 128.0 {
                             fighter.lunge_rolled = true;
@@ -4388,6 +4439,9 @@ pub(crate) fn fight(
                         }));
                     if decide && rushing && !recovering {
                         fighter.rush = Some(false);
+                    }
+                    if decide && !attack {
+                        fighter.run_up.hold();
                     }
                     if decide && !blocks && !attack {
                         let held = hold_seconds(style.map_or(DEFAULT_HOLD, |s| s.hold_timer), next_unit(&mut f.rng));
@@ -4535,6 +4589,11 @@ pub(crate) fn fight(
                         info!("npc combat: {me_name} swings at {target_name} from {away:.0} units (feet to feet, {}){}",
                               gap.map_or_else(|| format!("reach {reach:.0}"), |x| format!("bodies' gap {x:.0}, reach {reach:.0}")),
                               since.map_or(String::new(), |t| format!("; {t:.2} s after its last blow")));
+                        match fighter.run_up.blow(clock) {
+                            Some(FirstBlow::OnTheRun) => info!("npc combat: {me_name} ran up to {target_name}: its first blow began on the run"),
+                            Some(FirstBlow::InReach(waited, held)) => info!("npc combat: {me_name} ran up to {target_name}: its first blow came {waited:.2} s after it was within reach{}", if held { " (it decided to hold first)" } else { "" }),
+                            None => {}
+                        }
                         fighter.blows_begun += 1;
                         g.attack_line(me, Some(target), people.is_some(), false);
                     }
@@ -5753,6 +5812,41 @@ mod tests {
         assert_eq!(lunge_band(closing_speed([272.8, 0.0], [272.8, 0.0], east, 300.0), 0.4), 0.0);
     }
 
+    /// #10588: how long after its arrival a creature strikes, once an approach.
+    #[test]
+    fn the_first_blow_of_an_approach_is_timed_from_when_it_is_within_reach() {
+        let mut a = RunUp::default();
+        // In reach from the start: no approach.
+        a.see(false, true, 1.0);
+        a.hold();
+        assert_eq!(a.blow(1.5), None);
+        // It runs up and strikes a moment after it is within reach; its next blow is none.
+        a.see(true, false, 2.0);
+        a.see(false, false, 3.0);
+        a.see(false, true, 4.0);
+        a.see(false, true, 4.25);
+        assert_eq!(a.blow(4.25), Some(FirstBlow::InReach(0.25, false)));
+        a.see(false, true, 5.0);
+        assert_eq!(a.blow(5.0), None);
+        // It waits there; its decision to hold is told apart.
+        a.see(true, false, 6.0);
+        a.hold();
+        a.see(false, true, 7.0);
+        a.hold();
+        assert_eq!(a.blow(8.0), Some(FirstBlow::InReach(1.0, true)));
+        // Begun before it is within reach.
+        a.see(true, false, 9.0);
+        a.see(false, false, 10.0);
+        assert_eq!(a.blow(10.0), Some(FirstBlow::OnTheRun));
+        // Put far off again before it struck: a new approach.
+        a.see(true, false, 11.0);
+        a.see(false, true, 12.0);
+        a.hold();
+        a.see(true, false, 13.0);
+        a.see(false, true, 14.0);
+        assert_eq!(a.blow(14.0), Some(FirstBlow::InReach(0.0, false)));
+    }
+
     /// #6101: a lunge's clip stops at its target's body and the creature's legs wait for
     /// the clip, so a target backing away gets out of reach before the `Hit` key; the
     /// creature then keeps running and strikes with ordinary blows on the run.
@@ -6255,6 +6349,7 @@ mod tests {
             rush: None,
             lunge_rolled: false,
             lunge_at: 0.0,
+            run_up: RunUp::default(),
             target_feet: None,
             target_velocity: [0.0, 0.0],
             chased: None,

@@ -515,6 +515,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             match space {
                 Some(s) => {
                     g.other.jg8.custom_marker = Some((s, [num(args, 0, 0.0), num(args, 1, 0.0), num(args, 2, 0.0)]));
+                    g.custom_map_marker_ref();
                     XVal::Num(1.0)
                 }
                 None => zero,
@@ -522,6 +523,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         }
         "clearcustommapmarker" => {
             g.other.jg8.custom_marker = None;
+            g.custom_map_marker_ref();
             XVal::Num(1.0)
         }
         // ---- files [documented: MD5File, SHA1File; observed: upper-case hex (probe set

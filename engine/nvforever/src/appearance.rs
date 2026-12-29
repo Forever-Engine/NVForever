@@ -78,11 +78,11 @@ pub(crate) fn face_morphs(g: &Game, actor: FormId) -> Vec<crate::actors::FaceMor
 /// `f` on the game with the played world in it. Between scripts the game holds a world of
 /// its own, without the references scripts created and the places actors went to
 /// (`nvf_play::script::with_world`). The two are only swapped, so the played world does not
-/// count as changed.
-fn with_played<R>(rt: &mut Runtime, sim: Option<&mut SimState>, f: impl FnOnce(&Game) -> R) -> R {
+/// count as changed. Shared with `crate::resurrect`.
+pub(crate) fn with_played<R>(rt: &mut Runtime, sim: Option<&mut SimState>, f: impl FnOnce(&mut Game) -> R) -> R {
     match sim {
-        Some(sim) => with_world(rt, sim, |rt| f(&rt.game)),
-        None => f(&rt.game),
+        Some(sim) => with_world(rt, sim, |rt| f(&mut rt.game)),
+        None => f(&mut rt.game),
     }
 }
 
@@ -193,7 +193,7 @@ pub(crate) fn show_changes(
                 *changes = now;
             }
         }
-        let faces = with_played(rt, sim.as_mut().map(|s| s.bypass_change_detection()), all_faces);
+        let faces = with_played(rt, sim.as_mut().map(|s| s.bypass_change_detection()), |g| all_faces(g));
         if let Ok(mut f) = aw.faces.lock() {
             if *f != faces {
                 *f = faces;
