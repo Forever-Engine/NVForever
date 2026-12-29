@@ -13,6 +13,10 @@ inputs:
     description: Set to `'true'` to also cache content-validated workspace library and build-script artifacts.
     required: false
     default: "true"
+  min-save-interval-hours:
+    description: Minimum hours between warm workspace-lib cache refreshes when deps and vendor are unchanged (default `12`; preserves the 10 GB repo cache limit).
+    required: false
+    default: "12"
 outputs:
   key:
     description: Primary cache key (`compat-dep-vendor[-ws]`).
@@ -27,7 +31,7 @@ outputs:
     description: Whether restored sources and artifacts passed manifest validation (`true` or `false`).
     value: ${{ steps.validate.outputs.cache-valid }}
   save-recommended:
-    description: Whether saving a new cache is recommended (`false` on exact hit or when deps+vendor match and few workspace libs drifted).
+    description: Whether saving a new cache is recommended (`false` on exact hit or when deps+vendor match and the restored cache is newer than `min-save-interval-hours`).
     value: ${{ steps.validate.outputs.save-recommended }}
 runs:
   using: composite
@@ -65,8 +69,9 @@ runs:
         NVF_KEY: ${{ steps.keys.outputs.key }}
         NVF_DEP_HASH: ${{ steps.keys.outputs.dep-hash }}
         NVF_VENDOR_HASH: ${{ steps.keys.outputs.vendor-hash }}
+        NVF_MIN_SAVE_INTERVAL_HOURS: ${{ inputs.min-save-interval-hours }}
       run: |
         if python3 -c 'import tomllib' >/dev/null 2>&1; then PY=python3; elif python -c 'import tomllib' >/dev/null 2>&1; then PY=python; else echo "Python 3.11+ (with tomllib) required" >&2; exit 1; fi
         extra_flags=()
         if [ "$NVF_CACHE_WS_LIBS" = "true" ]; then extra_flags+=(--cache-workspace-libs); fi
-        "$PY" .github/scripts/rust_dep_cache.py restore --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS" --cache-hit "$NVF_CACHE_HIT" --key "$NVF_KEY" --dep-hash "$NVF_DEP_HASH" --vendor-hash "$NVF_VENDOR_HASH" "${extra_flags[@]}"
+        "$PY" .github/scripts/rust_dep_cache.py restore --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS" --cache-hit "$NVF_CACHE_HIT" --key "$NVF_KEY" --dep-hash "$NVF_DEP_HASH" --vendor-hash "$NVF_VENDOR_HASH" --min-save-interval-hours "$NVF_MIN_SAVE_INTERVAL_HOURS" "${extra_flags[@]}"

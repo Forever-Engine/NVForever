@@ -34,16 +34,17 @@ runs:
   using: composite
   steps:
     # Note: GitHub Actions cache entries are immutable per key, so an exact hit
-    # skips re-saving. On warm runs where deps+vendor are unchanged and fewer
-    # than the threshold of workspace libraries drifted, restore also sets
-    # save-recommended=false to avoid churning the 10 GB repository cache limit.
+    # skips re-saving. On warm runs where deps+vendor are unchanged and the
+    # restored cache is newer than `min-save-interval-hours` (default 12h),
+    # restore also sets save-recommended=false to keep saves to at most ~2/day
+    # and avoid churning the 10 GB repository cache limit.
     # If a corrupt archive is ever rejected by restore validation, bump
     # `CACHE_FORMAT_VERSION` in `.github/scripts/rust_dep_cache.py` to rotate
     # into a clean cache namespace.
-    - name: Skip save when warm cache drift is below threshold
+    - name: Skip save when warm cache is within save interval
       if: inputs.save-if == 'true' && inputs.cache-hit != 'true' && (inputs.save-recommended == 'false' || (inputs.save-recommended != 'true' && env.NVF_DEP_CACHE_SAVE_RECOMMENDED_KEY == inputs.key && env.NVF_DEP_CACHE_SAVE_RECOMMENDED == 'false'))
       shell: bash
-      run: echo "[rust-dep-cache] skipping cache save (warm cache drift below threshold; preserving 10 GB repo cache budget)"
+      run: echo "[rust-dep-cache] skipping cache save (warm cache within save interval; preserving 10 GB repo cache budget)"
 
     - name: Prune non-retained artifacts and write manifest
       id: prune

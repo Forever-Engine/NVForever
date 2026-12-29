@@ -3295,13 +3295,15 @@ class MaintainerReviewV3UnitTests(unittest.TestCase):
                 rdc._pkg_has_cacheable_lib_or_build(None, no_build_dir, {"package": {"build": False}})
             )
 
-    def test_restore_save_recommended_throttling_and_force_reasons(self):
+    def test_restore_save_recommended_time_cadence_and_force_reasons(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             repo = root / "repo"
             target = repo / "engine" / "target"
+            base_now = 1_750_000_000
 
-            # Create 3 workspace crates: lib_a (unchanged), lib_b (changed), lib_c (depends on lib_b).
+            # Create 3 workspace crates + 1 vendor crate:
+            # lib_a (unchanged), lib_b (changed), lib_c (depends on lib_b), ven_x (vendor).
             pkgs = {}
             for name in ("lib_a", "lib_b", "lib_c"):
                 pdir = repo / "engine" / name
@@ -3313,142 +3315,252 @@ class MaintainerReviewV3UnitTests(unittest.TestCase):
                     "targets": [{"name": name, "kind": ["lib"]}],
                     "manifest_path": str(pdir / "Cargo.toml"),
                 }
+            ven_dir = repo / "vendor" / "ven_x"
+            write_file(ven_dir / "Cargo.toml", '[package]\nname = "ven_x"\nversion = "0.1.0"\n')
+            write_file(ven_dir / "src" / "lib.rs", "pub fn ven_x() -> u32 { 1 }\n")
+            ven_pkg = {
+                "id": "id-ven_x",
+                "name": "ven_x",
+                "targets": [{"name": "ven_x", "kind": ["lib"]}],
+                "manifest_path": str(ven_dir / "Cargo.toml"),
+                "_vendor_dir": ven_dir,
+                "_vendor_rel": "vendor/ven_x",
+            }
 
             fake_info = {
                 "external": [],
-                "vendor": [],
+                "vendor": [ven_pkg],
                 "project": [pkgs["lib_a"], pkgs["lib_b"], pkgs["lib_c"]],
                 "rev_deps": {"id-lib_b": {"id-lib_c"}},
-                "pkg_by_id": {p["id"]: p for p in pkgs.values()},
+                "pkg_by_id": {**{p["id"]: p for p in pkgs.values()}, "id-ven_x": ven_pkg},
             }
 
-            def setup_cached_target(dep_h: str = "dep111", ven_h: str = "ven222") -> None:
-                if target.exists():
-                    shutil.rmtree(target)
+            def setup_cached_target(
+                dep_h: str = "dep111",
+                ven_h: str = "ven222",
+                saved_at: Any = base_now - 3600,
+                include_saved_at: bool = True,
+                tgt: Path | None = None,
+            ) -> None:
+                tdir = tgt or target
+                if tdir.exists():
+                    shutil.rmtree(tdir)
                 crates_map = {}
+                write_file(tdir / "release" / "deps" / "libven_x-1111111111111111.rlib", "rlib-ven_x")
+                write_file(
+                    tdir / "release" / ".fingerprint" / "ven_x-1111111111111111" / "lib-ven_x",
+                    "fp",
+                )
+                crates_map["ven_x"] = {
+                    "kind": "vendor",
+                    "rel_dir": "vendor/ven_x",
+                    "sha256": rdc.hash_directory_tree(ven_dir),
+                    "artifacts_sha256": rdc.hash_pkg_artifacts(tdir, ven_pkg),
+                    "mtime_sec": 1_700_000_000,
+                }
                 for name, pkg in pkgs.items():
                     pdir = repo / "engine" / name
-                    write_file(target / "release" / "deps" / f"lib{name}-1111111111111111.rlib", f"rlib-{name}")
+                    write_file(tdir / "release" / "deps" / f"lib{name}-1111111111111111.rlib", f"rlib-{name}")
                     write_file(
-                        target / "release" / ".fingerprint" / f"{name}-1111111111111111" / f"lib-{name}",
+                        tdir / "release" / ".fingerprint" / f"{name}-1111111111111111" / f"lib-{name}",
                         "fp",
                     )
-                    art_sha = rdc.hash_pkg_artifacts(target, pkg)
-                    src_sha = rdc.hash_directory_tree(pdir)
                     crates_map[name] = {
                         "kind": "workspace",
                         "rel_dir": f"engine/{name}",
-                        "sha256": src_sha,
-                        "artifacts_sha256": art_sha,
+                        "sha256": rdc.hash_directory_tree(pdir),
+                        "artifacts_sha256": rdc.hash_pkg_artifacts(tdir, pkg),
                         "mtime_sec": 1_700_000_000,
                         "extra_files": {},
                         "extra_dirs": {},
                         "absent_paths": [],
                     }
-                write_file(
-                    target / rdc.MANIFEST_NAME,
-                    json.dumps(
-                        {
-                            "version": rdc.MANIFEST_VERSION,
-                            "cache_workspace_libs": True,
-                            "dep_hash": dep_h,
-                            "vendor_hash": ven_h,
-                            "crates": crates_map,
-                            "unbuilt": [],
-                            "uncacheable": [],
-                        }
-                    ),
-                )
+                doc: dict[str, Any] = {
+                    "version": rdc.MANIFEST_VERSION,
+                    "cache_workspace_libs": True,
+                    "dep_hash": dep_h,
+                    "vendor_hash": ven_h,
+                    "crates": crates_map,
+                    "unbuilt": [],
+                    "uncacheable": [],
+                }
+                if include_saved_at:
+                    doc["saved_at"] = saved_at
+                write_file(tdir / rdc.MANIFEST_NAME, json.dumps(doc))
 
-            def run_restore_case(dep_h: str, ven_h: str, threshold: int, cache_hit: str = "false"):
+            def run_restore_case(
+                dep_h: str = "dep111",
+                ven_h: str = "ven222",
+                interval_hours: str = "12",
+                cache_hit: str = "false",
+                now_ts: int = base_now,
+                cache_ws_libs: bool = True,
+                workspaces: str = "engine -> target",
+            ):
                 gh_out = root / f"out_{time.time_ns()}.txt"
                 gh_env = root / f"env_{time.time_ns()}.txt"
                 buf = io.StringIO()
+                argv = [
+                    "restore",
+                    "--repo-root",
+                    str(repo),
+                    "--workspaces",
+                    workspaces,
+                    "--cache-hit",
+                    cache_hit,
+                    "--key",
+                    "v3-dep-test-key",
+                    "--dep-hash",
+                    dep_h,
+                    "--vendor-hash",
+                    ven_h,
+                    "--min-save-interval-hours",
+                    interval_hours,
+                ]
+                if cache_ws_libs:
+                    argv.append("--cache-workspace-libs")
                 with (
                     mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out), "GITHUB_ENV": str(gh_env)}),
                     mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
                     mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                    mock.patch.object(rdc.time, "time", return_value=float(now_ts)),
                     contextlib.redirect_stdout(buf),
                 ):
-                    rc = rdc.main(
-                        [
-                            "restore",
-                            "--repo-root",
-                            str(repo),
-                            "--workspaces",
-                            "engine -> target",
-                            "--cache-workspace-libs",
-                            "--cache-hit",
-                            cache_hit,
-                            "--key",
-                            "v3-dep-test-key",
-                            "--dep-hash",
-                            dep_h,
-                            "--vendor-hash",
-                            ven_h,
-                            "--min-rebuilt-libs-to-save",
-                            str(threshold),
-                        ]
-                    )
+                    rc = rdc.main(argv)
                 self.assertEqual(rc, 0)
                 return gh_out.read_text(encoding="utf-8"), gh_env.read_text(encoding="utf-8"), buf.getvalue()
 
-            # 1. Change lib_b (invalidates lib_b + lib_c = 2 libs) with threshold=8 -> save-recommended=false!
-            setup_cached_target()
-            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 2 }\n")
-            out1, env1, _ = run_restore_case("dep111", "ven222", threshold=8)
+            # 1. Within 12h interval (age = 1h), even when ALL 3 workspace libs are invalidated -> save-recommended=false!
+            setup_cached_target(saved_at=base_now - 3600)
+            for name in ("lib_a", "lib_b"):
+                write_file(repo / "engine" / name / "src" / "lib.rs", f"pub fn {name}() -> u32 {{ 2 }}\n")
+            out1, env1, log1 = run_restore_case()
             self.assertIn("save-recommended=false", out1)
             self.assertIn("NVF_DEP_CACHE_SAVE_RECOMMENDED=false", env1)
             self.assertIn("NVF_DEP_CACHE_SAVE_RECOMMENDED_KEY=v3-dep-test-key", env1)
+            self.assertIn("3 workspace lib(s) invalidated", log1)
+            for name in ("lib_a", "lib_b"):
+                write_file(repo / "engine" / name / "src" / "lib.rs", f"pub fn {name}() -> u32 {{ 1 }}\n")
 
-            # 2. Same 2 invalidated libs with threshold=2 -> save-recommended=true!
-            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 1 }\n")
-            setup_cached_target()
-            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 2 }\n")
-            out2, env2, _ = run_restore_case("dep111", "ven222", threshold=2)
-            self.assertIn("save-recommended=true", out2)
-            self.assertIn("NVF_DEP_CACHE_SAVE_RECOMMENDED=true", env2)
+            # 2. Boundary: 11h 59m 59s -> false; exact 12h 0m 0s -> true (even when only 1 leaf lib changed)!
+            setup_cached_target(saved_at=base_now - (12 * 3600 - 1))
+            write_file(repo / "engine" / "lib_a" / "src" / "lib.rs", "pub fn lib_a() -> u32 { 3 }\n")
+            out2a, _, _ = run_restore_case()
+            self.assertIn("save-recommended=false", out2a)
+            write_file(repo / "engine" / "lib_a" / "src" / "lib.rs", "pub fn lib_a() -> u32 { 1 }\n")
 
-            # 3. dep_hash changed even with 0 libs changed -> save-recommended=true!
-            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 1 }\n")
-            setup_cached_target(dep_h="dep_old", ven_h="ven222")
-            out3, _, _ = run_restore_case("dep_new", "ven222", threshold=8)
-            self.assertIn("save-recommended=true", out3)
+            setup_cached_target(saved_at=base_now - 12 * 3600)
+            write_file(repo / "engine" / "lib_a" / "src" / "lib.rs", "pub fn lib_a() -> u32 { 3 }\n")
+            out2b, env2b, log2b = run_restore_case()
+            self.assertIn("save-recommended=true", out2b)
+            self.assertIn("NVF_DEP_CACHE_SAVE_RECOMMENDED=true", env2b)
+            self.assertIn("cache-age(12.0h>=12h)", log2b)
+            write_file(repo / "engine" / "lib_a" / "src" / "lib.rs", "pub fn lib_a() -> u32 { 1 }\n")
 
-            # 4. Exact cache hit -> save-recommended=false always!
-            setup_cached_target(dep_h="dep111", ven_h="ven222")
-            out4, _, _ = run_restore_case("dep111", "ven222", threshold=0, cache_hit="true")
-            self.assertIn("save-recommended=false", out4)
+            # 3. Exact cache hit -> save-recommended=false ALWAYS, even when 48h old or interval=0!
+            setup_cached_target(saved_at=base_now - 48 * 3600)
+            out3a, _, _ = run_restore_case(cache_hit="true")
+            self.assertIn("save-recommended=false", out3a)
+            out3b, _, _ = run_restore_case(interval_hours="0", cache_hit="true")
+            self.assertIn("save-recommended=false", out3b)
 
-            # 5. vendor_hash changed -> save-recommended=true!
-            setup_cached_target(dep_h="dep111", ven_h="ven_old")
-            out5, _, _ = run_restore_case("dep111", "ven_new", threshold=8)
+            # 4. dep_hash / vendor_hash changed at age=5m -> save-recommended=true immediately!
+            setup_cached_target(dep_h="dep_old", ven_h="ven222", saved_at=base_now - 300)
+            out4a, _, log4a = run_restore_case(dep_h="dep_new", ven_h="ven222")
+            self.assertIn("save-recommended=true", out4a)
+            self.assertIn("dep-hash-changed", log4a)
+
+            setup_cached_target(dep_h="dep111", ven_h="ven_old", saved_at=base_now - 300)
+            out4b, _, log4b = run_restore_case(dep_h="dep111", ven_h="ven_new")
+            self.assertIn("save-recommended=true", out4b)
+            self.assertIn("vendor-hash-changed", log4b)
+
+            # 5. Vendor crate invalidated at age=5m -> save-recommended=true immediately!
+            setup_cached_target(saved_at=base_now - 300)
+            write_file(ven_dir / "src" / "lib.rs", "pub fn ven_x() -> u32 { 99 }\n")
+            out5, _, log5 = run_restore_case()
             self.assertIn("save-recommended=true", out5)
+            self.assertIn("vendor-invalidated", log5)
+            write_file(ven_dir / "src" / "lib.rs", "pub fn ven_x() -> u32 { 1 }\n")
 
-            # 6. Cold target -> save-recommended=true!
+            # 6. Cold target, missing manifest, and mode mismatch -> save-recommended=true!
             shutil.rmtree(target)
-            out6, _, _ = run_restore_case("dep111", "ven222", threshold=8)
-            self.assertIn("save-recommended=true", out6)
+            out6a, _, log6a = run_restore_case()
+            self.assertIn("save-recommended=true", out6a)
+            self.assertIn("cold-target", log6a)
 
-            # 7. Missing manifest -> save-recommended=true!
-            setup_cached_target()
+            setup_cached_target(saved_at=base_now - 300)
             (target / rdc.MANIFEST_NAME).unlink()
-            out7, _, _ = run_restore_case("dep111", "ven222", threshold=8)
-            self.assertIn("save-recommended=true", out7)
+            out6b, _, log6b = run_restore_case()
+            self.assertIn("save-recommended=true", out6b)
+            self.assertIn("missing-manifest", log6b)
 
-            # 8. Mode mismatch -> save-recommended=true!
-            setup_cached_target()
+            setup_cached_target(saved_at=base_now - 300)
             mdoc = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
             mdoc["cache_workspace_libs"] = False
             write_file(target / rdc.MANIFEST_NAME, json.dumps(mdoc))
-            out8, _, _ = run_restore_case("dep111", "ven222", threshold=8)
-            self.assertIn("save-recommended=true", out8)
+            out6c, _, log6c = run_restore_case()
+            self.assertIn("save-recommended=true", out6c)
+            self.assertIn("mode-mismatch", log6c)
 
-            # 9. cmd_prune --dep-hash / --vendor-hash writes both into manifest for restore round-trip!
-            setup_cached_target(dep_h="old", ven_h="old")
+            # 7. Missing or invalid saved_at -> save-recommended=true (missing-saved-at)!
+            for bad_val, inc in ((None, False), (None, True), (0, True), (-10, True), (True, True), ("bad", True)):
+                setup_cached_target(saved_at=bad_val, include_saved_at=inc)
+                out7, _, log7 = run_restore_case()
+                self.assertIn("save-recommended=true", out7)
+                self.assertIn("missing-saved-at", log7)
+
+            # 8. Clock skew: future > 5m -> save-recommended=true (clock-skew); minor -60s NTP drift -> false!
+            setup_cached_target(saved_at=base_now + 600)
+            out8a, _, log8a = run_restore_case()
+            self.assertIn("save-recommended=true", out8a)
+            self.assertIn("clock-skew", log8a)
+
+            setup_cached_target(saved_at=base_now + 60)
+            out8b, _, _ = run_restore_case()
+            self.assertIn("save-recommended=false", out8b)
+
+            # 9. --min-save-interval-hours 0 refreshes immediately even at age=0 or minor NTP skew -5s!
+            for ts_off in (0, 5):
+                setup_cached_target(saved_at=base_now + ts_off)
+                out9, _, log9 = run_restore_case(interval_hours="0")
+                self.assertIn("save-recommended=true", out9)
+                self.assertIn("save-interval-0h", log9)
+
+            # 10. Empty interval defaults to 12h; negative/NaN/inf/non-numeric intervals are rejected.
+            self.assertEqual(rdc._parse_min_save_interval_hours(""), 12.0)
+            self.assertEqual(rdc._parse_min_save_interval_hours(None), 12.0)
+            for bad_interval in ("-1", "nan", "inf", "-inf", "abc", True):
+                with self.assertRaises(rdc.argparse.ArgumentTypeError):
+                    rdc._parse_min_save_interval_hours(bad_interval)
+
+            # 11. Dual-workspace (windows-clippy style): if EITHER workspace is >= 12h old -> save-recommended=true!
+            root_target = repo / "target"
+            setup_cached_target(saved_at=base_now - 3600, tgt=root_target)
+            setup_cached_target(saved_at=base_now - 13 * 3600, tgt=target)
+            out11, _, log11 = run_restore_case(workspaces=". -> target\nengine -> target")
+            self.assertIn("save-recommended=true", out11)
+            self.assertIn("cache-age(13.0h>=12h)", log11)
+            shutil.rmtree(root_target)
+
+            # 12. Vendor-only mode (no --cache-workspace-libs) preserves V2 save-recommended=true on cache miss.
+            setup_cached_target(saved_at=base_now - 300)
+            mdoc_v = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
+            mdoc_v["cache_workspace_libs"] = False
+            mdoc_v["crates"] = {"ven_x": mdoc_v["crates"]["ven_x"]}
+            write_file(target / rdc.MANIFEST_NAME, json.dumps(mdoc_v))
+            for name in ("lib_a", "lib_b", "lib_c"):
+                (target / "release" / "deps" / f"lib{name}-1111111111111111.rlib").unlink()
+                shutil.rmtree(target / "release" / ".fingerprint" / f"{name}-1111111111111111")
+            out12, _, _ = run_restore_case(cache_ws_libs=False)
+            self.assertIn("save-recommended=true", out12)
+
+            # 13. Full cmd_prune -> cmd_restore round-trip records saved_at, dep_hash, vendor_hash!
+            setup_cached_target(dep_h="old", ven_h="old", saved_at=base_now - 99999)
             with (
                 mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
                 mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                mock.patch.object(rdc.time, "time", return_value=float(base_now)),
             ):
                 rc_p = rdc.main(
                     [
@@ -3468,8 +3580,298 @@ class MaintainerReviewV3UnitTests(unittest.TestCase):
             saved_manifest = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
             self.assertEqual(saved_manifest.get("dep_hash"), "dep_rt_999")
             self.assertEqual(saved_manifest.get("vendor_hash"), "ven_rt_888")
-            out9, _, _ = run_restore_case("dep_rt_999", "ven_rt_888", threshold=8)
-            self.assertIn("save-recommended=false", out9)
+            self.assertEqual(saved_manifest.get("saved_at"), base_now)
+
+            # 1h after prune -> save-recommended=false; 12h after prune -> save-recommended=true!
+            out13a, _, _ = run_restore_case("dep_rt_999", "ven_rt_888", now_ts=base_now + 3600)
+            self.assertIn("save-recommended=false", out13a)
+            out13b, _, _ = run_restore_case("dep_rt_999", "ven_rt_888", now_ts=base_now + 12 * 3600)
+            self.assertIn("save-recommended=true", out13b)
+
+    def test_save_action_if_conditions_truth_table(self):
+        """Parse the actual composite action YAML files and verify every save-decision path."""
+        restore_yml = (ROOT / ".github" / "actions" / "rust-dep-cache-restore" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+        save_yml = (ROOT / ".github" / "actions" / "rust-dep-cache-save" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+
+        # Verify restore action exposes min-save-interval-hours (default 12) and passes it to restore.
+        self.assertIn("min-save-interval-hours:", restore_yml)
+        self.assertIn('default: "12"', restore_yml)
+        self.assertIn("NVF_MIN_SAVE_INTERVAL_HOURS: ${{ inputs.min-save-interval-hours }}", restore_yml)
+        self.assertIn('--min-save-interval-hours "$NVF_MIN_SAVE_INTERVAL_HOURS"', restore_yml)
+
+        # Extract the exact `if:` expressions from rust-dep-cache-save/action.yml.
+        if_exprs = [
+            m.group(1).strip()
+            for m in re.finditer(r"^\s+if:\s*(.+)$", save_yml, flags=re.MULTILINE)
+        ]
+        self.assertEqual(len(if_exprs), 3, f"expected 3 guarded steps in save action, got {if_exprs}")
+        skip_expr, prune_expr, save_expr = if_exprs
+
+        # Faithful recursive-descent evaluator for GitHub Actions boolean expressions:
+        # precedence: parentheses > (==, !=) > && > ||
+        token_re = re.compile(r"\s*(&&|\|\||==|!=|\(|\)|'[^']*'|[A-Za-z0-9_.-]+)")
+
+        def eval_gha_expr(expr: str, ctx: dict[str, str]) -> bool:
+            tokens = token_re.findall(expr)
+            rebuilt = "".join(tokens)
+            self.assertEqual(
+                rebuilt,
+                re.sub(r"\s+", "", expr),
+                f"unparsed tokens in GHA expression: {expr}",
+            )
+            pos = 0
+
+            def peek() -> str | None:
+                return tokens[pos] if pos < len(tokens) else None
+
+            def consume() -> str:
+                nonlocal pos
+                tok = tokens[pos]
+                pos += 1
+                return tok
+
+            def parse_or() -> bool:
+                val = parse_and()
+                while peek() == "||":
+                    consume()
+                    rhs = parse_and()
+                    val = val or rhs
+                return val
+
+            def parse_and() -> bool:
+                val = parse_atom()
+                while peek() == "&&":
+                    consume()
+                    rhs = parse_atom()
+                    val = val and rhs
+                return val
+
+            def parse_val() -> str:
+                tok = consume()
+                if tok.startswith("'") and tok.endswith("'"):
+                    return tok[1:-1]
+                self.assertIn(tok, ctx, f"unexpected context reference {tok!r} in {expr}")
+                return ctx[tok]
+
+            def parse_atom() -> bool:
+                if peek() == "(":
+                    consume()
+                    val = parse_or()
+                    self.assertEqual(consume(), ")")
+                    return val
+                lhs = parse_val()
+                op = consume()
+                rhs = parse_val()
+                if op == "==":
+                    return lhs == rhs
+                if op == "!=":
+                    return lhs != rhs
+                raise AssertionError(f"unexpected operator {op!r} in {expr}")
+
+            res = parse_or()
+            self.assertEqual(pos, len(tokens), f"trailing tokens in {expr}")
+            return res
+
+        # Exhaustive truth table across ALL 486 combinations!
+        tested = 0
+        for save_if in ("true", "false"):
+            for cache_hit in ("true", "false", ""):
+                for save_rec_in in ("auto", "true", "false"):
+                    for env_key in ("k-cur", "k-other", ""):
+                        for env_rec in ("true", "false", ""):
+                            for prune_out in ("true", "false", ""):
+                                ctx = {
+                                    "inputs.save-if": save_if,
+                                    "inputs.cache-hit": cache_hit,
+                                    "inputs.save-recommended": save_rec_in,
+                                    "inputs.key": "k-cur",
+                                    "env.NVF_DEP_CACHE_SAVE_RECOMMENDED_KEY": env_key,
+                                    "env.NVF_DEP_CACHE_SAVE_RECOMMENDED": env_rec,
+                                    "steps.prune.outputs.cacheable": prune_out,
+                                }
+                                did_skip = eval_gha_expr(skip_expr, ctx)
+                                did_prune = eval_gha_expr(prune_expr, ctx)
+                                # In GitHub Actions, a skipped step has empty outputs ('').
+                                save_ctx = dict(ctx)
+                                if not did_prune:
+                                    save_ctx["steps.prune.outputs.cacheable"] = ""
+                                did_save = eval_gha_expr(save_expr, save_ctx)
+
+                                # 1. Skip and Prune are strictly mutually exclusive.
+                                self.assertFalse(did_skip and did_prune, f"both skip and prune ran: {ctx}")
+
+                                # 2. Eligible iff save-if == 'true' and cache-hit != 'true'.
+                                eligible = save_if == "true" and cache_hit != "true"
+                                if not eligible:
+                                    self.assertFalse(did_skip, f"skip ran when ineligible: {ctx}")
+                                    self.assertFalse(did_prune, f"prune ran when ineligible: {ctx}")
+                                    self.assertFalse(did_save, f"save ran when ineligible: {ctx}")
+                                else:
+                                    # Exact partition: either skip or prune runs.
+                                    self.assertTrue(did_skip ^ did_prune, f"neither skip nor prune ran: {ctx}")
+                                    expect_skip = save_rec_in == "false" or (
+                                        save_rec_in != "true"
+                                        and env_key == "k-cur"
+                                        and env_rec == "false"
+                                    )
+                                    self.assertEqual(did_skip, expect_skip, f"wrong skip decision: {ctx}")
+                                    self.assertEqual(did_prune, not expect_skip, f"wrong prune decision: {ctx}")
+                                    self.assertEqual(
+                                        did_save,
+                                        did_prune and prune_out == "true",
+                                        f"wrong save decision: {ctx}",
+                                    )
+                                tested += 1
+        self.assertEqual(tested, 486)
+
+    def test_24h_multi_merge_save_cadence_simulation(self):
+        """Simulate rapid main merges touching hubs (fnv-esm-like) and leaf crates over 25h."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+
+            # Build a 10-crate synthetic graph: hub -> mid_1..mid_7 -> leaf_a, leaf_b.
+            # Editing `hub` invalidates 10/10 crates; editing `leaf_a` invalidates 1/10 crates.
+            names = ["hub"] + [f"mid_{i}" for i in range(1, 8)] + ["leaf_a", "leaf_b"]
+            pkgs = {}
+            for name in names:
+                pdir = repo / "engine" / name
+                write_file(pdir / "Cargo.toml", f'[package]\nname = "{name}"\nversion = "0.1.0"\n')
+                write_file(pdir / "src" / "lib.rs", f"pub fn {name}() -> u32 {{ 0 }}\n")
+                pkgs[name] = {
+                    "id": f"id-{name}",
+                    "name": name,
+                    "targets": [{"name": name, "kind": ["lib"]}],
+                    "manifest_path": str(pdir / "Cargo.toml"),
+                }
+            rev_deps: dict[str, set[str]] = {
+                "id-hub": {f"id-mid_{i}" for i in range(1, 8)},
+                "id-mid_1": {"id-leaf_a", "id-leaf_b"},
+            }
+            fake_info = {
+                "external": [],
+                "vendor": [],
+                "project": list(pkgs.values()),
+                "rev_deps": rev_deps,
+                "pkg_by_id": {p["id"]: p for p in pkgs.values()},
+            }
+
+            def populate_built_artifacts() -> None:
+                for name in names:
+                    write_file(target / "release" / "deps" / f"lib{name}-1111111111111111.rlib", f"rlib-{name}")
+                    write_file(
+                        target / "release" / ".fingerprint" / f"{name}-1111111111111111" / f"lib-{name}",
+                        "fp",
+                    )
+
+            def parse_gh_outputs(p: Path) -> dict[str, str]:
+                return dict(line.split("=", 1) for line in p.read_text(encoding="utf-8").splitlines() if "=" in line)
+
+            t0 = 1_760_000_000
+            # (hour_offset, crate_edited, dep_hash, expect_save)
+            merges = [
+                (0.0, None, "dep_v1", True),       # Cold initial save
+                (1.0, "hub", "dep_v1", False),     # All 10 crates invalidated, age=1h < 12h -> SKIP save
+                (3.0, "hub", "dep_v1", False),     # Hub again, age=3h < 12h -> SKIP save
+                (6.0, "leaf_a", "dep_v1", False),  # Leaf crate, age=6h < 12h -> SKIP save
+                (11.5, "hub", "dep_v1", False),    # Still under 12h -> SKIP save
+                (12.0, "leaf_b", "dep_v1", True),  # 12h elapsed: leaf_b edit triggers refresh save!
+                (14.0, "hub", "dep_v1", False),    # Age reset to 2h -> SKIP save
+                (16.0, "leaf_a", "dep_v2", True),  # Cargo.lock changed -> immediate save despite age=4h!
+                (20.0, "hub", "dep_v2", False),    # Age=4h since dep_v2 save -> SKIP save
+                (28.0, "leaf_a", "dep_v2", True),  # 12h since dep_v2 save -> scheduled refresh save!
+            ]
+
+            saved_snapshot: Path | None = None
+            saves_executed = 0
+
+            for idx, (hr, edited_crate, dep_h, expect_save) in enumerate(merges):
+                now_ts = int(t0 + hr * 3600)
+                if edited_crate is not None:
+                    write_file(
+                        repo / "engine" / edited_crate / "src" / "lib.rs",
+                        f"pub fn {edited_crate}() -> u32 {{ {idx + 1} }}\n",
+                    )
+
+                # Simulate fresh CI runner restoring last saved target (if any).
+                if target.exists():
+                    shutil.rmtree(target)
+                if saved_snapshot is not None:
+                    shutil.copytree(saved_snapshot, target)
+
+                gh_out = root / f"sim_out_{idx}.txt"
+                with (
+                    mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+                    mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                    mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                    mock.patch.object(rdc.time, "time", return_value=float(now_ts)),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    rc = rdc.main(
+                        [
+                            "restore",
+                            "--repo-root",
+                            str(repo),
+                            "--workspaces",
+                            "engine -> target",
+                            "--cache-workspace-libs",
+                            "--cache-hit",
+                            "false",
+                            "--key",
+                            f"v3-dep-sim-{idx}",
+                            "--dep-hash",
+                            dep_h,
+                            "--vendor-hash",
+                            "ven_v1",
+                            "--min-save-interval-hours",
+                            "12",
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                outs = parse_gh_outputs(gh_out)
+                save_rec = outs["save-recommended"] == "true"
+                self.assertEqual(
+                    save_rec,
+                    expect_save,
+                    f"merge #{idx} at t={hr}h ({edited_crate}, {dep_h}): expected save={expect_save}, got {outs}",
+                )
+
+                # Cargo rebuilds any missing/invalidated crates.
+                populate_built_artifacts()
+
+                if save_rec:
+                    saves_executed += 1
+                    with (
+                        mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                        mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                        mock.patch.object(rdc.time, "time", return_value=float(now_ts)),
+                        contextlib.redirect_stdout(io.StringIO()),
+                    ):
+                        rc_p = rdc.main(
+                            [
+                                "prune",
+                                "--repo-root",
+                                str(repo),
+                                "--workspaces",
+                                "engine -> target",
+                                "--cache-workspace-libs",
+                                "--dep-hash",
+                                dep_h,
+                                "--vendor-hash",
+                                "ven_v1",
+                            ]
+                        )
+                    self.assertEqual(rc_p, 0)
+                    snap = root / f"snap_{idx}"
+                    shutil.copytree(target, snap)
+                    saved_snapshot = snap
+
+            self.assertEqual(saves_executed, 4)
 
     def test_deleted_extra_file_and_watched_dir_do_not_discard_target(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -49,6 +50,7 @@ import stat
 import struct
 import subprocess
 import sys
+import time
 import tomllib
 from collections import deque
 from pathlib import Path
@@ -60,7 +62,8 @@ MANIFEST_VERSION = 3
 # - workspace-lib mode: `<CACHE_FORMAT_VERSION>-dep-...`
 # - vendor-only mode:   `<CACHE_FORMAT_VERSION>v-dep-...`
 CACHE_FORMAT_VERSION = "v3"
-DEFAULT_MIN_REBUILT_LIBS_TO_SAVE = 8
+DEFAULT_MIN_SAVE_INTERVAL_HOURS = 12
+MAX_CLOCK_SKEW_SEC = 300
 
 SAVE_TARGET_KINDS = {"lib", "cdylib", "dylib", "rlib", "staticlib", "proc-macro"}
 LIB_FINGERPRINT_KEEP_PREFIXES = (
@@ -2747,6 +2750,21 @@ def _pkg_dir_and_rel(pkg: dict[str, Any], repo_root: Path) -> tuple[Path, str]:
     return pdir, rel
 
 
+def _parse_min_save_interval_hours(raw: Any) -> float:
+    """Parse a non-negative finite save interval in hours (empty string defaults to 12h)."""
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        return float(DEFAULT_MIN_SAVE_INTERVAL_HOURS)
+    if isinstance(raw, bool):
+        raise argparse.ArgumentTypeError(f"invalid min-save-interval-hours: {raw!r}")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(f"invalid min-save-interval-hours: {raw!r}") from exc
+    if not math.isfinite(val) or val < 0:
+        raise argparse.ArgumentTypeError(f"min-save-interval-hours must be finite and >= 0: {raw!r}")
+    return val
+
+
 def cmd_restore(args: argparse.Namespace) -> int:
     # Phase 1: destructive-path authorization. Fails closed (without deleting anything) if
     # workspace/target config is invalid, escapes the repo, traverses a link, or cannot be
@@ -2761,12 +2779,15 @@ def cmd_restore(args: argparse.Namespace) -> int:
     expected_dep_hash = str(getattr(args, "dep_hash", "") or "").strip()
     expected_vendor_hash = str(getattr(args, "vendor_hash", "") or "").strip()
     cache_key = str(getattr(args, "key", "") or "").strip()
-    min_rebuilt_libs = max(
-        0, int(getattr(args, "min_rebuilt_libs_to_save", DEFAULT_MIN_REBUILT_LIBS_TO_SAVE))
+    min_save_interval_hours = _parse_min_save_interval_hours(
+        getattr(args, "min_save_interval_hours", DEFAULT_MIN_SAVE_INTERVAL_HOURS)
     )
+    min_save_interval_sec = int(round(min_save_interval_hours * 3600))
+    now_sec = int(time.time())
 
     force_save_reasons: list[str] = []
     ws_invalidated_pkgs: set[str] = set()
+    max_cache_age_sec: int | None = None
 
     def _finish(valid: bool, exit_code: int) -> int:
         if exact_cache_hit and not valid:
@@ -2780,17 +2801,18 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 f"({', '.join(sorted(set(force_save_reasons)))})"
             )
         elif cache_ws_libs:
-            save_rec = len(ws_invalidated_pkgs) >= min_rebuilt_libs
-            if save_rec:
-                print(
-                    f"[rust-dep-cache] save-recommended=true "
-                    f"({len(ws_invalidated_pkgs)} workspace lib(s) invalidated >= threshold {min_rebuilt_libs})"
-                )
-            else:
-                print(
-                    f"[rust-dep-cache] warm cache retained ({len(ws_invalidated_pkgs)} workspace lib(s) "
-                    f"invalidated < threshold {min_rebuilt_libs}, deps+vendor unchanged) -> save-recommended=false"
-                )
+            save_rec = False
+            age_note = (
+                f"{max(0, max_cache_age_sec) / 3600:.1f}h"
+                if max_cache_age_sec is not None
+                else "unknown"
+            )
+            print(
+                f"[rust-dep-cache] warm cache within save interval "
+                f"(age={age_note} < {min_save_interval_hours:g}h, "
+                f"{len(ws_invalidated_pkgs)} workspace lib(s) invalidated, "
+                f"deps+vendor unchanged) -> save-recommended=false"
+            )
         else:
             save_rec = True
         write_github_outputs(
@@ -2872,6 +2894,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
             manifest_ws_libs: bool | None = None
             manifest_dep_hash: str | None = None
             manifest_vendor_hash: str | None = None
+            manifest_saved_at: int | None = None
             if _path_exists_or_link(manifest_path):
                 if not manifest_path.is_file():
                     raise ValueError(f"manifest path is not a regular file: {manifest_path}")
@@ -2895,6 +2918,13 @@ def cmd_restore(args: argparse.Namespace) -> int:
                     manifest_dep_hash = loaded["dep_hash"]
                 if isinstance(loaded.get("vendor_hash"), str):
                     manifest_vendor_hash = loaded["vendor_hash"]
+                raw_saved_at = loaded.get("saved_at")
+                if (
+                    isinstance(raw_saved_at, int)
+                    and not isinstance(raw_saved_at, bool)
+                    and raw_saved_at > 0
+                ):
+                    manifest_saved_at = raw_saved_at
 
             if manifest_crates is None or manifest_ws_libs is None:
                 # Intentional missing-manifest fallback (e.g. older/unmanifested cache):
@@ -2915,6 +2945,24 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 force_save_reasons.append("dep-hash-changed")
             if expected_vendor_hash and manifest_vendor_hash != expected_vendor_hash:
                 force_save_reasons.append("vendor-hash-changed")
+            if cache_ws_libs:
+                if min_save_interval_sec <= 0:
+                    force_save_reasons.append("save-interval-0h")
+                elif manifest_saved_at is None:
+                    force_save_reasons.append("missing-saved-at")
+                else:
+                    age_sec = now_sec - manifest_saved_at
+                    max_cache_age_sec = (
+                        age_sec
+                        if max_cache_age_sec is None
+                        else max(max_cache_age_sec, age_sec)
+                    )
+                    if age_sec < -MAX_CLOCK_SKEW_SEC:
+                        force_save_reasons.append("clock-skew")
+                    elif age_sec >= min_save_interval_sec:
+                        force_save_reasons.append(
+                            f"cache-age({age_sec / 3600:.1f}h>={min_save_interval_hours:g}h)"
+                        )
 
             dirty_ids = set()
             misses: list[str] = []
@@ -3493,6 +3541,7 @@ def cmd_prune(args: argparse.Namespace) -> int:
             manifest_doc: dict[str, Any] = {
                 "version": MANIFEST_VERSION,
                 "cache_workspace_libs": cache_ws_libs,
+                "saved_at": int(time.time()),
                 "crates": manifest_crates,
                 "unbuilt": sorted(set(manifest_unbuilt)),
             }
@@ -3592,10 +3641,13 @@ def main(argv: list[str] | None = None) -> int:
     p_restore.add_argument("--dep-hash", default="", help="Current Level-2 dependency hash computed by keys step")
     p_restore.add_argument("--vendor-hash", default="", help="Current Level-3 vendor hash computed by keys step")
     p_restore.add_argument(
-        "--min-rebuilt-libs-to-save",
-        type=int,
-        default=DEFAULT_MIN_REBUILT_LIBS_TO_SAVE,
-        help="Minimum invalidated workspace libraries required to recommend saving a new cache when deps+vendor are unchanged",
+        "--min-save-interval-hours",
+        type=_parse_min_save_interval_hours,
+        default=float(DEFAULT_MIN_SAVE_INTERVAL_HOURS),
+        help=(
+            "Minimum hours between warm workspace-lib cache refreshes when deps+vendor are "
+            "unchanged (0 disables time throttling)"
+        ),
     )
 
     p_prune = sub.add_parser("prune", help="Prune non-retained artifacts & write manifest before save")
