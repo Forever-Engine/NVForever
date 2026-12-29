@@ -274,6 +274,11 @@ fn enable_parents_can_be_changed_and_ignored() {
     assert!(on(&g, CHILD), "its own flag again");
     assert_eq!(n(&mut g, "TestChildRef.GetParentRef"), 0.0);
 
+    // Player ref is accepted even when not present in placed world refs.
+    assert_eq!(n(&mut g, "TestChildRef.SetEnableParent Player"), 0.0);
+    assert_eq!(n(&mut g, "TestChildRef.GetParentRef"), f64::from(FormId::PLAYER_REF.0));
+    assert!(on(&g, CHILD));
+
     // SetParentRef alias binds parent cleanly.
     assert_eq!(n(&mut g, "TestChildRef.SetParentRef TestParentRef"), 0.0);
     assert_eq!(n(&mut g, "TestChildRef.GetParentRef"), f64::from(PARENT));

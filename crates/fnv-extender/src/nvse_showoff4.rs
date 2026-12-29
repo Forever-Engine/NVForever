@@ -603,7 +603,7 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                 let Some(p) = form(args, 0) else {
                     return Some(Ok(zero));
                 };
-                if g.world.is_enabled(p).is_err() {
+                if p != FormId::PLAYER_REF && g.world.is_enabled(p).is_err() {
                     return Some(Ok(zero));
                 }
                 Some(p)
