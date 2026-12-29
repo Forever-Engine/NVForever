@@ -577,7 +577,9 @@ fn note_device_lost(line: &str) {
         if let Ok(mut lost) = DEVICE_LOST.try_lock() {
             if lost.is_none() {
                 // The bounce light's room with work on the queue is marked for the next start (#7974).
-                (crate::seams::host().device_lost)();
+                if let Some(h) = crate::seams::try_host() {
+        (h.device_lost)();
+    }
             }
             lost.get_or_insert_with(|| if what.is_empty() { "no reason given".to_string() } else { what.to_string() });
         }
@@ -621,7 +623,7 @@ fn lost_detail(what: &str, oom: bool, detail: &str) -> String {
 /// device was lost (mesh_blend_rule.rs, #8607), so that those losses are grouped apart from the rest
 /// (the message is what a crash's signature is made of, player-reports.md §3.2).
 fn lost_report_message(what: &str, oom: bool) -> String {
-    with_known_crash(lost_message(what, oom), (crate::seams::host().mesh_blend_loss_note)())
+    with_known_crash(lost_message(what, oom), crate::seams::try_host().and_then(|h| (h.mesh_blend_loss_note)()))
 }
 
 fn with_known_crash(message: String, note: Option<&str>) -> String {
@@ -640,7 +642,9 @@ fn lost_backtrace(thread: &str, location: &str, message: &str, backtrace: &str) 
 /// The flight recorder's last 60 s and the world snapshot beside a crash report, when
 /// reports are on (reports/anomaly.rs, reports/snapshot.rs).
 fn write_sidecars(dir: &Path, when: &str) {
-    (crate::seams::host().write_sidecars)(dir, when);
+    if let Some(h) = crate::seams::try_host() {
+        (h.write_sidecars)(dir, when);
+    }
 }
 
 /// Test aid `NVF_PLAY_TEST_DEVICE_LOST=<seconds>`: the graphics device is destroyed that
@@ -1030,8 +1034,8 @@ fn native_lines(code: u32, dump: Option<&str>, at: Option<&FaultAt<'_>>, thread:
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn native_crash_line(code: u32, dump: Option<&Path>, at: Option<&FaultAt<'_>>, thread: Option<&ThreadFrames<'_>>) {
     let dump = dump.map(|p| redact(&p.display().to_string()).into_owned());
-    let mut lines = native_lines(code, dump.as_deref(), at, thread, (crate::seams::host().foreign_modules_line_written)());
-    lines.extend(driver_line(code, at, (crate::seams::host().arm_pc_said)()));
+    let mut lines = native_lines(code, dump.as_deref(), at, thread, crate::seams::try_host().is_some_and(|h| (h.foreign_modules_line_written)()));
+    lines.extend(driver_line(code, at, crate::seams::try_host().and_then(|h| (h.arm_pc_said)())));
     // The console too, after its queued lines when they can be had at once: the smoke runner
     // reads it.
     let to_console = |e: &mut dyn Write| {
@@ -1055,7 +1059,9 @@ pub fn native_crash_line(code: u32, dump: Option<&Path>, at: Option<&FaultAt<'_>
         for line in &lines {
             let _ = writeln!(f, "{} ERROR nvforever::crash: {line}", stamp(now_secs()));
         }
-        (crate::seams::host().events_log_flush)();
+        if let Some(h) = crate::seams::try_host() {
+            (h.events_log_flush)();
+        }
         let _ = f.flush();
     });
 }
@@ -1104,7 +1110,7 @@ fn report_text(thread: &str, message: &str, location: &str, place: &str, command
         if place.is_empty() { "not known yet (before the first frame)" } else { place },
         run_log.map_or_else(|| "none".to_string(), |p| p.display().to_string()),
         // Only on a Windows on Arm PC (#10017); any other's report is as it was.
-        (crate::seams::host().arm_pc_said)().map(|s| format!("system: {s}\n")).unwrap_or_default(),
+        crate::seams::try_host().and_then(|h| (h.arm_pc_said)()).map(|s| format!("system: {s}\n")).unwrap_or_default(),
     )
 }
 
@@ -1176,7 +1182,9 @@ fn set_hook() {
             Some((Err(e), p)) => error!("panic on thread '{thread}' at {location}: {message}; the crash report could not be written to {}: {e}", p.display()),
             None => error!("panic on thread '{thread}' at {location}: {message} (no logs folder for a crash report)"),
         }
-        (crate::seams::host().events_log_flush)();
+        if let Some(h) = crate::seams::try_host() {
+            (h.events_log_flush)();
+        }
         // The queued lines, this panic's among them, written before the console's panic
         // lines below and before a lost device ends the process.
         flush_logs();
@@ -1199,7 +1207,9 @@ fn set_hook() {
             // The report is written above; the watchdog ends the process should the message
             // box go unanswered or the exit below not return (#4926, lost_exit.rs).
             #[cfg(not(target_os = "android"))]
-            (crate::seams::host().lost_exit_end_run)(&mut || {}, shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false), &mut || { let _ = nvf_play::save::wait_for_writers(SAVE_WAIT); });
+            if let Some(h) = crate::seams::try_host() {
+                (h.lost_exit_end_run)(&mut || {}, shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false), &mut || { nvf_play::save::wait_for_writers(SAVE_WAIT); });
+            }
             // On Linux the process ends without the C runtime's exit path (#5282): `exit` runs
             // the libraries' destructors with every other thread still going, and NVIDIA's
             // driver tore its state down under the `gpu poll` thread's poll [observed: smoke
@@ -1284,7 +1294,9 @@ fn android_gpu_reason(ty: &bevy::render::error_handler::ErrorType, ending: &std:
 
 #[cfg(target_os = "android")]
 fn stop_android_gpu(reason: &str) -> ! {
-    (crate::seams::host().events_log_flush)();
+    if let Some(h) = crate::seams::try_host() {
+        (h.events_log_flush)();
+    }
     flush_logs();
     // GameActivity.engineStopped posts the launcher intent, finish and killProcess to
     // the UI thread. [design] Give it one second, then end only :game if JNI or the
@@ -1303,7 +1315,9 @@ const GPU_MEMORY_TEXT: &str = "The graphics card ran out of memory, so NVForever
 
 fn report_device_loss(description: &str) {
     let what = device_lost().unwrap_or_else(|| description.to_owned());
-    (crate::seams::host().device_lost)();
+    if let Some(h) = crate::seams::try_host() {
+        (h.device_lost)();
+    }
     let oom = oom_first();
     write_gpu_report(&lost_report_message(&what, oom), &lost_detail(&what, oom, "none: no panic followed the loss"));
 }
@@ -1329,7 +1343,9 @@ fn end_lost_run(main: &mut World) -> ! {
     nvf_play::save::write_out_now(main);
     drop(main.remove_resource::<crate::handoff::Handoff>());
     info!("render: the process ends here, without the renderer's teardown on the lost device (exit code 1)");
-    (crate::seams::host().events_log_flush)();
+    if let Some(h) = crate::seams::try_host() {
+        (h.events_log_flush)();
+    }
     flush_logs();
     end_process(1, EndBy::Terminate)
 }
@@ -1394,7 +1410,9 @@ fn render_error(error: &bevy::render::error_handler::RenderError, main: &mut Wor
         // Then the process ends ([`end_lost_run`]), within a few seconds whatever that waits
         // for (#4926): the watchdog is armed once the report is on disk and before the message
         // box, which holds the end only while the player reads it (lost_exit.rs).
-        (crate::seams::host().lost_exit_end_run)(&mut || report_device_loss(&error.description), shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false), &mut || end_lost_run(main));
+        if let Some(h) = crate::seams::try_host() {
+            (h.lost_exit_end_run)(&mut || report_device_loss(&error.description), shows_player(false), &mut || tell_player_at_start(lost_text(oom_first()), false), &mut || end_lost_run(main));
+        }
     }
     main.write_message(AppExit::error());
     RenderErrorPolicy::StopRendering
@@ -1425,11 +1443,13 @@ pub fn place_text_suffix() -> String {
 /// Log [`CLEAN_EXIT`] when the run ends normally.
 pub fn report_exit(mut exit: MessageReader<AppExit>) {
     if exit.read().next().is_some() {
-        if let Some(n) = (crate::seams::host().events_log_flush)() {
+        if let Some(n) = crate::seams::try_host().and_then(|h| (h.events_log_flush)()) {
             info!("events log: {n} events written");
         }
         info!("{CLEAN_EXIT}");
-        (crate::seams::host().events_log_flush)();
+        if let Some(h) = crate::seams::try_host() {
+            (h.events_log_flush)();
+        }
     }
 }
 
@@ -1454,7 +1474,9 @@ pub fn exit_now(exit: AppExit) -> ! {
     };
     // The summaries have been written; the events log's count is already in the run log
     // when an `AppExit` went by (crash::report_exit), so this flush only closes it.
-    let _ = (crate::seams::host().events_log_flush)();
+    if let Some(h) = crate::seams::try_host() {
+        let _ = (h.events_log_flush)();
+    }
     // The run log and the console are queued `Lines` (log_queue.rs); their writer threads end
     // with the process, so drain them here: `_exit` runs no destructor.
     flush_logs();

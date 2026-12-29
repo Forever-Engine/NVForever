@@ -724,13 +724,16 @@ pub mod tests {
     use super::*;
     use bevy::input::{
         keyboard::{Key, KeyboardInput},
-        touch::{TouchInput, TouchPhase},
         ButtonState,
     };
+    #[cfg(feature = "test-support")]
+    use bevy::input::touch::{TouchInput, TouchPhase};
     use nvf_play::{
         bindings::{Bindings, Control, ControlInput},
-        pad::{PadInput, TouchDeviceSwitch},
+        pad::PadInput,
     };
+    #[cfg(feature = "test-support")]
+    use nvf_play::pad::TouchDeviceSwitch;
     #[derive(Resource, Default)]
     struct Seen {
         jump: bool,

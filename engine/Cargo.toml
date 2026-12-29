@@ -51,7 +51,7 @@ nvf-cli = { path = "nvf-cli" }
 nvf-ui = { path = "nvf-ui" }
 nvf-shader-types = { path = "nvf-shader-types" }
 nvf-play = { path = "nvf-play" }
-nvf-platform = { path = "nvf-platform" }
+nvf-platform = { path = "nvf-platform", default-features = false }
 nvf-minigames = { path = "nvf-minigames" }
 nvf-play-photo = { path = "nvf-play-photo" }
 nvf-tool-kit = { path = "nvf-tool-kit" }

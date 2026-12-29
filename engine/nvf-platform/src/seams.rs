@@ -6,6 +6,9 @@ use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+#[cfg(not(target_os = "android"))]
+pub type LostExitEndRunFn = fn(&mut dyn FnMut(), bool, &mut dyn FnMut(), &mut dyn FnMut());
+
 pub struct Host {
     // Crash & process lifecycle
     pub exit_watch_start: fn(&Path),
@@ -24,7 +27,7 @@ pub struct Host {
     pub arm_pc_said: fn() -> Option<&'static str>,
     pub mesh_blend_loss_note: fn() -> Option<&'static str>,
     #[cfg(not(target_os = "android"))]
-    pub lost_exit_end_run: fn(&mut dyn FnMut(), bool, &mut dyn FnMut(), &mut dyn FnMut()),
+    pub lost_exit_end_run: LostExitEndRunFn,
 
     // Handoff & CLI
     pub command_line: fn() -> Vec<String>,
@@ -52,6 +55,12 @@ pub fn connect(hooks: Host) {
 
 pub fn host() -> &'static Host {
     HOST.get().expect("platform services connected at startup")
+}
+
+/// Non-panicking lookup for crash-reporting and panic-hook paths that may run before
+/// `connect()` (or in standalone `nvf-platform` unit tests).
+pub fn try_host() -> Option<&'static Host> {
+    HOST.get()
 }
 
 pub fn restart_args(args: &[String]) -> Vec<String> {

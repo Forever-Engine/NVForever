@@ -126,8 +126,9 @@ thread_local! {
     static TEST_OFFER_PROBE: std::cell::RefCell<Option<(OfferCache, Option<bool>)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// [design] A scoped probe and private cache for menu tests, restored even on panic.
-/// Some(true/false) injects missing/present files; None injects a folder-resolution error.
+/// [design] A scoped probe and private cache for menu tests (including `nvforever`'s
+/// `platform_rows` and `platform_host_tests` via `feature = "test-support"`), restored even on
+/// panic. Some(true/false) injects missing/present files; None injects a folder-resolution error.
 #[cfg(any(test, feature = "test-support"))]
 pub struct TestOfferProbe(Option<(OfferCache, Option<bool>)>);
 

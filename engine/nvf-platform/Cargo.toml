@@ -45,6 +45,7 @@ libc = "0.2"
 
 [dev-dependencies]
 nvf-cli.workspace = true
+wgpu = { version = "30", default-features = false, features = ["noop"] }
 nvf-play = { workspace = true, features = ["test-support", "report-test-support", "test-fixtures", "dev-aids"] }
 nvf-assets = { workspace = true, features = ["test-support"] }
 tempfile = "3"

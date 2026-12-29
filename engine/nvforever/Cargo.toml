@@ -24,7 +24,7 @@ path = "src/bin/nvforever.rs"
 [dependencies]
 bevy.workspace = true
 bevy_egui.workspace = true
-nvf-platform = { workspace = true, default-features = false }
+nvf-platform.workspace = true
 nvf-assets.workspace = true
 nvf-shader-types.workspace = true
 fnv-nif.workspace = true
@@ -183,7 +183,7 @@ libc = "0.2"
 winresource = "0.1"
 
 [dev-dependencies]
-nvf-platform = { workspace = true, features = ["test-support"] }
+nvf-platform = { workspace = true, features = ["test-support", "dev-aids"] }
 nvf-cli = { workspace = true, features = ["test-support"] }
 nvf-touch = { workspace = true, features = ["test-support"] }
 tempfile = "3"
