@@ -250,6 +250,17 @@ impl Prompt {
         if t.crime && matches!(t.action, Action::Take { .. }) {
             action = crate::pipboy::labels::verb("sSteal", "Steal").into();
         }
+        // Quick Use (`bQuickUse` / `bRealtimeQuickUse`): holding Shift on a quick-usable
+        // world item previews Equip / Use in the crosshair prompt [design].
+        if matches!(t.action, Action::Take { .. }) && crate::activate::quick_use_held() {
+            if let Some(base) = sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)) {
+                if let BaseData::Item(item) = &base.data {
+                    if let Some(verb) = crate::activate::quick_use_verb(item) {
+                        action = fnv_util::words::tr(verb).into();
+                    }
+                }
+            }
+        }
         // An Activation Prompt (XATO) of the reference, else of its activator base, in
         // place of the action word; not over a lock or an inaccessible door
         // (docs/spec-notes/cells-refs.md §3) [hypothesis: which states it replaces].
