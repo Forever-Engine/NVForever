@@ -4,6 +4,7 @@ use super::Reader;
 
 pub(super) const JOIN_DIAG: u32 = 8016;
 pub(super) const VOICE: u32 = 32;
+pub(super) const RADIO_SYNC: u32 = 5462;
 pub(super) const STORY_WAIT: u32 = 6240;
 pub(super) const GUEST_PLACE: u32 = 5942;
 /// The host's restart for a load (#5908): an empty [`super::Msg::Restarting`] on the lane.
@@ -11,8 +12,15 @@ pub(super) const GUEST_PLACE: u32 = 5942;
 pub(super) const RESTART: u32 = 5908;
 pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
+pub(super) const SCENE_CLONES: u32 = 9437;
 pub(super) const SNEAK: u32 = 8176;
 pub(super) const CHAT: u32 = 8124;
+/// Listen to Conversation (#5218). A peer without it is told nothing of it: it is no
+/// listener and nobody listens to it.
+pub(super) const LISTEN: u32 = 5218;
+/// A relayed Party-mode box carries its text's numbers (#8621): sent only to a guest that
+/// has it; one without gets the box as before and shows the text as written.
+pub(super) const PARTY_BOX_VARS: u32 = 8621;
 /// Early quest completion rewards (#8652): host-only [`super::Msg::RewardEarly`] on the
 /// kind-32 lane, sent in three copies so guests get quest XP/caps at once, and the award
 /// number on the reliable [`crate::progress::Progress::Reward`] that pays the rest.
@@ -35,6 +43,10 @@ pub(super) const OUT_COLD: u32 = 9276;
 /// of the reliable [`crate::repl::Blast`]. A peer without it gets the blast without them and
 /// draws it upright, as before.
 pub(super) const BLAST_TURN: u32 = 10059;
+/// A lock a guest opened with its key (#10433): [`super::Msg::KeyUnlock`], the reference and
+/// the key's FormID on the lane, guest to host only. A host without it is sent the plain
+/// [`super::Msg::Unlock`], as before, which it refuses for a lock only its key opens.
+pub(super) const KEY_UNLOCK: u32 = 10433;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -46,12 +58,16 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         JOIN_DIAG => Some("Join Diagnostics"),
         RESTART => Some("Host Restart Notice"),
         GUEST_PLACE => Some("Guest Placement"),
+        6000 => Some("Ash and Goo Piles"),
+        5213 => Some("Casino Tables"),
+        5574 => Some("Destruction Stages"),
         6009 => Some("Shared Scene Skip"),
         STORY_WAIT => Some("Story Wait"),
         6382 => Some("Destroyed Doors"),
         ACTS => Some("Attack and Reload Animations"),
         6661 => Some("Code Mod Sync"),
         7447 => Some("Shared Faction Standing"),
+        7452 => Some("Lobby Password"),
         7518 => Some("Party Force Greet"),
         7747 => Some("Revive Prompt"),
         ITEM_USE => Some("Item Use Animations"),
@@ -68,8 +84,11 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         8119 => Some("Friendly Fire Effects"),
         8120 => Some("Quest Log Sync"),
         PARTY_GUEST_MENU => Some("Party Guest Menu"),
+        SCENE_CLONES => Some("Temporary Scene Clones"),
         CHAT => Some("Co-op Chat"),
         8167 => Some("Party Host Busy"),
+        RADIO_SYNC => Some("Radio Sync"),
+        PARTY_BOX_VARS => Some("Party Box Numbers"),
         10012 => Some("Guest Quest Tools"),
         REWARD_EARLY => Some("Early Quest Rewards"),
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
@@ -78,6 +97,8 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         LOCKOUT => Some("Terminal Lockout"),
         OUT_COLD => Some("Out-Cold Actors"),
         BLAST_TURN => Some("Placed Explosion Turn"),
+        KEY_UNLOCK => Some("Key Unlocks"),
+        LISTEN => Some("Listen to Conversation"),
         _ => None,
     }
 }
@@ -178,6 +199,10 @@ impl Offer {
         self.features.retain(|f| f.id != id);
     }
 
+    pub(crate) fn without_radio_sync(&mut self) {
+        self.features.retain(|f| f.id != RADIO_SYNC);
+    }
+
     pub(crate) fn without_join_diag(&mut self) {
         self.features.retain(|f| f.id != JOIN_DIAG);
     }
@@ -223,6 +248,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scene_clones_require_matching_optional_offers() {
+        let current = Offer::default();
+        let mut older = current.clone();
+        older.features.iter_mut().find(|f| f.id == SCENE_CLONES).unwrap().revision = 1;
+        assert!(!older.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!current.select(&older).unwrap().has(SCENE_CLONES));
+        older.without(SCENE_CLONES);
+        assert!(current.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!older.select(&current).unwrap().has(SCENE_CLONES));
+        assert!(!current.select(&older).unwrap().has(SCENE_CLONES));
+    }
+
+    #[test]
     fn every_local_feature_has_a_name() {
         for feature in LOCAL {
             assert!(feature_name(feature.id).is_some_and(|name| !name.trim().is_empty()), "unnamed feature {}", feature.id);
@@ -259,6 +297,45 @@ mod tests {
         older.features.retain(|f| f.id != 7447);
         assert_eq!(current.select(&older), Err(Mismatch::Required(7447)));
         assert_eq!(older.select(&current), Err(Mismatch::Required(7447)));
+    }
+
+    #[test]
+    fn ash_and_goo_piles_require_both_peers() {
+        let current = Offer::default();
+        let id = 6000;
+        assert_eq!(feature_name(id), Some("Ash and Goo Piles"));
+        assert!(current.features.contains(&Feature { id, revision: 1, required: true }));
+        let mut older = current.clone();
+        older.without(id);
+        assert_eq!(current.select(&older), Err(Mismatch::Required(id)));
+        assert_eq!(older.select(&current), Err(Mismatch::Required(id)));
+    }
+
+    #[test]
+    fn listen_to_conversation_is_optional_and_selected_only_by_both() {
+        let current = Offer::default();
+        let id = 5218;
+        assert_eq!(feature_name(id), Some("Listen to Conversation"));
+        assert!(current.features.iter().any(|f| f.id == id && f.revision == 5 && !f.required));
+        assert!(current.select(&current).unwrap().has(id));
+        let mut older = current.clone();
+        older.features.iter_mut().find(|f| f.id == id).unwrap().revision = 4;
+        assert!(!current.select(&older).unwrap().has(id));
+        assert!(!older.select(&current).unwrap().has(id));
+        older.without(id);
+        // A game without it joins, either way round, and the pair goes without.
+        for (host, guest) in [(&current, &older), (&older, &current)] {
+            let selected = host.select(guest).unwrap();
+            assert!(!selected.has(id));
+            assert!(selected.has(6000));
+        }
+        // The test builds that had it as a required feature (revisions 1 and 2) are refused:
+        // they send another layout of the party stats.
+        let mut test_build = older.clone();
+        test_build.features.push(Feature { id, revision: 2, required: true });
+        test_build.features.sort_by_key(|f| f.id);
+        assert_eq!(current.select(&test_build), Err(Mismatch::Required(id)));
+        assert_eq!(test_build.select(&current), Err(Mismatch::Required(id)));
     }
 
     #[test]

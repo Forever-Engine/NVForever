@@ -245,6 +245,7 @@ pub(crate) struct Eligibility {
 /// What this module adds to `Game`.
 pub trait NvseItr2Game {
     fn itr_topic_entries(&self) -> &[(String, u32)];
+    fn itr_dialogue_row_count(&self) -> usize;
     fn itr_topic_selected(&mut self, id: u32);
 }
 
@@ -254,6 +255,21 @@ impl NvseItr2Game for Game<'_> {
     /// [documented: AddDialogueTopicEntry; hypothesis: after the choices].
     fn itr_topic_entries(&self) -> &[(String, u32)] {
         &self.other.itr2.topic_entries
+    }
+
+    /// Total visible dialogue choice rows (native choices followed by script-added
+    /// `AddDialogueTopicEntry` rows) so `SetDialogueTopicEntryAlpha` and the dialogue
+    /// menu share the exact same index space [design]. During `ITR:OnDialogueMenuBuild`,
+    /// uses `building_native_choices` because the new native choices are not stored on
+    /// `Game::dialogue` until `build_choices` returns.
+    fn itr_dialogue_row_count(&self) -> usize {
+        if self.other.itr2.building {
+            return self.other.itr2.building_native_choices + self.other.itr2.topic_entries.len();
+        }
+        match self.dialogue.as_ref() {
+            Some(d) => d.choices.len() + self.other.itr2.topic_entries.len(),
+            None => 0,
+        }
     }
 
     /// The engine tells that the player chose a custom entry: ITR:OnDialogueTopicSelected
@@ -306,8 +322,10 @@ impl NvseItr2Own for Game<'_> {
         self.other.itr2.topic_entries.clear();
         self.other.itr2.entry_alpha.clear();
         self.other.itr2.building = true;
+        self.other.itr2.building_native_choices = out.len();
         self.dispatch_event("ITR:OnDialogueMenuBuild", vec![XVal::Ref(actor.0)], None);
         self.other.itr2.building = false;
+        self.other.itr2.building_native_choices = 0;
         out
     }
 
@@ -587,7 +605,7 @@ impl NvseItr2Own for Game<'_> {
             if (def.is_trait && flags & TRAITS == 0)
                 || (challenge && flags & HIDDEN_OR_CHALLENGE == 0)
                 || (!def.playable && !challenge)
-                || (!self.coop_session && fnv_game::coop_perks::is_coop_perk(p))
+                || (!self.coop_session && (fnv_game::coop_perks::is_coop_perk(p) || self.data.perk_coop_only(p)))
             {
                 continue;
             }
@@ -826,10 +844,11 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             g.other.itr2.topic_entries.push((text(args, 0), id as u32));
             one
         }
-        // `index alpha`: an entry of the list now shown [documented].
+        // `index alpha`: an entry of the list now shown (native choices + script-added
+        // entries in the shared visible-row index space) [documented; design].
         "setdialoguetopicentryalpha" => {
             let i = num(args, 0, -1.0) as i64;
-            let n = g.dialogue.as_ref().map_or(0, |d| d.choices.len());
+            let n = g.itr_dialogue_row_count();
             match usize::try_from(i).ok().filter(|&i| i < n) {
                 Some(i) => {
                     g.other.itr2.entry_alpha.insert(i, num(args, 1, 255.0) as i64);

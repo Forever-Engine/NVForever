@@ -237,7 +237,7 @@ fn x(e: &XExpr) -> String {
         XExpr::Unary { op, e } => format!("({op:?} {})", x(e)),
         XExpr::Binary { op, l, r } => format!("({} {op:?} {})", x(l), x(r)),
         XExpr::Member { l, key } => format!("{}->{key}", x(l)),
-        XExpr::Assign { op, target, value } => format!("({} {op:?}= {})", x(target), x(value)),
+        XExpr::Assign { op, target, value, .. } => format!("({} {op:?}= {})", x(target), x(value)),
         XExpr::Lambda { params, body, value, .. } => format!(
             "lambda[{}]({})",
             params.len(),
@@ -1295,7 +1295,7 @@ end",
     );
     assert_eq!(h.0[&1], Value::Num(1.0));
     assert_eq!(h.0[&2], Value::Num(1.0));
-    assert_eq!(h.0[&3], Value::Num(9999.0));
+    assert_eq!(h.0[&3], Value::Num(17600.0));
     assert_eq!(h.0[&4], Value::Num(0.0));
     assert_eq!(h.0[&5], Value::Num(0.0));
     assert_eq!(h.0[&6], Value::Num(-1.0));
@@ -2152,6 +2152,12 @@ fn an_arrow_lambda_may_span_lines() {
     let (_, p) = mod_ok("string_var s\nbegin GameMode\nCallWhen ({} =>\n  MessageBoxExAlt TestQuest (s)\n  player.RewardXP 250\n) ({} => MenuMode == 0)\nprint \"done\"\nend");
     assert_eq!(body(&p).len(), 2, "{:?}", body(&p));
     assert_eq!(call_args(&p, "CallWhen"), Some(2));
+}
+
+#[test]
+fn multiline_sum_with_trailing_close() {
+    let (_, p) = mod_ok("begin GameMode\nSetFunctionValue (1\n + 2\n )\nend");
+    assert_eq!(call_args(&p, "SetFunctionValue"), Some(1));
 }
 
 #[test]
@@ -3201,9 +3207,31 @@ end
 
 #[test]
 fn idle_and_pipboy_anim_group_names_compile_with_expected_codes() {
-    // DynamicIdle: see scripts.md section 2.4. PipBoy groups [documented: xEdit wbDefinitionsCommon.pas wbAttackAnimationEnum].
+    // DynamicIdle: see scripts.md section 2.4. The others
+    // [documented: GECK wiki AnimGroups].
     let t = table();
-    for (group, code) in [("DynamicIdle", 1u16), ("Idle", 0), ("SpecialIdle", 2), ("PipBoy", 167u16), ("PipBoyChild", 178u16)] {
+    for (group, code) in [
+        ("DynamicIdle", 1u16),
+        ("Idle", 0),
+        ("SpecialIdle", 2),
+        ("PipBoy", 226u16),
+        ("PipBoyChild", 240u16),
+        ("AttackLeft", 26),
+        ("AttackRightIS", 35),
+        ("AttackSpin2ISDown", 91),
+        ("AttackCustom5Power", 101),
+        ("AttackThrow8ISDown", 167),
+        ("BlockHit", 171),
+        ("ReloadA", 177),
+        ("ReloadB", 178),
+        ("ReloadZ", 199),
+        ("JamZ", 222),
+        ("JumpLand", 229),
+        ("JumpLoopForward", 236),
+        ("JumpLoopRight", 239),
+        ("JumpLandForward", 241),
+        ("JumpLandRight", 244),
+    ] {
         let play = compile(&format!("begin GameMode\nPlayGroup {group} 1\nend"), &t, &World, None);
         assert_eq!(play.errors().count(), 0, "{group}: {:?}", play.diags);
         assert!(warnings(&play, "unknown_enum_name").is_empty(), "{group}: {:?}", play.diags);

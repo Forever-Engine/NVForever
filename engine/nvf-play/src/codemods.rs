@@ -162,6 +162,38 @@ pub fn dispatch_event_v04(
     });
 }
 
+/// Ready Item was pressed on the reference `mod_id` claimed a second action on
+/// (`second-action-v04`, #9732): call that mod's `on-second-action`.
+pub fn dispatch_second_action(rt: &mut crate::script::Runtime, sim: &mut crate::sim::SimState, mod_id: &str, target: u32) {
+    let Some(host) = rt.codemods.as_deref().and_then(|s| s.host.as_ref()).cloned() else {
+        return;
+    };
+    let Ok(mut guard) = host.try_lock() else {
+        return;
+    };
+    crate::script::with_world(rt, sim, |rt| {
+        guard.dispatch_second_action(mod_id, target, Some(&mut rt.game));
+    });
+}
+
+/// Dispatch a co-op revive event (`coop-revive-v04`, #9740) to the API 0.4 mods that
+/// subscribed to its kind.
+pub fn dispatch_coop_revive_event(
+    rt: &mut crate::script::Runtime,
+    sim: &mut crate::sim::SimState,
+    event: fnv_codemod::phase2c::CoopReviveEvent,
+) {
+    let Some(host) = rt.codemods.as_deref().and_then(|s| s.host.as_ref()).cloned() else {
+        return;
+    };
+    let Ok(mut guard) = host.try_lock() else {
+        return;
+    };
+    crate::script::with_world(rt, sim, |rt| {
+        guard.dispatch_coop_revive_event(event, Some(&mut rt.game));
+    });
+}
+
 mod preferences;
 mod ui_xml;
 pub(crate) use preferences::display as config_value_text;
@@ -573,8 +605,18 @@ impl Launch {
     /// Attach the shared Phase 2A (`weather-sky`, `vfx-render`, `audio-3d`) bridge
     /// before the play session starts, registering every discovered package root.
     pub fn set_phase2a_bridge(&mut self, bridge: crate::codemod_p2a::Phase2aBridge) {
+        bridge.set_game_vfs(self.vfs.clone());
+        // A refresh re-registers every package: forget the old capabilities so
+        // a removed or downgraded mod loses `game:/` access (#8192).
+        bridge.clear_game_capable();
         for (id, package) in &self.discovery.packages {
             bridge.register_package_root(id.clone(), package.folder().to_path_buf());
+            // #8192: only api 0.4.1+ manifests may read game:/ paths.
+            if fnv_codemod::ApiVersion::parse(&package.manifest.api)
+                .is_ok_and(|api| api >= fnv_codemod::ApiVersion::V041)
+            {
+                bridge.register_game_capable(id.clone());
+            }
         }
         self.phase2a = Some(bridge);
     }
@@ -726,8 +768,15 @@ impl Launch {
     }
 
     pub fn set_phase4b_bridge(&mut self, bridge: crate::codemod_p4b::Phase4bBridge) {
+        bridge.set_game_vfs(self.vfs.clone());
+        bridge.clear_game_capable();
         for (id, package) in &self.discovery.packages {
             bridge.register_package_root(id.clone(), package.folder().to_path_buf());
+            if fnv_codemod::ApiVersion::parse(&package.manifest.api)
+                .is_ok_and(|api| api >= fnv_codemod::ApiVersion::V041)
+            {
+                bridge.register_game_capable(id.clone());
+            }
         }
         self.phase4b = Some(bridge);
     }
@@ -1030,6 +1079,14 @@ pub fn host_active(script: Option<Res<crate::script::ScriptState>>) -> bool {
     })
 }
 
+/// [`host_active_or_standalone`], and one run more after the host has ended, for a system that keeps
+/// something of a mod's: the end of the mods' scopes is queued as the host shuts down, and
+/// is taken in that run.
+pub fn host_active_or_ending(script: Option<Res<crate::script::ScriptState>>, mut was: Local<bool>) -> bool {
+    let active = host_active_or_standalone(script);
+    std::mem::replace(&mut *was, active) || active
+}
+
 /// Same as [`host_active`] in live play, while allowing isolated unit-test Bevy apps
 /// that construct a plugin without [`crate::script::ScriptState`] to still step.
 pub(crate) fn host_active_or_standalone(script: Option<Res<crate::script::ScriptState>>) -> bool {
@@ -1225,6 +1282,8 @@ impl Session {
                             host.set_phase2b1_host(Arc::new(bridge.clone()))
                                 .expect("fresh code-mod host has no guests");
                         }
+                        // The mods' own words follow the game's language (`lang-v04`).
+                        host.set_language(fnv_util::words::language());
                         if let Some(bridge) = &launch.phase2c {
                             host.set_phase2c_host(Arc::new(bridge.clone()))
                                 .expect("fresh code-mod host has no guests");

@@ -60,7 +60,7 @@ const STOP_QUEST: u16 = 0x1037;
 const GET_SECONDS_PASSED: u16 = 0x100C;
 const APPLY_IMAGESPACE_MODIFIER: u16 = 0x1191;
 const IS_IMAGESPACE_ACTIVE: u16 = 0x1232;
-const ACTIVATE: u16 = 0x100D;
+pub(crate) const ACTIVATE: u16 = 0x100D;
 const EVALUATE_PACKAGE: u16 = 0x105E;
 const REMOVE_ALL_TYPED_ITEMS: u16 = 0x1249;
 const REMOVE_ALL_ITEMS: u16 = 0x10AD;
@@ -547,15 +547,24 @@ impl Game<'_> {
     /// with the player (`Compiled::game_mode_activates_link_with_player`), has its script
     /// run here for [`PANEL_RUN`] seconds ([`Game::guest_own_refs`]): a guest's game runs
     /// no world reference's script, so the panel never got to open its door for the
-    /// guest (Vault 3, V03ControlPodScript, ACTI 0x000F2DF8). Chosen from the script's
-    /// program, never by name. Does nothing outside a co-op guest's game.
+    /// guest (Vault 3, V03ControlPodScript, ACTI 0x000F2DF8). So has a talking activator
+    /// whose GameMode block then activates itself for the player
+    /// (`Compiled::game_mode_activates_itself`): that activation is its talk, which never
+    /// began for a guest (the Sink's Central Intelligence Unit and light switches) [observed:
+    /// `fnvtool script decompile`, OldWorldBlues.esm SCPT 0x0100F075, 0x0100F073, 0x0100F074;
+    /// design, #9917]. Not one that reads a box's button: such a script takes the button in a
+    /// MenuMode block, which a guest's game does not run, so its GameMode block would show the box
+    /// again each time it is closed [observed: the Sink's jukebox, SCPT 0x0100D36B]. The talk it
+    /// opens is held to a guest's rules as any other (`Game::open_dialogue`). Chosen from the
+    /// script's program, never by name. Does nothing outside a co-op guest's game.
     pub(crate) fn guest_panel_activated(&mut self, target: FormId) {
         if !self.coop_guest {
             return;
         }
         let Some(script) = self.ref_script(target) else { return };
         let menu = self.party_own_menu_script(script);
-        if !menu && !self.data.script(script).is_some_and(|u| u.game_mode_activates_link_with_player()) {
+        let talks = || self.is_talking_activator(target) && self.data.script(script).is_some_and(|u| u.game_mode_activates_itself());
+        if !menu && !self.data.script(script).is_some_and(|u| u.game_mode_activates_link_with_player()) && !talks() {
             return;
         }
         let run = if menu { MENU_RUN } else { PANEL_RUN };
@@ -619,7 +628,7 @@ mod named_tests {
         assert_eq!(found(&[Stmt::Set { target: local(None), expr: read }]).0, vec![3]);
         let arg = Call { on: None, opcode: 0x1039, has_params: true, args: vec![Arg::Var(local(Some(4)))] };
         assert_eq!(found(&[Stmt::Call { call: arg }]).0, vec![4]);
-        let x = XExpr::Assign { op: XAssign::Set, target: Box::new(XExpr::Var { var: local(Some(5)), form: false }), value: Box::new(XExpr::Ref { r: RefIndex(6) }) };
+        let x = XExpr::Assign { op: XAssign::Set, target: Box::new(XExpr::Var { var: local(Some(5)), form: false }), value: Box::new(XExpr::Ref { r: RefIndex(6) }), classic: false };
         assert_eq!(found(&[Stmt::Let { expr: x.clone() }]).0, vec![5, 6]);
         assert_eq!(found(&[Stmt::While { cond: x.clone(), body: Vec::new() }]).0, vec![5, 6]);
         assert_eq!(found(&[Stmt::Eval { expr: x }]).0, vec![5, 6]);

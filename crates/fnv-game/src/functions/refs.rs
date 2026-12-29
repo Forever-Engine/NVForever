@@ -190,6 +190,16 @@ pub fn move_to(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let marker = a.form(0)?;
     move_ref(g, r, marker, move_offsets(a))?;
     note_player_mover(g, ctx, r, "MoveTo");
+    // A script's MoveTo of the player lifts EnableFastTravel's ban made without the keep
+    // flag, within one worldspace or into another: five of five in the original, where
+    // waiting, a walk of about 8,000 units, a short SetPos and coc/cow did not [observed:
+    // base game, capture p154_fast_travel_ban_10423]. It does so with the keep flag too,
+    // short (600 units inside the loaded cells) or far, into and out of interiors
+    // [observed: base game, capture p154b_fast_travel_ban_moveto_10423] (#10423,
+    // docs/spec-notes/fast-travel.md §2).
+    if r == FormId::PLAYER_REF {
+        g.player.fast_travel.travel_disabled = false;
+    }
     none()
 }
 
@@ -365,7 +375,7 @@ pub fn get_is_reference(_g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Str
 pub fn get_in_cell(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = g.party_place_of(ctx.in_condition, ctx.subject()?);
     let want = a.form(0)?;
-    if r == FormId::PLAYER_REF && ctx.self_ref.is_some_and(|s| g.coop_encounter(s)) {
+    if r == FormId::PLAYER_REF && ctx.self_ref.is_some_and(|s| g.any_player_is_the_player(s)) {
         return yes(g.any_player(|g, p| in_cell(g, p, want)));
     }
     yes(in_cell(g, r, want))
@@ -430,7 +440,7 @@ pub fn get_distance(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> 
     let Some(t) = a.opt_form(0) else { return Ok(Value::ZERO) };
     // A co-op random encounter's `player.GetDistance X` and `GetDistance player`: the
     // nearest player's (`crate::coop`, the encounter notes).
-    if (r == FormId::PLAYER_REF || t == FormId::PLAYER_REF) && ctx.self_ref.is_some_and(|s| g.coop_encounter(s)) {
+    if (r == FormId::PLAYER_REF || t == FormId::PLAYER_REF) && ctx.self_ref.is_some_and(|s| g.any_player_is_the_player(s)) {
         let from = if r == FormId::PLAYER_REF { t } else { r };
         if let Some(d) = g.nearest_player_distance(from) {
             return Ok(Value::Num(d as f64));
@@ -597,7 +607,14 @@ pub fn mark_for_delete(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Stri
         return none();
     }
     let r = ctx.subject()?;
-    g.extra.entry(r).or_default().marked_for_delete = true;
+    // Claim the deletion before running scripts: a handler can call MarkForDelete again.
+    let extra = g.extra.entry(r).or_default();
+    let marked = extra.marked_for_delete;
+    extra.marked_for_delete = true;
+    // Engine shots keep their own retirement path, with owner and weapon still readable.
+    if !marked && g.world.peek(r).is_some_and(|s| !s.deleted() && !s.shot && g.data.sig(s.base) == Some(*b"PROJ")) {
+        (crate::ext_calls::EXTENDER.showoff_projectile_destroy)(g, r);
+    }
     g.world.set_deleted(r, true).map_err(|e| e.to_string())?;
     // Gone for good: what scripts had it do ends, as on Disable (#7043).
     drop_orders(g, r);
@@ -713,8 +730,12 @@ pub fn get_action_ref(_g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Stri
     Ok(ctx.action_ref.map(|r| Value::Ref(r.0)).unwrap_or(Value::NONE))
 }
 
-pub fn is_action_ref(_g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
-    yes(ctx.action_ref.is_some() && ctx.action_ref == a.opt_form(0))
+pub fn is_action_ref(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    // A trigger run on another player's behalf (`Game::coop_acting`): that player is who
+    // the script takes for the player, though the action reference is its own actor.
+    let asked = a.opt_form(0);
+    let for_player = asked == Some(FormId::PLAYER_REF) && g.coop_acting.is_some() && ctx.action_ref == g.coop_acting;
+    yes(for_player || (ctx.action_ref.is_some() && ctx.action_ref == asked))
 }
 
 fn base_sig(g: &Game, r: FormId) -> Option<[u8; 4]> {
