@@ -120,7 +120,7 @@ fn yes(b: bool) -> XVal {
 }
 
 /// The functions of this file; `None` for any other name.
-pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub(crate) fn call(g: &mut Game, name: &str, _subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let zero = XVal::Num(0.0);
     let frame = g.frame;
     let v = match name {
@@ -198,12 +198,18 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
                 XVal::Array(g.ext.new_array(ArrayKind::List, entries))
             }
         }
-        // `path [source]`: 0 for every path form tried while the sound played [observed:
-        // sound1, "fx\..", "Data\Sound\fx\..", with and without the player; hypothesis:
-        // a path form not yet found reads 1].
+        // [observed: w2-is-sound-playing-from-path.md] The optional argument
+        // filters the source. A path registration or pending request alone is silent.
         "issoundplayingfrompath" => {
-            let _ = (text(args, 0), subject);
-            zero
+            let Some(path) = text(args, 0).as_deref().and_then(crate::nvse_jg9::data_path) else { return Some(Ok(zero)) };
+            let source = form(args, 1);
+            let sounds = &g.gaps.sounds;
+            yes(g.other.jg9.path_sounds.iter().any(|entry| {
+                !entry.file && entry.path == path && sounds.played.iter().any(|p| {
+                    p.sound == entry.id && source.is_none_or(|r| p.source == Some(r))
+                        && (p.until.is_some() || p.looping) && sounds.playing(p, frame)
+                })
+            }))
         }
         _ => return None,
     };
