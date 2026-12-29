@@ -1538,8 +1538,10 @@ What the original can settle (copied to docs/handoff/observer-checks.md):
     PDB, or third-party source consulted, probe `t15_11_showskillmenu_and_clickmenutile`:
     `PROBE|t15_11_showskillmenu_and_clickmenutile|sm(z0=0/m=0,z1=1/m=1027,busy=1,aft=0)|clk(miss=0,hud=0,non=0,tgt=1)`]:
     returns `0` on missing paths, non-target HUD rects (`HUDMainMenu/HUDMainRect`), and
-    non-target menu text tiles (`LUM_Headline_Title`), and `1` on a target `<hotrect>`
-    (`LUM_ResetButton`), matching NVForever (`crates/fnv-game/src/ui_functions.rs`).
+    non-target menu text tiles (`LUM_Headline_Title`), and `1` on a direct target `<hotrect>`
+    (`LUM_ResetButton`), matching NVForever (`crates/fnv-game/src/ui_functions.rs`);
+    hidden-target activation and child-of-target-`<hotrect>` resolution supported by
+    `ui_functions.rs` remain [hypothesis]/[design] (not separately exercised by `t15_11`).
 11. **Where MCM's shorthands point** (#976). With MCM installed and a mod's page open,
     GetUIFloat on `StartMenu/MCM/*:1/*:1/_optionID` and on
     `StartMenu/MCM/MCM_Options/Option1/_optionID`, and `GetMCMFloat 1 1 "_optionID"`,

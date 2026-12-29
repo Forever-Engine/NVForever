@@ -339,7 +339,7 @@ clearweaponalttexture	nvse_jg5	partial	Removes session alt texture by index (all
 clearweaponemissivecolor	nvse_itr1	stub	Clears the stored weapon colour and returns 1 when one was stored. No renderer reads the stored value so the weapon looks unchanged.
 clearweaponscopeuimodel	nvse_jg10	partial	Clears the stored scope model and hides the scope in script_scope(). The scope drawing never reads that state, so the displayed scope picture is unchanged.
 clickmenubutton	ui_functions	implemented	Clicks a button tile (target with an id, by path or Menu#id) the requested number of times (default 1, capped at 16 per call) and returns 1 when it clicked, else 0.
-clickmenutile	ui_functions	implemented	Clicks a target or a child of a target hotrect, including hidden tiles, returning 1 on clickable target tiles and 0 on missing or non-target tiles (live-verified by t15_11_showskillmenu_and_clickmenutile).
+clickmenutile	ui_functions	implemented	Clicks a target or a child of a target hotrect, including hidden tiles (handler-supported in ui_functions.rs; hidden-target and descendant resolution remain hypothesis/design). Live probe t15_11_showskillmenu_and_clickmenutile verified return 1 on direct target hotrect LUM_ResetButton and 0 on missing and non-target tiles.
 climateaddweathertype	nvse_jip7	partial	Script WLST getters read the prepend or update. Sky weather rolls still use the ESM climate weathers
 climateremoveweathertype	nvse_jip7	partial	Script WLST getters read the removal. Sky weather rolls still use the ESM climate weathers
 clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
@@ -1183,7 +1183,7 @@ gethitbaseweapondamage	script	implemented	Returns the last hit's base weapon dam
 gethitextendedflag	script	partial	Reads hit flags. Dismemberment, limb explosion and broken weapon bits are never populated.
 gethitfatiguedamage	script	implemented	Returns the last hit's fatigue damage, 0 without a hit.
 gethithealthdamage	script	implemented	Reads health damage from the recorded hit context.
-gethitlimbdamage	script	partial	Reads limb damage from the current hit (0.00 pre-hit, in SetOnHitEventHandler on placed MineFragExplosion, and post-hit per t15_09_gethitlimbdamage; direct-hit unit test exists, live direct-projectile limb hit in OnHit handler unprobed).
+gethitlimbdamage	script	partial	Reads limb damage from the current hit (t15_09_gethitlimbdamage verified 0.00 pre-hit, 0.00 in final SetOnHitEventHandler sample over n=2 firings on placed MineFragExplosion, and 0.00 post-hit; direct-hit unit test exists, non-zero live limb damage and direct-projectile OnHit unverified).
 gethitlocationlingering	nvse_showoff5	implemented	last hit location. -1 when never hit
 gethitnode	nvse_unlisted	partial	Returns the BPNN body-part node of the last hit location, but only for creatures with BPTD data, so NPC actors read NULL even after a hit. The hit case is [hypothesis] and untested, only the no-hit NULL is tested.
 gethitprojectile	script	implemented	Returns the projectile or explosion reference recorded for the hit.
@@ -1273,7 +1273,7 @@ getlevelupmenupoints	nvse_showoff5	implemented	skill/perk points to allot or all
 getlevelupmenuunspentpoints	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 getlevitemindexbyform	nvse_leveled	implemented	Returns the first entry index holding the form in the session list, or -1 when absent or not a leveled list.
 getlevitemindexbylevel	nvse_leveled	implemented	Returns the first entry index at exactly the given level, or -1 when none matches or not a leveled list.
-getlifestate	nvse_jg6	review	Live probe t15_05_getlifestate caught four discrepancies vs nvse_jg6.rs: returns 1 (dying) immediately after Kill, -1 on non-actors, 0 on fatigue knockdown, and 3 after SetUnconscious 1 on a dying/dead actor.
+getlifestate	nvse_jg6	review	Live probe t15_05_getlifestate caught discrepancies vs nvse_jg6.rs: returns 1 (dying) immediately after Kill, -1 on non-actors, and 0 on fatigue knockdown; SetUnconscious 1 while still dying (GetDead==0) read 3 (precedence on GetDead==1 unverified by t15_05).
 getlightamountatpoint	nvse_jip12	partial	Measures base light plus point lights within reach from the last detection round, scaled 0 to 100. Outdoors it casts no sun occlusion ray and returns 0 before the first round.
 getlightflag	nvse_jip4	partial	Reads LIGH DATA flag bits 0-31 including session sets, but no LIGH check on arg 0.
 getlightingtemplatecell	nvse_jg6	review	Returns session cell set by SetLightingTemplateCell or 0 (tested in jg6.rs). Original read 0 even after the setter (jg6.ltmp.set), so the link rule remains unexplained/unverified.
@@ -1297,7 +1297,7 @@ getloadscreentype	nvse_lutana	partial	Returns the WMI1 type and its setter store
 getloadscreentypetextrgb	nvse_lu3	implemented	Returns LSCT font 1 r/g/b as a stringmap from the record including session setter changes (raw f32, NaN preserved). Observed in the original and tested.
 getlocalgravity	script	partial	Selects a default per axis. Ignores the vector saved by SetLocalGravityVector.
 getlocalrefindex	nvse_items	implemented	Returns the low 24 bits of the optional target form or the calling reference, the local index used by BuildRef, matching the settled probe.
-getlocationname	nvse_jg5	review	Live probe t15_04_getlocationname caught two discrepancies vs nvse_jg5.rs: bare call completes without aborting (20-char string) and region priority 50 (Goodsprings) beat SetRegionMapName on earlier XCLR region 123CE3.
+getlocationname	nvse_jg5	review	Live probe t15_04_getlocationname caught discrepancies vs nvse_jg5.rs: bare call completed without aborting with len=20 (exact bare text uncaptured), and Goodsprings still won after SetRegionMapName on earlier XCLR region 123CE3 (priority inference is hypothesis).
 getlocationspecificloadscreensonly	nvse_jg7	implemented	Reads the SetLocationSpecificLoadScreensOnly switch kept on the player.
 getlockedalt	nvse_small	partial	Terminal: 0 open/hacked, 2 locked-out or Requires Key, else 1. Other refs as GetLocked. Player-has-password-note case is not checked (note is not kept, hypothesis)
 getlockedout	nvse_lutana	implemented	Returns 0 when intact, 1 when broken, 2 when broken again after a perk retry, and 3 for an inaccessible door, reading lock and terminal state.
@@ -1478,7 +1478,7 @@ getondamagecalcnumb	nvse_one111	partial	Numbers 0-9 in the One:On damage events 
 getondamagecalcref	nvse_one111	partial	Source, target, weapon and projectile in the One:On damage events combat raises, none outside.
 getopenkey	nvse_other	implemented	Returns the calling lockable reference's key (partner door's lock when it has none), or 0 (tested).
 getoptionalpatch	nvse_gaps	stub	Treats every patch as unknown. Returns 0 without reading or changing patch state.
-getoutgoingweather	nvse_small	review	Live probe t15_12_getoutgoingweather (ClimateControl 1.0, op=15855) diverges from nvse_small.rs: cold start returned non-null NVDefaultWeather and ForceWeather 1 did not retain the prior weather after settling.
+getoutgoingweather	nvse_small	review	Live probe t15_12_getoutgoingweather (ClimateControl 1.0, op=15855) diverges from nvse_small.rs: cold start returned a non-null outgoing weather (o0nul=0; form identity unprinted) and ForceWeather 1 did not retain the prior weather after settling.
 getowner	nvse_refs	implemented	Returns the direct owner of the reference, including live ownership edits.
 getownerofcell	nvse_gaps	implemented	Returns the cell's owner form (from SetCellOwnership or the cell record), or 0 when the cell has no owner.
 getowningfactionrank	script	implemented	Returns the faction rank the calling reference's owner requires (XRNK), including SetOwningFactionRequiredRank session edits.
@@ -1879,7 +1879,7 @@ getweight	call	implemented	Reads the base item's weight including script overrid
 getwheeldisabled	nvse_jip12	partial	Returns the SetWheelDisabled flag for the subject, or 0 with no subject. Neither side checks that the subject is an actor, so a flag set on another reference reads back as 1.
 getwinddirection	nvse_jip12	review	Returns the set angle as given (converted in script_wind for tree::wind_vector), or -57.29578 deg (-1 rad) when unset. Observed at -57.2958/-57.30 in two interior cells (jip12 wind, w6d10_21); whether the same default applies everywhere remains a hypothesis.
 getwindowsfonts	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
-getworldmapposmults	nvse_unlisted2	implemented	Writes normalized exterior map coordinates and leaves outputs unchanged indoors; live-verified across interior, four exterior markers (w6d4_13, w6d4p3_13c), and child-worldspace PNAM/WNAM/ONAM inheritance on FreesideWorld and TheStripWorldNew (t15_07_getworldmapposmults).
+getworldmapposmults	nvse_unlisted2	implemented	Writes normalized exterior map coordinates and leaves outputs unchanged indoors; live-verified across interior, four exterior markers (w6d4_13, w6d4p3_13c), and child-worldspace PNAM/WNAM/ONAM projection on FreesideWorld and TheStripWorldNew (t15_07_getworldmapposmults); missing-MNAM out-var preservation remains hypothesis.
 getworldoffsetposarray	nvse_unlisted2	review	Returns the reference position or three zeros without a reference. The original probe used a world with no offset. Compare a child world with a nonzero offset.
 getworldparentworld	nvse_lutana	partial	Returns the WNAM parent worldspace of the given world, but the handler does not require a worldspace record so other forms with a WNAM field return that field.
 getworldspaceclimate	nvse_gaps	implemented	Returns the worldspace climate form from CNAM following parent worldspaces and including the session setter change or 0.
@@ -2299,7 +2299,7 @@ modchallenge	nvse_itr1	implemented	Adds progress in threshold steps so one call 
 modelhasblock	nif_blocks	implemented	Checks a named block in the published reference tree, falling back to model data before publication.
 modextramiscstat	nvse_ttw	implemented	Adds the truncated delta to a named extra statistic if it already exists.
 modlocaldataexists	nvse_data	implemented	Returns 1 when the case-insensitive session mod-local key exists, else 0.
-modlogprint	nvse_jip10	partial	Appends a tab-indented line (indent clamped 0..=32) to Mod Logs\<plugin>.log and returns 0; isolated staging probe t15_isolated_writers confirmed pluginless UDFs return 0 and write nothing (ESP-owned tab-indent formatting remains unprobed).
+modlogprint	nvse_jip10	review	Appends a tab-indented line (indent clamped 0..=32, format arg 1 via VM) to Mod Logs\<plugin>.log in NVForever's file layer and returns 0; writes nothing when plugin is empty. Tab indent form and no-plugin behavior remain hypotheses; excluded from committed read-only catalogs by harness.py's file-writer guard pending a committed isolated reproducer.
 modnthtempeffecttimeleft	nvse_jg6	implemented	Adds modifier seconds (by reducing elapsed time) to the Nth temporary effect, dispelling it at once when remaining time reaches zero or below. 1 on a hit, 0 otherwise.
 modnumericgamesetting	nvse_showoff2	implemented	Adds the amount to the named numeric game setting and returns 1 on success. 0 when the setting does not exist.
 modnumericinisetting	nvse_showoff3	implemented	Adds the amount to the numeric INI setting and sets it back, returning the set result (0 when there is no such setting).
@@ -2543,7 +2543,7 @@ removeformfromformlist	nvse_plugins	implemented	Removes a form from a list for t
 removeformfromleveledlist	nvse_leveled	implemented	ShowOff spelling of the shared remove handler. Removes every entry holding the form from the session list and returns how many were removed.
 removehighlightedref	nvse_jg10	review	Clears stored highlight only when caller matches the highlighted actor. Semantics are [hypothesis] (wiki page is empty, inferred from name) and body_part_highlight() has no VATS rendering consumer.
 removeinikey	mod_files	review	Removes Section:Key from the Data\Config file in NVForever's layer (documented, tested for a present key). Writing nothing when the key is absent is [hypothesis] and untested.
-removeinisection	mod_files	review	Isolated staging probe t15_isolated_writers confirmed case-insensitive removal and no absent-file creation, but caught a return discrepancy vs mod_files.rs: live FNV returns 1 when the file exists (present or absent section) and 0 only when the file is absent, whereas NVF always returns 0.
+removeinisection	mod_files	review	Removes the named section and its keys (case-insensitive) from the Data\Config file in NVForever's layer and returns 0; writes nothing when file or section is absent. NVF test covers removing a present section only; excluded from committed read-only catalogs by harness.py's file-writer guard pending a committed isolated reproducer.
 removeitemtarget	nvse_jip	partial	Transfers quantities of one item but does not expand form lists, preserve stack state or honor clearOwnership.
 removelight	nvse_unlisted	implemented	Removes the light recorded for that node from the mirror and the engine scene and answers 0 whether or not one was there. Tested present and absent.
 removemeir	nvse_items	partial	Removes the inventory reference's whole stack of its item from its container into the optional target (or deletes it with no target) and returns 1 on success, but a transfer recreates the items by base form without the stack's condition, mods or owner.

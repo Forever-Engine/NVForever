@@ -554,6 +554,7 @@ trait overrides read back by `GetWaterTrait`.
   scale/offset projection also match live FNV on `FreesideWorld` (`0x10BEEA`) and
   `TheStripWorldNew` (`0x13B308`) [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 5.28 (528)` + `ShowOffNVSE 1.84 (184)` + `SUP NVSE 8.55 (855)` + `ClimateControl 1.0`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (`harness.py emit`), catalog `tools/capture/nvse/catalogs/review_grad_top15_real_mods_20261228.json`; no DLL, PDB, or third-party source consulted, probe `t15_07_getworldmapposmults`:
   `PROBE|t15_07_getworldmapposmults|free(ref=0016A239,pos=1265.6,-2308.2,r=0,uv=0.5047,0.2406)|strip(ref=00177D67,pos=-532.0,5466.0,r=0,uv=0.4917,0.2737)`];
+  worldspaces lacking `MNAM` bounds leaving caller out-vars unchanged remains [hypothesis];
   clamping degenerate cell spans to `>= 1` and cycle-guarding malformed parent chains are [design].
 
 **No argument pattern compiled**, so the shape is unknown. These get optional arguments
