@@ -1171,7 +1171,7 @@ gethardcoretracking	nvse_gaps	implemented	Returns 1 only while Hardcore mode is 
 gethascontact	nvse_jip13	implemented	Tests contact against a reference or form list expanded from the engine physics view.
 gethascontactbase	nvse_jip13	implemented	Tests contact by the contacting reference's base form or list, from the engine physics view.
 gethascontacttype	nvse_jip13	partial	Tests contact using nvse_jip9::type_code (only 19 record types), not GetType's full 121-type form_type_code table; misses STAT (32), SCOL (33), MSTT (34), CLOT (26), TREE (37), PROJ (51), ARMA (24), etc. CREA 43 is also a hypothesis and this spelling is untested in jip13.rs.
-gethasphantom	nvse_jip13	stub	Always returns 0 because the engine view never reports a phantom shape.
+gethasphantom	nvse_jip13	partial	Reports loaded character controllers. Non-character model phantoms are not yet represented.
 getheadinganglealt	nvse_sup1	implemented	Returns the heading angle from the point and facing to the reference's live position, or 0 when the reference has no live position.
 getheadinganglebetweenpoints	nvse_sup1	implemented	Returns the signed heading angle difference to the target point, wrapped by one turn as GetHeadingAngle does.
 getheadinganglex	nvse_items	implemented	Returns vertical pitch in degrees as minus atan2 of height difference over horizontal distance, independent of the caller X angle, covered by a unit test and exact-coordinate probes with self target 0.
