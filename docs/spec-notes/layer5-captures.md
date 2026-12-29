@@ -389,9 +389,10 @@ sample; `ResetQuest`, read; set the timer again, sample; StartQuest, sample.
 - **ResetQuest stopped the running quest** [observed]: GetQuestRunning 0 after it, and
   its GameMode did not run until StartQuest. Called here from a job script, not from the
   quest's own script (the Emergency Radio, VEFR01NCRGood2EmergencyRadio, resets itself in
-  its MenuMode and goes on); whether a self-reset also stops it is not observed. The
-  runtime stops the quest on a reset from any other script and keeps it running on a
-  self-reset [hypothesis for the self-reset; issue #1232, observer check 66].
+  its MenuMode and goes on). A quest that resets itself keeps running, its script
+  finishes the run it is in, and its variables are 0 afterwards [observed: capture p180,
+  quest 0x00163429, 2026-12-29, #10586]. The runtime stops the quest on a reset from any
+  other script and keeps it running on a self-reset (issue #1232, observer check 66).
 
 ### 5.8 SetStage and objectives on a completed or failed quest (#2958, observer check 226)
 

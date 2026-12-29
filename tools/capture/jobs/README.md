@@ -18,6 +18,12 @@ checks every construct the AI observer relies on (docs/spec-notes/ai-observer.md
 one job per quest-critical owner-review question the original can answer. The index, with
 the outcome that settles each one, is docs/spec-notes/owner-decision-captures.md.
 
+`make_detection_jobs.py -o <folder>` writes the `det_*` jobs of the detection pass (#9907),
+19 files. They are not kept here (some megabytes). All have been run in the original three
+times (2026-12-25) and need no further run; they stay as the probes the `[observed: #9907]`
+claims name. What each one showed: docs/spec-notes/actor-behaviour.md §2.1b.
+`../detection_fit.py` compares their output with the formula.
+
 `p196_*` and `p197_*` (#10586) are described in docs/spec-notes/layer5-captures.md §5.9.
 `p196_*` needs the test plugin that `tools/capture/empty_reference_plugin.py` writes, loaded
 in a copy of the game.

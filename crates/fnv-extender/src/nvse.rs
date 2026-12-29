@@ -1241,18 +1241,16 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 None => XVal::Num(-1.0),
             }
         }
-        // Negative indices (-1, -2) remove an entry and return a non-zero form on
-        // non-empty lists (and 0 on empty/OOB) [observed:
-        // `w6d11_03_listremove_and_listremoventh_edges`,
-        // `nth(n1=1,c2=2,m1=1,c3=1,m2=1,c4=2)|big=1,clr=0,emp=1,bad=0`]. Removing the
-        // last element (for both omitted and negative indices) is [hypothesis]
-        // (`w6d11_03` checks non-zero return and decremented counts, not position).
+        // Negative indices (-1, -2) and omitted index remove index 0 (the first entry)
+        // on non-empty lists and return 0 on empty/OOB [observed:
+        // `w6d11_03_listremove_and_listremoventh_edges` and `fix_qf_02_listremoventhform`:
+        // `ord=15|m2=1(c=3)|m1=2(c=2)|om=3(c=1)|z0=4(c=0)|emp=1|oob=1`].
         "listremoventhform" => {
             let l = as_form(args.first()).unwrap_or(FormId(0));
             let list = g.edited_list(l);
-            let n = int_of(args.get(1), -1);
+            let n = int_of(args.get(1), 0);
             let idx = if n < 0 {
-                list.len().checked_sub(1)
+                (!list.is_empty()).then_some(0)
             } else {
                 usize::try_from(n).ok().filter(|&n| n < list.len())
             };
