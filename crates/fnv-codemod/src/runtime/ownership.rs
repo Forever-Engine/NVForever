@@ -206,6 +206,7 @@ struct Transaction {
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
+    overflow_reported: bool,
     staged_state_sets: BTreeSet<(String, String)>,
     staged_state_deletes: BTreeSet<(String, String)>,
     staged_entities: BTreeMap<HandleToken, String>,
@@ -1853,7 +1854,8 @@ impl ScopeState {
         const MAX_TRANSACTION_ACTIONS: usize = 4096;
         if transaction.actions.len() < MAX_TRANSACTION_ACTIONS {
             transaction.actions.push(action);
-        } else if transaction.actions.len() == MAX_TRANSACTION_ACTIONS {
+        } else if !transaction.overflow_reported {
+            transaction.overflow_reported = true;
             tracing::warn!(
                 "codemod[{owner}]: per-call command queue reached {MAX_TRANSACTION_ACTIONS}; \
                  dropping further commands in this call"
@@ -2996,6 +2998,56 @@ mod tests {
                 mode: BlendMode::Add,
                 value: 1.0,
             },
+        }
+    }
+
+    #[test]
+    fn dropped_puffs_warn_once_per_transaction() {
+        use crate::phase2a::{ParticleEmitterSpec, Rgb, VfxAnchor};
+
+        let mut state = ScopeState::new(Box::<RecordingScopeAdapter>::default());
+        let m = owner(1);
+        state.register(&m);
+        let puff = Phase2aCommand::EmitDust {
+            owner: m.clone(),
+            spec: ParticleEmitterSpec {
+                anchor: VfxAnchor::World([0.0; 3]),
+                velocity: [0.0; 3],
+                spread_angle: 0.15,
+                rate: 0.0,
+                lifetime: 1.0,
+                size_start: 1.0,
+                size_end: 2.2,
+                color_start: Rgb::new(1.0, 1.0, 1.0),
+                color_end: Rgb::new(1.0, 1.0, 1.0),
+                alpha: 1.0,
+                gravity: 0.0,
+                texture: None,
+                burst_count: 1,
+                additive: false,
+                emit_radius: 0.0,
+            },
+            motion: None,
+            facing_light: false,
+        };
+        let (log, _guard) = crate::runtime::script_host_tests::capture_logs();
+        let warnings = || {
+            String::from_utf8_lossy(&log.0.lock().unwrap())
+                .matches("per-call command queue reached")
+                .count()
+        };
+        for previous in 0..2 {
+            state.begin(&m);
+            for _ in 0..4096 {
+                state.record_command(&m, puff.clone());
+            }
+            assert_eq!(warnings(), previous);
+            for _ in 0..100 {
+                state.record_command(&m, puff.clone());
+            }
+            assert_eq!(state.open[&m].actions.len(), 4096);
+            assert_eq!(warnings(), previous + 1);
+            state.rollback(&m);
         }
     }
 

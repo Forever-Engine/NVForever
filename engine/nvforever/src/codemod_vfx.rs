@@ -791,9 +791,10 @@ pub fn drive_vfx(
     mut point_lights: Query<&mut PointLight>,
     mut spot_lights: Query<&mut SpotLight>,
     mut transforms: Query<(&mut Transform, &mut Visibility)>,
-    (sky, travels, play, script): (
+    (sky, travels, swaps, play, script): (
         Option<Res<crate::sky::SkyState>>,
         Option<MessageReader<nvf_play::Travel>>,
+        Option<MessageReader<nvf_play::seamless::PlaceSwap>>,
         Option<Res<State<nvf_play::PlayState>>>,
         Option<Res<nvf_play::script::ScriptState>>,
     ),
@@ -815,9 +816,11 @@ pub fn drive_vfx(
         .ok()
         .map_or(Quat::IDENTITY, |gt| gt.to_scale_rotation_translation().1);
 
-    // Consume travel even with an empty pool. Queued puffs on the transition
-    // frame belong to the old place, and the first puff after it should survive.
-    let reset_dust = travels.is_some_and(|mut events| events.read().count() > 0)
+    // Drain both readers even with an empty pool. Only the crossing frame's
+    // queued puffs belong to the old place.
+    let travelled = travels.is_some_and(|mut events| events.read().count() > 0);
+    let swapped = swaps.is_some_and(|mut events| events.read().count() > 0);
+    let reset_dust = travelled || swapped
         || play.is_some_and(|s| {
             matches!(
                 s.get(),
@@ -2135,8 +2138,9 @@ mod tests {
 
     #[test]
     fn idle_dust_is_free_and_only_nearby_puffs_take_a_slot() {
+        use nvf_play::seamless::{PlaceSwap, SwapMode};
         let (mut app, bridge) = setup_bone_vfx_test_app(1, &[]);
-        app.add_message::<nvf_play::Travel>();
+        app.add_message::<nvf_play::Travel>().add_message::<PlaceSwap>();
         app.world_mut().spawn((
             crate::FlyCam {
                 yaw: 0.0,
@@ -2170,16 +2174,33 @@ mod tests {
             heading_deg: 0.0,
             pitch_deg: None,
         };
-        for active in [false, true] {
-            if active {
+        let swap = PlaceSwap {
+            from: nvf_play::Location { world: 7, interior: None },
+            to: nvf_play::Location { world: 7, interior: Some(8) },
+            door: 1,
+            partner: 2,
+            cell: 8,
+            feet: [0.0; 3],
+            heading_deg: 0.0,
+            mode: SwapMode::Cut,
+        };
+        for (travelled, swapped) in [(true, false), (false, true), (true, true)] {
+            for active in [false, true] {
+                if active {
+                    emit(1.0);
+                    app.update();
+                    assert_eq!(app.world().resource::<CodemodVfxState>().dust.len(), 3);
+                }
+                if travelled {
+                    app.world_mut().write_message(travel);
+                }
+                if swapped {
+                    app.world_mut().write_message(swap);
+                }
                 emit(1.0);
                 app.update();
-                assert_eq!(app.world().resource::<CodemodVfxState>().dust.len(), 3);
+                assert!(!app.world().resource::<CodemodVfxState>().dust.running());
             }
-            app.world_mut().write_message(travel);
-            emit(1.0);
-            app.update();
-            assert!(!app.world().resource::<CodemodVfxState>().dust.running());
         }
         for _ in 0..2 {
             for _ in 0..150 {

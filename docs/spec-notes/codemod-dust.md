@@ -5,3 +5,5 @@
 [design] API 0.4 stages requests in the calling instance’s transaction.
 An uncaught Luau error discards its pending dust writes before normal
 error recovery. Unload and session changes retire the owner’s requests.
+Travel and seamless crossings clear live puffs and discard those queued
+on the crossing frame. A full command queue warns once per callback.

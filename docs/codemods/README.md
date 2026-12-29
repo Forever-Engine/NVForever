@@ -48,7 +48,8 @@ its smoke example is [motion-lean](../../examples/codemods/motion-lean/README.md
 ### Dust puffs (API 0.4)
 
 With `vfx.draw`, call `vfx.emit_dust` in a gameplay callback at a footfall
-or after travelling a short distance. It returns `true` or `nil, err`.
+or after travelling a short distance. It returns `true` on success or
+`nil, err` on host rejection. Malformed Luau arguments can raise a script error.
 
 ```luau
 vfx.emit_dust {
@@ -68,3 +69,4 @@ omitted values default to 2.2, 0.24, 0, 2.3, 0 and 0. Zero drag keeps initial
 velocity. Facing light uses the camera-facing normal instead of the ground
 normal. Puffs are local and transient. Each takes three of 384 dust slots
 within the existing particle budget. Distant and excess puffs are skipped.
+Travel and seamless door crossings clear active and queued puffs.

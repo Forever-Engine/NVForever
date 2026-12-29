@@ -430,6 +430,9 @@ function on_event()
     local puff = {pos={x=0,y=0,z=0}, vel={x=0,y=0,z=15}, color={r=1,g=0.7,b=0.4},
                   strength=0.5, size=30, lifetime=1}
     assert(vfx.emit_dust(puff))
+    puff.facing_light = 1
+    assert(not pcall(vfx.emit_dust, puff))
+    puff.facing_light = false
     puff.strength = 2
     assert(vfx.emit_dust(puff) == nil)
     puff.strength, puff.growth, puff.facing_light = 0.5, 6, true
