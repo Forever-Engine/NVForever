@@ -22,8 +22,8 @@ In the original, with `ref rNone` never set, each line below in a run of its own
 before it and one after it (a `short` raised by 1 each, or `PrintC`):
 
 1. `rNone.TogglePurgeOnUnload 1` (JIP LN)
-2. `rNone.ClampToGround` (JIP LN)
-3. `rNone.SetRefCount 1` (xNVSE)
+2. `rNone.EquipMe` (xNVSE; no parameters)
+3. `rNone.SetRefCount 1` (xNVSE; with a parameter)
 4. `rNone.Disable` (the game's own: the control, which should go on)
 5. `set iResult to rNone.IsInventoryRef`, `iResult` 7 before it
 6. `if rNone.IsInventoryRef == 0`, with a marker in the branch and one after `endif`
