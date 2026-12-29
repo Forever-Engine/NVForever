@@ -1355,6 +1355,9 @@ struct Rig {
     /// First person: the turn that nodes a script put above the camera node add to it
     /// this frame, in the world ([`script_offset`]); the view takes it.
     script_turn: Option<Quat>,
+    /// First person: the turn the playing clips give the camera node this frame, from its
+    /// place in the skeleton and in its own frame ([`clip_turn`]); the view takes it.
+    clip_turn: Option<Quat>,
     /// Where [`pose_rig`] placed the rig's root this frame, before the first-person lens
     /// ([`place_lens`]) takes it under itself: the rig's place for the scripts' world
     /// positions (`nif_mirror`, [`PlayerBody::posed_root`]).
@@ -2354,6 +2357,8 @@ struct Motion {
     turn_rate: f32,
     /// The view an idle gave the first-person camera last frame (`Player::body_view`).
     idle_view: Option<Quat>,
+    /// The clips' turn of the first-person view while it is away from rest.
+    view_nod: ViewNod,
     /// Seconds until the line saying where the character stands after an idle let it
     /// go.
     after_idle: Option<f32>,
@@ -2495,6 +2500,7 @@ impl Default for Motion {
             last_heading: None,
             turn_rate: 0.0,
             idle_view: None,
+            view_nod: ViewNod::default(),
             after_idle: None,
             log_elapsed: 0.0,
             seat_settled: false,
@@ -2815,7 +2821,7 @@ impl PlayerBody {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
-            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
+            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
@@ -2949,7 +2955,7 @@ impl PlayerBody {
                 view, root, lens: None, folder: String::new(), skeleton: actor.skeleton,
                 animator: Animator::new(actor.skel, actor.nodes, None),
                 clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
-                eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None, script_used: None, translate: None,
+                eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None, script_used: None, translate: None,
                 weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
                 weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(),
                 idle_logged: false, crouch_kept: false, weapon_hidden: false, sights_turned: None, muzzle: None, muzzle_entity: None,
@@ -4875,7 +4881,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         eye_local,
         looking,
         camera,
-        script_turn: None,
+        script_turn: None, clip_turn: None,
         posed_root: None,
         script_used: None,
         translate,
@@ -5951,9 +5957,47 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             let m = root_m * offset.unwrap_or(Affine3A::IDENTITY) * a.model_space(c);
             rig.script_turn = offset.map(|o| root.rotation * o.to_scale_rotation_translation().1 * root.rotation.inverse());
             rig.script_used = offset.map(|o| (o, root_m, a.model_space(c)));
+            rig.clip_turn = clip_turn(a.skel.locals[c].rotation, a.locals[c].rotation);
             Some((m.translation.into(), view_driven.then(|| IdleView { rotation: m.to_scale_rotation_translation().1, preserve_look })))
         }
         View::Third => rig.head.map(|h| ((root_m * a.model_space(h)).transform_point3(rig.eye_local), None)),
+    }
+}
+
+/// The turn the clips give the first-person camera node, whose rotation is `bind` in the
+/// skeleton and `posed` now, in the node's own frame; `None` when they leave it.
+///
+/// A shot of some guns, a reload, a jam or a blow nods the picture and brings it back to
+/// where it was, and the aim (the heading and pitch) stays all the while [observed:
+/// recoil3b, combat-rules.md §3: each gun's nod is its fire clip's own turn of `Camera1st`,
+/// to 0.01°].
+fn clip_turn(bind: Quat, posed: Quat) -> Option<Quat> {
+    let turn = (bind.inverse() * posed).normalize();
+    // The sine of half the angle: `angle_between` is too coarse near nothing in f32.
+    (turn.xyz().length() > 1e-5).then_some(turn)
+}
+
+/// How far the clips have turned the first-person view since it last stood still
+/// ([`clip_turn`]), degrees: said once it is back, for a run's log.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct ViewNod {
+    up: f32,
+    down: f32,
+    aside: f32,
+}
+
+impl ViewNod {
+    /// This frame's turn. Returns the whole nod on the frame that ends it.
+    fn step(&mut self, turn: Option<Quat>) -> Option<ViewNod> {
+        let Some(turn) = turn else {
+            return Some(std::mem::take(self)).filter(|n| *n != ViewNod::default());
+        };
+        let forward = turn * Vec3::Y;
+        let up = forward.z.clamp(-1.0, 1.0).asin().to_degrees();
+        self.up = self.up.max(up);
+        self.down = self.down.max(-up);
+        self.aside = self.aside.max(forward.x.atan2(forward.y).to_degrees().abs());
+        None
     }
 }
 
@@ -6213,11 +6257,11 @@ mod script_moves_body_tests {
 /// Only the live glance also scales depth, to resize the arm without distorting it.
 /// The rig's root keeps the place [`pose_rig`] gave it under the lens nodes.
 #[allow(clippy::too_many_arguments)]
-fn place_lens(rig: &Rig, eye: Vec3, forward: Vec3, scale: Vec3, shift: Vec2, ahead: f32, turn: Quat, transforms: &mut Query<&mut Transform>) {
+fn place_lens(rig: &Rig, eye: Vec3, view: Quat, scale: Vec3, shift: Vec2, ahead: f32, turn: Quat, transforms: &mut Query<&mut Transform>) {
     let Some([outer, inner]) = rig.lens else { return };
     let Ok(root) = transforms.get(rig.root).copied() else { return };
     let from_eye = rig.eye_in_rig().map_or(root.translation - eye, |e| -(root.rotation * (root.scale * e)));
-    let [at, lens, local] = lens_nodes(eye, forward, Transform { translation: from_eye, ..root }, scale, shift, ahead, turn);
+    let [at, lens, local] = lens_nodes(eye, view, Transform { translation: from_eye, ..root }, scale, shift, ahead, turn);
     for (e, t) in [(outer, at), (inner, lens), (rig.root, local)] {
         if let Ok(mut m) = transforms.get_mut(e) {
             *m = t;
@@ -6226,7 +6270,7 @@ fn place_lens(rig: &Rig, eye: Vec3, forward: Vec3, scale: Vec3, shift: Vec2, ahe
 }
 
 /// The lens nodes' transforms ([`place_lens`]): the outer node at the eye in the camera's own frame
-/// ([`look_frame`]), the inner one's scale, shift and turn made in that frame, and the rig's root under them
+/// (`view`: [`look_frame`], with the clips' own turn), the inner one's scale, shift and turn made in that frame, and the rig's root under them
 /// keeping its world place.
 ///
 /// `root` is the rig's root with its place measured from the eye, along the world's axes. Its local transform is
@@ -6234,8 +6278,8 @@ fn place_lens(rig: &Rig, eye: Vec3, forward: Vec3, scale: Vec3, shift: Vec2, ahe
 /// node's world matrix, it carried their f32 rounding: a step of f32 is 0.004 units at Primm (-58000, -38000), and
 /// the arms, some 15 units from the eye, jumped by up to 0.02 units with each frame's rounding as the player
 /// moved (#8388).
-fn lens_nodes(eye: Vec3, forward: Vec3, root: Transform, scale: Vec3, shift: Vec2, ahead: f32, turn: Quat) -> [Transform; 3] {
-    let at = Transform { translation: eye, rotation: look_frame(forward), scale: Vec3::ONE };
+fn lens_nodes(eye: Vec3, view: Quat, root: Transform, scale: Vec3, shift: Vec2, ahead: f32, turn: Quat) -> [Transform; 3] {
+    let at = Transform { translation: eye, rotation: view, scale: Vec3::ONE };
     let back = at.rotation.inverse();
     let local = Transform { translation: back * root.translation, rotation: (back * root.rotation).normalize(), scale: root.scale };
     [at, Transform { translation: Vec3::new(shift.x, ahead, shift.y), rotation: turn, scale }, local]
@@ -7745,7 +7789,7 @@ fn drive_body(
     let weight = gun_weight;
     // A shot of a gun or launcher this frame: its recoil on the gun's springs, stronger for
     // a heavier gun (`view_sway.rs`); thrown and melee weapons have none.
-    let soft_recoil = inertia.as_deref().is_none_or(|i| i.soft_recoil());
+    let soft_recoil = inertia.as_deref().is_some_and(|i| i.soft_recoil());
     let kick = if attack_now && matches!(prefix, "1hp" | "2hr" | "2ha" | "2hh" | "2hl") { 0.7 + 0.6 * nvf_play::ease::smoothstep(2.0, 20.0, gun_weight) } else { 0.0 };
     // The blows taken since last frame, as one punch (already in the view's frame).
     let punch = blows.as_deref_mut().map_or(Vec3::ZERO, |b| std::mem::take(&mut b.punch));
@@ -8049,6 +8093,8 @@ fn drive_body(
     // The arms and the weapon are drawn as through the first-person view, narrower than
     // the world's, and narrower still while the Pip-Boy shows.
     let mut lens_k = 1.0;
+    // The clips' turn of the first-person view; an idle that drives the view has it already.
+    let nod = body.first.as_ref().and_then(|f| f.clip_turn).filter(|_| !third_view && first.and_then(|(_, v)| v).is_none());
     if let (Some(f), Some(eye)) = (body.first.as_ref(), first_eye) {
         // Sized for the view the arms are drawn in: a wide split-screen half's
         // (`crate::split::view::HalfAspect::arms_vfov`).
@@ -8108,7 +8154,9 @@ fn drive_body(
                 turn = rotation * turn;
             }
         }
-        place_lens(f, eye, forward, Vec3::new(k, depth_scale, k), shift, ahead, turn, &mut transforms);
+        // The arms are drawn about the camera's own axes, so the lens takes the clips' turn too.
+        let view = look_frame(forward) * nod.unwrap_or(Quat::IDENTITY);
+        place_lens(f, eye, view, Vec3::new(k, depth_scale, k), shift, ahead, turn, &mut transforms);
         lens_k = k;
     }
     let idle_view = first.and_then(|(_, v)| v).map(|mut v| {
@@ -8124,6 +8172,15 @@ fn drive_body(
     let roll = m.sprint.roll(stride, sprint_share, roll_on, dt) + mod_view.map_or(0.0, |[_, r]| r);
     if roll != 0.0 && player.body_view.is_none() && !third_view {
         player.body_view = Some(crate::sprint_view::rolled_view(player.heading, player.pitch, roll));
+    }
+    // The clips' own turn of the camera node (a shot's nod, a reload's): the picture alone,
+    // never the heading and pitch, which the shots leave along.
+    if let Some(turn) = nod {
+        let view = player.body_view.unwrap_or_else(|| crate::sprint_view::rolled_view(player.heading, player.pitch, 0.0));
+        player.body_view = Some(view * turn);
+    }
+    if let Some(n) = m.view_nod.step(nod) {
+        info!("first person: the clips turned the view {:.2} deg up, {:.2} deg down, {:.2} deg aside, and back", n.up, n.down, n.aside);
     }
     // A script's nodes above the camera node turn the first-person view with them (a
     // lean's roll, `script_offset`); an idle's view has them already.
@@ -8852,6 +8909,32 @@ mod tests {
         assert_eq!(weapon_rest(false, None, None), None, "no holster clip: the bind transform");
     }
 
+    /// A fire clip's turn of the camera node nods the picture and ends where it was, and
+    /// up is up: a turn about the node's x (right), as the look's own pitch.
+    #[test]
+    fn the_clips_nod_the_view_and_bring_it_back() {
+        assert_eq!(clip_turn(Quat::IDENTITY, Quat::IDENTITY), None, "a clip that leaves the node alone");
+        let bind = Quat::from_rotation_y(0.3);
+        assert_eq!(clip_turn(bind, bind), None, "the node's own place in the skeleton is no turn");
+        let up = clip_turn(Quat::IDENTITY, Quat::from_rotation_x(6f32.to_radians())).expect("turned");
+        for (heading, pitch) in [(0.0, 0.0), (2.1, 0.4), (-1.0, -0.7)] {
+            let view = crate::sprint_view::rolled_view(heading, pitch, 0.0);
+            let nodded = (view * up) * Vec3::Y;
+            let want = Vec3::from_array(nvf_play::space::look_dir(heading, pitch + 6f32.to_radians()));
+            assert!(nodded.distance(want) < 1e-5, "heading {heading} pitch {pitch}: {nodded} for {want}");
+            // The arms' lens sits in the same frame as the camera.
+            assert!(look_frame(view * Vec3::Y).dot(view).abs() > 0.999_999);
+        }
+        let mut n = ViewNod::default();
+        assert_eq!(n.step(None), None, "at rest nothing is said");
+        for deg in [2.0f32, 6.0, -13.0, -1.0] {
+            assert_eq!(n.step(clip_turn(Quat::IDENTITY, Quat::from_rotation_x(deg.to_radians()))), None);
+        }
+        let whole = n.step(None).expect("back at rest");
+        assert!((whole.up - 6.0).abs() < 1e-3 && (whole.down - 13.0).abs() < 1e-3 && whole.aside < 1e-3, "{whole:?}");
+        assert_eq!(n.step(None), None, "said once");
+    }
+
     #[test]
     fn only_gameplay_overlay_preserves_look_after_first_person_camera_idle() {
         let mut player = Player {
@@ -9414,7 +9497,7 @@ mod tests {
             // The camera's rotation (`nvf_play::space::look_rotation`'s, in game space).
             let camera = Quat::from_rotation_z(-h) * Quat::from_rotation_x(p);
             let root = Transform { translation: eye + camera * Vec3::new(-6.0, 25.0, -12.0), rotation: camera, scale: Vec3::ONE };
-            let [at, lens, local] = lens_nodes(eye, forward, Transform { translation: root.translation - eye, ..root }, Vec3::new(0.8, 1.0, 0.8), shift, ahead, turn);
+            let [at, lens, local] = lens_nodes(eye, look_frame(forward), Transform { translation: root.translation - eye, ..root }, Vec3::new(0.8, 1.0, 0.8), shift, ahead, turn);
             let world = at.to_matrix() * lens.to_matrix() * local.to_matrix() * Vec4::new(0.0, 0.0, 0.0, 1.0);
             (at.rotation, camera, camera.inverse() * (world.truncate() - eye), forward)
         };
@@ -9454,7 +9537,7 @@ mod tests {
                         let root = Transform { translation: feet, rotation: held, scale: Vec3::ONE };
                         let eye = affine(root).transform_point3(eye_in_rig);
                         let near = Transform { translation: -(held * eye_in_rig), ..root };
-                        let [at, lens, local] = lens_nodes(eye, forward, near, scale, shift, ahead, turn);
+                        let [at, lens, local] = lens_nodes(eye, look_frame(forward), near, scale, shift, ahead, turn);
                         let drawn = GlobalTransform::from(at).mul_transform(lens).mul_transform(local).transform_point(point);
                         let seen = look_frame(forward).inverse() * (drawn - eye);
                         let off = seen.distance(*first.get_or_insert(seen));
@@ -9475,7 +9558,7 @@ mod tests {
         let root = Transform::from_translation(eye + camera * Vec3::Y * 16.0);
         let offset = Vec3::new(-1.0, 2.0, 3.0);
         let turn = Quat::from_rotation_y(0.45);
-        let [at, lens, local] = lens_nodes(eye, camera * Vec3::Y, Transform { translation: root.translation - eye, ..root }, Vec3::new(1.25, 1.0, 1.25), Vec2::new(offset.x, offset.z), offset.y, turn);
+        let [at, lens, local] = lens_nodes(eye, look_frame(camera * Vec3::Y), Transform { translation: root.translation - eye, ..root }, Vec3::new(1.25, 1.0, 1.25), Vec2::new(offset.x, offset.z), offset.y, turn);
         let placed = at.to_matrix() * lens.to_matrix() * local.to_matrix();
         assert_eq!(at.translation, eye);
         let anchor = camera.inverse() * (placed.transform_point3(Vec3::ZERO) - eye);
@@ -9868,7 +9951,7 @@ mod tests {
             view: View::Third, root: third_root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel, vec![third_root, bone], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
-            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
+            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
@@ -9883,7 +9966,7 @@ mod tests {
             clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),
             clip_info_by_path: HashMap::new(),
             variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
-            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
+            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
@@ -9981,7 +10064,7 @@ mod tests {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
-            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
+            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
@@ -11469,7 +11552,7 @@ mod tests {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
-            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
+            eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,

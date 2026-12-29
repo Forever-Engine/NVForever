@@ -24,7 +24,7 @@ them.
 | `bloom_max`, `bloom_recovery` | 1.0 (about 6° of deviation, 3° of cone), 2.0 /s | bloom cap; how fast it shrinks once settling |
 | `settle_delay` | 0.3 s | rest beyond the weapon's own time between shots before bloom shrinks; closer shots build on each other |
 | `jump_spread` | 0.3 | actor-spread penalty while airborne |
-| `recoil_base_deg`, `recoil_per_damage_deg`, `recoil_auto_mult` | 0.6°, 0.04°/damage, × 0.5 for automatics | view kick up per shot |
+| `recoil_base_deg`, `recoil_per_damage_deg`, `recoil_auto_mult` | 0.6°, 0.04°/damage, × 0.5 for automatics | view kick up per shot, with Camera Recoil on (off by default) |
 | `recoil_jitter`, `recoil_side_share`, `recoil_lean_flip` | ±25 %, up to 0.4 × the kick up, 30 % per shot | the climb's random pattern |
 | `melee_window`, `melee_rays`, `melee_arc_deg` | 0.1 s, 5, 35° | melee swing |
 | `explosion_edge` | 0.25 | blast damage at the edge of the radius |
@@ -164,7 +164,42 @@ each the identity by default. Reading PERK records is a later step.
     fast as the weapon allows keeps widening the cone, whatever its rate, and a short
     pause lets it close again. (A bare 0.35 s delay reset the 10mm Pistol, about 0.5 s
     between shots, after every shot [observed: smoke run 2026-10-24].)
-  - Recoil kicks the view up per shot (more for harder-hitting weapons, ±`recoil_jitter`)
+  - **Firing leaves the aim where it was**, and so does NVForever by default [observed:
+    recoil3b, 2026-12-29, Fallout: New Vegas 1.4.0.525 unmodified + xNVSE 6.4.8 + JIP LN
+    57.30 + JohnnyGuitar 5.28, game window in front, the fire control pressed by
+    `HoldControl 4`, `GetAngle X` and `Z` every frame]. Over 84 shots both angles stayed at
+    0.00000: 10mm Pistol, .357 Magnum Revolver, Service Rifle, Hunting Shotgun,
+    Anti-Materiel Rifle, 10mm Submachine Gun and Laser Pistol from the hip, the 10mm
+    Pistol, Service Rifle and Hunting Shotgun aimed, the 10mm Pistol and Service Rifle in
+    third person. `player.FireWeapon` gave the same for 80 shots, 8 of them the Minigun's
+    (recoil2); the Minigun did not fire under the short trigger presses of recoil3b.
+  - **The picture itself nods for a moment with some guns**, and ends where it was
+    [observed: recoil3b, the place on the screen of a point straight ahead of the camera
+    (`WorldToScreen`), scaled by a 1° turn made by script]. It is the fire clip's own turn of
+    the first-person camera node, `Camera1st`: the extremes measured in the running game are
+    the clip's [observed: the `Camera1st` rotation keys of `meshes\characters\_1stperson\*.kf`
+    in `Fallout - Meshes.bsa`, 2026-12-29], degrees up / down:
+
+    | Gun | In the game | Clip | In the clip |
+    |---|---|---|---|
+    | 10mm Pistol, .357, Laser Pistol | 0 / 0 | `1hpattackright`, `1hpattack3`, `1hpattack5` | no turn |
+    | 10mm Submachine Gun | 0.59 / 0.05 | `1hpattackloop` | 0.59 / 0.06 |
+    | Service Rifle | 0.01 / 0.59 | `2haattack3` | 0.01 / 0.60 |
+    | Service Rifle, aimed | 0.77 / 0.25 | `2haattack3is` | 0.77 / 0.25 |
+    | Hunting Shotgun | 0.15 / 2.14 | `2hrattack7` | 0.14 / 2.15 |
+    | Hunting Shotgun, aimed | 0.31 / 2.11 | `2hrattack7is` | 0.31 / 2.11 |
+    | Anti-Materiel Rifle | 6.71 / 13.11 | `2hrattack9` | 6.72 / 13.11 |
+
+    Which clip belongs to which gun is read from the match [hypothesis for the pistols, whose
+    clips all leave the node still]. A reload turns the view the same way: the .357's
+    `1hpreloadxstart` 6.5° down, the Anti-Materiel Rifle's `2hrreloada` 15.3° down, seen as
+    6.6° and 15.4° [observed: recoil2, where the camera's small move is not taken out]. So
+    the first-person view takes the camera node's turn from whatever clip plays
+    (`player_body::clip_turn`), while the aim stays the heading and pitch's. For blows,
+    throws and jams this is the same rule, not measured [hypothesis].
+  - NVForever's own climb, below, is the option Camera Recoil (Gameplay › Camera), off
+    unless the player turns it on; from 2026-10-24 (#690) until 2026-12-29 it was always on.
+  - Camera Recoil [design] kicks the view up per shot (more for harder-hitting weapons, ±`recoil_jitter`)
     and sideways by up to `recoil_side_share` of that. The sideways part leans to one
     side for a few shots and swaps with `recoil_lean_flip` per shot, so each burst
     climbs in a different pattern. Nothing brings the view back: pulling it down is the
@@ -664,7 +699,8 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   - The skill, Strength and Luck are the player's actor values
     (docs/spec-notes/actor-values.md): the skill from its attribute and Luck by the
     documented formula, plus anything a script changed.
-  - Recoil turns the view's pitch.
+  - With Camera Recoil on, recoil turns the view's pitch and heading; off (the default),
+    no shot moves the view (§3).
 - **The world.** Projectiles fly against the physics world (`PhysView`):
   - rays skip the player's capsule and the layers the character passes;
   - actor hit volumes (§7) report the actor;

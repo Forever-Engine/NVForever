@@ -175,7 +175,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         eye_local: Vec3::ZERO,
         looking: None,
         camera: None,
-        script_turn: None,
+        script_turn: None, clip_turn: None,
         posed_root: None,
         script_used: None,
         translate: None,
