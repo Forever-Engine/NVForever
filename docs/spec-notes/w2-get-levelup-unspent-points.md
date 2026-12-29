@@ -10,9 +10,10 @@ Read selectors zero and one while closed, record open success and menu mode, the
 PROBE|level|0,0,1,1027,0,0,0|
 ```
 
-[review] Opening the menu succeeded without a positive read. A separate
-run sampled selectors zero through three on the next callback while the
-same menu was open and again saw only zero. These observations do not
-establish the selector contract. Do not substitute the requested budget
-or SkillSheet.remaining() until a positive original-game observation
-during allocation establishes which page and selector to expose.
+[observed] Opening the menu succeeded (1, menu mode 1027) without a
+positive read from selectors zero through two.
+[hypothesis] These observations do not establish the selector contract.
+[design] Keep the function a stub and do not substitute the requested
+budget or SkillSheet.remaining() until a positive original-game
+observation during allocation establishes which page and selector to
+expose.
