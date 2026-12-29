@@ -3201,7 +3201,7 @@ impl Plugin for PlayerBodyPlugin {
             .add_message::<crate::anim_sounds::PlayerFootstep>()
             .add_systems(Update, (collect_blows, collect_footsteps).in_set(nvf_play::player::BodySet).before(drive_body))
             .init_resource::<crate::script_sequences::PlayerSequences>()
-            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, apply_script_clips, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
+            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, apply_script_clips, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, apply_itr_weapon_emissive, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
             .add_systems(Update, toggle_iron_sights)
             .add_systems(PostUpdate, sync_dialogue_rig_visibility.before(VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, sync_hidden_biped_slots.after(crate::nif_mirror::MirrorSystems).before(VisibilitySystems::VisibilityPropagate))
@@ -3220,6 +3220,73 @@ impl Plugin for PlayerBodyPlugin {
             render_app.add_systems(ExtractSchedule, extract_arms_shade);
         }
     }
+}
+
+/// Cache key for `apply_itr_weapon_emissive`: tracks the weapon model entity, the
+/// exact first-person part entities (so a same-model rig rebuild invalidates the cache),
+/// and the applied emissive override [design].
+type WeaponEmissiveKey = (Option<Entity>, Vec<Entity>, Option<[f64; 4]>);
+
+/// Apply or clear ITR `SetWeaponEmissiveColor` / `ClearWeaponEmissiveColor` on the
+/// player's first-person weapon materials [design].
+fn apply_itr_weapon_emissive(
+    script: Option<Res<ScriptState>>,
+    pb: Res<PlayerBody>,
+    part_mats: Query<(&MeshMaterial3d<NifMaterial>, Option<&StoredLook>)>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+    mut last: Local<Option<WeaponEmissiveKey>>,
+) {
+    let emissive = script.as_deref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.other.itr.emissive);
+    let Some(rig) = pb.body.as_ref().and_then(|b| b.first.as_ref()) else {
+        *last = None;
+        return;
+    };
+    apply_itr_weapon_emissive_step(rig.weapon_model, &rig.weapon_parts, &part_mats, &mut materials, emissive, &mut last);
+}
+
+fn apply_itr_weapon_emissive_step(
+    weapon_model: Option<Entity>,
+    parts: &[WeaponPart],
+    part_mats: &Query<(&MeshMaterial3d<NifMaterial>, Option<&StoredLook>)>,
+    materials: &mut Assets<NifMaterial>,
+    emissive: Option<[f64; 4]>,
+    last: &mut Option<WeaponEmissiveKey>,
+) -> usize {
+    let part_entities: Vec<Entity> = parts.iter().map(|p| p.entity).collect();
+    let key: WeaponEmissiveKey = (weapon_model, part_entities, emissive);
+    if last.as_ref() == Some(&key) {
+        return 0;
+    }
+    let updated = apply_weapon_emissive_to_parts(parts, part_mats, materials, emissive);
+    // Commit cache only once every part in the rig had its material resolved and updated,
+    // so an initially unloaded material retries cleanly on the next frame [design].
+    if !parts.is_empty() && updated == parts.len() {
+        *last = Some(key);
+    } else {
+        *last = None;
+    }
+    updated
+}
+
+fn apply_weapon_emissive_to_parts(
+    parts: &[WeaponPart],
+    part_mats: &Query<(&MeshMaterial3d<NifMaterial>, Option<&StoredLook>)>,
+    materials: &mut Assets<NifMaterial>,
+    emissive: Option<[f64; 4]>,
+) -> usize {
+    let driven = nvf_assets::material_anim::Driven { emissive: true, ..default() };
+    let mut updated = 0;
+    for part in parts {
+        let Ok((handle, stored)) = part_mats.get(part.entity) else { continue };
+        let Some(mut mat) = materials.get_mut(&handle.0) else { continue };
+        let look = match emissive {
+            Some([r, g, b, mult]) => nvf_assets::material_anim::Look::stored([r as f32, g as f32, b as f32], mult as f32, 1.0),
+            None => stored.map_or_else(|| nvf_assets::material_anim::Look::stored([0.0; 3], 0.0, 1.0), |s| s.0),
+        };
+        nvf_assets::material_anim::pose_material(&mut mat, &look, driven, None);
+        updated += 1;
+    }
+    updated
 }
 
 /// [design: this file] Only ECS transforms/visibility are borrowed for a render frame.
@@ -3801,9 +3868,12 @@ fn ensure_body(
                     };
                     commands.entity(parent).add_child(e);
                     // Named, so the clips can drive its glow (`##Bulbs:0` in `1hpaim.kf`;
-                    // actor_materials.rs).
+                    // actor_materials.rs). First-person weapon shapes always keep StoredLook
+                    // so ITR `ClearWeaponEmissiveColor` restores their authored glow [design].
                     if let Some(name) = &s.name {
                         commands.entity(e).insert((nvf_assets::actor::ShapeName(name.to_ascii_lowercase()), StoredLook(s.look)));
+                    } else if rig.view == View::First {
+                        commands.entity(e).insert(StoredLook(s.look));
                     }
                     if let (None, Some(name)) = (bone, &s.name) {
                         extra.push(ExtraNode { name: name.clone(), entity: e, bind: place });
@@ -11648,6 +11718,73 @@ mod tests {
         assert_eq!(prep.kept, 1, "only visible arm shape counts toward kept");
         assert!(u.hidden_indices.contains(&0));
         assert!(!u.hidden_indices.contains(&1));
+    }
+
+    #[test]
+    fn itr_weapon_emissive_color_applies_updates_and_clears_to_stored_look() {
+        let mut app = App::new();
+        let mut materials = Assets::<NifMaterial>::default();
+        let base_look = nvf_assets::material_anim::Look::stored([0.2, 0.4, 0.6], 1.0, 1.0);
+        let mut m0 = NifMaterial::default();
+        m0.base.emissive = LinearRgba::rgb(0.2, 0.4, 0.6);
+        let h0 = materials.add(m0);
+        let model_entity = app.world_mut().spawn_empty().id();
+        // Start with a part whose material component is not yet inserted: must retry, not cache!
+        let e0 = app.world_mut().spawn_empty().id();
+        app.insert_resource(materials);
+
+        let parts0 = vec![WeaponPart { entity: e0, tags: Vec::new(), on_bone: false, never: false, shown: Some(true) }];
+        let mut cache: Option<WeaponEmissiveKey> = None;
+        {
+            let mut q = app.world_mut().query::<(&MeshMaterial3d<NifMaterial>, Option<&StoredLook>)>();
+            let mut mats = app.world_mut().remove_resource::<Assets<NifMaterial>>().unwrap();
+            let q_ref = q.query(app.world());
+            let n_unready = apply_itr_weapon_emissive_step(Some(model_entity), &parts0, &q_ref, &mut mats, Some([1.0, 0.5, 0.0, 2.0]), &mut cache);
+            assert_eq!(n_unready, 0, "unresolved part material returns 0");
+            assert!(cache.is_none(), "cache must not commit before material is updated");
+            app.world_mut().insert_resource(mats);
+        }
+
+        // Now attach the material component: retry succeeds and commits cache.
+        app.world_mut().entity_mut(e0).insert((MeshMaterial3d(h0.clone()), StoredLook(base_look)));
+        {
+            let mut q = app.world_mut().query::<(&MeshMaterial3d<NifMaterial>, Option<&StoredLook>)>();
+            let mut mats = app.world_mut().remove_resource::<Assets<NifMaterial>>().unwrap();
+            let q_ref = q.query(app.world());
+            let n = apply_itr_weapon_emissive_step(Some(model_entity), &parts0, &q_ref, &mut mats, Some([1.0, 0.5, 0.0, 2.0]), &mut cache);
+            assert_eq!(n, 1);
+            assert!(cache.is_some());
+            let em = mats.get(&h0).unwrap().base.emissive;
+            assert!((em.red - 2.0).abs() < 1e-3 && (em.green - 1.0).abs() < 1e-3 && em.blue.abs() < 1e-3, "set emissive: {em:?}");
+            // Repeat tick with same model + parts + emissive hits cache.
+            assert_eq!(apply_itr_weapon_emissive_step(Some(model_entity), &parts0, &q_ref, &mut mats, Some([1.0, 0.5, 0.0, 2.0]), &mut cache), 0);
+            app.world_mut().insert_resource(mats);
+        }
+
+        // Same weapon_model rebuilt with a new WeaponPart entity (e1): cache must miss and apply!
+        let h1 = {
+            let mut mats = app.world_mut().resource_mut::<Assets<NifMaterial>>();
+            let mut m1 = NifMaterial::default();
+            m1.base.emissive = LinearRgba::rgb(0.2, 0.4, 0.6);
+            mats.add(m1)
+        };
+        let e1 = app.world_mut().spawn((MeshMaterial3d(h1.clone()), StoredLook(base_look))).id();
+        let parts1 = vec![WeaponPart { entity: e1, tags: Vec::new(), on_bone: false, never: false, shown: Some(true) }];
+        {
+            let mut q = app.world_mut().query::<(&MeshMaterial3d<NifMaterial>, Option<&StoredLook>)>();
+            let mut mats = app.world_mut().remove_resource::<Assets<NifMaterial>>().unwrap();
+            let q_ref = q.query(app.world());
+            let n_rebuild = apply_itr_weapon_emissive_step(Some(model_entity), &parts1, &q_ref, &mut mats, Some([1.0, 0.5, 0.0, 2.0]), &mut cache);
+            assert_eq!(n_rebuild, 1, "rebuilt rig with same weapon_model must re-apply emissive");
+            let em1 = mats.get(&h1).unwrap().base.emissive;
+            assert!((em1.red - 2.0).abs() < 1e-3 && (em1.green - 1.0).abs() < 1e-3 && em1.blue.abs() < 1e-3, "rebuilt emissive: {em1:?}");
+            // Clearing restores StoredLook.
+            let n_clear = apply_itr_weapon_emissive_step(Some(model_entity), &parts1, &q_ref, &mut mats, None, &mut cache);
+            assert_eq!(n_clear, 1);
+            let restored = mats.get(&h1).unwrap().base.emissive;
+            assert!((restored.red - 0.2).abs() < 1e-3 && (restored.green - 0.4).abs() < 1e-3 && (restored.blue - 0.6).abs() < 1e-3, "restored: {restored:?}");
+            app.world_mut().insert_resource(mats);
+        }
     }
 }
 
