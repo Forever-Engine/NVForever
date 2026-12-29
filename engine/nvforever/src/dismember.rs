@@ -181,6 +181,9 @@ struct Gore {
     anchors: HashMap<(u32, usize, usize), Affine3A>,
     /// The severed parts that lie as bodies of their own, by actor and location.
     parts: HashMap<(u32, u16), (u32, Entity)>,
+    /// Last applied `SetDismemberedLimbVelocity` per `(actor, location)` keyed with the
+    /// live gore physics body id `(gore_id, vel)` so replacing the body re-applies [design].
+    applied_limb_vel: HashMap<(u32, i32), (u32, [f32; 3])>,
     /// Parts severed in the last [`CUT_FRAMES`], by actor and location: the blow's direction
     /// (`None`: laid, [`Dismembered::dressing`]) and the frames left.
     cuts: HashMap<(u32, u16), (Option<Vec3>, u8)>,
@@ -232,6 +235,7 @@ impl Default for Gore {
             landed: HashMap::new(),
             anchors: HashMap::new(),
             parts: HashMap::new(),
+            applied_limb_vel: HashMap::new(),
             cuts: HashMap::new(),
             old: HashSet::new(),
             falling: Vec::new(),
@@ -258,6 +262,10 @@ impl Plugin for DismemberPlugin {
                 Update,
                 drop_parts.after(apply_skins).after(crate::world::apply_place_swap).before(move_pieces).run_if(resource_exists::<PhysState>).run_if(|g: Res<Gore>| !(g.falling.is_empty() && g.leaving.is_empty())),
             )
+            .add_systems(
+                Update,
+                apply_itr_limb_velocities.after(drop_parts).before(move_pieces).run_if(resource_exists::<PhysState>),
+            )
             .add_systems(Update, take_astray.after(move_pieces).after(throw_gore).after(throw_object_debris).run_if(resource_exists::<PhysState>).run_if(|g: Res<Gore>| !g.astray.is_empty()))
             .add_systems(
                 Update,
@@ -265,6 +273,44 @@ impl Plugin for DismemberPlugin {
             )
             .add_systems(Last, report);
     }
+}
+
+/// Apply any new or updated `SetDismemberedLimbVelocity` / `SetDismLimbVel` overrides
+/// stored on `Game::extra` to the matching severed gore physics bodies [design].
+fn apply_itr_limb_velocities(
+    script: Option<Res<ScriptState>>,
+    mut gore: ResMut<Gore>,
+    mut phys: ResMut<PhysState>,
+) {
+    let Some(game) = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game) else { return };
+    apply_itr_limb_velocities_step(game, &mut gore, &mut phys);
+}
+
+fn apply_itr_limb_velocities_step(
+    game: &fnv_game::Game,
+    gore: &mut Gore,
+    phys: &mut PhysState,
+) -> usize {
+    gore.applied_limb_vel.retain(|&(actor, loc), _| {
+        game.extra
+            .get(&FormId(actor))
+            .is_some_and(|e| e.dismembered_limb_velocity.contains_key(&loc))
+    });
+    let mut applied = 0;
+    for (&actor, extra) in &game.extra {
+        for (&loc, &vel) in &extra.dismembered_limb_velocity {
+            let Ok(loc_u16) = u16::try_from(loc) else { continue };
+            let Some(&(gore_id, _)) = gore.parts.get(&(actor.0, loc_u16)) else { continue };
+            if gore.applied_limb_vel.get(&(actor.0, loc)) == Some(&(gore_id, vel)) {
+                continue;
+            }
+            if phys.world.set_gore_linvel(gore_id, vel) {
+                gore.applied_limb_vel.insert((actor.0, loc), (gore_id, vel));
+                applied += 1;
+            }
+        }
+    }
+    applied
 }
 
 /// Take the bodies of pieces that are gone out of the place left through a seamless door (and
@@ -2266,5 +2312,78 @@ mod tests {
             assert_eq!(skin.joints.len(), if k == 0 { 2 } else { 1 }, "shape {k}");
             assert_eq!(Some(&skin.inverse_bindposes), app.world().get::<LimbShape>(e).unwrap().binds.as_ref(), "shape {k}");
         }
+    }
+
+    #[test]
+    fn itr_set_dismembered_limb_velocity_applies_updates_isolates_and_clears_on_resurrect() {
+        let mut phys = PhysState::default();
+        let mut gore = Gore::default();
+        let actor_a = FormId(0xA100);
+        let actor_b = FormId(0xA200);
+        let gore_a = 101;
+        let gore_b = 102;
+        for (id, actor) in [(gore_a, actor_a.0), (gore_b, actor_b.0)] {
+            phys.world.add_gore(&GoreStart {
+                id,
+                actor,
+                translation: [0.0, 0.0, 100.0],
+                rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                half_extents: [5.0; 3],
+                center: [0.0; 3],
+                linvel: [0.0; 3],
+                angvel: [0.0; 3],
+                mass: 2.0,
+            });
+        }
+        gore.parts.insert((actor_a.0, 1), (gore_a, Entity::PLACEHOLDER));
+        gore.parts.insert((actor_b.0, 1), (gore_b, Entity::PLACEHOLDER));
+
+        let mut script = ScriptState::over_plugins(&[]);
+        let game = &mut script.rt.as_mut().unwrap().game;
+        game.extra.entry(actor_a).or_default().dismembered_limb_velocity.insert(1, [40.0, -25.0, 80.0]);
+        // Absent gore part (location 5 not in gore.parts) is ignored cleanly.
+        game.extra.entry(actor_a).or_default().dismembered_limb_velocity.insert(5, [1.0, 2.0, 3.0]);
+
+        assert_eq!(apply_itr_limb_velocities_step(game, &mut gore, &mut phys), 1);
+        let va = phys.world.gore_state(gore_a).unwrap().linvel;
+        assert!((va[0] - 40.0).abs() < 1e-2 && (va[1] + 25.0).abs() < 1e-2 && (va[2] - 80.0).abs() < 1e-2, "applied vel: {va:?}");
+        // Multi-actor isolation: actor_b untouched.
+        let vb = phys.world.gore_state(gore_b).unwrap().linvel;
+        assert!(vb.iter().all(|v| v.abs() < 1e-3), "other actor untouched: {vb:?}");
+
+        // Idempotent on repeat tick.
+        assert_eq!(apply_itr_limb_velocities_step(game, &mut gore, &mut phys), 0);
+
+        // Updated velocity applies again.
+        game.extra.entry(actor_a).or_default().dismembered_limb_velocity.insert(1, [-10.0, 60.0, 5.0]);
+        assert_eq!(apply_itr_limb_velocities_step(game, &mut gore, &mut phys), 1);
+        let va2 = phys.world.gore_state(gore_a).unwrap().linvel;
+        assert!((va2[0] + 10.0).abs() < 1e-2 && (va2[1] - 60.0).abs() < 1e-2 && (va2[2] - 5.0).abs() < 1e-2);
+
+        // Replacing the severed gore physics body with a new gore_id must re-apply even
+        // when the requested velocity vector is identical.
+        let gore_a_replaced = 201;
+        phys.world.add_gore(&GoreStart {
+            id: gore_a_replaced,
+            actor: actor_a.0,
+            translation: [0.0, 0.0, 100.0],
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            half_extents: [5.0; 3],
+            center: [0.0; 3],
+            linvel: [0.0; 3],
+            angvel: [0.0; 3],
+            mass: 2.0,
+        });
+        gore.parts.insert((actor_a.0, 1), (gore_a_replaced, Entity::PLACEHOLDER));
+        assert_eq!(apply_itr_limb_velocities_step(game, &mut gore, &mut phys), 1, "replaced body re-applies identical velocity");
+        let vr = phys.world.gore_state(gore_a_replaced).unwrap().linvel;
+        assert!((vr[0] + 10.0).abs() < 1e-2 && (vr[1] - 60.0).abs() < 1e-2 && (vr[2] - 5.0).abs() < 1e-2);
+
+        // Clearing (as resurrection does) prunes applied_limb_vel so a later re-set applies again.
+        game.extra.get_mut(&actor_a).unwrap().dismembered_limb_velocity.clear();
+        assert_eq!(apply_itr_limb_velocities_step(game, &mut gore, &mut phys), 0);
+        assert!(gore.applied_limb_vel.is_empty());
+        game.extra.entry(actor_a).or_default().dismembered_limb_velocity.insert(1, [-10.0, 60.0, 5.0]);
+        assert_eq!(apply_itr_limb_velocities_step(game, &mut gore, &mut phys), 1);
     }
 }

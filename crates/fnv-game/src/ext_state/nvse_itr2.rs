@@ -90,4 +90,9 @@ impl Game<'_> {
     pub fn take_temp_particle_requests(&mut self) -> Vec<TempParticleRequest> {
         std::mem::take(&mut self.other.itr2.temp_particles)
     }
+
+    /// Drain pending `Ragdoll` / `RagdollLimb` requests for the physics ragdoll consumer [design].
+    pub fn take_itr_ragdoll_requests(&mut self) -> Vec<RagdollAsk> {
+        std::mem::take(&mut self.other.itr2.ragdolls)
+    }
 }

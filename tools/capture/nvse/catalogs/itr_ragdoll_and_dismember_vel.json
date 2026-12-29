@@ -1,0 +1,93 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "itr_ragdoll_and_dismember_vel",
+  "description": "Clean-room live FNV 1.4.0.525 + ITR NVSE 2.3.0 black-box probes for Ragdoll, RagdollLimb, SetDismemberedLimbVelocity, and SetDismLimbVel.",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "CaravanPack.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm"
+  ],
+  "extender_versions": {
+    "JIP LN NVSE": "57.30 (5730)",
+    "ITR NVSE": "2.3.0 (20300)"
+  },
+  "batches": [
+    {
+      "id": "itr_ragdoll_and_dismember_vel",
+      "title": "ITR Ragdoll, RagdollLimb, SetDismemberedLimbVelocity, SetDismLimbVel",
+      "extender": "ITR NVSE 2.3.0",
+      "required_plugins": [
+        "jip_nvse.dll",
+        "itr-nvse.dll"
+      ],
+      "probes": [
+        {
+          "id": "itr_ragdoll_dismember",
+          "bucket": "A",
+          "extender": "ITR NVSE 2.3.0",
+          "required_plugins": [
+            "jip_nvse.dll",
+            "itr-nvse.dll"
+          ],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ext-itr.md",
+          "spec_line": 851,
+          "functions_tested": [
+            "Ragdoll",
+            "RagdollLimb",
+            "SetDismemberedLimbVelocity",
+            "SetDismLimbVel"
+          ],
+          "claim": "Ragdoll and RagdollLimb return 1 on a spawned NPC reference; SetDismemberedLimbVelocity and SetDismLimbVel return 0 for an intact limb and 1 after KillActor dismemberment (physical impulse/velocity motion and spawn ok=1 are not measured as engine return values).",
+          "expected": "PROBE|itr_ragdoll|rag=1 ragL=1; PROBE|itr_ragdoll_dismember|intact=0 gone=1 alias=1 (itr_ragdoll_spawn prints literal ok=1 as a step marker)",
+          "script_lines": [
+            "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"104C7F\"",
+            "ref rNpc = Player.PlaceAtMe rBase 1",
+            "Player.AuxVarSetRef \"*itr_npc\" rNpc",
+            "PrintToConsole \"PROBE|itr_ragdoll_spawn|ok=1\""
+          ],
+          "wait_ticks_after": 20,
+          "extra_steps": [
+            {
+              "suffix": "ragdoll",
+              "wait_ticks": 10,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*itr_npc\"",
+                "int rRag = rNpc.Ragdoll -1 0.0 20.0 10.0 0.0 1.0 0",
+                "int rRagL = rNpc.RagdollLimb 1 0.0 15.0 5.0",
+                "PrintToConsole \"PROBE|itr_ragdoll|rag=%g ragL=%g\" rRag rRagL"
+              ]
+            },
+            {
+              "suffix": "dismember",
+              "wait_ticks": 5,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*itr_npc\"",
+                "int rIntact = rNpc.SetDismemberedLimbVelocity 1 10.0 20.0 30.0",
+                "rNpc.KillActor Player 1 1",
+                "int rGone = rNpc.SetDismemberedLimbVelocity 1 10.0 20.0 30.0",
+                "int rAlias = rNpc.SetDismLimbVel 1 -5.0 15.0 25.0",
+                "PrintToConsole \"PROBE|itr_ragdoll_dismember|intact=%g gone=%g alias=%g\" rIntact rGone rAlias",
+                "rNpc.Disable",
+                "rNpc.MarkForDelete"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

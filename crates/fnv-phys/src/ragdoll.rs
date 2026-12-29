@@ -1249,6 +1249,37 @@ impl PhysWorld {
         true
     }
 
+    /// Apply a scripted velocity impulse `dv` (game units per second) and optional Z-axis
+    /// spin (radians per second) to one body (`Some(index)`) or every body (`None`) of
+    /// actor `form_id`'s live ragdoll (`Ragdoll` / `RagdollLimb`) [design].
+    pub fn push_ragdoll_body(&mut self, form_id: u32, body_index: Option<usize>, dv: [f32; 3], spin: f32) -> bool {
+        self.rouse_ragdoll(form_id);
+        self.unsettle_ragdoll(form_id);
+        let Some(r) = self.ragdolls.get(&form_id) else { return false };
+        let k = self.k;
+        let dv = vec3(dv) * k;
+        let spin_z = if spin.is_finite() { spin.clamp(-MAX_PUSH_SPIN, MAX_PUSH_SPIN) } else { 0.0 };
+        let targets: Vec<RigidBodyHandle> = match body_index {
+            // When a specific limb/body index is requested and absent on this skeleton,
+            // do NOT fall back to an unrelated body [design].
+            Some(i) => r.bodies.get(i).and_then(|&b| b).into_iter().collect(),
+            None => r.bodies.iter().flatten().copied().collect(),
+        };
+        if targets.is_empty() {
+            return false;
+        }
+        let mut pushed = false;
+        for h in targets {
+            let Some(body) = self.w.bodies.get_mut(h) else { continue };
+            body.set_linvel(body.linvel() + dv, true);
+            if spin_z != 0.0 {
+                body.set_angvel(body.angvel() + Vector::new(0.0, 0.0, spin_z), true);
+            }
+            pushed = true;
+        }
+        pushed
+    }
+
     /// Slow every body of actor `form_id`'s ragdoll moving faster than `max` game units a
     /// second down to `max`, and its spin to `max_spin` radians a second. Returns how many
     /// bodies were slowed (0 without a ragdoll, or one held at rest).

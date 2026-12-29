@@ -101,6 +101,20 @@ impl PhysWorld {
         true
     }
 
+    /// Set a gore piece's linear velocity directly (game units per second) and wake it
+    /// (`SetDismemberedLimbVelocity` / `SetDismLimbVel`) [design].
+    pub fn set_gore_linvel(&mut self, id: u32, vel: [f32; 3]) -> bool {
+        if !vel.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let Some(&h) = self.gore.get(&id) else { return false };
+        let k = self.k;
+        let Some(b) = self.w.bodies.get_mut(h) else { return false };
+        b.set_linvel(vec3(vel) * k, true);
+        self.struck.push(h);
+        true
+    }
+
     /// Whether this body is a gore piece.
     pub(crate) fn is_gore(owner: Option<Owner>) -> bool {
         matches!(owner, Some(Owner::Actor { part: GORE_PART, .. }))

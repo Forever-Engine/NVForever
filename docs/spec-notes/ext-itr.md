@@ -458,7 +458,7 @@ Neither `itr-nvse.dll` nor any C++ source code was consulted for this change.
 | RefillAmmo `count` | that many rounds of the weapon's ammo (NAM0) added; the player's magazine topped up to the clip, not past the count; refused for the dead, no weapon, or a weapon with a regeneration rate [documented] |
 | UseAidItem `item` | `Game::consume`: one removed, its effects applied; 0 without it or for a non-ALCH [documented; observed: 0 for a weapon] |
 | ResurrectActorEx `[flags]`, ResurrectAll | ResurrectActor in place (not the animated stand-up [hypothesis]); bit 0 rolls the base's inventory again (`World::reset_inventory`) [documented]; ResurrectAll every dead actor in the loaded cells around the player (its "high process") and returns how many [documented] |
-| Ragdoll `[limb] [x y z] [spin] [duration] [flags]`, RagdollLimb `limb [x y z]` | kept for the engine's physics (follow-up); 1 on an actor [hypothesis]. Ragdoll's page in the export is the ragdoll form's, so its arguments are the catalogue's |
+| Ragdoll `[limb] [x y z] [spin] [duration] [flags]`, RagdollLimb `limb [x y z]` | queued in `itr2.ragdolls` (1 on an actor [observed]); `nvforever` `ragdoll::drain_itr_ragdolls` drains the queue, applying velocity/spin to an already-ragdolled actor via `push_ragdoll_body` (per-limb without falling back to unrelated bodies when a limb is absent, or whole body when `limb < 0`) or triggering a living actor's standard knockdown ragdoll via `Game::knock_down` (duration/flags use NVForever's standard knockdown recovery timer; physical motion unverified live) [design]. Live probe (`tools/capture/nvse/catalogs/itr_ragdoll_and_dismember_vel.json`, 2026-12-28, fresh start in `GSDocMitchellHouse` with spawned NPC `00104C7F`, FNV 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ITR NVSE 2.3.0): `PROBE|itr_ragdoll|rag=1 ragL=1` [observed]. Ragdoll's page in the export is the ragdoll form's, so its arguments are the catalogue's |
 | IsRigidBodyAtRest `[node] [recursive]` | 0 for an actor, which has a character controller and no rigid body [observed: the player; hypothesis for other actors]; 1 for another reference: the engine does not report its bodies to the game [hypothesis; follow-up] |
 | CreateDetectionSoundAt `x y z level`, CreateAnonymousDetectionSoundAt `x y z level radius [flags] [topic]` | a detection event at the point (`Game::queue_detection_event`), the calling actor's or no one's, the level in place of the action sound as CreateDetectionEvent's [hypothesis: the scale]; radius, flags and topic are not read (a radius ≤ 0 refuses) |
 
@@ -839,8 +839,16 @@ No plugin DLL or C++ source code was consulted.
 - [design] SetDismLimbVel is an alias. Keep the last finite three-axis velocity
   for each gone limb in session state and clear it when resurrection restores
   the limb. Accept the optional integer arguments and leave their effects
-  undefined in NVForever. The session record is available to a physics
-  consumer. This patch does not apply it to rendered debris.
+  undefined in NVForever. `nvforever` `dismember::apply_itr_limb_velocities`
+  reads `extra.dismembered_limb_velocity` and applies each new or updated
+  velocity once per live gore body id to the matching severed gore physics body
+  via `PhysWorld::set_gore_linvel` (re-applying if the gore body is replaced,
+  and clearing its applied cache when resurrection clears the limb override;
+  physical debris motion unverified live).
+- [observed] Live probe (`tools/capture/nvse/catalogs/itr_ragdoll_and_dismember_vel.json`,
+  2026-12-28, fresh start in `GSDocMitchellHouse` with spawned NPC `00104C7F`,
+  FNV 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ITR NVSE 2.3.0):
+  `PROBE|itr_ragdoll|rag=1 ragL=1`, `PROBE|itr_ragdoll_dismember|intact=0 gone=1 alias=1`
 
 ## SpawnTempParticle (#5737)
 
