@@ -304,7 +304,7 @@ cccsettrait	nvse_unlisted	implemented	Trait 0 recomputes the avatar slot health,
 cccsms	nvse_unlisted	stub	Returns 0 and sends no message, ignoring subject and arguments.
 ccctaskpackageflags	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 ceil	script	implemented	Rounds up to an integer.
-centeroncellalt	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
+centeroncellalt	nvse_itr2	partial	Resolves cell by EditorID/FormID and emits ConsoleRequest::CenterOnCell into nvf-play coc travel; returns 0 on unknown cells (live ITR 2.3.0 returned 1 on unknown cell names; arrival parity remains unverified live).
 cetcellfactionrank	script	implemented	Returns the required owning-faction rank of the calling reference's parent cell, or 0 when the cell has no owner rank.
 changeradiotrack	nvse_itr1	stub	Returns 1 while a broadcast line is tracked and bumps a skip counter. No audio code reads that counter so the current track keeps playing.
 chartoascii	script	implemented	Returns the ASCII code of a one-character string, or -1 for empty, longer or non-string input.
@@ -345,7 +345,7 @@ climateremoveweathertype	nvse_jip7	partial	WLST removal. Scripts read the edit i
 clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 closeactivemenu	nvse_jip9	implemented	Closes the active menu as the player OK button does, and every open menu when the argument is nonzero.
 closefileso	script	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
-coca	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
+coca	nvse_itr2	partial	Alias of CenterOnCellAlt; resolves cell by EditorID/FormID and emits ConsoleRequest::CenterOnCell into nvf-play coc travel (live ITR 2.3.0 returned 1 on unknown cell names; arrival parity remains unverified live).
 comparenames	nvse_misc	review	Compares firstForm (args[1] or calling ref) against secondForm (args[0]) lowercased full names (base of ref, including overrides), returning -1/0/1. Sign convention is tagged [hypothesis]; no NVForever behavior test or recorded probe output covers it (queued in wave6d11).
 comparenifblocks	nvse_unlisted2	stub	Allocates an empty list regardless of input.
 comparescripts	nvse_items	stub	Always returns 0, matching observed xNVSE 6.4.9 probes where identical, distinct, and non-script forms all returned 0 (nvse-fourth, w6d4_11) instead of the documented comparison.

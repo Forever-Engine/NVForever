@@ -1528,9 +1528,34 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             g.other.itr2.start_new_game = true;
             one
         }
-        // `cell`: CenterOnCell [documented: CenterOnCellAlt; the main menu's new session
-        // is the engine's]; 0 when the cell is not found (see docs/spec-notes/ext-itr.md §11).
-        "centeroncellalt" | "coca" => yes(fnv_game::functions::console::call_words(g, None, "CenterOnCell", &[text(args, 0)], "CenterOnCellAlt").is_ok()),
+        // `cell`: CenterOnCellAlt / coca [documented: CenterOnCellAlt]: resolve the cell by
+        // Editor ID or hex FormID and queue real cell travel for the engine's `coc` consumer
+        // [design]; 0 when the cell is not found (see docs/spec-notes/ext-itr.md §11).
+        "centeroncellalt" | "coca" => {
+            let raw = text(args, 0);
+            let name = raw.trim();
+            if name.is_empty() {
+                return Some(Ok(zero));
+            }
+            let by_edid = g.world.placed.cell_edids.get(&name.to_ascii_lowercase()).copied();
+            let by_id = || {
+                let hex = name.strip_prefix("0x").or_else(|| name.strip_prefix("0X")).unwrap_or(name);
+                if hex.is_empty() || hex.len() > 8 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return None;
+                }
+                let id = FormId(u32::from_str_radix(hex, 16).ok()?);
+                (g.world.placed.by_cell.contains_key(&id) || g.data.sig(id) == Some(*b"CELL")).then_some(id)
+            };
+            let Some(cell) = by_edid.or_else(by_id) else {
+                return Some(Ok(zero));
+            };
+            g.other.console_cell_move = true;
+            g.console_requests.push(fnv_game::functions::console::ConsoleRequest::CenterOnCell {
+                cell,
+                name: name.to_string(),
+            });
+            one
+        }
         // [documented: ToggleAllPrimitives]: the switch, for the engine's markers
         // (follow-up); returns 0 as the console toggles do (see docs/spec-notes/ext-itr.md §11).
         "toggleallprimitives" | "tap" => {

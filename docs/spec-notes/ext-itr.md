@@ -693,7 +693,7 @@ Neither `itr-nvse.dll` nor any C++ source code was consulted for this change.
 | SetRaceAlt `race` | that NPC reference alone takes the race (`Game::actor_race` reads it first), its look rebuilt; not saved [documented]. NVForever keeps the race per reference instead of cloning the base [design: the same result for every reader] |
 | ShowBarterMenuBlacklist, ShowBarterMenuWhitelist `list [flag]` | the barter menu with the merchant, the list's items barred from (or alone allowed for) sale in `Itr2State::barter_filter` for the engine's menu (follow-up); the flag as ShowBarterMenu's discount [hypothesis] |
 | StartNewGame | `Itr2State::start_new_game` for the engine (follow-up) [documented] |
-| CenterOnCellAlt `cell` (COCA) | CenterOnCell; 0 when the cell is not found [hypothesis]; the main menu's new session is the engine's |
+| CenterOnCellAlt `cell` (COCA) | resolves cell by EditorID/FormID and emits `ConsoleRequest::CenterOnCell` into `nvf-play` `console` cell travel [design]; returns 0 when the cell is not found in NVForever [design] (open divergence: live ITR 2.3.0 returned `1` for unknown cell names `bad1=1 bad2=1`, and `inSaloon=0` did not verify arrival at `0010D8DF`). Live probe (`tools/capture/nvse/catalogs/itr_coca.json`, 2026-12-28, fresh start in `GSDocMitchellHouse`, FNV 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ITR NVSE 2.3.0): `PROBE|itr_coca_pre|bad1=1 bad2=1 ok1=1`, `PROBE|itr_coca|inSaloon=0` [observed] |
 | ToggleAllPrimitives (TAP) | the switch for the engine's markers (follow-up); returns 0 as the console toggles [hypothesis] |
 
 ### Pre-travel confirmation
