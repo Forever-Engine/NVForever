@@ -105,6 +105,13 @@ system's are not changed by this. Without `--mod-layer`, the engine's `mod_folde
 also omits `not_a_mod_folder` directories [design: maintainer decision on #7235,
 2026-12-29]. A mod cannot be renamed to one of these names.
 
+## Hidden files (`.mohidden`)
+
+[design] Files and directories whose name ends in `.mohidden` (case-insensitive) are skipped
+by loose-file VFS indexing and nested archive scans (`fnv-vfs`), plugin scans
+(`fnv-install::plugins::skip_plugin_dir`), and `fnv-game::mod_files` disk queries (maintainer
+decision on #7235, 2026-12-29).
+
 ## Archives in mods
 
 A `.bsa` at a mod's root is visible in the merged `Data` under usvfs, and the game loads the
