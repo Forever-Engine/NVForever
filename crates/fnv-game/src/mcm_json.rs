@@ -1494,22 +1494,17 @@ where
                     // ERROR_INVALID_FUNCTION which Rust maps to ErrorKind::Other, or
                     // Unsupported) reject hard links. Remove the staged temp file and fall
                     // back to kernel-atomic `O_CREAT | O_EXCL` (`create_new`) so concurrent
-                    // external creation can never be clobbered, removing our newly created
-                    // file only if it still matches our handle when `write_fn` fails [design].
+                    // external creation can never be clobbered. On a subsequent write error
+                    // we conservatively retain the created file rather than unlinking by
+                    // pathname, avoiding any TOCTOU risk of deleting an unrelated concurrent
+                    // replacement [design].
                     let _ = std::fs::remove_file(&tmp);
                     guard_ini_path(path, config_dir, game_root)?;
                     let mut created = std::fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
                         .open(path)?;
-                    if let Err(we) = write_fn(&mut created, bytes) {
-                        let same_file = same_open_file(&created, path);
-                        drop(created);
-                        if same_file && guard_ini_path(path, config_dir, game_root).is_ok() {
-                            let _ = std::fs::remove_file(path);
-                        }
-                        return Err(we);
-                    }
+                    write_fn(&mut created, bytes)?;
                     Ok(())
                 }
             },
@@ -1520,24 +1515,6 @@ where
         let _ = std::fs::remove_file(&tmp);
     }
     res
-}
-
-fn same_open_file(open_file: &std::fs::File, path: &Path) -> bool {
-    let (Ok(a), Ok(b)) = (open_file.metadata(), std::fs::symlink_metadata(path)) else {
-        return false;
-    };
-    if !b.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        a.dev() == b.dev() && a.ino() == b.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        a.len() == b.len() && a.modified().ok() == b.modified().ok()
-    }
 }
 
 fn publish_ini_bytes_with<F>(
@@ -2918,13 +2895,34 @@ fn commit_multichannel_writes(
     }
 
     // Read-only sibling AuxVar seed plan (zero mutations to `g` or `cache`), covering both
-    // mod-wide cross-option siblings and intra-option multi-channel siblings.
+    // intra-option multi-channel siblings and mod-wide cross-option siblings up to the maximum
+    // extent of BOTH dirty channels and intra-option planned slots.
+    let intra_seeds = if !opt.vars.is_empty() {
+        plan_missing_shared_aux_siblings(g, save_file, opt, mask, config_dir, fallback_config_dir, cache)
+    } else {
+        Vec::new()
+    };
     let mut aux_seeds = if !sibling_submenus.is_empty() {
-        let written_vars: Vec<&McmJsonVar> = channels.iter().map(|c| c.var).collect();
+        let mut extent_vars: Vec<&McmJsonVar> = channels.iter().map(|c| c.var).collect();
+        if !intra_seeds.is_empty() {
+            let count = opt.channel_count().min(opt.vars.len());
+            for v in opt.vars.iter().take(count) {
+                if let (Some(form_s), Some(aux_name)) = (&v.form, &v.aux_var) {
+                    if let Some(fid) = resolve_form(g, form_s) {
+                        if intra_seeds
+                            .iter()
+                            .any(|p| p.fid == fid.0 && p.aux_key.eq_ignore_ascii_case(aux_name))
+                        {
+                            extent_vars.push(v);
+                        }
+                    }
+                }
+            }
+        }
         plan_missing_mod_aux_siblings(
             g,
             save_file,
-            &written_vars,
+            &extent_vars,
             sibling_submenus,
             config_dir,
             fallback_config_dir,
@@ -2933,17 +2931,7 @@ fn commit_multichannel_writes(
     } else {
         Vec::new()
     };
-    if !opt.vars.is_empty() {
-        aux_seeds.extend(plan_missing_shared_aux_siblings(
-            g,
-            save_file,
-            opt,
-            mask,
-            config_dir,
-            fallback_config_dir,
-            cache,
-        ));
-    }
+    aux_seeds.extend(intra_seeds);
 
     // Phase 1b: flush all staged INI files before mutating any in-memory game/UI/cache state.
     let Ok(committed) = staged.commit() else {

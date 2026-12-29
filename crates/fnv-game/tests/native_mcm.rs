@@ -2451,6 +2451,66 @@ fn script_ini_write_menu_save_script_read_and_next_script_write_preserve_both_ke
         "submenu 1 option must reset to its declared default 15"
     );
 
+    // 9c. Sparse masked MultiScale (keys 0 & 2) with an unrelated sibling option at key 1:
+    //     editing ONLY key 0 (mask [true, false, false]) expands the shared AuxVar to length 3
+    //     for intra-option key 2 AND must preserve the cross-option sibling at key 1 (55) instead
+    //     of zero-filling slot 1!
+    let sparse_ini = config_dir.join("SparseMask.ini");
+    std::fs::write(&sparse_ini, "[Main]\nK0=10\nK1=55\nK2=30\n").unwrap();
+    let sparse_json = r#"{
+        "modName": "SparseMaskMod",
+        "displayName": "Sparse Mask Mod",
+        "saveFile": "SparseMask.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Page 0",
+                "options": {
+                    "1": {
+                        "title": "Sparse MultiScale (keys 0 & 2)",
+                        "type": 8,
+                        "scales": [
+                            { "title": "A", "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 },
+                            { "title": "C", "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_Sparse_Aux", "key": 0, "configINI": "Main:K0", "default": 10 },
+                            { "form": "00000014", "auxVar": "*_Sparse_Aux", "key": 2, "configINI": "Main:K2", "default": 30 }
+                        ]
+                    },
+                    "2": {
+                        "title": "Middle Sibling (key 1)",
+                        "type": 2,
+                        "scale": { "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 },
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_Sparse_Aux", "key": 1, "configINI": "Main:K1", "default": 5 }
+                        ]
+                    }
+                }
+            }
+        }
+    }"#;
+    let sparse_mod = parse_mcm_json(sparse_json, &BTreeMap::new()).expect("parse sparse mask mod");
+    let mut sparse_cache = IniCache::default();
+    assert!(fnv_game::mcm_json::write_mod_option_channels_cached_with_fallback(
+        &mut cg,
+        &sparse_mod,
+        &sparse_mod.submenus[0].options[0],
+        [88.0, 30.0, 0.0],
+        [true, false, false],
+        Some(&config_dir),
+        None,
+        &mut sparse_cache,
+    ));
+    assert_eq!(
+        cg.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_sparse_aux")),
+        Some(&vec![
+            fnv_script::vm::XVal::Num(88.0),
+            fnv_script::vm::XVal::Num(55.0),
+            fnv_script::vm::XVal::Num(30.0),
+        ]),
+        "sparse masked MultiScale (key 0 dirty, key 2 intra-option) must preserve cross-option sibling at key 1 (55)"
+    );
+
     fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots::default());
     let _ = std::fs::remove_dir_all(&tmp);
 }
