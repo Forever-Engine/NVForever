@@ -491,7 +491,7 @@ fn match_race_copies_the_race_the_source_has_now() {
 
 /// ShowOff's BaseCopyFaceGenFrom `to from`: returns 1 for two NPC_ base forms (including
 /// same-NPC and cloned NPCs) and 0 for non-NPC or null 0; copies race, hair, and eyes
-/// without changing GetIsSex, pronouns, or inventory [observed: w2_11_basecopyfacegenfrom].
+/// without changing GetIsSex, pronouns, or inventory [observed: fix_bcfg_01_basecopyfacegenfrom].
 #[test]
 fn base_copy_facegen_from_gives_a_base_another_npcs_look() {
     let f = fixture();

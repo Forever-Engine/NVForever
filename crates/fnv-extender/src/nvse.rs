@@ -1026,7 +1026,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
             // The argument first: `GetRace rF` on a base form [observed: nvse-forms].
             let a = as_form(args.first()).or(subject).unwrap_or(FormId(0));
             // A base form: its BaseCopyFaceGenFrom source if set [observed:
-            // w2_11_basecopyfacegenfrom], else its Traits template through NPC records;
+            // fix_bcfg_01_basecopyfacegenfrom], else its Traits template through NPC records;
             // a chain ending at a list keeps the record's own (actors.md §2.2).
             let own = fnv_game::functions::base_of(g, a)
                 .is_none()

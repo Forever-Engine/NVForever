@@ -13798,7 +13798,7 @@ impl Host for Exec<'_, '_> {
             // Unplaced base form: check NPC_ directly and read female flag through
             // base_template_source + acbs_flag so female, cloned, and templated NPC_
             // base forms resolve accurately [observed: w6d5p4_format_pronouns;
-            // BaseCopyFaceGenFrom does not change sex, w2_11_basecopyfacegenfrom;
+            // BaseCopyFaceGenFrom does not change sex, fix_bcfg_01_basecopyfacegenfrom;
             // cloned/templated base inheritance is hypothesis].
             let orig = g.unclone(f);
             if g.data.sig(orig) == Some(*b"NPC_") {

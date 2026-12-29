@@ -113,7 +113,7 @@ impl Game<'_> {
 
     /// Whether the actor is female now: a script's change or the creator's choice, else
     /// the record's. BaseCopyFaceGenFrom does not change sex [observed:
-    /// w2_11_basecopyfacegenfrom].
+    /// fix_bcfg_01_basecopyfacegenfrom].
     pub fn actor_female(&self, r: FormId) -> bool {
         if r == FormId::PLAYER_REF {
             if let Some(f) = self.player.look.as_ref().map(|l| l.female).or(self.player.female) {

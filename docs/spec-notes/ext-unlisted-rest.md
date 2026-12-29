@@ -266,14 +266,14 @@ original's answer and changes nothing.
   has no offset].
 - **TopicGetTopicInfoQuest** `info` (SUP): the dialogue line's quest (0008D243); no form for
   a topic.
-- **BaseCopyFaceGenFrom** `to from` (ShowOff): answers 1 [observed: the row below]. NPC
-  base `to` takes `from`'s look for the session, on every reference of it: race, sex,
-  face geometry, skin tone, hair, eyes and head parts [documented: CopyFaceGenFrom, the
-  reference form of the same copy; hypothesis: the base form copies the same things, in
-  `to from` order, and height and outfit stay the actor's own]. GetIsRace and GetIsSex
-  read the copy (`Game::face_from_base`), and the engine draws it (`nvforever`
-  actors.rs). Not saved [documented: CopyFaceGenFrom, other NPCs' changes "will not be
-  saved"]. ScriptedNVR2's Script Runner file calls it 1,436 times at the game restart.
+- **BaseCopyFaceGenFrom** `to from` (ShowOff): answers `1` when both arguments are
+  `NPC_` base forms (including `TempCloneForm` and same-NPC calls) and `0` for non-NPC
+  or null `0` [observed: `fix_bcfg_01_basecopyfacegenfrom` below]. NPC base `to` takes
+  `from`'s facegen look for the session, on every reference of it: race, hair, eyes, and
+  rendered facegen (`nvforever` actors.rs), while `GetIsSex`, pronouns, and inventory
+  remain unchanged (`Game::face_from_base`, read by `GetRace`/`GetIsRace`/`GetHair`/`GetEyes`;
+  FaceGen slider/headpart rendering parity and height/weight remain `[hypothesis]`). Not
+  saved [documented: CopyFaceGenFrom, other NPCs' changes "will not be saved"].
 - **GetCasinoDeckTexture** `casino index` (JohnnyGuitar): the deck's back texture, the
   casino's ICO2 entries in order (`terminals\NV_PlayingCards\DeckB\cardB_Back.dds` for the
   Atomic Wrangler) [observed: rest4.casinodeck.0; observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JohnnyGuitarNVSE 528 with the 10 official base masters, clean-room script probe jg_37_casino_deck_and_switch_node (GetCasinoDeckTexture/GetSwitchNodeIndex): terminals\NV_PlayingCards\DeckB\cardB_Back.dds,0; no DLL or source consulted]. **SetCasinoDeckTexture** `casino index path` (JohnnyGuitar): returns `1` and updates
@@ -626,4 +626,4 @@ are constants.
 
 ## Live Observation: `BaseCopyFaceGenFrom` (2026-12-29)
 
-- **`BaseCopyFaceGenFrom` validation, return value, and copied traits** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/fix_base_copy_facegen_from_20261229.json`; no DLL or source consulted]: valid `(NPC_, NPC_)` (including `TempCloneForm` NPCs) and same-NPC calls return `1`, while non-NPC `to`, non-NPC `from`, and null `0` all return `0`; race, hair, and eyes copy (`rc=0->1`, `hr=0->1`, `ey=0->1`), while `GetIsSex` and carried item count do not change (`sex=0->0`, `it=6->6`): `PROBE|fix_bcfg_01_basecopyfacegenfrom|r=1,s=1,b=0/0/0|sex=0->0|rc=0->1|hr=0->1|ey=0->1|it=6->6`. NVForever returns `1` only for two `NPC_` base forms (uncloning `TempCloneForm` forms) and `0` otherwise, reads `face_from_base` in `GetRace`/`GetHair`/`GetEyes` and race queries, and keeps `GetIsSex` and pronouns independent of `face_from_base`.
+- **`BaseCopyFaceGenFrom` validation, return value, and copied traits** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `ShowOffNVSE 184`, 10 official base masters, isolated interior staging cell, catalog `tools/capture/nvse/catalogs/fix_base_copy_facegen_from_20261229.json`; no DLL or source consulted]: valid `(NPC_, NPC_)` (including `TempCloneForm` NPCs) and same-NPC calls return `1`, while non-NPC `to`, non-NPC `from`, and null `0` all return `0`; race, hair, and eyes copy (`rc=0->1`, `hr=0->1`, `ey=0->1`), while `GetIsSex` and carried inventory remain unchanged: `PROBE|fix_bcfg_01_basecopyfacegenfrom|r=1,s=1,b=0/0/0|sex=0->0|rc=0->1|hr=0->1|ey=0->1|it=6->6`. NVForever returns `1` only for two `NPC_` base forms (uncloning `TempCloneForm` forms) and `0` otherwise, reads `face_from_base` in `GetRace`/`GetHair`/`GetEyes` and race queries, and keeps `GetIsSex` and pronouns independent of `face_from_base`.

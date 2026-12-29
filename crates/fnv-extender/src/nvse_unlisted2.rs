@@ -475,7 +475,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             XVal::Num(1.0)
         }
         // `to from`: NPC base `to` takes `from`'s facegen look for the session, every
-        // reference of it [observed: w2_11_basecopyfacegenfrom]: returns 1 when both
+        // reference of it [observed: fix_bcfg_01_basecopyfacegenfrom]: returns 1 when both
         // arguments are NPC_ base forms (including same-NPC and TempCloneForm), else 0
         // for non-NPC or null 0. Copies race, hair, and eyes (and rendered facegen via
         // `nvforever` actors.rs) without changing GetIsSex or inventory.
