@@ -209,11 +209,14 @@ pub(crate) fn interior(g: &Game, cell: FormId) -> bool {
 /// The location name of a reference [documented: GetLocationName: "interior cell name,
 /// worldspace name or a Region Map Data name"; observed: jg5's travel job and
 /// `fix_ls_02_getlocationname`]: indoors the cell's name; outdoors the non-empty map
-/// name among the cell's regions with the highest `RDAT` map-data priority (ties broken
-/// by `CELL` `XCLR` order), else the worldspace's name.
+/// name among the cell's regions with the highest `RDAT` map-data priority, breaking
+/// ties by `CELL` `XCLR` order [hypothesis: open contradiction between the earlier
+/// outdoor jg5 travel job, where `SetRegionMapName` on an earlier `XCLR` region won,
+/// and `fix_ls_02_getlocationname`, run indoors on an exterior map marker where the
+/// exterior map name stayed unchanged], else the worldspace's name.
 /// The map name of the region the player stands in, outdoors only: the player's HUD
 /// Region Names tweak [design: docs/design/tweaks.md]. Whitespace-only region names are
-/// excluded before priority ranking so they never mask a valid lower-priority name.
+/// excluded before priority ranking so they never mask a valid lower-priority name [design].
 pub fn player_region_name(g: &Game) -> Option<String> {
     let cell = g.cell_of(FormId::PLAYER_REF)?;
     if interior(g, cell) {
@@ -237,9 +240,10 @@ pub(crate) fn location_name(g: &Game, r: FormId) -> String {
     }
 }
 
-/// The highest-priority non-blank map name among the regions an exterior cell is in,
-/// excluding whitespace-only names before priority ranking and breaking priority ties
-/// by `CELL` `XCLR` order ([`location_name`], [`player_region_name`]).
+/// The highest-priority non-blank map name among the regions an exterior cell is in
+/// (`RDAT` priority ranking and `CELL` `XCLR` tie-breaking are [hypothesis]; excluding
+/// whitespace-only names before ranking is [design]) ([`location_name`],
+/// [`player_region_name`]).
 pub(crate) fn region_map_name(g: &Game, cell: FormId) -> Option<String> {
     let mut best: Option<(String, u8)> = None;
     for reg in g.cell_regions(cell) {
