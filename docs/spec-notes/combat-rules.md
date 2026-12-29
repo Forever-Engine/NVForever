@@ -198,10 +198,36 @@ each the identity by default. Reading PERK records is a later step.
     `1hpreloadxstart` 6.5° down, the Anti-Materiel Rifle's `2hrreloada` 15.3° down, seen as
     6.6° and 15.5° [observed: `recoil2`, where the camera's small move is not taken out]. So
     the first-person view takes the camera node's turn from whatever clip plays
-    (`player_body::clip_turn`), while the aim stays the heading and pitch's. For blows,
-    throws and jams this is the same rule, not measured [hypothesis]. So it
-    is for a gun aimed through a scope, whose zoomed view takes the turn too [hypothesis:
-    the Anti-Materiel Rifle was measured from the hip only; the plan `scopes` asks it].
+    (`player_body::clip_turn`), while the aim stays the heading and pitch's. Melee
+    blows do it too [observed: the plan `blows`, 2026-12-29, same versions, the aim at 0.00000
+    throughout], up / down: Brass Knuckles 0.43 / 0.10 (`h2hattackright_b` 0.42 / 0.10), Combat
+    Knife 0.74 / 0.12 (`1hmattackleft_a` 0.74 / 0.08), Baseball Bat and Super Sledge 1.08 up
+    (`2hmattackright_a` 1.08 / 0.99) and up to 1.4 down as one blow runs into the next; power
+    attacks: Brass Knuckles 2.31 / 1.08 (`h2hattackpower` 2.29 / 1.10), Baseball Bat and Super
+    Sledge 2.97 / 0.02 (`2hmattackpower` 2.97 / 0.02), Combat Knife 0.16 / 1.75 (clip not
+    found). For throws, jams and the perks' special moves this is the same rule, not measured
+    [hypothesis]. The rule reaches many clips: in `Fallout - Meshes.bsa` 88 of 103 attack
+    clips, 54 of 55 reloads and 48 of 49 jams with a readable track turn the node by more than 0.05°, the most a
+    sneaking power attack's 68° [observed: `clip_turn.py --count`, output `count`, which has
+    the add-ons too].
+  - **Aimed through a scope the fire clip is the down-the-sights one**, so the zoomed picture
+    is spared the hip clip's dip [observed: the plan `scopes` of the same folder, 2026-12-29,
+    same versions, 21 shots; a picture of the Sniper Rifle's case shows its scope up], degrees up / down:
+
+    | Gun | From the hip | Clip | Aimed | Clip |
+    |---|---|---|---|---|
+    | Anti-Materiel Rifle | 6.71 / 13.11 (`recoil3b`) | `2hrattack9` | 6.71 / 0.00 | `2hrattack9is` (6.72 / 0.00) |
+    | Sniper Rifle | 0.00 / 0.64 | `2haattackleft` (0.00 / 0.65) | 3.99 / 0.01 | `2haattackleftis` (3.99 / 0.02) |
+    | Hunting Revolver | 3.55 / 1.85 | `1hpattackleft` (3.55 / 1.86) | 5.45 / 0.07 | `1hpattackleftis` (5.45 / 0.07) |
+
+    All three have the flag "Don't Use 1st Person IS Animations" [observed: FalloutNV.esm,
+    WEAP DNAM flags 1 bit 6], so the flag does not decide the fire clip here. NVForever plays
+    the down-the-sights fire clip while the scope's picture covers the view
+    (`Rig::sights_fire`). A flagged gun without a scope, such as the Laser Rifle, keeps the
+    hip one [hypothesis], and so does a gun with a 3D scope, whose arms stay in view [design].
+    Through a scope the original's aim sways (0.35° in pitch, 0.59° in heading, about every
+    3.6 s, before the first shot as after it). The shots add nothing to it: the aim is
+    within 0.06° of where it was one sway before [observed: `scopes`].
   - NVForever's own climb, below, is the option Camera Recoil (Gameplay › Camera), off
     unless the player turns it on; from 2026-10-24 (#690) until 2026-12-29 it was always on.
   - Camera Recoil [design] kicks the view up per shot (more for harder-hitting weapons, ±`recoil_jitter`)

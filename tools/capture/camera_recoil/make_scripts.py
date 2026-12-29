@@ -1,6 +1,6 @@
 """Write the in-game scripts that measure the view while guns fire, in the original or in NVForever.
 
-Usage: python make_scripts.py OUTDIR PLAN        the plans: recoil2, recoil3b, scopes (README.md)
+Usage: python make_scripts.py OUTDIR PLAN        the plans: recoil2, recoil3b, scopes, blows (README.md)
 
 A plan that fires with player.FireWeapon runs while the game window is behind others. One that presses the
 fire and aim controls like a player (HoldControl) needs the game in front and does nothing otherwise.
@@ -13,7 +13,7 @@ Only documented script functions; nothing reads or patches a game binary. Log, f
   CALL|frame|time|case|calls so far          a player.FireWeapon call
   END|frame|time|case|shots|ammo carried
   MSG|frame|time|case|menu                   a message box in the way, closed
-Phases: 4 before firing, 5 firing (trigger pressed and let go every 0.12 s), 6 and 61 rest, 7 and 71 the
+Phases: 4 before firing, 5 firing (trigger pressed and let go every 0.12 s, or as `blows` says), 6 and 61 rest, 7 and 71 the
 check that the readings work: the script itself turns the view 1 degree up. Pitch and heading are the
 player's GetAngle X and Z. Screen x, y (0 to 1) are where a point 200 units north of the camera's own
 place of that moment is drawn, so they change only when the camera turns (JohnnyGuitar's WorldToScreen).
@@ -33,11 +33,15 @@ GUNS = [("10mm Pistol", "434F", 1, 0, 8), (".357 Magnum Revolver", "8F216", 1, 0
         ("10mm Pistol", "434F", 3, 0, 8), ("Service Rifle", "E9C3B", 3, 0, 8)]
 SCOPES = [("Sniper Rifle", "4353", 1, 0, 4), ("Sniper Rifle", "4353", 1, 1, 4), ("Anti-Materiel Rifle", "8F21C", 1, 1, 5),
           ("Hunting Revolver", "8F214", 1, 0, 4), ("Hunting Revolver", "8F214", 1, 1, 4)]
+# Blows: the last number is how long the control is held each time; held longer it is a power attack.
+BLOWS = [(name, form, 1, 0, 99, press) for press in (0.12, 1.2) for name, form in
+         (("Brass Knuckles", "4324"), ("Combat Knife", "4326"), ("Baseball Bat", "421C"), ("Super Sledge", "4352"))]
 FIRE_SECONDS = 8
 AUTOMATIC = (5, 6)  # cases fired every 0.2 s by player.FireWeapon, the others every 0.8 s
 PLANS = {"recoil2": {"mode": "call", "cases": GUNS, "first": True},
          "recoil3b": {"mode": "trigger", "cases": GUNS},
-         "scopes": {"mode": "trigger", "cases": SCOPES}}
+         "scopes": {"mode": "trigger", "cases": SCOPES},
+         "blows": {"mode": "trigger", "cases": BLOWS, "melee": True}}
 
 GET = 'Player.AuxVarGetFlt "*lk_{}"'
 SET = 'Player.AuxVarSetFlt "*lk_{}" {}'
@@ -67,6 +71,7 @@ def scripts(name):
     """The plan's files: path under Data/NVSE -> text. `first`: as the first run had them (module comment)."""
     plan = PLANS[name]
     mode, guns, first = plan["mode"], plan["cases"], plan.get("first", False)
+    melee = plan.get("melee", False)
     cases = [i for i, c in enumerate(guns) if mode == "trigger" or not c[3]]
     after = dict(zip(cases, cases[1:] + [len(guns)]))
     start = "\n".join([s(k, 0) for k in ("st", "ph", "b", "s", "n", "c", "t0", "tb", "dn", "tx", "ty", "tz", "aim")] +
@@ -163,7 +168,7 @@ def scripts(name):
    {s("s", 5)}
  elseif s == 5
    float tb = {g("tb")}
-   int k = Floor ((t - tb) / 0.12)
+{"   float fPress = " + g("press") + chr(10) if melee else ""}   int k = Floor ((t - tb) / {"fPress" if melee else "0.12"})
    int n = {g("n")}
    int down = {g("dn")}
    int c = {g("c")}
@@ -199,14 +204,16 @@ end
     files["lk_fire"] = udf(f"int n = {g('n')}", s("n", "(n + 1)"), f"int st = {g('st')}", f"int b = {g('b')}", "float t = GetSessionTime",
                            'string_var sOut = sv_Construct "SHOT|%g|%.4f|%g|%g" st t b (n + 1)', log("sOut"), "sv_Destruct sOut", args="rWeap", decl=("ref rWeap",))
     rows = []
-    for i, (_, form, view, aim, shots) in enumerate(guns):
+    for i, (_, form, view, aim, shots, *press) in enumerate(guns):
         rows += [f"{'if' if i == 0 else 'elseif'} b == {i}", f'  let rW := GetFormFromMod "FalloutNV.esm" "{form}"', f"  {s('view', view)}", f"  {s('aim', aim)}"]
         if not first:
             rows.append(f"  {s('max', shots)}")
+        if press:
+            rows.append(f"  {s('press', press[0])}")
     files["lk_case"] = udf(f"int b = {g('b')}", "ref rW = Player", "ref rA = Player", *rows, "endif", 'Player.AuxVarSetRef "*lk_w" rW',
                            "Player.SetAV Guns 100", "Player.SetAV EnergyWeapons 100", "Player.SetAV Strength 10", "Player.SetAV Luck 1", "Player.AddItem rW 1 1",
-                           "let rA := GetWeaponAmmo rW", "if (GetType rA) == 85", "  let rA := ListGetNthForm rA 0", "endif",
-                           'Player.AuxVarSetRef "*lk_a" rA', "Player.AddItem rA 300 1", "Player.EquipItem rW 0 1",
+                           *(["let rA := rW"] if melee else ["let rA := GetWeaponAmmo rW", "if (GetType rA) == 85", "  let rA := ListGetNthForm rA 0", "endif"]),
+                           'Player.AuxVarSetRef "*lk_a" rA', *([] if melee else ["Player.AddItem rA 300 1"]), "Player.EquipItem rW 0 1",
                            f"int v = {g('view')}", "if v == 1", "  ToggleFirstPerson 1", "else", "  ToggleFirstPerson 0", "endif")
     files["lk_ready"] = udf("Player.SetAngle X 0", "Player.SetAngle Z 0", "Player.SetWeaponOut 1", 'ref rW = Player.AuxVarGetRef "*lk_w"', "Player.SetWeaponHealthPerc 100")
     files["lk_next"] = udf(f"int b = {g('b')}", *[x for i, k in enumerate(cases) for x in (f"{'if' if i == 0 else 'elseif'} b == {k}", f"  {s('b', after[k])}")], "endif")

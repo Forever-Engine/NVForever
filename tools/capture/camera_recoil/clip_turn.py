@@ -2,6 +2,8 @@
 
 Usage: python clip_turn.py FNVTOOL ARCHIVE CLIP [CLIP ...]      from the repository's root, such as
        python tools/capture/camera_recoil/clip_turn.py target/release/fnvtool "<Data>/Fallout - Meshes.bsa" 2hrattack7
+       python clip_turn.py FNVTOOL --count ARCHIVE [ARCHIVE ...]
+       how many first-person clips turn the camera node by more than 0.05 degrees, by kind of clip
 
 CLIP is the name of a file in meshes\\characters\\_1stperson, without .kf. Prints the extremes of the
 rotation of `Camera1st` against the clip's first moment, degrees: about x (the view up and down), y (its
@@ -13,8 +15,12 @@ import json
 import math
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 NODE, NONE, SAMPLES = "Camera1st", 0xFFFF, 200
+FOLDER = "meshes\\characters\\_1stperson\\"
+KINDS = ("attack", "reload", "jam", "equip")  # a clip's kind: the first of these in its name, else "other"
 
 
 def spline(points, u):
@@ -77,17 +83,48 @@ def line(name, blocks):
     return "|".join([name, f"{high[0]:.2f}", f"{-low[0] + 0:.2f}", f"{low[1]:.2f} to {high[1]:.2f}", f"{low[2]:.2f} to {high[2]:.2f}"])
 
 
+def tool(fnvtool, *args):
+    run = subprocess.run([fnvtool, "nif", *args, "--schema", "schemas/nif"], capture_output=True, text=True, encoding="utf-8")
+    if run.returncode:
+        sys.exit(f"{args}: {run.stderr.strip()}")
+    return json.loads(run.stdout)
+
+
+def largest(blocks):
+    """The clip's largest turn about any axis, degrees; None if it is not read here or has no track."""
+    try:
+        turned = rotations(blocks)
+    except ValueError:
+        return None
+    return None if turned is None else max(abs(v) for q in turned for v in turn(turned[0], q))
+
+
+def count(fnvtool, archives):
+    print("archive|kind|clips|with a track read here|turn the camera node|largest turn|clip")
+    for a in archives:
+        paths = [f["path"] for f in tool(fnvtool, "anim", a, "--filter", "_1stperson")["files"]]
+        with ThreadPoolExecutor(4) as pool:
+            turned = list(pool.map(lambda p: largest(tool(fnvtool, "decode", a, "--path", p)["blocks"]), paths))
+        rows = {}
+        for p, t in zip(paths, turned):
+            name = p.split("\\")[-1].lower()
+            rows.setdefault(next((k for k in KINDS if k in name), "other"), []).append((t, name))
+        for kind in sorted(rows):
+            read = [r for r in rows[kind] if r[0] is not None]
+            most = max(read, default=(0.0, "-"))
+            print(f"{Path(a).name}|{kind}|{len(rows[kind])}|{len(read)}|{sum(t > 0.05 for t, _ in read)}|{most[0]:.2f}|{most[1]}")
+
+
 def main(fnvtool, archive, clips):
     print("clip|up|down|roll|aside")
     for c in clips:
-        run = subprocess.run([fnvtool, "nif", "decode", archive, "--path", f"meshes\\characters\\_1stperson\\{c}.kf", "--schema", "schemas/nif"],
-                             capture_output=True, text=True, encoding="utf-8")
-        if run.returncode:
-            sys.exit(f"{c}: {run.stderr.strip()}")
-        print(line(c, json.loads(run.stdout)["blocks"]))
+        print(line(c, tool(fnvtool, "decode", archive, "--path", f"{FOLDER}{c}.kf")["blocks"]))
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2], sys.argv[3:])
+    if sys.argv[2] == "--count":
+        count(sys.argv[1], sys.argv[3:])
+    else:
+        main(sys.argv[1], sys.argv[2], sys.argv[3:])

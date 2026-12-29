@@ -198,7 +198,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         sighting_entity: None,
         scope_eye: None,
         use_lens: false,
-        no_first_person_is: false,
+        no_first_person_is: false, behind_scope: false,
         sight_relief: None,
         sights_line: SightsLine::default(),
         drawn: vec![],

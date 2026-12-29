@@ -37,7 +37,7 @@ class Scripts(unittest.TestCase):
     def test_only_the_trigger_plans_press_the_controls_to_fire(self):
         fires = {p: ("lk_down.gek" in t["user_defined_functions/lk_loop.gek"], "lk_call.gek" in t["user_defined_functions/lk_loop.gek"])
                  for p, t in ((p, make_scripts.scripts(p)) for p in make_scripts.PLANS)}
-        self.assertEqual(fires, {"recoil2": (False, True), "recoil3b": (True, False), "scopes": (True, False)})
+        self.assertEqual(fires, {"recoil2": (False, True), "recoil3b": (True, False), "scopes": (True, False), "blows": (True, False)})
 
 
 class Log(unittest.TestCase):
