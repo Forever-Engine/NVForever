@@ -887,6 +887,16 @@ fn setrefrmodelpath_updates_getmodelpath_immediately_and_restores_on_empty_or_om
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SetRefrModelPath)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
     assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
+
+    // Post-Update3D empty-string clear: currently clears immediately in NVForever
+    // (open post-Update3D question documented in jip-last-14.md).
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "nvf_test\probe_d.nif""#);
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"nvf_test\probe_d.nif"));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
 }
 
 #[test]
