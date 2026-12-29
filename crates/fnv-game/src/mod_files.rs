@@ -344,13 +344,6 @@ fn cell_text(v: &XVal) -> String {
     }
 }
 
-/// `base` joined with a Data-relative path whose parts are split at `\` or `/`: the
-/// same path on Windows, and a real subfolder (not a name with a backslash in it) on
-/// other systems. `None` for a path that could leave `base`: one that starts at a root
-/// (`\x`), names a drive or stream (`C:\x`, any `:`), or has a `.` or `..` part. Every
-/// part must be a plain name (`Component::Normal`), so a script's path stays under the
-/// folder it is meant for (CLAUDE.md charter; PR #1291 review). A part that Windows
-/// would not take as a file of that name is refused too ([`windows_safe_part`], #7911).
 /// Whether a file or folder name ends in `.mohidden` (case-insensitive; MO2 hidden-file
 /// convention, maintainer decision on #7235, 2026-12-29).
 fn is_mo_hidden(name: &str) -> bool {
@@ -362,6 +355,13 @@ fn path_has_mo_hidden(rel: &str) -> bool {
     rel.split(['\\', '/']).any(is_mo_hidden)
 }
 
+/// `base` joined with a Data-relative path whose parts are split at `\` or `/`: the
+/// same path on Windows, and a real subfolder (not a name with a backslash in it) on
+/// other systems. `None` for a path that could leave `base`: one that starts at a root
+/// (`\x`), names a drive or stream (`C:\x`, any `:`), or has a `.` or `..` part. Every
+/// part must be a plain name (`Component::Normal`), so a script's path stays under the
+/// folder it is meant for (CLAUDE.md charter; PR #1291 review). A part that Windows
+/// would not take as a file of that name is refused too ([`windows_safe_part`], #7911).
 pub(crate) fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
     if rel.starts_with(['\\', '/']) || rel.contains(':') || path_has_mo_hidden(rel) {
         return None;
