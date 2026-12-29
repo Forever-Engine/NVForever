@@ -88,6 +88,10 @@ pub struct Appearance {
     pub worn: Vec<FormId>,
     /// Whether worn headgear selects the hair model's `Hat` shape (§2.4).
     pub hat: bool,
+    /// Effective `EYES` form after look, template, and `BaseCopyFaceGenFrom` resolution.
+    /// Not part of the appearance report.
+    #[serde(skip)]
+    pub eyes: Option<FormId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hair_color: Option<[u8; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -247,6 +251,9 @@ impl BipedModels {
         self.addons.get(id).map(Vec::as_slice).unwrap_or(&a.addons)
     }
 }
+
+/// Session eye mesh overrides by `EYES` form (`SetEyeMesh` / `ClearEyeMesh`): `(left, right)` [design].
+pub type EyeMeshes = HashMap<FormId, (String, String)>;
 
 /// Archive path of a model given relative to `meshes\` (or already under it).
 pub fn mesh_path(p: &str) -> String {
@@ -468,6 +475,23 @@ impl<'a> Resolver<'a> {
         biped_models: &BipedModels,
         pinned: Option<&ActorPicks>,
     ) -> Result<(Appearance, ActorPicks), ResolveError> {
+        self.resolve_with_biped_models_pinned_eyes(base, reference, wearing, look, (change, at), biped_models, pinned, None)
+    }
+
+    /// Resolve worn models with session paths, pinned picks, and optional ITR `SetEyeMesh`
+    /// overrides by `EYES` form [design].
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_with_biped_models_pinned_eyes(
+        &self,
+        base: FormId,
+        reference: FormId,
+        wearing: Option<&[FormId]>,
+        look: Option<&Look>,
+        (change, at): (Change, LevelAt),
+        biped_models: &BipedModels,
+        pinned: Option<&ActorPicks>,
+        eye_meshes: Option<&EyeMeshes>,
+    ) -> Result<(Appearance, ActorPicks), ResolveError> {
         let mut ch = Choices { rng: rng_for(reference), at, picks: HashMap::new(), pinned, recorded: ActorPicks::new(), random: false };
         let npc = self.actor_base(base, &mut ch, 0)?;
         let traits = self.template_source(npc, template::TRAITS, &mut ch)?;
@@ -643,12 +667,28 @@ impl<'a> Resolver<'a> {
         let head_covered = covered & slot::HEAD != 0;
         let eye_texture = model.eyes.and_then(|e| self.actors.eyes.get(&e)).and_then(|e| e.texture.as_deref()).map(texture_path);
         if !head_covered {
+            let eye_override = model.eyes.and_then(|e| eye_meshes.and_then(|m| m.get(&e)));
             for p in &race.head[sex] {
                 let role = format!("head:{}", head_part_name(p.index));
                 // The eye texture comes from the actor's EYES (the race's eye parts have
-                // no ICON [observed]).
+                // no ICON [observed]). ITR `SetEyeMesh` overrides the left/right eye NIF
+                // paths for that EYES form while preserving its texture [design].
                 let texture = if matches!(p.index, 6 | 7) { eye_texture.clone() } else { None };
-                push_race_part(&mut parts, role, race_id, p, texture);
+                let custom = match (p.index, eye_override) {
+                    (6, Some((left, _))) if !left.trim().is_empty() => Some(left.as_str()),
+                    (7, Some((_, right))) if !right.trim().is_empty() => Some(right.as_str()),
+                    _ => None,
+                };
+                if let Some(path) = custom {
+                    parts.push(Part {
+                        role,
+                        form: model.eyes.unwrap_or(race_id),
+                        model: mesh_path(path),
+                        texture,
+                    });
+                } else {
+                    push_race_part(&mut parts, role, race_id, p, texture);
+                }
             }
             if !change.young {
                 for &hp in &model.head_parts {
@@ -692,6 +732,7 @@ impl<'a> Resolver<'a> {
             parts,
             worn,
             hat,
+            eyes: model.eyes,
             hair_color: model.hair_color,
             facegen: model.facegen.clone(),
             race_facegen: race.facegen[sex].clone(),
@@ -1378,5 +1419,97 @@ mod tests {
         assert!(young.parts.iter().any(|p| p.role == "hair" && p.form == default_hair));
         assert!(!young.parts.iter().any(|p| p.role == "hair" && p.form == custom_hair));
         assert!(!young.parts.iter().any(|p| p.role == "head_part"));
+    }
+
+    #[test]
+    fn itr_set_eye_mesh_overrides_left_and_right_eye_models_and_clear_restores() {
+        use crate::records::{Eyes, Race};
+        let race_id = FormId(0x900);
+        let eyes_a = FormId(0x901);
+        let eyes_b = FormId(0x902);
+        let npc_a = FormId(0x910);
+        let npc_b = FormId(0x911);
+
+        let mut actors = ActorForms::default();
+        actors.races.insert(
+            race_id,
+            Race {
+                id: race_id,
+                edid: Some("TestRace".into()),
+                name: None,
+                playable: true,
+                height: [1.0, 1.0],
+                body: [Vec::new(), Vec::new()],
+                head: [
+                    vec![
+                        RacePart { index: 6, model: Some("characters\\head\\eyeleft.nif".into()), icon: None },
+                        RacePart { index: 7, model: Some("characters\\head\\eyeright.nif".into()), icon: None },
+                    ],
+                    Vec::new(),
+                ],
+                default_hair: [None, None],
+                hairs: Vec::new(),
+                eyes: vec![eyes_a, eyes_b],
+                facegen: [None, None],
+                child: false,
+                older: None,
+                younger: None,
+                voices: [None, None],
+            },
+        );
+        actors.eyes.insert(eyes_a, Eyes { edid: Some("EyesA".into()), name: None, texture: Some("characters\\eyes\\a.dds".into()), choosable: Default::default() });
+        actors.eyes.insert(eyes_b, Eyes { edid: Some("EyesB".into()), name: None, texture: Some("characters\\eyes\\b.dds".into()), choosable: Default::default() });
+        for (id, eyes) in [(npc_a, eyes_a), (npc_b, eyes_b)] {
+            actors.npcs.insert(
+                id,
+                Npc {
+                    id,
+                    edid: None,
+                    name: None,
+                    race: Some(race_id),
+                    female: false,
+                    chargen_preset: false,
+                    height: Some(1.0),
+                    skeleton: None,
+                    hair: None,
+                    hair_length: None,
+                    hair_color: None,
+                    eyes: Some(eyes),
+                    head_parts: Vec::new(),
+                    facegen: None,
+                    template: None,
+                    template_flags: 0,
+                },
+            );
+        }
+        let forms = FormStore::default();
+        let res = Resolver { actors: &actors, forms: &forms };
+        let mut overrides = EyeMeshes::new();
+        overrides.insert(eyes_a, ("custom\\left_eye.nif".into(), "custom\\right_eye.nif".into()));
+        let biped = BipedModels::default();
+
+        // 1. Actor wearing eyes_a gets custom left/right meshes while keeping eyes_a texture.
+        let (app_a, _) = res
+            .resolve_with_biped_models_pinned_eyes(npc_a, FormId(0xA01), Some(&[]), None, (Change::default(), LevelAt::plain(1)), &biped, None, Some(&overrides))
+            .unwrap();
+        let left_a = app_a.parts.iter().find(|p| p.role == "head:left_eye").unwrap();
+        let right_a = app_a.parts.iter().find(|p| p.role == "head:right_eye").unwrap();
+        assert_eq!(left_a.model, mesh_path("custom\\left_eye.nif"));
+        assert_eq!(right_a.model, mesh_path("custom\\right_eye.nif"));
+        assert_eq!(left_a.texture, Some(texture_path("characters\\eyes\\a.dds")));
+
+        // 2. Multi-form isolation: actor wearing eyes_b keeps race defaults.
+        let (app_b, _) = res
+            .resolve_with_biped_models_pinned_eyes(npc_b, FormId(0xA02), Some(&[]), None, (Change::default(), LevelAt::plain(1)), &biped, None, Some(&overrides))
+            .unwrap();
+        assert_eq!(app_b.parts.iter().find(|p| p.role == "head:left_eye").unwrap().model, mesh_path("characters\\head\\eyeleft.nif"));
+
+        // 3. ClearEyeMesh (removing override) restores race defaults for eyes_a.
+        overrides.remove(&eyes_a);
+        let (restored, _) = res
+            .resolve_with_biped_models_pinned_eyes(npc_a, FormId(0xA01), Some(&[]), None, (Change::default(), LevelAt::plain(1)), &biped, None, Some(&overrides))
+            .unwrap();
+        assert_eq!(restored.parts.iter().find(|p| p.role == "head:left_eye").unwrap().model, mesh_path("characters\\head\\eyeleft.nif"));
+        assert_eq!(restored.parts.iter().find(|p| p.role == "head:right_eye").unwrap().model, mesh_path("characters\\head\\eyeright.nif"));
     }
 }

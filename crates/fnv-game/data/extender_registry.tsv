@@ -319,7 +319,7 @@ clearcinematictextqueue	nvse_showoff4	review	Increments quest_updates_killed so 
 clearcustommapmarker	nvse_jg8	implemented	Clears the player's custom map marker and returns 1 even when none was set. Tested.
 cleardeadactors	nvse_jip11	implemented	Disables dead actors in loaded cells except quest-item bases and carriers and, with arg 1, respawning actors. Tested.
 cleardialoguetopicoverrides	nvse_itr2	implemented	Removes the hidden and order rules and returns how many rules were removed which the next dialogue list then reflects.
-cleareyemesh	nvse_itr1	stub	Removes the stored mesh pair for an eyes form and returns 1. Stored eye meshes have no reader in the head renderer so nothing visible changes.
+cleareyemesh	nvse_itr1	partial	Removes the stored eye mesh pair for an EYES form; appearance::sync_eye_meshes syncs to ActorWorld, queues displayed-actor refresh, and fnv_actor::resolve restores race default eye meshes; live visual eye-mesh reload parity remains [design]/[hypothesis].
 clearfalldamagemult	nvse_itr1	implemented	Clears the named actor override, or every override plus the global multiplier with no actor. The fall damage path reads the remaining multiplier.
 clearfilecacheshowoff	mod_files	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
 clearhotkey	nvse_other	partial	Clears a script hotkey without changing the live hotkey wheel.
@@ -2865,7 +2865,7 @@ setexplosionsound	nvse_jg5	partial	Stores DATA sound_1 or sound_2 override read 
 setexplosiontraitform	nvse_gaps	implemented	Sets an EXPL form slot (0-6: light, sounds, impact data, placed impact, object effect, image space). Omitting the form clears the slot and a wrong-type form clears typed slots.
 setexplosiontraitnumeric	nvse_jip7	partial	Script getters and Game explosion helpers read the DATA traits. Engine projectile blast damage and radius still use ESM EXPL
 setextraaccuracypenaltymult	nvse_unlisted2	partial	Session values per actor and key, default 1. Only the unnamed multiplier scales live NPC gun spread. Native key behavior unverified.
-seteyemesh	nvse_itr1	stub	Stores left and right eye mesh paths by eyes form, but the head model never reads them and there is no getter so eyes keep their record meshes.
+seteyemesh	nvse_itr1	partial	Stores left/right eye mesh paths by EYES form; appearance::sync_eye_meshes syncs to ActorWorld, queues displayed-actor refresh, and fnv_actor::resolve applies them to head:left_eye and head:right_eye; live visual mesh swap parity remains [design]/[hypothesis].
 seteyes	nvse_rest	partial	Returns 1 and stores the EYES form on the NPC base so GetEyes and every reference of the base read it back, but queues no appearance change, so the rebuilt 3D look does not follow the new eyes.
 seteyesflags	nvse_other	partial	Writes the EYES DATA flags override read by GetEyesFlags/LNIsPlayable. Creator/barber eye pools still use authored DATA flags.
 setfacegenmodelflag	nvse_jg5	partial	Sets MODD or MOSD bit in field_overrides read back by getter including clones, tested. No FaceGen generation consumer reads the override
