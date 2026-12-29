@@ -155,8 +155,21 @@ come from MO2; its code does not. Only this page changes.
   plugins** (**Show all plugins** while it is the one shown); the Plugins tab's **Show every
   plugin** button still clears it.
 
-The page is `mods_page` in `src/app.rs`; the tabs, the split and the log's line count are
-its constants there.
+The page is `mods_page` under `src/app/mods/` (with the virtualized table model in `src/mods_table.rs`):
+
+- `app/mods.rs`: page shell, toolbar, splitter, right-pane tab strip, and jump-to-mod coordination.
+- `app/mods/list.rs`: virtualized mod table wiring, drag-and-drop reorder, row context menu, and `ModRowCache` population.
+- `app/mods/plugins.rs`: plugin column, load/rescan orchestration, master checks, and origin lookups.
+- `app/mods/filters.rs`: session-local composable filters (search box, `Filters (N)` popover, removable active chips bar; AND across groups, OR within each group, Compat-aware search).
+- `app/mods/jobs.rs`: unified cancellable background job runner (`Arc<AtomicBool>`) for off-thread mod scans and `Check scripts` runs, with progress strip and `Cancel` button.
+- `app/mods/compat.rs`: cancellable whole-mod and single-mod `fnvtool ext connections` script checks, per-mod aggregation, `#6923`-aligned row assessment, and sanitized report formatting.
+- `app/mods/compat_tab.rs`: right-pane **Compat** tab (status-count filter pills, **Check scripts**, **Cancel**, **Copy report**, clickable mod jump links, **Copy functions**).
+- `app/mods/catalog.rs`: optional offline `compat-index.json` catalog lookup (`NVF_MODCOMPAT_INDEX`, `<home>/compat-index.json`, or beside the launcher binary; isolated for `#5598` Q A–D; `meta_mod_id` takes precedence over folder-name Nexus ID).
+- `app/mods/tabs.rs`, `app/mods/install.rs`, `app/mods/profiles.rs`: remaining right-pane tabs, install flow, and profile management.
+
+`[design]` Table view state is saved under `[Launcher]` in the launcher INI using three keys: `ModsCols` (visible column set), `ModsColWidths` (per-column widths), and `ModsColOrder` (column order), written batched without `reload_ini()`. The table renders with `ScrollArea::both().show_rows()` for vertical virtualization, synchronized horizontal scroll, and a viewport-pinned `…` column picker reachable at `900×560`. The **Compat** column is visible by default and sorts by `#6923` severity rank. Jumping to a mod auto-expands any collapsed parent separator and clears only the filter/search groups that hide it.
+
+`[design]` Cancellable off-thread scans (`app/scan.rs`) keep the previous list visible while scanning, guard against mid-scan row mutations (distinguishing explicit user **Cancel** from a mutation-triggered restart), preserve sticky `plugins.txt` read errors, and cache plugin origins, folder warnings, clash counts, and feature overlaps (`mod_overlap::find_with_files`). Right-clicking one or more selected mods runs **Check scripts** scoped to those mods and merges the result into the scan cache.
 
 ### Large mod lists (X3)
 
@@ -286,7 +299,16 @@ The profile save does not write the game folder, `Documents\My Games\FalloutNV`,
 or the original game's plugin list. That is the install rule
 ([install-layout.md](https://github.com/LootJunkieAzza/NVForever/blob/main/docs/design/install-layout.md)).
 
-**Apply** writes the launcher home's `plugins.txt` and `mod-order.txt`. The same two files are written when the mod list or the load order changes, with no profile open and without pressing **Save** [design]. That write does not make a backup. A dated copy is made only when **Save backup** is pressed. Those home files are what the next launch of the launcher reads. The game process does not read `mod-order.txt`. When the launcher starts the game it passes each enabled folder as `--mod-layer`, lowest priority first. On Windows a command line holds at most 32,767 characters [documented: Microsoft's CreateProcessW reference], and each enabled mod adds its folder's full path, so a long list (some 300 to 400 mods under a usual path [hypothesis: estimated from the path lengths, not measured]) would not start: the launcher counts the line first and, when it is too long, says so and does not start the game (`launch::check_command_line`; the benchmark's start too) [design]. An open profile is updated as well and still overrides the home lists when that profile is opened. **Save**
+**Apply** writes the launcher home's `plugins.txt` and `mod-order.txt`. The same two files are written when the mod list or the load order changes, with no profile open and without pressing **Save** [design]. That write does not make a backup. A dated copy is made only when **Save backup** is pressed. Those home files are what the next launch of the launcher reads. The game process does not read `mod-order.txt`. When the launcher starts the game it passes each enabled folder as `--mod-layer`, lowest priority first. On Windows a command line holds at most 32,767 characters [documented: Microsoft's CreateProcessW reference], and each enabled mod adds its folder's full path, so a long list hits that limit quickly. The launcher counts the line first and, when it is too long, says so and does not start the game (`launch::check_command_line`; the benchmark's start too) [design]. Measured with `launch::command_line_units` for exe `C:\Users\Player\AppData\Local\Programs\NVForever\nvforever.exe` [observed: X0]:
+
+| Layout | Max mods | Units at max | Units at max + 1 | Units at 1,800 mods |
+|---|---:|---:|---:|---:|
+| `localappdata` + 30-char names | 355 | 32,726 | 32,818 | 165,666 |
+| `localappdata` + 60-char names | 268 | 32,762 | 32,884 | 219,666 |
+| short `C:\NVF` + 30-char names | 554 | 32,752 | 32,811 | 106,266 |
+| `localappdata` + `Mod_0000` bench | 467 | 32,756 | 32,826 | 126,066 |
+
+An open profile is updated as well and still overrides the home lists when that profile is opened. **Save**
 writes the profile's six text files and **Load** reads them. None of them link or copy
 files into the game `Data` folder. The game still reads a plugin, an archive, or a loose file that was installed in `Data`. The facts of what the game process then reads are in
 [launcher-mod-visibility.md](../spec-notes/launcher-mod-visibility.md).
