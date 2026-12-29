@@ -7,6 +7,7 @@ paths = ["crates/fnv-game/src/mcm_driver.rs", "crates/fnv-game/src/mcm_json.rs",
 env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/native-mcm-home", NVF_PLAY_NATIVE_MCM = "1", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_PAUSE = "2:16", NVF_PLAY_TEST_PAUSE_MENU = "3:mods,12:shot,14:back", NVF_PLAY_TEST_KEYS = "5:right,6:enter,8:left,9:down,10:right,11:enter", NVF_PLAY_TEST_CONSOLE = "18:save native-mcm-value;19:close" }
 args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFNativeMcmMod.esp"]
 run_seconds = 32
+plain_data = true
 expect = [
   { re = 'pause menu: the column draws Continue, Save, Load, .*Mods, Quit', label = "the pause column is drawn, the Mods entry in it" },
   { text = "native mcm: discovered 1 Data/MCM/*.json mod(s)", label = "the JSON mod is discovered" },

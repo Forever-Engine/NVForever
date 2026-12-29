@@ -1,7 +1,7 @@
 //! Slot machines at the casinos (docs/spec-notes/slots.md): the reels laid out from the
 //! casino record's reel stops, a spin, the payline's payout as the machine's payout screen
 //! lists it, and the bet's limits. The casino record, the player's earnings and the
-//! winnings levels are `crate::casino`'s; the engine draws the menu (nvf-play `slots`).
+//! winnings levels are `crate::casino`'s; the engine draws the menu (nvf-minigames `slots`).
 
 use crate::game::Game;
 use fnv_sim::FormId;

@@ -2459,6 +2459,8 @@ struct Motion {
     third_stood_down: bool,
     /// V.A.T.S. shots seen so far this stay: each new one logs the body's aim (`vats_aim`).
     vats_shots: u32,
+    /// Whether the classic V.A.T.S. playback was on last frame.
+    vats_playing: bool,
 }
 
 impl Motion {
@@ -2539,6 +2541,7 @@ impl Default for Motion {
             third_log: 0.0,
             third_stood_down: false,
             vats_shots: 0,
+            vats_playing: false,
         }
     }
 }
@@ -2726,6 +2729,23 @@ impl PlayerBody {
     /// Whether the first-person rig is drawn (`pipboy_arm.rs`).
     pub fn first_person_drawn(&self) -> bool {
         self.body.as_ref().and_then(|b| b.first.as_ref()).is_some_and(|f| f.shown == Some(true))
+    }
+
+    /// The third-person body's root, whether the camera sees the body from outside, and the
+    /// shapes drawn for it (`body_shapes.rs`).
+    pub(crate) fn third_shapes(&self) -> Option<(Entity, bool, impl Iterator<Item = Entity> + '_)> {
+        let third = &self.body.as_ref()?.third;
+        Some((third.root, third.seen.is_some_and(|s| s.body && s.head), third.drawn.iter().map(|d| d.entity)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_body_shapes_test(third_root: Entity, first_root: Entity, shapes: &[Entity]) -> Self {
+        let mut state = Self::for_extra_camera_test(third_root, first_root, false);
+        if let Some(b) = state.body.as_mut() {
+            b.third.seen = Some(Seen { body: true, head: true, arms: true, weapon: true });
+            b.third.drawn = shapes.iter().map(|&entity| Drawn { entity, head: false, arm: false }).collect();
+        }
+        state
     }
 
     /// The device clip's sampled time after posing the first-person rig [design].
@@ -4397,46 +4417,11 @@ fn biped_part_slots(actors: &fnv_actor::ActorForms, part: &fnv_actor::resolve::P
     }
 }
 
-/// Render visibility of a player mesh under the script's slot mask. The ordinary
-/// visibility remains writable by the NIF mirror and the Pip-Boy lights while masked.
-#[derive(Component)]
-pub(crate) struct BipedShape {
-    slots: u32,
-    unmasked: Option<Visibility>,
-}
-
-impl BipedShape {
-    pub(crate) fn new(slots: u32) -> Self {
-        Self { slots, unmasked: None }
-    }
-
-    pub(crate) fn hidden(&self, mask: u32) -> bool {
-        self.slots & mask != 0
-    }
-
-    pub(crate) fn unmasked_visibility(&self) -> Option<Visibility> {
-        self.unmasked
-    }
-
-    /// Save a visibility write while the slot mask owns the rendered component.
-    /// The caller writes Visibility directly when this returns false.
-    pub(crate) fn remember_visibility(&mut self, want: Visibility) -> bool {
-        if let Some(unmasked) = &mut self.unmasked {
-            *unmasked = want;
-            true
-        } else {
-            false
-        }
-    }
-}
+pub(crate) use nvf_touch::seams::{BipedShape, FrameBipedMask};
 
 pub(crate) fn hidden_biped_mask(script: Option<&ScriptState>) -> u32 {
     script.and_then(|s| s.rt.as_ref()).map_or(0, |rt| rt.game.hidden_biped_slots_mask())
 }
-
-/// The full slot mask sampled before input and used for the rest of the frame.
-#[derive(Resource, Default, PartialEq, Eq)]
-pub(crate) struct FrameBipedMask(pub(crate) u32);
 
 fn sync_hidden_biped_slots(
     script: Option<Res<ScriptState>>,
@@ -4819,6 +4804,9 @@ struct Frame {
     /// clips' cross-overs take the difference on top, so the sights come up and go down
     /// at their usual pace while the rest of the body stays slowed.
     aim_dt: f32,
+    /// The classic V.A.T.S. playback starts this frame: its camera cuts to the body, which
+    /// is at its aim already (#9478, `vats_aim::catch_up`).
+    aim_cut: bool,
     stance: Stance,
     dirs: Option<[(Dir, f32); 2]>,
     /// Third-person body motion on, in third person: the third-person rig going to the left
@@ -5623,7 +5611,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     set_script_frequencies(a, &rig.script.frequencies, &rig.clip_info_by_path, &rig.clips);
     a.advance(f.dt, rate);
     // Marking in VATS mode the aim's cross-overs run on the real clock (`Frame::aim_dt`).
-    let aim_extra = (f.aim_dt - f.dt).max(0.0);
+    let aim_extra = vats_aim::catch_up(rig.view, f.aim_cut, f.aim_dt - f.dt);
     if aim_extra > 0.0 {
         a.advance_pose_blends(aim_extra, |l| is_aim(l.tag));
     }
@@ -6933,9 +6921,9 @@ fn drive_body(
         Option<Res<nvf_play::combat::PlayerLimbs>>,
         (Res<crate::death_cam::DeathCam>, Res<crate::player_knockdown::PlayerKnockdown>),
         (Option<Res<nvf_play::aim_zoom::AimZoom>>, Option<Res<nvf_play::combat::Combat>>, Option<Res<ScriptState>>, Option<ResMut<nvf_play::aim_zoom::TrueSights>>, Option<Res<nvf_play::aim_zoom::Scope>>, (Option<Res<crate::scope_view::ScopeCompositeTargets>>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>), Option<ResMut<nvf_play::aim_zoom::Scope3d>>, Option<Res<nvf_play::aim_zoom::LensSway>>),
-        (Res<crate::weapon_lower::Ahead>, ResMut<nvf_play::player::Lunge>, Option<Res<nvf_play::console::ShowFirstPerson>>, Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::inertia::MovementInertia>>, Option<ResMut<PlayerBlows>>, Option<Res<nvf_play::photo_mode::PhotoMode>>),
+        (Res<crate::weapon_lower::Ahead>, ResMut<nvf_play::player::Lunge>, Option<Res<nvf_play::console::ShowFirstPerson>>, Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::inertia::MovementInertia>>, Option<ResMut<PlayerBlows>>, Option<Res<nvf_play_photo::photo_mode::PhotoMode>>),
     ),
-    (mut driven, parents, sighting_nodes, sighting_changed, mut toddler, script_nodes, script_edited, location, free_turn, (posed_by_mod, root_by_mod)): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Query<(Option<&Name>, Option<&Children>)>, SightingChangedQuery, Option<ResMut<nvf_play::player::PlayerToddler>>, ScriptNodes, ScriptEditedQuery, Option<Res<nvf_play::Location>>, Option<Res<nvf_play::control::FreeTurn>>, (Option<Res<nvf_play::codemod_p4a::PlayerPosedByMod>>, Option<Res<nvf_play::codemod_p4a::RootMotionOverride>>)),
+    (mut driven, parents, sighting_nodes, sighting_changed, mut toddler, script_nodes, script_edited, location, free_turn, (posed_by_mod, root_by_mod, view_motions)): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Query<(Option<&Name>, Option<&Children>)>, SightingChangedQuery, Option<ResMut<nvf_play::player::PlayerToddler>>, ScriptNodes, ScriptEditedQuery, Option<Res<nvf_play::Location>>, Option<Res<nvf_play::control::FreeTurn>>, (Option<Res<nvf_play::codemod_p4a::PlayerPosedByMod>>, Option<Res<nvf_play::codemod_p4a::RootMotionOverride>>, Option<Res<crate::codemod_viewmodel::CodemodViewMotions>>)),
 ) {
     let state = &mut *state;
     // Third-person body motion's main switch, said at the start and when it changes.
@@ -7013,6 +7001,8 @@ fn drive_body(
     // The player's own aim (the aim clips, the true iron sights, the body squaring to the
     // view, the arms' sway down the sights): on the real clock while VATS mode marks, at
     // its usual pace with the world slowed (#6873, vats-mode.md §4, §11.5).
+    let vats_playing = vats.as_deref().is_some_and(nvf_play::vats_mode::VatsMode::classic_firing);
+    let aim_cut = !std::mem::replace(&mut state.motion.vats_playing, vats_playing) && vats_playing;
     let aim_dt = nvf_play::vats_mode::aim_seconds_in(vats.as_deref(), dt, real.as_ref().map_or(0.0, |r| r.delta_secs()));
     if !paused.as_deref().is_some_and(|p| p.0) {
         if let Some((_, clock)) = body.third.weapon_materials.as_mut() {
@@ -7418,6 +7408,7 @@ fn drive_body(
         equip_at,
         dt,
         aim_dt,
+        aim_cut,
         stance,
         dirs: direction_weights(forward, right),
         mirror_left: motion_on && advanced && third_view,
@@ -7572,6 +7563,9 @@ fn drive_body(
         vats_aim::log(vats_shots, frame.pitch, player.eye(), vats.as_deref().and_then(nvf_play::vats_mode::VatsMode::focus), stance, &body.third.animator.layers);
     }
     m.vats_shots = vats_shots;
+    if third_view && aim_cut {
+        vats_aim::log_start(frame.pitch, stance, &body.third.animator.layers);
+    }
     // The third-person body's melee attack clip carries the player by its root's travel
     // (actors.md §8.13), turned by the heading and scaled with the body.
     if let Some(d) = body.third.carry.filter(|_| dt > 0.0) {
@@ -7759,6 +7753,9 @@ fn drive_body(
     let sprint_pose = m.sprint.pose_share(sprint_share, idles.held.is_none() && !idles.first.covers() && pipboy.is_none(), dt);
     let sprint_weight = if prefix == UNARMED { crate::sprint_view::FISTS } else { crate::weapon_lower::weight(prefix) };
     let sway = crate::weapon_lower::then(sway, crate::sprint_view::pose(sprint_pose, sprint_weight, crate::weapon_lower::turns_in(prefix)));
+    // A code mod's viewmodel motions (a rifle bash, a pistol whip) move the arms and the
+    // weapon last (`codemod_viewmodel`, #8654).
+    let sway = crate::weapon_lower::then(sway, view_motions.as_deref().map_or(SwayPose::NONE, |m| m.pose));
     // True iron sights: brought up at their own pace while the view zooms in, for the
     // guns whose model has a sighting node, while the player looks through the arms rig
     // by themself.
