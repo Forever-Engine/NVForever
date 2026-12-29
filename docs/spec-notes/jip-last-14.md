@@ -85,3 +85,7 @@ outlast a load in the session (#9747; aid-items.md §13 item 10).
 - GetVATSTargets from the engine's VATS.
 - Actor `.kf` animation sequence frequency playback (drawn object sequences are played by `nvforever::object_anims`).
 - Texture slots other than the diffuse map; GetBlockTextureSet.
+
+## Live Observation: `SetRefrModelPath` and `GetModelPath` (2026-12-29)
+
+- **`SetRefrModelPath` immediate `GetModelPath` readback, isolation, and empty/omitted clearing** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/fix_set_refr_model_path_get_model_path_20261229.json`; no DLL or source consulted]: calling `SetRefrModelPath` on a placed reference returns `0` and immediately updates `ref.GetModelPath` before `Update3D` with the exact string passed (including a leading `meshes\` prefix if supplied), leaves the base form and sibling references unaffected (`iso(b=1,s=1)`), and both `SetRefrModelPath ""` and omitted-argument `SetRefrModelPath` return `0` and restore `ref.GetModelPath` to the base model path (`emp(r=0,rest=1)|omit(r=0,rest=1)`): `PROBE|fix_rmp_01_setrefrmodelpath|set=0|s1=meshes\nvf_test\probe_a.nif|s2=nvf_test\probe_b.nif|iso(b=1,s=1)|emp(r=0,rest=1)|omit(r=0,rest=1)`. NVForever keeps `ref_model_raw` for immediate `GetModelPath` readback while keeping `ref_models` normalized under `meshes\` for `nvforever::destroyed`.
