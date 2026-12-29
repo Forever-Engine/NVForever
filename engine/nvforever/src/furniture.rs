@@ -41,7 +41,8 @@
 //! getting-on clip are got onto by their loop, or, with none, stepped onto: the last steps
 //! to the entry point and on at once in the standing pose, no clip at all
 //! (`fnv_actor::furniture::get_on_by`, furniture.md §7, #5550). Scripts read GetSitting 4
-//! there (`fnv_game`'s `shown_state`).
+//! there (`fnv_game`'s `shown_state`). The AI sends nobody onto one with no clip at all
+//! since #7147 (`fnv_ai::furniture`); `--npc-sit` still does.
 //!
 //! Not done: checking the entry point against the navmesh, and sandboxing actors choosing furniture themselves (residents
 //! use the furniture their package names, a bed for Sleep and a seat for Eat packages:

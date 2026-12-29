@@ -3998,6 +3998,8 @@ impl Ai {
             // heading he walked in with and taught the wall.
             self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
             self.log(game, actor, AiEvent::ArrivalFacing { heading });
+        } else if let Some(spot) = def.location.and_then(|l| goal::named_reference(game, actor, l.kind)) {
+            self.face_spot(game, actor, spot);
         }
         let a = &self.agents[&actor];
         if sandbox.is_none() && a.using.is_none() && a.held_seat.is_none() {
@@ -5480,6 +5482,8 @@ impl Ai {
                 let last = route.as_ref().is_some_and(|(r, at)| at + 1 == r.points.len());
                 if last {
                     self.use_patrol_furniture(game, actor, point);
+                } else {
+                    self.face_spot(game, actor, point);
                 }
                 let scale = game.world.time_scale().filter(|s| *s > 0.0).unwrap_or(30.0);
                 let seconds = PATROL_FURNITURE_STAY_HOURS * 3600.0 / scale;
@@ -5582,6 +5586,19 @@ impl Ai {
         let furniture = game.world.placed.get(point).is_some_and(|p| game.data.furniture.contains_key(&p.base));
         if furniture && self.open_to(game, actor, point) && self.furniture.fits_assigned(game, actor, point) {
             self.set_using(game, actor, Some(point));
+        } else {
+            self.face_spot(game, actor, point);
+        }
+    }
+
+    /// At `spot`, when it is a work spot nobody gets onto
+    /// ([`crate::furniture::Eligibility::spot_heading`], #7147): the actor stands there
+    /// turned the way it faces, as one that got on would [design: which way the original's
+    /// roulette dealer faced was not recorded].
+    fn face_spot(&mut self, game: &Game, actor: FormId, spot: FormId) {
+        if let Some(heading) = self.furniture.spot_heading(game, spot) {
+            self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
+            self.log(game, actor, AiEvent::ArrivalFacing { heading });
         }
     }
 }

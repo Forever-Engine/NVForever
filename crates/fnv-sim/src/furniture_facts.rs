@@ -37,6 +37,16 @@ pub trait FurnitureFacts: Send + Sync {
     /// fits a furniture base. An empty `skeleton` has not been resolved.
     fn fit(&self, kind: ActorKind, skeleton: &str, furniture_base: FormId) -> Fit;
 
+    /// A work spot nobody gets onto: every marker the furniture base enables is a standing
+    /// work spot's (ID 22) and the idles have no clip for it, neither to get on nor to
+    /// stay on. The answer is the way its marker faces, radians added to the piece's own
+    /// heading. `None`: it has a clip, it is another kind of furniture, or nothing is known
+    /// (docs/spec-notes/furniture.md §7, Work spots; #7147).
+    fn spot_without_clips(&self, furniture_base: FormId) -> Option<f32> {
+        let _ = furniture_base;
+        None
+    }
+
     /// How many actors may use one piece of a furniture base at once: its enabled
     /// markers when every marker of its model is a seat of its own (ID 14 or 15: benches,
     /// a table's stools), one otherwise and when nothing is known. The same rule as the

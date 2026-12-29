@@ -23,8 +23,14 @@
 //!   choices and of a Sleep or Eat package's search, with or without the facts below.
 //!   What a package names or links to is as before (docs/spec-notes/furniture.md §11).
 //!
+//! - **Nobody gets onto a work spot without a clip** (#7147): a base whose enabled markers
+//!   are all standing work spots (ID 22) that the idles have no clip for
+//!   (`FurnitureFacts::spot_without_clips`) is given to nobody, casual or assigned. Who is
+//!   sent to one stands at it, turned the way it faces ([`Eligibility::spot_heading`];
+//!   docs/spec-notes/furniture.md §7, Work spots).
+//!
 //! The facts come from the caller ([`Ai::set_furniture_facts`](crate::Ai::set_furniture_facts));
-//! without them the rules that need them (the first three) exclude nothing. The filter draws no random
+//! without them the rules that need them (all but the bed's and the script's) exclude nothing. The filter draws no random
 //! numbers: it only shortens the lists a choice is made from.
 
 use fnv_game::game::Game;
@@ -98,16 +104,25 @@ pub enum Decision {
 /// The reasons a line of the log gives.
 pub const REASON_CASUAL_MARKER: &str = "casual-marker-10";
 pub const REASON_NO_CLIPS: &str = "no-clips-for-skeleton";
+pub const REASON_SPOT_NO_CLIPS: &str = "work-spot-without-clip";
 pub const REASON_NO_EVIDENCE: &str = "no-evidence";
 pub const REASON_SCRIPT: &str = "script-does-not-activate";
 /// The reference is flagged Ignored By Sandbox (XIBS): a sandbox never sees it (#7351),
 /// so no other rule is asked of it (#8893).
 pub const REASON_IGNORED_BY_SANDBOX: &str = "ignored-by-sandbox";
 
-/// The rule itself: both parts, in the order the log's reason gives them.
+/// The rule itself: its parts, in the order the log's reason gives them.
 pub fn decide(facts: &dyn FurnitureFacts, kind: ActorKind, skeleton: &str, base: FormId, context: Context) -> Decision {
     if context == Context::Casual && facts.marker_ids(base).is_some_and(|m| m.contains(&CRUCIFIX_MARKER)) {
         return Decision::Excluded(REASON_CASUAL_MARKER);
+    }
+    // [observed: observer check 7147-wrangler-dealers-stand-at-marker, run o38: the Atomic
+    // Wrangler's roulette dealer, under Travel packages to his marker, a work spot, read
+    // GetSitting 0 for the whole game hour, where a bartender on a spot that has a clip
+    // reads 4 (furniture.md §7); NVForever's log had no clip to get him on; hypothesis:
+    // that the missing clip is why, and so the rule for every such spot.]
+    if facts.spot_without_clips(base).is_some() {
+        return Decision::Excluded(REASON_SPOT_NO_CLIPS);
     }
     match facts.fit(kind, skeleton, base) {
         Fit::Supported => Decision::Allowed,
@@ -192,6 +207,15 @@ impl Eligibility {
         facts.users_at_once(base).max(1)
     }
 
+    /// The way an actor sent to the placed `reference` faces at it when it is a work spot
+    /// nobody gets onto ([`FurnitureFacts::spot_without_clips`]); `None` for anything else.
+    pub(crate) fn spot_heading(&self, game: &Game, reference: FormId) -> Option<f32> {
+        let p = game.world.placed.get(reference)?;
+        let turn = self.facts.as_ref()?.spot_without_clips(p.base)?;
+        let own = game.world.peek(reference).map_or(p.rot[2], |s| s.rot[2]);
+        Some((own + turn).rem_euclid(std::f32::consts::TAU))
+    }
+
     /// The entry points of the placed furniture `reference` that nobody has, `others`
     /// being where the others who use it are ([`FurnitureFacts::free_entries`]): none
     /// without facts.
@@ -254,6 +278,28 @@ mod tests {
         let none = Table(Fit::Unsupported, Some(vec![11]));
         assert_eq!(decide(&none, ActorKind::Creature, "s", BASE, Context::Casual), Decision::Excluded(REASON_NO_CLIPS));
         assert_eq!(decide(&none, ActorKind::Creature, "s", BASE, Context::Assigned), Decision::Excluded(REASON_NO_CLIPS));
+    }
+
+    /// A work spot with no clip is nobody's, whatever fits; the skeleton is not asked (#7147).
+    #[test]
+    fn a_work_spot_without_a_clip_is_given_to_nobody() {
+        struct Spot;
+        impl FurnitureFacts for Spot {
+            fn marker_ids(&self, _: FormId) -> Option<&[u8]> {
+                Some(&[22])
+            }
+            fn fit(&self, _: ActorKind, _: &str, _: FormId) -> Fit {
+                Fit::Supported
+            }
+            fn spot_without_clips(&self, _: FormId) -> Option<f32> {
+                Some(0.0)
+            }
+        }
+        for context in [Context::Casual, Context::Assigned] {
+            assert_eq!(decide(&Spot, ActorKind::Person, "s", BASE, context), Decision::Excluded(REASON_SPOT_NO_CLIPS));
+            // One with a clip is used as before.
+            assert_eq!(decide(&Table(Fit::Supported, Some(vec![22])), ActorKind::Person, "s", BASE, context), Decision::Allowed);
+        }
     }
 
     #[test]

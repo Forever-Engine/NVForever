@@ -8171,6 +8171,66 @@ fn a_package_searching_for_a_seat_does_not_take_a_cross() {
     assert_eq!(eligibility(&s, R_EATER_CROSS), [(CROSS_D, "excluded", "casual-marker-10")]);
 }
 
+/// The named bases are work spots without a clip, turned a quarter to the right.
+struct SpotsWithoutClips(Vec<u32>);
+
+impl FurnitureFacts for SpotsWithoutClips {
+    fn marker_ids(&self, _: FormId) -> Option<&[u8]> {
+        Some(&[22])
+    }
+    fn fit(&self, _: ActorKind, _: &str, _: FormId) -> Fit {
+        Fit::Supported
+    }
+    fn spot_without_clips(&self, base: FormId) -> Option<f32> {
+        self.0.contains(&base.0).then_some(std::f32::consts::FRAC_PI_2)
+    }
+}
+
+fn faces(s: &Sim, actor: u32) -> Vec<f32> {
+    s.events(actor).iter().filter_map(|e| if let AiEvent::ArrivalFacing { heading } = e { Some(*heading) } else { None }).collect()
+}
+
+/// #7147: a Travel to the actor's linked reference, a work spot the idles have no clip for
+/// (the Atomic Wrangler's roulette dealer, observer run o38): it goes there, does not get
+/// on, and stands turned the way the spot faces. The package is done as before.
+#[test]
+fn a_travel_to_a_work_spot_without_a_clip_stands_at_it() {
+    let f = fixture();
+    let actor = FormId(R_VICTIM);
+    let mut s = sim(&f, &[R_VICTIM]);
+    s.ai.set_furniture_facts(Arc::new(SpotsWithoutClips(vec![CROSS])));
+    s.run(30.0);
+    assert_eq!(s.ai.agents[&actor].using, None);
+    assert_eq!(s.ai.furniture_of(actor), None, "nothing is kept for it");
+    assert!(!s.events(R_VICTIM).iter().any(|e| matches!(e, AiEvent::Furniture { .. })));
+    assert_eq!(eligibility(&s, R_VICTIM), [(CROSS_LINK, "excluded", "work-spot-without-clip")]);
+    assert_eq!(faces(&s, R_VICTIM).len(), 1);
+    assert!((s.ai.agents[&actor].walker.heading - std::f32::consts::FRAC_PI_2).abs() < 0.01, "{}", s.ai.agents[&actor].walker.heading);
+    assert!(s.game.extra[&actor].package_goal_met);
+    // A spot that has a clip is got onto, as the bartenders do theirs.
+    let mut s = sim(&f, &[R_VICTIM]);
+    s.ai.set_furniture_facts(Arc::new(SpotsWithoutClips(vec![])));
+    s.run(30.0);
+    assert_eq!(s.ai.agents[&actor].using, Some(FormId(CROSS_LINK)));
+}
+
+/// #7147: a patrol that goes round holds at a work spot without a clip standing, turned
+/// its way, whether or not it is the chain's last point.
+#[test]
+fn a_patrol_holds_at_a_work_spot_without_a_clip_standing() {
+    for spot in [L1, L2] {
+        let mut f = fixture();
+        f.refs.refs.get_mut(&FormId(spot)).unwrap().base = FormId(CHAIR);
+        f.refs.refs.get_mut(&FormId(L2)).unwrap().linked = None;
+        let mut s = sim(&f, &[R_LOOP]);
+        s.ai.set_furniture_facts(Arc::new(SpotsWithoutClips(vec![CHAIR])));
+        s.run(30.0);
+        assert!(s.events(R_LOOP).iter().any(|e| matches!(e, AiEvent::PatrolWait { patrol_point, .. } if patrol_point.0 == spot)), "{spot:X}");
+        assert_eq!(s.ai.agents[&FormId(R_LOOP)].using, None, "{spot:X}");
+        assert_eq!(faces(&s, R_LOOP).len(), 1, "{spot:X}");
+    }
+}
+
 /// A run whose assets could not be read.
 struct NoFacts;
 

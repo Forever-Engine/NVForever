@@ -9,7 +9,7 @@
 //! skeleton that cannot be found leaves the answer unknown for anyone.
 
 use crate::anims::{actor_folder, file_name, parent, SkeletonIndex};
-use crate::furniture::{entry_points, is_bed, markers, nearest_entry, one_per_marker, place_taken, sleeping_places, Furniture, Marker, UseIdles};
+use crate::furniture::{entry_points, is_bed, is_work_spot, markers, nearest_entry, one_per_marker, place_taken, sleeping_places, Furniture, Marker, UseIdles};
 use crate::idle::meshes_path;
 use fnv_nif::file::NifFile;
 use fnv_nif::scene::Decoded;
@@ -31,6 +31,8 @@ struct Base {
     /// ([`FurnitureFacts::free_entries`]). Empty: its model was not read.
     markers: Vec<Marker>,
     enabled: Vec<bool>,
+    /// [`FurnitureFacts::spot_without_clips`].
+    spot_without_clips: Option<f32>,
 }
 
 /// The facts of a run.
@@ -63,15 +65,16 @@ impl AssetFacts {
             Some((m.to_string(), std::panic::catch_unwind(one).ok().flatten()?))
         };
         let markers_read: HashMap<String, Vec<Marker>> = models.par_iter().filter_map(read_model).collect();
-        Self::assemble(paths, tree.clips(), |marker, base| tree.clips_for_getting_on(marker, base), bases, &markers_read)
+        Self::assemble(paths, tree.clips(), |marker, base| tree.clips_for_getting_on(marker, base), |marker, base| tree.has_clips_for(marker, base), bases, &markers_read)
     }
 
     /// [`AssetFacts::build`] with the models' markers already read, by model path.
     /// `tree_clips`: every clip of the tree; `clips_for`: those it can give for getting on
-    /// a marker ID of a base.
-    pub fn assemble<'a, 'c>(paths: impl IntoIterator<Item = &'a str>, tree_clips: impl IntoIterator<Item = &'c str>, clips_for: impl Fn(u8, FormId) -> Vec<&'c str>, bases: impl IntoIterator<Item = &'a Furniture>, models: &HashMap<String, Vec<Marker>>) -> AssetFacts {
+    /// a marker ID of a base. `has_clips`: whether it can give any for getting or staying
+    /// on it ([`UseIdles::has_clips_for`]).
+    pub fn assemble<'a, 'c>(paths: impl IntoIterator<Item = &'a str>, tree_clips: impl IntoIterator<Item = &'c str>, clips_for: impl Fn(u8, FormId) -> Vec<&'c str>, has_clips: impl Fn(u8, FormId) -> bool, bases: impl IntoIterator<Item = &'a Furniture>, models: &HashMap<String, Vec<Marker>>) -> AssetFacts {
         let skeletons = SkeletonIndex::from_paths(paths);
-        let tree_folders = tree_clips.into_iter().map(|c| skeletons.skeleton_for(c).folder).collect();
+        let tree_folders: BTreeSet<String> = tree_clips.into_iter().map(|c| skeletons.skeleton_for(c).folder).collect();
         let mut known = HashMap::new();
         for b in bases {
             let mut base = Base::default();
@@ -89,6 +92,10 @@ impl AssetFacts {
                     } else {
                         ids.len()
                     };
+                }
+                // A tree with no clip at all was not read: it says nothing of a spot.
+                if !tree_folders.is_empty() && !ids.is_empty() && ids.iter().all(|id| is_work_spot(*id) && !has_clips(*id, b.id)) {
+                    base.spot_without_clips = m.iter().enumerate().find(|(i, _)| b.marker_enabled(*i)).map(|(_, m)| m.angle()).filter(|h| h.is_finite());
                 }
                 base.marker_ids = Some(ids);
                 base.enabled = (0..m.len()).map(|i| b.marker_enabled(i)).collect();
@@ -109,6 +116,10 @@ impl AssetFacts {
 impl FurnitureFacts for AssetFacts {
     fn marker_ids(&self, furniture_base: FormId) -> Option<&[u8]> {
         self.bases.get(&furniture_base)?.marker_ids.as_deref()
+    }
+
+    fn spot_without_clips(&self, furniture_base: FormId) -> Option<f32> {
+        self.bases.get(&furniture_base)?.spot_without_clips
     }
 
     fn users_at_once(&self, furniture_base: FormId) -> usize {
@@ -227,7 +238,26 @@ mod tests {
             }
             out
         };
-        AssetFacts::assemble(paths, [DOWN, PERCHING], clips_for, &bases, &models)
+        AssetFacts::assemble(paths, [DOWN, PERCHING], clips_for, |id, _| id != 22, &bases, &models)
+    }
+
+    /// A work spot is one nobody gets onto when the tree has no clip for it, in either phase,
+    /// and every marker the base enables is a work spot's (#7147).
+    #[test]
+    fn a_work_spot_the_tree_has_no_clip_for_is_told_with_the_way_it_faces() {
+        let turned = |id: u8| Marker { offset: [0.0; 3], orientation: 1571, ref_1: id, ref_2: id };
+        let (spot, bar, mixed, off) = (FormId(0x20), FormId(0x21), FormId(0x22), FormId(0x23));
+        let bases = [base(spot, "meshes\\spot.nif", 1), base(bar, "meshes\\spot.nif", 1), base(mixed, "meshes\\mixed.nif", 3), base(off, "meshes\\spot.nif", 0)];
+        let models = HashMap::from([("meshes\\spot.nif".to_string(), vec![turned(22)]), ("meshes\\mixed.nif".to_string(), vec![turned(22), turned(14)])]);
+        let has = |_: u8, b: FormId| b == bar;
+        let f = AssetFacts::assemble([], [DOWN], |_, _| Vec::new(), has, &bases, &models);
+        assert!(f.spot_without_clips(spot).is_some_and(|h| (h - std::f32::consts::FRAC_PI_2).abs() < 0.001), "{:?}", f.spot_without_clips(spot));
+        for b in [bar, mixed, off, FormId(0x99)] {
+            assert_eq!(f.spot_without_clips(b), None, "{b:?}");
+        }
+        // No tree read: nothing is known of any.
+        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), |_, _| false, &bases, &models);
+        assert_eq!(f.spot_without_clips(spot), None);
     }
 
     #[test]
@@ -241,7 +271,7 @@ mod tests {
             // A seat and a chair's marker: one at once, as the engine seats it.
             ("meshes\\mixed.nif".to_string(), vec![marker(14), marker(11)]),
         ]);
-        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), &bases, &models);
+        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), |_, _| false, &bases, &models);
         assert_eq!(f.users_at_once(bench), 3);
         assert_eq!(f.users_at_once(mixed), 1);
         // A chair, and a base not known; a one-marker bed.
@@ -261,7 +291,7 @@ mod tests {
             ("meshes\\twin.nif".to_string(), vec![side(-68.6, 1571, 1), side(68.6, 4712, 2)]),
             ("meshes\\queen.nif".to_string(), vec![side(-95.0, 1571, 1), side(95.0, 4712, 2)]),
         ]);
-        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), &bases, &models);
+        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), |_, _| false, &bases, &models);
         assert_eq!(f.users_at_once(twin), 1);
         assert_eq!(f.users_at_once(queen), 2);
         // Only one side enabled (as BedQueenRight): one sleeper.
@@ -279,7 +309,7 @@ mod tests {
             ("meshes\\twin.nif".to_string(), vec![side(-68.6, 1571, 1), side(68.6, 4712, 2)]),
             ("meshes\\queen.nif".to_string(), vec![side(-95.0, 1571, 1), side(95.0, 4712, 2)]),
         ]);
-        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), &bases, &models);
+        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), |_, _| false, &bases, &models);
         let (at, left, right) = ([100.0, 0.0, 5.0], [5.0, 0.0, 5.0], [195.0, 0.0, 5.0]);
         assert_eq!(f.free_entries(queen, at, 0.0, 1.0, &[]), [left, right]);
         // Someone on the left half, or on the way to it, has the left marker; two fill it.

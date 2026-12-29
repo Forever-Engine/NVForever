@@ -278,9 +278,9 @@ pub enum GetOn {
 ///   `GetSitting` condition, names one for every phase) [observed: the tree];
 /// - a work spot with only a loop is got onto by the loop, as the BarKeep's one clip
 ///   does both ways [design: The Pitt's `DLCPittSlaveDynamicIdle`, `GetSitting == 1`];
-/// - a work spot with neither is stepped onto [design: the original keeps its bartenders
-///   on their spots for hours, npc-behaviour-compare.md §15.8; how it gets them there is
-///   observer check 5550-work-spot-step-on];
+/// - a work spot with neither is stepped onto [design]. The AI sends nobody onto one since
+///   #7147 ([`crate::furniture_facts::AssetFacts::spot_without_clips`]): this is for who is
+///   put there otherwise (`--npc-sit`, a run without the facts);
 /// - anything else with no getting-on clip: `None`, refused.
 pub fn get_on_by(marker_id: u8, on: Option<Pick>, stay: Option<&Pick>) -> Option<GetOn> {
     match (on, stay) {
@@ -513,8 +513,18 @@ impl UseIdles {
     /// whoever gets on and whatever the game's state: only the conditions about the piece
     /// and the phase are asked, the others may hold.
     pub fn clips_for_getting_on(&self, marker_id: u8, base: FormId) -> Vec<&str> {
+        self.clips_for(state::GETTING_ON, marker_id, base)
+    }
+
+    /// Whether the tree can give any clip for a marker ID of a furniture base, to get on it
+    /// or to stay on it, asked as [`UseIdles::clips_for_getting_on`] does.
+    pub fn has_clips_for(&self, marker_id: u8, base: FormId) -> bool {
+        [state::GETTING_ON, state::LOOP].iter().any(|s| !self.clips_for(*s, marker_id, base).is_empty())
+    }
+
+    fn clips_for(&self, state: u8, marker_id: u8, base: FormId) -> Vec<&str> {
         let user = User {
-            state: state::GETTING_ON,
+            state,
             marker_id,
             furniture_ref: FormId(0),
             furniture_base: base,
@@ -1160,6 +1170,8 @@ mod tests {
         assert_eq!(by(loop_only, 22).as_deref(), Some("work_loop"));
         // Nothing for this spot: stepped onto.
         assert_eq!(by(bench, 22).as_deref(), Some("step"));
+        // The question the AI's facts ask before anyone is sent onto one (#7147).
+        assert_eq!([bar, loop_only, bench].map(|b| t.has_clips_for(22, b)), [true, true, false]);
         // A seat with no clip is still refused.
         assert_eq!(by(bench, 14), None);
         assert!(is_work_spot(WORK_SPOT_MARKER) && !is_work_spot(14) && !is_bed(WORK_SPOT_MARKER));

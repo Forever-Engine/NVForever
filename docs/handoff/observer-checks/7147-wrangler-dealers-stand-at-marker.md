@@ -18,6 +18,8 @@ Observer run o38 (#7381, campaign `o38_wrangler_dealers`, save `nvftest`, `coc F
 
 NVForever now (PR #7161, `fnv_ai::carry::Ai::arrived`, `PATROL_FURNITURE_STAY_HOURS`): a Patrol that goes round (repeatable, or a chain that loops) and reaches a furniture point with no XPRD holds there for 0.32 game hours [observed: this run], then goes on round; it gets on the furniture only when the point is the chain's last [hypothesis]. The census of 2026-12-11 (FalloutNV.esm and the DLCs) finds 27 such chains on 18 packages; the furniture is the last point in 24 of them (the casino dealers of The Tops, Gomorrah, the Ultra-Luxe, the Wrangler and Dead Money's hologram dealer; White Glove waiters' CounterLean; the Great Khans' WarmUpNearFire at Red Rock Canyon; the Legate's camp's push-ups and grinding wheels; the Fort's blacksmith). The other three: the roulette dealer, a Fiend's WallMarker and a Powder Ganger's DinerStool01L on DefaultPatrolWeaponDrawn.
 
+His Travel packages (since #7147, `fnv_ai::furniture`): the marker is a work spot (ID 22) the idles have no clip for, and nobody is sent onto such a spot; he stands at it, turned its way [hypothesis: that the missing clip is why the original's dealer never sits].
+
 ## Still open
 
 Whether the chain's last point is what decides that the actor gets on the furniture, and where the 0.32 h comes from (no field of the package, the references or the furniture holds it).

@@ -564,6 +564,8 @@ location, in cell (radius ignored), near reference; the radius is editable.
   dealer, VWranglerRouletteDealerDealPackage 0x0017B41C from NVRouletteDealerMarker01
   reference 0x00161507 linked to the Roulette Table 0x00119E7E, stays at his marker's
   point and never sits; packages and references: FalloutNV.esm, `fnvtool esm decode`].
+  His script's Travel packages end at that marker too and do not put him on it: a work spot
+  the idles have no clip for is stood at, not used (furniture.md §7, Work spots).
   It gets on the furniture only when that is the chain's last point, and stands at the
   point otherwise [hypothesis: it is what tells the two dealers apart; the census of
   2026-12-11 finds the furniture last in 24 of the 27 such chains in FalloutNV.esm and

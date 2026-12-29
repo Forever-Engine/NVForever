@@ -531,12 +531,23 @@ Code: `engine/nvforever/src/furniture.rs` (actors and the player), `nvf_play::fu
     `GetSitting` condition, the BarKeep) is used as any furniture is (unchanged).
   - With no getting-on clip but a loop (The Pitt's `DLCPittSlaveDynamicIdle`), the loop
     gets the actor on, as the BarKeep's own clip does both ways [design].
-  - With neither, the actor *steps on*: it takes the last steps to the entry point as
-    for a seat (§7, Actors), turns to the entry heading, and is on at once: no clip, its
-    ordinary standing pose, held at the entry point facing the marker's way [design;
-    how the original's actor gets onto a spot with no clip: observer check
-    5550-work-spot-step-on]. Getting off has no clip either (the tree has none under
-    ID 22): it is off at once, at the entry point.
+  - With neither, **nobody is sent onto it** (#7147; `FurnitureFacts::spot_without_clips`,
+    `fnv_ai::furniture`): the actor stands at it, turned the way its marker faces, its
+    package done or its patrol's hold running as on arrival anywhere, and `GetSitting`
+    stays 0 [observed: observer check 7147-wrangler-dealers-stand-at-marker, run o38: the
+    Atomic Wrangler's roulette dealer, whose two Travel packages end at his marker
+    (0x00161507, a work spot), stood at its point and read 0 for the whole game hour, 240
+    samples; NVForever's log then said the marker had no getting-on clip. Hypothesis:
+    that the missing clip is the reason, and so that it holds for every such spot; that
+    his marker has no loop either is what smoke `wrangler-dealers-stay-at-markers`
+    checks. Design: which way he faces]. A Use Item At that names such a spot stands at
+    it as at a plain marker; one that searches, a Find and a sandbox pass it over.
+  - Who is put on such a spot all the same (`--npc-sit`, a run without the facts) *steps
+    on*, as every actor did from #8165 to #7147: the last steps to the entry point as for
+    a seat (§7, Actors), a turn to the entry heading, and on at once: no clip, its
+    ordinary standing pose, held at the entry point facing the marker's way [design].
+    Getting off has no clip either (the tree has none under ID 22): it is off at once, at
+    the entry point.
   - Any other marker with no getting-on clip is refused as before (`no clip for getting
     onto marker N`).
   - The player is not offered a clip-less work spot (`no clip for getting onto marker
@@ -723,7 +734,7 @@ says how the original decides, only that a watch of it found no creature on furn
   references, an authored game with no quest started, and nothing drawn: it shows what the
   rule does here, not what the original does.
 
-Two rules, applied before a choice or a reservation (`fnv_ai::furniture`). A search looks
+Three rules, applied before a choice or a reservation (`fnv_ai::furniture`). A search looks
 past what does not fit, so a near piece does not hide a farther one and a Find does not count
 it. Named furniture that does not fit is nothing to use: the actor goes to the package's place
 and stands, or a Find or a Use Item At ends with nothing used, and its goal is met.
@@ -732,6 +743,7 @@ and stands, or a Find or a Use Item At ends with nothing used, and its goal is m
 |---|---|---|
 | **Compatibility**: not a creature with no clip for it | a sandbox's beds, meal seats and seats; a Sleep or Eat package's search; what a package names or links to; a patrol point; what a Find or a Use Item At looks for or names | idle markers, PlayIdle, the player |
 | **No cross by choice**: no enabled marker of ID 10 (§2) | a sandbox's beds, meal seats and seats; a Sleep or Eat package's search | what a package names or links to, so the crucified stay on theirs; a patrol point; what a Find or a Use Item At looks for or names, which is what its package asks for |
+| **No work spot without a clip** (#7147, §7 Work spots): not a base whose every enabled marker has ID 22 when the tree has no clip for it, to get on or to stay on | everything the first rule applies to, whoever the actor is | what `--npc-sit` puts on it |
 
 Marker IDs come from the model, by the flags that enable them by index (§1): the record's
 flags alone do not tell a cross from a chair. No species list, FormID or editor ID comes
@@ -805,7 +817,7 @@ stages were not searched.
 **Reporting.** The AI's event `furniture_eligibility` is written once per actor and piece
 when a piece was excluded, and once per actor, with reason `no-evidence`, when an answer was
 Unknown. The game logs `ai furniture eligibility: actor=<ref> furniture=<ref>
-decision=excluded|unknown reason=casual-marker-10|no-clips-for-skeleton|no-evidence`. A
+decision=excluded|unknown reason=casual-marker-10|work-spot-without-clip|no-clips-for-skeleton|no-evidence`. A
 sandbox leaves out a reference flagged Ignored By Sandbox (XIBS, #7351) before these rules
 are asked, and says so with reason `ignored-by-sandbox`, once per actor and piece of
 furniture within its reach (#8893) [design].
