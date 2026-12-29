@@ -733,7 +733,7 @@ getallattachedmods	nvse_pp	implemented	Returns a string map of slot name to item
 getallattachedweaponmods	nvse_pp	implemented	Returns the item mod attached in the named slot (case-insensitive), 0 when the slot is empty or unnamed.
 getallgameradios	nvse_jg6	implemented	Returns FormIDs sorted by FormID of placed references whose base has the Radio Station header flag.
 getallitemrefs	nvse_amata	partial	Returns temporary references filtered by item type and flags. Copies sharing a base item are grouped even when differently equipped.
-getallitems	nvse_gaps	partial	Returns distinct inventory base forms by type. Ignores the non-playable, quest and equipped item exclusions.
+getallitems	nvse_gaps	partial	Returns distinct inventory base forms filtered by optional type code and non-playable, quest-item (including cloned quest items), and equipped-item exclusions; multi-copy equipped edge cases remain unprobed.
 getallmodlocaldata	nvse_data	implemented	Returns a string map of all session mod-local entries under their original key case. The values are not saved with the game.
 getallmodsinslot	nvse_pp	implemented	Returns a string map of slot to item mod for the object's vanilla WMI slots, its Devkit-registered compatible extended mods, and any mod attached in an extended slot, filtered to the slot when one is given.
 getallperks	nvse_jip10	partial	Returns player or teammate perks (hidden only when asked) and Ar_Null when empty; empty player/NPC (-1) and post-AddPerk count (1) observed in rg26_04b_jip_all_perks. Non-player base/teammate perk inclusion remains [hypothesis].

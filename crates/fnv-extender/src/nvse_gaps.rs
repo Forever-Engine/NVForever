@@ -1058,16 +1058,28 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let a = subject.unwrap_or(FormId::PLAYER_REF);
             XVal::Num(g.world.carried_weight(a).unwrap_or(0.0))
         }
-        // The base items carried, one each, with a type code only that type [observed:
-        // gaps2, 27; 40 (weapons) 8].
+        // The base items carried, one each, with optional type code and non-playable,
+        // quest-item, and equipped-item exclusions [observed: gaps2; w4_getallitems_filters].
         "getallitems" => {
             let a = subject.unwrap_or(FormId(0));
             let want = num(args, 0, 0.0) as i32;
-            let items: Vec<FormId> = g.world.inventory_mut(a).map(|inv| inv.iter().filter(|&(_, n)| n > 0).map(|(i, _)| i).collect()).unwrap_or_default();
+            let no_non_playable = num(args, 1, 0.0) != 0.0;
+            let no_quest = num(args, 2, 0.0) != 0.0;
+            let no_equipped = num(args, 3, 0.0) != 0.0;
+            let items: Vec<(FormId, bool)> = g
+                .world
+                .inventory_mut(a)
+                .map(|inv| inv.iter().filter(|&(_, n)| n > 0).map(|(i, _)| (i, inv.is_equipped(i))).collect())
+                .unwrap_or_default();
             let items: Vec<XVal> = items
                 .into_iter()
-                .filter(|&i| want == 0 || g.data.sig(i).and_then(|s| fnv_game::functions::items::form_type_code(&s)) == Some(want))
-                .map(|i| XVal::Ref(i.0))
+                .filter(|&(i, equipped)| {
+                    (want == 0 || g.data.sig(g.unclone(i)).and_then(|s| fnv_game::functions::items::form_type_code(&s)) == Some(want))
+                        && (!no_non_playable || !g.is_item_non_playable(i))
+                        && (!no_quest || !g.world.is_quest_item(i))
+                        && (!no_equipped || !equipped)
+                })
+                .map(|(i, _)| XVal::Ref(i.0))
                 .collect();
             list(g, items)
         }
