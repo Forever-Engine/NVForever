@@ -137,9 +137,6 @@ pub struct Session {
     /// The test aid's pocket for the next spin.
     forced: Option<u8>,
     rng: ChaCha8Rng,
-    /// The player's Luck tilt, read as the menu opens (`fnv_game::casino::luck_tilt`,
-    /// casino-luck.md §4).
-    luck_tilt: f64,
     /// The table in the world the menu is at ([`world_table`]): the menu's table and
     /// camera stand where it does, the room around it the backdrop (nvforever
     /// `roulette_view.rs`).
@@ -410,7 +407,7 @@ fn open(
     mut next: ResMut<NextState<PlayState>>,
     mut screen: ResMut<RouletteScreen>,
     paused: Res<Paused>,
-    mut sim: ResMut<SimState>,
+    sim: ResMut<SimState>,
     script: Option<ResMut<ScriptState>>,
     aid: Res<RouletteAid>,
     time: AidTime,
@@ -467,8 +464,6 @@ fn open(
         if help.is_some() { "; help message shown (first use)" } else { "" }
     );
     let bet = table.clamp_bet(5);
-    let luck_tilt = crate::script::with_world(rt, &mut sim, |rt| fnv_game::casino::player_luck_tilt(&mut rt.game));
-    info!("roulette: Luck tilt {luck_tilt:+.2} (casino-luck.md)");
     let table_ref = world_table(&sim, play.as_deref(), asked.table, def.roulette_model.as_deref(), "roulette");
     match table_ref {
         Some(t) => info!("roulette: at the table {t} in the world (asked by {:?})", asked.table),
@@ -499,7 +494,6 @@ fn open(
         banned: false,
         forced: None,
         rng: ChaCha8Rng::seed_from_u64(seed(&aid, asked.casino, now)),
-        luck_tilt,
         table_ref,
         coop,
     });
@@ -775,7 +769,7 @@ fn apply(mut input: MessageReader<RouletteInput>, mut screen: ResMut<RouletteScr
                     }
                     continue;
                 }
-                let pocket = s.forced.take().unwrap_or_else(|| rules::spin_with_luck(&mut s.rng, &s.table, s.luck_tilt));
+                let pocket = s.forced.take().unwrap_or_else(|| rules::spin(&mut s.rng));
                 let clip = (rand_core::RngCore::next_u32(&mut s.rng) % 3 + 1) as u8;
                 if begin_spin(s, &mut sim, now, pocket, clip, &mut stats) {
                     play(sounds::SPIN);
@@ -1061,7 +1055,6 @@ pub fn report_progress_fixture(step: usize) -> RouletteScreen {
         banned: false,
         forced: None,
         rng: ChaCha8Rng::seed_from_u64(step as u64),
-        luck_tilt: 0.0,
         table_ref: None,
         coop: None,
     }))
@@ -1112,7 +1105,6 @@ mod tests {
                 banned: false,
                 forced: None,
                 rng: ChaCha8Rng::seed_from_u64(1),
-                luck_tilt: 0.0,
                 table_ref: None,
                 coop: Some(Coop { id: WHEEL, seen: Some(0), asked: None, synced: Some(0), others: Vec::new(), wait_line: None }),
             };
@@ -1236,7 +1228,7 @@ mod tests {
 
     #[test]
     fn closed_lines_say_why() {
-        assert!(casino::closed_line(Closed::NoChips, "The Tops").contains("The Tops chips"));
-        assert!(casino::closed_line(Closed::Banned, "The Tops").contains("banned"));
+        assert!(casino::closed_line(Closed::NoChips, "The Kegs").contains("The Kegs chips"));
+        assert!(casino::closed_line(Closed::Banned, "The Kegs").contains("banned"));
     }
 }

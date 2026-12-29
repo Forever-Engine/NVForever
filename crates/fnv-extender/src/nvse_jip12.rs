@@ -123,6 +123,8 @@ pub trait NvseJip12Game {
     fn current_climate(&self) -> Option<FormId>;
     fn current_climate_weathers(&self) -> Vec<crate::nvse_jip7::ClimateWeather>;
     fn current_climate_default_weather(&self) -> Option<FormId>;
+    fn climate_refresh_gen(&self) -> u64;
+    fn session_climate_data(&self, climate: FormId, original: fnv_world::sky::Climate) -> fnv_world::sky::Climate;
     fn script_wind(&self) -> Option<f32>;
     fn moon_textures(&self) -> [Option<String>; 8];
     fn take_lightning(&mut self) -> bool;
@@ -253,6 +255,67 @@ impl NvseJip12Game for Game<'_> {
             }
         }
         best.map(|(_, w)| w)
+    }
+
+    /// Monotonic counter incremented by `RefreshCurrentClimate` so the sky renderer
+    /// rebuilds even when the active climate's FormID has not changed.
+    fn climate_refresh_gen(&self) -> u64 {
+        self.other.jip12.climate_refresh_gen
+    }
+
+    /// Overlay session `CLMT` edits (`SetClimateTraitNumeric`, `SetClimateSunTexture`,
+    /// `SetClimateSunGlareTexture`, `SetClimateNightSkyModel`, and
+    /// `ClimateAddWeatherType` / `ClimateRemoveWeatherType`) onto an authored
+    /// `fnv_world::sky::Climate` [documented: RefreshCurrentClimate; hypothesis: all
+    /// session CLMT setters take effect on refresh/rebuild].
+    fn session_climate_data(&self, climate: FormId, mut original: fnv_world::sky::Climate) -> fnv_world::sky::Climate {
+        let num_override = |key: &str| match self.field_overrides.get(&(climate, key.to_string())) {
+            Some(XVal::Num(n)) => Some(*n),
+            _ => None,
+        };
+        let str_override = |key: &str| match self.field_overrides.get(&(climate, key.to_string())) {
+            Some(XVal::Str(s)) => Some(if s.is_empty() { None } else { Some(s.clone()) }),
+            _ => None,
+        };
+        if let Some(v) = num_override("TNAM/sunrise_begin") {
+            original.sunrise.0 = (v as f32) / 6.0;
+        }
+        if let Some(v) = num_override("TNAM/sunrise_end") {
+            original.sunrise.1 = (v as f32) / 6.0;
+        }
+        if let Some(v) = num_override("TNAM/sunset_begin") {
+            original.sunset.0 = (v as f32) / 6.0;
+        }
+        if let Some(v) = num_override("TNAM/sunset_end") {
+            original.sunset.1 = (v as f32) / 6.0;
+        }
+        if let Some(v) = num_override("TNAM/volatility") {
+            original.volatility = v.clamp(0.0, 255.0) as u8;
+        }
+        if let Some(v) = num_override("TNAM/moons_phase_length") {
+            original.moons = v.clamp(0.0, 255.0) as u8;
+        }
+        if let Some(v) = str_override("FNAM/") {
+            original.sun_texture = v;
+        }
+        if let Some(v) = str_override("GNAM/") {
+            original.sun_glare_texture = v;
+        }
+        if let Some(v) = str_override("MODL/") {
+            original.model = v;
+        }
+        if self.other.jip7.climate_weathers.contains_key(&climate) {
+            original.weathers = self
+                .climate_weathers(climate)
+                .into_iter()
+                .map(|w| fnv_world::sky::WeatherChoice {
+                    weather: w.weather.0,
+                    chance: w.chance.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                    global: w.global.map(|g| g.0),
+                })
+                .collect();
+        }
+        original
     }
 
     /// SetWindDirection's angle as the engine draws it: degrees from the game's +x axis

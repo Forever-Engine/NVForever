@@ -90,6 +90,7 @@ pub mod coop_mates;
 pub mod coop_subtitles;
 pub mod coop_social;
 pub mod coop_audio;
+pub mod coop_listen;
 pub mod coop_tables;
 pub mod coop_party;
 pub mod darts_foes;
@@ -597,7 +598,6 @@ impl Plugin for PlayPlugin {
             .add_plugins((sim::SimPlugin, phys::PhysPlugin, player::PlayerPlugin, activate::ActivatePlugin, menu::MenuPlugin, dropped::DroppedPlugin, moved::MovedPlugin, pause::PausePlugin, wait::WaitPlugin, flashlight::FlashlightPlugin))
             .add_plugins((script::ScriptPlugin, codemod_p2a::CodemodPhase2aPlugin, codemod_audio_live::CodemodAudioLivePlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin))
             .add_plugins((radio::RadioPlugin, voice::VoicePlugin, holotape::HolotapePlugin, loading::LoadingPlugin, dialogue_look::DialogueLookPlugin, hud::HudPlugin, compass::CompassPlugin))
-            .add_plugins(coop_voice::CoopVoicePlugin)
             .add_plugins((world_sounds::WorldSoundsPlugin, effect_sounds::EffectSoundsPlugin, reticle::ReticlePlugin, quick_loot::QuickLootPlugin, xp_meter::XpMeterPlugin, radiation::RadiationPlugin, borders::BordersPlugin))
             .add_plugins((ui_sounds::UiSoundsPlugin, pad::PadPlugin, key_repeat::KeyRepeatPlugin, rumble::RumblePlugin, shake::ShakePlugin, script_input::ScriptInputPlugin, aim_assist::AimAssistPlugin))
             .add_plugins(script_switches::ScriptSwitchesPlugin)
@@ -615,6 +615,8 @@ impl Plugin for PlayPlugin {
             .add_plugins((coop_hold::CoopHoldPlugin, coop_downed::CoopDownedPlugin, coop_mates::CoopMatesPlugin, coop_subtitles::CoopSubtitlesPlugin, coop_skip::CoopSkipPlugin))
             // Co-op text chat: the line, the host's checks, the bubbles' text (#8124).
             .add_plugins(coop_chat::CoopChatPlugin)
+            // Listen to Conversation (#5218).
+            .add_plugins(coop_listen::CoopListenPlugin)
             .add_plugins(tutorial_menu::TutorialMenuPlugin)
             .add_plugins(book_menu::BookMenuPlugin)
             .add_plugins(credits::CreditsPlugin)

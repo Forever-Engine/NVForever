@@ -2034,6 +2034,16 @@ impl RecordFields {
         Some(fields.get_or_init(|| numeric_fields(&self.schema, r)))
     }
 
+    /// The schema's name of `code` in the enum field `field` of a record's subrecord, as a
+    /// decoded record names it.
+    pub(crate) fn enum_name(&self, sig: &[u8; 4], sub: &[u8; 4], field: &str, code: i64) -> Option<&str> {
+        let TypeDef::Struct(fields) = resolve(&self.schema, &self.schema.lookup(sig, sub)?.ty) else { return None };
+        match resolve(&self.schema, &fields.iter().find(|f| f.name == field)?.ty) {
+            TypeDef::Enum { values, .. } => values.iter().find(|(c, _)| *c == code).map(|(_, name)| name.as_str()),
+            _ => None,
+        }
+    }
+
     /// How many records there are (decoded or not).
     pub fn len(&self) -> usize {
         self.records.len()

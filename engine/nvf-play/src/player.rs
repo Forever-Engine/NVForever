@@ -43,7 +43,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use fnv_phys::{CharacterInput, CharacterStep, Owner, Stroke};
+use fnv_phys::{CharacterInput, CharacterStep, Owner, RayHit, Stroke};
 use fnv_sim::FormId;
 use fnv_world::cell_of;
 use std::collections::BTreeSet;
@@ -586,6 +586,7 @@ impl Plugin for PlayerPlugin {
                     .after(crate::phys::PhysSystems),
             )
             .add_systems(Update, crate::control::place_camera.in_set(PlaySet::Physics).after(log_status));
+        crate::save::add_save_hook(app, PUT_THERE_HOOK);
         app.init_resource::<crate::inertia::MovementInertia>().add_systems(Update, (crate::inertia::follow_weapon.after(PlaySet::Sync).after(crate::combat::draw_marks), crate::inertia::log_switches));
         // Sprint's shared state and the bindings kept on its switch.
         app.add_plugins(crate::stance::StancePlugin);
@@ -679,8 +680,10 @@ impl Plugin for PlayerPlugin {
         // The detached camera's switch and its 360-degree movement rows (`crate::control`).
         crate::control::add_detached_camera(app);
         crate::control::add_aim_mode(app);
-        // Sprint's Hold or Toggle (Controls › Movement, after its control; #6634).
+        // Sprint's Hold or Toggle (Controls › Movement, after its control; #6634) and
+        // Sprint customization rows (NVF Features › Gameplay, after Sprint).
         crate::sprint::add_sprint_mode(app);
+        crate::sprint::add_sprint_settings(app);
         // The holstered and the aiming camera spots and where they are: each slider greyed
         // while its switch is off (`settings_layout::NEEDS`) [design: owner 2026-12-07 and
         // 2026-12-08, #6536].
@@ -881,10 +884,11 @@ fn grab_cursor(
     mut wanted_before: Local<Option<(bool, bool)>>,
     switches: Option<Res<crate::script_switches::ScriptSwitches>>,
     pad_pointer: Option<Res<crate::pad::pointer::PadPointer>>,
-    (glance, phase3f, phase3g): (
+    (glance, phase3f, phase3g, terminal): (
         Option<Res<crate::pipboy::glance::Glance>>,
         Option<Res<crate::codemod_p3f::Phase3fBridge>>,
         Option<Res<crate::codemod_p3g::Phase3gBridge>>,
+        crate::terminal::PointerWait,
     ),
     #[cfg(target_os = "ios")] mut ios_capture: ResMut<IosMouseCapture>,
 ) {
@@ -954,6 +958,8 @@ fn grab_cursor(
     let message_box = tweaks.as_ref().is_some_and(|t| t.no_pointer_in_message_box) && panel.is_some_and(|p| p.view.is_some()) && window.focused && !driven;
     let message_box = message_box || (tweaks.as_ref().is_some_and(|t| t.no_pointer_in_dialogue) && talk.is_some_and(|t| t.view.is_some()) && window.focused && !driven);
     let visible = (cfg!(target_os = "android") || (!grab && (wanted || driven || !window.focused || hud_cursor) && !over_lock.is_some_and(|o| o.0))) && !message_box;
+    // Nor is it shown before the view has come to a terminal's own screen.
+    let visible = visible && !(terminal.waits() && window.focused && !driven);
     if !cfg!(target_os = "android") && (cursor.grab_mode != mode || cursor.visible != visible) {
         cursor.grab_mode = mode;
         cursor.visible = visible;
@@ -1667,7 +1673,7 @@ const STICK_LOOK_RADIANS: f32 = 0.001;
 /// from far above (a start under the terrain). Indoors with nothing below, the start moves to the nearest door arrival into
 /// the cell ([`safe`]). With the `NVF_PLAY_TEST_NEAR` aid, a standing spot next to its
 /// reference replaces the start.
-fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut near: ResMut<NearAid>, sim: Res<SimState>) {
+fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut near: ResMut<NearAid>, sim: Res<SimState>, save: Option<Res<crate::save::PendingEngine>>) {
     if phys.player.is_some() || !phys.ready_around(player.feet) {
         return;
     }
@@ -1702,12 +1708,14 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
         }
     }
     let start = player.feet;
-    let mut hit = phys.place_player(start, player.eye_height, 100_000.0);
-    if hit.is_none() {
+    // The save's own word when its engine part waits yet, else what its hook put back.
+    let meant = save.and_then(|s| s.0.extra.get(PUT_THERE_HOOK.key).and_then(PutThere::read)).or(phys.put_there);
+    let mut hit = if meant.is_some() { place_as_saved(&mut phys, start, player.eye_height) } else { phys.place_player(start, player.eye_height, 100_000.0) };
+    if hit.is_none() && meant.is_none() {
         if let Space::Interior(cell) = phys.space {
             if let Some((spot, feet)) = rescue(&mut phys, &sim, cell, start, "the start has nothing under it") {
                 (player.feet, player.heading) = (feet, spot.heading);
-                phys.placed_at = Some(feet);
+                phys.put_by_game(feet);
                 return;
             }
         } else {
@@ -1732,7 +1740,10 @@ fn place_initial(mut phys: ResMut<PhysState>, mut player: ResMut<Player>, mut ne
     let feet = phys.player.as_ref().expect("placed").feet;
     player.feet = feet;
     player.placed = Some(feet);
-    phys.placed_at = Some(feet);
+    phys.put_by_game(feet);
+    if meant.is_some() {
+        phys.put_there = meant;
+    }
     info!(
         "player placed: feet ({:.0}, {:.0}, {:.1}), ground {}, terrain z {}",
         feet[0],
@@ -1969,6 +1980,82 @@ pub(crate) fn fall_rule(feet: [f32; 3], terrain: Option<f32>, placed: Option<[f3
         return FallRule::BackToPlaced(placed, t);
     }
     FallRule::Ground(t)
+}
+
+/// How long a player the game put under the land may stay in the air there before they
+/// count as falling [design, #9615: the original has no such check that we know of, and a
+/// script that parks the player for a scene moves them back itself; this ends the fall when
+/// none does].
+pub(crate) const PUT_THERE_AIR: f32 = 30.0;
+
+/// The player as the game put them (`PhysState::put_there`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct PutThere {
+    /// Seconds in the air under the land since then, or since they last stood or swam.
+    air: f32,
+    /// The log has said that they are left there.
+    told: bool,
+}
+
+impl PutThere {
+    /// A save's value of [`PUT_THERE_HOOK`]: the seconds in the air so far.
+    fn read(v: &serde_json::Value) -> Option<PutThere> {
+        let air = v.as_f64().map(|a| a as f32).filter(|a| (0.0..=PUT_THERE_AIR).contains(a))?;
+        Some(PutThere { air, told: false })
+    }
+}
+
+/// A save made while the game has the player under the land says so (#9615), so the load
+/// leaves them there too instead of putting them on the land over it. A co-op guest's save
+/// is its own game's (`crate::save`), and has none of a place the host's script chose.
+pub(crate) const PUT_THERE_HOOK: crate::save::SaveHook = crate::save::SaveHook {
+    key: "player_put_there",
+    save: |w| w.get_resource::<PhysState>()?.put_there.filter(|p| p.told).map(|p| p.air.into()),
+    load: |w, v| {
+        if let (Some(put), Some(mut phys)) = (PutThere::read(v), w.get_resource_mut::<PhysState>()) {
+            phys.put_there = Some(put);
+        }
+    },
+    remap: None,
+};
+
+/// The start of a save made where the game had put the player under the land: on the floor
+/// at their feet, or in the air where they were.
+pub(crate) fn place_as_saved(phys: &mut PhysState, start: [f32; 3], eye_height: f32) -> Option<RayHit> {
+    phys.place_player(start, eye_height, 200.0)
+}
+
+/// The fall-through rule for the player this frame, `dt` seconds after the last. A player
+/// the game itself put under the land (a script's MoveTo or SetPos, a door, a co-op
+/// summons) has not fallen: they are left there, for as long as they stand or swim, and
+/// for [`PUT_THERE_AIR`] in the air (#9615: the rule took a script's holding place far
+/// under the map for a fall and pulled the player out of it on the next frame). Once they
+/// have been over the rule's depth, a fall is a fall.
+pub(crate) fn fall_check(phys: &mut PhysState, dt: f32) -> FallRule {
+    let Some((feet, held_up)) = phys.player.as_ref().map(|c| (c.feet, c.grounded || c.swimming)) else { return FallRule::Stay };
+    let terrain = phys.terrain_z(feet[0], feet[1]);
+    let rule = fall_rule(feet, terrain, phys.placed_at);
+    match rule {
+        FallRule::Stay => {
+            if terrain.is_some_and(|t| feet[2] >= t - FELL_THROUGH) {
+                phys.put_there = None;
+            }
+            return rule;
+        }
+        FallRule::BackToPlaced(..) => return rule,
+        FallRule::Ground(_) => {}
+    }
+    let Some(put) = phys.put_there.as_mut() else { return rule };
+    put.air = if held_up { 0.0 } else { put.air + dt };
+    if put.air > PUT_THERE_AIR {
+        phys.put_there = None;
+        return rule;
+    }
+    if !std::mem::replace(&mut put.told, true) {
+        let by = script_move_text(phys.script_move.as_ref());
+        info!("player put under the land at ({:.0}, {:.0}, {:.0}) by the game: left there{by}", feet[0], feet[1], feet[2]);
+    }
+    FallRule::Stay
 }
 
 /// What the fall-through warning says of the last move of the player by a script, so a fall
@@ -2241,7 +2328,7 @@ fn step(
         clear_npc_script_vel(&mut phys.npcs);
         return;
     }
-    match fall_rule(feet, phys.terrain_z(feet[0], feet[1]), phys.placed_at) {
+    match fall_check(&mut phys, time.delta_secs()) {
         FallRule::Stay => {}
         FallRule::Ground(t) => {
             warn!("player fell through at ({:.0}, {:.0}, {:.0}), terrain z {t:.0}: back on the ground{}", feet[0], feet[1], feet[2], script_move_text(phys.script_move.as_ref()));
@@ -2902,6 +2989,32 @@ fn log_status(time: Res<Time>, phys: Res<PhysState>, player: Res<Player>, mut st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pointer of a terminal used on its own screen shows once the view is there; the
+    /// monitor's shows at once, and an unfocused window leaves the desktop's alone.
+    #[test]
+    fn a_terminals_pointer_shows_once_the_view_is_at_its_screen() {
+        use crate::terminal::{Page, Session, TerminalScreen, WorldScreen, WorldScreenState};
+        use fnv_sim::FormId;
+        let mut app = App::new();
+        app.insert_resource(State::new(PlayState::Menu)).insert_resource(crate::script_draw::tests::play_over(&[])).add_systems(Update, grab_cursor);
+        let id = app.world_mut().spawn((PrimaryWindow, Window { focused: true, ..default() }, CursorOptions::default())).id();
+        let mut shown = |open: bool, screen: WorldScreen, focused: bool| {
+            let page = Page::LockedOut(Default::default());
+            app.insert_resource(TerminalScreen(open.then_some(Session { reference: FormId(1), base: FormId(2), page }))).insert_resource(screen);
+            app.world_mut().get_mut::<Window>(id).unwrap().focused = focused;
+            app.update();
+            app.world().get::<CursorOptions>(id).unwrap().visible
+        };
+        let real = |state, there| WorldScreen { enabled: true, state, there };
+        assert!(!shown(true, real(WorldScreenState::Undecided, false), true), "just opened");
+        assert!(!shown(true, real(WorldScreenState::On, false), true), "on the way");
+        assert!(shown(true, real(WorldScreenState::On, true), true), "there");
+        assert!(shown(true, real(WorldScreenState::On, false), false), "another window has the focus");
+        assert!(shown(true, real(WorldScreenState::Off, false), true), "the monitor");
+        assert!(shown(false, real(WorldScreenState::Undecided, false), true), "another menu");
+        assert!(shown(true, WorldScreen::default(), true), "the setting is off");
+    }
 
     /// The swim jump reads the load order's `fJumpSwimmingMult`, a run-time change before
     /// the plugins' value, and the built-in 2 without either (#7377 gap 5); the sync puts

@@ -295,6 +295,7 @@ use crate::settings_view::{ControlRow, Folding, Found, RailItem, RowId, Settings
 use fnv_util::words::{tr, tr_str, trf};
 
 mod fos_import;
+pub use fos_import::{FosImporter, FosInputs, FosOutput};
 pub mod left_out_notice;
 pub mod restart_prompt;
 use crate::start_menu::{color, highlight_colors, text as sm_text, Faces, Shade, BASE, COLUMN, ITEM, LINE, RIGHT, SUB_RIGHT, SUB_WIDTH};
@@ -5097,18 +5098,34 @@ fn collect_search_keys(
     paused: Option<Res<Paused>>,
     page: Option<Res<Page>>,
     view: Option<Res<PauseView>>,
+    (native_cfg, native_state): (Option<Res<mods_native::NativeMcmConfig>>, Option<Res<mods_native::NativeMcmState>>),
     (form, live_tool, creator, chat): TypingOver,
     mut out: ResMut<SearchKeys>,
     mut capture: ResMut<crate::bindings::KeyboardCapture>,
 ) {
     let keys = keys.snapshot();
     let events: Vec<KeyboardInput> = typed.read().filter(|e| switching.as_ref().is_none_or(|s| s.allows(e))).cloned().collect();
-    // The settings page's search or typed value, or the load page's rename prompt (module notes).
-    let open = paused.is_some_and(|p| p.0) && page.zip(view).is_some_and(|(p, v)| match *p {
-        Page::Settings { .. } => v.scope == SettingsScope::Search || v.focus == SettingsFocus::SearchText || v.typed.is_some() || (v.scope == codemod_settings::SCOPE && v.code_mods.editing()),
-        Page::Load { .. } => v.rename.is_some(),
-        _ => false,
-    });
+    let native_typing = native_cfg.is_some_and(|c| c.enabled)
+        && native_state.is_some_and(|s| {
+            matches!(
+                s.focus,
+                mods_native::NativeMcmFocus::Search | mods_native::NativeMcmFocus::TextModal
+            )
+        });
+    // The settings page's search or typed value, the load page's rename prompt, or the opt-in
+    // Native MCM search / text modal (module notes).
+    let open = paused.is_some_and(|p| p.0)
+        && page.as_deref().is_some_and(|p| match *p {
+            Page::Settings { .. } => view.as_deref().is_some_and(|v| {
+                v.scope == SettingsScope::Search
+                    || v.focus == SettingsFocus::SearchText
+                    || v.typed.is_some()
+                    || (v.scope == codemod_settings::SCOPE && v.code_mods.editing())
+            }),
+            Page::Load { .. } => view.as_deref().is_some_and(|v| v.rename.is_some()),
+            Page::Mods => native_typing,
+            _ => false,
+        });
     let modifiers = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
     out.0 = if open { search_keys(&events, modifiers) } else { Vec::new() };
     // A live tool's text field (nvforever's visual preset editor) or the character creator's
@@ -10084,7 +10101,7 @@ mod tests {
             let mut h = SaveHeader::new(if name == "autosave" { SaveKind::Auto } else { SaveKind::Manual });
             h.saved_unix = t;
             h.player_name = "Courier".into();
-            h.location = "Goodsprings".into();
+            h.location = "Dustyhollow".into();
             list.saves.push((PathBuf::from(format!("{name}.nvfsave")), h));
         }
         app.insert_resource(list);
@@ -11003,11 +11020,11 @@ mod tests {
     #[test]
     fn save_page_lists_new_save_and_manual_slots_only_and_creates_new_slot() {
         let dir = temp_save_dir("list");
-        write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Goodsprings", b"old1");
-        write_test_save(&dir, "Save 3", SaveKind::Manual, 200, 5, "Primm", b"old3");
-        write_test_save(&dir, fnv_save::AUTO_NAME, SaveKind::Auto, 300, 6, "Novac", b"auto");
-        write_test_save(&dir, fnv_save::QUICK_NAME, SaveKind::Quick, 400, 7, "Novac", b"quick");
-        write_test_save(&dir, fnv_save::SYSTEM_NAME, SaveKind::System, 500, 8, "Novac", b"sys");
+        write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Dustyhollow", b"old1");
+        write_test_save(&dir, "Save 3", SaveKind::Manual, 200, 5, "Brack", b"old3");
+        write_test_save(&dir, fnv_save::AUTO_NAME, SaveKind::Auto, 300, 6, "Tully", b"auto");
+        write_test_save(&dir, fnv_save::QUICK_NAME, SaveKind::Quick, 400, 7, "Tully", b"quick");
+        write_test_save(&dir, fnv_save::SYSTEM_NAME, SaveKind::System, 500, 8, "Tully", b"sys");
 
         let mut app = resume_app();
         app.insert_resource(crate::save::SaveConfig::with_dir(Some(dir.clone())));
@@ -11035,8 +11052,8 @@ mod tests {
     #[test]
     fn save_page_overwrite_cancel_preserves_existing_file_and_accept_overwrites_for_load() {
         let dir = temp_save_dir("overwrite");
-        let save1 = write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Goodsprings", b"{\"v\":1}");
-        write_test_save(&dir, "Save 2", SaveKind::Manual, 200, 5, "Primm", b"{\"v\":2}");
+        let save1 = write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Dustyhollow", b"{\"v\":1}");
+        write_test_save(&dir, "Save 2", SaveKind::Manual, 200, 5, "Brack", b"{\"v\":2}");
         let orig_bytes = std::fs::read(&save1).unwrap();
 
         let mut app = resume_app();
@@ -11093,11 +11110,11 @@ mod tests {
 
         // Perform the overwrite through the regular fnv_save::write safeguard and verify
         // the Load page lists it newest-first and loads the updated file.
-        write_test_save(&dir, &reqs[0].name, reqs[0].kind, 300, 12, "Novac", b"{\"v\":99}");
+        write_test_save(&dir, &reqs[0].name, reqs[0].kind, 300, 12, "Tully", b"{\"v\":99}");
         assert!(!save1.with_extension(format!("{}.tmp", fnv_save::EXTENSION)).exists());
         let reread = fnv_save::read(&save1).unwrap();
         assert_eq!(reread.header.level, 12);
-        assert_eq!(reread.header.location, "Novac");
+        assert_eq!(reread.header.location, "Tully");
         assert_eq!(reread.body, b"{\"v\":99}");
 
         press_only(&mut app, KeyCode::KeyL);

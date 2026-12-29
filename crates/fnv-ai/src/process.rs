@@ -172,6 +172,13 @@ impl LoadedArea {
     }
 }
 
+/// Where `door` stands when it is a door that opens in place: a placed reference that leads
+/// nowhere.
+pub(crate) fn in_place_at(game: &Game, door: FormId) -> Option<(Space, [f32; 3])> {
+    let r = game.world.placed.get(door).filter(|r| r.teleport.is_none())?;
+    Some((crate::goal::space_of_cell(game.world.placed, r.cell?), r.pos))
+}
+
 /// [`crate::Ai::update_low`]'s mover: the walker's own steps, every door open.
 struct Low;
 
@@ -182,6 +189,35 @@ impl Ai {
     /// into the loaded area ([`Ai::low_update`]). `None`: nothing is (headless runs).
     pub fn set_loaded(&mut self, loaded: Option<LoadedArea>) {
         self.loaded = loaded;
+    }
+
+    /// The other places somebody may be looking at: the surroundings of co-op guests away
+    /// from the host, and the far side of a seamless door loaded ahead. A locked door there
+    /// keeps its lock against an actor, as one in the loaded area does ([`Ai::door_unseen`]),
+    /// and nobody is put at its first package's place from or to there ([`Ai::start_at_place`]).
+    pub fn set_also_loaded(&mut self, areas: Vec<LoadedArea>) {
+        self.also_loaded = areas;
+    }
+
+    /// The places last given by [`Ai::set_also_loaded`].
+    pub fn also_loaded(&self) -> &[LoadedArea] {
+        &self.also_loaded
+    }
+
+    /// Whether `door` opens in place (it is no load door) where no player is: in neither the
+    /// loaded area nor the other places of [`Ai::set_also_loaded`]. Its lock does not keep an
+    /// actor out, key or no key, and stays on [observed: base game, door 0x000CE892, runs
+    /// p114b and p115a; docs/spec-notes/packages.md §8.1]. Not while nothing was said to be
+    /// loaded (headless runs, tests) [design].
+    pub(crate) fn door_unseen(&self, game: &Game, door: FormId) -> bool {
+        let Some(loaded) = self.loaded.as_ref() else { return false };
+        in_place_at(game, door).is_some_and(|(space, pos)| !std::iter::once(loaded).chain(&self.also_loaded).any(|l| l.holds(space, pos)))
+    }
+
+    /// Every place somebody may be looking at: the loaded area, then those of
+    /// [`Ai::set_also_loaded`]. `None` while nothing was said to be loaded.
+    pub(crate) fn watched(&self) -> Option<Vec<LoadedArea>> {
+        self.loaded.as_ref().map(|l| std::iter::once(l).chain(&self.also_loaded).cloned().collect())
     }
 
     /// The loaded area last given by [`Ai::set_loaded`].
@@ -419,10 +455,19 @@ impl Ai {
         }
         // Re-check the actor's package before walking a whole low-process interval so a
         // quest flag or schedule change that happened since the last periodic choice takes
-        // effect before path planning (issue #3041) [design].
+        // effect before path planning (issue #3041) [design]. Not one coming into the loaded
+        // area, updated every frame: the periodic choice is often enough for its short steps,
+        // as in sight. Chosen every frame, packages with a random condition were drawn again
+        // each time, until one that keeps the actor at home won (#10408) [documented: GECK
+        // wiki, a change of process level is not among what asks for a choice].
         self.no_door_out_of_sight(game, actor);
-        if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
+        let periodic = self.coming.contains(&actor) && game.current_package(actor).is_some();
+        if periodic {
+            game.package_turn_with_loaded(actor);
+        } else if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
             game.update_package(actor);
+            // This is its periodic choice out here: every 18 s or 120 s (#10481).
+            game.package_chosen(actor);
         }
         let mut left = seconds;
         let package = self.agents.get(&actor).and_then(|a| a.package);
