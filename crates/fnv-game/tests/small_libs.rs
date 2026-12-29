@@ -1054,6 +1054,32 @@ fn clear_file_cache_reports_whether_a_matching_entry_was_evicted() {
 }
 
 #[test]
+fn clear_file_cache_honors_to_clear_type_for_ini_and_json() {
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    // Prime INI cache with a cache-only key (not on disk) and JSON cache with a cache-only edit.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:OnlyCache" "OwnedLocal.ini" 77)"#), n(77.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 22 "OwnedCacheType.json" "/k" 0 0 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(22.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 88 "OwnedCacheType.json" "/k" 0 1 0)"#), n(1.0));
+    // Wrong cache type or unknown type evicts neither and returns 0.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 1)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrDefault_Cached "Main:OnlyCache" "OwnedLocal.ini" 0)"#), n(77.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedCacheType.json" 0)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(88.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 2)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedCacheType.json" 2)"#), n(0.0));
+    // Matching cache type evicts only that cache and re-reads disk values.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 0)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrDefault_Cached "Main:OnlyCache" "OwnedLocal.ini" 0)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(88.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedCacheType.json" 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedCacheType.json" 1)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(22.0));
+}
+
+#[test]
 fn ini_sibling_paths_read_owned_files_and_share_session_cache_values() {
     files();
     let f = fixture();
