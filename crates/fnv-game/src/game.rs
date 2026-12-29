@@ -11965,11 +11965,11 @@ impl<'a> Game<'a> {
                     if e.effect == crate::aid::USAGE_MONITOR {
                         x.usage += e.magnitude as f64;
                     }
-                    let (id, duration, change) = (x.id, x.duration, x.change);
+                    let (id, duration, change, inactive) = (x.id, x.duration, x.change, x.inactive);
                     if duration != before {
                         self.emit(EventKind::EffectExtended { id, target, source, duration });
                     }
-                    started.push(crate::aid::Applied { id, effect: e.effect, change, duration, extended: true, inactive: false });
+                    started.push(crate::aid::Applied { id, effect: e.effect, change, duration, extended: true, inactive });
                     continue;
                 }
             }
