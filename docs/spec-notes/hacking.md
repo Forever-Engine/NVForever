@@ -524,8 +524,9 @@ decode` of the models they name, 2026-12-27]:
 
 How it is shown [design]:
 
-- The picture is drawn on a copy of the glass 0.08 units in front of the placed one; the
-  still text cards are hidden meanwhile. Of a shape's separate pieces only those at least
+- The picture is drawn on a copy of the glass 0.08 units in front of the placed one. It
+  comes in over the idle screen as the view goes up to it, and goes again on the way back;
+  the still text cards go as it comes. Of a shape's separate pieces only those at least
   half as large as the largest count as glass, and of two the one nearer to where the
   player looks is used. Up is the room's up, whichever way the texture runs.
 - The glass is seldom as wide for its height as the canvas, so all of the canvas is
@@ -534,6 +535,8 @@ How it is shown [design]:
 - The view takes 0.6 s in and 0.4 s back, and stops where the glass fills the picture's
   height or width but for a margin (1.15 times its size). A wide split-screen half is
   framed for the angle it is drawn with (`split::view`).
+- The mouse pointer is not shown and lights nothing until the view is at the glass: the
+  rows and characters move under it on the way, and each would sound.
 - The monitor is drawn instead for any other model, with touch controls, and from behind
   or far round the side (the cosine of the angle from straight in front under 0.2).
 - When the glass is gone (its cell left), or the player was moved more than 512 units, the

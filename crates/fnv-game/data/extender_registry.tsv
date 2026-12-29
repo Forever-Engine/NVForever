@@ -313,7 +313,7 @@ clamptoground	nvse_jippp	implemented	Queues a ClampToGround request drained each
 clear	script	stub	Returns 0 without clearing anything when called from a script. Only typing clear, cls or clr at the console empties the scrollback.
 clearactivequest	nvse_jip10	implemented	Clears the active quest. GetActiveObjectives then returns no array.
 clearallhotkeys	nvse_lu2	partial	Clears all eight script hotkey slots and their health/mod data, but the live player hotkey wheel uses separate engine bindings and is unchanged.
-cleararmoralttexture	nvse_plugins	stub	Checks arguments and can report success without clearing any alternate textures.
+cleararmoralttexture	nvse_jg5	partial	Removes session armor alt texture on models 1-4 by 3D index (all for -1) and reads back via getters including TempCloneForm isolation, tested. Drawn models still read plugin textures.
 clearbit	script	implemented	Clears a selected bit in a 32-bit integer.
 clearcinematictextqueue	nvse_showoff4	review	Increments quest_updates_killed so quest_messages drops waiting quest lines. Whether the currently shown on-screen line also clears is [hypothesis].
 clearcustommapmarker	nvse_jg8	implemented	Clears the player's custom map marker and returns 1 even when none was set. Tested.
@@ -1424,7 +1424,7 @@ getnthperkentryfunction	nvse_gaps	implemented	Returns the entry point number for
 getnthperkentrystring	nvse_gaps	implemented	Returns the button label string of the perk entry point at the index or an empty string for entries without one.
 getnthperkentrytype	nvse_gaps	partial	Returns ability and quest types but collapses all entry point subtypes to 1.
 getnthperkentryvalue1	nvse_jip2	implemented	Returns the first numeric value of the perk entry point at the index, 0 when unset and -1 past the last entry.
-getnthperkentryvalue2	nvse_plugins	stub	Always returns -1. No second perk entry value is read or written.
+getnthperkentryvalue2	nvse_jip2	implemented	Returns the second numeric value (EPFD[4..8]) of a two-value perk entry point (Add Range To Value or *_Actor_Value_Mult) [hypothesis: live probe observed only the no-op cases], or -1 for single-value, non-EntryPoint, or out-of-range entries.
 getnthquestobjective	call	implemented	Returns the objective index at the given position in the quest record order, or minus 1 when the position is past the end.
 getnthregionweatherchance	nvse_jg4	review	Returns 1-based chance in GetRegionWeathers order (index 0 and OOB read 0), tested in jg4.rs. The general chance-descending, ties-reversed rule in game_order remains [hypothesis].
 getnthregionweatherglobal	nvse_jg4	partial	Returns the entry global 1-based or 0 absent, tested, but reads the record global on WeatherMegaton entry 1 where the original read none and reads 0 instead of crashing when missing.
@@ -3074,7 +3074,7 @@ setnthperkentryform	nvse_lu3	partial	Changes an Ability entry's spell or a Quest
 setnthperkentryfunction	nvse_lu3	partial	Changes an entry-point entry's code in the session perk copy for getters and entry-point consumers, tested, but codes 74-255 are accepted although the documented table is 0-73.
 setnthperkentrystring	nvse_lu3	implemented	Sets an entry-point entry's button label in the session perk copy, read back by the getter and used by activate choices. Tested.
 setnthperkentryvalue1	nvse_jip2	implemented	Changes the first numeric value of a perk entry point for the session. An invalid index returns -1.
-setnthperkentryvalue2	nvse_plugins	stub	Always returns -1. No second perk entry value is read or written.
+setnthperkentryvalue2	nvse_jip2	implemented	Changes the second numeric value (EPFD[4..8]) of a two-value perk entry point for the session, propagating live into entry_point and GetPerkModifier [hypothesis: live probe observed only the no-op cases]. Returns 0 without mutating for single-value, non-EntryPoint, OOB, or non-PERK entries.
 setnumericgamesetting	nvse_misc	implemented	Changes a numeric game setting and reports success. Integer settings truncate fractional values.
 setnumericinisetting	nvse_settings	implemented	Updates an existing numeric INI setting for the session. Unknown keys fail and camera FOV keys are clamped.
 setnumproj	script	partial	Alias of SetWeaponNumProjectiles. Stores the DNAM projectile count read by the getter, but live shots use the authored projectile count in weapon stats.
