@@ -1222,6 +1222,7 @@ unhandled other vanilla functions: {other:?}");
             "DuplicateNPCStats",
             "GetPCIsClass",
             "SetRigidBodyMass",
+            "LoopGroup",
         ]
             .into_iter()
             .filter(|name| super::super::lookup_name(name).is_some() || lookup(name).is_some())

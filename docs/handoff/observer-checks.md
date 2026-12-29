@@ -1432,8 +1432,44 @@ The numbers above stay put so links to them hold; each item here gives its own p
     (c) what does
     `CNDArrows` (`repair_meter_pips.dds`) show at a weapon's and armour's condition, and does it
     move with it? (d) keys: do the arrow keys and W/S move a row, A the Take All only?
-    (e) the wheel: does `_wheelmoved` move the list and not the selection, and by what? (f)
-    the marker's drag: `dragstarty`, `dragy` and `dragoffsety` through a drag and after it.
+    (e) the wheel: does `_wheelmoved` move the list and not the selection, and by what?
+    (f) **Answered** (menu-xml.md §3.2). [observed] 2026-12-27, original Fallout: New Vegas 1.4.0.525 (040020D0),
+    xNVSE 6.4.9, JIP LN NVSE 57.30 (5730), 1280×720 windowed,
+    GSProspectorSaloonInterior, isolated copy with 10 official masters (in order):
+    FalloutNV, DeadMoney, HonestHearts, OldWorldBlues, LonesomeRoad,
+    GunRunnersArsenal, CaravanPack, ClassicPack, MercenaryPack, TribalPack.
+    No DLL, PDB or third-party source consulted.
+
+    Probes in `tools/capture/nvse/catalogs/issue10351_ui_drag_traits.json`.
+    The original runners used SetCursorPos x y 1 (XML units), Win32 left-button
+    input and WriteStringToFile. For console-only replay, run each ID's GetUIFloat
+    and PrintToConsole lines separately at the indicated phase in the open menu.
+    Supply the input yourself. The catalog neither drives the pointer nor writes files.
+
+    - v7 TraitMenu (1084), scrollbar_vert_marker, parent Y 156: `vert_before`,
+      `vert_down0` at Y 179, `vert_drag90` at 269, `vert_after` on release.
+    - v8 TraitMenu LUM_ResetButton: `btn_hover`, `btn_down`, `btn_up`.
+    - v8 SleepWaitMenu (1012), scrollbar_horiz_marker, parent X 535.8:
+      `horiz_before`, `horiz_down0` at requested X 552.8, `horiz_drag140`
+      after moving right 140, `horiz_after` on release. The v7 Wait attempt
+      had no open menu. Only v8 supplies the horizontal evidence.
+
+    ```text
+    PROBE|vert_before|dsy=-1.0 dy=0.0 doy=0.0 y=0.0
+    PROBE|vert_down0|dsy=179.0 dy=23.0 doy=23.0 y=0.0
+    PROBE|vert_drag90|dsy=179.0 dy=113.0 doy=23.0 y=90.0
+    PROBE|vert_after|dsy=-1.0 dy=113.0 doy=23.0 y=90.0
+    PROBE|btn_hover|md=-999.0 mo=1.0 cl=0.0
+    PROBE|btn_down|md=-999.0 mo=1.0 cl=0.0
+    PROBE|btn_up|md=-999.0 mo=1.0 cl=0.0
+    PROBE|horiz_before|dsx=-1.0 dx=0.0 dox=0.0 md=-999.0 x=0.0
+    PROBE|horiz_down0|dsx=552.0 dx=17.0 dox=17.0 md=-999.0 x=0.0
+    PROBE|horiz_drag140|dsx=552.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+    PROBE|horiz_after|dsx=-1.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+    ```
+
+    Release reset only the start. Position stayed parent-relative and the
+    grab offset stayed fixed. Both v8 targets returned -999 for mousedown.
     (g) how dark is the backing at 193.8 compared with NVForever's at that value?
 
 ## Added 2026-11-06 (the trait menu from its file, issue #1519)
@@ -1957,17 +1993,24 @@ Fallout Behavior, Weapon Drawn, Continue During Combat).
 
 ## Added 2026-11-12 (the versions the built-in extender plugins report)
 
-119. **What do GetPluginVersion and IsDLLLoaded answer for the plugins NVForever builds
-    but never read a version of?** (P2; ext-version.md §5, §6.) NVForever now reports SUP,
-    JIP PP LN, AnhNVSE, NX, CacheUI and hNVSE as installed, the first four at a
-    placeholder version (9999) because no page names one and none was read [design]. With
-    each plugin installed, one runtime query per name: `GetPluginVersion "SUP NVSE Plugin"`,
-    `"JIP PP LN"`, `"AnhNVSE"`, `"Extensions for NVSE"`, `"CUI"`,
-    `"hNVSE"`; and for the plugins whose registered name no page gives (ITR, One111,
-    ppNVSE, vheyes-nvse), the name each prints in `nvse.log` and its version. In the same
-    run `IsDLLLoaded` with each plugin's file name without `.dll`, for
-    `fnv_extender::nvse_plugins::DLLS`, which still lists only the five plugins of the first
-    probe install.
+119. **[PARTIALLY RESOLVED 2026-12-28] What do GetPluginVersion and IsDLLLoaded answer
+    for the built-in extender plugins?** (P2; ext-version.md §5, §6.) Observed live in
+    isolated FNV 1.4.0.525 + xNVSE 6.4.9 staging runs (catalog
+    `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`, zero
+    DLL/PDB/source consulted): `SUP NVSE Plugin` (855), `AnhNVSE` (131),
+    `ClimateControl` (0), `MLF` (7), `ttw_nvse` (333), `Book Menu Restored` (1),
+    `pn_nvse` (2), `JIP PP LN` (observed `57.54`; reported at `57.55` `[design]` to
+    satisfy `>= 57.54` dependents while avoiding `> 57.30 && <= 57.54` incompatibility
+    gates such as MCM Extender 1.6.3 `Data\NVSE\Plugins\Scripts\gr_MCMExtender.txt`
+    line 34, overridable via `[PluginVersions]` in `NVForever.ini`), `Extensions for
+    NVSE` (20), `Plugins+` (17600), `CacheUI` (125; observed `"CUI"` `-1`, legacy wiki
+    alias `"CUI"` retained at `120` `[design]`), `One One One One` (120), and
+    `vheyes-nvse` (22), plus bare `IsDLLLoaded` stems (`1` bare, `0` with `.dll`) for
+    each of those plugins. Zero `9999` (`PresentUnversioned`) placeholders remain in
+    `PLUGINS`. **Still open to observe:** `GetPluginVersion "hNVSE"` (`120` remains
+    `[documented]` from GECK wiki `"added in 1.2"`) and `IsDLLLoaded` for `ui_organizer`,
+    `improved_console`, `hnvse`, `engineoptimizations`, `highreslocalmaps`,
+    `nvse_stewie_tweaks`, and `yui` (tagged `[hypothesis]` in `nvse_plugins.rs`).
 
 ## Added 2026-11-12 (created actors' editor location, issue #2278)
 

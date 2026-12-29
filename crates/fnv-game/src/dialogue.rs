@@ -1084,6 +1084,7 @@ impl<'a> Game<'a> {
                 let fixed = def.speaker.filter(|f| Some(*f) != placed && Some(*f) != base)?;
                 voice.response_path(info, response, Some(fixed))
             })
+            .or_else(|| voice.response_path_in_voice(info, response, self.record_voice(placed, base, info)?))
         }).unwrap_or_default();
         use fnv_script::vm::XVal;
         self.dispatch_event("ITR:OnDialogueText", vec![
@@ -2383,11 +2384,15 @@ impl<'a> Game<'a> {
     /// The conversation between `speaker` and `target` is over (`reason`, after `lines`
     /// lines): said, and neither side is an AI conversation's talker any more
     /// ([`Game::ai_talkers`]), so a later talk the player has with either one cuts nothing
-    /// and the set does not grow with every chat that ended on its own (#9090).
+    /// and the set does not grow with every chat that ended on its own (#9090). Both choose
+    /// their packages now ([`Game::choose_package_next`], #10481).
     pub(crate) fn actor_conversation_ended(&mut self, speaker: FormId, target: FormId, reason: &'static str, lines: u32) {
         self.ai_talkers.remove(&speaker);
         self.ai_talkers.remove(&target);
         self.emit(EventKind::ActorConversationEnded { speaker, target, reason, lines });
+        for a in [speaker, target] {
+            self.choose_package_next(a);
+        }
     }
 
     /// The HELLO line `speaker` would open a conversation with `target` with now (Link
