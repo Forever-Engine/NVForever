@@ -167,18 +167,21 @@ each the identity by default. Reading PERK records is a later step.
   - **Firing leaves the aim where it was**, and so does NVForever by default [observed:
     recoil3b, 2026-12-29, Fallout: New Vegas 1.4.0.525 unmodified + xNVSE 6.4.8 + JIP LN
     57.30 + JohnnyGuitar 5.28, game window in front, the fire control pressed by
-    `HoldControl 4`, `GetAngle X` and `Z` every frame]. Over 84 shots both angles stayed at
-    0.00000: 10mm Pistol, .357 Magnum Revolver, Service Rifle, Hunting Shotgun,
+    `HoldControl 4`, `GetAngle X` and `Z` every frame; scripts and printed figures:
+    `tools/capture/camera_recoil/`, plan and output `recoil3b`]. Over 84 shots both angles
+    stayed at 0.00000: 10mm Pistol, .357 Magnum Revolver, Service Rifle, Hunting Shotgun,
     Anti-Materiel Rifle, 10mm Submachine Gun and Laser Pistol from the hip, the 10mm
     Pistol, Service Rifle and Hunting Shotgun aimed, the 10mm Pistol and Service Rifle in
     third person. `player.FireWeapon` gave the same for 80 shots, 8 of them the Minigun's
-    (recoil2); the Minigun did not fire under the short trigger presses of recoil3b.
+    [observed: `recoil2` in the same folder, same day and versions]; the Minigun did not
+    fire under the short trigger presses of `recoil3b`.
   - **The picture itself nods for a moment with some guns**, and ends where it was
-    [observed: recoil3b, the place on the screen of a point straight ahead of the camera
+    [observed: `recoil3b`, the place on the screen of a point straight ahead of the camera
     (`WorldToScreen`), scaled by a 1° turn made by script]. It is the fire clip's own turn of
     the first-person camera node, `Camera1st`: the extremes measured in the running game are
-    the clip's [observed: the `Camera1st` rotation keys of `meshes\characters\_1stperson\*.kf`
-    in `Fallout - Meshes.bsa`, 2026-12-29], degrees up / down:
+    the clip's [observed: the `Camera1st` rotation track of `meshes\characters\_1stperson\*.kf`
+    in `Fallout - Meshes.bsa`, 2026-12-29, read with `fnvtool nif decode` and evaluated by
+    `tools/capture/camera_recoil/clip_turn.py`, output `clips`], degrees up / down:
 
     | Gun | In the game | Clip | In the clip |
     |---|---|---|---|
@@ -187,16 +190,18 @@ each the identity by default. Reading PERK records is a later step.
     | Service Rifle | 0.01 / 0.59 | `2haattack3` | 0.01 / 0.60 |
     | Service Rifle, aimed | 0.77 / 0.25 | `2haattack3is` | 0.77 / 0.25 |
     | Hunting Shotgun | 0.15 / 2.14 | `2hrattack7` | 0.14 / 2.15 |
-    | Hunting Shotgun, aimed | 0.31 / 2.11 | `2hrattack7is` | 0.31 / 2.11 |
+    | Hunting Shotgun, aimed | 0.31 / 2.11 | `2hrattack7is` | 0.32 / 2.11 |
     | Anti-Materiel Rifle | 6.71 / 13.11 | `2hrattack9` | 6.72 / 13.11 |
 
     Which clip belongs to which gun is read from the match [hypothesis for the pistols, whose
     clips all leave the node still]. A reload turns the view the same way: the .357's
     `1hpreloadxstart` 6.5° down, the Anti-Materiel Rifle's `2hrreloada` 15.3° down, seen as
-    6.6° and 15.4° [observed: recoil2, where the camera's small move is not taken out]. So
+    6.6° and 15.5° [observed: `recoil2`, where the camera's small move is not taken out]. So
     the first-person view takes the camera node's turn from whatever clip plays
     (`player_body::clip_turn`), while the aim stays the heading and pitch's. For blows,
-    throws and jams this is the same rule, not measured [hypothesis].
+    throws and jams this is the same rule, not measured [hypothesis]. So it
+    is for a gun aimed through a scope, whose zoomed view takes the turn too [hypothesis:
+    the Anti-Materiel Rifle was measured from the hip only; the plan `scopes` asks it].
   - NVForever's own climb, below, is the option Camera Recoil (Gameplay › Camera), off
     unless the player turns it on; from 2026-10-24 (#690) until 2026-12-29 it was always on.
   - Camera Recoil [design] kicks the view up per shot (more for harder-hitting weapons, ±`recoil_jitter`)
@@ -597,17 +602,18 @@ and target options:
   - Output: `interval`, `actor_spread`, `cone_deg_first_shot`, `shots`, `projectiles`,
     `hits`, `hit_rate`, `criticals`, `reloads`, `damage`, `time_to_kill`.
 
-Examples [observed, seed 1, skill 50, 100 HP target]:
+Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 1, skill 50,
+100 HP target, the aim left where it was (§3)]:
 
 | Weapon | Setup | Hits | Time to kill |
 |---|---|---|---|
-| 9mm pistol | hip fire at 1000 units | 8 of 9 | 2.7 s |
-| 9mm pistol | aimed and crouched | 9 of 9 | 2.7 s |
-| sawed-off shotgun | at 400 units | 17 of 28 pellets | 2.5 s (with a reload) |
-| 10mm SMG | hip fire at 1000 | 19 % | 6.6 s |
-| 10mm SMG | aimed at 600 | 8 of 8 | 0.85 s |
-| laser rifle | aimed, DT 12 | 12 of 12 | 3.7 s |
-| hunting rifle | skill 75, aimed at 3000 units, DT 6 | 3 of 3 | 2.2 s |
+| 9mm pistol (`WeapNV9mmPistol`) | hip fire at 1000 units | 7 of 12 | 3.7 s |
+| 9mm pistol | aimed and crouched | 9 of 14 | 6.4 s (with a reload) |
+| sawed-off shotgun (`0000434C`) | at 400 units | 28 of 28 pellets | 2.5 s (with a reload) |
+| 10mm SMG (`00004321`) | hip fire at 1000 | 7 of 11 | 1.15 s |
+| 10mm SMG | aimed at 600 | 7 of 7 | 0.75 s |
+| laser rifle (`00004336`) | aimed, DT 12 | 11 of 24 | not in 10 s (71.5 damage) |
+| hunting rifle (`00004333`) | skill 75, aimed at 3000 units, DT 6 | 3 of 3 | 2.2 s |
 
 ## 7. Hit volumes (step C3)
 

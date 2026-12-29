@@ -5967,10 +5967,11 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
 /// The turn the clips give the first-person camera node, whose rotation is `bind` in the
 /// skeleton and `posed` now, in the node's own frame; `None` when they leave it.
 ///
-/// A shot of some guns, a reload, a jam or a blow nods the picture and brings it back to
-/// where it was, and the aim (the heading and pitch) stays all the while [observed:
-/// recoil3b, combat-rules.md §3: each gun's nod is its fire clip's own turn of `Camera1st`,
-/// to 0.01°].
+/// A shot of some guns nods the picture and brings it back to where it was, and the aim (the
+/// heading and pitch) stays all the while [observed: recoil3b, combat-rules.md §3: each gun's
+/// nod is its fire clip's own turn of `Camera1st`, to 0.01°]. A reload turns it the same way
+/// [observed: recoil2, there]. That a jam, a blow and a throw do too is the same rule, not
+/// measured [hypothesis].
 fn clip_turn(bind: Quat, posed: Quat) -> Option<Quat> {
     let turn = (bind.inverse() * posed).normalize();
     // The sine of half the angle: `angle_between` is too coarse near nothing in f32.
