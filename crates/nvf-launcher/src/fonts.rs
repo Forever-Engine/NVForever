@@ -12,14 +12,16 @@
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
 
-static SKIN_TITLE_ACTIVE: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static SKIN_TITLE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
 
-/// Whether a custom heading font is currently active in [`SKIN_TITLE`].
+/// Whether a custom heading font is currently active in [`SKIN_TITLE`] on this thread.
 pub fn skin_title_active() -> bool {
-    SKIN_TITLE_ACTIVE.load(Ordering::Relaxed)
+    SKIN_TITLE_ACTIVE.with(Cell::get)
 }
 
 /// The family for system titles and headings (a semibold face when the system has one).
@@ -243,7 +245,7 @@ impl HeadingFonts {
             defs.families.entry(FontFamily::Name(EDITOR_PREVIEW.into())).or_default().insert(0, "editor-heading".into());
         }
         ctx.set_fonts(defs);
-        SKIN_TITLE_ACTIVE.store(skin.is_some(), Ordering::Relaxed);
+        SKIN_TITLE_ACTIVE.with(|a| a.set(skin.is_some()));
         self.applied_skin = skin.cloned();
         self.applied_preview = preview.cloned();
         true
