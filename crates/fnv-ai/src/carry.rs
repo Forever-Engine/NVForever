@@ -2978,7 +2978,9 @@ impl Ai {
                     if let (Some(t), false, false, false) = (target.filter(|t| t.space == feet.space), talk.no_headtracking, seated, rooted) {
                         self.face(game, actor, t, dt);
                     }
-                } else {
+                } else if !game.cut_talk_waits(actor) {
+                    // (A talk the world cut short is not over: its package begins afresh
+                    // once nobody else talks to the actor, #10678.)
                     // A Say To line opens no conversation, so it starts no wait before
                     // the trigger location counts again (`TRIGGER_AGAIN_SECONDS`).
                     if talk.target == FormId::PLAYER_REF && !talk.say_to {
@@ -3698,6 +3700,11 @@ impl Ai {
         // actor stays where it is and asks again every update. A game alone or a guest's
         // is never held.
         if needs_sight && game.story_gate_npc(actor) {
+            return;
+        }
+        // Nor soon after the world cut its talk short (`Game::offer_cut_talk_again`, #10678),
+        // nor with the player down, which would cut it at once.
+        if needs_sight && !talk.say_to && (game.talk_just_cut(actor) || (game.coop_game && game.is_dead(FormId::PLAYER_REF))) {
             return;
         }
         // Nor while it is in a talk that a Dialogue package carries, its own or the other

@@ -934,7 +934,8 @@ Not checked: comrades with no sight of the player, and a group indoors.
   attack its attacker turns on it (a grudge, its Assault line), as on the player's hit,
   except a stray hit by its own ally or friend, or between two actors both fighting
   someone else (the owner's exception of §10.1, for everyone). The wiki's friendly-fire
-  counts (§10.1) stay the player's.
+  counts (§10.1) stay the player's, and those between a teammate of the player's and an
+  actor that is not after the player, in either direction (followers.md §4).
 - **Kin**: `would_attack` keeps actors of one kind (the same base, or a faction in
   common) from fighting each other (alert.md §3). That rule had the NCR and the Fiends at
   peace: both are in GeneralIdleFaction, which names no reactions, and their own
