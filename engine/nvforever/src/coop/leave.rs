@@ -374,9 +374,7 @@ mod tests {
         let actor = FormId(NPC_BODY);
         let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
         script.rt.as_mut().unwrap().game.coop_view.out.push(Request::Inventory { actor });
-        let mut tables = Tables::default();
-        tables.on = true;
-        tables.me = Some(1);
+        let tables = Tables { on: true, me: Some(1), ..Default::default() };
         let mut app = App::new();
         app.init_resource::<Time<Real>>()
             .insert_resource(Coop::new(String::new()))
