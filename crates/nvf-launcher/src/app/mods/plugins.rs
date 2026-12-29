@@ -26,6 +26,7 @@ impl App {
             }
         }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
+        self.compat_catalog = super::catalog::CompatCatalog::load_optional(Some(&home.root));
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
         self.saved_lists = self.lists_text();
@@ -354,7 +355,7 @@ impl App {
                 },
                 &self.cached_overlaps,
                 &self.script_scan_results,
-                None,
+                self.compat_catalog.lookup(None, &row.name, mod_plugins),
             );
             out.insert(row.name.clone(), assessment);
         }

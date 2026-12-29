@@ -365,6 +365,8 @@ pub struct App {
     cached_overlaps: Vec<nvf_settings_layout::mod_overlap::Found>,
     /// Offline compatibility assessments keyed by mod folder name (`#6923`).
     mod_compat: HashMap<String, nvf_settings_layout::mod_runtime::ModAssessment>,
+    /// Optional local `compat-index.json` catalog (`#5598`; isolated in `app/mods/catalog.rs`).
+    compat_catalog: mods::CompatCatalog,
     /// Per-plugin `fnvtool ext connections` results keyed by lowercase plugin name.
     script_scan_results: HashMap<String, nvf_settings_layout::mod_runtime::ScriptScanRow>,
     /// Fingerprint for which `script_scan_results` was computed.
@@ -1086,6 +1088,7 @@ impl App {
             folder_warnings: HashMap::new(),
             cached_overlaps: Vec::new(),
             mod_compat: HashMap::new(),
+            compat_catalog: mods::CompatCatalog::default(),
             script_scan_results: HashMap::new(),
             script_scan_fp: None,
             compat_tab_filter: None,

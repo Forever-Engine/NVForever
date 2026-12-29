@@ -1,6 +1,7 @@
 //! Mods page modules (`#7235` X1a + X1b): page shell here, submodules for tabs, install,
 //! profiles, virtualized list, and plugin/scan coordination.
 
+mod catalog;
 mod compat;
 mod compat_tab;
 mod filters;
@@ -11,6 +12,7 @@ mod plugins;
 mod profiles;
 mod tabs;
 
+pub(super) use catalog::CompatCatalog;
 pub(super) use filters::*;
 pub(super) use install::*;
 pub(super) use jobs::*;
