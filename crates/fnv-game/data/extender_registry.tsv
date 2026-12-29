@@ -2691,7 +2691,7 @@ setarmorconditionpenalty	nvse_jip7	partial	Returns the prior value and the scrip
 setarmordt	call	partial	Changes script-visible armor DT. Worn armor calculations and Pip-Boy displays use static values.
 setarmorrct	nvse_jip7	partial	GetArmorRCT reads BMCT. Engine ragdoll templates still load the ESM BMCT path
 setattackanim	script	implemented	Alias of SetWeaponAttackAnimation. Sets the attack animation for this session by its place in the getter's list or by the record code. The attack clip played follows it, for the player and NPCs.
-setattackdamage	call	partial	Updates the weapon damage field for script queries and calculated damage. The simulation's base damage is unchanged.
+setattackdamage	call	implemented	Updates the weapon base damage for script queries, calculated damage, simulation item overrides, and live combat weapon stats.
 setautomove	nvse_jg9	implemented	Sets the player's auto move for the engine controls and reads back through GetAutoMove in the same frame. A non-integer argument returns 0.
 setavalt	nvse_jg6	implemented	Alias of SetActorValueAlt: sets the coded actor value's base via the watched vanilla SetAV handler and records the pre-first-set base for UnsetAV. Out-of-range codes are rejected without change.
 setbarterpricemult	nvse_jip12	implemented	Sets the buying or selling multiplier for the open trade only, with buying at least 1 and selling at most 1. The menu reprices with it and closing clears it. Tested.

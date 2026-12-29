@@ -479,8 +479,12 @@ fn attack_damage_override_reaches_script_calculation() {
     q(&mut g, "SetAttackDamage 32 CalcGun");
     assert_eq!(n(&mut g, "GetAttackDamage CalcGun"), 32.0);
     assert_eq!(n(&mut g, "GetCalculatedWeaponDamage CalcGun"), 24.0);
-    // Known limitation: the simulation still sees the original weapon damage.
+    // Authored winning record stays untouched while the simulation effective weapon damage reflects the session override.
     assert_eq!(g.world.forms.item(FormId(WEAP_CALC)).unwrap().weapon_damage, Some(20.0));
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_CALC)), Some(32.0));
+    // A fresh session (reload) restores the authored winning record damage.
+    let fresh = game(&f);
+    assert_eq!(fresh.world.effective_weapon_damage(FormId(WEAP_CALC)), Some(20.0));
 }
 
 #[test]

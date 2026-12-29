@@ -139,6 +139,7 @@ pub struct ItemOverride {
     pub armor_dr: Option<f32>,
     pub weight: Option<f32>,
     pub health: Option<i32>,
+    pub weapon_damage: Option<f32>,
 }
 
 impl ItemOverride {
@@ -1422,11 +1423,15 @@ impl<'a> World<'a> {
         // so a stack with a sound unit stays a choice and one with no condition is whole.
         let mut weapon: Option<((bool, f32), FormId)> = None;
         for &i in &carried {
-            let Some(it) = self.forms.item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs && it.can_hurt()) else { continue };
+            let Some(it) = self.resolve_item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs) else { continue };
+            let dmg = self.effective_weapon_damage(i);
+            if !dmg.is_none_or(|d| crate::forms::weapon_can_hurt(d, it.projectile.is_some())) {
+                continue;
+            }
             if inv.condition_in_use(i).is_none_or(|c| c <= 0.0) {
                 continue;
             }
-            let key = (!it.thrown, it.weapon_damage.unwrap_or(0.0));
+            let key = (!it.thrown, dmg.unwrap_or(0.0));
             if weapon.is_none_or(|(best, _)| (key.0 && !best.0) || (key.0 == best.0 && key.1 > best.1)) {
                 weapon = Some((key, i));
             }
@@ -1718,6 +1723,11 @@ impl<'a> World<'a> {
     /// Effective full health (`DATA/health`) for `item`.
     pub fn effective_health(&self, item: FormId) -> Option<i32> {
         self.item_override(item).and_then(|o| o.health).or_else(|| self.resolve_item(item)?.health)
+    }
+
+    /// Effective weapon base damage (`DATA/base_damage`, e.g. `SetAttackDamage`) for `item`.
+    pub fn effective_weapon_damage(&self, item: FormId) -> Option<f32> {
+        self.item_override(item).and_then(|o| o.weapon_damage).or_else(|| self.resolve_item(item)?.weapon_damage)
     }
 
     /// Whether putting on `item` takes `other` off ([`World::equip_at`]): a weapon replaces
