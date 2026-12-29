@@ -800,7 +800,7 @@ pub fn is_in_list(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
 pub fn add_form_to_form_list(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let list = a.form(0)?;
     let f = a.form(1)?;
-    if g.data.sig(list).as_ref() != Some(b"FLST") {
+    if !g.is_form_list(list) {
         return Err(format!("{} is not a form list", g.data.name(list)));
     }
     // A list the xNVSE functions edited this session gets the form too, at the top.

@@ -1637,10 +1637,12 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let cap = fnv_game::functions::actor::actor_value(g, a, fnv_game::actor_values::CARRY_WEIGHT).unwrap_or(0.0);
             XVal::Num(if cap > 0.0 { w / cap * 100.0 } else { 0.0 })
         }
-        // Tracking is on while Hardcore is and ToggleHardcoreTracking has not turned it
-        // off [observed: gaps7 hctracking reads 0 in a game that is not Hardcore, where
-        // gaps5 save.hardcore reads 0, issue #2130].
-        "gethardcoretracking" => yes(g.hardcore() && !g.jip2.hardcore_tracking_off),
+        // Reads 1 only in Hardcore while ToggleHardcoreTracking 0 has paused tracking,
+        // else 0 [observed: gaps7 hctracking reads 0 outside Hardcore (#2130); 2026-11-25
+        // w6d7p2_25b_hardcore_tracking_toggle and 2026-12-29 w4_toggle_hc_polarity in
+        // Hardcore read 0 initially, 1 after ToggleHardcoreTracking 0, and 0 after
+        // ToggleHardcoreTracking 1].
+        "gethardcoretracking" => yes(g.hardcore() && g.jip2.hardcore_tracking_off),
         // `frames "source"` (formatted by the VM, `%r` a new line): the lines run on the
         // calling reference, the player when there is none, at once for 0, else that many
         // frames later [documented: RunScriptSnippet; observed: gaps10, "ModAV Luck 1"
