@@ -1109,7 +1109,7 @@ fn vheyes_stored_ammo_selects_carried_list_ammo_and_ignores_npc_inventory() {
     q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
     assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
 
-    // Self-transfer (RemoveItemTarget / RemoveMeIR back to PlayerREF) preserves stored_ammo.
+    // Self-transfer (RemoveItemTarget / RemoveMeIR / RemoveMeIRAlt back to PlayerREF) preserves stored_ammo.
     g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 3);
     q(&mut g, "PlayerREF.RemoveItemTarget ListGun PlayerREF 1");
     assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(3.0));
@@ -1117,9 +1117,22 @@ fn vheyes_stored_ammo_selects_carried_list_ammo_and_ignores_npc_inventory() {
     q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nr.RemoveMeIR PlayerREF");
     assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(3.0));
     assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO_ALT));
+    q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nr.RemoveMeIRAlt 1 0 PlayerREF");
+    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(3.0));
+    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO_ALT));
 
     // Co-op party_apply_items last-copy negative delta clears stored_ammo; reacquisition returns -1/0 before re-equip.
     g.party_apply_items(&[(FormId(GUN_LIST), -1)]);
+    q(&mut g, "PlayerREF.AddItem ListGun 1 1");
+    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
+    assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));
+    q(&mut g, "PlayerREF.EquipItem ListGun 0 1");
+    assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(8.0));
+
+    // Guest checkpoint (coop_check_in / guest RemoveAllTypedItems) clears stored_ammo on
+    // last-copy extraction; reacquiring before checkout returns -1/0 until freshly equipped.
+    g.set_stored_ammo(FormId(GUN_LIST), FormId(AMMO_ALT), 2);
+    assert_eq!(g.coop_check_in(FormId(NPC_REF), 40, None), 1);
     q(&mut g, "PlayerREF.AddItem ListGun 1 1");
     assert_eq!(q_gun(&mut g, "GetStoredAmmoRounds"), n(-1.0));
     assert_eq!(q_gun(&mut g, "GetStoredAmmo"), XVal::Ref(0));

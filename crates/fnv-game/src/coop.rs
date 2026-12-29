@@ -1872,7 +1872,7 @@ impl Game<'_> {
         // inside it goes too: NVDLC01MQ03 stage 100 takes the player's collar, whoever's
         // it is (design: guest B kept its own collar from its save).
         let dropped: Vec<FormId> = self.coop_story_kept.iter().copied().filter(|i| !host.iter().any(|(h, _)| h == i)).collect();
-        for item in dropped {
+        for &item in &dropped {
             self.coop_story_kept.remove(&item);
             if matches!(self.coop_checkpoint_of(item), CheckpointGear::In(_)) {
                 let _ = self.world.lock_equip(me, item, None);
@@ -1901,6 +1901,9 @@ impl Game<'_> {
         }
         if !on.is_empty() || !gone.is_empty() {
             self.sync_actor_effects(me);
+        }
+        if !dropped.is_empty() || !gone.is_empty() {
+            self.prune_unowned_stored_ammo();
         }
         (on, gone)
     }
@@ -2143,6 +2146,9 @@ impl Game<'_> {
                 took += c;
                 held.push((item, c, extra));
             }
+        }
+        if took > 0 {
+            self.prune_unowned_stored_ammo();
         }
         took
     }

@@ -1069,6 +1069,9 @@ fn apply_given(g: &mut Game, gv: &Given) -> Result<(), String> {
                 g.world.add_item(of, item, count - have).map_err(|e| e.to_string())?;
             } else if have > *count {
                 g.world.remove_item(of, item, have - count).map_err(|e| e.to_string())?;
+                if of == FormId::PLAYER_REF {
+                    g.prune_unowned_stored_ammo();
+                }
             }
         }
         Given::ItemChange { of, item, change } => {
@@ -1077,6 +1080,9 @@ fn apply_given(g: &mut Game, gv: &Given) -> Result<(), String> {
                 g.world.add_item(of, item, *change).map_err(|e| e.to_string())?;
             } else if *change < 0 {
                 g.world.remove_item(of, item, -change).map_err(|e| e.to_string())?;
+                if of == FormId::PLAYER_REF {
+                    g.prune_unowned_stored_ammo();
+                }
             }
         }
         Given::Disabled { of, disabled } => {
