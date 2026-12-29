@@ -1,8 +1,10 @@
 # vheyes-nvse's functions (2026-11-01, #1016)
 
 The 21 vheyes-nvse functions, built in `crates/fnv-extender/src/nvse_vheyes.rs`. Sources:
-the GECK wiki export [documented: the page named]. vheyes-nvse is not installed in the
-probe game, so nothing here is `[observed]`.
+the GECK wiki export [documented: the page named], plus clean-room black-box observations
+against `vheyes-nvse.dll` 2.2 (registered version `22`) alongside `jip_nvse.dll` 57.30
+(`5730`) on Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE 6.4.9 with the 10 canonical
+base masters.
 
 ## 1. The moon
 
@@ -21,8 +23,21 @@ alpha) — follow-up: not wired yet.
 
 ## 2. Reference 3D refresh
 
-NVForever loads a reference's 3D without the original's background clone queue
-[decision]: GetRefCloneQueueCount reads 0 and IsRefMidClone 0 (the "settled" answers).
+NVForever tracks pending 3D rebuilds in `vheyes.rebuild`, populated by `QueueRef3D` and
+drained each frame by `Game::take_rebuild_3d` (`nvf-play` `script_draw::collect_refreshes`):
+`GetRefCloneQueueCount` returns `vheyes.rebuild.len()` and `IsRefMidClone` returns `1` when
+the calling reference is currently in `vheyes.rebuild` (else `0`) [observed: 2026-12-29,
+`tools/capture/nvse/catalogs/vheyes_clone_queue_20261229.json`,
+`vh_cq_01_queue_and_midclone`]. While a reference is mid-clone, `DetachRef3D` and
+`DeferRefUpdate3D` return `0`, duplicate `QueueRef3D` returns `1` without incrementing the
+count, a second reference increments the count to `2`, and `vheyes_tick` holds
+`DeferRefUpdate3D` entries until `vheyes.rebuild` settles (`0`).
+
+```text
+PROBE|vh_cq_01_queue_and_midclone|q0=0|mid=0,0,0|pre=1,1,0,0|q3d=1,1,1
+PROBE|vh_cq_01b_midclone_guards|det=0,def=0|dup=1,q=1|doc=1,q=2,mdoc=1
+PROBE|vh_cq_01c_settled|q=0|mdr=0,mdoc=0|det=1
+```
 
 | Function | NVForever |
 |---|---|
