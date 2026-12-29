@@ -39,7 +39,7 @@ game except AnhNVSE (`GetCameraFOV` below), so nothing else here is `[observed]`
 | GetLockedAlt | a terminal: 0 open (no lock data, a script unlocked it, hacked), 2 locked out (a failed hack, a Requires Key level), else 1; anything else as GetLocked [documented: the table; hypothesis: the password note is not checked] |
 | GetQuestFailedAlt `quest` | GetQuestFailed [documented] |
 | IsKeyPressedAlt `code` | IsKeyPressed counting disabled keys [documented] |
-| GetOutgoingWeather | the weather the sky showed before the one it shows (`WeatherState::outgoing`, set when the engine tells a change) [documented: "Returns the outgoing weather"; hypothesis: kept after the change ends] |
+| GetOutgoingWeather | the weather the sky showed before the one it shows (`WeatherState::outgoing`, set when the engine tells a change) [documented: "Returns the outgoing weather"; hypothesis: kept after the change ends — see the 2026-12-28 `t15_12_getoutgoingweather` observation below, which saw otherwise after forced weather changes] |
 | FakeQuantityMenu | nothing [documented: "for Fallout 3 only"] |
 | GetCommandExtenderVersion, GetRockItAmmoCount | 0 [decision: a Fallout 3 plugin; New Vegas has no Rock-It Launcher] |
 | GetSelectedItemBaseRef | GetSelectedItemRef's base form [documented] |
@@ -72,7 +72,7 @@ weather can make the seeded `NVDefaultWeather` outgoing (`weather.rs` cold start
 and its regression test). `w4g_04_weather_cold_start` [observed] establishes
 the initial cold-start weather. The outgoing value follows NVForever's
 reported-form tracking [design]. A request or another report of the same
-form leaves the previous form alone. [hypothesis] The previous form remains available after the fade settles.
+form leaves the previous form alone. [hypothesis] The previous form remains available after the fade settles (see the 2026-12-28 `t15_12_getoutgoingweather` observation below, which saw otherwise after forced weather changes).
 The named and runtime-compiled calls share this behavior. The original command
 opcode, the settled return, and weather progression during interior visits are
 open in observer check `5483-climate-control-weather`.
