@@ -461,10 +461,31 @@ fn actor_velocity_first_question_is_answered_by_the_lent_physics_and_marks_the_a
 }
 
 #[test]
+fn actor_tilt_angle_requires_a_loaded_actor_cell() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.set_loaded(Default::default());
+    assert_eq!(n(&mut g, "MarkRef.SetActorTiltAngle X 20"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+    assert!(!g.gaps.actor_tilt.contains_key(&FormId(MARK)));
+
+    g.set_loaded([FormId(CELL)].into());
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.SetActorTiltAngle X 20"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+    g.set_loaded(Default::default());
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+    n(&mut g, "MarkRef.SetActorTiltAngle X 5");
+    g.set_loaded([FormId(CELL)].into());
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+}
+
+#[test]
 fn actor_tilt_angle_stores_xy_on_actors_ignores_z_and_non_actors() {
     let f = fixture();
     let mut g = game(&f);
 
+    g.set_loaded([FormId(CELL)].into());
     // Initial values on PlayerRef and NPC (MarkRef) are 0.
     assert_eq!(n(&mut g, "player.GetActorTiltAngle X"), 0.0);
     assert_eq!(n(&mut g, "player.GetActorTiltAngle Y"), 0.0);

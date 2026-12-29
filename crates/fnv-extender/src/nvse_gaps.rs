@@ -13,6 +13,15 @@ use std::collections::BTreeMap;
 pub use fnv_game::ext_state::nvse_gaps::{GapsState, RadioSite};
 pub(crate) use fnv_game::ext_state::nvse_gaps::run_snippet;
 
+// [hypothesis] A present actor in a loaded cell models the difference between
+// gaps10 (unloaded) and sb_03 (loaded). The player always has script readback.
+fn tilt_actor_loaded(g: &Game, r: FormId) -> bool {
+    r == FormId::PLAYER_REF
+        || (g.cell_of(r).is_some_and(|cell| g.loaded_cells.contains(&cell))
+            && g.present(r)
+            && fnv_game::functions::base_of(g, r).is_some_and(|base| fnv_game::ai::is_actor_base(g.world.forms, base)))
+}
+
 /// Number of JIP LN weapon sound slots (`0..=13`: `SNAM` 0/1, `XNAM`, `NAM7`, `TNAM`,
 /// `NAM6`, `UNAM`, `NAM9`, `NAM8`, `WMS1` 0/1, `WMS2`, `YNAM`, `ZNAM`)
 /// [documented: GECK wiki GetWeaponSound / SetWeaponSound].
@@ -1696,14 +1705,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // across frames].
         "getactortiltangle" => {
             let v = subject
-                .filter(|&r| r == FormId::PLAYER_REF || fnv_game::ai::is_actor_base(g.world.forms, base(g, r)))
+                .filter(|&r| tilt_actor_loaded(g, r))
                 .and_then(|r| axis(args, 0).filter(|&a| a < 2).map(|a| g.gaps.actor_tilt.get(&r).map_or(0.0, |t| t[a])))
                 .unwrap_or(0.0);
             XVal::Num(v)
         }
         "setactortiltangle" => {
             if let (Some(r), Some(a)) = (
-                subject.filter(|&r| r == FormId::PLAYER_REF || fnv_game::ai::is_actor_base(g.world.forms, base(g, r))),
+                subject.filter(|&r| tilt_actor_loaded(g, r)),
                 axis(args, 0).filter(|&a| a < 2),
             ) {
                 let angle = num(args, 1, 0.0);

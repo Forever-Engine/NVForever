@@ -594,7 +594,8 @@ pub(crate) fn actor_rotation(heading: f32, tilt: [f32; 2]) -> Quat {
     if tilt == [0.0, 0.0] {
         yaw
     } else {
-        yaw * Quat::from_rotation_x(tilt[0]) * Quat::from_rotation_y(tilt[1])
+        // Positive script angles lean forward (+Y) and left (-X) in actor space.
+        yaw * Quat::from_rotation_x(-tilt[0]) * Quat::from_rotation_y(-tilt[1])
     }
 }
 
@@ -1116,11 +1117,12 @@ mod tests {
     fn actor_rotation_applies_xy_tilt_and_preserves_zero_tilt_yaw() {
         let heading = 0.75_f32;
         assert_eq!(actor_rotation(heading, [0.0, 0.0]), Quat::from_rotation_z(-heading));
-        let tilted = actor_rotation(heading, [15.0_f32.to_radians(), -10.0_f32.to_radians()]);
-        let expected = Quat::from_rotation_z(-heading)
-            * Quat::from_rotation_x(15.0_f32.to_radians())
-            * Quat::from_rotation_y(-10.0_f32.to_radians());
-        assert!(tilted.abs_diff_eq(expected, 1e-6));
-        assert!(!tilted.abs_diff_eq(Quat::from_rotation_z(-heading), 1e-3));
+        let angle = 20.0_f32.to_radians();
+        let forward = actor_rotation(0.0, [angle, 0.0]) * Vec3::Z;
+        let left = actor_rotation(0.0, [0.0, angle]) * Vec3::Z;
+        assert!(forward.abs_diff_eq(Vec3::new(0.0, angle.sin(), angle.cos()), 1e-6));
+        assert!(left.abs_diff_eq(Vec3::new(-angle.sin(), 0.0, angle.cos()), 1e-6));
+        let east = actor_rotation(std::f32::consts::FRAC_PI_2, [angle, 0.0]) * Vec3::Z;
+        assert!(east.x > 0.0 && east.y.abs() < 1e-6);
     }
 }
