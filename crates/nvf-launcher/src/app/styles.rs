@@ -1,9 +1,13 @@
 //! The launcher's styles in the window (docs/design/launcher-custom-themes.md, "Phase 4"): the setting
 //! that names one, its rows in the theme dropdown, and what the window wears this frame.
 
-use super::*;
+use super::pictures::Want;
 use super::themes::CLOSE_EDITOR;
+use super::*;
+use crate::custom_theme::NewFont;
+use crate::fonts::{self, FontReason};
 use crate::skin::{self, BuiltIn, Trouble, STYLES};
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// `[Launcher] Style`: the id of the style in use. Apart from `Theme`: picking one leaves the other.
 pub(super) const STYLE_KEY: &str = "Style";
@@ -95,7 +99,90 @@ impl App {
         let worn = self.skins.worn().filter(|_| self.styled());
         // The colours belong to the pictures: both change in the same frame.
         theme::set_worn_colours(worn.as_ref().and_then(|w| w.colours));
-        skin::set(worn);
+        skin::set(worn.clone());
+
+        let in_use_want = self.in_use_folder().and_then(|(dir, c)| {
+            let name = c.font_file()?;
+            Some(fonts::check_file(name).map(|()| Want::InFolder(dir.join(name))))
+        });
+        let draft_want = self.themes.editor.as_ref().and_then(|ed| {
+            if let Some(p) = &ed.font_pick {
+                return Some(Ok(p.clone()));
+            }
+            let dir = self.saved_folder()?;
+            let name = ed.draft.font_file()?;
+            Some(fonts::check_file(name).map(|()| Want::InFolder(dir.join(name))))
+        });
+        self.theme_fonts.want(false, in_use_want, ctx);
+        self.theme_fonts.want(true, draft_want, ctx);
+        self.theme_fonts.poll();
+
+        let show = self.themes.editor.as_ref().is_some_and(|e| e.show);
+        let active_font = if show {
+            self.theme_fonts.bytes(true)
+        } else if let Some(f) = worn.as_ref().and_then(|w| w.font.as_ref()) {
+            Some(f)
+        } else {
+            self.theme_fonts.bytes(false)
+        };
+        let preview_font = self.themes.editor.is_some().then(|| self.theme_fonts.bytes(true)).flatten();
+        self.heading_fonts.sync(ctx, active_font, preview_font);
+    }
+
+    /// Asks for a heading font file with the system's file dialog (Windows) or the path box.
+    pub(super) fn choose_font(&mut self) {
+        if cfg!(windows) {
+            #[cfg(windows)]
+            if let Some(path) = rfd::FileDialog::new().set_title("Heading font").add_filter("Fonts", &["ttf", "otf"]).pick_file() {
+                self.use_font(path);
+            }
+        } else if let Some(ed) = &self.themes.editor {
+            let ask = PathBox::new("Heading font", PathKind::File, PathFor::ThemeFont { editor: ed.id }).with_text(&ed.font_text);
+            self.ask_path(ask);
+        }
+    }
+
+    /// Answer to the non-Windows font picker dialog; dropped if that editor was closed.
+    pub(super) fn font_chosen(&mut self, editor: u64, path: PathBuf) {
+        if self.themes.editor.as_ref().is_some_and(|e| e.is(editor)) {
+            self.use_font(path);
+        }
+    }
+
+    /// Uses a heading font file the player gave in the editor's draft.
+    pub(super) fn use_font(&mut self, path: PathBuf) {
+        let own = self.saved_folder().and_then(|dir| {
+            let parent = std::fs::canonicalize(path.parent()?).ok()?;
+            let name = path.file_name()?.to_str()?;
+            (parent == std::fs::canonicalize(dir).ok()? && fonts::check_file(name).is_ok()).then(|| name.to_string())
+        });
+        let Some(ed) = self.themes.editor.as_mut() else { return };
+        let copied = own.is_some() && ed.draft.font_file() == own.as_deref() && ed.draft.font_copied();
+        ed.draft.set_font(own.as_deref().unwrap_or_default(), copied);
+        ed.font_pick = Some(if own.is_some() { Want::InFolder(path) } else { Want::Picked(path) });
+    }
+
+    /// Handles a Theme Editor action from the Heading font section.
+    pub(super) fn font_act(&mut self, act: FontAct) {
+        match act {
+            FontAct::Choose => self.choose_font(),
+            FontAct::Typed => {
+                let raw = self.themes.editor.as_ref().map_or("", |e| e.font_text.as_str()).trim().trim_matches('"').to_string();
+                let path = PathBuf::from(&raw);
+                if raw.is_empty() || !path.is_absolute() {
+                    self.editor_said(FontReason::Relative.text(), true);
+                } else {
+                    self.use_font(path);
+                }
+            }
+            FontAct::Remove => {
+                if let Some(ed) = self.themes.editor.as_mut() {
+                    ed.font_pick = None;
+                    ed.font_text.clear();
+                    ed.draft.remove_font();
+                }
+            }
+        }
     }
 
     /// The closed dropdown's words about the style in use.
@@ -110,19 +197,177 @@ impl App {
     }
 }
 
+/// Actions from the Theme Editor's Heading font section.
+pub(super) enum FontAct {
+    Choose,
+    Typed,
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum FontLoad {
+    #[default]
+    None,
+    Loading,
+    Ready,
+    Failed(FontReason),
+}
+
+pub(super) struct FontView {
+    pub(super) load: FontLoad,
+    pub(super) reason: Option<FontReason>,
+    pub(super) ready: bool,
+}
+
+#[derive(Default)]
+struct FontSlot {
+    want: Option<Result<Want, FontReason>>,
+    generation: u64,
+    load: FontLoad,
+    bytes: Option<Arc<Vec<u8>>>,
+    ext: Option<&'static str>,
+}
+
+impl FontSlot {
+    fn reason(&self) -> Option<FontReason> {
+        match (&self.want, self.load) {
+            (Some(Err(r)), _) => Some(*r),
+            (_, FontLoad::Failed(r)) => Some(r),
+            _ => None,
+        }
+    }
+
+    fn view(&self) -> FontView {
+        FontView { load: self.load, reason: self.reason(), ready: self.bytes.is_some() }
+    }
+}
+
+type FontReply = (bool, u64, Result<(Arc<Vec<u8>>, &'static str), FontReason>);
+
+/// Background loader for custom theme heading fonts (`in_use` and editor `draft` slots).
+pub(super) struct ThemeFonts {
+    next_gen: u64,
+    in_use: FontSlot,
+    draft: FontSlot,
+    tx: Sender<FontReply>,
+    rx: Receiver<FontReply>,
+}
+
+impl Default for ThemeFonts {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        Self { next_gen: 0, in_use: FontSlot::default(), draft: FontSlot::default(), tx, rx }
+    }
+}
+
+impl ThemeFonts {
+    fn slot(&self, draft: bool) -> &FontSlot {
+        if draft { &self.draft } else { &self.in_use }
+    }
+
+    fn slot_mut(&mut self, draft: bool) -> &mut FontSlot {
+        if draft { &mut self.draft } else { &mut self.in_use }
+    }
+
+    pub(super) fn want(&mut self, draft: bool, want: Option<Result<Want, FontReason>>, ctx: &egui::Context) {
+        if self.slot(draft).want == want {
+            return;
+        }
+        self.next_gen += 1;
+        let g = self.next_gen;
+        let slot = self.slot_mut(draft);
+        slot.want = want.clone();
+        slot.generation = g;
+        slot.bytes = None;
+        slot.ext = None;
+        match want {
+            Some(Ok(w)) => {
+                slot.load = FontLoad::Loading;
+                let path = w.path().to_path_buf();
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                let spawned = std::thread::Builder::new().name("theme-font-load".into()).spawn(move || {
+                    let res = fonts::read_file(&path);
+                    let _ = tx.send((draft, g, res));
+                    ctx.request_repaint();
+                });
+                if spawned.is_err() {
+                    let slot = self.slot_mut(draft);
+                    slot.load = FontLoad::Failed(FontReason::Damaged);
+                }
+            }
+            Some(Err(r)) => {
+                slot.load = FontLoad::Failed(r);
+            }
+            None => {
+                slot.load = FontLoad::None;
+            }
+        }
+    }
+
+    pub(super) fn poll(&mut self) {
+        while let Ok((draft, g, res)) = self.rx.try_recv() {
+            let slot = self.slot_mut(draft);
+            if slot.generation != g {
+                continue;
+            }
+            match res {
+                Ok((bytes, ext)) => {
+                    slot.bytes = Some(bytes);
+                    slot.ext = Some(ext);
+                    slot.load = FontLoad::Ready;
+                }
+                Err(r) => {
+                    if let Some(Ok(w)) = &slot.want {
+                        eprintln!("launcher: heading font {} skipped: {}", w.path().display(), r.text());
+                    }
+                    slot.bytes = None;
+                    slot.ext = None;
+                    slot.load = FontLoad::Failed(r);
+                }
+            }
+        }
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        self.in_use.load == FontLoad::Loading || self.draft.load == FontLoad::Loading
+    }
+
+    pub(super) fn bytes(&self, draft: bool) -> Option<&Arc<Vec<u8>>> {
+        self.slot(draft).bytes.as_ref()
+    }
+
+    pub(super) fn view(&self, draft: bool) -> FontView {
+        self.slot(draft).view()
+    }
+
+    pub(super) fn picked(&self, pick: &Want) -> Result<Option<NewFont<'_>>, String> {
+        let s = &self.draft;
+        let refused = match (s.load, &s.bytes, s.ext, pick) {
+            (FontLoad::Failed(r), ..) => r,
+            (FontLoad::Ready, Some(bytes), Some(ext), Want::Picked(_)) => {
+                return Ok(Some(NewFont { bytes, ext }));
+            }
+            (FontLoad::Ready, _, _, Want::InFolder(_)) => return Ok(None),
+            _ => return Err("Loading the font…".to_string()),
+        };
+        Err(format!("Heading font not usable. {} Remove it or pick another.", refused.text()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::themes::{dropdown, theme_box, Dropdown};
 
     static TWO: [BuiltIn; 2] = [
-        BuiltIn { id: "riveted", name: "Riveted Metal", made_for: "mojave", json: r#"{"format":1,"author":"Certified Unlucky"}"#, pictures: &[] },
-        BuiltIn { id: "atomic", name: "Atomic Radio", made_for: "mojave", json: r#"{"format":1,"author":"Certified Unlucky"}"#, pictures: &[] },
+        BuiltIn { id: "riveted", name: "Riveted Metal", made_for: "mojave", json: r#"{"format":1,"author":"Certified Unlucky"}"#, pictures: &[], fonts: &[] },
+        BuiltIn { id: "atomic", name: "Atomic Radio", made_for: "mojave", json: r#"{"format":1,"author":"Certified Unlucky"}"#, pictures: &[], fonts: &[] },
     ];
     static THREE: [BuiltIn; 3] = [
-        BuiltIn { id: "a", name: "Riveted Metal", made_for: "mojave", json: "{}", pictures: &[] },
-        BuiltIn { id: "b", name: "Atomic Radio", made_for: "mojave", json: "{}", pictures: &[] },
-        BuiltIn { id: "c", name: "Desert Dusk", made_for: "mojave", json: "{}", pictures: &[] },
+        BuiltIn { id: "a", name: "Riveted Metal", made_for: "mojave", json: "{}", pictures: &[], fonts: &[] },
+        BuiltIn { id: "b", name: "Atomic Radio", made_for: "mojave", json: "{}", pictures: &[], fonts: &[] },
+        BuiltIn { id: "c", name: "Desert Dusk", made_for: "mojave", json: "{}", pictures: &[], fonts: &[] },
     ];
 
     /// What a frame drew: its words with their places, and how many ticks.
@@ -281,5 +526,61 @@ mod tests {
             let edit = "Edit Theme 1…";
             assert!(drawn.words.iter().any(|(w, _)| *w == edit), "{}: no {edit:?} in {:?}", t.id, drawn.words);
         }
+    }
+
+    #[test]
+    fn custom_heading_font_respects_layout_budgets_and_loads_off_thread() {
+        let dir = std::env::temp_dir().join(format!("nvf-theme-fonts-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let font_path = dir.join("heading.ttf");
+        std::fs::write(&font_path, fonts::tests::test_ttf_bytes()).unwrap();
+
+        let ctx = egui::Context::default();
+        fonts::install(&ctx);
+        let mut loader = ThemeFonts::default();
+        loader.want(true, Some(Ok(Want::Picked(font_path.clone()))), &ctx);
+        let start = std::time::Instant::now();
+        while loader.loading() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
+            loader.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let bytes = loader.bytes(true).expect("valid font should load").clone();
+        assert!(loader.picked(&Want::Picked(font_path.clone())).unwrap().is_some());
+
+        let mut tracker = fonts::HeadingFonts::default();
+        assert!(tracker.sync(&ctx, Some(&bytes), Some(&bytes)));
+        assert!(!tracker.sync(&ctx, Some(&bytes), Some(&bytes)));
+
+        for (w, h) in [(900.0, 560.0), (1180.0, 760.0)] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
+            let mut top_h = 0.0f32;
+            let mut sidebar_w = 0.0f32;
+            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), focused: true, ..Default::default() }, |ui| {
+                top_h = egui::Panel::top("top-font-test")
+                    .max_size(64.0)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("NVForever").font(fonts::heading(ui, 22.0)));
+                    })
+                    .response
+                    .rect
+                    .height();
+                sidebar_w = egui::Panel::left("side-font-test")
+                    .exact_size(190.0)
+                    .show(ui, |ui| {
+                        let label = theme::heading_text("Introduction");
+                        let (fitted, _) = fit_button_line(ui.painter(), &label, fonts::heading(ui, 15.0), Color32::WHITE, 150.0);
+                        ui.label(fitted);
+                    })
+                    .response
+                    .rect
+                    .width();
+            });
+            out.drop_without_applying_deltas();
+            assert!(top_h <= 64.0, "{w}x{h}: top bar height {top_h} > 64");
+            assert!(sidebar_w <= 190.0 + 0.5, "{w}x{h}: sidebar width {sidebar_w} > 190");
+        }
+        assert!(tracker.sync(&ctx, None, None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

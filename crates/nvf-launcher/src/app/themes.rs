@@ -4,7 +4,7 @@
 use super::*;
 use super::parts::PartAct;
 use super::pictures::{in_folder, part, part_in_folder, Load, PicAct, PicView, Want, LOADING};
-use super::styles::style_rows;
+use super::styles::{style_rows, FontAct, FontLoad, FontView};
 use crate::custom_theme::{self as custom, Across, Custom, Down, Fit, Panels, ICON_PART, PARTS};
 use crate::readable::{self, Floor};
 use crate::skin::{BuiltIn, Trouble, STYLES};
@@ -68,6 +68,10 @@ pub(super) struct Editor {
     pub(super) picks: [Option<Want>; PARTS],
     /// Each one's path box.
     pub(super) part_text: [String; PARTS],
+    /// A heading font picked in this edit and not saved yet (phase 5).
+    pub(super) font_pick: Option<Want>,
+    /// The heading font path box.
+    pub(super) font_text: String,
     /// Test aid: the editor opens scrolled to the Background picture section.
     scroll_to_picture: bool,
 }
@@ -87,7 +91,7 @@ impl Editor {
         let name = draft.name.clone();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Editor { id, draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None, pick: None, path_text: String::new(), files: Vec::new(), picks: Default::default(), part_text: Default::default(), scroll_to_picture: false }
+        Editor { id, draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None, pick: None, path_text: String::new(), files: Vec::new(), picks: Default::default(), part_text: Default::default(), font_pick: None, font_text: String::new(), scroll_to_picture: false }
     }
 
     /// Whether this is the editor `id`.
@@ -314,6 +318,12 @@ impl App {
                     ed.picks[i] = picked(w);
                 }
             }
+            if let Some(name) = c.font_file() {
+                if crate::fonts::check_file(name).is_ok() {
+                    ed.draft.set_font("", false);
+                    ed.font_pick = Some(Want::Picked(dir.join(name)));
+                }
+            }
         }
         self.themes.editor = Some(ed);
         self.refresh_picture_list();
@@ -368,6 +378,7 @@ impl App {
         let base = *ed.draft.base();
         let fit = ed.draft.picture.as_ref().map_or(Fit::Cover, |p| p.fit().0);
         let pv = self.pictures.view(&palette, fit);
+        let fv = self.theme_fonts.view(true);
         let Some(ed) = self.themes.editor.as_mut() else { return };
         let mut act = None;
         theme::scoped(ctx, base, || {
@@ -378,7 +389,7 @@ impl App {
                 .resizable(true)
                 .default_width(580.0)
                 .default_height(560.0)
-                .show(ctx, |ui| act = editor_ui(ui, ed, &palette, used_bg, &pv));
+                .show(ctx, |ui| act = editor_ui(ui, ed, &palette, used_bg, &pv, &fv));
             if !open {
                 act = Some(Act::Close);
             }
@@ -397,6 +408,7 @@ impl App {
             Act::Delete { forever } => self.delete_draft(forever),
             Act::Picture(p) => self.picture_act(p),
             Act::Part(p) => self.part_act(p),
+            Act::Font(f) => self.font_act(f),
             Act::OpenFolder => {
                 if self.themes_dir().is_some() && (self.saved_folder().is_some() || self.save_draft(false)) {
                     if let Some(folder) = self.saved_folder() {
@@ -442,6 +454,17 @@ impl App {
             let new = self.pictures.picked(part(true, i), &format!("{} picture", custom::part_label(i)), pick)?;
             parts.extend(new.map(|p| (i, p)));
         }
+        // Heading font picked in this edit: loaded and validated, or Save waits.
+        let font = match &ed.font_pick {
+            Some(p) => self.theme_fonts.picked(p).map_err(|line| {
+                if !line.starts_with("Loading") && std::mem::take(&mut ed.draft.simple) {
+                    format!("{line} Switched to Advanced.")
+                } else {
+                    line
+                }
+            })?,
+            None => None,
+        };
         let (palette, _) = ed.palette();
         let fails = readable::fails(&palette);
         if fails && !anyway {
@@ -465,7 +488,7 @@ impl App {
             }
             line
         };
-        custom::save_with(&dir, &mut t, picture, parts).map_err(|e| undo(format!("The theme was not saved: {e}")))?;
+        custom::save_with(&dir, &mut t, picture, parts, font).map_err(|e| undo(format!("The theme was not saved: {e}")))?;
         let id = t.id();
         self.write_ini(|s| ini_set(&s, LAUNCHER, "Theme", &id)).map_err(|e| undo(format!("The theme was saved, but NVForever.ini could not be written: {e}")))?;
         self.ini_text = ini_set(&self.ini_text, LAUNCHER, "Theme", &id);
@@ -484,6 +507,7 @@ impl App {
         if let Some(ed) = self.themes.editor.as_mut() {
             ed.pick = None;
             ed.picks = Default::default();
+            ed.font_pick = None;
             ed.draft = t;
             ed.saved = Some(folder);
             ed.show = false;
@@ -725,11 +749,12 @@ enum Act {
     OpenFolder,
     Picture(PicAct),
     Part(PartAct),
+    Font(FontAct),
 }
 
 /// The editor's contents. `palette` is what the edits give, `used_bg` the Background Simple
 /// mode used.
-fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Color32, (background, parts, floor): &(PicView, [PicView; PARTS], Floor)) -> Option<Act> {
+fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Color32, (background, parts, floor): &(PicView, [PicView; PARTS], Floor), font_view: &FontView) -> Option<Act> {
     let mut act = None;
     let base = builtin(ed.draft.based_on);
     let misses = readable::misses(palette);
@@ -797,6 +822,9 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
             if (0..PARTS).any(|i| ed.picks[i].is_some() || ed.draft.part_named(i)) || ed.draft.extra.contains_key("buttons") || ed.draft.extra.contains_key("icon") {
                 ui.label(RichText::new("This theme has button pictures or a window icon (Advanced).").small().color(theme::p().weak));
             }
+            if ed.font_pick.is_some() || ed.draft.font_named() || ed.draft.extra.contains_key("font") {
+                ui.label(RichText::new("This theme has a heading font (Advanced).").small().color(theme::p().weak));
+            }
         } else {
             egui::Grid::new("theme-advanced").num_columns(4).striped(true).show(ui, |ui| {
                 for f in Field::ALL {
@@ -859,6 +887,12 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
             ui.label(RichText::new("Button pictures and window icon").strong());
             if let Some(p) = parts_section(ui, ed, parts) {
                 act = Some(Act::Part(p));
+            }
+            ui.add_space(6.0);
+            ui.separator();
+            ui.label(RichText::new("Heading font").strong());
+            if let Some(f) = font_section(ui, ed, font_view) {
+                act = Some(Act::Font(f));
             }
         }
     });
@@ -1066,6 +1100,36 @@ fn parts_section(ui: &mut egui::Ui, ed: &mut Editor, views: &[PicView; PARTS]) -
     if !cfg!(windows) {
         ui.label(RichText::new("The window icon shows in the taskbar and Alt-Tab where the desktop lets programs set it. Some Linux desktops (Wayland ones) do not; there it stays NVForever's.").small().color(weak));
     }
+    out
+}
+
+/// The editor's Heading font section (Advanced mode, phase 5): pick, preview, and remove a TTF/OTF.
+fn font_section(ui: &mut egui::Ui, ed: &mut Editor, view: &FontView) -> Option<FontAct> {
+    let mut out = None;
+    let weak = theme::p().weak;
+    let has = ed.font_pick.is_some() || ed.draft.font_named();
+    if let Some(r) = view.reason {
+        ui.label(RichText::new(format!("Not shown. {}", r.text())).small().color(theme::p().bad));
+    } else if view.load == FontLoad::Loading {
+        ui.label(RichText::new("Loading…").small().color(weak));
+    } else if view.ready {
+        ui.label(RichText::new("NVForever — Heading preview").font(crate::fonts::editor_preview(18.0)));
+    } else if has {
+        ui.label(RichText::new("Not shown yet").small().color(weak));
+    }
+    ui.horizontal(|ui| {
+        if ui.add(theme::button(theme::Kind::Regular, "Choose…").small()).clicked() {
+            out = Some(FontAct::Choose);
+        }
+        ui.add(theme::text_line(&mut ed.font_text).hint_text("The font's full path").desired_width(220.0));
+        if ui.add(theme::button(theme::Kind::Regular, "Use").small()).on_hover_text("TTF or OTF, up to 2 MB").clicked() {
+            out = Some(FontAct::Typed);
+        }
+        if ui.add_enabled(has, theme::button(theme::Kind::Regular, "Remove").small()).clicked() {
+            out = Some(FontAct::Remove);
+        }
+    });
+    ui.label(RichText::new("TTF or OTF, up to 2 MB (within the 200 MB theme folder limit). Replaces the launcher title, page headings, and sidebar labels; body text, dialogs, the editor, and the Mods page keep the system font. Show previews it across the launcher.").small().color(weak));
     out
 }
 

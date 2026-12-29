@@ -438,13 +438,33 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
 
 ### Phase 5: custom fonts (decided)
 
-All items are `[design]` (#6949, decided by the maintainer). A style may name a font file (`skin.font`). It
-replaces only the existing heading (`TITLE`) family: the title, page headings and sidebar labels; body
-text, the editor and the Mods page stay on the system font. The file is a TTF or OTF, at most 2 MiB,
-checked with the style's pictures. A file that cannot be parsed, or a
-glyph it lacks, falls back to the system font, glyph by glyph, and is logged, never a crash. It adds no
-new dependency (egui already loads fonts). The font must be open-licensed (OFL or
-similar) and sit beside its licence text, and the credit names its author.
+All items are `[design]` (#6949, #9516, decided by the maintainer). Built-in styles (`skin.json` `"font"`,
+referencing a file in `BuiltIn::fonts`) and player-made themes (`theme.json` `"font": { "file", "copied" }`)
+may supply a heading font (TTF or OTF).
+
+- **Isolation (`src/fonts.rs`):** custom heading fonts load into their own `SKIN_TITLE` family, and the
+  Theme Editor's live preview uses `EDITOR_PREVIEW`. The existing `TITLE` family stays on the system font.
+  `fonts::heading(ui, size)` uses `SKIN_TITLE` only on `Order::Background` when not `theme::is_scoped()`,
+  replacing only the top-bar launcher title, page headings (`skin_paint::name` / `heading`), and sidebar tab
+  labels. Body text, dialogs, menus, tooltips, the Theme Editor, Play buttons, news titles, and the Mods page
+  heading stay on the system font.
+- **Caching and transitions:** base `FontDefinitions` (system UI font + egui defaults) are cached once in a
+  `OnceLock`. `HeadingFonts::sync` calls `ctx.set_fonts` only when the active font `Arc` pointer changes,
+  never per frame. Precedence: Theme Editor **Show** preview > worn built-in style font > custom theme font.
+- **Limits and safety:** at most **2 MiB** per font file and **200 MiB** total per custom theme folder
+  (`save_with` checks `folder_bytes + incoming`). Off the UI thread (`skin::read` for built-in styles;
+  `ThemeFonts` worker thread for custom themes), files are checked for symlinks (`symlink_metadata`), size,
+  magic bytes (`\x00\x01\x00\x00` / `true` for TTF, `OTTO` for OTF), and a throwaway `epaint::Fonts` layout
+  inside `catch_unwind` (no new Rust dependencies). Any missing, oversized, unreadable, or corrupt font is
+  logged and falls back to `None` (system heading font), never crashing the launcher. Missing glyphs fall
+  back to the system font glyph by glyph.
+- **Theme Editor (`src/app/themes.rs`):** Advanced mode adds a **Heading font** section to choose (or enter
+  a full path), preview live, preview across the launcher with **Show**, save (copies as `heading-font.ttf`
+  or `.otf` with `copied: true`; replaced/removed launcher copies move to the bin via `files_to_bin`), and
+  remove. Simple mode shows a hint when a custom theme already carries a heading font.
+- **Bundled fonts (follow-up):** none are bundled with the three built-in styles yet. Any font later bundled
+  with a built-in style must be open-licensed (OFL or similar), sit beside its licence text, be registered in
+  `tools/release/third_party_licenses.py` `NOTICES`, and credit its author in `CREDITS` and `LEGAL.md`.
 
 ### Phase 6: animation (decided)
 
