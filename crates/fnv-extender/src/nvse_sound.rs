@@ -200,6 +200,9 @@ pub(crate) fn call(g: &mut Game, name: &str, _subject: Option<FormId>, args: &[X
         }
         // [observed: w2-is-sound-playing-from-path.md] The optional argument
         // filters the source. A path registration or pending request alone is silent.
+        // [observed: sound1] With a sound record playing via PlaySound3D, read 0 for
+        // "fx\.." and "Data\Sound\fx\..", with and without the player; PlaySoundFile
+        // remains untested.
         "issoundplayingfrompath" => {
             let Some(path) = text(args, 0).as_deref().and_then(crate::nvse_jg9::data_path) else { return Some(Ok(zero)) };
             let source = form(args, 1);

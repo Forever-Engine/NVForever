@@ -23,8 +23,12 @@ queries check 2D without a source, with a source and with changed case,
 then 3D without a source, with the playing source and with a missing path,
 then both source forms after stopping.
 
+[observed: sound1] With a sound record playing via `PlaySound3D`, this function
+read `0` for the path with and without `Data\Sound\`, and with and without the
+player.
+
 [decision] Join the path IDs registered by the play commands to acknowledged
 script playback in SoundState. Reuse the existing playing window (precise
 frame boundaries remain a hypothesis). A queued request alone is insufficient.
-Only the two path commands were tested. PlaySoundFile and record sounds are
-outside this contract.
+Record sounds still return `0`, matching the `sound1` capture; only
+`PlaySoundFile` remains untested.
