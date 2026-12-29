@@ -30,6 +30,7 @@ in a copy of the game.
 
 The jobs of 2026-12-29, as they ran; the results are on the issue each name ends in: `p163c_*`
 (#10476), `p167_*` and `p167b_*` (#10555, also in
-docs/handoff/observer-checks/10555-house-screen-struck.md), `p168n*_*` (#10550), `p199_*`
+docs/handoff/observer-checks/10555-house-screen-struck.md), `p199_*`
 (#10669; labels with a `+` were refused, so half its pictures are missing) and `p202*_*`
-(#10678, Tale of Two Wastelands).
+(#10678, Tale of Two Wastelands). The `p168n*` jobs of #10550 are left out: they pick
+topics by pieces of the dialogue's own text.
