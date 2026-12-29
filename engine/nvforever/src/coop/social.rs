@@ -85,7 +85,7 @@ impl Open {
     }
 
     /// The key arm wrestling matches go under in the host's game (the saloon's cell, found
-    /// by editor ID: `nvf_play::armwrestle_coop::ArmBodies::table`), told each frame by
+    /// by editor ID: `nvf_minigames::armwrestle_coop::ArmBodies::table`), told each frame by
     /// [`pump`]; `None` while the host is not at the table. A guest's message for any other
     /// table is dropped (`arm.rs`).
     pub(super) fn set_arm_table(&self, key: Option<u32>) {
@@ -618,7 +618,7 @@ fn restarts_to_tell(restarts: &std::collections::BTreeMap<u8, u8>, new: &[u8], r
 }
 
 /// The actions out and in (module notes), and the session [`Tables`] shows.
-pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard: Local<Vec<u8>>, arm: Option<Res<nvf_play::armwrestle_coop::ArmBodies>>) {
+pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard: Local<Vec<u8>>, arm: Option<Res<nvf_minigames::armwrestle_coop::ArmBodies>>) {
     let coop = &mut *coop;
     coop.social_open.set_extra(coop.extra_games);
     coop.social_open.set_arm_table(arm.and_then(|a| a.table));
@@ -819,8 +819,8 @@ mod tests {
 
     #[test]
     fn a_session_that_ended_is_over_for_the_tables_while_the_link_is_still_there() {
-        use nvf_play::coop_tables::matches::joined_end;
-        use nvf_play::stake::End;
+        use nvf_minigames::coop_tables::matches::joined_end;
+        use nvf_minigames::stake::End;
         struct Silent;
         impl nvf_coop::seam::Transport for Silent {
             fn send_to(&self, bytes: &[u8], _: std::net::SocketAddr) -> std::io::Result<usize> { Ok(bytes.len()) }

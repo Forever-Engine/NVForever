@@ -398,11 +398,12 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             };
             yes(hit)
         }
-        // A phantom shape in the model; 0 for Doc Mitchell [observed: the jip13 probe,
-        // 2026-11-09, against the page's "always return 1 when called on an actor"].
+        // Always 1 on an actor [documented: GECK wiki GetHasPhantom; observed: 2026-11-25
+        // and 2026-12-29 probes on Player and Doc Mitchell; unloaded actors are unprobed,
+        // hypothesis]; otherwise whether the engine physics view reports a phantom shape.
         "gethasphantom" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
-            yes(g.view(r).is_some_and(|v| v.phantom))
+            yes(is_actor(g, r) || g.view(r).is_some_and(|v| v.phantom))
         }
         // -1 for a non-actor or in the air [documented].
         "getgroundmaterial" => {
