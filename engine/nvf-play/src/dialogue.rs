@@ -428,7 +428,7 @@ pub(crate) fn view_named(g: &Game, speaker: String) -> Option<MenuView> {
     if held(g) {
         return None;
     }
-    if c.line.is_some() || g.itr_dialogue_row_count() == 0 {
+    if c.line.is_some() || c.choices.is_empty() {
         // Talk subtitles off: the line is heard, not shown (#7519, `crate::voice::talk_line`).
         return Some(MenuView { speaker, line: crate::voice::talk_line(response_text(g), crate::voice::dialogue_subtitles()), choices: Vec::new(), goodbye: false });
     }

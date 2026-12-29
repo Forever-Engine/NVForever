@@ -48,7 +48,7 @@
           "functions_tested": [
             "SetDialogueTopicEntryAlpha"
           ],
-          "claim": "SetDialogueTopicEntryAlpha returns 0 when the dialogue menu is closed or the index is out of range.",
+          "claim": "SetDialogueTopicEntryAlpha returns 0 when the dialogue menu is closed (for both non-negative and negative indices).",
           "expected": "closed=0 neg=0",
           "script_lines": [
             "int rClosed = SetDialogueTopicEntryAlpha 0 128",

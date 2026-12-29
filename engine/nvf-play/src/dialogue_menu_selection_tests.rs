@@ -243,3 +243,47 @@ fn itr_dialogue_topic_entry_alpha_flows_into_choice_row_and_color() {
     let view = app.world().resource::<DialogueMenu>().view.as_ref().unwrap();
     assert_eq!(view.choices[0].alpha, None);
 }
+
+#[test]
+fn itr_dialogue_topic_entry_alpha_from_on_dialogue_menu_build_indexes_native_and_script_rows() {
+    let mut app = app(&[PLAIN, AGAIN]);
+    // Register an ITR:OnDialogueMenuBuild handler before rebuilding choices:
+    // - Sets alpha 64 on native row 0 (must succeed while native choices are in `out`).
+    // - Adds a script entry and sets alpha 120 on its row index (2, after the 2 native rows).
+    // - Verifies index 3 is out of range (returns 0).
+    {
+        let mut script = app.world_mut().resource_mut::<ScriptState>();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.run_source(
+            r#"SetEventHandler "ITR:OnDialogueMenuBuild" (begin function {ref rSpeaker}
+int rNative
+int rCustom
+int rOob
+let rNative := SetDialogueTopicEntryAlpha 0 64
+AddDialogueTopicEntry "Custom alpha entry" 42
+let rCustom := SetDialogueTopicEntryAlpha 2 120
+let rOob := SetDialogueTopicEntryAlpha 3 90
+if rNative == 1 && rCustom == 1 && rOob == 0
+    SetDialogueTopicEntryAlpha 1 180
+endif
+end)"#,
+            Default::default(),
+        )
+        .unwrap();
+        // Rebuild choices via the real conversation path (clearing old choices, running
+        // `build_choices` -> `itr_menu` -> `ITR:OnDialogueMenuBuild`, then storing `out`).
+        let mut def = g.data.infos.get(&FormId(PLAIN.1)).unwrap().clone();
+        def.choices = vec![FormId(PLAIN.0), FormId(AGAIN.0)];
+        g.dialogue.as_mut().unwrap().choices.clear();
+        let built = g.build_choices(FormId(ACTOR), FormId(PLAIN.0), &def);
+        assert_eq!(built.len(), 2, "two native choices built");
+        g.dialogue.as_mut().unwrap().choices = built;
+    }
+    frame(&mut app, None);
+    let view = app.world().resource::<DialogueMenu>().view.as_ref().unwrap();
+    assert_eq!(view.choices.len(), 3, "2 native choices + 1 script entry");
+    assert_eq!(view.choices[0].alpha, Some(64), "native row 0 received alpha inside OnDialogueMenuBuild");
+    assert_eq!(view.choices[1].alpha, Some(180), "native row 1 received alpha confirming all 3 return checks passed");
+    assert_eq!(view.choices[2].label, "Custom alpha entry");
+    assert_eq!(view.choices[2].alpha, Some(120), "script entry row 2 received alpha inside OnDialogueMenuBuild");
+}

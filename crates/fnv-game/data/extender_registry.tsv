@@ -2826,7 +2826,7 @@ setdialoguecamerafixedangle	nvse_itr1	stub	Stores the fixed angle and returns it
 setdialoguecameramode	nvse_itr1	stub	Stores the camera mode from zero to three, but nothing reads it and there is no getter so dialogue framing is unchanged.
 setdialoguecamerashake	nvse_itr1	stub	Stores shake amplitude with minus one restoring the default of three, but nothing reads it so the dialogue view never shakes.
 setdialogueinfoflags	nvse_itr1	implemented	Writes all sixteen flag bits for the session and the derived say once and goodbye state follows, so dialogue line availability changes with the flags.
-setdialoguetopicentryalpha	nvse_itr2	partial	Records alpha (0-255) across native and script-added visible dialogue rows via Game::itr_dialogue_row_count; nvf-play dialogue::view_named copies entry_alpha into ChoiceRow.alpha; live open-menu alpha rendering parity remains [design]/[hypothesis].
+setdialoguetopicentryalpha	nvse_itr2	partial	Records alpha (0-255) across native and script-added visible dialogue rows via Game::itr_dialogue_row_count (including during ITR:OnDialogueMenuBuild); applied in both hand-built dialogue_menu and XML tiles/dialog_menu (_line_alpha), while touch dialogue menus are not yet covered.
 setdialoguetopichidden	nvse_itr2	implemented	Hidden topics and infos are dropped when choices are built (itr_menu consumer exists). Info-rule-over-topic precedence is [hypothesis]
 setdialoguetopicorder	nvse_itr2	implemented	Ordered entries are sorted first when choices are built (itr_menu consumer exists). Info-rule-over-topic precedence is [hypothesis]
 setdisableplayercontrolshudvisibilityflags	nvse_jg7	partial	Stores the HUD visibility bitmask clamped at zero. The HUD does not read it yet.

@@ -259,11 +259,15 @@ impl NvseItr2Game for Game<'_> {
 
     /// Total visible dialogue choice rows (native choices followed by script-added
     /// `AddDialogueTopicEntry` rows) so `SetDialogueTopicEntryAlpha` and the dialogue
-    /// menu share the exact same index space [design].
+    /// menu share the exact same index space [design]. During `ITR:OnDialogueMenuBuild`,
+    /// uses `building_native_choices` because the new native choices are not stored on
+    /// `Game::dialogue` until `build_choices` returns.
     fn itr_dialogue_row_count(&self) -> usize {
+        if self.other.itr2.building {
+            return self.other.itr2.building_native_choices + self.other.itr2.topic_entries.len();
+        }
         match self.dialogue.as_ref() {
             Some(d) => d.choices.len() + self.other.itr2.topic_entries.len(),
-            None if self.other.itr2.building => self.other.itr2.topic_entries.len(),
             None => 0,
         }
     }
@@ -318,8 +322,10 @@ impl NvseItr2Own for Game<'_> {
         self.other.itr2.topic_entries.clear();
         self.other.itr2.entry_alpha.clear();
         self.other.itr2.building = true;
+        self.other.itr2.building_native_choices = out.len();
         self.dispatch_event("ITR:OnDialogueMenuBuild", vec![XVal::Ref(actor.0)], None);
         self.other.itr2.building = false;
+        self.other.itr2.building_native_choices = 0;
         out
     }
 
