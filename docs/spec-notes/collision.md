@@ -78,8 +78,24 @@ times its size and walled off Megaton's deck beside it.
   `clutter\questitems\mq03postalbox.nif`), and no worse in the other 8; the transposed
   reading is never better]. The 3×3 part is a rotation times a **uniform scale**: 26
   bhkTransformShape matrices, all over MOPP trees, carry a scale of 1/7 [observed by the
-  independent reader]; the scale is applied to the child shape's lengths and the
-  rotation kept separate.
+  independent reader]. **That scale is not applied**: the child is in Havok units already,
+  like every other shape. Of the 15 model files that have one [observed: the
+  matrices and bounds of every `.nif` in the archives of the base game, the add-ons and
+  Tale of Two Wastelands, 2026-12-29, #9489]:
+  - in 8, dropping the scale gives the child the size and place of the visible mesh or of a
+    part of it, and applying it shrinks the child to a seventh inside that mesh: Dead
+    Money's restaurant stairs (`…smstairssingle01`, one of the two shapes of
+    `…stairshalfturn01`) and `…galwall03`, `nv_stripwall-l02back` (Tale of Two Wastelands'
+    copy), `nv_blackjacktablegambler`, `nvdlc02c4alpha`, ED-E's console, clean and dirty;
+  - in 5 the child lies off the visible mesh with either reading: `tlfencebackyard`,
+    `dlc04minewoodwallsshaft01`, `mettundoorway01` and the two `…catstairshalfmid`;
+  - in 2 the bounds do not decide: `dlc05mzrmlowwallcustom01`, `mq04tranquilitypod01`.
+
+  In none does applying it fit better. That the original's physics drops the scale is
+  [hypothesis: the fits above]; observer check 9489-scaled-transform-shapes. With it
+  applied, the boxes of the fences round Tranquility Lane lay in a ring in the middle of
+  the lane, 46 to 73 units above the ground, about 3,100 units from their fences: the
+  player was held there and stepped up onto them (#9489).
 - **Packed strips**: no data block uses compressed vertices [observed]. In 20.2.0.7 the
   sub-part list is stored on the data block (the shape's own list exists only up to
   20.0.0.5) [documented: nif.xml; corrected after the independent reader]; the vertex

@@ -182,8 +182,9 @@ fn material(s: &Struct) -> u32 {
 /// A stored 4×4 matrix as rigid placement plus uniform scale: translation from elements
 /// 12–14, the upper 3×3 stored column by column [observed: vertex-level fits,
 /// collision.md §3]. Some matrices carry a uniform scale in the 3×3 part (1/7, all over
-/// MOPP trees [observed]); it is factored out so that the `Iso` stays a rotation, and the
-/// caller applies it to the child shape. `None` for a non-uniform or degenerate 3×3.
+/// MOPP trees [observed]); it is factored out so that the `Iso` stays a rotation, and is
+/// not a scale of the child shape (collision.md §3, #9489). `None` for a non-uniform or
+/// degenerate 3×3.
 pub fn iso_from_mat44(m: &[f32; 16]) -> Option<(Iso, f32)> {
     let r = [m[0], m[4], m[8], m[1], m[5], m[9], m[2], m[6], m[10]];
     let col = |j: usize| (r[j] * r[j] + r[3 + j] * r[3 + j] + r[6 + j] * r[6 + j]).sqrt();
@@ -312,12 +313,15 @@ impl Walk<'_> {
             "bhkTransformShape" | "bhkConvexTransformShape" => {
                 let m: [f32; 16] = s.floats("transform")?.try_into().ok()?;
                 self.mats.push(m);
-                let Some((iso, scale)) = iso_from_mat44(&m) else {
+                let Some((iso, _scale)) = iso_from_mat44(&m) else {
                     self.problems.push(format!("transform matrix in block {i} is not rotation × uniform scale"));
                     return None;
                 };
                 let child = self.shape(s.block_ref("shape")?)?;
-                let child = if (scale - 1.0).abs() > 1e-6 { child.scaled(scale) } else { child };
+                // The child is in Havok units already, as everywhere else: a scale of 1/7 in
+                // the matrix does not shrink it. With it dropped the shape has the size and
+                // place of the visible mesh; applied, a wall was a brick in its middle
+                // [observed: collision.md §3, #9489].
                 Some(Shape::Compound { children: vec![(iso, child)] })
             }
             "bhkMoppBvTreeShape" => self.shape(s.block_ref("shape")?),
@@ -867,6 +871,26 @@ mod tests {
         let mut w = walk(&raw, &dec);
         let Some(Shape::TriMesh { vertices, .. }) = w.shape(0) else { panic!("a mesh") };
         assert_eq!(vertices, vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 20.0, 0.0]]);
+    }
+
+    #[test]
+    fn a_scale_in_a_transform_shapes_matrix_does_not_shrink_its_child() {
+        // A 90° Z rotation times 1/7, moved by (1, 2, 3): the child keeps its own size.
+        let k = 1.0 / 7.0;
+        let m = vec![0.0, k, 0.0, 0.0, -k, 0.0, 0.0, 0.0, 0.0, 0.0, k, 0.0, 1.0, 2.0, 3.0, 0.0];
+        let (raw, dec) = blocks(vec![
+            ("bhkTransformShape", vec![("transform", Value::Floats(m)), ("shape", Value::Ref(1))]),
+            ("bhkMoppBvTreeShape", vec![("shape", Value::Ref(2))]),
+            ("bhkBoxShape", vec![("dimensions", Value::Floats(vec![14.0, 21.0, 28.0]))]),
+        ]);
+        let mut w = walk(&raw, &dec);
+        let Some(Shape::Compound { children }) = w.shape(0) else { panic!("a placed child") };
+        let [(iso, child)] = &children[..] else { panic!("one child") };
+        assert_eq!(*child, Shape::Box { half_extents: [14.0, 21.0, 28.0] });
+        assert_eq!(iso.translation, [1.0, 2.0, 3.0]);
+        let p = iso.apply([1.0, 0.0, 0.0]);
+        assert!((p[0] - 1.0).abs() < 1e-6 && (p[1] - 3.0).abs() < 1e-6, "a rotation of full length: {p:?}");
+        assert!(w.problems.is_empty(), "{:?}", w.problems);
     }
 
     fn sim(t: [f32; 3]) -> Similarity {
