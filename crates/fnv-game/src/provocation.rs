@@ -384,7 +384,8 @@ impl Game<'_> {
     }
 
     /// How the one of `actor` and `other` that is no teammate stands to the player, when
-    /// the other one is a teammate; `None` for any other pair and for a Frenzied one.
+    /// the other one is a teammate; `None` for any other pair, for a Frenzied one, and for
+    /// one that turned on the player (a grudge, a crime, StartCombat).
     fn reaction_through_player(&self, actor: FormId, other: FormId) -> Option<i64> {
         let outsider = match (self.is_teammate(actor), self.is_teammate(other)) {
             (true, false) => other,
@@ -394,7 +395,12 @@ impl Game<'_> {
         if self.as_player(outsider) == FormId::PLAYER_REF || self.is_frenzied(actor) || self.is_frenzied(other) {
             return None;
         }
-        Some(self.own_reaction(outsider, FormId::PLAYER_REF))
+        // One that turned on the player is no friend of the player's side while that lasts.
+        let player = FormId::PLAYER_REF;
+        if self.provocations.holds(outsider, player) || self.awareness.forced.contains(&(outsider, player)) || self.crime_enemy(outsider) {
+            return None;
+        }
+        Some(self.own_reaction(outsider, player))
     }
 
     /// [`Game::reaction_to`] without the player's standing passed on to the teammates.

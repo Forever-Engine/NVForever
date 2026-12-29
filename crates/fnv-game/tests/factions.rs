@@ -1475,6 +1475,61 @@ fn the_players_friends_and_teammates_do_not_join_a_fight_against_each_other() {
 }
 
 #[test]
+fn a_friend_or_ally_that_turned_on_the_player_is_the_teammates_foe() {
+    // #10679: the helper's faction names the player's a friend (3) or an ally (2); the
+    // loafer is the player's teammate. Once the helper holds a grudge against the player or a
+    // script set it on the player, it is the teammate's friend no more: the teammate fights
+    // it, does not hold fire for it, and its stray hits count.
+    let f = fixture();
+    let (mate, helper, player) = (FormId(LOAFER_REF), FormId(HELPER_REF), FormId::PLAYER_REF);
+    for relation in [2, 3] {
+        for scripted in [false, true] {
+            let what = format!("relation {relation}, scripted {scripted}");
+            let friend = || {
+                let mut g = game(&f);
+                g.forms.faction_reactions.entry(FormId(RATS)).or_default().insert(FormId(PLAYER_FACTION), relation);
+                g.extra.entry(mate).or_default().teammate = true;
+                g
+            };
+            let turn = |g: &mut Game| {
+                if scripted {
+                    g.awareness.forced.insert((helper, player));
+                } else {
+                    g.provocations.grudges.insert((helper, player), Grudge { why: Why::Assault, since: 0.0 });
+                }
+                fighting(g, HELPER_REF, PLAYER);
+            };
+            let mut g = friend();
+            assert!(g.comrades(mate, helper) && g.holds_fire_for(mate, helper) && !g.would_attack(mate, helper), "{what}");
+            assert!(!g.attacked_by(mate, helper), "{what}: a friend's stray hit");
+            turn(&mut g);
+            assert!(!g.comrades(mate, helper) && !g.comrades(helper, mate), "{what}");
+            assert!(g.would_attack(mate, helper), "{what}: the teammate fights it");
+            assert!(!g.holds_fire_for(mate, helper), "{what}: its shots are not held back");
+            // The teammate takes the fight up when it detects the player.
+            g.detection.pairs.insert((mate, player), (Detection { value: 5.0, band: Band::Detected, ..Default::default() }, g.time));
+            g.teammates_assist();
+            assert!(g.awareness.get(mate).is_some_and(|a| a.targets.contains_key(&helper) || a.alarms.iter().any(|x| x.owner == helper)), "{what}: joins");
+            // Hits either way are between foes: no allowance lets them pass.
+            g.provocations.notes.clear();
+            g.attacked_by(mate, helper);
+            g.attacked_by(helper, mate);
+            assert!(!g.provocations.notes.iter().any(|n| matches!(n, Note::Tolerated { .. } | Note::Ignored { .. })), "{what}: {:?}", g.provocations.notes);
+        }
+        // A coward a script set on the player is not the teammate's foe (#6091), but no
+        // friend either: its first hit on the teammate counts.
+        let mut g = game(&f);
+        g.forms.faction_reactions.entry(FormId(RATS)).or_default().insert(FormId(PLAYER_FACTION), relation);
+        g.extra.entry(mate).or_default().teammate = true;
+        call(&mut g, 0x100F, HELPER_REF, &[ArgValue::Enum(av::CONFIDENCE), ArgValue::Value(Value::Num(0.0))]);
+        g.awareness.forced.insert((helper, player));
+        assert!(!g.would_attack(mate, helper) && !g.comrades(mate, helper) && !g.holds_fire_for(mate, helper), "relation {relation}");
+        assert!(g.attacked_by(mate, helper), "relation {relation}: the first hit counts");
+        assert!(g.provocations.holds(mate, helper));
+    }
+}
+
+#[test]
 fn a_teammate_takes_up_only_the_fights_within_its_reach() {
     // #3456: a foe of the player's in another space, or in the same one but beyond
     // `FAR_ALARM_RADIUS` of both the teammate and the player, gives the teammate no alarm; a
