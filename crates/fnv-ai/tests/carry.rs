@@ -5712,6 +5712,33 @@ fn an_actor_with_no_low_level_processing_stands_still_out_of_the_loaded_area() {
     assert!(dist(s.feet(R_STEADY), [5250.0, 5250.0, 50.0]) < 5.0);
 }
 
+/// Behind a door of the loaded cells, not buffered, an actor is at the original's Mid-Low
+/// level: chosen for and walked every 36 s (#9141; packages.md §9.1, job p71d).
+#[test]
+fn an_actor_behind_a_door_of_the_loaded_cells_is_updated_every_36_seconds() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_TRAVEL]);
+    s.run(1.0);
+    let actor = FormId(R_TRAVEL);
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::MidLow));
+    assert_eq!(s.ai.level(actor), fnv_ai::ProcessLevel::MidLow);
+    assert_eq!(s.ai.far_count(), 0, "not the Low level");
+    // Its first update comes within the 36 s (spread by its share of them).
+    let mut waited = 0;
+    while s.ai.process_stats.low_updates == 0 {
+        s.run(1.0);
+        waited += 1;
+        assert!(waited <= 37, "an update within {} s", fnv_ai::MID_LOW_PROCESS_SECONDS);
+    }
+    s.run(f64::from(fnv_ai::MID_LOW_PROCESS_SECONDS) - 2.0);
+    assert_eq!(s.ai.process_stats.low_updates, 1, "not every {} s", fnv_ai::LOW_PROCESS_SECONDS);
+    s.run(3.0);
+    assert_eq!(s.ai.process_stats.low_updates, 2);
+    // Into the cell buffer (the player went in and came out): Mid-High again.
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::MidHigh));
+    assert_eq!(s.ai.level(actor), fnv_ai::ProcessLevel::MidHigh);
+}
+
 #[test]
 fn an_actor_out_of_the_cell_buffer_is_updated_every_two_minutes() {
     let f = fixture();
@@ -7278,6 +7305,90 @@ fn an_arriving_actor_is_put_at_its_packages_place_without_walking() {
     assert_eq!(s.ai.arrive(&mut s.game, &s.nav, actor, &|_| true), None);
     s.run(10.0);
     assert!(dist(s.feet(R_TRAVEL), [5250.0, 5250.0, 50.0]) < 5.0);
+    assert_eq!(s.ai.agents[&actor].walker.travelled, 0.0);
+}
+
+/// #9505: a walk longer than the actor could have walked since its package began is not
+/// skipped on arrival; it walks from where it is (MS01's super mutants, enabled for their
+/// march on Big Town, stood in the town after a fast travel there). With the time it had,
+/// it is put there as before.
+#[test]
+fn an_arrival_skips_only_as_much_walk_as_the_time_since_the_package_began_allows() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    let now = 5.0_f32;
+    // A package running before the trip. (when it began, the player's trip in game hours, put
+    // there): not known, just begun through a load door, begun an hour ago, the same hour
+    // spent on a fast travel (a trip's hours carry nobody along, fast-travel.md §4: p193-p195,
+    // p185), and an hour of play before a trip of an hour. One changed in the arrival itself
+    // (`None`, the hour moved on in the trip) is put at its place after a short trip and a
+    // long one, as on main (Boone at his post, #1208; the next test too).
+    let hour = 1.0 / 24.0;
+    let cases = [
+        (Some(None), 0.0, true),
+        (Some(Some(now)), 0.0, false),
+        (Some(Some(now - hour)), 0.0, true),
+        (Some(Some(now - hour)), 1.0, false),
+        (Some(Some(now - 2.0 * hour)), 1.0, true),
+        (None, 0.001, true),
+        (None, 2.0, true),
+    ];
+    for (since, away, put) in cases {
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.run(0.5);
+        assert_eq!(s.game.current_package(actor), Some(FormId(P_TRAVEL_B)));
+        let at = s.feet(R_TRAVEL);
+        match since {
+            Some(since) => s.game.extra.get_mut(&actor).unwrap().package_since = since,
+            // Another package until the arrival chooses again.
+            None => s.game.extra.get_mut(&actor).unwrap().current_package = Some(FormId(P_SB_WANDER)),
+        }
+        let arr = s.ai.arrive_after(&mut s.game, &s.nav, actor, &|_| true, away);
+        assert_eq!(arr.is_some(), put, "began {since:?}, away {away}: {arr:?}");
+        if put {
+            assert!(dist(s.feet(R_TRAVEL), [5250.0, 5250.0, 50.0]) < 5.0);
+        } else {
+            assert_eq!(s.feet(R_TRAVEL), at, "where it was");
+            assert!(s.events(R_TRAVEL).iter().any(|e| matches!(e, AiEvent::ArrivalWalks { package, length, allowed } if package.0 == P_TRAVEL_B && *length > *allowed)));
+            assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling, "walks it");
+        }
+    }
+}
+
+/// #9505, #1208: a package that changes in the arrival itself (the hour moved on in the trip)
+/// is not limited by the time: the actor is put at the end of its walk, however short the trip
+/// and however recent its last change (Boone at his post on a fast travel to Novac).
+#[test]
+fn an_arrival_puts_an_actor_whose_package_changed_in_the_arrival_at_its_place() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    for away in [0.0, 0.001, 10.33] {
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.run(0.5);
+        let e = s.game.extra.get_mut(&actor).unwrap();
+        // Its last change was just now, which a running package's walk would not have time
+        // for; the arrival chooses again and gets another package.
+        e.package_since = Some(5.0);
+        e.current_package = Some(FormId(P_SB_WANDER));
+        let arr = s.ai.arrive_after(&mut s.game, &s.nav, actor, &|_| true, away);
+        assert!(arr.is_some(), "away {away}: put at its place");
+        assert_eq!(s.game.current_package(actor), Some(FormId(P_TRAVEL_B)));
+        assert!(dist(s.feet(R_TRAVEL), [5250.0, 5250.0, 50.0]) < 5.0, "away {away}");
+        assert!(!s.events(R_TRAVEL).iter().any(|e| matches!(e, AiEvent::ArrivalWalks { .. })));
+    }
+}
+
+/// #9505: a wanderer already in its area is not put at a spot of it on arrival (TTW's Colonel
+/// Autumn, on his fallback wander, was put 214 units from where the data has him, then held
+/// his scene across the room); a sandboxer still goes to what it chose (below).
+#[test]
+fn an_arriving_wanderer_in_its_area_stays_where_it_is() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_WANDER]);
+    let actor = FormId(R_SB_WANDER);
+    let at = s.feet(R_SB_WANDER);
+    assert_eq!(s.ai.arrive(&mut s.game, &s.nav, actor, &|_| true), None);
+    assert_eq!(s.feet(R_SB_WANDER), at);
     assert_eq!(s.ai.agents[&actor].walker.travelled, 0.0);
 }
 
