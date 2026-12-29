@@ -153,3 +153,7 @@ record, which fnv-esm decodes; SetWeaponOnHitSetting changes it for the session.
   crippled), `7` (sneak attack), and `8` (explosion hit) are populated; bits `3` (limb
   dismembered), `4` (limb exploded), and `6` (target's weapon broke) are not built yet
   `[not built]`.
+
+## Wave 2 Top-20 Real-Mod Review Live Observation (2026-12-29)
+
+- **`GetHitLimbDamage` direct projectile hit** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `JohnnyGuitar 528` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/review_grad_top20_wave2_20261229.json`; no DLL or source consulted]: direct ballistic hit on a restrained NPC target (`0x0002E29D`) read `0.00` pre-hit, `0.37` inside `SetOnHitEventHandler` alongside health damage `22.00` and hit location `0`, and persisted `0.37` post-hit (`PROBE|w2_01_gethitlimbdamage|pre=0.00|n=1|hit(ld=0.37,hd=22.00,bd=22.00,loc=0)|post=0.37`).
