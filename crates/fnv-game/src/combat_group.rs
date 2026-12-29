@@ -970,7 +970,9 @@ impl Game<'_> {
         if self.provocations.holds(actor, by) || self.would_attack(actor, by) || self.is_dead(by) {
             return false;
         }
-        if self.comrades(actor, by) {
+        // By their own factions: the player's standing gives a teammate and an outsider the
+        // allowance below, not peace whatever happens.
+        if matches!(self.own_reaction(actor, by), ALLY | FRIEND) {
             self.provocations.notes.push(Note::Ignored { actor, by, why: "a stray hit by an ally or friend" });
             return false;
         }
@@ -980,8 +982,8 @@ impl Game<'_> {
             self.provocations.notes.push(Note::Ignored { actor, by, why: "both were fighting someone else" });
             return false;
         }
-        // A stray hit by the player's teammate counts as the player's friendly fire
-        // (`crate::provocation` module notes, #6310).
+        // A stray hit by the player's teammate counts as the player's friendly fire, and one
+        // on the teammate the same way (`crate::provocation` module notes, #6310, #10679).
         let (relation, hits) = match self.teammate_stray_allowance(actor, by) {
             Some((relation, allowed)) => {
                 if self.extra.get(&actor).is_some_and(|e| e.ignore_friendly_hits) {

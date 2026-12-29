@@ -1412,6 +1412,69 @@ fn a_teammates_stray_hit_counts_as_the_players_friendly_fire() {
 }
 
 #[test]
+fn a_stray_hit_on_the_players_teammate_starts_no_fight_with_the_players_friends() {
+    // #10679: the loafer is the player's teammate, its factions naming nobody. A stray hit
+    // on it, fighting or not, is judged by how the shooter stands to the player: the
+    // watchman (of the player's faction) may hit it any number of times, Own (neutral)
+    // 3 times within fFriendHitTimer. Before, the first hit was a grudge.
+    let f = fixture();
+    let (loafer, own, watchman, player) = (FormId(LOAFER_REF), FormId(OWN_REF), FormId(WATCHMAN_REF), FormId::PLAYER_REF);
+    let mut g = game(&f);
+    g.extra.entry(loafer).or_default().teammate = true;
+    for i in 0..5 {
+        g.time += 1.0;
+        assert!(!g.attacked_by(loafer, watchman));
+        assert_eq!(g.attacked_by(loafer, own), i == 3, "hit {i}");
+    }
+    assert!(!g.would_attack(loafer, watchman) && !g.would_attack(watchman, loafer));
+    assert!(g.would_attack(loafer, own) && !g.would_attack(loafer, player));
+    // One told to ignore friendly hits lets them all pass.
+    let mut g = game(&f);
+    let e = g.extra.entry(loafer).or_default();
+    (e.teammate, e.ignore_friendly_hits) = (true, true);
+    for _ in 0..6 {
+        g.time += 1.0;
+        assert!(!g.attacked_by(loafer, own));
+    }
+    // A hit by the player's enemy, or meant for the teammate, is no stray.
+    let mut g = game(&f);
+    g.extra.entry(loafer).or_default().teammate = true;
+    assert!(g.attacked_by(own, player));
+    assert!(g.would_attack(loafer, own), "the player's foe is its foe");
+    let mut g = game(&f);
+    g.extra.entry(loafer).or_default().teammate = true;
+    fighting(&mut g, OWN_REF, LOAFER_REF);
+    assert!(g.attacked_by(loafer, own));
+}
+
+#[test]
+fn the_players_friends_and_teammates_do_not_join_a_fight_against_each_other() {
+    // #10679: Own holds a grudge against the player's teammate, the loafer, and the helper
+    // (Own's faction, Assistance 1) detects Own. Neutral to the player it helps Own; as the
+    // player's ally it does not, though the loafer's own factions name nobody.
+    let f = fixture();
+    let (loafer, own, helper) = (FormId(LOAFER_REF), FormId(OWN_REF), FormId(HELPER_REF));
+    for ally in [false, true] {
+        let mut g = game(&f);
+        g.extra.entry(loafer).or_default().teammate = true;
+        if ally {
+            g.forms.faction_reactions.entry(FormId(RATS)).or_default().insert(FormId(PLAYER_FACTION), 2);
+        }
+        assert_eq!(g.comrades(helper, loafer), ally);
+        assert_eq!(g.comrades(loafer, helper), ally);
+        assert_eq!(g.help_reaction(helper, loafer), fnv_game::provocation::NEUTRAL, "it recruits nobody");
+        g.provocations.grudges.insert((own, loafer), Grudge { why: Why::Assault, since: 0.0 });
+        fighting(&mut g, OWN_REF, LOAFER_REF);
+        g.detection.pairs.insert((helper, own), (Detection { value: 5.0, band: Band::Detected, ..Default::default() }, g.time));
+        g.call_allies();
+        assert_eq!(g.provocations.holds(helper, loafer), !ally);
+        // A Very Aggressive teammate attacks neutrals, not the player's allies.
+        call(&mut g, 0x100F, LOAFER_REF, &[ArgValue::Enum(av::AGGRESSION), ArgValue::Value(Value::Num(2.0))]);
+        assert_eq!(g.would_attack(loafer, helper), !ally);
+    }
+}
+
+#[test]
 fn a_teammate_takes_up_only_the_fights_within_its_reach() {
     // #3456: a foe of the player's in another space, or in the same one but beyond
     // `FAR_ALARM_RADIUS` of both the teammate and the player, gives the teammate no alarm; a

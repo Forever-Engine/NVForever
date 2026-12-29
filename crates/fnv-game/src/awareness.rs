@@ -1570,6 +1570,11 @@ impl Game<'_> {
         if matches!(relation, 2 | 3) && other != FormId::PLAYER_REF && aggression(other).is_some_and(|a| a >= 3) {
             relation = 0;
         }
+        // A Very Aggressive teammate leaves the player's allies and friends alone, unless its
+        // own factions are their enemies (`Game::reaction_to`, #10679).
+        if relation == 0 && self.is_teammate(actor) && matches!(self.reaction_to(actor, other), 2 | 3) {
+            relation = 2;
+        }
         let aggression = aggression(actor)?;
         let hostile = match aggression {
             a if a >= 3 => true,
