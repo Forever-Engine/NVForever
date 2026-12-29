@@ -3603,7 +3603,7 @@ updatenifblock	nvse_jippp	partial	Checks blockName (including sparse paths and p
 updatepcscope	nvse_jippp	partial	Alias of UpdatePlayerScopeModel; replays pending runtime nodes on player models and returns 0. Dedicated scope-overlay model reload is not yet wired. Tested.
 updateplayer3d	nvse_jip14	implemented	Queues a transient one-shot full player 3D rebuild for the next engine frame and refreshes anim folders immediately.
 updateplayerscopemodel	nvse_jippp	partial	0-arg call replaying pending runtime nodes on player models and returning 0 as observed in JIP PP LN 57.54. Dedicated scope-overlay model reload is not yet wired. Tested.
-updaterepairmenu	nvse_jg10	stub	Only increments the repair_refreshes counter. No engine code reads ui_refreshes() (settled in #2018), so the repair menu list is never recomputed or redrawn.
+updaterepairmenu	nvse_jg10	partial	Rebuilds an open inventory repair offer on the next input pass. Closes when the selected unit or donors disappear. Live open-menu parity unverified.
 updatescenegraph	nvse_jg_nif	intentional	No-op by decision because the engine updates every drawn node each frame. Returns 1 for type >= 0 and 0 otherwise, ignoring the other arguments.
 updatetubemesh	nvse_small	stub	Returns 0 without building or updating a mesh.
 useaiditem	nvse_itr2	implemented	Game::consume removes one ALCH, applies its effects and fires the useaiditem event. 0 for a non-ALCH item or when absent. Tested
