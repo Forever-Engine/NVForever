@@ -190,6 +190,7 @@ mod codemod_sync;
 mod far_combat;
 mod sneak;
 pub(crate) mod leave;
+mod opening_kit;
 mod out_cold;
 mod places;
 mod progress;
@@ -967,7 +968,7 @@ impl Plugin for CoopPlugin {
             // `progress` always: it empties `nvf_play::coop_progress`'s outbox and keeps its
             // role current, in single player too. `codemod_sync::pump` always: it dispatches
             // the code mods' local events in single player too.
-            .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), codemod_sync::pump, codemod_revive::pump).chain().after(take_events));
+            .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), opening_kit::give.run_if(coop_runs), codemod_sync::pump, codemod_revive::pump).chain().after(take_events));
         add_story_offer(app);
         error_dialog::add(app);
     }
