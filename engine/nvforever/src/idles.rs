@@ -2465,7 +2465,7 @@ fn waiting_script_idles(waiting: &[(IdleRequest, std::time::Instant)]) -> impl I
 
 /// Whether any script stop entry `(actor, target_idle)` matches `(actor, idle)`:
 /// `None` matches any idle for `actor` (`StopIdle` with no form / `ForceStopIdle`);
-/// `Some(target)` matches only that specific idle form [design].
+/// `Some(target)` matches only that specific idle form [hypothesis].
 fn script_stop_matches(stops: &[(FormId, Option<FormId>)], actor: u32, idle: u32) -> bool {
     stops.iter().any(|&(a, target)| a.0 == actor && target.is_none_or(|t| t.0 == idle))
 }

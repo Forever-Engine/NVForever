@@ -1180,9 +1180,23 @@ searching: it breaks out at once); `StopIdle` / `ForceStopIdle`; another idle as
 (it replaces it); a stagger (the hit reaction plays over it and holds the actor anyway).
 A conversation that does not move holds the actor anyway, and its dialogue idles play.
 
-[design] The script catalogue accepts `ref.StopIdle [idleForm:form]` for the call shape
-reported in #3580. With or without the optional form, NVForever queues an actor-wide
-stop using the existing idle stop path.
+[hypothesis] The script catalogue accepts `ref.StopIdle [idleForm:form]` for the call shape
+reported in #3580; when an optional `idleForm` is supplied, NVForever currently cancels only
+the matching active or waiting idle for that actor (and stops all active/waiting idles for
+the actor when omitted). However, a live clean-room probe disproved selective-form stopping
+in original Fallout: New Vegas [observed 2026-12-29, Fallout: New Vegas 1.4.0.525
+(`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 5.28 (528)` +
+`ShowOffNVSE 1.84 (184)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`),
+isolated clean-room staging, catalog
+`tools/capture/nvse/catalogs/w4_stopidle_specific_form_20261229.json`; no DLL, PDB, or
+third-party source consulted]: `StopIdle` compiled with 0, 1, or 2 arguments
+(`cBare=1|cArg=1|cTwo=1`), and while the actor (`0x00104C0F`) was playing `IDLE` `0x00171DBB`
+(`p1=1|ex1=1`), calling `StopIdle` with an unrelated `IDLE` form (`0x00003AF0`,
+`pOth=0|exOth=0`) or a non-`IDLE` form (`0x00015169`, `pNon=0|exNon=0`) stopped the active
+idle unconditionally, matching bare `StopIdle` (`p2=1|pBare=0`). Selective-form stopping in
+NVForever therefore remains `[hypothesis]` pending maintainer review of whether to keep it
+or revert to unconditional actor-wide stop.
+`PROBE|w4_stopidle_specific_form|cBare=1|cArg=1|cTwo=1|p1=1|ex1=1|pOth=0|exOth=0|pNon=0|exNon=0|p2=1|pBare=0`
 
 **Log**: `idle: <name> plays <idle> (...) (<source>), its legs held`, then `idle hold:
 <name> (<ref>) stands while its idle shows`, `idle hold: <name> (<ref>) breaks out of its

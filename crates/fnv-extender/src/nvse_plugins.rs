@@ -706,7 +706,9 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         // `playerPOV` 1/2 scopes `ForceStopIdle` to one player rig [documented: ForceStopIdle].
         // When `StopIdle` receives a specific idle form, carry `(actor, Some(target_idle))`
         // into the engine so only a matching active or asynchronously waiting idle is
-        // cancelled without disturbing unrelated active or waiting idles [design].
+        // cancelled without disturbing unrelated active or waiting idles [hypothesis: live
+        // FNV 1.4.0.525 + JIP LN 57.30 probe w4_stopidle_specific_form stopped unconditionally
+        // even with an unrelated IDLE or non-IDLE trailing argument; see docs/spec-notes/idles.md].
         "stopidle" | "forcestopidle" => {
             if let Some(a) = subject {
                 if name == "forcestopidle" {
