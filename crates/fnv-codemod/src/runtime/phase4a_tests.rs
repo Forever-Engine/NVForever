@@ -205,6 +205,8 @@ fn claims_reach_the_bridge_and_both_stages_round_trip() {
         }
     ));
     assert_eq!(host.motion_mods(), ["m1-main"]);
+    let data = host.mods[0].motion.as_mut().unwrap().store.data_mut();
+    assert_eq!(v04::motion_types::Host::draw_clock(data), 0.0);
 
     let mut first = frame(0x14, [100.0, 0.0, -4.0]);
     first.events = vec![AnimEvent::Jump, AnimEvent::Land(300.0)];

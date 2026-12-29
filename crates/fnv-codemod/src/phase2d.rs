@@ -221,6 +221,15 @@ pub enum Phase2dCommand {
         token: HandleToken,
         torque: [f32; 3],
     },
+    SetPivot {
+        token: HandleToken,
+        node: String,
+        pitch: bool,
+        lower: f32,
+        upper: f32,
+        rate: f32,
+        target: f32,
+    },
     SetPartTransform {
         token: HandleToken,
         part_name: String,
@@ -271,6 +280,15 @@ pub enum Phase2dAction {
 
 pub trait Phase2dHost: Send + Sync {
     fn apply_actions(&self, actions: &[Phase2dAction]);
+
+    fn pivot_angle(
+        &self,
+        _owner: &OwnerScope,
+        _token: HandleToken,
+        _node: &str,
+    ) -> Result<f32, String> {
+        Err("pivot unavailable".into())
+    }
 
     fn get_vehicle_state(
         &self,

@@ -163,7 +163,11 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     ),
     v02("ai.control", "Direct actors and companions", &["ai-patrols"]),
     v02("dialogue.write", "Add dialogue", &["dialogue-audio"]),
-    v02("vehicles.control", "Spawn and drive vehicles", &["vehicles"]),
+    v02(
+        "vehicles.control",
+        "Spawn and drive vehicles",
+        &["vehicles", "vehicle-motion"],
+    ),
     v03(
         "net.sync",
         "Sync code-mod messages and state in co-op",
@@ -412,6 +416,7 @@ const V04_UNGATED: &[&str] = &["motion-types", "lang-v04"];
 
 /// Gated interfaces in `nvforever:api@0.4.0`.
 const V04_GATED: &[&str] = &[
+    "vehicle-motion",
     "pose-control",
     "movement-control",
     "anim-assets",
@@ -560,7 +565,7 @@ pub(crate) fn import_any_permissions(
         "content" | "quests-world" | "rpg-economy" | "status-effects" => &["content.define"],
         "ai-patrols" => &["ai.control"],
         "dialogue-audio" => &["dialogue.write"],
-        "vehicles" => &["vehicles.control"],
+        "vehicles" | "vehicle-motion" => &["vehicles.control"],
         "coop-net" => &["net.sync"],
         "world-builder" => &["world.build"],
         "actor-query" => &["game.read"],

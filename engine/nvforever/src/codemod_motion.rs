@@ -507,6 +507,7 @@ fn pose_finalize(
         replay_last_writes(last_writes, written, &mut overrides, &frame.suspended, None);
         return;
     }
+    bridge.set_draw_clock(phys.world.steps() as f64 - 1.0 + f64::from(phys.draw_alpha()));
     // The actors prepared this frame that have a tracked skeleton.
     let mut posed: HashMap<u32, Posed> = HashMap::new();
     for (&actor, &root) in &actors.roots {

@@ -41,6 +41,64 @@ pub struct PartTransform {
     pub local_scale: [f32; 3],
 }
 
+#[derive(Clone, Debug)]
+struct Pivot {
+    pitch: bool,
+    angle: f32,
+    lower: f32,
+    upper: f32,
+    target: f32,
+    rate: f32,
+}
+
+impl Pivot {
+    fn advance(&mut self, dt: f32) -> PartTransform {
+        let step = self.rate * dt;
+        let mut delta = self.target - self.angle;
+        let wrap = self.upper - self.lower >= std::f32::consts::TAU;
+        if wrap {
+            delta = delta.sin().atan2(delta.cos());
+        }
+        self.angle += delta.clamp(-step, step);
+        if wrap {
+            self.angle = self.lower + (self.angle - self.lower).rem_euclid(std::f32::consts::TAU);
+        }
+        self.angle = self.angle.clamp(self.lower, self.upper);
+        let q = if self.pitch {
+            Quat::from_rotation_x(self.angle)
+        } else {
+            Quat::from_rotation_z(self.angle)
+        };
+        PartTransform {
+            local_pos: [0.; 3],
+            local_rot: q.to_array(),
+            local_scale: [1.; 3],
+        }
+    }
+}
+
+#[test]
+fn pivot_rate_limits_and_wrap() {
+    let mut p = Pivot {
+        pitch: true,
+        angle: 0.,
+        lower: -0.1,
+        upper: 0.4,
+        target: 0.4,
+        rate: 1.,
+    };
+    p.advance(0.1);
+    assert_eq!(p.angle, 0.1);
+    p.advance(1.);
+    assert_eq!(p.angle, 0.4);
+    p.lower = -std::f32::consts::PI;
+    p.upper = -p.lower;
+    p.angle = 3.1;
+    p.target = -3.1;
+    p.advance(0.1);
+    assert!((p.angle + 3.1).abs() < 0.001);
+}
+
 pub(crate) struct VehicleSeatSnapshot {
     pub name: String,
     pub pos: [f32; 3],
@@ -88,6 +146,7 @@ struct LiveVehicle {
     pending_torques: Vec<[f32; 3]>,
     seats: Vec<Option<u32>>,
     part_transforms: BTreeMap<String, PartTransform>,
+    pivots: BTreeMap<String, Pivot>,
     last_state: VehicleState,
 }
 
@@ -280,6 +339,7 @@ impl Phase2dState {
                         pending_torques: Vec::new(),
                         seats: vec![None; seat_count],
                         part_transforms: BTreeMap::new(),
+                        pivots: BTreeMap::new(),
                         last_state: VehicleState {
                             pos: spawn_pos,
                             rot: spawn_rot,
@@ -316,6 +376,33 @@ impl Phase2dState {
                     }
                 }
             }
+            Phase2dCommand::SetPivot {
+                token,
+                node,
+                pitch,
+                lower,
+                upper,
+                rate,
+                target,
+            } => {
+                if let Some(v) = self.vehicles.get_mut(&token).filter(|v| v.owner == owner) {
+                    if (v.pivots.len() < 16 || v.pivots.contains_key(&node))
+                        && (v.part_transforms.len() < 64 || v.part_transforms.contains_key(&node))
+                    {
+                        let angle = v.pivots.get(&node).map_or(0.0, |p| p.angle);
+                        let mut pivot = Pivot {
+                            pitch,
+                            angle,
+                            lower,
+                            upper,
+                            rate,
+                            target,
+                        };
+                        v.part_transforms.insert(node.clone(), pivot.advance(0.0));
+                        v.pivots.insert(node, pivot);
+                    }
+                }
+            }
             Phase2dCommand::SetPartTransform {
                 token,
                 part_name,
@@ -325,6 +412,7 @@ impl Phase2dState {
             } => {
                 if let Some(v) = self.vehicles.get_mut(&token).filter(|v| v.owner == owner) {
                     if v.part_transforms.len() < 64 || v.part_transforms.contains_key(&part_name) {
+                        v.pivots.remove(&part_name);
                         v.part_transforms.insert(
                             part_name,
                             PartTransform {
@@ -640,6 +728,30 @@ impl Phase2dHost for Phase2dBridge {
         }
     }
 
+    fn pivot_angle(
+        &self,
+        owner: &OwnerScope,
+        token: HandleToken,
+        node: &str,
+    ) -> Result<f32, String> {
+        let st = self.lock();
+        let v = st
+            .vehicles
+            .get(&token)
+            .filter(|v| &v.owner == owner)
+            .ok_or("vehicle unavailable")?;
+        if let Some(pivot) = v.pivots.get(node) {
+            return Ok(pivot.angle);
+        }
+        if v.pivots.len() >= 16 {
+            return Err("pivot limit reached".into());
+        }
+        if v.part_transforms.len() >= 64 && !v.part_transforms.contains_key(node) {
+            return Err("part limit reached".into());
+        }
+        Ok(0.0)
+    }
+
     fn get_vehicle_state(
         &self,
         owner: &OwnerScope,
@@ -804,6 +916,7 @@ fn find_safe_dismount_spot(
 /// Pre-physics sync: spawn/despawn vehicle bodies in `PhysWorld`, push controls/forces/torques,
 /// and apply pending mount/dismount transitions (updating `PlayerSeat`).
 pub(crate) fn pre_physics_vehicles(
+    travels: Option<MessageReader<crate::Travel>>,
     bridge: Option<Res<Phase2dBridge>>,
     p2c: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
     phys: Option<ResMut<crate::phys::PhysState>>,
@@ -813,6 +926,17 @@ pub(crate) fn pre_physics_vehicles(
     let Some(bridge) = bridge else { return };
     let Some(mut phys) = phys else { return };
     let mut st = bridge.lock();
+
+    if travels.is_some_and(|mut r| r.read().count() > 0) {
+        for vehicle in st.vehicles.values_mut() {
+            for name in vehicle.pivots.keys() {
+                if let Some(part) = vehicle.part_transforms.get_mut(name) {
+                    part.local_rot = Quat::IDENTITY.to_array();
+                }
+            }
+            vehicle.pivots.clear();
+        }
+    }
 
     let resolve_actor = |raw: u32| -> u32 {
         if raw == PLAYER_REF {
@@ -1145,6 +1269,16 @@ pub(crate) fn post_physics_vehicles(
                             })
                             .collect(),
                     };
+                }
+                // This system runs once per rendered frame. Advance even on frames
+                // without a physics substep, leaving direct part writes alone.
+                if *state.get() == crate::PlayState::Playing && !v.pivots.is_empty() {
+                    let dt = time.delta_secs().clamp(0.0, 0.25);
+                    for (name, pivot) in &mut v.pivots {
+                        if let Some(part) = v.part_transforms.get_mut(name) {
+                            *part = pivot.advance(dt);
+                        }
+                    }
                 }
                 // Keep mounted player & NPCs locked to authoritative seat pose.
                 for (idx, occ) in v.seats.iter().enumerate() {
@@ -1648,6 +1782,57 @@ mod tests {
         assert_eq!(sim.world.inspect_inventory(restored).unwrap().iter().collect::<Vec<_>>(), vec![(item_id, 7)]);
         let section = bridge.build_save_section(sim).unwrap();
         assert_eq!(section.vehicles.iter().find(|v| v.mod_id == "vehicle-a").unwrap().trunk_items[0].count, 7);
+    }
+
+    #[test]
+    fn direct_part_writes_release_the_pivot() {
+        let bridge = Phase2dBridge::new();
+        let own = owner("test-mod");
+        let tok = HandleToken::new(1).unwrap();
+        bridge.apply_actions(&[
+            Phase2dAction::Command {
+                owner: own.clone(),
+                command: Phase2dCommand::DefineVehicle {
+                    spec: sample_spec(false),
+                },
+            },
+            Phase2dAction::Command {
+                owner: own.clone(),
+                command: Phase2dCommand::SpawnVehicle {
+                    token: tok,
+                    vehicle_key: "buggy".into(),
+                    pos: [0.0, 0.0, 40.0],
+                    rot: [0.0, 0.0, 0.0, 1.0],
+                },
+            },
+        ]);
+        assert!(bridge.render_snapshot()[0].part_transforms.is_empty());
+        assert!(bridge.pivot_angle(&owner("foreign"), tok, "door").is_err());
+        assert_eq!(bridge.pivot_angle(&own, tok, "door").unwrap(), 0.0);
+        let command = |command| Phase2dAction::Command {
+            owner: own.clone(),
+            command,
+        };
+        bridge.apply_actions(&[command(Phase2dCommand::SetPivot {
+            token: tok,
+            node: "door".into(),
+            pitch: false,
+            lower: 0.1,
+            upper: 1.0,
+            rate: 1.0,
+            target: 0.5,
+        })]);
+        assert_eq!(bridge.pivot_angle(&own, tok, "door").unwrap(), 0.1);
+        bridge.apply_actions(&[command(Phase2dCommand::SetPartTransform {
+            token: tok,
+            part_name: "door".into(),
+            local_pos: [1.0; 3],
+            local_rot: [0.0, 0.0, 0.0, 1.0],
+            local_scale: [1.0; 3],
+        })]);
+        assert!(bridge.lock().vehicles[&tok].pivots.is_empty());
+        bridge.restore_from_save(None);
+        assert!(bridge.pivot_angle(&own, tok, "door").is_err());
     }
 
     #[test]
