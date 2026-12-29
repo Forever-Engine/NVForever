@@ -4668,6 +4668,7 @@ struct LambdaCapture<'a> {
 /// What lasts for the session across a load ([`Game::take_session`]).
 #[derive(Default)]
 pub struct Session {
+    climate_refresh_gen: u64,
     handlers: Vec<Handler>,
     /// JIP `SetOn*EventHandler` registrations of loaded plugin `SCPT` records
     /// (`SetOnRagdollEventHandler` is flushed on every load [documented: GECK Wiki
@@ -7710,7 +7711,10 @@ impl<'a> Game<'a> {
     /// lambda or an array belongs to the old game's state, so those go [hypothesis]), and
     /// which scripts saw GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
-        let mut session = Session::default();
+        let mut session = Session {
+            climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
+            ..Session::default()
+        };
         let handlers = self
             .handlers
             .iter()
@@ -7801,6 +7805,7 @@ impl<'a> Game<'a> {
 
     /// Take over what lasts for the session ([`Game::take_session`]).
     pub fn put_session(&mut self, s: Session) {
+        self.other.jip12.climate_refresh_gen = s.climate_refresh_gen;
         self.handlers = s.handlers;
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.ext.jip_temp = s.jip_temp;

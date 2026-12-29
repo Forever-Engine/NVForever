@@ -340,8 +340,8 @@ clearweaponemissivecolor	nvse_itr1	stub	Clears the stored weapon colour and retu
 clearweaponscopeuimodel	nvse_jg10	partial	Clears the stored scope model and hides the scope in script_scope(). The scope drawing never reads that state, so the displayed scope picture is unchanged.
 clickmenubutton	ui_functions	implemented	Clicks a button tile (target with an id, by path or Menu#id) the requested number of times (default 1, capped at 16 per call) and returns 1 when it clicked, else 0.
 clickmenutile	ui_functions	review	Clicks a target or a child of a target hotrect, including hidden tiles. Tests cover the click event and one-frame state. Verify the original success return and target type restrictions.
-climateaddweathertype	nvse_jip7	partial	Script WLST getters read the prepend or update. Sky weather rolls still use the ESM climate weathers
-climateremoveweathertype	nvse_jip7	partial	Script WLST getters read the removal. Sky weather rolls still use the ESM climate weathers
+climateaddweathertype	nvse_jip7	partial	WLST insertion or update. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
+climateremoveweathertype	nvse_jip7	partial	WLST removal. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
 clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 closeactivemenu	nvse_jip9	implemented	Closes the active menu as the player OK button does, and every open menu when the argument is nonzero.
 closefileso	script	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
@@ -2517,7 +2517,7 @@ refmapsetval	script	partial	Alias of RefMapArraySetValue resolved through the ca
 refmapsize	script	implemented	Counts entries in a reference map, returning zero for a missing map.
 refmapvalidate	script	implemented	Drops RefMap entries whose key form no longer exists and returns how many keys remain.
 refreshanimdata	nvse_unlisted	implemented	Answers 0, immediately refreshes AnimGroupOverride folder matches and queues a transient one-shot refresh that the player-body and NPC animation consumers drain, capped for NPCs and not saved. Tested queue, folder refresh and snapshot drop.
-refreshcurrentclimate	nvse_gaps	stub	Returns the observed 0 but requests no climate refresh. The console probe measured only the return value.
+refreshcurrentclimate	nvse_gaps	review	Observed return 0 and unchanged GetCurrentClimate. Visible refresh is [hypothesis]. Rebuilds the outdoor sky with session edits on the script machine.
 refreshidle	nvse_jg10	implemented	With argument 1 it clears the actor's pending idle requests and stops the playing idle, and with no argument or 0 it leaves the current idle to finish, after which the actor's own idles resume.
 refreshinventoryweight	nvse_jippp	intentional	Returns 0 with no state change by design. Carried weight is reckoned afresh at each read, so there is no cached weight for the call to refresh.
 refreshitemslist	nvse_jip3	implemented	Requests a one-shot refresh of the item list.
@@ -2760,10 +2760,10 @@ setchancenone	nvse_leveled	implemented	Sets the LVLD chance none for the session
 setchancenoneglobal	nvse_leveled	partial	Stores the LVLG form with no LVLG type check. An item list resolver reads it in place of chance none, but actor lists keep it only for GetChanceNoneGlobal and their rolls ignore it.
 setclassflag	nvse_jip4	partial	Writes DATA/service flag bits read back by getter, but no CLAS check and chargen/class creation still use authored CLAS.
 setclasstraitnumeric	nvse_jip4	partial	Truncates and writes tag-skill/attribute session override read back by getter, but no CLAS check and no chargen/actor consumer.
-setclimatenightskymodel	nvse_gaps	partial	Changes the climate night sky model path for script readback. The renderer uses the loaded sky model.
-setclimatesunglaretexture	nvse_gaps	partial	Updates the climate glare path for script queries. The sky renderer uses the loaded climate texture.
-setclimatesuntexture	nvse_gaps	partial	Stores FNAM for the session so GetClimateSunTexture reads it back but the engine sky loads the authored climate record so the displayed sun texture does not change.
-setclimatetraitnumeric	nvse_jip4	partial	CLMT-checked TNAM writes with observed sun/moon bounds read back by getter (and the JG6 moons getter). Sky/weather renderer still uses authored CLMT.
+setclimatenightskymodel	nvse_gaps	partial	Night sky model. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
+setclimatesunglaretexture	nvse_gaps	partial	Sun glare texture. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
+setclimatesuntexture	nvse_gaps	partial	Sun texture. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
+setclimatetraitnumeric	nvse_jip4	partial	Validated TNAM changes (including sun and moon bounds). Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
 setclipsize	script	partial	Alias of SetWeaponClipRounds resolved through the catalogue. Stores DATA clip_size for this session. The RefillAmmo command reads it live, but the loaded magazine in combat keeps using the authored clip size.
 setcollisionobjlayertype	nvse_jip13	partial	Sets layers 1-42 on matching bodies via the engine. With no engine view yet the set is silently dropped.
 setcollisionobjproperty	nvse_jip13	partial	Sets friction, restitution, damping or mass via the engine. Inertia 4-6 is read but never set, and a cold view drops the set.
