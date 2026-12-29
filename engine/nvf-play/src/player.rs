@@ -1461,8 +1461,8 @@ pub fn mouse_look(
     // a playing kill camera holds it (`crate::kill_cam`). A script's HUD cursor has the
     // mouse too (ToggleHUDCursor, `crate::script_switches`), a live tool its panel
     // (`crate::live_tool`; the right stick does not turn the view either), an open
-    // modal `ui-menus` panel (`crate::codemod_p3f`), and the Code Mod DevTools
-    // panel (`crate::codemod_p3g`).
+    // modal `ui-menus` panel (`crate::codemod_hooks::CodemodModalHooks`), and the Code Mod DevTools
+    // panel (`crate::codemod_hooks::CodemodModalHooks`).
     if driven.is_some_and(|d| d.0)
         || free_cam.is_some_and(|f| f.on)
         || photo.is_some_and(|p| p.on)

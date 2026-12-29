@@ -661,6 +661,7 @@ impl RawStickState {
 }
 
 // Pure engine-side Phase 2B state lives in `nvf_play::codemod_hooks::p2b_state` (#9334).
+use nvf_play::codemod_hooks::p2b_state::{query_loaded_spatial_on_world, SpatialQuery, SpatialRefHit};
 pub use nvf_play::codemod_hooks::p2b_state::{
     actors_in_radius, apply_camera_cosmetics, clear_consumed_controls,
     collect_loaded_candidates, collect_spatial_candidates, drain_reload_hooks,
@@ -1169,11 +1170,12 @@ fn with_lent_queries<R>(f: impl FnOnce(&dyn LivePhase2bQueries) -> R) -> Option<
     })
 }
 
-/// Live query implementation backed by a `Mutex<&mut PhysState>` and pre-collected
-/// spatial candidates + `RegionDef` map (zero double-borrow with `with_world`).
+/// Live query implementation backed by a `Mutex<&mut PhysState>` and either pre-collected
+/// spatial candidates (for tests) or lazy on-demand queries against the active code-mod
+/// `fnv_sim::World` [design, #10460], plus the `RegionDef` map (zero double-borrow with `with_world`).
 pub struct ScriptTickPhase2bQueries<'a, 'b> {
     phys: &'a std::sync::Mutex<&'b mut PhysState>,
-    candidates: &'a [SpatialCandidate],
+    candidates: Option<&'a [SpatialCandidate]>,
     worldspace: u32,
     regions: Option<&'a HashMap<FormId, fnv_game::data::RegionDef>>,
 }
@@ -1187,7 +1189,20 @@ impl<'a, 'b> ScriptTickPhase2bQueries<'a, 'b> {
     ) -> Self {
         Self {
             phys,
-            candidates,
+            candidates: Some(candidates),
+            worldspace,
+            regions,
+        }
+    }
+
+    pub fn new_lazy(
+        phys: &'a std::sync::Mutex<&'b mut PhysState>,
+        worldspace: u32,
+        regions: Option<&'a HashMap<FormId, fnv_game::data::RegionDef>>,
+    ) -> Self {
+        Self {
+            phys,
+            candidates: None,
             worldspace,
             regions,
         }
@@ -1195,6 +1210,37 @@ impl<'a, 'b> ScriptTickPhase2bQueries<'a, 'b> {
 
     fn lock_phys(&self) -> std::sync::MutexGuard<'_, &'b mut PhysState> {
         self.phys.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn query_spatial(
+        &self,
+        origin: [f32; 3],
+        radius: f32,
+        actors_only: bool,
+        form_types: Option<&[[u8; 4]]>,
+        max_count: usize,
+    ) -> Vec<SpatialRefHit> {
+        if let Some(candidates) = self.candidates {
+            filter_and_sort_spatial(
+                candidates.iter().copied(),
+                origin,
+                radius,
+                actors_only,
+                form_types,
+                max_count,
+            )
+        } else {
+            fnv_codemod::with_active_codemod_world(|world| {
+                let phys = self.lock_phys();
+                query_loaded_spatial_on_world(
+                    world,
+                    &phys,
+                    None,
+                    SpatialQuery { origin, radius, actors_only, form_types, max_count },
+                )
+            })
+            .unwrap_or_default()
+        }
     }
 }
 
@@ -1401,17 +1447,10 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_, '_> {
     }
 
     fn actors_in_radius(&self, pos: [f32; 3], radius: f32, max_count: u32) -> Vec<u32> {
-        filter_and_sort_spatial(
-            self.candidates.iter().copied(),
-            pos,
-            radius,
-            true,
-            None,
-            max_count as usize,
-        )
-        .into_iter()
-        .map(|h| h.form_id.0)
-        .collect()
+        self.query_spatial(pos, radius, true, None, max_count as usize)
+            .into_iter()
+            .map(|h| h.form_id.0)
+            .collect()
     }
 
     fn refs_in_radius(
@@ -1422,17 +1461,10 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_, '_> {
         max_count: u32,
     ) -> Vec<u32> {
         let filter = (!form_types.is_empty()).then_some(form_types);
-        filter_and_sort_spatial(
-            self.candidates.iter().copied(),
-            pos,
-            radius,
-            false,
-            filter,
-            max_count as usize,
-        )
-        .into_iter()
-        .map(|h| h.form_id.0)
-        .collect()
+        self.query_spatial(pos, radius, false, filter, max_count as usize)
+            .into_iter()
+            .map(|h| h.form_id.0)
+            .collect()
     }
 
     fn sample_terrain_height(&self, x: f32, y: f32) -> Option<f32> {
@@ -1460,15 +1492,7 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_, '_> {
     }
 
     fn estimate_radial_count(&self, origin: [f32; 3], radius: f32, affect_actors: bool) -> u32 {
-        filter_and_sort_spatial(
-            self.candidates.iter().copied(),
-            origin,
-            radius,
-            affect_actors,
-            None,
-            256,
-        )
-        .len() as u32
+        self.query_spatial(origin, radius, affect_actors, None, 256).len() as u32
     }
 }
 
@@ -3594,5 +3618,16 @@ mod tests {
         assert_eq!((held.yaw, held.owner.as_deref()), (Some(2.0), Some("mod.b")));
         held.command(&b, None);
         assert_eq!(held.yaw, None);
+    }
+
+    #[test]
+    fn lazy_spatial_query_without_a_lent_world_is_empty() {
+        let mut phys = PhysState::default();
+        // Lazy ScriptTickPhase2bQueries returns empty cleanly when no code-mod world is lent.
+        let phys_cell = std::sync::Mutex::new(&mut phys);
+        let lazy = ScriptTickPhase2bQueries::new_lazy(&phys_cell, 0, None);
+        assert!(lazy.actors_in_radius([0.0; 3], 200.0, 10).is_empty());
+        assert!(lazy.refs_in_radius([0.0; 3], 200.0, &[], 10).is_empty());
+        assert_eq!(lazy.estimate_radial_count([0.0; 3], 200.0, true), 0);
     }
 }

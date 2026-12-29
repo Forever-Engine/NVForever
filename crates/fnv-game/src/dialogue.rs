@@ -1075,6 +1075,7 @@ impl<'a> Game<'a> {
                 let fixed = def.speaker.filter(|f| Some(*f) != placed && Some(*f) != base)?;
                 voice.response_path(info, response, Some(fixed))
             })
+            .or_else(|| voice.response_path_in_voice(info, response, self.record_voice(placed, base, info)?))
         }).unwrap_or_default();
         use fnv_script::vm::XVal;
         self.dispatch_event("ITR:OnDialogueText", vec![

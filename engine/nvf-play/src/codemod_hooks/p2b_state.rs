@@ -1064,6 +1064,139 @@ pub fn collect_loaded_candidates(
     out
 }
 
+pub struct SpatialQuery<'a> {
+    pub origin: [f32; 3],
+    pub radius: f32,
+    pub actors_only: bool,
+    pub form_types: Option<&'a [[u8; 4]]>,
+    pub max_count: usize,
+}
+
+pub fn query_loaded_spatial_on_world(
+    world: &fnv_sim::World<'_>,
+    phys: &PhysState,
+    player: Option<&Player>,
+    query: SpatialQuery<'_>,
+) -> Vec<SpatialRefHit> {
+    let SpatialQuery { origin, radius, actors_only, form_types, max_count } = query;
+    if !origin.iter().all(|v| v.is_finite()) || !radius.is_finite() || radius < 0.0 || max_count == 0 {
+        return Vec::new();
+    }
+    let r2 = f64::from(radius) * f64::from(radius);
+    let mut seen: BTreeSet<FormId> = BTreeSet::new();
+    let mut hits: Vec<(f64, SpatialRefHit)> = Vec::new();
+
+    let raw_ids = std::iter::once(FormId::PLAYER_REF.0)
+        .chain(phys.npcs.keys().copied())
+        .chain(phys.created.keys().copied())
+        .chain(phys.ref_cell.keys().copied());
+
+    for raw in raw_ids {
+        let id = FormId(raw);
+        let (is_actor, pos, base_id, form_type) = if id == FormId::PLAYER_REF {
+            if let Some(allowed) = form_types {
+                if !allowed.contains(b"NPC_") {
+                    continue;
+                }
+            }
+            let Some(pos) = phys
+                .player
+                .as_ref()
+                .map(|c| c.feet)
+                .or_else(|| player.map(|p| p.feet))
+            else {
+                continue;
+            };
+            (true, pos, Some(FormId(0x0000_0007)), Some(*b"NPC_"))
+        } else {
+            let placed = world.placed.get(id);
+            let peek = world.peek(id);
+            let is_actor = nvf_base::sim::actor_ref(
+                placed.map(|p| p.sig),
+                id.is_dynamic()
+                    .then(|| peek.and_then(|s| world.forms.sig(s.base)))
+                    .flatten(),
+            );
+            if actors_only && !is_actor {
+                continue;
+            }
+            if peek.is_some_and(|s| s.deleted()) {
+                continue;
+            }
+            let Some(pos) = phys
+                .npcs
+                .get(&raw)
+                .map(|npc| npc.ch.feet)
+                .or_else(|| peek.map(|s| s.pos))
+                .or_else(|| placed.map(|p| p.pos))
+            else {
+                continue;
+            };
+            if !pos.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let dx = f64::from(pos[0]) - f64::from(origin[0]);
+            let dy = f64::from(pos[1]) - f64::from(origin[1]);
+            let dz = f64::from(pos[2]) - f64::from(origin[2]);
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 > r2 {
+                continue;
+            }
+            let base_id = peek.map(|s| s.base).or_else(|| placed.map(|p| p.base));
+            let form_type = base_id.and_then(|b| world.forms.sig(b));
+            if let Some(allowed) = form_types {
+                if !form_type.is_some_and(|ft| allowed.contains(&ft)) {
+                    continue;
+                }
+            }
+            if !world.is_enabled(id).unwrap_or(true) {
+                continue;
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            hits.push((
+                d2,
+                SpatialRefHit {
+                    form_id: id,
+                    base_id,
+                    form_type,
+                    pos,
+                    distance: d2.sqrt() as f32,
+                    is_actor,
+                },
+            ));
+            continue;
+        };
+
+        if !pos.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let dx = f64::from(pos[0]) - f64::from(origin[0]);
+        let dy = f64::from(pos[1]) - f64::from(origin[1]);
+        let dz = f64::from(pos[2]) - f64::from(origin[2]);
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if d2 > r2 || !seen.insert(id) {
+            continue;
+        }
+        hits.push((
+            d2,
+            SpatialRefHit {
+                form_id: id,
+                base_id,
+                form_type,
+                pos,
+                distance: d2.sqrt() as f32,
+                is_actor,
+            },
+        ));
+    }
+
+    hits.sort_by(|(da, ha), (db, hb)| da.total_cmp(db).then(ha.form_id.cmp(&hb.form_id)));
+    hits.truncate(max_count);
+    hits.into_iter().map(|(_, h)| h).collect()
+}
+
 /// Fast deterministic spatial query returning loaded actors within `radius` sorted by `(distance, FormId)`.
 pub fn actors_in_radius(
     sim: &SimState,
@@ -1073,8 +1206,12 @@ pub fn actors_in_radius(
     radius: f32,
     max_count: usize,
 ) -> Vec<SpatialRefHit> {
-    let candidates = collect_loaded_candidates(sim, phys, player);
-    filter_and_sort_spatial(candidates, origin, radius, true, None, max_count)
+    query_loaded_spatial_on_world(
+        &sim.world,
+        phys,
+        player,
+        SpatialQuery { origin, radius, actors_only: true, form_types: None, max_count },
+    )
 }
 
 /// Fast deterministic spatial query returning loaded refs (placed, dynamic, moved, NPC, player)
@@ -1088,8 +1225,12 @@ pub fn refs_in_radius(
     form_types: Option<&[[u8; 4]]>,
     max_count: usize,
 ) -> Vec<SpatialRefHit> {
-    let candidates = collect_loaded_candidates(sim, phys, player);
-    filter_and_sort_spatial(candidates, origin, radius, false, form_types, max_count)
+    query_loaded_spatial_on_world(
+        &sim.world,
+        phys,
+        player,
+        SpatialQuery { origin, radius, actors_only: false, form_types, max_count },
+    )
 }
 
 /// Sample the prepared LAND terrain triangle surface height at world `(x, y)` via
@@ -1442,4 +1583,83 @@ pub fn collect_spatial_candidates(
     player: Option<&Player>,
 ) -> Vec<SpatialCandidate> {
     collect_loaded_candidates(sim, phys, player)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_spatial_query_matches_precollected_candidates() {
+        use crate::phys::cells::PhysCell;
+        use crate::phys::NpcBody;
+        use fnv_sim::refs::{PlacedRef, FLAG_INITIALLY_DISABLED};
+
+        let mk = |id: u32, sig: [u8; 4], base: u32, pos: [f32; 3], flags: u32| PlacedRef {
+            sig,
+            base: FormId(base),
+            cell: Some(FormId(1)),
+            stored_in: Some(FormId(1)),
+            flags,
+            pos,
+            ..crate::sim::placed_ref(id)
+        };
+
+        let placed = [
+            mk(0x100, *b"ACHR", 0x10, [100.0, 0.0, 0.0], 0),
+            mk(0x101, *b"ACHR", 0x10, [100.0, 0.0, 0.0], 0),
+            mk(0x102, *b"ACHR", 0x10, [20.0, 0.0, 0.0], FLAG_INITIALLY_DISABLED),
+            mk(0x103, *b"ACHR", 0x10, [500.0, 0.0, 0.0], 0),
+            mk(0x200, *b"REFR", 0x20, [50.0, 0.0, 0.0], 0),
+        ];
+        let sim = SimState::over_placed(placed);
+        let mut phys = PhysState::default();
+        let cell = PhysCell::Interior(1);
+        for id in [0x100, 0x101, 0x102, 0x103, 0x200] {
+            phys.insert_ref_cell_for_test(id, cell);
+        }
+        // Actor 0x101 also exists in phys.npcs at a moved position (closer than 0x100) to verify
+        // live NPC feet override placed pos and deduplicate across phys.npcs + phys.ref_cell.
+        let ch = phys.world.add_character(0x101, fnv_phys::CharacterParams::default(), [40.0, 0.0, 0.0]);
+        phys.npcs.insert(
+            0x101,
+            NpcBody {
+                prev_feet: ch.feet,
+                ch,
+                velocity: [0.0; 2],
+                script_vel: Default::default(),
+                jump: false,
+                sink: 0.0,
+                lift: Default::default(),
+                standing_height: 128.0,
+                sneak_crouch: false,
+            },
+        );
+        let player = Player {
+            heading: 0.0,
+            pitch: 0.0,
+            eye_height: 100.0,
+            feet: [0.0, 0.0, 0.0],
+            body_eye: None,
+            body_view: None,
+            placed: None,
+        };
+
+        let precollected = collect_spatial_candidates(&sim, &phys, Some(&player));
+        let expected_actors = filter_and_sort_spatial(precollected.clone(), [0.0; 3], 200.0, true, None, 10);
+        let actual_actors = actors_in_radius(&sim, &phys, Some(&player), [0.0; 3], 200.0, 10);
+        assert_eq!(actual_actors, expected_actors);
+        assert_eq!(
+            actual_actors.iter().map(|h| h.form_id).collect::<Vec<_>>(),
+            vec![FormId::PLAYER_REF, FormId(0x101), FormId(0x100)]
+        );
+
+        let expected_refs = filter_and_sort_spatial(precollected, [0.0; 3], 200.0, false, None, 10);
+        let actual_refs = refs_in_radius(&sim, &phys, Some(&player), [0.0; 3], 200.0, None, 10);
+        assert_eq!(actual_refs, expected_refs);
+        assert_eq!(
+            actual_refs.iter().map(|h| h.form_id).collect::<Vec<_>>(),
+            vec![FormId::PLAYER_REF, FormId(0x101), FormId(0x200), FormId(0x100)]
+        );
+    }
 }

@@ -214,7 +214,7 @@ impl Prompt {
     }
 
     /// With the second action a code mod claimed on this reference (`second-action-v04`,
-    /// `crate::codemod_second_action`): the mod's word on Ready Item, and its word for
+    /// `crate::codemod_hooks::SECOND`): the mod's word on Ready Item, and its word for
     /// Activate when it gave one. The engine's own second action, where there is one,
     /// stays; without a claim the prompt is left as it is.
     pub(crate) fn with_mod_second(mut self, claim: Option<&crate::codemod_hooks::ModSecondAction>, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
@@ -225,7 +225,7 @@ impl Prompt {
         if let Some(word) = &claim.activate_word {
             self.action = word.clone();
         }
-        let key = bindings.map(|b| b.prompt(crate::codemod_second_action::SECOND)).unwrap_or_else(|| "R)".into());
+        let key = bindings.map(|b| b.prompt(crate::codemod_hooks::SECOND)).unwrap_or_else(|| "R)".into());
         self.second = Some((key, claim.word.clone()));
         self
     }
@@ -876,7 +876,7 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut kit: Local<Option<Kit>>,
-    (mut shown, mut mod_second, mut sweep, campfires, p2c): (Local<Option<Prompt>>, Option<ResMut<crate::codemod_second_action::ShownSecond>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>, Option<Res<crate::codemod_hooks::CodemodWorldHooks>>),
+    (mut shown, mut mod_second, mut sweep, campfires, p2c): (Local<Option<Prompt>>, Option<ResMut<crate::codemod_hooks::ShownSecond>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>, Option<Res<crate::codemod_hooks::CodemodWorldHooks>>),
     mut root: Query<&mut Visibility, With<Root>>,
     (mut crosses, mut bars, mut rings): (
         Query<(&Cross, &mut Visibility, &mut Node, Option<&mut ImageNode>), (Without<Root>, Without<look::Ring>)>,

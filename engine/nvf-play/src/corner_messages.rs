@@ -251,7 +251,27 @@ pub struct CornerMessagesPlugin;
 
 impl Plugin for CornerMessagesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CornerMessages>().add_systems(Update, (note_notices, draw).chain().in_set(crate::PlaySet::Ui));
+        app.init_resource::<CornerMessages>()
+            .add_systems(Update, (note_notices, failing_mods, draw).chain().in_set(crate::PlaySet::Ui));
+    }
+}
+
+/// The corner line for a code mod that keeps failing the same way (#10443).
+pub fn failing_mod_text(id: &str) -> String {
+    fnv_util::words::trf("Code mod {id} is not working: it keeps reporting the same error. The log says which.", &[("id", &id)])
+}
+
+/// A code mod whose same warning or error came again and again (fnv-codemod's log
+/// counts, `take_failing_mods`) is named in the corner once a run: its log line is no
+/// longer written each time, so the player is told the mod is not working [design, #10443].
+pub fn failing_mods(source: Option<Res<crate::codemod_hooks::FailingMods>>, mut told: Local<std::collections::HashSet<String>>, mut corner: ResMut<CornerMessages>) {
+    let Some(source) = source else { return };
+    for (id, line) in (source.0)() {
+        // Both tiers of one mod (gameplay, visual) can fail: it is named once.
+        if told.insert(id.clone()) {
+            warn!("codemod[{id}]: not working: the same error keeps coming ({line}); the player is told");
+            corner.push(Note::from(failing_mod_text(&id)));
+        }
     }
 }
 

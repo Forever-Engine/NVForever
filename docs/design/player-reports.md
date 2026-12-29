@@ -197,6 +197,16 @@ collection is still attempted when writing the text fails.
   runs, the log also names each of them once it is loaded, wherever from (`overlay loaded in
   the game: ReShade, in reshade64.dll. …`, `foreign_modules.rs`).
 
+  A crash inside Qualcomm's Vulkan driver for Windows on Arm (`qcvkarm64xum.dll`) [observed in
+  a player's crash, #10017] gets a line naming it, whatever thread it was on (`native crash
+  inside the graphics driver: Qualcomm's driver for Adreno graphics, Snapdragon X, in
+  qcvkarm64xum.dll (Windows on Arm; NVForever is an x64 program and runs under emulation).
+  Update the graphics driver; …`); the next start and the launcher repeat it as they do an
+  overlay's (`DRIVER_CRASH`, the launcher's `DRIVER_MARKER`). On any Windows on Arm PC the run
+  log says at the start how the game runs (`system: Windows on Arm; …`), and a crash report
+  (`crash-….txt`) has the same line (`engine/nvforever/src/arm_pc.rs`). Why the driver fails is
+  a [hypothesis]: a fault of its own, perhaps after a lost device.
+
   Code other programs put into the game (#6058): the handler unwinds the crashing
   thread from the exception's context, and when none of its frames are in
   `nvforever.exe` a further line says so and names the modules its frames were in, file

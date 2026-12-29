@@ -33,7 +33,7 @@ use nvf_play::codemod_hooks::{
     DialogueHooks, EffectCategoryView, FoldedDamageOutput, HandleId, InteriorCellView,
     LaunchHooks, ObjectiveStateView, ObjectiveTargetView, OwnerScopeKey, PreDamageInput,
     PreparedShellCollisionView, RenderFxHooks, SavedCodemods, SeatRoleView, SeatSnapshotView,
-    SpatialCandidate, StemDescriptorView, VatsTargetView, VehicleHooks, VehicleSeatSnapshotView,
+    StemDescriptorView, VatsTargetView, VehicleHooks, VehicleSeatSnapshotView,
     WorldHooks,
 };
 use nvf_play::phys::PhysState;
@@ -210,12 +210,11 @@ fn to_schema_view(s: &ConfigSchema) -> ConfigSchemaView {
 
 fn live_phase2b_scope(
     phys_cell: &std::sync::Mutex<&mut PhysState>,
-    candidates: &[SpatialCandidate],
     worldspace: u32,
     regions: Option<&HashMap<FormId, fnv_game::data::RegionDef>>,
     inner: &mut dyn FnMut(),
 ) {
-    let queries = ScriptTickPhase2bQueries::new(phys_cell, candidates, worldspace, regions);
+    let queries = ScriptTickPhase2bQueries::new_lazy(phys_cell, worldspace, regions);
     with_live_phase2b_queries(&queries, inner);
 }
 
@@ -1110,6 +1109,7 @@ pub struct CodemodsPlugin;
 impl Plugin for CodemodsPlugin {
     fn build(&self, app: &mut App) {
         register_live_phase2b_scope(live_phase2b_scope);
+        app.insert_resource(nvf_play::codemod_hooks::FailingMods(fnv_codemod::take_failing_mods));
         codemods::schedule_frame_begin(app);
         app.init_resource::<CodemodModalHooks>();
         // Keep no-launch hooks installed even when no code mod is active or --no-codemods is set,
@@ -1222,6 +1222,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failing_code_mod_is_named_once() {
+        use nvf_play::corner_messages::{CornerMessages, failing_mod_text, failing_mods};
+        let mut app = App::new();
+        app.insert_resource(nvf_play::codemod_hooks::FailingMods(fnv_codemod::take_failing_mods));
+        app.init_resource::<CornerMessages>().add_systems(Update, failing_mods);
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "main.luau:3: attempt to index nil with 'clock'");
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "the visual tier's failure");
+        app.update();
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "again");
+        app.update();
+        let corner = app.world().resource::<CornerMessages>();
+        assert_eq!(corner.total(), 1);
+        assert!(failing_mod_text("broken-test-mod").contains("broken-test-mod is not working"));
+    }
+
+    #[test]
     fn live_phase2b_scope_lends_and_restores_real_spatial_queries() {
         register_live_phase2b_scope(live_phase2b_scope);
         let mut phys = nvf_play::phys::PhysState::default();
@@ -1229,7 +1245,6 @@ mod tests {
         assert!(!nvf_play::codemod_hooks::live_phase2b_queries_lent());
         let inside = nvf_play::codemod_hooks::with_live_phase2b_queries_scope(
             &phys_cell,
-            &[],
             0,
             None,
             nvf_play::codemod_hooks::live_phase2b_queries_lent,

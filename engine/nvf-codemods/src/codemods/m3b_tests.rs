@@ -553,3 +553,14 @@ fn assert_package_xml_isolated(with_uio: bool) {
         assert_eq!(blocked.reason, "target does not accept prefab injections");
     }
 }
+
+#[test]
+fn barter_guest_doubles_buy_and_sell_quotes() {
+    let mut script = ScriptState::over_no_plugins();
+    load_hooks(&mut script);
+    let game = &mut script.rt.as_mut().unwrap().game;
+    for (buying, caps) in [(false, 90.0), (true, 330.0)] {
+        let quote = game.barter_quote(fnv_sim::FormId(1), fnv_sim::FormId(2), buying, caps);
+        assert_eq!(quote, caps * 2.0);
+    }
+}

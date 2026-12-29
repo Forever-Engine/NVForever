@@ -65,10 +65,23 @@ are not read (its code section is encrypted). NVForever uses a plugin's text whe
 sets it and its own wording otherwise [design]. What each one means, and the order they
 are tried in, are NVForever's reading [hypothesis unless marked]:
 
-1. **A script forbade it**: `EnableFastTravel 0` until `EnableFastTravel 1`, or until
-   the player goes from an interior out to an exterior, unless its keep flag was set
-   [documented: GECK wiki EnableFastTravel; `fnv_game` keeps the flags]. Text
-   `sNoFastTravelScriptBlock`.
+1. **A script forbade it**: `EnableFastTravel 0` until `EnableFastTravel 1`, unless its
+   keep flag was set [documented: GECK wiki EnableFastTravel; `fnv_game` keeps the flags]:
+   - a script's MoveTo of the player lifts it, whatever the keep flag: short (600
+     units inside the loaded cells) or far, into and out of interiors, within one
+     worldspace or into another [observed: base game, captures
+     p154_fast_travel_ban_10423 and p154b_fast_travel_ban_moveto_10423, #10423]. The
+     raft back from the Fort is such a move: its script (SCPT 001672C8) moves the
+     player between markers 00129539 and 00139B67, both in WastelandNV [observed:
+     FalloutNV.esm, read by the observer session];
+   - waiting, a walk of about 8,000 units across exterior cells, SetPos, and the
+     console's coc and cow (also from an interior to outdoors) do not lift it [observed:
+     the same captures];
+   - going through a door from an interior out to an exterior lifts it unless the keep
+     flag is set [documented: the catalogue notes of EnableFastTravel; keepOnCellChange];
+     untested in the original, where doors autosave, so NVForever keeps that rule as
+     written.
+   Text `sNoFastTravelScriptBlock`.
 2. **The place forbids it**: the worldspace's `DATA` flag "Can't Fast Travel" (bit 1) or
    the cell. Text `sNoFastTravelCell`. In FalloutNV.esm the worldspace flag is set on
    GamorrahWorld, TheFortWorld and Lucky38World; Dead Money sets it on its eight Sierra

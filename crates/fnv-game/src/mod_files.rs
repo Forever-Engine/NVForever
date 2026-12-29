@@ -676,6 +676,11 @@ impl ModFiles {
         self.generation
     }
 
+    /// Whether a Data-relative path has been written into this session's in-memory overlay.
+    pub(crate) fn has_written(&self, rel: &str) -> bool {
+        self.written.contains_key(&norm(rel))
+    }
+
     /// [`ModFiles::read`] for the other files of the crate: a Data file's text, this
     /// session's write first.
     pub fn read_text(&self, rel: &str) -> Option<String> {

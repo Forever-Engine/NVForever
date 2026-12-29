@@ -1,16 +1,16 @@
 # Luck at the casino games (blackjack, roulette, slots)
 
-How the player's Luck bears on the Strip's casino games (#6600). Rules: `fnv_game::casino`
-(`luck_tilt`, `luck_redraws`), `fnv_game::roulette::spin_with_luck`,
-`fnv_game::slots::spin_with_luck`, `fnv_game::blackjack::Table::luck_tilt`; the menus read
-the player's Luck as they open (nvf-play `roulette.rs`, `slots.rs`, `blackjack.rs`).
-The games themselves: [blackjack.md](blackjack.md), [roulette.md](roulette.md),
-[slots.md](slots.md).
+How the player's Luck bears on the Strip's casino games (#6600, #9923). Rules:
+`fnv_game::casino` (`luck_level`), `fnv_game::slots::spin_with_luck`,
+`fnv_game::blackjack::Table::luck`; the menus read the player's Luck as they open (nvf-play
+`slots.rs`, `blackjack.rs`). The games themselves: [blackjack.md](blackjack.md),
+[roulette.md](roulette.md), [slots.md](slots.md).
 
 Sources: FalloutNV.esm and the nine other base masters (the CSNO records, GMSTs, LSCR, MESG,
 AVIF and script records, read with `fnvtool esm decode`, `fnvtool esm inventory`,
 `fnvtool script decompile` and a plain search of their text), the GECK wiki (owner's
-export). Nothing here comes from the executable.
+export). The original game in play (§2). Nothing here
+is read out of the executable.
 
 ## 1. What the data says
 
@@ -48,70 +48,106 @@ export). Nothing here comes from the executable.
 - **The GECK wiki** export has no page on Luck and no casino page mentions it
   [observed: a search of the owner's export, 2026-12-09].
 
-So the data settles **that** Luck counts and that the effect is slight; **how** and **how
-much** are not in the data files [hypothesis from here on, until the observer check of §7].
+So the data settles **that** Luck counts; **how** and **how much** are not in the data files.
+The original in play answers that (§2), and it is not slight.
 
-## 2. Before #6600
+## 2. What the original does
 
-The games drew from the generator alone: an even shoe, an even wheel, even reels [observed:
-code on main at b80afca31]. Luck had no effect, against §1.
+[observed: original FNV 1.4.0.525 as Steam ships it, the ten base masters, xNVSE 6.4.8, JIP LN
+57.30, 2026-12-28: scripts opened The Tops' menus and pressed their buttons, bet 1, Luck set
+with `SetAV` before each table opened and read back; 79,440 rounds, sizes and tests fixed
+beforehand. The scripts, the plans and the printed counts:
+[tools/capture/casino_luck](../../tools/capture/casino_luck/README.md).] The share of rounds the
+player won:
 
-## 3. The tilt
+| Luck | Slots | Blackjack, doubling on every hand | Roulette, the 16/19 split |
+|---|---|---|---|
+| 1 | 12.8% | 15.1% | 5.2% |
+| 2 | 16.7% | 16.4% | 5.1% |
+| 3 | 17.1% | 21.2% | 3.9% |
+| 4 | 19.1% | 31.5% | 4.8% |
+| 5 | 22.9% | 30.9% | 5.0% |
+| 6 | 23.9% | 30.2% | 5.1% |
+| 7 | 26.4% | 44.1% | 4.9% |
+| 8 | 28.4% | 50.0% | 5.4% |
+| 9 | 31.6% | 55.5% | 5.4% |
+| 10 | 35.4% | 59.2% | 5.1% |
+| rounds a level | 2,000 | 2,000 | 1,500 to 7,000 |
+| a level (95%) | +2.35 points (2.15 to 2.55) | +5.17 (4.94 to 5.40) | +0.01 (-0.07 to +0.08) |
 
-- One number per Luck, the **tilt**: (Luck − 5) × the step, Luck held to 1-10 (the range
-  the game calculates S.P.E.C.I.A.L. with [documented: GECK wiki GetThresholdedActorValue]).
-- **The step is 0 until the observer check answers** (§7): Luck is read and logged as each
-  menu opens, and nothing is tilted. The owner's ruling (2026-12-11, PR #7089): how much
-  Luck tilts the games is a value for the original to answer, so none is shipped until
-  observer check 6600 measures it (`fnv_game::casino::LUCK_TILT_PER_POINT`). The figures in
-  §4-§6 are the mechanism's tests, with a step of 0.02 made up for them (Luck 10: +0.10,
-  Luck 1: −0.08), not the game's.
-- A positive tilt is the chance that an outcome **against** the player is drawn once more;
-  a negative tilt the chance that one **for** the player is. The second draw stands, good
-  or bad [design].
-- Luck 5 plays exactly as before: the generator is not even rolled for the tilt, so every
-  seeded test and smoke run at Luck 5 is unchanged [design].
-- The current Luck counts (drugs, apparel and perks that raise it too), read as the menu
-  opens; the menu stops the game, so it cannot change during play [hypothesis].
-- The test aids' forced outcomes (`NVF_PLAY_TEST_*`: stacked cards, a forced pocket, a
-  forced line) are never drawn again.
+- **The menus say when Luck took a hand** [observed]: "You feel lucky." before a win and "You
+  feel unlucky." before a loss. At the slots the first comes from Luck 6 up, with 2%, 5%,
+  8%, 13% and 17% of the spins; at blackjack the first from Luck 7 up, the second up to Luck
+  3, and neither at 4 to 6. At roulette every win from Luck 6 up says it, though there are no
+  more of them.
+- **Slots** [observed]: one cherry grows with Luck, two cherries do not, and three of a kind
+  are rare up to Luck 5 (1 in 400) and come mostly on "lucky" spins above it.
+- **Blackjack** [observed]: standing on the deal won 10.1% at Luck 1, 38.2% at 5 and 49.5% at
+  10. The player's naturals went from 4% of the deals at Luck 5 to 15% at 10; the dealer's
+  from 4% to 8%, 10% and 12% at Luck 3, 2 and 1.
+- **Luck above 10 counts as 10, and a trait's Luck counts** [observed: the same setup and
+  day, always at 9 AM, 2,000 spins and 2,016 doubled hands for each entry]. The trait is
+  Early Bird (OldWorldBlues.esm PERK 0x012767, which adds 2 to every S.P.E.C.I.A.L. until
+  noon):
+
+  | Base Luck | Luck read back | Slots | Blackjack, doubling |
+  |---|---|---|---|
+  | 8 | 8 | 28.5% | 49.5% |
+  | 8 with Early Bird | 10 | 33.9% | 62.3% |
+  | 10 | 10 | 36.5% | 60.9% |
+  | 10 with Early Bird | 12 | 36.3% | 61.0% |
+
+  From Luck 10 to 12 the change is -0.3 points at the slots (95%: -3.2 to +2.7) and +0.1 at
+  blackjack (-2.9 to +3.2); two levels below 10 are worth about 5 and 13.
+- **Limits of the count.** The game was run about 28 times as fast as normal (`iFPSClamp`); at normal
+  pace only Luck 5 was checked (300 rounds each of slots and blackjack: no difference found, one of 5 to 8
+  points could be missed). It crashed in 228 blackjack stretches of 40 hands, none at Luck 5, always
+  as cards were dealt after the 19th hand or later; they were played again. Hands 1 to 19, which no
+  crash took away, give the same shares: 14.5%, 30.4% and 59.9% at Luck 1, 5 and 10, and 18-hand
+  stretches 60.9% at 10. (The worst case, every hand not seen going against the trend: 27% at Luck
+  1, 50% at 10.) Counts by Luck: the README named above. Nobody else has repeated the count yet. Red and the other roulette bets were not tried, nor Luck raised by items, nor another
+  casino than The Tops.
+
+## 3. The level
+
+The games go by the player's Luck held to 1-10: no more than 10 [observed: §2, Luck 12 pays as
+10 does], no less than 1 (the range the game calculates S.P.E.C.I.A.L. with [documented: GECK
+wiki GetThresholdedActorValue]), whole points only [design]. The current Luck counts: a
+trait's bonus does [observed: §2], drugs, apparel and other perks likewise [hypothesis]. It is
+read as the menu opens; the menu stops the game, so it cannot change during play [hypothesis]. The test aids' forced
+outcomes (`NVF_PLAY_TEST_*`: stacked cards, a forced pocket, a forced line) are left alone.
 
 ## 4. Roulette
 
-A pocket that loses the player chips over all the bets on the table (net below 0) is spun
-once more with a positive tilt's chance; one that wins chips (net above 0) with a negative
-tilt's. A spin that breaks even is kept. Red alone (18 in 38, 47.4% straight) wins about
-49.9% at Luck 10 and 45.4% at Luck 1 (`fnv_game::roulette` test
-`luck_tilts_the_wheel_slightly`, the tests' made-up step) [design].
+Luck does nothing: every pocket is as likely at every level [observed for the split of §2;
+hypothesis for the other bets].
 
 ## 5. Slots
 
-A line that pays nothing is spun once more with a positive tilt's chance, a paying one with
-a negative tilt's. With the shipped reels (each symbol 1 in 7) a paying line comes 16.0% of
-spins straight, 17.4% at Luck 10, 15.0% at Luck 1 (`fnv_game::slots` test
-`luck_tilts_the_reels_slightly`, the tests' made-up step) [design].
+The kind of line is drawn first, by the shares counted in §2 (`ONE_CHERRY`, `TWO_CHERRIES`,
+`THREE_ALIKE` in `fnv_game::slots`), then one of the stops that show such a line, each as
+likely. A casino record with other reel stops than the shipped two of each symbol moves the
+shares by as much as its reels make the kind likelier or rarer [design]. A shared (co-op)
+machine still spins plain reels: its host does not know the guest's Luck [design].
 
 ## 6. Blackjack
 
-The cards come from the casino's shoe, and a Luck redraw keeps the shoe whole: the card
-just drawn goes back among the cards not yet dealt at a random place and the next one is
-taken in its stead (`Shoe::draw_again`) [design].
+How the original picks the cards is not known. NVForever's rule is the simplest found that gives
+the outcomes counted [design]; test `luck_gives_the_originals_odds` holds the share of
+hands won within 3 points of the original's at every level. The cards come from the casino's
+shoe, and it keeps its cards: one that Luck picks changes places with the one drawn.
 
-- With a positive tilt, a card that would bust one of the player's hands (a hit, a double,
-  a split's second card) is drawn again with the tilt's chance.
-- With a negative tilt, a card that would bust the dealer is drawn again with the tilt's
-  chance.
-- Nothing else changes: the deal, naturals, the dealer's rule and the payout are the
-  casino's (blackjack.md §3). Over 60,000 rounds of hit-under-17 the player's return rises
-  with Luck by under 6 chips in 100 from Luck 5 to 10 (`fnv_game::blackjack` test
-  `luck_tilts_the_shoe_slightly`) [design].
+- **From Luck 7** the player's second card is the best one left (closest to 21 without a
+  bust) with a chance of 8.3% a level above 6; a later card with 20%, 27%, 33% and 36%. A
+  card with which the dealer would beat the player is drawn again with 10% a level above 6.
+- **Up to Luck 3** the dealer's second card is the best one left with 8.3% a level below 4; a
+  later card with 40%, 60% and 70% at Luck 3, 2 and 1.
+- **Luck 4 to 6** deals straight, and rolls nothing for Luck.
+- Pushes at Luck 7 to 10 come about 2 points too seldom.
 - A shared (co-op) table plays straight: one dealer deals for every seat [design].
 
 ## 7. Open
 
-- How the original applies Luck, and how much: observer check
-  [6600-luck-at-the-casino-games](../handoff/observer-checks/6600-luck-at-the-casino-games.md)
-  measures win rates at Luck 1 and Luck 10 for each game. Until then the step is 0 (§3).
-  When it answers, set the step from it and replace §3-§6
-  with what it measured, or, if Luck shows no effect there, keep §3-§6 as a design choice
-  following the loading screen's words and say so here.
+- Red, black and the other roulette bets; Luck raised by items; other casinos; normal pace at a
+  Luck other than 5.
+- The two status lines of §2 are not shown yet.

@@ -4015,6 +4015,7 @@ pub(crate) fn fight(
                                 let gait = shot_gait(loco.map(|l| (l.velocity, l.pace, l.blend.cur.mv)));
                                 let st = shot_stance(fighter.sights, crouched, gait, skill, strength, [left_arm_crippled, right_arm_crippled, head_crippled]);
                                 let actor_spread = shot_spread(&c.rules, &c.tuning, ws, &st, g.gun_wobble_off(me));
+                                let actor_spread = g.other.unlisted2.npc_spread(me, actor_spread);
                                 g.other.jg9.spreads.insert(me, actor_spread);
                                 let cone = spread::cone_deg(actor_spread, 0.0, ws, &[]) + settling(fighter.firing_for);
                                 fire.write(ActorFire { shooter: me, weapon: *w, origin, aim, cone, muzzle, harmless: false, sure: None });

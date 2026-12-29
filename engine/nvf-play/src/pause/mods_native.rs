@@ -1,7 +1,7 @@
 //! Opt-in Native Bevy Mods page (`Page::Mods`) unifying [design: `docs/spec-notes/mcm.md` §7]:
 //! - Legacy MCM ESP/ESM mods (`fnv_game::mcm_driver::McmDriver`)
 //! - MCM Extender JSON configs (`Data/MCM/*.json` via `fnv_game::mcm_json`)
-//! - Native NVForever Wasm/Luau Code Mods (`fnv_codemod::ConfigSchema`)
+//! - Native NVForever Wasm/Luau Code Mods (`crate::codemod_hooks::ConfigSchemaView`)
 //!
 //! **Off by default** (`NativeMcmConfig::default().enabled == false`): unmodded vanilla and
 //! default modded installs stay on the baseline `StartMenu` / `MCM.xml` path (`tiles::mods`).

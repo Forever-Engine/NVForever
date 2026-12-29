@@ -7,6 +7,11 @@
 //! a single predicted branch with zero overhead.
 
 pub mod p2b_state;
+pub use super::codemod_second_action::{SECOND, ShownSecond};
+
+/// Drain repeated code-mod errors for the HUD when the host is installed.
+#[derive(Resource)]
+pub struct FailingMods(pub fn() -> Vec<(String, String)>);
 
 pub use p2b_state::{
     actors_in_radius, collect_spatial_candidates, filter_and_sort_spatial, get_biome,
@@ -51,7 +56,7 @@ pub mod consts {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FrameBegin;
 
-/// Opaque non-zero handle identifier mirroring `fnv_codemod::owned_handles::HandleToken`.
+/// Opaque non-zero handle identifier mirroring `HandleToken`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HandleId(pub NonZeroU64);
 
@@ -68,7 +73,7 @@ impl HandleId {
     }
 }
 
-/// Owner scope identifier mirroring `fnv_codemod::modifiers::OwnerScope` without depending on it.
+/// Owner scope identifier mirroring `OwnerScope` without depending on it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OwnerScopeKey {
     pub epoch: u64,
@@ -110,7 +115,6 @@ pub struct SavedCodemods {
 
 pub type LivePhase2bScopeFn = fn(
     phys_cell: &std::sync::Mutex<&mut PhysState>,
-    candidates: &[SpatialCandidate],
     worldspace: u32,
     regions: Option<&HashMap<FormId, fnv_game::data::RegionDef>>,
     inner: &mut dyn FnMut(),
@@ -150,7 +154,6 @@ pub fn live_phase2b_queries_lent() -> bool {
 
 pub fn with_live_phase2b_queries_scope<R>(
     phys_cell: &std::sync::Mutex<&mut PhysState>,
-    candidates: &[SpatialCandidate],
     worldspace: u32,
     regions: Option<&HashMap<FormId, fnv_game::data::RegionDef>>,
     f: impl FnOnce() -> R,
@@ -162,7 +165,7 @@ pub fn with_live_phase2b_queries_scope<R>(
     if let Some(scope_fn) = scope_opt {
         let mut f = Some(f);
         let mut out = None;
-        scope_fn(phys_cell, candidates, worldspace, regions, &mut || {
+        scope_fn(phys_cell, worldspace, regions, &mut || {
             if let Some(cb) = f.take() {
                 out = Some(cb());
             }
@@ -605,7 +608,7 @@ pub trait CodemodSession: Send + Sync {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
-/// Pure-data mirror of `fnv_codemod::{ConfigValue, ConfigWidget, ConfigKey, ConfigSchema}`
+/// Pure-data mirror of `ConfigValue, ConfigWidget, ConfigKey, ConfigSchema`
 /// for the Code Mods settings tab and Native MCM without depending on `fnv-codemod`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfigValueView {
@@ -797,4 +800,28 @@ pub fn console_command(rt: &mut Runtime, word: &str, args: &[String]) -> Option<
         )]);
     }
     None
+}
+
+/// Exercise the game's price hook through the live menu without a Wasm dependency.
+/// The matching guest is exercised in nvf-codemods' m3b_tests.
+#[cfg(test)]
+pub(crate) fn install_barter_test_hook(script: &mut crate::script::ScriptState) {
+    use fnv_game::{Game, code_mod::Hook, functions::Ctx};
+    use fnv_script::vm::XVal;
+
+    struct DoublePrice;
+    impl fnv_game::functions::codemod::Runtime for DoublePrice {
+        fn hook(&self, _: &mut Game<'_>, hook: Hook, value: f64) -> f64 {
+            match hook {
+                Hook::BarterPrice { .. } => value * 2.0,
+                _ => value,
+            }
+        }
+
+        fn call(&self, _: &mut Game<'_>, name: &str, _: &Ctx, _: Vec<XVal>) -> Result<XVal, String> {
+            Err(format!("unexpected script call: {name}"))
+        }
+    }
+
+    script.rt.as_mut().unwrap().game.set_code_mod_runtime(Some(Arc::new(DoublePrice)));
 }

@@ -63,7 +63,7 @@ pub(crate) fn walled() -> (PhysState, Place) {
 /// console's lines and `Game::tick` run under `with_ray_and_p2b` in `with_world`).
 pub(crate) fn as_run_scripts(script: &mut ScriptState, sim: &mut SimState, phys: &mut PhysState, place: Place, event: &str) -> Vec<String> {
     let rt = script.rt.as_mut().unwrap();
-    with_world(rt, sim, |rt| with_ray_and_p2b(phys, &place.play, place.worldspace, &[], None, || rt.game.dispatch_event(event, Vec::new(), None)));
+    with_world(rt, sim, |rt| with_ray_and_p2b(phys, &place.play, place.worldspace, None, || rt.game.dispatch_event(event, Vec::new(), None)));
     std::mem::take(&mut rt.game.console_out)
 }
 
@@ -71,7 +71,6 @@ pub(crate) fn as_run_scripts(script: &mut ScriptState, sim: &mut SimState, phys:
 fn the_shared_entry_lends_the_ray_caster_and_the_spatial_queries_with_the_world() {
     fn test_p2b_scope(
         _phys_cell: &std::sync::Mutex<&mut PhysState>,
-        _candidates: &[crate::codemod_hooks::SpatialCandidate],
         _worldspace: u32,
         _regions: Option<&std::collections::HashMap<FormId, fnv_game::data::RegionDef>>,
         inner: &mut dyn FnMut(),

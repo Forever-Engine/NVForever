@@ -4273,7 +4273,7 @@ fn open(
     }
     // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`crate::photo_mode`),
     // a live tool (`crate::live_tool`, also in the frame it closed), or an open modal
-    // `ui-menus` panel (`crate::codemod_p3f`), not the game.
+    // `ui-menus` panel (`crate::codemod_hooks::CodemodModalHooks`), not the game.
     // A form such as the co-op join error keeps Esc through its dismissal frame.
     if (!no_form(form)
         || wheel.is_some_and(|w| w.holds_input())
