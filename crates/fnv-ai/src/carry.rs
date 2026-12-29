@@ -602,7 +602,7 @@ pub enum AiEvent {
     FindGoes { package: FormId, object: FormId, length: f32 },
     /// A Find package: it has reached `object` and did `act` with it.
     Found { package: FormId, object: FormId, act: crate::errand::Act },
-    /// A Find package with Allow Buying: it bought one `item` from `vendor` for `price`
+    /// A Find or Use Item At package with Allow Buying: it bought one `item` from `vendor` for `price`
     /// caps (`crate::errand`).
     Bought { package: FormId, vendor: FormId, item: FormId, price: u32 },
     /// A Find package: no way to `object`, which it looks for, and so passes over; `why` as
@@ -613,8 +613,8 @@ pub enum AiEvent {
     /// A Use Item At package: it uses `thing` (furniture, or stands at it), or stays at
     /// the location (`None`: nothing to use found).
     UsesAt { package: FormId, thing: Option<FormId> },
-    /// A Use Item At package naming an item: it uses one it carries (`had` false: it
-    /// has none).
+    /// A Use Item At package that uses an item up: it uses one it carries, at the package's
+    /// location (`had` false: it has none, and found none).
     UsesItem { package: FormId, item: FormId, had: bool },
     /// An Ambush package: it lies in wait (`hidden`: sneaking).
     AmbushWaits { package: FormId, hidden: bool },
@@ -1462,7 +1462,7 @@ impl Ai {
         }
         let at = match (&a.goal, &a.errand) {
             (Some(Goal::Route(r)), _) if a.wait_until.is_some() => r.points.get(a.route_at)?.0,
-            (_, Some(crate::errand::Errand::UseAt { thing: Some(t) })) => *t,
+            (_, Some(crate::errand::Errand::UseAt { thing: Some(t), .. })) => *t,
             _ => return None,
         };
         is_idle_marker(game, at).then_some(at)
@@ -2715,6 +2715,8 @@ impl Ai {
                     self.log(game, actor, AiEvent::TalkOver { package });
                 }
             }
+            let stood = current.and_then(|p| self.stands_at_place_of(game, actor, p));
+            self.furniture.package_changes(actor, stood);
             self.log(game, actor, AiEvent::Package { package: current });
             // The old package's walk closer to the player is no part of the new one's.
             self.closed_in.remove(&actor);
@@ -3964,6 +3966,10 @@ impl Ai {
             }
             return;
         }
+        let named = def.location.and_then(|l| goal::named_reference(game, actor, l.kind));
+        if let Some(r) = named {
+            self.furniture.weigh_spot(game, actor, r);
+        }
         // At the furniture it was sent to from farther off ([`Ai::go_to_furniture`]): taken
         // if it is still the package's choice, by the package's own place and radius. If
         // not (someone sat down meanwhile), the package goes on from its own place.
@@ -4003,6 +4009,8 @@ impl Ai {
             // heading he walked in with and taught the wall.
             self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
             self.log(game, actor, AiEvent::ArrivalFacing { heading });
+        } else if let Some(spot) = named {
+            self.face_spot(game, actor, spot);
         }
         let a = &self.agents[&actor];
         if sandbox.is_none() && a.using.is_none() && a.held_seat.is_none() {
@@ -5485,6 +5493,9 @@ impl Ai {
                 let last = route.as_ref().is_some_and(|(r, at)| at + 1 == r.points.len());
                 if last {
                     self.use_patrol_furniture(game, actor, point);
+                } else {
+                    self.furniture.holds_at(game, actor, point);
+                    self.face_spot(game, actor, point);
                 }
                 let scale = game.world.time_scale().filter(|s| *s > 0.0).unwrap_or(30.0);
                 let seconds = PATROL_FURNITURE_STAY_HOURS * 3600.0 / scale;
@@ -5583,10 +5594,36 @@ impl Ai {
         self.log(game, actor, AiEvent::ArrivalFacing { heading });
     }
 
-    fn use_patrol_furniture(&mut self, game: &Game, actor: FormId, point: FormId) {
+    fn use_patrol_furniture(&mut self, game: &mut Game, actor: FormId, point: FormId) {
+        self.furniture.weigh_spot(game, actor, point);
         let furniture = game.world.placed.get(point).is_some_and(|p| game.data.furniture.contains_key(&p.base));
         if furniture && self.open_to(game, actor, point) && self.furniture.fits_assigned(game, actor, point) {
             self.set_using(game, actor, Some(point));
+        } else {
+            self.face_spot(game, actor, point);
+        }
+    }
+
+    /// The work spot `actor` stands at, kept off it by the package it has, when `next` is a
+    /// Travel package that sends it to that spot and finds it there already (#7147; `crate::furniture`).
+    fn stands_at_place_of(&self, game: &Game, actor: FormId, next: FormId) -> Option<FormId> {
+        let a = &self.agents[&actor];
+        let def = game.package_def(&next).filter(|d| d.ty == PackageType::Travel)?;
+        let spot = self.furniture.standing_at(actor).filter(|_| a.package.is_some() && a.using.is_none())?;
+        let location = def.location?;
+        let named = goal::named_reference(game, actor, location.kind) == Some(spot);
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
+        goal::place_of_ref(game, spot).filter(|p| named && self.within(feet, *p, location.radius as f32)).map(|_| spot)
+    }
+
+    /// At `spot`, when it is a work spot the actor is kept standing at
+    /// ([`crate::furniture::Eligibility::spot_heading`], #7147): the actor stands there
+    /// turned the way it faces, as one that got on would [design: which way the original's
+    /// roulette dealer faced was not recorded].
+    fn face_spot(&mut self, game: &Game, actor: FormId, spot: FormId) {
+        if let Some(heading) = self.furniture.spot_heading(game, actor, spot) {
+            self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
+            self.log(game, actor, AiEvent::ArrivalFacing { heading });
         }
     }
 }
