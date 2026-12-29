@@ -2421,13 +2421,19 @@ proves them.
 [design: `engine/nvforever/src/pipboy_arm.rs`, `pipboy_ready.rs`, `player_body.rs`]
 The start borrows the real rig and image camera for four render reports, with a 250 ms
 wall-clock budget plus teardown. It does not wait for the global queue to go quiet.
-The existing loading gate waits for the pipelines already requested. If the rig could
-not be submitted in that budget it remains cold. The first real device raise verifies
+The existing loading gate waits for the pipelines already requested. While that gate still
+waits for something else (cells, actors, pipelines, textures) the draw goes on past its
+budget without holding the screen itself (`start_warm_over`, #10436). If the rig could
+not be submitted by then it remains cold. The first real device raise verifies
 submission again, behind the camera with CPU culling disabled, even following a start
 warm-up. It releases only after its own main/prepass pipelines and material bindings
 are ready, or releases at a three-second wall-clock cap with a warning that readiness
 is incomplete. The cap allows cold preparation while bounding failure from a shader,
-upload or lost rig; scheduling and pose restoration can add a frame. A released raise
+upload or lost rig; scheduling and pose restoration can add a frame. While it is held its
+own pipelines are compiled before all others waiting (`PipelineCache::nvf_compile_first`,
+vendor/README.md): behind a backlog a few small ones ran the hold to its cap [observed:
+player logs of 0.10.2, #10436]. One that failed for good is not waited for, and the cap's
+warning names those still compiling. A released raise
 does not hold again during that opening. Tab (and a controller's B, #8986) dispatch Close
 through the normal key handler during the hold; cancellation skips the lowering clip. Later opens reuse
 the prepared rig; a new rig/material resets readiness.

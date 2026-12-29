@@ -78,8 +78,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # A pull request checks out its merge commit; its first parent is the base.
-          fetch-depth: 0
+          # A pull request checks out its merge commit; its first parent is the base (depth 2).
+          # Multi-commit pushes fetch $BEFORE on demand below.
+          fetch-depth: 2
       - name: Which files changed
         id: changes
         env:
@@ -90,8 +91,15 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" = pull_request ]; then
             base=HEAD^1
-          elif [ "$EVENT_NAME" = push ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            base="$BEFORE"
+          elif [ "$EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              git fetch --no-tags --filter=blob:none --depth=1 origin "$BEFORE" 2>/dev/null || true
+            fi
+            if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              base="$BEFORE"
+            else
+              base=
+            fi
           else
             base=
           fi
@@ -134,18 +142,25 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: "1.101.0"
           targets: wasm32-wasip2
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - id: dep-cache
+        uses: ./.github/actions/rust-dep-cache-restore
         with:
-          # Only main saves (#8815): a pull request's cache is readable by no other pull request
-          # and evicts main's from the repo's 10 GB; pull requests restore main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          vendor-roots: vendor
       - name: Core tests
-        run: cargo test --workspace --release --locked
+        run: cargo test --workspace --release --locked --timings
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-timings
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
       # The Rust SDK template end to end (#7222 nit 5): build the checked-in
-      # template as a wasm32-wasip2 component on this job's default stable
+      # template as a wasm32-wasip2 component on this job's pinned
       # toolchain, then run its one ignored host test with the component
       # path supplied. A multi-line step, so the check-list census in
       # tools/smoke/tests/test_check_lists.py does not count it as a second
@@ -159,7 +174,12 @@ jobs:
       # test output must show exactly that one test passing (cargo --exact
       # alone would pass with zero tests selected). The template build
       # passes --target-dir explicitly so its output path does not depend
-      # on any ambient CARGO_TARGET_DIR.
+      # on any ambient CARGO_TARGET_DIR. Use `--workspace --tests` (not
+      # `-p fnv-codemod --lib` or `--workspace --lib`) so Cargo preserves the
+      # exact workspace feature unification from `Core tests` above, respects
+      # `[lib] test = false` on crates like `fnv-extender`, skips doctests, and
+      # reuses the already-built `fnv-codemod` test binary without recompiling
+      # `fnv-game` and its dependencies.
       - name: Rust SDK template component
         shell: bash
         run: |
@@ -171,11 +191,30 @@ jobs:
           cargo build --manifest-path "$sdk_dir/Cargo.toml" --target wasm32-wasip2 --release --target-dir "$sdk_dir/target"
           component="$sdk_dir/target/wasm32-wasip2/release/my_codemod.wasm"
           test -f "$component"
-          NVF_RUST_SDK_COMPONENT="$component" cargo test --release --locked -p fnv-codemod --lib -- runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
-          grep -Eq "^test runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls \.\.\. ok$" "$sdk_dir/test.log"
-          grep -q "test result: ok\. 1 passed" "$sdk_dir/test.log"
+          sdk_test=runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls
+          NVF_RUST_SDK_COMPONENT="$component" cargo test --workspace --tests --release --locked -- "$sdk_test" --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
+          # Each harness prints its own summary, including those that ran zero tests.
+          awk -v expected="test $sdk_test ... ok" '
+            $0 == expected { matches++ }
+            /^test result: ok\. [0-9]+ passed;/ { passed += $4 }
+            END {
+              if (matches != 1 || passed != 1) {
+                printf "Expected exactly one SDK test pass, got %d matching and %d total\n", matches, passed
+                exit 1
+              }
+            }
+          ' "$sdk_dir/test.log"
       - name: Core clippy
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
+      - uses: ./.github/actions/rust-dep-cache-save
+        with:
+          vendor-roots: vendor
+          key: ${{ steps.dep-cache.outputs.key }}
+          cache-paths: ${{ steps.dep-cache.outputs.cache-paths }}
+          cache-hit: ${{ steps.dep-cache.outputs.cache-hit }}
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
   engine:
     needs: changes
@@ -194,16 +233,14 @@ jobs:
           nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: "1.101.0"
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - id: dep-cache
+        uses: ./.github/actions/rust-dep-cache-restore
         with:
           # The Bevy side (viewer and game) is its own workspace
           # (docs/adr/0002-engine-workspace-and-world-rendering.md).
           workspaces: engine -> target
-          # Only main saves (#8815): a pull request's cache is readable by no other pull request
-          # and evicts main's from the repo's 10 GB; pull requests restore main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       # On 2026-12-02, 9 of about 125 runs of this job lost their hosted runner at 57-65
@@ -254,6 +291,13 @@ jobs:
           path: engine/target/cargo-timings/cargo-timing.html
           if-no-files-found: ignore
           retention-days: 14
+      - uses: ./.github/actions/rust-dep-cache-save
+        with:
+          workspaces: engine -> target
+          key: ${{ steps.dep-cache.outputs.key }}
+          cache-paths: ${{ steps.dep-cache.outputs.cache-paths }}
+          cache-hit: ${{ steps.dep-cache.outputs.cache-hit }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Disk left
         if: always()
         run: df -h /
@@ -274,13 +318,11 @@ jobs:
           nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          toolchain: "1.101.0"
+      - id: dep-cache
+        uses: ./.github/actions/rust-dep-cache-restore
         with:
           workspaces: engine -> target
-          # Only main saves (#8815): a pull request's cache is readable by no other pull request
-          # and evicts main's from the repo's 10 GB; pull requests restore main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       # At the engine job's priority and limit, for the same reasons (its comments above).
@@ -299,6 +341,13 @@ jobs:
           path: engine/target/cargo-timings/cargo-timing.html
           if-no-files-found: ignore
           retention-days: 14
+      - uses: ./.github/actions/rust-dep-cache-save
+        with:
+          workspaces: engine -> target
+          key: ${{ steps.dep-cache.outputs.key }}
+          cache-paths: ${{ steps.dep-cache.outputs.cache-paths }}
+          cache-hit: ${{ steps.dep-cache.outputs.cache-hit }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Disk left
         if: always()
         run: df -h /
@@ -318,13 +367,11 @@ jobs:
           nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          toolchain: "1.101.0"
+      - id: dep-cache
+        uses: ./.github/actions/rust-dep-cache-restore
         with:
           workspaces: engine -> target
-          # Only main saves (#8815): a pull request's cache is readable by no other pull request
-          # and evicts main's from the repo's 10 GB; pull requests restore main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       # At the engine job's priority and limit, for the same reasons (its comments above).
@@ -343,6 +390,13 @@ jobs:
           path: engine/target/cargo-timings/cargo-timing.html
           if-no-files-found: ignore
           retention-days: 14
+      - uses: ./.github/actions/rust-dep-cache-save
+        with:
+          workspaces: engine -> target
+          key: ${{ steps.dep-cache.outputs.key }}
+          cache-paths: ${{ steps.dep-cache.outputs.cache-paths }}
+          cache-hit: ${{ steps.dep-cache.outputs.cache-hit }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Disk left
         if: always()
         run: df -h /
@@ -357,19 +411,24 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: "1.101.0"
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - id: dep-cache
+        uses: ./.github/actions/rust-dep-cache-restore
         with:
           workspaces: engine -> target
-          # Only main saves (#8815): a pull request's cache is readable by no other pull request
-          # and evicts main's from the repo's 10 GB; pull requests restore main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       - name: Engine clippy
         run: cargo clippy --release --locked --all-targets -- -D warnings
         working-directory: engine
+      - uses: ./.github/actions/rust-dep-cache-save
+        with:
+          workspaces: engine -> target
+          key: ${{ steps.dep-cache.outputs.key }}
+          cache-paths: ${{ steps.dep-cache.outputs.cache-paths }}
+          cache-hit: ${{ steps.dep-cache.outputs.cache-hit }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
   # The Windows-only code (`cfg(windows)`), linted on a Windows runner (#3143, header).
   # The same two clippy commands as the Linux jobs, both workspaces in one job with one
@@ -383,21 +442,28 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
+          toolchain: "1.101.0"
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - id: dep-cache
+        uses: ./.github/actions/rust-dep-cache-restore
         with:
           workspaces: |
             . -> target
             engine -> target
-          # Only main saves (#8815): a pull request's cache is readable by no other pull request
-          # and evicts main's from the repo's 10 GB; pull requests restore main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Core clippy (Windows)
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
       - name: Engine clippy (Windows)
         run: cargo clippy --release --locked --all-targets -- -D warnings
         working-directory: engine
+      - uses: ./.github/actions/rust-dep-cache-save
+        with:
+          workspaces: |
+            . -> target
+            engine -> target
+          key: ${{ steps.dep-cache.outputs.key }}
+          cache-paths: ${{ steps.dep-cache.outputs.cache-paths }}
+          cache-hit: ${{ steps.dep-cache.outputs.cache-hit }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
   # The Windows-only code paths that have tests, run on a Windows runner (#7904): the
   # pointer warps MCM pages ask for (`script_cursor`, the Windows branches of the MCM
@@ -421,17 +487,30 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          toolchain: "1.101.0"
+      - id: dep-cache
+        uses: ./.github/actions/rust-dep-cache-restore
         with:
           workspaces: engine -> target
-          # Only main saves (#8815): a pull request's cache is readable by no other pull request
-          # and evicts main's from the repo's 10 GB; pull requests restore main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Play library tests (Windows-only paths)
-        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support --timings -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
         working-directory: engine
         timeout-minutes: 75
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-play-tests-timings
+          path: engine/target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/rust-dep-cache-save
+        with:
+          workspaces: engine -> target
+          key: ${{ steps.dep-cache.outputs.key }}
+          cache-paths: ${{ steps.dep-cache.outputs.cache-paths }}
+          cache-hit: ${{ steps.dep-cache.outputs.cache-hit }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
   # Runs on docs-only pull requests too: the Python suites catch a renamed doc (#2000).
   tools:
@@ -519,6 +598,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # pinned action
         with:
+          # Not the version of rust-toolchain.toml: the tracked Wasm bytes were built with this
+          # one, and a compiler change changes them. It moves together with that baseline.
           toolchain: "1.100.1"
           targets: wasm32-wasip2
       - name: Fetch and verify pinned WASI SDK
@@ -532,6 +613,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
           echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
       - name: Build clean guest outputs
+        env:
+          # Wins over rust-toolchain.toml, which rustup would otherwise follow here.
+          RUSTUP_TOOLCHAIN: "1.100.1"
         run: bash tools/codemod_wasm/build.sh
       - name: Compare tracked bytes and known notices
         shell: bash

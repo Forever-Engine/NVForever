@@ -833,6 +833,11 @@ impl Game<'_> {
         for (actor, about) in std::mem::take(&mut self.provocations.held_alarms) {
             let target = self.awareness.get(actor).filter(|a| a.state == State::Combat).and_then(|a| a.targets.get(&about)).map(|t| (t.at, t.value));
             let Some((at, value)) = target else { continue };
+            // Still fighting an NPC it has not detected (below).
+            if !self.a_player(about) && !self.detects_itself(actor, about) {
+                self.provocations.held_alarms.insert((actor, about));
+                continue;
+            }
             changes.push(crate::awareness::Change { actor, from: State::Normal, to: State::Combat, time: self.time, about: Some(about), cause: None, at: Some(at), value: Some(value) });
         }
         if changes.is_empty() {
@@ -852,6 +857,13 @@ impl Game<'_> {
             // "Assistance").
             // Nor before it has the target a script's StartCombat gave it (#10064).
             if self.allies_stay_out(c.actor, about) || self.awaits_target(c.actor) {
+                self.provocations.held_alarms.insert((c.actor, about));
+                continue;
+            }
+            // It fights an NPC it has not detected itself, for noticing it, on a script's order
+            // or hit by it: it calls once it detects it [observed: #9213, job p162j: a comrade
+            // joined in 0 of 10 trials without that and in 8 of 8 with it].
+            if !self.a_player(about) && !self.detects_itself(c.actor, about) {
                 self.provocations.held_alarms.insert((c.actor, about));
                 continue;
             }
@@ -938,7 +950,8 @@ impl Game<'_> {
                 }
                 // One hostile already joins a fight with a player a moment later, if the sender
                 // still fights then (`crate::joining`, #9443, #9882).
-                if !(hostile && self.call_waits(receiver, c.actor, foe, about, at)) {
+                // Against an NPC it joins at once (#9213).
+                if !(hostile && (self.joins_against_npc(receiver, about, at) || self.call_waits(receiver, c.actor, foe, about, at))) {
                     let t = self.awareness.timers.unwrap_or_default();
                     let now = self.time;
                     self.awareness.actors.entry(receiver).or_default().alarm(about, at, 0.0, Cause::Ally, now, &t);

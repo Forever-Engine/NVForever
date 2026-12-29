@@ -193,7 +193,8 @@ impl Ai {
 
     /// The other places somebody may be looking at: the surroundings of co-op guests away
     /// from the host, and the far side of a seamless door loaded ahead. A locked door there
-    /// keeps its lock against an actor, as one in the loaded area does ([`Ai::door_unseen`]).
+    /// keeps its lock against an actor, as one in the loaded area does ([`Ai::door_unseen`]),
+    /// and nobody is put at its first package's place from or to there ([`Ai::start_at_place`]).
     pub fn set_also_loaded(&mut self, areas: Vec<LoadedArea>) {
         self.also_loaded = areas;
     }
@@ -211,6 +212,12 @@ impl Ai {
     pub(crate) fn door_unseen(&self, game: &Game, door: FormId) -> bool {
         let Some(loaded) = self.loaded.as_ref() else { return false };
         in_place_at(game, door).is_some_and(|(space, pos)| !std::iter::once(loaded).chain(&self.also_loaded).any(|l| l.holds(space, pos)))
+    }
+
+    /// Every place somebody may be looking at: the loaded area, then those of
+    /// [`Ai::set_also_loaded`]. `None` while nothing was said to be loaded.
+    pub(crate) fn watched(&self) -> Option<Vec<LoadedArea>> {
+        self.loaded.as_ref().map(|l| std::iter::once(l).chain(&self.also_loaded).cloned().collect())
     }
 
     /// The loaded area last given by [`Ai::set_loaded`].
@@ -448,10 +455,19 @@ impl Ai {
         }
         // Re-check the actor's package before walking a whole low-process interval so a
         // quest flag or schedule change that happened since the last periodic choice takes
-        // effect before path planning (issue #3041) [design].
+        // effect before path planning (issue #3041) [design]. Not one coming into the loaded
+        // area, updated every frame: the periodic choice is often enough for its short steps,
+        // as in sight. Chosen every frame, packages with a random condition were drawn again
+        // each time, until one that keeps the actor at home won (#10408) [documented: GECK
+        // wiki, a change of process level is not among what asks for a choice].
         self.no_door_out_of_sight(game, actor);
-        if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
+        let periodic = self.coming.contains(&actor) && game.current_package(actor).is_some();
+        if periodic {
+            game.package_turn_with_loaded(actor);
+        } else if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
             game.update_package(actor);
+            // This is its periodic choice out here: every 18 s or 120 s (#10481).
+            game.package_chosen(actor);
         }
         let mut left = seconds;
         let package = self.agents.get(&actor).and_then(|a| a.package);

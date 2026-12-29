@@ -324,6 +324,15 @@ behavior remains observer check 214.
   one skip cost 7.4 s per 160 units otherwise (Boone just past his room's door, smoke
   follower-boone, 2026-10-17: 16.7 s to reach the player, against 9.5 s with the walker
   fallback before the skip).
+- **What the log says of a stand** (nvforever `residents/walk_stall.rs`) [design, #9214,
+  #10285]. The detours are not logged, and at a walk's full speed the first skip comes about
+  7 s after the actor met what blocks it, so one that its third or fourth detour frees stood
+  for 4 to 6 s with nothing said. An actor on its way that stays within 32 units for 5 s is told
+  once ("stands still on its way at …"): what holds it, or else what it did for most of the
+  time (walked into something, and into what, right ahead along its path; waited for a door;
+  turned on the spot; was asked for no movement; had no character), how the seconds went
+  and how many detours it made. When it gets on, "gets on after … s, from … to …" says how long it
+  stood in all. Only seconds of play count, not those a menu holds.
 - **On top of what covers the navmesh** (`PhysState::add_npc`, `on_what_covers`) [design,
   #10131]. The navmesh can run flat through a pile: in NellisTunnel it lies 70 units under a
   rubble pile's top and 40 over the floor [observed: `fnvtool nav near`, FalloutNV.esm;
@@ -333,6 +342,22 @@ behavior remains observer check 214.
   its place, the top is at most 96 units over the place, the pile reaches into the body on
   the floor and there is room on top. So a lower storey, the space under a table and a place
   with nothing over it are as before.
+- **Round a small solid** (nvforever `residents/leaf_round.rs`, `plan_solid`) [design,
+  #10285]. A street light's arm hung lower than a body is tall over a mound the navmesh runs
+  along, and a runner stood there through three detours, 5.8 s [observed: NVForever's log,
+  2026-12-28; every actor over three quarters of the player's height has the player's
+  character]. An actor that gets nowhere on its way for 0.2 s, facing it, now looks first
+  for a walk round an open leaf (below) and then for one past either side of the reference
+  right ahead of it: over corners up to five of its radii aside, to its path 160 or 80
+  units further on, each stretch one its whole body can walk
+  (`PhysWorld::character_way`), so a way free at the feet and too low for the head does not
+  count. It may step back first, up to three radii the way it came: under an arm there is
+  often no room to either side. An actor in the way is left to the detours, as is anything
+  with no room on either side; the next look is 1.5 s later. Both are logged: "walks round
+  …, which it ran into, on its left", or once a place "finds no walk round what stops it"
+  with what is ahead and on each side. A held character (physics.md §6.1, #1797) also moves
+  at once when it is asked more than 30 degrees off the way it stuck on: the hold took up to
+  a third of a second of each 0.6 s detour.
 - **Round an open leaf** (nvforever `residents/leaf_round.rs`) [design, #9287]. The navmesh
   does not know where a door's leaf stands once open. A resident that finds itself stuck
   (the stuck rule's first detour, a second in) with an open door's leaf within 64 units of

@@ -1081,8 +1081,10 @@ All of it is in `GameSnapshot`.
 - **Leaving** (`Game::end_dialogue`). The line being said is cut without its end result
   [hypothesis]. When the game lets the player leave is the screen's business (D4:
   docs/design/dialogue-play.md §2).
+- **Between responses** a pause of 0.5 s [hypothesis, #9017; voice.md §8 "The pause
+  between responses", observer check 9017-pause-between-responses]; none after the last.
 - **Skipping** (`Game::skip_response`, added for the screen). The response being said
-  ends at once: the next response of the line starts, and after the last one the line
+  ends at once, with the pause after it: the next response of the line starts, and after the last one the line
   ends exactly as a line said to the end (end result, Add Topics, Goodbye, follow-ups,
   choices) [hypothesis: skipping only shortens a line; the other reading, a skipped
   line running no end script as a cut line does, would stop every quest whose stages
@@ -1296,7 +1298,9 @@ Jason Bright remains open in observer check 8646-jason-bright-player-below.
   9508-package-talk-outlasts-its-condition asks the original. Not held: a side that
   fights, or that a script moved. What a script asks for outright (EvaluatePackage,
   AddScriptPackage, ResetAI) is obeyed at once, as before [documented for EvaluatePackage:
-  GECK wiki; design: the others]. The hold is read from the lines being said, so whatever
+  GECK wiki; design: the others]. Asked for by the end script of the talk's last line (a
+  Goodbye line that leads nowhere), the talk is over: the package is done first and its end
+  script runs [hypothesis]. The hold is read from the lines being said, so whatever
   cuts them (above, and **Cut**) ends it. A Say To line that leads on is the start of such
   a talk: its package lasts until the talk is over [hypothesis; before, for its own line
   only].
@@ -1337,6 +1341,15 @@ a five-line exchange at Nellis. 1,065 have Link From blank, so can start one
   Failed searches keep the usual retry delay but never set the package aside:
   the greeter is near enough to greet once the line clears. Clear sight or a new
   wait after the player leaves ends that attempt.
+  **A blocked view of a moment is no wall (#10491).** The line is measured four times a
+  second, so after a wait the last measurement is from before it. Malcolm Holmes, at his
+  talking distance after an hour's wait, set off on one such measurement and talked from
+  39 units instead of 103 [observed: NVForever, smoke `wait-greeter-stops-short`, builds
+  v0.10.2 and 6c56938c51]. [design] The greeter first stands for 1 s with its view blocked
+  (`UNSEEN_STAND`), each update counted as at most 0.25 s, so slow frames do not use it up;
+  time that passes in a wait, or a gap of more than 0.5 s, starts the count again. Closing
+  in, it stops where the line clears, before its next step, and talks from there; not with
+  the player out of a trigger location its talk is due in: then it goes back to wait (#10422).
 
 - **A hello to the player** (`Game::say_hello`): the actor's HELLO line for the player as
   the conditions' target, Link From blank, said in the world (`LineKind::Hello`): no

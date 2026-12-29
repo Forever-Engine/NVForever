@@ -1637,6 +1637,7 @@ version = "0.20.1"
 dependencies = [
  "ash",
  "async-channel",
+ "async-task",
  "bevy_app",
  "bevy_asset",
  "bevy_camera",
@@ -6018,6 +6019,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-play-photo"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nif",
+ "fnv-phys",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-vfs",
+ "jiff",
+ "nvf-assets",
+ "nvf-play",
+ "png",
+ "rand_core 0.9.5",
+ "rfd",
+ "serde",
+ "serde_json",
+ "toml",
+ "workspace-hack",
+]
+
+[[package]]
 name = "nvf-rtgi"
 version = "0.10.1"
 
@@ -6095,6 +6124,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-touch"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-game",
+ "fnv-install",
+ "fnv-phys",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-world",
+ "nvf-play",
+ "serde_json",
+ "tiny-skia",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "nvf-ui"
 version = "0.10.1"
 dependencies = [
@@ -6165,6 +6215,7 @@ dependencies = [
  "libc",
  "libloading",
  "mimalloc",
+ "nonmax",
  "nvf-assets",
  "nvf-build",
  "nvf-cli",
@@ -6172,12 +6223,14 @@ dependencies = [
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
+ "nvf-play-photo",
  "nvf-rtgi",
  "nvf-rtgi-live",
  "nvf-shader-types",
  "nvf-signal",
  "nvf-signal-server",
  "nvf-tool-kit",
+ "nvf-touch",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "objc2-metal-fx",
@@ -6191,7 +6244,6 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "texpresso",
- "tiny-skia",
  "toml",
  "tracy-client",
  "ureq",
@@ -9171,8 +9223,6 @@ dependencies = [
 [[package]]
 name = "wasmtime-internal-fiber"
 version = "51.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98e4b3044447d281eee7c7525622b8ab0c8ca5e26dcd412238c3c3c5811ba782"
 dependencies = [
  "cc",
  "libc",

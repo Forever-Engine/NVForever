@@ -118,7 +118,9 @@ impl Ai {
         }
         // The hour may have moved on in the trip (a fast travel's hours): the package of
         // now, not of the last periodic choice.
-        let package = game.update_package(actor)?;
+        let package = game.update_package(actor);
+        game.package_chosen(actor);
+        let package = package?;
         if game.package_def(&package).is_none_or(|d| placed_on_an_actor(game, actor, d)) {
             return None;
         }
@@ -202,6 +204,12 @@ impl Ai {
     /// locked load door keeps it out, unless it has the key or owns the door [observed: both,
     /// base game, packages.md §8.1]. Later packages are walked as before (Malcolm Holmes, [`crate::process`]).
     ///
+    /// The surroundings of a co-op guest away from the host and the far side of a seamless
+    /// door loaded ahead ([`Ai::set_also_loaded`]) count as the loaded area here, at both
+    /// ends of the walk: nobody vanishes or appears beside a guest [design, #10218]. Behind
+    /// the seamless door the engine's own arrival puts the actors at their places
+    /// ([`Ai::arrive_unseen`]).
+    ///
     /// The loaded area ([`Ai::set_loaded`]) decides, not the process level: the engine hands
     /// an actor over and updates it in one frame, and sorts it into its level in the next.
     /// Returns whether it was put there.
@@ -211,8 +219,8 @@ impl Ai {
             return false;
         }
         let at = Place { space: a.walker.space, pos: a.walker.feet };
-        let Some(loaded) = self.loaded().cloned() else { return false };
-        let unseen = |p: Place| !loaded.holds(p.space, p.pos);
+        let Some(watched) = self.watched() else { return false };
+        let unseen = |p: Place| !watched.iter().any(|l| l.holds(p.space, p.pos));
         // Put somewhere by a script, or on its way when a save was made: it goes on from
         // there.
         let placed = game.world.placed.get(actor).is_some_and(|p| {

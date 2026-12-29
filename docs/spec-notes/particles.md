@@ -86,8 +86,11 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   blend to the second by "color 2 start", the second until "color 2 end", a blend to
   the third by "color 3 start" [documented: the four percentages' names in nif.xml;
   the schema calls them `color1_end_percent`, `color1_start_percent`,
-  `color2_end_percent`, `color2_start_percent`, in file order]. Alpha also rises from 0
-  over `fade_in_percent` and falls to 0 from `fade_out_percent` to the end. When
+  `color2_end_percent`, `color2_start_percent`, in file order]. The alpha follows none
+  of those four: it is the second colour's all through, rising from 0 over
+  `fade_in_percent` and falling to 0 from `fade_out_percent` to the end (the two fades'
+  names [documented: nif.xml]; the rest [observed], "Which times the alpha follows"
+  below). When
   "color 3 start" is not after "color 2 end" the second colour stays: the dirt dust has
   all four at 0 and only its second colour is not blank.
 - **Rotation.** A starting angle and a turning speed, each ± its variation, the speed
@@ -173,6 +176,40 @@ for models placed in cells (§5: fires, steam, smoke). Code:
 
   Open: the chimney's smoke hides too little, and the launcher's puff is fainter and
   shorter than the original's.
+- **Which times the alpha follows** (#10200). The simple colour modifier names three
+  colours, each with an alpha, four times for the colours and two for the fades
+  [documented: nif.xml]. Until #10200 the alpha went from colour to colour at the colours'
+  times, with the fades on top; the third colour's alpha is 0 in most systems, so a particle
+  was gone as soon as that colour was reached. The original gives the alpha no part in the
+  colours' times: it is the second colour's from birth, with only the fades on top. Two
+  effects show it, neither with an alpha test ("Alpha counted twice" plays no part):
+  - *Thrown dynamite's smoke* [observed: p108a/b/c_dynamite_trail_10052, three passes of a lit
+    stick by night, the light its trail adds, the growth of the puffs taken out
+    [hypothesis: linear]]. Its three alphas differ and its fade starts late, which tells the
+    readings apart. Alpha beside that at 1 s of 3.3 s:
+
+    | age | 0.35 s | 0.57 s | 1.55 s | 2.0 s | 2.25 s | 2.55 s | 2.82 s | 3.08 s |
+    |---|---|---|---|---|---|---|---|---|
+    | original | 0.81-0.91 | 0.95-0.98 | 1.02-1.03 | 0.98-1.03 | 0.81-0.87 | 0.56-0.58 | 0.28-0.34 | 0.11-0.12 |
+    | second colour's, fades on top | 1 | 1 | 1 | 1 | 0.81 | 0.59 | 0.39 | 0.19 |
+
+    By the colours' times it would start at twice the strength and be gone at 2.0 s; with the
+    first colour's alpha to begin with and the second's from there, it would start at twice
+    the strength too. Open: the first 0.4 s are weaker than this, and the end of the fade is
+    a little thinner.
+  - *A frag grenade's smoke* [observed: p108d_frag_smoke_fade_10052, three blasts]: darkest
+    part 63-66 % below the sky at 0.2 s, 65-70 % at 1 s, 48-54 % at 2 s, gone between 3.0 and
+    3.5 s. NVForever had lost it after about a quarter of a second.
+
+  A flame thrower's fire comes up over its first third in the original, faint and blue at first
+  [observed: p108e_flame_start_pilot, one burst]. That does not speak against the reading: the
+  first colour of its puffs is a dark blue. NVForever's flame from the same view adds about
+  half the original's light before the change and a little more after it; its shape differs
+  for other reasons. Reach, counted over the base game's mesh archive:
+  the mean alpha over a life changes by more than 0.05 in 576 systems of 143 models, and
+  grows in all but two; explosions and debris first, also fires, splashes, thrown weapons'
+  and energy weapons' impacts. Ordinary muzzle flashes and blood do not change. What would
+  refute it: a system whose first or third colour's alpha shows in the original.
 - **How many particles a shot gives** (#10052). An impact model whose puff comes from its
   add-on nodes emits for the length of its own animation, at the emitters' own rates
   [observed: p97b_impact_dirt_still_10052, p97c_impact_con_still_10052,
@@ -287,12 +324,47 @@ for models placed in cells (§5: fires, steam, smoke). Code:
   [observed, `fnvtool world refs`, `fnvtool nif decode`, 2026-10-13]. The more common
   smoke wisps and ground smoke are meshes with scrolling textures (nif.md §6
   "Controllers outside sequences").
-- Open: the flamer's flame is a sparse run of puffs in ours. Its emitters exist only
-  while a flame projectile is drawn (640 units at 12,000 units/s, 0.05 s a shot), so
-  the systems get about a third of their birth rate. How long the game keeps a flame
-  projectile's node is not known.
+- The flamer's flame, a sparse run of puffs until 2026-12-27: §5.1.
 - Open: everything tagged hypothesis in §2 is a reading of field names checked only
   against how the effects look; none of it is compared with the game frame by frame.
+
+### 5.1 The flamer's flame (#10206, 2026-12-27)
+
+Measured in the original, from the side at 1,000 units; distances are along the flight from
+the muzzle [observed: `p120a_flame_single_shot_10206`, single shots at `sgtm 0.1`, times in
+game seconds; `p120b_flame_burst_10206`, bursts of ten at normal speed]:
+
+- New puffs appear within about 30 units of the muzzle until 0.31 s after a shot, none
+  farther out. The projectile's flight is over far sooner.
+- The foremost puff is at about 200 units after 0.07 s and 600 after 0.19 s. One shot's
+  light is brightest at 0.46 to 0.49 s and gone by about 0.85 s.
+- In a burst, light reaches 655 to 876 units (the picture ends there); 82 % of it lies
+  between 200 and 600 units, about 8 % beyond 600.
+- Strips: long level ribbons near the muzzle at normal speed (100 to 150 units, by eye),
+  8 to 20 units long at a tenth of the speed. So the trail is probably recorded in real
+  time [hypothesis]; ours is recorded in game time and is compared at normal speed only.
+
+**Where** [observed]: the flame's model stands where the shot left, so its systems (add-on 36
+and its own strips) give birth there. Until this date the model flew with the shot and strung
+the births out along its way.
+
+**How long.** The controllers of all three emitters (`FirePuffs03`, `FirePuffs04`,
+`FireStrips01`) run from 0 to 1/3 s, with on/off keys on at 0 and off at 1/3 s; flags 72,
+whose cycle bits read as loop [observed: `fnvtool nif decode`]. A shot's flame plays one pass
+of them [hypothesis: supported by the 0.31 s measured, at the recording's spacing of pictures;
+the files' loop alone would go on]. It stands for the longest pass among its emitters, taken
+from the files, and each emitter stops after its own. The PROJ's Fade Duration is not it: far
+shorter than the time measured [observed: `fnvtool esm decode`, `FlameProjectile`,
+`FlameProjectileANT`]. A flame whose emitters nothing ends flies as before [design].
+
+**Shots closer together than a pass.** Both puff systems serve two emitters at most
+(`max_emitters`); the strips' ordinary `NiPSysEmitterCtlr` has no such limit [observed: the
+same]. A burst adds only about 1.4 times the light of one shot at its brightest [observed].
+Whether two at a time gives that in ours is open: our pictures are not measured yet.
+
+It stays put in the world while the shooter moves [hypothesis]; only a still shooter was
+measured. Hits, damage and sounds are combat's and unchanged. Code: `nvforever::shot_fx`
+(`flame_pass`), `nvforever::particles` (`emit_once`); smoke `flamer-flame-from-the-side`.
 
 ## 6. The rest of the weapon effect models [2026-10-20]
 
@@ -359,7 +431,8 @@ names [hypothesis] unless tagged otherwise.
   3,300 units/s three segments of 1/30 s make a flame about 330 units long, which fits
   a flamer's 640-unit reach.
 - The flame model is a projectile model: its own systems are emitted while the
-  projectile is drawn (`ModelEmitter` on projectiles, §3), as its add-on node 36 is.
+  model is drawn (`ModelEmitter` on projectiles, §3; for how long and where: §5.1), as its
+  add-on node 36 is.
 
 **The flamer in the original** (#10206), from the side at 1,000 units, at 01:00; distances
 along the flight from the muzzle, the picture ending at about 877 units [observed:

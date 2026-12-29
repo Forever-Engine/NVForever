@@ -789,6 +789,12 @@ those three both from the top-level root and from the menu's root, and checks th
 page's own example (`RadiationMeter/radiation_text/depth`: -50, then 0) when the tree has
 that tile. `--no-inherited` leaves them out.
 
+## The casino Luck measurement (`casino_luck/`)
+
+Plays slots, blackjack and roulette in the original by script and counts the wins at each Luck
+(docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
+[casino_luck/README.md](casino_luck/README.md).
+
 ## NVSE / extender black-box probe harness (`nvse/`)
 
 `tools/capture/nvse/` contains a strictly read-only clean-room black-box
