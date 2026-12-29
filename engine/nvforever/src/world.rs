@@ -219,8 +219,7 @@ pub fn enabled(lo: &LoadOrder, schema: &EsmSchema, p: &Placement, depth: usize) 
 }
 
 /// Marks the root that maps game space (Z up) to Bevy space (Y up).
-#[derive(Component)]
-pub struct WorldRoot;
+pub use nvf_platform::quality_probe::WorldRoot;
 
 /// [design, #5771] The second world root, seamless doors': the staged place (the far side
 /// of the door near the player, drawn ahead) hangs under it as the current place hangs

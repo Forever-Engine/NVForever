@@ -24,21 +24,26 @@ macro_rules! eprintln {
     };
 }
 
+mod platform_bridge;
+#[cfg(test)]
+mod platform_host_tests;
+#[cfg(test)]
+mod handoff_death_smoke_tests;
 mod activators;
 #[cfg(target_os = "android")]
-mod android;
+use nvf_platform::android;
 #[cfg(any(target_os = "android", test))]
 use nvf_touch as touch;
-#[cfg(any(target_os = "android", test))]
-mod android_controller;
-#[cfg(any(target_os = "android", test))]
-mod android_loading;
-#[cfg(any(target_os = "android", test))]
-mod android_render_diagnostics;
-#[cfg(any(target_os = "android", test))]
-mod android_render_admission;
+#[cfg(target_os = "android")]
+use nvf_platform::android_controller;
+#[cfg(target_os = "android")]
+use nvf_platform::android_loading;
+#[cfg(target_os = "android")]
+use nvf_platform::android_render_diagnostics;
+#[cfg(target_os = "android")]
+use nvf_platform::android_render_admission;
 mod mobile_performance;
-mod quality_governor;
+use nvf_platform::quality_governor;
 mod gpu_choice;
 mod gpu_occlusion;
 mod texture_size;
@@ -47,17 +52,13 @@ mod texture_size;
 mod apple;
 mod fos_start;
 mod reports;
-mod native_crash;
 mod exit_watch;
-mod log_queue;
 // Android ends a lost device through its own GPU stop (crash.rs `stop_android_gpu`).
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod lost_exit;
 mod run_end;
 mod stall_watch;
 mod system_marks;
-#[cfg(target_os = "linux")]
-mod native_crash_unix;
 mod camera_overlay;
 mod nif_mirror;
 mod codemod_anim;
@@ -135,7 +136,7 @@ mod alert;
 mod anim_sounds;
 mod dev_aids;
 mod cpu_placement;
-mod crash;
+use nvf_platform::crash;
 /// The process end the `nvforever` bin uses: `_exit(2)` on Linux, past the driver's teardown
 /// that faults on NVIDIA (#3065, #1825).
 use fnv_extender::traits::*;
@@ -185,7 +186,7 @@ mod upright;
 mod foreign_modules;
 mod anti_lag;
 mod dlss;
-mod dlss_download;
+use nvf_platform::dlss_download;
 mod nv_low_latency;
 mod frame_pace;
 mod frame_parts;
@@ -193,7 +194,7 @@ mod menu_pace;
 mod frame_telemetry;
 mod blit_warm;
 mod benchmark;
-mod handoff;
+use nvf_platform::handoff;
 mod distant_objects;
 mod full_detail;
 mod furniture;
@@ -222,10 +223,11 @@ mod physical_ibl;
 mod lut;
 mod tone_presets;
 mod tool_panel;
+#[path = "editor_bridge/mod.rs"]
 mod preset_editor;
 mod limbs;
 mod lips;
-mod memory_budget;
+use nvf_platform::memory_budget;
 mod wine;
 mod arm_pc;
 mod gpu_poll;
@@ -297,8 +299,8 @@ mod player_body;
 mod stealth_field;
 mod stray_commands;
 mod post;
-mod quality;
-mod quality_probe;
+use nvf_platform::quality;
+use nvf_platform::quality_probe;
 mod particles;
 mod shot_fx;
 mod ragdoll;
@@ -322,6 +324,7 @@ mod appearance;
 mod script_look;
 mod script_sequences;
 mod ripples;
+#[path = "platform_rows.rs"]
 mod settings;
 mod gun_hold;
 mod iron_sights;
@@ -620,13 +623,7 @@ fn with_default_mode(mut args: Vec<String>) -> Vec<String> {
 }
 
 #[cfg(any(target_os = "android", test))]
-fn android_startup_line(mut extra: Vec<String>) -> Vec<String> {
-    if extra.is_empty() {
-        extra.extend(["--play", "--menu", "--android-player-start"].map(String::from));
-    }
-    extra.insert(0, "nvforever".into());
-    extra
-}
+use nvf_platform::seams::android_startup_line;
 
 /// `--esm-schema` and `--nif-schema` from beside the program (the release archive:
 /// `schemas/fnv`, `schemas/nif` next to the executable) when the command line does not
@@ -718,6 +715,7 @@ fn report_mo2_folders(args: &Args) -> Vec<(std::path::PathBuf, &'static str)> {
 /// The process ends through [`exit_now`] (the `nvforever` bin), not with this value: on Linux
 /// the C runtime's exit path is the driver's teardown, which faults (#3065, #1825).
 pub fn run() -> AppExit {
+    platform_bridge::connect();
     // The opt-in mimalloc build's purge delay (crash.rs); nothing in a default build.
     crash::tune_allocator();
     // [design] iOS has no desktop folder picker. The user's own game files are copied
@@ -741,6 +739,7 @@ pub fn run() -> AppExit {
 #[cfg(target_os = "android")]
 /// Android entry point, called after Bevy has installed the NativeActivity handle.
 pub fn run_android() {
+    platform_bridge::connect();
     match android::prepare() {
         Ok(args) => {
             let exit = run_with_args(args);
@@ -1667,6 +1666,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(target_os = "android")]
     {
         app.insert_resource(bevy::winit::WinitSettings::mobile());
+        app.add_systems(PostUpdate, platform_bridge::sync_stream.in_set(nvf_platform::seams::SyncStream))
+            .add_systems(Last, platform_bridge::sync_stream.in_set(nvf_platform::seams::SyncStream));
+        app.configure_sets(PreUpdate, nvf_platform::seams::TouchInputSystems.before(touch::TouchInputSystems));
         app.insert_resource(nvf_touch::seams::Activity(android::activity_string));
         app.add_plugins((touch::TouchControlsPlugin, android_controller::AndroidControllersPlugin::native(), android_loading::AndroidLoadingPlugin, android_render_diagnostics::AndroidRenderDiagnosticsPlugin, android_render_admission::AndroidRenderAdmissionPlugin));
     }
@@ -2229,7 +2231,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if !cfg!(target_os = "android") {
         app.add_plugins(reports::ReportsPlugin { plugins: args.plugins.clone(), data: args.data().to_path_buf(), mo2: fnv_install::mo2::usvfs_loaded(), mo2_folders: report_mo2_folders(&args), handoff: args.handoff.is_some(), start_kind: if args.load.is_some() { "save_load" } else { "new_game" } });
     }
-    app.add_systems(Last, (crash::note_place, crash::test_device_lost, events_log::note_context, stray_commands::report, stall_watch::frame))
+    app.add_systems(Last, (platform_bridge::note_place, crash::test_device_lost, events_log::note_context, stray_commands::report, stall_watch::frame))
     // After Bevy's window-closed exit, which writes AppExit in Last too: before it, closing
     // the window left no clean-exit line and the run was reported as a native crash (#2203).
     .add_systems(Last, crash::report_exit.after(bevy::window::ExitSystems));
@@ -2826,9 +2828,12 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.insert_resource(quality_governor::Governor::carried(step));
         }
         dlss_download::add(&mut app);
-        quality_probe::register(&mut app);
+        quality_probe::register(&mut app, quality_probe::Metrics {
+            stream: |w| w.get_resource::<world::Streamer>().map_or((0, 0), |s| (s.stats.cell_starts, s.stats.reference_attempts)),
+            pipelines: |w| w.get_resource::<pipeline_gate::PipelineGate>().map_or((0, 0, 0), |p| (p.asked(), p.frames(), p.busy())),
+        });
         if !reuse_pilot {
-            app.init_resource::<handoff::Handoff>().add_systems(Update, (handoff::leave, handoff::reveal.after(world::loading_gate), handoff::hold_restore.after(handoff::reveal)));
+            app.init_resource::<handoff::Handoff>().add_systems(Update, (handoff::leave::<crate::coop::HoldLeave>, handoff::reveal::<crate::world::Streamer>.after(world::loading_gate), handoff::hold_restore.after(handoff::reveal::<crate::world::Streamer>)));
             handoff::add_end_now(&mut app);
             // A load's new run lowers the old window's cover (handoff/cover.rs).
             app.add_systems(Last, handoff::lower_cover);
@@ -3269,38 +3274,7 @@ fn start_days(day: Option<f32>, sky_day: Option<f32>, plugins: Option<f32>) -> (
 
 /// The arguments handed to the next run (handoff.rs). Drop flags chosen by the save or
 /// the window, and one-time lobby requests (with the co-op follower). An active host carries its lobby separately.
-fn restart_args(args: &[String]) -> Vec<String> {
-    const VALUED: &[&str] = &[
-        "--load", "--load-refused", "--cell", "--pos", "--heading", "--pitch", "--hour", "--weather",
-        #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
-        "--preview-weather",
-        "--world", "--eye-height", "--size", "--window-at", "--handoff", "--handoff-window", "--adaptive-quality-step", "--host", "--join",
-    ];
-    let follower = args.iter().any(|arg| arg == "--pilot-follow");
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        let name = a.split('=').next().unwrap_or(a);
-        // `--pilot-follow` follows a lobby's host, so it goes with `--join` (which it needs).
-        if a == "--new-game" || a == "--menu" || a == "--window-maximized" || a == "--pilot-follow" {
-            i += 1;
-            continue;
-        }
-        // These options require a pilot mode, which the successor no longer has.
-        if follower && matches!(name, "--pilot-fast-voice" | "--pilot-low-render" | "--pilot-no-god" | "--pilot-save-load") {
-            i += 1;
-            continue;
-        }
-        if VALUED.contains(&name) || (follower && matches!(name, "--pilot-speed" | "--pilot-known")) {
-            i += if a.contains('=') { 1 } else { 2 };
-            continue;
-        }
-        out.push(a.clone());
-        i += 1;
-    }
-    out
-}
+use nvf_platform::seams::restart_args;
 
 /// `--graphics`, or its default: vanilla for the test runs, whose pictures, timings and
 /// expectations were made with it, the play default otherwise (graphics.rs).
