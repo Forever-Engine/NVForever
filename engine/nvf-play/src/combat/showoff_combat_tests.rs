@@ -559,3 +559,43 @@ fn a_scripted_holster_waits_for_the_body() {
     assert_eq!(nvse_num(&mut app, "PlayerREF.IsWeaponOut"), 1.0);
     assert_eq!(nvse_num(&mut app, "PlayerREF.AuxVarSize \"*ev\""), 4.0);
 }
+
+#[test]
+fn itr_fake_impact_emits_real_impact_fx_and_sound_with_material_override() {
+    let mut app = bridge_app();
+    let impact_set = FormId(0x7100);
+    let stone_ipct = FormId(0x7201);
+    let metal_ipct = FormId(0x7202);
+    let metal_snd = FormId(0x7302);
+
+    let mut fx_forms = fnv_combat::fx::FxForms::default();
+    fx_forms.weapons.insert(WEAP_PISTOL, fnv_combat::fx::WeaponFx { impact_dataset: Some(impact_set), ..Default::default() });
+    let mut set_slots = [None; 12];
+    let stone_idx = fnv_combat::fx::IMPACT_MATERIALS.iter().position(|&m| m == "stone").unwrap();
+    let metal_idx = fnv_combat::fx::IMPACT_MATERIALS.iter().position(|&m| m == "metal").unwrap();
+    set_slots[stone_idx] = Some(stone_ipct);
+    set_slots[metal_idx] = Some(metal_ipct);
+    fx_forms.impact_sets.insert(impact_set, set_slots);
+    fx_forms.impacts.insert(stone_ipct, fnv_combat::fx::Impact { ..Default::default() });
+    fx_forms.impacts.insert(metal_ipct, fnv_combat::fx::Impact { sound_1: Some(metal_snd), ..Default::default() });
+    app.insert_resource(Sfx::new(fx_forms));
+    app.add_message::<crate::world_sounds::ImpactPicked>();
+    app.add_systems(Update, drain_itr_fake_impacts.after(fire));
+
+    // Queue FakeImpact on PlayerREF with explicit metal material (code 5 = Metal) and an absent ref.
+    {
+        let mut script = app.world_mut().resource_mut::<ScriptState>();
+        let rt = script.rt.as_mut().unwrap();
+        rt.game.other.itr2.impacts.push((FormId::PLAYER_REF, WEAP_PISTOL, Some(5)));
+        rt.game.other.itr2.impacts.push((FormId(0x00FF_DEAD), WEAP_PISTOL, Some(0)));
+    }
+    step_app(&mut app, 0.05);
+
+    let impacts: Vec<ImpactFx> = app.world().resource::<Messages<ImpactFx>>().iter_current_update_messages().copied().collect();
+    assert_eq!(impacts.len(), 1, "absent ref skipped, valid ref emits ImpactFx");
+    assert_eq!(impacts[0].impact, metal_ipct);
+    assert_eq!(impacts[0].actor, Some(FormId::PLAYER_REF.0));
+    let sounds: Vec<PlaySound> = app.world().resource::<Messages<PlaySound>>().iter_current_update_messages().cloned().collect();
+    assert!(sounds.iter().any(|s| s.sound == metal_snd), "impact sound emitted");
+    assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.other.itr2.impacts.is_empty());
+}

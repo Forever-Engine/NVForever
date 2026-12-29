@@ -3128,6 +3128,7 @@ impl Plugin for CombatPlugin {
             // the conversation (`fnv_game::Game::update_dialogue`). Without co-op no
             // [`RemoteHit`] is ever written, so this does nothing [design].
             .add_systems(Update, remote_impacts.in_set(CombatSteps).after(fly).after(fly_remote).before(remote_hits).run_if(remote_hits_land))
+            .add_systems(Update, drain_itr_fake_impacts.in_set(CombatSteps).after(fire))
             .add_systems(Update, remote_hits.in_set(CombatSteps).after(fly).after(fly_remote).before(crate::dismember::resolve).run_if(remote_hits_land).run_if(resource_exists::<Combat>))
             .add_systems(Update, apply_codemod_projectile_impacts.in_set(CombatSteps).after(fly).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemods::host_active_or_standalone).run_if(resource_exists::<Combat>))
             .configure_sets(Update, CombatSteps.in_set(PlaySet::Activation))
@@ -6496,6 +6497,73 @@ pub(crate) fn crit_effect(c: &Combat, weapon: Option<FormId>) -> Option<(FormId,
 /// own are, with no shooter, and counted with them in the world sounds summary
 /// ([`remote_impact_material`]). Not kept: one that arrives while the game is not in play
 /// is dropped with its message.
+#[allow(clippy::too_many_arguments)]
+fn drain_itr_fake_impacts(
+    mut script: Option<ResMut<ScriptState>>,
+    sfx: Option<Res<Sfx>>,
+    sim: Res<SimState>,
+    player: Option<Res<Player>>,
+    mut sounds: MessageWriter<PlaySound>,
+    mut impacts: MessageWriter<ImpactFx>,
+    mut picked: MessageWriter<crate::world_sounds::ImpactPicked>,
+) {
+    let Some(s) = sfx.as_deref() else { return };
+    let requests = script
+        .as_deref_mut()
+        .and_then(|st| st.rt.as_mut())
+        .map(|rt| rt.game.take_itr_impact_requests())
+        .unwrap_or_default();
+    if requests.is_empty() {
+        return;
+    }
+    let script_ref = script.as_deref();
+    for (target_ref, weapon, material_code) in requests {
+        let Some(point) = (if target_ref == FormId::PLAYER_REF {
+            player.as_deref().map(Player::eye).or_else(|| sim.world.peek(target_ref).map(|st| st.pos))
+        } else {
+            sim.world.peek(target_ref).map(|st| st.pos).or_else(|| sim.refs.get(target_ref).map(|p| p.pos))
+        }) else {
+            continue;
+        };
+        let is_actor = target_ref == FormId::PLAYER_REF
+            || sim.base_of(target_ref.0).is_some_and(|b| {
+                script_ref
+                    .and_then(|st| st.rt.as_ref())
+                    .is_some_and(|rt| matches!(rt.game.data.sig(b).as_ref(), Some(b"NPC_" | b"CREA")))
+            });
+        let material = match material_code {
+            Some(code) => fnv_combat::fx::impact_material(Some(u32::from(code))),
+            None if is_actor => actor_material(s, script_ref, &sim, target_ref.0),
+            None => fnv_combat::fx::impact_material(None),
+        };
+        let Some(impact) = s.forms.weapons.get(&weapon).and_then(|w| w.impact_dataset).and_then(|set| s.forms.impact_id(set, material)) else {
+            continue;
+        };
+        let fx = ImpactFx {
+            impact,
+            shooter: FormId(0),
+            point,
+            normal: [0.0, 0.0, 1.0],
+            dir: [0.0, 0.0, -1.0],
+            actor: is_actor.then_some(target_ref.0),
+            no_spray: false,
+            no_decal: false,
+            splatter: false,
+            shot: None,
+            stump: None,
+        };
+        show_impact(s, script_ref, &sim, fx, &mut sounds, &mut impacts);
+        picked.write(crate::world_sounds::log_impact(
+            s,
+            is_actor.then_some(target_ref.0),
+            is_actor,
+            material_code.map(u32::from),
+            material,
+            Some(impact),
+        ));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn remote_impacts(
     mut remote: MessageReader<RemoteImpact>,

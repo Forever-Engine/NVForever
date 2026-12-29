@@ -90,4 +90,10 @@ impl Game<'_> {
     pub fn take_temp_particle_requests(&mut self) -> Vec<TempParticleRequest> {
         std::mem::take(&mut self.other.itr2.temp_particles)
     }
+
+    /// Drain pending `FakeImpact` `(reference, weapon, material)` requests for the impact
+    /// effect/sound/decal consumer [design].
+    pub fn take_itr_impact_requests(&mut self) -> Vec<(FormId, FormId, Option<u8>)> {
+        std::mem::take(&mut self.other.itr2.impacts)
+    }
 }

@@ -527,3 +527,25 @@ fn a_string_names_the_needs_and_the_script_names() {
     assert_eq!(num(&mut g, "player.GetAV (\"SleepDeprivation\")"), 45.0);
     assert_eq!(num(&mut g, "player.GetAV (\"CritChance\")"), num(&mut g, "player.GetAV CritChance"));
 }
+
+#[test]
+fn fake_impact_validates_explicit_material_argument() {
+    let f = fixture();
+    let mut g = game(&f);
+    // Omitted material queues None and returns 1.
+    assert_eq!(num(&mut g, "TestNpcRef.FakeImpact Gun"), 1.0);
+    assert_eq!(g.other.itr2.impacts.last(), Some(&(FormId(NPC_REF), FormId(WEAP), None)));
+
+    // Valid explicit material 0..=31 queues Some(code) and returns 1.
+    assert_eq!(num(&mut g, "TestNpcRef.FakeImpact Gun 1"), 1.0);
+    assert_eq!(g.other.itr2.impacts.last(), Some(&(FormId(NPC_REF), FormId(WEAP), Some(1))));
+    assert_eq!(num(&mut g, "TestNpcRef.FakeImpact Gun 31"), 1.0);
+    assert_eq!(g.other.itr2.impacts.last(), Some(&(FormId(NPC_REF), FormId(WEAP), Some(31))));
+
+    // Out-of-range / negative explicit material returns 0 without queueing.
+    let before = g.other.itr2.impacts.len();
+    assert_eq!(num(&mut g, "TestNpcRef.FakeImpact Gun -1"), 0.0);
+    assert_eq!(num(&mut g, "TestNpcRef.FakeImpact Gun 32"), 0.0);
+    assert_eq!(num(&mut g, "TestNpcRef.FakeImpact Gun 999"), 0.0);
+    assert_eq!(g.other.itr2.impacts.len(), before);
+}
