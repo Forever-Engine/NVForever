@@ -304,6 +304,30 @@ watcher 91 in all five pairs (FAIL).
     events on the alert list.
   - Lost → Combat: any target detected again. Lost → Normal: every target below −20 and
     the alert timer run out.
+- **An NPC fights another NPC from the alert threshold, not from detection** [observed: #9213,
+  156 trials between NPCs of the base game, 2026-12-28, Searchlight Airport's runway, the
+  player far off; A an Aggressive NPC, C its real enemy, half the trials with C cloaked
+  (Chameleon 75)]:
+
+  | A's value for C | Does A fight? |
+  |---|---|
+  | -13 (700 units, C uncloaked and in front: 89) | 20 of 20, within 0.9 s (`p162e`) |
+  | -18 (1,200 units, looking away) | 16 of 16, within 1.0 s (`p162k`) |
+  | -21, -25, -29 (1,600, 2,200 and 2,900 units, looking away) | 0 of 18 (`p162i`) |
+  | rising, C coming nearer from 1,600 and 2,200 units | 24 of 24, within 0.7 s of passing -20, 20 of them before C's first shot (`p162l`) |
+
+  - So the limit lies between -21 and -19; that it is fSneakNoticedMin (-20) is a [hypothesis],
+    and so is what happens at exactly -20.
+  - The cloak does not matter for the fight. It keeps C from being detected (above 0) until C
+    fires; at the first shot it was detected within 0.1 s in 20 of 20 (`p162f`).
+  - This differs from the page's "Alert → Combat: any hostile detected" above.
+  - **NVForever** (`Game::fights_on_notice`): an NPC or creature that would attack another fights
+    it as soon as it notices it (above fSneakNoticedMin, so not at exactly -20) with nothing
+    solid between them. GetDetected keeps the measured band. As before [design]: behind a wall,
+    for the player's teammates, and with a player as the target, none of them measured (observer
+    check 9213-noticed-player-and-walls); and for a package with No Combat Alert, which fights
+    "only on full detection" [documented: §1.2]. Creatures were not tried either; they follow
+    the NPCs [hypothesis].
 - **A cloaked hostile** (Invisibility or Chameleon at least 1, so no visual term) that does
   not sneak is fought by an actor that would attack it, detected or not [observed: #9907,
   det_11, 48 of 48 at 300 and 1,000 units, the player and an NPC, 19 of them never read as

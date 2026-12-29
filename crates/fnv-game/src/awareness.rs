@@ -1682,7 +1682,7 @@ impl Game<'_> {
         (radius as f32 * mult).max(min)
     }
 
-    fn waiting_to_ambush(&self, actor: FormId) -> bool {
+    pub(crate) fn waiting_to_ambush(&self, actor: FormId) -> bool {
         matches!(self.awareness.state(actor), State::Normal | State::Alert)
             && self.extra.get(&actor).is_some_and(|e| {
                 !e.package_goal_met
@@ -1774,7 +1774,7 @@ impl Game<'_> {
             return;
         }
         let mut det = *det;
-        if cloaked_in_the_open(&det) {
+        if cloaked_in_the_open(&det) || self.fights_on_notice(detector, target, &det) {
             // The pair's own record keeps the band measured: GetDetected stays 0.
             det.band = Band::Detected;
         }
@@ -1835,6 +1835,32 @@ impl Game<'_> {
         if let Some(topic) = c.from.topic_to(c.to).filter(|_| self.present_in_loaded_space(c.actor, None)) {
             self.detection_bark(c.actor, c.about, topic);
         }
+    }
+
+    /// Whether `detector`, which would attack `target`, another NPC or creature, fights it for
+    /// being noticed alone (above fSneakNoticedMin), detected or not, cloaked or not, faced or
+    /// not, as one it detects.
+    ///
+    /// [observed: #9213, jobs p162e, p162i, p162k and p162l, 2026-12-28, 156 trials between
+    /// NPCs in the open: a fight in every trial at a value of -19 and above, within 1.0 s and
+    /// mostly before any shot, in none at -21 and below.] Not measured, and left as it was:
+    /// - a player as the target ([`cloaked_in_the_open`] and detection), and the player's
+    ///   teammates as detectors [design];
+    /// - with something solid between the two it is looked for, not fought: by the formula an
+    ///   actor's own skill reaches through walls [design; observer check
+    ///   9213-noticed-player-and-walls].
+    ///
+    /// One whose package says No Combat Alert fights only on full detection [documented: the
+    /// flag's description, actor-behaviour.md §1.2].
+    fn fights_on_notice(&mut self, detector: FormId, target: FormId, det: &Detection) -> bool {
+        // The band first: most pairs of a round end here.
+        det.band == Band::Noticed && det.clear && !self.a_player(target) && !self.is_teammate(detector) && !self.no_combat_alert(detector)
+    }
+
+    /// Whether `actor` has `other` in its detected band at its latest measurement: not one it
+    /// fights for noticing it.
+    pub(crate) fn detects_itself(&self, actor: FormId, other: FormId) -> bool {
+        self.detection.get(actor, other).is_some_and(|d| d.band == Band::Detected)
     }
 
     /// `actor` finished a search for `about` without finding a navmesh path to any search
