@@ -98,7 +98,7 @@ pub struct ImageSpaceGrade {
     pub motion: Vec4,
     /// Clip space of this frame to clip space of the last one (`update_motion`).
     pub reproject: Mat4,
-    /// Photo mode's look (`nvf_play::photo_mode::PhotoLook`): warmth (-1 cool to 1 warm),
+    /// Photo mode's look (`nvf_play_photo::photo_mode::PhotoLook`): warmth (-1 cool to 1 warm),
     /// vignette (0 to 1), film grain (0 to 1), letterbox aspect (width over height, 0 none).
     pub photo: Vec4,
     /// Photo mode's lens blur (`crate::bokeh`): the aperture (0 off, to 1), the focus
@@ -838,7 +838,7 @@ pub(crate) fn update_grade(
         Option<Res<nvf_play::weapon_wheel::WeaponWheel>>,
         Option<Res<nvf_play::dialogue_zoom::DialogueZoom>>,
         Option<Res<nvf_play::creator::CreatorMenu>>,
-        Option<Res<nvf_play::photo_mode::PhotoMode>>,
+        Option<Res<nvf_play_photo::photo_mode::PhotoMode>>,
         Option<Res<crate::tone_presets::TonePresets>>,
         Option<Res<crate::codemod_vfx::CodemodVfxState>>,
     ),
@@ -947,7 +947,7 @@ pub(crate) fn update_grade(
         modifier_sounds(&mut mods, w, game, &forms, sounds);
     }
     let r = &effect.radial;
-    // Photo mode's sliders on top of the grade (`nvf_play::photo_mode`), and no motion blur
+    // Photo mode's sliders on top of the grade (`nvf_play_photo::photo_mode`), and no motion blur
     // while its camera moves for the shot [design].
     let (photo_b, photo_s, photo_c) = photo.as_deref().and_then(|p| p.look()).unwrap_or((1.0, 1.0, 1.0));
     let motion = if photo.as_deref().is_some_and(|p| p.on) { 0.0 } else { motion };

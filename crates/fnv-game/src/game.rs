@@ -2878,6 +2878,10 @@ pub struct Game<'a> {
     /// four (`crate::split_premade::offered`, Code Mods 0.4 `split-premades-v04`). Not
     /// part of a save: the mods register them again each session.
     pub split_premades: Vec<crate::split_premade::Premade>,
+    /// The references code mods have registered as vendors (`register-vendor`): what they
+    /// sell is what the registration set, not their class's (`crate::services`). The engine
+    /// keeps it as the mods' registrations stand; it is in no save.
+    pub codemod_vendors: std::collections::BTreeSet<FormId>,
     /// What scripts asked of the engine's combat (`crate::combat::CombatRequest`), for
     /// the engine to take.
     pub combat_requests: Vec<crate::combat::CombatRequest>,
@@ -3669,6 +3673,17 @@ pub struct Game<'a> {
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
     /// Co-op, the host's setting "Players can kill NPCs in conversation" (on by default).
     pub coop_talk_kill: bool,
+    /// Co-op "Listen to Conversation": the highest skill and attribute values among the
+    /// players listening in to this player's conversation (the engine sets it each frame,
+    /// nvf-play `coop_listen`; empty with nobody listening). Read only by this
+    /// conversation's own checks (`crate::coop_listen`).
+    pub coop_listen_boost: BTreeMap<u16, f64>,
+    /// A dialogue line's conditions are being evaluated with the boost
+    /// ([`Game::with_listen_boost`]).
+    pub(crate) listen_boost_on: bool,
+    /// The line whose choices are offered now, as (actor, topic, line), for
+    /// [`Game::refresh_listen_choices`].
+    pub(crate) listen_offered: Option<(FormId, FormId, FormId)>,
     /// The hello and idle chatter lines said of late, with when (`Game::time`): no actor
     /// says one of them again for a while ([`Game::say_hello_fresh`],
     /// `crate::dialogue::IDLE_LINE_MEMORY`). Not part of the saved state.
@@ -4525,7 +4540,7 @@ pub(crate) const LAMBDA_SNAPSHOT_FORMAT: &str = "fnv.game.state/2-lambda-handles
 /// `fnv_save::remap_json_with`: in a save's JSON such a tuple looks like a list of form
 /// IDs, and the remap must not shorten it when a plugin is gone (#1981). Every such
 /// field is listed, saved or not (`tests/save_pairs.rs` reads the sources for them).
-pub const SAVE_PAIR_FIELDS: [&str; 15] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "speaking_as", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu", "greeted_in"];
+pub const SAVE_PAIR_FIELDS: [&str; 16] = ["coop_trigger_run", "trespassing", "then", "tape_playing", "talking_through", "speaking_as", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu", "greeted_in", "listen_offered"];
 
 /// What the default action of the player's own activation did
 /// ([`Game::default_activation_by_hand`]).
@@ -4657,6 +4672,7 @@ struct LambdaCapture<'a> {
 /// What lasts for the session across a load ([`Game::take_session`]).
 #[derive(Default)]
 pub struct Session {
+    climate_refresh_gen: u64,
     handlers: Vec<Handler>,
     /// JIP `SetOn*EventHandler` registrations of loaded plugin `SCPT` records
     /// (`SetOnRagdollEventHandler` is flushed on every load [documented: GECK Wiki
@@ -5167,6 +5183,7 @@ impl<'a> Game<'a> {
             tweaks,
             light_campfires: false,
             split_premades: Vec::new(),
+            codemod_vendors: Default::default(),
             combat_requests: Vec::new(),
             fire_waiting: Vec::new(),
             pending_scripted_kills: Vec::new(),
@@ -5401,6 +5418,9 @@ impl<'a> Game<'a> {
             break_after_line: None,
             greeted_in: None,
             coop_talk_kill: true,
+            coop_listen_boost: BTreeMap::new(),
+            listen_boost_on: false,
+            listen_offered: None,
             idle_said: BTreeMap::new(),
             said: SaidLines::default(),
             said_day: BTreeMap::new(),
@@ -7696,7 +7716,10 @@ impl<'a> Game<'a> {
     /// lambda or an array belongs to the old game's state, so those go [hypothesis]), and
     /// which scripts saw GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
-        let mut session = Session::default();
+        let mut session = Session {
+            climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
+            ..Session::default()
+        };
         let handlers = self
             .handlers
             .iter()
@@ -7787,6 +7810,7 @@ impl<'a> Game<'a> {
 
     /// Take over what lasts for the session ([`Game::take_session`]).
     pub fn put_session(&mut self, s: Session) {
+        self.other.jip12.climate_refresh_gen = s.climate_refresh_gen;
         self.handlers = s.handlers;
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.ext.jip_temp = s.jip_temp;
@@ -11965,11 +11989,11 @@ impl<'a> Game<'a> {
                     if e.effect == crate::aid::USAGE_MONITOR {
                         x.usage += e.magnitude as f64;
                     }
-                    let (id, duration, change) = (x.id, x.duration, x.change);
+                    let (id, duration, change, inactive) = (x.id, x.duration, x.change, x.inactive);
                     if duration != before {
                         self.emit(EventKind::EffectExtended { id, target, source, duration });
                     }
-                    started.push(crate::aid::Applied { id, effect: e.effect, change, duration, extended: true, inactive: false });
+                    started.push(crate::aid::Applied { id, effect: e.effect, change, duration, extended: true, inactive });
                     continue;
                 }
             }
@@ -12602,6 +12626,12 @@ impl<'a> Game<'a> {
     }
 
     pub fn condition_value(&mut self, c: &Condition, on: Option<FormId>, label: &str) -> f64 {
+        let raw = self.condition_value_raw(c, on, label);
+        // Co-op: the listeners' skills in this player's conversation (`crate::coop_listen`).
+        self.listen_boosted(c, on, raw)
+    }
+
+    fn condition_value_raw(&mut self, c: &Condition, on: Option<FormId>, label: &str) -> f64 {
         let ctx = Ctx {
             unit: label.into(),
             opcode: c.opcode(),
