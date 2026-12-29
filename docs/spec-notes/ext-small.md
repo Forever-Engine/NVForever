@@ -1,6 +1,6 @@
 # The small extender plugins, CacheUI's and Anh's last (2026-11-01)
 
-Built in `crates/fnv-game/src/nvse_small.rs` (ArrayToString in the VM,
+Built in `crates/fnv-extender/src/nvse_small.rs` (ArrayToString in the VM,
 `crates/fnv-script/src/vm/anh.rs`): the plugins of #1020 (BookMenu, ButcherPete,
 ClimateControl, Command Extender, HotReload, Overcharge, PostalOut, TTW, Stewie's Tweaks,
 hNVSE, yUI, and the catalogue's "Sandbox" row), CacheUI's last eight (#1013), Anh's last
@@ -44,7 +44,7 @@ game except AnhNVSE (`GetCameraFOV` below), so nothing else here is `[observed]`
 | GetCommandExtenderVersion, GetRockItAmmoCount | 0 [decision: a Fallout 3 plugin; New Vegas has no Rock-It Launcher] |
 | GetSelectedItemBaseRef | GetSelectedItemRef's base form [documented] |
 | PrintActiveUIComponentFullName | GetActiveUIComponentFullName to the console [documented] |
-| ToggleContainerMenuItemTransfer, ToggleItemQuantitySuffix `state`; ToggleMuzzleFlashLights `[state]` | kept (1 off); the last switches without a state [documented; hypothesis: 1 means off; follow-up: the engine's menus and lights do not read them] |
+| ToggleContainerMenuItemTransfer, ToggleItemQuantitySuffix `state`; ToggleMuzzleFlashLights `[state]` | kept (1 off); the last switches without a state [documented; hypothesis: 1 means off; the engine's menus read the first two (`menu::sync_ext_switches`, #9207); the last turns the muzzle flashes' lights off (`Game::muzzle_light_on`) before DisableMuzzleFlashLights' modes apply] |
 | GetGameHotReloaded, ToGECK | 0 [decision: NVForever does not hot-reload scripts and has no GECK beside it] |
 | GetOCSettings / SetOCSettings `trait [value]` | what SetOCSettings put (traits 1-12), else 0 [decision: Overcharge's files are not read] |
 | GetSmoothIronsightsValue / SetSmoothIronsightsValue `index [value]` (`GSIV` / `SSIV`) | session-only in-memory map keyed by non-negative integer index, defaulting to `0.0` when unset; setter returns `1`, or `0` on invalid indices or non-finite values without mutating state [observed: `SetSmoothIronsightsValue` (`index value`) and alias `GSIV` (`index`) from plain-text NVSE UDFs read directly as UTF-8 text — Animated Location Discovery v1.7 (Nexus Mods `#94822`, `<https://www.nexusmods.com/newvegas/mods/94822>`, `NVSE\user_defined_functions\ALD\PlayAnim.gek`) and Animated Moments v1.3.3 (Nexus Mods `#92752`, `<https://www.nexusmods.com/newvegas/mods/92752>`, `NVSE\user_defined_functions\AnimatedMoments\PlayAnim.gek`); plain-text `.gek` UDFs only (no compiled `SCDA` opcode matching used, `command_opcodes.json` unchanged, no script lines copied, and no plugin DLL or source was consulted); hypothesis: symmetric full getter name `GetSmoothIronsightsValue` and short setter alias `SSIV` (neither is invoked in those two UDFs); design: session-only in-memory map, `0.0` default when unset, and setter returning `1` (NVForever's own session-only shim; #6753)] |
@@ -331,11 +331,12 @@ not the Cloud Upgrade NVSE plugin's implementation**.
   - `[design: NVForever's own cloud speed modulation formula and mapping, not the Cloud
     Upgrade NVSE plugin's]` Parsed values are clamped (`Speed` `0..=10000`, `MaxSpeed`
     `0..=50`, `SubSpeed` `0..=50`, `Volatility`/`SubVolatility` `0..=100`). Effective
-    layer scroll scale is `(Speed / 100.0) * SubSpeed` capped at `MaxSpeed`. Because
-    vanilla WTHR horizon layers commonly store `ONAM` speed `0`, active
-    `CloudUpgrade.ini` uses a fallback base rate of `32 * CLOUD_SCROLL_PER_UNIT` for
-    `ONAM == 0` layers (while `Speed == 0`, `MaxSpeed == 0`, or `SubSpeed == 0` stops the
-    layer). Non-zero `Volatility * SubVolatility` applies NVForever's own smooth, bounded
+    layer scroll scale is `(Speed / 100.0) * SubSpeed` capped at `MaxSpeed`. An
+    `ONAM == 0` layer stays still, as without the INI (`Speed == 0`, `MaxSpeed == 0`, or
+    `SubSpeed == 0` stops the others) [observed: 2026-12-03, Nuclear Sunset, Desert
+    Natural Weathers' whole-sky panoramas on ONAM-0 layer 0 of FalloutWeather8 and
+    NVColoradoRiverWeather; an earlier fallback rate of `32 * CLOUD_SCROLL_PER_UNIT`
+    scrolled them, and after about 15 minutes their rim showed as a seam overhead]. Non-zero `Volatility * SubVolatility` applies NVForever's own smooth, bounded
     cosine speed modulation (`amplitude = 0.5 * vol / (vol + 5.0)`, distinct per-layer
     periods `[180, 145, 115, 90]` s, peak rate capped at `base * MaxSpeed`) integrated
     analytically in `f64` so UV scroll offsets remain monotonic, stateless, deterministic,
@@ -405,7 +406,7 @@ never consulted.
 - **Ignition:** when exposure reaches `fIgnitionThreshold`, the closest burning source's
   active fire magic item (all effects when all are fire-resisted, else only its
   fire-resisted effect indices) is applied to the victim with the source's caster
-  (falling back to the burning actor) and triggers `OnFire` combat lines [hypothesis;
-  design].
+  (falling back to the burning actor) [hypothesis; design]. No `OnFire` line is said
+  (combat-dialogue.md §5, #10477).
 - **Scope note:** verified with synthetic unit and integration controls in `fnv-game`;
   original-game comparison with the installed plugin remains separate acceptance work.

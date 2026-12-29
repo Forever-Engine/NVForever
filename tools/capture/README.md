@@ -481,7 +481,16 @@ compares the folder listing; any change is listed under `saves_changed` and in t
 problems, and the exit code is 3. It never restores anything into the Saves folder: that
 is the owner's to do. Avoid jobs that reach scripted autosaves. The default console lines
 for loading and quitting (`load <save>`, `qqq`) worked on the owner's install
-(xnvse-capture.md §6); `--menu-console` / `--quit-console` change them. The read-only
+(xnvse-capture.md §6); `--menu-console` / `--quit-console` change them. `--launcher` starts
+the game through a mod manager (Mod Organizer 2: `--launcher=<MO2>/ModOrganizer.exe
+--launcher=-p --launcher=<profile> --launcher=run --launcher=<game>/nvse_loader.exe`, with
+the profile's saves folder as `--saves-dir`), and `--save` may be left out when
+`--menu-console` lines load a game. A job starts only after a save has loaded: `coc <cell>`
+alone brings up a world but no job runs, and `save` in the same list wrote no file [observed:
+2026-12-24]. Tried with a Tale of Two Wastelands profile that day: started that way, a copy of a
+save made without it loaded and its job ran (Fallout3.esm at index 10, TaleOfTwoWastelands.esm at
+16); `coc Vault87a` from there ended the game, cause not found. Such captures need a save made
+with it. The read-only
 trial, to check a new setup:
 ```
 python tools/capture/capture_run.py --game "<FNV folder>" --save nvftest tools/capture/jobs/aa_auto_trial.steps.json
@@ -779,6 +788,12 @@ reads `x`, `y` and `depth` through every parent with an active `locus`; the job 
 those three both from the top-level root and from the menu's root, and checks the
 page's own example (`RadiationMeter/radiation_text/depth`: -50, then 0) when the tree has
 that tile. `--no-inherited` leaves them out.
+
+## The casino Luck measurement (`casino_luck/`)
+
+Plays slots, blackjack and roulette in the original by script and counts the wins at each Luck
+(docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
+[casino_luck/README.md](casino_luck/README.md).
 
 ## NVSE / extender black-box probe harness (`nvse/`)
 

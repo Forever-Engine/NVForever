@@ -169,12 +169,14 @@ visual term, and the detector's skill minus the target's skill times a factor
   removes the running factor. `act` = the weapon's action sound times fSneakActionMult
   (2); firing is 100 loud, 50 normal, 10 silent (iSoundLevelLoud/Normal/Silent).
 - **Visual**: `V = a · seen · L · M · B · I`, where `seen` is 0 if the detector cannot see
-  the target and 1 otherwise; `M = 1 + 0.01·moving + 0.2·running`
-  (fSneakLightMoveMult, fSneakLightRunMult); `L = (fDetectionSneakLightMod (0) + light ·
+  the target and 1 otherwise; `M = 1 + 0.01·moving + 0.2·run mode`
+  (fSneakLightMoveMult, fSneakLightRunMult; the run mode, standing still too [observed:
+  #9907, det_13]); `L = (fDetectionSneakLightMod (0) + light ·
   n) · fSneakLightMult (1.4)`, with `n` = fDetectionNightEyeBonus (3, the product capped at
   100) when the detector has a non-zero NightEye value and 1 otherwise; `B` (blindness) is
-  always 1 in New Vegas; `I` = fSneakStealthboyMult (0) when the target's Invisibility or
-  Chameleon is at least 1, else 1.
+  always 1 in New Vegas; `I` = 0 when the target's Invisibility or
+  Chameleon is at least 1, else 1; the page's fSneakStealthboyMult there changes nothing
+  [observed: #9907, det_10].
 - **Detector skill** comes from Perception, not Sneak: `P = 10 + 80 · PER / 10`
   (fSneakPerceptionSkillMin 10, Max 90), then `Kd = a · P · (1 + 0.2·inCombat −
   0.2·asleep − 0.4·inCombatWithSomeoneElse)` (fSneakAlertMod, fSneakSleepBonus,
@@ -182,8 +184,7 @@ visual term, and the detector's skill minus the target's skill times a factor
   captures run15b_t1 and run15b_t2, 2026-11-15, §2.1a]. The page's formula instead
   writes the last term `IsCombatTarget * fSneakCombatMod`, and IsCombatTarget is 1
   for the detector's own combat targets [documented: GECK wiki IsCombatTarget].
-  The Fallout Wiki's Sneak (New Vegas) page also gives 0.8 against its own targets,
-  1.2 otherwise [documented: owner's saved copy, 2026-10-24]. The captures settle
+  The captures settle
   this disagreement in favour of the GECK setting description: 1.2 against its own
   targets, 0.8 against anyone else while in Combat [observed: §2.1a]. Lost remains
   1.2 [design: docs/design/detection.md §9; not State::Combat].
@@ -224,7 +225,7 @@ were fewer because line of sight came and went. This settles the direction in
 favour of the setting's description: fSneakCombatMod applies to a detector in
 Combat against actors outside its combat target list, giving 0.8 at defaults;
 its own targets retain 1 + fSneakAlertMod = 1.2. The wiki formula's IsCombatTarget
-reading and the Fallout Wiki's 0.8 / 1.2 table are reversed (§2.1).
+reading is reversed (§2.1).
 
 [observed: captures run15b_t1 and run15b_t2, 2026-11-15] `SetRestrained 1` on a
 combatant ended combat (IsInCombat 0 from the next sample), as `tcai` did.
@@ -303,6 +304,32 @@ watcher 91 in all five pairs (FAIL).
     events on the alert list.
   - Lost → Combat: any target detected again. Lost → Normal: every target below −20 and
     the alert timer run out.
+- **A cloaked hostile** (Invisibility or Chameleon at least 1, so no visual term) that does
+  not sneak is fought by an actor that would attack it, detected or not [observed: #9907,
+  det_11, 48 of 48 at 300 and 1,000 units, the player and an NPC, 19 of them never read as
+  detected; p68a, p68c, p68d, p68f, p68h_0 and _2 to _5, p68i_0 to _6, all `_10085`,
+  2026-12-27: from 500 units in 30 of 30 trials within 1 s, whichever cloak (Stealth Boy,
+  Chameleon 75 or 100, Invisibility 100), before the player read as detected; from 1,500, the
+  value between -20 and 0, in 8 of 24, none of the five with Chameleon 100].
+  - Put on in a fight, no cloak ended it within 25 s (0 of 41) or 28 s (0 of 12, det_12),
+    though the player was then undetected most of the time [observed].
+  - Sneaking as well mostly keeps a fight from beginning (7 of 48) and ended 11 of 12 after
+    about 19 to 25 s [observed: det_11, det_12].
+  - The item and `SetAV Chameleon 75` read and act the same [observed].
+  - A ganger that is not the player's enemy never fought, cloaked or not [observed: the same
+    captures].
+  - **NVForever** (owner decision 2026-12-27, #10085; `cloaked_in_the_open`) [design]: in
+    plain view, not sneaking and noticed (above fSneakNoticedMin) is enough to begin the fight
+    and to hold it; GetDetected still reads the measured band. Out of view it is looked for, as
+    anyone is. It holds for every target. A shot landing beside an actor counts under a cloak
+    too [hypothesis: observer check 10122-how-near-a-shot-lands].
+  - Earlier captures, one Powder Ganger in daylight, 2026-12-24, showed no fight with a
+    standing or running player under a Stealth Boy, nor after a shot past the hostile, and one
+    under way over 1 to 2 s after the cloak went on [observed: `p52e_stealthboy_9149`,
+    `p53d_stealthboy_walk_9149`; the tables are in docs/design/detection.md §9]. They did not
+    record how the ganger stood to the player, which may be the difference [hypothesis].
+    NVForever followed them until #10085 (#9149, #9881).
+  - Not known: a walk (observer check 9149-stealth-boy-walk-and-distance).
 - **Target list**: a target that drops below −20 starts a timer; when it runs out and the
   target is still undetected and not being searched for, it leaves the list [documented].
 - Alert and Lost actors search (Combat Search page, not in the export) if their package

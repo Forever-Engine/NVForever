@@ -77,9 +77,9 @@ pub struct Appearance {
     pub skeleton: String,
     /// The race's height for the actor's sex (DATA).
     pub race_height: f64,
-    /// The NPC's own height (NAM6 of its Traits source [documented: GECK wiki Traits Tab -
-    /// NPC]; 1 when 0 or absent), times the race's in the drawn
-    /// scale (docs/spec-notes/actor-flags.md §5) [hypothesis]. Not part of the appearance
+    /// The height the NPC is drawn at: its own (NAM6 of its Traits source [documented: GECK
+    /// wiki Traits Tab - NPC]), which replaces the race's; the race's when it is 0 or absent
+    /// [observed: docs/spec-notes/actor-flags.md §5, #8727]. Not part of the appearance
     /// report.
     #[serde(skip)]
     pub height: f64,
@@ -228,9 +228,25 @@ impl std::fmt::Display for ResolveError {
 /// empty or rolled Chance none).
 pub type ActorPicks = BTreeMap<FormId, Option<FormId>>;
 
-/// Effective male and female worn-model paths for records changed by the session.
-/// Each entry already includes the authored and sex fallback for that record.
-pub type BipedModels = BTreeMap<FormId, [Option<String>; 2]>;
+/// Session changes to worn models and armour addon lists (actors.md §2.3).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BipedModels {
+    /// Effective male and female paths, including authored and sex fallback.
+    pub models: HashMap<FormId, [Option<String>; 2]>,
+    /// An empty entry suppresses the loaded BIPL.
+    pub addons: HashMap<FormId, Vec<FormId>>,
+}
+
+impl BipedModels {
+    pub fn is_empty(&self) -> bool {
+        self.models.is_empty() && self.addons.is_empty()
+    }
+
+    pub(crate) fn armor_addons<'a>(&'a self, actors: &'a ActorForms, id: &FormId) -> &'a [FormId] {
+        let Some(a) = actors.armors.get(id) else { return &[] };
+        self.addons.get(id).map(Vec::as_slice).unwrap_or(&a.addons)
+    }
+}
 
 /// Archive path of a model given relative to `meshes\` (or already under it).
 pub fn mesh_path(p: &str) -> String {
@@ -431,7 +447,7 @@ impl<'a> Resolver<'a> {
     /// the game, `fnv_sim::zones`; docs/spec-notes/encounter-zones.md §3) instead of the
     /// display level.
     pub fn resolve_changed_at(&self, base: FormId, reference: FormId, wearing: Option<&[FormId]>, look: Option<&Look>, change: Change, at: LevelAt) -> Result<Appearance, ResolveError> {
-        self.resolve_with_biped_models(base, reference, wearing, look, (change, at), &BipedModels::new())
+        self.resolve_with_biped_models(base, reference, wearing, look, (change, at), &BipedModels::default())
     }
 
     /// Resolve worn models with the player's session paths, including armour addons.
@@ -525,7 +541,7 @@ impl<'a> Resolver<'a> {
         let own_slots = |id: &FormId| self.actors.armors.get(id).map_or(0, |a| a.slots);
         let race_hands: Vec<String> = race.body[sex].iter().filter(|p| matches!(p.index, 1 | 2)).filter_map(|p| p.model.as_deref().map(mesh_path)).collect();
         let armor_model = |id: &FormId| {
-            if let Some(paths) = biped_models.get(id) {
+            if let Some(paths) = biped_models.models.get(id) {
                 return paths[sex].as_deref();
             }
             let armor = self.actors.armors.get(id)?;
@@ -537,7 +553,7 @@ impl<'a> Resolver<'a> {
         for w in &worn {
             pieces.push((*w, None));
             let others = worn.iter().filter(|o| *o != w).fold(0, |acc, o| acc | own_slots(o));
-            for ad in self.actors.armors.get(w).map(|a| a.addons.clone()).unwrap_or_default() {
+            for &ad in biped_models.armor_addons(self.actors, w) {
                 if !(bare_hand(&ad) && own_slots(&ad) & others != 0) {
                     pieces.push((ad, Some(*w)));
                 }
@@ -579,9 +595,8 @@ impl<'a> Resolver<'a> {
         // stay (as before) and no two items push each other out. An item that also lists
         // addons for those slots (`ArmorNVSpaceSuit`'s gloves) leaves them to the addons.
         let own_drawn = |id: &FormId| {
-            let a = self.actors.armors.get(id);
-            let addon_slots = a.map_or(0, |a| a.addons.iter().fold(0, |acc, ad| acc | own_slots(ad)));
-            a.map_or(0, |a| a.slots) & !addon_slots
+            let addon_slots = biped_models.armor_addons(self.actors, id).iter().fold(0, |acc, ad| acc | own_slots(ad));
+            own_slots(id) & !addon_slots
         };
         let by_bigger_items = |id: &FormId| {
             let mine = own_slots(id);
@@ -673,7 +688,7 @@ impl<'a> Resolver<'a> {
             skeleton,
             race_height: race.height[sex],
             // NAM6 sits on the Traits tab, so it comes from the Traits source (#7380).
-            height: traits.height.filter(|h| *h > 0.0).unwrap_or(1.0),
+            height: traits.height.filter(|h| *h > 0.0).unwrap_or(race.height[sex]),
             parts,
             worn,
             hat,

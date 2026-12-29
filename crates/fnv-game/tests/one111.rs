@@ -1,14 +1,15 @@
-//! The 1111 NVSE plugin's functions (fnv_game::nvse_one111) through compiled scripts, on a
+//! The 1111 NVSE plugin's functions (fnv_extender::nvse_one111) through compiled scripts, on a
 //! synthetic plugin written for the test (no game data, made-up names):
 //! docs/spec-notes/ext-one111.md.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
 use fnv_esm::raw::Subrecord;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig};
-use fnv_game::nvse_one111::{DamageCalc, INT_MIN};
+use fnv_extender::nvse_one111::{DamageCalc, DamageEvent, INT_MIN};
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -103,7 +104,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig::default())
+    fnv_extender::new_game(&f.data, world, GameConfig::default())
 }
 
 fn query(g: &mut Game, body: &str) -> XVal {
@@ -252,6 +253,32 @@ fn damage_event_values_read_inside_the_event_only() {
     assert_eq!(val(&mut g, "SetOnDamageCalcNumb 0 10"), x(1.0));
     let out = g.one111_damage_calc_end().unwrap();
     assert_eq!(out.numbers[0], Some(10.0));
+}
+
+/// A damage event gives its handlers the hit's values and takes what they set; one that
+/// nobody listens for changes nothing, and the values outside it are back afterwards.
+#[test]
+fn a_damage_event_takes_what_its_handlers_set() {
+    let f = fixture();
+    let mut g = game(&f);
+    let mut d = DamageCalc::default();
+    d.numbers[0] = Some(22.0);
+    assert!(!g.one111_damage_heard());
+    g.one111_damage_event(DamageEvent::Calc, FormId::PLAYER_REF, &mut d);
+    assert_eq!(d.numbers[0], Some(22.0));
+    query(&mut g, "SetEventHandler \"One:OnDamageCalc\" (Begin Function {}\nSetOnDamageCalcNumb 0 ((GetOnDamageCalcNumb 0) * 2)\nEnd)");
+    assert!(g.one111_damage_heard());
+    g.one111_damage_event(DamageEvent::Pre, FormId::PLAYER_REF, &mut d);
+    assert_eq!(d.numbers[0], Some(22.0), "another event's handler");
+    g.one111_damage_event(DamageEvent::Calc, FormId::PLAYER_REF, &mut d);
+    assert_eq!(d.numbers[0], Some(44.0));
+    assert_eq!(val(&mut g, "GetOnDamageCalcNumb 0"), x(INT_MIN));
+    // A hit inside another hit's event: the outer one's values are back after it.
+    let mut outer = DamageCalc::default();
+    outer.numbers[0] = Some(7.0);
+    g.one111_damage_calc_begin(outer);
+    g.one111_damage_event(DamageEvent::Calc, FormId::PLAYER_REF, &mut d);
+    assert_eq!(val(&mut g, "GetOnDamageCalcNumb 0"), x(7.0));
 }
 
 #[test]

@@ -242,8 +242,23 @@ impl Aim {
 /// `2hrattackleftisdown.kf`) [observed: file names, animation.md §9.6]. Aims and attacks
 /// have them; whether a given clip does is for the caller to look up.
 pub fn aim_variant(path: &str, aim: Aim) -> String {
-    let stem = path.strip_suffix(".kf").unwrap_or(path);
-    format!("{stem}{}.kf", aim.ending())
+    format!("{}{}.kf", &path[..crate::clip_names::stem_range(path).end], aim.ending())
+}
+
+/// The files beside the replacement clip at `path` that could be its up or down form, best
+/// first: [`aim_variant`]; for one with more in its name than the clip it stands for
+/// ([`crate::clip_names`], which says what `is_stock` tells) `up` or `down` goes after the
+/// clip's name instead, with the rest of the name and then without it
+/// (`2hrAttack3 v1.9.kf` → `2hrAttack3up v1.9.kf`, `2hrAttack3up.kf`) (#9842). The last
+/// names the clip's own form.
+pub fn aim_variants(path: &str, aim: Aim, is_stock: impl Fn(&str) -> bool) -> Vec<String> {
+    let name = crate::clip_names::stem_range(path);
+    let clip = crate::clip_names::clip_of(path, is_stock);
+    if clip.len() == name.len() {
+        return vec![aim_variant(path, aim)];
+    }
+    let (clip, rest) = path.split_at(name.start + clip.len());
+    vec![format!("{clip}{}{rest}", aim.ending()), format!("{clip}{}.kf", aim.ending())]
 }
 
 /// The pose of holding weapon `prefix` out (its `Aim` group: `1hpaim.kf`, `aimup`,
@@ -362,6 +377,37 @@ pub fn attack_clips(stance: Stance, prefix: &str, attack: &str, sights: bool) ->
     let mut seen = std::collections::HashSet::new();
     out.retain(|c| seen.insert(c.clone()));
     out
+}
+
+/// The animation group of a weapon's clip, from its sequence's name (`AttackRightIS`,
+/// `ReloadA`; a melee form's ending off: `AttackLeft_B` is `AttackLeft`), else from its
+/// file's (`1hpattackright.kf`); `None` when neither names a weapon's group [observed: the
+/// sequence names of the base game's attack, reload, jam and block clips are the groups'
+/// names, fnvtool nif anim].
+pub fn weapon_group<'a>(sequence: &'a str, path: &'a str) -> Option<&'a str> {
+    let plain = |n: &'a str| n.split('_').next().unwrap_or(n);
+    if is_weapon_group(plain(sequence)) {
+        return Some(plain(sequence));
+    }
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    (0..stem.len()).filter(|&i| stem.is_char_boundary(i)).map(|i| plain(&stem[i..])).find(|n| is_weapon_group(n))
+}
+
+/// Whether `name` is spelt as a weapon's animation group [documented: GECK wiki
+/// AnimGroups]: a file name may have the same words elsewhere (`1hp_jammer_attackleft.kf`,
+/// `roadblock`).
+fn is_weapon_group(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let letter = |r: &str| r.len() == 1 && r.as_bytes()[0].is_ascii_lowercase();
+    let after = |w: &str| name.strip_prefix(w);
+    if let Some(r) = after("attack") {
+        return ["left", "right", "loop", "spin", "throw"].iter().any(|w| r.starts_with(w)) || r.starts_with(|c| ('3'..='9').contains(&c)) || r.ends_with("power");
+    }
+    after("reload").is_some_and(|r| letter(r.strip_suffix("start").unwrap_or(r)))
+        || after("jam").is_some_and(letter)
+        || after("placemine").is_some_and(|r| r.is_empty() || ["2", "is", "up", "down"].iter().any(|w| r.starts_with(w)))
+        || matches!(&*name, "blockidle" | "blockhit" | "recoil")
 }
 
 /// Reloading weapon `prefix` with WEAP reload animation `reload` (`ReloadA` →
@@ -610,6 +656,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_weapon_clip_names_its_group() {
+        let g = weapon_group;
+        assert_eq!(g("AttackRightIS", "x.kf"), Some("AttackRightIS"));
+        assert_eq!(g("AttackLeft_B", r"meshes\characters\_male\1hmattackleft_b.kf"), Some("AttackLeft"));
+        assert_eq!(g("ReloadXStart", ""), Some("ReloadXStart"));
+        // A mod's clip whose sequence has a name of its own: its file's.
+        assert_eq!(g("MyShot", r"meshes\x\1hpAttackRight_fast.kf"), Some("AttackRight"));
+        assert_eq!(g("", "h2hblockhit.kf"), Some("blockhit"));
+        assert_eq!(g("Equip", "1hpequip.kf"), None);
+        // The same words elsewhere in the names.
+        assert_eq!(g("Roadblock", r"meshes\x\1hp_roadblock_reloada.kf"), Some("reloada"));
+        assert_eq!(g("", "1hp_jammer_attackleft.kf"), Some("attackleft"));
+        assert_eq!(g("Jammer Shot", "2hrattackrightis.kf"), Some("attackrightis"));
+        assert_eq!(g("PlaceMine2IS", ""), Some("PlaceMine2IS"));
+        assert_eq!(g("AttackCustom1Power", ""), Some("AttackCustom1Power"));
+        assert_eq!(g("\u{e9}", "\u{e9}\u{e9}.kf"), None);
+    }
+
+    #[test]
     fn attack_and_reload_clips() {
         assert_eq!(attack_stem(Some("AttackLoop")), "attackloop");
         assert_eq!(attack_stem(Some("DEFAULT")), "attackright");
@@ -698,6 +763,13 @@ mod tests {
         assert_eq!(aim_variant(r"meshes\characters\_male\2hrattackleftis.kf", Aim::Down), r"meshes\characters\_male\2hrattackleftisdown.kf");
         assert_eq!(aim_variant("2hrattackleft.kf", Aim::Up), "2hrattackleftup.kf");
         assert_eq!(aim_variant("2hraim.kf", Aim::Level), "2hraim.kf");
+        // A replacement with more in its name than the clip's (#9842).
+        let stock = |n: &str| ["2hrattack3", "2hrattack3is", "1hmattackright_a"].contains(&n);
+        assert_eq!(aim_variants(r"meshes\X\_male\2hrAttack3 v1.9.kf", Aim::Up, stock), [r"meshes\X\_male\2hrAttack3up v1.9.kf", r"meshes\X\_male\2hrAttack3up.kf"]);
+        assert_eq!(aim_variants("a/2hrAttack3IS_b.KF", Aim::Down, stock), ["a/2hrAttack3ISdown_b.KF", "a/2hrAttack3ISdown.kf"]);
+        assert_eq!(aim_variants(r"X.v2\2hrAttack3.KF", Aim::Up, stock), [r"X.v2\2hrAttack3up.kf"]);
+        assert_eq!(aim_variant(r"X.kf\2hrAttack3.Kf", Aim::Down), r"X.kf\2hrAttack3down.kf");
+        assert_eq!(aim_variants("1hmattackright_a.kf", Aim::Up, stock), ["1hmattackright_aup.kf"], "a clip's own name is whole");
         assert_eq!(holster_clips(Stance::Stand, "2hr"), ["2hrholster.kf"]);
         assert_eq!(equip_clips(Stance::Sneak, "h2h", false), ["sneakh2hunequip.kf", "h2hunequip.kf"]);
         assert_eq!(

@@ -238,16 +238,10 @@ impl Game<'_> {
         }
         // [design] Admit only the Pip-Boy toggle from this family. Its existing
         // handler updates the menu and queues the engine request together.
-        if name == "togglepipboy" {
-            if !matches!(args, [] | [XVal::Num(_)]) {
-                return Some(Err("TogglePipBoy expects one optional numeric tab".into()));
-            }
-            return crate::nvse_jg7::call(self, &crate::game::RunCtx::default(), &name, subject, args);
+        if name == "togglepipboy" && !matches!(args, [] | [XVal::Num(_)]) {
+            return Some(Err("TogglePipBoy expects one optional numeric tab".into()));
         }
-        crate::nvse_actor_queries::call(self, &name, subject, args)
-            .or_else(|| crate::nvse_faction_modifiers::call(self, &name, args))
-            .or_else(|| crate::nvse_refs::call(self, &name, subject, args))
-            .or_else(|| crate::nvse_leveled::call(self, &name, args))
+        (crate::ext_calls::EXTENDER.gameplay_call)(self, &name, subject, args)
     }
 
     pub fn invoke_named<E>(
@@ -272,12 +266,15 @@ impl Game<'_> {
             Kind::Impl(f) => {
                 let mut ctx = ctx.clone();
                 ctx.opcode = static_opcode(&self.data.table, name).unwrap_or(0);
-                if ctx.opcode == 0x1025
-                    && args.get(1).is_some_and(|arg| match arg {
-                        XVal::Num(n) => !(1.0..=1024.0).contains(n),
-                        _ => true,
-                    })
-                {
+                let placement_count = match ctx.opcode {
+                    0x1025 => args.get(1), // PlaceAtMe
+                    0x11BD => args.get(2), // PlaceAtMeHealthPercent
+                    _ => None,
+                };
+                if placement_count.is_some_and(|arg| match arg {
+                    XVal::Num(n) => !(1.0..=1024.0).contains(n),
+                    _ => true,
+                }) {
                     return Err("placement count must be between 1 and 1024"
                         .to_string()
                         .into());
@@ -500,7 +497,7 @@ fn script_arg(
         }
         (ParamEnc::Axis, XVal::Str(axis))
             if axis.len() == 1
-                && matches!(axis.as_bytes()[0].to_ascii_uppercase(), b'X' | b'Y' | b'Z') =>
+                && matches!(axis.as_bytes()[0].to_ascii_uppercase(), b'X'..=b'Z') =>
         {
             Ok(ArgValue::Axis(char::from(
                 axis.as_bytes()[0].to_ascii_uppercase(),

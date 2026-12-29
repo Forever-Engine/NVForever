@@ -220,7 +220,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -326,6 +326,36 @@ fn weapon_and_armor_alt_textures() {
     );
     assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 1"), vec![TXST1], "source armor isolated from clone");
     assert_eq!(forms(&mut g, "GetWeaponAltTextures TestWeapon"), Vec::<u32>::new(), "source weapon isolated from clone");
+    // [documented: ClearArmorAltTexture, -1 for all on models 1-4; observed: w6t2_30_jg5_get_weapons_for_mod_and_armor_alt_tex].
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 0 -1"), 0.0, "model 0 invalid");
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 5 -1"), 0.0, "model 5 invalid");
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestWeapon 1 -1"), 0.0, "non-ARMO rejected");
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestThing 1 -1"), 0.0, "non-ARMO rejected");
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 1 99"), 0.0, "absent index returns 0");
+    // Clear specific runtime-added index on model 4; second clear returns 0; model 1 untouched.
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 4 5"), 1.0);
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 4 5"), 0.0);
+    assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 4"), Vec::<u32>::new());
+    assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 1"), vec![TXST1], "other models untouched");
+    // Clearing -1 on an empty valid model still returns 1.
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 4 -1"), 1.0);
+    // TempCloneForm ARMO clear isolation: clearing on clone does not clear source armor.
+    assert_eq!(
+        q(
+            &mut g,
+            "ref rC\n             let rC := TempCloneForm TestArmor\n             int iHit\n             let iHit := ClearArmorAltTexture rC 1 0\n             int iMiss\n             let iMiss := ClearArmorAltTexture rC 1 0\n             int iAll\n             let iAll := ClearArmorAltTexture rC 2 -1\n             array_var a1\n             array_var a2\n             let a1 := GetArmorAltTextures rC 1\n             let a2 := GetArmorAltTextures rC 2\n             SetFunctionValue (iHit * 10000 + iMiss * 1000 + iAll * 100 + (ar_Size a1) * 10 + (ar_Size a2))"
+        ),
+        XVal::Num(10100.0),
+    );
+    assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 1"), vec![TXST1], "source model 1 untouched by clone clear");
+    assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 2"), vec![TXST2], "source model 2 untouched by clone clear");
+    // Clear record-authored entries on source armor (specific index on model 1, -1 on model 3).
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 1 0"), 1.0);
+    assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 1"), Vec::<u32>::new());
+    assert_eq!(map_at(&mut g, "GetAltTexturesEx TestArmor 1", 0), 0);
+    assert_eq!(n(&mut g, "ClearArmorAltTexture TestArmor 3 -1"), 1.0);
+    assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 3"), Vec::<u32>::new());
+    assert_eq!(forms(&mut g, "GetArmorAltTextures TestArmor 2"), vec![TXST2], "model 2 still intact");
 }
 
 #[test]
@@ -449,7 +479,7 @@ fn camera_shot_traits() {
     assert_eq!(n(&mut g, "GetCameraShotTraitNumeric TestShot 1"), 7.0);
     assert_eq!(n(&mut g, "GetCameraShotTraitNumeric TestShot 6"), 2.5);
     // The kill camera reads the changed shot, keeping the last valid location.
-    let shot = fnv_game::nvse_jg5::camera_shot(&g, FormId(CAMS)).unwrap();
+    let shot = fnv_extender::nvse_jg5::camera_shot(&g, FormId(CAMS)).unwrap();
     assert_eq!((shot.flags, shot.imod, shot.max_time), (33, Some(FormId(IMAD2)), 2.5));
     assert_eq!(shot.location, fnv_game::camera_paths::ShotActor::Target);
     q(&mut g, "SetCameraShotImageSpaceModifier TestShot TestThing");

@@ -125,6 +125,11 @@ impl DoorRig {
         DoorRig { form_id, model, source: source.to_string(), nodes, open_by_default, shown: None }
     }
 
+    /// The drawn entity of the node (or shape) `name`.
+    pub(crate) fn node(&self, name: &str) -> Option<Entity> {
+        self.nodes.get(name).copied()
+    }
+
     fn timing(&self) -> Option<DoorTiming> {
         let d = self.model.rig.as_ref()?.door.as_ref()?;
         Some(DoorTiming::new((d.open.start, d.open.stop, &d.open.text_keys), (d.close.start, d.close.stop, &d.close.text_keys)))
@@ -166,16 +171,6 @@ pub struct AjarLeaf {
 impl AjarLeaf {
     pub fn new(form_id: u32, rest: Transform, handle: Option<Vec3>) -> AjarLeaf {
         AjarLeaf { form_id, rest, shown: None, announced: false, handle }
-    }
-}
-
-/// A door a script enabled at run time (`nvf_play::script_draw`) gets a [`DoorRig`] as
-/// render streaming's do (world.rs), so it is posed open and shut (#2420).
-pub fn script_drawn(mut commands: Commands, mut models: nvf_assets::model::ModelCtx, added: Query<(Entity, &nvf_play::script_draw::ScriptDrawnDoor), Added<nvf_play::script_draw::ScriptDrawnDoor>>) {
-    for (e, d) in &added {
-        let Some(model) = models.model(&d.path) else { continue };
-        commands.entity(e).insert(DoorRig::new(d.reference, model, &d.path, d.nodes.clone(), d.open_by_default));
-        info!("door: 0x{:08X} drawn at run time, posed as a door", d.reference);
     }
 }
 

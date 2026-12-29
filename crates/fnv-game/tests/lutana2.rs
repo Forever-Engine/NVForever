@@ -3,6 +3,7 @@
 //! from their REFR data, hotkeys, the INI writers, ingestible flags, form counts by type
 //! and the plugins that hold a form.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -136,7 +137,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -260,7 +261,11 @@ fn map_markers_and_radio_stations_from_their_data() {
     assert_eq!(n(&mut g, "TestMarkerRef.GetMapMarkerVisible"), 0.0, "skipHidden respects SetMapMarkerHidden");
     q(&mut g, "ShowAllMapMarkers 0");
     // Name and reputation accessors reflect SetMapMarkerName / SetMapMarkerRep.
+    // Original probe w6d10_37 reads the authored name, a session rename and an unnamed non-marker.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestMarkerRef.GetMapMarkerName)"), XVal::Str("Test Place".into()));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestRadioRef.GetMapMarkerName)"), XVal::Str(String::new()));
     q(&mut g, "TestMarkerRef.SetMapMarkerName \"Owned Outpost\"");
+    assert_eq!(q(&mut g, "SetFunctionValue (TestMarkerRef.GetMapMarkerName)"), XVal::Str("Owned Outpost".into()));
     assert_eq!(g.map_marker_name_override(FormId(MARKER)), Some("Owned Outpost"));
     // Passing 0 leaves the reputation untouched; omitting the arg clears it [observed: w6d10_37].
     q(&mut g, "TestMarkerRef.SetMapMarkerRep 0");

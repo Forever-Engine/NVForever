@@ -1,6 +1,6 @@
 # vheyes-nvse's functions (2026-11-01, #1016)
 
-The 21 vheyes-nvse functions, built in `crates/fnv-game/src/nvse_vheyes.rs`. Sources:
+The 21 vheyes-nvse functions, built in `crates/fnv-extender/src/nvse_vheyes.rs`. Sources:
 the GECK wiki export [documented: the page named]. vheyes-nvse is not installed in the
 probe game, so nothing here is `[observed]`.
 
@@ -41,9 +41,10 @@ GetStoredAmmoRounds (GetStoredClip) −1 and GetStoredAmmoType (GetStoredAmmoFor
 pages' "no stored data" [decision: NVForever keeps no Stewie's Tweaks "Remember Weapon
 Ammos" data].
 
-Follow-ups: the engine's sky does not read `moon_look` or tell the angle, and its model
-loader does not take `take_rebuild_3d` (nvf-play's combat takes `take_allow_attack`, and its
-script frame `take_clamp_requests`, #9198, every frame). The three engine
+The sky does not yet read `moon_look` or tell the angle. The renderer drains
+`take_rebuild_3d` (see [reference model refresh](update3d.md)). Each frame,
+nvf-play's combat takes `take_allow_attack` and its script frame takes
+`take_clamp_requests` (#9198). The three engine
 queues of these batches (`take_rebuild_3d`, `take_clamp_requests`, `take_allow_attack`)
 hold a reference once however often it is asked for, and at most `QUEUE_LIMIT` (1,024),
 the oldest going first, so a script asking every frame cannot grow them

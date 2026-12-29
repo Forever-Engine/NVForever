@@ -1520,9 +1520,9 @@ fn actor_zones_stop_characters_but_not_rays() {
 }
 
 #[test]
-fn shots_pass_a_transparent_sheet_that_stops_blows_and_characters() {
+fn shots_pass_a_see_through_sheet_that_stops_blows_and_characters() {
     // A thin sheet (a chain-link panel) at x = 100 in front of a static wall at x = 300.
-    for (layer, shot_passes) in [(layers::TRANSPARENT, true), (layers::TRANSPARENT_SMALL, false), (layers::TRANSPARENT_SMALL_ANIM, false), (layers::STATIC, false)] {
+    for (layer, shot_passes) in [(layers::TRANSPARENT, true), (layers::TRANSPARENT_SMALL, true), (layers::TRANSPARENT_SMALL_ANIM, false), (layers::STATIC, false)] {
         let mut w = ground();
         w.add_ref(&at(1, [100.0, 0.0, 100.0]), &[on_layer(boxed([2.0, 300.0, 100.0]), layer)]);
         w.add_ref(&at(2, [310.0, 0.0, 100.0]), &[on_layer(boxed([10.0, 300.0, 100.0]), layers::STATIC)]);
@@ -1530,8 +1530,8 @@ fn shots_pass_a_transparent_sheet_that_stops_blows_and_characters() {
         let hit = w.queries().ray([0.0, 0.0, 100.0], [1.0, 0.0, 0.0], 1_000.0, &shot).unwrap();
         let want = if shot_passes { Key::Ref(2) } else { Key::Ref(1) };
         assert_eq!(hit.owner.key(), want, "layer {layer} ({:?})", layers::name(layer as u32));
-        // A melee swing's ray stops on the sheet whatever its layer: the Transparent
-        // exception is for projectiles only.
+        // A melee swing's ray stops on the sheet whatever its layer: the
+        // transparent layers' exception is for projectiles only.
         let blow = Filter { exclude_layers: layers::melee_ignores(), ..Default::default() };
         let hit = w.queries().ray([0.0, 0.0, 100.0], [1.0, 0.0, 0.0], 1_000.0, &blow).unwrap();
         assert_eq!(hit.owner.key(), Key::Ref(1), "melee, layer {layer} ({:?})", layers::name(layer as u32));
@@ -2116,6 +2116,36 @@ fn explosions_push_dynamic_bodies_away() {
     }
     assert!(w.ref_bodies(1)[0].translation[0] > near[0] + 20.0, "{:?}", w.ref_bodies(1));
     assert!((w.ref_bodies(2)[0].translation[0] - far[0]).abs() < 0.01);
+}
+
+/// #10431: a blast at a place that is no number pushed (and lost) every loose object.
+#[test]
+fn a_blast_at_no_place_pushes_nothing() {
+    let mut w = ground();
+    for i in 0..4u8 {
+        w.add_ref(&at(1 + u32::from(i), [60.0 * f32::from(i), 0.0, 6.0]), &[object(boxed([6.0, 6.0, 6.0]), Motion::Dynamic)]);
+    }
+    for _ in 0..30 {
+        w.step();
+    }
+    let rest: Vec<_> = (1..=4).map(|id| w.ref_bodies(id)[0].translation).collect();
+    for (centre, radius, speed) in [
+        ([f32::NAN; 3], 300.0, 400.0),
+        ([0.0, 0.0, f32::NAN], 300.0, 400.0),
+        ([f32::INFINITY, 0.0, 6.0], 300.0, 400.0),
+        ([0.0, 0.0, 6.0], f32::NAN, 400.0),
+        ([0.0, 0.0, 6.0], 300.0, f32::NAN),
+    ] {
+        assert_eq!(w.push_dynamic(centre, radius, speed), 0, "{centre:?} {radius} {speed}");
+    }
+    for _ in 0..30 {
+        w.step();
+    }
+    for (id, was) in (1..=4).zip(&rest) {
+        let now = w.ref_bodies(id)[0].translation;
+        assert!(now.iter().zip(was).all(|(a, b)| (a - b).abs() < 0.01), "{id}: {was:?} -> {now:?}");
+    }
+    assert!(w.push_dynamic([0.0, 0.0, 6.0], 300.0, 400.0) > 0, "a blast at a place still pushes");
 }
 
 /// #4917: a picked White Horse Nettle's body (one 45 kg box on its end, on the Non
@@ -3714,6 +3744,24 @@ fn a_held_character_moves_on_when_the_way_is_free() {
 }
 
 #[test]
+fn a_held_character_moves_at_once_when_asked_another_way() {
+    // #10285: stuck at the 50° groove's wall and held, it is let go when it is to walk
+    // along the groove, not when its way turns a little or it is to stand.
+    let mut w = groove(50.0);
+    let mut c = w.add_character(1, CharacterParams::default(), [0.0, 0.0, 400.0]);
+    c.hold_when_stuck = true;
+    settle(&mut w, &mut c, 120);
+    for v in [[148.0, 20.0], [0.0, 0.0], [0.0, 150.0]] {
+        while c.held_steps == 0 || { let n = c.held_steps; walk(&mut w, &mut c, [150.0, 0.0], 1); c.held_steps == n } {
+            walk(&mut w, &mut c, [150.0, 0.0], 1);
+        }
+        let n = c.held_steps;
+        walk(&mut w, &mut c, v, 1);
+        assert_eq!(c.held_steps > n, v[1] < 100.0, "{v:?}");
+    }
+}
+
+#[test]
 fn a_held_character_waits_the_same_seconds_at_any_step_rate() {
     // The retry is a third of a second: 20 steps at 60 a second, 40 at 120, 80 at 240.
     // Whether a walk in the groove sticks at all depends on the step's length (a shorter
@@ -4029,4 +4077,124 @@ fn override_vertical_moves_a_swimmer_for_its_step_only() {
     w.move_character(&mut c, CharacterInput { override_vertical: Some(90.0), ..Default::default() });
     w.step();
     assert!(!c.swimming && c.vertical_speed < 0.0, "{}", c.vertical_speed);
+}
+
+/// #9224, #9287: a way is one the body can walk the whole length of, whoever stands on it.
+#[test]
+fn a_way_is_walked_all_along_and_names_what_stops_it() {
+    let mut w = ground();
+    let c = spot_character(&mut w);
+    let from = [0.0, 0.0, 0.0];
+    let to = [300.0, 0.0, 0.0];
+    let feet = w.character_way(&c, from, to).expect("open ground");
+    assert!((feet[2] - TERRAIN_SHELL).abs() < 1e-3 && feet[0] == 300.0, "{feet:?}");
+    // Another character on the way is no wall, but it takes up the end.
+    let other = w.add_character(2, CharacterParams::default(), [150.0, 0.0, 10.0]);
+    assert!(w.character_way(&c, from, to).is_ok());
+    assert_eq!(w.character_way(&c, from, [150.0, 0.0, 0.0]), Err(vec![Owner::Character { id: 2 }]));
+    w.remove_character(other);
+    // A thin wall, whose far side has room.
+    w.add_ref(&at(60, [150.0, 0.0, 80.0]), &[object(boxed([0.5, 200.0, 80.0]), Motion::Static)]);
+    let by = w.character_way(&c, from, to).unwrap_err();
+    assert!(matches!(by[..], [Owner::Ref { form_id: 60, .. }]), "{by:?}");
+    assert!(w.character_spot(&c, to).is_ok());
+    // A stair's riser is walked up, a ledge is not.
+    w.add_ref(&at(60, [250.0, 0.0, 0.0]), &[object(boxed([100.0, 200.0, 16.0]), Motion::Static)]);
+    let feet = w.character_way(&c, from, to).expect("a riser of 16");
+    assert!(feet[2] > 15.0, "{feet:?}");
+    w.add_ref(&at(60, [250.0, 0.0, 0.0]), &[object(boxed([100.0, 200.0, 45.0]), Motion::Static)]);
+    assert!(w.character_way(&c, from, to).is_err());
+    assert!(w.character_way(&c, from, [f32::NAN, 0.0, 0.0]).is_err());
+}
+
+/// #9287: a turned, scaled leaf seen from above where it stands, not where it was built.
+#[test]
+fn a_keyframed_leafs_box_is_where_the_leaf_stands() {
+    let mut w = ground();
+    let mut pose = at(70, [100.0, 0.0, 60.0]);
+    pose.scale = 0.5;
+    w.add_ref(&pose, &[object(boxed([100.0, 4.0, 60.0]), Motion::Keyframed), object(boxed([5.0, 5.0, 5.0]), Motion::Static)]);
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let ends = |b: &fnv_phys::world::StandingBox, k: usize| b.corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), c| (l.min(c[k]), h.max(c[k])));
+    let b = w.ref_keyframed_boxes(70);
+    assert_eq!(b.len(), 1, "the frame is no leaf");
+    let ((x0, x1), (y0, y1)) = (ends(&b[0], 0), ends(&b[0], 1));
+    assert!(near(x0, 50.0) && near(x1, 150.0) && near(y0, -2.0) && near(y1, 2.0) && near(b[0].z.0, 30.0) && near(b[0].z.1, 90.0), "{b:?}");
+    // Swung a quarter turn about the upright.
+    let node = Iso { rotation: [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0], translation: [0.0, 100.0, 0.0] };
+    assert!(w.pose_ref_object(&pose, 0, &node, &Iso::IDENTITY));
+    let b = w.ref_keyframed_boxes(70);
+    let ((x0, x1), (y0, y1)) = (ends(&b[0], 0), ends(&b[0], 1));
+    assert!(near(x0, 98.0) && near(x1, 102.0) && near(y0, 0.0) && near(y1, 100.0), "{b:?}");
+    assert!(w.ref_keyframed_boxes(71).is_empty());
+}
+
+#[test]
+fn scripted_mass_changes_impulse_response_and_expires_with_the_body() {
+    let mut w = ground();
+    let pos = [100.0, 100.0, 20.0];
+    let add = |w: &mut PhysWorld, id, motion| {
+        w.add_ref(&at(id, pos), &[object(boxed([5.0; 3]), motion)]);
+    };
+    add(&mut w, 1, Motion::Dynamic);
+    add(&mut w, 2, Motion::Dynamic);
+    add(&mut w, 3, Motion::Static);
+    add(&mut w, 4, Motion::Keyframed);
+    for id in [3, 4, 5] {
+        assert_eq!(w.set_ref_mass(id, 100.0), 0);
+        assert_eq!(w.set_ref_mass(id, 2.0), 0);
+        assert_eq!(w.ref_mass(id), None);
+    }
+    assert_eq!(w.set_ref_mass(1, 2.0), 1);
+    assert_eq!(w.set_ref_mass(2, 3.0), 1);
+    assert!(w.grab(GripOn::Ref(2), pos, HoldParams::default()).is_some());
+    assert_eq!(w.set_ref_mass(2, 8.0), 1);
+    assert!((w.release_grip(None).unwrap().mass - 8.0).abs() < 0.001);
+    for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(w.set_ref_mass(2, bad), 0);
+    }
+    for (id, expected) in [(1, 200.0), (2, 50.0)] {
+        w.push_ref(id, pos, [400.0, 0.0, 0.0], 1000.0).unwrap();
+        assert!((w.ref_bodies(id)[0].linvel[0] - expected).abs() < 0.01);
+    }
+    assert_eq!(w.set_ref_mass(2, 100.0), 1);
+    assert!(w.remove_ref(2));
+    assert_eq!(w.set_ref_mass(2, 1.0), 0);
+    add(&mut w, 2, Motion::Dynamic);
+    assert!((w.ref_mass(2).unwrap() - 10.0).abs() < 0.001);
+}
+
+#[test]
+fn scripted_mass_pins_against_grabs_impulses_and_character_pushes_until_restored() {
+    let mut w = ground();
+    let pos = [100.0, 0.0, 30.5];
+    w.add_ref(&at(1, pos), &[object(boxed([60.0, 120.0, 30.0]), Motion::Dynamic)]);
+    let mut c = w.add_character(1, CharacterParams::default(), [0.0, 0.0, 1.0]);
+    let on = GripOn::Ref(1);
+    assert!(w.grab(on, pos, HoldParams::default()).is_some());
+    let handle = w.grab_ref("test", 1, pos, 12.0, 10.0).unwrap();
+    let impulse = [400.0, 0.0, 0.0];
+    w.push_ref(1, pos, impulse, 1000.0).unwrap();
+    let before = w.ref_bodies(1)[0].translation;
+    assert_eq!(w.set_ref_mass(1, 100.0), 1);
+    assert!(w.held_key().is_none());
+    assert!(!w.has_mod_grab(handle));
+    for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(w.set_ref_mass(1, bad), 0);
+    }
+    assert!(w.ref_mass(1).is_none());
+    assert!(w.grab(on, pos, HoldParams::default()).is_none());
+    assert!(w.grab_ref("test", 1, pos, 12.0, 10.0).is_err());
+    assert!(w.push_ref(1, pos, impulse, 1000.0).is_none());
+    settle(&mut w, &mut c, 30);
+    walk(&mut w, &mut c, [400.0, 0.0], 120);
+    assert_eq!(w.ref_bodies(1)[0].translation, before);
+    assert!(c.feet[0] < 40.0 - c.params.radius + 1.0);
+
+    assert_eq!(w.set_ref_mass(1, 50.0), 1);
+    assert!((w.ref_mass(1).unwrap() - 50.0).abs() < 0.001);
+    assert!(w.grab(on, pos, HoldParams::default()).is_some());
+    w.release_grip(None).unwrap();
+    w.push_ref(1, pos, impulse, 1000.0).unwrap();
+    assert!((w.ref_bodies(1)[0].linvel[0] - 8.0).abs() < 0.01);
 }

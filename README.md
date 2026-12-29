@@ -141,6 +141,14 @@ Report bugs and differences from the original with the
 [issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose). Crash
 reports are written to `Documents\My Games\NVForever\logs`. Never attach game files.
 
+ReShade is not supported: it runs inside the game and can crash it. To remove it, run
+ReShade's own setup program again, choose `nvforever.exe` and uninstall.
+
+**Windows on Arm** (Snapdragon X PCs): there is no Arm build for Windows, so the x64 program
+runs under Windows' emulation. A crash inside Qualcomm's graphics driver has been reported
+there; its cause is not known yet. The crash message names the driver when it happens. Update
+the graphics driver first, then try lower graphics settings, and report it if it goes on.
+
 ## Contributing
 
 Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the clean-room

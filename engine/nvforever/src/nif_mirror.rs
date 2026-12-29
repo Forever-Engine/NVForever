@@ -144,6 +144,7 @@ struct Memory {
     /// `>= 1.0` restores `AlphaMode::Opaque` [hypothesis, #6760].
     alpha_promoted_opaque: HashSet<Entity>,
     attachment_materials: HashMap<Entity, [f32; 9]>,
+    shared_materials: HashMap<Entity, [f32; 9]>,
     attachment_alpha: HashMap<Entity, [f32; 2]>,
     attachment_stencil: HashMap<Entity, [f32; 3]>,
     /// Each model's shapes' NiAlphaProperty and NiStencilProperty values, by shape name.
@@ -644,6 +645,42 @@ fn wears(drawn: &DrawnMaterials, e: Entity, h: &Handle<NifMaterial>) -> bool {
     })
 }
 
+impl Memory {
+    // Entity-bound edits already expire by generation. Keep unbound startup writes.
+    fn expire_replaced(&mut self, ids: &HashSet<u32>) {
+        self.held.retain(|(r, _, _), _| !ids.contains(r));
+        self.materials.retain(|(r, _, _), _| !ids.contains(r));
+        self.alpha_props.retain(|(r, _, _), _| !ids.contains(r));
+        self.stencil_props.retain(|(r, _, _), _| !ids.contains(r));
+        self.flat_published.retain(|r, _| !ids.contains(r));
+        self.published_models.retain(|(r, _), _| !ids.contains(r));
+    }
+}
+
+#[test]
+fn update3d_expires_only_replaced_file_edits_and_keeps_cold_writes() {
+    let mut mem = Memory::default();
+    for r in [41, 702] {
+        let key = (r, ModelView::Reference, "joint".to_owned());
+        mem.held.insert(key.clone(), Held { scale: Some(2.0), ..default() });
+        mem.materials.insert(key.clone(), [1.0; 9]);
+        mem.alpha_props.insert(key.clone(), [0.0; 2]);
+        mem.stencil_props.insert(key.clone(), [1.0; 3]);
+        mem.pending_held.insert(key, PendingHeld::default());
+        mem.flat_published.insert(r, ("same.nif".into(), 3));
+    }
+    mem.expire_replaced(&HashSet::from([702]));
+    for r in [41, 702] {
+        let key = (r, ModelView::Reference, "joint".to_owned());
+        assert_eq!(mem.held.contains_key(&key), r == 41);
+        assert_eq!(mem.materials.contains_key(&key), r == 41);
+        assert_eq!(mem.alpha_props.contains_key(&key), r == 41);
+        assert_eq!(mem.stencil_props.contains_key(&key), r == 41);
+        assert_eq!(mem.flat_published.contains_key(&r), r == 41);
+        assert!(mem.pending_held.contains_key(&key));
+    }
+}
+
 /// A node transform a script set, held over the animation.
 #[derive(Clone, Copy, Default)]
 struct Held {
@@ -709,8 +746,11 @@ pub(crate) type NodeQuery<'w, 's> = Query<
     ),
 >;
 
-/// The actors' rigs and both built player models.
-pub(crate) type Rigs<'w, 's> = (Query<'w, 's, (Entity, &'static ActorRig)>, Option<Res<'w, crate::player_body::PlayerBody>>);
+/// The actors' rigs (excluding draw-only full-detail copies) and both built player models.
+pub(crate) type Rigs<'w, 's> = (
+    Query<'w, 's, (Entity, &'static ActorRig), Without<nvf_play::DrawOnly>>,
+    Option<Res<'w, crate::player_body::PlayerBody>>,
+);
 
 pub(crate) fn concrete_view(r: u32, view: ModelView) -> ModelView {
     if r != FormId::PLAYER_REF.0 { ModelView::Reference }
@@ -859,7 +899,15 @@ fn find_ref(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNamesRef<'_>) 
             stack.extend(ch.iter().rev());
         }
     }
-    ci_match
+    if ci_match.is_some() {
+        return ci_match;
+    }
+    if name.contains('\\') {
+        let all = walk_ref(root, nodes, rig);
+        let names: Vec<&str> = all.iter().map(|&(e, _)| name_of_ref(e, nodes, rig)).collect();
+        return find_sparse(&all, &names, name, true).or_else(|| find_sparse(&all, &names, name, false));
+    }
+    None
 }
 
 /// The node entities under `root`, depth first, with their parent's index; an actor's
@@ -924,10 +972,50 @@ fn name_of(e: Entity, nodes: &NodeQuery, rig: &RigNames) -> String {
     node.and_then(|n| n.0.map(|n| n.as_str().to_string())).or_else(|| rig.names.get(&e).cloned()).unwrap_or_default()
 }
 
-/// The node of that name under `root`: exactly, else without regard to case.
+fn find_sparse<S: AsRef<str>>(all: &[(Entity, Option<usize>)], names: &[S], path: &str, exact: bool) -> Option<Entity> {
+    let segs: Vec<&str> = path.split('\\').filter(|s| !s.is_empty()).collect();
+    let (&leaf, ancestors) = segs.split_last()?;
+    let eq = |a: &str, b: &str| if exact { a == b } else { a.eq_ignore_ascii_case(b) };
+    'cand: for (idx, &(e, parent)) in all.iter().enumerate() {
+        if !eq(names[idx].as_ref(), leaf) {
+            continue;
+        }
+        let mut cur = parent;
+        let mut steps = 0usize;
+        for &want in ancestors.iter().rev() {
+            loop {
+                let Some(p) = cur else { continue 'cand };
+                if steps >= all.len() {
+                    continue 'cand;
+                }
+                steps += 1;
+                cur = all[p].1;
+                if eq(names[p].as_ref(), want) {
+                    break;
+                }
+            }
+        }
+        return Some(e);
+    }
+    None
+}
+
+/// The node of that name (literal name first, exact case then case-insensitive; falling
+/// back to JIP PP LN sparse `"Ancestor\\...\\Leaf"` path only when no literal node holds
+/// that name) under `root`.
 pub(crate) fn find(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNames) -> Option<Entity> {
     let all = walk(root, nodes, rig);
-    all.iter().map(|(e, _)| *e).find(|&e| name_of(e, nodes, rig) == name).or_else(|| all.iter().map(|(e, _)| *e).find(|&e| name_of(e, nodes, rig).eq_ignore_ascii_case(name)))
+    let names: Vec<String> = all.iter().map(|&(e, _)| name_of(e, nodes, rig)).collect();
+    if let Some((e, _)) = all.iter().zip(&names).find(|&(_, n)| n == name).map(|(p, _)| *p) {
+        return Some(e);
+    }
+    if let Some((e, _)) = all.iter().zip(&names).find(|&(_, n)| n.eq_ignore_ascii_case(name)).map(|(p, _)| *p) {
+        return Some(e);
+    }
+    if name.contains('\\') {
+        return find_sparse(&all, &names, name, true).or_else(|| find_sparse(&all, &names, name, false));
+    }
+    None
 }
 
 type HeldModels = HashMap<(u32, ModelView, String), Held>;
@@ -1092,7 +1180,7 @@ fn apply_held(root: Entity, node: &str, held: Held, nodes: &mut NodeQuery, rig: 
 }
 
 /// The material side of [`mirror`]: the data files, the shapes' materials, the assets.
-type Materials<'w, 's> = (Option<Res<'w, GameData>>, DrawnMaterials<'w, 's>, Option<ResMut<'w, Assets<NifMaterial>>>);
+type Materials<'w, 's> = (Option<Res<'w, GameData>>, DrawnMaterials<'w, 's>, Option<ResMut<'w, Assets<NifMaterial>>>, Query<'w, 's, &'static nvf_assets::actor::SharedMaterialBlock>);
 
 /// The roots of created items (`nvf_play::dropped`) and the entities with children: an
 /// item whose shapes hang straight from its root is drawn flat.
@@ -1282,6 +1370,7 @@ fn edit_ref(edit: &SceneEdit) -> Option<FormId> {
         | SceneEdit::ChildFlags { r, .. }
         | SceneEdit::Rename { r, .. }
         | SceneEdit::Remove { r, .. }
+        | SceneEdit::RemoveInserted { r, .. }
         | SceneEdit::Insert { r, .. }
         | SceneEdit::Attach { r, .. }
         | SceneEdit::Light { r, .. }
@@ -1425,6 +1514,7 @@ fn mirror(
     mut removed_nodes: RemovedNodes,
     commands: Commands,
     mut mem: Local<Memory>,
+    refresh: Option<Res<nvf_play::script_draw::ModelRefresh>>,
     materials: Materials,
     shapes: Shapes,
     extra: Extra,
@@ -1436,6 +1526,12 @@ fn mirror(
         mem.flat_published.clear();
         return;
     };
+    if let Some(batch) = refresh.filter(|b| !b.replaced.is_empty()) {
+        mem.expire_replaced(&batch.replaced);
+        for &id in &batch.replaced {
+            rt.game.scene.forget(FormId(id));
+        }
+    }
     mirror_game_impl(
         &mut rt.game,
         rigs,
@@ -1487,7 +1583,7 @@ fn mirror_game_impl(
     removed_nodes: Option<&mut RemovedNodes>,
     mut commands: Commands,
     mem: &mut Memory,
-    (data, drawn, mut assets): Materials,
+    (data, drawn, mut assets, shared_blocks): Materials,
     (shapes, meshes): Shapes,
     (globals, boxes, mut particles, world, sim): Extra,
     dropped: Dropped,
@@ -1506,6 +1602,7 @@ fn mirror_game_impl(
         owned,
         alpha_promoted_opaque,
         attachment_materials,
+        shared_materials,
         attachment_alpha,
         attachment_stencil,
         props,
@@ -1652,6 +1749,9 @@ fn mirror_game_impl(
     let mut rig_cache: HashMap<(u32, ModelView), RigNamesRef<'_>> = HashMap::new();
     // The private material copies made in this drain, by shape (`SceneEdit::Material`).
     let mut made_now: HashMap<Entity, Handle<NifMaterial>> = HashMap::new();
+    // Runtime helpers spawned earlier in this same drain (`SceneEdit::Insert`), so a
+    // same-frame `SceneEdit::RemoveInserted` can unwrap and despawn them cleanly.
+    let mut inserted_now: HashMap<(u32, ModelView, String), Entity> = HashMap::new();
     for (view, edit, entity) in edits_rest {
         let Some(r) = edit_ref(&edit) else { continue };
         let Some(root) = index.root_of(r.0, view) else { continue };
@@ -1665,7 +1765,8 @@ fn mirror_game_impl(
                     .and_then(|p| nodes.get(p).ok().and_then(|(_, _, ch, _, _, _, _)| ch.and_then(|c| c.iter().nth(*child)))),
                 SceneEdit::Insert { target, .. } | SceneEdit::Attach { target, .. } | SceneEdit::Light { target, .. } => find_ref(root, target, &nodes, rig),
                 SceneEdit::Flags { node, .. } | SceneEdit::Rename { node, .. }
-                | SceneEdit::Remove { node, .. } | SceneEdit::Material { node, .. }
+                | SceneEdit::Remove { node, .. } | SceneEdit::RemoveInserted { node, .. }
+                | SceneEdit::Material { node, .. }
                 | SceneEdit::AlphaProperty { node, .. } | SceneEdit::StencilProperty { node, .. }
                 | SceneEdit::Particle { node, .. } => find_ref(root, node, &nodes, rig),
                 _ => None,
@@ -1675,23 +1776,13 @@ fn mirror_game_impl(
             SceneEdit::ForModel { .. } => {}
             SceneEdit::Translation { .. } | SceneEdit::Rotation { .. } | SceneEdit::Scale { .. } => {}
             // Published ChildFlags captures the actual child identity; the cold
-            // compatibility branch resolves its name/index once above.
+            // compatibility branch resolves its name/index once above. When the target
+            // is a hidden-ancestor wrapper carrying `NifHiddenGroup`, synchronize every
+            // replica of that logical source block across distinct attachment bases.
             SceneEdit::Flags { flags, .. } | SceneEdit::ChildFlags { flags, .. } => {
                 if let Some(entity) = entity {
                     commands.queue(move |world: &mut World| {
-                        let Ok(mut node) = world.get_entity_mut(entity) else { return };
-                        let visibility = if flags & 1 != 0 {
-                            node.insert(NifHidden);
-                            Visibility::Hidden
-                        } else {
-                            node.remove::<NifHidden>();
-                            Visibility::Inherited
-                        };
-                        let next_rev = node.get::<NifHiddenRevision>().map_or(1, |r| r.0.wrapping_add(1));
-                        node.insert(NifHiddenRevision(next_rev));
-                        if !node.get_mut::<crate::player_body::BipedShape>().is_some_and(|mut shape| shape.remember_visibility(visibility)) {
-                            node.insert(visibility);
-                        }
+                        apply_nif_hidden_flags(world, entity, flags);
                     });
                 }
             }
@@ -1713,9 +1804,38 @@ fn mirror_game_impl(
                     *flat_revision = flat_revision.wrapping_add(1);
                 }
             }
+            SceneEdit::RemoveInserted { node, as_parent, .. } => {
+                let target_entity = entity.or_else(|| inserted_now.remove(&(r.0, view, node.to_ascii_lowercase())));
+                if let Some(entity) = target_entity {
+                    commands.queue(move |world: &mut World| {
+                        // Never despawn a pre-existing model node lacking `InsertedNode`.
+                        if world.get::<InsertedNode>(entity).is_none() {
+                            return;
+                        }
+                        let parent = world.get::<ChildOf>(entity).map(|p| p.parent());
+                        let children: Vec<Entity> = world
+                            .get::<Children>(entity)
+                            .map(|c| c.iter().collect())
+                            .unwrap_or_default();
+                        if as_parent || !children.is_empty() {
+                            let restore_to = parent.unwrap_or(root);
+                            for child in children {
+                                world.entity_mut(restore_to).add_child(child);
+                            }
+                        }
+                        world.entity_mut(entity).despawn();
+                    });
+                    bound_held.retain(|(reference, model, identity), _| !(*reference == r.0 && *model == view && identity.node == entity.to_bits()));
+                }
+                if held.remove(&(r.0, view, node)).is_some() {
+                    *flat_revision = flat_revision.wrapping_add(1);
+                }
+            }
             SceneEdit::Insert { name, as_parent, .. } => {
                 let Some(t) = entity else { continue };
+                let key = (r.0, view, name.to_ascii_lowercase());
                 let new = commands.spawn((Name::new(name), Transform::IDENTITY, Visibility::Inherited, InsertedNode)).id();
+                inserted_now.insert(key, new);
                 if as_parent {
                     let above = parents.get(t).map(|p| p.parent()).unwrap_or(root);
                     commands.entity(above).add_child(new);
@@ -1738,15 +1858,9 @@ fn mirror_game_impl(
                 if r.0 == FormId::PLAYER_REF.0 || index.rig_of(r.0, view).is_some() {
                     commands.entity(new).insert(OnActor);
                 }
-                if let Some(l) = data.filter(|l| l.radius > 0.0) {
-                    let color = crate::lights::display_color(l.color.map(|b| b as f32 / 255.0));
-                    let intensity = crate::lights::lumens(l.fade.max(0.0), crate::sky::light_unit());
-                    // It casts lamp shadows as a placed light does (`crate::light_shadows`).
-                    commands.entity(new).insert((
-                        PointLight { color, intensity, range: l.radius, shadow_maps_enabled: false, ..default() },
-                        crate::light_shadows::ShadowSource(crate::light_shadows::SourceKind::Attached),
-                    ));
-                    info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, l.radius);
+                if let Some(original) = data {
+                    let radius = crate::lights::attach_script_light(&mut commands, new, game, light, original);
+                    info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, radius);
                 }
                 commands.entity(t).add_child(new);
             }
@@ -1782,7 +1896,24 @@ fn mirror_game_impl(
                 // The player's base MODL is not an owned first-person shape source.
                 // Refuse this unqualified path instead of borrowing third-person data.
                 let attached = entity.and_then(|e| nodes.get(e).ok()).and_then(|n| n.5).cloned();
-                let vals = if let Some(attached) = attached {
+                // Use the instance's actual property, not a name shared with another
+                // part or a color already transformed for the GPU. Each draw keeps
+                // its private texture and any active effect or fade.
+                let group = entity.and_then(|e| shared_blocks.get(e).ok());
+                let vals = if let (Some(group), Some(e)) = (group, entity) {
+                    let Some(mut values) = shared_materials.get(&e).copied().or_else(|| {
+                        let mut v = live_material_values(e, &drawn, assets.as_deref())?;
+                        v[3..6].copy_from_slice(&group.colour);
+                        v[8] = group.mult;
+                        Some(v)
+                    }) else { continue };
+                    values[id] = v;
+                    for &member in group.members.iter() {
+                        shared_materials.insert(member, values);
+                    }
+                    *flat_revision = flat_revision.wrapping_add(1);
+                    values
+                } else if let Some(attached) = attached {
                     let Some(initial) = attached.material else { continue };
                     let values = attachment_materials.entry(entity.expect("attached entity")).or_insert(initial);
                     values[id] = v;
@@ -1806,14 +1937,20 @@ fn mirror_game_impl(
                     *vals
                 };
                 let Some(e) = entity else { continue };
-                let mut promoted = alpha_promoted_opaque.contains(&e);
-                mutate_shape_material(e, &drawn, assets.as_deref_mut(), owned, &mut made_now, &mut commands, |m| {
-                    set_material(m, &vals, id, &mut promoted);
-                });
-                if promoted {
-                    alpha_promoted_opaque.insert(e);
-                } else {
-                    alpha_promoted_opaque.remove(&e);
+                let members = group.map_or(std::slice::from_ref(&e), |g| g.members.as_ref());
+                for &member in members {
+                    let mut promoted = alpha_promoted_opaque.contains(&member);
+                    mutate_shape_material(member, &drawn, assets.as_deref_mut(), owned, &mut made_now, &mut commands, |m| {
+                        set_material(m, &vals, id, &mut promoted);
+                        if group.is_some() && m.base.unlit && m.base.alpha_mode == AlphaMode::Add {
+                            m.base.emissive = nvf_assets::nif_spawn::unlit_additive_emission([vals[3], vals[4], vals[5]], vals[8]);
+                        }
+                    });
+                    if promoted {
+                        alpha_promoted_opaque.insert(member);
+                    } else {
+                        alpha_promoted_opaque.remove(&member);
+                    }
                 }
             }
             // Live NiAlphaProperty override (JohnnyGuitar's SetAlphaPropertyValue):
@@ -1944,6 +2081,7 @@ fn mirror_game_impl(
     // and would hold the copy and its images for the session (#5134).
     prune_owned(owned, |e, h| made_now.contains_key(&e) || wears(&drawn, e, h));
     alpha_promoted_opaque.retain(|e| owned.contains_key(e));
+    shared_materials.retain(|e, _| shared_blocks.contains(*e));
     // The trees of the references scripts asked about.
     // Once scripts use the NIF functions (a reference was asked about; the set never
     // shrinks), the player's tree and those of references scripts created (actors placed
@@ -2234,7 +2372,9 @@ fn mirror_game_impl(
                 let (z, y, x) = t.rotation.inverse().to_euler(EulerRot::ZYX);
                 let euler = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
                 let mut uses_live_material = false;
-                let material = if let Some(attached) = attached {
+                let material = if let Some(shared) = shared_materials.get(&e) {
+                    Some(*shared)
+                } else if let Some(attached) = attached {
                     attachment_materials.get(&e).copied().or(attached.material)
                 } else if view == ModelView::FirstPerson {
                     uses_live_material = drawn.get(e).is_ok_and(|(m, blend, ..)| m.is_some() || blend.is_some());
@@ -2373,6 +2513,24 @@ fn mirror_game_impl(
             });
         game.scene.set_vertices(r, &node, verts);
     }
+    // Report every live actor rig's 3D lifecycle to code mods, not only references
+    // watched by NIF-block scripts [design, #10521]. Skipped when no code-mod host
+    // is attached so sessions without code mods pay zero per-frame work.
+    if game.scene.tracks_code_mod_transitions() {
+        let player_third = rigs
+            .1
+            .as_deref()
+            .and_then(|p| p.script_rig_ref(false))
+            .map(|(root, _, _)| root)
+            .filter(|&root| nodes.get(root).is_ok())
+            .map(|root| (FormId::PLAYER_REF, root.to_bits()));
+        let actors = rigs
+            .0
+            .iter()
+            .filter(|&(root, _)| nodes.get(root).is_ok())
+            .map(|(root, rig)| (FormId(rig.reference), root.to_bits()));
+        game.scene.sync_actor_3d(actors.chain(player_third));
+    }
 }
 
 
@@ -2400,6 +2558,34 @@ mod camera_overlay_tests;
 #[cfg(test)]
 #[path = "nif_mirror/visual_index_tests.rs"]
 mod visual_index_tests;
+
+/// Apply a `SceneEdit::Flags` / `SceneEdit::ChildFlags` bit-0 visibility edit to `entity`
+/// and, when `entity` is a hidden-ancestor wrapper carrying [`nvf_assets::actor::NifHiddenGroup`],
+/// synchronize every replica of that logical `(actor_root, part_instance, block)` across
+/// distinct attachment bases [design].
+fn apply_nif_hidden_flags(world: &mut World, entity: Entity, flags: u32) {
+    let targets: Vec<Entity> = if let Some(&group) = world.get::<nvf_assets::actor::NifHiddenGroup>(entity) {
+        let mut q = world.query::<(Entity, &nvf_assets::actor::NifHiddenGroup)>();
+        q.iter(world).filter(|&(_, &g)| g == group).map(|(e, _)| e).collect()
+    } else {
+        vec![entity]
+    };
+    for target in targets {
+        let Ok(mut node) = world.get_entity_mut(target) else { continue };
+        let visibility = if flags & 1 != 0 {
+            node.insert(NifHidden);
+            Visibility::Hidden
+        } else {
+            node.remove::<NifHidden>();
+            Visibility::Inherited
+        };
+        let next_rev = node.get::<NifHiddenRevision>().map_or(1, |r| r.0.wrapping_add(1));
+        node.insert(NifHiddenRevision(next_rev));
+        if !node.get_mut::<crate::player_body::BipedShape>().is_some_and(|mut shape| shape.remember_visibility(visibility)) {
+            node.insert(visibility);
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -3153,5 +3339,36 @@ mod tests {
             app.world().resource::<ScriptState>().separate_player_models_enabled(),
             "NifMirrorPlugin::enable_separate_player_models must record separate player models even while ScriptState::rt is None"
         );
+    }
+
+    #[test]
+    fn apply_nif_hidden_flags_synchronizes_only_matching_hidden_group_replicas() {
+        use nvf_assets::actor::NifHiddenGroup;
+        let mut world = World::new();
+        let actor_a = world.spawn_empty().id();
+        let actor_b = world.spawn_empty().id();
+
+        let group = NifHiddenGroup { actor_root: actor_a, part_instance: 1, block: 10 };
+        let replica_1 = world.spawn((NifHidden, Visibility::Hidden, group)).id();
+        let replica_2 = world.spawn((NifHidden, Visibility::Hidden, group)).id();
+        let other_part = world.spawn((NifHidden, Visibility::Hidden, NifHiddenGroup { actor_root: actor_a, part_instance: 2, block: 10 })).id();
+        let other_block = world.spawn((NifHidden, Visibility::Hidden, NifHiddenGroup { actor_root: actor_a, part_instance: 1, block: 20 })).id();
+        let other_actor = world.spawn((NifHidden, Visibility::Hidden, NifHiddenGroup { actor_root: actor_b, part_instance: 1, block: 10 })).id();
+
+        apply_nif_hidden_flags(&mut world, replica_1, 0);
+        for &e in &[replica_1, replica_2] {
+            assert!(!world.entity(e).contains::<NifHidden>());
+            assert_eq!(world.get::<Visibility>(e), Some(&Visibility::Inherited));
+        }
+        for &e in &[other_part, other_block, other_actor] {
+            assert!(world.entity(e).contains::<NifHidden>());
+            assert_eq!(world.get::<Visibility>(e), Some(&Visibility::Hidden));
+        }
+
+        apply_nif_hidden_flags(&mut world, replica_2, 1);
+        for &e in &[replica_1, replica_2] {
+            assert!(world.entity(e).contains::<NifHidden>());
+            assert_eq!(world.get::<Visibility>(e), Some(&Visibility::Hidden));
+        }
     }
 }

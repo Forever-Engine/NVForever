@@ -35,6 +35,7 @@
 //!
 //! Log lines start `drink contest:`.
 
+use crate::sim::RefNames as _;
 use crate::casino_hud::{CasinoFaces, Place, ScoreRow};
 use crate::extra_games::{self, ExtraGames};
 use fnv_util::words::{tr, trf};
@@ -258,7 +259,7 @@ impl Fit {
 /// `r`'s [`Fit`] from the game: an actor with no actor record counts as no person.
 pub fn fit_of(g: &fnv_game::Game, r: FormId) -> Fit {
     Fit {
-        creature: fnv_game::nvse_nx::is_creature(g, r) != Some(false),
+        creature: fnv_extender::nvse_nx::is_creature(g, r) != Some(false),
         child: g.actor_race(r).is_some_and(|race| g.data.child_races.contains(&race)),
         dead: g.is_dead(r),
         out_cold: g.is_out_cold(r),
@@ -776,7 +777,7 @@ mod tests {
         vec![
             Drinker { who: Who::Player(0), name: "You".into(), endurance: 6 },
             Drinker { who: Who::Npc(0x0010_0A01), name: "Settler".into(), endurance: 5 },
-            Drinker { who: Who::Npc(0x0010_0A02), name: "Trudy".into(), endurance: 4 },
+            Drinker { who: Who::Npc(0x0010_0A02), name: "Wanda".into(), endurance: 4 },
         ]
     }
 
@@ -833,7 +834,7 @@ mod tests {
         list.push(Drinker { who: Who::Npc(0x7), name: "Dog".into(), endurance: 5 });
         let kept = keep_people(list, |r| Fit { creature: r == 0x7, child: r == 0x0010_0A02, ..Fit::default() });
         let names: Vec<&str> = kept.iter().map(|d| d.name.as_str()).collect();
-        assert!(!names.contains(&"Dog") && !names.contains(&"Trudy"), "{names:?}");
+        assert!(!names.contains(&"Dog") && !names.contains(&"Wanda"), "{names:?}");
         assert!(names.contains(&"Settler"), "{names:?}");
         assert_eq!(kept.len(), drinkers().len() - 1);
     }

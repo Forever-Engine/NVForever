@@ -38,7 +38,7 @@
 use super::*;
 use crate::npc_combat::{engage, gun_reach};
 use fnv_nav::Space;
-use nvf_play::combat::{Combat, CombatStats, RelayedHit};
+use nvf_play::combat::{Combat, CombatStats, HitMore, RelayedHit};
 
 /// How near a guest a far actor notices it, game units [design: about a
 /// cell's half, the distance a drawn actor in the open notices a player in daylight].
@@ -117,11 +117,28 @@ pub fn land_between(from: [f32; 3], to: [f32; 3], land: impl Fn(f32, f32) -> Opt
     })
 }
 
+/// What a far hit tells the guest's game about where it struck and the way it travelled:
+/// the target's feet and the unit direction from the attacker's feet to them, for
+/// the scripts' hit blocks [design: the far fight has no collision point].
+/// The link carries the pair only when there is a direction.
+pub fn far_hit_more(from: [f32; 3], to: [f32; 3]) -> HitMore {
+    HitMore { hit_pos: Some(to), hit_dir: fnv_game::combat::unit_hit_dir([to[0] - from[0], to[1] - from[1], to[2] - from[2]]), ..HitMore::default() }
+}
+
 fn space_of(place: Place) -> Space {
     match place {
         Place::Interior(c) => Space::Interior(c),
         Place::Exterior(w) => Space::World(w),
     }
+}
+
+/// Eligible target and latest pose. A loading guest has already left its old place.
+fn far_guest(p: &Peer) -> Option<(FormId, Space, [f32; 3])> {
+    if p.lost || p.down {
+        return None;
+    }
+    let state = p.newest().filter(|s| !s.loading())?;
+    Some((p.actor?, space_of(state.place), state.feet))
 }
 
 /// The host's side, each frame.
@@ -147,6 +164,7 @@ pub(super) fn far_fights(
         return;
     }
     coop.far.last_step = now;
+    let began = std::time::Instant::now();
     if coop.far.rng == 0 {
         coop.far.rng = 0x9E37_79B9_7F4A_7C15;
     }
@@ -154,10 +172,7 @@ pub(super) fn far_fights(
     let guests: Vec<(u8, FormId, Space, [f32; 3])> = coop
         .peers
         .iter()
-        // One that is down is no one's target until it is up again.
-        .filter(|(_, p)| !p.lost && !p.down)
-        .filter_map(|(&id, p)| Some((id, p.actor?, p.samples.back().map(|(_, s)| (space_of(s.place), s.feet))?)))
-        .map(|(id, a, (sp, f))| (id, a, sp, f))
+        .filter_map(|(&id, p)| far_guest(p).map(|(actor, space, feet)| (id, actor, space, feet)))
         .collect();
     let undrawn = if guests.is_empty() { Vec::new() } else { residents.simulated_undrawn(&world, &streamer) };
     let far = &mut coop.far;
@@ -237,7 +252,7 @@ pub(super) fn far_fights(
         f.next = now + ws.map_or(BLOW_SECONDS, |w| attack_every(f.gun, w.automatic, w.fire_rate, w.attack_shots_per_sec, w.attack_mult));
         // Not through the land: the attack is held, as a drawn one's sight line would be.
         if let Space::World(ws) = space {
-            if land_between(feet, tfeet, |x, y| crate::actor_feet::land_height_in(&world, ws, x, y)) {
+            if land_between(feet, tfeet, |x, y| crate::actor_feet::land_height_in(&residents.land, &world, ws, x, y)) {
                 far.blocked += 1;
                 if !f.blocked_logged {
                     f.blocked_logged = true;
@@ -246,7 +261,9 @@ pub(super) fn far_fights(
                 continue;
             }
         }
-        *coop.npc_attacks.entry(r).or_default() = coop.npc_attacks.get(&r).copied().unwrap_or(0).wrapping_add(1);
+        // Not drawn here, so no clip was picked: the copy's own.
+        let n = coop.npc_attacks.entry(r).or_default();
+        n.attacks = n.attacks.wrapping_add(1);
         let lands = !f.gun || crate::npc_combat::next_unit(&mut far.rng) < hit_chance(d, gun_range);
         if !lands {
             far.misses += 1;
@@ -258,7 +275,7 @@ pub(super) fn far_fights(
             (None, None) => 1.0,
         };
         far.hits += 1;
-        stats.coop_hits.push((Some(me), RelayedHit { target, dealt, weapon: f.weapon, location: 0, critical: false, power: false, limb: None, more: Default::default() }));
+        stats.coop_hits.push((Some(me), RelayedHit { target, dealt, weapon: f.weapon, location: 0, critical: false, power: false, limb: None, more: far_hit_more(feet, tfeet) }));
     }
     // Fights that ended (its target gone, it dead or out of the area): the AI holds again.
     for r in far.fighters.keys().copied().filter(|r| !still.contains(r)).collect::<Vec<_>>() {
@@ -271,11 +288,47 @@ pub(super) fn far_fights(
         each.sort();
         info!("co-op far fights: {} actors fighting guests away from the host; {} hits, {} misses, {} held by the land so far; {}", far.fighters.len(), far.hits, far.misses, far.blocked, each.join(", "));
     }
+    coop.areas.far_secs += began.elapsed().as_secs_f64();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_far_hit_carries_its_place_and_direction() {
+        let m = far_hit_more([0.0, 0.0, 0.0], [0.0, 300.0, 0.0]);
+        assert_eq!(m.hit_pos, Some([0.0, 300.0, 0.0]));
+        assert_eq!(m.hit_dir, Some([0.0, 1.0, 0.0]));
+        assert_eq!((m.ammo, m.blast, m.poison, m.sneak_attack), (None, None, None, false));
+        // Same place: no direction to give.
+        assert_eq!(far_hit_more([5.0, 5.0, 5.0], [5.0, 5.0, 5.0]).hit_dir, None);
+    }
+
+    #[test]
+    fn a_far_fighter_only_targets_a_guest_with_a_live_pose() {
+        let actor = FormId(0x100);
+        let mut peer = Peer { actor: Some(actor), ..Peer::default() };
+        assert!(far_guest(&peer).is_none());
+
+        let old = PlayerState::at(Place::Exterior(1), [1.0, 2.0, 3.0], 0.0);
+        peer.samples.push_back((0.0, old));
+        assert_eq!(far_guest(&peer), Some((actor, Space::World(1), old.feet)));
+        peer.samples.push_back((1.0, PlayerState { more: net::more_flag::LOADING, ..old }));
+        assert!(far_guest(&peer).is_none(), "the old pose is out of play as soon as the guest loads");
+
+        let arrived = PlayerState::at(Place::Interior(2), [4.0, 5.0, 6.0], 0.0);
+        peer.samples.push_back((2.0, arrived));
+        assert_eq!(far_guest(&peer), Some((actor, Space::Interior(2), arrived.feet)));
+        peer.down = true;
+        assert!(far_guest(&peer).is_none());
+        peer.down = false;
+        peer.lost = true;
+        assert!(far_guest(&peer).is_none());
+        peer.lost = false;
+        peer.actor = None;
+        assert!(far_guest(&peer).is_none());
+    }
 
     #[test]
     fn a_far_guns_pace_and_aim() {

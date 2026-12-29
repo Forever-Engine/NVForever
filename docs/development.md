@@ -327,6 +327,10 @@ crates/
   fnv-game      game rules: script instances, quests, conditions, events, functions, runner,
                 dialogue, detection, combat rules, crime and karma, aid, lockpicking,
                 hacking, followers
+  fnv-extender  the script extender functions (`nvse*`), over fnv-game: make games with its
+                `new_game` and `restore`, which install them. Its unit tests are built and
+                run with fnv-game's (`cargo test -p fnv-game --lib nvse_jip2`), its
+                integration tests are in crates/fnv-game/tests
   fnv-ai        AI packages carried out: destinations, navmesh travel, sandboxing, alert states
   fnv-nav       navmeshes: nav graph of a load order, paths, path following
   fnv-combat    weapons, ammo, projectiles, explosions, body parts, damage rules
@@ -339,7 +343,11 @@ engine/         Bevy workspace (its own):
   nvf-viewer    asset viewer
   nvforever     the game: world streaming, terrain, LOD, sky, water, trees, actors, AI,
                 combat, enhanced graphics, crash reports
+  nvf-base      the state every part of the game reads (play state, location, the simulation,
+                the pause clock, loading), below nvf-play and off wasmtime
   nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts
+  nvf-shader-types  shared GPU uniform types
+  nvf-tool-kit      shared egui widgets for live tools
 schemas/fnv/    record layouts as data (fnv.schema/1)
 schemas/nif/    NIF block layouts as data (fnv.nif.schema/1)
 schemas/script/ script function catalogue as data

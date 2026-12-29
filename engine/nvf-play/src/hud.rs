@@ -17,6 +17,7 @@
 //! - A bar's pips are set on whole pixels, all as wide as each other, whatever the
 //!   view's size (§4).
 
+use crate::sim::RefNames as _;
 use crate::combat::{Combat, HudWeapon};
 use crate::compass_strip::{StripNode, StripTexels, StripWindow};
 use crate::control::ControlLocks;
@@ -623,6 +624,9 @@ fn gather(
     } else {
         None
     };
+    // Nor while this player listens to another's conversation (`crate::coop_listen`), as in
+    // a conversation of its own.
+    let hidden = hidden.or_else(|| crate::coop_listen::holds_input().then_some("listening to another player's conversation"));
     let mut now = HudView { shown: hidden.is_none(), kill_cam: killcam, hidden, ..view.clone() };
     let mut sneak_who: Option<String> = None;
     // [design, #2659] Only the classic enemy piece survives playback, including its
@@ -881,7 +885,7 @@ fn place_name(
         let game = &script.as_deref()?.rt.as_ref()?.game;
         let cell = game.cell_of(fnv_sim::FormId::PLAYER_REF);
         if region.0 != cell || cell.is_none() {
-            *region = (cell, fnv_game::nvse_jg5::player_region_name(game));
+            *region = (cell, fnv_extender::nvse_jg5::player_region_name(game));
         }
         region.1.clone()
     })();
@@ -2060,8 +2064,8 @@ mod tests {
     fn detected_names_the_first_detectors_then_counts_the_rest() {
         let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(detected_word(&[], 2), "[DETECTED]");
-        assert_eq!(detected_word(&n(&["Easy Pete"]), 2), "[DETECTED BY Easy Pete]");
-        assert_eq!(detected_word(&n(&["Easy Pete", "Sunny"]), 2), "[DETECTED BY Easy Pete and Sunny]");
+        assert_eq!(detected_word(&n(&["Idle Walt"]), 2), "[DETECTED BY Idle Walt]");
+        assert_eq!(detected_word(&n(&["Idle Walt", "Penny"]), 2), "[DETECTED BY Idle Walt and Penny]");
         assert_eq!(detected_word(&n(&["A", "B", "C"]), 3), "[DETECTED BY A, B and C]");
         assert_eq!(detected_word(&n(&["A", "B", "C"]), 2), "[DETECTED BY A, B and 1 other]");
         assert_eq!(detected_word(&n(&["A", "B", "C", "D"]), 1), "[DETECTED BY A and 3 others]");
@@ -2384,7 +2388,7 @@ mod tests {
         let (lefts, width) = tick_lefts(ENEMY_MARKS.1 - ENEMY_MARKS.0, TICK_BLOCK, ENEMY_PIPS);
         let ticks = from + (lefts[0] + lefts[ENEMY_PIPS - 1] + width) / 2.0;
         assert!((ticks - ENEMY_MIDDLE).abs() < 0.5, "ticks {ticks} middle {ENEMY_MIDDLE}");
-        for name in ["Fiend", "Gecko", "Cazador", "NCR Trooper", "Legion Veteran Decanus", "HP:120 DT:4.00"] {
+        for name in ["Raver", "Skink", "Stinger", "MRP Trooper", "Cohort Veteran Captain", "HP:120 DT:4.00"] {
             let line = font.lines(name, None).remove(0);
             let x = centred_x(&font, &line, ENEMY_MIDDLE);
             let first = &line.glyphs[0];

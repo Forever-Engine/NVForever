@@ -17,11 +17,35 @@ mod itr;
 mod jip;
 mod quat;
 mod route;
-pub use jip::{JIP_NAMES, JIP_VERSION};
+pub use jip::{JipStores, PluginSupport, JIP_NAMES, JIP_VERSION};
 
 /// The version NVForever reports for a supported extender plugin, matched case-insensitively.
 pub fn plugin_version(name: &str) -> Option<f64> {
-    jip::PLUGINS.iter().find(|(plugin, _)| plugin.eq_ignore_ascii_case(name)).map(|&(_, version)| version)
+    jip::PLUGINS.iter().find(|(plugin, _, _)| plugin.eq_ignore_ascii_case(name)).map(|&(_, _, support)| {
+        match support {
+            PluginSupport::Versioned(version) => version,
+            PluginSupport::PresentUnversioned => jip::UNOBSERVED_VERSION,
+        }
+    })
+}
+
+/// Resolve a registered name or DLL stem for native requirements. Scripts use only
+/// registered names via [`plugin_version`] and retain their compatibility version [design].
+pub fn plugin_support(stem: &str) -> Option<PluginSupport> {
+    jip::PLUGINS.iter().find_map(|&(name, aliases, support)| {
+        (name.eq_ignore_ascii_case(stem) || aliases.iter().any(|alias| alias.eq_ignore_ascii_case(stem)))
+            .then_some(support)
+    })
+}
+
+/// Canonical registered plugin name for a registered name or DLL/alias stem (used so
+/// `[PluginVersions]` overrides keyed by registered name apply to DLL-stem checks too)
+/// [design].
+pub fn canonical_plugin_name(stem: &str) -> Option<&'static str> {
+    jip::PLUGINS.iter().find_map(|&(name, aliases, _)| {
+        (name.eq_ignore_ascii_case(stem) || aliases.iter().any(|alias| alias.eq_ignore_ascii_case(stem)))
+            .then_some(name)
+    })
 }
 
 /// A script value. Numbers are kept as `f64` [observed: float variables keep
@@ -265,6 +289,9 @@ pub trait Host {
     /// The statement whose run caused the skips reported since the last call: the
     /// innermost that holds them (for the mod log, which names the line).
     fn skipped_in(&mut self, _stmt: &Stmt) {}
+    /// Diagnostic only: `e` left no value or more than one, which stops the script
+    /// ([`VmError::Expression`]); told before the error is returned, on every run (#9619).
+    fn malformed(&mut self, _e: &Expr) {}
     /// Whether the last call ended the run the way `Return` does (a function such as
     /// `RemoveMe`, which "acts like a return" [documented: catalogue notes]). The VM
     /// asks after every statement; answering true also clears the request.
@@ -315,6 +342,13 @@ pub trait Host {
     /// GetModIndex, by the function's lower-case name) and read `answer`: for a host
     /// that keeps what the load order's scripts look for.
     fn plugin_asked(&mut self, _function: &str, _name: &str, _answer: f64) {}
+    /// User/config override for `IsPluginInstalled` / `GetPluginVersion`, checked BEFORE
+    /// the built-in table (`Some(Some(v))` reports installed at version `v`; `Some(None)`
+    /// reports absent `0` / `-1`; `None` falls through to built-in + dynamic lookup)
+    /// [design].
+    fn plugin_version_override(&self, _name: &str) -> Option<Option<f64>> {
+        None
+    }
     /// Dynamic plugin version override for plugins gated on installed mod data (for example
     /// `"yUI"` reported at `140.0` only when yUI/ySI files exist in Data, leaving unmodded
     /// vanilla sessions unchanged) [design].
@@ -973,6 +1007,9 @@ impl<'t, 'h> Vm<'t, 'h> {
         // script at `if GetStage Q 100 == 1` (GetStage given an extra argument, as three
         // INFO begin scripts of FalloutNV.esm are compiled), running neither arm
         // [observed 2026-10-30, capture o4_00_probe; observer-checks.md check 32].
+        if stack.len != 1 {
+            self.host.malformed(e);
+        }
         match stack.len {
             1 => Ok(stack.inline[0]),
             0 => Err(VmError::Expression("empty".into())),
@@ -2529,22 +2566,9 @@ impl Vm<'_, '_> {
             None => None,
         };
         const INLINE_ARGS: usize = 8;
-        let mut inline_buf: [std::mem::MaybeUninit<ArgValue>; INLINE_ARGS] =
-            [const { std::mem::MaybeUninit::uninit() }; INLINE_ARGS];
-        struct InlineArgs {
-            buf: [std::mem::MaybeUninit<ArgValue>; INLINE_ARGS],
-            len: usize,
-        }
-        impl Drop for InlineArgs {
-            fn drop(&mut self) {
-                for slot in &mut self.buf[..self.len] {
-                    // SAFETY: slots `0..self.len` were initialized in order.
-                    unsafe { slot.assume_init_drop() };
-                }
-            }
-        }
         if c.args.len() <= INLINE_ARGS {
-            let mut args = InlineArgs { buf: inline_buf, len: 0 };
+            let mut args = [const { ArgValue::Enum(0) }; INLINE_ARGS];
+            let mut len = 0;
             for (k, a) in c.args.iter().enumerate() {
                 let val = match a {
                     XExpr::Enum { code } => ArgValue::Enum(*code),
@@ -2562,14 +2586,11 @@ impl Vm<'_, '_> {
                         (v, _) => ArgValue::Value(v.value()?),
                     },
                 };
-                args.buf[args.len].write(val);
-                args.len += 1;
+                args[len] = val;
+                len += 1;
             }
-            // SAFETY: `args.buf[..args.len]` are initialized `ArgValue` elements.
-            let slice = unsafe { std::slice::from_raw_parts(args.buf.as_ptr().cast::<ArgValue>(), args.len) };
-            return Ok(XVal::from_value(self.host.call(opcode, on, slice).map_err(VmError::Host)?));
+            return Ok(XVal::from_value(self.host.call(opcode, on, &args[..len]).map_err(VmError::Host)?));
         }
-        let _ = &mut inline_buf;
         let mut args = Vec::with_capacity(c.args.len());
         for (k, a) in c.args.iter().enumerate() {
             args.push(match a {
@@ -4039,7 +4060,10 @@ impl Vm<'_, '_> {
             // (`jip::PLUGINS`): reported installed at the version their functions follow.
             "isplugininstalled" | "getpluginversion" => {
                 let p = text(val(self, 0)?).unwrap_or_default();
-                let found = plugin_version(&p).or_else(|| self.host.dynamic_plugin_version(&p));
+                let found = match self.host.plugin_version_override(&p) {
+                    Some(overridden) => overridden,
+                    None => plugin_version(&p).or_else(|| self.host.dynamic_plugin_version(&p)),
+                };
                 let answer = match (n, found) {
                     ("isplugininstalled", f) => f64::from(u8::from(f.is_some())),
                     (_, Some(v)) => v,
@@ -4613,7 +4637,7 @@ fn format_at(lname: &str) -> Option<usize> {
     match lname {
         "addtilefromtemplate" => Some(0),
         // [documented: ShowTextInputMenu `callback width height "title" values…`,
-        // SetTextInputString `"text" values…`] (fnv_game::nvse_jip12).
+        // SetTextInputString `"text" values…`] (fnv_extender::nvse_jip12).
         "settextinputstring" => Some(0),
         "showtextinputmenu" => Some(3),
         "setuistringex" | "setuistringalt" | "injectuicomponent" | "attachuicomponent" | "modelhasblock" | "cccsetstring" => Some(1),
@@ -4647,7 +4671,7 @@ fn out_params(lname: &str) -> Option<&'static [usize]> {
         "getangleex" => &[0, 1, 2],
         // [documented: GetActorVelocityAlt, "placed into the 3 specified Script Variables"].
         "getactorvelocityalt" => &[0, 1, 2],
-        // JIP batch 13 (fnv_game::nvse_jip13).
+        // JIP batch 13 (fnv_extender::nvse_jip13).
         "getangularvelocityalt" | "getlinearvelocityalt" => &[1, 2, 3],
         "getreticleposalt" => &[0, 1, 2],
         "getanglesbetweenpoints" => &[6, 7],

@@ -290,6 +290,8 @@ struct Playing {
     /// activator ([`Said::through`]).
     place: FormId,
     through: bool,
+    /// The talking activator the line is said or the conversation held through ([`Said::via`]).
+    via: Option<FormId>,
     response: usize,
     entity: Option<Entity>,
     /// Real time (seconds since start) at which the sound is over (moved on by the time
@@ -314,6 +316,14 @@ struct Playing {
     pan: Option<Pan>,
 }
 
+impl Playing {
+    /// The sound stood still for a frame of `dt` real seconds (its line is held).
+    fn stand_still(&mut self, dt: f64) {
+        self.ends_at += dt;
+        self.held_secs += dt;
+    }
+}
+
 /// A response being said, for what follows the voice (lip sync, `nvforever`'s
 /// `lips.rs`): who, the sound's file, and when it started and ends on the real-time
 /// clock (`Time<Real>`, seconds since start) — also with `--no-voice`.
@@ -324,6 +334,9 @@ pub struct Spoken<'a> {
     pub info: FormId,
     pub response: usize,
     pub path: Option<&'a str>,
+    /// The talking activator the line is said through, or the conversation held through
+    /// (an intercom; `talk_clips.rs` in nvforever plays its `Talking` sequence).
+    pub through: Option<FormId>,
     pub started_at: f64,
     /// Moves on while the sound is held.
     pub ends_at: f64,
@@ -333,10 +346,19 @@ pub struct Spoken<'a> {
     pub held_secs: f64,
 }
 
+/// Seconds into a sound at real time `now` that started at `started_at` and has stood still
+/// for `held_secs` since. Never before its start: for a sound held from its first frame on (a
+/// line whose begin script opens a menu, #9143) the three cancel out but for the rounding of
+/// the frames' sum, which fell below 0 on some frames and not on others, and a mouth has
+/// nothing to show before the sound starts.
+pub fn sound_position(now: f64, started_at: f64, held_secs: f64) -> f64 {
+    (now - started_at - held_secs).max(0.0)
+}
+
 impl Spoken<'_> {
     /// Seconds into the sound at real time `now`: it stands still while the sound is held.
     pub fn position(&self, now: f64) -> f64 {
-        now - self.started_at - self.held_secs
+        sound_position(now, self.started_at, self.held_secs)
     }
 }
 
@@ -351,10 +373,34 @@ impl VoiceState {
             info: p.info,
             response: p.response,
             path: p.path.as_deref(),
+            through: p.via,
             started_at: p.started_at - p.offset,
             ends_at: p.ends_at,
             held_secs: p.held_secs,
         })
+    }
+}
+
+/// For the tests of what follows the voice (`nvforever`'s `lips.rs`): lines said without
+/// a game, held as [`play`] holds them.
+#[cfg(any(test, feature = "test-support"))]
+impl VoiceState {
+    /// `speaker` starts saying a line whose sound is `path`, `seconds` long, at real time `now`.
+    pub fn test_say(&mut self, speaker: FormId, path: &str, now: f64, seconds: f64) {
+        self.playing.insert(
+            speaker,
+            Playing { info: FormId(0), place: speaker, through: false, via: None, response: 0, entity: None, ends_at: now + seconds, conversation: true, held: false, remaining: seconds, path: Some(path.to_string()), started_at: now, held_secs: 0.0, offset: 0.0, pan: None },
+        );
+    }
+
+    /// Every line stands still for a frame of `dt` real seconds.
+    pub fn test_hold(&mut self, dt: f64) {
+        self.playing.values_mut().for_each(|p| p.stand_still(dt));
+    }
+
+    /// `speaker`'s line is over, or was skipped.
+    pub fn test_stop(&mut self, speaker: FormId) {
+        self.playing.remove(&speaker);
     }
 }
 
@@ -369,10 +415,14 @@ pub struct VoiceState {
     pub started: u64,
     /// Responses that started without a file, leaving out the silent ones ([`silent_text`]:
     /// no words to say, so no file is expected) and those no voice has a file of
-    /// ([`VoiceBank::recorded`]); the reports' `audio` anomaly reads this.
+    /// ([`VoiceBank::recorded`]) or whose speaker has no voice type; the reports' `audio` anomaly reads this.
     pub missing: u64,
     /// Responses that started with no file in any voice (never recorded, #6810).
     pub unrecorded: u64,
+    /// Responses that another voice has a file of, said by a speaker whose record names no
+    /// voice type (Black Mountain's Nightkin, #10438): not missing, there is no folder to
+    /// look in [hypothesis: silent in the original too, voice.md §7].
+    pub voiceless: u64,
     /// The last of those responses (the reports' `audio` anomaly names it, #6810).
     pub last_missing: Option<MissingLine>,
     /// Responses that started out of the player's hearing (no sound, no subtitle).
@@ -447,7 +497,17 @@ pub fn response_at(lengths: &[f64], elapsed: f64) -> usize {
 /// taken from the simulation (between frames the runtime's own world is swapped out,
 /// `script::with_world`).
 pub fn line_lengths(g: &Game, sim: &SimState, s: &Speech) -> Vec<f64> {
-    g.response_lengths_voiced(sim.base_of(s.speaker.0), voice_base(g, sim, s.speaker), s.info)
+    let (placed, base) = voice_bases(g, sim, s.speaker, s.speaks_as);
+    g.response_lengths_voiced(placed, base, s.info)
+}
+
+/// The placed base and the base whose voice it is of a line `speaker` says, or says as the
+/// actor base `speaks_as` (`fnv_game::game::Speech::speaks_as`, #10224).
+fn voice_bases(g: &Game, sim: &SimState, speaker: FormId, speaks_as: Option<FormId>) -> (Option<FormId>, Option<FormId>) {
+    match speaks_as {
+        Some(b) => (Some(b), Some(g.voice_base_in(&sim.world, b, speaker))),
+        None => (sim.base_of(speaker.0), voice_base(g, sim, speaker)),
+    }
 }
 
 /// The base form whose voice type a speaker speaks with: its template chain's "Traits"
@@ -485,6 +545,11 @@ struct Said {
     /// one, or a conversation held through one (`fnv_game::dialogue::Conversation::through`,
     /// whose lines are placed on the actor and keep their distance).
     intercom: bool,
+    /// That talking activator (`Speech::through`, `Conversation::through`).
+    via: Option<FormId>,
+    /// The actor base whose voice it is in place of the speaker's
+    /// (`fnv_game::game::Speech::speaks_as`).
+    speaks_as: Option<FormId>,
     info: FormId,
     /// Index in record order.
     response: usize,
@@ -509,12 +574,12 @@ fn said_now(g: &Game, sim: &SimState) -> Vec<Said> {
     let mut out: Vec<Said> =
         g.speech.iter().filter(|s| s.remote || !hosts.contains(&s.speaker)).map(|s| {
             let through = said_through_activator(g, s);
-            Said { speaker: s.speaker, place: s.place(), through, intercom: through, info: s.info, response: speech_response(g, sim, s), remaining: s.remaining, conversation: false, two_d: s.two_d }
+            Said { speaker: s.speaker, place: s.place(), through, intercom: through, via: s.through, speaks_as: s.speaks_as, info: s.info, response: speech_response(g, sim, s), remaining: s.remaining, conversation: false, two_d: s.two_d }
         }).collect();
     if let Some((c, line)) = g.dialogue.as_ref().and_then(|c| Some((c, c.line.as_ref()?))) {
         let order = g.data.infos.get(&line.info).map(|d| d.response_order()).unwrap_or_default();
         if let Some(&r) = order.get(line.response) {
-            out.push(Said { speaker: c.actor, place: c.actor, through: false, intercom: c.through.is_some(), info: line.info, response: r, remaining: line.remaining, conversation: true, two_d: false });
+            out.push(Said { speaker: c.actor, place: c.actor, through: false, intercom: c.through.is_some(), via: c.through, speaks_as: None, info: line.info, response: r, remaining: line.remaining, conversation: true, two_d: false });
         }
     }
     out
@@ -724,8 +789,7 @@ fn play(
         let pause = paused.0 && !g.world_runs_in_menu;
         let hold = if g.line_goes_on_in_menu(*speaker) { pause } else { line_held(p.conversation, pause, g.time_held(), g.menu.is_some()) };
         if hold {
-            p.ends_at += time.delta_secs_f64();
-            p.held_secs += time.delta_secs_f64();
+            p.stand_still(time.delta_secs_f64());
         }
         if hold != p.held {
             p.held = hold;
@@ -756,8 +820,7 @@ fn play(
                 }
             }
         }
-        let placed = sim.base_of(s.speaker.0);
-        let base = voice_base(g, &sim, s.speaker);
+        let (placed, base) = voice_bases(g, &sim, s.speaker, s.speaks_as);
         let fitted = g.response_seconds_voiced(placed, base, s.info, k);
         let who = g.data.name(s.speaker);
         let number = bank.index.lines.get(&s.info.0).and_then(|l| l.responses.get(k)).map_or(0, |r| r.number);
@@ -776,7 +839,10 @@ fn play(
             Some(vt) => bank.file_for_voice(s.info.0, k, vt.0),
             None => base.and_then(|b| bank.file(s.info.0, k, b.0)),
         };
-        let file = own.or_else(|| fixed.and_then(|f| bank.file(s.info.0, k, f.0)));
+        // Last, the placed record's own voice, for a line bound to it (#10439).
+        let file = own
+            .or_else(|| fixed.and_then(|f| bank.file(s.info.0, k, f.0)))
+            .or_else(|| bank.file_for_voice(s.info.0, k, g.record_voice(placed, base, s.info)?.0));
         // A line outside the conversation is heard from where it is said, or not at all;
         // a 2D one (Say's is2D) as the conversation's.
         // How far: from the nearer listener (`crate::sfx::heard_distance`).
@@ -815,7 +881,7 @@ fn play(
             info!("voice: {who} line {} response {number} plays its sound {}{}", g.data.name(s.info), g.data.name(sound), if out_of_hearing.is_some() { " [out of hearing]" } else { "" });
             st.playing.insert(
                 s.speaker,
-                Playing { info: s.info, place: s.place, through: s.through, response: k, entity: None, ends_at: now + fitted, remaining: s.remaining, path: None, started_at: now, held_secs: 0.0, conversation: s.conversation, held: false, pan, offset: 0.0 },
+                Playing { info: s.info, place: s.place, through: s.through, via: s.via, response: k, entity: None, ends_at: now + fitted, remaining: s.remaining, path: None, started_at: now, held_secs: 0.0, conversation: s.conversation, held: false, pan, offset: 0.0 },
             );
             continue;
         }
@@ -962,6 +1028,10 @@ fn play(
                     // No voice has a file of it: never recorded, nothing to find (#6810).
                     st.unrecorded += 1;
                     info!("voice: {who} line {} response {number} has no recording in any voice (said silent, for its text's length)", g.data.name(s.info));
+                } else if vt.is_none() {
+                    // The speaker's record names no voice type: no file to look for (#10438).
+                    st.voiceless += 1;
+                    info!("voice: {who} has no voice type: line {} response {number} is said silent", g.data.name(s.info));
                 } else {
                     info!("voice: no file for {who} line {} response {number} (voice type {}; tried {})", g.data.name(s.info), line.voice_type.as_deref().unwrap_or("none"), line.tried.as_deref().unwrap_or("no path"));
                     if !silent_text(text) {
@@ -980,7 +1050,7 @@ fn play(
         st.unheard += u64::from(out_of_hearing.is_some());
         st.playing.insert(
             s.speaker,
-            Playing { info: s.info, place: s.place, through: s.through, response: k, entity, ends_at: now + seconds, remaining: s.remaining, path: file, started_at: now, held_secs: 0.0, conversation: s.conversation, held: false, pan, offset },
+            Playing { info: s.info, place: s.place, through: s.through, via: s.via, response: k, entity, ends_at: now + seconds, remaining: s.remaining, path: file, started_at: now, held_secs: 0.0, conversation: s.conversation, held: false, pan, offset },
         );
     }
     // The lines cut to one cry end with it (and DeathResponse comes then).
@@ -1050,8 +1120,8 @@ impl Plugin for VoicePlugin {
 fn report(mut exit: MessageReader<AppExit>, state: Res<VoiceState>) {
     if exit.read().next().is_some() {
         info!(
-            "voice summary: {} responses started with a file, {} without one, {} started out of the player's hearing (silent, no subtitle while out of it), {} through the voice filter, {} through the room's reverb, {} long generic death files cut to one cry, {} with no recording in any voice",
-            state.started, state.missing, state.unheard, state.filtered, state.reverbed, state.one_cry, state.unrecorded
+            "voice summary: {} responses started with a file, {} without one, {} started out of the player's hearing (silent, no subtitle while out of it), {} through the voice filter, {} through the room's reverb, {} long generic death files cut to one cry, {} with no recording in any voice, {} by a speaker without a voice type",
+            state.started, state.missing, state.unheard, state.filtered, state.reverbed, state.one_cry, state.unrecorded, state.voiceless
         );
     }
 }
@@ -1175,6 +1245,30 @@ mod tests {
         // The pause menu holds everything.
         assert!(line_held(true, true, true, false));
         assert!(line_held(false, true, false, false));
+    }
+
+    /// #9143: a line whose begin script opens a menu is held from its first frame on, so
+    /// its sound stays at its very start. The clock's rounding must not put it before that
+    /// on some frames: there is nothing to show there, and a mouth following it flickered.
+    #[test]
+    fn a_sound_held_from_its_start_is_never_before_it() {
+        use std::time::Duration;
+        let who = FormId(0x10);
+        for start in [12.3, 95.7, 640.1] {
+            let mut clock = Duration::from_secs_f64(start);
+            let mut st = VoiceState::default();
+            st.test_say(who, "a.ogg", clock.as_secs_f64(), 3.0);
+            for i in 0..600u64 {
+                let dt = Duration::from_nanos(15_000_000 + (i * 7_919_333) % 3_000_000);
+                clock += dt;
+                st.test_hold(dt.as_secs_f64());
+                let at = st.spoken().next().unwrap().position(clock.as_secs_f64());
+                assert!((0.0..1e-9).contains(&at), "frame {i} from {start}: {at:e}");
+            }
+            // Let go, it goes on from there.
+            let at = st.spoken().next().unwrap().position(clock.as_secs_f64() + 0.8);
+            assert!((at - 0.8).abs() < 1e-9, "{at}");
+        }
     }
 
     #[test]
@@ -1433,6 +1527,7 @@ end
             remote: false,
             leads_on: false,
             through: through.then_some(FormId(ACTIVATOR_REF)),
+            speaks_as: None,
         };
 
         let mut app = App::new();
@@ -1486,6 +1581,24 @@ end
         (reported_gain, pan_gains, mod_db, vs.started, vs.unheard)
     }
 
+    /// #10224: a line Say has an activator speak as another actor is played in that actor's
+    /// voice, the activator's own line in none of his.
+    #[test]
+    fn a_line_said_as_another_actor_is_in_his_voice() {
+        use fnv_sim::forms::{ActorBase, BaseData, BaseForm};
+        let base = |id: u32, sig: &[u8; 4], data| BaseForm { id: FormId(id), sig: *sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data };
+        let bases = vec![
+            base(0x800, b"ACTI", BaseData::Activator),
+            base(0x801, b"NPC_", BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })),
+        ];
+        let sim = crate::sim::test_world::sim(bases, vec![crate::sim::test_world::placed(0x900, 0x800)]);
+        let script = ScriptState::over_no_plugins();
+        let g = &script.rt.as_ref().unwrap().game;
+        let (activator, actor) = (Some(FormId(0x800)), Some(FormId(0x801)));
+        assert_eq!(voice_bases(g, &sim, FormId(0x900), None), (activator, activator));
+        assert_eq!(voice_bases(g, &sim, FormId(0x900), actor), (actor, actor));
+    }
+
     /// A talking activator that says a line itself (TTW's Project Purity intercoms and
     /// pipe loudspeaker, issue #9497) is heard as a line said through one: no distance
     /// fall-off and the intercom EQ. An actor's own line is not.
@@ -1536,6 +1649,7 @@ end
             remote: false,
             leads_on: false,
             through,
+            speaks_as: None,
         };
         assert!(game.is_talking_activator(speaker_ref));
         assert!(said_through_activator(game, &line(speaker_ref, None)), "the activator speaking itself");

@@ -6,11 +6,18 @@
 //!   that opens (`Action::Open` on a CONT; a locked one keeps its lock prompt), a body or ash
 //!   pile to search (`Action::Search`) or a pocket the player may pick (`Action::Steal`
 //!   with no refusal, `fnv_game::Game::pickpocket_refusal`), and the NVF Features row Quick
-//!   Loot is on (off by default). Not for a container or body whose script has an OnActivate
-//!   block or waits for its lid with `IsAnimPlaying` (#5795: the menu plays the lid), one
-//!   set off by its activate parents only or one that cannot be activated: the
-//!   game's own activation decides those, so their prompt stays as it is. A pocket follows
-//!   E while sneaking, which picks it past an OnActivate block (#6530).
+//!   Loot is on (off by default). Not for a container or body whose script's OnActivate
+//!   block replaces or may block the search, or waits for its lid with `IsAnimPlaying`
+//!   (#5795: the menu plays the lid), one set off by its activate parents only or one that
+//!   cannot be activated: the game's own activation decides those, so their prompt stays as
+//!   it is. A pocket follows E while sneaking, which picks it past an OnActivate block (#6530).
+//! - **An OnActivate block that passes the activation on** (#9700): a block that reaches a
+//!   bare `Activate` whatever its conditions come to (Primm's residents, who note the
+//!   citizen for a quest and then `Activate`; `fnv_game::data::Compiled::on_activate_passes_on`)
+//!   only adds to the search, so the list shows. Looking runs nothing; the block runs at
+//!   the first take of each showing of the list, as one search with E runs it once, with
+//!   its own `Activate` opening no menu (`crate::script::Runtime::quick_loot_block`)
+//!   [design, #9700]. T's full menu is E's activation, block and all.
 //! - **Keys** (the player's bindings): Activate (E) takes the selected stack, Ready Item (R)
 //!   takes everything (not from a pocket: each item is its own roll), Wait (T) opens the
 //!   full container or pickpocket menu as Activate would without Quick Loot (so does
@@ -44,6 +51,7 @@ use crate::{PlayState, RefChanged};
 use bevy::image::CompressedImageFormatSupport;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
+use fnv_extender::traits::NvseShowoffGame;
 use fnv_sim::forms::BaseData;
 use fnv_sim::FormId;
 use fnv_game::game::event;
@@ -187,6 +195,12 @@ pub struct Shown {
     pub model: MenuModel,
     /// Seconds since the rows were read from the simulation.
     since_read: f32,
+    /// The target's OnActivate block, which passes the activation on, has yet to run for
+    /// this showing: the first take runs it ([`take_allowed`], #9700).
+    block: bool,
+    /// When Shift is held with Quick Use (`bQuickUse`) enabled and the selected row is
+    /// quick-usable, holds the live action verb ("Equip" or "Use") [design].
+    quick_use_verb: Option<&'static str>,
 }
 
 impl Shown {
@@ -288,7 +302,8 @@ impl Spec {
             .collect();
         let steal = s.crime;
         // NVForever's own words in the chosen language (`lang/*.toml`, `fnv_util::words`).
-        let mut prompts = vec![format!("{} {}", key(Control::Activate), tr(if steal { STEAL } else { TAKE }))];
+        let first_verb = s.quick_use_verb.map_or_else(|| tr(if steal { STEAL } else { TAKE }), tr);
+        let mut prompts = vec![format!("{} {}", key(Control::Activate), first_verb)];
         if s.kind != Kind::Pocket {
             prompts.push(format!("{} {}", key(Control::ReadyItem), if steal { tr(STEAL_ALL) } else { crate::pipboy::labels::label("sTakeAll", tr(TAKE_ALL)) }));
         }
@@ -753,7 +768,7 @@ fn wanted(t: &crate::activate::Targeted, container: bool, g: &mut fnv_game::Game
         return g.pickpocket_refusal(id).is_none().then_some(kind);
     }
     // The game's own activation decides the rest (module notes): a refused or parent-only
-    // reference, or one whose OnActivate block runs instead of the default action
+    // reference, or one whose OnActivate block replaces or may block the default action
     // (`script.rs` `activate_by_hand`).
     if !by_hand_default(id, g) {
         return None;
@@ -761,15 +776,24 @@ fn wanted(t: &crate::activate::Targeted, container: bool, g: &mut fnv_game::Game
     Some(kind)
 }
 
-/// Whether activating `id` by hand takes the default action: not refused, not parent-only,
-/// and no OnActivate block on its script.
+/// Whether activating `id` by hand comes to the default action: not refused, not
+/// parent-only, and its script has no OnActivate block or one that passes the activation
+/// on whatever happens (`Compiled::on_activate_passes_on`, #9700: Primm's residents). A
+/// block that may end without its `Activate` (a locked trunk's refusal, a message in the
+/// search's place) keeps its prompt and E.
 fn by_hand_default(id: FormId, g: &fnv_game::Game) -> bool {
     if g.activation_refused(id) || g.parent_activate_only(id) {
         return false;
     }
     // A script that waits for the container's lid (`IsAnimPlaying`, #5795) is left to the
     // menu, which plays the lid's Open first (`crate::container_anim`).
-    !g.ref_script(id).and_then(|s| g.data.script(s)).is_some_and(|u| u.has_block(event::ON_ACTIVATE) || u.calls_is_anim_playing())
+    !g.ref_script(id).and_then(|s| g.data.script(s)).is_some_and(|u| (u.has_block(event::ON_ACTIVATE) && !u.on_activate_passes_on()) || u.calls_is_anim_playing())
+}
+
+/// Whether `id`'s script has an OnActivate block: on a target [`by_hand_default`] let
+/// through, one that passes the activation on, to be run by the first take (#9700).
+fn on_activate_block(id: FormId, g: &fnv_game::Game) -> bool {
+    g.ref_script(id).and_then(|s| g.data.script(s)).is_some_and(|u| u.has_block(event::ON_ACTIVATE))
 }
 
 fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut crate::script::Runtime) -> Option<Shown> {
@@ -792,8 +816,10 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
         }
         _ => MenuModel::open_container(&mut sim.world, holder),
     };
+    // Read with the world attached, as `wanted` was (`script::with_world`).
+    let block = kind != Kind::Pocket && crate::script::with_world(rt, sim, |rt| on_activate_block(id, &rt.game));
     match opened {
-        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0 }),
+        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block, quick_use_verb: None }),
         Err(e) => {
             warn!("quick loot: 0x{:08X} {}: cannot be listed: {e}", t.form_id, t.name);
             None
@@ -801,17 +827,38 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
     }
 }
 
-/// A take from a container or a body is the player's activation of it, without the menu:
-/// the extender's OnActivate and ShowOff:OnPreActivate run as for E's full menu, so a mod that
-/// plays a loot animation on them (B42 Loot) hears each take [design, #9036;
-/// `fnv_game::Game::quick_loot_activation`]. `false`: a pre-activation handler vetoed it.
+/// A take from a container or a body notifies the extender's `OnActivate` handlers without
+/// firing `ShowOff:OnPreActivate` [design, #9036; `fnv_game::Game::quick_loot_activation`]:
+/// T still uses the cancellable opening path. Mod hook choices remain a hypothesis.
+/// `false`: activation on the target is refused.
 /// A pocket's take sends none, as E's pickpocket menu sends none (`activate::activate` opens
 /// it before any script runs).
-fn take_allowed(kind: Kind, target: u32, sim: &mut SimState, rt: Option<&mut crate::script::Runtime>) -> bool {
+///
+/// `block`: the target's OnActivate block, which passes the activation on, has yet to run
+/// for this showing of the list (#9700). This take is then E's whole activation without
+/// the menu: the same events, then the block and what it does, its own `Activate` opening
+/// nothing (`crate::script::Runtime::quick_loot_block`); `false` as well when the block
+/// did not come to the search after all. Once per showing, not per take [design, #9700:
+/// one search with E runs the block once however many items are then taken; a block that
+/// counts or shows a message would do so for every item otherwise].
+fn take_allowed(kind: Kind, target: u32, block: bool, sim: &mut SimState, rt: Option<&mut crate::script::Runtime>) -> bool {
     match rt {
+        Some(rt) if kind != Kind::Pocket && block => crate::script::with_world(rt, sim, |rt| rt.quick_loot_block(FormId(target))),
         Some(rt) if kind != Kind::Pocket => crate::script::with_world(rt, sim, |rt| rt.game.quick_loot_activation(FormId(target))),
         _ => true,
     }
+}
+
+/// Hotkeys toggle worn apparel off. Quick Use must only equip it.
+fn row_quick_use(id: FormId, sim: &mut SimState) -> Option<&'static str> {
+    let item = sim.forms.item(id)?;
+    let verb = crate::activate::quick_use_verb(&item)?;
+    if item.kind == fnv_sim::forms::ItemKind::Armor
+        && sim.world.inventory_mut(FormId::PLAYER_REF).is_ok_and(|inv| inv.is_equipped(id))
+    {
+        return None;
+    }
+    Some(verb)
 }
 
 type Overlays<'w> = (
@@ -829,6 +876,7 @@ type Out<'w> = (
     MessageWriter<'w, crate::pickpocket::Pickpocketed>,
     MessageWriter<'w, RefChanged>,
     MessageWriter<'w, crate::ui_sounds::UiSound>,
+    Option<MessageWriter<'w, crate::ItemUsed>>,
 );
 
 /// Whether a scripted HUD quick-loot mod is actively showing its own overlay [design].
@@ -883,7 +931,7 @@ pub(crate) fn follow(
     mut sim: ResMut<SimState>,
     script: Option<ResMut<crate::script::ScriptState>>,
     (wheel, vats, creator, driven, kill_cam, locks, hud_hidden): Overlays,
-    (mut taken, mut stolen, mut changed, mut sounds): Out,
+    (mut taken, mut stolen, mut changed, mut sounds, mut used): Out,
 ) {
     let mut script = script;
     let rest_binding = input.bindings.get(Control::Rest);
@@ -956,6 +1004,17 @@ pub(crate) fn follow(
         s.model.apply(&mut sim.world, Command::Scroll(steps));
         info!("quick loot: the controller moves the selection {} to row {}", if steps < 0 { "up" } else { "down" }, s.selected() + 1);
     }
+    // Quick Use (`bQuickUse` / `bRealtimeQuickUse`): holding Shift on a quick-usable row
+    // previews Equip / Use in the prompt and equips/consumes one unit on Activate [design].
+    let quick_held = script.as_deref().and_then(|st| st.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.quick_use)
+        && input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    s.quick_use_verb = if quick_held {
+        s.rows()
+            .get(s.selected())
+            .and_then(|r| row_quick_use(r.item, &mut sim))
+    } else {
+        None
+    };
     let pressed = press(
         input.just_pressed(Control::Activate),
         input.just_pressed(Control::ReadyItem),
@@ -963,7 +1022,7 @@ pub(crate) fn follow(
         s.kind,
         s.rows().is_empty(),
     );
-    let cmd = match pressed {
+    let mut cmd = match pressed {
         None => return,
         Some(Press::Full) => {
             let why = if input.just_pressed(Control::Activate) { " (Activate on an empty list)" } else { "" };
@@ -973,9 +1032,28 @@ pub(crate) fn follow(
         }
         Some(Press::Take(cmd)) => cmd,
     };
-    if !take_allowed(s.kind, s.target, &mut sim, script.as_mut().and_then(|st| st.rt.as_mut())) {
+    if !take_allowed(s.kind, s.target, s.block, &mut sim, script.as_mut().and_then(|st| st.rt.as_mut())) {
         info!("quick loot: {cmd:?} on 0x{:08X} \"{}\": the activation was prevented", s.target, s.title);
         return;
+    }
+    if std::mem::take(&mut s.block) {
+        info!("quick loot: the OnActivate block of 0x{:08X} \"{}\" ran before the take, once for this list", s.target, s.title);
+        // The block may have changed what the target holds: the take is from what is there now.
+        if let Err(e) = s.model.refresh(&mut sim.world) {
+            warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
+        }
+    }
+    let quick_use_item = (cmd == Command::Stack && quick_held)
+        .then(|| {
+            s.rows()
+                .get(s.selected())
+                .filter(|r| row_quick_use(r.item, &mut sim).is_some())
+                .map(|r| (r.item, r.name.clone(), crate::hotkeys::Slot { item: r.item.0, mods: r.mods, condition: r.condition }))
+        })
+        .flatten();
+    if quick_use_item.is_some() {
+        // Quick Use takes one unit from a stack so e.g. Shift+E on 5 Stimpaks uses 1 and leaves 4.
+        cmd = Command::OneSingle;
     }
     let a = s.take(&mut sim, script.as_deref_mut(), cmd);
     if !a.taken.is_empty() || !a.picked.is_empty() {
@@ -1009,6 +1087,24 @@ pub(crate) fn follow(
         // `HOLDS` stays set this frame: the E that was caught is not Activate's as well
         // (it would open the pocket); the next frame lets it go.
         return;
+    }
+    // Quick Use: equip weapon / 0-DT apparel or consume aid/book taken with Shift+E [design].
+    if let Some((item_id, item_name, slot)) = quick_use_item.filter(|_| !a.taken.is_empty() || !a.picked.is_empty()) {
+        let allowed = match script.as_deref_mut().and_then(|st| st.rt.as_mut()).filter(|rt| rt.game.has_pre_activate_inventory_handlers()) {
+            Some(rt) => crate::script::with_world(rt, &mut sim, |rt| rt.game.pre_activate_inventory_item(FormId::PLAYER_REF, item_id, 0, true)),
+            None => true,
+        };
+        if allowed {
+            let r = crate::hotkeys::use_live_slot(&mut sim, script.as_deref_mut(), Some(slot));
+            if let crate::hotkeys::Used::UsedUp(u) = r {
+                if let Some(m) = used.as_mut() {
+                    m.write(crate::ItemUsed { item: u.0, limb: None });
+                }
+            }
+            info!("quick loot: quick use 0x{:08X} {}: {} (tweak)", item_id.0, item_name, r.describe(&item_name));
+        } else {
+            info!("quick loot: quick use 0x{:08X} {} prevented by script", item_id.0, item_name);
+        }
     }
     if let Err(e) = s.model.refresh(&mut sim.world) {
         warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
@@ -1407,12 +1503,12 @@ mod tests {
 
     fn rows() -> Vec<RowSpec> {
         vec![
-            row("10mm Pistol", 1, false),
-            row("10mm Round", 240, false),
-            row("Stimpak", 2, true),
-            row("Purified Water", 3, false),
-            row("Sunset Sarsaparilla Star Bottle Cap", 1057, false),
-            row("Scrap Metal", 1, false),
+            row("Test Pistol", 1, false),
+            row("Test Round", 240, false),
+            row("Bandage", 2, true),
+            row("Lukewarm Water", 3, false),
+            row("Meadow Raspberryade Star Bottle Lid", 1057, false),
+            row("Broken Tile", 1, false),
         ]
     }
 
@@ -1520,7 +1616,8 @@ End)"#, u8::from(allow)), Default::default()).unwrap();
     /// #6530: sneaking, E picks a living actor's pockets without running its OnActivate
     /// block (`activate::activate` handles `Action::Steal` first), so the list shows a
     /// scripted actor's pockets as well as a plain one's; a container with the same
-    /// OnActivate block still gets no list (the block runs instead of the menu).
+    /// OnActivate block still gets no list (the block, which never calls `Activate`, runs
+    /// instead of the menu; one that passes the activation on is #9700's, below).
     #[test]
     fn a_scripted_actors_pockets_are_listed_but_not_a_scripted_container() {
         use crate::script::ScriptState;
@@ -1564,7 +1661,7 @@ End)"#, u8::from(allow)), Default::default()).unwrap();
         });
         assert_eq!(guard, Some(Kind::Pocket), "E steals past the OnActivate block, so the list does too");
         assert_eq!(plain, Some(Kind::Pocket));
-        assert_eq!(trunk, None, "a container's OnActivate block runs instead of the menu");
+        assert_eq!(trunk, None, "a container's OnActivate block with no Activate runs instead of the menu");
     }
 
     /// #5795: a container whose script waits for its lid (`IsAnimPlaying`, Fallout 3's
@@ -1624,10 +1721,8 @@ End");
         assert_eq!(plain, Some(Kind::Container));
     }
 
-    /// #9036: a take through the list is the player's activation of the container, so a
-    /// loot-animation mod's handlers (B42 Loot) hear it: the extender's OnActivate with the
-    /// container and the player, then ShowOff:OnPreActivate, whose veto stops the take. A
-    /// pocket's take sends neither, as E's pickpocket menu does not.
+    /// Ordinary list takes send OnActivate even with a veto handler installed.
+    /// A pocket take sends neither event.
     #[test]
     fn a_take_sends_the_players_activation_events() {
         use crate::script::ScriptState;
@@ -1645,19 +1740,110 @@ End");
         let XVal::Ref(trunk) = query(rt, &mut sim, "let r := player.PlaceAtMe QuickLootLootTrunk\nSetFunctionValue r") else { panic!("trunk") };
         let XVal::Ref(mark) = query(rt, &mut sim, "let r := player.PlaceAtMe QuickLootMark\nSetFunctionValue r") else { panic!("mark") };
         // The handlers a loot-animation mod would register (its idle stood in by a record).
-        query(rt, &mut sim, "SetEventHandler \"OnActivate\" (Begin Function {ref object, ref actor}\nSetModLocalData \"loot.object\" object\nSetModLocalData \"loot.actor\" actor\nSetModLocalData \"loot.heard\" ((GetModLocalData \"loot.heard\") + 1)\nEnd)\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetModLocalData \"loot.pre\" ThisAlt\nif ThisAlt == (GetModLocalData \"loot.veto\")\nSetFunctionValue 0\nendif\nEnd)");
+        query(rt, &mut sim, "SetEventHandler \"OnActivate\" (Begin Function {ref object, ref actor}\nSetModLocalData \"loot.object\" object\nSetModLocalData \"loot.actor\" actor\nSetModLocalData \"loot.heard\" ((GetModLocalData \"loot.heard\") + 1)\nEnd)\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {ref actor, int allowed}\nSetModLocalData \"loot.pre\" 1\nSetFunctionValue 0\nEnd)");
         let read = |rt: &mut crate::script::Runtime, sim: &mut SimState, key: &str| query(rt, sim, &format!("SetFunctionValue (GetModLocalData \"{key}\")"));
-        assert!(take_allowed(Kind::Container, trunk, &mut sim, Some(&mut *rt)));
+        assert!(take_allowed(Kind::Container, trunk, false, &mut sim, Some(&mut *rt)));
         assert_eq!(read(rt, &mut sim, "loot.object"), XVal::Ref(trunk));
         assert_eq!(read(rt, &mut sim, "loot.actor"), XVal::Ref(FormId::PLAYER_REF.0));
-        assert_eq!(read(rt, &mut sim, "loot.pre"), XVal::Ref(trunk));
+        assert_ne!(read(rt, &mut sim, "loot.pre"), XVal::Num(1.0));
         // A pocket's take sends nothing.
-        assert!(take_allowed(Kind::Pocket, mark, &mut sim, Some(&mut *rt)));
+        assert!(take_allowed(Kind::Pocket, mark, false, &mut sim, Some(&mut *rt)));
         assert_eq!(read(rt, &mut sim, "loot.heard"), XVal::Num(1.0));
-        // A veto stops the take; the activation was still heard.
-        query(rt, &mut sim, "SetModLocalData \"loot.veto\" (GetModLocalData \"loot.pre\")");
-        assert!(!take_allowed(Kind::Body, trunk, &mut sim, Some(&mut *rt)));
+        // The unconditional veto must not run on a body either.
+        assert!(take_allowed(Kind::Body, trunk, false, &mut sim, Some(&mut *rt)));
+        assert_ne!(read(rt, &mut sim, "loot.pre"), XVal::Num(1.0));
         assert_eq!(read(rt, &mut sim, "loot.heard"), XVal::Num(2.0));
+    }
+
+    /// #9700: an OnActivate block that reaches a bare `Activate` whatever its conditions
+    /// come to (Primm's residents: note the citizen, then `Activate`) only adds to the
+    /// search, so the body or container is listed; one that may end without it, or has
+    /// none, replaces or blocks the search and keeps its prompt. Looking runs nothing; the
+    /// first take runs the block with what it does, and the block's own `Activate` opens
+    /// no menu.
+    #[test]
+    fn an_onactivate_block_that_passes_the_activation_on_is_listed_and_runs_at_the_first_take() {
+        use crate::script::ScriptState;
+        use crate::script_draw::tests::{play_over, record, sub, top};
+        use fnv_game::trace::EventKind;
+        use fnv_script::vm::XVal;
+        let text = |sig: &[u8; 4], s: &str| sub(sig, [s.as_bytes(), &[0]].concat());
+        let header = [0u32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), 0u16.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec()].concat();
+        // The string_var makes the build compile each unit from its source (`source_compile`).
+        let script = |id: u32, name: &str, block: &str| {
+            let source = format!("scn {name}\nstring_var note\nshort open\nBegin OnActivate\n{block}\nEnd\n");
+            record(b"SCPT", 0, id, &[text(b"EDID", name), sub(b"SCHR", header.clone()), sub(b"SCDA", vec![]), sub(b"SCTX", source.into_bytes())])
+        };
+        let scripted = |sig: &[u8; 4], id: u32, name: &str, script: u32| record(sig, 0, id, &[text(b"EDID", name), sub(b"SCRI", script.to_le_bytes().to_vec())]);
+        let play = play_over(&[
+            top(b"NPC_", &[record(b"NPC_", 0, 7, &[text(b"EDID", "Player")]), scripted(b"NPC_", 0x810, "QuickLootResident", 0x820)].concat()),
+            top(
+                b"CONT",
+                &[
+                    scripted(b"CONT", 0x811, "QuickLootNotedTrunk", 0x820),
+                    scripted(b"CONT", 0x812, "QuickLootBothArmsTrunk", 0x821),
+                    scripted(b"CONT", 0x813, "QuickLootLockedTrunk", 0x822),
+                    scripted(b"CONT", 0x814, "QuickLootLeavesTrunk", 0x823),
+                    scripted(b"CONT", 0x815, "QuickLootLoopTrunk", 0x824),
+                ]
+                .concat(),
+            ),
+            top(
+                b"SCPT",
+                &[
+                    // The residents' kind: something on a condition, then the search.
+                    script(0x820, "QuickLootResidentScript", "if IsActionRef player == 1\nPrintC \"noted\"\nendif\nActivate"),
+                    // Every arm of an If with an Else comes to the search.
+                    script(0x821, "QuickLootBothArmsScript", "if open == 1\nActivate\nelse\nset open to 1\nActivate\nendif"),
+                    // The search only on a condition: the block may refuse it.
+                    script(0x822, "QuickLootLockedScript", "if open == 1\nActivate\nelse\nPrintC \"refused\"\nendif"),
+                    // A Return that may run before the search.
+                    script(0x823, "QuickLootLeavesScript", "if open == 0\nreturn\nendif\nActivate"),
+                    // A loop's body may never run.
+                    script(0x824, "QuickLootLoopScript", "while open == 0\nset open to 1\nActivate\nloop"),
+                ]
+                .concat(),
+            ),
+        ]);
+        let mut scripts = ScriptState::over_plugins(play.lo.plugins);
+        let mut sim = SimState::new(play.lo, play.schema, play.index);
+        let rt = scripts.rt.as_mut().unwrap();
+        let target = |form_id: u32, action: Action| crate::activate::Targeted { form_id, name: "Resident".into(), action, distance: 50.0, source: crate::activate::pick::Source::Collision, crime: false, empty: false, through: None };
+        let place = |rt: &mut crate::script::Runtime, sim: &mut SimState, base: &str, then: &str| {
+            let body = format!("ref r\nBegin Function {{}}\nlet r := player.PlaceAtMe {base}\n{then}\nSetFunctionValue r\nEnd");
+            match crate::script::with_world(rt, sim, |rt| rt.game.run_query(&body, default()).unwrap()) {
+                XVal::Ref(id) if id != 0 => id,
+                other => panic!("placing {base}: {other:?}"),
+            }
+        };
+        let body = place(rt, &mut sim, "QuickLootResident", "r.Kill");
+        let [noted, both, locked, leaves, looped] = ["QuickLootNotedTrunk", "QuickLootBothArmsTrunk", "QuickLootLockedTrunk", "QuickLootLeavesTrunk", "QuickLootLoopTrunk"].map(|base| place(rt, &mut sim, base, ""));
+        let kind = |rt: &mut crate::script::Runtime, sim: &mut SimState, id: u32, action: Action| crate::script::with_world(rt, sim, |rt| wanted(&target(id, action.clone()), action == Action::Open, &mut rt.game));
+        assert_eq!(kind(rt, &mut sim, body, Action::Search), Some(Kind::Body), "the block ends in the search: listed");
+        assert_eq!(kind(rt, &mut sim, noted, Action::Open), Some(Kind::Container));
+        assert_eq!(kind(rt, &mut sim, both, Action::Open), Some(Kind::Container), "every arm comes to the search");
+        assert_eq!(kind(rt, &mut sim, locked, Action::Open), None, "the block may refuse the search: its prompt stays");
+        assert_eq!(kind(rt, &mut sim, leaves, Action::Open), None, "a Return may run before the search");
+        assert_eq!(kind(rt, &mut sim, looped, Action::Open), None, "a loop's body may never run");
+        // The list remembers that the block has yet to run; looking ran nothing.
+        for (id, action, list) in [(body, Action::Search, Kind::Body), (noted, Action::Open, Kind::Container)] {
+            let shown = open(&target(id, action), list, &mut sim, rt).unwrap();
+            assert!(shown.block, "{list:?}: the first take runs the block");
+        }
+        assert!(rt.game.console_out.is_empty(), "looking at it runs no block: {:?}", rt.game.console_out);
+        for (n, (id, list)) in [(body, Kind::Body), (noted, Kind::Container)].into_iter().enumerate() {
+            let from = rt.game.events.len();
+            // The first take: E's activation without the menu, the block and what it does.
+            assert!(take_allowed(list, id, true, &mut sim, Some(&mut *rt)), "{list:?}: the block came to the search");
+            assert_eq!(rt.game.console_out.len(), n + 1, "{list:?}: the block ran once: {:?}", rt.game.console_out);
+            let opened: Vec<usize> = rt.game.events.iter().enumerate().skip(from).filter(|(_, e)| matches!(&e.kind, EventKind::Activated { reference, .. } if reference.0 == id)).map(|(i, _)| i).collect();
+            assert_eq!(opened.len(), 1, "{list:?}: the block's Activate took the default action");
+            assert!(rt.is_event_skipped(opened[0]), "{list:?}: which opens no menu over the list");
+            // The showing's later takes send the activation's events only (#9036).
+            assert!(take_allowed(list, id, false, &mut sim, Some(&mut *rt)));
+            assert_eq!(rt.game.console_out.len(), n + 1, "{list:?}: not run again for the same list");
+        }
+        assert!(rt.game.console_out.iter().all(|l| l == "noted"), "{:?}", rt.game.console_out);
     }
 
     #[test]
@@ -1735,7 +1921,7 @@ End");
                 let l = layout(&spec(c, rows()), &fonts, room());
                 assert_eq!(overlaps(&l, &fonts), Vec::<String>::new(), "{font}, {c:?}");
                 assert!(l.lines.iter().all(|r| (r.height() - LINE).abs() < 0.01), "{font}: every line {LINE} high");
-                let (title, place, row) = (find(&l, "Footlocker"), find(&l, "3/8"), find(&l, "10mm Pistol"));
+                let (title, place, row) = (find(&l, "Footlocker"), find(&l, "3/8"), find(&l, "Test Pistol"));
                 assert_eq!((title.which, place.which, row.which), (Which::Head, Which::Head, Which::Small), "{font}");
                 // Measured in the face it is drawn in (the bold's advances).
                 assert!((title.width - ink_width(&fonts.head, "Footlocker")).abs() < 0.01, "{font}");
@@ -1826,19 +2012,19 @@ End");
     fn a_long_container_name_widens_the_box() {
         for (font, fonts) in both_fonts() {
             let mut long = spec(Columns::default(), vec![row("Pen", 1, true)]);
-            long.title = "Vault 21 Overseer's Footlocker".into();
+            long.title = "Block 21 Overseer's Footlocker".into();
             let l = layout(&long, &fonts, room());
-            find(&l, "Vault 21 Overseer's Footlocker");
+            find(&l, "Block 21 Overseer's Footlocker");
             assert!(overlaps(&l, &fonts).is_empty(), "{font}: {:?}", overlaps(&l, &fonts));
         }
     }
 
-    /// #6229: a long container name ("Sunset Sarsaparilla Crate") and the weight column's
+    /// #6229: a long container name ("Meadow Raspberryade Crate") and the weight column's
     /// head stand on rows of their own, the rule between them, full or empty, in either font
     /// and with any columns; a name too long for the room gives way before the place.
     #[test]
     fn a_long_container_name_stays_clear_of_the_weight_head() {
-        let names = ["Sunset Sarsaparilla Crate", "Sunset Sarsaparilla Crate of the Mojave Wasteland's Longest Names"];
+        let names = ["Meadow Raspberryade Crate", "Meadow Raspberryade Crate of the Mojave Wasteland's Longest Names"];
         for (font, fonts) in both_fonts() {
             for name in names {
                 for bits in 0..16u8 {
@@ -1870,7 +2056,7 @@ End");
     fn the_item_head_stands_over_the_names() {
         for (font, fonts) in both_fonts() {
             let l = layout(&spec(ALL, rows()), &fonts, room());
-            let (head, name, wg) = (find(&l, ITEM), find(&l, "10mm Pistol"), find(&l, WG));
+            let (head, name, wg) = (find(&l, ITEM), find(&l, "Test Pistol"), find(&l, WG));
             assert!((head.x - name.x).abs() < 0.01, "{font}: the head where the names start");
             assert_eq!((head.base, head.which), (wg.base, Which::Head), "{font}: on the heads' line, in their face");
             assert_eq!((head.ink, wg.ink), (Ink::Head, Ink::Head), "{font}: the heads faint");
@@ -1892,12 +2078,12 @@ End");
             assert!(cut.text.ends_with("... (6)"), "{font}: {:?}", cut.text);
             assert_eq!(overlaps(&l, &fonts), Vec::<String>::new(), "{font}");
             let mut r = rows();
-            r[0].name = "Sunset Sarsaparilla".into();
+            r[0].name = "Meadow Raspberryade".into();
             r[0].count = 6;
             for px in [0.0, 960.0 / 1080.0, 960.0 / 1440.0, 960.0 / (2160.0 * 0.7), 960.0 / (1600.0 * 0.9), 960.0 / (1080.0 * 0.5)] {
                 let l = layout_on(&spec(ALL, r.clone()), &fonts, room(), px);
                 // Found whole: neither the name nor its count cut.
-                find(&l, "Sunset Sarsaparilla (6)");
+                find(&l, "Meadow Raspberryade (6)");
             }
         }
     }
@@ -1914,7 +2100,7 @@ End");
             assert!(l.pieces.iter().any(|p| p.text.contains("...")), "{font}: cut with the mark");
             assert_eq!(overlaps(&l, &fonts), Vec::<String>::new(), "{font}");
             let fits = layout(&spec(Columns::default(), rows()), &fonts, room());
-            for name in ["10mm Pistol", "Purified Water", "Scrap Metal"] {
+            for name in ["Test Pistol", "Lukewarm Water", "Broken Tile"] {
                 find(&fits, name);
             }
         }
@@ -1928,9 +2114,9 @@ End");
             assert_eq!(counts.len(), 4, "{font}: the four stacks' counts");
             let ends: Vec<f32> = counts.iter().map(|p| p.x + p.width).collect();
             assert!(ends.iter().all(|e| (e - ends[0]).abs() < 0.01), "{font}: the counts right-aligned: {ends:?}");
-            find(&l, "Stimpak");
+            find(&l, "Bandage");
             let with = layout(&spec(ALL, rows()), &fonts, room());
-            find(&with, "Stimpak (2)");
+            find(&with, "Bandage (2)");
             assert!(!with.pieces.iter().any(|p| p.text == "(2)"), "{font}: no count column");
             for h in [WG, VAL, PER_WG] {
                 let head = find(&with, h);
@@ -1957,5 +2143,44 @@ End");
         assert_eq!(per_weight_text(Some(2.0), Some(5)), "2.5");
         assert_eq!(per_weight_text(None, Some(5)), "--");
         assert_eq!(per_weight_text(Some(1.0), None), "--");
+    }
+
+    #[test]
+    fn quick_use_leaves_worn_apparel_on() {
+        use crate::sim::test_world::{item_base, sim};
+        let id = FormId(0x810);
+        let mut base = item_base(id.0);
+        let BaseData::Item(item) = &mut base.data else { unreachable!() };
+        item.kind = fnv_sim::forms::ItemKind::Armor;
+        item.armor_dt = Some(0.0);
+        let mut sim = sim(vec![base], Vec::new());
+        assert_eq!(row_quick_use(id, &mut sim), Some("Equip"));
+        let inv = sim.world.inventory_mut(FormId::PLAYER_REF).unwrap();
+        inv.add(id, 2);
+        assert!(inv.set_equipped(id));
+        assert_eq!(row_quick_use(id, &mut sim), None);
+        assert!(sim.world.inventory_mut(FormId::PLAYER_REF).unwrap().is_equipped(id));
+    }
+
+    #[test]
+    fn quick_use_verb_matches_bquickuse_rules() {
+        use fnv_sim::forms::{Item, ItemKind};
+        let item = |kind: ItemKind, armor_dt: Option<f32>| {
+            let mut it = Item::minimal(kind, None, None);
+            it.armor_dt = armor_dt;
+            it
+        };
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Weapon, None)), Some("Equip"));
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Aid, None)), Some("Use"));
+        let mut book = item(ItemKind::Book, None);
+        assert_eq!(crate::activate::quick_use_verb(&book), None);
+        book.teaches = Some(32);
+        assert_eq!(crate::activate::quick_use_verb(&book), Some("Use"));
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Armor, None)), Some("Equip"));
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Armor, Some(0.0))), Some("Equip"));
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Armor, Some(6.0))), None);
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Ammo, None)), None);
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Misc, None)), None);
+        assert_eq!(crate::activate::quick_use_verb(&item(ItemKind::Key, None)), None);
     }
 }

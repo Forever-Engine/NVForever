@@ -78,8 +78,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # A pull request checks out its merge commit; its first parent is the base.
-          fetch-depth: 0
+          # A pull request checks out its merge commit; its first parent is the base (depth 2).
+          # Multi-commit pushes fetch $BEFORE on demand below.
+          fetch-depth: 2
       - name: Which files changed
         id: changes
         env:
@@ -90,8 +91,15 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" = pull_request ]; then
             base=HEAD^1
-          elif [ "$EVENT_NAME" = push ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            base="$BEFORE"
+          elif [ "$EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              git fetch --no-tags --filter=blob:none --depth=1 origin "$BEFORE" 2>/dev/null || true
+            fi
+            if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              base="$BEFORE"
+            else
+              base=
+            fi
           else
             base=
           fi
@@ -143,7 +151,15 @@ jobs:
           # and evicts main's from the repo's 10 GB; pull requests restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Core tests
-        run: cargo test --workspace --release --locked
+        run: cargo test --workspace --release --locked --timings
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-timings
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
       # The Rust SDK template end to end (#7222 nit 5): build the checked-in
       # template as a wasm32-wasip2 component on this job's default stable
       # toolchain, then run its one ignored host test with the component
@@ -159,7 +175,12 @@ jobs:
       # test output must show exactly that one test passing (cargo --exact
       # alone would pass with zero tests selected). The template build
       # passes --target-dir explicitly so its output path does not depend
-      # on any ambient CARGO_TARGET_DIR.
+      # on any ambient CARGO_TARGET_DIR. Use `--workspace --tests` (not
+      # `-p fnv-codemod --lib` or `--workspace --lib`) so Cargo preserves the
+      # exact workspace feature unification from `Core tests` above, respects
+      # `[lib] test = false` on crates like `fnv-extender`, skips doctests, and
+      # reuses the already-built `fnv-codemod` test binary without recompiling
+      # `fnv-game` and its dependencies.
       - name: Rust SDK template component
         shell: bash
         run: |
@@ -171,9 +192,19 @@ jobs:
           cargo build --manifest-path "$sdk_dir/Cargo.toml" --target wasm32-wasip2 --release --target-dir "$sdk_dir/target"
           component="$sdk_dir/target/wasm32-wasip2/release/my_codemod.wasm"
           test -f "$component"
-          NVF_RUST_SDK_COMPONENT="$component" cargo test --release --locked -p fnv-codemod --lib -- runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
-          grep -Eq "^test runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls \.\.\. ok$" "$sdk_dir/test.log"
-          grep -q "test result: ok\. 1 passed" "$sdk_dir/test.log"
+          sdk_test=runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls
+          NVF_RUST_SDK_COMPONENT="$component" cargo test --workspace --tests --release --locked -- "$sdk_test" --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
+          # Each harness prints its own summary, including those that ran zero tests.
+          awk -v expected="test $sdk_test ... ok" '
+            $0 == expected { matches++ }
+            /^test result: ok\. [0-9]+ passed;/ { passed += $4 }
+            END {
+              if (matches != 1 || passed != 1) {
+                printf "Expected exactly one SDK test pass, got %d matching and %d total\n", matches, passed
+                exit 1
+              }
+            }
+          ' "$sdk_dir/test.log"
       - name: Core clippy
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
 
@@ -429,9 +460,17 @@ jobs:
           # and evicts main's from the repo's 10 GB; pull requests restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Play library tests (Windows-only paths)
-        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support --timings -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
         working-directory: engine
         timeout-minutes: 75
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-play-tests-timings
+          path: engine/target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Runs on docs-only pull requests too: the Python suites catch a renamed doc (#2000).
   tools:
@@ -439,6 +478,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The merge's first parent is the base: the smoke self-tests count the source files
+          # the pull request adds from it (NVF_SMOKE_BASE below, #7978).
+          fetch-depth: 2
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -468,6 +511,10 @@ jobs:
       - name: Capture-tool self-tests
         run: python -m unittest discover -s tools/capture/tests -v
       - name: Smoke-runner self-tests
+        env:
+          # A pull request: its new source files need a scenario (test_fallback). A push has
+          # no base here (one commit, no origin/main), so that one test is skipped and says so.
+          NVF_SMOKE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: python -m unittest discover -s tools/smoke/tests -v
       - name: Stress-tool self-tests
         run: python -m unittest discover -s tools/stress/tests -v

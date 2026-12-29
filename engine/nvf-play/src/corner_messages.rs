@@ -18,6 +18,7 @@
 //!   then [observed: hud.md §14.3]), the area is hidden and its clock stands still
 //!   [design], so a message is not used up behind a menu ([`held`], issue #1239).
 
+use fnv_extender::traits::*;
 use crate::interface::{amber, at, bc_supported, file_name, plain_font, set_text, u, Face, Picture, Pictures, Set};
 use crate::message_menu::MessagePanel;
 use crate::script_events::Note;
@@ -250,7 +251,26 @@ pub struct CornerMessagesPlugin;
 
 impl Plugin for CornerMessagesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CornerMessages>().add_systems(Update, (note_notices, draw).chain().in_set(crate::PlaySet::Ui));
+        app.init_resource::<CornerMessages>()
+            .add_systems(Update, (note_notices, failing_mods, draw).chain().in_set(crate::PlaySet::Ui));
+    }
+}
+
+/// The corner line for a code mod that keeps failing the same way (#10443).
+pub fn failing_mod_text(id: &str) -> String {
+    fnv_util::words::trf("Code mod {id} is not working: it keeps reporting the same error. The log says which.", &[("id", &id)])
+}
+
+/// A code mod whose same warning or error came again and again (fnv-codemod's log
+/// counts, `take_failing_mods`) is named in the corner once a run: its log line is no
+/// longer written each time, so the player is told the mod is not working [design, #10443].
+fn failing_mods(mut told: Local<std::collections::HashSet<String>>, mut corner: ResMut<CornerMessages>) {
+    for (id, line) in fnv_codemod::take_failing_mods() {
+        // Both tiers of one mod (gameplay, visual) can fail: it is named once.
+        if told.insert(id.clone()) {
+            warn!("codemod[{id}]: not working: the same error keeps coming ({line}); the player is told");
+            corner.push(Note::from(failing_mod_text(&id)));
+        }
     }
 }
 
@@ -271,7 +291,8 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
         info!("note notice: {text}");
         corner.push(Note::from(text));
     }
-    // ShowOff's and ITR's corner-message handlers (#9041); they run on the game's next tick.
+    // ShowOff's and ITR's corner-message handlers (#9041): they run now, in the frame the
+    // line was queued (#9310).
     for (text, icon, seconds) in corner.take_announced() {
         rt.game.notify_corner_message(&text, &icon, seconds);
     }
@@ -279,6 +300,13 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
     if rt.game.events.is_empty() && (rt.game.hud.corner_queue != total || !rt.game.hud.corner_queue_synced) {
         rt.game.hud.sync_corner_queue(total);
     }
+}
+
+/// Whether a script moved the original's message area off the screen (`Messages` far above
+/// or left of it, a mod showing the messages itself): the hand-built area is hidden then
+/// too, its clock running [design: 1000 units, well past any place on the screen].
+fn moved_away(g: &fnv_game::Game) -> bool {
+    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| !(-1000.0..=10000.0).contains(&v)))
 }
 
 // The area's root; the marker lives with the tile HUD's, which hides it while the HUD is
@@ -381,9 +409,10 @@ fn draw(
     // rest of the HUD (`crate::photo_mode`; its "Photo saved" is its own).
     let photo = photo.is_some_and(|p| p.on);
     let held = held(panel.view.is_some(), state.map(|s| *s.get()), driven.is_some_and(|d| d.0), cut || photo);
+    let away = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| moved_away(&rt.game));
     if !despawned {
         for (_, mut v) in &mut roots {
-            v.set_if_neq(if held { Visibility::Hidden } else { Visibility::Inherited });
+            v.set_if_neq(if held || away { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let sync_count = |script: &mut Option<ResMut<crate::script::ScriptState>>, total: usize| {
@@ -447,6 +476,20 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_code_mod_is_named_once() {
+        let mut app = App::new();
+        app.init_resource::<CornerMessages>().add_systems(Update, failing_mods);
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "main.luau:3: attempt to index nil with 'clock'");
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "the visual tier's failure");
+        app.update();
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "again");
+        app.update();
+        let corner = app.world().resource::<CornerMessages>();
+        assert_eq!(corner.total(), 1);
+        assert!(failing_mod_text("broken-test-mod").contains("broken-test-mod is not working"));
+    }
 
     fn note(text: &str, seconds: Option<f32>) -> Note {
         Note { text: text.into(), seconds, ..Note::default() }
@@ -702,8 +745,7 @@ End)"#;
         app.update();
         let mut script = app.world_mut().resource_mut::<crate::script::ScriptState>();
         let game = &mut script.rt.as_mut().unwrap().game;
-        game.console_out.clear();
-        game.tick();
+        // In the frame it was queued (#9310), not on the next tick.
         assert_eq!(game.console_out, ["Challenge completed: Test|3"]);
         game.console_out.clear();
         game.tick();
@@ -948,7 +990,7 @@ End)"#;
             rt.game.run_source(handler, fnv_game::game::RunCtx::default()).unwrap();
         }
         app.world_mut().resource_mut::<CornerMessages>().push(Note {
-            text: "Critical hit on Radroach's torso".into(),
+            text: "Critical hit on Mudroach's torso".into(),
             icon: Some("interface\\icons\\pain.dds".into()),
             seconds: Some(3.5),
             ..Note::default()
@@ -965,7 +1007,7 @@ End)"#;
             }
         };
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"heard\")"), 1.0, "one message, one call");
-        assert_eq!(string(&mut app, "text"), "Critical hit on Radroach's torso");
+        assert_eq!(string(&mut app, "text"), "Critical hit on Mudroach's torso");
         assert_eq!(string(&mut app, "icon"), "interface\\icons\\pain.dds");
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"seconds\")"), 3.5);
 

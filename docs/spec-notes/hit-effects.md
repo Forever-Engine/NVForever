@@ -68,7 +68,9 @@ run their blocks. [observed, 2026-10-16:]
 
 The conditions of CazadorPoison are `GetIsReference player` (function 136) and
 `IsHardcore` (586) [observed: the CTDA records; the function numbers from the catalogue];
-they run on the target (the effect's subject), as every effect condition here.
+they run on the target (the effect's subject), as every effect condition here. The lines
+whose conditions fail are listed inactive (aid-items.md) and are no part of what the hit
+did: not logged, no Poisoned line, no paralysis counted (#10601) [design].
 
 `FlamerFireDamage` names the effect shader `Flames01` 0x0005F9B6 with "FX Persist", so the
 burn shows for as long as it lasts (effect-shaders.md §3, §6). `FlamerEffectScript`
@@ -112,7 +114,8 @@ The hit's own damage keeps the weapon's resistance as before (combat-rules.md).
 ## 4. Deaths
 
 - Health drained by an effect is damage as a hit's is: an essential actor keeps 1 and
-  falls unconscious, anyone else dies at 0 with the effect's caster as the killer, and
+  falls unconscious, anyone else dies with less than 1 left (unconscious.md §2.2) with
+  the effect's caster as the killer, and
   the player gets the kill's XP for its own effects (combat.rs `effect_health_damage`)
   [design: as a hit, `Game::hit`].
 - **A death ends the actor's effects** but those whose base effect has the MGEF flag

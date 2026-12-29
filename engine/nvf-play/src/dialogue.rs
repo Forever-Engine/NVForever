@@ -112,6 +112,8 @@
 //! (`NVF_PLAY_SCRIPT_TRACE`) has the same as trace events, and a `talk_input` line for
 //! each thing the player or the aid did.
 
+use crate::sim::RefNames as _;
+use fnv_extender::traits::*;
 use crate::bindings::{Control, ControlInput};
 use crate::dialogue_menu::{ChoiceRow, DialogueMenu, MenuView, TAG_GAP};
 use crate::menu::ActiveMenu;
@@ -275,8 +277,8 @@ pub fn challenge_tag(name: &str, needed: Option<f64>, have: Option<f64>) -> Stri
 
 /// The tag of a Fallout 3 style percentage speech challenge: "[Speech 75%]"
 /// [documented: GECK wiki Category:Dialogue "Speech Challenge" (percentage chance of
-/// success) and Fallout Wiki "Speech (Fallout 3)" (`[Speech 25%]`); hypothesis: rounding
-/// to the nearest whole percent and exact FNV/TTW label format not yet captured in-game].
+/// success); hypothesis: the label's form and the rounding to the nearest whole percent,
+/// observer check 9672-fallout-3-speech-challenges].
 pub fn speech_challenge_tag(name: &str, chance: f64) -> String {
     let pct = (chance.clamp(0.0, 1.0) * 100.0).round() as i64;
     format!("[{name} {pct}%]")
@@ -314,7 +316,7 @@ pub fn shown_text(text: &str) -> String {
 
 /// The name an actor is shown by: its template's or base form's display name, else its
 /// Editor ID (`SimState::ref_name`).
-fn speaker_name(g: &Game, sim: &SimState, actor: FormId) -> String {
+pub(crate) fn speaker_name(g: &Game, sim: &SimState, actor: FormId) -> String {
     sim.ref_name(Some(g), actor.0).map(std::borrow::Cow::into_owned).unwrap_or_else(|| g.data.name(actor))
 }
 
@@ -363,7 +365,7 @@ fn tag_of(g: &Game, c: &Challenge) -> String {
 
 fn tag_of_data(data: &GameData, c: &Challenge) -> String {
     if let Some(chance) = c.chance {
-        let name = if data.actor_value_infos.contains_key(&c.form) || data.perks.contains_key(&c.form) {
+        let name = if data.actor_value_infos.contains_key(&c.form) || data.is_perk(c.form) {
             challenge_name(data, c.form)
         } else {
             // Synthetic load orders without an AVSpeech AVIF record fall back to "Speech"
@@ -381,11 +383,17 @@ fn tag_of_data(data: &GameData, c: &Challenge) -> String {
 /// [observed: the tag read "[AVSpeech]", the AVIF's Editor ID, on Trudy's Powder Ganger
 /// check; owner's playtest list 7, item 10].
 pub(crate) fn challenge_name(data: &GameData, form: FormId) -> String {
-    let full = data.actor_value_infos.get(&form).map(|a| a.name.as_str()).or_else(|| data.perks.get(&form).map(|p| p.name.as_str()));
+    let full = data.actor_value_infos.get(&form).map(|a| a.name.as_str()).or_else(|| data.perk(form).map(|p| p.name.as_str()));
     match full {
         Some(n) if !n.is_empty() => n.to_string(),
         _ => data.name(form),
     }
+}
+
+/// A choice's check tag as the menu shows it ("[Speech 50]"), if it has one and the
+/// player's tweak does not leave tags off [design: docs/design/tweaks.md].
+pub(crate) fn choice_tag(g: &Game, ch: &Choice) -> Option<String> {
+    ch.challenge.as_ref().filter(|_| !g.tweaks.no_skill_tags).map(|t| tag_of(g, t))
 }
 
 /// The rows the menu offers: the conversation's choices, then the entries scripts added
@@ -429,10 +437,9 @@ pub(crate) fn view_named(g: &Game, speaker: String) -> Option<MenuView> {
         .iter()
         .map(|ch| {
             let fallback = g.data.name(ch.topic);
-            // The player's tweak leaves the skill tags off [design: docs/design/tweaks.md].
-            let tag = ch.challenge.as_ref().filter(|_| !g.tweaks.no_skill_tags).map(|t| tag_of(g, t));
+            let tag = choice_tag(g, ch);
             let short = ch.challenge.as_ref().is_some_and(|t| matches!((t.needed, t.have), (Some(n), Some(h)) if h < n));
-            ChoiceRow { label: row_label(&g.shown_choice_text(ch), &fallback, tag), darkened: ch.darkened, short }
+            ChoiceRow { label: row_label(&g.shown_choice_text(ch), &fallback, tag), darkened: ch.darkened, short, votes: Vec::new() }
         })
         // Scripts' own entries (ITR's AddDialogueTopicEntry) after the list's choices, as rows
         // like theirs: chosen, they go to `Game::itr_topic_selected` ([`chosen_entry`], #9197).
@@ -641,6 +648,14 @@ impl DialogueScreen {
     /// they moved it to, and not to a choice the pointer came onto.
     pub(crate) fn keyed(&self) -> u64 {
         self.keyed
+    }
+
+    /// No conversation runs. A party guest's ask still `waiting` for the host's answer
+    /// (`PartyState::opening`: the actor asked) keeps the aid's steps for it.
+    fn no_conversation(&mut self, waiting: Option<FormId>) {
+        if waiting.is_none() || self.aid.driver.as_ref().map(|d| d.actor) != waiting {
+            self.conversation_over();
+        }
     }
 
     fn conversation_over(&mut self) {
@@ -863,8 +878,9 @@ pub(crate) fn input(
     touch: Option<ResMut<crate::dialogue_touch::TouchFrame>>,
     classic: Option<ResMut<crate::dialogue_touch::classic_state::State>>,
     classic_menus: crate::dialogue_touch::classic_state::Menus,
+    (listen, voice): (Option<Res<crate::coop_listen::Listen>>, Option<Res<crate::coop_voice::VoiceChat>>),
 ) {
-    let keys = keys.snapshot();
+    let mut keys = keys.snapshot();
     use KeyCode::*;
     // Taken whatever happens below: what a view asked is for this frame only.
     let mut asked = std::mem::take(&mut *view_input);
@@ -900,7 +916,7 @@ pub(crate) fn input(
 
     // The aid's conversations whose time has come, on the world aids' clock
     // (`crate::pause::WorldAidClock`).
-    if let Some(s) = time.0.world_secs().and_then(|w| sc.aid.due(&rt.game, w, rt.game.dialogue.is_none())) {
+    if let Some(s) = time.0.world_secs().and_then(|w| sc.aid.due(&rt.game, w, rt.game.dialogue.is_none() && rt.game.party.opening.is_none())) {
         let who = s.who.clone().unwrap_or_default();
         let r = with_world(rt, &mut sim, |rt| {
             let r = fnv_game::runner::resolve(&rt.game, &who)?;
@@ -910,6 +926,12 @@ pub(crate) fn input(
             Ok((r, ByHand::Talk(_))) => {
                 info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); {} steps answer the conversation", s.steps.len());
                 sc.aid.driver = rt.game.dialogue_actor().map(|actor| Driver { actor, steps: s.steps.into() });
+                None
+            }
+            // A party guest: nothing opens until the host answers (`fnv_game::coop_party`).
+            Ok((r, ByHand::Greeted)) if rt.game.party.opening.is_some() => {
+                info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); the host is asked, {} steps wait for its answer", s.steps.len());
+                sc.aid.driver = rt.game.party.opening.map(|(actor, _)| Driver { actor, steps: s.steps.into() });
                 None
             }
             Ok((r, ByHand::Greeted)) => {
@@ -926,7 +948,7 @@ pub(crate) fn input(
     }
 
     let Some(conv) = rt.game.dialogue.clone() else {
-        sc.conversation_over();
+        sc.no_conversation(rt.game.party.opening.map(|(actor, _)| actor));
         for n in notes {
             st.trace_note(n);
         }
@@ -1034,6 +1056,36 @@ pub(crate) fn input(
 
     // The player.
     if act.is_none() && *state.get() == PlayState::Dialogue {
+        // The speaker must be able to discuss a vote without choosing a row.
+        // Filter the local snapshot only. Voice still sees the physical input.
+        let mut voice_click = false;
+        if listen.is_some_and(|l| l.listeners().next().is_some()) && crate::coop_listen::push_to_talk(voice.as_deref()) {
+            use crate::pad::{PadInput, StickDir};
+            let binding = controls.bindings.get(Control::VoicePushToTalk);
+            if let Some(k) = binding.key.filter(|&k| keys.just_pressed(k) && (!controls.controller() || controls.keys.physical_just_pressed(k))) {
+                keys.to_mut().reset(k);
+            }
+            if controls.controller() {
+                // The menu turns pad buttons into key presses before dialogue runs.
+                let reserved = |p| crate::coop_listen::voice_pad(&controls, p);
+                for (button, key) in [(GamepadButton::South, Enter), (GamepadButton::East, Tab), (GamepadButton::DPadUp, ArrowUp), (GamepadButton::DPadDown, ArrowDown)] {
+                    if keys.just_pressed(key) && reserved(PadInput::Button(button)) && controls.pads.iter().any(|p| p.pressed(button)) {
+                        keys.to_mut().reset(key);
+                    }
+                }
+                for (dir, key) in [(StickDir::Up, ArrowUp), (StickDir::Down, ArrowDown)] {
+                    if keys.just_pressed(key) && reserved(PadInput::Stick(dir)) && controls.stick_buttons().is_some_and(|s| s.pressed(dir)) {
+                        keys.to_mut().reset(key);
+                    }
+                }
+            }
+            voice_click = binding.mouse == Some(MouseButton::Left) && controls.mouse.just_pressed(MouseButton::Left);
+            if voice_click {
+                asked.pick = None;
+                asked.skip = false;
+                asked.leave = false;
+            }
+        }
         let shift = keys.any_pressed([ShiftLeft, ShiftRight]);
         // On a controller pad A is Enter here (`crate::pad::menu_keys`, as it goes down); an
         // Activate on that button is not read again (#7322).
@@ -1051,7 +1103,7 @@ pub(crate) fn input(
         } else if speaking.is_some() {
             // The player's tweak: spoken lines are not cut short by the player [design: docs/design/tweaks.md].
             let no_skip = rt.game.tweaks.no_skip_dialogue;
-            if !no_skip && (confirm || controls.mouse.just_pressed(MouseButton::Left) || asked.skip) {
+            if !no_skip && (confirm || (!voice_click && controls.mouse.just_pressed(MouseButton::Left)) || asked.skip) {
                 act = Some((Act::Skip, if asked.skip { "tile click" } else { "key or click" }));
             }
         } else if choosing {
@@ -1064,7 +1116,7 @@ pub(crate) fn input(
             let wheel = if camera_holds { 0.0 } else { scroll.delta.y };
             // The hand-built buttons ask as the tiles do, for the list they were spawned or last
             // brought up to date for.
-            for (i, b) in clicks.iter().filter(|(_, b)| !touch_active && b.1 == list_now) {
+            for (i, b) in clicks.iter().filter(|(_, b)| !touch_active && !voice_click && b.1 == list_now) {
                 match i {
                     PointerState::Pressed => asked.pick = Some(b.0),
                     PointerState::Hovered => asked.hover = Some(b.0),
@@ -1365,6 +1417,22 @@ mod tests {
         assert_eq!(resolve(Act::Choose(1), None, true), Act::Choose(1), "other acts pass through");
     }
 
+    /// A party guest's ask opens nothing until the host answers: the aid's steps wait for that
+    /// answer, and go with an ask refused or given up.
+    #[test]
+    fn the_aids_steps_wait_for_the_hosts_answer() {
+        let (asked, other) = (FormId(0x320), FormId(0x321));
+        let mut sc = DialogueScreen::default();
+        sc.aid.driver = Some(Driver { actor: asked, steps: [Step::Leave].into() });
+        sc.no_conversation(Some(asked));
+        assert_eq!(sc.aid.driver.as_ref().map(|d| d.steps.len()), Some(1));
+        sc.no_conversation(Some(other));
+        assert!(sc.aid.driver.is_none(), "steps for another actor are not kept");
+        sc.aid.driver = Some(Driver { actor: asked, steps: [Step::Leave].into() });
+        sc.no_conversation(None);
+        assert!(sc.aid.driver.is_none());
+    }
+
     #[test]
     fn talk_scripts_parse() {
         let t = parse_talks("8:EasyPeteRef=0|GREETING| \"what do you do\" |skip|leave; 0@VCG01=80:*=VCG01DocMitchellTopic000|0x00104C5B ;2@VCG01=115:placed:GSTrudy;3:SunnyREF=").unwrap();
@@ -1531,7 +1599,7 @@ mod tests {
         // Full view_named path: percentage tag shown with short = false, hidden under no_skill_tags,
         // while a New Vegas check under threshold stays short = true.
         let world = fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default());
-        let mut g = Game::new(&data, world, fnv_game::game::GameConfig::default());
+        let mut g = fnv_extender::new_game(&data, world, fnv_game::game::GameConfig::default());
         g.dialogue = Some(fnv_game::dialogue::Conversation {
             actor: FormId(0x10),
             through: None,
