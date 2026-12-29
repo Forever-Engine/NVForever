@@ -547,8 +547,9 @@ fn fight_past_cover(cover: ([f32; 3], [f32; 3]), pilot: &mut Pilot, hands: &mut 
     hands.phys.world.set_actor_volume(NPC.0, volume);
     assert!(hands.phys.world.add_static_box(0x80F, cover.0, cover.1));
     let kill = Action::Kill { target: Some("TalkRef".into()), actor: None, killer: None };
-    for frame in 1..200 {
-        pilot.now = f64::from(frame) * 0.1;
+    let mut last = String::new();
+    for frame in 1..300 {
+        pilot.now = f64::from(frame) * 0.25;
         if let Some(over) = fight(pilot, hands, "TalkRef", &kill) {
             return Some(over);
         }
@@ -556,11 +557,13 @@ fn fight_past_cover(cover: ([f32; 3], [f32; 3]), pilot: &mut Pilot, hands: &mut 
         if f.afar {
             return None;
         }
-        if let Some(to) = f.spots.as_ref().and_then(|s| s.walk.as_ref()).map(|w| w.goal) {
+        if let Some(to) = f.spots.as_ref().and_then(|s| s.walk.as_ref()).map(|(w, _)| w.goal).filter(|to| to.pos[0] <= 200.0) {
+            // Not past the player's own floor: such a spot is given up in time.
             hands.put(to);
         }
+        last = format!("spot {:?} at {:.1} s", f.spots.as_ref().map(|s| (s.tried, s.walk.as_ref().map(|(w, began)| (w.goal, *began)))), pilot.now);
     }
-    panic!("the fight neither found a line nor ended");
+    panic!("the fight neither found a line nor ended: {last}");
 }
 
 /// The kinds of finding but the one on the fixture's lack of a pistol to give.

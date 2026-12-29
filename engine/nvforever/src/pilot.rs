@@ -727,9 +727,13 @@ struct FiringSpots {
     /// Where the player stood when the first walk to the foe failed, and the foe's place.
     from: Option<(Place, [f32; 3])>,
     tried: u8,
-    walk: Option<Box<Walk>>,
+    /// The walk to one, and when it began.
+    walk: Option<(Box<Walk>, f64)>,
 }
 
+/// How long the walk to one may take, seconds: all of them fit in [`FIGHT_SECS`], so a
+/// foe no spot sees ends as out of reach, not as a fight not won [design].
+const FIRING_SPOT_SECS: f64 = 6.0;
 /// How many such spots are tried, and how far from where the player stood they are,
 /// units [design].
 const FIRING_SPOTS: u8 = 8;
@@ -4208,7 +4212,7 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
         })
     };
     // On the way to a spot to shoot from: over as soon as the line is clear, or there.
-    if let Some(mut spot) = f.spots.as_mut().and_then(|s| s.walk.take()) {
+    if let Some((mut spot, began)) = f.spots.as_mut().and_then(|s| s.walk.take()) {
         h.control.trigger = false;
         if melee.is_none() && in_range(h, LONG_SHOT, LONG_SHOT) {
             f.afar = true;
@@ -4216,9 +4220,12 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
             return None;
         }
         match walk_with_foe(p, &mut spot, h, Some(target)) {
+            Walked::Going if p.now - began > FIRING_SPOT_SECS => {
+                info!("pilot: step {}: that spot is not reached in {FIRING_SPOT_SECS:.0} s: left", p.i);
+            }
             Walked::Going => {
                 if let Some(s) = f.spots.as_mut() {
-                    s.walk = Some(spot);
+                    s.walk = Some((spot, began));
                 }
             }
             Walked::No(_) => p.take_back_unreachable(),
@@ -4255,7 +4262,7 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
                 info!("pilot: step {}: no way on foot to {name} ({why}) and no line of fire from here: tries spot {} of {FIRING_SPOTS} ({:.0}, {:.0})", p.i, s.tried, to.pos[0], to.pos[1]);
                 let mut walk = walk_to(to, None, 60.0, p.now, h.feet());
                 walk.stay = true;
-                s.walk = Some(Box::new(walk));
+                s.walk = Some((Box::new(walk), p.now));
                 (w.follower, w.replans) = (None, 0);
                 return None;
             }
