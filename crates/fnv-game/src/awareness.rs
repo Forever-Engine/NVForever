@@ -943,6 +943,11 @@ pub struct Awarenesses {
     /// combat AI says, the AI that moves actors closes in (`fnv_ai::alert`). Not set: it
     /// holds its ground.
     pub engage: BTreeMap<FormId, (f32, f32)>,
+    /// Creatures fighting with their own attack, and how near each comes at most to a target
+    /// it chases, centre to centre, game units: the engine's combat AI says. 0: only the
+    /// bodies stop it; more for one whose drawn body reaches farther ahead than they do
+    /// (`fnv_ai::alert`). Not set: no such creature.
+    pub keep_off: BTreeMap<FormId, f32>,
     /// Actors aiming down their sights now (the engine's combat AI says): the AI that
     /// moves actors has them walk, not run (`fnv_ai::alert`).
     pub aiming: std::collections::BTreeSet<FormId>,
