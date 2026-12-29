@@ -27,3 +27,9 @@ claims name. What each one showed: docs/spec-notes/actor-behaviour.md §2.1b.
 `p196_*` and `p197_*` (#10586) are described in docs/spec-notes/layer5-captures.md §5.9.
 `p196_*` needs the test plugin that `tools/capture/empty_reference_plugin.py` writes, loaded
 in a copy of the game.
+
+The jobs of 2026-12-29, as they ran; the results are on the issue each name ends in: `p163c_*`
+(#10476), `p167_*` and `p167b_*` (#10555, also in
+docs/handoff/observer-checks/10555-house-screen-struck.md), `p168n*_*` (#10550), `p199_*`
+(#10669; labels with a `+` were refused, so half its pictures are missing) and `p202*_*`
+(#10678, Tale of Two Wastelands).

@@ -468,6 +468,42 @@ compile and read nothing.
 Not measured: a call without a reference inside an `if`; `set` to a call on X between the
 call on X and the empty one; functions called from an object script.
 
+### 5.10 An enemy that has only noticed the player goes for them (#10426, #9213)
+
+**`p211a_nipton_vipers_10426`** [observed], 2026-12-29, two walks through the canyon after
+Nipton in a copy of the base game, the player running upright in daylight in god mode, a
+sample of `GetDetectionValue` and `GetDetected` about every 1.2 s. Vipers 02 and 04 stand at a
+stop of their patrol when they turn on the player:
+
+| Walk, Viper | Value one sample before / in the first sample of the fight | Distance (units) | Player detected | How it went on |
+|---|---|---|---|---|
+| 1, 02 | -33 / -100 (then -9) | 3,544 | never | took a bighorner (0x001710BA) as target within 20 s; dead after about 33 s |
+| 1, 04 | -11 / -29 | 3,037 | never | the same; dead after about 30 s |
+| 2, 02 | -17 / -8 | 3,285 | from 2.4 s on, most of the time | came within 584 units, fought to the end of the recording |
+| 2, 04 | -32 / -9 | 3,279 | never | the same bighorner; dead after about 17 s |
+
+- The combat target was the player from the first sample of the fight. The weapon was out before
+  it, on the patrol.
+- The chase went on while the value lay between -22 and -35, below the -20 at which it began:
+  it is needed to begin the fight, not to hold it. Single samples read -100.
+- 03 reads -9 and -12 in its first sample of the fight, 1,111 and 1,142 units away, and has the
+  player detected in the next one.
+
+**`p210b_noticed_comes_and_strikes_10426`** [observed], one run, a sample every 0.2 s: a Powder
+Ganger with a 9mm pistol or a knife is brought to notice the player from 1,900 units, and
+Chameleon then keeps the value between -60 and -80. In five of six trials it took the player as
+target, drew and came; in the sixth the value never rose above -33 and it did nothing. In each of
+the five it detected the player for single moments. No shot or blow came before the first of
+these: the first shot followed 0.4 to 1.0 s after it (three trials), the first blow 5.9 and 9.3 s
+after it (two trials). Between such moments it went on while the player was undetected, for up to
+4.1 s at a time, with 6 or 7 shots or 2 or 3 blows. (`p210` failed: the player was detected at
+once.)
+
+Not measured: whether one that has never detected the player strikes or fires. God mode hides any
+health lost to the Vipers. The walks with one player shot: no shot was ever fired.
+
+The jobs of this section are not kept here (2 to 7 MB each).
+
 ## 6. Scenarios and goldens
 
 `parity-lab/scenarios/layer5_quests.json`, comparator keyed on `label` over
