@@ -85,6 +85,15 @@ impl<'a> Game<'a> {
         data.template_source_at_with_pinned(base, seed, at, from_template, &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
     }
 
+    /// Like [`Game::template_source`], but an actor base a code mod defined counts too (its
+    /// definition is copied out of the overlay): [`Game::template_source`] finds none for a
+    /// placed one with no plugin actor in its template chain.
+    pub fn template_source_resolved(&self, base: FormId, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<(FormId, std::borrow::Cow<'a, ActorDef>)> {
+        let data: &'a crate::data::GameData = self.data;
+        let seed = self.pick_seed(r);
+        data.template_source_resolved_at_with_pinned(base, seed, self.leveled_at(r), from_template, &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
+    }
+
     /// Like [`Game::template_source`], returning only the resolved FormID so
     /// runtime-only overlay actors resolve cleanly without requiring a static borrow.
     pub fn template_source_id(&self, base: FormId, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<FormId> {

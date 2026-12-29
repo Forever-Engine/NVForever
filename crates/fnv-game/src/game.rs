@@ -2878,6 +2878,10 @@ pub struct Game<'a> {
     /// four (`crate::split_premade::offered`, Code Mods 0.4 `split-premades-v04`). Not
     /// part of a save: the mods register them again each session.
     pub split_premades: Vec<crate::split_premade::Premade>,
+    /// The references code mods have registered as vendors (`register-vendor`): what they
+    /// sell is what the registration set, not their class's (`crate::services`). The engine
+    /// keeps it as the mods' registrations stand; it is in no save.
+    pub codemod_vendors: std::collections::BTreeSet<FormId>,
     /// What scripts asked of the engine's combat (`crate::combat::CombatRequest`), for
     /// the engine to take.
     pub combat_requests: Vec<crate::combat::CombatRequest>,
@@ -5167,6 +5171,7 @@ impl<'a> Game<'a> {
             tweaks,
             light_campfires: false,
             split_premades: Vec::new(),
+            codemod_vendors: Default::default(),
             combat_requests: Vec::new(),
             fire_waiting: Vec::new(),
             pending_scripted_kills: Vec::new(),
