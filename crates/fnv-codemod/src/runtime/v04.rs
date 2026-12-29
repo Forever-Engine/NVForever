@@ -1273,7 +1273,7 @@ impl radio_audio::Host for Data {
             loop_playlist: spec.loop_playlist,
             initial_enabled: spec.initial_enabled,
         };
-        phase4b::validate_radio_station(&spec).map_err(invalid_arg)?;
+        self.gate_assets(|| phase4b::validate_radio_station(&spec)).map_err(invalid_arg)?;
         let token = self.alloc_phase4b_handle(HandleKind::RadioStation, MAX_RADIO_STATIONS_PER_MOD)?;
         let host = self.phase4b_host()?;
         if let Err(err) = host.execute(Phase4bCommand::RegisterRadioStation {
@@ -1311,7 +1311,8 @@ impl radio_audio::Host for Data {
     ) -> Result<(), types::Error> {
         self.v04_api("radio-audio")?;
         self.permit_mutation("audio.radio")?;
-        phase4b::validate_dj_line(&asset, subtitle.as_deref()).map_err(invalid_arg)?;
+        self.gate_assets(|| phase4b::validate_dj_line(&asset, subtitle.as_deref()))
+            .map_err(invalid_arg)?;
         let token = self.check_phase4b_handle(station, HandleKind::RadioStation)?;
         let host = self.phase4b_host()?;
         host.execute(Phase4bCommand::QueueRadioDjLine {
@@ -1344,7 +1345,7 @@ impl radio_audio::Host for Data {
             crossfade_ms: spec.crossfade_ms,
             volume: spec.volume,
         };
-        phase4b::validate_music_stems(&spec).map_err(invalid_arg)?;
+        self.gate_assets(|| phase4b::validate_music_stems(&spec)).map_err(invalid_arg)?;
         let token = self.alloc_phase4b_handle(HandleKind::MusicStems, MAX_MUSIC_STEMS_PER_MOD)?;
         let host = self.phase4b_host()?;
         if let Err(err) = host.execute(Phase4bCommand::SetMusicStems {
@@ -1514,7 +1515,7 @@ impl camera_cinematic::Host for Data {
             lock_movement: spec.lock_movement,
             priority: spec.priority,
         };
-        phase4b::validate_cutscene(&spec).map_err(invalid_arg)?;
+        self.gate_assets(|| phase4b::validate_cutscene(&spec)).map_err(invalid_arg)?;
         let token = self.alloc_phase4b_handle(HandleKind::Cutscene, MAX_CUTSCENES_PER_MOD)?;
         let host = self.phase4b_host()?;
         if let Err(err) = host.execute(Phase4bCommand::PlayCutscene {
@@ -1593,7 +1594,7 @@ impl world_destruct::Host for Data {
             invalidate_navmesh: spec.invalidate_navmesh,
             disable_collision_on_breach: spec.disable_collision_on_breach,
         };
-        phase4b::validate_destructible(&spec).map_err(invalid_arg)?;
+        self.gate_assets(|| phase4b::validate_destructible(&spec)).map_err(invalid_arg)?;
         let token = self.alloc_phase4b_handle(HandleKind::Destructible, MAX_DESTRUCTIBLES_PER_MOD)?;
         let host = self.phase4b_host()?;
         if let Err(err) = host.execute(Phase4bCommand::RegisterDestructible {
@@ -2593,6 +2594,7 @@ impl actor_control_v04::Host for Data {
         if shove.iter().any(|v| !v.is_finite() || v.abs() > MAX_SHOVE) {
             return Ok(Err(invalid_arg(format!("shove must be finite and at most {MAX_SHOVE} on each axis"))));
         }
+        let actor = self.live_ref(actor);
         Ok(self
             .game("game.write", move |g| {
                 let id = knockable_actor(g, actor)?;
@@ -2608,6 +2610,7 @@ impl actor_control_v04::Host for Data {
         if let Err(e) = self.v04_claim_stage("actor-control-v04", "game.write") {
             return Ok(Err(e));
         }
+        let actor = self.live_ref(actor);
         let known = self.game("game.write", move |g| knockable_actor(g, actor).map(|_| ())).await;
         if known.is_ok() {
             let owner = self.scope.owner.clone();
@@ -2727,6 +2730,7 @@ impl world_read_v04::Host for Data {
         if of == 0 || !radius.is_finite() || radius < 0.0 {
             return Ok(Err(invalid_arg("refs-near needs a reference and a radius of 0 or more")));
         }
+        let of = self.live_ref(of);
         Ok(self
             .game("game.read", move |g| {
                 Ok(g.refs_near(fnv_sim::FormId(of), radius, &types, max_count as usize).into_iter().map(|r| r.0).collect())

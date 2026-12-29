@@ -41,6 +41,8 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   size. While the hostile stays noticed the alarm follows it and does not run out (the
   documented re-centring). Normal → **Alert**.
 - A hostile **detected** (above 0) goes on the target list. From any state → **Combat**.
+  Between NPCs and creatures one that is **noticed** with nothing solid between counts as
+  detected here (`Game::fights_on_notice`, #9213; actor-behaviour.md §2.3) [observed].
 - **Events** (§4) the actor hears and **hurts** from a hostile are alarms too.
   Two attacks go **straight to Combat** [observed: `p60c_hit_from_range_out_9445` and `_in`,
   `p60e_far_hits_and_wide_shots_9445`, `p60b_gunfire_at_range_out_9445` and `_in`,
@@ -96,6 +98,9 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   fighters kept the player as their target with GetDetected 0 were shorter [observed:
   npc-behaviour-compare.md §11]. Whether a hit is then a sneak attack in the
   original: observer check 9215-fighter-that-turns-its-back.
+  The log tells when a fighter does not detect its foe but knows of it, detects it again
+  or knows of it no longer (`fnv_game::holding`; smoke
+  `fighter-turns-back-to-foe`).
   **In its plain view** (a clear line, within its field of view) it knows where that foe is
   now, follows it there and fires at it (`Awareness::perceives`, `Game::fighter_sees`)
   [design, #9213]. A cloak takes the whole visual term away

@@ -41,6 +41,7 @@ pub mod audio_probe;
 pub mod audio_out;
 pub mod bindings;
 pub mod blocking;
+pub mod codemod_barrier;
 pub mod bullet_snap;
 pub mod campfire;
 pub mod codemod_second_action;
@@ -137,12 +138,7 @@ pub mod swing_traps;
 pub mod flashlight;
 pub mod free_cam;
 pub mod script_camera;
-pub mod camera_path;
-pub mod photo_folder;
-pub mod photo_lights;
-pub mod photo_path;
-pub mod photo_path_tab;
-pub mod photo_mode;
+pub mod camera_hooks;
 pub mod live_tool;
 pub mod shake;
 pub mod sprint;
@@ -279,7 +275,6 @@ pub mod ui_sounds;
 pub mod stress;
 pub mod vats_classic;
 pub mod vats_mode;
-pub mod kill_cam;
 pub mod weapon_wheel;
 pub mod window_shot;
 pub mod coop_voice;
@@ -635,7 +630,6 @@ impl Plugin for PlayPlugin {
             .add_plugins(free_cam::FreeCamPlugin)
             .add_plugins(script_camera::ScriptCameraPlugin)
             .add_plugins(dialogue_orbit::DialogueOrbitPlugin)
-            .add_plugins(photo_mode::PhotoModePlugin)
             // Which live in-game tool (nvforever's visual preset editor) has the screen.
             .init_resource::<live_tool::LiveTool>()
             .add_systems(PreUpdate, live_tool::settle)
@@ -671,7 +665,6 @@ impl Plugin for PlayPlugin {
             .add_plugins(repair::RepairPlugin)
             .add_plugins(container_anim::ContainerAnimPlugin)
             .add_plugins(vats_mode::VatsModePlugin)
-            .add_plugins(kill_cam::KillCamPlugin)
             .add_plugins(weapon_wheel::WeaponWheelPlugin)
             .add_plugins(grab::GrabPlugin)
             .add_plugins(difficulty::DifficultyPlugin)
@@ -728,6 +721,8 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
+        sources(&root.join("../nvf-play-photo/src"), &mut texts);
+        sources(&root.join("../nvf-touch/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()

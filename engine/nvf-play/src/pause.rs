@@ -630,7 +630,7 @@ pub(crate) fn tick_play_clock(virt: Res<Time<Virtual>>, real: Res<Time<Real>>, l
 
 /// Pause the virtual clock while the picture is held ([`picture_held`]), while the
 /// console's free camera holds the world (`crate::free_cam`, mode 1), while photo mode
-/// does (`crate::photo_mode`, which stands the picture still), or while a seamless door's
+/// does (`nvf_play_photo::photo_mode`, which stands the picture still), or while a seamless door's
 /// black holds the game as a loading screen does (`crate::seamless::Staged::holds_world`),
 /// and let it run again after. Nothing else pauses it.
 #[allow(clippy::too_many_arguments)]
@@ -639,7 +639,7 @@ fn freeze_picture(
     paused: Res<Paused>,
     state: Res<State<PlayState>>,
     free_cam: Option<Res<crate::free_cam::FreeCam>>,
-    photo: Option<Res<crate::photo_mode::PhotoMode>>,
+    photo: Option<Res<crate::camera_hooks::PhotoModeState>>,
     hold: Res<crate::coop_hold::CoopHold>,
     seamless: Option<Res<crate::seamless::Staged>>,
     mut clock: ResMut<Time<Virtual>>,
@@ -1190,7 +1190,7 @@ enum Entry {
     Continue,
     Save,
     Load,
-    /// Back to the world in photo mode (`crate::photo_mode`), the way a controller opens it
+    /// Back to the world in photo mode (`nvf_play_photo::photo_mode`), the way a controller opens it
     /// [design].
     Photo,
     /// Co-op: the Co-op screen, `crate::lobby` (its switch and the lobby) [design].
@@ -4222,7 +4222,7 @@ struct DetailLine;
 
 
 type PauseOpenBlocks<'w> = (
-    Option<Res<'w, crate::photo_mode::PhotoMode>>,
+    Option<Res<'w, crate::camera_hooks::PhotoModeState>>,
     Option<Res<'w, crate::live_tool::LiveTool>>,
     Option<Res<'w, crate::codemod_p3f::Phase3fBridge>>,
     Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
@@ -4272,7 +4272,7 @@ fn open(
             _ => None,
         };
     }
-    // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`crate::photo_mode`),
+    // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`nvf_play_photo::photo_mode`),
     // a live tool (`crate::live_tool`, also in the frame it closed), or an open modal
     // `ui-menus` panel (`crate::codemod_p3f`), not the game.
     // A form such as the co-op join error keeps Esc through its dismissal frame.
@@ -5346,7 +5346,7 @@ fn choose(
         Option<ResMut<ReportEntry>>,
         Option<ResMut<crate::pad::capture::PadCapture>>,
         touch::Input,
-        Option<ResMut<crate::photo_mode::PhotoRequest>>,
+        Option<ResMut<crate::camera_hooks::PhotoRequest>>,
         fos_import::Inputs,
     ),
 ) {

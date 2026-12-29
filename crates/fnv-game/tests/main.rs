@@ -215,6 +215,7 @@ mod ui_functions;
 mod ui_hud;
 mod ui_loading;
 mod native_mcm;
+mod native_mcm_missing;
 mod ui_mcm;
 mod corner_message_mods;
 mod ui_more;
@@ -266,6 +267,7 @@ fn every_test_file_is_built() {
 mod callable_identity;
 mod default_open;
 mod em_clearance;
+mod empty_reference_lines;
 mod followers_and_detecting_actors;
 mod form_override_queries;
 mod get_respawn;

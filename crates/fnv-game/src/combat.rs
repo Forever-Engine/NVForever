@@ -1724,6 +1724,14 @@ impl Game<'_> {
         def.stages.iter().filter(|s| i32::from(s.index) <= stage && s.model.is_some()).max_by_key(|s| s.index).and_then(|s| s.model.as_deref())
     }
 
+    /// Whether object damage took `r` to a stage that disables it: it is gone because it was
+    /// destroyed, not because a script disabled it.
+    pub fn disabled_by_damage(&self, r: FormId) -> bool {
+        let stage = crate::functions::objects_destruction_stage(self, r);
+        stage >= 0
+            && self.ref_destruction(r).is_some_and(|d| d.stages.iter().any(|s| i32::from(s.index) <= stage && s.flags & crate::data::DestructionStage::DISABLE != 0))
+    }
+
     /// The references that have taken object damage (destruction stages).
     pub fn damaged_refs(&self) -> impl Iterator<Item = FormId> + '_ {
         self.extra.iter().filter(|(_, e)| e.damage.is_some()).map(|(r, _)| *r)

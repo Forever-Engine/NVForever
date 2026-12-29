@@ -605,8 +605,18 @@ impl Launch {
     /// Attach the shared Phase 2A (`weather-sky`, `vfx-render`, `audio-3d`) bridge
     /// before the play session starts, registering every discovered package root.
     pub fn set_phase2a_bridge(&mut self, bridge: crate::codemod_p2a::Phase2aBridge) {
+        bridge.set_game_vfs(self.vfs.clone());
+        // A refresh re-registers every package: forget the old capabilities so
+        // a removed or downgraded mod loses `game:/` access (#8192).
+        bridge.clear_game_capable();
         for (id, package) in &self.discovery.packages {
             bridge.register_package_root(id.clone(), package.folder().to_path_buf());
+            // #8192: only api 0.4.1+ manifests may read game:/ paths.
+            if fnv_codemod::ApiVersion::parse(&package.manifest.api)
+                .is_ok_and(|api| api >= fnv_codemod::ApiVersion::V041)
+            {
+                bridge.register_game_capable(id.clone());
+            }
         }
         self.phase2a = Some(bridge);
     }
@@ -758,8 +768,15 @@ impl Launch {
     }
 
     pub fn set_phase4b_bridge(&mut self, bridge: crate::codemod_p4b::Phase4bBridge) {
+        bridge.set_game_vfs(self.vfs.clone());
+        bridge.clear_game_capable();
         for (id, package) in &self.discovery.packages {
             bridge.register_package_root(id.clone(), package.folder().to_path_buf());
+            if fnv_codemod::ApiVersion::parse(&package.manifest.api)
+                .is_ok_and(|api| api >= fnv_codemod::ApiVersion::V041)
+            {
+                bridge.register_game_capable(id.clone());
+            }
         }
         self.phase4b = Some(bridge);
     }
@@ -1060,6 +1077,14 @@ pub fn host_active(script: Option<Res<crate::script::ScriptState>>) -> bool {
         s.rt.as_ref()
             .is_some_and(|rt| rt.codemods.as_ref().is_some_and(|c| c.host.is_some()))
     })
+}
+
+/// [`host_active_or_standalone`], and one run more after the host has ended, for a system that keeps
+/// something of a mod's: the end of the mods' scopes is queued as the host shuts down, and
+/// is taken in that run.
+pub fn host_active_or_ending(script: Option<Res<crate::script::ScriptState>>, mut was: Local<bool>) -> bool {
+    let active = host_active_or_standalone(script);
+    std::mem::replace(&mut *was, active) || active
 }
 
 /// Same as [`host_active`] in live play, while allowing isolated unit-test Bevy apps
