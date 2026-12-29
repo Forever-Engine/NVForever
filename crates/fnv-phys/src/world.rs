@@ -454,7 +454,7 @@ pub struct PhysWorld {
     pub(crate) w: PhysicsWorld,
     /// Metres per game unit (rapier's internal length unit).
     pub(crate) k: f32,
-    terrain: BTreeMap<(i32, i32), ColliderHandle>,
+    pub(crate) terrain: BTreeMap<(i32, i32), ColliderHandle>,
     terrain_friction: f32,
     pub(crate) refs: BTreeMap<u32, Vec<RigidBodyHandle>>,
     /// The node each body of a reference hangs on, in `refs`' order (`crate::script`).
@@ -512,7 +512,7 @@ pub struct PhysWorld {
     pub(crate) struck: Vec<RigidBodyHandle>,
     /// Dynamic bodies added asleep ([`PreparedRef::asleep`]) whose contacts have not been
     /// found yet (see [`PhysWorld::update_queries`]).
-    pending_sleep: Vec<RigidBodyHandle>,
+    pub(crate) pending_sleep: Vec<RigidBodyHandle>,
     pub(crate) steps: u64,
     /// Game seconds stepped: each step's `dt` summed ([`PhysWorld::stepped_secs`]).
     stepped_secs: f64,
@@ -541,6 +541,8 @@ pub struct PhysWorld {
     /// Bodies and colliders rapier disabled for state that went NaN or infinite
     /// (`crate::quarantine`).
     pub(crate) quarantined: crate::quarantine::Quarantined,
+    /// Loose things kept on their side of what they lie on (`crate::sides`).
+    pub(crate) sides: crate::sides::Sides,
     /// Owner-scoped spring-damped rigid-body grabs solved inside `step()`.
     mod_grabs: BTreeMap<u64, (crate::movement_mod::ModGrabSpec, RigidBodyHandle)>,
     next_mod_grab: u64,
@@ -635,6 +637,7 @@ impl PhysWorld {
             before: Default::default(),
             zones: Default::default(),
             quarantined: Default::default(),
+            sides: crate::sides::Sides::new(),
             mod_grabs: BTreeMap::new(),
             next_mod_grab: 0,
             vehicles: BTreeMap::new(),
@@ -720,7 +723,7 @@ impl PhysWorld {
         {
             return false;
         }
-        self.remove_bodies(form_id);
+        self.remove_bodies(form_id, false);
         let owner = Owner::Ref { form_id, object: 0, layer: crate::layers::STATIC };
         let k = self.k;
         let pose = Pose::from_translation(Vec3::new(center[0] * k, center[1] * k, center[2] * k));
@@ -820,7 +823,7 @@ impl PhysWorld {
         let Ok(shape) = SharedShape::trimesh(pts, indices.to_vec()) else {
             return false;
         };
-        self.remove_bodies(form_id);
+        self.remove_bodies(form_id, false);
         let owner = Owner::Ref { form_id, object: 0, layer: crate::layers::STATIC };
         let body = self.insert_body(RigidBodyBuilder::fixed().user_data(owner.encode()));
         self.refs.entry(form_id).or_default().push(body);
@@ -836,7 +839,7 @@ impl PhysWorld {
     /// pose and objects. Replaces an earlier add of the same reference's bodies; its placed
     /// water is kept (see [`PhysWorld::add_ref`]).
     pub fn insert_ref(&mut self, p: PreparedRef) -> AddReport {
-        self.remove_bodies(p.form_id);
+        self.remove_bodies(p.form_id, false);
         let mut report = AddReport { errors: p.errors, ..Default::default() };
         let mut handles = Vec::new();
         for o in p.objects {
@@ -900,6 +903,10 @@ impl PhysWorld {
             }
             if hold {
                 self.pending_sleep.push(body);
+                if !o.rooted {
+                    let at = *self.w.bodies[body].position();
+                    self.sides.placed(body, at);
+                }
             }
             handles.push(body);
         }
@@ -1006,7 +1013,7 @@ impl PhysWorld {
     /// on it wakes and falls.
     pub fn remove_ref(&mut self, form_id: u32) -> bool {
         let water = self.water.remove_ref(form_id);
-        self.remove_bodies(form_id) || water
+        self.remove_bodies(form_id, false) || water
     }
 
     /// [`Self::remove_ref`] for a reference that was disabled: loose things asleep on it
@@ -1016,7 +1023,8 @@ impl PhysWorld {
         for (support, resting) in self.asleep_on(form_id) {
             self.w.narrow_phase.removal_leaves_asleep(support, resting);
         }
-        self.remove_ref(form_id)
+        let water = self.water.remove_ref(form_id);
+        self.remove_bodies(form_id, true) || water
     }
 
     /// The loose bodies of other references that are asleep and touch reference `form_id`,
@@ -1039,8 +1047,9 @@ impl PhysWorld {
         out
     }
 
-    /// Remove a reference's bodies only.
-    fn remove_bodies(&mut self, form_id: u32) -> bool {
+    /// Remove a reference's bodies only; `leaving_rest`: as
+    /// [`Self::remove_ref_leaving_rest`] does.
+    fn remove_bodies(&mut self, form_id: u32, leaving_rest: bool) -> bool {
         self.break_joints_for_world_ref(form_id);
         self.passes_ragdoll.remove(&form_id);
         let Some(bodies) = self.refs.remove(&form_id) else { return false };
@@ -1050,9 +1059,13 @@ impl PhysWorld {
         }
         self.keyframed.remove(&form_id);
         self.wind.remove(&form_id);
+        // What lay on them or in them (`crate::sides`).
+        let near = self.lies_on(&bodies, leaving_rest);
+        self.loosen_near(&bodies, leaving_rest);
         for b in bodies {
             self.remove_body(b);
         }
+        self.settle_neighbours(near, leaving_rest);
         self.mark_dirty(DirtyBy::Bodies);
         true
     }
@@ -1086,6 +1099,7 @@ impl PhysWorld {
         }
         self.w.remove_body(b);
         self.before.forget(b);
+        self.sides_forget(b);
         self.mark_dirty(DirtyBy::Bodies);
     }
 
@@ -1523,6 +1537,7 @@ impl PhysWorld {
             max_accel: crate::movement_mod::DEFAULT_GRAB_MAX_ACCEL,
         };
         spec.validate()?;
+        self.let_loose(form_id);
         let body = self
             .refs
             .get(&form_id)
@@ -1722,6 +1737,8 @@ impl PhysWorld {
             }
         }
         self.before.forget(b);
+        self.sides.forget(b);
+        self.sides.placed(b, p);
         self.mark_dirty(DirtyBy::Transform);
         true
     }
@@ -1793,6 +1810,11 @@ impl PhysWorld {
         out
     }
 
+    /// The bodies mods hold ([`PhysWorld::grab_ref`]).
+    pub(crate) fn mod_grab_bodies(&self) -> impl Iterator<Item = RigidBodyHandle> + '_ {
+        self.mod_grabs.values().map(|g| g.1)
+    }
+
     pub(crate) fn insert_body(&mut self, b: impl Into<RigidBody>) -> RigidBodyHandle {
         let h = self.w.insert_body(b);
         self.new_bodies.push(h);
@@ -1806,6 +1828,7 @@ impl PhysWorld {
         self.struck.push(h);
         // Drawn where it was put, not on the way there (`crate::drawn`).
         self.before.forget(h);
+        self.sides.forget(h);
         self.mark_dirty(DirtyBy::Transform);
     }
 
@@ -1814,6 +1837,7 @@ impl PhysWorld {
         // Standalone hit volumes written since the last refresh, placed as rapier's step
         // would place attached ones (`crate::actors`).
         self.flush_hit_volumes();
+        self.fix_held();
         if !self.pending_sleep.is_empty() {
             // Find the contacts of bodies added asleep first (`update_queries`).
             self.mark_dirty(DirtyBy::Other);
@@ -1852,12 +1876,14 @@ impl PhysWorld {
         self.dirty = false;
         self.hitvol_colliders_changed = false;
         self.new_bodies.clear();
+        self.sides.left.clear();
         self.struck.clear();
         // The positive step consumed the old changes. Keep any marks/new bodies
         // produced by quarantine remedies for the next query registration.
         if !self.w.quarantine().is_empty() {
             self.handle_quarantine();
         }
+        self.keep_sides();
         self.steps += 1;
         self.stepped_secs += f64::from(self.params.dt);
     }
@@ -2016,6 +2042,7 @@ impl PhysWorld {
             // Only these changes were consumed by this pass. A remedy below may
             // add bodies/marks; do not clear those before their own registration.
             self.new_bodies.clear();
+            self.sides.left.clear();
             self.dirty = false;
             self.dirty_by = 0;
             self.hitvol_colliders_changed = false;
@@ -2233,6 +2260,7 @@ impl PhysWorld {
             before: self.before.clone(),
             zones: self.zones.clone(),
             quarantined: self.quarantined.clone(),
+            sides: self.sides.clone(),
             mod_grabs: self.mod_grabs.clone(),
             next_mod_grab: self.next_mod_grab,
             vehicles: self.vehicles.clone(),
