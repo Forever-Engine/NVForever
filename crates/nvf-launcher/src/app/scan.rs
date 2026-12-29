@@ -511,6 +511,7 @@ impl App {
         self.master_cache.clear();
         self.notes_gen = self.notes_gen.wrapping_add(1);
         self.scan_print = s.print;
+        self.row_cache_dirty = true;
         let rows_unchanged = s.precomputed_rows_key == Some(mod_rows_key(&self.mod_rows));
         if rows_unchanged {
             if let Some((files, masters)) = s.precomputed_masters {

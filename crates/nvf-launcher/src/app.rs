@@ -373,9 +373,12 @@ pub struct App {
     /// The `mod-order.txt` lines already logged as not a mod this run, so a reload does not
     /// write the same line into `mods.log` again.
     not_mods_logged: HashSet<String>,
-    /// The mod table's optional columns: priority and plugin count. Both start hidden.
-    mod_col_priority: bool,
-    mod_col_plugins: bool,
+    /// Persisted Mods column table order, visibility, widths, and session-local sort / scroll_x.
+    mod_table: crate::mods_table::ModTableState,
+    /// O(N) precomputed row summary cache rebuilt only when `row_cache_dirty` is set.
+    mod_row_cache: crate::mods_table::ModRowCache,
+    /// Set whenever rows, tags, scan results, or compat assessments change.
+    row_cache_dirty: bool,
     /// Loose-file clashes. A lower ticked mod wins.
     clashes: HashMap<String, Vec<Clash>>,
     /// Precomputed `(wins, loses, won_files, lost_files)` per mod folder name.
@@ -394,8 +397,8 @@ pub struct App {
     mod_find: String,
     /// The plugin last clicked, so its mod is marked in the mod list.
     picked_plugin: Option<String>,
-    /// Scroll the mod list to that mod once.
-    mod_jump: bool,
+    /// Target mod name to scroll into view on the next virtualized Mods table frame.
+    mod_jump_target: Option<String>,
     /// The Conflicts tab shows only the selected mods' conflicts.
     conflicts_selected_only: bool,
     /// The share of the page's width the mod list takes (`[Launcher] ModsSplit`).
@@ -486,8 +489,8 @@ pub struct App {
     mod_selected: crate::mod_select::ModSelection,
     /// Plugins in the multi-select. Ctrl-click adds one.
     plugin_selected: HashSet<String>,
-    /// 0 all, 1 ticked, 2 unticked, 3 has an overwrite, 4 has a plugin.
-    mod_filter: u8,
+    /// Session-local composable filter state for the Mods list (`#7235` M4).
+    mod_filters: mods::ModFilters,
     /// Play is asking because the mod list or the load order is unsaved.
     play_dirty_ask: bool,
     /// Set when Add profile would replace a profile that already has a mod list.
@@ -728,19 +731,12 @@ const MODS_SPLIT_MAX: f32 = 0.8;
 const LOG_LINES: usize = 500;
 /// The Overwrite tab lists at most this many files; the header counts them all.
 const OVERWRITE_LINES: usize = 500;
-/// What the mod list's filter shows, in `mod_filter`'s order.
-const MOD_FILTERS: &[&str] = &["All", "On", "Off", "Conflicts", "Has plugin"];
-/// The mod table's columns, in points. The name column takes the room that is left.
-const MOD_COL_GRIP: f32 = 14.0;
-const MOD_COL_BOX: f32 = 18.0;
-const MOD_COL_TYPE: f32 = 96.0;
-const MOD_COL_TAGS: f32 = 88.0;
-const MOD_COL_CONFLICTS: f32 = 124.0;
-const MOD_COL_PRIORITY: f32 = 48.0;
-const MOD_COL_PLUGINS: f32 = 52.0;
-const MOD_COL_GAP: f32 = 6.0;
+/// Leading gutter width constants live in `crate::mods_table`.
+const MOD_COL_GRIP: f32 = crate::mods_table::MOD_COL_GRIP;
+const MOD_COL_BOX: f32 = crate::mods_table::MOD_COL_BOX;
+const MOD_COL_GAP: f32 = crate::mods_table::MOD_COL_GAP;
 /// A row's inner margin at its sides (`Frame::inner_margin`), which the header lines up with.
-const MOD_COL_MARGIN: f32 = 6.0;
+const MOD_COL_MARGIN: f32 = crate::mods_table::MOD_COL_MARGIN;
 
 /// Each mod's tags, in the launcher home: the same file for every profile.
 const MOD_TAGS: &str = "mod-tags.txt";
@@ -1082,8 +1078,9 @@ impl App {
             mod_notes: HashMap::new(),
             mod_sources: HashMap::new(),
             not_mods_logged: HashSet::new(),
-            mod_col_priority: false,
-            mod_col_plugins: false,
+            mod_table: crate::mods_table::ModTableState::default(),
+            mod_row_cache: crate::mods_table::ModRowCache::default(),
+            row_cache_dirty: true,
             clashes: HashMap::new(),
             clash_counts: HashMap::new(),
             jobs: mods::ModsJobs::default(),
@@ -1093,7 +1090,7 @@ impl App {
             plugin_find: String::new(),
             mod_find: String::new(),
             picked_plugin: None,
-            mod_jump: false,
+            mod_jump_target: None,
             conflicts_selected_only: false,
             mods_split: MODS_SPLIT_DEFAULT,
             warning: Default::default(),
@@ -1138,7 +1135,7 @@ impl App {
             drag_undo: None,
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
-            mod_filter: 0,
+            mod_filters: mods::ModFilters::default(),
             play_dirty_ask: false,
             profile_replace: None,
             separator_at: None,
@@ -1268,6 +1265,7 @@ impl App {
         };
         // The INI first: the mod list's sync needs its game folder.
         app.reload_ini();
+        app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
@@ -2491,6 +2489,15 @@ impl App {
         match self.write_ini(|t| ini_set(&t, LAUNCHER, key, value)) {
             Ok(()) => self.ini_text = ini_set(&self.ini_text, LAUNCHER, key, value),
             Err(e) => self.message = Some((format!("The theme was not saved: {e}"), true)),
+        }
+    }
+
+    /// Writes a batch of `[Launcher]` keys without calling `reload_ini()`, preserving unsaved
+    /// Settings edits in memory.
+    pub(in crate::app) fn save_launcher_keys(&mut self, pairs: &[(&str, &str)]) {
+        match self.write_ini(|t| crate::mods_table::apply_launcher_keys(&t, pairs)) {
+            Ok(()) => self.ini_text = crate::mods_table::apply_launcher_keys(&self.ini_text, pairs),
+            Err(e) => self.message = Some((format!("Launcher view state was not saved: {e}"), true)),
         }
     }
 
@@ -4151,6 +4158,7 @@ impl App {
         self.jobs.cancel_mod_scan();
         self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
         self.refresh_cached_overlaps();
+        self.row_cache_dirty = true;
     }
 
     /// The lines under row `key` for the overlaps found on it (`overlaps`: [`Self::mod_overlaps`]).

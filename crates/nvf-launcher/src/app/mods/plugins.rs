@@ -449,6 +449,7 @@ impl App {
         let view = plugin_view_order(&origins_now, self.plugin_sort);
         let origin_w = (ui.available_width() * 0.28).clamp(64.0, 200.0);
         let mut open_at: Option<Origin> = None;
+        let mut jump_to_plugin: Option<String> = None;
         let Some(list) = &mut self.mods else {
             ui.label("No plugin list yet: set the game folder first, or start the game once.");
             return;
@@ -556,8 +557,7 @@ impl App {
                                 self.mods_dirty = true;
                                 toggled = true;
                                 self.picked_plugin = Some(e.name.to_ascii_lowercase());
-                                self.mod_find.clear();
-                                self.mod_jump = true;
+                                jump_to_plugin = Some(e.name.to_ascii_lowercase());
                             }
                             let origin = origins_now[i].as_ref();
                             name_rect = {
@@ -641,9 +641,8 @@ impl App {
                         } else if !resp.interact_pointer_pos().is_some_and(|p| name_rect.contains(p)) {
                             self.plugin_selected.clear();
                             self.plugin_selected.insert(key.clone());
-                            self.picked_plugin = Some(key);
-                            self.mod_find.clear();
-                            self.mod_jump = true;
+                            self.picked_plugin = Some(key.clone());
+                            jump_to_plugin = Some(key);
                         }
                     }
                     if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| name_rect.contains(p)) {
@@ -661,9 +660,8 @@ impl App {
                 match act {
                     PluginAct::Show(index) => {
                         if let Some(name) = list.entries.get(index).map(|e| e.name.to_ascii_lowercase()) {
-                            self.picked_plugin = Some(name);
-                            self.mod_find.clear();
-                            self.mod_jump = true;
+                            self.picked_plugin = Some(name.clone());
+                            jump_to_plugin = Some(name);
                         }
                         open_at = origins_now.get(index).cloned().flatten();
                     }
@@ -738,6 +736,12 @@ impl App {
         }
         if let Some(origin) = open_at {
             self.open_origin(&origin);
+        }
+        if let Some(key) = jump_to_plugin {
+            let in_data = self.game().is_some_and(|g| g.data_file(&key).is_some());
+            if let Some(Origin::Mod(m) | Origin::Off(m)) = self.plugin_origin(&key, in_data) {
+                self.jump_to_mod(&m);
+            }
         }
     }
 

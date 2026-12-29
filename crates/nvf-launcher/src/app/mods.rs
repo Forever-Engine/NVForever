@@ -1,6 +1,7 @@
 //! Mods page modules (`#7235` X1a + X1b): page shell here, submodules for tabs, install,
 //! profiles, virtualized list, and plugin/scan coordination.
 
+mod filters;
 mod install;
 mod jobs;
 mod list;
@@ -8,6 +9,7 @@ mod plugins;
 mod profiles;
 mod tabs;
 
+pub(super) use filters::*;
 pub(super) use install::*;
 pub(super) use jobs::*;
 pub(super) use list::*;
@@ -365,6 +367,7 @@ impl App {
         } else {
             self.mod_tags.insert(key, tags);
         }
+        self.row_cache_dirty = true;
         if self.home.is_none() {
             return;
         }
@@ -385,6 +388,7 @@ impl App {
             Ok(()) => {
                 // The search reads the cached note, so it sees this one without another scan.
                 self.mod_notes.insert(name.clone(), self.mod_note.clone());
+                self.row_cache_dirty = true;
                 self.message = Some((format!("Note saved for {name}. It is kept by the launcher, not inside the mod."), false));
             }
             Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
