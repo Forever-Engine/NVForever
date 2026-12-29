@@ -2,8 +2,8 @@
 
 Priority: P2
 
-**Answered for the call itself; one question open** (below): the file stays until that
-is settled and the engine follows.
+**Answered.** The file stays until the engine follows the answer
+([#10586](https://github.com/LootJunkieAzza/NVForever/issues/10586)).
 
 Spec: [#10551](https://github.com/LootJunkieAzza/NVForever/issues/10551), ext-values.md §5,
 scripts.md §4.2, script-language.md §7.3 row 1.
@@ -31,7 +31,8 @@ function is an extender's or the game's own; an object script goes on. `set`, `i
 - A variable whose reference was deleted (`Disable`, `MarkForDelete`) read 0, and line 1
   then stopped the quest script too.
 - The same lines in functions that the capture plugin runs through xNVSE's `CallFunction`
-  all went on, as in the earlier capture o5_00: that one does not speak for a quest script.
+  all went on, as in the earlier capture o5_00: each had a `player.` call before the empty
+  one (next section).
 - `EquipMe` is xNVSE's by our function list (`schemas/script/functions.json`); the comment
   on the issue calls it JIP LN's. It stands in for `ClampToGround`, which the list has as
   JIP PP LN's.
@@ -44,10 +45,25 @@ function is an extender's or the game's own; an object script goes on. `set`, `i
 - A `let` line with such a call stops the script; the original goes on (#9364, pull request
   [LootJunkieAzza/NVForever#9428](https://github.com/LootJunkieAzza/NVForever/pull/9428)).
 
-## Still open
+## What the call acts on where the script goes on
 
-Does an object script's call on an empty reference fall back on the object the script runs
-on, and act on it [hypothesis]? A quest script has no such object, which would explain why
-it stops. Capture `p170_empty_reference_self_10551` asks; its answer comes on the same
-issue and decides how the engine's rule is written, so the engine is left as it is until
-then.
+On the reference that the last call on a line of its own used, or, with none before it, on
+the object the script runs on [observed: captures `p170_empty_reference_self_10551`,
+`p171_empty_reference_last_10551`, `p172_empty_reference_player_10551`,
+[the results on the issue](https://github.com/LootJunkieAzza/NVForever/issues/10551#issuecomment-8170419708)].
+The empty call was `rNone.SetAngle Z 123` unless another is named:
+
+| Script | Before the empty call | Result |
+|---|---|---|
+| Quest | nothing; a call on `player` or on a live variable; a `set` or `if` with one; a `player.` call in the run before | stops in each case, a later GameMode block of the script too |
+| Object | nothing, or `set … to player.GetPos X` | goes on, its own object turns (`rNone.Disable` disables it) |
+| Object | `player.GetDisabled` | goes on, the player turns |
+| Object | a call on a live reference in a variable | goes on, neither its own object nor the player turns |
+| Function called from an object script | a `set` only | goes on, `rNone.Disable` disables the calling object |
+| Function the capture plugin runs | nothing, or `set … to player.GetPos X` | stops |
+| Function the capture plugin runs | a `player.` call on a line of its own | goes on, the player turns |
+
+Limits: that the call after one on a live variable acts on that variable's reference is
+[hypothesis] (its heading could not be read). A function called from a quest script was
+tried only with no such call before the empty one. Result, stage, dialogue, terminal and
+effect scripts were not measured.

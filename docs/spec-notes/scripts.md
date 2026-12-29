@@ -579,15 +579,19 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
   script goes on.** That holds for the game's own functions and an extender's alike; in a
   `set`, `if` or `let` line every script goes on [observed: capture
   p169_empty_reference_calls_10551; observer check
-  10551-extender-call-on-an-empty-reference]. A function run through CallFunction goes on
-  [observed: o5_00, p169], and so did NellisArtilleryScript, an object script [observed:
-  #1600]. **NVForever does not follow this yet**: a game function called so gives 0 and
+  10551-extender-call-on-an-empty-reference]. Where the script goes on, the call acts on
+  the reference the last call on a line of its own used, else on the object the script runs
+  on; a function called from an object script has that object, and one that a plugin runs
+  through CallFunction has none and stops, unless such a call came before (o5_00's had a
+  `player.` call) [observed: captures p170, p171, p172, the same check]. A quest script
+  stops whatever came before, its later blocks of the event too. NellisArtilleryScript's
+  call stands in an `if` (#1600). **NVForever does not follow this yet**: a game function called so gives 0 and
   every script goes on (since 2026-11-05), traced as `call_failed`, once per (script
   record, function): a record's script runs every frame, so a repeated failure would trace
   every frame (#1112); result, stage and console scripts trace every time [design]. An
   extender's function called so stops every script, traced as a script error, inside a
-  `let` too (#9364). The rule waits for what an object script's call acts on (the check's
-  open question).
+  `let` too (#9364). Issue #10586 is
+  to bring in the measured rule.
 - **Return ends the script for this run**, not just its block: a later block of the same
   event does not run [documented: GECK wiki Adding an Options Menu, owner export 2026-10-09; script-language.md
   §7.3 row 2, which lists the five shipped units where this can matter].
