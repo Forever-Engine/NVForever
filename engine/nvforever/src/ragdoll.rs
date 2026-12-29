@@ -46,6 +46,7 @@ use fnv_combat::data::Limb;
 use fnv_nif::scene::Decoded;
 use fnv_nif::NifFile;
 use fnv_phys::{BodyState, RagdollStart};
+use nvf_play::script::ScriptState;
 use fnv_sim::FormId;
 use nvf_assets::data::GameData;
 use nvf_assets::guard::guarded;
@@ -589,6 +590,7 @@ pub struct RagdollPlugin;
 impl Plugin for RagdollPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ragdolls>()
+            .add_systems(Update, drain_itr_ragdolls.after(nvf_play::PlaySet::Activation).before(move_bodies).run_if(resource_exists::<PhysState>))
             .add_systems(Update, (move_bodies, pose).chain().after(nvf_play::PlaySet::Physics).run_if(resource_exists::<PhysState>))
             .add_systems(Update, lie_still.after(crate::residents::drive).after(crate::locomotion::drive).after(pose))
             .add_systems(PostUpdate, start.after(bevy::transform::TransformSystems::Propagate).run_if(resource_exists::<PhysState>))
@@ -908,6 +910,55 @@ fn start(
             }
         }
     }
+}
+
+/// Drain ITR `Ragdoll` and `RagdollLimb` requests (`Itr2State::ragdolls`) into the live
+/// physics ragdoll or living-actor knockdown pipeline [design].
+fn drain_itr_ragdolls(
+    mut script: Option<ResMut<ScriptState>>,
+    mut phys: ResMut<PhysState>,
+    mut ragdolls: ResMut<Ragdolls>,
+) {
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    apply_itr_ragdoll_requests(&mut rt.game, &mut phys, &mut ragdolls);
+}
+
+fn apply_itr_ragdoll_requests(
+    game: &mut fnv_game::Game,
+    phys: &mut PhysState,
+    ragdolls: &mut Ragdolls,
+) -> usize {
+    let asks = game.take_itr_ragdoll_requests();
+    let mut applied = 0;
+    for ask in asks {
+        let push = [
+            if ask.push[0].is_finite() { ask.push[0] as f32 } else { 0.0 },
+            if ask.push[1].is_finite() { ask.push[1] as f32 } else { 0.0 },
+            if ask.push[2].is_finite() { ask.push[2] as f32 } else { 0.0 },
+        ];
+        let spin = if ask.spin.is_finite() { ask.spin as f32 } else { 0.0 };
+        let body_idx = usize::try_from(ask.limb).ok();
+        // Separate live-ragdoll impulses from the living-actor knockdown fallback:
+        // - Already-ragdolled actor: push the requested body (or whole ragdoll when limb < 0);
+        //   if the requested limb index is absent on this skeleton, skip without touching other
+        //   bodies or re-triggering knockdown.
+        // - Living actor without a live ragdoll: trigger standard knockdown with the shove
+        //   velocity (duration/flags use NVForever's standard knockdown recovery timer) [design].
+        if phys.world.has_ragdoll(ask.actor.0) {
+            let at_rest = phys.world.ragdoll_asleep(ask.actor.0);
+            if phys.world.push_ragdoll_body(ask.actor.0, body_idx, push, spin) {
+                ragdolls.pushes += 1;
+                ragdolls.shoved.insert(ask.actor.0);
+                if at_rest {
+                    ragdolls.shoved_at_rest.insert(ask.actor.0);
+                }
+                applied += 1;
+            }
+        } else if game.knock_down(ask.actor, None, push) {
+            applied += 1;
+        }
+    }
+    applied
 }
 
 /// Whether a corpse whose ragdoll waits for physics under it is laid down meanwhile
@@ -2277,5 +2328,131 @@ pub(crate) mod tests {
             lies(&world, pelvis, "through the door");
         }
         assert!(world.get::<Corpse>(e).unwrap().live);
+    }
+
+    #[test]
+    fn itr_ragdoll_and_ragdoll_limb_push_live_ragdoll_and_knock_down_living_actor() {
+        use fnv_collide::ragdoll::RagdollBody;
+        use fnv_collide::{CollisionObject, Motion, Shape};
+        let mut phys = PhysState::default();
+        let make_body = |name: &str, mass: f32, radius: f32| RagdollBody {
+            object: CollisionObject {
+                node: Some(name.into()),
+                node_block: 0,
+                node_transform: Iso::IDENTITY,
+                body_transform: Iso::IDENTITY,
+                motion: Motion::Dynamic,
+                layer: fnv_phys::layers::BIPED,
+                mass,
+                friction: 0.3,
+                restitution: 0.0,
+                shape: Shape::Sphere { radius }.into(),
+                shell: 0.0,
+                material: None,
+                wind: false,
+            },
+            linear_damping: 0.1,
+            angular_damping: 0.05,
+            stored: Iso::IDENTITY,
+            unit: 7.0,
+            inertia: None,
+        };
+        let data = Arc::new(Ragdoll {
+            bodies: vec![make_body("Bip01 Pelvis", 10.0, 10.0), make_body("Bip01 Head", 4.0, 8.0)],
+            joints: Vec::new(),
+            problems: Vec::new(),
+        });
+        let rag_actor = FormId(0x9001);
+        let living_actor = FormId(0x9002);
+        let untouched = FormId(0x9003);
+        let nodes = [Iso::IDENTITY, Iso { translation: [0.0, 0.0, 100.0], ..Iso::IDENTITY }];
+        phys.world.add_ragdoll(&RagdollStart {
+            form_id: rag_actor.0,
+            ragdoll: &data,
+            scale: 1.0,
+            nodes: &nodes,
+            velocity: [0.0; 3],
+            parts: &[],
+            asleep: false,
+        });
+        phys.world.add_ragdoll(&RagdollStart {
+            form_id: untouched.0,
+            ragdoll: &data,
+            scale: 1.0,
+            nodes: &nodes,
+            velocity: [0.0; 3],
+            parts: &[],
+            asleep: false,
+        });
+
+        let mut script = ScriptState::over_plugins(&[]);
+        let game = &mut script.rt.as_mut().unwrap().game;
+        // 1. Per-limb push (RagdollLimb) pushes only body 1 (head) of rag_actor.
+        game.other.itr2.ragdolls.push(fnv_game::ext_state::nvse_itr2::RagdollAsk {
+            actor: rag_actor,
+            limb: 1,
+            push: [0.0, 50.0, 20.0],
+            spin: 2.0,
+            duration: 0.0,
+            flags: 0,
+        });
+        // 2. Living actor without ragdoll triggers knockdown with shove velocity.
+        game.other.itr2.ragdolls.push(fnv_game::ext_state::nvse_itr2::RagdollAsk {
+            actor: living_actor,
+            limb: -1,
+            push: [30.0, 0.0, 10.0],
+            spin: 0.0,
+            duration: 1.5,
+            flags: 0,
+        });
+
+        let mut ragdolls = Ragdolls::default();
+        let count = apply_itr_ragdoll_requests(game, &mut phys, &mut ragdolls);
+        assert!(game.other.itr2.ragdolls.is_empty(), "queue drained");
+        assert!(count >= 1);
+        assert_eq!(ragdolls.pushes, 1);
+        assert!(ragdolls.shoved.contains(&rag_actor.0));
+
+        let states = phys.world.ragdoll_nodes(rag_actor.0).unwrap();
+        let pelvis_v = states[0].unwrap().linvel;
+        let head_v = states[1].unwrap().linvel;
+        assert!(pelvis_v[1].abs() < 1e-3, "pelvis unaffected by limb-1 push: {pelvis_v:?}");
+        assert!((head_v[1] - 50.0).abs() < 1.0 && (head_v[2] - 20.0).abs() < 1.0, "head pushed: {head_v:?}");
+        assert!(phys.world.ragdoll_speed(rag_actor.0).unwrap().1 > 1.5, "spin applied to limb 1");
+
+        // Multi-actor isolation: untouched actor's ragdoll stays at rest.
+        let other = phys.world.ragdoll_nodes(untouched.0).unwrap();
+        assert!(other[1].unwrap().linvel[1].abs() < 1e-3);
+
+        // 3. Missing limb index on an existing ragdoll must NOT push an unrelated body.
+        let before_missing = phys.world.ragdoll_nodes(rag_actor.0).unwrap();
+        let before_p0 = before_missing[0].unwrap().linvel;
+        let before_p1 = before_missing[1].unwrap().linvel;
+        game.other.itr2.ragdolls.push(fnv_game::ext_state::nvse_itr2::RagdollAsk {
+            actor: rag_actor,
+            limb: 99,
+            push: [250.0, 250.0, 250.0],
+            spin: 5.0,
+            duration: 0.0,
+            flags: 0,
+        });
+        assert_eq!(apply_itr_ragdoll_requests(game, &mut phys, &mut ragdolls), 0, "missing limb must not push fallback body");
+        let after_missing = phys.world.ragdoll_nodes(rag_actor.0).unwrap();
+        assert_eq!(after_missing[0].unwrap().linvel, before_p0);
+        assert_eq!(after_missing[1].unwrap().linvel, before_p1);
+
+        // 4. Whole-body push (limb = -1) pushes both bodies.
+        game.other.itr2.ragdolls.push(fnv_game::ext_state::nvse_itr2::RagdollAsk {
+            actor: rag_actor,
+            limb: -1,
+            push: [100.0, 0.0, 0.0],
+            spin: 0.0,
+            duration: 0.0,
+            flags: 0,
+        });
+        apply_itr_ragdoll_requests(game, &mut phys, &mut ragdolls);
+        let states = phys.world.ragdoll_nodes(rag_actor.0).unwrap();
+        assert!((states[0].unwrap().linvel[0] - 100.0).abs() < 1.0);
+        assert!((states[1].unwrap().linvel[0] - 100.0).abs() < 1.0);
     }
 }

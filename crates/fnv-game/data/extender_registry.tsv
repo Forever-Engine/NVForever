@@ -2464,8 +2464,8 @@ queuerefclone	nvse_vheyes	partial	Checks model stamps without scheduling a clone
 queuerefclonehard	nvse_vheyes	partial	Checks model stamps without scheduling a clone operation.
 quitmeshinwithmeandupdatealready	nvse_small	stub	Returns 0 without building or updating a mesh.
 radtodeg	script	implemented	Converts an angle from radians to degrees.
-ragdoll	nvse_itr2	stub	Queues a RagdollAsk (bounded at 64) and returns 1 on an actor. Nothing ever drains itr2.ragdolls, so there is no physics effect
-ragdolllimb	nvse_itr2	stub	Queues a per-limb RagdollAsk and returns 1 on an actor. Nothing ever drains itr2.ragdolls, so there is no physics effect
+ragdoll	nvse_itr2	partial	Queues RagdollAsk and nvforever ragdoll::drain_itr_ragdolls pushes a live ragdoll (skipping missing limbs) or knocks down a living actor (duration/flags use standard knockdown recovery; live physical motion unverified).
+ragdolllimb	nvse_itr2	partial	Queues per-limb RagdollAsk and nvforever ragdoll::drain_itr_ragdolls pushes that exact ragdoll body index without falling back to unrelated bodies (live physical motion unverified).
 rand	script	implemented	Interpolates a random number between the two supplied bounds.
 randseeded	nvse_showoff3	implemented	Draws from the calling mod's MT19937 sequence scaled onto min..=max inclusive, or -1 when min is above max.
 readarrayfromfile	mod_files	implemented	Reads the game-relative tab-separated file (numbers, $-strings, @plugin:formid forms and ;-comments) as a list, or column lists for multiple rows unless transpose is given, returning 0 for a missing file.
@@ -2830,8 +2830,8 @@ setdialoguetopicentryalpha	nvse_itr2	stub	Records alpha by choice index, but ent
 setdialoguetopichidden	nvse_itr2	implemented	Hidden topics and infos are dropped when choices are built (itr_menu consumer exists). Info-rule-over-topic precedence is [hypothesis]
 setdialoguetopicorder	nvse_itr2	implemented	Ordered entries are sorted first when choices are built (itr_menu consumer exists). Info-rule-over-topic precedence is [hypothesis]
 setdisableplayercontrolshudvisibilityflags	nvse_jg7	partial	Stores the HUD visibility bitmask clamped at zero. The HUD does not read it yet.
-setdismemberedlimbvelocity	nvse_itr1	stub	Stores a velocity for a limb that is already gone, but the gore effects never read it so severed pieces fly with their usual speeds.
-setdismlimbvel	nvse_itr1	stub	Stores a velocity for a limb that is already gone, but the gore effects never read it so severed pieces fly with their usual speeds.
+setdismemberedlimbvelocity	nvse_itr1	partial	Stores finite 3-axis velocity for a gone limb and nvforever dismember::apply_itr_limb_velocities applies it (keyed by gore body id) via set_gore_linvel; live physical debris motion unverified.
+setdismlimbvel	nvse_itr1	partial	Alias for SetDismemberedLimbVelocity; nvforever dismember::apply_itr_limb_velocities applies the stored velocity to the severed gore physics body (live physical debris motion unverified).
 setdmt	nvse_lutana	partial	Alias of SetDefaultMessageTime sharing the same stored seconds, while corner messages on screen keep their own timing.
 setdoorteleport	nvse_other	partial	Stores a session teleport destination (omitted coordinates take the target door's position. Heading in degrees, observed) read by the door-teleport getters. Door travel by player and AI still uses the placed record's teleport.
 setdpchudflags	script	stub	Alias of SetDisablePlayerControlsHUDVisibilityFlags. Stores the HUD visibility bitmask for the session, but no HUD code reads it so disabled-controls HUD visibility never changes.
