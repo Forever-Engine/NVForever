@@ -2842,7 +2842,7 @@ seteffectshadertexturepath	nvse_jg3	partial	Stores ICON/ICO2/NAM7 override in fi
 seteffectshadertraitnumeric	nvse_jg3	partial	Stores DATA trait override returning 1, read back by the getter and tested. Engine shaders and particles ignore it, and setter traits 53-60 plus sibling colour wrap are hypothesis.
 setembeddedweaponav	nvse_jip8	partial	Sets the WEAP embedded weapon actor value (PerceptionCondition to BrainCondition) for the session. The engine's embedded weapon keeps the authored value.
 setembeddedweaponnode	nvse_jip8	partial	Sets the WEAP NNAM embedded weapon node for the session. The engine's embedded weapon keeps the authored node.
-setenableparent	nvse_showoff4	review	Changes the session enable parent, clears independent enable state and fires change events. Verify persistence, opposite-state reset and preservation of the pop-in flag.
+setenableparent	nvse_showoff4	partial	Sets the session enable parent (returns 0), clears independent enable state, and fires enable-change events; omitted arg clears to 0 while explicit null 0 or non-ref leaves existing parent intact, and self-parent binds safely (ext-showoff.md). Synchronous vs next-tick propagation, persistence, and pop-in/opposite-state preservation remain unverified.
 setenemyshowoff	nvse_showoff3	implemented	Alias of SetEnemyTemp: sets session-only enemy/neutral reactions both ways, overridden by a later SetEnemy/SetAlly on the pair.
 setenemytemp	nvse_showoff3	implemented	Sets session-only enemy/neutral reactions (flag 0 enemy, 1 neutral) both ways. Not save-baked and overridden by a later SetEnemy/SetAlly on the pair.
 seteqcurhealth	script	implemented	Sets the equipped item in the given slot to the given health points (condition clamped to 0-1). No item in the slot means no change.
@@ -3158,7 +3158,7 @@ setpackagelocationreference	nvse_other	implemented	Sets the package location to 
 setpackagetargetcount	nvse_rest	implemented	Sets the package target's count/distance value on the session package copy for every reader including the AI. It is the same single field SetPackageTargetDistance writes, as the data decodes it.
 setpackagetargetdistance	nvse_rest	implemented	Sets the package target's count/distance value on the session package copy for every reader including the AI. It is the same single field SetPackageTargetCount writes, as the data decodes it.
 setpackagetargetreference	nvse_other	implemented	Changes the package target to the supplied or calling reference while preserving count or distance.
-setparentref	nvse_showoff4	review	Alias of SetEnableParent: sets or removes session enable parent (self-parent becomes none) with enable-change events. Session-only non-persistence is [hypothesis].
+setparentref	nvse_showoff4	partial	Alias of SetEnableParent: sets session enable parent, clears only on omitted arg (explicit null 0 keeps existing parent), and binds self-parent safely (ext-showoff.md). Synchronous vs next-tick propagation and session-only persistence remain unverified.
 setparticleemitterspawnrate	nvse_jg_nif	partial	Writes the spawn rate to the live particle system and returns 1 on a match. Pc is ignored.
 setpasswordnote	nvse_lutana	implemented	Stores the terminal password note for this session, and terminal opening and PlayerHasKey read the stored note, with a null note clearing it.
 setpccanstealeqitems	nvse_showoff4	implemented	Sets the pickpocket.worn_items switch consulted by Game::pickpocket_worn. Round-trip tested.
