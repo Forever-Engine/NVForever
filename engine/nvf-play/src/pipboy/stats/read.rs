@@ -544,8 +544,9 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
 /// original lists none of nine abilities of perks, traits and implants, Bloody Mess's among
 /// them, and lists Well Rested's `0x00062696` [observed: `p163b_eff_list_abilities_10476`];
 /// only that one of the ten has the flag [observed: `fnvtool esm decode`, FalloutNV.esm].
-/// That the flag is what the original goes by is a [hypothesis]
-/// (docs/spec-notes/pipboy.md §5.1).
+/// Nor does it list `EDERadioBroadcast`, without the flag, for an effect shown by its name
+/// [observed: `p163c_eff_list_unflagged_10476`]. That the flag is what the original goes by
+/// is a [hypothesis] these eleven fit (docs/spec-notes/pipboy.md §5.1).
 fn listed_source(sig: Option<[u8; 4]>, kind: Option<i64>, flags: u8) -> bool {
     match sig.as_ref().map(|s| &s[..]) {
         Some(b"ALCH") => true,

@@ -522,10 +522,13 @@ const PERK_ABILITY: u32 = 0x980;
 const RESTED_ABILITY: u32 = 0x981;
 const LONG_DISEASE: u32 = 0x982;
 const CRAVING: u32 = 0x983;
+const NOTE_ABILITY: u32 = 0x984;
 
 /// #10476: a perk's ability and Well Rested's side by side, both on the player for good
 /// (AddSpell, as a perk gives its own): EFF lists the one with the flag. The other works
-/// all the same, and a disease and an addiction without the flag are listed.
+/// all the same, and a disease and an addiction without the flag are listed. An ability
+/// without it is left out for an effect shown by its name too, as `EDERadioBroadcast` is in
+/// the original [observed: `p163c_eff_list_unflagged_10476`].
 #[test]
 fn a_perks_ability_is_not_listed_beside_well_rested() {
     let mgefs = [mgef_of(XP_NOTE, "XpNoteEffect", "+10% XP", MagicEffectDef::DISPLAY_NAME_ONLY, 1, -1), mgef(MOD_PER, "IncPer", 2, 6), mgef_of(REDUCE_END, "RedEnd", "", 2 | 4, 0, ENDURANCE as i32)].concat();
@@ -534,6 +537,7 @@ fn a_perks_ability_is_not_listed_beside_well_rested() {
         spel(PERK_ABILITY, "PerkSpell", "Sharp Eyes", ability, vec![lasting(MOD_PER, 3, 0, 6, vec![])]),
         spel_flagged(RESTED_ABILITY, "RestedSpell", "Well Rested", ability, PC_START_EFFECT, vec![lasting(XP_NOTE, 0, 0, -1, vec![])]),
         spel(LONG_DISEASE, "SickSpell", "Marsh Fever", 1, vec![lasting(REDUCE_END, 1, 0, ENDURANCE as i32, vec![])]),
+        spel(NOTE_ABILITY, "NoteSpell", "Humming", ability, vec![lasting(XP_NOTE, 0, 0, -1, vec![])]),
         spel(CRAVING, "CravingSpell", "Zip Withdrawal", 10, vec![lasting(REDUCE_END, 2, 0, ENDURANCE as i32, vec![])]),
     ]
     .concat();
@@ -545,7 +549,7 @@ fn a_perks_ability_is_not_listed_beside_well_rested() {
     let mut forms = Forms::new(lo, schema);
     let mut sim = SimState::new(lo, schema, &fnv_world::WorldIndex::default());
     let mut script = ScriptState::over_plugins(plugins);
-    let spells = [PERK_ABILITY, RESTED_ABILITY, LONG_DISEASE, CRAVING].map(FormId);
+    let spells = [PERK_ABILITY, RESTED_ABILITY, LONG_DISEASE, CRAVING, NOTE_ABILITY].map(FormId);
     {
         let g = &mut script.rt.as_mut().unwrap().game;
         for code in [PERCEPTION, ENDURANCE] {

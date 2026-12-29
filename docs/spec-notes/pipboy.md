@@ -776,12 +776,18 @@ is the top left 85 × 92 of `head.dds`) [observed].
     them change a value, and lists Well Rested as the ability `0x00062696` and as the actor
     effect `0x00062697` [observed: `p163b_eff_list_abilities_10476`, one run]. Of the ten
     abilities only `0x00062696` has the flag [observed: `fnvtool esm decode`, FalloutNV.esm].
-    That the original goes by the flag is a [hypothesis]. Another rule that may fit the same
-    eleven cases: an ability is listed for effects shown by their name (MGEF flag Display Name
-    Only) and not for value changes [hypothesis]. Of all abilities in FalloutNV.esm, its
-    four story add-ons and Fallout3.esm only `0x00062696` has the flag, so the flag alone
-    cannot tell the two apart; `EDERadioBroadcast` (`0x0015F8DA`) can: it has no flag but an
-    effect shown by its name [observed: `fnvtool esm decode`, reported in #10476]. Of what the
+    Nor does it list `EDERadioBroadcast` (`0x0015F8DA`), an ability without the flag whose
+    effect is shown by its name (MGEF flag Display Name Only), so what the original goes by is
+    not whether an effect is shown by its name [observed: `p163c_eff_list_unflagged_10476`, one
+    run]. That it goes by the flag is a [hypothesis] that all eleven abilities fit: ten without
+    it not listed, one with it listed. `0x00062696` is the only ability with the flag in
+    FalloutNV.esm, its four story add-ons and Fallout3.esm [observed: `fnvtool esm decode`,
+    reported in #10476]. Not tried: an ability without the flag whose effect has a condition
+    that holds. `HeadCrippleEffect` (`0x00067572`) is not listed with a whole head, but its
+    condition failed there, which says nothing of the flag [observed: `p163c`]. A disease is
+    listed: `Radiation200` (`0x00032DEE`) by its name with the change to Endurance, and no text
+    for its other effect, Regeneration [observed: `p163c`], which is conditional on the perk
+    Rad Child (aid-items.md). Of what the
     engine gives the player, radiation sickness and the Hardcore stages at 200 to 800 are of
     type Disease and the withdrawals of type Addiction, so they are listed; the lethal 1000
     stages (`0x00033597`, `0x0015FA20`, `0x0015FA25`, `0x0015FA2A`) are abilities without the
