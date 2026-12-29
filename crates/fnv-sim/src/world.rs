@@ -1725,9 +1725,21 @@ impl<'a> World<'a> {
         self.item_override(item).and_then(|o| o.health).or_else(|| self.resolve_item(item)?.health)
     }
 
-    /// Effective weapon base damage (`DATA/base_damage`, e.g. `SetAttackDamage`) for `item`.
+    /// Effective weapon selection damage (`weapon_choice_damage`: scripted `DATA/base_damage`
+    /// override + derived projectile explosion bonus, or authored `Item::weapon_damage`).
+    /// Resolves `weapon_damage` per-field across clone origins so an unrelated override
+    /// (e.g. weight/health) on a clone never hides the origin's scripted base damage.
     pub fn effective_weapon_damage(&self, item: FormId) -> Option<f32> {
-        self.item_override(item).and_then(|o| o.weapon_damage).or_else(|| self.resolve_item(item)?.weapon_damage)
+        let scripted_base = self
+            .item_overrides
+            .get(&item)
+            .and_then(|o| o.weapon_damage)
+            .or_else(|| self.clone_items.get(&item).and_then(|o| self.item_overrides.get(o).and_then(|ov| ov.weapon_damage)));
+        let it = self.resolve_item(item)?;
+        match scripted_base {
+            Some(base) => Some(base + it.weapon_traits.map_or(0.0, |t| t.choice_explosion_damage)),
+            None => it.weapon_damage,
+        }
     }
 
     /// Whether putting on `item` takes `other` off ([`World::equip_at`]): a weapon replaces

@@ -128,8 +128,7 @@ impl Game<'_> {
             .iter()
             .filter(|&(i, n)| n > 0 && Some(i) != held && inv.has_sound(i))
             .filter_map(|(i, _)| {
-                let it = self.world.resolve_item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs)?;
-                let _ = it;
+                self.world.resolve_item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs)?;
                 Some((i, self.world.effective_weapon_damage(i).unwrap_or(0.0), reach(i)))
             })
             .collect();

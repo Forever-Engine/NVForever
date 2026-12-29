@@ -151,7 +151,7 @@ impl Game<'_> {
                 self.world.mutate_item_override(f, |ov| ov.health = Some(x.max(0.0).trunc() as i32));
             }
             ("DATA", "base_damage") if sig == Some(*b"WEAP") => {
-                self.world.mutate_item_override(f, |ov| ov.weapon_damage = Some(x.clamp(0.0, f64::from(i16::MAX)) as f32));
+                self.world.mutate_item_override(f, |ov| ov.weapon_damage = Some((x.clamp(0.0, f64::from(i16::MAX)) as i32) as f32));
             }
             _ => {}
         }
