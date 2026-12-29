@@ -789,14 +789,17 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let c = form(args, 0).or_else(|| subject.and_then(|r| g.cell_of(r)));
             yes(c.is_some_and(|c| g.buffered_cells().contains(&c)))
         }
-        // The north marker's rotation: a NorthMarker reference in the cell, its Z angle
-        // in degrees; 0 without one [documented] (see docs/spec-notes/jip-world-12.md §2).
+        // Entry exposes the angle even after the cell leaves the buffer
+        // [observed: jip-world-12.md, north]. Placed Z has the opposite sign.
         "getcellnorthrotation" => {
             let Some(c) = form(args, 0) else { return Some(Ok(zero)) };
+            if g.data.sig(c) != Some(*b"CELL") || !g.forms.visited_cells.contains(&c) {
+                return Some(Ok(zero));
+            }
             let refs = g.world.placed.by_cell.get(&c).cloned().unwrap_or_default();
             let north = refs.into_iter().find(|&r| fnv_game::functions::base_of(g, r).and_then(|b| g.data.edid_of.get(&b)).is_some_and(|e| e.eq_ignore_ascii_case("NorthMarker")));
             match north.and_then(|r| g.world.get(r).ok().map(|s| s.rot[2])) {
-                Some(z) => XVal::Num(f64::from(z).to_degrees()),
+                Some(z) => XVal::Num(-f64::from(z).to_degrees()),
                 None => zero,
             }
         }

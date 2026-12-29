@@ -1157,6 +1157,13 @@ pub trait Phase2cHost: Send + Sync {
     /// Deliver committed commands and scope events in exact chronological order.
     fn apply_actions(&self, actions: &[Phase2cAction]);
 
+    /// The live reference that a `spawn-world-ref` id became, for the gameplay calls
+    /// (`script.call`, `actors`, `inventory`, `refs`; #8461). Ids this host did not
+    /// allocate, or not yet made into a reference, come back unchanged.
+    fn resolve_world_ref(&self, ref_id: u32) -> u32 {
+        ref_id
+    }
+
     /// The co-op players who are down now, as this game sees them (`coop-net` peer
     /// ids; `coop-revive-v04.downed-peers`).
     fn coop_downed_peers(&self) -> Vec<u32> {

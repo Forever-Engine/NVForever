@@ -854,6 +854,52 @@ fn update3d_preserves_model_overrides_and_skips_disabled_references() {
 }
 
 #[test]
+fn setrefrmodelpath_updates_getmodelpath_immediately_and_restores_on_empty_or_omitted() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    // Baseline base and reference paths.
+    assert_eq!(q(&mut g, "SetFunctionValue (GetModelPath TestBox)"), s(r"Test\Box.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.GetModelPath)"), s(r"Test\Box.nif"));
+
+    // SetRefrModelPath returns 0 and immediately updates GetModelPath before Update3D,
+    // preserving the verbatim string while keeping base and sibling refs isolated.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "meshes\nvf_test\probe_a.nif")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"meshes\nvf_test\probe_a.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetModelPath TestBoxRef)"), s(r"meshes\nvf_test\probe_a.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(Some(r"nvf_test\probe_a.nif")));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetModelPath TestBox)"), s(r"Test\Box.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.GetModelPath)"), s(r"Test\Box.nif"));
+
+    // Updating without leading meshes\ stores verbatim string for GetModelPath too.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "nvf_test\probe_b.nif")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"nvf_test\probe_b.nif"));
+
+    // Empty string returns 0 and restores GetModelPath to the base model path.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
+
+    // Omitted argument returns 0 and restores GetModelPath to the base model path.
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "nvf_test\probe_c.nif""#);
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"nvf_test\probe_c.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SetRefrModelPath)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
+
+    // Post-Update3D empty-string clear: currently clears immediately in NVForever
+    // (open post-Update3D question documented in jip-last-14.md).
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "nvf_test\probe_d.nif""#);
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"nvf_test\probe_d.nif"));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
+}
+
+#[test]
 fn vheyes_moon_stamps_and_queued_command() {
     files();
     let f = fixture();
@@ -897,6 +943,76 @@ fn vheyes_moon_stamps_and_queued_command() {
     assert_eq!(q(&mut g, "SetFunctionValue (GetGlobalTimeMultiplier)"), n(1.0));
     g.tick();
     assert_eq!(q(&mut g, "SetFunctionValue (GetGlobalTimeMultiplier)"), n(2.0));
+}
+
+#[test]
+fn vheyes_clone_queue_count_midclone_and_guards() {
+    let f = fixture();
+    let mut g = game(&f);
+    // At rest: queue count is 0 and IsRefMidClone is 0 on bare, player, and placed refs.
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+
+    // QueueRefCloneHard and DeferRefUpdate3D do not enter the active clone queue immediately.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRefCloneHard)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DeferRefUpdate3D 1)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+
+    // QueueRef3D enqueues the reference, sets IsRefMidClone, and blocks DetachRef3D/DeferRefUpdate3D.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DeferRefUpdate3D 1)"), n(0.0));
+
+    // Duplicate QueueRef3D returns 1 without incrementing count; a second ref increments to 2.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(2.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(1.0));
+
+    // While the clone queue is non-empty, vheyes_tick holds deferred entries until settled.
+    g.tick();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(2.0));
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(1.0));
+
+    // Once settled, the next tick flushes the previously deferred entry into rebuild
+    // without re-entering clone_queue.
+    g.tick();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+
+    // Ordinary Update3D traffic in rebuild must NOT masquerade as a VHeyes clone,
+    // must NOT block DetachRef3D/DeferRefUpdate3D, and must NOT starve deferred flushes.
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.DeferRefUpdate3D 1)"), n(1.0));
+    g.tick();
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+
+    // Per-reference gating: TestBoxRef being in clone_queue must NOT block an
+    // independent reference (TestBoxRef2) from flushing on vheyes_tick without draining.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.DeferRefUpdate3D 1)"), n(1.0));
+    g.tick();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
 }
 
 #[test]
@@ -2352,4 +2468,87 @@ fn smooth_ironsights_value_shims_round_trip_and_reset_on_new_session() {
     let mut g_reloaded = game(&f);
     assert_eq!(q(&mut g_reloaded, "SetFunctionValue (GetSmoothIronsightsValue 0)"), n(0.0));
     assert_eq!(q(&mut g_reloaded, "SetFunctionValue (GSIV 1)"), n(0.0));
+}
+
+#[test]
+fn comparenames_handles_sign_case_null_unnamed_overrides_and_clones() {
+    let cell = record(b"CELL", 0, 0x300, &[sub(b"EDID", z("CmpCell"))]);
+    let refs = [
+        record(b"REFR", 0x0400, 0x310, &[sub(b"EDID", z("RefA")), sub(b"NAME", 0x200u32.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]),
+        record(b"REFR", 0x0400, 0x311, &[sub(b"EDID", z("RefUnnamed")), sub(b"NAME", 0x203u32.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]),
+    ]
+    .concat();
+    let children = group(0x300u32.to_le_bytes(), 6, &group(0x300u32.to_le_bytes(), 9, &refs));
+    let base_bytes = [
+        tes4(),
+        top(
+            b"MISC",
+            &[
+                record(b"MISC", 0, 0x200, &[sub(b"EDID", z("ItemA")), sub(b"FULL", z("Beta"))]),
+                record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Gamma"))]),
+                record(b"MISC", 0, 0x202, &[sub(b"EDID", z("ItemALower")), sub(b"FULL", z("BETA"))]),
+                record(b"MISC", 0, 0x203, &[sub(b"EDID", z("ItemUnnamed"))]),
+            ]
+            .concat(),
+        ),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
+    ]
+    .concat();
+    let over_tes4 = record(
+        b"TES4",
+        0,
+        0,
+        &[
+            sub(b"HEDR", [1.34f32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec()].concat()),
+            sub(b"MAST", z("CmpBase.esm")),
+            sub(b"DATA", vec![0; 8]),
+        ],
+    );
+    // Winning override reverses alphabetical order vs base ("Gamma" > "Beta" becomes "Aardvark" < "Beta").
+    let over_bytes = [
+        over_tes4,
+        top(b"MISC", &record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Aardvark"))])),
+    ]
+    .concat();
+    let plugins = [
+        Plugin::parse(&base_bytes, "CmpBase.esm".into()).unwrap(),
+        Plugin::parse(&over_bytes, "CmpOverride.esp".into()).unwrap(),
+    ];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let table = FunctionTable::load(&p).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, table, &j, &refs);
+    let f = Fixture { data, forms, refs };
+    let mut g = game(&f);
+
+    // Sign convention (args[1] vs args[0]), calling-ref default, case-folding, and winning-override reversal
+    // (before any runtime SetName, so ignoring the winning override would flip these signs).
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemA)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(-1.0)); // "Aardvark" < "Beta"
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemB ItemA)"), n(1.0)); // "Beta" > "Aardvark"
+    assert_eq!(q(&mut g, "SetFunctionValue (RefA.CompareNames ItemB)"), n(1.0)); // placed "Beta" > "Aardvark"
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemALower)"), n(0.0)); // "BETA" == "Beta"
+
+    // Live-observed null controls (fix_cmp_01_comparenames).
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (CompareNames rNull rNull)"), n(0.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (CompareNames rNull ItemA)"), n(0.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (CompareNames ItemA rNull)"), n(-2.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (RefA.CompareNames rNull)"), n(0.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (RefA.CompareNames ItemA rNull)"), n(-2.0));
+
+    // Live-observed unnamed controls (fix_cmp_01_comparenames).
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemUnnamed ItemA)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemUnnamed)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemUnnamed ItemUnnamed)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (RefA.CompareNames ItemUnnamed)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (RefUnnamed.CompareNames ItemA)"), n(0.0));
+
+    // TempCloneForm inherits base FULL, and runtime SetName flips ordering cleanly.
+    assert_eq!(q(&mut g, "ref cA\nlet cA := TempCloneForm ItemA\nSetFunctionValue (CompareNames ItemB cA)"), n(1.0)); // "Beta" > "Aardvark"
+    q(&mut g, r#"SetName "Zeta" ItemB"#);
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(1.0)); // "Zeta" > "Beta"
 }
