@@ -103,9 +103,10 @@ pub struct GapsState {
 
 /// Live-verified JIP LN 57.30 `[GamePatches]` optional patch names and their exact
 /// no-INI default values (`GetOptionalPatch` / `SetOptionalPatch`). Unknown or
-/// unsupported names (including `bNoMuzzleFlashCooldown`, `bEnableBigGuns`, etc.) always
+/// unsupported names (such as `NoSuchPatchXYZ` and `bNoMuzzleFlashCooldown`) always
 /// return `0` and are not stored [observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9 +
-/// JIP LN 57.30, `sb_04_optional_patch_get_and_set` & `stubs_b_optpatch_r3_20261228`:
+/// JIP LN 57.30, `sb_04_optional_patch_get_and_set` in
+/// `tools/capture/nvse/catalogs/stubs_b_optional_patch.json`:
 /// `bIgnoreDTDRFix=1`, `bProjImpactDmgFix=1`, `bHardcoreNeedsFix=1`,
 /// `bEnableFO3Repair=0`, `bLocalizedDTDR=0`, `bNPCWeaponMods=0`,
 /// `bSneakBoundingBoxFix=1`, `bLoadScreenFix=0`, `bQttSelectShortKeys=1`; unknown /
