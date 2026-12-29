@@ -1,7 +1,7 @@
 //! Blackjack at the casinos' tables (docs/spec-notes/blackjack.md): the casino records
 //! (CSNO), the shoe, the hands, a round's choices, the dealer's play and the paying out;
 //! the player's earnings per casino and the winnings levels the casinos' scripts read. The
-//! engine draws the table and moves the chips (nvf-play `blackjack`).
+//! engine draws the table and moves the chips (nvf-minigames `blackjack`).
 
 use crate::game::Game;
 use fnv_sim::FormId;

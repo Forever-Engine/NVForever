@@ -698,6 +698,14 @@ pub struct RefExtra {
     /// Once Per Day packages: GameDaysPassed when the actor last chose each.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub package_chosen_at: BTreeMap<FormId, f32>,
+    /// GameDaysPassed when its current package began, when that is known: a change of
+    /// package, or the first one of an actor enabled in play ([`Game::package_age_hours`],
+    /// #9505). `None`: chosen first out of nowhere (it may have run since the game began).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub package_since: Option<f32>,
+    /// GameDaysPassed when it was last enabled in play (`Enable`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub enabled_at: Option<f32>,
     /// Game time ([`Game::time`]) of the actor's next periodic package choice.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub package_due: Option<f64>,
@@ -3668,6 +3676,10 @@ pub struct Game<'a> {
     /// said has finished ([`Game::break_off_after_line`]: the player walked away); taken
     /// when the line ends or the conversation does. Not saved.
     pub(crate) break_after_line: Option<&'static str>,
+    /// The line the player chose last in this conversation (or the failure line a Fallout 3
+    /// speech challenge said instead), while it is said: cut by the conversation's end, it
+    /// still teaches its Add Topics ([`Game::end_dialogue_as`], #10550). Not saved.
+    pub(crate) chosen_line: Option<FormId>,
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
@@ -5469,6 +5481,7 @@ impl<'a> Game<'a> {
             conversation_restarts: BTreeMap::new(),
             last_line_said: None,
             break_after_line: None,
+            chosen_line: None,
             greeted_in: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),
@@ -7009,6 +7022,8 @@ impl<'a> Game<'a> {
                     return Err(format!("{text:?}: more than {} distinct texts in one game", crate::ext_state::nvse_pp::EVALUATE_MAX));
                 }
                 let src = format!("Begin Function {{ }}\nif {text}\nSetFunctionValue 1\nendif\nEnd\n");
+                // [design] Shares `compile_source` with `CompileScript`, so it also
+                // receives a compiled `SCPT` handle (probe verified `CompileScript` only).
                 let id = self.compile_source("EvaluateString", src);
                 self.pp.evaluated.insert(text.to_string(), id);
                 id
@@ -7039,7 +7054,7 @@ impl<'a> Game<'a> {
         let d = c.decode(&self.data.table);
         let unit = fnv_script::ScriptUnit {
             plugin: "CompileScript".into(),
-            owner: fnv_script::UnitOwner::Other { sig: "SCPT".into(), form: 0, ordinal: 0 },
+            owner: fnv_script::UnitOwner::Other { sig: "SCPT".into(), form: id, ordinal: 0 },
             kind: fnv_script::ScriptKind::Object,
             header: Default::default(),
             variables: c.variables,
@@ -10653,6 +10668,9 @@ impl<'a> Game<'a> {
     /// Enable and were there one frame later, layer5-captures.md §8.3 d].
     pub fn note_enabled(&mut self, r: FormId) {
         // The extender's OnLoad handlers hear every reference whose 3D loads, scripted or not.
+        if let Ok(c) = self.world.calendar() {
+            self.extra.entry(r).or_default().enabled_at = Some(c.days_passed);
+        }
         let has = self.has_onload(r) || self.handled("onload");
         // Enabled out of the loaded cells, it runs it when they come back, kept or not.
         self.kept.untell(r);
@@ -13910,16 +13928,13 @@ impl Host for Exec<'_, '_> {
             g.traits_source(f).filter(|(_, def)| &def.sig == b"NPC_").map(|_| g.actor_female(f))
         } else {
             // Unplaced base form: check NPC_ directly and read female flag through
-            // face_from_base / base_template_source + acbs_flag so female, cloned, and
-            // templated NPC_ base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // base_template_source + acbs_flag so female, cloned, and templated NPC_
+            // base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // BaseCopyFaceGenFrom does not change sex, fix_bcfg_01_basecopyfacegenfrom;
             // cloned/templated base inheritance is hypothesis].
             let orig = g.unclone(f);
             if g.data.sig(orig) == Some(*b"NPC_") {
-                let src = g
-                    .face_from_base
-                    .get(&f)
-                    .copied()
-                    .unwrap_or_else(|| g.data.base_template_source(orig, |d| d.template_traits));
+                let src = g.data.base_template_source(orig, |d| d.template_traits);
                 let flag_id = if src == orig { f } else { src };
                 let female = g.data.actors.get(&src).is_some_and(|a| {
                     &a.sig == b"NPC_"
@@ -14524,8 +14539,11 @@ impl Host for Exec<'_, '_> {
     }
 
     fn current_script(&mut self) -> Option<u32> {
-        match self.unit.unit.owner {
-            fnv_script::UnitOwner::Script { form } => Some(form),
+        match &self.unit.unit.owner {
+            fnv_script::UnitOwner::Script { form } => Some(*form),
+            // Runtime-compiled CompileScript UDFs carry their allocated SCPT FormID
+            // [observed: fix_gcs_01_getcurrentscript].
+            fnv_script::UnitOwner::Other { sig, form, .. } if sig == "SCPT" && *form != 0 => Some(*form),
             _ => None,
         }
     }

@@ -338,7 +338,14 @@ pub fn install(data: &Path, previous_running: bool) {
     crate::events_log::install(&dir, &run_stamp);
     // Said once the log plugin is up (`report_start`).
     let unclean = previous.filter(|_| !previous_running).and_then(|p| {
-        let text = std::fs::read_to_string(&p).ok().filter(|t| ended_abnormally(t))?;
+        let text = std::fs::read_to_string(&p).ok()?;
+        // However it ended: its systems are named should it hang again (#9544).
+        if crate::stall_watch::said_stall(&text) {
+            crate::system_marks::stalled_before();
+        }
+        if !ended_abnormally(&text) {
+            return None;
+        }
         let exit = crate::exit_watch::said(&text).map(str::to_string);
         let _ = OUTSIDE.set(crate::run_end::said(&text).map(str::to_string));
         let _ = OVERLAY.set(overlay_said(&text).map(str::to_string));

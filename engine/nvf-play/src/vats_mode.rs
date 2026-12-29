@@ -2430,6 +2430,12 @@ fn update(
                         AttackStyle::Melee => (Run::Melee(MeleeRun::new(n, MeleeLimits { approach: APPROACH_LIMIT, swing: SWING_LIMIT, after: AFTER_LAST })), "swings"),
                     };
                     v.run = Some(run);
+                    // The camera cuts to the body in this frame ([`turn_to_led_mark`]).
+                    if v.style == VatsStyle::Classic && style != AttackStyle::Melee {
+                        if let Some(p) = v.spots.first().map(|s| s.point) {
+                            face(&mut player, &control, p);
+                        }
+                    }
                     v.kills_at_fire = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.player_kill_count());
                     sounds.looping(v, false);
                     // Both as E is pressed, none when the last shot is out (§10).
@@ -2513,6 +2519,7 @@ fn update(
                     let helper = helper_first(v, script.as_deref_mut(), &mut sim, &mut phys, &player, &mut sounds);
                     // The classic style's cameras hold the next attack while they play (§8 there).
                     let wait = held || helper || classic_cameras(v, kill_cam.as_deref(), &combat, &parts, script.as_deref_mut(), &mut sim, &player, &control) || blast;
+                    turn_to_led_mark(v, &mut player, &control);
                     if let Some(since) = v.kill_end {
                         // Nothing is left to play: the cameras go on, the mode ends in a moment.
                         if v.now - since >= AFTER_KILL {
@@ -4866,6 +4873,19 @@ fn face(player: &mut Player, control: &PlayerControl, point: [f32; 3]) {
     (player.heading, player.pitch) = Crosshair::aim_at(control.crosshair.as_ref(), eye, point);
 }
 
+/// While an attack camera leads up to a mark of the classic style, the player is turned to
+/// that mark already. The target screen turns the view, and with it the player, from the
+/// eye onto the part looked at, steeply down for a low target close by; that angle was kept
+/// until the shot left, and the attack camera showed the body bent double over the target,
+/// then upright as it fired (#9478). A swing turns in [`melee_step`].
+fn turn_to_led_mark(v: &VatsMode, player: &mut Player, control: &PlayerControl) {
+    let Some(Run::Volley(vo)) = v.run.as_ref().filter(|_| v.phase == Phase::Firing && v.style == VatsStyle::Classic) else { return };
+    let Some(next) = vo.next_mark().filter(|&k| v.cam_led == Some(k)) else { return };
+    if let Some(s) = v.spots.get(next) {
+        face(player, control, s.point);
+    }
+}
+
 /// Mark `i`'s attack starts: its AP is spent (§7.2). The AP spent.
 fn start_mark(v: &mut VatsMode, i: usize, script: Option<&mut ScriptState>, sim: &mut SimState) -> f32 {
     let Some(m) = v.queue.marks().get(i).copied() else { return 0.0 };
@@ -5354,6 +5374,17 @@ fn tell_scripts(v: &VatsMode, script: Option<&mut ScriptState>, player: &Player,
     });
     if rt.game.vats.mode != mode || rt.game.vats.shot != shot {
         rt.game.set_vats(mode, shot);
+    }
+    // JIP exposes world references in cycle order. Projectile handles are
+    // engine-local, and the classic scan can outlive the selection phase.
+    let targets = &rt.game.other.jip14.vats_targets;
+    if v.style == VatsStyle::Classic && v.phase == Phase::Marking {
+        let refs = v.classic.targets.iter().filter_map(|c| c.target.ref_id().map(FormId));
+        if !targets.iter().copied().eq(refs.clone()) {
+            rt.game.set_vats_targets(refs.collect());
+        }
+    } else if !targets.is_empty() {
+        rt.game.set_vats_targets(Vec::new());
     }
     // The classic style's playback: the player takes a share of a hit (vats-classic.md §7).
     let share = (v.style == VatsStyle::Classic && v.phase == Phase::Firing).then_some(damage_mult);
@@ -9213,6 +9244,31 @@ End)"#,
         assert!(level > 0.9 && up == 0.0 && down < 0.1, "level {level}, down {down}");
     }
 
+    /// #9478: under the camera that leads up to a mark the player is turned to it already;
+    /// before that camera, once the mark's shot is out, and in the dead-eye style, not.
+    #[test]
+    fn the_player_faces_the_mark_its_attack_camera_leads_up_to() {
+        let steep = -0.8;
+        let mark = |x: f32| Spot { point: [x, 300.0, 100.0], ..Default::default() };
+        let pitch_after = |style: VatsStyle, led: Option<usize>, fired: u32| {
+            let mut volley = Volley::new(2, SHOT_INTERVAL, AFTER_LAST);
+            for _ in 0..fired {
+                volley.release();
+                volley.step(0.0);
+            }
+            let v = VatsMode { phase: Phase::Firing, style, run: Some(Run::Volley(volley)), spots: vec![mark(0.0), mark(200.0)], cam_led: led, ..Default::default() };
+            let mut player = Player { heading: 0.0, pitch: steep, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None };
+            turn_to_led_mark(&v, &mut player, &PlayerControl::default());
+            (player.heading, player.pitch)
+        };
+        let (heading, pitch) = pitch_after(VatsStyle::Classic, Some(0), 0);
+        assert!(heading.abs() < 1e-4 && (pitch - (-12f32).atan2(300.0)).abs() < 1e-4, "the first mark: {heading} {pitch}");
+        assert!(pitch_after(VatsStyle::Classic, Some(1), 1).0 > 0.5, "the second mark, to the right");
+        assert_eq!(pitch_after(VatsStyle::Classic, Some(0), 1), (0.0, steep), "the first mark's shot is out: its hit is shown");
+        assert_eq!(pitch_after(VatsStyle::Classic, None, 0), (0.0, steep), "no camera leads up to it");
+        assert_eq!(pitch_after(VatsStyle::DeadEye, Some(0), 0), (0.0, steep), "the dead-eye style");
+    }
+
     #[test]
     fn classic_vats_with_the_detached_camera_takes_targets_where_the_camera_looks() {
         use bevy::camera::{CameraProjection, RenderTargetInfo};
@@ -9423,6 +9479,21 @@ End)"#,
             vec![ClassicTarget::Actor(LEFT), ClassicTarget::Actor(RIGHT)],
             "snapshotted entry_frustum must keep both targets across re-scan after camera zooms/turns"
         );
+        let targets = |app: &App| app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.other.jip14.vats_targets.clone();
+        let count = |app: &mut App| {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            script.rt.as_mut().unwrap().game.run_query(
+                "Begin Function {}\nSetFunctionValue (ar_Size GetVATSTargets)\nEnd\n",
+                Default::default(),
+            ).unwrap()
+        };
+        assert_eq!(targets(&app), [FormId(LEFT), FormId(RIGHT)]);
+        assert_eq!(count(&mut app), fnv_script::vm::XVal::Num(2.0));
+        app.world_mut().resource_mut::<VatsMode>().keys.toggle = true;
+        app.update();
+        assert_eq!(app.world().resource::<VatsMode>().phase, Phase::Off);
+        assert!(targets(&app).is_empty());
+        assert_eq!(count(&mut app), fnv_script::vm::XVal::Num(-1.0));
     }
 
     #[test]

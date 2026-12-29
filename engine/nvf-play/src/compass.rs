@@ -414,7 +414,7 @@ pub(crate) fn discover(state: Option<ResMut<DataState>>, mut script: Option<ResM
 /// The NPCs and creatures of the loaded cells (and those a script moved in), and every
 /// actor with a moving body (`PhysState::npcs`), with their feet: the body's or the
 /// reference's place.
-pub(crate) fn actors_near(g: &fnv_game::Game, bodies: &std::collections::HashMap<u32, [f32; 3]>) -> Vec<(FormId, [f32; 3])> {
+pub fn actors_near(g: &fnv_game::Game, bodies: &std::collections::HashMap<u32, [f32; 3]>) -> Vec<(FormId, [f32; 3])> {
     let placed = g.world.placed;
     let is_actor = |r: &FormId| placed.get(*r).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE"));
     let listed = g.loaded_cells.iter().filter_map(|c| placed.by_cell.get(c)).flatten().copied().chain(g.moved.iter().copied()).filter(is_actor);

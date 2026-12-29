@@ -2326,6 +2326,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             })
         }));
         install_play_plugins(&mut app, data)
+            .add_plugins(nvf_minigames::MinigamesPlugin)
             .add_plugins(nvf_play_photo::PlayPhotoPlugin)
             .add_plugins(nvf_coop_voice::CoopVoicePlugin)
             .init_resource::<world::ZeroEspClimateBackup>()
@@ -3021,9 +3022,12 @@ impl Plugin for SingleThreadedSchedulesPlugin {
             ScheduleExecutorMode::Multi => {}
         }
         // Here for the same reason: every schedule is there and none has run.
+        if !system_marks::wanted() {
+            return;
+        }
         let main = system_marks::install(app.world_mut());
         let render = app.get_sub_app_mut(bevy::render::RenderApp).map_or(0, |r| system_marks::install(r.world_mut()));
-        info!("stall watch: {main} systems of the main world and {render} of the renderer's can be marked");
+        info!("stall watch: {main} systems of the main world marked, {render} of the renderer's");
     }
 }
 

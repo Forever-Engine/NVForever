@@ -432,18 +432,25 @@ pub(crate) fn view_named(g: &Game, speaker: String) -> Option<MenuView> {
         // Talk subtitles off: the line is heard, not shown (#7519, `crate::voice::talk_line`).
         return Some(MenuView { speaker, line: crate::voice::talk_line(response_text(g), crate::voice::dialogue_subtitles()), choices: Vec::new(), goodbye: false });
     }
+    let own = c.choices.len();
+    let entry_alpha = |idx: usize| g.other.itr2.entry_alpha.get(&idx).map(|&a| a.clamp(0, 255) as u8);
     let choices = c
         .choices
         .iter()
-        .map(|ch| {
+        .enumerate()
+        .map(|(i, ch)| {
             let fallback = g.data.name(ch.topic);
             let tag = choice_tag(g, ch);
             let short = ch.challenge.as_ref().is_some_and(|t| matches!((t.needed, t.have), (Some(n), Some(h)) if h < n));
-            ChoiceRow { label: row_label(&g.shown_choice_text(ch), &fallback, tag), darkened: ch.darkened, short, votes: Vec::new() }
+            ChoiceRow { label: row_label(&g.shown_choice_text(ch), &fallback, tag), darkened: ch.darkened, short, votes: Vec::new(), alpha: entry_alpha(i) }
         })
         // Scripts' own entries (ITR's AddDialogueTopicEntry) after the list's choices, as rows
         // like theirs: chosen, they go to `Game::itr_topic_selected` ([`chosen_entry`], #9197).
-        .chain(g.itr_topic_entries().iter().map(|(prompt, _)| ChoiceRow { label: shown_text(prompt), ..default() }))
+        .chain(g.itr_topic_entries().iter().enumerate().map(|(k, (prompt, _))| ChoiceRow {
+            label: shown_text(prompt),
+            alpha: entry_alpha(own + k),
+            ..default()
+        }))
         .collect();
     // The hint stands where Tab leaves: a Goodbye choice, or a topic list (`resolve`).
     let goodbye = c.topic_list || c.choices.iter().any(|ch| ch.goodbye);

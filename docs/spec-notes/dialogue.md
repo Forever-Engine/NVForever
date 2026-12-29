@@ -76,6 +76,33 @@ documented** in our sources. What the data shows:
   line; its one pair names the line of `VMS38VMS38RedLucyTopic004`, a topic of the same
   name, whose responses answer that question [observed: `fnvtool dialogue topics
   --topic …`].
+- Veronica's `VDialogueVeronicaVeronicaTopic009` (0x0014679D), added by the lines of the
+  player's answers `…Topic007` and `…Topic008`, has a name and no line of its own; its one
+  pair names 0x001467B2, the line of `…Topic006` [observed:
+  FalloutNV.esm, #10550]. The original offers it beside Goodbye after those answers, in that
+  talk and in later ones [observed: p168na-p168nd]. Here it is offered the same way, through
+  the line it shares (`GameData::lines_tried`; test `topic_without_lines`). That choosing it
+  says that line is [hypothesis: probe p212]. If p212 shows another line, the place to
+  change is `GameData::lines_tried`, the one list of lines a topic is said with.
+- Its Add Topics are learned only once the answer's line is heard out (`Game::finish_line`).
+  A talk that ends while that line is said cut it, so `…Topic009` was never learned and
+  later talks offered only Goodbye [observed: in our game, the coordinator's run of
+  `veronica-come-back` on #10805, its first walkthrough ending the talk right after the
+  choice]. Now a line the player chose that the talk's end cuts still teaches its Add
+  Topics; its end script does not run, as before (`Game::end_dialogue_as`) [design;
+  observer check p213 asks the original]. Not in a co-op guest's talk the host runs, whose
+  lines teach nothing there (`Game::party_line_over`).
+  - What ends the player's talk during a line in our game: the engine's Shift+Tab (only
+    with the debug switch), an unattended run's time limit, a script's `ForceFlee` on the
+    speaker, the player going through a seamless door without the speaker, the runner's
+    `end_talk` step and the pilot's test aids. Tab, a hit or a fight in single player do
+    not: Tab acts only while the player chooses, and a speaker killed or in combat finishes
+    its line first. In co-op: the player down or a loading screen at once; walking away
+    after the line.
+- How many player topics this concerns: `fnvtool dialogue topics` counts the named player
+  topics with no line of their own that share one
+  (`player_topics_with_a_name_and_only_shared_lines`, offered through it) and those that
+  share none either (`player_topics_with_a_name_and_no_line_at_all`, never offered).
 - Of the 7,325 player lines (type Topic) with choices, 2,499 link to at least one
   topic without a line of its own, and in 257 every choice is such a topic. Counting
   shared lines, 59 and 7 remain [observed: the scratch survey; the real-data test
@@ -1585,7 +1612,8 @@ home (output with texts is never committed).
 
 **`dialogue topics [--quest Q] [--topic T] [--speaker A] [--top-level] [--type T]
 [--all] [--text]` → `fnv.dialogue.topics/1`**: `load_order`; `summary` (the counts of
-§1.3, `quest_mix` of §3.2, `quest_order` of §4 rule 2: the topics whose quest list changes
+§1.3, `player_topics_with_a_name_and_only_shared_lines` and
+`player_topics_with_a_name_and_no_line_at_all` of §1.2, `quest_mix` of §3.2, `quest_order` of §4 rule 2: the topics whose quest list changes
 the order of their lines, `subrecords`: per record type the signatures read, ignored
 and unread over every plugin); `listed`; `topics`: for each selected topic `form`,
 `edid`, `type`, `flags`, `priority`, `name_chars` (`name` with `--text`), `quests`,

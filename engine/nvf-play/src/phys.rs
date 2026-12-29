@@ -3241,6 +3241,12 @@ impl PhysState {
         }
     }
 
+    /// Place the player as in [`Self::place_player`] and return the resulting feet position.
+    pub fn place_player_feet(&mut self, feet: [f32; 3], up: f32, down: f32) -> [f32; 3] {
+        self.place_player(feet, up, down);
+        self.prev_feet
+    }
+
     /// Put the player's character (created on first use) with its feet on whatever is
     /// under `feet`, searching from `up` above to `down` below, on that support's contact
     /// shell (`CharacterParams::rest_gap`, where the controller keeps it and where

@@ -76,6 +76,13 @@ paths = ["crates/nvf-launcher/src/archive_tools.rs", "crates/nvf-launcher/src/fo
 scenarios = ["settings-launcher-menu"]
 
 [[rule]]
+name = "launcher-update"
+always = true
+why = "#9864: the AppImage's updater. No scenario starts the launcher, so none tests this file: the launcher's own tests do (`update::appimage`). A change selects the crate's baseline, as it would without this rule."
+paths = ["crates/nvf-launcher/src/update/appimage.rs"]
+scenarios = ["settings-launcher-menu"]
+
+[[rule]]
 name = "vendored-rapier"
 why = "vendor/rapier3d is the physics engine of crates/fnv-phys (the root [patch.crates-io])."
 paths = ["vendor/rapier3d/"]
@@ -96,7 +103,7 @@ scenarios = ["load-phases-goodsprings", "new-game-pipeline-gate", "pbr-authored-
 [[rule]]
 name = "coop"
 why = "Co-op modules no scenario names; the co-op scenarios are the ones that run them."
-paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs"]
+paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs", "engine/nvf-minigames/src/coop_tables/", "engine/nvf-minigames/src/coop_tables.rs"]
 areas = ["coop"]
 
 # ------------------------------------------------------------------ crates
@@ -286,12 +293,16 @@ dir = "engine/nvf-base"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "save-load", "pipboy-menu-pause"]
 
 [[crate]]
+dir = "engine/nvf-minigames"
+baseline = ["blackjack"]
+
+[[crate]]
 dir = "engine/nvf-play-photo"
 baseline = ["photo-mode", "vats-kill-cam"]
 
 [[crate]]
 dir = "engine/nvf-play"
-baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load", "pause-mods-page"]
+baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load"]
 
 [[crate]]
 dir = "engine/nvf-rtgi"

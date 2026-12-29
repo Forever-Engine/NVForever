@@ -1298,4 +1298,162 @@ mod tests {
         assert!(inside, "registered nvf-codemods scope must mark Phase 2B queries lent");
         assert!(!nvf_play::codemod_hooks::live_phase2b_queries_lent(), "Phase 2B lent flag must clear on exit");
     }
+
+    #[test]
+    fn launch_hooks_filters_configurable_codemods_and_converts_schema_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(dir.path());
+        let installed = home.root.join("codemods");
+        std::fs::create_dir_all(&installed).unwrap();
+        let wasm = crate::codemods::tests::fixture("", "", "");
+
+        let write_pkg = |id: &str, name: &str, prefix: &str, perms: &str, config: Option<&str>| {
+            let folder = installed.join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            let manifest = format!(
+                "id = \"{id}\"\n\
+                 name = \"{name}\"\n\
+                 version = \"0.1.0\"\n\
+                 api = \"0.1\"\n\
+                 component = \"mod.wasm\"\n\
+                 authors = [\"Test author\"]\n\
+                 license = \"MIT OR Apache-2.0\"\n\
+                 description = \"Test package for LaunchHooksImpl.\"\n\
+                 permissions = [{perms}]\n\
+                 function-prefix = \"{prefix}\"\n"
+            );
+            std::fs::write(folder.join("codemod.toml"), manifest).unwrap();
+            std::fs::write(folder.join("mod.wasm"), &wasm).unwrap();
+            if let Some(toml) = config {
+                std::fs::write(folder.join("config.toml"), toml).unwrap();
+            }
+        };
+
+        let simple_cfg = "[flag]\ntype = \"bool\"\ndefault = true\n";
+        let rich_cfg = "\
+[enabled_hud]\n\
+type = \"bool\"\n\
+default = true\n\
+label = \"Show HUD\"\n\
+category = \"Display\"\n\
+description = \"Toggle the overlay.\"\n\
+widget = \"toggle\"\n\
+\n\
+[gain]\n\
+type = \"float\"\n\
+default = 1.5\n\
+min = 0.5\n\
+max = 3.0\n\
+label = \"Gain\"\n\
+category = \"Audio\"\n\
+description = \"Output scale.\"\n\
+restart_required = true\n\
+widget = \"slider\"\n\
+step = 0.25\n\
+decimals = 2\n\
+suffix = \"x\"\n\
+\n\
+[retries]\n\
+type = \"int\"\n\
+default = 2\n\
+min = 0\n\
+max = 5\n\
+widget = \"keybind\"\n\
+\n\
+[preset]\n\
+type = \"text\"\n\
+default = \"balanced\"\n\
+widget = \"choice\"\n\
+choices = [\"low\", \"balanced\", \"high\"]\n\
+\n\
+[tag]\n\
+type = \"text\"\n\
+default = \"mojave\"\n\
+widget = \"text\"\n";
+
+        write_pkg("disabled-mod", "Disabled Mod", "Dis_", "\"config\"", Some(simple_cfg));
+        write_pkg("no-perm-mod", "No Perm Mod", "NoPerm_", "\"save\"", Some(simple_cfg));
+        write_pkg("empty-schema-mod", "Empty Schema Mod", "Empty_", "\"config\"", None);
+        write_pkg("configured-mod", "Configured Mod", "Cfg_", "\"config\"", Some(rich_cfg));
+
+        let vfs = Arc::new(fnv_vfs::Vfs::open(&home.root, &[]).unwrap());
+        let mut launch = Launch::discover(Some(&home), vfs, &[], None).unwrap();
+        // Enable every package except `disabled-mod`.
+        for (id, perm) in [
+            ("no-perm-mod", "save"),
+            ("empty-schema-mod", "config"),
+            ("configured-mod", "config"),
+        ] {
+            launch.set_enabled(id, Some(perm)).unwrap();
+        }
+
+        let mut app = App::new();
+        install_launch(&mut app, launch);
+        let hooks = app.world().resource::<CodemodLaunchHooks>();
+
+        // Only enabled + `config` permission + non-empty schema qualifies.
+        assert_eq!(
+            hooks.0.configurable_codemods(),
+            vec![("configured-mod".to_owned(), "Configured Mod".to_owned())]
+        );
+        assert!(!hooks.0.can_configure("disabled-mod"));
+        assert!(!hooks.0.can_configure("no-perm-mod"));
+        assert!(hooks.0.can_configure("empty-schema-mod"));
+        assert!(hooks.0.can_configure("configured-mod"));
+        assert!(hooks.0.schema_view("empty-schema-mod").is_none_or(|s| s.keys.is_empty()));
+        assert!(hooks.0.schema_view("missing-mod").is_none());
+
+        // `to_schema_view` preserves every field, value type, and widget variant.
+        let view = hooks.0.schema_view("configured-mod").expect("schema view");
+        assert_eq!(view.keys.len(), 5);
+
+        let hud = &view.keys["enabled_hud"];
+        assert_eq!(hud.default, ConfigValueView::Bool(true));
+        assert_eq!(hud.min, None);
+        assert_eq!(hud.max, None);
+        assert_eq!(hud.label.as_deref(), Some("Show HUD"));
+        assert_eq!(hud.category.as_deref(), Some("Display"));
+        assert_eq!(hud.description.as_deref(), Some("Toggle the overlay."));
+        assert!(!hud.restart_required);
+        assert_eq!(hud.widget, Some(ConfigWidgetView::Toggle));
+
+        let gain = &view.keys["gain"];
+        assert_eq!(gain.default, ConfigValueView::Float(1.5));
+        assert_eq!(gain.min, Some(ConfigValueView::Float(0.5)));
+        assert_eq!(gain.max, Some(ConfigValueView::Float(3.0)));
+        assert_eq!(gain.label.as_deref(), Some("Gain"));
+        assert_eq!(gain.category.as_deref(), Some("Audio"));
+        assert_eq!(gain.description.as_deref(), Some("Output scale."));
+        assert!(gain.restart_required);
+        assert_eq!(
+            gain.widget,
+            Some(ConfigWidgetView::Slider {
+                step: 0.25,
+                decimals: 2,
+                suffix: Some("x".to_owned()),
+            })
+        );
+        assert_eq!(hooks.0.configurable_value("configured-mod", "gain", gain), "1.5");
+
+        let retries = &view.keys["retries"];
+        assert_eq!(retries.default, ConfigValueView::Int(2));
+        assert_eq!(retries.min, Some(ConfigValueView::Int(0)));
+        assert_eq!(retries.max, Some(ConfigValueView::Int(5)));
+        assert_eq!(retries.widget, Some(ConfigWidgetView::Keybind));
+
+        let preset = &view.keys["preset"];
+        assert_eq!(preset.default, ConfigValueView::Text("balanced".to_owned()));
+        assert_eq!(
+            preset.widget,
+            Some(ConfigWidgetView::Choice(vec![
+                "low".to_owned(),
+                "balanced".to_owned(),
+                "high".to_owned(),
+            ]))
+        );
+
+        let tag = &view.keys["tag"];
+        assert_eq!(tag.default, ConfigValueView::Text("mojave".to_owned()));
+        assert_eq!(tag.widget, Some(ConfigWidgetView::Text));
+    }
 }

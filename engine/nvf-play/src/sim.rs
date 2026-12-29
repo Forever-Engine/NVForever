@@ -7,7 +7,7 @@ use fnv_sim::FormId;
 // What the tests below build their simulations from.
 #[cfg(test)]
 use fnv_esm::{LoadOrder, Schema};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use fnv_sim::{FormStore, RefTable, SimConfig, World};
 #[cfg(test)]
 use fnv_world::WorldIndex;
@@ -24,19 +24,19 @@ pub(crate) fn settings_changed(sim: Option<Res<SimState>>, mut seen: Local<u64>)
 /// The name a placed reference goes by, with the names this crate gives itself.
 pub trait RefNames {
     /// [`SimState::ref_name_with`], naming NVForever's poker tables (blackjack tables in
-    /// the plugins, `crate::poker_tables`).
+    /// the plugins, `nvf_minigames::poker_tables`).
     fn ref_name<'s>(&'s self, game: Option<&'s fnv_game::Game<'_>>, form_id: u32) -> Option<std::borrow::Cow<'s, str>>;
 }
 
 impl RefNames for SimState {
     fn ref_name<'s>(&'s self, game: Option<&'s fnv_game::Game<'_>>, form_id: u32) -> Option<std::borrow::Cow<'s, str>> {
-        self.ref_name_with(game, form_id, |sim| crate::poker_tables::is_poker_table(sim, FormId(form_id)).then(crate::poker_tables::name))
+        self.ref_name_with(game, form_id, |sim| crate::minigame_hooks::poker_table_name(sim, FormId(form_id)))
     }
 }
 
 /// A placed reference of nothing in particular, for [`SimState::over_placed`].
-#[cfg(test)]
-pub(crate) fn placed_ref(id: u32) -> fnv_sim::refs::PlacedRef {
+#[cfg(any(test, feature = "test-support"))]
+pub fn placed_ref(id: u32) -> fnv_sim::refs::PlacedRef {
     fnv_sim::refs::PlacedRef {
         id: FormId(id),
         sig: *b"REFR",
@@ -262,7 +262,6 @@ mod tests {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_world {
     use super::*;
-    use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
     use fnv_sim::forms::{ActorBase, BaseData, BaseForm, Door, Item, ItemKind};
     use fnv_sim::refs::PlacedRef;
 
