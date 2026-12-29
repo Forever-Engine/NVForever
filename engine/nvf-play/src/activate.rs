@@ -936,11 +936,38 @@ fn guest_cannot_talk(g: Option<&fnv_game::Game>, sim: &SimState, id: u32) -> boo
 /// The player's Talk While Sneaking tweak: Shift held while sneaking talks instead of
 /// picking a pocket [design: docs/design/tweaks.md]. Set each frame by [`shift_talks`].
 static SHIFT_TALKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The player's Quick Use tweak (`bQuickUse` / `bRealtimeQuickUse`): Shift held while
+/// `quick_use` is enabled [design: docs/design/tweaks.md]. Set each frame by [`shift_talks`].
+static QUICK_USE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn shift_talks(keys: Res<ButtonInput<KeyCode>>, tweaks: Option<Res<crate::tweaks::TweakSettings>>, mut sim: ResMut<SimState>) {
+/// Whether Shift is currently held with the Quick Use tweak (`bQuickUse`) enabled.
+pub(crate) fn quick_use_held() -> bool {
+    QUICK_USE_HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The HUD action verb for Quick Use (`Shift+E`) on `item`, or `None` when Quick Use only
+/// takes it (ammunition, misc, keys, notes, or armour with DT > 0) [design: docs/design/tweaks.md].
+pub(crate) fn quick_use_verb(item: &fnv_sim::forms::Item) -> Option<&'static str> {
+    match item.kind {
+        ItemKind::Weapon => Some("Equip"),
+        ItemKind::Aid => Some("Use"),
+        ItemKind::Book if item.teaches.is_some() => Some("Use"),
+        ItemKind::Armor if item.armor_dt.is_none_or(|dt| dt <= 0.0) => Some("Equip"),
+        _ => None,
+    }
+}
+
+fn shift_talks(
+    keys: Res<ButtonInput<KeyCode>>,
+    tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    script: Option<Res<crate::script::ScriptState>>,
+    mut sim: ResMut<SimState>,
+) {
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let on = tweaks.as_ref().is_some_and(|t| t.shift_talks_sneaking) && shift;
     SHIFT_TALKS.store(on, std::sync::atomic::Ordering::Relaxed);
+    let quick = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.quick_use) && shift;
+    QUICK_USE_HELD.store(quick, std::sync::atomic::Ordering::Relaxed);
     // The player's tweak: with Shift the lock is picked though the player has its key [design: docs/design/tweaks.md].
     sim.world.set_player_ignores_keys(tweaks.is_some_and(|t| t.pick_locks_with_key) && shift);
 }
