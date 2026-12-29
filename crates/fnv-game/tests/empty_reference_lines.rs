@@ -1,6 +1,7 @@
 //! A call on an empty reference (#10586; docs/spec-notes/scripts.md §4.2): on a line of its
-//! own it stops a quest script and a function without a calling object; in a `set` or an `if` every script goes on
-//! [observed: captures p169 to p172 and p180]. Made-up plugin, scripts from source.
+//! own it stops a quest script and a function without a calling object, and in an object's
+//! script it acts on what the last call did; in a `set` or an `if` every script goes on
+//! [observed: captures p169 to p172, p180, p196 and p197]. Made-up plugin, scripts from source.
 
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -93,6 +94,23 @@ Begin GameMode
     LinesOther.GetDisabled
     set rOther to GetLinkedRef
     rOther.Disable
+  elseif iLine == 9
+    set rOther to GetLinkedRef
+    LinesOther.GetDisabled
+    rOther.Disable
+  elseif iLine == 10
+    LinesOther.GetDisabled
+    GetDisabled
+    rNone.SetRefCount 5
+  elseif iLine == 11
+    LinesOther.GetDisabled
+    if GetDisabled == 0
+      rNone.Disable
+    endif
+  elseif iLine == 12
+    LinesOther.GetDisabled
+    set fX to player.GetPos X
+    rNone.Disable
   endif
   set iAfter to iAfter + 1
 End
@@ -324,28 +342,49 @@ fn acted_on(g: &mut Game<'_>, on: Option<&str>, line: u32) {
 }
 
 #[test]
-fn an_objects_script_is_as_it_was() {
-    // Not the original's behaviour: captures p169 to p172 show its object scripts go on and
-    // the call act on the last reference called on, else on the object. Held back (#10586),
-    // as line 8, the shape of the script of a trigger in Cass's quest, would disable Cass by
-    // that rule. Once the original has been asked, this test takes the measured result: for
-    // lines 1 to 7 the reference each acts on is known or likely (box, box, box, player,
-    // other box, box, box).
+fn an_objects_script_goes_on_and_the_call_acts_on_what_the_last_one_did() {
     let f = fixture();
-    for line in 1..=8 {
-        // An extender's function stops the script, or the function that calls it.
-        let (goes_on, passes) = (!matches!(line, 2 | 4), line == 6);
+    // The line, then the one its last call acts on [observed: captures p169 to p172, p196
+    // and p197].
+    for (line, on) in [
+        (1, "LinesBox"),
+        (2, "LinesBox"),
+        (3, "LinesBox"),
+        (4, "player"),
+        (5, "LinesOther"),
+        // The shape of the caravan site's trigger in Cass's quest: the trigger goes, the
+        // actor called on before stays.
+        (8, "LinesBox"),
+        (9, "LinesOther"),
+        (10, "LinesBox"),
+    ] {
         let mut g = game(&f);
-        g.frames(2);
-        let was = number(&mut g, "LinesBox.iAfter");
-        function(&mut g, &format!("set LinesBox.iLine to {line}")).unwrap();
-        g.frames(1);
-        assert_eq!(number(&mut g, "LinesBox.iAfter") - was, f64::from(u8::from(goes_on)), "line {line}");
-        acted_on(&mut g, None, line);
-        if matches!(line, 6 | 7) {
-            assert_eq!(number(&mut g, "LinesPassed"), f64::from(u8::from(passes)), "line {line}");
-        }
+        object_line(&mut g, line);
+        acted_on(&mut g, Some(on), line);
+        assert_eq!(call_failed(&g), 0, "line {line}");
     }
+}
+
+#[test]
+fn an_objects_script_is_as_it_was_where_nobody_has_measured_it() {
+    // A function it calls (6 and 7: an extender's call stops that function); a call in an
+    // `if` (11) or one on another reference in a `set` (12) after a call on a reference.
+    let f = fixture();
+    for line in [6, 7, 11, 12] {
+        let mut g = game(&f);
+        object_line(&mut g, line);
+        acted_on(&mut g, None, line);
+        assert_eq!(number(&mut g, "LinesPassed"), f64::from(u8::from(line == 6)), "line {line}");
+    }
+}
+
+/// The box's script runs once with the line `line`, and goes on past it.
+fn object_line(g: &mut Game<'_>, line: u32) {
+    g.frames(2);
+    let was = number(g, "LinesBox.iAfter");
+    function(g, &format!("set LinesBox.iLine to {line}")).unwrap();
+    g.frames(1);
+    assert_eq!(number(g, "LinesBox.iAfter") - was, 1.0, "line {line}: the script goes on");
 }
 
 #[test]

@@ -398,8 +398,8 @@ engine if needed, and delete the item here.
     ground and a cleared area: the `nvfairport` save (campaign `creature_runs`).
     ([actors §8.9–§8.10](../spec-notes/actors.md), [physics §6.4.2](../spec-notes/physics.md))
 14. **Script rules that differ from the wiki.**
-    - A call on an empty ref: answered (o5_00, p169 to p172, p180; #10551, #10586). On a
-      line of its own it stops a quest script and not an object's; ours follows for quests
+    - A call on an empty ref: answered (o5_00, p169 to p172, p180, p196, p197; #10551, #10586). On a
+      line of its own it stops a quest script and not an object's; ours follows
       ([scripts §4.2](../spec-notes/scripts.md)).
     - Return ends one block only.
     - Scripted items in other inventories don't run.

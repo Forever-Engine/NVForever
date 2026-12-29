@@ -579,29 +579,32 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
 - **A call on an empty reference**, for the game's own functions and an extender's alike
   [observed: captures p169_empty_reference_calls_10551, p170_empty_reference_self_10551,
   p171_empty_reference_last_10551 and p172_empty_reference_player_10551 (#10551), p180
-  (#10586); 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30]:
+  (#10586), p196_empty_reference_object_script_10655 and p197_cass_caravan_trigger_10655
+  (#10655); 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30]:
 
   | Where the call stands | What happens |
   |---|---|
   | Quest script, a line of its own | the script stops for this run, whatever came before: the rest of the block and its later blocks of the event do not run. What was set before stays set, and the next run starts from the top. The same for a variable whose reference was deleted, which reads 0 |
-  | Object script, a line of its own | goes on; the call acts on the reference the last call on a line of its own used, else on the script's own object |
+  | Object script, a line of its own | goes on; the call acts on the reference the last call on a line of its own named. With no such call before it, or when a call without a reference in front came after that one, on a line of its own or in a `set`, it acts on the script's own object. `Disable` is no exception |
   | Function called from a quest script | the function stops, the script that called it goes on (tried only with no call before) |
   | Function called from an object script | goes on, and acts on the calling object |
   | Function a plugin runs (CallFunction, no calling object) | stops; after a `player.` call on a line of its own it goes on and acts on the player. A `set … to player.X` does not count as such a call |
   | In a `set`, `if` or `let`, any script | goes on: a `set` gives 0, an `if` reads 0, a `let` leaves its variable as it was |
 
-  That a call after one on a live *variable* acts on that variable's reference is
-  [hypothesis]: neither the script's object nor the player was turned, and its own heading
-  could not be read. NVForever follows the table (`Exec::empty_line_call`,
-  `Vm::line_call`; #10586) but for these, which are as they were before it: one of the
-  game's functions gives 0 and the script goes on, an extender's called by name stops it.
-  - **Object scripts and the functions called from them**, held back. The script of a
-    trigger in Cass's quest (0x001618C4, placed as 0x0017463E and 0x0017463F, which have
-    no linked reference) calls on Cass on a line of its own, sets a variable to its own
-    linked reference and disables the variable. By the table that disables Cass, which
-    breaks the quest (`mq-companion-cass`). Either the `set`, which calls on the script's
-    own object without naming it, or `Disable` makes a difference the captures did not
-    cover [hypothesis]; the original is to be asked.
+  In Cass's quest the script of the caravan sites' trigger (0x001618C4, placed as 0x0017463E
+  and 0x0017463F, which have no linked reference) calls on Cass on a line of its own, sets a
+  variable to its own linked reference and disables the variable: the trigger goes and Cass
+  stays [observed: p197]. That any function without a reference in front makes the script's
+  own object the last again, also one that needs none, is [hypothesis].
+
+  NVForever follows the table (`Exec::empty_line_call`, `Vm::line_call`; #10586) but for
+  these, which are as they were before it: one of the game's functions gives 0 and the
+  script goes on, an extender's called by name stops it.
+  - A function called from an object script: `Disable` acted on the calling object [observed:
+    p170], but what a call before it changes there is not measured.
+  - An object script where, after a call on a reference, there stands a call in an `if` or a
+    `let`, a `set` to a call on another reference, or a function's `Call`: not measured.
+    A call in a function a plugin runs is treated so too, one without a reference included.
   - A function called after its caller called on a reference on a line of its own. The
     original goes on there [observed: captures w4g_05 and w4g_06, whose caller had called
     on the player]; on what the call acts is not known.
@@ -611,6 +614,9 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
   - A `let`, which stops the script until #9364 is in.
 
   And what it adds to the table:
+  - In a function a plugin runs, a call after one on any reference acts on that reference;
+    the captures show it for the player [hypothesis].
+  - Each block of a script starts with no call before it [hypothesis].
   - Functions measured to take an empty reference themselves (`SetClass`, `ProjectUITile`
     and the others of `Host::allows_null_receiver`) still do, in every script.
   - One of the game's functions called so is traced as `call_failed`, once per (script

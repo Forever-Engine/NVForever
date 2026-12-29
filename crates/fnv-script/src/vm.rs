@@ -275,6 +275,22 @@ pub enum EmptyLine {
     ActsOn(u32),
 }
 
+/// A call the script made, for what a later one on an empty reference acts on
+/// ([`Host::last_call`]; docs/spec-notes/scripts.md §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastCall {
+    /// On a line of its own, on this form.
+    On(u32),
+    /// Without a reference in front, on a line of its own or in a `set` that holds no
+    /// other call.
+    Without,
+    /// In an `if` or a `let`, or on a reference in a `set`.
+    Elsewhere,
+    /// `Call` on a line of its own: what runs inside the function is not known to leave the
+    /// reference alone.
+    Function,
+}
+
 /// What the VM needs from the game. Every method may fail with a message; a failure
 /// aborts the running script (the host decides which problems are failures and which
 /// are logged and answered with 0).
@@ -309,9 +325,8 @@ pub trait Host {
     fn empty_line_call(&mut self, _opcode: Option<u16>) -> EmptyLine {
         EmptyLine::Unmeasured
     }
-    /// A call on a line of its own names the reference `form`, as a later one on an empty
-    /// reference may act on it.
-    fn line_call_on(&mut self, _form: u32) {}
+    /// The script made this call, as a later one on an empty reference may act on the same.
+    fn last_call(&mut self, _call: LastCall) {}
 
     /// The statement whose run caused the skips reported since the last call: the
     /// innermost that holds them (for the mod log, which names the line).
@@ -712,6 +727,9 @@ pub struct Vm<'t, 'h> {
     /// In the value of a `set` or the condition of an `if`: an extender's function called on
     /// an empty reference gives 0 there and the script goes on ([`Vm::eval`]).
     in_classic: bool,
+    /// The calls made in expressions since the last [`Host::last_call`]: 1, one without a
+    /// reference; 2, another.
+    seen: u8,
 }
 
 impl<'t, 'h> Vm<'t, 'h> {
@@ -733,6 +751,7 @@ impl<'t, 'h> Vm<'t, 'h> {
             in_stray_arm: 0,
             nest: 0,
             in_classic: false,
+            seen: 0,
         }
     }
 
@@ -1117,7 +1136,9 @@ impl<'t, 'h> Vm<'t, 'h> {
             let mark = self.skips;
             match &stmts[i] {
                 Stmt::Set { target, expr } => {
+                    self.report_seen(false);
                     let v = self.eval(expr)?;
+                    self.report_seen(true);
                     // A call in the expression that stops the script (a call on an
                     // empty reference) leaves the variable unchanged.
                     if self.host.take_return() {
@@ -1173,9 +1194,11 @@ impl<'t, 'h> Vm<'t, 'h> {
                     let v = match (&stmts[i], expr) {
                         (Stmt::Eval { .. }, XExpr::Call { call }) => self.line_xcall(call),
                         (_, XExpr::Assign { classic: true, .. }) => {
+                            self.report_seen(false);
                             let outer = std::mem::replace(&mut self.in_classic, true);
                             let v = self.xeval(expr);
                             self.in_classic = outer;
+                            self.report_seen(true);
                             v
                         }
                         _ => self.xeval(expr),
@@ -1373,14 +1396,31 @@ impl<'t, 'h> Vm<'t, 'h> {
         }
     }
 
+    /// Tell the host about the calls made in expressions; `set`: they stood in one `set`.
+    fn report_seen(&mut self, set: bool) {
+        match std::mem::take(&mut self.seen) {
+            0 => {}
+            1 if set => self.host.last_call(LastCall::Without),
+            _ => self.host.last_call(LastCall::Elsewhere),
+        }
+    }
+
     /// A call on a line of its own: on an empty reference the kind of script decides
     /// ([`Host::empty_line_call`]).
     fn line_call(&mut self, c: &Call) -> Result<XVal, VmError> {
-        let Some(r) = c.on else { return self.call(c) };
+        self.report_seen(false);
+        let Some(r) = c.on else {
+            let v = self.call(c);
+            self.seen = 0;
+            self.host.last_call(LastCall::Without);
+            return v;
+        };
         let on = self.host.ref_value(r).map_err(VmError::Host)?;
         if let Some(form) = on.as_form() {
-            self.host.line_call_on(form);
-            return self.call_on(c, Some(on), None);
+            let v = self.call_on(c, Some(on), None);
+            self.seen = 0;
+            self.host.last_call(LastCall::On(form));
+            return v;
         }
         let (name, opcode) = match self.table.get(c.opcode) {
             Some(f) => (f.name.clone(), Some(c.opcode)),
@@ -1404,11 +1444,21 @@ impl<'t, 'h> Vm<'t, 'h> {
     /// [`Vm::line_call`] for an extended statement. A calling reference that is itself an
     /// expression (`a[0].Disable`) was not measured and stays as it is in an expression.
     fn line_xcall(&mut self, c: &XCall) -> Result<XVal, VmError> {
+        self.report_seen(false);
+        if c.on.is_none() {
+            let v = self.xcall(c);
+            self.seen = 0;
+            let runs = matches!(&c.func, FuncId::Name(n) if n.eq_ignore_ascii_case("call"));
+            self.host.last_call(if runs { LastCall::Function } else { LastCall::Without });
+            return v;
+        }
         let Some(e @ (XExpr::Var { .. } | XExpr::Ref { .. })) = c.on.as_deref() else { return self.xcall(c) };
         let Ok(on) = self.xeval(e)?.value() else { return self.xcall(c) };
         if let Some(form) = on.as_form() {
-            self.host.line_call_on(form);
-            return self.xcall(c);
+            let v = self.xcall(c);
+            self.seen = 0;
+            self.host.last_call(LastCall::On(form));
+            return v;
         }
         let (name, opcode) = match &c.func {
             FuncId::Name(n) => (n.to_ascii_lowercase(), None),
@@ -1440,6 +1490,7 @@ impl<'t, 'h> Vm<'t, 'h> {
     }
 
     fn call(&mut self, c: &Call) -> Result<XVal, VmError> {
+        self.seen |= if c.on.is_none() { 1 } else { 2 };
         let on = match c.on {
             Some(r) if self.table.get(c.opcode).is_some() || self.table.classic_extender(c.opcode).is_some() => {
                 Some(self.host.ref_value(r).map_err(VmError::Host)?)
@@ -2682,6 +2733,7 @@ impl Vm<'_, '_> {
     }
 
     fn xcall(&mut self, c: &XCall) -> Result<XVal, VmError> {
+        self.seen |= if c.on.is_none() { 1 } else { 2 };
         let opcode = match &c.func {
             FuncId::Opcode(o) => *o,
             FuncId::Name(n) => return self.ext_function(n, c),

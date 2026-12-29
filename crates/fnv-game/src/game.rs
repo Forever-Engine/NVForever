@@ -11,7 +11,7 @@ use crate::quest::{QuestState, STAGE_COMPLETE, STAGE_FAIL};
 use crate::trace::{Event, EventKind};
 use fnv_script::ir::{Arg, Block, RefIndex, Stmt, VarRef, VarSlot};
 use fnv_script::unit::{RefSlot, VarType};
-use fnv_script::vm::{to_int_storage, ArgValue, EmptyLine, Host, RunOpts, Value, Vm, VmError};
+use fnv_script::vm::{to_int_storage, ArgValue, EmptyLine, Host, LastCall, RunOpts, Value, Vm, VmError};
 use fnv_sim::world::{Outcome, Snapshot};
 use fnv_sim::{FormId, World};
 use rand_chacha::ChaCha8Rng;
@@ -13553,14 +13553,28 @@ impl<'a> Game<'a> {
 enum Stands {
     /// A quest's script: it stops there, whatever came before.
     Quest,
-    /// A user-defined function without a calling object: the call acts on the reference the
-    /// last call on a line of its own named, else it stops as a quest's script does.
+    /// The script of a placed reference: the call acts on what the last call did
+    /// ([`LineRef`]).
+    Object,
+    /// A user-defined function without a calling object: the same, but it stops where the
+    /// call would act on its own object.
     Function,
-    /// The rest, as before #10586: an object's script and the functions called from it, held
-    /// back until the original has been asked about Cass's quest (scripts.md §4.2); result,
-    /// stage, dialogue, terminal, effect, item and console scripts, not measured; a function
-    /// whose caller called on a reference before it.
+    /// Not measured, as before #10586: result, stage, dialogue, terminal, effect, item and
+    /// console scripts, a function with a calling object, and one whose caller called on a
+    /// reference before it.
     Other,
+}
+
+/// What a call on an empty reference, on a line of its own, acts on in this run
+/// (docs/spec-notes/scripts.md §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineRef {
+    /// The script's own object: no call came before, or the last had no reference.
+    Own,
+    /// The reference the last call named.
+    On(FormId),
+    /// A call came between that nobody has measured there.
+    Unknown,
 }
 
 /// The host the VM runs against for one script run.
@@ -13570,8 +13584,8 @@ struct Exec<'g, 'a> {
     locals: Locals,
     ctx: RunCtx,
     stands: Stands,
-    /// The reference the last call on a line of its own named, in this run.
-    line_ref: Option<FormId>,
+    /// What the next call on an empty reference acts on.
+    line_ref: LineRef,
     /// A call on an empty reference stopped the run.
     stopped: bool,
     seconds: Option<f64>,
@@ -13586,9 +13600,10 @@ impl<'g, 'a> Exec<'g, 'a> {
         }
         let stands = match &locals {
             Locals::Instance(InstKey::Quest { .. }) => Stands::Quest,
+            Locals::Instance(InstKey::Ref { .. }) => Stands::Object,
             _ => Stands::Other,
         };
-        Self { game, unit, locals, ctx, stands, line_ref: None, stopped: false, seconds, profiled: None }
+        Self { game, unit, locals, ctx, stands, line_ref: LineRef::Own, stopped: false, seconds, profiled: None }
     }
 
     /// One of the game's functions called on an empty reference, traced: a script record's
@@ -14087,7 +14102,11 @@ impl Host for Exec<'_, '_> {
         let target = match self.stands {
             Stands::Other => return EmptyLine::Unmeasured,
             Stands::Quest => None,
-            Stands::Function => self.line_ref,
+            Stands::Object | Stands::Function => match self.line_ref {
+                LineRef::On(form) => Some(form),
+                LineRef::Own => self.ctx.self_ref,
+                LineRef::Unknown => return EmptyLine::Unmeasured,
+            },
         };
         match target {
             Some(form) => EmptyLine::ActsOn(form.0),
@@ -14101,8 +14120,17 @@ impl Host for Exec<'_, '_> {
         }
     }
 
-    fn line_call_on(&mut self, form: u32) {
-        self.line_ref = Some(FormId(form));
+    fn last_call(&mut self, call: LastCall) {
+        self.line_ref = match call {
+            LastCall::On(form) => LineRef::On(FormId(form)),
+            // Without a reference in front it makes the script's own object the last again
+            // [observed: captures p196 and p197, object scripts].
+            LastCall::Without if self.stands == Stands::Object => LineRef::Own,
+            // With no call on a line of its own before it, one in a `set` changes nothing
+            // [observed: capture p170]; after one, it is not measured.
+            LastCall::Without | LastCall::Elsewhere if self.line_ref == LineRef::Own => LineRef::Own,
+            _ => LineRef::Unknown,
+        };
     }
 
     fn no_reference_call(&mut self, name: &str, on: Option<Value>, call: &fnv_script::ir::XCall) {
@@ -14332,7 +14360,7 @@ impl Host for Exec<'_, '_> {
             }
             _ => None,
         };
-        self.game.caller_called = self.line_ref.is_some();
+        self.game.caller_called = self.line_ref != LineRef::Own;
         let r = self.game.run_function_with_seconds(f, on, args, caller, (ctx, self.seconds));
         self.game.caller_called = false;
         if let Some(slot) = console_slot {
