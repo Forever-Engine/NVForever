@@ -244,9 +244,11 @@ fn open_levelup_model(g: &mut fnv_game::Game) -> LevelUp {
 
 /// Reconcile an already-open LevelUpMenu when a script reopens it via ShowSkillMenu /
 /// ShowPerkMenu: consume `open_as`, rebuild page/title/points/allocations cleanly, and
-/// mark the UI dirty before `script_asks` publishes the frame state.
+/// mark the UI dirty before `script_asks` publishes the frame state. Only applies when
+/// the open menu was script-opened (`script_opened`), leaving a real player level-up
+/// untouched [design].
 fn sync_open_levelup(st: &mut LevelUpMenu, g: &mut fnv_game::Game) {
-    if g.showoff.b5.levelup.open_as.is_some() {
+    if g.showoff.b5.levelup.script_opened && g.showoff.b5.levelup.open_as.is_some() {
         st.open = Some(open_levelup_model(g));
         st.dirty = true;
         st.text_most = None;
@@ -812,8 +814,7 @@ mod tests {
         };
 
         // 1. Normal level-up open control (no ShowSkillMenu override).
-        let mut st = LevelUpMenu::default();
-        st.open = Some(open_levelup_model(&mut g));
+        let mut st = LevelUpMenu { open: Some(open_levelup_model(&mut g)), ..Default::default() };
         let (page, _) = publish_levelup_state(st.open.as_ref().unwrap(), &mut g);
         assert_eq!(page, 0);
         assert!(!st.open.as_ref().unwrap().perks_only);
@@ -864,5 +865,46 @@ mod tests {
         assert!(st.open.as_ref().unwrap().perks_only);
         assert_eq!(g.showoff.b5.levelup.points[2], 2);
         assert_eq!(st.open.as_ref().unwrap().title.as_deref(), Some("Pick Perks"));
+        g.close_menu();
+        st.open = None;
+
+        // 4. Real player level-up guard [design]: advance to level 2 (perk_due = true,
+        // unspent skill points > 0), then verify ShowSkillMenu 3 1 and ShowSkillMenu 0 0
+        // both return 0 and leave the real level-up's perk_due and unspent points untouched.
+        let level = fnv_game::levelup::advance(&mut g);
+        assert_eq!(level, 2);
+        assert!(g.menu_open(fnv_game::game::menus::LEVEL_UP));
+        assert!(!g.showoff.b5.levelup.script_opened);
+        st.open = Some(open_levelup_model(&mut g));
+        let real_points = st.open.as_ref().unwrap().skills.points;
+        assert!(real_points > 0, "real level-up must have unspent skill points");
+        assert!(st.open.as_ref().unwrap().perk_due, "level 2 must have perk_due = true");
+        let _ = publish_levelup_state(st.open.as_ref().unwrap(), &mut g);
+        let expected_points = g.showoff.b5.levelup.points;
+        assert_eq!(expected_points[0], real_points);
+        assert_eq!(expected_points[2], rules::PERKS_PER_LEVEL as i32);
+
+        st.dirty = false;
+        assert_eq!(run(&mut g, "ShowSkillMenu 3 1"), 0.0);
+        assert!(g.menu_open(fnv_game::game::menus::LEVEL_UP));
+        assert!(g.showoff.b5.levelup.open_as.is_none());
+        assert!(!g.showoff.b5.levelup.script_opened);
+        sync_open_levelup(&mut st, &mut g);
+        assert!(!st.dirty);
+        assert!(st.open.as_ref().unwrap().perk_due);
+        assert_eq!(st.open.as_ref().unwrap().skills.points, real_points);
+        assert_eq!(st.open.as_ref().unwrap().skills.remaining(), real_points);
+
+        assert_eq!(run(&mut g, "ShowSkillMenu 0 0"), 0.0);
+        assert!(g.menu_open(fnv_game::game::menus::LEVEL_UP));
+        assert!(g.showoff.b5.levelup.open_as.is_none());
+        assert!(!g.showoff.b5.levelup.script_opened);
+        sync_open_levelup(&mut st, &mut g);
+        assert!(!st.dirty);
+        assert!(st.open.as_ref().unwrap().perk_due);
+        assert_eq!(st.open.as_ref().unwrap().skills.points, real_points);
+        assert_eq!(st.open.as_ref().unwrap().skills.remaining(), real_points);
+        let _ = publish_levelup_state(st.open.as_ref().unwrap(), &mut g);
+        assert_eq!(g.showoff.b5.levelup.points, expected_points);
     }
 }

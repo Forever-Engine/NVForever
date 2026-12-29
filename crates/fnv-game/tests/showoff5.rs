@@ -195,9 +195,50 @@ fn the_level_up_menu_and_the_pause_menu_take_the_asks() {
     g.close_menu();
     // ShowSkillMenu 0 0 with no menu open: no points and not to be shown anyway.
     assert_eq!(n(&mut g, "ShowSkillMenu 0 0"), 0.0);
+    assert!(!g.showoff.b5.levelup.script_opened);
     let asks = g.showoff.b5.pause_asks;
     q(&mut g, "ShowPauseMenu 3");
     assert_eq!((g.showoff.b5.pause_asks, g.showoff.b5.pause_mode), (asks + 1, 3));
+}
+
+#[test]
+fn real_level_up_menu_is_protected_from_show_skill_menu_reopen_and_close() {
+    let f = fixture();
+    let mut g = game(&f);
+    // Advance to level 2: real player level-up with perk_due = true and unspent skill points.
+    let level = fnv_game::levelup::advance(&mut g);
+    assert_eq!(level, 2);
+    assert!(fnv_game::levelup::perk_due(&g, level));
+    let real_points = fnv_game::levelup::points_for(&mut g, level);
+    assert!(real_points > 0);
+    assert!(g.menu_open(menus::LEVEL_UP));
+    assert!(!g.showoff.b5.levelup.script_opened);
+    // Simulate engine frame publishing the real level-up's unspent skill points and perk.
+    g.showoff.b5.levelup.page = Some(0);
+    g.showoff.b5.levelup.points = [real_points, 0, fnv_game::levelup::PERKS_PER_LEVEL as i32, 0];
+
+    // While a real level-up is open, ShowSkillMenu 3 1 and ShowSkillMenu 0 0 both return 0
+    // and leave the real level-up's perk_due, unspent points, open_as, and open menu untouched [design].
+    assert_eq!(n(&mut g, "ShowSkillMenu 3 1"), 0.0);
+    assert!(g.menu_open(menus::LEVEL_UP));
+    assert!(!g.showoff.b5.levelup.script_opened);
+    assert!(g.showoff.b5.levelup.open_as.is_none());
+    assert_eq!(g.showoff.b5.levelup.points, [real_points, 0, fnv_game::levelup::PERKS_PER_LEVEL as i32, 0]);
+
+    assert_eq!(n(&mut g, "ShowSkillMenu 0 0"), 0.0);
+    assert!(g.menu_open(menus::LEVEL_UP));
+    assert!(!g.showoff.b5.levelup.script_opened);
+    assert!(g.showoff.b5.levelup.open_as.is_none());
+    assert_eq!(g.showoff.b5.levelup.points, [real_points, 0, fnv_game::levelup::PERKS_PER_LEVEL as i32, 0]);
+
+    // Closing the real level-up allows ShowSkillMenu to open normally again, and closing
+    // the script-opened menu clears script_opened.
+    g.close_menu();
+    assert_eq!(n(&mut g, "ShowSkillMenu 3 1"), 1.0);
+    assert!(g.showoff.b5.levelup.script_opened);
+    assert_eq!(n(&mut g, "ShowSkillMenu 0 0"), 0.0);
+    assert!(!g.menu_open(menus::LEVEL_UP));
+    assert!(!g.showoff.b5.levelup.script_opened);
 }
 
 #[test]
@@ -428,23 +469,29 @@ fn show_perk_menu_menu_guard_allows_none_and_levelup_only() {
     g.close_menu();
     g.showoff.b5.levelup.open_as = None;
 
-    // (b) Succeeds while SkillMenu or LevelUpMenu (both menus::LEVEL_UP) is open.
+    // (b) Succeeds while a script-opened SkillMenu or PerkMenu (menus::LEVEL_UP with
+    // script_opened) is open, and refuses while a real player level-up is open [design].
     assert_eq!(n(&mut g, "ShowSkillMenu 3"), 1.0);
     assert_eq!(g.menu, Some(menus::LEVEL_UP));
+    assert!(g.showoff.b5.levelup.script_opened);
     assert_eq!(n(&mut g, "ShowPerkMenu 1"), 1.0);
     assert_eq!(g.menu, Some(menus::LEVEL_UP));
+    assert!(g.showoff.b5.levelup.script_opened);
     let ask = g.showoff.b5.levelup.open_as.clone().unwrap();
     assert!(ask.perks_only);
     assert_eq!(ask.count, Some(1));
     g.close_menu();
-    g.showoff.b5.levelup.open_as = None;
+    assert!(!g.showoff.b5.levelup.script_opened);
+    assert!(g.showoff.b5.levelup.open_as.is_none());
 
+    // Real player level-up (not script-opened): ShowPerkMenu refuses with 0 without
+    // mutating open_as or closing the menu [design].
     g.open_menu(menus::LEVEL_UP);
-    assert_eq!(n(&mut g, "ShowPerkMenu 2"), 1.0);
+    assert!(!g.showoff.b5.levelup.script_opened);
+    assert_eq!(n(&mut g, "ShowPerkMenu 2"), 0.0);
     assert_eq!(g.menu, Some(menus::LEVEL_UP));
-    assert_eq!(g.showoff.b5.levelup.open_as.as_ref().and_then(|a| a.count), Some(2));
+    assert!(g.showoff.b5.levelup.open_as.is_none());
     g.close_menu();
-    g.showoff.b5.levelup.open_as = None;
 
     // (c) Refuses without replacing the open menu when Container, Pip-Boy, or Barter is open,
     // preserving the active menu and its close event.
