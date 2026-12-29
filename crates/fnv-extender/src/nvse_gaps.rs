@@ -1014,7 +1014,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // Attack Condition 0]; 0 head, 1 torso, 3 right arm, 4–5 legs [hypothesis: the
         // order of the condition values].
         "cripplelimb" => {
-            let a = subject.unwrap_or(FormId(0));
+            let Some(a) = subject else { return Some(Ok(zero)) };
             // Perception, Endurance, Left/Right Attack, Left/Right Mobility, Brain Condition
             // (25–31) [observed: w6d6p2_40_cripple_limb_all_indices].
             let limb = match num(args, 0, -1.0) as i64 {
@@ -1022,9 +1022,11 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => return Some(Ok(zero)),
             };
             let code = 25 + limb;
-            let before = fnv_game::functions::actor::actor_value(g, a, code).unwrap_or(0.0);
+            let Ok(before) = fnv_game::functions::actor::actor_value(g, a, code) else {
+                return Some(Ok(zero));
+            };
             fnv_game::functions::actor::add_damage(g, a, code, before.max(0.0));
-            if before > 0.0 && fnv_game::functions::actor::actor_value(g, a, code).unwrap_or(0.0) <= 0.0 {
+            if before > 0.0 && fnv_game::functions::actor::actor_value(g, a, code).is_ok_and(|after| after <= 0.0) {
                 g.jip_event("crippledlimb", Some(a), vec![XVal::Num(f64::from(limb))]);
             }
             zero
