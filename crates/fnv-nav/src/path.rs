@@ -16,7 +16,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 /// thousands of triangles, each several times; the keys are our own indices) [design; as
 /// fnv-ui's `IndexHasher`].
 #[derive(Default)]
-struct TriHasher(u64);
+pub(crate) struct TriHasher(u64);
 
 impl std::hash::Hasher for TriHasher {
     #[inline(always)]
