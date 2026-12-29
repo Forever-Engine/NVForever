@@ -216,7 +216,7 @@ impl LeafRounds {
                 Err(why) => {
                     if self.told.get(&who.id).is_none_or(|&at| flat(at, who.feet) > TOLD_APART) {
                         self.told.insert(who.id, who.feet);
-                        info!("actor {:08X} finds no walk round what stops it at ({:.0}, {:.0}, {:.0}): {why}", who.id, who.feet[0], who.feet[1], who.feet[2]);
+                        __nvf_fast_log_info!("actor {:08X} finds no walk round what stops it at ({:.0}, {:.0}, {:.0}): {why}", who.id, who.feet[0], who.feet[1], who.feet[2]);
                     }
                     None
                 }
