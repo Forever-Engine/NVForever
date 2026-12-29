@@ -242,11 +242,12 @@ pub fn data_plugins(game: &GameInstall) -> Result<Vec<String>, InstallError> {
     Ok(names)
 }
 
-/// A folder a plugin search does not enter: a hidden one, the game's asset folders
-/// (`meshes`, `textures` and the like), and an installer's (`fomod`, `optional`, `docs`).
+/// A folder a plugin search does not enter: a hidden one, a `.mohidden` folder
+/// (case-insensitive, #7235), the game's asset folders (`meshes`, `textures` and the like),
+/// and an installer's (`fomod`, `optional`, `docs`).
 fn skip_plugin_dir(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n.starts_with('.') || matches!(n.as_str(), "meshes" | "textures" | "sound" | "music" | "video" | "menus" | "interface" | "scripts" | "facegen" | "shaders" | "lodsettings" | "trees" | "materials" | "distantlod" | "lsdata" | "fomod" | "meta" | "optional" | "docs" | "source" | "__macosx" | "target")
+    n.starts_with('.') || n.ends_with(".mohidden") || matches!(n.as_str(), "meshes" | "textures" | "sound" | "music" | "video" | "menus" | "interface" | "scripts" | "facegen" | "shaders" | "lodsettings" | "trees" | "materials" | "distantlod" | "lsdata" | "fomod" | "meta" | "optional" | "docs" | "source" | "__macosx" | "target")
 }
 
 /// Collect plugin files under `dir`. `depth` is how many folders are left to enter.
@@ -1324,13 +1325,36 @@ mod layer_tests {
         let game_root = t.join("FNV");
         let data = game_root.join("Data");
         std::fs::create_dir_all(&data).unwrap();
-        std::fs::create_dir_all(home.overwrite()).unwrap();
+        std::fs::create_dir_all(home.overwrite().join("Sub.mohidden")).unwrap();
+        std::fs::create_dir_all(home.overwrite().join("SUB.MOHIDDEN")).unwrap();
         std::fs::write(data.join("FalloutNV.esm"), b"TES4").unwrap();
         std::fs::write(home.overwrite().join("OverOnly.esp"), b"TES4").unwrap();
+        std::fs::write(home.overwrite().join("Hidden.esp.mohidden"), b"TES4").unwrap();
+        std::fs::write(home.overwrite().join("Sub.mohidden/HiddenSub.esp"), b"TES4").unwrap();
+        std::fs::write(home.overwrite().join("SUB.MOHIDDEN/HiddenSub2.esp"), b"TES4").unwrap();
         let game = crate::GameInstall::open(&data).unwrap();
         let s = super::sync(&home, &game).unwrap();
         assert!(s.present.iter().any(|n| n == "OverOnly.esp"), "present={:?}", s.present);
         assert!(s.added.iter().any(|n| n == "OverOnly.esp"), "added={:?}", s.added);
+        for hidden in ["Hidden.esp.mohidden", "HiddenSub.esp", "HiddenSub2.esp"] {
+            assert!(!s.present.iter().any(|n| n.eq_ignore_ascii_case(hidden)), "unexpected {hidden} in present={:?}", s.present);
+            assert!(!s.added.iter().any(|n| n.eq_ignore_ascii_case(hidden)), "unexpected {hidden} in added={:?}", s.added);
+        }
         std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn plugins_in_tree_skips_mohidden_dirs_and_files() {
+        let t = std::env::temp_dir().join(format!("nvf-plugins-mohidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("Sub.mohidden")).unwrap();
+        std::fs::create_dir_all(t.join("Sub.MOHIDDEN")).unwrap();
+        std::fs::write(t.join("Visible.esp"), b"").unwrap();
+        std::fs::write(t.join("Hidden.esp.mohidden"), b"").unwrap();
+        std::fs::write(t.join("Sub.mohidden/Hidden.esp"), b"").unwrap();
+        std::fs::write(t.join("Sub.MOHIDDEN/Hidden2.esp"), b"").unwrap();
+        let found: Vec<String> = super::plugins_in_tree(&t).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(found, ["Visible.esp"]);
+        let _ = std::fs::remove_dir_all(&t);
     }
 }

@@ -213,6 +213,9 @@ pub fn data_files(folder: &str) -> Vec<(String, PathBuf)> {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
+            if is_mo_hidden(&n) {
+                continue;
+            }
             if e.path().is_file() && !out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&n)) {
                 out.push((n, e.path()));
             }
@@ -379,6 +382,17 @@ fn cell_text(v: &XVal) -> String {
     }
 }
 
+/// Whether a file or folder name ends in `.mohidden` (case-insensitive; MO2 hidden-file
+/// convention, maintainer decision on #7235, 2026-12-29).
+fn is_mo_hidden(name: &str) -> bool {
+    name.len() >= 9 && name.as_bytes()[name.len() - 9..].eq_ignore_ascii_case(b".mohidden")
+}
+
+/// Whether any component of a Data-relative path ends in `.mohidden`.
+fn path_has_mo_hidden(rel: &str) -> bool {
+    rel.split(['\\', '/']).any(is_mo_hidden)
+}
+
 /// `base` joined with a Data-relative path whose parts are split at `\` or `/`: the
 /// same path on Windows, and a real subfolder (not a name with a backslash in it) on
 /// other systems. `None` for a path that could leave `base`: one that starts at a root
@@ -387,7 +401,7 @@ fn cell_text(v: &XVal) -> String {
 /// folder it is meant for (CLAUDE.md charter; PR #1291 review). A part that Windows
 /// would not take as a file of that name is refused too ([`windows_safe_part`], #7911).
 pub(crate) fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.starts_with(['\\', '/']) || rel.contains(':') {
+    if rel.starts_with(['\\', '/']) || rel.contains(':') || path_has_mo_hidden(rel) {
         return None;
     }
     let mut p = base.to_path_buf();
@@ -459,6 +473,9 @@ pub fn entries_in(rel: &str) -> Vec<String> {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
+            if is_mo_hidden(&name) {
+                continue;
+            }
             if seen.insert(name.to_ascii_lowercase()) {
                 out.push(name);
             }
@@ -488,6 +505,9 @@ fn walk_files(dir: &Path, prefix: &str, deep: bool, open: &mut Vec<PathBuf>, see
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
+        if is_mo_hidden(&name) {
+            continue;
+        }
         let rel = if prefix.is_empty() { name } else { format!("{prefix}\\{name}") };
         let path = e.path();
         // The listing already says what a plain file or folder is; only a link's target
@@ -2516,6 +2536,9 @@ impl Listing {
         let mut by_lower: HashMap<String, Vec<usize>> = HashMap::new();
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
+            if is_mo_hidden(&name) {
+                continue;
+            }
             // The entry's own type (no system call on most systems); a link's target's.
             let (dir, file) = match e.file_type() {
                 Ok(t) if !t.is_symlink() => (t.is_dir(), t.is_file()),
@@ -3100,9 +3123,13 @@ mod on_disk_tests {
         assert_eq!(super::ini_remove_section("[OnlySec]\r\nk=1", "onlysec").as_deref(), Some(""));
     }
 
+    /// Serializes tests in this module that mutate the process-wide `ROOTS`.
+    static ROOTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn legacy_gameroot_fallback_and_delete_across_nvf_roots() {
         use super::{fileexists_loose, set_roots, update_roots, DiskIndex, ModFiles, Roots, GAME_ROOT};
+        let _lock = ROOTS_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut prev = None;
         update_roots(|r| prev = Some(std::mem::take(r)));
         struct Guard {
@@ -3211,5 +3238,130 @@ mod on_disk_tests {
         // Read/size/exists still see legacy GameRoot when write is None via `legacy` / `hosted_from`.
         assert_eq!(files.read_root_text("legacy_only.txt").as_deref(), Some("legacy-root"));
         assert_eq!(files.root_file("legacy_only.txt").map(|(n, _)| n), Some(b"legacy-root".len() as u64));
+    }
+
+    #[test]
+    fn mohidden_paths_are_skipped_by_disk_queries() {
+        let _lock = ROOTS_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("nvf-modfiles-mohidden-{}", std::process::id()));
+        let data = root.join("Data");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(data.join("Config/sub.mohidden")).unwrap();
+        std::fs::create_dir_all(data.join("Config/SUB.MOHIDDEN")).unwrap();
+        std::fs::create_dir_all(data.join("Config/sub")).unwrap();
+        std::fs::write(data.join("Config/visible.ini"), b"ok").unwrap();
+        std::fs::write(data.join("Config/hidden.ini.mohidden"), b"no").unwrap();
+        std::fs::write(data.join("Config/sub.mohidden/a.ini"), b"no").unwrap();
+        std::fs::write(data.join("Config/SUB.MOHIDDEN/b.ini"), b"no").unwrap();
+        std::fs::write(data.join("Config/sub/keep.ini"), b"ok").unwrap();
+
+        let mut prev = None;
+        super::update_roots(|r| {
+            prev = Some(r.clone());
+            *r = super::Roots { read: vec![data.clone()], ..Default::default() };
+        });
+        struct Guard(Option<super::Roots>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(r) = self.0.take() {
+                    super::set_roots(r);
+                }
+            }
+        }
+        let _guard = Guard(prev);
+
+        assert!(super::exists("Config\\visible.ini"));
+        assert!(!super::exists("Config\\hidden.ini.mohidden"));
+        assert!(!super::exists("Config\\sub.mohidden\\a.ini"));
+        assert!(!super::exists("Config\\SUB.MOHIDDEN\\b.ini"));
+        assert_eq!(super::read_loose_data_file("Config\\visible.ini").as_deref(), Some(&b"ok"[..]));
+        assert!(super::read_loose_data_file("Config\\hidden.ini.mohidden").is_none());
+        assert!(super::read_loose_data_file("Config\\sub.mohidden\\a.ini").is_none());
+
+        let df: Vec<String> = super::data_files("Config").into_iter().map(|(n, _)| n).collect();
+        assert_eq!(df, ["visible.ini"]);
+        let mut ei = super::entries_in("Config");
+        ei.sort();
+        assert_eq!(ei, ["sub", "visible.ini"]);
+        let mut fu = super::files_under("Config");
+        fu.sort();
+        assert_eq!(fu, ["sub\\keep.ini", "visible.ini"]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn overwrite_skips_mohidden_files_and_folders() {
+        use super::{set_roots, update_roots, DiskIndex, ModFiles, Roots, GAME_ROOT};
+        let _lock = ROOTS_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut prev = None;
+        update_roots(|r| prev = Some(std::mem::take(r)));
+        struct Guard {
+            root: std::path::PathBuf,
+            prev: Option<Roots>,
+        }
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(p) = self.prev.take() {
+                    set_roots(p);
+                }
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("nvf-overwrite-mohidden-{}-{stamp}", std::process::id()));
+        let overwrite = root.join("home/overwrite");
+        let data = root.join("game/Data");
+        let _guard = Guard { root: root.clone(), prev };
+
+        std::fs::create_dir_all(overwrite.join("Config/sub.mohidden")).unwrap();
+        std::fs::create_dir_all(overwrite.join("Config/SUB.MOHIDDEN")).unwrap();
+        std::fs::create_dir_all(overwrite.join("Config/visible_sub")).unwrap();
+        std::fs::create_dir_all(overwrite.join(GAME_ROOT)).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(overwrite.join("Config/visible.ini"), b"ok").unwrap();
+        std::fs::write(overwrite.join("Config/hidden.ini.mohidden"), b"no").unwrap();
+        std::fs::write(overwrite.join("Config/sub.mohidden/a.ini"), b"no").unwrap();
+        std::fs::write(overwrite.join("Config/SUB.MOHIDDEN/b.ini"), b"no").unwrap();
+        std::fs::write(overwrite.join("Config/visible_sub/keep.ini"), b"ok").unwrap();
+        std::fs::write(overwrite.join(GAME_ROOT).join("hidden.txt.mohidden"), b"no").unwrap();
+        std::fs::write(overwrite.join(GAME_ROOT).join("visible.txt"), b"ok").unwrap();
+
+        let r = Roots {
+            read: vec![overwrite.clone(), data],
+            write: Some(overwrite),
+            ..Roots::default()
+        };
+        set_roots(r.clone());
+
+        assert!(super::exists("Config\\visible.ini"));
+        assert!(!super::exists("Config\\hidden.ini.mohidden"));
+        assert!(!super::exists("Config\\sub.mohidden\\a.ini"));
+        assert!(!super::exists("Config\\SUB.MOHIDDEN\\b.ini"));
+        assert!(super::read_loose_data_file("Config\\hidden.ini.mohidden").is_none());
+        assert!(super::read_loose_data_file("Config\\sub.mohidden\\a.ini").is_none());
+        assert!(super::read_loose_data_file("Config\\SUB.MOHIDDEN\\b.ini").is_none());
+
+        let df: Vec<String> = super::data_files("Config").into_iter().map(|(n, _)| n).collect();
+        assert_eq!(df, ["visible.ini"]);
+        let mut ei = super::entries_in("Config");
+        ei.sort();
+        assert_eq!(ei, ["visible.ini", "visible_sub"]);
+        let mut fu = super::files_under("Config");
+        fu.sort();
+        assert_eq!(fu, ["visible.ini", "visible_sub\\keep.ini"]);
+
+        let mut ix = DiskIndex::default();
+        assert_eq!(ix.names_in_folder(&r, "Config", "*", false), ["visible.ini"]);
+        assert_eq!(ix.names_in_folder(&r, "Config", "*", true), ["visible_sub"]);
+
+        let files = ModFiles::default();
+        assert_eq!(files.read_root_text("visible.txt").as_deref(), Some("ok"));
+        assert_eq!(files.read_root_text("hidden.txt.mohidden"), None);
+        assert_eq!(files.root_file("hidden.txt.mohidden"), None);
+        assert!(!ix.fileexists(&files, &r, "Config\\hidden.ini.mohidden", false, 0));
     }
 }

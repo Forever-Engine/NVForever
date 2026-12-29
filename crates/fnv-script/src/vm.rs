@@ -412,8 +412,9 @@ pub trait Host {
     fn calling_plugin(&mut self) -> Option<String> {
         None
     }
-    /// The script form the running code belongs to; `None` for a result script or a
-    /// runtime-compiled one (GetCurrentScript).
+    /// The script form the running code belongs to (including runtime-compiled `SCPT`
+    /// handles such as `CompileScript` UDFs); `None` for result scripts and ownerless
+    /// runtime queries/console chunks (GetCurrentScript).
     fn current_script(&mut self) -> Option<u32> {
         None
     }

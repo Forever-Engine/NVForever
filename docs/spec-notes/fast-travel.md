@@ -203,6 +203,18 @@ pass for the player's effects and needs (`fnv_game::Game::pass_hours`) and, a wh
 hour at a time, for the people (`wait::HourPassed`, as after a wait) [design]. A trip
 within one cell's width (4096 units) passes no time [design].
 
+**The original's clock is shorter** [observed: captures `p193c`, `p193b`, `p194a` and
+`p195a_ttw_bigtown_*_trip_9505`, 2026-12-29, Tale of Two Wastelands 3.4, trips to Big Town
+(0x0032F3)]. Whether the base game keeps the same time is not measured, nor is the rule:
+the hours do not grow in line with the distance, nor with the TimeScale.
+
+| Distance to the marker (units) | TimeScale | Hours passed | The rule above |
+|---|---|---|---|
+| 6,186 | 30 | 0.17 | 0.59 |
+| 30,310 | 30 | 0.76 | 2.91 |
+| 98,839 | 30 | 2.00 | 9.49 |
+| 98,839 | 150 | 12.01 | 47.4 |
+
 **Followers** [documented: GECK wiki, "Changing cells will teleport the teammate to the
 player"]: the teammates following the player come along, put beside them
 (`fnv_game::Game::bring_teammates`, as through a load door).
@@ -212,6 +224,16 @@ their package has them on arrival (Boone at the dinosaur, fast travelling to Nov
 5am), not walking there. The residents near the destination that the player did not see
 in the last game hour are put at their package's place behind the loading screen; those
 the player saw stay put (docs/spec-notes/packages.md §8).
+
+**People far away do not walk for the hours of a trip** [observed: the same captures;
+issue #9505]: three super mutants (0x0A02DB95, 0x0A0C34D4, 0x0A0C34D3), 6,900 to 8,900 units
+from the arrival point and with their travel package 0x0A07E6C9 running, stood at the first
+reading after the loading screen 261, 82 and 144 units from where they were before it, at
+the same three places after 0.17, 0.76, 2.00 and 12.01 hours. From then on they walked, at
+about 95 units a second. What moves them the short way is not known. With the player 98,839
+units away and no trip, they did not move at all when GameHour was set from 8 to 18
+(`p185d_ttw_bigtown_hour_set_9505`), nor over the same ten hours at TimeScale 3600
+(`p185e_ttw_bigtown_time_run_9505`).
 
 ## 5. Checking it
 
@@ -223,6 +245,6 @@ scenarios `fast-travel-*` in `tools/smoke/scenarios/`.
 
 ## 6. Open
 
-The original's travel-time rule and its settings; what CELL `DATA` bit 2 does (check
+The original's travel-time rule and its settings (four trips measured, §4); what CELL `DATA` bit 2 does (check
 285); the box's exact size and fonts (the screenshot is the only picture); the
 refusals' texts; random encounters on the way (none in New Vegas that we know of).

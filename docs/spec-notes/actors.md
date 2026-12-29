@@ -819,9 +819,9 @@ over the symmetric (FGGS) and asymmetric (FGGA) modes, the coefficients being th
 plus its race's (§4.3, since 2026-10-10; before that the NPC's alone), for every part
 with an `.egm` beside its model whose vertex count covers the shape, and for the hair
 shapes that have an `.egm` each (§4.3); the face texture = the head's texture (the
-race ICON) + Σ cᵢ × scaleᵢ × EGT modeᵢ, upsampled bilinearly and flipped vertically,
-with cᵢ = the NPC's FGTSᵢ + its race's FGTSᵢ (§4.2, since 2026-10-10; before that the
-NPC's alone). The RACE "FaceGen - Main clamp" / "Face clamp" values are not used. In the
+race ICON) + Σ cᵢ × scaleᵢ × EGT modeᵢ over the first 30 modes (§4.5, since 2026-12-29;
+before that all 50), upsampled bilinearly and flipped vertically, with cᵢ = the NPC's
+FGTSᵢ + its race's FGTSᵢ (§4.2, since 2026-10-10; before that the NPC's alone). The RACE "FaceGen - Main clamp" / "Face clamp" values are not used. In the
 Goodsprings flight (`--auto-fly 4000`, 40 s) 267 shapes were morphed
 and 34 faces textured, with no EGM mismatching its shape.
 
@@ -836,7 +836,8 @@ and 34 faces textured, with no EGM mismatching its shape.
 - Rule [hypothesis: the face rule of §4 applied to the body; not checked against the
   game]: the body skin texture = the race's upper body ICON
   (`characters\male\upperbodymale.dds`, 1024 × 1024 [observed]) + Σ cᵢ × scaleᵢ × EGT
-  modeᵢ (cᵢ as for the face: the NPC's FGTS plus its race's, §4.2; the hands likewise),
+  modeᵢ over the first 30 modes (§4.5; cᵢ as for the face: the NPC's FGTS plus its
+  race's, §4.2; the hands likewise),
   upsampled bilinearly and flipped vertically. The engine gives it to every shape
   whose diffuse is that texture — the race's upper body and the body skin shapes inside
   outfits, which take that texture (§3.1, worn models) — by adding the offset in the
@@ -927,7 +928,7 @@ mode), in colour units (red, green, blue)]:
 - Every race's FGGA is all zeros (41 race and sex pairs); 2% of the NPC_ records have a
   non-zero FGGA. Adding the race's FGGA would change nothing.
 
-**Rule for textures** [hypothesis, built 2026-10-10]: the game adds the race's FGTS for
+**Rule for textures** [built 2026-10-10; supported by the game's own colour maps, §4.5]: the game adds the race's FGTS for
 the actor's sex to the NPC's, value by value, and the sum drives the face, body and hand
 `.egt` (`Appearance::skin_fgts`, `fnv_actor::facegen::add_coefficients`). Reasons: the
 GECK wiki's "baseline"; the NPCs' own values hold none of the race's colour (above), and
@@ -1065,7 +1066,61 @@ with Arcade Gannon, seated in the same fort, as the control] In NVForever this l
 like a raised cap with scalp showing at its back edge. The engine draws what the records
 name. Whether the original does the same is still observer check 210.
 
+### 4.5 The game's own colour maps: only the first 30 texture modes (#10718)
+
+The game ships a ready-made colour map per NPC, a folder per plugin and a file per FormID
+within the plugin: `textures\characters\facemods\<plugin>\<id>_0.dds` (256 × 256) and
+`textures\characters\bodymods\<plugin>\<id>modbody<male|female>.dds` (8 × 8) [observed].
+`fnvtool actor facegen-maps` (§5) compares all of them with the offsets computed as §4 and
+§4.1 say. [observed, 2026-12-29: the ten masters' plugins and archives, 3,032 face and
+3,032 body maps; 1,186 NPC_ records with FaceGen data have no map. Files only: nothing was
+compared in the running game]
+
+- **A map's value is 127.5 + offset / 2**, the offset being Σ (own FGTSᵢ + race FGTSᵢ) ×
+  scaleᵢ × modeᵢ, flipped vertically as in §4 [observed: the fit]. The sum with the race's
+  values is what fits, which supports the rule of §4.2.
+- **The maps hold modes 1–30 and not 31–50** [observed]. Solved by least squares over all
+  face maps for one factor per mode, the factors of modes 1–30 are 0.79 to 1.09 and those
+  of modes 31–50 are −0.16 to +0.09.
+
+| Modes added | Face maps: mean error | Faces off by more than 1.5 | Body maps: mean error |
+|---|---|---|---|
+| all 50 (until 2026-12-29) | 1.42 | 991 | 1.03 |
+| first 35 | 1.25 | | 0.94 |
+| first 31 | 1.15 | | 0.81 |
+| **first 30** | **1.12** | **8** | **0.77** |
+| first 29 | 1.15 | | 0.76 |
+| first 25 | 1.18 | | 0.76 |
+
+  (Errors in map steps of 0–255, two colour units each.) What is left at 30 is the size
+  the maps' block compression would leave [hypothesis: not separated from other causes].
+- **The body maps point the same way but cannot place the limit by themselves**
+  [observed]: a body mode is one colour (§4.1), so a map gives three numbers for 50 unknowns,
+  and 25 to 30 modes fit about equally well; 35 and more fit worse. The face's limit is
+  used for the body and the hands, so that the neck and the wrists get the same shift
+  [hypothesis for the hands, which have no maps].
+- **Four maps fit with no number of modes** [observed]: PrimmNCRTrooper3 0x00099D05,
+  CGPresetHispanicF06 0x000568D5, CGPresetAsianF06 0x00056919 and CGPresetAsianF05
+  0x000ABE10 (mean errors 5 to 30, face and body alike). [hypothesis: the records were
+  changed after their maps were made.]
+- **What it changed**: NPCs with large values in modes 31–50 were drawn too red about the
+  lips, most visibly on dark skin; Joe Cobb's (GSJoeCobb 0x00104C67) mean error goes from
+  2.64 to 1.27.
+
+**Rule** [built 2026-12-29]: the first 30 symmetric modes of an `.egt` are added
+(`fnv_actor::facegen::TEXTURE_MODES`), for the face, body and hands. [hypothesis: the
+original draws NPCs with these maps, and stops at 30 modes too where it has none, for the
+player's face among others.] Open: whether the shape has a like limit (no shape
+reference is known; all 50 + 30 `.egm` modes are added); a side by side with the original.
+
 ## 5. CLI contract
+
+- `fnvtool actor facegen-maps <Data> <plugins…> --schema <dir> [--body] [--stride n]
+  [--per-npc]` → `fnv.actor.facegen_maps/1` (§4.5): `maps`, `npcs_without_map`, `refused`
+  (maps that cannot be compared, and why), `modes_used`, `by_modes_added` (for each count
+  of modes: `mean` and `worst` error, `best_for`: how many maps fit best with it),
+  `share_per_mode` (the least-squares factor of each mode), `worst_first` (the 20 worst
+  NPCs, or all). `--stride` compares every n-th texel each way (4 unless given).
 
 - `fnvtool actor forms <Data> <plugins…> --schema <dir>` → `fnv.actor.forms/1`:
   `counts`, `templates` (NPC_ per template-group combination), `template_targets`,

@@ -1929,7 +1929,11 @@ impl<'a> World<'a> {
     /// as bit 10 [documented: GECK wiki GetFormFlag]; that a script's value replaces the
     /// authored one for every reference is [hypothesis: the change is to the base form].
     pub fn is_quest_item(&self, item: FormId) -> bool {
-        self.quest_objects.get(&item).copied().unwrap_or_else(|| self.forms.is_quest_item(item))
+        self.quest_objects
+            .get(&item)
+            .copied()
+            .or_else(|| self.clone_items.get(&item).and_then(|o| self.quest_objects.get(o).copied()))
+            .unwrap_or_else(|| self.forms.is_quest_item(self.clone_original(item)))
     }
 
     /// `SetQuestObject item flag`: set or clear the quest-item flag of a base form. It is
