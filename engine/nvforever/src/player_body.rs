@@ -2459,6 +2459,8 @@ struct Motion {
     third_stood_down: bool,
     /// V.A.T.S. shots seen so far this stay: each new one logs the body's aim (`vats_aim`).
     vats_shots: u32,
+    /// Whether the classic V.A.T.S. playback was on last frame.
+    vats_playing: bool,
 }
 
 impl Motion {
@@ -2539,6 +2541,7 @@ impl Default for Motion {
             third_log: 0.0,
             third_stood_down: false,
             vats_shots: 0,
+            vats_playing: false,
         }
     }
 }
@@ -4836,6 +4839,9 @@ struct Frame {
     /// clips' cross-overs take the difference on top, so the sights come up and go down
     /// at their usual pace while the rest of the body stays slowed.
     aim_dt: f32,
+    /// The classic V.A.T.S. playback starts this frame: its camera cuts to the body, which
+    /// is at its aim already (#9478, `vats_aim::catch_up`).
+    aim_cut: bool,
     stance: Stance,
     dirs: Option<[(Dir, f32); 2]>,
     /// Third-person body motion on, in third person: the third-person rig going to the left
@@ -5640,7 +5646,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     set_script_frequencies(a, &rig.script.frequencies, &rig.clip_info_by_path, &rig.clips);
     a.advance(f.dt, rate);
     // Marking in VATS mode the aim's cross-overs run on the real clock (`Frame::aim_dt`).
-    let aim_extra = (f.aim_dt - f.dt).max(0.0);
+    let aim_extra = vats_aim::catch_up(rig.view, f.aim_cut, f.aim_dt - f.dt);
     if aim_extra > 0.0 {
         a.advance_pose_blends(aim_extra, |l| is_aim(l.tag));
     }
@@ -7030,6 +7036,8 @@ fn drive_body(
     // The player's own aim (the aim clips, the true iron sights, the body squaring to the
     // view, the arms' sway down the sights): on the real clock while VATS mode marks, at
     // its usual pace with the world slowed (#6873, vats-mode.md §4, §11.5).
+    let vats_playing = vats.as_deref().is_some_and(nvf_play::vats_mode::VatsMode::classic_firing);
+    let aim_cut = !std::mem::replace(&mut state.motion.vats_playing, vats_playing) && vats_playing;
     let aim_dt = nvf_play::vats_mode::aim_seconds_in(vats.as_deref(), dt, real.as_ref().map_or(0.0, |r| r.delta_secs()));
     if !paused.as_deref().is_some_and(|p| p.0) {
         if let Some((_, clock)) = body.third.weapon_materials.as_mut() {
@@ -7435,6 +7443,7 @@ fn drive_body(
         equip_at,
         dt,
         aim_dt,
+        aim_cut,
         stance,
         dirs: direction_weights(forward, right),
         mirror_left: motion_on && advanced && third_view,
@@ -7589,6 +7598,9 @@ fn drive_body(
         vats_aim::log(vats_shots, frame.pitch, player.eye(), vats.as_deref().and_then(nvf_play::vats_mode::VatsMode::focus), stance, &body.third.animator.layers);
     }
     m.vats_shots = vats_shots;
+    if third_view && aim_cut {
+        vats_aim::log_start(frame.pitch, stance, &body.third.animator.layers);
+    }
     // The third-person body's melee attack clip carries the player by its root's travel
     // (actors.md §8.13), turned by the heading and scaled with the body.
     if let Some(d) = body.third.carry.filter(|_| dt > 0.0) {
