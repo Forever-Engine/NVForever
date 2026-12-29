@@ -18,7 +18,7 @@
 //!   COC spot, `crate::player::safe::cell_spot`), `tgm` (god mode, `crate::combat`),
 //!   `cls` / `clear` (empty the scrollback), `advlevel` / `AdvancePCLevel` (the player's
 //!   level up by one and the level-up menu open, `crate::levelup`; the catalogue gives
-//!   it no console number), `poker [casino]` (NVForever's poker table, `crate::poker`),
+//!   it no console number), `poker [casino]` (NVForever's poker table, `nvf_minigames::poker`),
 //!   `tcg [radius]` / ToggleCollisionGeometry (the collision shapes drawn in the world,
 //!   `crate::collision_view`; not in the catalogue).
 //! - **Console-only functions** (no opcode: `sq`, `sqt`, `movetoqt`, `sqs`, `sqv`, `sv`,
@@ -1846,7 +1846,7 @@ fn typing(
     mut commands: Commands,
     roots: Query<Entity, With<ConsoleRoot>>,
     mut clicks: Local<Vec<Vec2>>,
-    (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::poker::OpenPoker>, Option<Res<crate::Location>>),
+    (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::minigame_hooks::OpenPoker>, Option<Res<crate::Location>>),
     (mut saves, mut loads, save_cfg, mut save_log): (MessageWriter<crate::save::SaveRequest>, MessageWriter<crate::save::LoadRequest>, Res<crate::save::SaveConfig>, ResMut<crate::save::SaveLog>),
     (pipboy, data, player): (Option<Res<crate::pipboy::data::DataState>>, Option<Res<nvf_assets::GameData>>, Option<Res<crate::player::Player>>),
     (mut view, mut editor, mut phys): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, Option<ResMut<PhysState>>),
@@ -2177,10 +2177,10 @@ fn typing(
             },
             // NVForever's own poker table (docs/design/poker.md §6); the console closes so
             // the table opens on the world.
-            "poker" => match crate::poker::Casino::from_letter(rest) {
+            "poker" => match crate::minigame_hooks::PokerCasino::from_letter(rest) {
                 Some(casino) => {
                     c.print(format!("Opening the poker table at {}", casino.title()));
-                    poker.write(crate::poker::OpenPoker { casino, table: None });
+                    poker.write(crate::minigame_hooks::OpenPoker { casino, table: None });
                     close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim), crate::script::WorldReach::new(phys.as_deref_mut(), place)));
                     return;
                 }
@@ -4505,6 +4505,10 @@ mod tests {
         assert_eq!(call(rt, "player.GetAV Health"), ["GetActorValue on player >> 70.00"]);
         assert_eq!(call(rt, "r.GetAV Health"), ["r.GetAV Health >> 70"]);
         assert_eq!(call(rt, "player.GetAV Health + x"), ["player.GetAV Health + x >> 80"]);
+        // A FormID in front reaches a compiled command too (#10629).
+        assert_eq!(call(rt, "14.GetAV Health + x"), ["14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "0x14.GetAV Health + x"), ["0x14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "104zz.GetAV Health"), ["unresolved name: 104zz"]);
     }
 
     #[test]
@@ -4875,7 +4879,7 @@ mod tests {
             .init_resource::<crate::editor::Editor>()
             .add_message::<KeyboardInput>()
             .add_message::<crate::loading::TravelRequest>()
-            .add_message::<crate::poker::OpenPoker>()
+            .add_message::<crate::minigame_hooks::OpenPoker>()
             .add_message::<crate::save::SaveRequest>()
             .add_message::<crate::save::LoadRequest>()
             .add_systems(Update, typing);
@@ -5014,7 +5018,7 @@ mod tests {
             .init_resource::<ShowFirstPerson>()
             .add_message::<KeyboardInput>()
             .add_message::<crate::Travel>()
-            .add_message::<crate::poker::OpenPoker>()
+            .add_message::<crate::minigame_hooks::OpenPoker>()
             .add_message::<crate::save::SaveRequest>()
             .add_message::<crate::save::LoadRequest>()
             .add_message::<crate::RefChanged>()

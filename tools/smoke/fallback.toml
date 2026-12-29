@@ -96,7 +96,7 @@ scenarios = ["load-phases-goodsprings", "new-game-pipeline-gate", "pbr-authored-
 [[rule]]
 name = "coop"
 why = "Co-op modules no scenario names; the co-op scenarios are the ones that run them."
-paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs"]
+paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs", "engine/nvf-minigames/src/coop_tables/", "engine/nvf-minigames/src/coop_tables.rs"]
 areas = ["coop"]
 
 # ------------------------------------------------------------------ crates
@@ -282,6 +282,10 @@ dir = "engine/nvf-base"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "save-load", "pipboy-menu-pause"]
 
 [[crate]]
+dir = "engine/nvf-minigames"
+baseline = ["blackjack"]
+
+[[crate]]
 dir = "engine/nvf-play-photo"
 baseline = ["photo-mode", "vats-kill-cam"]
 
@@ -312,6 +316,12 @@ baseline = ["tiles-hud-hardcore", "tiles-container", "pause-mods-page"]
 [[crate]]
 dir = "engine/nvf-tool-kit"
 baseline = ["tool-panel", "preset-editor"]
+
+# nvforever contributes its baseline as a direct dependent. Keep the
+# Android launch check too, since fallback follows only one dependency edge.
+[[crate]]
+dir = "engine/nvf-touch"
+baseline = ["android-start-options"]
 
 [[crate]]
 dir = "engine/nvf-viewer"

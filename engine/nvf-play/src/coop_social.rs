@@ -17,7 +17,7 @@
 //!   menu's own screen, keys and mouse ([`barter`]).
 //!
 //! - **Play Caravan**: the Caravan menu against the other player, both games opened at the
-//!   bet (`crate::caravan`, the stake in `crate::stake`). The slice is greyed on the wheel
+//!   bet (`crate::caravan`, the stake in `nvf_minigames::stake`). The slice is greyed on the wheel
 //!   while the player owns too few cards. This module carries the menu's messages
 //!   ([`caravan_bridge`], `crate::caravan::PvpWire`): the stake, each deck, every move,
 //!   and the end of the session (leaving, a lost link).
