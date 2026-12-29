@@ -129,12 +129,14 @@ fn sensitivity_part(value: f32) -> f32 {
 type Poll = Box<dyn FnMut(&str) -> Result<Sample, String> + Send + Sync>;
 #[derive(Resource)]
 struct Backend(Poll);
-impl Default for Backend {
-    fn default() -> Self {
-        Self(Box::new(|command| {
+impl FromWorld for Backend {
+    fn from_world(_world: &mut World) -> Self {
+        #[cfg(target_os = "android")]
+        let activity = _world.resource::<crate::seams::Activity>().0;
+        Self(Box::new(move |command| {
             #[cfg(target_os = "android")]
             {
-                Sample::decode(&crate::android::activity_string(
+                Sample::decode(&activity(
                     "gyroSample",
                     Some(command),
                 )?)

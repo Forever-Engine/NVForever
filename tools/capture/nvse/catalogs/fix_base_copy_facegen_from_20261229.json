@@ -44,7 +44,7 @@
           "requires_fixture": null,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-unlisted-rest.md",
-          "spec_line": 629,
+          "spec_line": 634,
           "functions_tested": [
             "BaseCopyFaceGenFrom"
           ],
