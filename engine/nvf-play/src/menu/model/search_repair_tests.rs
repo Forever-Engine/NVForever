@@ -124,3 +124,25 @@ fn cancelling_real_repair_keeps_search_inventory_and_empty_search_selection_safe
     );
     assert_eq!(app.world().resource::<crate::sim::SimState>().world.snapshot(), before);
 }
+
+#[test]
+fn update_repair_menu_rebuilds_cached_donors_without_input() {
+    use crate::script::ScriptState;
+    let mut app = filtered_repair_app(false);
+    app.insert_resource(ScriptState::over_no_plugins());
+    press_repair_key(&mut app, KeyCode::KeyR);
+    let donors = |app: &App| app.world().resource::<PipRepair>().0.as_ref().unwrap().offer.parts.len();
+    assert_eq!(donors(&app), 1);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    app.world_mut().resource_mut::<crate::sim::SimState>().world.add_item_extra(
+        PLAYER, FormId(RIFLE), 1, Extra { condition: Some(0.2), ..Default::default() },
+    ).unwrap();
+    app.update();
+    assert_eq!(donors(&app), 1, "the open offer is cached");
+    app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.run_query(
+        "Begin Function {}\nUpdateRepairMenu\nEnd\n", Default::default(),
+    ).unwrap();
+    app.update();
+    assert_eq!(donors(&app), 2);
+    assert_eq!(app.world().resource::<PipRepair>().0.as_ref().unwrap().offer.extra.mods, 2);
+}

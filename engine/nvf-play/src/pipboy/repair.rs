@@ -386,6 +386,7 @@ pub fn keys(
     combat: Option<Res<crate::combat::Combat>>,
     tiles: Option<Res<crate::tiles::repair_menu::RepairTiles>>,
     mut taken: ResMut<super::KeysTaken>,
+    mut last_refresh: Local<u64>,
 ) {
     let keys = keys.snapshot();
     // Laid out in the Pip-Boy's screen texture, at its size whatever the UI scale (#1631).
@@ -411,6 +412,34 @@ pub fn keys(
         }
     }
     let mut script = script.map(|s| s.into_inner());
+    // Consume the script request before acting on rows painted for the old offer.
+    use fnv_extender::nvse_jg10::NvseJg10Game;
+    let refresh = script.as_deref().and_then(|s| s.rt.as_ref()).map_or(0, |rt| rt.game.ui_refreshes().1);
+    if std::mem::replace(&mut *last_refresh, refresh) != refresh {
+        if let Some(session) = repair.0.as_mut() {
+            let live = current(&active, &mut sim, script.as_deref()).filter(|offer| {
+                offer.item == session.offer.item && offer.extra == session.offer.extra
+                    && if session.preview { !offer.parts.is_empty() } else { offer.usable() }
+            });
+            let Some(offer) = live else {
+                repair.0 = None;
+                return;
+            };
+            let changed = session.offer != offer;
+            session.offer = offer;
+            session.settings = MergeSettings::from_settings(|n| sim.world.setting_f32(n));
+            if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                session.skill = crate::script::with_world(rt, &mut sim, |rt| {
+                    fnv_game::functions::actor_value_capped(&mut rt.game, FormId::PLAYER_REF, fnv_game::actor_values::REPAIR)
+                }) as f32;
+            }
+            if changed {
+                session.selected = 0;
+                session.first = 0;
+                return;
+            }
+        }
+    }
     for request in mobile {
         use crate::maintenance_touch::Action;
         let step = match request.action { Action::Select(i) => RepairInput::Hover(i), Action::Confirm => RepairInput::Use, Action::Cancel => RepairInput::Cancel, Action::Scroll(_) => RepairInput::Hover(usize::MAX) };
