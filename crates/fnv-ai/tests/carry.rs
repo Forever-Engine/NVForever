@@ -5641,6 +5641,33 @@ fn an_actor_with_no_low_level_processing_stands_still_out_of_the_loaded_area() {
     assert!(dist(s.feet(R_STEADY), [5250.0, 5250.0, 50.0]) < 5.0);
 }
 
+/// Behind a door of the loaded cells, not buffered, an actor is at the original's Mid-Low
+/// level: chosen for and walked every 36 s (#9141; packages.md §9.1, job p71d).
+#[test]
+fn an_actor_behind_a_door_of_the_loaded_cells_is_updated_every_36_seconds() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_TRAVEL]);
+    s.run(1.0);
+    let actor = FormId(R_TRAVEL);
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::MidLow));
+    assert_eq!(s.ai.level(actor), fnv_ai::ProcessLevel::MidLow);
+    assert_eq!(s.ai.far_count(), 0, "not the Low level");
+    // Its first update comes within the 36 s (spread by its share of them).
+    let mut waited = 0;
+    while s.ai.process_stats.low_updates == 0 {
+        s.run(1.0);
+        waited += 1;
+        assert!(waited <= 37, "an update within {} s", fnv_ai::MID_LOW_PROCESS_SECONDS);
+    }
+    s.run(f64::from(fnv_ai::MID_LOW_PROCESS_SECONDS) - 2.0);
+    assert_eq!(s.ai.process_stats.low_updates, 1, "not every {} s", fnv_ai::LOW_PROCESS_SECONDS);
+    s.run(3.0);
+    assert_eq!(s.ai.process_stats.low_updates, 2);
+    // Into the cell buffer (the player went in and came out): Mid-High again.
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::MidHigh));
+    assert_eq!(s.ai.level(actor), fnv_ai::ProcessLevel::MidHigh);
+}
+
 #[test]
 fn an_actor_out_of_the_cell_buffer_is_updated_every_two_minutes() {
     let f = fixture();

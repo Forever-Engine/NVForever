@@ -2048,7 +2048,22 @@ Five people of the Mojave read every 0.5 s with the player indoors far away [obs
 - At a fast clock neither period holds: at TimeScale 600 the new package came 0.02 to 0.14
   game hours after its hour at level 3 and up to 0.30 at level 2, and at 150 within 0.05
   [observed: the same jobs, p71a]. What shortens it is open.
-- Ours has no Mid-Low level: such an actor goes by the Low level's 120 s [design].
+- **What is built** (#9141) [design, after the measurement]: an actor in an interior behind a
+  door of the loaded cells that the cell buffer does not hold is at a Mid-Low level of its own
+  (`fnv_ai::ProcessLevel::MidLow`), updated every 36 s: it chooses its package and walks the
+  time owed then. Before, it went by the Low level's 120 s (with its first update within 18 s
+  of the handover, #3052, which stays).
+  - The cell buffer (ours Mid-High: exteriors the player left for an interior, an interior
+    the player has been in) keeps the wiki's 18 s for both. The measured level 2 was the
+    unvisited interiors behind the loaded doors (observer-jip-audit-2026-10-25.md §3.1), not
+    the buffer, and level 1's choice was not measured. So it is left as it was.
+  - That the walk keeps the update's pace at Mid-Low is [hypothesis]: only the choice was
+    measured. A far actor still walks the whole time owed in steps of 0.5 s, so its path is
+    the same, and only how often it moves changes.
+  - For schedules: a person indoors next to where the player is takes the new hour's package
+    up to 36 s late, not up to 120 s. A `set GameHour` or an EvaluatePackage still makes them
+    choose at once (§9).
+  - Not modelled: the shorter delays at a fast clock (above). No rule is made for them.
 
 ## 10. A Find package for the player: Cachino in Gomorrah (issue #2473)
 
