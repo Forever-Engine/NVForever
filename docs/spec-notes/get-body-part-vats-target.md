@@ -15,4 +15,6 @@ PROBE|rm_get_body_part_vats_target|prop=|negative=|large=
 
 [design] The input is a part type on the calling actor. Use the winning BPNT target, distinct from the part node BPNN. A missing target yields empty text. The process exited with an access violation after the console marker.
 
-[hypothesis] Follow creature PNAM and NPC skeleton relationships. If multiple body records share an NPC skeleton, choose the lowest matching record. The original tie-break and creature overrides still need a controlled live fixture.
+[design] Resolve the actor behind a leveled reference before checking its kind. Reject non-actors. Follow creature PNAM, otherwise match the NPC skeleton. As in CombatData::body_parts_for, reserve the player body data (engine form 0x1C) for the player.
+
+[hypothesis] The lowest eligible matching record supplies the target. The live probe does not distinguish shared skeletons, leveled actors or creature overrides.

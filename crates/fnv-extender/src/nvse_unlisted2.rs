@@ -90,11 +90,11 @@ fn form_arg(args: &[XVal], k: usize) -> Option<FormId> {
 /// Creature PNAM takes priority. Match NPCs by skeleton as in CombatData::body_parts_for
 /// [hypothesis: docs/spec-notes/get-body-part-vats-target.md].
 fn vats_body_data(g: &Game, actor: FormId) -> Option<FormId> {
-    let base = fnv_game::functions::base_of(g, actor)?;
+    fnv_game::functions::base_of(g, actor)?;
     if let Some(data) = g.creature_body_part_data(actor) {
         return (g.data.sig(data) == Some(*b"BPTD")).then_some(data);
     }
-    if g.data.sig(base) != Some(*b"NPC_") {
+    if fnv_game::live_reads::is_creature(g, actor) != Some(false) {
         return None;
     }
     let normalize = |path: &str| path.replace('/', "\\").to_ascii_lowercase().trim_start_matches("meshes\\").to_owned();
@@ -104,7 +104,9 @@ fn vats_body_data(g: &Game, actor: FormId) -> Option<FormId> {
     }
     let code = fnv_game::data::loaded_type_code(b"BPTD")?;
     g.data.forms_of_type(code).into_iter().filter(|&id| {
-        matches!(fnv_game::live_reads::record_value(g, id, "MODL", ""), Some(XVal::Str(path)) if normalize(&path) == skeleton)
+        // CombatData::body_parts_for reserves this engine record for the player.
+        (actor == FormId::PLAYER_REF || id != FormId(0x1C))
+            && matches!(fnv_game::live_reads::record_value(g, id, "MODL", ""), Some(XVal::Str(path)) if normalize(&path) == skeleton)
     }).min()
 }
 

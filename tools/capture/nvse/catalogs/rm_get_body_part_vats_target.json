@@ -41,7 +41,7 @@
           "requires_fixture": false,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/get-body-part-vats-target.md",
-          "spec_line": 3,
+          "spec_line": 12,
           "functions_tested": [
             "GetBodyPartVATSTarget"
           ],
