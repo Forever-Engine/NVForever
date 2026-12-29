@@ -1696,7 +1696,7 @@ getsightusage	script	partial	Reads DNAM sight_usage including session edits, but
 getskeletonmodel	nvse_gaps	implemented	Returns the skeleton model path (MODL) of the actor base, resolving leveled and templated actors to the actor drawn for them, or an empty string when it has none.
 getsleepwaitmenustate	nvse_jg8	implemented	Returns 0 closed, 1 wait and 2 sleep from the open sleep/wait menu and its sleep flag, which the engine sets on open. Tested closed and sleep.
 getsmoothironsightsvalue	nvse_small	partial	Session map supports readback only. No aiming code uses these values.
-getsolditeminvref	nvse_other	stub	Returns a null reference. No sold inventory reference reaches this handler.
+getsolditeminvref	nvse_other	partial	Accepted barter dispatches OnSell with the temporary inventory reference for the buyer and item. Restores the previous context afterward. Individual stack identity is unverified.
 getsoundflag	nvse_sound	implemented	Reads one SNDD/SNDX flag bit (0 to 31) of a SOUN form, session override first, returning 0 for a non-SOUN form or an out-of-range bit.
 getsoundplayers	nvse_sound	partial	Returns the source references of currently playing placed sounds of the given SOUN as an array, or 0 when none are playing. Sources are deduplicated only consecutively, so the same source can repeat when its plays are interleaved with another source.
 getsoundsourcefile	nvse_traits	implemented	Reads the sound's source file path including overrides.
