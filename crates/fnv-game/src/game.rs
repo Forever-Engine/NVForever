@@ -4657,6 +4657,7 @@ struct LambdaCapture<'a> {
 /// What lasts for the session across a load ([`Game::take_session`]).
 #[derive(Default)]
 pub struct Session {
+    optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
     /// JIP `SetOn*EventHandler` registrations of loaded plugin `SCPT` records
     /// (`SetOnRagdollEventHandler` is flushed on every load [documented: GECK Wiki
@@ -7696,7 +7697,10 @@ impl<'a> Game<'a> {
     /// lambda or an array belongs to the old game's state, so those go [hypothesis]), and
     /// which scripts saw GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
-        let mut session = Session::default();
+        let mut session = Session {
+            optional_patches: std::mem::take(&mut self.gaps.optional_patches),
+            ..Session::default()
+        };
         let handlers = self
             .handlers
             .iter()
@@ -7787,6 +7791,10 @@ impl<'a> Game<'a> {
 
     /// Take over what lasts for the session ([`Game::take_session`]).
     pub fn put_session(&mut self, s: Session) {
+        // Carry script overrides only. The new runtime reads its own live settings.
+        for (key, value) in s.optional_patches {
+            self.set_optional_patch(key, value);
+        }
         self.handlers = s.handlers;
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.ext.jip_temp = s.jip_temp;

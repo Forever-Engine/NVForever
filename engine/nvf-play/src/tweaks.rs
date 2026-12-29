@@ -3615,15 +3615,15 @@ pub(crate) fn sync(
             q.hidden = hidden;
         }
     }
-    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
-    rt.game.sync_engine_optional_patch("bNPCWeaponMods", tweaks.game.npc_weapon_mods);
+    let npc_mods = crate::script::optional_patch_setting(&mut script, "bNPCWeaponMods", tweaks.game.npc_weapon_mods);
+    let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { return };
     let mut effective = tweaks.game.clone();
-    if let Some(ov) = rt.game.optional_patch_override("bNPCWeaponMods") {
-        effective.npc_weapon_mods = ov;
-    }
+    effective.npc_weapon_mods = npc_mods;
     if rt.game.tweaks != effective {
         info!("tweaks: the game takes {:?}", effective);
-        rt.game.tweaks = effective;
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.tweaks = effective;
+        }
     }
 }
 

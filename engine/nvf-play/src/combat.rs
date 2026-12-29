@@ -3012,12 +3012,7 @@ pub(crate) fn sync_localized_dt_dr(
     mut combat: ResMut<Combat>,
 ) {
     let setting_on = setting.as_deref().is_some_and(|s| s.0);
-    let want = if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-        rt.game.sync_engine_optional_patch("bLocalizedDTDR", setting_on);
-        rt.game.optional_patch_override("bLocalizedDTDR").unwrap_or(setting_on)
-    } else {
-        setting_on
-    };
+    let want = crate::script::optional_patch_setting(&mut script, "bLocalizedDTDR", setting_on);
     if combat.localized_dt_dr != want {
         combat.localized_dt_dr = want;
     }

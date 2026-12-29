@@ -287,6 +287,24 @@ pub fn function_catalogue() -> Result<(serde_json::Value, FunctionTable), String
 
 type Loaded = Result<(&'static GameData, f64), String>;
 
+/// Mirror the setting even under a script override. Compare against this runtime's
+/// mirror so replacing the game initializes it even when the setting did not change.
+/// Dereferencing ResMut mutably on an idle frame would flag all scripts as changed.
+pub(crate) fn optional_patch_setting(
+    script: &mut Option<ResMut<ScriptState>>,
+    key: &'static str,
+    setting: bool,
+) -> bool {
+    let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { return setting };
+    let effective = rt.game.optional_patch_override(key).unwrap_or(setting);
+    if rt.game.gaps.engine_optional_patches.get(key) != Some(&setting) {
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.sync_engine_optional_patch(key, setting);
+        }
+    }
+    effective
+}
+
 /// The Layer 5 runtime of the game being played.
 #[derive(Resource)]
 pub struct ScriptState {

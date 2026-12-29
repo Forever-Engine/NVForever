@@ -225,12 +225,7 @@ pub(crate) fn sync_location_load_screens(
     mut loading: ResMut<Loading>,
 ) {
     let setting_on = setting.as_deref().is_some_and(|s| s.0);
-    let want = if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-        rt.game.sync_engine_optional_patch("bLoadScreenFix", setting_on);
-        rt.game.optional_patch_override("bLoadScreenFix").unwrap_or(setting_on)
-    } else {
-        setting_on
-    };
+    let want = crate::script::optional_patch_setting(&mut script, "bLoadScreenFix", setting_on);
     if loading.prefer_location != want {
         loading.prefer_location = want;
     }

@@ -448,12 +448,7 @@ pub(crate) fn sync_sneak_bounding_box(
 ) {
     let Some(p) = phys.as_deref_mut() else { return };
     let setting_on = setting.as_deref().is_some_and(|s| s.0);
-    let enabled = if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-        rt.game.sync_engine_optional_patch("bSneakBoundingBoxFix", setting_on);
-        rt.game.optional_patch_override("bSneakBoundingBoxFix").unwrap_or(setting_on)
-    } else {
-        setting_on
-    };
+    let enabled = crate::script::optional_patch_setting(&mut script, "bSneakBoundingBoxFix", setting_on);
     if p.sneak_bounding_box_fix != enabled {
         p.sneak_bounding_box_fix = enabled;
     }

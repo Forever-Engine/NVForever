@@ -212,12 +212,7 @@ pub(crate) fn sync_quantity_select_short_keys(
     mut active: ResMut<ActiveMenu>,
 ) {
     let setting_on = setting.as_deref().is_some_and(|s| s.0);
-    let want = if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-        rt.game.sync_engine_optional_patch("bQttSelectShortKeys", setting_on);
-        rt.game.optional_patch_override("bQttSelectShortKeys").unwrap_or(setting_on)
-    } else {
-        setting_on
-    };
+    let want = crate::script::optional_patch_setting(&mut script, "bQttSelectShortKeys", setting_on);
     if let Some(m) = active.bypass_change_detection().0.as_mut() {
         if m.qtt_select_short_keys != want {
             m.qtt_select_short_keys = want;

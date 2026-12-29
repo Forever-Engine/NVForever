@@ -461,6 +461,25 @@ fn actor_velocity_first_question_is_answered_by_the_lent_physics_and_marks_the_a
 }
 
 #[test]
+fn optional_patch_overrides_survive_start_menu_session_transfer() {
+    let f = fixture();
+    let mut startup = game(&f);
+    n(&mut startup, "SetOptionalPatch \"bNPCWeaponMods\" 1");
+    n(&mut startup, "SetOptionalPatch \"bSneakBoundingBoxFix\" 0");
+    n(&mut startup, "SetOptionalPatch \"bEnableFO3Repair\" 1");
+    startup.sync_engine_optional_patch("bLocalizedDTDR", true);
+    let mut loaded = game(&f);
+    assert_eq!(loaded.optional_patch_override("bNPCWeaponMods"), None);
+    loaded.put_session(startup.take_session());
+    assert_eq!(n(&mut loaded, "GetOptionalPatch \"bNPCWeaponMods\""), 1.0);
+    assert!(loaded.tweaks.npc_weapon_mods);
+    assert_eq!(n(&mut loaded, "GetOptionalPatch \"bSneakBoundingBoxFix\""), 0.0);
+    assert_eq!(n(&mut loaded, "GetOptionalPatch \"bEnableFO3Repair\""), 1.0);
+    assert_eq!(loaded.optional_patch_override("bLocalizedDTDR"), None);
+    assert!(!loaded.get_optional_patch("bLocalizedDTDR"));
+}
+
+#[test]
 fn optional_patch_api_defaults_case_insensitive_coercion_unknown_and_live_tweaks() {
     let f = fixture();
     let mut g = game(&f);
@@ -484,7 +503,12 @@ fn optional_patch_api_defaults_case_insensitive_coercion_unknown_and_live_tweaks
     assert_eq!(n(&mut g, "GetOptionalPatch \"bIgnoreDTDRFix\""), 1.0);
 
     // Unknown and live-rejected patch names return 0 and are never stored.
-    for rejected in ["NoSuchPatchXYZ", "bNoMuzzleFlashCooldown", "bEnableBigGuns"] {
+    // bNoMuzzleFlashCooldown belongs to JohnnyGuitar. The eight documented
+    // JIP options below are not supported by this implementation.
+    for rejected in [
+        "NoSuchPatchXYZ", "bNoMuzzleFlashCooldown",
+        "bEnableBigGunsSkill", "bGameDaysPassedFix", "bNoFailedScriptLocks", "bDoublePrecision", "bMultiProjectileFix", "bVoiceModulationFix", "bEnableNVACAlerts", "bCreatureSpreadFix",
+    ] {
         assert_eq!(n(&mut g, &format!("GetOptionalPatch \"{rejected}\"")), 0.0);
         assert_eq!(n(&mut g, &format!("SetOptionalPatch \"{rejected}\" 1")), 0.0);
         assert_eq!(n(&mut g, &format!("GetOptionalPatch \"{rejected}\"")), 0.0);
