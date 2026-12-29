@@ -226,14 +226,15 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             // xNVSE 6.4.9 + JIP LN 57.30, `w6d4p3_10b_uifloat_inherited_and_copyir`
             // (`wave6d4_remove_me_ir.json`): `ui(x=-999.0/-999.0,v=-999.0/-999.0)|copy(r=1,d=0->1,altV=1,d=2)|rm(r=1,d=2,p=8)|eq(0,0,del=1,g=1)`].
             let gone = g.world.remove_item(c, item, n).unwrap_or(0);
-            if c == FormId::PLAYER_REF && gone > 0 {
-                g.prune_unowned_stored_ammo();
-            }
-            match (form(args, 0), gone > 0) {
+            let res = match (form(args, 0), gone > 0) {
                 (Some(to), true) => XVal::Num(f64::from(u8::from(g.world.add_item(to, item, gone).is_ok()))),
                 (None, true) => XVal::Num(1.0),
                 _ => XVal::Num(0.0),
+            };
+            if c == FormId::PLAYER_REF && gone > 0 {
+                g.prune_unowned_stored_ammo();
             }
+            res
         }
         "equipme" | "unequipme" => {
             let Some((c, item)) = subject.and_then(|r| g.temp_item(r)) else { return Some(Ok(XVal::Num(0.0))) };

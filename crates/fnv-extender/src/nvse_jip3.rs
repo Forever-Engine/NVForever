@@ -176,11 +176,11 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let want = num(args, 0, 0.0) as i32;
             let n = if want <= 0 { have } else { want.min(have) };
             let gone = g.world.remove_item(c, item, n).unwrap_or(0);
-            if c == FormId::PLAYER_REF && gone > 0 {
-                g.prune_unowned_stored_ammo();
-            }
             if let (Some(to), true) = (form(args, 2), gone > 0) {
                 let _ = g.world.add_item(to, item, gone);
+            }
+            if c == FormId::PLAYER_REF && gone > 0 {
+                g.prune_unowned_stored_ammo();
             }
             zero
         }
