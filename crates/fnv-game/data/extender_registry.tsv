@@ -313,7 +313,7 @@ clamptoground	nvse_jippp	partial	Queues a request. No engine caller drains take_
 clear	script	stub	Returns 0 without clearing anything when called from a script. Only typing clear, cls or clr at the console empties the scrollback.
 clearactivequest	nvse_jip10	implemented	Clears the active quest. GetActiveObjectives then returns no array.
 clearallhotkeys	nvse_lu2	partial	Clears all eight script hotkey slots and their health/mod data, but the live player hotkey wheel uses separate engine bindings and is unchanged.
-cleararmoralttexture	nvse_plugins	stub	Checks arguments and can report success without clearing any alternate textures.
+cleararmoralttexture	nvse_jg5	partial	Removes session armor alt texture on models 1-4 by 3D index (all for -1) and reads back via getters including TempCloneForm isolation, tested. Drawn models still read plugin textures.
 clearbit	script	implemented	Clears a selected bit in a 32-bit integer.
 clearcinematictextqueue	nvse_showoff4	review	Increments quest_updates_killed so quest_messages drops waiting quest lines. Whether the currently shown on-screen line also clears is [hypothesis].
 clearcustommapmarker	nvse_jg8	implemented	Clears the player's custom map marker and returns 1 even when none was set. Tested.
