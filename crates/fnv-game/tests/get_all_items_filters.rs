@@ -94,3 +94,111 @@ fn get_all_items_honors_non_playable_quest_and_equipped_exclusions() {
 
     assert_eq!(out, XVal::Str("15|13|11|7|1|1".into()));
 }
+
+fn tes4_with_masters(masters: &[&str]) -> Vec<u8> {
+    let hedr = [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x800u32.to_le_bytes()].concat();
+    let mut subs = vec![sub(b"HEDR", hedr)];
+    for m in masters {
+        subs.push(sub(b"MAST", z(m)));
+        subs.push(sub(b"DATA", 0u64.to_le_bytes().to_vec()));
+    }
+    record(b"TES4", 1, 0, &subs)
+}
+
+#[test]
+fn get_all_items_cloned_quest_override_absent_and_multi_copy_equipped() {
+    const AUTH_QUEST: u32 = 0x0000_0F60;
+    const OVERRIDE_ITEM: u32 = 0x0000_0F61;
+    const MULTI_ARMOR: u32 = 0x0000_0F62;
+    const REMAPPED_NORM: u32 = 0x0000_0F63;
+    const CELL_B: u32 = 0x0000_0F64;
+
+    let npc = record(b"NPC_", 0, 0x07, &[sub(b"EDID", z("Player"))]);
+    let achr = record(b"ACHR", 0x400, 0x14, &[sub(b"EDID", z("PlayerREF")), sub(b"NAME", 0x07u32.to_le_bytes().to_vec()), sub(b"DATA", vec![0u8; 24])]);
+    let cell = record(b"CELL", 0, CELL_B, &[sub(b"EDID", z("OwnGaiCellB")), sub(b"DATA", vec![1])]);
+    let placed = group(CELL_B.to_le_bytes(), 6, &group(CELL_B.to_le_bytes(), 8, &achr));
+
+    // Authored quest item (header flag 0x0400 = Quest Item).
+    let auth_quest = record(b"WEAP", 0x0400, AUTH_QUEST, &[sub(b"EDID", z("OwnAuthQuest")), sub(b"FULL", z("Auth Quest"))]);
+    // Authored quest item in base plugin, overridden to non-quest in winning plugin.
+    let ov_base = record(b"WEAP", 0x0400, OVERRIDE_ITEM, &[sub(b"EDID", z("OwnOvItem")), sub(b"FULL", z("Ov Base"))]);
+    let remapped = record(b"WEAP", 0, REMAPPED_NORM, &[sub(b"EDID", z("OwnRemappedWeap")), sub(b"FULL", z("Remapped"))]);
+    let mut bmdt = vec![0u8; 8];
+    bmdt[0..4].copy_from_slice(&4u32.to_le_bytes());
+    let multi_armor = record(b"ARMO", 0, MULTI_ARMOR, &[sub(b"EDID", z("OwnMultiArmo")), sub(b"FULL", z("Multi Armor")), sub(b"BMDT", bmdt)]);
+
+    let mut base_bytes = tes4();
+    base_bytes.extend(top(b"NPC_", &npc));
+    base_bytes.extend(top(b"WEAP", &[auth_quest, ov_base, remapped].concat()));
+    base_bytes.extend(top(b"ARMO", &multi_armor));
+    base_bytes.extend(top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, placed].concat()))));
+
+    // Winning override clears the 0x0400 quest flag on OVERRIDE_ITEM.
+    let ov_win = record(b"WEAP", 0, OVERRIDE_ITEM, &[sub(b"EDID", z("OwnOvItem")), sub(b"FULL", z("Ov Winning"))]);
+    let mut patch_bytes = tes4_with_masters(&["OwnGaiBase.esm"]);
+    patch_bytes.extend(top(b"WEAP", &ov_win));
+
+    let plugins = vec![
+        Plugin::parse(&base_bytes, "OwnGaiBase.esm".into()).unwrap(),
+        Plugin::parse(&patch_bytes, "OwnGaiPatch.esp".into()).unwrap(),
+    ];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(root.join("fnv")).unwrap();
+    let functions = root.join("script/functions.json");
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&functions).unwrap()).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, FunctionTable::load(&functions).unwrap(), &json, &refs);
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+
+    let out = g
+        .run_query(
+            r#"
+            Begin Function {}
+                ref rCloneInherited = TempCloneForm OwnAuthQuest 0
+                ref rCloneCleared = TempCloneForm OwnAuthQuest 0
+                SetQuestItem 0 rCloneCleared
+                PlayerREF.AddItem OwnAuthQuest 1 1
+                PlayerREF.AddItem rCloneInherited 1 1
+                PlayerREF.AddItem rCloneCleared 1 1
+                PlayerREF.AddItem OwnOvItem 1 1
+                PlayerREF.AddItem OwnRemappedWeap 1 1
+                PlayerREF.AddItem OwnMultiArmo 2 1
+                PlayerREF.EquipItem OwnMultiArmo 0 1
+
+                array_var aQ = PlayerREF.GetAllItems 0 0 1 0
+                int hasOrig = (Ar_Find OwnAuthQuest aQ) >= 0
+                int hasClInh = (Ar_Find rCloneInherited aQ) >= 0
+                int hasClClr = (Ar_Find rCloneCleared aQ) >= 0
+                int hasOv = (Ar_Find OwnOvItem aQ) >= 0
+                int hasRemap = (Ar_Find OwnRemappedWeap aQ) >= 0
+
+                array_var aEq = PlayerREF.GetAllItems 0 0 0 1
+                int hasMultiEq = (Ar_Find OwnMultiArmo aEq) >= 0
+
+                SetFunctionValue (sv_Construct "%g|%g|%g|%g|%g|%g" hasOrig hasClInh hasClClr hasOv hasRemap hasMultiEq)
+            End
+            "#,
+            RunCtx::default(),
+        )
+        .unwrap();
+
+    // Orig & inherited clone excluded by noQuestItems; explicitly cleared clone, winning non-quest override,
+    // and remapped normal item included; multi-copy equipped armor excluded by noEquipped.
+    assert_eq!(out, XVal::Str("0|0|1|1|1|0".into()));
+
+    // Absent / unknown subject record returns an empty array cleanly.
+    let absent = g
+        .run_query(
+            r#"
+            Begin Function {}
+                array_var aAbsent = GetAllItems 0 1 1 1
+                SetFunctionValue (Ar_Size aAbsent)
+            End
+            "#,
+            RunCtx { self_ref: Some(fnv_sim::FormId(0x0000_0F99)), ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!(absent, XVal::Num(0.0));
+}
