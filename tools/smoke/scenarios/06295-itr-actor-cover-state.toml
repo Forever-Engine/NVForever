@@ -8,5 +8,5 @@ env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIP
 args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice"]
 run_seconds = 40
 expect = [
-  { re = 'console: GetActorCoverState on 0x000F36F5 >> -1\.00', count = 3, label = "GetActorCoverState reports -1 during combat (unprobed) and after StopCombat" },
+  { re = 'console: 000F36F5\.GetActorCoverState >> -1', count = 3, label = "GetActorCoverState reports -1 during combat (unprobed) and after StopCombat" },
 ]
