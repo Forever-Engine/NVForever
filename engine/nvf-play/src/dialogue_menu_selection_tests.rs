@@ -212,3 +212,34 @@ end)"#,
     assert_eq!(after, offered, "the conversation's choices stay");
     assert_eq!((selected, framed), (own, vec![own]), "the entry's row stays selected and framed");
 }
+
+#[test]
+fn itr_dialogue_topic_entry_alpha_flows_into_choice_row_and_color() {
+    let mut app = app(&[PLAIN, PLAIN]);
+    frame(&mut app, None);
+    {
+        let mut script = app.world_mut().resource_mut::<ScriptState>();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let ok = g.run_query("Begin Function {}\nSetFunctionValue (SetDialogueTopicEntryAlpha 0 64)\nEnd", Default::default()).unwrap();
+        assert_eq!(ok, fnv_script::vm::XVal::Num(1.0));
+        // Out-of-range index returns 0 and leaves no override.
+        let bad = g.run_query("Begin Function {}\nSetFunctionValue (SetDialogueTopicEntryAlpha 99 64)\nEnd", Default::default()).unwrap();
+        assert_eq!(bad, fnv_script::vm::XVal::Num(0.0));
+    }
+    frame(&mut app, None);
+    let view = app.world().resource::<DialogueMenu>().view.as_ref().unwrap();
+    assert_eq!(view.choices[0].alpha, Some(64));
+    assert_eq!(view.choices[1].alpha, None);
+
+    let bright = Color::srgba(1.0, 0.7, 0.2, 1.0);
+    let c0 = choice_row_color(&view.choices[0], bright).to_srgba();
+    let c1 = choice_row_color(&view.choices[1], bright).to_srgba();
+    assert!((c0.alpha - (64.0 / 255.0)).abs() < 0.01, "row 0 uses alpha 64: {}", c0.alpha);
+    assert!((c1.alpha - 1.0).abs() < 0.01, "row 1 keeps default alpha: {}", c1.alpha);
+
+    // Clearing entry_alpha restores default alpha.
+    app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.other.itr2.entry_alpha.clear();
+    frame(&mut app, None);
+    let view = app.world().resource::<DialogueMenu>().view.as_ref().unwrap();
+    assert_eq!(view.choices[0].alpha, None);
+}
