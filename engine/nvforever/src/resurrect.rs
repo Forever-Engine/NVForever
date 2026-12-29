@@ -23,6 +23,7 @@
 //! the package it runs (the smoke test `resurrect-actor` reads them).
 
 use crate::actors::ActorWorld;
+use crate::appearance::with_played;
 use crate::limbs::ActorRig;
 use crate::ragdoll::{Corpse, Ragdolls};
 use crate::world::WorldData;
@@ -53,7 +54,7 @@ fn show_resurrections(
     mut ragdolls: ResMut<Ragdolls>,
     mut phys: Option<ResMut<PhysState>>,
     actor_world: Option<Res<ActorWorld>>,
-    sim: Option<Res<nvf_play::sim::SimState>>,
+    mut sim: Option<ResMut<nvf_play::sim::SimState>>,
     mut residents: Option<ResMut<crate::residents::Residents>>,
     world: Res<WorldData>,
     mut parts: ResMut<ActorParts>,
@@ -84,7 +85,7 @@ fn show_resurrections(
     });
     for res in rt.game.take_resurrections() {
         let id = res.actor.0;
-        let name = rt.game.data.name(rt.game.world.placed.get(res.actor).map_or(res.actor, |p| p.base));
+        let name = with_played(rt, sim.as_mut().map(|s| s.bypass_change_detection()), |g| g.data.name(fnv_game::functions::base_of(g, res.actor).unwrap_or(res.actor)));
         let root = roots.iter().find(|r| r.1 .0 == id);
         if !res.regenerated {
             info!("resurrect: {} ({name}) healed, alive already", res.actor);
@@ -99,7 +100,8 @@ fn show_resurrections(
         let live = phys.as_deref().and_then(|p| p.world.ragdoll_nodes(id)).and_then(|n| n.get(pelvis).copied().flatten().map(|b| b.translation));
         let body = live.or_else(|| ragdolls.rest.get(&id).and_then(|r| r.get(pelvis).copied().flatten().map(|i| i.translation)));
         if let Some(at) = body {
-            rt.game.stand_where_the_body_lies(res.actor, at);
+            // In the played world, which the residents read its place from.
+            with_played(rt, sim.as_deref_mut(), |g| g.stand_where_the_body_lies(res.actor, at));
         }
         ragdolls.rest.remove(&id);
         if let Some(p) = phys.as_deref_mut() {
@@ -111,7 +113,7 @@ fn show_resurrections(
             continue;
         };
         let was = if corpse { "ragdoll" } else if dying { "death pose" } else { "body" };
-        let state = rt.game.world.peek(res.actor).map(|s| (s.pos, s.rot));
+        let (state, hidden) = with_played(rt, sim.as_mut().map(|s| s.bypass_change_detection()), |g| (g.world.peek(res.actor).map(|s| (s.pos, s.rot)), !g.present(res.actor)));
         let (pos, rot) = state.unwrap_or_default();
         let at = format!("({:.0}, {:.0}, {:.0})", pos[0], pos[1], pos[2]);
         if residents.as_deref_mut().is_some_and(|r| r.redraw(&mut commands, id)) {
@@ -120,7 +122,6 @@ fn show_resurrections(
             continue;
         }
         // Drawn by its cell: spawned again there, where the game has its reference.
-        let hidden = !rt.game.present(res.actor);
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
         let Some(drawn) = respawn(&mut commands, e, parent.parent(), id, (pos, rot), hidden, &aw, sim.as_deref().map(|s| &s.world), &world, &mut ctx, &transforms, &mut spawn_stats) else { continue };
         info!("resurrect: {} ({name}) alive again (animate {flag}): its {was} taken away, {} at {at}, rolls {}, {} of its own items made up again", res.actor, if drawn { "spawned standing" } else { "could not be drawn" }, res.rolls, res.restocked);
