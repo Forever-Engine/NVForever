@@ -10,7 +10,7 @@ fn climate_control_passes_the_runtime_presence_gate() {
     assert_eq!(query(&mut game, r#"IsPluginInstalled "ClimateControl""#), XVal::Num(1.0));
     assert_eq!(
         query(&mut game, r#"GetPluginVersion "ClimateControl""#),
-        XVal::Num(9999.0),
+        XVal::Num(0.0),
     );
 }
 

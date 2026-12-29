@@ -412,9 +412,9 @@ pub fn is_anim_playing(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Strin
             }
         }
     }
-    let Some(body) = g.anim_state(on).and_then(|s| s.group) else { return none() };
+    let Some(body) = g.anim_state(on).filter(|s| s.group.is_some() || s.jump.is_some() || s.weapon_clip.is_some()) else { return none() };
     yes(match group_code(a, 0) {
-        Some(want) => g.anim_group_name(want).is_some_and(|n| n.eq_ignore_ascii_case(body)),
+        Some(want) => g.anim_group_name(want).is_some_and(|n| body.plays_group(&n)),
         None => true,
     })
 }

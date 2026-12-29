@@ -25,6 +25,13 @@ const DEADLY: u32 = 0x862;
 const REPEL_FX: u32 = 0x852;
 const REPEL_SCRIPT: u32 = 0x870;
 const REPELLING: u32 = 0x863;
+const QUEST: u32 = 0x910;
+const FRIEND: u32 = 0x830;
+const FRIEND_REF: u32 = 0x320;
+/// The Combat topics with a line each (line id = topic id + 0x100).
+const ON_FIRE: u32 = 0xA00;
+const POISONED: u32 = 0xA01;
+const HIT: u32 = 0xA02;
 
 const P: FormId = FormId::PLAYER_REF;
 const HEALTH: u16 = 16;
@@ -101,6 +108,23 @@ fn ench(fid: u32, edid: &str, effects: Vec<Vec<fnv_esm::raw::Subrecord>>) -> Vec
     record(b"ENCH", 0, fid, &subs)
 }
 
+/// A Combat topic with one line anyone can say.
+fn topic(id: u32, edid: &str) -> Vec<u8> {
+    let ty = fnv_game::data::topic_type::COMBAT;
+    let dial = record(b"DIAL", 0, id, &[sub(b"EDID", z(edid)), sub(b"FULL", z(edid)), sub(b"PNAM", f32b(50.0)), sub(b"DATA", vec![ty, 0])]);
+    let trdt = [u32s(&[0, 50]), vec![0; 4], vec![1, 0, 0, 0], vec![0; 8]].concat();
+    let line = [
+        sub(b"DATA", vec![ty, 0, 0, 0]),
+        sub(b"QSTI", u32s(&[QUEST])),
+        sub(b"TRDT", trdt),
+        sub(b"NAM1", z(edid)),
+        sub(b"NAM2", z("")),
+        sub(b"NAM3", z("")),
+        sub(b"NEXT", vec![]),
+    ];
+    [dial, group(id.to_le_bytes(), 7, &record(b"INFO", 0, id + 0x100, &line))].concat()
+}
+
 fn plugin_bytes() -> Vec<u8> {
     // Flags: 1 Hostile, 4 Detrimental, bit 28 No Death Dispel.
     let mgefs = [
@@ -112,14 +136,20 @@ fn plugin_bytes() -> Vec<u8> {
     let spels = [spel(POISON, "CrPoison", 5, vec![effect(POISON_FX, 4, 5, 16)]), spel(DEADLY, "Deadly", 5, vec![effect(POISON_FX, 60, 5, 16)])].concat();
     let enchs = [ench(BURNING, "Burning", vec![effect(BURN_FX, 2, 5, 16)]), ench(REPELLING, "Repelling", vec![effect(REPEL_FX, 0, 5, -1)])].concat();
     let player = record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
-    let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
+    let friend = record(b"NPC_", 0, FRIEND, &[sub(b"EDID", z("Friend")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
+    let quest = record(b"QUST", 0, QUEST, &[sub(b"EDID", z("Lines")), sub(b"DATA", [vec![1, 50, 0, 0], f32b(0.0)].concat())]);
+    let topics = [topic(ON_FIRE, "OnFire"), topic(POISONED, "Poisoned"), topic(HIT, "Hit")].concat();
+    let placed = record(b"ACHR", 0, FRIEND_REF, &[sub(b"NAME", u32s(&[FRIEND])), sub(b"DATA", vec![0; 24])]);
+    let cell = [record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]), group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &placed))].concat();
     [
         tes4(),
         top(b"SCPT", &repel_script()),
-        top(b"NPC_", &player),
+        top(b"NPC_", &[player, friend].concat()),
         top(b"MGEF", &mgefs),
         top(b"SPEL", &spels),
         top(b"ENCH", &enchs),
+        top(b"QUST", &quest),
+        top(b"DIAL", &topics),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell))),
     ]
     .concat()
@@ -319,4 +349,45 @@ fn a_players_death_by_a_drain_earns_no_credit() {
         assert_eq!(g.player.xp, 0.0);
         assert_eq!(g.misc_stat(TOTAL_THINGS_KILLED), 0.0);
     }
+}
+
+/// #10477 (owner decision 2026-12-28): a character with an OnFire line says none when it is
+/// set on fire, and burns as before; its Poisoned and Hit lines are still said, and so is the
+/// OnFire line when a script asks for it.
+#[test]
+fn catching_fire_is_not_cried_out() {
+    let f = fixture();
+    let friend = FormId(FRIEND_REF);
+    // A new game, so that the lines' quest runs.
+    let started = || {
+        let mut g = game(&f);
+        g.new_game();
+        g.player_entered(Some(FormId(CELL)));
+        for who in [P, friend] {
+            for (code, v) in [(HEALTH, 100.0), (FIRE_RESISTANCE, 0.0), (POISON_RESISTANCE, 0.0)] {
+                set_actor_value_current(&mut g, who, code, v).unwrap();
+            }
+        }
+        g
+    };
+    let mut g = started();
+    assert_eq!(g.apply_hit_effect(friend, FormId(BURNING), Some(P)).len(), 1);
+    assert!(g.combat_lines.said.is_empty(), "{:?}", g.combat_lines.said);
+    assert!(g.speech.is_empty(), "no line, so no subtitle");
+    g.frames(360);
+    assert!((actor_value(&mut g, friend, HEALTH).unwrap() - 90.0).abs() < 1e-3, "2 a second for 5 seconds");
+    assert!(g.speech.is_empty());
+
+    // The topic still works for a script.
+    assert_eq!(g.say(friend, None, FormId(ON_FIRE), false), Some(FormId(ON_FIRE + 0x100)));
+    assert_eq!(g.speech.len(), 1);
+
+    // The other lines are as they were.
+    let mut g = started();
+    g.apply_hit_effect(friend, FormId(POISON), Some(P));
+    assert_eq!(g.combat_lines.said, [("Poisoned", friend, Some(FormId(POISONED + 0x100)))]);
+    let mut g = started();
+    g.apply_hit_effect(P, FormId(BURNING), None);
+    g.hit(P, 20.0, HitInfo::default());
+    assert_eq!(g.combat_lines.said, [("Hit", P, Some(FormId(HIT + 0x100)))], "a burning player still grunts when hit");
 }
