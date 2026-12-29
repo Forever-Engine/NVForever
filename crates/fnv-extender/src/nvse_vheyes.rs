@@ -5,10 +5,11 @@
 //! docs/spec-notes/ext-vheyes.md]. vheyes-nvse is not installed in the probe game, so
 //! nothing here is observed.
 //!
-//! NVForever tracks pending 3D rebuilds in `vheyes.rebuild`, which `QueueRef3D` populates
-//! and the renderer drains via [`Game::take_rebuild_3d`] (`nvf-play`
-//! `script_draw::collect_refreshes`). `GetRefCloneQueueCount` and `IsRefMidClone` report
-//! that live queue, and `DetachRef3D` / `DeferRefUpdate3D` refuse mid-clone references
+//! NVForever tracks pending VHeyes `QueueRef3D` clone requests in `vheyes.clone_queue`
+//! alongside `vheyes.rebuild`, which the renderer drains via [`Game::take_rebuild_3d`]
+//! (`nvf-play` `script_draw::collect_refreshes`). `GetRefCloneQueueCount` and
+//! `IsRefMidClone` report `vheyes.clone_queue` (leaving ordinary `Update3D` refreshes
+//! separate), and `DetachRef3D` / `DeferRefUpdate3D` refuse mid-clone references
 //! [observed: `tools/capture/nvse/catalogs/vheyes_clone_queue_20261229.json`,
 //! `vh_cq_01_queue_and_midclone`]. The moon's look is kept for the engine
 //! ([`Game::moon_look`]); the engine's sky does not read it yet (follow-up,
@@ -82,8 +83,10 @@ impl NvseVheyesGame for Game<'_> {
         self.vheyes.moon_angle = angle;
     }
 
-    /// The engine takes the references whose 3D is to be built again.
+    /// The engine takes the references whose 3D is to be built again, settling any
+    /// pending VHeyes `QueueRef3D` clone-queue entries at the same handoff.
     fn take_rebuild_3d(&mut self) -> Vec<FormId> {
+        self.vheyes.clone_queue.clear();
         std::mem::take(&mut self.vheyes.rebuild)
     }
 }
@@ -112,20 +115,24 @@ impl NvseVheyesOwn for Game<'_> {
     /// console command. Called from [`Game::tick`].
     fn vheyes_tick(&mut self) {
         self.moon_fade_step();
-        // DeferRefUpdate3D waits until the clone queue is settled before flushing
-        // still-valid references into `rebuild` and, with the flag, stamping them
-        // [documented: DeferRefUpdate3D; "dropped/invalid entries are never stamped";
-        // observed: `vheyes_clone_queue_20261229.json`, `vh_cq_01_queue_and_midclone`].
-        if self.vheyes.rebuild.is_empty() {
-            for (r, stamp) in std::mem::take(&mut self.vheyes.deferred) {
-                if fnv_game::functions::base_of(self, r).is_none() {
-                    continue;
-                }
-                queue_once(&mut self.vheyes.rebuild, r);
-                if stamp {
-                    if let Some(m) = fnv_game::nif_blocks::model_of(self, r) {
-                        self.vheyes.stamps.insert(r, m.to_ascii_lowercase());
-                    }
+        // DeferRefUpdate3D holds any entry whose reference is currently mid-clone in
+        // `clone_queue` and flushes non-mid-clone entries into `rebuild` (and stamps
+        // when requested) [documented: DeferRefUpdate3D; "dropped/invalid entries are
+        // never stamped"; design/hypothesis: gated per-reference on `clone_queue`,
+        // unaffected by unrelated references or ordinary `Update3D` traffic].
+        let pending = std::mem::take(&mut self.vheyes.deferred);
+        for (r, stamp) in pending {
+            if self.vheyes.clone_queue.contains(&r) {
+                self.vheyes.deferred.push((r, stamp));
+                continue;
+            }
+            if fnv_game::functions::base_of(self, r).is_none() {
+                continue;
+            }
+            queue_once(&mut self.vheyes.rebuild, r);
+            if stamp {
+                if let Some(m) = fnv_game::nif_blocks::model_of(self, r) {
+                    self.vheyes.stamps.insert(r, m.to_ascii_lowercase());
                 }
             }
         }
@@ -201,14 +208,15 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         // engine's sky told, 0 before it tells (follow-up: it does not tell yet).
         "getmoonangle" => XVal::Num(g.vheyes.moon_angle),
         // ---- the 3D refresh helpers ----
-        // Live pending 3D rebuild/clone queue count and per-reference mid-clone check
+        // Pending VHeyes `QueueRef3D` clone-queue count and per-reference mid-clone check
+        // (kept separate from ordinary `Update3D` refreshes)
         // [observed: `vheyes_clone_queue_20261229.json`, `vh_cq_01_queue_and_midclone`].
-        "getrefclonequeuecount" => XVal::Num(g.vheyes.rebuild.len() as f64),
-        "isrefmidclone" => yes(subject.is_some_and(|r| g.vheyes.rebuild.contains(&r))),
+        "getrefclonequeuecount" => XVal::Num(g.vheyes.clone_queue.len() as f64),
+        "isrefmidclone" => yes(subject.is_some_and(|r| g.vheyes.clone_queue.contains(&r))),
         // The 3D torn down [documented: DetachRef3D]: the scene mirror forgets it.
         // Refused (0) while the reference is mid-clone [observed: `vh_cq_01_queue_and_midclone`].
         "detachref3d" => match valid(g, subject) {
-            Some(r) if !g.vheyes.rebuild.contains(&r) => {
+            Some(r) if !g.vheyes.clone_queue.contains(&r) => {
                 g.scene.forget(r);
                 XVal::Num(1.0)
             }
@@ -219,16 +227,17 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         "queueref3d" => match valid(g, subject) {
             Some(r) => {
                 queue_once(&mut g.vheyes.rebuild, r);
+                queue_once(&mut g.vheyes.clone_queue, r);
                 XVal::Num(1.0)
             }
             None => zero,
         },
-        // `[stampFlag]`: waits for the settled queue (the next frame once `rebuild` is
-        // drained); refused (0) while the reference is mid-clone [documented; observed:
+        // `[stampFlag]`: waits for the settled clone queue (`clone_queue` drained);
+        // refused (0) while the reference is mid-clone [documented; observed:
         // `vh_cq_01_queue_and_midclone`].
         "deferrefupdate3d" => match valid(g, subject) {
             Some(r)
-                if !g.vheyes.rebuild.contains(&r)
+                if !g.vheyes.clone_queue.contains(&r)
                     && (g.vheyes.deferred.len() < DEFER_LIMIT || g.vheyes.deferred.iter().any(|(d, _)| *d == r)) =>
             {
                 let stamp = num(args, 0, 0.0) != 0.0;

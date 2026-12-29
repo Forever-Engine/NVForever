@@ -44,7 +44,7 @@
           "requires_fixture": false,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-vheyes.md",
-          "spec_line": 37,
+          "spec_line": 41,
           "functions_tested": [
             "GetRefCloneQueueCount",
             "IsRefMidClone",

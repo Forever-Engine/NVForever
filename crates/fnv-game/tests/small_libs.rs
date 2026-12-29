@@ -939,12 +939,23 @@ fn vheyes_clone_queue_count_midclone_and_guards() {
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(1.0));
 
-    // Once settled, the next tick flushes the previously deferred entry into the rebuild queue.
+    // Once settled, the next tick flushes the previously deferred entry into rebuild
+    // without re-entering clone_queue.
     g.tick();
-    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
     assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF)]);
     assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+
+    // Ordinary Update3D traffic in rebuild must NOT masquerade as a VHeyes clone,
+    // must NOT block DetachRef3D/DeferRefUpdate3D, and must NOT starve deferred flushes.
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.DeferRefUpdate3D 1)"), n(1.0));
+    g.tick();
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
 }
 
 #[test]
