@@ -1769,6 +1769,9 @@ fn apply_engine(world: &mut World) {
     if let Some(mut falls) = world.get_resource_mut::<crate::falls::Falls>() {
         falls.reset_landing_airtime();
     }
+    if let Some(mut radio) = world.get_resource_mut::<crate::radio::Radio>() {
+        radio.clear_itr_injected();
+    }
     // Before the trigger part, which a save from before #7353 does not have (#8724).
     crate::script_trigger::loading(world);
     // Nor the quests' order one from before #9600: none of this run's stays.

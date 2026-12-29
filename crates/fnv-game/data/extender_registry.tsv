@@ -306,7 +306,7 @@ ccctaskpackageflags	nvse_unlisted2	stub	Shared fallback returns 0 without readin
 ceil	script	implemented	Rounds up to an integer.
 centeroncellalt	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
 cetcellfactionrank	script	implemented	Returns the required owning-faction rank of the calling reference's parent cell, or 0 when the cell has no owner rank.
-changeradiotrack	nvse_itr1	stub	Returns 1 while a broadcast line is tracked and bumps a skip counter. No audio code reads that counter so the current track keeps playing.
+changeradiotrack	nvse_itr1	partial	Bumps radio_skips while a radio track is playing; nvf-play radio::step_itr_radio drains skips to advance injected tracks or skip the active Pip-Boy station line (live audio skip parity is design).
 chartoascii	script	implemented	Returns the ASCII code of a one-character string, or -1 for empty, longer or non-string input.
 clamp	nvse_jip	implemented	Applies the lower bound first, then the upper bound, even when the bounds are reversed.
 clamptoground	nvse_jippp	implemented	Queues a ClampToGround request drained each tick by nvf-play script::apply_clamps (PhysState::clamp_ground); base forms raise NoReference as observed. Tested in small_libs and nvf-play phys tests.
@@ -2383,7 +2383,7 @@ playerisdrinkingplacedwater	nvse_showoff5	review	Returns 1 while g.time - last_d
 playgroupalt	nvse_unlisted2	review	Queues an AnimRequest for the group code or name and flag like PlayGroup and returns 1 (0 without actor or group). Tested in unlisted.rs and jip_animaction_playgroup.rs, but what Alt changes versus PlayGroup was not seen in probes [hypothesis].
 playholotape	nvse_jg9	review	Plays a NOTE with a tape via engine holotape player with optional start sound (tested for non-note in jg9.rs). Re-playing an already playing note resumes instead of pausing, which remains [hypothesis].
 playidleex	nvse_jip14	implemented	Parent idle plays its first condition-passing leaf, a child idle plays regardless of conditions, and no argument queues PickIdle.
-playradiofile	nvse_itr1	partial	Puts the file at the front of the injected queue and marks it to play now on the station radio. No audio code reads that mark so nothing sounds.
+playradiofile	nvse_itr1	partial	Puts a validated audio path at the front of the injected queue and marks radio_play_now when the Pip-Boy radio is tuned to a station; nvf-play step_itr_radio consumes radio_play_now for immediate VFS playback under sound\ and skips missing or undecodable assets cleanly, while live audio playback parity remains [design]/[hypothesis].
 playsound3dfrompath	nvse_jg9	partial	Plays a Data sound file at the calling reference as its own synthetic sound, fading it in over the given time. The isVoice argument is ignored so no voice channel volume is applied, and a bare call plays nothing while returning 1.
 playsound3dnode	nvse_jip14	review	Queues a 3D sound at the node's world position when node_place resolves it, else falls back to the reference position in world_sounds.rs. The node-point case is untested in jip14.rs (only sound/at are asserted) and the no-3D fallback is [hypothesis].
 playsoundfade	nvse_jg9	implemented	Plays a SOUN form at the calling reference or the player, fading it in over the given seconds, and returns 0 for a non-SOUN form.
@@ -2458,7 +2458,7 @@ quaternion_getmatrix_old	nvse_unlisted2	review	OLD spelling forwards to Quaterni
 queuecinematictext	nvse_jg7	partial	Queues the text with priority 0 append, 1 prepend and 2 clear and show. The HUD does not show queued texts yet.
 queuenextanim	nvse_unlisted2	stub	Returns 0 without applying the requested animation action.
 queueobjectivetext	nvse_jg7	partial	Queues the objective text with completed and multiple flags. The HUD does not show queued texts yet.
-queueradiotrack	nvse_itr1	partial	Adds a validated audio path to the injected queue (eight tracks at most) and the queue size and clear commands see it, but playback never consumes the queue so nothing plays.
+queueradiotrack	nvse_itr1	partial	Adds a validated audio path to the injected queue (eight tracks at most) read by GetRadioQueueSize and ClearRadioQueue; nvf-play step_itr_radio pops queued tracks at track boundaries under sound\ (re-enqueueing when radio_loop is set) and skips missing or undecodable assets cleanly, while live audio playback parity remains [design]/[hypothesis].
 queueref3d	nvse_vheyes	partial	Enqueues placed non-player references into vheyes.clone_queue and vheyes.rebuild (deduplicated; drained by nvf-play script_draw::collect_refreshes) and returns 1 (0 for player or invalid). Asynchronous model-rebuild completion is not tracked.
 queuerefclone	nvse_vheyes	partial	Checks model stamps without scheduling a clone operation.
 queuerefclonehard	nvse_vheyes	partial	Checks model stamps without scheduling a clone operation.
@@ -3198,7 +3198,7 @@ setracevoice	nvse_unlisted2	partial	Stores the session male/female voice returne
 setradiationextradata	nvse_showoff3	partial	Changes exposure during the session. The override is absent from the saved game.
 setradiobroadcasttype	nvse_lu2	partial	Stores a 0 to 4 range code in the session radio data and the RadioSite copy for GetAvailableRadios, but engine reception still uses the record broadcast.
 setradioposref	nvse_lu2	partial	Stores the position reference only in the session radio map, with no RadioSite or engine reception update.
-setradioqueueloop	nvse_itr1	stub	Stores the loop switch for the injected queue, but nothing reads it and there is no getter, and the queue itself is never played.
+setradioqueueloop	nvse_itr1	partial	Sets radio_loop for the injected radio queue; nvf-play radio::step_itr_radio plays queued tracks, skips missing/undecodable VFS files cleanly, and rotates finished tracks when looping (live playback parity is design).
 setradioradius	nvse_lu2	partial	Stores a nonnegative radius in the session radio data and the RadioSite copy, but engine reception still uses the record radius.
 setradiostatic	nvse_lu2	partial	Stores a nonnegative static percent (over 100 unclamped) in the session radio data and the RadioSite copy, but playback still uses the record static.
 setradius	nvse_lutana	partial	A reference radius reaches radiation markers, but a light base radius is only stored for readback and the drawn light keeps the record radius.
