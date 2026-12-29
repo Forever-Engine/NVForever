@@ -589,7 +589,8 @@ fn jippp_runtime_nodes_effects_and_wear() {
     // Nested AttachFormModel: BOX already has a suffixed attachment `*SfxA*Test\Box.nif`,
     // then AttachFormModel attaches BOX onto LIGHT with outer suffix `Out` -> composes
     // `*SfxAOut*Test\Box.nif` (never malformed `*Out**SfxA*Test\Box.nif`).
-    assert_eq!(fnv_extender::nvse_jippp::call_as(&mut g, "sfx.esp", "AttachModel", None, &[XVal::Ref(BOX), XVal::Num(1.0), XVal::Str("Root|*SfxA*Test\\Box.nif".into())]).unwrap().unwrap(), n(1.0));
+    let _ = fnv_extender::nvse_jippp::call_as(&mut g, "sfx.esp", "AttachModel", None, &[XVal::Ref(BOX), XVal::Num(1.0), XVal::Str("Root|*SfxA*Test\\Box.nif".into())]).unwrap().unwrap();
+    assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestBox \"Root|*SfxA*Test\\Box.nif\" 2)"), n(1.0));
     assert_eq!(fnv_extender::nvse_jippp::call_as(&mut g, "sfx.esp", "AttachFormModel", None, &[XVal::Ref(LIGHT), XVal::Ref(BOX), XVal::Num(1.0), XVal::Str("Root|Out".into())]).unwrap().unwrap(), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|*SfxAOut*Test\\Box.nif\" 2)"), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|*Out**SfxA*Test\\Box.nif\" 2)"), n(0.0));
