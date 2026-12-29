@@ -124,6 +124,13 @@ archives its `SArchiveList` names. NVForever mounts them the same way (#1526 pha
   `NVF_ARCHIVE_ORDER` > non-empty profile `archives.txt` > `NVForever.ini` `SArchiveList` >
   shipped default. Launcher-side order preservation in `write_profile_side` and passing
   `--profile` on launch follow after `#10610`.
+- [design] Without `--mo2` or benchmarking, `--profile <name>` also honors explicit opt-ins in
+  `<home>/profiles/<name>/settings.ini` (`[General]` `LocalSaves=true` for channel-scoped lazy
+  `<profile>/saves[/Nightly|/Profiler]`, `LocalSettings=true` for `Fallout.ini`,
+  `FalloutPrefs.ini`, `FalloutCustom.ini`, and `initweaks.ini` via `set_ini_texts`;
+  `NVForever.ini` stays shared). Child symlink escapes or `guard_write` refusals warn and fall
+  back; missing profile folders warn without being created (see
+  `docs/spec-notes/launcher-profile.md`).
 - A name is opened from the highest layer that has it: the overwrite folder, then the mods
   from the highest priority down, then `Data`. A mod's copy of `Fallout - Meshes.bsa` thus
   replaces the game's, as usvfs' merged folder shows one file. A mod archive the list does

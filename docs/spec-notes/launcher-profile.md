@@ -55,3 +55,30 @@ A save writes all six (code: `App::write_profile_lists`,
 files. Any other file in the folder is left in place. **Save backup** writes
 only the four lists, into `plugin-backups/lists-<stamp>/`, with
 `plugins-<stamp>.txt` beside it (code: `App::save_dated_backup`).
+
+## Optional opt-in overrides (`settings.ini`)
+
+`[design]` On non-`--mo2`, non-benchmark starts with `--profile <name>`, the
+engine also reads an optional `<home>/profiles/<name>/settings.ini` (maintainer
+decision on #7235, 2026-12-29):
+
+- Opt-in is explicit only under `[General]`: `LocalSaves=true` and
+  `LocalSettings=true` (accepting `true`/`1`/`yes`, case-insensitive). Missing
+  keys default to `false` (no implicit directory or file fallback).
+- When `LocalSaves=true`, both `SaveConfig` and `--load` use channel-scoped
+  `<profile>/saves` (Stable), `<profile>/saves/Nightly` (Nightly), or
+  `<profile>/saves/Profiler` (Profiler), created lazily on first save with no
+  auto-copy from global saves.
+- When `LocalSettings=true`, the engine reads game/script INIs from the profile
+  folder in lowest-to-highest precedence order: `Fallout.ini`,
+  `FalloutPrefs.ini`, `FalloutCustom.ini`, `initweaks.ini` (via
+  `nvf_play::script::set_ini_texts`). All four files (including
+  `initweaks.ini`) require `LocalSettings=true`. `NVForever.ini` stays shared
+  until launcher Settings is profile-aware.
+- Missing `<home>/profiles/<name>` is not created by the engine; it logs a
+  warning on stderr and runs with NVForever's own saves and settings.
+- Top-level `<home>/profiles/<name>` validation stays fail-closed (`#10795`).
+  Child entries (`settings.ini`, `saves`, `saves/<Channel>`, and each INI file)
+  that escape `<profile>` via symlink (including dangling symlinks) or fail
+  `fnv_install::guard_write` warn on stderr and fall back (global saves, skip
+  the escaped INI, or treat opt-ins as off if `settings.ini` escapes).

@@ -327,6 +327,124 @@ impl EngineHome {
         Ok(dir)
     }
 
+    /// Channel-scoped local saves folder inside a launcher profile folder:
+    /// `<profile_dir>/saves`, `<profile_dir>/saves/Nightly`, or
+    /// `<profile_dir>/saves/Profiler` (mirroring [`EngineHome::saves`]).
+    pub fn profile_saves_dir(&self, profile_dir: &Path) -> PathBuf {
+        let saves = profile_dir.join("saves");
+        match self.channel {
+            nvf_build::Channel::Stable => saves,
+            nvf_build::Channel::Nightly => saves.join(NIGHTLY_SAVES),
+            nvf_build::Channel::Profiler => saves.join(PROFILER_SAVES),
+        }
+    }
+
+    /// Reads explicit opt-in overrides from `<profile_dir>/settings.ini`
+    /// (`[General]` `LocalSaves` / `LocalSettings`) without creating any folder.
+    ///
+    /// Missing keys default to `false` (no implicit directory/file fallback).
+    /// All profile INIs (including `initweaks.ini`) are gated behind `LocalSettings`.
+    /// Child entries (`settings.ini`, `saves`, `saves/<Channel>`, and each INI file)
+    /// that escape `<profile_dir>` via symlink (including dangling symlinks) or fail
+    /// [`guard_write`] produce warnings and fall back instead of being used.
+    pub fn launcher_profile_overrides(&self, profile_dir: &Path) -> LauncherProfileOverrides {
+        let mut out = LauncherProfileOverrides::default();
+        if !profile_dir.exists() {
+            out.warnings.push(format!(
+                "launcher profile folder {} does not exist yet; using NVForever's own saves and settings",
+                profile_dir.display()
+            ));
+            return out;
+        }
+        let profile_canon = match std::fs::canonicalize(profile_dir) {
+            Ok(p) => p,
+            Err(e) => {
+                out.warnings.push(format!(
+                    "could not resolve launcher profile folder {} ({e}); using NVForever's own saves and settings",
+                    profile_dir.display()
+                ));
+                return out;
+            }
+        };
+        if !profile_canon.is_dir() {
+            out.warnings.push(format!(
+                "launcher profile path {} is not a folder; using NVForever's own saves and settings",
+                profile_dir.display()
+            ));
+            return out;
+        }
+        out.profile_exists = true;
+
+        if let Some(settings_path) = child_ci(profile_dir, mo2::PROFILE_SETTINGS) {
+            match check_contained_profile_file(&settings_path, &profile_canon) {
+                Ok(resolved) => match std::fs::read(&resolved) {
+                    Ok(bytes) => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        out.local_saves = mo2::ini_value(&text, "General", "LocalSaves")
+                            .is_some_and(|v| mo2::bool_value(&v));
+                        out.local_settings = mo2::ini_value(&text, "General", "LocalSettings")
+                            .is_some_and(|v| mo2::bool_value(&v));
+                    }
+                    Err(e) => {
+                        out.warnings.push(format!(
+                            "could not read profile settings {} ({e}); treating profile opt-ins as off",
+                            settings_path.display()
+                        ));
+                    }
+                },
+                Err(why) => {
+                    out.warnings.push(format!(
+                        "ignoring profile settings {} ({why}); treating profile opt-ins as off",
+                        settings_path.display()
+                    ));
+                }
+            }
+        }
+
+        if out.local_saves {
+            let saves_root = profile_dir.join("saves");
+            let saves_dir = self.profile_saves_dir(profile_dir);
+            let root_check = check_contained_profile_dir_or_missing(&saves_root, &profile_canon);
+            let channel_check = if saves_dir != saves_root {
+                check_contained_profile_dir_or_missing(&saves_dir, &profile_canon)
+            } else {
+                Ok(())
+            };
+            match root_check.and(channel_check) {
+                Ok(()) => out.saves_dir = Some(saves_dir),
+                Err(why) => out.warnings.push(format!(
+                    "refusing profile saves folder {} ({why}); falling back to NVForever's own saves folder",
+                    saves_dir.display()
+                )),
+            }
+        }
+
+        if out.local_settings {
+            for name in mo2::PROFILE_INIS.iter().copied().chain(std::iter::once(mo2::TWEAKS_INI)) {
+                let Some(path) = child_ci(profile_dir, name) else {
+                    continue;
+                };
+                match check_contained_profile_file(&path, &profile_canon) {
+                    Ok(resolved) => match std::fs::read(&resolved) {
+                        Ok(bytes) => {
+                            out.ini_texts.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+                        }
+                        Err(e) => out.warnings.push(format!(
+                            "skipping profile INI {} (unreadable: {e})",
+                            path.display()
+                        )),
+                    },
+                    Err(why) => out.warnings.push(format!(
+                        "skipping profile INI {} ({why})",
+                        path.display()
+                    )),
+                }
+            }
+        }
+
+        out
+    }
+
     pub fn subdirs(&self) -> [PathBuf; 4] {
         [self.saves(), self.logs(), self.cache(), self.mods()]
     }
@@ -851,6 +969,51 @@ pub fn read_launcher_profile_archives(profile_dir: &Path) -> Option<(Vec<String>
     (!out.is_empty()).then_some((out, path))
 }
 
+/// Opt-in overrides read from a launcher profile folder (`<home>/profiles/<name>`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LauncherProfileOverrides {
+    /// Whether `<home>/profiles/<name>` existed and resolved to a folder.
+    pub profile_exists: bool,
+    /// Whether `[General] LocalSaves` was explicitly enabled in `settings.ini`.
+    pub local_saves: bool,
+    /// Whether `[General] LocalSettings` was explicitly enabled in `settings.ini`.
+    pub local_settings: bool,
+    /// Channel-scoped local saves folder when `local_saves` is on and passed checks.
+    pub saves_dir: Option<PathBuf>,
+    /// Profile INI files (lowest precedence first) when `local_settings` is on.
+    pub ini_texts: Vec<(PathBuf, String)>,
+    /// Non-fatal warnings emitted while reading/validating the profile folder.
+    pub warnings: Vec<String>,
+}
+
+fn check_contained_profile_file(path: &Path, profile_canon: &Path) -> Result<PathBuf, String> {
+    std::fs::symlink_metadata(path).map_err(|e| format!("metadata check failed: {e}"))?;
+    let resolved = std::fs::canonicalize(path).map_err(|e| format!("could not resolve path or symlink: {e}"))?;
+    if !is_within(&resolved, profile_canon) || resolved == profile_canon {
+        return Err(format!("resolves outside profile folder {}", profile_canon.display()));
+    }
+    guard_write(&resolved, None).map_err(|e| e.to_string())?;
+    if !resolved.is_file() {
+        return Err("is not a regular file".to_string());
+    }
+    Ok(resolved)
+}
+
+fn check_contained_profile_dir_or_missing(path: &Path, profile_canon: &Path) -> Result<(), String> {
+    guard_write(path, None).map_err(|e| e.to_string())?;
+    if std::fs::symlink_metadata(path).is_ok() {
+        let resolved = std::fs::canonicalize(path).map_err(|e| format!("could not resolve path or symlink: {e}"))?;
+        if !is_within(&resolved, profile_canon) || resolved == profile_canon {
+            return Err(format!("resolves outside profile folder {}", profile_canon.display()));
+        }
+        guard_write(&resolved, None).map_err(|e| e.to_string())?;
+        if !resolved.is_dir() {
+            return Err("is not a directory".to_string());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     /// The smoke runner starts every game launch without a home of its own from the INI a
@@ -1306,5 +1469,195 @@ c=2
             std::fs::remove_dir_all(&outside_dir).ok();
         }
         std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn launcher_profile_overrides_missing_dir_warns_without_creating() {
+        let t = tmp("profile-ovr-missing");
+        let home = EngineHome::new(t.join("home"));
+        let missing = home.root.join("profiles").join("NotYet");
+        let ovr = home.launcher_profile_overrides(&missing);
+        assert!(!ovr.profile_exists);
+        assert!(!ovr.local_saves);
+        assert!(!ovr.local_settings);
+        assert_eq!(ovr.saves_dir, None);
+        assert!(ovr.ini_texts.is_empty());
+        assert_eq!(ovr.warnings.len(), 1);
+        assert!(ovr.warnings[0].contains("does not exist yet"), "{:?}", ovr.warnings);
+        assert!(!missing.exists());
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn launcher_profile_overrides_requires_explicit_opt_in() {
+        let t = tmp("profile-ovr-explicit");
+        let home = EngineHome::new(t.join("home"));
+        let profile = home.root.join("profiles").join("Default");
+        std::fs::create_dir_all(profile.join("saves")).unwrap();
+        std::fs::write(profile.join("Fallout.ini"), "[A]\nX=1\n").unwrap();
+        std::fs::write(profile.join("initweaks.ini"), "[A]\nX=2\n").unwrap();
+
+        // No settings.ini: nothing opts in, even though saves/, Fallout.ini, initweaks.ini exist.
+        let ovr = home.launcher_profile_overrides(&profile);
+        assert!(ovr.profile_exists);
+        assert!(!ovr.local_saves);
+        assert!(!ovr.local_settings);
+        assert_eq!(ovr.saves_dir, None);
+        assert!(ovr.ini_texts.is_empty());
+        assert!(ovr.warnings.is_empty(), "{:?}", ovr.warnings);
+
+        // Explicitly false: still off.
+        std::fs::write(
+            profile.join("settings.ini"),
+            "[General]\nLocalSaves=false\nLocalSettings=0\n",
+        )
+        .unwrap();
+        let ovr = home.launcher_profile_overrides(&profile);
+        assert!(ovr.profile_exists);
+        assert!(!ovr.local_saves);
+        assert!(!ovr.local_settings);
+        assert_eq!(ovr.saves_dir, None);
+        assert!(ovr.ini_texts.is_empty());
+        assert!(ovr.warnings.is_empty(), "{:?}", ovr.warnings);
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn launcher_profile_overrides_channel_saves_lazy_and_ini_order() {
+        let t = tmp("profile-ovr-enabled");
+        let home = EngineHome::new(t.join("home"));
+        let profile = home.root.join("profiles").join("Play");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("settings.ini"),
+            "[General]\nLocalSaves=true\nLocalSettings=yes\n",
+        )
+        .unwrap();
+        std::fs::write(profile.join("fallout.ini"), "[S]\nA=1\n").unwrap();
+        std::fs::write(profile.join("FalloutPrefs.INI"), "[S]\nB=2\n").unwrap();
+        std::fs::write(profile.join("FalloutCustom.ini"), "[S]\nC=3\n").unwrap();
+        std::fs::write(profile.join("initweaks.ini"), "[S]\nD=4\n").unwrap();
+
+        let stable = home.for_channel(nvf_build::Channel::Stable);
+        let ovr = stable.launcher_profile_overrides(&profile);
+        assert!(ovr.profile_exists);
+        assert!(ovr.local_saves);
+        assert!(ovr.local_settings);
+        assert_eq!(ovr.saves_dir, Some(profile.join("saves")));
+        assert!(!profile.join("saves").exists(), "must stay lazy");
+        let names: Vec<String> = ovr
+            .ini_texts
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        assert_eq!(names, ["fallout.ini", "falloutprefs.ini", "falloutcustom.ini", "initweaks.ini"]);
+        assert!(ovr.warnings.is_empty(), "{:?}", ovr.warnings);
+
+        let nightly = home.for_channel(nvf_build::Channel::Nightly);
+        assert_eq!(
+            nightly.launcher_profile_overrides(&profile).saves_dir,
+            Some(profile.join("saves").join(NIGHTLY_SAVES))
+        );
+        let profiler = home.for_channel(nvf_build::Channel::Profiler);
+        assert_eq!(
+            profiler.launcher_profile_overrides(&profile).saves_dir,
+            Some(profile.join("saves").join(PROFILER_SAVES))
+        );
+        assert!(!profile.join("saves").exists(), "channel check must stay lazy");
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn launcher_profile_overrides_refuses_regular_file_at_saves() {
+        let t = tmp("profile-ovr-saves-file");
+        let home = EngineHome::new(t.join("home"));
+        let profile = home.root.join("profiles").join("BadSaves");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("settings.ini"), "[General]\nLocalSaves=true\n").unwrap();
+        std::fs::write(profile.join("saves"), b"not a directory").unwrap();
+
+        let ovr = home.launcher_profile_overrides(&profile);
+        assert!(ovr.local_saves);
+        assert_eq!(ovr.saves_dir, None);
+        assert_eq!(ovr.warnings.len(), 1);
+        assert!(ovr.warnings[0].contains("is not a directory"), "{:?}", ovr.warnings);
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launcher_profile_overrides_warns_and_falls_back_on_symlink_escapes() {
+        use std::os::unix::fs::symlink;
+
+        let t = tmp("profile-ovr-symlinks");
+        let outside = t.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("settings.ini"), "[General]\nLocalSaves=true\nLocalSettings=true\n").unwrap();
+        std::fs::write(outside.join("Fallout.ini"), "[S]\nBad=1\n").unwrap();
+
+        // 1. Escaped settings.ini disables both opt-ins with a warning.
+        let home = EngineHome::new(t.join("home"));
+        let p_settings = home.root.join("profiles").join("EscSettings");
+        std::fs::create_dir_all(&p_settings).unwrap();
+        symlink(outside.join("settings.ini"), p_settings.join("settings.ini")).unwrap();
+        let ovr = home.launcher_profile_overrides(&p_settings);
+        assert!(!ovr.local_saves);
+        assert!(!ovr.local_settings);
+        assert_eq!(ovr.saves_dir, None);
+        assert!(ovr.ini_texts.is_empty());
+        assert_eq!(ovr.warnings.len(), 1);
+
+        // 2. Escaped saves/ symlink warns and falls back.
+        let p_saves = home.root.join("profiles").join("EscSaves");
+        std::fs::create_dir_all(&p_saves).unwrap();
+        std::fs::write(p_saves.join("settings.ini"), "[General]\nLocalSaves=true\n").unwrap();
+        symlink(&outside, p_saves.join("saves")).unwrap();
+        let ovr = home.launcher_profile_overrides(&p_saves);
+        assert_eq!(ovr.saves_dir, None);
+        assert_eq!(ovr.warnings.len(), 1);
+
+        // 3. Escaped saves/Nightly symlink on Nightly channel warns and falls back.
+        let p_nightly = home.root.join("profiles").join("EscNightly");
+        std::fs::create_dir_all(p_nightly.join("saves")).unwrap();
+        std::fs::write(p_nightly.join("settings.ini"), "[General]\nLocalSaves=true\n").unwrap();
+        symlink(&outside, p_nightly.join("saves").join(NIGHTLY_SAVES)).unwrap();
+        let ovr = home.for_channel(nvf_build::Channel::Nightly).launcher_profile_overrides(&p_nightly);
+        assert_eq!(ovr.saves_dir, None);
+        assert_eq!(ovr.warnings.len(), 1);
+
+        // 4. Dangling saves/ symlink warns and falls back.
+        let p_dangling = home.root.join("profiles").join("DanglingSaves");
+        std::fs::create_dir_all(&p_dangling).unwrap();
+        std::fs::write(p_dangling.join("settings.ini"), "[General]\nLocalSaves=true\n").unwrap();
+        symlink(t.join("does-not-exist"), p_dangling.join("saves")).unwrap();
+        let ovr = home.launcher_profile_overrides(&p_dangling);
+        assert_eq!(ovr.saves_dir, None);
+        assert_eq!(ovr.warnings.len(), 1);
+
+        // 5. Escaped Fallout.ini is skipped while safe siblings still load.
+        let p_ini = home.root.join("profiles").join("EscIni");
+        std::fs::create_dir_all(&p_ini).unwrap();
+        std::fs::write(p_ini.join("settings.ini"), "[General]\nLocalSettings=true\n").unwrap();
+        symlink(outside.join("Fallout.ini"), p_ini.join("Fallout.ini")).unwrap();
+        std::fs::write(p_ini.join("FalloutCustom.ini"), "[S]\nOk=1\n").unwrap();
+        std::fs::write(p_ini.join("initweaks.ini"), "[S]\nTweak=1\n").unwrap();
+        let ovr = home.launcher_profile_overrides(&p_ini);
+        let names: Vec<String> = ovr
+            .ini_texts
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        assert_eq!(names, ["falloutcustom.ini", "initweaks.ini"]);
+        assert_eq!(ovr.warnings.len(), 1);
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn launcher_profile_overrides_refuses_original_load_order_dir_if_available() {
+        let Some(lo) = original_load_order_dir() else { return };
+        let parent = lo.parent().unwrap();
+        let profile = parent.join(format!("nvf-guard-profile-{}", std::process::id()));
+        // Never touch original_load_order_dir itself; only check guard_write behavior on child helper.
+        assert!(check_contained_profile_dir_or_missing(&lo.join("saves"), &profile).is_err());
     }
 }

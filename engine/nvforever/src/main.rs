@@ -937,12 +937,33 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         },
         None => None,
     };
+    let launcher_profile = if mo2.is_none() && !stock_benchmark {
+        if let Some(profile_name) = args.profile.as_deref() {
+            let Some(home) = fnv_install::EngineHome::user() else {
+                eprintln!("error: no NVForever home folder found for --profile {profile_name}");
+                return AppExit::error();
+            };
+            let profile_dir = match home.launcher_profile_dir(profile_name) {
+                Ok(dir) => dir,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return AppExit::error();
+                }
+            };
+            Some((home, profile_dir))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     // `--mo2` phase 2b: the profile's own saves and INI files. MO2's `settings.ini` keeps
     // `LocalSaves` (saves in `<profile>/saves`, which MO2 maps over the game's own folder)
     // and `LocalSettings` (the profile's copies of `Fallout.ini`/`FalloutPrefs.ini`);
     // `initweaks.ini` holds the enabled mods' INI tweaks above them
     // (docs/spec-notes/mod-organizer-profile.md).
-    let saves_dir = mo2.as_ref().and_then(|l| l.saves_dir());
+    let mut saves_dir = mo2.as_ref().and_then(|l| l.saves_dir());
+    let mut launcher_profile_saves: Option<PathBuf> = None;
     if let Some(l) = &mo2 {
         let inis = l.ini_texts();
         if inis.is_empty() {
@@ -956,6 +977,25 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         match &saves_dir {
             Some(d) => eprintln!("saves: --load reads the Mod Organizer 2 profile's own folder ({}); NVForever's saves go to its own folder", d.display()),
             None => eprintln!("saves: the profile keeps no local saves; --load uses NVForever's saves folder"),
+        }
+    } else if !benchmarking {
+        if let Some((home, profile_dir)) = &launcher_profile {
+            let overrides = home.launcher_profile_overrides(profile_dir);
+            for w in &overrides.warnings {
+                eprintln!("warning: {w}");
+            }
+            if !overrides.ini_texts.is_empty() {
+                let names: Vec<String> = overrides.ini_texts.iter().map(|(p, _)| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+                eprintln!("settings: INI text from launcher profile ({}), lowest precedence first: {}", profile_dir.display(), names.join(", "));
+                nvf_play::script::set_ini_texts(overrides.ini_texts.into_iter().map(|(_, t)| t).collect());
+            } else if overrides.local_settings {
+                eprintln!("settings: the launcher profile enables LocalSettings but keeps no INI files; NVForever's own settings are used");
+            }
+            if let Some(d) = overrides.saves_dir {
+                eprintln!("saves: launcher profile local saves enabled ({})", d.display());
+                saves_dir = Some(d.clone());
+                launcher_profile_saves = Some(d);
+            }
         }
     }
     if let Some(l) = &mo2 {
@@ -1153,20 +1193,13 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // shipped default.
     if mo2.is_none() && !stock_benchmark {
         let mut profile_archives_handled = false;
-        if let Some(profile_name) = args.profile.as_deref() {
-            let Some(home) = fnv_install::EngineHome::user() else {
-                return fail(format!("no NVForever home folder found for --profile {profile_name}"));
-            };
-            let profile_dir = match home.launcher_profile_dir(profile_name) {
-                Ok(dir) => dir,
-                Err(e) => return fail(e.to_string()),
-            };
+        if let Some((_, profile_dir)) = &launcher_profile {
             if !profile_dir.is_dir() {
                 eprintln!(
                     "setup: launcher profile {} not found; falling back to NVForever.ini SArchiveList or shipped default archive list",
                     profile_dir.display()
                 );
-            } else if let Some((list, from)) = fnv_install::read_launcher_profile_archives(&profile_dir) {
+            } else if let Some((list, from)) = fnv_install::read_launcher_profile_archives(profile_dir) {
                 profile_archives_handled = true;
                 if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
                     eprintln!("vfs: launcher profile archive list from {} not used: {} sets the whole order", from.display(), fnv_vfs::ARCHIVE_ORDER_ENV);
@@ -2338,6 +2371,13 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         if benchmarking {
             app.insert_resource(nvf_play::BenchmarkRun);
         } else {
+            // Launcher profile local saves (opt-in via `[General] LocalSaves=true` in
+            // `<home>/profiles/<name>/settings.ini`, never under `--mo2` or benchmarking).
+            // Inserted before `PlayPlugin` so `SavePlugin::init_resource` keeps the directory
+            // while `SettingsPlugin` still applies stored autosave switches (#3010 review).
+            if let Some(dir) = launcher_profile_saves.clone() {
+                app.insert_resource(nvf_play::save::SaveConfig::with_dir(Some(dir)));
+            }
             install_code_mods(&mut app, &args, &dev_cfg, fnv_install::EngineHome::user);
         }
         app.insert_resource(nvf_play::pause::FosImporter(|fos, inputs, cosave_present| {

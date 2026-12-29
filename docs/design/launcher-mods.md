@@ -267,6 +267,14 @@ Saving the same name again replaces those six files and leaves any other file
 in the folder. Nothing is copied. The mods folder is not the place a profile is
 written.
 
+Optional `<home>/profiles/<name>/settings.ini` (`[General]` `LocalSaves=true`,
+`LocalSettings=true`) enables opt-in channel-scoped local saves
+(`<profile>/saves[/Nightly|/Profiler]`, created lazily on first save) and
+game/script INI overrides (`Fallout.ini` → `FalloutPrefs.ini` →
+`FalloutCustom.ini` → `initweaks.ini`) on non-`--mo2` `--profile <name>` runs;
+`NVForever.ini` stays shared (`[design]`, see
+[launcher-profile.md](../spec-notes/launcher-profile.md)).
+
 A dropped folder is only for reading an older list. The drop fills the path
 line. The path cannot be typed. **Read** lists profiles in that folder, and
 **Load** puts the chosen lists on the page. A save does not write into the
