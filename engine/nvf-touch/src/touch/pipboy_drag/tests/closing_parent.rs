@@ -38,7 +38,7 @@ fn closing_scene_at(view: UVec2) -> ClosingScene {
     assert!(nvf_play::pipboy::wears_pipboy(&sim));
     let menu = nvf_play::menu::model::MenuModel::open_inventory(&mut sim.world).unwrap();
     // This fixture already installs the production follow_pointer/Posed publisher.
-    let mut app = crate::pipboy_arm::tests::model_control_fixture();
+    let mut app = crate::fixtures::model_control_fixture();
     app.add_plugins((
         MinimalPlugins,
         bevy::input::InputPlugin,
@@ -95,48 +95,36 @@ fn closing_scene_at(view: UVec2) -> ClosingScene {
             InheritedVisibility::VISIBLE,
         ))
         .id();
-    let actor = crate::limbs::ActorRig {
-        reference: 0,
-        base: 0,
-        body: 0,
-        skeleton: String::new(),
-        skel: std::sync::Arc::default(),
-        nodes: vec![],
-        base_scale: 1.,
-    };
-    app.insert_resource(crate::player_body::PlayerBody::synthetic_script_models(
-        (root, actor.clone()),
-        Some((root, actor)),
-    ));
+    app.insert_resource(crate::seams::ArmState { root: Some(root), clip_missing: false });
     let parts = {
         let mut q = app
             .world_mut()
-            .query::<(Entity, &crate::pipboy_arm::PipBoyPart)>();
+            .query::<(Entity, &crate::projection::PipBoyPart)>();
         q.iter(app.world())
             .map(|(e, p)| (e, *p))
             .collect::<Vec<_>>()
     };
     let screen = parts
         .iter()
-        .find(|(_, p)| *p == crate::pipboy_arm::PipBoyPart::Screen)
+        .find(|(_, p)| *p == crate::projection::PipBoyPart::Screen)
         .unwrap()
         .0;
     let button = parts
         .iter()
-        .find(|(_, p)| *p == crate::pipboy_arm::PipBoyPart::Button(nvf_play::pipboy::Page::Stats))
+        .find(|(_, p)| *p == crate::projection::PipBoyPart::Button(nvf_play::pipboy::Page::Stats))
         .unwrap()
         .0;
     let mesh = app
         .world()
-        .get::<crate::pipboy_arm::PartMesh>(screen)
+        .get::<crate::projection::PartMesh>(screen)
         .unwrap()
         .0
         .clone();
     let knob = app
         .world_mut()
         .spawn((
-            crate::pipboy_arm::PipBoyPart::ScrollKnob,
-            crate::pipboy_arm::PartMesh(mesh),
+            crate::projection::PipBoyPart::ScrollKnob,
+            crate::projection::PartMesh(mesh),
             GlobalTransform::IDENTITY,
             Visibility::Visible,
             InheritedVisibility::VISIBLE,
@@ -163,8 +151,8 @@ fn closing_scene_at(view: UVec2) -> ClosingScene {
     };
     for (entity, part) in parts {
         let pixel = match part {
-            crate::pipboy_arm::PipBoyPart::Screen => view.as_vec2() * Vec2::new(0.5, 0.35),
-            crate::pipboy_arm::PipBoyPart::Button(page) => {
+            crate::projection::PipBoyPart::Screen => view.as_vec2() * Vec2::new(0.5, 0.35),
+            crate::projection::PipBoyPart::Button(page) => {
                 view.as_vec2() * Vec2::new(0.15 + page.index() as f32 * 0.12, 0.18)
             }
             _ => continue,
@@ -208,8 +196,8 @@ fn closing_scene_at(view: UVec2) -> ClosingScene {
         scene
             .app
             .world()
-            .resource::<crate::player_body::PlayerBody>()
-            .first_person_root(),
+            .resource::<crate::seams::ArmState>()
+            .root,
         Some(root)
     );
     let handle = closing_handle(&scene);
@@ -419,7 +407,7 @@ fn actual_parent_missing_or_stale_closing_projection_fails_closed_then_fresh_pub
         let mesh = scene
             .app
             .world()
-            .get::<crate::pipboy_arm::PartMesh>(scene.screen)
+            .get::<crate::projection::PartMesh>(scene.screen)
             .unwrap()
             .0
             .clone();
@@ -445,8 +433,8 @@ fn actual_parent_missing_or_stale_closing_projection_fails_closed_then_fresh_pub
                     .app
                     .world_mut()
                     .spawn((
-                        crate::pipboy_arm::PipBoyPart::Button(nvf_play::pipboy::Page::Data),
-                        crate::pipboy_arm::PartMesh(mesh.clone()),
+                        crate::projection::PipBoyPart::Button(nvf_play::pipboy::Page::Data),
+                        crate::projection::PartMesh(mesh.clone()),
                         GlobalTransform::IDENTITY,
                         Visibility::Visible,
                         InheritedVisibility::VISIBLE,
@@ -468,8 +456,8 @@ fn actual_parent_missing_or_stale_closing_projection_fails_closed_then_fresh_pub
                 .app
                 .world_mut()
                 .spawn((
-                    crate::pipboy_arm::PipBoyPart::Screen,
-                    crate::pipboy_arm::PartMesh(mesh),
+                    crate::projection::PipBoyPart::Screen,
+                    crate::projection::PartMesh(mesh),
                     GlobalTransform::IDENTITY,
                     Visibility::Visible,
                     InheritedVisibility::VISIBLE,

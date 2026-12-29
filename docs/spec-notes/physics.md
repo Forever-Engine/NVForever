@@ -724,8 +724,24 @@ display case, and a resting dropped item not woken by `SetPos` (§4.3, `pc_drop_
   added asleep before the next step and puts them back to sleep (`update_queries`). They
   wake when a body moves against them (the player, an actor, another item falling), when
   they are struck (shots, explosions: `push_ref`, `push_dynamic`) or when a body they
-  touch is removed (an item picked up from under them) [observed: fnv-phys tests
-  `clutter_added_asleep_*`]. Dropped items (§4.3) are added awake, as before.
+  touch is removed (an item picked up from under them; not one that is disabled, next)
+  [observed: fnv-phys tests `clutter_added_asleep_*`]. Dropped items (§4.3) are added
+  awake, as before.
+- **A support that is disabled leaves what rests on it in the air** (#9337). In the
+  original three tables of Doc Mitchell's house were disabled by a script with loose
+  things on them, one of them a hat the script had dropped there: the things' heights did
+  not change by 0.001 unit in 600 frames [observed: job p66a_support_disabled_9337,
+  2026-12-26]. So a loose reference's body that is asleep when the reference under it is
+  disabled (by itself or through its enable parent) stays asleep
+  (`PhysWorld::remove_ref_leaving_rest`; it is never woken, for even one step awake
+  dropped it 0.1 unit [observed: smoke `ttw-jury-street-pot-disabled`, 2026-12-29]); it wakes as above, by a hit, a push, a grab or
+  a body moving into it, and then falls. One still awake goes on falling. **Not
+  measured**, and left as it was: a support that is taken, deleted or destroyed by damage
+  (a destruction stage's Disable too, `Game::disabled_by_damage`), and a ragdoll lying on
+  what is disabled, wake what rests on them; so does a disabled support when another
+  one under the same thing is taken at the same moment [design]. A support disabled and then marked for deletion
+  counts as disabled [hypothesis]. TTW's Fort Constantine helmet, over the suit's stand,
+  is the player report behind it; the rule was not checked there in the original.
 - A placed **item** (WEAP, ARMO, AMMO, MISC, ALCH, BOOK, KEYM, NOTE, IMOD, CHIP, CMNY,
   CCRD) whose model is **two or more dynamic bodies** and nothing else (the teddy bear:
   six on five limited hinges) is joined into **one rigid dynamic body**, as a dropped one

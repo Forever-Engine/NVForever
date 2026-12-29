@@ -41,7 +41,7 @@
           "requires_fixture": null,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/runtime-script-origin.md",
-          "spec_line": 45,
+          "spec_line": 49,
           "functions_tested": [
             "GetCurrentScript"
           ],

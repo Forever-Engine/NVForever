@@ -43,7 +43,7 @@ fn the_mods_missing_from_the_native_page_are_named_with_why() {
     let mods = [
         ("Listed.esp", mcm_mod("Listed", "", by_number, true)),
         // An extender's function called on a reference that holds nothing stops a quest script
-        // [observed: observer check 10551-extender-call-on-an-empty-reference].
+        // [observed: capture p169, scripts.md §4.2].
         ("Stops.esp", mcm_mod("Stops", "    rNone.TogglePurgeOnUnload 1", by_number, true)),
         ("NoCompile.esp", mcm_mod("NoCompile", "    set iNotDeclared to 1", by_text, true)),
         ("NotStarted.esp", mcm_mod("NotStarted", "", by_text, false)),

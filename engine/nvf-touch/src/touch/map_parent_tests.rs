@@ -129,10 +129,10 @@ fn actual_device_map_consumer_rejects_same_sized_target_switch_after_raw_end_but
     use bevy::{camera::RenderTarget,window::WindowRef};
     for target_case in ["image","other-window","same-window"] {
         let (mut app,w)=map_parent_scene(false);
-        crate::pipboy_arm::tests::attach_map_pointer_fixture(&mut app);
+        crate::fixtures::attach_map_pointer_fixture(&mut app);
         app.init_resource::<LateMapRenderTarget>().add_systems(Update,change_map_render_target_after_raw.after(map_pip::PointerSet).before(map_data::draw));
         for _ in 0..5 {app.update();}
-        let p=crate::pipboy_arm::tests::map_pointer_fixture_raw(&mut app,Vec2::new(477.5,350.));
+        let p=crate::fixtures::map_pointer_fixture_raw(&mut app,Vec2::new(477.5,350.));
         assert!((app.world().resource::<TouchMap>().projected_point(p).unwrap()-Vec2::new(477.5,350.)).length()<0.01,
             "use the real nearest-visible posed screen projection, never a synthetic mapper");
         touch(&mut app,w,2300,TouchPhase::Started,p.x,p.y);app.update();assert_map_parent_owner(&app,2300);
