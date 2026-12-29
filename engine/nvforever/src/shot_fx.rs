@@ -659,10 +659,7 @@ fn ready_shots(
     let Some(next) = fx.to_ready.pop_front() else { return };
     let place = Transform::from_scale(Vec3::splat(UNSEEN_SCALE));
     let holder = match &next {
-        ToReady::Impact(path) => load(&mut models, fx, "impact", path).map(|pm| {
-            crate::impact_watch::take_soft_off(&pm, &mut models);
-            spawn_still(&mut commands, root, &pm, place, path)
-        }),
+        ToReady::Impact(path) => load(&mut models, fx, "impact", path).map(|pm| spawn_still(&mut commands, root, &pm, place, path)),
         ToReady::Flash(path, first) => load(&mut models, fx, "muzzle flash", path).map(|pm| {
             let pm = if *first { fx.first_person(path, &pm, &mut models.materials) } else { pm };
             spawn_still(&mut commands, root, &pm, place, path)
@@ -1055,7 +1052,6 @@ fn impacts(
             _ => normal,
         };
         let place = Transform { translation: Vec3::from_array(hit.point), rotation: Quat::from_rotation_arc(Vec3::Z, along), scale: Vec3::ONE };
-        crate::impact_watch::take_soft_off(&pm, &mut models);
         // Its own particle systems, if any (the debris of an explosion's dirt impact).
         let path = fnv_actor::resolve::mesh_path(model);
         let left = impact_secs(&pm, clip_secs(&pm), i.effect_duration);
@@ -1065,7 +1061,6 @@ fn impacts(
             bleed_from(&mut commands, bone, at, root_place, &pm, &path, place, left);
         } else {
             let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, model, false, Some(left));
-            crate::impact_watch::start(&mut commands, holder, model, &pm, place.translation, normal, left);
             commands.entity(holder).insert((Flash { left }, crate::particles::ModelEmitter::new(path)));
         }
         fx.impacts += 1;
@@ -1320,10 +1315,6 @@ fn report(mut exit: MessageReader<AppExit>, fx: Res<ShotFx>) {
 #[cfg(test)]
 #[path = "shot_fx/temp_particle_tests.rs"]
 mod temp_particle_tests;
-
-#[cfg(test)]
-#[path = "shot_fx/impact_plane_tests.rs"]
-mod impact_plane_tests;
 
 #[cfg(test)]
 #[path = "shot_fx/stump_tests.rs"]
