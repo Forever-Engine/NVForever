@@ -171,6 +171,48 @@ fn parented_sim() -> SimState {
     SimState::over_placed([crate::sim::placed_ref(ENABLE_PARENT), child(0), child(1), child(2), child(3), child(5)])
 }
 
+/// [`fake_cell`] with the crate (reference 5) asleep on the box of reference 0.
+fn shelf_cell(job: &Job) -> Prepared {
+    let mut c = fake_cell(job);
+    let box_at = c.refs[0].placement.as_ref().expect("placed").position;
+    let crate_ = &mut c.refs[5];
+    let pl = crate_.placement.as_mut().expect("placed");
+    pl.position = [box_at[0], box_at[1], box_at[2] + 65.0];
+    let prepared = PreparedRef::new(&PhysParams::default(), &RefPose::from_placement(pl), &[object(15.0, Motion::Dynamic)]).asleep();
+    crate_.shapes.as_mut().expect("shapes").prepared = Some(prepared);
+    c
+}
+
+/// Issue #9337: a thing at rest stays in the air when a script disables what it rests on
+/// [observed: job p66a_support_disabled_9337]; when that is taken, or destroyed by damage
+/// (its last stage disables it too), it falls as before (not measured).
+#[test]
+fn a_thing_at_rest_stays_when_its_support_is_disabled_and_falls_when_it_is_taken_or_destroyed() {
+    let d = play_data();
+    let (shelf, thing) = (fake_ref(0, 0, 0), fake_ref(0, 0, 5));
+    let drop_after = |change: &dyn Fn(&mut SimState), broken: bool| {
+        let mut sim = SimState::over_placed((0..6).map(|i| crate::sim::placed_ref(fake_ref(0, 0, i))));
+        let mut p = PhysState { fake: Some(shelf_cell), loader: loader::Loader::manual(), ..Default::default() };
+        p.load(&LoadCtx { d: &d, sim: &sim, data: None }, PhysCell::Exterior(0, 0));
+        for _ in 0..30 {
+            p.world.step();
+        }
+        let z = |p: &PhysState| p.world.ref_bodies(thing)[0].translation[2];
+        let before = z(&p);
+        change(&mut sim);
+        p.sync_ref_broken(&LoadCtx { d: &d, sim: &sim, data: None }, shelf, broken);
+        assert!(!p.has_collision(shelf));
+        for _ in 0..600 {
+            p.world.step();
+        }
+        before - z(&p)
+    };
+    let disable = |sim: &mut SimState| sim.world.set_enabled(FormId(shelf), false).unwrap();
+    assert!(drop_after(&disable, false).abs() < 1e-3, "disabled by a script");
+    assert!(drop_after(&disable, true) > 20.0, "disabled by its last destruction stage");
+    assert!(drop_after(&|sim| sim.world.set_deleted(FormId(shelf), true).unwrap(), false) > 20.0, "taken");
+}
+
 /// Issue #1620: a reference with an enable parent follows the parent, whatever its own
 /// Initially Disabled flag, and no state is made for it to find that out (the reflector
 /// rows at HELIOS One were drawn but had no collision until a console read made state).

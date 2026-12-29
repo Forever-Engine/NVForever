@@ -2631,7 +2631,7 @@ struct Doing<'w> {
     /// Whether the pause menu is open, and the views that are not menus.
     paused: Option<Res<'w, nvf_play::pause::Paused>>,
     free_cam: Option<Res<'w, nvf_play::free_cam::FreeCam>>,
-    photo: Option<Res<'w, nvf_play::photo_mode::PhotoMode>>,
+    photo: Option<Res<'w, nvf_play_photo::photo_mode::PhotoMode>>,
     /// This player's Pip-Boy: up or not goes out in its state (the others raise its puppet's arm).
     pipboy: Option<Res<'w, nvf_play::pipboy::PipBoy>>,
     /// The emote this player plays (`emote_play`).
@@ -4004,7 +4004,7 @@ fn draw(
         }
         let reference = p.reference(id);
         let base = PLAYER_BASE;
-        let who = Who { reference, base, creature: false, scale: 1.0, strafe: true, air: in_air, jumped: false, at_once: false, lying: false };
+        let who = Who { reference, base, creature: false, scale: 1.0, strafe: true, air: in_air, jumped: false, at_once: false, lying: false, tilt: [0.0, 0.0] };
         let sim_world = sim.as_deref().map(|s| &s.world);
         if moving != p.was_moving {
             p.was_moving = moving;

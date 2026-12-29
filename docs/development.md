@@ -23,8 +23,21 @@ Details: [design/install-layout.md](design/install-layout.md).
 
 ## Build and test
 
-Install Rust from https://rustup.rs (a stock stable toolchain; tested with 1.99) and
-Python 3.11+.
+Install Rust from https://rustup.rs and Python 3.11+. The Rust version is pinned in
+`rust-toolchain.toml` at the root (#7907): rustup fetches it on the first `cargo` call in
+the repository (the engine workspace follows the same file), and CI, releases and nightlies
+build with it. A newer version is taken in a pull request of its own that fixes its lints
+and changes every workflow's `toolchain:` with it (`tools/release/check_workflows.py`).
+Only CI's `codemod-wasm` job names another version: the one its tracked Wasm bytes were
+built with (`tools/codemod_wasm/README.md`).
+
+What you have to do: nothing if you use rustup, whichever Rust you have installed. The
+first `cargo` call downloads the pinned version beside yours, and your `target/` folders
+compile once more. If rustup's automatic install is switched off, run
+`rustup toolchain install` (no arguments, rustup 1.28 or newer) in the repository. Extra targets
+belong to one toolchain: run `rustup target add <target>` inside the repository, so the
+pinned one gets it, and again after the version moves. A Rust installed without rustup
+ignores the pin; use the same version there, or clippy may disagree with CI.
 
 ```bash
 cargo build --release -p fnvtool            # the command-line tool: target/release/fnvtool(.exe)
@@ -354,6 +367,7 @@ engine/         Bevy workspace (its own):
   nvf-base      the state every part of the game reads (play state, location, the simulation,
                 the pause clock, loading), below nvf-play and off wasmtime
   nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts
+  nvf-play-photo  photo mode, camera paths and kill cameras, above nvf-play
   nvf-shader-types  shared GPU uniform types
   nvf-tool-kit      shared egui widgets for live tools
 schemas/fnv/    record layouts as data (fnv.schema/1)

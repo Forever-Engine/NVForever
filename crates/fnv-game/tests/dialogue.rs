@@ -4628,6 +4628,17 @@ mod say_to_done_event {
     }
 
     #[test]
+    fn ccc_say_to_starts_the_selected_line_and_reports_completion() {
+        let f = fixture();
+        let mut g = game(&f);
+        watch(&mut g);
+        query(&mut g, "TalkerREF.CCCSayTo Player TopicAsk");
+        assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { info, .. } if info == FormId(B_ASK))));
+        finish_speech(&mut g);
+        check(&mut g, 1.0, NPC1_REF, T_ASK);
+    }
+
+    #[test]
     fn spoken_say_to_and_say_report_the_requested_topic_once() {
         let f = fixture();
         let mut g = game(&f);

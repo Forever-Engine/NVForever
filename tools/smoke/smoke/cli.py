@@ -79,9 +79,10 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
-from . import choose, datatests, fallback, front, integrity, migrate, misses, slots, sweep
+from . import choose, datatests, dataview, fallback, front, integrity, migrate, misses, slots, sweep
 from .expect import ScenarioError
 from .plan import Launch, plan, split_args, window_size
 from .runner import (Env, Locks, Verdict, default_lock_paths, exe_freshness, judge, missing_data_files,
@@ -643,7 +644,15 @@ def run_launches(launches: list[Launch], env: Env, locks, jobs: int, a, say) -> 
         if others:
             skip(i, f"{', '.join(others)} only")
             return
-        code, err, secs = run_launch(x, env, locks)
+        use = env
+        if x.plain_data:
+            try:
+                view = dataview.build(env.data, env.out, env.masters, x.scenarios[0].data_files)
+            except dataview.ViewError as e:
+                skip(i, str(e))
+                return
+            use = replace(env, data=str(view))
+        code, err, secs = run_launch(x, use, locks)
         with out:
             judge_launch(x, env, code, err, secs, a, say, results[i])
             if any(v.status == "FAIL" for v in results[i]):

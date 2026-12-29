@@ -693,6 +693,7 @@ mod tests {
                 missing_diffuse: None,
                 block: 0,
                 skin: None,
+                hidden_at_rest: false,
             }],
             bounds: None,
             ..Default::default()
