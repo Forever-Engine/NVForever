@@ -324,13 +324,14 @@ fn faithful_keeps_its_composed_text() {
     // the four sets of definitions
     // below,
     // and for #10359, whose only change to the composed text is `nif_material.wesl`'s `glow_map_light`: a lit
-    // shape under an emittance source sums its glow map in display values (`emissive_rule.y` above 0).
+    // shape under an emittance source sums its glow map in display values (`emissive_rule.y` above 0),
+    // held to `GLOW_MAP_MAX` so that it stays under the light glow's bright pass.
     // Sorting removes cache traversal order. Every mismatch is said at once, with the
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0x2101_d16b_9a4b_eb7eu64), (true, false, 0xf446_5e5f_6f4e_9f8c),
-        (false, true, 0x8914_43b2_2fca_89dc), (true, true, 0xb558_8e2a_9bdb_801a),
+        (false, false, 0xe16e_6763_e0a2_3db7u64), (true, false, 0x373b_5db2_d2b4_c381),
+        (false, true, 0x0c8a_fa4d_fc7f_8017), (true, true, 0x3e12_73f2_4210_f3e5),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }
