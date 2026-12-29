@@ -2222,8 +2222,8 @@ listgetcount	script	partial	Counts authored lists with session edits but returns
 listgetformindex	call	partial	Returns the first exact match or -1, but an untouched temporary list clone omits its source members.
 listgetnthform	call	partial	Reads by zero-based index, but an untouched temporary clone does not expose the original members.
 listremoveform	call	partial	Removes the first match and returns its index or -1, but an untouched temporary clone omits the original members.
-listremoventh	script	review	Alias of ListRemoveNthForm (canonical review, tested in w6d11_listremoventh_tests.rs): live probe t15_03_listremoventhform showed negative indices (-2, -1) and omitted index remove index 0 (first element) in original FNV, whereas NVF currently removes the last element (len - 1).
-listremoventhform	call	review	Live probe t15_03_listremoventhform caught a bug in nvse.rs: negative indices (-2, -1) and omitted index remove index 0 (first element) in original FNV, whereas NVF currently removes the last element (len - 1).
+listremoventh	script	implemented	Alias of ListRemoveNthForm: removes and returns the indexed form, removing index 0 for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
+listremoventhform	call	implemented	Removes and returns the indexed form, removing index 0 (first element) for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
 listreplaceform	nvse_misc	partial	Replaces the first matching member and returns its index. Temporary list clones lack inherited members.
 listreplacenth	script	partial	Replaces an indexed member and returns the old form. Temporary list clones lack inherited members.
 listreplacenthform	nvse_misc	partial	Replaces an indexed member and returns the old form. Temporary list clones lack inherited members.
