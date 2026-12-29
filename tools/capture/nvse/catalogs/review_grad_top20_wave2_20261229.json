@@ -179,8 +179,8 @@
           "functions_tested": [
             "SetVelEx"
           ],
-          "claim": "Verify SetVelEx true GetSelf==0 bare call via Call UDF and null ref, plus actual velocity/position movement effect on a placed ref.",
-          "expected": "Record GetSelf==0 inside bare UDF, SetVelEx return on bare/null/ref, and Z position delta after SetVelEx 0 0 300.",
+          "claim": "Verify SetVelEx attempted unprefixed Call-UDF caller-context control (recording GetSelf == 0) plus velocity/position movement effect on a loaded actor and spawned clutter ref.",
+          "expected": "Record GetSelf == 0 inside the unprefixed Call UDF, SetVelEx return values, and Z position delta after SetVelEx 0 0 300.",
           "script_lines": [
             "ref rDoc = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",
             "ref rCaps = GetFormFromMod \"FalloutNV.esm\" \"F\"",
@@ -246,8 +246,8 @@
           "functions_tested": [
             "MoveToNode"
           ],
-          "claim": "Verify MoveToNode true GetSelf==0 bare call via Call UDF, null ref call, and omitted offset arguments.",
-          "expected": "Record GetSelf==0 inside bare UDF, MoveToNode return on bare/null, and 2-arg MoveToNode offset delta.",
+          "claim": "Verify MoveToNode attempted unprefixed Call-UDF caller-context control (recording GetSelf == 0) and omitted offset arguments.",
+          "expected": "Record GetSelf == 0 inside the unprefixed Call UDF, MoveToNode return value, and 2-arg MoveToNode offset delta.",
           "script_lines": [
             "ref rDoc = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",
             "ref rCaps = GetFormFromMod \"FalloutNV.esm\" \"F\"",
@@ -538,8 +538,8 @@
           "functions_tested": [
             "GetCenterPos"
           ],
-          "claim": "Verify GetCenterPos on placed ref (X/Y/Z), actor (Player), missing-bounds XMarker (34), rotated ref (rotZ 0 vs 90), and numeric axis codes.",
-          "expected": "Record bounds deltas for placed ref, Player, XMarker, rotated ref before/after +90deg Z, and whether numeric axis compiles.",
+          "claim": "Verify GetCenterPos on a placed furniture ref (rotZ 0 vs 90), Player, placed static marker 0x00000034, and numeric axis compilation.",
+          "expected": "Record bounds deltas for placed marker, Player, rotated furniture ref before/after +90deg Z, and whether numeric axis 88 compiles.",
           "script_lines": [
             "ref rCh = GetFormFromMod \"FalloutNV.esm\" \"1055B8\"",
             "ref rMarkBase = GetFormFromMod \"FalloutNV.esm\" \"34\"",
@@ -591,8 +591,8 @@
           "functions_tested": [
             "BaseCopyFaceGenFrom"
           ],
-          "claim": "Verify BaseCopyFaceGenFrom on two NPC_ base forms: return values (valid, same, non-NPC, null) and whether race, sex, hair, eyes, height, weight, and inventory copy.",
-          "expected": "Record return values and before/after GetIsSex, GetRace, GetHair, GetEyes, GetNPCHeight, GetNPCWeight, and GetNumItems.",
+          "claim": "Verify BaseCopyFaceGenFrom on two NPC_ base forms: return values (valid, same, non-NPC, null) and whether race, sex, hair, eyes, and inventory item count change.",
+          "expected": "Record return values and before/after GetIsSex, GetRace, GetHair, GetEyes, and GetNumItems.",
           "script_lines": [
             "ref rDocB = GetFormFromMod \"FalloutNV.esm\" \"104C0C\"",
             "ref rSunB = GetFormFromMod \"FalloutNV.esm\" \"104E84\"",
@@ -728,7 +728,7 @@
           ],
           "optional_extender": false,
           "requires_world": true,
-          "mutates_state": false,
+          "mutates_state": true,
           "requires_fixture": null,
           "requires_isolated_staging": false,
           "spec_file": "docs/spec-notes/jip-traits-4.md",
@@ -928,7 +928,7 @@
             "SetRegionMapName",
             "StopSound3DFromPath"
           ],
-          "claim": "Verify GetRadiationLevelAlt on player and NPC, SetRegionMapName on region without map data plus non-REGN/null, and StopSound3DFromPath while actively playing a 3D sound.",
+          "claim": "Verify GetRadiationLevelAlt on player and NPC, SetRegionMapName on a REGN form plus non-REGN/null, and StopSound3DFromPath while actively playing a 3D sound.",
           "expected": "Record GetRadiationLevelAlt player/NPC baseline, SetRegionMapName return/readback/negative controls, and StopSound3DFromPath return on active/other-ref/fade calls.",
           "script_lines": [
             "ref rDoc = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",

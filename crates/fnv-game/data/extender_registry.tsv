@@ -909,7 +909,7 @@ getcellregions	nvse_small	implemented	Returns exterior CELL XCLR regions in reco
 getcellwaterform	nvse_lutana	partial	Returns XCWT or the worldspace water form for exterior cells with the player cell as default. The setter change is not read by the drawn water.
 getcellwaterheight	nvse_lutana	partial	Returns the height with the loaded exterior and sentinel cases, but the setter change only reaches this getter and not the drawn water surface.
 getcellzone	nvse_showoff2	implemented	Alias of GetCellEncounterZone: the cell argument's effective encounter zone, or 0 when it has none.
-getcenterpos	nvse_unlisted	implemented	Adds the unrotated bounds center to the reference position; live probe w2_10_getcenterpos confirmed identical X/Y offsets at 0 and 90 degree Z rotation, actor and marker bounds offsets, and that numeric axis codes fail to compile.
+getcenterpos	nvse_unlisted	review	Adds the unrotated bounds center to the reference position. Live probe w2_10_getcenterpos confirmed identical X/Y offsets at 0 and 90 degree Z rotation and that numeric axis codes fail to compile, while missing-bounds behavior in nvse_unlisted.rs remains unresolved because the sampled marker returned nonzero offsets and its bounds provenance was not established.
 getchallengeflags	nvse_lutana	partial	Returns the session flags, but the challenge tracker counts from the record so set flags do not affect progress or completion.
 getchallengeform1	nvse_lutana	partial	Returns SNAM and its setter changes the session copy only, so challenge counting still uses the record form.
 getchallengeform2	nvse_lutana	partial	Returns XNAM and its setter changes the session copy only, so challenge counting still uses the record form.
@@ -1791,7 +1791,7 @@ getvatstargets	nvse_jip14	stub	Always returns an empty array in game because the
 getvector3ddistance	nvse_plugins	implemented	Returns the Euclidean distance between the two given x y z points, treating missing arguments as 0.
 getviewmodelclipdistance	nvse_jg7	implemented	Returns the stored viewmodel clip distance. 0 is the default.
 getvisiblecontainerinventorycount	nvse_itr2	partial	Counts distinct item kinds in the subject inventory with no container type check (actors counted too). Leveled contents rest on rolled-at-fill [hypothesis]
-getwaterformeffect	nvse_lutana	implemented	Reads the water record's actor effect including SetWaterFormEffect session edits; live probe w2_09_getwaterformeffect confirmed explicit WATR read/edit round-trip and 0 on non-WATR and null 0, while 0-arg call fails to compile in original FNV (NVF omitted-arg player-cell fallback is [design]).
+getwaterformeffect	nvse_lutana	review	Reads the water record's actor effect including SetWaterFormEffect session edits. Live probe w2_09_getwaterformeffect confirmed explicit WATR read/edit round-trip, 0 on non-WATR and null 0, and that 0-arg calls fail to compile, while nvse_lutana.rs maps explicit 0 to None and falls back to the player's cell water (untested in a water-effect cell).
 getwaterimmersionperc	nvse_jip2	partial	Returns only the swimming flag (0 or 1), without measuring partial immersion.
 getwaternoisetexture	nvse_jip4	partial	Returns WATR NNAM session override or authored string, but no WATR check on arg 0.
 getwatersound	nvse_jip4	partial	Returns WATR SNAM session override or authored SOUN form, but no WATR check on arg 0.
@@ -2153,7 +2153,7 @@ issaying	nvse_itr2	implemented	Matches the actor current Say/SayTo speech or its
 isscripted	call	implemented	Checks whether the base form currently has a script.
 isscriptmarkedonload	nvse_sup4	implemented	1 when the given script form is in the marked-since-load set, else 0. Non-form arguments read as 0.
 isscriptwaiting	nvse_ttw	implemented	Returns 1 while the given quest's script, else the calling reference's or running quest's script, has a waiting block.
-isskillmagazine	nvse_lu2	implemented	Checks effect conditions for HasPerk with Retention or Comprehension by editor ID; live probe w2_06_isskillmagazine verified 1 on a magazine ALCH and 0 on a BOOK, non-magazine ALCH, MISC, WEAP, NPC_, null 0, and placed ref arg (0-arg fails to compile).
+isskillmagazine	nvse_lu2	review	Checks effect conditions for HasPerk with Retention or Comprehension by editor ID ([hypothesis]: custom/renamed perks remain untested). Live probe w2_06_isskillmagazine verified 1 on a magazine ALCH and 0 on a BOOK, non-magazine ALCH, MISC, WEAP, NPC_, null 0, and placed ref arg (0-arg fails to compile).
 issoundplaying	nvse_sound	implemented	Checks active instances by sound and optional source, including the stop frame and excluding the first two playback frames.
 issoundplayingfrompath	nvse_sound	stub	Always returns 0 and ignores the path and source arguments. No path form can make it report a playing sound.
 isspelltargetalt	nvse_amata	implemented	Checks whether the actor has an active effect from the specified source after synchronizing effects.
@@ -2208,7 +2208,7 @@ lerp	nvse_jip2	implemented	Interpolates between two numbers and permits extrapol
 let	script	implemented	Assigns the result of an extended expression to a variable or array element.
 leveledlistaddform	nvse_leveled	implemented	Prepends an entry with level and count. Item lists reject entries above the player level.
 leveledlistclear	nvse_leveled	implemented	Clears the entries of the supplied leveled list.
-leveledlisthasformdeep	nvse_leveled	implemented	Returns 1 if the target form appears in the leveled list or a nested leveled list (alias LListHasFormDeep, opcode 10458), else 0; live probe w2_17_leveledlisthasformdeep verified direct, nested sub-list, sub-list itself, absent, non-LVLI, and null 0 controls (depth > 16 cap is [design]).
+leveledlisthasformdeep	nvse_leveled	review	Returns 1 if the target form appears in the leveled list or a nested leveled list (alias LListHasFormDeep, opcode 10458), else 0. Live probe w2_17_leveledlisthasformdeep verified shallow direct/nested/sub-list/absent/non-LVLI/null controls, while the depth > 16 cutoff and lack of a visited set in nvse_leveled.rs remain unverified against original FNV.
 leveledlistremoveform	nvse_leveled	implemented	Removes every entry holding the form from the session list and returns how many were removed. Item and actor list resolvers read the edited list.
 leveledlistreplaceform	nvse_leveled	implemented	Replaces every entry holding the old form in the given leveled list, keeping each entry's level, count and condition. Actor-list edits are not saved.
 listaddarray	nvse_plugins	partial	Inserts array forms into a list. An untouched temporary list clone loses the original members.
@@ -2238,7 +2238,7 @@ llistgetlevelindex	script	implemented	Alias of GetLevItemIndexByLevel: returns t
 llistgetnthcount	script	implemented	Alias of GetNthLevItemCount: returns the count of the entry at the index in the session list. Returns 0 past the end or on a non-list.
 llistgetnthform	script	implemented	Alias of GetNthLevItem: returns the form at the entry index in the session list. Returns 0 past the end or on a non-list.
 llistgetnthlevel	script	implemented	Returns the level of the 0-based indexed entry of the leveled list as edited this session, 0 past the end or on a non-list form.
-llisthasformdeep	script	implemented	Alias of LeveledListHasFormDeep (canonical implemented): returns 1 if form is in list or nested leveled list, else 0; live probe w2_17_leveledlisthasformdeep verified nested match (1) and absent (0) controls.
+llisthasformdeep	script	review	Alias of LeveledListHasFormDeep (canonical review): returns 1 if form is in list or nested leveled list, else 0. Live probe w2_17_leveledlisthasformdeep verified shallow nested match (1) and absent (0) controls, while the depth > 16 cutoff and lack of a visited set remain unverified.
 llistremoveform	script	implemented	Alias of LeveledListRemoveForm: removes every entry holding the form from the session list and returns how many were removed. Item and actor list resolvers read the edited list.
 llistremoventhform	script	implemented	Alias of RemoveNthLevItem: removes the entry at the index from the session list, returning 0. An out-of-range index changes nothing.
 llistreplaceform	script	implemented	Replaces every entry holding the old form in the given leveled list, keeping each entry's level, count and condition. Actor-list edits are not saved.
@@ -3220,7 +3220,7 @@ setrefname	nvse_gaps	implemented	Sets or clears (on empty/omitted arg) a per-ref
 setrefrmodelpath	nvse_jip14	review	Stores normalized per-reference model path for destroyed.rs. Live probe w2_08_setrefrmodelpath caught two Rust discrepancies: ref.GetModelPath immediately reflects SetRefrModelPath even before Update3D (NVF GetModelPath only reads base MODL), and empty-string SetRefrModelPath did not restore base GetModelPath (NVF clears to None); 0-arg call compiles and returns 0.
 setrefvariable	call	implemented	Writes a reference to an existing script variable on the target.
 setrefzone	nvse_jg2	implemented	Alias of SetRefEncounterZone: sets or clears the calling reference's zone in the world session map consumed by zone_of and level_at, returning 1 when done.
-setregionmapname	nvse_jg5	review	Creates or replaces the session region name and returns 1 on a region. Live probe w2_18_rad_region_sound3d confirmed return 1 and readback on a region without map data and return 0 on non-REGN and null 0; persistence after reload remains [hypothesis].
+setregionmapname	nvse_jg5	review	Creates or replaces the session region name and returns 1 on a region. Live probe w2_18_rad_region_sound3d confirmed return 1 and readback on a REGN form and return 0 on non-REGN and null 0; priority without map data and persistence after reload remain [hypothesis].
 setregionweatheroverride	nvse_jg4	partial	Sets or clears weather-block flags bit 0 in the session block read by the getter, tested. Sky selection reads load-order flags and priority and ignores it.
 setregionweatherpriority	nvse_jg4	partial	Sets priority only within 0-100 in the session block read by the getter, tested including 300 and negative refusals. Sky selection reads load-order priority and ignores it.
 setreloadanim	script	implemented	Alias of SetWeaponReloadAnim. Sets the DNAM reload animation for this session. The reload and jam clips played and their times follow it, for the player and NPCs.
