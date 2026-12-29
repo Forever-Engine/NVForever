@@ -10,7 +10,8 @@ distance, light, movement and skills recorded with it, and the difference; only 
 differ by more than the tolerance unless --all. `watch`: for the trials that ask what the
 detector does, the time of the first detection and of the first fight, and when each ended.
 
-The formula is the one of docs/spec-notes/actor-behaviour.md section 2.1, written out here
+The formula is the one of docs/spec-notes/actor-behaviour.md section 2.1 (with what the
+runs of #9907 corrected: Sneak counts to 100, the run mode, the cloak), written out here
 from that note and not from the engine, so a slip in one does not hide in the other. Exit
 code 1 when a trial differs: that is a finding to explain, never a reason to widen the
 tolerance.
@@ -27,11 +28,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "job
 import capture_steps as cs  # noqa: E402
 from make_detection_jobs import CONDITIONS, FIELDS  # noqa: E402
 
+# The settings of section 2.1 with their defaults [documented: GECK wiki Category:Detection].
 DEFAULTS = {
     "fSneakBaseValue": -35, "fSneakSkillMult": 0.5, "fSneakMaxDistance": 2500, "fSneakExteriorDistanceMult": 2,
     "fSneakDistanceAttenuationExponent": 2, "fSneakSoundLosMult": 0.1, "fSneakBootWeightBase": 12, "fSneakBootWeightMult": 0.5,
     "fSneakRunningMult": 1.5, "fSneakActionMult": 2, "fSneakSoundsMult": 1.6, "fSneakLightMoveMult": 0.01,
-    "fSneakLightRunMult": 0.2, "fDetectionSneakLightMod": 0, "fSneakLightMult": 1.4, "fSneakStealthboyMult": 0,
+    "fSneakLightRunMult": 0.2, "fDetectionSneakLightMod": 0, "fSneakLightMult": 1.4,
     "fDetectionNightEyeBonus": 3, "fSneakPerceptionSkillMin": 10, "fSneakPerceptionSkillMax": 90, "fSneakAlertMod": 0.2,
     "fSneakSleepBonus": -0.2, "fSneakCombatMod": -0.4, "iSneakLevelBonus": 5, "iSneakStartBonus": 50,
     "iSneakStartBonusLevelPenatly": 10, "iMediumArmorStealthPenalty": 10, "iHeavyArmorStealthPenalty": 20,
@@ -48,7 +50,9 @@ def predict(r, settings=None):
     get = lambda k, d=0.0: float(r.get(k, d))  # noqa: E731
     reach = g["fSneakMaxDistance"] * (1 if r.get("interior") else g["fSneakExteriorDistanceMult"])
     a = max(0.0, (reach - get("distance")) / reach) ** g["fSneakDistanceAttenuationExponent"]
-    moving, running = get("moving") > 0, get("moving") > 0 and get("running") > 0
+    # IsRunning tells the run mode, standing still too; the light bonus follows it, the sound
+    # needs movement [observed: #9907, det_13].
+    moving, running = get("moving") > 0, get("running") > 0
     step = 0.0
     if moving:
         step = (g["fSneakBootWeightBase"] + g["fSneakBootWeightMult"] * get("armour_weight")) * (g["fSneakRunningMult"] if running else 1)
@@ -57,7 +61,9 @@ def predict(r, settings=None):
     if get("night_eye"):
         level = min(100.0, level * g["fDetectionNightEyeBonus"])
     motion = 1 + g["fSneakLightMoveMult"] * moving + g["fSneakLightRunMult"] * running
-    cloak = g["fSneakStealthboyMult"] if get("chameleon") >= 1 or get("invisibility") >= 1 else 1
+    # A cloak takes the whole visual term, whatever fSneakStealthboyMult says [observed: #9907,
+    # det_08 and det_10].
+    cloak = 0 if get("chameleon") >= 1 or get("invisibility") >= 1 else 1
     visual = a * (get("los") > 0) * (g["fDetectionSneakLightMod"] + level) * g["fSneakLightMult"] * motion * cloak
     skill = g["fSneakPerceptionSkillMin"] + (g["fSneakPerceptionSkillMax"] - g["fSneakPerceptionSkillMin"]) * get("perception") / 10
     fighting = get("in_combat") > 0
@@ -65,15 +71,16 @@ def predict(r, settings=None):
     hidden = 0.0
     if get("sneaking") > 0:
         lt, ld = get("target_level", 1), get("detector_level", 1)
-        hidden = (get("sneak") + g["iSneakLevelBonus"] * (lt - ld)
+        # Sneak counts to 100 at most [observed: #9907, det_04].
+        hidden = (min(get("sneak"), 100) + g["iSneakLevelBonus"] * (lt - ld)
                   + max(g["iSneakStartBonus"] - g["iSneakStartBonusLevelPenatly"] * lt, 0)
                   - {"medium": g["iMediumArmorStealthPenalty"], "heavy": g["iHeavyArmorStealthPenalty"]}.get(r.get("armour"), 0))
     return g["fSneakBaseValue"] + sound + visual + g["fSneakSkillMult"] * (a * skill * state - hidden)
 
 
 def as_shown(value):
-    """GetDetectionValue is a whole number; the original drops the fraction [observed: the
-    readings of #7031, see tests/test_detection_jobs.py]."""
+    """GetDetectionValue is a whole number; the original drops the fraction [observed: #9907,
+    det_02, det_03, det_04 and det_08; actor-behaviour.md section 2.1b]."""
     return math.trunc(value)
 
 

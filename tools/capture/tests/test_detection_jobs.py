@@ -1,8 +1,10 @@
 """Tests for tools/capture/jobs/make_detection_jobs.py and tools/capture/detection_fit.py
 (#9907). No game or game data is used. The readings in `Observed` are the original's, from
-the public log of issue #7031 and from docs/spec-notes/actor-behaviour.md section 2.1a."""
+the public log of issue #7031, docs/spec-notes/actor-behaviour.md section 2.1a and the
+comment of 2026-12-25 on issue #9907."""
 import json
 import os
+import re
 import sys
 import unittest
 
@@ -35,33 +37,66 @@ class Jobs(od_tests.Rules, unittest.TestCase):
             self.assertLessEqual({keys["target"] for _, keys, _ in labels}, {"player", "B"})
         with_npc = {j["name"] for j in self.jobs if any("target=B" in s.get("label", "") for s in j["steps"])}
         self.assertEqual(with_npc, {f"det_{n}" for n in ("01_distance", "04_sneak_levels", "05_light", "06_movement", "07_sounds",
-                                                         "08_cloak", "09_states", "11_reaction", "12_cloak_in_a_fight")})
+                                                         "08_cloak", "09_states", "11e_reaction", "11f_reaction",
+                                                         "12_cloak_in_a_fight")})
+
+    def test_no_two_conditions_share_a_label(self):
+        """The fit groups by label and by whether the target sneaks, so a label used twice
+        merges two conditions into one median (Night Eye and the walls' run and walk did)."""
+        for j in self.jobs:
+            sneaking, seen = {}, set()
+            for s in j["steps"]:
+                m = re.search(r"TogglePlayerSneaking (\d)|(refAct\w)\.SetForceSneak (\d)", s.get("script", ""))
+                if m:
+                    sneaking["B" if m.group(2) else "player"] = m.group(1) or m.group(3)
+                if s.get("field") == "s":
+                    _, keys, _ = fit.parse_label(s["label"])
+                    at = (s["label"], sneaking.get(keys["target"], "0"))
+                    self.assertNotIn(at, seen, j["name"])
+                    seen.add(at)
+
+    def test_night_eye_and_the_walls_run_and_walk_are_groups_of_their_own(self):
+        jobs = {j["name"]: j for j in self.jobs}
+        def keys(job, trial, key):  # noqa: E306
+            labels = [fit.parse_label(s["label"]) for s in jobs[job]["steps"] if s.get("field") == "s"]
+            return {k.get(key) for t, k, _ in labels if t == trial}
+        self.assertEqual(keys("det_05_light", "cave", "eye"), {"0", "1"})
+        self.assertEqual(keys("det_03_interior_wall", "wall_moving", "run"), {"0", "1"})
+
+    def test_what_the_first_run_in_the_original_taught(self):
+        for j in self.jobs:
+            for s in j["steps"]:
+                # tdetect stops the NPCs detecting each other too; short names did not compile.
+                self.assertNotEqual(s.get("console"), "tdetect", j["name"])
+                for text in (s.get("script", ""), s.get("query", "")):
+                    self.assertNotRegex(text, r"(?m)^ref r[A-Z]$", j["name"])
 
     def test_held_keys_toggles_and_settings_are_put_back(self):
         for j in self.jobs:
             text = [s.get("script", "") for s in j["steps"]]
             self.assertEqual(sum("HoldKey" in t for t in text), sum("ReleaseKey" in t for t in text), j["name"])
-            for toggle in ("tgm", "tcl", "tdetect"):
+            for toggle in ("tgm", "tcl"):
                 self.assertEqual(sum(s.get("console") == toggle for s in j["steps"]) % 2, 0, f"{j['name']} {toggle}")
             changed = [t for t in text if "SetNumericGameSetting" in t]
             self.assertEqual(sum("%{old}" in t for t in changed) * 2, len(changed), j["name"])
 
     def test_every_setting_that_is_changed_is_one_the_fit_knows(self):
-        only_thresholds = {"fSneakNoticedMin", "fSneakSeenMin", "fDetectionViewCone"}
-        self.assertEqual({s[0] for s in mk.SETTINGS} - set(fit.DEFAULTS), only_thresholds)
+        # Thresholds, and the one that moves nothing [observed: det_10].
+        no_term = {"fSneakNoticedMin", "fSneakSeenMin", "fDetectionViewCone", "fSneakStealthboyMult"}
+        self.assertEqual({s[0] for s in mk.SETTINGS} - set(fit.DEFAULTS), no_term)
 
 
 class Observed(unittest.TestCase):
     """The formula against readings of the original."""
 
-    # The player of #7031: level 1 and 15 points of Sneak over what the probe set, with the
-    # sum capped at 100. That one assumption fits all the sneaking readings.
+    # The player of #7031: level 1 and 15 points of Sneak over what the probe set. That one
+    # assumption fits all the sneaking readings (the formula stops Sneak at 100).
     BONUS = 15
 
     def reading(self, **r):
         sneak = r.pop("sneak", None)
         if sneak is not None:
-            r.update(sneaking=1, sneak=min(sneak + self.BONUS, 100))
+            r.update(sneaking=1, sneak=sneak + self.BONUS)
         return dict({"perception": 5, "target_level": 1, "detector_level": 1}, **r)
 
     def shown(self, **r):
@@ -95,6 +130,14 @@ class Observed(unittest.TestCase):
         self.assertGreater(max(turned) - min(turned), 8, turned)
 
 
+    def test_det_07_a_shot_behind_the_detectors_back(self):
+        # (distance, silent, after a 9mm Pistol's shot, after a Hunting Shotgun's).
+        for d, silent, pistol, shotgun in ((539, -68, 58, 186), (1513, -76, 1, 79), (3007, -84, -59, -33)):
+            shown = [self.shown(distance=d, sneak=50, action=a) for a in (0, 50, 100)]
+            for ours, theirs in zip(shown, (silent, pistol, shotgun)):
+                self.assertLessEqual(abs(ours - theirs), 1, (d, shown))
+
+
 class Report(unittest.TestCase):
     def output(self, value, error=None):
         name = mk.label("t", target="player", view="front") + "|0"
@@ -119,6 +162,17 @@ class Report(unittest.TestCase):
 
     def test_not_measured_is_no_agreement(self):
         self.assertEqual(fit.report(fit.readings(self.output(-100))[0], 1, False)[1], 1)
+
+    def test_what_the_runs_corrected(self):
+        r = {"distance": 1000, "los": 1, "light": 100, "perception": 5}
+        still = fit.predict(r)
+        # The run mode counts in the light term without movement; the running sound does not.
+        self.assertAlmostEqual(fit.predict(dict(r, running=1)) - still, 0.64 * 140 * 0.2)
+        # A cloak leaves the base and the detector's skill, whatever the setting says.
+        for cloak in ("chameleon", "invisibility"):
+            self.assertAlmostEqual(fit.predict(dict(r, **{cloak: 1}), {"fSneakStealthboyMult": 0.5}), -35 + 16)
+        sneak = dict(r, sneaking=1, target_level=1, detector_level=1)
+        self.assertEqual(fit.predict(dict(sneak, sneak=200)), fit.predict(dict(sneak, sneak=100)))
 
     def test_a_changed_setting_moves_the_prediction(self):
         r = {"distance": 1000, "los": 1, "light": 100, "perception": 5}

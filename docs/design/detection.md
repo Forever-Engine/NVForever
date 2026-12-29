@@ -52,8 +52,7 @@ leaves open:
   controlled probes above contradict it; why that capture showed no difference is not
   known [hypothesis: the probe's sneak state or Sneak value did not take].
 
-Which terms the original has confirmed, and which rest on the wiki page alone:
-actor-behaviour.md §2.1b. The captures for the rest: observer check 9907-detection-full-pass.
+What the original showed for each term (#9907): actor-behaviour.md §2.1b.
 
 ## 3. What the engine measures
 
@@ -64,7 +63,7 @@ Each is also listed in the module notes of `detection.rs`.
 | Distance | feet to feet | — |
 | Reach | fSneakMaxDistance, × fSneakExteriorDistanceMult outside | [documented] |
 | Line of sight | a ray through the collision world from the detector's eyes to the target's chest (¾ of its eye height), and when that is blocked one to its eyes (§7); for the player's GetLineOfSight from the camera; world shapes block it; actors and their capsules do not (the ray goes on past them), nor do the transparent layers, invisible walls, clutter, small debris and shell casings (docs/design/alert.md §7). Where either end is out of the loaded collision (3 × 3 cells around the player), only the landscape blocks it (§7) | [engineering choice]; the layers: [hypothesis] |
-| Field of view | 95° either side of where the actor's body faces, horizontally; for the player, of where the camera looks. Half of fDetectionViewCone where the load order or a run-time change sets it | [documented: GECK wiki GetLineOfSight]; using it for detection: [hypothesis]; the setting: [hypothesis: its name, #7365] |
+| Field of view | 95° either side of where the actor's body faces, horizontally; for the player, of where the camera looks. Half of fDetectionViewCone where the load order or a run-time change sets it | [documented: GECK wiki GetLineOfSight]; using it for detection, and the setting: [observed: #9907, det_02 and det_10; actor-behaviour.md §2.1b] |
 | Light at the target, 0–100 | outdoors 100 × the brightest channel of the weather's sunlight colour ÷ 255, its times of day blended on the stored bytes, day and night alike (the ambient is not counted); indoors the brightest channel of the cell's ambient colour; plus each point or spot light that reaches the target, its brightest channel × (1 − (d/r)²); capped at 100. Outdoors the sunlight counts only when a ray from the target's chest towards the sun meets nothing within 8,192 units (§8); a shaded target gets the weather's ambient instead. While the Pip-Boy light is on, the game's PipboyLight640 counts as a light at the player's chest (§9) | the sun and ambient terms: [observed: fitted to the original, below]; the lamps, the shade and the Pip-Boy light: [hypothesis] |
 | Moving, running | from the distance moved since the last measurement: moving above 10 units/s; actors run above 215 units/s; the player moves only while its movement controls are held, and runs when moving without holding Walk, sneaking or not | [engineering choice]; sneak-running counts as running: [hypothesis]; no footsteps from the player's capsule settling after a placement, a push or a slide: [hypothesis, #2286: p1/p3 at HELIOS One's pods noticed such a drift, which the original's stay undetected for] |
 | Sneaking | the player's sneak toggle; actors never sneak (Always Sneak packages are not acted on) | — |
@@ -510,7 +509,8 @@ times with the Stealth Boy on. Being detected with it on never began a fight in 
 What the hostile did meanwhile (searching or walking up) was not read.
 
 **Against the measurement of every term** (#10085) [observed: the original, jobs det_01 to
-det_13, three runs each; the numbers are in #9907's last comment].
+det_13, three runs each; the numbers are in #9907's comment of 2026-12-25, the jobs in
+`tools/capture/jobs/make_detection_jobs.py`].
 
 Matched:
 

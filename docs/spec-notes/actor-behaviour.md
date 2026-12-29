@@ -254,37 +254,43 @@ watcher 91 in all five pairs (FAIL).
 
 ### 2.1b What each term of §2.1 rests on (#9907)
 
-The formula came from one page, which is marked incomplete. This table says which terms the
-running original has confirmed. "Fits" means: worked out from §2.1 and compared with the
-original's own readings by `tools/capture/detection_fit.py`, held by
-`tools/capture/tests/test_detection_jobs.py`. The readings are those of #7031 (probes
-w7_s1_03 and w7_s1_04, 1.4.0.525) and of §2.1a (run15b_t1, run15b_t2).
+The formula came from one page, which is marked incomplete. The capture jobs det_01 to det_13
+(`tools/capture/jobs/make_detection_jobs.py`) varied its inputs in the running original, three
+runs each [observed: 2026-12-24 and 25, base game with its add-ons, save nvfairport]. "Fits"
+means: `tools/capture/detection_fit.py` works the value out from §2.1 for the distance, light,
+movement and skills recorded with each reading, and the medians are within 1 of the
+original's `GetDetectionValue`.
 
-| Term | Evidence beside the wiki page |
+| Term | In the original |
 |---|---|
-| The settings' values | [observed: probe w7_s1_01, log in #7030; capture o49a] |
-| Base −35 | [observed: −35 beyond the reach, #7031] |
-| Distance falloff outdoors | [observed: run15b, 547 to 695 units]; nearer and farther only roughly (jip_detection, observer-jip-audit-2026-10-25.md §3.2) |
-| Distance falloff indoors | one distance [observed: −14 at 250 units with the back turned; the formula gives −14.75] |
-| Line of sight and the 95° view | [observed: 90° seen, 95° not, one side only, #7031] |
-| Sneak counts one for one, halved, seen or not | [observed: at 15, 50 and 100, #7031]. The three fit together only if the player had 15 points more than the probe set and the sum stops at 100 [hypothesis: a tagged skill] |
-| Level and start bonus | one pair of levels, 1 and 1 [observed: the same readings] |
-| fSneakAlertMod, fSneakCombatMod | [observed: run15b; 1.2 against its own target and 0.8 against others fit, the page's formula does not] |
-| Light as a factor | the light at the player is [observed: detection.md §3]; what it does to the value was read at one level only |
-| Perception, armour class, Night Eye | not confirmed |
-| Movement sound, armour weight, the walls' 0.1, the running and moving light factors | not confirmed |
-| Action sound | the ratio of Silent to Normal [observed: #7418]; not its size |
-| Cloak: no visual term | [observed: detection.md §9]; the values were not compared |
-| Asleep | not confirmed |
-| NPC against NPC | not confirmed: every reading above has the player as the target |
+| Distance falloff | fits outdoors from 50 to 5,200 units (det_01) and indoors at 150 to 400 (det_03). An NPC target at 5,200 units read −50, not −35: no cause known |
+| Base −35 | the value beyond the reach (det_01; #7031) |
+| Field of view | seen to 95° off the detector's heading, the same on both sides (det_02). fDetectionViewCone is its full width: at 90 a target 60° off went out of view, and came back into it with the setting (det_10) |
+| Sneak, both levels, start bonus | fits from Sneak 0 up; Sneak counts to 100 at most (det_04) |
+| Perception, armour class | fits (det_04) |
+| Light, Night Eye, Pip-Boy light | fits at five outdoor light levels and in a dark cave (det_05) |
+| Running light bonus | goes by the run mode, standing still too (det_13) |
+| Movement sound, armour weight | walking fits; running is up to about 4 off, the value perhaps lagging behind the changing distance [hypothesis] (det_06, det_10) |
+| Through a wall (0.1) | fits, running and walking (det_03) |
+| Action sound | fits: a shot added what §2.1 gives for the level Normal (9mm Pistol 0x000E3778) and Loud (Hunting Shotgun 0x0008ED0B) at 539, 1,513 and 3,007 units. The detector only had its back turned, so the wall's 0.1 did not apply (det_07, det_07b; at 3,007 units two trials that already read −19 are left out) |
+| A script's noise, its owner unseen | not the formula: −19 whatever its level and distance (det_07; docs/design/detection.md §9) |
+| Cloak | no visual term, whatever fSneakStealthboyMult says (det_08, det_10) |
+| fSneakAlertMod | fits (det_09, det_10; §2.1a) |
+| fSneakCombatMod | §2.1a, and most trials of det_09; the few that do not fit read 2 to 8 too high, no cause known. The setting changed alone gave one usable reading, which fits (det_10) |
+| An NPC as the target | the same formula (det_01, det_05, det_08, det_09). While it sneaks: det_04, det_05 and det_09; in det_01 and det_08 the NPC soon stopped taking the sneak order |
+| The settings, each changed alone (det_10) | fSneakBaseValue, fSneakSkillMult, fSneakMaxDistance, fSneakExteriorDistanceMult, fSneakDistanceAttenuationExponent, fSneakLightMult, fDetectionSneakLightMod, fSneakPerceptionSkillMin and Max, iSneakStartBonus, iSneakStartBonusLevelPenatly, fSneakBootWeightBase, fSneakRunningMult, fSneakSoundsMult, fSneakLightMoveMult, fSneakLightRunMult and fSneakAlertMod move the value as §2.1 says. fDetectionNightEyeBonus, iSneakLevelBonus and fSneakBootWeightMult could not show there (no Night Eye, equal levels, no armour); their terms fit in det_05, det_04 and det_06 |
+| Asleep; the perk entry point for running | not measured |
+| fSneakSeenMin, fSneakNoticedMin | changed in det_10, but the target's value stayed above both, so nothing follows |
 
-`GetDetectionValue` seems to drop the fraction, not round it: −14.75 read −14 and −87.5 read
-−87 [hypothesis: from #7031's readings and the formula; NVForever rounds].
+`GetDetectionValue` drops the fraction, towards 0: so worked out, all 1,620 readings of a
+target standing still in det_02, det_03, det_04 and det_08 are exact, and rounded only 603 of
+them [observed: #9907; NVForever rounds]. `GetDetectionLevel` read 0 also where `GetDetected`
+read 1.
 
-**The value does not decide the reaction alone.** With a Stealth Boy on, the original read a
-detected player and began no fight (detection.md §9). Whether that is a rule about cloaks,
-or one about targets that are heard and not seen, is not known; ours treats the cloak alone
-(§2.3) [design]. Observer check 9907-detection-full-pass settles it and the rows above.
+The first reading after a change (sneaking, light, sight) can still be the old value.
+
+**The value does not decide the reaction alone**: §2.3, "A cloaked hostile". What is left to
+measure: observer check 9907-detection-terms-left.
 
 ### 2.2 Detection events
 
