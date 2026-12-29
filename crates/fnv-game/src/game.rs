@@ -9472,6 +9472,12 @@ impl<'a> Game<'a> {
 
     /// Discard an instance's pending boxes and replies without choosing a button.
     pub fn code_mod_purge_boxes(&mut self, instance_id: u64) {
+        if self.traits.falloff_owner == Some(instance_id) {
+            self.traits.falloff_owner = None;
+            self.traits.falloffs.clear();
+            self.traits.falloff_classes.clear();
+            self.traits.note_sound_falloff_change();
+        }
         let Some(state) = &mut self.code_mod_events else {
             return;
         };
