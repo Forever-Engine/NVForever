@@ -42,7 +42,7 @@ are unstable until a named release freezes them.
    the save. Use `fnvtool codemod list` to inspect discovery.
 
 For a larger example on `api = "0.3.1"`, read
-[bunker-rounds](../../examples/codemods/bunker-rounds/). It is a round-based zombie
+[bunker-rounds](https://github.com/LootJunkieAzza/NVForever-Codemods/tree/main/mods/bunker-rounds). It is a round-based zombie
 mode that builds its map at run time from the game's own pieces, in a Zero-ESP interior
 with baked navmesh. It uses spawned creatures under AI orders, a key bound by the mod and
 HUD prompts.

@@ -937,67 +937,40 @@ fn call(game: &mut Game<'_>, name: &str, args: Vec<XVal>) -> XVal {
         .unwrap()
 }
 
-/// The round-based example (#8460) passes the preflight check, loads (its two Luau
-/// files), starts idle and answers its console functions.
+/// A script mod kept outside this repository, played over stand-ins for the game: its
+/// `tests/stubs.luau`, its own scripts in the manifest's order, then `tests/drive.luau`,
+/// which stores "ok" as `result`. Bunker Rounds (#8460) in NVForever-Codemods has them:
+/// `NVF_CODEMOD_PLAY_DIR=<NVForever-Codemods>/mods/bunker-rounds cargo test --release
+/// --locked -p fnv-codemod --lib -- --ignored a_script_mod_plays_over_its_stand_ins`.
 #[test]
-fn bunker_rounds_example_loads_and_answers_its_functions() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/codemods/bunker-rounds");
-    let pkg = Package::open(&dir).expect("open the bunker-rounds example");
-    assert_eq!(pkg.manifest.id, "bunker-rounds");
-    let (log, _guard) = capture_logs();
-    let fixture = WorldFixture::combat();
-    let mut game = fixture.game();
-    let shared = Arc::new(Mutex::new(host()));
-    shared.lock().unwrap().check(&pkg).expect("bunker-rounds passes the preflight check");
-    shared
-        .lock()
-        .unwrap()
-        .load_package_in_game(&pkg, &dir, None, &mut game)
-        .expect("bunker-rounds loads with zero ESP");
-    Host::attach_to_game(Arc::clone(&shared), &mut game);
-    game.queue_code_mod_event(Event::GameLoaded);
-    game.run_code_mod_stage(None);
-    let text = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
-    assert!(text.contains("codemod[bunker-rounds]: bunker-rounds: ready"), "{text}");
-
-    assert_eq!(
-        call(&mut game, "Rounds_Status", vec![]),
-        XVal::Str("round 0, 0 points, 0 zombies up, 0 to come, phase idle".into())
-    );
-    assert_eq!(call(&mut game, "Rounds_Points", vec![XVal::Num(250.0)]), XVal::Num(250.0));
-    // Nothing is built before a run: no door, wall weapon, window or crate by that key.
-    assert_eq!(call(&mut game, "Rounds_Use", vec![XVal::Str("pump-radio".into())]), XVal::Num(0.0));
-    assert_eq!(call(&mut game, "Rounds_Warp", vec![XVal::Str("crate".into())]), XVal::Num(0.0));
-    assert_eq!(call(&mut game, "Rounds_KillAll", vec![]), XVal::Num(0.0));
-}
-
-/// The round-based example played over stand-ins for the game (tests/fixtures/bunker-rounds):
-/// a run takes back what it gave and nothing the player brought, loots and pays for its own
-/// zombies only, and the player can be hurt again once it is over.
-#[test]
-fn bunker_rounds_leaves_the_players_own_things_alone() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let example = root.join("../../examples/codemods/bunker-rounds");
-    let fixture = root.join("tests/fixtures/bunker-rounds");
-    let dir = tempfile::tempdir().unwrap();
+#[ignore = "needs NVF_CODEMOD_PLAY_DIR, a script mod's folder"]
+fn a_script_mod_plays_over_its_stand_ins() {
+    let folder = std::path::PathBuf::from(std::env::var_os("NVF_CODEMOD_PLAY_DIR").expect("set NVF_CODEMOD_PLAY_DIR"));
+    let own = Package::open(&folder).expect("open the mod");
+    host().check(&own).expect("the mod passes the preflight check");
+    let manifest = fs::read_to_string(folder.join("codemod.toml")).unwrap();
+    let table: toml::Table = toml::from_str(&manifest).unwrap();
+    let scripts = table["scripts"].as_array().expect("a script mod").clone();
     // One script: only within one does Luau see that a global (`inventory`, …) was replaced.
-    let play = [(&fixture, "stubs.luau"), (&example, "layout.luau"), (&example, "main.luau"), (&fixture, "drive.luau")]
-        .map(|(from, name)| fs::read_to_string(from.join(name)).unwrap());
+    let play: Vec<String> = std::iter::once("tests/stubs.luau")
+        .chain(scripts.iter().map(|s| s.as_str().unwrap()))
+        .chain(["tests/drive.luau"])
+        .map(|name| fs::read_to_string(folder.join(name)).expect(name))
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("play.luau"), play.join("\n")).unwrap();
-    let manifest = fs::read_to_string(example.join("codemod.toml")).unwrap();
-    let scripts = r#"["layout.luau", "main.luau"]"#;
-    assert!(manifest.contains(scripts));
-    fs::write(
-        dir.path().join("codemod.toml"),
-        manifest.replace(scripts, r#"["play.luau"]"#),
-    )
-    .unwrap();
+    let one: Vec<&str> = manifest
+        .lines()
+        .map(|l| if l.starts_with("scripts = [") && l.ends_with(']') { r#"scripts = ["play.luau"]"# } else { l })
+        .collect();
+    fs::write(dir.path().join("codemod.toml"), one.join("\n")).unwrap();
     let pkg = Package::open(dir.path()).unwrap();
     let world = WorldFixture::new();
     let mut game = world.game();
     let mut h = host();
     h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
-    assert_eq!(h.snapshot()["bunker-rounds"].storage.get("result").map(Vec::as_slice), Some(&b"ok"[..]));
+    let result = h.snapshot()[&own.manifest.id].storage.get("result").cloned().unwrap_or_default();
+    assert_eq!(String::from_utf8_lossy(&result), "ok");
 }
 
 #[test]
