@@ -557,6 +557,17 @@ impl Awareness {
         }
     }
 
+    /// `who`, a target of its, is hidden from it from `now` on; it stays a target, and the
+    /// timers go on as for one measured hidden.
+    fn lose_sight(&mut self, who: FormId, now: f64) {
+        if let Some(x) = self.targets.get_mut(&who) {
+            x.band = Band::Hidden;
+            x.hidden_since.get_or_insert(now);
+        }
+        self.held.remove(&who);
+        self.in_sight.remove(&who);
+    }
+
     /// Every time this awareness counts by moves `seconds` into the past: its state,
     /// alarms and targets are as old as they would be after `seconds` of play
     /// ([`Game::pass_awareness_time`], #8958).
@@ -877,6 +888,25 @@ impl Awareness {
     }
 }
 
+/// Whether `det` is of a cloaked target that stands or moves in the detector's plain view
+/// without sneaking, and is noticed: an actor that would attack it fights it as one it
+/// detects, though it does not read as detected, and goes on fighting it.
+///
+/// [observed: #9907, jobs det_11 and det_12, three runs each: a fight began in 48 of 48
+/// trials with such a target at 300 and 1,000 units, the player and an NPC, in 19 of them
+/// without a reading of detected, and the cloak ended none within 28 s; #10085, jobs p68a to
+/// p68i, 2026-12-27: from 500 units in 30 of 30 within 1 s and before a reading of detected,
+/// from 1,500 units, where the value lay between -20 and 0, in 8 of 24, and 0 of 41 fights
+/// ended by the cloak in 25 s. Design, the simplest rule that fits those: that being noticed
+/// (above fSneakNoticedMin) in plain view decides. The owner chose these trials over the
+/// earlier ones on 2026-12-27.]
+///
+/// One that sneaks under a cloak goes by its value as anyone does: hidden from most places,
+/// so that few fights begin (7 of 48) and those under way end [observed: the same jobs].
+fn cloaked_in_the_open(det: &Detection) -> bool {
+    det.cloaked && det.seen && !det.target_sneaking && det.band == Band::Noticed
+}
+
 /// How near an enemy a shot must strike the world for it to fight the shooter at once, game
 /// units from its body ([`Game::shot_landed_beside`]) [design: 150 to one side was always
 /// enough (observed, #9445), where along the shot's way it came down was not written down,
@@ -924,6 +954,11 @@ pub struct Awarenesses {
     /// combat AI says, the AI that moves actors closes in (`fnv_ai::alert`). Not set: it
     /// holds its ground.
     pub engage: BTreeMap<FormId, (f32, f32)>,
+    /// Creatures fighting with their own attack, and how near each comes at most to a target
+    /// it chases, centre to centre, game units: the engine's combat AI says. 0: only the
+    /// bodies stop it; more for one whose drawn body reaches farther ahead than they do
+    /// (`fnv_ai::alert`). Not set: no such creature.
+    pub keep_off: BTreeMap<FormId, f32>,
     /// Actors aiming down their sights now (the engine's combat AI says): the AI that
     /// moves actors has them walk, not run (`fnv_ai::alert`).
     pub aiming: std::collections::BTreeSet<FormId>,
@@ -1369,6 +1404,24 @@ impl Game<'_> {
         calm && !self.carries_weapon(r)
     }
 
+    /// Whether the actor placed with `base` is a machine's screen: a fixture by its records
+    /// ([`Game::is_fixture`]: Immobile, Unaggressive, Helps Nobody, no weapon among its
+    /// base's items) that also never turns (Turning Speed 0). Its leveled lists are read
+    /// at `at` with pick seed `seed`, so it can be asked while the played world is not
+    /// attached (a hit's impact, `nvf_play::combat`). [design, #10555: the Turning Speed
+    /// tells the screens from the other two fixtures of the masters, Mr. House in his
+    /// chamber and Festus, who keep their own impact material; observed: the masters'
+    /// records, docs/spec-notes/actor-flags.md §11, tests/fixtures_data.rs]
+    pub fn is_screen_base(&self, base: FormId, seed: FormId, at: fnv_sim::zones::LevelAt) -> bool {
+        let immobile = self.runtime_own_flags_source(base, seed, at).is_some_and(|(id, d)| {
+            &d.sig == b"CREA" && self.acbs_flag(id, d, crate::actor_values::acbs::IMMOBILE, |d| d.immobile)
+        });
+        immobile
+            && self.runtime_template_source(base, seed, at, |d| d.template_ai).is_some_and(|(_, d)| d.aggression == Some(0) && d.assistance == Some(0))
+            && self.runtime_template_source(base, seed, at, |d| d.template_stats).is_some_and(|(id, _)| self.turning_speed_of(id) == Some(0.0))
+            && !self.runtime_template_source(base, seed, at, |d| d.template_inventory).is_some_and(|(id, _)| self.lists_weapon(id))
+    }
+
     /// Whether `SetCombatDisabled 1` keeps `r` out of combat: the actor never enters
     /// combat with other actors (though others may still attack it, and UseWeapon /
     /// Use Weapon packages still work); reset on every load [documented: GECK wiki
@@ -1629,7 +1682,7 @@ impl Game<'_> {
         (radius as f32 * mult).max(min)
     }
 
-    fn waiting_to_ambush(&self, actor: FormId) -> bool {
+    pub(crate) fn waiting_to_ambush(&self, actor: FormId) -> bool {
         matches!(self.awareness.state(actor), State::Normal | State::Alert)
             && self.extra.get(&actor).is_some_and(|e| {
                 !e.package_goal_met
@@ -1697,10 +1750,19 @@ impl Game<'_> {
             }
         }
         if !self.would_attack(detector, target) {
-            let knocked_out = self.knockout(detector).is_some() || self.knockout(target).is_some();
+            let now = self.time;
+            let (down, target_down) = (self.knockout(detector).is_some(), self.knockout(target).is_some());
             self.awareness.unreachable_noticed.remove(&(detector, target));
             if let Some(a) = self.awareness.actors.get_mut(&detector) {
-                if knocked_out {
+                if down && !target_down {
+                    // It cannot attack because it lies on the ground itself, which does not
+                    // end its fight (docs/spec-notes/unconscious.md §3): out of its sight, as
+                    // once the engine measures it no more. The engine can measure it once
+                    // between its going down and its lying as a body; forgetting the target
+                    // there ended the fight and took the grudge and the red mark with it
+                    // (#10475).
+                    a.lose_sight(target, now);
+                } else if down || target_down {
                     a.forget_target(target);
                 } else {
                     a.forget(target);
@@ -1712,15 +1774,9 @@ impl Game<'_> {
             return;
         }
         let mut det = *det;
-        if det.cloaked && !self.fights_cloaked(detector, target) {
-            if !det.loud && !self.knows_of(detector, target) {
-                return;
-            }
-            // Something to look for, not to fight (#9881). The pair's own record keeps the
-            // band measured.
-            if det.band == Band::Detected {
-                det.band = Band::Noticed;
-            }
+        if cloaked_in_the_open(&det) || self.fights_on_notice(detector, target, &det) {
+            // The pair's own record keeps the band measured: GetDetected stays 0.
+            det.band = Band::Detected;
         }
         let det = &det;
         if self.waits_to_join(detector, target, det) {
@@ -1761,17 +1817,8 @@ impl Game<'_> {
     /// (about anyone), or `other` is on its alert or target list (it heard a shot of
     /// `other`'s, was hurt by it, was called by an ally, or a script set it on `other`).
     ///
-    /// Without one, a hostile takes up no search over a cloaked `other` that it perceives by
-    /// its steps or by its own skill alone ([`Detection::cloaked`]); a fight takes more
-    /// ([`Self::fights_cloaked`])
-    /// [design, #9149, the simplest rule that fits every trial of the original (observed:
-    /// one hostile, no walk tried): a player standing still with a Stealth Boy was never
-    /// noticed, down to about 170 units, while by the formula the hostile's skill term
-    /// alone, with no sneak skill against it as the player does not sneak, is above
-    /// fSneakNoticedMin there; one running was detected out to about 1,200 units, and no
-    /// fight began]. The detection value stays the formula's, so GetDetected and the sneak
-    /// word's `[DETECTED]` read a running one as detected, as observed. A walk was not tried:
-    /// observer check 9149-stealth-boy-walk-and-distance.
+    /// Without one, a hostile in Normal may wait for a comrade's fight with a player
+    /// ([`crate::joining`]).
     pub fn knows_of(&self, actor: FormId, other: FormId) -> bool {
         self.awareness.get(actor).is_some_and(|a| a.state.in_combat() || a.targets.contains_key(&other) || a.alarms.iter().any(|x| x.owner == other && x.expires > self.time))
     }
@@ -1790,19 +1837,30 @@ impl Game<'_> {
         }
     }
 
-    /// Whether `actor` takes up a fight with a cloaked `other` it detects: it fights already
-    /// (anyone; Combat or Lost), or `other` hurt it, an ally called it against `other`, or a
-    /// script set it on `other`. A noise alone, a shot included, has it search [observed:
-    /// 2026-12-24, one hostile, a shot past it from 600 units by a player under a Stealth
-    /// Boy: detected for about 5 s, it came within 148 units, no fight; nor did being
-    /// detected begin one in any other trial, #9149, #9881]. That a hit or a call does begin
-    /// one is [hypothesis]: neither was tried.
-    pub fn fights_cloaked(&self, actor: FormId, other: FormId) -> bool {
-        self.awareness.get(actor).is_some_and(|a| {
-            matches!(a.state, State::Combat | State::Lost)
-                || a.scripted.contains(&other)
-                || a.alarms.iter().any(|x| x.owner == other && x.expires > self.time && matches!(x.cause, Cause::Hurt | Cause::Ally))
-        })
+    /// Whether `detector`, which would attack `target`, another NPC or creature, fights it for
+    /// being noticed alone (above fSneakNoticedMin), detected or not, cloaked or not, faced or
+    /// not, as one it detects.
+    ///
+    /// [observed: #9213, jobs p162e, p162i, p162k and p162l, 2026-12-28, 156 trials between
+    /// NPCs in the open: a fight in every trial at a value of -19 and above, within 1.0 s and
+    /// mostly before any shot, in none at -21 and below.] Not measured, and left as it was:
+    /// - a player as the target ([`cloaked_in_the_open`] and detection), and the player's
+    ///   teammates as detectors [design];
+    /// - with something solid between the two it is looked for, not fought: by the formula an
+    ///   actor's own skill reaches through walls [design; observer check
+    ///   9213-noticed-player-and-walls].
+    ///
+    /// One whose package says No Combat Alert fights only on full detection [documented: the
+    /// flag's description, actor-behaviour.md §1.2].
+    fn fights_on_notice(&mut self, detector: FormId, target: FormId, det: &Detection) -> bool {
+        // The band first: most pairs of a round end here.
+        det.band == Band::Noticed && det.clear && !self.a_player(target) && !self.is_teammate(detector) && !self.no_combat_alert(detector)
+    }
+
+    /// Whether `actor` has `other` in its detected band at its latest measurement: not one it
+    /// fights for noticing it.
+    pub(crate) fn detects_itself(&self, actor: FormId, other: FormId) -> bool {
+        self.detection.get(actor, other).is_some_and(|d| d.band == Band::Detected)
     }
 
     /// `actor` finished a search for `about` without finding a navmesh path to any search
@@ -1966,15 +2024,15 @@ impl Game<'_> {
     /// §2: 26 of 26 trials 150 units to one side where the sound reached; hypothesis: that
     /// the landing is the cause]. Returns whether it began to fight.
     ///
-    /// Left as they were [design, nothing measured]: a cloaked shooter, whose shot has the
-    /// hostile search ([`Game::fights_cloaked`], #9881), one waiting in ambush, and one that
-    /// keeps to its own ground ([`Game::hear_event`]).
+    /// A cloaked shooter's shot counts as any other's [hypothesis: only an uncloaked one was
+    /// tried; observer check 10122-how-near-a-shot-lands]. Left as they were [design, nothing
+    /// measured]: one waiting in ambush, and one that keeps to its own ground
+    /// ([`Game::hear_event`]).
     pub fn shot_landed_beside(&mut self, actor: FormId, by: FormId, at: [f32; 3], distance: f32) -> bool {
         if distance > SHOT_LANDS_BESIDE
             || self.awareness.state(actor) == State::Combat
             || self.waiting_to_ambush(actor)
             || !self.would_attack(actor, by)
-            || (self.detection_pair(actor, by).target_invisible && !self.fights_cloaked(actor, by))
             || self.neutral_out_of_reach(actor, by, at)
         {
             return false;
@@ -2362,7 +2420,7 @@ impl Game<'_> {
     /// the player ([`Game::hunts_player`]), or it is in the fight without having the
     /// player on its lists ([`Game::in_fight_beside_player`]) and would attack the player
     /// at its last settle, takes part, is not with the player, and stands within
-    /// [`crate::combat_group::ALARM_RADIUS`] of the player where its fight can reach it
+    /// [`crate::combat_group::FAR_ALARM_RADIUS`] of the player where its fight can reach it
     /// [design, #9444: the owner's rule of 2026-10-16, no level-up menu until the player
     /// is out of combat and nobody looks for them; when one enemy dies, the next holds
     /// the menu whomever of the player's side it was called about]. An actor whose alarm
@@ -2373,7 +2431,7 @@ impl Game<'_> {
             return true;
         }
         let near = || match (position(self, actor), position(self, FormId::PLAYER_REF)) {
-            (Some(a), Some(p)) => (a[0] - p[0]).hypot(a[1] - p[1]) <= crate::combat_group::ALARM_RADIUS,
+            (Some(a), Some(p)) => (a[0] - p[0]).hypot(a[1] - p[1]) <= crate::combat_group::FAR_ALARM_RADIUS,
             _ => true,
         };
         self.in_fight_beside_player(actor)

@@ -52,6 +52,7 @@ mod phys_cmd;
 mod quest_sweep;
 mod save_cmd;
 mod script_cmd;
+mod script_empty_refs;
 mod sim_cmd;
 mod source;
 mod ui_cmd;

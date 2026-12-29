@@ -189,7 +189,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: When a VATS shot kills its last mark, a cinematic camera can show the kill. Last
   enemy: only when no other enemy is still fighting you. Every kill: whoever is left. Off:
   never.
-- Registered in `engine/nvf-play/src/kill_cam.rs`
+- Registered in `engine/nvf-play-photo/src/kill_cam.rs`
 
 ## Gameplay › Camera
 
@@ -1033,7 +1033,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 - On the page: On: the Caravan table explains the chosen card and why one can't be played; the menu has Tips.
   Off: the game's messages. Not in the original.
-- Registered in `engine/nvf-play/src/caravan.rs`
+- Registered in `engine/nvf-minigames/src/caravan.rs`
 
 ### `location-load-screens`: Location-specific loading screens
 
@@ -2727,7 +2727,8 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 
 Who can skip scenes (`coop-skip-scenes`, below) is the one host's choice on this page: the host's row decides
 for its session. The host's other choices for a lobby (friendly fire, extra co-op games, players killing NPCs in conversation, asking before
-players join, the difficulty lock, sharing quest progress) are not rows of this page or of the launcher: they are the Lobby menu's, on its
+players join, the difficulty lock, sharing quest progress, whether listeners' skills count in conversations) and each player's own
+switch to listen in on conversations (Listen to Conversation, #5218) are not rows of this page or of the launcher: they are the Lobby menu's, on its
 Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-op and Photo Mode, with Co-op on), and are kept in `coop-lobby.ini` beside
 `NVForever.ini` (module notes of `engine/nvf-play/src/lobby_settings.rs`).
 
@@ -2787,7 +2788,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   voices play from their characters through the world's sound and the room's reverb.
   docs/design/coop-voice.md
 - Greyed while Co-op is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-input`: Input device
 
@@ -2796,7 +2797,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Its choices: the system's microphones, the first (the default) kept as "the default" so a new
   default follows.
 - Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-mode`: Talk mode
 
@@ -2805,27 +2806,27 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Its choices: Push to Talk (the default), Open Mic. The Push to Talk control starts on B
   (V is the original's V.A.T.S. key and a control never shares its key).
 - Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-threshold`: Open mic threshold
 
 - On the page: How loud you must be for Open Mic to send, on the level meter's scale. Sending carries on
   a moment after you stop.
 - Shown only with Open Mic; greyed while Voice chat is off. Default 20%; 200 ms hang.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-mic`: Mic volume
 
 - On the page: How loud your voice is sent: half is the microphone as it is, full is twice that.
 - A slider, default 50%. Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-voice-volume`: Voice volume
 
 - On the page: How loud the other players' voices are, before their distance. Dialogue has its own Voice
   volume in Sound.
 - A slider, default 100%. Greyed while Voice chat is off.
-- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+- Registered in `engine/nvf-coop-voice/src/settings.rs`
 
 ### `coop-skip-scenes`: Who can skip scenes
 
@@ -2905,14 +2906,27 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   40 % AP, faster under 20 % (the low-health heartbeat wins). The speed and AP perks apply to the sprint
   (docs/design/player-body.md §1.4a.4).
 - Command-line switches: `--sprint`, `--no-sprint`
+- INI-only `[Settings]` tuning keys in `NVForever.ini` (all default to the values above and survive Settings menu saves; `NVF_SPRINT_SPEED` and `NVF_SPRINT_AP_PER_SECOND` environment variables override when set):
+  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`).
+  - `sprint-agility-bonus`: percentage points added per Agility point above 5 and subtracted per point below 5 (`0`–`15`, default `0`; effective speed never drops below `1.0`).
+  - `sprint-ap-cost`: Action Points spent per second (`0`–`1000`, default `10`; `0` for free sprinting).
+  - `sprint-min-ap`: minimum Action Points required to start sprinting when AP drain applies (`0`–`500`, default `0`).
+  - `sprint-while-reloading`: `1`/`true` allows sprinting while reloading (default `0`).
+  - `sprint-while-swapping`: `1`/`true` allows sprinting while holstering/swapping weapons (default `0`).
 - Off by default.
 - Registered in `engine/nvf-play/src/player.rs`
+
+### `sprint-ap-combat-only`: Sprint AP cost in combat only
+
+- On the page: On: sprinting only drains Action Points while in combat, allowing free sprinting while exploring. Off: always drains AP.
+- Off by default. Greyed while Sprint or the Global Toggle is off.
+- Registered in `engine/nvf-play/src/sprint.rs`
 
 ### `poker-tables`: Poker tables
 
 - On the page: On: a few of the Strip casinos' blackjack tables become poker tables. Off:
   every table plays blackjack, as in the original.
-- Registered in `engine/nvf-play/src/poker_tables.rs`
+- Registered in `engine/nvf-minigames/src/poker_tables.rs`
 
 ### `PipBoyGlance`: Pip-Boy glance
 
@@ -2962,6 +2976,17 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   so it is the same size at any field of view and aspect. The pointer follows the resized
   screen. Not in the original (#6621).
 - Registered in `engine/nvf-play/src/pipboy/glance.rs`
+
+### `real-terminals`: Use real terminal screens (experimental)
+
+- On the page: On: using a terminal moves the view up to its own screen in the world. Off: a
+  close-up monitor is shown, as in the original.
+- In full: Experimental, off by default. On: the view moves up to the glass of the terminal you
+  use, which shows its live screen, and back to you when you close it. Menus, hacking, sounds
+  and controls are the same. The close-up monitor is still shown from behind the terminal or
+  far to its side, with touch controls, and for a terminal model NVForever does not know (a
+  mod's own). In co-op another player standing before the terminal can block your view of it.
+- Registered in `engine/nvf-play/src/terminal.rs`
 
 ## NVF Features › Visual Only
 
