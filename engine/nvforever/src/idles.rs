@@ -1171,7 +1171,7 @@ type Drawn = (Entity, &'static RefVisual, &'static ActorRig, Option<&'static mut
 type FallenAndHit<'w, 's> = (Query<'w, 's, (), crate::furniture::Fallen>, Local<'s, DriveScratch>, Option<Res<'w, Messages<nvf_play::combat::ActorHit>>>);
 
 /// The player's controls, and the arm-wrestling table (whose chairs have no fidgets).
-type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_play::armwrestle::ArmTable>>);
+type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_minigames::armwrestle::ArmTable>>);
 /// Install the input-driven cancellation ahead of the same frame's body pose.
 pub(crate) fn install_inspect_cancellation(app: &mut App) {
     app.add_systems(Update, cancel_inspect
@@ -1380,7 +1380,7 @@ pub fn drive(
     mut actors: Query<Drawn>,
     held: Query<&HeldWeapon>,
     mut holds: ResMut<IdleHolds>,
-    kill_cam: Option<Res<nvf_play::kill_cam::KillCam>>,
+    kill_cam: Option<Res<nvf_play_photo::kill_cam::KillCam>>,
     // One parameter for three: a system takes at most 16.
     (fallen, mut scratch, hits): FallenAndHit,
 ) {
@@ -2293,7 +2293,7 @@ pub fn drive(
     now.clear();
     holding.clear();
     carried_off.clear();
-    let target_scale = kill_cam.as_deref().and_then(nvf_play::kill_cam::KillCam::target_scale).map(|(id, s)| (id.0, s));
+    let target_scale = kill_cam.as_deref().and_then(nvf_play_photo::kill_cam::KillCam::target_scale).map(|(id, s)| (id.0, s));
     for (e, v, _, idle, _, _) in &mut actors {
         let Some(mut idle) = idle else { continue };
         let actor_dt = match target_scale {
