@@ -5947,8 +5947,7 @@ impl<'a> Game<'a> {
                 // makes it (the Pip-Boy takes `UiRequests::active_quest`).
                 if let Some(next) = e.next_quest.filter(|n| data.quests.contains_key(n)) {
                     tracing::info!("quest: {q} stage {stage} completes it; its Next Quest {next} becomes the active quest");
-                    self.ui.active_quest = Some(next);
-                    self.ui.active_quest_count += 1;
+                    self.ui.force_active(next);
                 }
             }
             if e.flags & STAGE_FAIL != 0 && was_completed {
@@ -6071,6 +6070,13 @@ impl<'a> Game<'a> {
             // "If the quest itself is already complete, no message will be displayed"].
             let silent = !d1 || self.quest(q).completed;
             self.emit(EventKind::ObjectiveCompleted { quest: q, index, on: c1, silent });
+        }
+        // With no quest active by choice, the quest that shows an objective becomes the
+        // active one [observed: `p58e_no_active_quest_loaded_9935`, after ClearActiveQuest],
+        // but not with either tweak that leaves the choice to the player [design].
+        let by_hand_only = self.tweaks.no_quest_set_on_objective || self.tweaks.no_quest_set_on_complete;
+        if self.ui.no_active_quest && !self.coop_guest && !by_hand_only && named && d1 && !d0 && !self.quests.get(&q).is_some_and(|s| s.completed || s.failed) {
+            self.ui.force_active(q);
         }
         if added && self.handled("showoff:onquestadded") {
             self.dispatch_event("ShowOff:OnQuestAdded", vec![fnv_script::vm::XVal::Ref(q.0)], None);
