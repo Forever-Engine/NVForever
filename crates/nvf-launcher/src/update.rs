@@ -947,6 +947,8 @@ pub fn prepare(latest: &Latest, place: &Place, cache: &Path, game: Option<&GameI
 
 /// Check free space before an AppImage update: always for the AppImage's own folder (a retry
 /// with a cached download still copies it there), and for the staging folder when downloading.
+/// When downloading onto the same filesystem as the destination, require room for both the
+/// staged download and a copy in the destination folder.
 fn check_image_space(
     staging: &Path,
     dest: &Path,
@@ -954,10 +956,35 @@ fn check_image_space(
     downloading: bool,
     free: impl Fn(&Path) -> Option<u64>,
 ) -> Result<(), String> {
+    check_image_space_with(staging, dest, needed, downloading, same_device(staging, dest), free)
+}
+
+fn check_image_space_with(
+    staging: &Path,
+    dest: &Path,
+    needed: u64,
+    downloading: bool,
+    shared_fs: bool,
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Result<(), String> {
     if downloading {
         appimage::room(staging, needed, free(staging))?;
     }
-    appimage::room(dest, needed, free(dest))
+    let dest_needed = if downloading && shared_fs { needed.saturating_mul(2) } else { needed };
+    appimage::room(dest, dest_needed, free(dest))
+}
+
+fn same_device(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((fs::metadata(a), fs::metadata(b)), (Ok(ma), Ok(mb)) if ma.dev() == mb.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
+    }
 }
 
 /// Swap `ready` into `install` (running version `current`); the staged copy is removed after.
@@ -1797,5 +1824,9 @@ mod tests {
         // Cached retry skips staging, but still rejects low space in destination.
         assert_eq!(check_image_space(staging, dest, 100, false, |p| Some(if p == staging { 50 } else { 200 })), Ok(()));
         assert!(check_image_space(staging, dest, 100, false, |p| Some(if p == staging { 200 } else { 50 })).unwrap_err().contains("/apps"));
+        // When downloading onto the same filesystem as destination, require 2x needed.
+        assert!(check_image_space_with(staging, dest, 100, true, true, |_| Some(150)).unwrap_err().contains("/apps"));
+        assert_eq!(check_image_space_with(staging, dest, 100, true, true, |_| Some(200)), Ok(()));
+        assert_eq!(check_image_space_with(staging, dest, 100, false, true, |_| Some(100)), Ok(()));
     }
 }

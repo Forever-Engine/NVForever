@@ -23,13 +23,21 @@ pub struct ImageFile {
     /// Which file that was at the start (device and inode). The running launcher's version says
     /// nothing about another file that has taken the name since.
     id: Option<(u64, u64)>,
+    /// Which file was put at `path` right before launching the new AppImage, so `put_back`
+    /// refuses to overwrite an external replacement made during the startup window.
+    installed_id: Option<(u64, u64)>,
 }
 
 impl ImageFile {
     /// The file at `path` (the runtime's `APPIMAGE`); called once, at the launcher's start.
     pub fn new(path: &Path) -> ImageFile {
         let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        ImageFile { id: file_id(&path), path }
+        ImageFile { id: file_id(&path), installed_id: None, path }
+    }
+
+    /// Record the file currently at `path` after a swap, before starting it.
+    pub fn remember_installed(&mut self) {
+        self.installed_id = file_id(&self.path);
     }
 
     /// Why the launcher cannot replace the file, in words for the player. Asked on every frame
@@ -152,8 +160,16 @@ impl ImageFile {
     /// The version just put in place did not start: `current`, which was kept a moment ago, gets
     /// the name back. The other one is not kept, it does not run here.
     pub fn put_back(&mut self, current: &str, game: Option<&GameInstall>) -> Result<(), String> {
+        if !safe_component(current) {
+            return Err(format!("unusable version {current:?}"));
+        }
         guard_write(&self.path, game).map_err(|e| e.to_string())?;
         let _lock = self.lock()?;
+        if let Some(expected) = self.installed_id {
+            if file_id(&self.path) != Some(expected) {
+                return Err("the AppImage was replaced after the update, so the older version was not put back".into());
+            }
+        }
         let kept = self.kept_as(current);
         guard_write(&kept, game).map_err(|e| e.to_string())?;
         if !fs::symlink_metadata(&kept).is_ok_and(|m| m.is_file()) {
@@ -162,6 +178,7 @@ impl ImageFile {
         fs::rename(&kept, &self.path).map_err(|e| format!("{}: {e}", kept.display()))?;
         // The same file as before where it was kept as a hard link, else a copy of it.
         self.id = file_id(&self.path);
+        self.installed_id = None;
         self.sync_dir();
         Ok(())
     }
@@ -169,6 +186,9 @@ impl ImageFile {
     /// At the launcher's start: remove what a swap cut short before its rename left (the new
     /// file, and the running version kept beside itself). Not while another launcher works there.
     pub fn tidy(&self, current: &str, game: Option<&GameInstall>) {
+        if !safe_component(current) {
+            return;
+        }
         let Ok(_lock) = self.lock() else { return };
         if self.check(game).is_err() {
             return;
@@ -244,16 +264,28 @@ pub fn room(dir: &Path, needed: u64, free: Option<u64>) -> Result<(), String> {
 }
 
 /// `from` under the name `to`, whole: a second name for the same file where the file system
-/// has those (no space, no time), else a copy.
+/// has those (no space, no time), else a fresh exclusive copy without following symlinks.
 fn copy_of(from: &Path, to: &Path) -> io::Result<()> {
     match fs::remove_file(to) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
     fs::hard_link(from, to).or_else(|_| {
-        fs::copy(from, to).map(|_| ()).inspect_err(|_| {
+        let mut src = File::open(from)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+        }
+        let mut dst = opts.open(to)?;
+        let copied = io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all());
+        if copied.is_err() {
+            drop(dst);
             let _ = fs::remove_file(to);
-        })
+        }
+        copied
     })
 }
 
@@ -261,9 +293,13 @@ fn copy_of(from: &Path, to: &Path) -> io::Result<()> {
 fn make_runnable(new: &Path, old: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mode = fs::symlink_metadata(old)?.permissions().mode() & 0o777 | 0o500;
-        fs::set_permissions(new, fs::Permissions::from_mode(mode))
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(new)?;
+        file.set_permissions(fs::Permissions::from_mode(mode))
     }
     #[cfg(not(unix))]
     {
@@ -308,6 +344,11 @@ fn try_out(image: &Path, version: &str, log: &Path) -> Result<(), String> {
         let mut c = command(image);
         // AppRun shows no notice: what it says is in the error below.
         c.args(["--game", "--version"]).env("NVFOREVER_NO_NOTICE", "1").stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            c.process_group(0);
+        }
         let mut child = spawn(&mut c)?;
         let since = Instant::now();
         loop {
@@ -315,6 +356,10 @@ fn try_out(image: &Path, version: &str, log: &Path) -> Result<(), String> {
                 return Ok(Some(status));
             }
             if since.elapsed() > TRY_OUT {
+                #[cfg(unix)]
+                if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+                    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Ok(None);
@@ -647,6 +692,39 @@ mod tests {
         // Once unlocked, check() runs and notices the replacement.
         assert!(!own.install(&r, "1.0.0", None).unwrap_err().contains("another launcher"));
         assert!(!own.roll_back("1.0.0", None).unwrap_err().contains("another launcher"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn copy_of_never_overwrites_through_a_symlink() {
+        let d = tmp("copy-of-symlink");
+        let (src, target, link) = (d.join("src"), d.join("target"), d.join("link"));
+        fs::write(&src, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+        symlink(&target, &link).unwrap();
+        copy_of(&src, &link).unwrap();
+        assert!(!fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(fs::read(&link).unwrap(), b"new");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn put_back_rejects_unsafe_version_and_external_replacement() {
+        let d = tmp("put-back-guards");
+        let dir = d.join("apps");
+        let file = dir.join(APPIMAGE_FILE);
+        image(&file, "1.0.0", "");
+        let mut own = ImageFile::new(&file);
+        assert!(own.put_back("../1.0.0", None).unwrap_err().contains("unusable version"));
+        own.install(&ready(&d, "1.1.0", ""), "1.0.0", None).unwrap();
+        own.remember_installed();
+        // External replacement after the update: put_back must refuse to overwrite it.
+        let other = dir.join("other");
+        image(&other, "2.0.0", "");
+        fs::rename(&other, &file).unwrap();
+        assert!(own.put_back("1.0.0", None).unwrap_err().contains("replaced after the update"));
+        assert_eq!(is(&file), "2.0.0");
         let _ = fs::remove_dir_all(&d);
     }
 }

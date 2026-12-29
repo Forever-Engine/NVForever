@@ -1455,6 +1455,9 @@ impl App {
     /// before the swap, but only its launcher shows whether that one runs here.
     fn start_image(&mut self, image: &update::ImageFile, version: &str, reason: &str, why: &'static str) {
         self.inbox = None;
+        if let Some(i) = &mut self.image {
+            i.remember_installed();
+        }
         match image.restart(reason) {
             Ok(child) => {
                 self.started = Some(Started { child, at: std::time::Instant::now(), version: version.to_string(), why });
