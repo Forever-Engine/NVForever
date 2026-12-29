@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -452,8 +455,25 @@ class UnitChecks(unittest.TestCase):
             if linked:
                 fake_info = {"external": [], "vendor": [], "project": [], "rev_deps": {}, "pkg_by_id": {}}
                 with mock.patch.object(rdc, "classify_workspace", return_value=fake_info):
-                    with self.assertRaises(rdc.UnsafeTargetPathError):
-                        rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+                    gh_restore_out = root / "restore_out.txt"
+                    restore_buf = io.StringIO()
+                    with (
+                        mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_restore_out)}),
+                        contextlib.redirect_stdout(restore_buf),
+                    ):
+                        rc = rdc.main(
+                            ["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"]
+                        )
+                    # cmd_restore fails open by safely discarding target/ without touching outside files.
+                    self.assertEqual(rc, 0)
+                    self.assertFalse(target.exists())
+                    self.assertIn("::warning::", restore_buf.getvalue())
+                    self.assertIn("cache-valid=false", gh_restore_out.read_text(encoding="utf-8"))
+                    self.assertEqual(ext_manifest.read_text(encoding="utf-8"), '{"version": 2, "crates": {}}\n')
+
+                    # Recreate linked manifest to verify cmd_prune rejects it without writing outside.
+                    target.mkdir(parents=True)
+                    os.symlink(ext_manifest, manifest_link)
                     gh_out = root / "prune_out.txt"
                     with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}):
                         rc = rdc.main(["prune", "--repo-root", str(repo), "--workspaces", "engine -> target"])
@@ -625,6 +645,732 @@ class UnitChecks(unittest.TestCase):
                 rc = rdc.main(["prune", "--repo-root", str(repo), "--workspaces", "engine -> target"])
             self.assertEqual(rc, 0)
             mock_clean.assert_not_called()
+
+    def test_restore_fault_tolerance_discards_target_and_continues(self):
+        for label, exc in (
+            ("missing-cargo", FileNotFoundError("cargo not found")),
+            ("unreadable-file", PermissionError("access denied")),
+            ("corrupt-metadata", subprocess.CalledProcessError(101, ["cargo", "metadata"])),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                repo = root / "repo"
+                target = repo / "engine" / "target"
+                write_file(target / "release" / "deps" / "stale.rlib", "stale bytes")
+                gh_out = root / "github_output.txt"
+                buf = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+                    mock.patch.object(rdc, "classify_workspace", side_effect=exc),
+                    contextlib.redirect_stdout(buf),
+                ):
+                    rc = rdc.main(
+                        [
+                            "restore",
+                            "--repo-root",
+                            str(repo),
+                            "--workspaces",
+                            "engine -> target",
+                            "--cache-hit",
+                            "true",
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                self.assertFalse(target.exists(), f"{label}: stale target must be removed")
+                out = buf.getvalue()
+                self.assertIn("::warning::", out)
+                self.assertIn("CACHE_FORMAT_VERSION", out)
+                self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
+
+    def test_restore_discards_target_with_linked_profile_without_deleting_outside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+            target.mkdir(parents=True)
+            outside = root / "outside"
+            sentinel = outside / "precious.txt"
+            write_file(sentinel, "must survive")
+            linked_profile = target / "release"
+            created = False
+            try:
+                os.symlink(outside, linked_profile, target_is_directory=True)
+                created = True
+            except OSError:
+                if os.name == "nt":
+                    res = subprocess.run(
+                        ["cmd", "/c", "mklink", "/J", str(linked_profile), str(outside)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    created = res.returncode == 0
+            if not created:
+                self.skipTest("platform does not permit creating directory links")
+
+            fake_info = {
+                "external": [],
+                "vendor": [
+                    {
+                        "id": "v1",
+                        "name": "patched_a",
+                        "targets": [{"name": "patched_a", "kind": ["lib"]}],
+                        "_vendor_dir": repo / "vendor" / "patched_a",
+                        "_vendor_rel": "vendor/patched_a",
+                    }
+                ],
+                "project": [],
+                "rev_deps": {},
+                "pkg_by_id": {"v1": {"id": "v1", "name": "patched_a", "targets": []}},
+            }
+            gh_out = root / "github_output.txt"
+            buf = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+            self.assertEqual(rc, 0)
+            self.assertFalse(target.exists())
+            self.assertTrue(sentinel.is_file(), "rmtree_no_follow must never delete outside link targets")
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "must survive")
+            self.assertIn("::warning::", buf.getvalue())
+            self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
+
+    def test_restore_stops_nonzero_only_when_target_removal_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+            write_file(target / "release" / "deps" / "stale.rlib", "stale bytes")
+            gh_out = root / "github_output.txt"
+            buf = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+                mock.patch.object(rdc, "classify_workspace", side_effect=PermissionError("read failed")),
+                mock.patch.object(rdc, "rmtree_no_follow", side_effect=PermissionError("unlink failed")),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+            self.assertEqual(rc, 1)
+            self.assertIn("::error::", buf.getvalue())
+            self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
+
+    def test_restore_mtime_failure_discards_target_or_stops_on_removal_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            vdir = repo / "vendor" / "patched_a"
+            write_file(vdir / "Cargo.toml", '[package]\nname = "patched_a"\nversion = "0.1.0"\n')
+            target = repo / "engine" / "target"
+            pkg = {
+                "id": "v1",
+                "name": "patched_a",
+                "targets": [{"name": "patched_a", "kind": ["lib"]}],
+                "manifest_path": str(vdir / "Cargo.toml"),
+                "_vendor_dir": vdir,
+                "_vendor_rel": "vendor/patched_a",
+            }
+            write_file(target / "release" / "deps" / "libpatched_a-1111111111111111.rlib", "rlib")
+            write_file(
+                target / "release" / ".fingerprint" / "patched_a-1111111111111111" / "invoked.timestamp",
+                "ts",
+            )
+            art_sha = rdc.hash_pkg_artifacts(target, pkg)
+            src_sha = rdc.hash_directory_tree(vdir)
+            write_file(
+                target / rdc.MANIFEST_NAME,
+                json.dumps(
+                    {
+                        "version": rdc.MANIFEST_VERSION,
+                        "crates": {
+                            "patched_a": {
+                                "rel_dir": "vendor/patched_a",
+                                "sha256": src_sha,
+                                "artifacts_sha256": art_sha,
+                                "mtime_sec": 1_700_000_000,
+                            }
+                        },
+                        "unbuilt": [],
+                    }
+                ),
+            )
+            fake_info = {
+                "external": [],
+                "vendor": [pkg],
+                "project": [],
+                "rev_deps": {},
+                "pkg_by_id": {"v1": pkg},
+            }
+
+            # Case 1: set_dir_mtime fails -> target discarded safely, exit 0.
+            gh_out = root / "out1.txt"
+            buf = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "set_dir_mtime", side_effect=PermissionError("utime denied")),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+            self.assertEqual(rc, 0)
+            self.assertFalse(target.exists())
+            self.assertIn("::warning::", buf.getvalue())
+            self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
+
+            # Case 2: set_dir_mtime fails AND target removal also fails -> exit 1.
+            write_file(target / "release" / "deps" / "libpatched_a-1111111111111111.rlib", "rlib")
+            write_file(
+                target / "release" / ".fingerprint" / "patched_a-1111111111111111" / "invoked.timestamp",
+                "ts",
+            )
+            art_sha = rdc.hash_pkg_artifacts(target, pkg)
+            write_file(
+                target / rdc.MANIFEST_NAME,
+                json.dumps(
+                    {
+                        "version": rdc.MANIFEST_VERSION,
+                        "crates": {
+                            "patched_a": {
+                                "rel_dir": "vendor/patched_a",
+                                "sha256": src_sha,
+                                "artifacts_sha256": art_sha,
+                                "mtime_sec": 1_700_000_000,
+                            }
+                        },
+                        "unbuilt": [],
+                    }
+                ),
+            )
+            gh_out2 = root / "out2.txt"
+            buf2 = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out2)}),
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "set_dir_mtime", side_effect=PermissionError("utime denied")),
+                mock.patch.object(rdc, "rmtree_no_follow", side_effect=PermissionError("rm denied")),
+                contextlib.redirect_stdout(buf2),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+            self.assertEqual(rc, 1)
+            self.assertIn("::error::", buf2.getvalue())
+            self.assertIn("cache-valid=false", gh_out2.read_text(encoding="utf-8"))
+
+    def test_restore_exact_cache_hit_warning_only_when_exact_hit_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+            write_file(target / rdc.MANIFEST_NAME, "not valid json")
+            fake_info = {"external": [], "vendor": [], "project": [], "rev_deps": {}, "pkg_by_id": {}}
+
+            # Exact hit rejected -> emits ::warning:: pointing to CACHE_FORMAT_VERSION.
+            buf_hit = io.StringIO()
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                contextlib.redirect_stdout(buf_hit),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-hit",
+                        "true",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse(target.exists(), "corrupt manifest must trigger full target discard")
+            self.assertIn("::warning::", buf_hit.getvalue())
+            self.assertIn("CACHE_FORMAT_VERSION", buf_hit.getvalue())
+
+            # Fallback/miss rejected -> discards target with warning, does NOT emit exact-hit warning.
+            write_file(target / rdc.MANIFEST_NAME, "not valid json")
+            buf_miss = io.StringIO()
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                contextlib.redirect_stdout(buf_miss),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-hit",
+                        "false",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse(target.exists())
+            self.assertNotIn("Exact Actions cache hit failed validation", buf_miss.getvalue())
+
+            # Cold exact hit (target missing) -> still emits exact-hit ::warning:: and cache-valid=false.
+            gh_cold = root / "cold_out.txt"
+            buf_cold = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_cold)}),
+                contextlib.redirect_stdout(buf_cold),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-hit",
+                        "true",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("Exact Actions cache hit failed validation", buf_cold.getvalue())
+            self.assertIn("cache-valid=false", gh_cold.read_text(encoding="utf-8"))
+
+            # Fatal cleanup failure on exact hit -> emits BOTH ::error:: and exact-hit ::warning::.
+            write_file(target / rdc.MANIFEST_NAME, "not valid json")
+            gh_fatal = root / "fatal_out.txt"
+            buf_fatal = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_fatal)}),
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "rmtree_no_follow", side_effect=PermissionError("rm denied")),
+                contextlib.redirect_stdout(buf_fatal),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-hit",
+                        "true",
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error::", buf_fatal.getvalue())
+            self.assertIn("Exact Actions cache hit failed validation", buf_fatal.getvalue())
+            self.assertIn("cache-valid=false", gh_fatal.read_text(encoding="utf-8"))
+
+    def test_restore_unreadable_manifest_and_unexpected_exceptions_discard_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+            write_file(target / rdc.MANIFEST_NAME, '{"version": 2, "crates": {}}')
+            write_file(target / "release" / "deps" / "keep.rlib", "rlib")
+            fake_info = {"external": [], "vendor": [], "project": [], "rev_deps": {}, "pkg_by_id": {}}
+
+            # Unreadable manifest (PermissionError reading file) -> full discard + ::warning:: + exit 0.
+            real_read_text = Path.read_text
+
+            def denied_manifest_read(self_path: Path, *args, **kwargs):
+                if self_path.name == rdc.MANIFEST_NAME:
+                    raise PermissionError("manifest unreadable")
+                return real_read_text(self_path, *args, **kwargs)
+
+            gh_out = root / "out_unreadable.txt"
+            buf = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(Path, "read_text", denied_manifest_read),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+            self.assertEqual(rc, 0)
+            self.assertFalse(target.exists())
+            self.assertIn("::warning::", buf.getvalue())
+            self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
+
+            # Unexpected AttributeError / RuntimeError inside cache processing -> full discard + exit 0.
+            for exc in (AttributeError("malformed metadata"), RuntimeError("unexpected path error")):
+                write_file(target / "release" / "deps" / "stale.rlib", "stale")
+                gh_err = root / f"out_{type(exc).__name__}.txt"
+                buf_err = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_err)}),
+                    mock.patch.object(rdc, "classify_workspace", side_effect=exc),
+                    contextlib.redirect_stdout(buf_err),
+                ):
+                    rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+                self.assertEqual(rc, 0)
+                self.assertFalse(target.exists())
+                self.assertIn("::warning::", buf_err.getvalue())
+                self.assertIn("cache-valid=false", gh_err.read_text(encoding="utf-8"))
+
+    def test_restore_vendor_root_failure_discards_targets_or_stops_on_removal_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+            write_file(target / "release" / "deps" / "stale.rlib", "stale")
+            gh_out = root / "vroot_out.txt"
+            buf = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}),
+                mock.patch.object(
+                    rdc,
+                    "parse_vendor_roots",
+                    side_effect=rdc.UnsafeVendorTreeError("vendor root unreadable"),
+                ),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-hit",
+                        "true",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse(target.exists())
+            self.assertIn("::warning::", buf.getvalue())
+            self.assertIn("Exact Actions cache hit failed validation", buf.getvalue())
+            self.assertIn("cache-valid=false", gh_out.read_text(encoding="utf-8"))
+
+            # Removal failure during vendor-root recovery -> stops with exit 1 + ::error::.
+            write_file(target / "release" / "deps" / "stale.rlib", "stale")
+            gh_fail = root / "vroot_fail.txt"
+            buf_fail = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_fail)}),
+                mock.patch.object(rdc, "parse_vendor_roots", side_effect=PermissionError("denied")),
+                mock.patch.object(rdc, "rmtree_no_follow", side_effect=PermissionError("rm denied")),
+                contextlib.redirect_stdout(buf_fail),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target"])
+            self.assertEqual(rc, 1)
+            self.assertIn("::error::", buf_fail.getvalue())
+            self.assertIn("cache-valid=false", gh_fail.read_text(encoding="utf-8"))
+
+    def test_restore_multi_workspace_partial_recovery_and_witness_utime_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            vdir = repo / "vendor" / "patched_a"
+            write_file(vdir / "Cargo.toml", '[package]\nname = "patched_a"\nversion = "0.1.0"\n')
+            witness = vdir / "src" / "lib.rs"
+            write_file(witness, "pub fn x() -> u32 { 1 }\n")
+
+            root_target = repo / "target"
+            eng_target = repo / "engine" / "target"
+            pkg = {
+                "id": "v1",
+                "name": "patched_a",
+                "targets": [{"name": "patched_a", "kind": ["lib"]}],
+                "manifest_path": str(vdir / "Cargo.toml"),
+                "_vendor_dir": vdir,
+                "_vendor_rel": "vendor/patched_a",
+            }
+            src_sha = rdc.hash_directory_tree(vdir)
+
+            def populate_valid_target(tgt: Path) -> None:
+                write_file(tgt / "release" / "deps" / "libpatched_a-1111111111111111.rlib", "rlib")
+                write_file(
+                    tgt / "release" / ".fingerprint" / "patched_a-1111111111111111" / "invoked.timestamp",
+                    "ts",
+                )
+                art_sha = rdc.hash_pkg_artifacts(tgt, pkg)
+                write_file(
+                    tgt / rdc.MANIFEST_NAME,
+                    json.dumps(
+                        {
+                            "version": rdc.MANIFEST_VERSION,
+                            "crates": {
+                                "patched_a": {
+                                    "rel_dir": "vendor/patched_a",
+                                    "sha256": src_sha,
+                                    "artifacts_sha256": art_sha,
+                                    "mtime_sec": 1_700_000_000,
+                                    "precalc_witness": {
+                                        "rel": "src/lib.rs",
+                                        "mtime_ns": 1_700_000_000_000_000_000,
+                                    },
+                                }
+                            },
+                            "unbuilt": [],
+                        }
+                    ),
+                )
+
+            # Case 1: workspace 1 valid, workspace 2 fails -> workspace 2 discarded, workspace 1 preserved.
+            populate_valid_target(root_target)
+            write_file(eng_target / "release" / "deps" / "stale.rlib", "stale")
+            valid_info = {
+                "external": [],
+                "vendor": [pkg],
+                "project": [],
+                "rev_deps": {},
+                "pkg_by_id": {"v1": pkg},
+            }
+
+            def classify_ws(ws_root: Path, *_args, **_kwargs):
+                if ws_root.resolve() == (repo / "engine").resolve():
+                    raise PermissionError("engine metadata denied")
+                return valid_info
+
+            gh_out1 = root / "multi1.txt"
+            buf1 = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out1)}),
+                mock.patch.object(rdc, "classify_workspace", side_effect=classify_ws),
+                contextlib.redirect_stdout(buf1),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        ". -> target\nengine -> target",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertTrue(root_target.is_dir(), "valid workspace 1 target should remain")
+            self.assertFalse(eng_target.exists(), "faulted workspace 2 target must be discarded")
+            self.assertIn("::warning::", buf1.getvalue())
+            self.assertIn("cache-valid=false", gh_out1.read_text(encoding="utf-8"))
+
+            # Case 2: both workspaces valid, witness os.utime fails -> BOTH targets discarded, exit 0.
+            populate_valid_target(root_target)
+            populate_valid_target(eng_target)
+            real_utime = os.utime
+
+            def fail_witness_utime(path, *args, **kwargs):
+                if Path(path).resolve() == witness.resolve() and "ns" in kwargs:
+                    raise RuntimeError("witness utime failed")
+                return real_utime(path, *args, **kwargs)
+
+            gh_out2 = root / "multi2.txt"
+            buf2 = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out2)}),
+                mock.patch.object(rdc, "classify_workspace", return_value=valid_info),
+                mock.patch.object(os, "utime", side_effect=fail_witness_utime),
+                contextlib.redirect_stdout(buf2),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        ". -> target\nengine -> target",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse(root_target.exists(), "witness failure must discard root target")
+            self.assertFalse(eng_target.exists(), "witness failure must discard engine target")
+            self.assertIn("::warning::", buf2.getvalue())
+            self.assertIn("cache-valid=false", gh_out2.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows NTFS junction and handle-lock test")
+    def test_rmtree_no_follow_windows_junction_and_handle_lock_block_substitution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            sentinel = outside / "keep.txt"
+            write_file(sentinel, "junction sentinel")
+            target = root / "target"
+            sub = target / "sub"
+            ro_file = sub / "ro.txt"
+            write_file(ro_file, "readonly data")
+            os.chmod(ro_file, 0o444)
+            os.chmod(sub, 0o555)
+            junction = target / "junc_dir"
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                self.skipTest("mklink /J unavailable on host")
+
+            # Attempt to rename/substitute `sub` while `_rmtree_no_follow_win` holds its handle open;
+            # Windows MUST reject the rename because the handle omits FILE_SHARE_DELETE.
+            real_scandir = os.scandir
+            rename_blocked: list[bool] = []
+
+            def scandir_attempting_rename(p, *args, **kwargs):
+                if Path(str(p).removeprefix("\\\\?\\")).resolve() == sub.resolve():
+                    try:
+                        os.rename(sub, root / "substituted")
+                        rename_blocked.append(False)
+                    except PermissionError:
+                        rename_blocked.append(True)
+                return real_scandir(p, *args, **kwargs)
+
+            with mock.patch.object(os, "scandir", side_effect=scandir_attempting_rename):
+                rdc.rmtree_no_follow(target)
+
+            self.assertEqual(rename_blocked, [True], "open directory handle must block concurrent rename")
+            self.assertFalse(target.exists())
+            self.assertTrue(sentinel.is_file())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "junction sentinel")
+
+    def test_rmtree_no_follow_posix_dispatch_and_fd_substitution_defense(self):
+        # 1. Production dispatcher on CPython 3.11 POSIX (where os.lstat is NOT in os.supports_dir_fd,
+        #    only os.stat is) MUST select _rmtree_no_follow_fd, and fail closed if unsupported.
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.mkdir()
+            cpython311_dir_fd = {os.open, os.stat, os.unlink, os.rmdir}
+            with (
+                mock.patch.object(rdc.os, "name", "posix"),
+                mock.patch.object(rdc.os, "O_NOFOLLOW", 0x20000, create=True),
+                mock.patch.object(rdc.os, "supports_dir_fd", cpython311_dir_fd),
+                mock.patch.object(rdc.os, "supports_follow_symlinks", {os.stat}),
+                mock.patch.object(rdc.os, "supports_fd", {os.listdir}),
+                mock.patch.object(rdc, "_rmtree_no_follow_fd") as mock_fd,
+                mock.patch.object(rdc, "_rmtree_no_follow_win") as mock_win,
+            ):
+                self.assertTrue(rdc._supports_fd_rmtree())
+                rdc.rmtree_no_follow(target)
+                mock_fd.assert_called_once_with(target)
+                mock_win.assert_not_called()
+
+            # Unsupported POSIX host without dir_fd must fail closed rather than falling back unsafely.
+            with (
+                mock.patch.object(rdc.os, "name", "posix"),
+                mock.patch.object(rdc.os, "supports_dir_fd", set()),
+            ):
+                self.assertFalse(rdc._supports_fd_rmtree())
+                with self.assertRaises(rdc.UnsafeTargetPathError):
+                    rdc.rmtree_no_follow(target)
+
+        # 2. On real POSIX hosts (e.g. Ubuntu CI), verify production _supports_fd_rmtree() is True
+        #    and removes a nested symlink without touching outside files.
+        if os.name != "nt":
+            self.assertTrue(rdc._supports_fd_rmtree())
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                outside = root / "outside"
+                sentinel = outside / "keep.txt"
+                write_file(sentinel, "posix sentinel")
+                target = root / "target"
+                target.mkdir()
+                os.symlink(outside, target / "linked_dir")
+                rdc.rmtree_no_follow(target)
+                self.assertFalse(target.exists())
+                self.assertTrue(sentinel.is_file())
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "posix sentinel")
+
+        # 3. Descriptor-relative _rmtree_entry_fd rejects root symlinks, unlinks child symlinks
+        #    without opening them, and detects inode substitution between stat and fstat(child_fd).
+        def make_stat(mode: int, ino: int) -> os.stat_result:
+            return os.stat_result((mode, ino, 1, 1, 0, 0, 0, 0, 0, 0))
+
+        # Root symlink -> UnsafeTargetPathError without unlink/open.
+        with (
+            mock.patch.object(os, "stat", return_value=make_stat(stat.S_IFLNK | 0o777, 10)),
+            mock.patch.object(os, "unlink") as mock_unlink,
+            mock.patch.object(os, "open") as mock_open,
+        ):
+            with self.assertRaises(rdc.UnsafeTargetPathError):
+                rdc._rmtree_entry_fd(99, "target", is_root=True)
+            mock_unlink.assert_not_called()
+            mock_open.assert_not_called()
+
+        # Child symlink -> unlinked via dir_fd without calling open.
+        with (
+            mock.patch.object(os, "stat", return_value=make_stat(stat.S_IFLNK | 0o777, 11)),
+            mock.patch.object(os, "unlink") as mock_unlink,
+            mock.patch.object(os, "open") as mock_open,
+        ):
+            rdc._rmtree_entry_fd(99, "linked_sub", is_root=False)
+            mock_unlink.assert_called_once_with("linked_sub", dir_fd=99)
+            mock_open.assert_not_called()
+
+        # Inode substitution between stat(dir_fd) and fstat(child_fd) -> UnsafeTargetPathError before listdir.
+        with (
+            mock.patch.object(rdc.os, "O_NOFOLLOW", 0x20000, create=True),
+            mock.patch.object(os, "stat", return_value=make_stat(stat.S_IFDIR | 0o755, 100)),
+            mock.patch.object(os, "open", return_value=123),
+            mock.patch.object(os, "fstat", return_value=make_stat(stat.S_IFDIR | 0o755, 200)),
+            mock.patch.object(os, "listdir") as mock_listdir,
+            mock.patch.object(os, "close") as mock_close,
+        ):
+            with self.assertRaises(rdc.UnsafeTargetPathError):
+                rdc._rmtree_entry_fd(99, "sub", is_root=False)
+            mock_listdir.assert_not_called()
+            mock_close.assert_called_once_with(123)
+
+    def test_restore_phase2_probe_error_finalizes_cleanly_with_error_and_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+            write_file(target / "release" / "deps" / "stale.rlib", "stale")
+            real_exists = rdc._path_exists_or_link
+
+            # Case 1: Phase 1 succeeds (2 target checks: parse_workspaces + Phase 1 assert);
+            # Phase 2 target probe (3rd check onward) raises PermissionError -> finalized exit 1.
+            calls = {"target_checks": 0}
+
+            def fail_phase2_probe(p: Path) -> bool:
+                if p.resolve(strict=False) == target.resolve(strict=False):
+                    calls["target_checks"] += 1
+                    if calls["target_checks"] >= 3:
+                        raise PermissionError("phase2 probe denied")
+                return real_exists(p)
+
+            gh_out1 = root / "p2_out1.txt"
+            buf1 = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out1)}),
+                mock.patch.object(rdc, "_path_exists_or_link", side_effect=fail_phase2_probe),
+                contextlib.redirect_stdout(buf1),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-hit",
+                        "true",
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error::", buf1.getvalue())
+            self.assertIn("Exact Actions cache hit failed validation", buf1.getvalue())
+            self.assertIn("cache-valid=false", gh_out1.read_text(encoding="utf-8"))
+
+            # Case 2: _discard_all_targets existence probe raises PermissionError -> finalized exit 1.
+            calls["target_checks"] = 0
+            gh_out2 = root / "p2_out2.txt"
+            buf2 = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out2)}),
+                mock.patch.object(rdc, "parse_vendor_roots", side_effect=ValueError("bad roots")),
+                mock.patch.object(rdc, "_path_exists_or_link", side_effect=fail_phase2_probe),
+                contextlib.redirect_stdout(buf2),
+            ):
+                rc = rdc.main(
+                    [
+                        "restore",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-hit",
+                        "true",
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error::", buf2.getvalue())
+            self.assertIn("Exact Actions cache hit failed validation", buf2.getvalue())
+            self.assertIn("cache-valid=false", gh_out2.read_text(encoding="utf-8"))
 
 
 class RealRepoOfflineKeys(unittest.TestCase):

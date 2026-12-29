@@ -15,6 +15,19 @@ Fixes three gaps in stock Swatinem/rust-cache for NVForever's dual-workspace lay
    and its reverse-dependency closure are conservatively pruned from `target/` so
    Cargo rebuilds them cleanly.
 
+Attribution & license notice:
+Several heuristics in this script are modelled on `Swatinem/rust-cache` v2.9.3
+(commit `d1527c8f67ef9af357290475d4af4b0fab8f12e0`, licensed under LGPL-3.0,
+compatible with NVForever's GPL-3.0-or-later license):
+- Environment variable prefixes hashed into the compatibility key (`CARGO`, `CC`,
+  `CFLAGS`, `CXX`, `CMAKE`, `RUST`; `src/config.ts`).
+- Normalizing local package and path-dependency versions to `"0.0.0"` and path
+  dependency `path` fields to `""` before hashing manifests (`src/config.ts`).
+- Keeping only `-sys` unpacked sources under `CARGO_HOME/registry/src` and
+  referenced `.crate` files under `CARGO_HOME/registry/cache` (`src/cleanup.ts`).
+- Matching legacy Cargo target artifact stems by the prefix before the last `-`
+  (`src/cleanup.ts`).
+
 Standard library only (Python 3.11+, Linux and Windows).
 """
 
@@ -65,15 +78,18 @@ def normalize_rel_posix(path: Path, root: Path) -> str:
     return path.resolve().relative_to(root.resolve()).as_posix()
 
 
-def is_reparse_or_symlink(path: Path) -> bool:
-    st = os.lstat(path)
+def is_reparse_or_symlink_stat(st: os.stat_result) -> bool:
     if stat.S_ISLNK(st.st_mode):
         return True
-    file_attrs = getattr(st, "st_file_attributes", 0)
-    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    file_attrs = getattr(st, "st_file_attributes", 0) or 0
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0) or 0
     if reparse_flag and (file_attrs & reparse_flag):
         return True
     return False
+
+
+def is_reparse_or_symlink(path: Path) -> bool:
+    return is_reparse_or_symlink_stat(os.lstat(path))
 
 
 def _path_exists_or_link(path: Path) -> bool:
@@ -1127,10 +1143,282 @@ def assert_safe_target_for_mutation(ws_root: Path, target_dir: Path, repo_root: 
         )
 
 
+def _supports_fd_rmtree() -> bool:
+    return (
+        os.name != "nt"
+        and hasattr(os, "O_NOFOLLOW")
+        and os.open in os.supports_dir_fd
+        and os.stat in os.supports_dir_fd
+        and os.stat in os.supports_follow_symlinks
+        and os.listdir in os.supports_fd
+        and os.unlink in os.supports_dir_fd
+        and os.rmdir in os.supports_dir_fd
+    )
+
+
+def _rmtree_entry_fd(parent_fd: int, name: str, *, is_root: bool = False) -> None:
+    try:
+        st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if is_reparse_or_symlink_stat(st):
+        if is_root:
+            raise UnsafeTargetPathError(f"root target substituted with symlink: {name}")
+        try:
+            os.unlink(name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        try:
+            os.unlink(name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        return
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0)
+    try:
+        child_fd = os.open(name, flags, dir_fd=parent_fd)
+    except FileNotFoundError:
+        return
+    try:
+        fst = os.fstat(child_fd)
+        if not stat.S_ISDIR(fst.st_mode) or not os.path.samestat(st, fst):
+            raise UnsafeTargetPathError(f"directory substituted during deletion: {name}")
+        for child_name in os.listdir(child_fd):
+            _rmtree_entry_fd(child_fd, child_name, is_root=False)
+    finally:
+        os.close(child_fd)
+    try:
+        cur_st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if is_reparse_or_symlink_stat(cur_st) or not os.path.samestat(st, cur_st):
+        raise UnsafeTargetPathError(f"directory substituted before rmdir: {name}")
+    try:
+        os.rmdir(name, dir_fd=parent_fd)
+    except FileNotFoundError:
+        pass
+
+
+def _rmtree_no_follow_fd(path: Path) -> None:
+    parent_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    parent_fd = os.open(str(path.parent), parent_flags)
+    try:
+        _rmtree_entry_fd(parent_fd, path.name, is_root=True)
+    finally:
+        os.close(parent_fd)
+
+
+def _win32_long_path(path: Path) -> str:
+    s = os.path.abspath(str(path))
+    if s.startswith("\\\\?\\"):
+        return s
+    if s.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + s[2:]
+    return "\\\\?\\" + s
+
+
+_WIN32_RMTREE_API: tuple[Any, Any, Any, int] | None = None
+
+
+def _get_win32_rmtree_api() -> tuple[Any, Any, Any, int]:
+    global _WIN32_RMTREE_API
+    if _WIN32_RMTREE_API is not None:
+        return _WIN32_RMTREE_API
+    import ctypes
+    import ctypes.wintypes as wt
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [
+        wt.LPCWSTR,
+        wt.DWORD,
+        wt.DWORD,
+        wt.LPVOID,
+        wt.DWORD,
+        wt.DWORD,
+        wt.HANDLE,
+    ]
+    k32.CreateFileW.restype = wt.HANDLE
+    k32.CloseHandle.argtypes = [wt.HANDLE]
+    k32.CloseHandle.restype = wt.BOOL
+    k32.GetFileInformationByHandleEx.argtypes = [wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD]
+    k32.GetFileInformationByHandleEx.restype = wt.BOOL
+    k32.SetFileInformationByHandle.argtypes = [wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD]
+    k32.SetFileInformationByHandle.restype = wt.BOOL
+
+    class _FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("CreationTime", ctypes.c_longlong),
+            ("LastAccessTime", ctypes.c_longlong),
+            ("LastWriteTime", ctypes.c_longlong),
+            ("ChangeTime", ctypes.c_longlong),
+            ("FileAttributes", wt.DWORD),
+        ]
+
+    class _FileDispositionInfo(ctypes.Structure):
+        _fields_ = [("DeleteFile", wt.BOOLEAN)]
+
+    invalid_handle = wt.HANDLE(-1).value
+    _WIN32_RMTREE_API = (k32, _FileBasicInfo, _FileDispositionInfo, invalid_handle)
+    return _WIN32_RMTREE_API
+
+
+def _rmtree_no_follow_win(path: Path, *, is_root: bool = True) -> None:
+    """Windows handle-locked deletion that prevents directory substitution during traversal.
+
+    Opens each entry with `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS` and
+    OMITS `FILE_SHARE_DELETE`: while a directory handle is open, the Windows kernel forbids
+    renaming, deleting, or replacing that directory with a symlink or junction. Read-only
+    attributes and deletion are applied directly to the open handle via
+    `SetFileInformationByHandle`, eliminating pathname check-to-use gaps.
+    """
+    import ctypes
+
+    k32, FileBasicInfo, FileDispositionInfo, invalid_handle = _get_win32_rmtree_api()
+    DELETE = 0x00010000
+    FILE_READ_ATTRIBUTES = 0x0080
+    FILE_WRITE_ATTRIBUTES = 0x0100
+    FILE_SHARE_READ = 0x00000001
+    FILE_SHARE_WRITE = 0x00000002
+    OPEN_EXISTING = 3
+    FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+    FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+    FILE_ATTRIBUTE_READONLY = 0x00000001
+    FILE_ATTRIBUTE_DIRECTORY = 0x00000010
+    FILE_ATTRIBUTE_NORMAL = 0x00000080
+    FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
+    FILE_BASIC_INFO_CLASS = 0
+    FILE_DISPOSITION_INFO_CLASS = 4
+    ERROR_FILE_NOT_FOUND = 2
+    ERROR_PATH_NOT_FOUND = 3
+
+    win_path = _win32_long_path(path)
+    handle = k32.CreateFileW(
+        win_path,
+        DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        None,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        None,
+    )
+    if handle == invalid_handle:
+        err = ctypes.get_last_error()
+        if err in (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND):
+            return
+        raise ctypes.WinError(err)
+
+    try:
+        info = FileBasicInfo()
+        if not k32.GetFileInformationByHandleEx(
+            handle, FILE_BASIC_INFO_CLASS, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        attrs = info.FileAttributes
+        is_reparse = bool(attrs & FILE_ATTRIBUTE_REPARSE_POINT)
+        is_dir = bool(attrs & FILE_ATTRIBUTE_DIRECTORY)
+        if is_reparse and is_root:
+            raise UnsafeTargetPathError(f"root target substituted with reparse point: {path}")
+        if is_dir and not is_reparse:
+            # Handle stays open without FILE_SHARE_DELETE for the entire child traversal,
+            # preventing concurrent rename/substitution of this directory.
+            with os.scandir(win_path) as it:
+                child_names = [entry.name for entry in it]
+            for child_name in child_names:
+                _rmtree_no_follow_win(path / child_name, is_root=False)
+        if attrs & FILE_ATTRIBUTE_READONLY:
+            cleared = FileBasicInfo(
+                0, 0, 0, 0, (attrs & ~FILE_ATTRIBUTE_READONLY) or FILE_ATTRIBUTE_NORMAL
+            )
+            if not k32.SetFileInformationByHandle(
+                handle, FILE_BASIC_INFO_CLASS, ctypes.byref(cleared), ctypes.sizeof(cleared)
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+        disp = FileDispositionInfo(1)
+        if not k32.SetFileInformationByHandle(
+            handle, FILE_DISPOSITION_INFO_CLASS, ctypes.byref(disp), ctypes.sizeof(disp)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        k32.CloseHandle(handle)
+
+
+def rmtree_no_follow(path: Path) -> None:
+    """Recursively remove `path` without ever following symlinks or Windows NTFS junctions.
+
+    Uses descriptor-relative `O_NOFOLLOW` operations on POSIX and handle-locked
+    (`CreateFileW` without `FILE_SHARE_DELETE` + `SetFileInformationByHandle`) deletion on
+    Windows; fails closed if neither safe mechanism is supported.
+    """
+    if not _path_exists_or_link(path):
+        return
+    if os.name == "nt":
+        _rmtree_no_follow_win(path, is_root=True)
+    elif _supports_fd_rmtree():
+        _rmtree_no_follow_fd(path)
+    else:
+        raise UnsafeTargetPathError(
+            f"platform lacks safe descriptor-relative symlink-resistant deletion for {path}"
+        )
+
+
+def _emit_exact_hit_warning() -> None:
+    print(
+        "::warning::[rust-dep-cache] Exact Actions cache hit failed validation "
+        "(cache-valid=false). Because Actions cache keys are immutable, bump "
+        "CACHE_FORMAT_VERSION in .github/scripts/rust_dep_cache.py to rotate out "
+        "of the stale archive."
+    )
+
+
+def _discard_restored_target(ws_root: Path, target_dir: Path, repo_root: Path, reason: str) -> None:
+    """Safely discard a validated restored target directory so CI can continue without cache."""
+    assert_safe_target_for_mutation(ws_root, target_dir, repo_root)
+    rmtree_no_follow(target_dir)
+    print(
+        f"::warning::[rust-dep-cache] {reason}; "
+        f"removed restored {target_dir} to continue without cache"
+    )
+
+
 def cmd_restore(args: argparse.Namespace) -> int:
+    # Phase 1: destructive-path authorization. Fails closed (without deleting anything) if
+    # workspace/target config is invalid, escapes the repo, traverses a link, or cannot be
+    # verified safe (e.g. target/.git or target/Cargo.toml check denied).
     repo_root = Path(args.repo_root).resolve()
     workspaces = parse_workspaces(args.workspaces, repo_root)
-    vendor_roots = parse_vendor_roots(args.vendor_roots, repo_root)
+    for ws_root, target_dir in workspaces:
+        assert_safe_target_for_mutation(ws_root, target_dir, repo_root)
+
+    exact_cache_hit = str(getattr(args, "cache_hit", "") or "").strip().lower() == "true"
+
+    def _finish(valid: bool, exit_code: int) -> int:
+        if exact_cache_hit and not valid:
+            _emit_exact_hit_warning()
+        write_github_outputs({"cache-valid": "true" if valid else "false"})
+        return exit_code
+
+    def _discard_all_targets(reason: str) -> bool:
+        for ws_root, target_dir in workspaces:
+            try:
+                if _path_exists_or_link(target_dir):
+                    _discard_restored_target(ws_root, target_dir, repo_root, reason)
+            except Exception as rm_exc:
+                print(
+                    f"::error::[rust-dep-cache] {reason} and "
+                    f"removing {target_dir} also failed ({rm_exc}); stopping to avoid stale build"
+                )
+                return False
+        return True
+
+    # Phase 2: cache processing. Any unexpected fault discards restored target(s) safely and
+    # lets the job continue cleanly without cache; stop (exit 1) ONLY if target removal fails.
+    try:
+        vendor_roots = parse_vendor_roots(args.vendor_roots, repo_root)
+    except Exception as exc:
+        if not _discard_all_targets(f"vendor-root validation failed ({exc})"):
+            return _finish(False, 1)
+        return _finish(False, 0)
 
     # Track minimum safe mtime per shared vendor directory across ALL workspaces
     # (e.g. `windows-clippy` builds `. -> target` and `engine -> target` sharing `vendor/rapier3d`;
@@ -1140,205 +1428,200 @@ def cmd_restore(args: argparse.Namespace) -> int:
     all_valid = True
 
     for ws_root, target_dir in workspaces:
-        assert_safe_target_for_mutation(ws_root, target_dir, repo_root)
-        if not target_dir.is_dir():
-            print(f"[rust-dep-cache] cold target dir (no restore needed): {target_dir}")
-            all_valid = False
-            continue
-
         try:
-            info = classify_workspace(ws_root, repo_root, vendor_roots, locked=True)
-        except subprocess.CalledProcessError as exc:
-            # Never mutate Cargo.lock or turn cache validation into a misleading failure:
-            # discard validated cached target so the job's own `--locked` Cargo command runs cleanly.
-            print(
-                f"[rust-dep-cache] locked metadata failed in {ws_root} (rc={exc.returncode}); "
-                f"discarding cached {target_dir} so Cargo handles validation cleanly"
-            )
             assert_safe_target_for_mutation(ws_root, target_dir, repo_root)
-            rmtree_safe(target_dir)
-            all_valid = False
-            continue
+            if not _path_exists_or_link(target_dir):
+                print(f"[rust-dep-cache] cold target dir (no restore needed): {target_dir}")
+                all_valid = False
+                continue
+            if not target_dir.is_dir():
+                raise ValueError(f"restored target path is not a directory: {target_dir}")
 
-        vendor_pkgs = info["vendor"]
-        manifest_path = target_dir / MANIFEST_NAME
-        _assert_not_link(manifest_path, "manifest path")
+            info = classify_workspace(ws_root, repo_root, vendor_roots, locked=True)
+            vendor_pkgs = info["vendor"]
+            manifest_path = target_dir / MANIFEST_NAME
+            _assert_not_link(manifest_path, "manifest path")
 
-        manifest_crates: dict[str, Any] | None = None
-        manifest_unbuilt: set[str] = set()
-        if manifest_path.is_file():
-            try:
+            manifest_crates: dict[str, Any] | None = None
+            manifest_unbuilt: set[str] = set()
+            if _path_exists_or_link(manifest_path):
+                if not manifest_path.is_file():
+                    raise ValueError(f"manifest path is not a regular file: {manifest_path}")
                 loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-                if (
+                if not (
                     isinstance(loaded, dict)
                     and loaded.get("version") == MANIFEST_VERSION
                     and isinstance(loaded.get("crates"), dict)
                     and isinstance(loaded.get("unbuilt", []), list)
                     and all(isinstance(u, str) for u in loaded.get("unbuilt", []))
                 ):
-                    manifest_crates = loaded["crates"]
-                    manifest_unbuilt = set(loaded.get("unbuilt", []))
-            except Exception as exc:
-                print(f"[rust-dep-cache] corrupt manifest {manifest_path}: {exc}")
+                    raise ValueError(f"invalid manifest schema or version in {manifest_path}")
+                manifest_crates = loaded["crates"]
+                manifest_unbuilt = set(loaded.get("unbuilt", []))
 
-        if manifest_crates is None:
-            dirty_ids = {p["id"] for p in vendor_pkgs}
+            if manifest_crates is None:
+                # Intentional missing-manifest fallback (e.g. older/unmanifested cache):
+                # conservatively invalidate vendor packages and their reverse dependencies.
+                dirty_ids = {p["id"] for p in vendor_pkgs}
+                if dirty_ids:
+                    to_wipe = reverse_dep_closure_pkgs(dirty_ids, info["rev_deps"], info["pkg_by_id"])
+                    removed = remove_packages_from_target(target_dir, to_wipe)
+                    print(
+                        f"[rust-dep-cache] missing manifest in {target_dir}; "
+                        f"conservatively invalidated {len(to_wipe)} pkg(s) ({removed} entries)"
+                    )
+                all_valid = False
+                continue
+
+            dir_hashes: dict[Path, str] = {}
+            by_vdir: dict[Path, list[dict[str, Any]]] = {}
+            for vpkg in vendor_pkgs:
+                vdir: Path = vpkg["_vendor_dir"]
+                if vdir not in dir_hashes:
+                    dir_hashes[vdir] = hash_directory_tree(vdir)
+                by_vdir.setdefault(vdir, []).append(vpkg)
+
+            dirty_ids = set()
+            hits: list[str] = []
+            skipped_unbuilt: list[str] = []
+            misses: list[str] = []
+
+            for vdir, pkgs_in_dir in sorted(by_vdir.items(), key=lambda x: str(x[0])):
+                cur_sha = dir_hashes[vdir]
+                dir_mtimes: list[int] = []
+                dir_witnesses: list[tuple[Path, int]] = []
+                dir_ok = True
+                verified_in_dir: list[dict[str, Any]] = []
+                for vpkg in pkgs_in_dir:
+                    name = vpkg["name"]
+                    if name in manifest_unbuilt and name not in manifest_crates:
+                        # Package was genuinely not compiled by this targeted job when cached;
+                        # verify no stray artifacts exist in target/ before accepting absence.
+                        stray_files = collect_pkg_artifact_files(target_dir, vpkg)
+                        stray_fp = find_pkg_fingerprint_min_mtime(target_dir, vpkg)
+                        if stray_files or stray_fp is not None:
+                            dir_ok = False
+                            misses.append(f"{name}(unexpected-artifacts)")
+                        else:
+                            skipped_unbuilt.append(name)
+                        continue
+
+                    entry = manifest_crates.get(name)
+                    if not isinstance(entry, dict):
+                        dir_ok = False
+                        misses.append(f"{name}(not-in-manifest)")
+                        continue
+                    if entry.get("rel_dir") != vpkg["_vendor_rel"] or entry.get("sha256") != cur_sha:
+                        dir_ok = False
+                        misses.append(f"{name}(source-changed)")
+                        continue
+                    saved_mt = entry.get("mtime_sec")
+                    saved_art_sha = entry.get("artifacts_sha256")
+                    fp_mt_ns = find_pkg_fingerprint_min_mtime_ns(target_dir, vpkg)
+                    fp_mt = max(1, (fp_mt_ns // 1_000_000_000) - 2) if fp_mt_ns is not None else None
+                    cur_art_sha = hash_pkg_artifacts(target_dir, vpkg)
+                    if (
+                        not isinstance(saved_mt, int)
+                        or saved_mt <= 0
+                        or not isinstance(saved_art_sha, str)
+                        or fp_mt is None
+                        or fp_mt_ns is None
+                        or cur_art_sha is None
+                    ):
+                        dir_ok = False
+                        misses.append(f"{name}(artifacts-missing)")
+                        continue
+                    if cur_art_sha != saved_art_sha:
+                        dir_ok = False
+                        misses.append(f"{name}(artifacts-corrupt)")
+                        continue
+                    cand_mt = min(saved_mt, fp_mt)
+                    pw = entry.get("precalc_witness")
+                    if isinstance(pw, dict):
+                        pw_rel = pw.get("rel")
+                        pw_ns = pw.get("mtime_ns")
+                        if (
+                            isinstance(pw_rel, str)
+                            and isinstance(pw_ns, int)
+                            and pw_ns > 0
+                            and pw_ns <= fp_mt_ns
+                            and vpkg.get("manifest_path")
+                        ):
+                            wfile = _resolve_witness_file(
+                                Path(vpkg["manifest_path"]).parent, pw_rel, vendor_dir=vdir
+                            )
+                            if wfile is not None:
+                                # Keep every other file strictly older than the Precalculated witness.
+                                cand_mt = min(cand_mt, max(1, (pw_ns // 1_000_000_000) - 2))
+                                dir_witnesses.append((wfile, pw_ns))
+                    dir_mtimes.append(cand_mt)
+                    verified_in_dir.append(vpkg)
+
+                if dir_ok:
+                    if dir_mtimes:
+                        safe_mt = min(dir_mtimes)
+                        prev_mt = pending_mtimes.get(vdir)
+                        pending_mtimes[vdir] = safe_mt if prev_mt is None else min(prev_mt, safe_mt)
+                        for vpkg in verified_in_dir:
+                            hits.append(f"{vpkg['name']}(@{pending_mtimes[vdir]})")
+                        for wfile, pw_ns in dir_witnesses:
+                            if wfile not in pending_witnesses:
+                                pending_witnesses[wfile] = pw_ns
+                            elif pending_witnesses[wfile] != pw_ns:
+                                pending_witnesses[wfile] = None
+                else:
+                    for vpkg in pkgs_in_dir:
+                        dirty_ids.add(vpkg["id"])
+
             if dirty_ids:
                 to_wipe = reverse_dep_closure_pkgs(dirty_ids, info["rev_deps"], info["pkg_by_id"])
                 removed = remove_packages_from_target(target_dir, to_wipe)
+                manifest_path.unlink(missing_ok=True)
+                all_valid = False
                 print(
-                    f"[rust-dep-cache] missing/invalid manifest in {target_dir}; "
-                    f"conservatively invalidated {len(to_wipe)} pkg(s) ({removed} entries)"
+                    f"[rust-dep-cache] {target_dir}: {len(hits)} vendor hit(s), "
+                    f"{len(misses)} miss(es) [{', '.join(misses)}] -> invalidated "
+                    f"{len(to_wipe)} pkg(s) ({removed} entries). "
+                    f"(If an exact Actions cache key is persistently rejected, bump CACHE_FORMAT_VERSION.)"
                 )
-            manifest_path.unlink(missing_ok=True)
+            else:
+                unbuilt_note = f", {len(skipped_unbuilt)} unbuilt-for-job" if skipped_unbuilt else ""
+                print(
+                    f"[rust-dep-cache] {target_dir}: ALL {len(hits)} built vendor crate(s) "
+                    f"source+artifact verified HIT{unbuilt_note}"
+                )
+        except Exception as exc:
+            # A cache is only an optimization: on restore errors, safely discard the restored
+            # target directory (without following links) and let the job build cleanly from
+            # scratch. Stop with a non-zero exit ONLY if removing target_dir itself fails.
+            try:
+                _discard_restored_target(
+                    ws_root, target_dir, repo_root, f"restore failed in {ws_root} ({exc})"
+                )
+            except Exception as rm_exc:
+                print(
+                    f"::error::[rust-dep-cache] restore failed in {ws_root} ({exc}) and "
+                    f"removing {target_dir} also failed ({rm_exc}); stopping to avoid stale build"
+                )
+                return _finish(False, 1)
             all_valid = False
             continue
 
-        dir_hashes: dict[Path, str | None] = {}
-        dir_errors: dict[Path, str] = {}
-        by_vdir: dict[Path, list[dict[str, Any]]] = {}
-        for vpkg in vendor_pkgs:
-            vdir: Path = vpkg["_vendor_dir"]
-            if vdir not in dir_hashes:
-                try:
-                    dir_hashes[vdir] = hash_directory_tree(vdir)
-                except (UnsafeVendorTreeError, OSError) as exc:
-                    dir_hashes[vdir] = None
-                    dir_errors[vdir] = str(exc)
-            by_vdir.setdefault(vdir, []).append(vpkg)
+    try:
+        for vdir, safe_mt in sorted(pending_mtimes.items(), key=lambda x: str(x[0])):
+            set_dir_mtime(vdir, safe_mt)
 
-        dirty_ids: set[str] = set()
-        hits: list[str] = []
-        skipped_unbuilt: list[str] = []
-        misses: list[str] = []
+        for wfile, w_ns in sorted(pending_witnesses.items(), key=lambda x: str(x[0])):
+            if w_ns is not None and wfile.is_file() and not is_reparse_or_symlink(wfile):
+                os.utime(wfile, ns=(w_ns, w_ns))
+    except Exception as exc:
+        # Timestamp normalization failed after validation; discard restored targets so Cargo
+        # builds cleanly from scratch, stopping ONLY if target removal itself fails.
+        if not _discard_all_targets(f"timestamp normalization failed ({exc})"):
+            return _finish(False, 1)
+        all_valid = False
 
-        for vdir, pkgs_in_dir in sorted(by_vdir.items(), key=lambda x: str(x[0])):
-            cur_sha = dir_hashes[vdir]
-            if cur_sha is None:
-                reason = dir_errors.get(vdir, "unsafe-tree")
-                for vpkg in pkgs_in_dir:
-                    dirty_ids.add(vpkg["id"])
-                    misses.append(f"{vpkg['name']}(unsafe:{reason})")
-                continue
-
-            dir_mtimes: list[int] = []
-            dir_witnesses: list[tuple[Path, int]] = []
-            dir_ok = True
-            verified_in_dir: list[dict[str, Any]] = []
-            for vpkg in pkgs_in_dir:
-                name = vpkg["name"]
-                if name in manifest_unbuilt and name not in manifest_crates:
-                    # Package was genuinely not compiled by this targeted job when cached;
-                    # verify no stray artifacts exist in target/ before accepting absence.
-                    try:
-                        stray_files = collect_pkg_artifact_files(target_dir, vpkg)
-                    except (UnsafeVendorTreeError, OSError):
-                        stray_files = [Path("<unsafe>")]
-                    stray_fp = find_pkg_fingerprint_min_mtime(target_dir, vpkg)
-                    if stray_files or stray_fp is not None:
-                        dir_ok = False
-                        misses.append(f"{name}(unexpected-artifacts)")
-                    else:
-                        skipped_unbuilt.append(name)
-                    continue
-
-                entry = manifest_crates.get(name)
-                if not isinstance(entry, dict):
-                    dir_ok = False
-                    misses.append(f"{name}(not-in-manifest)")
-                    continue
-                if entry.get("rel_dir") != vpkg["_vendor_rel"] or entry.get("sha256") != cur_sha:
-                    dir_ok = False
-                    misses.append(f"{name}(source-changed)")
-                    continue
-                saved_mt = entry.get("mtime_sec")
-                saved_art_sha = entry.get("artifacts_sha256")
-                fp_mt_ns = find_pkg_fingerprint_min_mtime_ns(target_dir, vpkg)
-                fp_mt = max(1, (fp_mt_ns // 1_000_000_000) - 2) if fp_mt_ns is not None else None
-                try:
-                    cur_art_sha = hash_pkg_artifacts(target_dir, vpkg)
-                except (UnsafeVendorTreeError, OSError):
-                    cur_art_sha = None
-                if (
-                    not isinstance(saved_mt, int)
-                    or saved_mt <= 0
-                    or not isinstance(saved_art_sha, str)
-                    or fp_mt is None
-                    or fp_mt_ns is None
-                    or cur_art_sha is None
-                ):
-                    dir_ok = False
-                    misses.append(f"{name}(artifacts-missing)")
-                    continue
-                if cur_art_sha != saved_art_sha:
-                    dir_ok = False
-                    misses.append(f"{name}(artifacts-corrupt)")
-                    continue
-                cand_mt = min(saved_mt, fp_mt)
-                pw = entry.get("precalc_witness")
-                if isinstance(pw, dict):
-                    pw_rel = pw.get("rel")
-                    pw_ns = pw.get("mtime_ns")
-                    if (
-                        isinstance(pw_rel, str)
-                        and isinstance(pw_ns, int)
-                        and pw_ns > 0
-                        and pw_ns <= fp_mt_ns
-                        and vpkg.get("manifest_path")
-                    ):
-                        wfile = _resolve_witness_file(
-                            Path(vpkg["manifest_path"]).parent, pw_rel, vendor_dir=vdir
-                        )
-                        if wfile is not None:
-                            # Keep every other file strictly older than the Precalculated witness.
-                            cand_mt = min(cand_mt, max(1, (pw_ns // 1_000_000_000) - 2))
-                            dir_witnesses.append((wfile, pw_ns))
-                dir_mtimes.append(cand_mt)
-                verified_in_dir.append(vpkg)
-
-            if dir_ok:
-                if dir_mtimes:
-                    safe_mt = min(dir_mtimes)
-                    prev_mt = pending_mtimes.get(vdir)
-                    pending_mtimes[vdir] = safe_mt if prev_mt is None else min(prev_mt, safe_mt)
-                    for vpkg in verified_in_dir:
-                        hits.append(f"{vpkg['name']}(@{pending_mtimes[vdir]})")
-                    for wfile, pw_ns in dir_witnesses:
-                        if wfile not in pending_witnesses:
-                            pending_witnesses[wfile] = pw_ns
-                        elif pending_witnesses[wfile] != pw_ns:
-                            pending_witnesses[wfile] = None
-            else:
-                for vpkg in pkgs_in_dir:
-                    dirty_ids.add(vpkg["id"])
-
-        if dirty_ids:
-            to_wipe = reverse_dep_closure_pkgs(dirty_ids, info["rev_deps"], info["pkg_by_id"])
-            removed = remove_packages_from_target(target_dir, to_wipe)
-            manifest_path.unlink(missing_ok=True)
-            all_valid = False
-            print(
-                f"[rust-dep-cache] {target_dir}: {len(hits)} vendor hit(s), "
-                f"{len(misses)} miss(es) [{', '.join(misses)}] -> invalidated "
-                f"{len(to_wipe)} pkg(s) ({removed} entries). "
-                f"(If an exact Actions cache key is persistently rejected, bump CACHE_FORMAT_VERSION.)"
-            )
-        else:
-            unbuilt_note = f", {len(skipped_unbuilt)} unbuilt-for-job" if skipped_unbuilt else ""
-            print(
-                f"[rust-dep-cache] {target_dir}: ALL {len(hits)} built vendor crate(s) "
-                f"source+artifact verified HIT{unbuilt_note}"
-            )
-
-    for vdir, safe_mt in sorted(pending_mtimes.items(), key=lambda x: str(x[0])):
-        set_dir_mtime(vdir, safe_mt)
-
-    for wfile, w_ns in sorted(pending_witnesses.items(), key=lambda x: str(x[0])):
-        if w_ns is not None and wfile.is_file() and not is_reparse_or_symlink(wfile):
-            os.utime(wfile, ns=(w_ns, w_ns))
-
-    write_github_outputs({"cache-valid": "true" if all_valid else "false"})
-    return 0
+    return _finish(all_valid, 0)
 
 
 def cmd_prune(args: argparse.Namespace) -> int:
@@ -1489,6 +1772,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_restore = sub.add_parser("restore", help="Validate restored vendor manifest & mtimes")
     add_common(p_restore)
+    p_restore.add_argument(
+        "--cache-hit",
+        default="",
+        help="Exact cache-hit flag from actions/cache/restore (emits ::warning:: if true and cache-valid=false)",
+    )
 
     p_prune = sub.add_parser("prune", help="Prune project artifacts & write vendor manifest before save")
     add_common(p_prune)

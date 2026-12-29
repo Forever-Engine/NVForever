@@ -50,6 +50,7 @@ runs:
       env:
         NVF_WORKSPACES: ${{ inputs.workspaces }}
         NVF_VENDOR_ROOTS: ${{ inputs.vendor-roots }}
+        NVF_CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
       run: |
         if python3 -c 'import tomllib' >/dev/null 2>&1; then PY=python3; elif python -c 'import tomllib' >/dev/null 2>&1; then PY=python; else echo "Python 3.11+ (with tomllib) required" >&2; exit 1; fi
-        "$PY" .github/scripts/rust_dep_cache.py restore --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS"
+        "$PY" .github/scripts/rust_dep_cache.py restore --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS" --cache-hit "$NVF_CACHE_HIT"
