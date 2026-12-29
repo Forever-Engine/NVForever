@@ -638,6 +638,9 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(fnv_extender::nvse_jippp::call_as(&mut g, "sfx.esp", "ClearRuntimeNodes", None, &[XVal::Ref(AMMO)]).unwrap().unwrap(), n(6.0));
     // 7. Sparse path identity on duplicate leaf names under two branches + mode 2
     //    rotated/scaled world transform + singular zero-scale rejection.
+    // Step 5 enabled separate 1st/3rd-person player models; switch to 3rd-person camera so
+    // ModelHasBlock and omitted-pcModel NIF queries read the 3rd-person tree published below.
+    g.senses.first_person = false;
     let mut branch_a = mk("BranchA", Some(0), [0.0, 0.0, 0.0]);
     branch_a.scale = 2.0;
     branch_a.rotation = [0.0, 0.0, 90.0];
@@ -681,7 +684,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
     //      a second ModSyncedPos without reattaching is a no-op.
     //    - Unknown node ("NoSuchNodeXYZ") stays at target root pos (X=0) preserving angle on
     //      SyncPosAlt, while classic SynchronizePosition keeps main's no-fallback behavior.
-    q(&mut g, "PlayerREF.SetAngle Z 0\nTestBoxRef.SetPos X 200\nTestBoxRef.SetAngle Z 33");
+    q(&mut g, "PlayerREF.SetAngleEx 0 0 0\nTestBoxRef.SetPos X 200\nTestBoxRef.SetAngleEx 0 0 33");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"BranchB\" 5)"), n(1.0));
     let x_same = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     let az_same = match q(&mut g, "SetFunctionValue (TestBoxRef.GetAngle Z)") { XVal::Num(v) => v, o => panic!("{o:?}") };
@@ -705,7 +708,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
     let x2 = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
     assert!((x2 - 20.0).abs() < 1e-3, "second ModSyncedPos must be no-op: x2={x2}");
     // Unknown node name ("NoSuchNodeXYZ") falls back to target root pos & preserves angle.
-    q(&mut g, "PlayerREF.SetAngle Z 75\nTestBoxRef.SetPos X 50\nTestBoxRef.SetAngle Z 33");
+    q(&mut g, "PlayerREF.SetAngleEx 0 0 75\nTestBoxRef.SetPos X 50\nTestBoxRef.SetAngleEx 0 0 33");
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SyncPosAlt 4 PlayerREF \"NoSuchNodeXYZ\" 0)"), n(1.0));
     g.jip13_tick();
     let x_unk = match q(&mut g, "SetFunctionValue (TestBoxRef.GetPos X)") { XVal::Num(v) => v, o => panic!("{o:?}") };
