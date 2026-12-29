@@ -66,6 +66,8 @@ impl Plugin for ScriptInputPlugin {
             .add_systems(Update, script_moves.in_set(crate::player::MoveStep::Scripts).after(crate::PlaySet::Input).before(crate::PlaySet::Physics));
         #[cfg(target_os = "windows")]
         app.configure_sets(PreUpdate, ScriptPadBlockSet.after(crate::script_cursor::refresh));
+        #[cfg(not(target_os = "windows"))]
+        app.configure_sets(PreUpdate, ScriptPadBlockSet.after(crate::script_switches::refresh_cursor));
     }
 }
 
