@@ -1189,21 +1189,24 @@ fn ini_remove_key(text: &str, section: &str, key: &str) -> Option<String> {
 }
 
 /// INI text without a section, its heading and its keys; `None` when it has none.
+/// Preserves retained byte spans and original line terminators verbatim (LF, CRLF,
+/// mixed, comments, indentation, missing final newline) and yields `""` when the
+/// sole section is removed.
 fn ini_remove_section(text: &str, section: &str) -> Option<String> {
     let mut cur = String::new();
-    let mut out: Vec<&str> = Vec::new();
+    let mut out = String::with_capacity(text.len());
     let mut found = false;
-    for line in text.lines() {
+    for line in text.split_inclusive('\n') {
         let l = line.trim();
         if let Some(s) = l.strip_prefix('[') {
             cur = s.trim_end_matches(']').trim().to_ascii_lowercase();
             found |= cur == section;
         }
         if cur != section {
-            out.push(line);
+            out.push_str(line);
         }
     }
-    found.then(|| out.join("\r\n") + "\r\n")
+    found.then_some(out)
 }
 
 /// A number as LU writes it: no decimals for a whole number [observed: "fNum=6",
@@ -2050,14 +2053,22 @@ pub fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, Stri
             }
             zero
         }
-        // `section [file]`: the section and its keys removed [documented: RemoveINISection].
+        // `section [file]`: removes the named section and its keys (case-insensitive)
+        // when present, returning 1 whenever the target file exists and 0 only when the
+        // file is absent without creating it [documented: RemoveINISection; observed:
+        // `tools/capture/probes/remove_ini_section/`, `PROBE|remove_ini_section|abs=1,nof=0,hit=1`].
         "removeinisection" => {
             let sec = text(args, 0).unwrap_or_default().trim().to_ascii_lowercase();
             let path = ini_path(g, text(args, 1).as_deref());
-            if let Some(t) = g.mod_files.read(&path).and_then(|t| ini_remove_section(&t, &sec)) {
-                g.mod_files.write(&path, t);
+            match g.mod_files.read(&path) {
+                Some(t) => {
+                    if let Some(updated) = ini_remove_section(&t, &sec) {
+                        g.mod_files.write(&path, updated);
+                    }
+                    XVal::Num(1.0)
+                }
+                None => zero,
             }
-            zero
         }
         "getinisection" => {
             let sec = text(args, 0).unwrap_or_default().to_ascii_lowercase();
@@ -3018,5 +3029,28 @@ mod on_disk_tests {
             let _ = std::fs::remove_dir(&gr_link);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Exact-byte survival controls for `ini_remove_section`: original line endings
+    /// (LF-only, CRLF, mixed), unrelated comments/indentation, and missing final
+    /// newlines are preserved byte-for-byte; removing the sole section yields `""`.
+    #[test]
+    fn ini_remove_section_exact_bytes_and_sole_section() {
+        let lf = "[KeepSec]\nkeepKey=1\n\n[TargetSec]\nfoo=bar\n";
+        assert_eq!(super::ini_remove_section(lf, "absentsec"), None);
+        assert_eq!(super::ini_remove_section(lf, "targetsec").as_deref(), Some("[KeepSec]\nkeepKey=1\n\n"));
+
+        let mixed = "; header comment\n[KeepA]\n  indented = 1\r\n; keep comment\r\n[TargetSec]\r\nfoo=bar\n[KeepB]\nk2=2";
+        assert_eq!(
+            super::ini_remove_section(mixed, "targetsec").as_deref(),
+            Some("; header comment\n[KeepA]\n  indented = 1\r\n; keep comment\r\n[KeepB]\nk2=2")
+        );
+        assert_eq!(
+            super::ini_remove_section(mixed, "keepb").as_deref(),
+            Some("; header comment\n[KeepA]\n  indented = 1\r\n; keep comment\r\n[TargetSec]\r\nfoo=bar\n")
+        );
+
+        assert_eq!(super::ini_remove_section("[OnlySec]\nk=1\n", "onlysec").as_deref(), Some(""));
+        assert_eq!(super::ini_remove_section("[OnlySec]\r\nk=1", "onlysec").as_deref(), Some(""));
     }
 }
