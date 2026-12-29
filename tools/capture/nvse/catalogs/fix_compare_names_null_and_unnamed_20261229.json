@@ -45,7 +45,7 @@
           "functions_tested": [
             "CompareNames"
           ],
-          "claim": "Verify CompareNames sign convention, calling-ref default, case-insensitivity, null 0, and unnamed forms.",
+          "claim": "Verify CompareNames sign convention, calling-ref default, null 0, and unnamed forms.",
           "expected": "Record exact CompareNames return codes for named, null, unnamed, and calling-ref combinations.",
           "script_lines": [
             "ref rCaps = GetFormFromMod \"FalloutNV.esm\" \"F\"",

@@ -2313,9 +2313,9 @@ fn comparenames_handles_sign_case_null_unnamed_overrides_and_clones() {
         top(
             b"MISC",
             &[
-                record(b"MISC", 0, 0x200, &[sub(b"EDID", z("ItemA")), sub(b"FULL", z("Alpha"))]),
-                record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Beta"))]),
-                record(b"MISC", 0, 0x202, &[sub(b"EDID", z("ItemALower")), sub(b"FULL", z("ALPHA"))]),
+                record(b"MISC", 0, 0x200, &[sub(b"EDID", z("ItemA")), sub(b"FULL", z("Beta"))]),
+                record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Gamma"))]),
+                record(b"MISC", 0, 0x202, &[sub(b"EDID", z("ItemALower")), sub(b"FULL", z("BETA"))]),
                 record(b"MISC", 0, 0x203, &[sub(b"EDID", z("ItemUnnamed"))]),
             ]
             .concat(),
@@ -2333,9 +2333,10 @@ fn comparenames_handles_sign_case_null_unnamed_overrides_and_clones() {
             sub(b"DATA", vec![0; 8]),
         ],
     );
+    // Winning override reverses alphabetical order vs base ("Gamma" > "Beta" becomes "Aardvark" < "Beta").
     let over_bytes = [
         over_tes4,
-        top(b"MISC", &record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Gamma"))])),
+        top(b"MISC", &record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Aardvark"))])),
     ]
     .concat();
     let plugins = [
@@ -2353,12 +2354,13 @@ fn comparenames_handles_sign_case_null_unnamed_overrides_and_clones() {
     let f = Fixture { data, forms, refs };
     let mut g = game(&f);
 
-    // Sign convention (args[1] vs args[0]), calling-ref default, case-insensitivity, and winning override.
+    // Sign convention (args[1] vs args[0]), calling-ref default, case-folding, and winning-override reversal
+    // (before any runtime SetName, so ignoring the winning override would flip these signs).
     assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemA)"), n(0.0));
-    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(1.0)); // "Gamma" > "Alpha"
-    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemB ItemA)"), n(-1.0)); // "Alpha" < "Gamma"
-    assert_eq!(q(&mut g, "SetFunctionValue (RefA.CompareNames ItemB)"), n(-1.0)); // placed Alpha < Gamma
-    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemALower)"), n(0.0)); // "ALPHA" == "Alpha"
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(-1.0)); // "Aardvark" < "Beta"
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemB ItemA)"), n(1.0)); // "Beta" > "Aardvark"
+    assert_eq!(q(&mut g, "SetFunctionValue (RefA.CompareNames ItemB)"), n(1.0)); // placed "Beta" > "Aardvark"
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemALower)"), n(0.0)); // "BETA" == "Beta"
 
     // Live-observed null controls (fix_cmp_01_comparenames).
     assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (CompareNames rNull rNull)"), n(0.0));
@@ -2374,8 +2376,8 @@ fn comparenames_handles_sign_case_null_unnamed_overrides_and_clones() {
     assert_eq!(q(&mut g, "SetFunctionValue (RefA.CompareNames ItemUnnamed)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (RefUnnamed.CompareNames ItemA)"), n(0.0));
 
-    // Runtime rename / translation override flips ordering cleanly, and TempCloneForm inherits base FULL.
-    assert_eq!(q(&mut g, "ref cA\nlet cA := TempCloneForm ItemA\nSetFunctionValue (CompareNames ItemB cA)"), n(-1.0));
-    q(&mut g, r#"SetName "Aardvark" ItemB"#);
-    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(-1.0)); // "Aardvark" < "Alpha"
+    // TempCloneForm inherits base FULL, and runtime SetName flips ordering cleanly.
+    assert_eq!(q(&mut g, "ref cA\nlet cA := TempCloneForm ItemA\nSetFunctionValue (CompareNames ItemB cA)"), n(1.0)); // "Beta" > "Aardvark"
+    q(&mut g, r#"SetName "Zeta" ItemB"#);
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(1.0)); // "Zeta" > "Beta"
 }
