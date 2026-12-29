@@ -641,7 +641,7 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
   a launcher that is not the one the key asks for hands over to the other when it is
   installed (`hand_over_to_wanted_channel`; never after `--channel`, `--updated` or
   `--rolled-back`). On Nightly the version is the build id (`20261212.1`), shown as
-  "Nightly 12 Dec 2026" with a NIGHTLY mark; its updater compares build ids and keeps one
+  "Nightly 12 Dec 2026" in the theme's accent colour with a hover note; its updater compares build ids and keeps one
   previous nightly as `update/previous/v<build id>/`. The nightly's Version card also has
   **Choose a nightly…** (#8081): every nightly still published on NVForever-Nightly (the
   newest 7), newest first, the running one marked; the kept one rolls back at once, any other
