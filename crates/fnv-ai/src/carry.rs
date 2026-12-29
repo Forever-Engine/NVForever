@@ -598,7 +598,7 @@ pub enum AiEvent {
     FindGoes { package: FormId, object: FormId, length: f32 },
     /// A Find package: it has reached `object` and did `act` with it.
     Found { package: FormId, object: FormId, act: crate::errand::Act },
-    /// A Find package with Allow Buying: it bought one `item` from `vendor` for `price`
+    /// A Find or Use Item At package with Allow Buying: it bought one `item` from `vendor` for `price`
     /// caps (`crate::errand`).
     Bought { package: FormId, vendor: FormId, item: FormId, price: u32 },
     /// A Find package: no way to `object`, which it looks for, and so passes over; `why` as
@@ -609,8 +609,8 @@ pub enum AiEvent {
     /// A Use Item At package: it uses `thing` (furniture, or stands at it), or stays at
     /// the location (`None`: nothing to use found).
     UsesAt { package: FormId, thing: Option<FormId> },
-    /// A Use Item At package naming an item: it uses one it carries (`had` false: it
-    /// has none).
+    /// A Use Item At package that uses an item up: it uses one it carries, at the package's
+    /// location (`had` false: it has none, and found none).
     UsesItem { package: FormId, item: FormId, had: bool },
     /// An Ambush package: it lies in wait (`hidden`: sneaking).
     AmbushWaits { package: FormId, hidden: bool },
@@ -1453,7 +1453,7 @@ impl Ai {
         }
         let at = match (&a.goal, &a.errand) {
             (Some(Goal::Route(r)), _) if a.wait_until.is_some() => r.points.get(a.route_at)?.0,
-            (_, Some(crate::errand::Errand::UseAt { thing: Some(t) })) => *t,
+            (_, Some(crate::errand::Errand::UseAt { thing: Some(t), .. })) => *t,
             _ => return None,
         };
         is_idle_marker(game, at).then_some(at)

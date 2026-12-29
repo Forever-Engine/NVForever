@@ -997,11 +997,27 @@ use?"; Combat Package Flags "travel behavior on the way to the fire location, th
   target's base form or object type in the area around location 1 (nearest to the
   location, not to the actor; with an "in cell" location, nearest to the actor: #6936,
   The King took a floor mattress a floor below the suite chair his package names) that
-  no other actor uses or is going to (with Sit Down, only furniture to sit on); a base form that is an
-  ingestible (the Stealth Boys of Lonesome Road) it uses from its inventory where it
-  stands, if it carries one. It goes there and uses it: furniture it sits or lies on (the
-  engine's furniture code); anything else (a marker) it stands at, facing the way the
+  no other actor uses or is going to (with Sit Down, only furniture to sit on). It goes
+  there and uses it: furniture it sits or lies on (the engine's furniture code); an
+  activator it activates (#7376); anything else (a marker) it stands at, facing the way the
   object faces, and its goal is met [hypothesis for all of this].
+- **Items that are used up** (an ingestible: the Stealth Boys of Lonesome Road) it uses
+  at location 1, one it carries, else one it finds and takes there first
+  (`Ai::take_to_use`, #7376) [hypothesis; the Combat Package Flags page has it travel
+  before the package's normal behavior, and the issue's author cites the wiki's Use Item At
+  Package, a page not in the export and not read here]. Before #7376 it used a carried one
+  where it stood, and with none it was done at once. Without a way to location 1 it uses
+  none now: the package is set aside like any other.
+- **Where it looks and what it may do** (#7376): location 2 is the search area when the
+  package has one that is not "at package location", else the area around location 1; Allow
+  Stealing, Buying and Killing mean what they mean for a Find: an owned item is taken only
+  with the first (before, always), a vendor's stock is bought with the second, and someone
+  who carries one is attacked with the third and robbed once dead [hypothesis: all of it].
+  No Use Item At of the masters has a location 2 or one of these flags (§2), so only
+  mods' packages change by it.
+- **Not built** (#7376): with Sit Down and something other than furniture to use, finding
+  a chair near it to use it from; one package of the masters has Sit Down and names a
+  marker, and what its actor does in the original is not captured.
 - **On furniture the package is under way, not done** (#9793): the actors on theirs read
   procedure 28 (or 2), never 17 (§4) [observed], and an end script does not run on arrival:
   Montgomery under DLC02MontgomeryInitiallyLeaves was on its furniture for 61 s, and
