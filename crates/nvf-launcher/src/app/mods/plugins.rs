@@ -988,7 +988,10 @@ impl App {
             PathFor::IniExe => self.ini.exe = path.display().to_string(),
             PathFor::GameFolder => self.game_edit = path.display().to_string(),
             PathFor::HomeFolder => self.home_pending = Some(home_folder::Pending { to: path, copy: true }),
-            PathFor::LauncherExe => self.set_launcher_key("Exe", &path.display().to_string()),
+            PathFor::LauncherExe => match mounted_exe_refusal(&path, self.appimage_mount.as_deref()) {
+                Some(why) => self.message = Some((format!("{why}: the game program was not changed."), true)),
+                None => self.set_launcher_key("Exe", &path.display().to_string()),
+            },
             PathFor::ThemePicture { editor, part } => self.picture_chosen(editor, part, path),
         }
     }

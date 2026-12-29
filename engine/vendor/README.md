@@ -36,6 +36,12 @@ PC's keyboard and mouse are player 1's, whichever window has the focus, while in
 app writes as messages itself (test aids) still arrives. Off by default; nothing else
 changes.
 
+Third change (#10813), `src/lost_redraw.rs` and `src/state.rs`: on Windows the wait for a
+requested redraw in the continuous mode ends after 250 ms, unless the window is minimized.
+The redraw is then asked for again, and if it still does not come the app is updated
+without it; a log line counts it (the 1st, 2nd, 4th and so on). `lose_redraws(n)` drops the
+next `n` requests, for tests.
+
 Third change (split screen on Linux), `src/window_system.rs` and two lines in `src/lib.rs`
 (`WinitPlugin::build`): `window_system::set_x11(true)` makes the event loop X11's (winit's
 `EventLoopBuilderExtX11::with_x11`), XWayland under a Wayland desktop, though
@@ -1753,13 +1759,16 @@ wetness and rainfall as two packed UNORM16 values. Keep the matching
 original WebGL2 padding. Ordinary views and non-Faithful RTGI looks set
 `NVF_SURFACE_WEATHER` on the material fragment pipeline.
 
-[design] The shared CPU buffer also reserves 4,288 bytes after the 16-byte
+[design] The second 16 bytes hold the extracted `CloakLamp` world position and
+radius, zero when inactive. Keep this vec4 in both the cloak vector and
+weather shader layouts so weather parameters always start at byte 32.
+The shared CPU buffer reserves 4,288 bytes after the 32-byte
 prefix for an optional weather grid. Keep two vec4s for parameters and
 origin, 256 packed uvec4 cells, eight vec4 impulses and two vec4 radius
-groups in that order. The uniform is 4,304 bytes in total even on dry
-frames. Dry frames update only the 16-byte prefix after allocation and
+groups in that order. The uniform is 4,320 bytes in total even on dry
+frames. Dry frames update only the 32-byte prefix after allocation and
 after a one-time reset on deactivation. Only shaders with the weather
-definition read the additional data.
+definition read the weather grid.
 The resource defaults to zero and a zero enable flag selects the original
 packed wetness path. The grid takes 16 rows of 16 cells in world XZ.
 

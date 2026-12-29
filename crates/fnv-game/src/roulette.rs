@@ -2,7 +2,7 @@
 //! the places a bet can go (the table's model's bet points), what each pays, the bets on
 //! the table, the spin and the paying out. The casino record, the player's earnings and
 //! the winnings levels are blackjack's (`crate::blackjack`); the engine draws the table and
-//! the wheel (nvf-play `roulette`, nvforever `roulette_view.rs`).
+//! the wheel (nvf-minigames `roulette`, nvforever `roulette_view.rs`).
 
 use crate::game::Game;
 use fnv_sim::FormId;

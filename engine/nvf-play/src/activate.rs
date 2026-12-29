@@ -726,7 +726,12 @@ impl TargetPicker<'_,'_,'_>{
                         let action = match actor_action(rt.as_deref_mut(), sim, id, talkers) {
                             // Another player talks to it: wait for that one, by name
                             // (`crate::coop_talk`).
-                            Action::HostOnly { host } => Action::HostOnly { host: talk.and_then(|t| t.talkers.get(&id).cloned()).unwrap_or(host) },
+                            // Or, when it is known who, listen to that player's conversation
+                            // (`crate::coop_listen`).
+                            Action::HostOnly { host } => match talk.and_then(|t| t.talker_of(id)) {
+                                Some(player) => Action::Listen { player },
+                                None => Action::HostOnly { host: talk.and_then(|t| t.talkers.get(&id).cloned()).unwrap_or(host) },
+                            },
                             a => a,
                         };
                         (name, action)
@@ -1348,7 +1353,7 @@ pub(crate) fn activate(
     script: Option<ResMut<crate::script::ScriptState>>,
     locks: Option<Res<crate::control::ControlLocks>>,
     stats: Option<ResMut<crate::control::LockStats>>,
-    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
+    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::minigame_hooks::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
 ) {
     // A reference queued by a lock just opened, or by the perks' choice list answered
     // with the default action: activated as if E were pressed on it.
@@ -1455,6 +1460,11 @@ pub(crate) fn activate(
     // lock turning it down, nor counted as one.
     if staged.as_deref().is_some_and(|s| s.crossing()) {
         info!("activate: ignored, a seamless door is moving the player");
+        return;
+    }
+    // Nor while this player listens to another's conversation: E votes there
+    // (`crate::coop_listen`).
+    if crate::coop_listen::holds_input() {
         return;
     }
     // Scripts turned the player's movement off: world objects cannot be activated
@@ -1574,6 +1584,11 @@ pub(crate) fn activate(
             return;
         }
     }
+    if let Action::Listen { player } = t.action {
+        info!("activate 0x{:08X} {}: listen to the conversation of player {}", t.form_id, t.name, player + 1);
+        crate::coop_listen::ask(player);
+        return;
+    }
     if let Action::HostOnly { host } = &t.action {
         info!("activate 0x{:08X} {}: in another player's conversation, or its talk is the host's: wait for {host}", t.form_id, t.name);
         hud.show(trf("Wait for {host}", &[("host", host)]));
@@ -1651,19 +1666,19 @@ pub(crate) fn activate(
         return;
     }
     // A darts board, a Five Finger Fillet knife or a pool table in a co-op session with the
-    // extra games on: the co-op match opens on the activation (`crate::minigames`,
-    // `crate::pool`), the mod's own script is left alone. Single player never gets here.
-    if crate::coop_tables::native_on(match_tables.as_deref(), match_extra.as_deref()) && crate::minigames::claims(&sim, t.form_id) {
+    // extra games on: the co-op match opens on the activation (`nvf_minigames::minigames`,
+    // `nvf_minigames::pool`), the mod's own script is left alone. Single player never gets here.
+    if crate::coop_tables::native_on(match_tables.as_deref(), match_extra.as_deref()) && crate::minigame_hooks::claims_match_table(&sim, t.form_id) {
         sounds.write(crate::world_sounds::Activated { reference: t.form_id });
         info!("activate 0x{:08X} {}: a co-op match table, played natively", t.form_id, t.name);
         return;
     }
-    // A drinking contest's bottle: the contest's stake page (`crate::drink_world`), never taken
+    // A drinking contest's bottle: the contest's stake page (`nvf_minigames::drink_world`), never taken
     // or drunk from.
     if fnv_game::drink_table::bar_of_bottle(FormId(t.form_id)).is_some() {
         info!("activate 0x{:08X} {}: a drinking contest's bottle", t.form_id, t.name);
         if let Some(b) = bottles.as_mut() {
-            b.write(crate::drink_world::BottleUsed { bottle: t.form_id });
+            b.write(crate::minigame_hooks::BottleUsed { bottle: t.form_id });
         }
         return;
     }

@@ -1439,6 +1439,10 @@ impl Default for NifSurface {
 /// The part of [`NifSurface`] that selects the pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NifSurfaceKey {
+    /// First-person field copy, including when the menu is down.
+    pub first_person_cloak: bool,
+    /// First-person geometry redirected to the cloak render graph.
+    pub field_layer: bool,
     pub decal: bool,
     pub refract: bool,
     pub hard_edges: bool,
@@ -1491,7 +1495,11 @@ impl From<&NifSurface> for NifSurfaceKey {
 impl NifSurfaceKey {
     /// The key for `surface` with the output's HDR state given.
     fn with_hdr(surface: &NifSurface, hdr: bool) -> Self {
+        let first_person_cloak = surface.first_person && surface.refract && surface.pipboy_a.x < 0.0;
         NifSurfaceKey {
+            first_person_cloak,
+            field_layer: (first_person_cloak && surface.pipboy_a.y > 0.0)
+                || (surface.first_person && !surface.refract && surface.pipboy_screen && surface.refraction > 0.0),
             decal: surface.decal,
             refract: surface.refract,
             hard_edges: surface.hard_edges,
@@ -1596,7 +1604,9 @@ impl MaterialExtension for NifSurface {
         if key.bind_group_data.pipboy_screen && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push("PIPBOY_SCREEN".into());
-                if key.bind_group_data.first_person && key.bind_group_data.depth_write {
+                // The cloak graph composites its own scene and compares actual
+                // menu depth against the casing. Only ordinary panels use z = 0.
+                if key.bind_group_data.first_person && key.bind_group_data.depth_write && !key.bind_group_data.field_layer {
                     transmitting_display(fragment);
                 }
             }
@@ -1617,7 +1627,7 @@ impl MaterialExtension for NifSurface {
         surface_weather_opt_in(descriptor);
         rt_effects_opt_in(descriptor, &key.bind_group_data, key.mesh_key);
         if key.bind_group_data.refract {
-            refraction_pipeline(descriptor);
+            refraction_pipeline(descriptor, &key.bind_group_data);
         } else if key.bind_group_data.depth_write && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
                 depth_stencil.depth_write_enabled = Some(true);
@@ -1710,6 +1720,24 @@ impl MaterialExtension for NifSurface {
         }
         // Last: it reads the depth write and alpha to coverage set above.
         blended_discard(descriptor, key.mesh_key);
+        // The render graph moves these prepared items out of transmission for the
+        // duration of this frame. Both layers have independent single-sample depth.
+        if key.bind_group_data.field_layer && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push(if key.bind_group_data.refract { "NVF_CLOAK_VECTOR" } else { "NVF_CLOAK_MENU" }.into());
+                fragment.targets.truncate(1);
+                if let Some(Some(target)) = fragment.targets.first_mut() {
+                    target.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+                    target.blend = None;
+                }
+                descriptor.multisample.count = 1;
+                descriptor.multisample.alpha_to_coverage_enabled = false;
+                if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                    depth.depth_write_enabled = Some(true);
+                    depth.format = bevy::render::render_resource::TextureFormat::Depth32Float;
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -1726,7 +1754,7 @@ impl MaterialExtension for NifSurface {
 /// only when a reader before the refracting shapes draws something (the water). Heat haze
 /// or an explosion without water in view keeps one copy [engineering choice].
 pub fn refracts_after_water(surface: &NifSurface) -> bool {
-    surface.refract && !surface.transmission_anchor
+    (surface.refract || (surface.pipboy_screen && surface.refraction > 0.0)) && !surface.transmission_anchor
 }
 
 /// Draw the already composited scene and canvas before the other transparent
@@ -1762,12 +1790,18 @@ fn first_person_add_depth_discard(shaded_rgb: [f32; 3], out_a: f32, falloff: f32
     let peak = shaded_rgb[0].max(shaded_rgb[1]).max(shaded_rgb[2]);
     peak.max(0.0).powf(1.0 / MULTIPLY_GAMMA) * add_a.clamp(0.0, 1.0) < alpha_cut
 }
-/// shader gets `REFRACT` and no depth is written; a depth-only pass (the shadow maps; Bevy
-/// leaves such materials out of the view's prepass) passes no fragment.
-fn refraction_pipeline(descriptor: &mut RenderPipelineDescriptor) {
+
+/// The pipeline of a refracting shape (module notes, "Refraction"): in the main pass the
+/// shader gets `REFRACT`. World shapes and weapon heat haze leave depth alone.
+/// Only first-person cloak copies write squeezed first-person depth in the main
+/// pass so front bezel faces occlude back arm faces and Pip-Boy background blur keeps
+/// the refracted casing sharp [design].
+/// A depth-only pass (the shadow maps; Bevy leaves such materials out of the view's
+/// prepass) passes no fragment.
+fn refraction_pipeline(descriptor: &mut RenderPipelineDescriptor, key: &NifSurfaceKey) {
     let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
     if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
-        depth_stencil.depth_write_enabled = Some(false);
+        depth_stencil.depth_write_enabled = Some(!prepass && key.first_person_cloak);
         if prepass {
             depth_stencil.depth_compare = Some(CompareFunction::Never);
         }
@@ -2727,7 +2761,7 @@ mod tests {
     #[test]
     fn only_opaque_single_sampled_world_skin_takes_the_skin_split() {
         use bevy::render::render_resource::BlendState;
-        let skin = NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false };
+        let skin = NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false };
         let view = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NVF_SKIN_ALBEDO | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
         let main = main_pipeline(1, None);
         assert!(skin_split_applies(true, &main, view, &skin, true), "a face in the world view");
@@ -3081,7 +3115,7 @@ mod tests {
         // Only the switches in `NifSurfaceKey` select the pipeline; the falloff and the
         // emissive rule are uniforms. A nonzero alpha cut selects the discard variant.
         let mut surface = NifSurface::default();
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
         assert_eq!(surface.alpha_cut, 0.0);
         assert_eq!(surface.emissive_rule, Vec4::ZERO);
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, Vec4::ZERO);
@@ -3094,19 +3128,19 @@ mod tests {
         assert_eq!(NifSurfaceKey { may_discard: false, ..cut_key }, NifSurfaceKey::from(&NifSurface::default()));
         surface.alpha_cut = 0.0;
         surface.decal = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
         surface.hard_edges = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
         surface.shade_light = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
         // The refraction strength is a uniform; whether the shape refracts is the pipeline's.
         surface.refraction = 0.1;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
         surface.refract = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
         // A FaceGen offset selects the tinting shader and also enables the skin key bit.
         surface.facegen_offset = Some(Handle::default());
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { first_person_cloak: false, field_layer: false, decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false, may_discard: false });
         assert!(NifSurfaceKey::from(&NifSurface { lod_terrain: true, ..default() }).lod_terrain);
         assert!(!NifSurfaceKey::from(&NifSurface::default()).lod_terrain);
         assert!(NifSurfaceKey::from(&NifSurface { skin: true, ..default() }).skin);
@@ -3136,6 +3170,31 @@ mod tests {
     }
 
     #[test]
+    fn only_first_person_cloak_copies_write_refraction_depth() {
+        for (first_person, marker, raised, writes) in [
+            (true, 0.0, 0.0, false), // held weapon heat haze
+            (true, -1.0, 0.0, true),
+            (true, -1.0, 1.0, true),
+            (false, -1.0, 0.0, false),
+        ] {
+            let key = NifSurfaceKey::from(&NifSurface {
+                first_person,
+                refract: true,
+                pipboy_a: Vec4::new(marker, raised, 0.46, 0.0),
+                ..default()
+            });
+            let mut main = main_pipeline(1, None);
+            main.depth_stencil.as_mut().unwrap().depth_write_enabled = Some(!writes);
+            refraction_pipeline(&mut main, &key);
+            assert_eq!(depth_state(&main).0, Some(writes), "{key:?}");
+            assert_eq!(key.field_layer, raised > 0.0);
+            let mut shadow = prepass_pipeline(1);
+            refraction_pipeline(&mut shadow, &key);
+            assert_eq!(depth_state(&shadow), (Some(false), Some(CompareFunction::Never)));
+        }
+    }
+
+    #[test]
     fn nif_may_discard_def_for_alpha_cut_or_holes_main_pass() {
         let def = ShaderDefVal::from(NIF_MAY_DISCARD_DEF);
         let plain = NifSurfaceKey::from(&NifSurface::default());
@@ -3145,7 +3204,12 @@ mod tests {
         nif_may_discard_def(&mut opaque, &plain);
         assert!(!opaque.fragment.unwrap().shader_defs.contains(&def));
 
+        let cloak = NifSurface { first_person: true, refract: true, pipboy_a: Vec4::new(-1.0, 1.0, 0.46, 0.0), ..default() };
+        let uncut = NifSurfaceKey::from(&cloak);
+        assert!(uncut.field_layer && uncut.refract && !uncut.may_discard);
         for surface in [
+            NifSurface { refract: true, alpha_cut: 0.1, ..default() },
+            NifSurface { alpha_cut: 0.1, ..cloak },
             NifSurface { alpha_cut: 0.1, ..default() },
             NifSurface { holes: Vec4::new(128.0, 2.0, 0.0, 0.0), ..default() },
         ] {
@@ -3172,6 +3236,8 @@ mod tests {
 
         let shader = include_str!("nif_material.wesl").replace("\r\n", "\n");
         assert!(shader.contains("@if(NIF_MAY_DISCARD && VERTEX_UVS_A) if surface.holes.x >= 0.0"));
+        // Both ordinary refraction and NVF_CLOAK_VECTOR pass through this cutout.
+        assert!(shader.contains("@if(REFRACT && NIF_MAY_DISCARD) if pbr_input.material.base_color.a < surface.alpha_cut"));
         assert!(shader.contains("@if(NIF_MAY_DISCARD && !FIRST_PERSON_DEPTH_CUT) if pbr_input.material.base_color.a < surface.alpha_cut"));
         assert!(shader.contains("@if(NIF_MAY_DISCARD && FIRST_PERSON_DEPTH_CUT) if (pbr_input.material.flags"));
     }
