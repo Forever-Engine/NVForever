@@ -406,8 +406,10 @@ pub struct BlockedBlow {
 
 /// The player's recoil from a blocked blow (docs/design/combat-ai.md §14.3, #10777): "an actor
 /// is recoiling when their strike is blocked" [documented: GECK wiki Combat Style]. It lasts
-/// as long as its clip [hypothesis: the original's is not measured, observer check
-/// 10777-the-players-own-recoil]; the player may walk, turn and block meanwhile [design].
+/// its clip and [`RecoilTimes::after`], as the state it stands for does in the original
+/// (`GetAnimAction` 8); that no attack starts for as long is a [hypothesis], as is that the
+/// player may walk, turn and block meanwhile (observer check 10777-the-players-own-recoil).
+/// Changing weapons ends it at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct PlayerRecoil {
     t: f32,
@@ -415,17 +417,32 @@ struct PlayerRecoil {
     len: Option<f32>,
 }
 
-/// How long the player recoils without a clip to time it, seconds [design: as an NPC,
-/// nvforever `combat_stance::RECOIL_SECONDS`].
-const RECOIL_WITHOUT_CLIP: f32 = 1.0;
+/// How long the player's recoil lasts, seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RecoilTimes {
+    /// The clip's length, where the body has not read it: all six are as long [observed:
+    /// `nif decode`, #10777].
+    clip: f32,
+    /// How long the state outlasts the clip. Action 8 lasted 1.33 to 1.34 s with a knife and
+    /// 1.20 to 1.22 s with a bat or fists, for a clip of 1.17 s [observed: capture
+    /// `p214c_recoil_without_input_10777`, the recoil forced on the player by script].
+    after: f32,
+}
+
+impl RecoilTimes {
+    fn of(w: &WeaponStats) -> RecoilTimes {
+        let one_handed = w.anim_type.as_deref() == Some("Melee (1 Hand)");
+        RecoilTimes { clip: 1.17, after: if one_handed { 0.17 } else { 0.04 } }
+    }
+}
 
 impl PlayerRecoil {
     /// Run on by `dt`; `clip`: the length of the recoil clip when the body has read it.
     /// Whether it still goes on.
-    fn step(&mut self, dt: f32, clip: Option<f32>) -> bool {
+    fn step(&mut self, dt: f32, clip: Option<f32>, times: RecoilTimes) -> bool {
         self.t += dt.max(0.0);
         self.len = self.len.or(clip.filter(|l| *l > 0.0));
-        self.t < self.len.unwrap_or(RECOIL_WITHOUT_CLIP)
+        self.t < self.len.unwrap_or(times.clip) + times.after
     }
 }
 
@@ -4363,6 +4380,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
     c.ammo = None;
     c.melee = false;
     c.swings.reset();
+    c.recoil = None;
     anim.swing = None;
     let Some(id) = weapon else {
         anim.attack = None;
@@ -7776,10 +7794,10 @@ fn melee(
     if relayed_blocked && !w.automatic && c.recoil.is_none() {
         c.start_recoil(&mut anim);
     }
-    // A blocked blow's recoil: no attack starts until its clip is over (#10777).
+    // A blocked blow's recoil: no attack starts until it is over (#10777).
     if let Some(r) = c.recoil.as_mut() {
         let clip = anim.timing.attack_len.filter(|_| anim.timed.as_deref() == Some(fnv_actor::player_clips::RECOIL));
-        if r.step(dt * vats.as_deref().map_or(1.0, |v| v.player_rate()), clip) {
+        if r.step(dt * vats.as_deref().map_or(1.0, |v| v.player_rate()), clip, RecoilTimes::of(&w)) {
             return;
         }
         info!("combat: the player's recoil is over after {:.2} s", r.t);
@@ -13478,13 +13496,27 @@ mod tests {
             }
             use_key(&mut app, false);
             step(&mut app, 0.05);
-            step(&mut app, 0.06);
+            step(&mut app, 0.05);
+            assert!(app.world().resource::<Combat>().player_recoiling(), "a little longer than the clip");
+            step(&mut app, 0.05);
             let (c, anim) = (app.world().resource::<Combat>(), app.world().resource::<WeaponAnim>());
             assert!(!c.player_recoiling());
             assert_eq!((anim.swing.as_deref(), anim.recoils), (None, 1));
             assert_eq!(app.world().resource::<CombatStats>().swings, 1, "no press of the recoil is kept");
             assert!(tap_until_recoil(&mut app), "the next blow starts, and is blocked again");
             assert_eq!(app.world().resource::<WeaponAnim>().recoils, 2);
+        }
+
+        #[test]
+        fn a_one_handed_weapons_recoil_outlasts_its_clip_longer_than_the_others() {
+            let after = |t: &str| RecoilTimes::of(&WeaponStats { anim_type: Some(t.into()), ..Default::default() }).after;
+            assert!(after("Melee (1 Hand)") > after("Melee (2 Hand)"));
+            assert_eq!(after("Melee (2 Hand)"), after("Hand to Hand"));
+            let mut r = PlayerRecoil::default();
+            let times = RecoilTimes { clip: 1.0, after: 0.25 };
+            assert!(r.step(1.2, None, times));
+            assert!(r.step(0.2, Some(2.0), times), "the clip read since is longer");
+            assert!(!r.step(1.0, None, times));
         }
 
         /// Without a clip the recoil still ends; Use held through it attacks afterwards.

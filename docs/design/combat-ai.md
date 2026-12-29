@@ -1634,14 +1634,20 @@ still get through, and a reaction slower than the blow comes too late.
   block is broken cannot block for `CombatTuning::guard_break` (1 s) [design].
 - The NPC whose blow was blocked **recoils**: it plays its stance's recoil clip
   (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf` [observed: the archive]) and cannot
-  strike for 1.0 s [design]. While it recoils its opponent gets the Recoil/Stagger
+  strike for 1.39 s: every one of 16 blocked light blows recoiled, in the same reading as
+  the hit, and the next swing began 1.39 to 1.42 s later with a knife, a bat and fists
+  [observed: capture `p214d_npc_blow_on_blocking_npc_10777`, the original]. While it recoils its opponent gets the Recoil/Stagger
   Bonus [documented: "An actor is recoiling when their strike is blocked"].
 - The **player** recoils too (#10777; `nvf_play::combat`, `PlayerRecoil`). An ordinary melee or
   unarmed blow that is blocked ends the swing at once and plays the stance's recoil clip in
   both rigs. The six clips (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf` under
   `_1stperson` and `_male`) are 1.17 s long [observed: `nif decode`, reported in #10777].
-  - No attack starts until the clip is over [hypothesis: its length; observer check
-    10777-the-players-own-recoil]; without a clip, 1.0 s [design]. Presses made during it are
+  - No attack starts until the recoil is over: the clip and 0.17 s with a one-handed weapon,
+    0.04 s with the others, as long as `GetAnimAction` stays 8 when a script forces the
+    recoil on the player [observed: capture `p214c_recoil_without_input_10777`, the
+    original]. That attacks are barred for just as long is a [hypothesis] (observer check
+    10777-the-players-own-recoil). Changing weapons ends it at once [observed: the same
+    capture, by script]. Presses made during it are
     dropped, and a button still held counts as pressed when it ends [design]. The player may
     walk, turn and block meanwhile [hypothesis: not measured].
   - Its opponent gets the Recoil/Stagger Bonus and `GetAnimAction` reads 8, as for an NPC.
