@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "review_grad_top15_real_mods_20261228",
-  "description": "Clean-room live FNV 1.4.0.525 observer probe batch targeting the Top 15 highest-impact real-mod review rows (13 non-file-writing commands; ModLogPrint and RemoveINISection are excluded from committed catalogs by harness.py and probed in isolated staging).",
+  "description": "Clean-room live FNV 1.4.0.525 observer probe batch targeting 13 non-file-writing Top-15 real-mod review rows.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
