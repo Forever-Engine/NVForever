@@ -1,6 +1,6 @@
 [[scenario]]
 name = "combat-aim-keeps-still"
-source = "#ISSUE: with Camera Recoil off (the default) no shot moves the aim, as in the original (docs/spec-notes/combat-rules.md §3); the bloom is as in combat-bloom-recoil"
+source = "#10862: with Camera Recoil off (the default) no shot moves the aim, as in the original (docs/spec-notes/combat-rules.md §3); the bloom is as in combat-bloom-recoil"
 note = "combat-bloom-recoil's eight pulls of the 10mm Pistol, without the switch"
 areas = ["combat", "hud"]
 paths = ["crates/fnv-combat/src/spread.rs", "crates/fnv-combat/src/tuning.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/reticle.rs"]

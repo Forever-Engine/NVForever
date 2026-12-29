@@ -1,6 +1,6 @@
 [[scenario]]
 name = "first-person-fire-nod"
-source = "#ISSUE: each shot of some guns nods the first-person view by its fire clip's own turn of the camera node and brings it back, as the original does (docs/spec-notes/combat-rules.md §3: the figures measured there, degrees up / down: Hunting Shotgun 0.15 / 2.14, Anti-Materiel Rifle 6.71 / 13.11); the aim is never moved (combat-aim-keeps-still)"
+source = "#10862: each shot of some guns nods the first-person view by its fire clip's own turn of the camera node and brings it back, as the original does (docs/spec-notes/combat-rules.md §3: the figures measured there, degrees up / down: Hunting Shotgun 0.15 / 2.14, Anti-Materiel Rifle 6.71 / 13.11); the aim is never moved (combat-aim-keeps-still)"
 note = "one shot each from the hip: the Hunting Shotgun (0008ED0B) at 8 s, the Anti-Materiel Rifle (0008F21C) at 18 s; the equip clips nod the view too, so each figure is looked for among the lines"
 areas = ["combat", "player-body"]
 paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-play/src/combat.rs"]
