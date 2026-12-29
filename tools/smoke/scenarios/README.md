@@ -49,6 +49,10 @@ smoke command refuses to run.
   fails on one that does not (#7916). The marks from before that rule that no issue covers
   are listed in [known-failing-no-issue.toml](../known-failing-no-issue.toml), which only
   shrinks.
+  Once a month, `python tools/smoke known-failing` lists the marks whose issues are all
+  closed (one `gh api graphql` call; exit code 1 when there are some; `--all` lists every
+  mark with its issues' states). Each such mark either passes now (a run says "now passes",
+  and the mark goes) or needs an open issue in its reason (smoke/sweep.py).
 - "about N" in the prose is N ± 25 % (rounded outwards); "a dozen" is 9–15; counts
   the prose says vary are not checked beyond "at least one".
 - `paths` are globs over the files a branch changed (`**` any depth); `areas` are

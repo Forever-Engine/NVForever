@@ -15,6 +15,9 @@
                                 the Rust tests that need game data (docs/game-data-tests.md's table),
                                 with NVF_REQUIRE_GAME_DATA=1: one PASS/FAIL line per test binary
                                 (smoke/datatests.py, #7913)
+  known-failing [--all] [--states FILE]
+                                the known_failing marks whose issues are all closed, for the monthly
+                                sweep; one gh api graphql call per 100 issues (smoke/sweep.py, #7916)
   migrate [--base REV]          move the scenarios of the old single file tools/smoke/scenarios.toml
                                 (a branch made before #7965) into tools/smoke/scenarios/, then
                                 delete it (smoke/migrate.py)
@@ -78,7 +81,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import choose, datatests, fallback, front, integrity, migrate, misses, slots
+from . import choose, datatests, fallback, front, integrity, migrate, misses, slots, sweep
 from .expect import ScenarioError
 from .plan import Launch, plan, split_args, window_size
 from .runner import (Env, Locks, Verdict, default_lock_paths, exe_freshness, judge, missing_data_files,
@@ -102,6 +105,12 @@ def parser() -> argparse.ArgumentParser:
     d.add_argument("--cargo", default=None, help="the cargo to run (default cargo on the PATH)")
     d.add_argument("--verbose", action="store_true",
                    help="print a failing binary's whole output (to the terminal only; it can hold game text)")
+    k = sub.add_parser("known-failing", help="the known_failing marks whose issues are all closed")
+    k.add_argument("--scenarios", type=Path, default=SCENARIOS)
+    k.add_argument("--repo", type=Path, default=REPO)
+    k.add_argument("--all", action="store_true", help="every mark with its issues' states")
+    k.add_argument("--states", type=Path, default=None,
+                   help="a JSON object of issue number to OPEN/CLOSED, instead of asking GitHub")
     for name in ("run", "plan", "check", "list", "verify", "migrate"):
         q = sub.add_parser(name)
         q.add_argument("--scenarios", type=Path, default=SCENARIOS,
@@ -729,6 +738,8 @@ def main(argv=None) -> int:
     a.repo = a.repo.resolve()
     if a.cmd == "data-tests":
         return datatests.main(a, say)
+    if a.cmd == "known-failing":
+        return sweep.main(a, say)
     if a.cmd == "migrate":
         try:
             return cmd_migrate(a, say)
