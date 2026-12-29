@@ -3077,20 +3077,21 @@ mod on_disk_tests {
     #[test]
     fn mohidden_paths_are_skipped_by_disk_queries() {
         let root = std::env::temp_dir().join(format!("nvf-modfiles-mohidden-{}", std::process::id()));
+        let data = root.join("Data");
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("Config/sub.mohidden")).unwrap();
-        std::fs::create_dir_all(root.join("Config/SUB.MOHIDDEN")).unwrap();
-        std::fs::create_dir_all(root.join("Config/sub")).unwrap();
-        std::fs::write(root.join("Config/visible.ini"), b"ok").unwrap();
-        std::fs::write(root.join("Config/hidden.ini.mohidden"), b"no").unwrap();
-        std::fs::write(root.join("Config/sub.mohidden/a.ini"), b"no").unwrap();
-        std::fs::write(root.join("Config/SUB.MOHIDDEN/b.ini"), b"no").unwrap();
-        std::fs::write(root.join("Config/sub/keep.ini"), b"ok").unwrap();
+        std::fs::create_dir_all(data.join("Config/sub.mohidden")).unwrap();
+        std::fs::create_dir_all(data.join("Config/SUB.MOHIDDEN")).unwrap();
+        std::fs::create_dir_all(data.join("Config/sub")).unwrap();
+        std::fs::write(data.join("Config/visible.ini"), b"ok").unwrap();
+        std::fs::write(data.join("Config/hidden.ini.mohidden"), b"no").unwrap();
+        std::fs::write(data.join("Config/sub.mohidden/a.ini"), b"no").unwrap();
+        std::fs::write(data.join("Config/SUB.MOHIDDEN/b.ini"), b"no").unwrap();
+        std::fs::write(data.join("Config/sub/keep.ini"), b"ok").unwrap();
 
         let mut prev = None;
         super::update_roots(|r| {
             prev = Some(r.clone());
-            *r = super::Roots { read: vec![root.clone()], ..Default::default() };
+            *r = super::Roots { read: vec![data.clone()], ..Default::default() };
         });
         struct Guard(Option<super::Roots>);
         impl Drop for Guard {
