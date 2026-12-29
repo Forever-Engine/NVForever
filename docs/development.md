@@ -175,13 +175,21 @@ as skips. On a machine with the game, run them all with `NVF_REQUIRE_GAME_DATA=1
 lets a skip fail: the commands are in [game-data-tests.md](game-data-tests.md#running-them)
 (kept there, out of this page's command blocks, which list only the push checks).
 
-**Nothing runs them on a schedule yet.** A scheduled GitHub Actions job cannot: the hosted
-runners have no game data, and the data may not be uploaded to them (the charter). The
-route proposed is the owner's machine: the nightly run on main above (`main_run.py`)
-gets a step that runs the first command of game-data-tests.md, with `NVF_REQUIRE_GAME_DATA=1`, in its worktree
-and reports a failure the way it reports a new smoke failure. A self-hosted runner on a
-machine with the game installed would do the same from a workflow; either is the owner's
-decision.
+**One command runs them all** (#7913): `python tools/smoke data-tests --data <Data>` reads
+the table of game-data-tests.md, runs one `cargo test` per test binary with
+`NVF_REQUIRE_GAME_DATA=1` (a value already set in the environment is kept) and prints one
+line per binary, `PASS` or `FAIL` with the failing tests' names, then exits 1 when one failed
+(2 without a table or a Data folder). It writes no file: cargo's output, which can hold game
+text, stays in memory (`--verbose` prints a failing binary's output to the terminal). The
+machine with the game runs it beside its weekly smoke run, from the same checkout:
+
+```bash
+python tools/smoke data-tests --data "$D"
+```
+
+A scheduled GitHub Actions job cannot run them: the hosted runners have no game data, and
+the data may not be uploaded to them (the charter). Starting the command on a schedule on
+that machine (beside `main_run.py`, or from a self-hosted runner) is the owner's decision.
 
 ## Running
 
