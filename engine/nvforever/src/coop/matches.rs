@@ -1,5 +1,5 @@
 //! The host's checks on the guests' match messages (darts, pool, Five Finger Fillet:
-//! `nvf_play::coop_tables::matches`) and who is near whom for them [design]. The guard has
+//! `nvf_minigames::coop_tables::matches`) and who is near whom for them [design]. The guard has
 //! parsed the action and kept its size and rate; this adds what only the game knows:
 //!
 //! - **the host's Extra Co-op Games row is off: every message of these games is refused**
@@ -22,9 +22,9 @@ use bevy::prelude::*;
 use nvf_coop::action::{Actions, GameRule};
 use nvf_coop::guard::{Ctx, Rate, Reason, Verdict};
 use nvf_play::coop_mates::SocialMates;
-use nvf_play::coop_tables::{game, is_beat_game, read_view, view_reads, DartsAction, FilletAction, Tables, WATCH_RANGE};
+use nvf_minigames::coop_tables::{game, is_beat_game, read_view, view_reads, DartsAction, FilletAction, Tables, WATCH_RANGE};
 use nvf_play::extra_games::ExtraGames;
-use nvf_play::pool::PoolAction;
+use nvf_minigames::pool::PoolAction;
 use nvf_play::PlayState;
 use std::sync::atomic::{AtomicBool, Ordering};
 

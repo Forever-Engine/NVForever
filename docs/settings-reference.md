@@ -1033,7 +1033,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 - On the page: On: the Caravan table explains the chosen card and why one can't be played; the menu has Tips.
   Off: the game's messages. Not in the original.
-- Registered in `engine/nvf-play/src/caravan.rs`
+- Registered in `engine/nvf-minigames/src/caravan.rs`
 
 ### `location-load-screens`: Location-specific loading screens
 
@@ -2926,7 +2926,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 - On the page: On: a few of the Strip casinos' blackjack tables become poker tables. Off:
   every table plays blackjack, as in the original.
-- Registered in `engine/nvf-play/src/poker_tables.rs`
+- Registered in `engine/nvf-minigames/src/poker_tables.rs`
 
 ### `PipBoyGlance`: Pip-Boy glance
 

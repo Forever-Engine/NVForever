@@ -439,14 +439,16 @@ pub struct SneakBoundingBox(pub bool);
 
 /// Keep [`PhysState::sneak_bounding_box_fix`] and crouching human companions'
 /// [`crate::phys::NpcBody::sneak_crouch`] aligned with the live [`SneakBoundingBox`]
-/// setting so toggling it from the pause menu takes effect immediately.
+/// setting and any `SetOptionalPatch "bSneakBoundingBoxFix"` script override so toggling
+/// either takes effect immediately.
 pub(crate) fn sync_sneak_bounding_box(
     setting: Option<Res<SneakBoundingBox>>,
-    script: Option<Res<crate::script::ScriptState>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
     mut phys: Option<ResMut<PhysState>>,
 ) {
     let Some(p) = phys.as_deref_mut() else { return };
-    let enabled = setting.as_deref().is_some_and(|s| s.0);
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let enabled = crate::script::optional_patch_setting(&mut script, "bSneakBoundingBoxFix", setting_on);
     if p.sneak_bounding_box_fix != enabled {
         p.sneak_bounding_box_fix = enabled;
     }
@@ -2571,6 +2573,9 @@ fn step(
             b.steps_pushing[2] += u64::from(pushed != [0.0, 0.0]);
             b.pushes.extend(pushes);
             block_go = [block_go[0] + pushed[0] / dt, block_go[1] + pushed[1] / dt];
+            // Code mods' walls stop the player only (#8670): listed after the actors'
+            // clip, gone again with the truncate below.
+            all.extend(b.player_walls.iter().copied());
             let (asked, before) = (block_go, b.pushes.len());
             let clipped = clip(PLAYER, block_go, c.feet, c.params.radius, c.params.height, dt, &mut all, &mut b.pushes);
             b.steps_blocked += u64::from(clipped != asked);
