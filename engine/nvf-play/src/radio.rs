@@ -46,7 +46,8 @@
 //!   broadcast with the new conversation"]; it follows the lines' links until one links
 //!   nowhere, and the station then goes back to its programme or, not broadcasting, falls
 //!   silent [documented]. A call while the station is still saying a conversation's
-//!   line is not taken [design: the NCR Emergency Radio's quest asks every ten seconds].
+//!   line is not taken [design: the NCR Emergency Radio's quest asks every ten seconds],
+//!   nor one on a disabled station ([`Radio::takes_conversation`]).
 //! - **Silence and static**: what plays a station that is saying nothing plays the
 //!   station's own looping sound (TACT `SNAM`; Hanlon's recording has `OBJRadioStaticLP`)
 //!   [hypothesis: GECK wiki SetBroadcastState, off, "the station will play static except
@@ -574,6 +575,8 @@ pub struct Radio {
     pub received_once: BTreeSet<u32>,
     /// Which transmitters were enabled at the last frame, for the log ([`transmitters_switched`]).
     transmitting: HashMap<u32, bool>,
+    /// Stations asked for a conversation while disabled, logged ([`Radio::takes_conversation`]).
+    asked_disabled: BTreeSet<u32>,
     logged_list: Option<Vec<u32>>,
     /// The Pip-Boy radio as last logged: on, the station, received.
     logged_pipboy: Option<(bool, Option<FormId>, bool)>,
@@ -941,6 +944,25 @@ fn speaker(sim: &SimState, places: &RadioPlaces, host: Option<&BTreeSet<u32>>, b
     all.iter().copied().find(|&r| enabled(sim, places, host, r)).or_else(|| all.first().copied())
 }
 
+impl Radio {
+    /// Whether a script's StartRadioConversation on the station `base` is taken: not while
+    /// every transmitter of it is disabled, so none of its lines' result scripts run
+    /// (#10215) [hypothesis: as a disabled actor starts no conversation (documented: GECK
+    /// wiki StartConversation) and a disabled station cannot be tuned to (documented:
+    /// PipBoyRadio); docs/spec-notes/radio.md §5]. The call is not kept for later. Refusals
+    /// are logged once until the station is enabled, as some quests ask every few seconds.
+    fn takes_conversation(&mut self, sim: &SimState, places: &RadioPlaces, base: u32) -> bool {
+        if places.transmitters_of(base).iter().any(|&r| enabled(sim, places, None, r)) {
+            self.asked_disabled.remove(&base);
+            return true;
+        }
+        if self.asked_disabled.insert(base) {
+            info!("radio: {} is disabled: StartRadioConversation not taken", name(places, base));
+        }
+        false
+    }
+}
+
 /// How far the transmitter `station_ref` reaches, for the log.
 fn reach(places: &RadioPlaces, station_ref: u32) -> String {
     match places.sites.get(&station_ref).and_then(|s| s.broadcast.as_ref()) {
@@ -1185,7 +1207,9 @@ fn play(
             warn!("radio: StartRadioConversation on {station_ref}, which is not a placed station");
             continue;
         };
-        radio.programmes.entry(base).or_default().pending = Some(topic);
+        if radio.takes_conversation(&sim, &places, base) {
+            radio.programmes.entry(base).or_default().pending = Some(topic);
+        }
     }
 
     // A guest's stations are enabled as the host's world has them.
@@ -2634,6 +2658,33 @@ mod tests {
         assert_eq!(pipboy_list(&sim, &places, Some(&later), &at(far), None), [0x10, 0x20], "the range is measured from the guest");
         // One the host's world has off is not listed, whatever this world says.
         assert_eq!(pipboy_list(&sim, &places, Some(&set(&[0x120])), &at(near), None), [0x20]);
+    }
+
+    /// #10215: a script's conversation on a station that is still disabled is not taken, nor
+    /// kept for when it is enabled; one on an enabled station is, and on a station with
+    /// several transmitters while any of them is enabled.
+    #[test]
+    fn a_disabled_station_takes_no_conversation() {
+        use fnv_world::radio::{station_flags, Station};
+        let (signal, relay) = (0x10, 0x20);
+        let rows = [(signal, 0x110, true), (relay, 0x120, true), (relay, 0x121, false)];
+        let mut sim = SimState::over_placed(rows.map(|(base, r, _)| crate::activate::tests::placed(r, base, 0x100)));
+        let mut places = RadioPlaces::default();
+        for (base, r, off) in rows {
+            sim.world.set_enabled(FormId(r), !off).unwrap();
+            places.transmitters.entry(base).or_default().push(r);
+            places.sites.insert(r, Site { base, initially_disabled: off, broadcast: None });
+            places.forms.stations.insert(base, Station { form_id: base, flags: station_flags::RADIO_STATION, ..Default::default() });
+        }
+        let mut radio = Radio::default();
+        assert!(!radio.takes_conversation(&sim, &places, signal), "still disabled");
+        assert!(!radio.takes_conversation(&sim, &places, signal), "asked again");
+        assert!(radio.takes_conversation(&sim, &places, relay), "one of its transmitters is on");
+
+        sim.world.set_enabled(FormId(0x110), true).unwrap();
+        assert!(radio.takes_conversation(&sim, &places, signal), "enabled by the game");
+        sim.world.set_enabled(FormId(0x110), false).unwrap();
+        assert!(!radio.takes_conversation(&sim, &places, signal), "and off again");
     }
 
     /// Play Music off silences a station's songs and leaves its talk; on changes
