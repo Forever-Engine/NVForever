@@ -2116,19 +2116,51 @@ pub fn parse_control_name(name: &str) -> Option<Control> {
 pub struct ControlConsumeState {
     wheel: [bool; 2],
     entries: Vec<(String, Control)>,
+    gunfire: Vec<String>,
+    crosshair: Vec<String>,
 }
 
 impl ControlConsumeState {
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && !self.wheel.contains(&true)
+        self.entries.is_empty()
+            && self.gunfire.is_empty()
+            && self.crosshair.is_empty()
+            && !self.wheel.contains(&true)
     }
 
     pub fn wheel_consumed(&self, delta: f32) -> bool {
         delta != 0.0 && self.wheel[usize::from(delta > 0.0)]
     }
 
+    fn hold_named(&mut self, name: &str) -> Option<&mut Vec<String>> {
+        if name.eq_ignore_ascii_case("gunfire") {
+            Some(&mut self.gunfire)
+        } else if name.eq_ignore_ascii_case("crosshair") {
+            Some(&mut self.crosshair)
+        } else {
+            None
+        }
+    }
+
+    pub fn holds_gunfire(&self) -> bool {
+        !self.gunfire.is_empty()
+    }
+
+    pub fn holds_crosshair_off(&self) -> bool {
+        !self.crosshair.is_empty()
+    }
+
     /// Suppress a named vanilla [`Control`] for the current frame only.
     pub fn consume_control(&mut self, owner: &str, control_name: &str) -> bool {
+        if let Some(owners) = self.hold_named(control_name.trim()) {
+            if owner.is_empty() {
+                return false;
+            }
+            if !owners.iter().any(|o| o == owner) {
+                owners.push(owner.to_owned());
+            }
+            return true;
+        }
         let Some(control) = parse_control_name(control_name) else {
             return false;
         };
@@ -2155,13 +2187,17 @@ impl ControlConsumeState {
     pub fn clear_frame(&mut self) {
         self.wheel = [false; 2];
         self.entries.clear();
+        self.gunfire.clear();
+        self.crosshair.clear();
     }
 
     /// Retire all suppressions owned by `owner`.
     pub fn retire_owner(&mut self, owner: &str) -> usize {
-        let before = self.entries.len();
+        let before = self.entries.len() + self.gunfire.len() + self.crosshair.len();
         self.entries.retain(|(o, _)| o != owner);
-        before - self.entries.len()
+        self.gunfire.retain(|o| o != owner);
+        self.crosshair.retain(|o| o != owner);
+        before - self.entries.len() - self.gunfire.len() - self.crosshair.len()
     }
 }
 
@@ -3062,6 +3098,7 @@ struct InputSnapshotMirror {
     actions: BTreeMap<String, (bool, bool, bool)>,
     axes: AxisSnapshot,
     pad: PadSnapshot,
+    light: crate::flashlight::LightFrame,
 }
 
 /// Maximum number of navmesh waypoints returned by `spatial-query.find-navmesh-path`.
@@ -3080,12 +3117,28 @@ pub type TerrainSculptProvider = Arc<dyn Fn(f32, f32, f32) -> f32 + Send + Sync>
 pub struct Phase2bBridge {
     queues: Arc<Mutex<Phase2bBridgeQueues>>,
     input: Arc<RwLock<InputSnapshotMirror>>,
+    crosshair: Arc<std::sync::atomic::AtomicBool>,
     nav_provider: Arc<RwLock<Option<NavPathProvider>>>,
     terrain_sculpt_provider: Arc<RwLock<Option<TerrainSculptProvider>>>,
     phase3g: Arc<RwLock<Option<crate::codemod_p3g::Phase3gBridge>>>,
 }
 
 impl Phase2bBridge {
+    /// Whether the engine's crosshair shows, from the pass that draws it (`crate::reticle`).
+    pub fn set_crosshair_visible(&self, visible: bool) {
+        self.crosshair
+            .store(visible, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Replace even on an idle frame. No input owner is retained between ticks.
+    pub(crate) fn replace_light_frame(
+        &self,
+        frame: crate::flashlight::LightFrame,
+    ) -> crate::flashlight::LightFrame {
+        let mut input = self.input.write().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut input.light, frame)
+    }
+
     /// Register or clear the live navmesh pathfinder provider (wired by `nvforever::nav`).
     pub fn set_nav_path_provider(&self, provider: Option<NavPathProvider>) {
         *self
@@ -3160,6 +3213,22 @@ impl Phase2bBridge {
 }
 
 impl Phase2bHost for Phase2bBridge {
+    fn light_toggle(&self) -> fnv_codemod::phase2b::LightToggle {
+        self.input
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .light
+            .snapshot()
+    }
+
+    fn commit_light_toggle(&self, _owner: &OwnerScope) {
+        self.input
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .light
+            .claim();
+    }
+
     fn get_velocity(&self, target: u32) -> Result<[f32; 3], String> {
         Ok(with_lent_queries(|q| q.get_velocity(target))
             .flatten()
@@ -3251,6 +3320,10 @@ impl Phase2bHost for Phase2bBridge {
             .unwrap_or_else(PoisonError::into_inner)
             .pad
             .clone()
+    }
+
+    fn crosshair_visible(&self) -> bool {
+        self.crosshair.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn actors_in_radius(
@@ -3366,6 +3439,17 @@ impl Phase2bHost for Phase2bBridge {
     }
 
     fn apply_action(&self, action: Phase2bAction) {
+        // The bridge can outlive a host or a restore of that host. A single mod
+        // unloading leaves the current decision available to the remaining mods.
+        if matches!(
+            &action,
+            Phase2bAction::Scope(ScopeEvent::OwnerRetired {
+                reason: fnv_codemod::RetireReason::Restore | fnv_codemod::RetireReason::Shutdown,
+                ..
+            })
+        ) {
+            self.replace_light_frame(Default::default());
+        }
         let mut q = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
         match action {
             Phase2bAction::Command(cmd) => match cmd {
@@ -4289,6 +4373,26 @@ mod tests {
         assert!(ts.is_empty());
         assert_eq!(ts.effective_world_scale(), 1.0);
         assert_eq!(ts.player_compensation(), 1.0);
+    }
+
+    #[test]
+    fn a_shot_and_the_crosshair_are_held_for_one_frame() {
+        let mut c = ControlConsumeState::default();
+        assert!(!c.consume_control("", "gunfire") && !c.holds_gunfire());
+        assert!(c.consume_control("aim", " GunFire ") && c.consume_control("aim", "crosshair"));
+        assert!(c.holds_gunfire() && c.holds_crosshair_off() && !c.is_empty());
+        assert!(
+            [Control::Use, Control::Block]
+                .iter()
+                .all(|&k| !c.is_consumed(k)),
+            "the trigger stands"
+        );
+        c.clear_frame();
+        assert!(!c.holds_gunfire() && !c.holds_crosshair_off() && c.is_empty());
+        // A mod that is retired lets go at once; another's hold stands.
+        assert!(c.consume_control("aim", "gunfire") && c.consume_control("other", "crosshair"));
+        c.retire_owner("aim");
+        assert!(!c.holds_gunfire() && c.holds_crosshair_off());
     }
 
     #[test]

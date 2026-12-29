@@ -120,6 +120,8 @@ mod bindings {
             "nvforever:api/split-premades-v04@0.4.0": nvforever_codemod::v04::split_premades_v04,
             "nvforever:api/actor-control-v04@0.4.0": nvforever_codemod::v04::actor_control_v04,
             "nvforever:api/screen-v04@0.4.0": nvforever_codemod::v04::screen_v04,
+            "nvforever:api/light-input@0.4.0": nvforever_codemod::v04::light_input,
+            "nvforever:api/crosshair@0.4.0": nvforever_codemod::v04::crosshair,
             "nvforever:api/events-v04@0.4.0": nvforever_codemod::v04::events_v04,
         },
     });
@@ -149,6 +151,7 @@ impl Drop for ScriptHost {
 
 thread_local! {
     static HOST: RefCell<Option<ScriptHost>> = const { RefCell::new(None) };
+    static CONTROL_REQUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The manifest's API version as a comparable `(major, minor, patch)` tuple, so a
@@ -247,12 +250,19 @@ impl ScriptHost {
 }
 
 fn with_host<R>(f: impl FnOnce(&mut ScriptHost) -> Result<R, String>) -> Result<R, String> {
+    CONTROL_REQUEST.set(false);
     HOST.with_borrow_mut(|host| f(host.as_mut().ok_or("scripts were not prepared")?))
 }
 
 fn log_error(result: Result<(), String>) {
     if let Err(error) = result {
         nvforever_codemod::log::write(nvforever_codemod::log::Level::Warn, &error);
+        // A void event export cannot return an error. Let the host roll back this call
+        // instead of committing a request from a failed callback.
+        assert!(
+            !CONTROL_REQUEST.get(),
+            "failed callback with a pending request"
+        );
     }
 }
 

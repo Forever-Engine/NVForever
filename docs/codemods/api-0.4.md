@@ -430,3 +430,26 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+### The local HUD and controls
+
+With `ui.overlay`, use `local c, err = hud_overlay.color()` when drawing.
+The current HUD colour has `r`, `g`, `b` channels from 0 to 1.
+`local mark = hud_overlay.crosshair()` gives the native crosshair's last
+drawn `visible` state before code mods hide it. Neither read changes the HUD.
+
+With `input.bind`, call `hud_overlay.hide_crosshair()` each frame you draw a
+replacement. The activation prompt stays. Call `input.hold_fire()` each frame
+a tool owns the trigger. A held trigger can fire when you stop. Melee and
+VATS shots continue. These are shortcuts for the 0.2 calls
+`input.consume_control("crosshair")` and `input.consume_control("gunfire")`.
+Each owner releases its own hold on unload.
+
+With `input.bind` in a 0.4 gameplay tick, use
+`local fired, label, hold = input.take_light_toggle()`. When `fired` is true,
+switch your own light. A label may be absent. Prefix it with “Hold” when
+`hold` is true. A permission error returns nil and an error instead.
+Only the first successful tick taking a fired toggle claims it. Otherwise the
+engine handles the switch. A Menu Mode tap still opens the inventory.
+An uncaught event error after taking the toggle, holding a shot or crosshair,
+or requesting a view stops that guest and discards the pending request.

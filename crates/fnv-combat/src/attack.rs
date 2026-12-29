@@ -475,6 +475,15 @@ impl Cycle {
         matches!(self.phase, Phase::Jammed { .. })
     }
 
+    /// Cancel a pending shot without disturbing cooldowns or reloads. Step with
+    /// the trigger released so a held trigger can start fresh on the next frame.
+    pub fn hold_back(&mut self) {
+        if matches!(self.phase, Phase::SpinUp { .. } | Phase::WindUp { .. }) {
+            self.phase = Phase::Ready;
+        }
+        self.queued = None;
+    }
+
     pub fn step(&mut self, t: &CombatTuning, i: Input) -> Vec<Event> {
         self.step_through(t, i, u32::MAX)
     }

@@ -337,3 +337,16 @@ See [the choice handler](../../engine/nvf-play/src/codemod_p2c.rs#L2312-L2364).
   package LIP and channels to a map of channel names to targets. Set jaw to a
   target for an amplitude-only fallback without a LIP. Optional fade_ms blends
   facial weights at the ends (0–5000 ms). Explicit weights take priority.
+
+### Controller input and perspective
+
+With `input.bind`, use `if input.pad_active() then local x = input.pad_axis("right-x") end`.
+The axes are `left-x`, `left-y`, `right-x`, `right-y` (−1 to 1 after dead zones,
+up positive), `left-trigger` and `right-trigger` (0 to 1). When the controller
+is inactive the engine reports false and zero. Mouse movement is separate.
+
+With `script.functions` and `game.write`, save `local old = camera.get_pov()`
+before calling `camera.set_pov("third")`. Restore with
+`if old then camera.set_pov(old) end` when the scene ends. Only `"first"` and
+`"third"` are valid. The getter reports the last view the engine showed.
+A refused request returns false and an unavailable read gives nil.

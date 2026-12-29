@@ -885,7 +885,17 @@ impl script::Host for Data {
         on: Option<u32>,
         args: Vec<types::Value>,
     ) -> HostResult<GuestResult<types::Value>> {
-        if let Err(e) = self.permit("game.write") {
+        let view = self.api >= crate::ApiVersion::V03
+            && (name.eq_ignore_ascii_case("ToggleFirstPerson")
+                || name.eq_ignore_ascii_case("IsPC1stPerson"));
+        let permission = self.permit("game.write").and_then(|()| {
+            if view {
+                self.check_permission("script.functions")
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(e) = permission {
             return Ok(Err(e));
         }
         let ctx = context(format!("codemod[{}]", self.id), on);

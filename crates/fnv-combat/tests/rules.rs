@@ -767,6 +767,33 @@ fn an_npcs_semi_automatic_gun_follows_its_attack_clip() {
     assert_eq!(auto.interval, interval(&minigun, &ClipTiming::default()).interval);
 }
 
+#[test]
+fn holding_fire_cancels_a_pending_shot_and_allows_a_fresh_pull() {
+    let tuning = CombatTuning::default();
+    let weapon = WeaponStats {
+        automatic: true,
+        fire_rate: 10.0,
+        clip_size: 8,
+        ..gun(1)
+    };
+    let clips = ClipTiming {
+        spin_up: Some(0.5),
+        ..Default::default()
+    };
+    let timing = Timing::of(&weapon, &clips, &tuning);
+    let mut cycle = Cycle::new(&weapon, timing, false, 8);
+    let dt = 0.01;
+    assert_eq!(
+        run(&mut cycle, &tuning, 25, dt, |_| true, 0),
+        [Event::SpinUp]
+    );
+    cycle.hold_back();
+    assert_eq!(shots(&run(&mut cycle, &tuning, 60, dt, |_| false, 0)), 0);
+    assert_eq!(cycle.magazine, 8);
+    assert_eq!(shots(&run(&mut cycle, &tuning, 40, dt, |_| true, 0)), 0);
+    assert!(shots(&run(&mut cycle, &tuning, 20, dt, |_| true, 0)) > 0);
+}
+
 /// A minigun: its attack clip puts the first shot 0.967 s in (`2hhattackspin.kf`).
 #[test]
 fn a_spinning_weapon_fires_after_its_spin_up() {
