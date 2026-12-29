@@ -527,8 +527,8 @@ fn a_speaker_that_comes_out_of_its_booth_is_walked_up_to() {
 #[test]
 fn the_words_on_a_death_name_the_place_and_the_killer() {
     with_speaker(false, |_, hands, _| {
-        hands.put(Place { space: SPACE, pos: [10.0, 20.0, 0.0] });
         hands.game(|g| {
+            g.world.get(FormId::PLAYER_REF).unwrap().pos = [10.0, 20.0, 0.0];
             let words = death_words(g, &[]);
             assert!(words.contains("(10, 20, 0) in 0x00000803"), "{words}");
             assert!(words.contains("no killer named"), "{words}");
@@ -539,13 +539,13 @@ fn the_words_on_a_death_name_the_place_and_the_killer() {
     });
 }
 
-/// A fight with the speaker in its booth, which no walk reaches: a wall `half` units to
-/// each side of the straight line hides it. Steps the fight, the player put at every spot
+/// A fight with the speaker in its booth, which no walk reaches, a box of cover at `cover`
+/// (its centre and half extents) hiding it from where the player starts. Steps the fight, the player put at every spot
 /// it sets out for; the step's result when it ends, else the fight once shot from afar.
-fn fight_past_a_wall(half: f32, pilot: &mut Pilot, hands: &mut Hands<'_, '_>) -> Option<Option<String>> {
+fn fight_past_cover(cover: ([f32; 3], [f32; 3]), pilot: &mut Pilot, hands: &mut Hands<'_, '_>) -> Option<Option<String>> {
     let volume = fnv_phys::HitVolume { feet: AT, radius: 16.0, height: 120.0, dead: false };
     hands.phys.world.set_actor_volume(NPC.0, volume);
-    assert!(hands.phys.world.add_static_box(0x80F, [250.0, 0.0, 0.0], [5.0, half, 400.0]));
+    assert!(hands.phys.world.add_static_box(0x80F, cover.0, cover.1));
     let kill = Action::Kill { target: Some("TalkRef".into()), actor: None, killer: None };
     for frame in 1..200 {
         pilot.now = f64::from(frame) * 0.1;
@@ -563,24 +563,29 @@ fn fight_past_a_wall(half: f32, pilot: &mut Pilot, hands: &mut Hands<'_, '_>) ->
     panic!("the fight neither found a line nor ended");
 }
 
+/// The kinds of finding but the one on the fixture's lack of a pistol to give.
+fn walk_findings(pilot: &Pilot) -> Vec<String> {
+    pilot.findings.iter().filter_map(|f| f["kind"].as_str()).filter(|k| *k != "fight").map(str::to_string).collect()
+}
+
 #[test]
 fn a_foe_out_of_reach_behind_cover_is_shot_from_a_spot_that_sees_it() {
     with_speaker_on_mesh(false, Some(booth_mesh()), |pilot, hands, _| {
-        assert_eq!(fight_past_a_wall(40.0, pilot, hands), None);
+        assert_eq!(fight_past_cover(([250.0, 0.0, 0.0], [5.0, 40.0, 400.0]), pilot, hands), None);
         let Phase::Fight(f, _) = &pilot.phase else { panic!("no fight") };
         let tried = f.spots.as_ref().unwrap().tried;
         assert!((2..FIRING_SPOTS).contains(&tried), "straight back does not clear the wall, a turn to the side does: {tried}");
         assert_eq!(hands.game(|g| g.is_dead(NPC)), Some(false), "the shots are the player's own");
-        assert!(pilot.findings.is_empty(), "{:?}", pilot.findings);
+        assert_eq!(walk_findings(pilot), Vec::<String>::new());
     });
 }
 
 #[test]
 fn a_foe_no_spot_sees_is_killed_the_headless_way_with_a_finding() {
     with_speaker_on_mesh(false, Some(booth_mesh()), |pilot, hands, _| {
-        assert_eq!(fight_past_a_wall(4000.0, pilot, hands), Some(None));
+        // Closed in on every side.
+        assert_eq!(fight_past_cover((AT, [40.0, 40.0, 400.0]), pilot, hands), Some(None));
         assert_eq!(hands.game(|g| g.is_dead(NPC)), Some(true));
-        let kinds: Vec<_> = pilot.findings.iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
-        assert_eq!(kinds, ["target_unreachable"]);
+        assert_eq!(walk_findings(pilot), ["target_unreachable"]);
     });
 }
