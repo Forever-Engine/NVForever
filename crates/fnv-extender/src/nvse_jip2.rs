@@ -339,7 +339,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     (f, text(args, 1).to_ascii_lowercase())
                 }
             };
-            let targets: Vec<FormId> = if g.data.sig(f) == Some(*b"FLST") { fnv_game::functions::list_members(g, f) } else { vec![base(g, f)] };
+            let targets: Vec<FormId> = if g.is_form_list(f) { fnv_game::functions::list_members(g, f) } else { vec![base(g, f)] };
             match name {
                 "haskeyword" => return Some(Ok(yes(g.has_keyword(f, &k)))),
                 "assignkeyword" => {

@@ -1014,15 +1014,21 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // Attack Condition 0]; 0 head, 1 torso, 3 right arm, 4–5 legs [hypothesis: the
         // order of the condition values].
         "cripplelimb" => {
-            let a = subject.unwrap_or(FormId(0));
+            let Some(a) = subject else { return Some(Ok(zero)) };
             // Perception, Endurance, Left/Right Attack, Left/Right Mobility, Brain Condition
             // (25–31) [observed: w6d6p2_40_cripple_limb_all_indices].
-            let code = match num(args, 0, -1.0) as i64 {
-                k @ 0..=6 => 25 + k as u16,
+            let limb = match num(args, 0, -1.0) as i64 {
+                k @ 0..=6 => k as u16,
                 _ => return Some(Ok(zero)),
             };
-            let now = fnv_game::functions::actor::actor_value(g, a, code).unwrap_or(0.0);
-            fnv_game::functions::actor::add_damage(g, a, code, now.max(0.0));
+            let code = 25 + limb;
+            let Ok(before) = fnv_game::functions::actor::actor_value(g, a, code) else {
+                return Some(Ok(zero));
+            };
+            fnv_game::functions::actor::add_damage(g, a, code, before.max(0.0));
+            if before > 0.0 && fnv_game::functions::actor::actor_value(g, a, code).is_ok_and(|after| after <= 0.0) {
+                g.jip_event("crippledlimb", Some(a), vec![XVal::Num(f64::from(limb))]);
+            }
             zero
         }
         // ---- containers and inventories ----
@@ -1052,16 +1058,28 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let a = subject.unwrap_or(FormId::PLAYER_REF);
             XVal::Num(g.world.carried_weight(a).unwrap_or(0.0))
         }
-        // The base items carried, one each, with a type code only that type [observed:
-        // gaps2, 27; 40 (weapons) 8].
+        // The base items carried, one each, with optional type code and non-playable,
+        // quest-item, and equipped-item exclusions [observed: gaps2; w4_getallitems_filters].
         "getallitems" => {
             let a = subject.unwrap_or(FormId(0));
             let want = num(args, 0, 0.0) as i32;
-            let items: Vec<FormId> = g.world.inventory_mut(a).map(|inv| inv.iter().filter(|&(_, n)| n > 0).map(|(i, _)| i).collect()).unwrap_or_default();
+            let no_non_playable = num(args, 1, 0.0) != 0.0;
+            let no_quest = num(args, 2, 0.0) != 0.0;
+            let no_equipped = num(args, 3, 0.0) != 0.0;
+            let items: Vec<(FormId, bool)> = g
+                .world
+                .inventory_mut(a)
+                .map(|inv| inv.iter().filter(|&(_, n)| n > 0).map(|(i, _)| (i, inv.is_equipped(i))).collect())
+                .unwrap_or_default();
             let items: Vec<XVal> = items
                 .into_iter()
-                .filter(|&i| want == 0 || g.data.sig(i).and_then(|s| fnv_game::functions::items::form_type_code(&s)) == Some(want))
-                .map(|i| XVal::Ref(i.0))
+                .filter(|&(i, equipped)| {
+                    (want == 0 || g.data.sig(g.unclone(i)).and_then(|s| fnv_game::functions::items::form_type_code(&s)) == Some(want))
+                        && (!no_non_playable || !g.is_item_non_playable(i))
+                        && (!no_quest || !g.world.is_quest_item(i))
+                        && (!no_equipped || !equipped)
+                })
+                .map(|(i, _)| XVal::Ref(i.0))
                 .collect();
             list(g, items)
         }
