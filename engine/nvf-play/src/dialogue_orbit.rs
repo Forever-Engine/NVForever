@@ -368,19 +368,246 @@ pub(crate) fn orbit(
     }
 }
 
+/// Generic 12-angle cinematic framing presets `(yaw_offset_deg, pitch_offset_deg, distance_units)`
+/// for ITR's scripted dialogue camera (`SetDialogueCamera*`) [design].
+const ITR_DIALOGUE_ANGLES: [(f32, f32, f32); 12] = [
+    (0.0, 0.0, 90.0),      // 0: straight close-up
+    (22.0, 4.0, 105.0),    // 1: right three-quarter
+    (-22.0, 4.0, 105.0),   // 2: left three-quarter
+    (38.0, 8.0, 125.0),    // 3: right over-shoulder
+    (-38.0, 8.0, 125.0),   // 4: left over-shoulder
+    (0.0, -10.0, 95.0),    // 5: low-angle hero
+    (0.0, 14.0, 110.0),    // 6: high-angle
+    (60.0, 2.0, 115.0),    // 7: right profile
+    (-60.0, 2.0, 115.0),   // 8: left profile
+    (15.0, -6.0, 140.0),   // 9: medium right
+    (-15.0, -6.0, 140.0),  // 10: medium left
+    (0.0, 5.0, 165.0),     // 11: wide establishing
+];
+
+/// Runtime state for ITR's scripted dialogue camera (`SetDialogueCameraEnabled`,
+/// `SetDialogueCameraMode`, `SetDialogueCameraAngle`, `SetDialogueCameraFixedAngle`,
+/// `SetDialogueCameraDolly`, `SetDialogueCameraShake`) [design].
+#[derive(Resource, Debug, Clone, Default)]
+pub struct ItrDialogueCamera {
+    actor: Option<fnv_sim::FormId>,
+    last_line: Option<fnv_sim::FormId>,
+    active_angle: u8,
+    last_mode: Option<u8>,
+    last_fixed_angle: Option<u8>,
+    explicit_override: bool,
+    elapsed: f32,
+    dolly_dist: f32,
+    dolly_done: bool,
+    rng: u32,
+    active: bool,
+}
+
+impl ItrDialogueCamera {
+    fn reset(&mut self) {
+        self.actor = None;
+        self.last_line = None;
+        self.last_mode = None;
+        self.last_fixed_angle = None;
+        self.explicit_override = false;
+        self.elapsed = 0.0;
+        self.dolly_dist = 0.0;
+        self.dolly_done = false;
+        self.active = false;
+    }
+
+    fn pick_next_allowed(&mut self, allowed: &[bool; 12], random: bool) -> u8 {
+        let pool: Vec<u8> = (0..12u8).filter(|&i| allowed[usize::from(i)]).collect();
+        if pool.is_empty() {
+            return self.active_angle.min(11);
+        }
+        if random {
+            self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            pool[(self.rng as usize) % pool.len()]
+        } else {
+            let start = (self.active_angle + 1) % 12;
+            (0..12u8)
+                .map(|off| (start + off) % 12)
+                .find(|&i| allowed[usize::from(i)])
+                .unwrap_or(pool[0])
+        }
+    }
+
+    /// Advance the ITR dialogue camera for one frame and compute the target camera
+    /// transform (in Bevy space) when active [design].
+    pub(crate) fn step(
+        &mut self,
+        cfg: &mut fnv_game::ext_state::nvse_itr1::DialogueCamera,
+        actor: Option<fnv_sim::FormId>,
+        line_info: Option<fnv_sim::FormId>,
+        face_pos: Option<[f32; 3]>,
+        player_eye: [f32; 3],
+        dt: f32,
+    ) -> Option<([f32; 3], [f32; 3])> {
+        let enabled = cfg.enabled == Some(true);
+        let (Some(actor), Some(face)) = (actor.filter(|_| enabled), face_pos) else {
+            self.reset();
+            return None;
+        };
+        let new_conv = self.actor != Some(actor);
+        let new_line = line_info.is_some() && self.last_line != line_info;
+        let mode_changed = !new_conv && self.last_mode != Some(cfg.mode);
+        let fixed_clamped = cfg.fixed_angle.min(11);
+        // Switching camera mode cancels any prior explicit angle override before the new
+        // mode handles line transitions, while keeping explicit angles alive across
+        // unchanged Fixed-mode frames [design].
+        if mode_changed {
+            self.explicit_override = false;
+        }
+        if new_conv {
+            self.actor = Some(actor);
+            self.last_line = line_info;
+            self.last_mode = Some(cfg.mode);
+            self.last_fixed_angle = Some(fixed_clamped);
+            self.explicit_override = false;
+            self.elapsed = 0.0;
+            self.dolly_dist = 0.0;
+            self.dolly_done = false;
+            self.active_angle = match cfg.mode {
+                1 => fixed_clamped,
+                2 => self.pick_next_allowed(&cfg.allowed, true),
+                0 => (0..12u8).find(|&i| cfg.allowed[usize::from(i)]).unwrap_or(0),
+                _ => self.active_angle.min(11),
+            };
+        } else if new_line {
+            self.last_line = line_info;
+            if !self.explicit_override {
+                match cfg.mode {
+                    0 => self.active_angle = self.pick_next_allowed(&cfg.allowed, false),
+                    1 => self.active_angle = fixed_clamped,
+                    2 => self.active_angle = self.pick_next_allowed(&cfg.allowed, true),
+                    _ => {}
+                }
+            }
+            if !cfg.dolly.2 {
+                self.dolly_dist = 0.0;
+                self.dolly_done = false;
+            }
+        }
+        // In Fixed mode (1), react to a newly selected mode or changed fixed_angle, but
+        // do not overwrite a previously requested explicit SetDialogueCameraAngle on every
+        // subsequent frame while fixed_angle is unchanged [design].
+        if cfg.mode == 1 && (mode_changed || self.last_fixed_angle != Some(fixed_clamped)) {
+            self.active_angle = fixed_clamped;
+            self.explicit_override = false;
+        }
+        self.last_mode = Some(cfg.mode);
+        self.last_fixed_angle = Some(fixed_clamped);
+        if let Some(explicit) = cfg.angle.take() {
+            self.active_angle = explicit.min(11);
+            self.explicit_override = true;
+            if !cfg.dolly.2 {
+                self.dolly_dist = 0.0;
+                self.dolly_done = false;
+            }
+        }
+
+        self.elapsed += dt.max(0.0);
+        let (dolly_speed, dolly_max, run_once) = (cfg.dolly.0 as f32, cfg.dolly.1 as f32, cfg.dolly.2);
+        if dolly_speed > 0.0 && dolly_max > 0.0 && !(run_once && self.dolly_done) {
+            self.dolly_dist = (self.dolly_dist + dolly_speed * dt.max(0.0)).min(dolly_max);
+            if self.dolly_dist >= dolly_max {
+                self.dolly_done = true;
+            }
+        }
+
+        let (yaw_deg, pitch_deg, base_dist) = ITR_DIALOGUE_ANGLES[usize::from(self.active_angle.min(11))];
+        let to_player = Vec3::new(player_eye[0] - face[0], player_eye[1] - face[1], 0.0);
+        let base_yaw = if to_player.length_squared() > 1e-4 {
+            to_player.y.atan2(to_player.x)
+        } else {
+            0.0
+        };
+        let yaw = base_yaw + yaw_deg.to_radians();
+        let pitch = pitch_deg.to_radians();
+        let dist = (base_dist - self.dolly_dist).max(24.0);
+        let dir = Vec3::new(yaw.cos() * pitch.cos(), yaw.sin() * pitch.cos(), pitch.sin());
+        let mut cam = Vec3::from(face) + dir * dist;
+
+        let shake = cfg.shake as f32;
+        if shake > 0.0 && shake.is_finite() {
+            let amp = shake * 0.15;
+            let right = Vec3::new(-yaw.sin(), yaw.cos(), 0.0);
+            let sx = (self.elapsed * 1.7).sin() * amp;
+            let sz = (self.elapsed * 2.3).cos() * amp * 0.7;
+            cam += right * sx + Vec3::Z * sz;
+        }
+        self.active = true;
+        Some((cam.to_array(), face))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn itr_dialogue_camera(
+    real: Res<Time<Real>>,
+    paused: Res<Paused>,
+    mut script: Option<ResMut<ScriptState>>,
+    face: Res<SpeakerFace>,
+    zoom: Res<DialogueZoom>,
+    orbit: Res<DialogueOrbit>,
+    mut phys: ResMut<PhysState>,
+    player: Option<Res<Player>>,
+    mut control: ResMut<PlayerControl>,
+    mut cams: Query<&mut Transform, With<PlayerCamera>>,
+    mut itr_cam: ResMut<ItrDialogueCamera>,
+) {
+    if orbit.active() {
+        return;
+    }
+    let dt = if paused.0 { 0.0 } else { real.delta_secs().min(0.25) };
+    let player_eye = player.as_deref().map_or([0.0; 3], Player::eye);
+    let placed = script.as_deref_mut().and_then(|s| s.rt.as_mut()).and_then(|rt| {
+        let (actor, line_info) = match rt.game.dialogue.as_ref() {
+            Some(c) => (Some(c.actor), c.line.as_ref().map(|l| l.info)),
+            None => (None, None),
+        };
+        let drawn = actor.and_then(|a| face.0.filter(|(id, _)| *id == a.0)).map(|(_, p)| p);
+        let face_now = drawn.or(zoom.face()).filter(|_| actor.is_some());
+        itr_cam.step(&mut rt.game.other.itr.dialogue_camera, actor, line_info, face_now, player_eye, dt)
+    });
+    if let Some((desired, target)) = placed {
+        if let Ok(mut t) = cams.single_mut() {
+            let d = Vec3::from(desired) - Vec3::from(target);
+            let len = d.length();
+            let safe = if len > 1e-3 {
+                let r = reach(&mut phys, target, desired);
+                (Vec3::from(target) + d * (r / len)).to_array()
+            } else {
+                desired
+            };
+            let pos = space::to_bevy(safe);
+            let look = space::to_bevy(target);
+            *t = Transform::from_translation(pos).looking_at(look, Vec3::Y);
+            let body = pos.distance(space::to_bevy(player_eye)) > BODY_CLEAR;
+            if control.talk_orbit != body {
+                control.talk_orbit = body;
+            }
+        }
+    }
+}
+
 /// The free camera in a conversation, its settings row and its system.
 pub struct DialogueOrbitPlugin;
 
 impl Plugin for DialogueOrbitPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<OrbitSettings>().init_resource::<DialogueOrbit>().add_systems(
-            Update,
-            orbit
-                .in_set(PlaySet::Physics)
-                .after(crate::control::place_camera)
-                .after(crate::free_cam::fly)
-                .after(crate::script_camera::script_camera),
-        );
+        app.init_resource::<OrbitSettings>()
+            .init_resource::<DialogueOrbit>()
+            .init_resource::<ItrDialogueCamera>()
+            .add_systems(
+                Update,
+                (orbit, itr_dialogue_camera)
+                    .chain()
+                    .in_set(PlaySet::Physics)
+                    .after(crate::control::place_camera)
+                    .after(crate::free_cam::fly)
+                    .after(crate::script_camera::script_camera),
+            );
         if app.world().resource::<OrbitSettings>().enabled {
             info!("dialogue orbit: the camera may be moved in conversations (--dialogue-free-camera)");
         }
@@ -752,5 +979,100 @@ mod tests {
         let row = &settings.list()[settings.index("dialogue-free-camera").expect("the row")];
         assert_eq!(crate::settings::note_over_budget(row.note), None, "{}", row.note);
         assert_eq!(crate::settings::note_switches(row.switches), ["--dialogue-free-camera"]);
+    }
+
+    #[test]
+    fn itr_dialogue_camera_consumes_enabled_mode_angle_fixed_dolly_and_shake() {
+        let mut cam = ItrDialogueCamera::default();
+        let mut cfg = fnv_game::ext_state::nvse_itr1::DialogueCamera::default();
+        let actor = fnv_sim::FormId(0x9001);
+        let player_eye = [0.0, 200.0, 150.0];
+
+        // 1. Disabled by default -> returns None.
+        assert!(cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).is_none());
+
+        // 2. Enable + Fixed mode (mode 1) + fixed_angle 3.
+        cfg.enabled = Some(true);
+        cfg.mode = 1;
+        cfg.fixed_angle = 3;
+        cfg.shake = 0.0;
+        let (pos_fixed, target) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(target, FACE);
+        assert_eq!(cam.active_angle, 3);
+
+        // 2b. Probe sequence: explicit SetDialogueCameraAngle 5 in Fixed mode persists across
+        // subsequent frames until fixed_angle changes or dialogue ends.
+        cfg.angle = Some(5);
+        let (pos_5, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 5);
+        assert!(cfg.angle.is_none(), "explicit angle consumed");
+        assert_ne!(pos_5, pos_fixed);
+        for _ in 0..3 {
+            let (pos_hold, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+            assert_eq!(cam.active_angle, 5, "explicit angle persists in fixed mode across frames");
+            assert_eq!(pos_hold, pos_5);
+        }
+        // Changing fixed_angle later takes over cleanly.
+        cfg.fixed_angle = 4;
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 4);
+
+        // 3. Real fixed -> cycle transition clears explicit_override without manual state bypass.
+        cfg.angle = Some(2);
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 2);
+        cfg.mode = 0;
+        cfg.allowed = [false; 12];
+        cfg.allowed[2] = true;
+        cfg.allowed[9] = true;
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(2)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 9, "fixed -> cycle advances to next allowed angle");
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(3)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 2, "cycle wraps across allowed mask");
+
+        // 4. Real manual -> cycle transition clears explicit_override and respects allowed mask.
+        cfg.mode = 3;
+        cfg.angle = Some(7);
+        let (pos_7, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(3)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 7);
+        assert!(cfg.angle.is_none(), "explicit angle consumed");
+        assert_ne!(pos_7, pos_fixed);
+        cfg.mode = 0;
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(4)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 9, "manual -> cycle leaves explicit angle 7 for next allowed 9");
+
+        // 4b. Real explicit -> random transition clears explicit_override and picks from allowed mask.
+        cfg.mode = 3;
+        cfg.angle = Some(5);
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(4)), Some(FACE), player_eye, 0.1).unwrap();
+        assert_eq!(cam.active_angle, 5);
+        cfg.mode = 2;
+        cfg.allowed = [false; 12];
+        cfg.allowed[4] = true;
+        cfg.allowed[10] = true;
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(5)), Some(FACE), player_eye, 0.1).unwrap();
+        assert!(matches!(cam.active_angle, 4 | 10), "explicit -> random picked allowed angle: {}", cam.active_angle);
+
+        // 5. Dolly pulls camera closer up to max_dist, respecting run_once.
+        cfg.mode = 1;
+        cfg.fixed_angle = 0;
+        cfg.dolly = (20.0, 30.0, true);
+        let (p0, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 0.0).unwrap();
+        let (p1, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 1.0).unwrap();
+        let d0 = Vec3::from(p0).distance(Vec3::from(FACE));
+        let d1 = Vec3::from(p1).distance(Vec3::from(FACE));
+        assert!((d0 - d1 - 20.0).abs() < 0.5, "dolly moved 20 units closer: d0={d0}, d1={d1}");
+        let (p2, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 5.0).unwrap();
+        let d2 = Vec3::from(p2).distance(Vec3::from(FACE));
+        assert!((d0 - d2 - 30.0).abs() < 0.5, "dolly clamped at max_dist 30: d0={d0}, d2={d2}");
+
+        // 6. Shake amplitude displaces camera vs shake = 0.
+        cfg.shake = 5.0;
+        let (p_shake, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 0.25).unwrap();
+        assert!(Vec3::from(p_shake).distance(Vec3::from(p2)) > 0.1, "shake moves camera");
+
+        // 7. Ending conversation or disabling resets state cleanly.
+        assert!(cam.step(&mut cfg, None, None, None, player_eye, 0.1).is_none());
+        assert!(!cam.active);
     }
 }

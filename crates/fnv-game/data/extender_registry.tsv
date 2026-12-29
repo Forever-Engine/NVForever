@@ -2818,13 +2818,13 @@ setdestructiondatahealth	nvse_gaps	implemented	Sets DEST health on the base form
 setdestructiondatatargetable	nvse_jip6	implemented	Sets the DEST VATS-targetable flag on the session copy, a no-op without destruction data, returning 0. Read by VATS targeting. Tested including load reset and same-run carry.
 setdetonationtimer	nvse_jip14	implemented	Sets a live projectile's fuse in seconds (clamped at 0) for the engine to count down. Non-projectiles are ignored.
 setdialogresponseoverridevalues	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-setdialoguecameraangle	nvse_itr1	stub	Picks or stores an angle and returns it, with random choice over allowed angles, but no dialogue camera consumes it so the conversation view never moves.
-setdialoguecameraangleenabled	nvse_itr1	partial	Allows or blocks an angle in the pool that SetDialogueCameraAngle draws random choices from, but no dialogue camera acts on the pool so nothing on screen changes.
-setdialoguecameradolly	nvse_itr1	stub	Stores dolly speed and distance clamped at zero, but nothing reads the values and there is no getter so the dialogue camera does not move.
-setdialoguecameraenabled	nvse_itr1	stub	Stores whether the dialogue camera is enabled, but no code reads the flag and the engine has no such camera so conversations look the same.
-setdialoguecamerafixedangle	nvse_itr1	stub	Stores the fixed angle and returns it, but the stored value is never read so fixed angle dialogue framing never happens.
-setdialoguecameramode	nvse_itr1	stub	Stores the camera mode from zero to three, but nothing reads it and there is no getter so dialogue framing is unchanged.
-setdialoguecamerashake	nvse_itr1	stub	Stores shake amplitude with minus one restoring the default of three, but nothing reads it so the dialogue view never shakes.
+setdialoguecameraangle	nvse_itr1	partial	Picks or stores an angle (0-11 or random among allowed) and nvf-play dialogue_orbit::itr_dialogue_camera consumes it to frame the conversation camera; live framing geometry remains [design]/[hypothesis].
+setdialoguecameraangleenabled	nvse_itr1	partial	Allows or blocks an angle in the pool that SetDialogueCameraAngle draws random choices from; dialogue_orbit::itr_dialogue_camera filters cycle/random picks by this pool [design].
+setdialoguecameradolly	nvse_itr1	partial	Stores dolly speed, max distance, and run-once flag; nvf-play dialogue_orbit::itr_dialogue_camera advances camera dolly toward the speaker during conversation; exact dolly curve remains [design]/[hypothesis].
+setdialoguecameraenabled	nvse_itr1	partial	Stores the dialogue camera enabled switch; nvf-play dialogue_orbit::itr_dialogue_camera activates scripted dialogue camera framing when enabled; visual parity remains [design]/[hypothesis].
+setdialoguecamerafixedangle	nvse_itr1	partial	Stores the fixed angle (0-11) and nvf-play dialogue_orbit::itr_dialogue_camera holds that angle preset when mode is 1 (fixed); preset framing coordinates remain [design]/[hypothesis].
+setdialoguecameramode	nvse_itr1	partial	Stores camera mode (0 cycle, 1 fixed, 2 random, 3 manual) and nvf-play dialogue_orbit::itr_dialogue_camera switches presets on conversation/line transitions; mode transition parity remains [design]/[hypothesis].
+setdialoguecamerashake	nvse_itr1	partial	Stores shake amplitude (0 off, -1 default 3.0) and nvf-play dialogue_orbit::itr_dialogue_camera applies handheld camera shake; live probe returned 1 rather than amplitude and shake curve remains [design]/[hypothesis].
 setdialogueinfoflags	nvse_itr1	implemented	Writes all sixteen flag bits for the session and the derived say once and goodbye state follows, so dialogue line availability changes with the flags.
 setdialoguetopicentryalpha	nvse_itr2	stub	Records alpha by choice index, but entry_alpha is never read by any menu, so the alpha has no visual effect
 setdialoguetopichidden	nvse_itr2	implemented	Hidden topics and infos are dropped when choices are built (itr_menu consumer exists). Info-rule-over-topic precedence is [hypothesis]
