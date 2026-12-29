@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "w4_closefileso_clear_type_20261229",
-  "description": "Wave 4 read-only console probe verifying ClearFileCacheShowOff / CloseFileSO toClearType separates INI (0) and JSON (1) cache eviction.",
+  "description": "Wave 4 console probe verifying ClearFileCacheShowOff / CloseFileSO toClearType separates INI (0) and JSON (1) cache eviction.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -39,11 +39,11 @@
           ],
           "optional_extender": false,
           "requires_world": false,
-          "mutates_state": false,
+          "mutates_state": true,
           "requires_fixture": "isolated Data\\Config\\nvseprobe_so.ini and Data\\nvseprobe_so.json",
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-showoff.md",
-          "spec_line": 819,
+          "spec_line": 820,
           "functions_tested": [
             "ClearFileCacheShowOff",
             "CloseFileSO",
