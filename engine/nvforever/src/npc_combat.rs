@@ -2494,6 +2494,7 @@ pub(crate) fn fight(
                 anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
             } else if f.puppets.contains_key(&b.attacker.0) && !weapons.get(&b.attacker.0).is_some_and(|w| c.forms.weapons.get(w).is_some_and(|w| w.automatic)) {
                 // A co-op guest's blow: its own game has it recoil, and so does its stand-in.
+                info!("npc combat: a guest's stand-in {} recoils: its blow was blocked by {}", b.attacker, tactics::who(g, b.blocker));
                 anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
             }
             // A co-op guest's stand-in blocks, too (`Fighters::puppets`): it plays its block hit.

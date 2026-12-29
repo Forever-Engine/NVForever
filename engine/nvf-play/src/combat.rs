@@ -6770,14 +6770,15 @@ fn remote_hits(
         if from_guest {
             if let Some(c) = combat.as_deref_mut() {
                 if let Some((left, broken)) = remote_blow_blocked(c, &sim, by, RelayedHit { dealt, ..hit }, &guard) {
-                    if hit.target == FormId::PLAYER_REF {
-                        if broken {
-                            stats.blocks_broken += 1;
-                            info!("combat: {by}'s power attack breaks {}'s block ({dealt:.1}, all dealt)", hit.target);
-                        } else {
-                            stats.blows_blocked += 1;
-                            info!("combat: {} blocks {by}'s blow: {:.1} of {dealt:.1} stopped", hit.target, dealt - left);
-                        }
+                    // The totals are the host player's own guard's; the log has every guest's
+                    // blow that met one, an NPC's too, to set beside the guest's recoils.
+                    let own = u32::from(hit.target == FormId::PLAYER_REF);
+                    if broken {
+                        stats.blocks_broken += own;
+                        info!("combat: {by}'s power attack breaks {}'s block ({dealt:.1}, all dealt)", hit.target);
+                    } else {
+                        stats.blows_blocked += own;
+                        info!("combat: {} blocks {by}'s blow: {:.1} of {dealt:.1} stopped", hit.target, dealt - left);
                     }
                     if dealt > 0.0 {
                         through *= left / dealt;
