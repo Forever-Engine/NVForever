@@ -196,3 +196,49 @@ fn temp_clone_flst_inherits_winning_override_members() {
     ));
     assert_eq!(out, "3|1|1|-1");
 }
+
+#[test]
+fn temp_clone_flst_does_not_leak_across_session_reload_and_handles_absent_lists() {
+    let f = fixture(None);
+    let mut g = game(&f);
+
+    // Clone an FLST and also edit the authored source list in the same session.
+    let flst_clone_id = match run(
+        &mut g,
+        r#"
+        ref rCl = TempCloneForm OwnFlstSource 0
+        ListAddForm rCl OwnFlstItemC -2 0
+        ListAddForm OwnFlstSource OwnFlstItemD -2 0
+        SetFunctionValue rCl
+        "#,
+    ) {
+        XVal::Ref(id) => id,
+        other => panic!("expected clone ref, got {other:?}"),
+    };
+
+    // Transfer session to a fresh Game (same-session reload).
+    let session = g.take_session();
+    let mut reloaded = game(&f);
+    reloaded.put_session(session);
+
+    // Next TempCloneForm allocates the same clone ID, now for a non-FLST MISC form.
+    // It must NOT inherit the prior session's cloned FLST members, while authored
+    // OwnFlstSource session edits still survive.
+    let out = str_val(run(
+        &mut reloaded,
+        r#"
+        ref rReused = TempCloneForm OwnFlstItemA 0
+        int iReusedCnt = ListGetCount rReused
+        int iReusedIdx = ListGetFormIndex rReused OwnFlstItemA
+        int iSrcCnt = ListGetCount OwnFlstSource
+        ; Absent / null list controls.
+        int iNullCnt = ListGetCount 0
+        int iNullIdx = ListGetFormIndex 0 OwnFlstItemA
+        ref rNullNth = ListGetNthForm 0 0
+        int iNullIn = IsRefInList 0 OwnFlstItemA
+        SetFunctionValue (sv_Construct "%i|%g|%g|%g|%g|%g|%i|%g" rReused iReusedCnt iReusedIdx iSrcCnt iNullCnt iNullIdx rNullNth iNullIn)
+        "#,
+    ));
+    let expected = format!("{flst_clone_id:08X}|0|-1|3|0|-1|00000000|-1");
+    assert_eq!(out, expected);
+}
