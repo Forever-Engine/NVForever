@@ -9765,6 +9765,11 @@ impl<'a> Game<'a> {
             // ShowBarberMenuEx's filter is that menu's alone (#2018).
             self.other.jg10.barber_filter = None;
         }
+        if m == menus::LEVEL_UP {
+            // Script-opened ShowSkillMenu/ShowPerkMenu state belongs to that opening alone [design].
+            self.showoff.b5.levelup.script_opened = false;
+            self.showoff.b5.levelup.open_as = None;
+        }
         if m == menus::MESSAGE && self.boxes.is_empty() {
             self.menu = self.menu_under.take();
         }

@@ -907,3 +907,34 @@ fn a_shot_adds_what_it_adds_in_the_original() {
         assert!((ours - read).abs() < 4.0, "{level} at {distance}: {ours} against {read}");
     }
 }
+
+/// #9215: what the log tells of a fighter that turns its back: it still knows of its foe,
+/// detects it again or forgets it after 10 s; nothing once the fight is over.
+#[test]
+fn a_fighter_that_turns_its_back_tells_what_it_knows() {
+    use fnv_game::awareness::TARGET_HOLD;
+    use fnv_game::holding::{Hold, Holding};
+    let f = fixture();
+    let mut g = game(&f);
+    let mut last = Holding::new();
+    let mut step = |g: &mut Game, band| {
+        round(g, 0.25, &[(FIRST, PLAYER, band)]);
+        g.holding_changes(&mut last).iter().filter(|h| h.actor == FIRST).map(|h| (h.actor, h.target, h.hold, h.after)).collect::<Vec<_>>()
+    };
+    assert_eq!(step(&mut g, Band::Detected), []);
+    assert_eq!(step(&mut g, Band::Hidden), [(FIRST, PLAYER, Hold::Keeps, 0.25)]);
+    assert_eq!(step(&mut g, Band::Noticed), [], "told once");
+    assert_eq!(step(&mut g, Band::Detected), [(FIRST, PLAYER, Hold::Regains, 0.75)]);
+    assert_eq!(step(&mut g, Band::Hidden).len(), 1);
+    let mut told = Vec::new();
+    while told.is_empty() {
+        told = step(&mut g, Band::Hidden);
+    }
+    assert_eq!(told, [(FIRST, PLAYER, Hold::Forgets, TARGET_HOLD)]);
+    assert_eq!(g.awareness.state(FIRST), State::Combat, "it fights on");
+    // Lost, or out of the fight by a script: nothing more is told.
+    step(&mut g, Band::Detected);
+    assert_eq!(step(&mut g, Band::Hidden).len(), 1);
+    g.stop_combat(FIRST);
+    assert_eq!(step(&mut g, Band::Hidden), []);
+}

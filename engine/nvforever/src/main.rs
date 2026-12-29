@@ -55,6 +55,7 @@ mod log_queue;
 mod lost_exit;
 mod run_end;
 mod stall_watch;
+mod system_marks;
 #[cfg(target_os = "linux")]
 mod native_crash_unix;
 mod camera_overlay;
@@ -241,6 +242,7 @@ mod lockpick_view;
 mod roulette_view;
 mod blackjack_view;
 mod body_weapons;
+mod body_shapes;
 mod body_watch;
 #[cfg(feature = "dialogue-model-capture")]
 pub mod dialogue_capture;
@@ -2506,6 +2508,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // Where chosen actors' bodies hang, this place or the staged one
             // (NVF_PLAY_TEST_BODY_WATCH; nothing without it).
             app.add_plugins(body_watch::BodyWatchPlugin);
+            // Whether every shape of the player's body is drawn in every frame
+            // (NVF_PLAY_TEST_BODY_SHAPES; nothing without it).
+            app.add_plugins(body_shapes::BodyShapesPlugin);
             // Heads held by a script's Look (script_look.rs).
             app.add_plugins(script_look::ScriptLookPlugin);
             // Actors in Combat attack their target (npc_combat.rs).
@@ -3001,6 +3006,10 @@ impl Plugin for SingleThreadedSchedulesPlugin {
             }
             ScheduleExecutorMode::Multi => {}
         }
+        // Here for the same reason: every schedule is there and none has run.
+        let main = system_marks::install(app.world_mut());
+        let render = app.get_sub_app_mut(bevy::render::RenderApp).map_or(0, |r| system_marks::install(r.world_mut()));
+        info!("stall watch: {main} systems of the main world and {render} of the renderer's can be marked");
     }
 }
 
