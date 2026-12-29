@@ -40,34 +40,14 @@ use nvf_play::script::{with_world, Runtime, ScriptState};
 use nvf_play::sim::SimState;
 use nvf_play::RefVisual;
 
-/// Effective `EYES` form for a displayed actor, resolved through `ActorWorld::resolve`
-/// so `Look` overrides, `BaseCopyFaceGenFrom` substitutions, appearance changes, and
-/// NPC templates all contribute accurately [design].
-fn effective_eyes(aw: &ActorWorld, rig: &ActorRig, reference: u32) -> Option<FormId> {
-    aw.resolve(rig.base, reference).ok().and_then(|app| app.eyes)
-}
-
 /// Keep `ActorWorld::eye_meshes` in sync with ITR's `SetEyeMesh` / `ClearEyeMesh`
-/// session table and return the `EYES` FormIds whose mapping was added, changed, or
-/// cleared so already-displayed actors using those eyes can be refreshed [design].
-fn sync_eye_meshes(g: &Game, aw: &ActorWorld) -> std::collections::HashSet<FormId> {
-    let mut changed = std::collections::HashSet::new();
+/// session table; updated meshes apply on an actor's next `Update3D` [documented: SetEyeMesh].
+fn sync_eye_meshes(g: &Game, aw: &ActorWorld) {
     if let Ok(mut target) = aw.eye_meshes.lock() {
         if *target != g.other.itr.eye_meshes {
-            for (k, v) in &g.other.itr.eye_meshes {
-                if target.get(k) != Some(v) {
-                    changed.insert(*k);
-                }
-            }
-            for k in target.keys() {
-                if !g.other.itr.eye_meshes.contains_key(k) {
-                    changed.insert(*k);
-                }
-            }
             *target = g.other.itr.eye_meshes.clone();
         }
     }
-    changed
 }
 
 pub struct AppearancePlugin;
@@ -213,7 +193,7 @@ pub(crate) fn show_changes(
     let Some(aw) = actor_world else { return };
     let mut spawn_stats = crate::actors::ActorStats::default();
     sync_creature_models(&rt.game, &aw);
-    let changed_eyes = sync_eye_meshes(&rt.game, &aw);
+    sync_eye_meshes(&rt.game, &aw);
     // The changes of a loaded game (or of scripts run before the actors were read).
     let due = since_sync.is_none_or(|n| n >= RESYNC_FRAMES);
     *since_sync = Some(if due { 0 } else { since_sync.unwrap_or(0) + 1 });
@@ -239,22 +219,6 @@ pub(crate) fn show_changes(
         }
     }
     let mut changes = rt.game.take_appearance_changes();
-    if !changed_eyes.is_empty() {
-        // Ensure face_bases is up to date before resolving effective eyes (e.g. BaseCopyFaceGenFrom).
-        let bases: std::collections::HashMap<u32, u32> = rt.game.face_from_base.iter().map(|(t, s)| (t.0, s.0)).collect();
-        if let Ok(mut b) = aw.face_bases.lock() {
-            if *b != bases {
-                *b = bases;
-            }
-        }
-        let mut queued: std::collections::HashSet<u32> = changes.iter().map(|c| c.actor.0).collect();
-        for (_, visual, _, rig) in &roots {
-            let uses_changed = effective_eyes(&aw, rig, visual.0).is_some_and(|e| changed_eyes.contains(&e));
-            if uses_changed && queued.insert(visual.0) {
-                changes.push(fnv_game::appearance::AppearanceChange { actor: FormId(visual.0), reset: false });
-            }
-        }
-    }
     if let Some(batch) = refresh.as_ref() {
         // Only actual ActorRig owners may consume a general reference refresh.
         let mut queued = std::collections::HashSet::new();
@@ -395,12 +359,10 @@ mod tests {
     }
 
     #[test]
-    fn itr_eye_mesh_sync_reports_set_update_and_clear_for_displayed_actor_refresh() {
+    fn itr_eye_mesh_waits_for_update3d_then_applies_and_clears() {
         let (mut app, old_a, _files) = spawn_fixture(false);
-        let eyes_raw = FormId(0xE100);
         let eyes_target = FormId(0xE200);
         let eyes_ctrl = FormId(0xE300);
-        let source_base = FormId(0x9099);
         let ctrl_base = FormId(0x909A);
 
         let (id_a, parent) = {
@@ -408,21 +370,31 @@ mod tests {
             (FormId(w.get::<ActorRig>(old_a).unwrap().reference), w.get::<ChildOf>(old_a).unwrap().parent())
         };
 
-        // Configure OTHER with raw eyes_raw, source_base with eyes_target (copied onto OTHER
-        // via BaseCopyFaceGenFrom), and ctrl_base with unaffected eyes_ctrl.
+        // Configure OTHER with eyes_target (and race head eye parts) and ctrl_base with eyes_ctrl.
         {
             let mut aw = app.world_mut().resource_mut::<ActorWorld>();
             let base_npc = aw.actors.npcs.get(&OTHER).unwrap().clone();
-            aw.actors.npcs.get_mut(&OTHER).unwrap().eyes = Some(eyes_raw);
-            let mut src_npc = base_npc.clone();
-            src_npc.id = source_base;
-            src_npc.eyes = Some(eyes_target);
-            aw.actors.npcs.insert(source_base, src_npc);
+            let race_id = base_npc.race.unwrap();
+            if let Some(race) = aw.actors.races.get_mut(&race_id) {
+                for head in &mut race.head {
+                    head.push(fnv_actor::records::RacePart {
+                        index: 6,
+                        model: Some("characters\\head\\eyeleft.nif".into()),
+                        icon: None,
+                    });
+                    head.push(fnv_actor::records::RacePart {
+                        index: 7,
+                        model: Some("characters\\head\\eyeright.nif".into()),
+                        icon: None,
+                    });
+                }
+            }
+            aw.actors.npcs.get_mut(&OTHER).unwrap().eyes = Some(eyes_target);
             let mut ctrl_npc = base_npc;
             ctrl_npc.id = ctrl_base;
             ctrl_npc.eyes = Some(eyes_ctrl);
             aw.actors.npcs.insert(ctrl_base, ctrl_npc);
-            for eid in [eyes_raw, eyes_target, eyes_ctrl] {
+            for eid in [eyes_target, eyes_ctrl] {
                 aw.actors.eyes.insert(eid, fnv_actor::records::Eyes {
                     edid: Some(format!("TestEyes{:X}", eid.0)),
                     name: None,
@@ -434,7 +406,7 @@ mod tests {
 
         // Spawn an unaffected control actor alongside actor A.
         let id_ctrl = FormId(0x7001);
-        let old_ctrl = app.world_mut().spawn((
+        app.world_mut().spawn((
             ActorRig {
                 reference: id_ctrl.0,
                 base: ctrl_base.0,
@@ -447,26 +419,24 @@ mod tests {
             RefVisual(id_ctrl.0),
             Transform::IDENTITY,
             ChildOf(parent),
-        )).id();
+        ));
 
         let sim_forms = app.world().resource::<SimState>().forms;
         let sim_refs = app.world().resource::<SimState>().refs;
-        let mut g = game(fnv_sim::World::new(sim_forms, sim_refs, Default::default()));
-        g.face_from_base.insert(OTHER, source_base);
+        let g = game(fnv_sim::World::new(sim_forms, sim_refs, Default::default()));
         let mut script = ScriptState::over_plugins(&[]);
         script.rt.as_mut().unwrap().game = g;
         app.insert_resource(empty_world_data())
             .insert_resource(script)
+            .init_resource::<nvf_play::script_draw::ModelRefresh>()
+            .add_systems(PreUpdate, nvf_play::script_draw::collect_refreshes)
             .add_systems(Update, show_changes);
 
-        // Baseline frame: syncs face_bases ({OTHER -> source_base}); no eye overrides yet.
+        // Baseline frame (consumes initial RESYNC_FRAMES sync).
         app.update();
-        assert_eq!(effective_eyes(app.world().resource::<ActorWorld>(), app.world().get::<ActorRig>(old_a).unwrap(), id_a.0), Some(eyes_target));
-        assert_eq!(effective_eyes(app.world().resource::<ActorWorld>(), app.world().get::<ActorRig>(old_ctrl).unwrap(), id_ctrl.0), Some(eyes_ctrl));
 
-        // Seed an un-synced female change on BOTH actors without pushing appearance_changes
-        // (since_sync < RESYNC_FRAMES, so only actors actually dispatched through show_changes'
-        // eye-refresh queue will have aw.changes updated).
+        // Seed an un-synced change on BOTH actors without pushing appearance_changes so we can
+        // observe exactly which actor show_changes rebuilds.
         {
             let mut s = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut s.rt.as_mut().unwrap().game;
@@ -480,45 +450,48 @@ mod tests {
         let clear_delivered = |app: &App| {
             app.world().resource::<ActorWorld>().changes.lock().unwrap().clear();
         };
+        let left_eye = |app: &App| -> String {
+            let resolved = app.world().resource::<ActorWorld>().resolve(OTHER.0, id_a.0).unwrap();
+            resolved.parts.into_iter().find(|p| p.role == "head:left_eye").unwrap().model
+        };
 
-        // 1. SetEyeMesh on eyes_target: actor A (matching via BaseCopyFaceGenFrom effective eyes)
-        //    is refreshed by show_changes; unaffected control actor is untouched.
+        // 1. SetEyeMesh syncs ActorWorld::eye_meshes, but triggers NO automatic refresh until Update3D.
         {
             let mut s = app.world_mut().resource_mut::<ScriptState>();
             s.rt.as_mut().unwrap().game.other.itr.eye_meshes.insert(eyes_target, ("custom\\eye_l.nif".into(), "custom\\eye_r.nif".into()));
         }
         app.update();
-        assert_eq!(
-            app.world().resource::<ActorWorld>().eye_meshes.lock().unwrap().get(&eyes_target).cloned(),
-            Some(("custom\\eye_l.nif".into(), "custom\\eye_r.nif".into()))
-        );
-        assert!(delivered(&app, id_a), "matching displayed actor (via copied appearance) must receive refresh on SetEyeMesh");
-        assert!(!delivered(&app, id_ctrl), "unaffected control actor must not receive refresh");
-        clear_delivered(&app);
-
-        // 2. Unchanged repeat frame: deduplicated (neither actor refreshes).
-        app.update();
-        assert!(!delivered(&app, id_a), "unchanged frame must not re-refresh");
+        assert!(!delivered(&app, id_a), "SetEyeMesh must not auto-refresh before Update3D");
         assert!(!delivered(&app, id_ctrl));
 
-        // 3. Updating paths on eyes_target refreshes actor A again, not control.
+        // 2. Update3D on actor A triggers the rebuild and resolves the new eye mesh.
         {
             let mut s = app.world_mut().resource_mut::<ScriptState>();
-            s.rt.as_mut().unwrap().game.other.itr.eye_meshes.insert(eyes_target, ("custom\\eye_l2.nif".into(), "custom\\eye_r2.nif".into()));
+            s.rt.as_mut().unwrap().game.vheyes.rebuild.push(id_a);
         }
         app.update();
-        assert!(delivered(&app, id_a), "changed eye mesh paths must refresh matching actor");
-        assert!(!delivered(&app, id_ctrl));
+        assert!(delivered(&app, id_a), "Update3D must rebuild actor A");
+        assert!(!delivered(&app, id_ctrl), "unaffected control actor must not rebuild");
+        assert_eq!(left_eye(&app), fnv_actor::resolve::mesh_path("custom\\eye_l.nif"));
         clear_delivered(&app);
 
-        // 4. Clearing eyes_target removes ActorWorld entry and refreshes actor A again.
+        // 3. ClearEyeMesh syncs removal, triggers NO automatic refresh until Update3D.
         {
             let mut s = app.world_mut().resource_mut::<ScriptState>();
             s.rt.as_mut().unwrap().game.other.itr.eye_meshes.remove(&eyes_target);
         }
         app.update();
-        assert!(!app.world().resource::<ActorWorld>().eye_meshes.lock().unwrap().contains_key(&eyes_target));
-        assert!(delivered(&app, id_a), "ClearEyeMesh must refresh matching displayed actor");
+        assert!(!delivered(&app, id_a), "ClearEyeMesh must not auto-refresh before Update3D");
         assert!(!delivered(&app, id_ctrl));
+
+        // 4. Update3D on actor A rebuilds and restores the race default eye mesh.
+        {
+            let mut s = app.world_mut().resource_mut::<ScriptState>();
+            s.rt.as_mut().unwrap().game.vheyes.rebuild.push(id_a);
+        }
+        app.update();
+        assert!(delivered(&app, id_a), "Update3D after ClearEyeMesh must rebuild actor A");
+        assert!(!delivered(&app, id_ctrl));
+        assert_eq!(left_eye(&app), fnv_actor::resolve::mesh_path("characters\\head\\eyeleft.nif"));
     }
 }

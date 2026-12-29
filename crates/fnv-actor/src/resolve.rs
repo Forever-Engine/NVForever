@@ -88,10 +88,6 @@ pub struct Appearance {
     pub worn: Vec<FormId>,
     /// Whether worn headgear selects the hair model's `Hat` shape (§2.4).
     pub hat: bool,
-    /// Effective `EYES` form after look, template, and `BaseCopyFaceGenFrom` resolution.
-    /// Not part of the appearance report.
-    #[serde(skip)]
-    pub eyes: Option<FormId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hair_color: Option<[u8; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -732,7 +728,6 @@ impl<'a> Resolver<'a> {
             parts,
             worn,
             hat,
-            eyes: model.eyes,
             hair_color: model.hair_color,
             facegen: model.facegen.clone(),
             race_facegen: race.facegen[sex].clone(),
