@@ -116,7 +116,7 @@
   {"op": "choose", "topic": "VDialogueHiddenValleyEdgarHardinTopic030", "label": "the van graffs"},
   {"op": "wait_talk"},
   {"op": "get_quest", "quest": "VMS55a", "fields": ["running", "stage", "done.10", "objective.10.displayed"], "label": "milestone: VMS55a 10"},
-  {"op": "note", "text": "Stand-in for the trip to the Silver Rush in Freeside and the fight: the player kills Gloria, Jean-Baptiste, Simon and the five Van Graff thugs (each OnDeath counts NumVanGraffsDead in VMS29a); the quest script (every 5 s) sees eight dead. Simon, who guards the door outside, comes last: the ones inside are killed while the player is in there, so the player need not go back in through a door whose script asks after Simon (with him killed third, a pilot run found the last thug behind that door and the door refused the player: #5177; hypothesis: for want of his search). The order counts for nothing in the quest."},
+  {"op": "note", "text": "Stand-in for the trip to the Silver Rush in Freeside and the fight: the player kills Gloria, Jean-Baptiste, Simon and the five Van Graff thugs (each OnDeath counts NumVanGraffsDead in VMS29a); the quest script (every 5 s) sees eight dead. Simon, who guards the door outside, comes last: the ones inside are killed while the player is in there, so the player need not go back in through a door whose script asks after Simon (with him killed third, a pilot run found the last thug behind that door and the door refused the player, #5177 [hypothesis: for want of his search]). The order counts for nothing in the quest."},
   {"op": "move_player", "to": "VFSGloriaVanGraffREF"},
   {"op": "kill", "actor": "VFSGloriaVanGraffREF", "killer": "player"},
   {"op": "kill", "actor": "VFSJeanBaptisteCuttingREF", "killer": "player"},
