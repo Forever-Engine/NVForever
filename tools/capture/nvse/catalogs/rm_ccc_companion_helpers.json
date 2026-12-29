@@ -89,7 +89,12 @@
             "PrintToConsole \"PROBE|rm_ccc_companion_helpers|talk=%.0f,%.0f\" iBefore iAfter",
             "rNpc.CCCRunResultScripts rHello",
             "int iAfterResult = rNpc.IsTalking",
-            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|after_result=%.0f\" iAfterResult"
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|after_result=%.0f\" iAfterResult",
+            "rActor.CCCSetTrait 40 0",
+            "ref rAfterBind = CCCSavedForm 0",
+            "rActor.CCCSetTrait 0 0",
+            "ref rAfterUpdate = CCCSavedForm 0",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|identity=%i|updated=%i\" rAfterBind rAfterUpdate"
           ]
         }
       ]
