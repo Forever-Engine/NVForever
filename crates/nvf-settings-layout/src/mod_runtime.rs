@@ -392,7 +392,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Tick Fix (NVTF)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit FalloutNV.exe tick/timer patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit FalloutNV.exe tick/timer patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -400,7 +401,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit FalloutNV.exe allocator DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit FalloutNV.exe allocator DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -408,7 +410,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -416,7 +419,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -424,7 +428,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -432,7 +437,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -440,7 +446,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -448,7 +455,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -456,7 +464,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Ultrawide Black Box Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit UI patch DLL; not loaded by 64-bit NVForever (widescreen/ultrawide layout is built in) [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit UI patch DLL; not loaded by 64-bit NVForever (widescreen/ultrawide layout is built in)",
         source: "docs/design/sharp-interface.md",
     },
     KnownDll {
@@ -472,7 +481,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "OneTweak",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit window/alt-tab patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit window/alt-tab patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -488,7 +498,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "NVAC - New Vegas Anti Crash",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit FalloutNV.exe exception-patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit FalloutNV.exe exception-patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -496,7 +507,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Stutter Remover (NVSR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit original-engine hook DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit original-engine hook DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -520,7 +532,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "ActorCause Save Bloat Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit original-engine save-bloat patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit original-engine save-bloat patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -528,7 +541,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Fast Weapon Lag Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -536,7 +550,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Combat Lag Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -544,7 +559,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "VATS Lag Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -552,7 +568,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "zlib Update",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit decompression library DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit decompression library DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -560,7 +577,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Slow Motion Physics Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit physics patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit physics patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -568,7 +586,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "High Resolution Screens (HDPipboy)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit UI patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit UI patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/sharp-interface.md",
     },
     KnownDll {
@@ -576,7 +595,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Improved Lighting Shaders",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 shader patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 shader patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -584,7 +604,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Depth Resolve",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 depth-buffer patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 depth-buffer patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -592,7 +613,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Fog-Based Object Culling",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 culling patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 culling patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -600,7 +622,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Viewmodel Shake Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit original-engine precision patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit original-engine precision patch DLL; not loaded by 64-bit NVForever",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -608,7 +631,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Viewmodel Shading Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 viewmodel lighting patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 viewmodel lighting patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -616,7 +640,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Pip-Boy Shading Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 Pip-Boy shading patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 Pip-Boy shading patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -624,7 +649,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Muzzle Flash Light Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 light-slot patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 light-slot patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -632,7 +658,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Alpha Rendering Tweaks",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 alpha-blend patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 alpha-blend patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -640,7 +667,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "External Emittance Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 emittance patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 emittance patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -648,7 +676,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Depth of Field Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 DoF patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 DoF patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -656,7 +685,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "LOD Fixes",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit LOD patch DLL; not loaded by 64-bit NVForever's renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit LOD patch DLL; not loaded by 64-bit NVForever's renderer",
         source: "docs/design/generated-lod.md",
     },
     KnownDll {
@@ -664,7 +694,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "LOD Flicker Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit depth/LOD patch DLL; not loaded by 64-bit NVForever's renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit depth/LOD patch DLL; not loaded by 64-bit NVForever's renderer",
         source: "docs/design/generated-lod.md",
     },
     KnownDll {
@@ -672,7 +703,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "High Resolution Bloom",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 bloom patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 bloom patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -680,7 +712,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "High Resolution Water Depth",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 water patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 water patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -688,7 +721,8 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Dynamic Reflections",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "32-bit D3D9 reflection patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
+        // [hypothesis] filename mapping
+        note: "32-bit D3D9 reflection patch DLL; not loaded by 64-bit NVForever's wgpu renderer",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -1255,6 +1289,9 @@ mod tests {
             assert_eq!(entry.file, entry.file.to_ascii_lowercase(), "{} must be lowercase", entry.file);
             assert!(!entry.mod_name.is_empty() && !entry.note.is_empty(), "{}", entry.file);
             assert!(!entry.note.ends_with('.'), "{}: note should not end with period", entry.file);
+            for tag in ["[hypothesis", "[design", "[documented", "[observed"] {
+                assert!(!entry.note.contains(tag), "{}: player-facing note must not contain provenance tag {tag}", entry.file);
+            }
             assert!(
                 entry.source.starts_with("docs/") || entry.source.starts_with("crates/") || entry.source.starts_with("engine/"),
                 "{}: source must point inside repo",
