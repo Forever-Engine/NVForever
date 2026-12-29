@@ -2703,12 +2703,12 @@ setbaseitemvalue	call	partial	Takes the form then the value and stores DATA valu
 setbasekarma	nvse_jip2	partial	Changes GetBaseKarma readback, but actor values and crime calculations still use the original karma.
 setbipediconpathalt	nvse_jg5	partial	Sets ICON or ICO2 override read by GetBipedIconPath, tested. Inventory icon rendering reads plugin fields not override, and 0 return for non-ARMO is hypothesis
 setbipediconpathex	script	partial	Formats the path from its values, then sets the session ICON or ICO2 path by biped code (0 and 2 male, 1 and 3 female) read by GetBipedIconPath. Inventory icon rendering still uses the authored ICON.
-setbipedmodellist	nvse_plugins	partial	Changes the armor list returned by GetBipedModelList, but rendered outfits still use the loaded model list.
+setbipedmodellist	nvse_plugins	partial	Updates GetBipedModelList and player armor addons, including live list edits and clear on omission. NPC outfits still use loaded lists.
 setbipedmodelpathalt	nvse_gaps	implemented	Writes a formatted armor model path for slots 0 through 3. Slots 0 and 1 affect worn appearance.
 setbipedmodelpathex	script	partial	Formats the path from its values, then sets the session model path by biped code 0 to 3 (MODL, MOD3, MOD2, MOD4) read by GetBipedModelPath. Codes 0 and 1 redraw worn biped models. Codes 2 and 3 are read back by the getter only, with no ground-model rendering reader.
 setbit	script	implemented	Sets or clears a bit in a 32-bit value and returns the unsigned result.
 setblocktransform	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-setbmlist	script	partial	Changes the armor list returned by GetBipedModelList, but rendered outfits still use the loaded model list.
+setbmlist	script	partial	Updates GetBipedModelList and player armor addons, including live list edits and clear on omission. NPC outfits still use loaded lists.
 setbobbypinhealth	nvse_sup6	implemented	With a finite numeric argument sets the pin health (clamped at zero, above 1 allowed) and returns it, without one returns the current health, and returns -1 with the menu shut. The engine applies the new health to the lockpick menu.
 setbodypartdata	nvse_jip8	partial	Sets the CREA PNAM body-part data pointer for the session, read by GetBodyPartData. Dismemberment still uses the authored BPTD.
 setbodypartdataragdoll	nvse_jip5	partial	Sets the BPTD RAGA ragdoll for the session, read by GetBodyPartDataRagdoll. The RGDL check is probed (non-RGDL or explicit 0 leaves it, omitted clears), but death ragdolls still use the authored RAGA.
@@ -3216,7 +3216,7 @@ setrefencounterzone	nvse_jg2	implemented	Sets or clears the calling reference's 
 setreferenceflag	nvse_jip2	partial	Updates script-visible reference flags. Door accessibility and actor residency checks still read the original placement flags.
 setrefextradata	nvse_jip10	implemented	Stores a number or form in slots 0 to 17 or a string in slots 18 and 19 under the calling script's mod and saves it with the game. Wrong types are refused and a script with no mod stores nothing.
 setrefflag	script	partial	Updates script-visible reference flags. Door accessibility and actor residency checks still read the original placement flags.
-setrefname	nvse_gaps	stub	Stores the requested reference name in an unused table. Displayed names do not change.
+setrefname	nvse_gaps	implemented	Sets or clears (on empty/omitted arg) a per-reference display name without renaming the base form or sibling references; consumed by LNGetName, sync_world_names (container/barter menus), show_book_menu, and SimState::ref_shown_name (crosshair/dialogue/subtitles/VATS). Session-only.
 setrefrmodelpath	nvse_jip14	review	Stores the normalized per-reference model path (strips leading meshes\, empty/omitted clears to None) so destroyed.rs overrides base and destruction-stage models; clearing falls back to destruction stage or base. Redraw timing without Update3D is [hypothesis] and no engine test exercises this setter. Compiler alias: SetRefModel.
 setrefvariable	call	implemented	Writes a reference to an existing script variable on the target.
 setrefzone	nvse_jg2	implemented	Alias of SetRefEncounterZone: sets or clears the calling reference's zone in the world session map consumed by zone_of and level_at, returning 1 when done.
@@ -3446,7 +3446,7 @@ stopidle	nvse_plugins	partial	Stops the actor's idles together even when a speci
 stopscriptwaiting	nvse_ttw	review	Drops waiting entry from g.jip.waits so the block runs from its start next cycle. Whether the original runs the rest of the block instead is [hypothesis] and unverified.
 stopsound	nvse_sound	implemented	Stops outstanding plays of the specified sound, leaving later requests unaffected.
 stopsound3dfrompath	nvse_jg9	review	Stops sounds played from a Data path at the calling ref with fade and returns 0. Returning 0 is observed only for prefix Data\sound\fx\ui\ (w6d3_39), [hypothesis] for other paths; no test in jg9.rs.
-stopsoundalt	nvse_sound	stub	Always returns 0 and never stops playback. The original player-source probe also found the sound active immediately afterward, but did not test later ticks.
+stopsoundalt	nvse_sound	implemented	Stops non-Loop (SNDD bit 4 / 0x0010 == 0) script-played instances of a SOUN bound to the given source reference (with per-source fadeTime) without stopping other references, 2D playings, or animation keys; returns 1 when stopped else 0, and returns 0 without stopping Loop-flagged SOUNs.
 stopsoundfile	nvse_jg9	implemented	Stops the sounds PlaySoundFile plays and returns 1 even when none is playing.
 stopsoundfrompath	nvse_jg9	implemented	Stops all synthetic sounds made for a Data file, fading out over the given time, and returns 0 even though it stops them.
 stopsoundlooping	nvse_jg9	partial	Stops what a script plays of the sound at once and returns 1 when one was playing. It does not trigger the sound's Loop End point for a gradual stop because the engine plays no loop points.
