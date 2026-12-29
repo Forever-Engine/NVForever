@@ -1495,7 +1495,7 @@ where
                     // Unsupported) reject hard links. Remove the staged temp file and fall
                     // back to kernel-atomic `O_CREAT | O_EXCL` (`create_new`) so concurrent
                     // external creation can never be clobbered, removing our newly created
-                    // file if `write_fn` fails [design].
+                    // file only if it still matches our handle when `write_fn` fails [design].
                     let _ = std::fs::remove_file(&tmp);
                     guard_ini_path(path, config_dir, game_root)?;
                     let mut created = std::fs::OpenOptions::new()
@@ -1503,8 +1503,11 @@ where
                         .create_new(true)
                         .open(path)?;
                     if let Err(we) = write_fn(&mut created, bytes) {
+                        let same_file = same_open_file(&created, path);
                         drop(created);
-                        let _ = std::fs::remove_file(path);
+                        if same_file && guard_ini_path(path, config_dir, game_root).is_ok() {
+                            let _ = std::fs::remove_file(path);
+                        }
                         return Err(we);
                     }
                     Ok(())
@@ -1517,6 +1520,24 @@ where
         let _ = std::fs::remove_file(&tmp);
     }
     res
+}
+
+fn same_open_file(open_file: &std::fs::File, path: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (open_file.metadata(), std::fs::symlink_metadata(path)) else {
+        return false;
+    };
+    if !b.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        a.len() == b.len() && a.modified().ok() == b.modified().ok()
+    }
 }
 
 fn publish_ini_bytes_with<F>(
@@ -1791,6 +1812,10 @@ fn read_single_var_cached_with_fallback(
     var.default
 }
 
+fn prefer_exact_int_for_option(opt: &McmJsonOption) -> bool {
+    opt.kind == McmOptionType::Color && opt.vars.len() == 1
+}
+
 /// Read the current value of an MCM Extender JSON option, checking NVForever's writable
 /// `config_dir` first and falling back read-only to `fallback_config_dir` (e.g. the game's
 /// `Data/Config`) when no override exists yet [design: `docs/design/install-layout.md`].
@@ -1805,7 +1830,7 @@ pub fn read_option_value_cached_with_fallback(
     let Some(var) = opt.vars.first() else {
         return 0.0;
     };
-    let prefer_exact_int = opt.kind == McmOptionType::Color && opt.vars.len() == 1;
+    let prefer_exact_int = prefer_exact_int_for_option(opt);
     read_single_var_cached_with_fallback(
         g,
         save_file,
@@ -1934,28 +1959,6 @@ fn has_writable_memory_dest(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: Var
     if let Some(trait_path) = &var.ui_trait {
         if g.ui_tree.get(trait_path).is_some() {
             return true;
-        }
-    }
-    false
-}
-
-/// Preflight whether `var` has at least one deterministic writable destination capable of
-/// accepting `value` before any mutation is applied [design].
-fn can_write_single_var(g: &Game<'_>, var: &McmJsonVar, value: f64, ctx: VarWriteCtx<'_>) -> bool {
-    if has_writable_memory_dest(g, var, value, ctx) {
-        return true;
-    }
-    if let (Some(dir), Some(ini_key)) = (ctx.config_dir, &var.config_ini) {
-        let valid_key = ini_key
-            .split_once(':')
-            .is_some_and(|(s, k)| !s.trim().is_empty() && !k.trim().is_empty());
-        if valid_key {
-            if let Some(path) = ini_write_target_path(dir, ctx.save_file, var) {
-                let game_root = crate::mod_files::data_dir().and_then(|d| d.parent().map(Path::to_path_buf));
-                if guard_ini_path(&path, Some(dir), game_root.as_deref()).is_ok() {
-                    return true;
-                }
-            }
         }
     }
     false
@@ -2266,7 +2269,7 @@ fn plan_missing_mod_aux_siblings(
                             g,
                             save_file,
                             other_var,
-                            false,
+                            prefer_exact_int_for_option(other_opt),
                             config_dir,
                             fallback_config_dir,
                             &mut scratch_cache,
@@ -2434,7 +2437,58 @@ pub fn write_option_channels_cached_with_fallback(
     fallback_config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> bool {
-    let mut all_ok = true;
+    write_option_channels_with_siblings(
+        g,
+        save_file,
+        opt,
+        &[],
+        values,
+        mask,
+        config_dir,
+        fallback_config_dir,
+        cache,
+    )
+}
+
+/// Like [`write_option_channels_cached_with_fallback`], preserving lower-index sibling slots
+/// of any shared `auxVar` vector across all options in `jm` inside the two-phase commit
+/// boundary [design].
+#[allow(clippy::too_many_arguments)]
+pub fn write_mod_option_channels_cached_with_fallback(
+    g: &mut Game<'_>,
+    jm: &McmJsonMod,
+    opt: &McmJsonOption,
+    values: [f64; 3],
+    mask: [bool; 3],
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> bool {
+    write_option_channels_with_siblings(
+        g,
+        jm.save_file.as_deref(),
+        opt,
+        &jm.submenus,
+        values,
+        mask,
+        config_dir,
+        fallback_config_dir,
+        cache,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_option_channels_with_siblings(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    sibling_submenus: &[McmJsonSubmenu],
+    values: [f64; 3],
+    mask: [bool; 3],
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> bool {
     let mut any_ok = opt.vars.is_empty();
     match opt.kind {
         McmOptionType::Color => {
@@ -2465,6 +2519,7 @@ pub fn write_option_channels_cached_with_fallback(
                     g,
                     save_file,
                     opt,
+                    sibling_submenus,
                     mask,
                     &channels,
                     config_dir,
@@ -2483,12 +2538,21 @@ pub fn write_option_channels_cached_with_fallback(
                     decimals: 0,
                     require_exact_int: true,
                 };
-                if !can_write_single_var(g, &opt.vars[0], packed, ctx) {
+                let channels = [ChannelWrite { var: &opt.vars[0], value: packed, ctx }];
+                if !commit_multichannel_writes(
+                    g,
+                    save_file,
+                    opt,
+                    sibling_submenus,
+                    [true, false, false],
+                    &channels,
+                    config_dir,
+                    fallback_config_dir,
+                    cache,
+                ) {
                     return false;
                 }
-                let ok = write_single_var_cached(g, &opt.vars[0], packed, ctx, cache);
-                all_ok = ok;
-                any_ok = ok;
+                any_ok = true;
             }
         }
         McmOptionType::MultiScale => {
@@ -2519,6 +2583,7 @@ pub fn write_option_channels_cached_with_fallback(
                 g,
                 save_file,
                 opt,
+                sibling_submenus,
                 mask,
                 &channels,
                 config_dir,
@@ -2530,10 +2595,11 @@ pub fn write_option_channels_cached_with_fallback(
             any_ok = true;
         }
         _ => {
-            return write_option_value_cached_with_fallback(
+            return write_option_value_with_siblings(
                 g,
                 save_file,
                 opt,
+                sibling_submenus,
                 values[0],
                 config_dir,
                 fallback_config_dir,
@@ -2543,8 +2609,7 @@ pub fn write_option_channels_cached_with_fallback(
     }
     if any_ok {
         g.ui_tree.update_values();
-    }
-    if !all_ok || !any_ok {
+    } else {
         return false;
     }
     if let Some(call) = &opt.call {
@@ -2804,6 +2869,7 @@ fn commit_multichannel_writes(
     g: &mut Game<'_>,
     save_file: Option<&str>,
     opt: &McmJsonOption,
+    sibling_submenus: &[McmJsonSubmenu],
     mask: [bool; 3],
     channels: &[ChannelWrite<'_>],
     config_dir: Option<&Path>,
@@ -2851,12 +2917,33 @@ fn commit_multichannel_writes(
         }
     }
 
-    // Read-only sibling AuxVar seed plan (zero mutations to `g` or `cache`).
-    let aux_seeds = if !opt.vars.is_empty() {
-        plan_missing_shared_aux_siblings(g, save_file, opt, mask, config_dir, fallback_config_dir, cache)
+    // Read-only sibling AuxVar seed plan (zero mutations to `g` or `cache`), covering both
+    // mod-wide cross-option siblings and intra-option multi-channel siblings.
+    let mut aux_seeds = if !sibling_submenus.is_empty() {
+        let written_vars: Vec<&McmJsonVar> = channels.iter().map(|c| c.var).collect();
+        plan_missing_mod_aux_siblings(
+            g,
+            save_file,
+            &written_vars,
+            sibling_submenus,
+            config_dir,
+            fallback_config_dir,
+            cache,
+        )
     } else {
         Vec::new()
     };
+    if !opt.vars.is_empty() {
+        aux_seeds.extend(plan_missing_shared_aux_siblings(
+            g,
+            save_file,
+            opt,
+            mask,
+            config_dir,
+            fallback_config_dir,
+            cache,
+        ));
+    }
 
     // Phase 1b: flush all staged INI files before mutating any in-memory game/UI/cache state.
     let Ok(committed) = staged.commit() else {
@@ -2906,6 +2993,51 @@ pub fn reset_submenu_defaults_with_fallback(
     fallback_config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> usize {
+    reset_submenu_defaults_with_siblings(
+        g,
+        save_file,
+        submenu,
+        std::slice::from_ref(submenu),
+        config_dir,
+        fallback_config_dir,
+        cache,
+    )
+}
+
+/// Like [`reset_submenu_defaults_with_fallback`], preserving lower-index shared `auxVar`
+/// sibling slots across every submenu in `jm` when resetting `jm.submenus[submenu_index]`
+/// [design].
+pub fn reset_mod_submenu_defaults_with_fallback(
+    g: &mut Game<'_>,
+    jm: &McmJsonMod,
+    submenu_index: usize,
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> usize {
+    let Some(submenu) = jm.submenus.get(submenu_index) else {
+        return 0;
+    };
+    reset_submenu_defaults_with_siblings(
+        g,
+        jm.save_file.as_deref(),
+        submenu,
+        &jm.submenus,
+        config_dir,
+        fallback_config_dir,
+        cache,
+    )
+}
+
+fn reset_submenu_defaults_with_siblings(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    submenu: &McmJsonSubmenu,
+    sibling_submenus: &[McmJsonSubmenu],
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> usize {
     let mut reset_count = 0;
     for opt in &submenu.options {
         if !opt.enabled {
@@ -2921,10 +3053,11 @@ pub fn reset_submenu_defaults_with_fallback(
                         defaults[2].unwrap_or(0.0),
                     ];
                     let mask = [defaults[0].is_some(), defaults[1].is_some(), defaults[2].is_some()];
-                    if write_option_channels_cached_with_fallback(
+                    if write_option_channels_with_siblings(
                         g,
                         save_file,
                         opt,
+                        sibling_submenus,
                         values,
                         mask,
                         config_dir,
@@ -2940,10 +3073,11 @@ pub fn reset_submenu_defaults_with_fallback(
                     .explicit_default()
                     .and_then(|d| opt.normalize_channel_value(0, d))
                 {
-                    if write_option_value_cached_with_fallback(
+                    if write_option_value_with_siblings(
                         g,
                         save_file,
                         opt,
+                        sibling_submenus,
                         default,
                         config_dir,
                         fallback_config_dir,

@@ -1280,11 +1280,11 @@ fn reset_active_defaults(
             let config_dir = state.config_dir(cfg);
             let fallback_config_dir = state.fallback_config_dir(cfg);
             if let (Some(g), Some(jm)) = (game, state.json_mods.get(json_index).cloned()) {
-                if let Some((_, sm)) = active_json_submenu(&jm, state.selected_submenu) {
-                    mcm_json::reset_submenu_defaults_with_fallback(
+                if let Some((sm_idx, _)) = active_json_submenu(&jm, state.selected_submenu) {
+                    mcm_json::reset_mod_submenu_defaults_with_fallback(
                         g,
-                        jm.save_file.as_deref(),
-                        sm,
+                        &jm,
+                        sm_idx,
                         config_dir.as_deref(),
                         fallback_config_dir.as_deref(),
                         &mut state.ini_cache,
@@ -1618,9 +1618,9 @@ fn commit_scale_draft(
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
                 let wrote = if committed.multi || opt.kind == McmOptionType::MultiScale {
-                    mcm_json::write_option_channels_cached_with_fallback(
+                    mcm_json::write_mod_option_channels_cached_with_fallback(
                         g,
-                        jm.save_file.as_deref(),
+                        jm,
                         opt,
                         committed.values,
                         committed.dirty_channels,
@@ -1680,9 +1680,9 @@ fn commit_color_draft(
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
                 let mask = if opt.vars.len() == 3 { committed.dirty_channels } else { [true; 3] };
-                let wrote = mcm_json::write_option_channels_cached_with_fallback(
+                let wrote = mcm_json::write_mod_option_channels_cached_with_fallback(
                     g,
-                    jm.save_file.as_deref(),
+                    jm,
                     opt,
                     [
                         f64::from(committed.rgb[0]),

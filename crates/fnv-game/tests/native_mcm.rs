@@ -2310,6 +2310,147 @@ fn script_ini_write_menu_save_script_read_and_next_script_write_preserve_both_ke
         "sibling option at key 0 must keep 0.6 instead of being zero-filled when AuxVar grows"
     );
 
+    // 9. Multi-channel cross-option sibling preservation + cross-submenu Defaults reset +
+    //    packed single-var Color INI-over-global precedence when seeding siblings.
+    const LOSSY_COLOR_GLOB: u32 = 0x0100_0C10;
+    let color_glob = record(
+        b"GLOB",
+        0,
+        LOSSY_COLOR_GLOB & 0xFF_FFFF,
+        &[
+            sub(b"EDID", z("LossyColorGlob")),
+            sub(b"FNAM", vec![b'f']),
+            // Intentionally different/lossy global value (111111111) vs exact INI (255128064).
+            sub(b"FLTV", 111_111_111.0f32.to_le_bytes().to_vec()),
+        ],
+    );
+    let c_plugin = [tes4(), top(b"GLOB", &color_glob)].concat();
+    let c_plugins = vec![
+        Plugin::parse(&tes4(), "Base.esm".into()).unwrap(),
+        Plugin::parse(&c_plugin, "ColorPrec.esp".into()).unwrap(),
+    ];
+    let c_lo = LoadOrder::new(&c_plugins).unwrap();
+    let c_forms = FormStore::build(&c_lo, &schema);
+    let c_refs = RefTable::build(&c_lo, &schema);
+    let c_data = GameData::build(&c_lo, &schema, FunctionTable::load(&p).unwrap(), &j, &c_refs);
+    let mut cg = fnv_extender::new_game(&c_data, World::new(&c_forms, &c_refs, SimConfig::default()), cfg);
+    cg.new_game();
+
+    let multi_cross_ini = config_dir.join("MultiCross.ini");
+    std::fs::write(
+        &multi_cross_ini,
+        "[Main]\nPackedColor=255128064\nSub0Scalar=42\nMsX=10\nMsY=20\nSub1Scalar=99\n",
+    )
+    .unwrap();
+    let multi_cross_json = r#"{
+        "modName": "MultiCrossMod",
+        "displayName": "Multi Cross Mod",
+        "saveFile": "MultiCross.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Page 0",
+                "options": {
+                    "1": {
+                        "title": "Packed Color Slot 0",
+                        "type": 9,
+                        "vars": [{ "form": "00000014", "auxVar": "*_MC_Aux", "key": 0, "global": "01000C10", "configINI": "Main:PackedColor", "default": 100100100 }]
+                    },
+                    "2": {
+                        "title": "Sub0 Scalar Slot 0 (Reset Aux)",
+                        "type": 2,
+                        "scale": { "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 },
+                        "vars": [{ "form": "00000014", "auxVar": "*_Reset_Aux", "key": 0, "configINI": "Main:Sub0Scalar", "default": 5 }]
+                    },
+                    "3": {
+                        "title": "MultiScale Slots 1..2",
+                        "type": 8,
+                        "scales": [
+                            { "title": "X", "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 },
+                            { "title": "Y", "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 }
+                        ],
+                        "vars": [
+                            { "form": "00000014", "auxVar": "*_MC_Aux", "key": 1, "configINI": "Main:MsX", "default": 10 },
+                            { "form": "00000014", "auxVar": "*_MC_Aux", "key": 2, "configINI": "Main:MsY", "default": 20 }
+                        ]
+                    }
+                }
+            },
+            "1": {
+                "listTitle": "Page 1",
+                "options": {
+                    "1": {
+                        "title": "Sub1 Reset Target Slot 2",
+                        "type": 2,
+                        "scale": { "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 },
+                        "vars": [{ "form": "00000014", "auxVar": "*_Reset_Aux", "key": 2, "configINI": "Main:Sub1Scalar", "default": 15 }]
+                    }
+                }
+            }
+        }
+    }"#;
+    let mc_mod = parse_mcm_json(multi_cross_json, &BTreeMap::new()).expect("parse multi cross mod");
+    let mut mc_cache = IniCache::default();
+
+    // 9a. MultiScale edit on slots 1..2 must seed sibling Packed Color slot 0 using exact INI
+    //     precedence (`255128064`), NOT the lossy `GLOB` (`111111111`) and NOT `0.0`!
+    assert!(fnv_game::mcm_json::write_mod_option_channels_cached_with_fallback(
+        &mut cg,
+        &mc_mod,
+        &mc_mod.submenus[0].options[2],
+        [10.0, 77.0, 0.0],
+        [false, true, false],
+        Some(&config_dir),
+        None,
+        &mut mc_cache,
+    ));
+    assert_eq!(
+        cg.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_mc_aux")),
+        Some(&vec![
+            fnv_script::vm::XVal::Num(255_128_064.0),
+            fnv_script::vm::XVal::Num(10.0),
+            fnv_script::vm::XVal::Num(77.0),
+        ]),
+        "multi-channel edit must preserve cross-option Packed Color slot 0 with exact INI precedence"
+    );
+
+    // 9b. Resetting submenu 1 to defaults (key 2 -> default 15) must preserve cross-submenu
+    //     sibling in submenu 0 (key 0 -> INI value 42) instead of zero-filling slot 0!
+    assert_eq!(
+        fnv_game::mcm_json::reset_mod_submenu_defaults_with_fallback(
+            &mut cg,
+            &mc_mod,
+            1,
+            Some(&config_dir),
+            None,
+            &mut mc_cache,
+        ),
+        1
+    );
+    assert_eq!(
+        read_option_value_cached_with_fallback(
+            &cg,
+            mc_mod.save_file.as_deref(),
+            &mc_mod.submenus[0].options[1],
+            Some(&config_dir),
+            None,
+            &mut mc_cache,
+        ),
+        42.0,
+        "resetting submenu 1 must preserve submenu 0 sibling at key 0 (42) instead of zero-filling"
+    );
+    assert_eq!(
+        read_option_value_cached_with_fallback(
+            &cg,
+            mc_mod.save_file.as_deref(),
+            &mc_mod.submenus[1].options[0],
+            Some(&config_dir),
+            None,
+            &mut mc_cache,
+        ),
+        15.0,
+        "submenu 1 option must reset to its declared default 15"
+    );
+
     fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots::default());
     let _ = std::fs::remove_dir_all(&tmp);
 }
