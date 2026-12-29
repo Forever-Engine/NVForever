@@ -141,10 +141,11 @@ the same messages to its own log, never to `nvse.log` in the game folder.
   [documented: Eval]. TestExpr suppresses the message and returns 0 [documented:
   TestExpr]. ToNumber with `reportError` raises one on purpose [documented: ToNumber].
 - **Calling a function on an unset ref** stops the script silently [documented: Ref
-  Variable]. The game's own functions do not follow the page: the script goes on
-  [observed: o5_00, #1600; scripts.md §4.2]. For an extender's function on a line of its
-  own no capture says which it is; NVForever stops [hypothesis: observer check
-  10551-extender-call-on-an-empty-reference].
+  Variable]. In the original that holds on a line of its own in a quest script, and in a
+  function called from one, for the game's functions and the extender's alike; an object
+  script goes on, and so does any `set`, `if` or `let` line [observed: capture
+  p169_empty_reference_calls_10551; scripts.md §4.2, with what NVForever does]. For a `let`
+  line xNVSE's log reports the call on a null reference [observed: p169].
 - **A missing array key**: functions report Ar_BadNumericIndex (-99999) or
   Ar_BadStringIndex ("") [documented: Ar BadNumericIndex; Ar BadStringIndex]; reading
   `a[k]` for a missing key is an error that TestExpr can catch [documented: TestExpr

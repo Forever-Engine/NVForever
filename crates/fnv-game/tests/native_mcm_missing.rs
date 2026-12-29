@@ -42,8 +42,8 @@ fn the_mods_missing_from_the_native_page_are_named_with_why() {
     // The stand-in for the game's file, then the mods at 1 to 6.
     let mods = [
         ("Listed.esp", mcm_mod("Listed", "", by_number, true)),
-        // An extender's function called on a reference that holds nothing stops the script
-        // today (observer check 10551-extender-call-on-an-empty-reference asks the original).
+        // An extender's function called on a reference that holds nothing stops a quest script
+        // [observed: observer check 10551-extender-call-on-an-empty-reference].
         ("Stops.esp", mcm_mod("Stops", "    rNone.TogglePurgeOnUnload 1", by_number, true)),
         ("NoCompile.esp", mcm_mod("NoCompile", "    set iNotDeclared to 1", by_text, true)),
         ("NotStarted.esp", mcm_mod("NotStarted", "", by_text, false)),

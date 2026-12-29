@@ -574,19 +574,20 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
   §2.6 runs the same statements as a jump by the stored count [hypothesis, from 5A].
 - Calls: the explicit reference (`Ref.Func`, the `0x001C` prefix or `r` before `X`) is
   resolved first, then every argument (references through the reference list; `SCRV`
-  entries read the local variable), then `Host::call`. **A game function called on
-  an empty reference variable gives 0 and the script goes on**, since 2026-11-05. The GECK
-  wiki says that the script stops silently [documented: Ref Variable, Eval and Let pages,
-  owner export 2026-10-09], but the original goes on: a function script run through
-  CallFunction after `rE.GetDisabled` on an unset `ref`, alone and as an `if` condition (the
-  arm not taken) [observed: o5_00, 2026-10-31; observer-checks.md check 14, where the quest
-  script is still open], and an object script [observed: #1600, script-language.md §7.3
-  row 1]. Here it is traced as `call_failed`, once per (script record, function): a record's
-  script runs every frame, so a repeated failure would trace every frame (#1112); result,
-  stage and console scripts trace every time [design]. **An extender's function called so
-  stops the script** here, traced as a script error [hypothesis: observer check
-  10551-extender-call-on-an-empty-reference]; inside a `Let` the original goes on
-  (ext-values.md §5; ours not yet, #9364).
+  entries read the local variable), then `Host::call`. **A call on an empty reference
+  variable, on a line of its own, stops a quest script, and a function it calls; an object
+  script goes on.** That holds for the game's own functions and an extender's alike; in a
+  `set`, `if` or `let` line every script goes on [observed: capture
+  p169_empty_reference_calls_10551; observer check
+  10551-extender-call-on-an-empty-reference]. A function run through CallFunction goes on
+  [observed: o5_00, p169], and so did NellisArtilleryScript, an object script [observed:
+  #1600]. **NVForever does not follow this yet**: a game function called so gives 0 and
+  every script goes on (since 2026-11-05), traced as `call_failed`, once per (script
+  record, function): a record's script runs every frame, so a repeated failure would trace
+  every frame (#1112); result, stage and console scripts trace every time [design]. An
+  extender's function called so stops every script, traced as a script error, inside a
+  `let` too (#9364). The rule waits for what an object script's call acts on (the check's
+  open question).
 - **Return ends the script for this run**, not just its block: a later block of the same
   event does not run [documented: GECK wiki Adding an Options Menu, owner export 2026-10-09; script-language.md
   §7.3 row 2, which lists the five shipped units where this can matter].
