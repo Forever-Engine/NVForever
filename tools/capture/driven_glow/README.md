@@ -33,7 +33,8 @@ seems to have done nothing in Gomorrah's courtyard: the sky there is not the Str
 matches NVForever's under NVUrbanClear, the courtyard's own weather. The weather was not
 logged, so check the color of the sky before comparing.
 
-**NVForever**, with the default settings: `--play --world <world> --pos=<x,y,z> --hour <h>
+**NVForever**, with the light glow, the bright pass (`neon-glow`) and Bloom on, and HDR output and
+Physical lighting off: `--play --world <world> --pos=<x,y,z> --hour <h>
 --weather <weather>` (`--cell` indoors), and `NVF_PLAY_TEST_CONSOLE` with `tcl`, `tfc`, `tm`,
 `settfcpos` and `settfcangle` for the eye, `NVF_PLAY_TEST_SHOTS` for the picture 16 seconds in.
 
@@ -41,5 +42,5 @@ logged, so check the color of the sky before comparing.
 
 ```
 python tools/capture/driven_glow/measure.py <folder with the pictures> main <build> --recalculate
-cargo run --release -p fnv-world --example black_emittance_survey -- <Data dir> schemas/esm schemas/nif
+cargo run --release -p fnv-world --example black_emittance_survey -- <Data dir> schemas/fnv schemas/nif
 ```

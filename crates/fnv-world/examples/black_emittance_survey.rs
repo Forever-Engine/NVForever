@@ -1,11 +1,12 @@
 //! What an emittance source lights when it stands in for a black emissive colour: the lit
 //! shapes with External Emittance (BSShaderFlags bit 29), a black emissive colour, a
 //! multiplier above 0 and no controller on that colour, on placed references that name a
-//! source (REFR XEMI), with and without a glow map (docs/spec-notes/world.md §8 "External
-//! emittance", #10359).
+//! source (REFR XEMI), with and without a glow map; and those with a glow map and a colour of
+//! their own, whose light is formed in display values too (docs/spec-notes/world.md §8
+//! "External emittance", #10359).
 //!
 //! cargo run --release -p fnv-world --example black_emittance_survey -- <Data dir> <esm schema dir> <nif schema dir> [plugin...]
-//!     models and references of both groups, by kind of source and by place, then a line per
+//!     models and references of the three groups, by kind of source and by place, then a line per
 //!     model. Without plugins: the base game and its DLC.
 
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -25,11 +26,14 @@ const MASTERS: [&str; 10] = [
 /// References by [light source, region source indoors, region source outdoors].
 type Counts = [u32; 3];
 
-/// How many visible shapes of a model the rule could reach: [with a glow map, without].
-fn reached(bytes: &[u8], schema: &fnv_nif::Schema) -> Option<[u32; 2]> {
+/// The groups a shape falls in.
+const GROUPS: [&str; 3] = ["black, with a glow map", "black, without a glow map", "own colour, with a glow map"];
+
+/// How many visible shapes of a model the rules could reach, by [`GROUPS`].
+fn reached(bytes: &[u8], schema: &fnv_nif::Schema) -> Option<[u32; 3]> {
     let file = NifFile::parse(bytes, Some(schema)).ok()?;
     let dec = Decoded::new(&file, bytes, schema);
-    let mut out = [0; 2];
+    let mut out = [0; 3];
     for o in scene_objects(&file, &dec).iter().filter(|o| !o.is_node) {
         let Some(shape) = dec.blocks[o.block].as_ref().ok() else { continue };
         if shape.int("flags").unwrap_or(0) & 1 != 0 {
@@ -46,7 +50,7 @@ fn reached(bytes: &[u8], schema: &fnv_nif::Schema) -> Option<[u32; 2]> {
         }
         let (Some(s), Some(m)) = (shader, material) else { continue };
         let black = m.floats("emissive_color").is_some_and(|e| e.iter().all(|&c| c <= 0.0));
-        if s.int("shader_flags").unwrap_or(0) & (1 << 29) == 0 || !black || m.float("emissive_mult").unwrap_or(1.0) <= 0.0 {
+        if s.int("shader_flags").unwrap_or(0) & (1 << 29) == 0 || m.float("emissive_mult").unwrap_or(1.0) <= 0.0 {
             continue;
         }
         let mut controller = m.int("controller").unwrap_or(-1);
@@ -65,7 +69,11 @@ fn reached(bytes: &[u8], schema: &fnv_nif::Schema) -> Option<[u32; 2]> {
             .and_then(|ts| ts.list("textures"))
             .and_then(|l| l.get(2).cloned())
             .is_some_and(|v| matches!(v, Value::Str { text: Some(t), .. } if !t.is_empty()));
-        out[usize::from(!glow)] += 1;
+        match (black, glow) {
+            (true, _) => out[usize::from(!glow)] += 1,
+            (false, true) => out[2] += 1,
+            (false, false) => {}
+        }
     }
     Some(out)
 }
@@ -100,7 +108,7 @@ fn main() {
             models.entry(path.to_ascii_lowercase()).or_default()[kind] += 1;
         }
     }
-    let mut total = [(0u32, [0u32; 3]); 2];
+    let mut total = [(0u32, [0u32; 3]); 3];
     let (mut lines, mut unread) = (Vec::new(), 0);
     for (path, n) in &models {
         let Some(shapes) = vfs.read(path).and_then(Result::ok).and_then(|b| reached(&b, &nif_schema)) else {
@@ -111,13 +119,13 @@ fn main() {
             total[group].0 += 1;
             (0..3).for_each(|i| total[group].1[i] += n[i]);
             let refs: u32 = n.iter().sum();
-            lines.push((group, refs, format!("{path}: {count} shapes {} glow map, {refs} references {n:?}", ["with a", "without a"][group])));
+            lines.push((group, refs, format!("{path}: {count} shapes ({}), {refs} references {n:?}", GROUPS[group])));
         }
     }
     for (group, (count, n)) in total.iter().enumerate() {
         println!(
-            "{} glow map: {count} models, {} references (light source {}; region source indoors {}, outdoors {})",
-            ["with a", "without a"][group], n.iter().sum::<u32>(), n[0], n[1], n[2]
+            "{}: {count} models, {} references (light source {}; region source indoors {}, outdoors {})",
+            GROUPS[group], n.iter().sum::<u32>(), n[0], n[1], n[2]
         );
     }
     println!("references whose source is neither a light nor a region with weathers: {unnamed}; models not read: {unread}");
