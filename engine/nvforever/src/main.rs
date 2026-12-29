@@ -1146,23 +1146,49 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         }
         None => None,
     };
-    // NVForever.ini's `[Archive] SArchiveList`, in place of the shipped base list (#1142).
-    // Under `--mo2` the profile's list decides instead (below), so the INI's is not read at
-    // all: the VFS takes one list per run, and setting this one first would drop the
-    // profile's without a word (owner report 2026-11-18).
+    // Without `--mo2` or `stock_benchmark`, honor a launcher profile's `archives.txt` when
+    // `--profile <name>` is given (maintainer decision on #7235, 2026-12-29), before falling
+    // back to NVForever.ini's `[Archive] SArchiveList` (#1142).
+    // Precedence: `ARCHIVE_ORDER_ENV` > non-empty profile `archives.txt` > NVForever.ini >
+    // shipped default.
     if mo2.is_none() && !stock_benchmark {
-        if let Some((list, from)) = nvf_play::game_start::archive_list_for_run() {
-            if fnv_vfs::set_archive_list(list.clone()).is_ok() {
+        if let Some(profile_name) = args.profile.as_deref() {
+            let Some(home) = fnv_install::EngineHome::user() else {
+                eprintln!("error: no NVForever home folder found for --profile {profile_name}");
+                return AppExit::error();
+            };
+            let profile_dir = match home.launcher_profile_dir(profile_name) {
+                Ok(dir) => dir,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return AppExit::error();
+                }
+            };
+            if let Some((list, from)) = fnv_install::read_launcher_profile_archives(&profile_dir) {
                 if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
-                    eprintln!("vfs: SArchiveList from {from} not used: {} sets the whole order", fnv_vfs::ARCHIVE_ORDER_ENV);
-                } else {
-                    eprintln!("vfs: SArchiveList from {from}: {}", list.join(", "));
-                    // A name not in Data (a typo) is left out of the order: say so.
-                    let present: Vec<String> = std::fs::read_dir(args.data())
-                        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect())
-                        .unwrap_or_default();
-                    for a in list.iter().filter(|a| !present.contains(&a.to_ascii_lowercase())) {
-                        eprintln!("vfs: warning: SArchiveList names {a}, which is not in {}: left out", args.data().display());
+                    eprintln!("vfs: launcher profile archive list from {} not used: {} sets the whole order", from.display(), fnv_vfs::ARCHIVE_ORDER_ENV);
+                } else if fnv_vfs::set_archive_list(list.clone()).is_ok() {
+                    eprintln!("vfs: archive list from launcher profile ({})", from.display());
+                    for a in fnv_vfs::DEFAULT_ARCHIVE_LIST.iter().filter(|a| !list.iter().any(|n| n.eq_ignore_ascii_case(a))) {
+                        eprintln!("vfs: warning: the profile's archive list leaves out {a}; its files will be missing");
+                    }
+                }
+            }
+        }
+        if !fnv_vfs::archive_list_overridden() {
+            if let Some((list, from)) = nvf_play::game_start::archive_list_for_run() {
+                if fnv_vfs::set_archive_list(list.clone()).is_ok() {
+                    if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
+                        eprintln!("vfs: SArchiveList from {from} not used: {} sets the whole order", fnv_vfs::ARCHIVE_ORDER_ENV);
+                    } else {
+                        eprintln!("vfs: SArchiveList from {from}: {}", list.join(", "));
+                        // A name not in Data (a typo) is left out of the order: say so.
+                        let present: Vec<String> = std::fs::read_dir(args.data())
+                            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect())
+                            .unwrap_or_default();
+                        for a in list.iter().filter(|a| !present.contains(&a.to_ascii_lowercase())) {
+                            eprintln!("vfs: warning: SArchiveList names {a}, which is not in {}: left out", args.data().display());
+                        }
                     }
                 }
             }

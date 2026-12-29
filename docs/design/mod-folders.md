@@ -118,6 +118,12 @@ archives its `SArchiveList` names. NVForever mounts them the same way (#1526 pha
   shipped default list. A list that leaves out a base archive gets a warning, since its
   files will be missing. Under `--mo2`, `NVForever.ini`'s `[Archive] SArchiveList` is not
   read at all: the VFS takes one list per run, and the profile's is the game's.
+- [design] Without `--mo2`, passing `--profile <name>` reads `<home>/profiles/<name>/archives.txt`
+  (validated as a single folder segment under `<home>/profiles`, preserving line order with
+  case-insensitive deduplication; maintainer decision on #7235, 2026-12-29). Precedence:
+  `NVF_VFS_ARCHIVES` > non-empty profile `archives.txt` > `NVForever.ini` `SArchiveList` >
+  shipped default. Launcher-side order preservation in `write_profile_side` and passing
+  `--profile` on launch follow after `#10610`.
 - A name is opened from the highest layer that has it: the overwrite folder, then the mods
   from the highest priority down, then `Data`. A mod's copy of `Fallout - Meshes.bsa` thus
   replaces the game's, as usvfs' merged folder shows one file. A mod archive the list does
