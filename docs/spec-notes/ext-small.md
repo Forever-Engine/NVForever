@@ -331,11 +331,12 @@ not the Cloud Upgrade NVSE plugin's implementation**.
   - `[design: NVForever's own cloud speed modulation formula and mapping, not the Cloud
     Upgrade NVSE plugin's]` Parsed values are clamped (`Speed` `0..=10000`, `MaxSpeed`
     `0..=50`, `SubSpeed` `0..=50`, `Volatility`/`SubVolatility` `0..=100`). Effective
-    layer scroll scale is `(Speed / 100.0) * SubSpeed` capped at `MaxSpeed`. Because
-    vanilla WTHR horizon layers commonly store `ONAM` speed `0`, active
-    `CloudUpgrade.ini` uses a fallback base rate of `32 * CLOUD_SCROLL_PER_UNIT` for
-    `ONAM == 0` layers (while `Speed == 0`, `MaxSpeed == 0`, or `SubSpeed == 0` stops the
-    layer). Non-zero `Volatility * SubVolatility` applies NVForever's own smooth, bounded
+    layer scroll scale is `(Speed / 100.0) * SubSpeed` capped at `MaxSpeed`. An
+    `ONAM == 0` layer stays still, as without the INI (`Speed == 0`, `MaxSpeed == 0`, or
+    `SubSpeed == 0` stops the others) [observed: 2026-12-03, Nuclear Sunset, Desert
+    Natural Weathers' whole-sky panoramas on ONAM-0 layer 0 of FalloutWeather8 and
+    NVColoradoRiverWeather; an earlier fallback rate of `32 * CLOUD_SCROLL_PER_UNIT`
+    scrolled them, and after about 15 minutes their rim showed as a seam overhead]. Non-zero `Volatility * SubVolatility` applies NVForever's own smooth, bounded
     cosine speed modulation (`amplitude = 0.5 * vol / (vol + 5.0)`, distinct per-layer
     periods `[180, 145, 115, 90]` s, peak rate capped at `base * MaxSpeed`) integrated
     analytically in `f64` so UV scroll offsets remain monotonic, stateless, deterministic,
@@ -405,7 +406,7 @@ never consulted.
 - **Ignition:** when exposure reaches `fIgnitionThreshold`, the closest burning source's
   active fire magic item (all effects when all are fire-resisted, else only its
   fire-resisted effect indices) is applied to the victim with the source's caster
-  (falling back to the burning actor) and triggers `OnFire` combat lines [hypothesis;
-  design].
+  (falling back to the burning actor) [hypothesis; design]. No `OnFire` line is said
+  (combat-dialogue.md §5, #10477).
 - **Scope note:** verified with synthetic unit and integration controls in `fnv-game`;
   original-game comparison with the installed plugin remains separate acceptance work.

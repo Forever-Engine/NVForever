@@ -550,11 +550,11 @@ fn weapon_sound_sub(id: i64) -> Option<(&'static str, usize)> {
 pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let base = |g: &Game, f: FormId| fnv_game::functions::base_of(g, f).unwrap_or(f);
     let zero = XVal::Num(0.0);
+    // Ordinary source calls use the current caster, independent of the CPTH room.
+    if let Some(direction) = fnv_game::vats::area_direction(name) {
+        return Some(Ok(XVal::Num(fnv_game::vats::script_area(g, subject, direction))));
+    }
     let v = match name {
-        // Ordinary source calls use the current physical caster, never a stale
-        // CPTH room (vats-script-clearance.md). Generic receiver policy is unchanged.
-        name if fnv_game::vats::handles_area_query(name) =>
-            XVal::Num(fnv_game::vats::script_area(g, subject, name == "getvatsleftareafree")),
         // ---- magic items and effects ----
         // The item's effects in record order [observed: gaps2, the stimpak 4, the first
         // RestoreHealth, past the end 0].
@@ -1076,9 +1076,22 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
+        // Reference-only display name (`ref.SetRefName [newName]`): overrides the display
+        // name of `subject` without renaming its base form or sibling references; omitted
+        // or empty string clears the override and restores the base name [documented: GECK
+        // wiki SetRefName; observed: gaps4, GetName does not read it; observed: Fallout:
+        // New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-12-28, isolated
+        // clean-room staging, `sa_02_set_ref_name_and_clear`
+        // (`tools/capture/nvse/catalogs/stubs_a_set_ref_name.json`): on placed ref
+        // 0x104C0F and placed sibling refs of base 0x434F, `SetRefName` updates only the
+        // targeted ref's `LNGetName` while `GetName`, sibling `LNGetName`, and base
+        // `LNGetName` remain unchanged, and both `""` and 0-arg `SetRefName` restore the
+        // base name; zero DLL, PDB, or third-party source consulted]. Session-only in
+        // NVForever [design].
         "setrefname" => {
             if let Some(r) = subject {
-                g.gaps.ref_names.insert(r, text(args, 0));
+                let name = args.first().map(|_| text(args, 0));
+                g.set_ref_name(r, name);
             }
             zero
         }

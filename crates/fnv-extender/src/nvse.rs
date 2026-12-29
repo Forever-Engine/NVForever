@@ -10,7 +10,7 @@ use fnv_sim::FormId;
 // This module's state in `Game` is defined in `fnv_game::ext_state` (#9648).
 // The rules read these too (#9648).
 pub(crate) use fnv_game::live_reads::{as_form, record_float, record_value, shown_name};
-pub use fnv_game::ext_state::nvse::{extender_registry, EXTENDER_REGISTRY_TSV, OWNER_SCRIPT};
+pub use fnv_game::ext_state::nvse::{extender_entries, extender_entry, extender_registry, ExtenderEntry, ExtenderStatus, EXTENDER_REGISTRY_TSV, OWNER_SCRIPT};
 pub(crate) use fnv_game::ext_state::nvse::next_revision;
 
 #[cfg(test)]
@@ -525,7 +525,7 @@ fn registered_dispatcher(name: &str) -> Option<usize> {
     static IX: std::sync::OnceLock<std::collections::HashMap<&'static str, usize>> = std::sync::OnceLock::new();
     IX.get_or_init(|| {
         let slot: std::collections::HashMap<&str, usize> = dispatcher_names().enumerate().map(|(i, n)| (n, i)).collect();
-        extender_registry().iter().filter_map(|(name, owner)| Some((*name, *slot.get(owner)?))).collect()
+        extender_entries().iter().filter_map(|e| Some((e.name, *slot.get(e.owner)?))).collect()
     })
     .get(name)
     .copied()
@@ -703,6 +703,13 @@ pub(crate) fn gameplay_call(g: &mut Game, name: &str, subject: Option<FormId>, a
         .or_else(|| crate::nvse_traits::codemod_sound_call(g, name, args))
 }
 
+pub(crate) fn actor_receiver(g: &Game, r: FormId) -> bool {
+    r == FormId::PLAYER_REF
+        || (g.world.peek(r).is_none_or(|s| !s.deleted())
+            && g.world.deleted_base(r).is_none()
+            && fnv_game::functions::base_of(g, r).is_some_and(|base| g.template_source_id(g.unclone(base), r, |_| false).is_some()))
+}
+
 pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let subject = on.or(ctx.self_ref);
     // The registry's dispatcher for the name, else the one it last went to; a miss (an
@@ -770,14 +777,15 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
             // Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9 with the 10 official base
             // masters, clean-room script probe `core_16_set_weapon_crit_damage_edge`:
             // `SetWeaponCritDamage -5` -> `65531.0`; no DLL or source consulted].
-            let stored = if name == "setweaponcritdamage" {
-                match v {
-                    XVal::Num(n) if n.is_finite() => XVal::Num(f64::from(n.trunc() as i64 as u16)),
-                    XVal::Num(_) => XVal::Num(0.0),
-                    other => other.clone(),
-                }
-            } else {
-                v.clone()
+            let stored = match (name, v) {
+                ("setweaponcritdamage", XVal::Num(n)) if n.is_finite() => XVal::Num(f64::from(n.trunc() as i64 as u16)),
+                ("setweaponcritdamage", XVal::Num(_)) => XVal::Num(0.0),
+                // The numbers their getters answer [hypothesis: not captured from the original].
+                // Mods' scripts pass such numbers, which are no codes of the record's; the mods
+                // and versions: docs/spec-notes/weapon-stat-bridge.md §4.
+                ("setweaponattackanimation", XVal::Num(n)) => XVal::Num(attack_animation_code(*n)),
+                ("setweaponhandgrip", XVal::Num(n)) => XVal::Num(hand_grip_code(*n)),
+                _ => v.clone(),
             };
             g.field_overrides.insert((f, format!("{sub}/{path}")), stored.clone());
             g.sync_item_field_override(f, sub, path, &stored);
@@ -1254,8 +1262,30 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
 /// GetWeaponAttackAnimation's index of a WEAP DNAM attack-animation code [documented:
 /// GetWeaponAttackAnimation's list; the codes are the schema's, WeaponDNAM].
 fn attack_animation_index(code: i64) -> f64 {
-    let order: [i64; 23] = [255, 38, 44, 50, 56, 62, 68, 26, 74, 32, 80, 86, 114, 120, 126, 132, 138, 102, 108, 144, 150, 156, 162];
-    order.iter().position(|&c| c == code).map_or(0.0, |i| i as f64)
+    ATTACK_ANIMATIONS.iter().position(|&c| c == code).map_or(0.0, |i| i as f64)
+}
+
+/// The WEAP DNAM attack-animation codes in the order of GetWeaponAttackAnimation's list.
+const ATTACK_ANIMATIONS: [i64; 23] = [255, 38, 44, 50, 56, 62, 68, 26, 74, 32, 80, 86, 114, 120, 126, 132, 138, 102, 108, 144, 150, 156, 162];
+
+/// The record's code for the number a script gives SetWeaponAttackAnimation: its place in
+/// the getter's list. No code of the record is that small, so a code stands for itself
+/// [design].
+fn attack_animation_code(n: f64) -> f64 {
+    if n < 0.0 {
+        return n;
+    }
+    ATTACK_ANIMATIONS.get(n as usize).map_or(n, |&c| c as f64)
+}
+
+/// The record's code for the number a script gives SetWeaponHandGrip: 0 its default, 1-6
+/// HandGrip1-6, as the getter answers; a code of the record stands for itself [design].
+fn hand_grip_code(n: f64) -> f64 {
+    match n.trunc() {
+        0.0 => 255.0,
+        g if (1.0..=6.0).contains(&g) => g + 229.0,
+        _ => n,
+    }
 }
 
 #[cfg(test)]

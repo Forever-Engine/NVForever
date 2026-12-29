@@ -299,6 +299,18 @@ pub struct Cycle {
     pub timing: Timing,
     /// The weapon's figures `timing` came from ([`pace_of`]).
     pace: [f32; 4],
+    /// The weapon's type, attack and reload animation: the clips `timing` came from.
+    #[serde(skip)]
+    clips: Box<[Option<String>; 3]>,
+}
+
+/// The weapon clip a phase of the cycle lasts as long as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipPart {
+    Attack,
+    ReloadOpen,
+    Reload,
+    Jam,
 }
 
 /// The figures of a weapon that set how fast it attacks ([`Timing::of`]).
@@ -334,17 +346,23 @@ impl Cycle {
             swap_reload: false,
             timing,
             pace: pace_of(w),
+            clips: Box::new([w.anim_type.clone(), w.attack_anim.clone(), w.reload_anim.clone()]),
         }
     }
 
     /// The weapon's figures may have changed while it is in use (a script's
     /// `SetWeaponClipRounds` and its kin): the magazine's size, the rounds a shot, automatic
     /// fire and the recharge follow `w`. Rounds past a smaller magazine go back to what is
-    /// carried; a larger one fills at the next reload [design]. True when the attack speed
-    /// or automatic fire changed, so `timing` is due again.
+    /// carried; a larger one fills at the next reload [design]. True when the attack speed,
+    /// automatic fire or the clips it plays changed, so `timing` is due again.
     pub fn restat(&mut self, w: &WeaponStats) -> bool {
         let pace = pace_of(w);
-        let retime = self.pace != pace || self.automatic != w.automatic;
+        let clips = [&w.anim_type, &w.attack_anim, &w.reload_anim];
+        let other_clips = self.clips.iter().zip(clips).any(|(a, b)| a != b);
+        if other_clips {
+            *self.clips = clips.map(Clone::clone);
+        }
+        let retime = other_clips || self.pace != pace || self.automatic != w.automatic;
         self.pace = pace;
         self.automatic = w.automatic;
         self.clip_size = w.clip_size.max(1);
@@ -418,6 +436,38 @@ impl Cycle {
         self.spun = false;
         self.queued = None;
         self.phase = Phase::Jammed { left: seconds.max(0.0) };
+    }
+
+    /// The clip that times this phase. `None` when it waits for no clip: ready, or an
+    /// automatic weapon's pause between shots (its Fire Rate).
+    pub fn clip_part(&self) -> Option<ClipPart> {
+        match self.phase {
+            Phase::SpinUp { .. } | Phase::WindUp { .. } => Some(ClipPart::Attack),
+            Phase::Cooldown { .. } => (!self.automatic).then_some(ClipPart::Attack),
+            Phase::ReloadOpen { .. } => Some(ClipPart::ReloadOpen),
+            Phase::Reloading { .. } | Phase::ReloadRound { .. } | Phase::ReloadClose { .. } => Some(ClipPart::Reload),
+            Phase::Jammed { .. } => Some(ClipPart::Jam),
+            Phase::Ready => None,
+        }
+    }
+
+    /// A script moved this phase's clip on by `seconds` (back: negative) apart from the
+    /// time that passes: the phase ends that much sooner or later.
+    pub fn move_clip(&mut self, seconds: f32) {
+        if self.clip_part().is_none() || !seconds.is_finite() {
+            return;
+        }
+        match &mut self.phase {
+            Phase::SpinUp { left }
+            | Phase::WindUp { left }
+            | Phase::Cooldown { left }
+            | Phase::Reloading { left }
+            | Phase::ReloadOpen { left, .. }
+            | Phase::ReloadRound { left, .. }
+            | Phase::ReloadClose { left, .. }
+            | Phase::Jammed { left } => *left = (*left - seconds).max(0.0),
+            Phase::Ready => {}
+        }
     }
 
     /// Whether the weapon is jammed now.

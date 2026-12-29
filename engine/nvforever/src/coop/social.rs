@@ -437,6 +437,21 @@ impl GameRule for Companions {
     }
 }
 
+/// A guest's audio message: its Pip-Boy station or the stations it hears, table 0, within
+/// the layout's bounds. The clock and the stations' lines are the host's to say.
+struct Audio;
+
+const _: () = assert!(game::AUDIO == action::AUDIO);
+
+impl GameRule for Audio {
+    fn check(&self, _: &Ctx, _: u8, table: u32, blob: &[u8]) -> Verdict {
+        if table != 0 || !nvf_play::coop_audio::guest_may_send(blob) {
+            return Verdict::Drop(Reason::Rule("audio: not a guest's station message"));
+        }
+        Verdict::Accept
+    }
+}
+
 /// A guest's skip of the host's scene (`nvf_play::coop_skip`): only a press, and only to
 /// the host (table 0); the offers, skips and ends are the host's alone.
 struct Skip;
@@ -480,6 +495,8 @@ pub(super) fn host_rules(open: Open) -> Actions {
     );
     // The shared blackjack table's asks (`super::tables`).
     super::tables::register(&mut a);
+    // The shared roulette, slots and poker tables' asks (`super::casino_tables`).
+    super::casino_tables::register(&mut a);
     // [design: a request is a few messages (its character, its items, then the ask), a guest
     // asks at most one each `fnv_game::coop_party::MIN_GAP` (0.35 s), and a big inventory is
     // up to eight items messages: burst 40 / 24 per sec leaves room for normal inventories
@@ -489,6 +506,9 @@ pub(super) fn host_rules(open: Open) -> Actions {
     a.register(game::SKIP, Rate { burst: 4.0, per_sec: 1.0 }, Box::new(Skip));
     // The co-op matches' asks (`super::matches`).
     super::matches::register(&mut a);
+    // [design: the guest's own Pip-Boy station on a change and every few seconds, its heard
+    // stations every few seconds; the clock and the lines are the host's only.]
+    a.register(game::AUDIO, Rate { burst: 8.0, per_sec: 2.0 }, Box::new(Audio));
     // [design: a drinking contest's steering goes 12 times a second; answers, a leave and the rest are a
     // few a minute.]
     a.register(game::DRINK, Rate { burst: 30.0, per_sec: 20.0 }, Box::new(super::drink::Drink::new(open.clone())));
@@ -501,22 +521,55 @@ pub(super) fn host_rules(open: Open) -> Actions {
     a
 }
 
+/// The host's word that player `id`'s game started again, its `run`th time: a table view from
+/// that player and for everyone, of that number alone
+/// (`nvf_play::coop_tables::matches::take_views`). Only the host says it: `matches::View`
+/// refuses a guest's own.
+fn again_item(id: u8, run: u8) -> Option<Vec<u8>> {
+    (Action { game: game::VIEW, from: id, table: game::EVERYONE, blob: vec![run] }).encode()
+}
+
+/// Which guest the host tells of which player's restart: every guest of the `new` ones, and a
+/// guest whose stream started again (`reset`: what was on its way is lost) of all of them
+/// again. The number makes one heard twice count once. A player is not told of its own.
+fn restarts_to_tell(restarts: &std::collections::BTreeMap<u8, u8>, new: &[u8], reset: &[u8], guests: impl Iterator<Item = u8>) -> Vec<(u8, u8, u8)> {
+    guests
+        .filter(|g| *g != 0)
+        .flat_map(|g| restarts.iter().filter(move |(id, _)| **id != g && (new.contains(id) || reset.contains(&g))).map(move |(&id, &run)| (g, id, run)))
+        .collect()
+}
+
 /// The actions out and in (module notes), and the session [`Tables`] shows.
 pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard: Local<Vec<u8>>, arm: Option<Res<nvf_play::armwrestle_coop::ArmBodies>>) {
     let coop = &mut *coop;
     coop.social_open.set_extra(coop.extra_games);
     coop.social_open.set_arm_table(arm.and_then(|a| a.table));
     let inbox = std::mem::take(&mut coop.actions_in);
+    let new_runs = std::mem::take(&mut coop.new_runs);
+    let told_again = std::mem::take(&mut coop.told_again);
     let Some(link) = coop.link.as_ref() else {
-        if tables.on {
+        // Left, closed or dropped: over for the tables open here too (`Tables::over`).
+        coop.restarts.clear();
+        if tables.on || !tables.over {
             *tables = Tables::default();
+            tables.over = true;
         }
         return;
     };
+    // The host ended the session or is gone, or this player was removed: the link stays a
+    // while, until the guest's autosave (`leave::guest_leaves`).
+    let over = coop.ended || matches!(coop.leaving, super::leave::Leaving::Ended { .. });
+    if tables.over != over {
+        tables.over = over;
+    }
     let me = link.id();
     let host = link.is_host();
     let names = coop.peers.iter().map(|(&id, p)| (id, label(id, &p.name))).chain(me.map(|id| (id, coop.name.clone()))).collect();
     let on = me.is_some();
+    let radio_sync = on && link.radio_sync();
+    if tables.radio_sync != radio_sync {
+        tables.radio_sync = radio_sync;
+    }
     let chat = on && link.supports_peer(0, nvf_coop::net::CHAT_FEATURE);
     let mut chat_peers: Vec<u8> = if host && chat {
         std::iter::once(0)
@@ -527,8 +580,14 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     };
     chat_peers.sort_unstable();
     chat_peers.dedup();
+    // The guests a Party-mode box's numbers go to (#8621, optional feature 8621).
+    let mut box_vars_peers: Vec<u8> = if host { coop.peers.keys().copied().filter(|&id| link.supports_peer(id, nvf_coop::net::PARTY_BOX_VARS_FEATURE)).collect() } else { Vec::new() };
+    box_vars_peers.sort_unstable();
     if tables.on != on || tables.me != me || tables.host != host || tables.names != names || tables.chat != chat || tables.chat_peers != chat_peers {
         (tables.on, tables.me, tables.host, tables.names, tables.chat, tables.chat_peers) = (on, me, host, names, chat, chat_peers);
+    }
+    if tables.box_vars_peers != box_vars_peers {
+        tables.box_vars_peers = box_vars_peers;
     }
     // The guests' actors in this world, for the host's party-mode reach checks.
     let actors: std::collections::HashMap<u8, u32> = if host { coop.peers.iter().filter_map(|(&id, p)| Some((id, p.actor?.0))).collect() } else { Default::default() };
@@ -542,6 +601,22 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     if !on {
         tables.actions_out.clear();
         return;
+    }
+    // A game that started again, on every game in the session: here, and from the host to
+    // the other guests, ahead of anything the new run sends.
+    for &id in &new_runs {
+        let run = coop.restarts.entry(id).or_default();
+        *run = run.wrapping_add(1);
+        tables.actions_in.push((id, game::EVERYONE, game::VIEW, vec![*run]));
+    }
+    if host {
+        for (guest, id, run) in restarts_to_tell(&coop.restarts, &new_runs, &told_again, coop.peers.keys().copied()) {
+            if again_item(id, run).is_some_and(|item| !link.send_reliable(Some(guest), item)) && !coop.told_again.contains(&guest) {
+                // Its stream is full: told again until it takes it.
+                debug!("co-op actions: player {}'s stream refused the word of a restarted game (full)", guest + 1);
+                coop.told_again.push(guest);
+            }
+        }
     }
     // The host's own drinking contest messages, noted for its checks before they go.
     super::drink::note_own(&tables);
@@ -583,7 +658,7 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
             // Admitted by the guard already; to the other guests, the sender stamped.
             let a = action::relay(id, a);
             // A guest's party-mode request and chat parts are the host's alone to take.
-            if let Some(item) = a.encode().filter(|_| a.game != game::PARTY && a.game != game::CHAT) {
+            if let Some(item) = a.encode().filter(|_| relays_to_guests(&a)) {
                 for &guest in coop.peers.keys().filter(|&&g| g != id && g != 0) {
                     if !link.send_reliable(Some(guest), item.clone()) {
                         warn!("co-op actions: player {}'s stream refused a relayed action (full)", guest + 1);
@@ -602,9 +677,28 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     }
 }
 
+/// Whether the host passes a guest's action on to the other guests: not a party-mode request or
+/// a chat part (the host's alone), nor a guest's heard-stations list (only the host reads it).
+fn relays_to_guests(a: &Action) -> bool {
+    a.game != game::PARTY && a.game != game::CHAT && !(a.game == game::AUDIO && nvf_play::coop_audio::is_heard(&a.blob))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_keeps_a_guests_heard_list_from_the_other_guests() {
+        let act = |blob: Vec<u8>| Action { game: game::AUDIO, from: 1, table: 0, blob };
+        // Message::Heard: tag 2, a count, then the references (little endian).
+        let heard = vec![2, 2, 0, 0x10, 0, 0, 0, 0x20, 0, 0, 0];
+        assert!(!relays_to_guests(&act(heard)), "the Heard list stays with the host");
+        // Message::PipBoy: tag 3, the station.
+        let pipboy = vec![3, 7, 0, 0, 0];
+        assert!(relays_to_guests(&act(pipboy)), "a Pip-Boy station goes to the others");
+        assert!(!relays_to_guests(&Action { game: game::PARTY, from: 1, table: 0, blob: vec![1] }));
+        assert!(!relays_to_guests(&Action { game: game::CHAT, from: 1, table: 0, blob: vec![1] }));
+    }
 
     /// Plain units: no condition, no mods.
     const P: Units = Units { at: None, mods: 0 };
@@ -628,6 +722,83 @@ mod tests {
         assert_eq!(check(&acts, 2, game::SKIP, game::EVERYONE, offer, now), Verdict::Drop(Reason::Rule("skip: only the host offers")));
         assert_eq!(check(&acts, 2, game::SKIP, 0, SkipMsg::Skip { scene: 3, film: true }.encode(), now), Verdict::Drop(Reason::Rule("skip: only the host offers")));
         assert_eq!(check(&acts, 2, game::SKIP, 0, vec![2, 1], now), Verdict::Drop(Reason::Rule("skip: unreadable")));
+    }
+
+    #[test]
+    fn a_session_that_ended_is_over_for_the_tables_while_the_link_is_still_there() {
+        use nvf_play::coop_tables::matches::joined_end;
+        use nvf_play::stake::End;
+        struct Silent;
+        impl nvf_coop::seam::Transport for Silent {
+            fn send_to(&self, bytes: &[u8], _: std::net::SocketAddr) -> std::io::Result<usize> { Ok(bytes.len()) }
+            fn recv_from(&mut self, _: &mut [u8]) -> std::io::Result<Option<(usize, std::net::SocketAddr)>> { Ok(None) }
+            fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> { Ok("127.0.0.1:0".parse().unwrap()) }
+        }
+        let secret = Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap());
+        let session = nvf_coop::net::Session::join_on(Box::new(Silent), secret, &["127.0.0.1:7777".parse().unwrap()], 0, "A", 9);
+        let mut app = App::new();
+        app.insert_resource(Coop::new("A".into()));
+        app.init_resource::<Tables>();
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.on = true;
+        tables.me = Some(1);
+        tables.around = vec![0];
+        app.add_systems(Update, pump);
+        app.world_mut().resource_mut::<Coop>().link = Some(nvf_coop::net::Link::new(session).unwrap());
+        app.update();
+        let end = |app: &App| joined_end(app.world().resource::<Tables>(), 0, 7, false);
+        assert_eq!(end(&app), None, "the link is only not answered now");
+        // The host said goodbye: the guest's autosave comes next, with the link still there.
+        app.world_mut().resource_mut::<Coop>().ended = true;
+        app.update();
+        assert_eq!(end(&app), Some(End::Back), "every stake goes back at once");
+        app.world_mut().resource_mut::<Coop>().ended = false;
+        app.world_mut().resource_mut::<Coop>().leaving = super::super::leave::Leaving::Ended { since: 0.0, asked: false };
+        app.update();
+        assert_eq!(end(&app), Some(End::Back), "and while it saves");
+        // No link at all: left, closed or dropped.
+        app.world_mut().resource_mut::<Coop>().leaving = super::super::leave::Leaving::No;
+        app.world_mut().resource_mut::<Coop>().link = None;
+        app.update();
+        assert!(app.world().resource::<Tables>().over && !app.world().resource::<Tables>().on);
+    }
+
+    #[test]
+    fn the_hosts_word_of_a_restarted_game_reads_back() {
+        let a = Action::decode(&again_item(2, 3).expect("an item")).expect("reads");
+        assert_eq!((a.game, a.from, a.table, a.blob), (game::VIEW, 2, game::EVERYONE, vec![3]));
+    }
+
+    #[test]
+    fn a_guest_whose_stream_started_again_is_told_every_restart_again() {
+        let restarts = [(1, 1), (3, 2)].into();
+        let guests = || [0, 1, 2, 3].into_iter();
+        assert_eq!(restarts_to_tell(&restarts, &[1], &[], guests()), [(2, 1, 1), (3, 1, 1)], "a new one goes to the others");
+        // Player 3's link reset as that went out: it hears it again, not of itself.
+        assert_eq!(restarts_to_tell(&restarts, &[], &[3], guests()), [(3, 1, 1)]);
+        assert_eq!(restarts_to_tell(&restarts, &[], &[2], guests()), [(2, 1, 1), (2, 3, 2)]);
+        assert!(restarts_to_tell(&restarts, &[], &[], guests()).is_empty());
+        assert!(restarts_to_tell(&restarts, &[], &[4], guests()).is_empty(), "gone meanwhile");
+    }
+
+    #[test]
+    fn each_restart_reaches_the_tables_with_its_own_number() {
+        struct Silent;
+        impl nvf_coop::seam::Transport for Silent {
+            fn send_to(&self, bytes: &[u8], _: std::net::SocketAddr) -> std::io::Result<usize> { Ok(bytes.len()) }
+            fn recv_from(&mut self, _: &mut [u8]) -> std::io::Result<Option<(usize, std::net::SocketAddr)>> { Ok(None) }
+            fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> { Ok("127.0.0.1:0".parse().unwrap()) }
+        }
+        let session = nvf_coop::net::Session::host_on(Box::new(Silent), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
+        let mut app = App::new();
+        app.insert_resource(Coop::new("A".into())).init_resource::<Tables>().add_systems(Update, pump);
+        app.world_mut().resource_mut::<Coop>().link = Some(nvf_coop::net::Link::new(session).unwrap());
+        for run in 1..=2 {
+            app.world_mut().resource_mut::<Coop>().new_runs.push(1);
+            app.update();
+            let said = std::mem::take(&mut app.world_mut().resource_mut::<Tables>().actions_in);
+            assert_eq!(said, vec![(1, game::EVERYONE, game::VIEW, vec![run])]);
+        }
     }
 
     const NO_SUCH: Verdict = Verdict::Drop(Reason::Rule("social: no such duel or trade"));
@@ -874,6 +1045,17 @@ mod tests {
             assert_eq!(ok(make(nonce, 0x100, 21_476, PRICE_MAX, deal())), refused, "just over it");
             assert_eq!(ok(make(nonce, 0x9999, 3, 40, deal())), refused, "not an item");
         }
+    }
+
+    #[test]
+    fn the_host_has_a_rule_for_a_guests_audio_messages() {
+        let acts = host_rules(Open::default());
+        let now = Instant::now();
+        let no = Verdict::Drop(Reason::Rule("audio: not a guest's station message"));
+        // The game byte is registered (an unregistered one is dropped as of no known game), and
+        // the rule refuses a blob that is not one of a guest's own messages.
+        assert_eq!(check(&acts, 1, game::AUDIO, 0, vec![0xEE; 3], now), no);
+        assert_eq!(check(&acts, 1, game::AUDIO, 5, vec![], now), no, "only table 0");
     }
 
     #[test]
