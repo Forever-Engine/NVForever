@@ -1074,9 +1074,12 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Ref(0),
             }
         }
-        // `itemOrList [count] [clearOwnership]`: drops up to `count` of `item` (or each
-        // member when `item` is a FormList), optionally clearing ownership on each
-        // created reference [documented: DropAlt; observed: gaps3].
+        // `itemOrList [count] [clearOwnership]`: drops up to `count` of `item`
+        // [observed: gaps3, quantity drop]; expanding FormList members, clearing
+        // ownership on created references before `note_created`, and dispatching
+        // `OnDrop` per created reference matching `Drop`/`DropMeAlt` are [design]
+        // (unprobed in live FNV; mixed-stack `Pick::ANY` and standalone temp-FLST
+        // forms remain limitations).
         "dropalt" => {
             let (Some(a), Some(target)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
             let want = num(args, 1, 1.0).max(1.0) as i32;
@@ -1100,6 +1103,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                                 g.showoff.temp_owners.remove(&r);
                             }
                             fnv_game::functions::objects::note_created(g, r);
+                            g.dispatch_event("OnDrop", vec![XVal::Ref(a.0), XVal::Ref(r.0)], Some(a));
                         }
                     }
                 }

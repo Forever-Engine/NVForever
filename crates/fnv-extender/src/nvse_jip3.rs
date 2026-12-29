@@ -181,8 +181,11 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
-        // `[count] [clearOwner]`: the inventory reference's items dropped beside their
-        // container, optionally clearing ownership on the created references [documented: DropMeAlt].
+        // `count [clearOwnership]`: drops up to `count` (all when `<= 0`) from an
+        // inventory reference's container [documented: DropMeAlt]; clearing ownership
+        // on created references before `note_created` and dispatching `OnDrop`
+        // matching `Drop` are [design] (unprobed in live FNV; mixed-stack `Pick::ANY`
+        // remains a limitation).
         "dropmealt" => {
             let Some((c, item)) = subject.and_then(|r| g.temp_item(r)) else { return Some(Ok(zero)) };
             let have = g.world.inventory_mut(c).map(|inv| inv.count(item)).unwrap_or(0);
