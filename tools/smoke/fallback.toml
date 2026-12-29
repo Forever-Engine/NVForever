@@ -48,6 +48,16 @@ paths = ["crates/fnv-game/src/functions/quest.rs", "crates/fnv-game/src/quest.rs
 scenarios = ["pause-mods-page", "pause-mods-page-jam", "pause-mods-json-menu"]
 
 [[rule]]
+name = "pause-mods-page"
+why = "#1232: keep the pause Mods/MCM page covered for nvf-play pause, tile, menu and settings files after moving pause-mods-page out of nvf-play's crate baseline so coop files stay within MOST_PER_FILE."
+paths = [
+  "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/",
+  "engine/nvf-play/src/tiles/", "engine/nvf-play/src/settings*.rs",
+  "engine/nvf-play/src/menu*.rs",
+]
+scenarios = ["pause-mods-page"]
+
+[[rule]]
 name = "dependencies"
 always = true
 why = "#7893: a lock-file or workspace change (a dependency's version, a profile) selected no scenario or a few; it changes every build: the game starts, loads, plays and saves, and the tools read the data."
