@@ -1170,6 +1170,61 @@ fn clear_file_cache_reports_whether_a_matching_entry_was_evicted() {
 }
 
 #[test]
+fn clear_file_cache_honors_to_clear_type_for_ini_and_json() {
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    // Prime INI cache with a cache-only key (not on disk) and JSON cache with a cache-only edit.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:OnlyCache" "OwnedLocal.ini" 77)"#), n(77.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 22 "OwnedCacheType.json" "/k" 0 0 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(22.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 88 "OwnedCacheType.json" "/k" 0 1 0)"#), n(1.0));
+    // Wrong cache type or unknown type evicts neither and returns 0.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 1)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrDefault_Cached "Main:OnlyCache" "OwnedLocal.ini" 0)"#), n(77.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedCacheType.json" 0)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(88.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 2)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedCacheType.json" 2)"#), n(0.0));
+    // Matching cache type evicts only that cache and re-reads disk values.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "OwnedLocal.ini" 0)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrDefault_Cached "Main:OnlyCache" "OwnedLocal.ini" 0)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(88.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedCacheType.json" 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (CloseFileSO "OwnedCacheType.json" 1)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "OwnedCacheType.json" "/k" 0 1)"#), n(22.0));
+}
+
+#[test]
+fn clear_file_cache_uses_exact_canonical_key_without_suffix_collision() {
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    // Prime suffix-colliding INI entries: a.ini, data.ini, and sub/a.ini.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:V" "a.ini" 11)"#), n(11.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:V" "data.ini" 22)"#), n(22.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrCreate_Cached "Main:V" "sub/a.ini" 33)"#), n(33.0));
+    // Clearing a.ini must NOT evict data.ini or sub/a.ini.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "a.ini" 0)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrDefault_Cached "Main:V" "a.ini" 0)"#), n(0.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrDefault_Cached "Main:V" "data.ini" 0)"#), n(22.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (GetINIFloatOrDefault_Cached "Main:V" "sub/a.ini" 0)"#), n(33.0));
+
+    // Prime suffix-colliding JSON entries: a.json, data.json, and sub/a.json.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 1 "a.json" "/k" 0 0 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 2 "data.json" "/k" 0 0 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 3 "sub/a.json" "/k" 0 0 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 101 "a.json" "/k" 0 1 0)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 202 "data.json" "/k" 0 1 0)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (WriteToJSON 303 "sub/a.json" "/k" 0 1 0)"#), n(1.0));
+    // Clearing a.json must NOT evict data.json or sub/a.json.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ClearFileCacheShowOff "a.json" 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "a.json" "/k" 0 1)"#), n(1.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "data.json" "/k" 0 1)"#), n(202.0));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (ReadFromJSON "sub/a.json" "/k" 0 1)"#), n(303.0));
+}
+
+#[test]
 fn ini_sibling_paths_read_owned_files_and_share_session_cache_values() {
     files();
     let f = fixture();
