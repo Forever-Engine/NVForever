@@ -534,7 +534,7 @@ impl Guard {
             }
             Msg::ReviveAnswer { answer, .. } => bounded(*answer <= revive_answer::MAX),
             // Their checks are the world's rules (`crate::world`).
-            Msg::Hit { .. } | Msg::Unlock { .. } | Msg::Lockout { .. } | Msg::Door { .. } => Ok(None),
+            Msg::Hit { .. } | Msg::Unlock { .. } | Msg::Lockout { .. } | Msg::KeyUnlock { .. } | Msg::Door { .. } => Ok(None),
             Msg::Hello { name, .. } | Msg::PasswordReply { name, .. } => {
                 *name = clean_name(name);
                 Ok(None)

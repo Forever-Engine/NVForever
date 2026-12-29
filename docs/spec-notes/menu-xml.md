@@ -521,10 +521,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   comparison over the test install (2026-10-29, overlays [observed]): vanilla 0 tiles,
   Clean Vanilla Hud's loose HUD 0, Vanilla UI Plus 5, its `VUI+` outline tiles in the
   prompt box.
-- [design] A `rect` draws a filled box only when it sets `red`, `green` or `blue`
-  itself; otherwise it only places its children. `nif`, `radial` and `window` tiles,
-  and empty pictures and strings, draw nothing in v1 (the whole HUD's drawing draws
-  `nif` tiles, §3.1.3).
+- [observed: `tools/capture/hotrect_fill_probe.py`, §3.1.1: `P6791_RectCtrl:
+  non_black=0/4294 magenta=0/4294`] A `rect` never draws a filled box even when it sets
+  `red`, `green` or `blue` itself (those traits are only inherited by children); it only
+  places its children. Leaf non-target `hotrect` tiles with explicit alpha and colour
+  draw filled boxes (§3.1.1). `nif`, `radial` and `window` tiles, and empty pictures and
+  strings, draw nothing in v1 (the whole HUD's drawing draws `nif` tiles, §3.1.3).
 - [design] An `image` is its `filename` stretched over its box: the piece of
   `interfaceshared.tai` of that file name when the atlas has it, else the file under
   `textures\` (`interface::Pictures`). Another `.tai` named by `texatlas`, and `zoom`,
@@ -570,11 +572,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   `draw::measure` gives that height (`tallest_glyph` + (lines - 1) × `line_pitch`; until
   this change lines × the font's size); the layout uses it for a text tile without its
   own `height` (§3.1.1). In the HUD's mod text sizing pass, the code publishes
-  height for clipped runtime template rows and for injected text with no clipping
-  ancestor [design: #5471 and #5803, hud.md]. When an ancestor enables clipping,
-  remove the injected text's engine-owned height, preserving authored and script-owned
-  heights. Measure an absent height again once no ancestor clips. The HUD checks
-  injected sizing after scripts settle and evaluates dependent expressions before
+  height for clipped runtime template rows and unclipped injected text [design:
+  #5471 and #5803, hud.md]. [design] Text from loose HUD files, including a replacement
+  `hud_main_menu.xml`, also gets a measured height when unclipped or directly under a
+  clipping parent. When clipping makes injected or loose text ineligible, remove only
+  the engine-owned height. Keep authored and script-owned heights. Measure again when
+  eligible. The HUD checks sizing after scripts settle and evaluates dependencies before
   drawing if sizing changed.
 - [hypothesis] Colour: a tile's own `systemcolor`; else its own non-black
   `red`/`green`/`blue` when it sets any; else the nearest tile above's `systemcolor` (so
@@ -636,6 +639,10 @@ stands unchanged: every picture stretched, the shared atlas only.
   at 100, from the box's top left, cut to the box: the compass window (345 x 64, zoom 100)
   then shows 345 of the 1024-texel strip, which turns 1024 units [observed: hud.md §14.4
   `filewidth` 1024, §14.5 the scale]. The anchor is not observed.
+- [design] With neither zoom nor tiling, stretch standalone `solid.dds` and
+  `solid_black.dds` over the box by file name. [hypothesis] The original fills the
+  box too. The layout in `generic_background.xml` uses the 8 × 8 texture over larger
+  boxes without zoom. Atlas pieces already stretch.
 - [hypothesis, T12c] No `zoom` (`draw::Fit::Natural`, `draw::placed`): an atlas piece
   is stretched over its box, a picture read from its own file stands at its texels' size
   (zoom's default 100) from the box's top left, cut to the box. The corner brackets'

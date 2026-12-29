@@ -234,6 +234,45 @@ fn s(v: &str) -> XVal {
     XVal::Str(v.into())
 }
 
+/// What scripts ask of clips the engine plays by itself is kept for the engine: times from
+/// the next frame, weights at once; the player's and the others' apart; not for a sequence a
+/// script started, which has its own clock.
+#[test]
+fn knvse_asks_of_the_engines_own_clips_wait_for_the_engine() {
+    use fnv_extender::nvse_knvse::{ClipChange, SequenceInfo};
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    g.tick();
+    q(&mut g, "PlayerREF.SetAnimWeight \"test\\a.kf\" 0.25\nPlayerREF.SetAnimCurrentTime \"Test/A.kf\" 0.5");
+    let asks = g.take_clip_asks(true);
+    assert_eq!(asks.iter().map(|a| (a.path.as_str(), a.change)).collect::<Vec<_>>(), vec![("test\\a.kf", ClipChange::Weight(0.25))]);
+    g.tick();
+    assert!(g.take_clip_asks(false).is_empty(), "the player's");
+    let asks = g.take_clip_asks(true);
+    assert_eq!(asks.iter().map(|a| (a.path.as_str(), a.change)).collect::<Vec<_>>(), vec![("test\\a.kf", ClipChange::Time(0.5))]);
+    assert!(g.take_clip_asks(true).is_empty(), "taken once");
+    q(&mut g, "PlayerREF.ActivateAnim \"test\\b.kf\"");
+    q(&mut g, "PlayerREF.SetAnimWeight \"test\\b.kf\" 0.25\nPlayerREF.SetAnimCurrentTime \"test\\b.kf\" 0.5");
+    g.tick();
+    assert!(g.take_clip_asks(true).is_empty(), "a script's own sequence");
+
+    // An added key goes beside the file's, read before or after; each change is a new number.
+    let none = g.knvse.text_key_changes;
+    q(&mut g, "AddAnimTextKey \"test\\a.kf\" 0.5 \"Hit\"");
+    let added = g.knvse.text_key_changes;
+    assert_ne!(added, none);
+    let file = vec![(0.0, "start".to_string()), (1.0, "end".to_string())];
+    g.set_sequence_info("test\\a.kf", SequenceInfo { name: "A".into(), accum_root: String::new(), frequency: 1.0, begin: 0.0, end: 1.0, cycle: 2, text_keys: file });
+    let second = |g: &mut Game| q(g, "array_var a\nlet a := GetAnimationAttributes \"test\\a.kf\"\nlet a := a[\"textKeyValues\"]\nSetFunctionValue a[1]");
+    assert_eq!(second(&mut g), s("Hit"), "between the file's start and end");
+    q(&mut g, "PlayerREF.SetAnimTextKeys \"test\\a.kf\" (ar_List 0, 1) (ar_List \"S\", \"E\")");
+    assert_ne!(g.knvse.text_key_changes, added);
+    let edits = g.knvse.key_edits();
+    assert_eq!(edits.len(), 1);
+    assert!(edits[0].set.is_none() && edits[0].added == vec![(0.5, "Hit".to_string())] && edits[0].own.len() == 1, "{edits:?}");
+}
+
 #[test]
 fn knvse_clock_weights_text_keys_and_attributes() {
     files();
@@ -1198,6 +1237,43 @@ fn play_animation_path_stops_at_its_reported_end() {
     for _ in 0..7 { g.tick(); }
     assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(0.0));
     assert!(g.anim_paths.sequences.is_empty());
+}
+
+/// Lengths and speeds where `length / speed * speed` rounds to just under the length: the
+/// time held at the clip's end still counts as the end.
+#[test]
+fn play_animation_path_stops_when_its_end_does_not_divide_evenly() {
+    use fnv_extender::nvse_knvse::SequenceInfo;
+    files();
+    let f = fixture();
+    for (end, frequency) in [(0.9, 1.2), (1.8, 1.5), (1.5, 0.7)] {
+        assert!(end / frequency * frequency < end, "a length that rounds short");
+        let mut g = game(&f);
+        g.cfg.frame_seconds = 0.1;
+        g.set_sequence_info("test\\b.kf",SequenceInfo {name:"Uneven".into(),accum_root:String::new(),frequency,begin:0.0,end,cycle:2,text_keys:vec![]});
+        assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.PlayAnimationPath \"test\\b.kf\" 1)"),n(1.0));
+        for _ in 0..40 { g.tick(); }
+        assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(0.0),"{end} s at {frequency}");
+        assert!(g.anim_paths.sequences.is_empty());
+    }
+}
+
+/// Realtime Pip-Boy Map: an ActivateAnim'd play-once clip holds at its end, and its time
+/// reads the clip's end exactly, so `GetAnimCurrentTime … == 2` lowers the Pip-Boy.
+#[test]
+fn activated_clamp_clip_time_holds_at_its_end() {
+    use fnv_extender::nvse_knvse::SequenceInfo;
+    files();
+    let f = fixture();
+    let mut g = game(&f);
+    g.cfg.frame_seconds = 0.1;
+    g.set_sequence_info("test\\b.kf",SequenceInfo {name:"Check".into(),accum_root:String::new(),frequency:1.0,begin:0.0,end:0.25,cycle:2,text_keys:vec![]});
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.ActivateAnim \"test\\b.kf\" 1)"),n(1.0));
+    for _ in 0..10 { g.tick(); }
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(1.0));
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.GetAnimCurrentTime \"test\\b.kf\" 2)"),n(0.25));
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.DeactivateAnim \"test\\b.kf\")"),n(1.0));
+    assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(0.0));
 }
 
 #[test]

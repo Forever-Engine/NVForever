@@ -298,7 +298,7 @@ impl ClipSet {
         for (k, names) in FLINCHES.iter().enumerate() {
             set.flinch[k] = names.iter().find_map(|f| {
                 let path = format!("{folder}\\{f}");
-                ctx.data().vfs.exists(&path).then(|| ctx.clip(&path)).flatten().map(|c| Arc::new(bind_clip(skel, c)))
+                ctx.data().vfs.exists(&path).then(|| ctx.clip(&path)).flatten().map(|c| Arc::new(bind_clip(skel, c).drifting()))
             });
         }
         for (k, names) in GET_UPS.iter().enumerate() {
@@ -549,6 +549,9 @@ pub struct Locomotion {
     /// (`creature_pace::skeleton_share`), 1 for people. The move is chosen for the velocity divided by
     /// it, so a fast creature's walk is still its walk clip.
     pub pace: f32,
+    /// How many times its own speed a script plays the clip it plays now
+    /// (`clip_edits.rs`); 1 without.
+    pub script_rate: f32,
     /// The speed (at the clips' pace) smoothed over [`GAIT_SMOOTHING`], which decides
     /// between walking and running.
     pub gait_speed: f32,
@@ -626,7 +629,7 @@ fn under_clip(idle: &BoundClip) -> BoundClip {
         root: None,
         root_track: None,
         carried: None,
-        hold_xy: None,
+        hold_xy: None, drifts: None,
         unbound: Arc::new(idle.unbound.iter().map(|(n, t, _)| (n.clone(), t.clone(), UNDER_PRIORITY)).collect()),
     }
 }
@@ -639,7 +642,7 @@ impl Locomotion {
     pub fn new(set: Arc<ClipSet>, phase: f32) -> Locomotion {
         let mut blend = Blend::new(Move::Idle, phase);
         blend.set_off_at_once = true;
-        Locomotion { stand: set.clone(), set, blend, prev_set: None, velocity: [0.0; 2], turn: 0.0, hold: false, sneak: None, hurt: None, hurt_alert: None, sneaking: false, limping: false, swim: None, swimming: false, alert: None, alerted: false, pace: 1.0, gait_speed: 0.0, in_air: false, jump: Default::default(), armed: None, armed_on: false, armed_logged: Vec::new(), idle_under: false, under: Under::default(), clipless_logged: 0, baseless_logged: false, bed_fade: false, set_off_across_sets: false }
+        Locomotion { stand: set.clone(), set, blend, prev_set: None, velocity: [0.0; 2], turn: 0.0, script_rate: 1.0, hold: false, sneak: None, hurt: None, hurt_alert: None, sneaking: false, limping: false, swim: None, swimming: false, alert: None, alerted: false, pace: 1.0, gait_speed: 0.0, in_air: false, jump: Default::default(), armed: None, armed_on: false, armed_logged: Vec::new(), idle_under: false, under: Under::default(), clipless_logged: 0, baseless_logged: false, bed_fade: false, set_off_across_sets: false }
     }
 
     /// The standing set now (kNVSE's SetActorAnimationPath swaps it, anim_paths.rs).
@@ -879,6 +882,7 @@ impl Locomotion {
         if choice.mv.is_moving() {
             choice.rate *= pace;
         }
+        choice.rate *= self.script_rate;
         // A blend reset from outside (a held pose) leaves no clip of another set.
         if self.blend.prev.is_none() {
             self.prev_set = None;
@@ -2081,7 +2085,7 @@ mod tests {
         let clip = nvf_assets::anim_play::Clip {
             name: String::new(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 0, tracks: Vec::new(), priorities: Vec::new(), skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(), emitters: Vec::new(), materials: Vec::new(), free: Vec::new(), head_track: None, free_visibility: Vec::new(), lights: Vec::new(),
         };
-        Arc::new(BoundClip { clip: Arc::new(clip), tracks: vec![(0, track, 30)], root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() })
+        Arc::new(BoundClip { clip: Arc::new(clip), tracks: vec![(0, track, 30)], root: None, root_track: None, carried: None, hold_xy: None, drifts: None, unbound: Default::default() })
     }
 
     /// One frame of `secs`: (tracks sampled so far, frames held so far, frames at the
@@ -2232,7 +2236,7 @@ mod tests {
         // Infos only (no bound tracks are needed to choose and blend).
         let bound = Arc::new(BoundClip { clip: Arc::new(nvf_assets::anim_play::Clip {
             name: String::new(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 0, tracks: Vec::new(), priorities: Vec::new(), skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(), emitters: Vec::new(), materials: Vec::new(), free: Vec::new(), head_track: None, free_visibility: Vec::new(), lights: Vec::new(),
-        }), tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() });
+        }), tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, drifts: None, unbound: Default::default() });
         let mut s = ClipSet::default();
         for (m, duration, speed) in [(Move::Idle, 4.0, 0.0), (Move::Forward, 1.2, 85.26), (Move::Backward, 1.133, 67.44), (Move::TurnLeft, 1.0, 0.0), (Move::TurnRight, 1.0, 0.0)] {
             s.clips.insert(m, SetClip { bound: bound.clone(), info: ClipInfo { duration, speed, foot_phase: 0.3, blend_time: 0.2 }, path: format!("mt{}.kf", m.group()) });

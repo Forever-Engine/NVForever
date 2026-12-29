@@ -1319,7 +1319,7 @@ pub(crate) fn activate(
     script: Option<ResMut<crate::script::ScriptState>>,
     locks: Option<Res<crate::control::ControlLocks>>,
     stats: Option<ResMut<crate::control::LockStats>>,
-    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Local<SipPace>, SeamlessDoor),
+    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
 ) {
     // A reference queued by a lock just opened, or by the perks' choice list answered
     // with the default action: activated as if E were pressed on it.
@@ -1713,11 +1713,17 @@ pub(crate) fn activate(
     };
     let deferred = matches!(way, Some(Ok(_)));
     let recipes_before = recipe_request_count(script.as_deref());
+    let lock_before = sim.world.lock_of(FormId(t.form_id));
     let done = if deferred {
         crate::script::activate_by_hand_deferred(script.as_deref_mut(), &mut sim, t.form_id)
     } else {
         crate::script::activate_by_hand(script.as_deref_mut(), &mut sim, t.form_id)
     };
+    // Its key opened it, by the default action or one its script gave it: co-op opens it for
+    // everyone (#10433).
+    if let (Some(k), Some(out)) = (crate::lockpick::opened_with_key(&sim.world, FormId(t.form_id), lock_before), keys_used.as_mut()) {
+        out.write(crate::lockpick::KeyUsed { reference: t.form_id, key: k.0 });
+    }
     let a = match done {
         Ok(crate::script::ByHand::Default(a)) => {
             // Locked: nothing opened, so no open or activation sound; the lock's own

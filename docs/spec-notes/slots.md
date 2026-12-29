@@ -60,12 +60,10 @@ observed: the five casinos]:
   the stops lie round the drum is not in the data; NVForever deals them out in turn
   (1, 2, 3, 4, 5, 6, W, 1, 2 … while each has stops left) [hypothesis]. The three reels
   are alike [hypothesis].
-- **A spin**: each reel stops at one of its 14 stops, each as likely [hypothesis: the
-  stops being the weights, as the record's name says]. With 2 of each, each symbol shows
-  on a reel 1 time in 7. Away from Luck 5 a line that pays nothing (high Luck) or one that
-  pays (low Luck) may be spun once more ([casino-luck.md](casino-luck.md) §5; the Luck
-  loading screen gives Luck a small effect on gambling [observed: `fnvtool esm decode
-  --edid LuckLoadScreen09`, LSCR 0x0002B39D]).
+- **A spin**: each reel stops at one of its 14 stops, two of each symbol. How often a kind of
+  line comes goes by the player's Luck, by shares counted in the original
+  ([casino-luck.md](casino-luck.md) §2 and §5 [observed]); among the stops that show that
+  kind of line each is as likely [design].
 - **The payline**: the middle row of the three reels [hypothesis: the payout screen
   shows single rows].
 - **The payouts** [observed: the machine model's payout screen, `Payout_Screen` with the
@@ -91,9 +89,12 @@ observed: the five casinos]:
   left place 2, the two left 5, all three 10) [hypothesis: from the rows' pictures]. "Pay"
   is the chips handed back for the bet, which is taken as the reels spin: a win of
   `= BET x 2` on a bet of 5 gives 10 chips, 5 more than staked [hypothesis].
-- With the shipped stops (each symbol 1 in 7 per reel) these pay back about 1.35 chips a
-  chip bet [design: arithmetic of the two hypotheses above]; the casinos' max winnings
+- By the shares of casino-luck.md §5 these pay back about 0.6 chips a chip bet at Luck 5, and
+  about 2.3 at Luck 10 [design: arithmetic with the payouts above]; the casinos' max winnings
   end it (§4).
+- Two things the count of casino-luck.md §2 shows are not taken up yet: at a bet of 1 the
+  chips went up by the whole number (one cherry: 2 more than before the spin, not 1), and the
+  two best lines won 60 and 100, never 80 or 160 [observed: The Tops, 22,180 spins].
 
 ## 4. A spin
 

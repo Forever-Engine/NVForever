@@ -566,8 +566,17 @@ pub use fnv_script::vm::PluginSupport;
 /// Native requirements accept registered names and DLL paths. Keep the game-dependent
 /// MCM shim distinct from the registered MCM Extensions plugin [design].
 pub fn supported_dll(g: &Game<'_>, raw_name: &str) -> Option<PluginSupport> {
-    let file = raw_name.trim().rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    let raw = raw_name.trim();
+    let file = raw.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
     let stem = file.strip_suffix(".dll").unwrap_or(&file);
+    let canonical = fnv_script::vm::canonical_plugin_name(stem);
+    if let Some(overridden) = g
+        .plugin_version_override(raw)
+        .or_else(|| g.plugin_version_override(stem))
+        .or_else(|| canonical.and_then(|c| g.plugin_version_override(c)))
+    {
+        return overridden.map(PluginSupport::Versioned);
+    }
     match stem {
         "mcm" => crate::mcm_shim::effective_mcm_mod_index(g)
             .map(|_| PluginSupport::Versioned(crate::mcm_shim::MCM_VERSION_VALUE)),
