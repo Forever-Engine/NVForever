@@ -159,7 +159,7 @@ pub fn report(data: &GameData) -> Value {
     rows.sort_by_key(|r| r.0);
     let scripts_bare = rows.iter().filter(|r| r.0 == Care::Bare).count();
     json!({
-        "format": "fnv.script.empty-refs/1",
+        "schema": "fnv.script.empty-refs/1",
         "load_order": data.load_order,
         "summary": {"quest_scripts": by_script.len(), "with_such_a_call": rows.len(), "with_a_bare_call": scripts_bare, "calls": totals},
         "scripts": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(),

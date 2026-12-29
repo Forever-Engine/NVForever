@@ -1,0 +1,11 @@
+[[scenario]]
+name = "script-empty-refs"
+kind = "tool"
+source = "issue #10586: the ten masters' quest scripts with a call on a variable of their own on a line of its own (fnvtool script empty-refs), where the original stops the script if the variable is empty"
+areas = ["scripts", "quests"]
+paths = ["crates/fnvtool/src/script_empty_refs.rs"]
+commands = [["script", "empty-refs", "{data}", "{masters}", "--schema", "schemas/fnv"]]
+expect = [
+  { json = "summary.quest_scripts", schema = "fnv.script.empty-refs/1", range = [1, 100000], label = "the masters' quest scripts were read" },
+  { json = "summary.with_a_bare_call", schema = "fnv.script.empty-refs/1", min = 1, label = "the report counts the scripts with a bare call" },
+]
