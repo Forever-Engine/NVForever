@@ -38,7 +38,7 @@ impl std::hash::Hasher for TriHasher {
 }
 
 type TriMap<V> = HashMap<u32, V, std::hash::BuildHasherDefault<TriHasher>>;
-type TriSet = HashSet<u32, std::hash::BuildHasherDefault<TriHasher>>;
+pub(crate) type TriSet = HashSet<u32, std::hash::BuildHasherDefault<TriHasher>>;
 
 /// Path searches ([`NavGraph::find_path`]) since the start and their time, for attributing
 /// their cost (diagnostics and a player report's long frames, #3043: never read by the
