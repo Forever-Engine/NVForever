@@ -232,12 +232,17 @@ impl System for Marked {
     }
 }
 
-/// Wrap every system of `world`'s schedules, before any of them has run (a schedule that has
-/// is left as it is). How many were.
+/// [`wrap`] the systems of `world` when `NVF_SYSTEM_MARKS` asks for marks. How many were.
 pub fn install(world: &mut World) -> usize {
     if *WHEN == When::Never {
         return 0;
     }
+    wrap(world)
+}
+
+/// Wrap every system of `world`'s schedules, before any of them has run (a schedule that has
+/// is left as it is). How many were.
+fn wrap(world: &mut World) -> usize {
     let Some(mut schedules) = world.get_resource_mut::<Schedules>() else { return 0 };
     let mut slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
     let before = slots.len();
@@ -339,7 +344,7 @@ mod tests {
         let mut schedules = world.resource_mut::<Schedules>();
         schedules.add_systems(Outer, runs_inner);
         schedules.add_systems(Inner, looks);
-        assert_eq!(install(&mut world), 2);
+        assert_eq!(wrap(&mut world), 2);
         world.run_schedule(Outer);
         let me = std::thread::current().name().unwrap().to_string();
         let path = "nvforever::system_marks::tests";
@@ -371,7 +376,7 @@ mod tests {
                 world.resource_mut::<Seen>().0.push(line);
             });
         });
-        install(&mut world);
+        wrap(&mut world);
         ON.store(from, Relaxed);
         world.run_schedule(Outer);
         let seen = std::mem::take(&mut world.resource_mut::<Seen>().0);
@@ -442,13 +447,13 @@ mod tests {
         let mut world = world_with_schedules();
         world.init_resource::<Value>();
         world.resource_mut::<Schedules>().add_systems(Outer, (first, second, never.run_if(|| false), changed).chain());
-        assert_eq!(install(&mut world), 4);
+        assert_eq!(wrap(&mut world), 4);
         world.run_schedule(Outer);
         world.run_schedule(Outer);
         world.resource_mut::<Value>().0 += 1;
         world.run_schedule(Outer);
         assert_eq!(world.resource::<Order>().0, ["first", "second", "changed", "first", "second", "same", "first", "second", "changed"]);
-        assert_eq!(install(&mut world), 0, "a schedule that has run is left as it is");
+        assert_eq!(wrap(&mut world), 0, "a schedule that has run is left as it is");
     }
 
     #[test]
@@ -456,7 +461,7 @@ mod tests {
         let _flag = flag();
         let mut world = world_with_schedules();
         world.resource_mut::<Schedules>().add_systems(Outer, || panic!("on purpose"));
-        install(&mut world);
+        wrap(&mut world);
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| world.run_schedule(Outer)));
         assert!(run.is_err());
         assert!(here().is_empty());
