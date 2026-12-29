@@ -975,8 +975,9 @@ struct Pose {
     /// A melee fighter's: where its walk stops short of its target (feet to feet,
     /// units).
     stop: Option<f32>,
-    /// A melee fighter's: feet to feet when its body touches its target's (units); a
-    /// lunge carries it no nearer ([`Fighters::lunge_room`]).
+    /// A melee fighter's: feet to feet when its body touches its target's, or a long
+    /// creature's drawn one does ([`lunge_end`]) (units); a lunge carries it no nearer
+    /// ([`Fighters::lunge_room`]).
     contact: Option<f32>,
 }
 
@@ -1142,8 +1143,8 @@ impl Fighters {
     }
 
     /// How much nearer a melee fighter may come to its target before its body touches
-    /// the target's (where its walk stops when the bodies are not known), units (0 when
-    /// there already): a lunge's clip carries it no further (`attack_anims::carry`,
+    /// the target's, or a long creature's drawn body does ([`lunge_end`]) (where its walk
+    /// stops when the bodies are not known), units (0 when there already): a lunge's clip carries it no further (`attack_anims::carry`,
     /// docs/spec-notes/actors.md §8.13) [design].
     pub fn lunge_room(&self, actor: u32) -> Option<f32> {
         self.poses.get(&actor).or_else(|| self.users.get(&actor)).and_then(|p| Some((p.distance - p.contact.or(p.stop)?).max(0.0)))
@@ -1533,10 +1534,10 @@ pub fn lunge_band(closing: f32, hit: f32) -> f32 {
 /// Whether a lunge (a forward power attack, whose clip carries the creature) begun now
 /// still finds its target within reach at its `Hit` key `hit` seconds on, against a target
 /// moving away from it at `retreat` units/s (`target_away`): the clip carries the creature
-/// no nearer than the target's body (`attack_anims::clamp_lunge`) and its legs wait for
-/// the clip, so in the worst case it stands at the body from the clip's first frames and
+/// no nearer than the target's body, or its own length ([`lunge_end`]), and its legs wait for
+/// the clip, so in the worst case it stands there from the clip's first frames and
 /// the target gains `retreat × hit` on it; the lunge goes only when that stays within the
-/// `room` between the body and its strike distance [design, #6101: a feral ghoul lunged
+/// `room` between that place and its strike distance [design, #6101: a feral ghoul lunged
 /// from 223 units at a player running backwards at 273 units/s, stopped at the body in
 /// the clip's first frames and missed, then needed about 3 s to catch up; a creature at a
 /// target backing away keeps running and strikes with ordinary blows on the run, whose
@@ -1590,6 +1591,16 @@ pub fn chase(stop: f32, bodies: Option<f32>, ahead: f32) -> Chase {
 /// a part of the target's body too, so this is rather too far than too near].
 pub fn drawn_ahead(skeleton: Option<&str>, scale: f32, target_radius: f32) -> f32 {
     creature_body_reach(skeleton) * scale + target_radius
+}
+
+/// How near a creature's lunge carries it to its target, centre to centre: to where their
+/// bodies touch (`bodies`), or, for one drawn longer than that (`ahead`,
+/// [`drawn_ahead`], as [`chase`] tells it), to its length [design, #10552: a mole rat that
+/// had stepped back to 73 units was carried on to 46 by its forward power attack, its head
+/// inside the player (smoke `molerat-stands-off-after-a-chase`)]. One that stands nearer
+/// already is not carried ([`Fighters::lunge_room`]).
+pub fn lunge_end(bodies: f32, ahead: f32) -> f32 {
+    if ahead <= bodies + MELEE_STOP_GAP { bodies } else { ahead }
 }
 
 /// Whether a target moving away at `retreat` units/s ([`target_away`]) backs away from the
@@ -2895,6 +2906,11 @@ pub(crate) fn fight(
                 .filter(|own| matches!(own, Arm::Creature(..)))
                 .map(|own| creature_spacing(gap.map(|gap| away - gap), reach_of(c, &own, scale)));
             let mut keep_off = None;
+            // How far off a creature's drawn body must stay (`drawn_ahead`); 0 for a person.
+            let ahead = match &arm {
+                Arm::Creature(..) => drawn_ahead(rigs.get(&id).map(|r| r.skeleton.as_str()), scale, bodies_near.target_radius(id, target.0).unwrap_or(0.0)),
+                _ => 0.0,
+            };
             let want = match (&arm, gap) {
                 // Melee with bodies to measure: from where its feet are, as far as the
                 // bodies' gap allows.
@@ -2911,7 +2927,7 @@ pub(crate) fn fight(
                     let bodies = gap.map(|gap| away - gap);
                     let (stop, strike) = creature_spacing(bodies, reach);
                     let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
-                    let chase = chase(stop, bodies, drawn_ahead(rigs.get(&id).map(|r| r.skeleton.as_str()), scale, bodies_near.target_radius(id, target.0).unwrap_or(0.0)));
+                    let chase = chase(stop, bodies, ahead);
                     keep_off = Some(chase.keep_off);
                     let backs = backs_away(target_away(fighter.target_velocity, to));
                     // The chase over, it steps back to its usual distance, once.
@@ -4171,7 +4187,7 @@ pub(crate) fn fight(
                     };
                     if let Some(p) = f.poses.get_mut(&id) {
                         p.stop = Some(stop);
-                        p.contact = gap.map(|gap| away - gap);
+                        p.contact = gap.map(|gap| lunge_end(away - gap, ahead));
                     }
                     f.stats.melee_closest = Some(f.stats.melee_closest.map_or(away, |c| c.min(away)));
                     // The blow's own time: its clip's, which a script may have moved.
@@ -4258,8 +4274,8 @@ pub(crate) fn fight(
                     if let Arm::Creature(..) = &arm {
                         let (stop_at, strike_at) = creature_spacing(gap.map(|gap| away - gap), reach);
                         let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
-                        // Where a lunge stops: the bodies touching (`Fighters::lunge_room`).
-                        let contact = gap.map_or(stop_at, |gp| away - gp);
+                        // Where a lunge stops (`Fighters::lunge_room`).
+                        let contact = gap.map_or(stop_at, |gp| lunge_end(away - gp, ahead));
                         let retreat = target_away(fighter.target_velocity, to);
                         let run = residents.as_deref().map_or(f32::INFINITY, |r| r.alert_speeds(me).run * g.awareness.pace_of(me));
                         let closing = closing_speed(fighter.velocity, fighter.target_velocity, to, run * 1.1);
@@ -5802,6 +5818,23 @@ mod tests {
         // One whose usual way in ends nearer than its length keeps that.
         let short = chase(75.0, Some(40.0), 80.0);
         assert!((short.stop - 75.0).abs() < 1e-3 && (short.keep_off - 67.5).abs() < 1e-3, "{short:?}");
+    }
+
+    /// #10552: a mole rat 73 units off was carried on to 46 by its lunge.
+    #[test]
+    fn a_long_creatures_lunge_ends_at_its_length_not_at_the_bodies() {
+        let room = |distance: f32, bodies: f32, ahead: f32| {
+            let mut f = Fighters::default();
+            f.poses.insert(7, Pose { distance, stop: Some(100.0), contact: Some(lunge_end(bodies, ahead)), ..Pose::default() });
+            f.lunge_room(7).unwrap()
+        };
+        assert_eq!(room(73.0, 45.0, 72.0), 1.0);
+        assert_eq!(room(60.0, 45.0, 72.0), 0.0, "nearer already: carried no further, nor back");
+        assert_eq!(room(400.0, 45.0, 72.0), 328.0, "a long lunge still closes the distance");
+        // The feral ghoul of melee-chases-backing-player, no longer than its body: as before.
+        assert_eq!(lunge_end(63.0, 64.0), 63.0);
+        // A person: always the bodies.
+        assert_eq!(lunge_end(44.0, 0.0), 44.0);
     }
 
     /// #10552: once the target has stopped, it goes back to its usual distance.
