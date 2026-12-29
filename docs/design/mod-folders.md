@@ -105,6 +105,15 @@ system's are not changed by this, nor is `mod_folder_layers`, the engine's own l
 it starts without `--mod-layer` (a change to what the engine reads, left for later). A mod
 cannot be renamed to one of these names.
 
+## Overwrite folder (`<home>/overwrite`)
+
+[design] When not under `--mo2`, `stock_benchmark`, or an MO2 `usvfs` start without
+`--mod-layer`, the engine layers `<home>/overwrite` directly above all enabled mod layers
+(without `mod_content_root` unwrapping, below temporary test-aid overlays) and routes runtime
+mod writes there instead of into `<home>/mods/`, while keeping `<home>/mods/` readable below
+it for legacy files (maintainer decision on #7235, 2026-12-29). `plugins::sync` also scans
+`<home>/overwrite` and prefers its copies over `<home>/mods/`.
+
 ## Archives in mods
 
 A `.bsa` at a mod's root is visible in the merged `Data` under usvfs, and the game loads the

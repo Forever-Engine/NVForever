@@ -289,6 +289,12 @@ impl EngineHome {
     pub fn mods(&self) -> PathBuf {
         self.root.join("mods")
     }
+    /// NVForever's overwrite folder: layered above all enabled mods and used as the
+    /// write root for runtime mod-generated files (created lazily on first write;
+    /// maintainer decision on #7235, 2026-12-29).
+    pub fn overwrite(&self) -> PathBuf {
+        self.root.join("overwrite")
+    }
 
     pub fn subdirs(&self) -> [PathBuf; 4] {
         [self.saves(), self.logs(), self.cache(), self.mods()]
@@ -1179,6 +1185,16 @@ c=2
         assert!(g.addon_masters().is_empty());
         std::fs::write(g.data.join("honesthearts.esm"), b"TES4").unwrap();
         assert_eq!(g.addon_masters(), ["HonestHearts.esm"]);
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn overwrite_path_sits_under_home_without_eager_create() {
+        let t = tmp("overwrite-path");
+        let home = EngineHome::new(t.clone());
+        assert_eq!(home.overwrite(), t.join("overwrite"));
+        home.create().unwrap();
+        assert!(!home.overwrite().exists(), "subdirs() should stay lazy for overwrite/");
         std::fs::remove_dir_all(&t).ok();
     }
 }

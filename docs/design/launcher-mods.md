@@ -60,9 +60,9 @@ come from MO2; its code does not. Only this page changes.
   - Conflicts: which mod wins each file.
   - Overwrite: every file below the launcher home's `overwrite` folder, with its size and a
     **Make a mod from it** button that moves them into a new mod at the bottom of the list, the
-    highest priority, where its files win. The game does not load this folder, so until then its files
-    win over no mod [design: only Make a mod reads `<home>/overwrite`; the engine writes into
-    the mods folder itself, `engine/nvf-play/src/script.rs`].
+    highest priority, where its files win [design: maintainer decision on #7235, 2026-12-29: the
+    engine layers `<home>/overwrite` above all enabled mods and routes runtime mod-generated
+    writes there, keeping `<home>/mods/` readable below it for legacy files].
   - Downloads: the archives kept in the launcher home's `downloads` folder, with their size
     and the mod each one made. A copy of an archive (or of a single file installed by itself,
     such as a plugin) is put there after its install succeeds; one of another size under the
@@ -291,13 +291,15 @@ writes the profile's six text files and **Load** reads them. None of them link o
 files into the game `Data` folder. The game still reads a plugin, an archive, or a loose file that was installed in `Data`. The facts of what the game process then reads are in
 [launcher-mod-visibility.md](../spec-notes/launcher-mod-visibility.md).
 
-## Output folder, not built yet
+## Output folder (`overwrite`)
 
-Files the game or a tool creates while running, other than the saves the
-launcher already keeps, should land in one folder under the home, `overwrite`.
-It is the last layer: the same relative path in `overwrite` wins over a mod
-folder. It is not a profile, and it is not a copy of `Data`. It is not created
-by the named-profile save.
+[design] Files mods write at run time (other than saves) land in `<home>/overwrite`,
+created lazily on first write (maintainer decision on #7235, 2026-12-29). The engine
+layers `<home>/overwrite` above all enabled mods (below temporary test-aid overlays,
+and skipped under `--mo2`, `stock_benchmark`, and MO2 `usvfs` starts without
+`--mod-layer`), keeping `<home>/mods/` readable directly below it so legacy player
+files under `<home>/mods/Config/` and `<home>/mods/GameRoot/` stay visible. It is not
+a profile, not a copy of `Data`, and is not created by a named-profile save.
 
 ## What stays read-only
 
