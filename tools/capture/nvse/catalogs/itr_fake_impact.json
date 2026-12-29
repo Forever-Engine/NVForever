@@ -1,0 +1,65 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "itr_fake_impact",
+  "description": "Clean-room live FNV 1.4.0.525 + ITR NVSE 2.3.0 black-box probe for FakeImpact.",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "CaravanPack.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm"
+  ],
+  "extender_versions": {
+    "JIP LN NVSE": "57.30 (5730)",
+    "ITR NVSE": "2.3.0 (20300)"
+  },
+  "batches": [
+    {
+      "id": "itr_fake_impact",
+      "title": "ITR FakeImpact",
+      "extender": "ITR NVSE 2.3.0",
+      "required_plugins": [
+        "jip_nvse.dll",
+        "itr-nvse.dll"
+      ],
+      "probes": [
+        {
+          "id": "itr_fake_impact",
+          "bucket": "A",
+          "extender": "ITR NVSE 2.3.0",
+          "required_plugins": [
+            "jip_nvse.dll",
+            "itr-nvse.dll"
+          ],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ext-itr.md",
+          "spec_line": 454,
+          "functions_tested": [
+            "FakeImpact"
+          ],
+          "claim": "FakeImpact returns 1 for a weapon with omitted material, 0 for a non-weapon, and 0 on explicit material 1 on the player in ITR 2.3.0.",
+          "expected": "imp1=1 impMat=0 impBad=0",
+          "script_lines": [
+            "ref rPistol = GetFormFromMod \"FalloutNV.esm\" \"00434F\"",
+            "ref rAmmo = GetFormFromMod \"FalloutNV.esm\" \"004241\"",
+            "int rImp1 = Player.FakeImpact rPistol",
+            "int rImpMat = Player.FakeImpact rPistol 1",
+            "int rImpBad = Player.FakeImpact rAmmo",
+            "PrintToConsole \"PROBE|itr_fake_impact|imp1=%g impMat=%g impBad=%g\" rImp1 rImpMat rImpBad"
+          ]
+        }
+      ]
+    }
+  ]
+}

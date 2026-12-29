@@ -978,10 +978,19 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             one
         }
         // `weapon [material 0-31]` on a reference: the weapon's impact effect there, for
-        // the engine; 1 for a weapon [documented: FakeImpact; hypothesis: the return].
+        // the engine; 1 for a weapon [documented: FakeImpact; observed: imp1=1 impBad=0].
+        // An explicit material argument must be a finite integer in 0..=31; invalid or
+        // out-of-range explicit materials return 0 without queueing [design].
         "fakeimpact" => {
             let (Some(r), Some(w)) = (subject, form(args, 0).map(|w| base(g, w)).filter(|&w| g.data.sig(w) == Some(*b"WEAP"))) else { return Some(Ok(zero)) };
-            let m = args.get(1).and_then(|v| v.num().ok()).and_then(|m| u8::try_from(m as i64).ok()).filter(|m| *m <= 31);
+            let m = match args.get(1) {
+                None => None,
+                Some(v) => {
+                    let Some(n) = v.num().ok().filter(|n| n.is_finite() && n.fract() == 0.0) else { return Some(Ok(zero)) };
+                    let Some(code) = u8::try_from(n as i64).ok().filter(|&c| c <= 31) else { return Some(Ok(zero)) };
+                    Some(code)
+                }
+            };
             queue(&mut g.other.itr2.impacts, (r, w, m));
             one
         }

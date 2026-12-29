@@ -612,7 +612,7 @@ facos	script	review	Returns acos in degrees with input clamped to [-1, 1]. Clamp
 failquest	nvse_jip3	implemented	Marks the quest failed and completed (GetQuestCompleted reads 1) and sends the quest-failed event once.
 fakehit	nvse_itr2	partial	Deals damage through the normal hit path or as bare health damage when skipOnHit is set but the flags argument is ignored and the impact visuals are left to the engine.
 fakehitex	nvse_itr2	partial	Works like FakeHit and additionally applies fatigue damage and limb condition damage on limb locations but the flags argument is ignored.
-fakeimpact	nvse_itr2	stub	Validates the weapon and queues the impact for the engine but nothing consumes the queue so no impact effect ever appears.
+fakeimpact	nvse_itr2	partial	Validates weapon and optional material (0-31, rejecting invalid explicit materials with 0) and drains itr2.impacts into show_impact; live ITR 2.3.0 returned 0 on explicit material 1 (open discrepancy needing controlled material probing).
 fakemousemovement	nvse_sup6	implemented	Queues finite pixel deltas for the engine, which emits them as mouse motion next frame and warps the menu cursor when in a menu unless SetCursorPos was issued. Non-finite deltas are ignored.
 fakequantitymenu	nvse_small	intentional	Fallout 3 compatibility entry returns 0 in New Vegas.
 fakescriptevent	nvse_jip10	partial	Dispatches a synthetic event. Nested calls clear the outer event's simulated state.
