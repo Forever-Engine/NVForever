@@ -852,6 +852,10 @@ fn spawn_texts(p: &mut ChildSpawnerCommands, kit: &Kit, prompt: &Prompt) {
     }
 }
 
+fn redraw_prompt(shown: &Option<Prompt>, want: &Option<Prompt>, seen: u64, requests: u64) -> bool {
+    shown != want || (want.is_some() && seen != requests)
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw(
     mut commands: Commands,
@@ -876,7 +880,7 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut kit: Local<Option<Kit>>,
-    (mut shown, mut mod_second, mut sweep, campfires, p2c): (Local<Option<Prompt>>, Option<ResMut<crate::codemod_second_action::ShownSecond>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>),
+    (mut shown, mut prompt_requests, mut mod_second, mut sweep, campfires, p2c): (Local<Option<Prompt>>, Local<u64>, Option<ResMut<crate::codemod_second_action::ShownSecond>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>),
     mut root: Query<&mut Visibility, With<Root>>,
     (mut crosses, mut bars, mut rings): (
         Query<(&Cross, &mut Visibility, &mut Node, Option<&mut ImageNode>), (Without<Root>, Without<look::Ring>)>,
@@ -1110,7 +1114,11 @@ fn draw(
         }
         own.with_mod_second(claim.as_ref(), bindings.as_deref())
     });
-    if *shown != want {
+    // The target and prompt are already recomputed each frame. A script can
+    // request fresh text entities even when that recomputation compares equal.
+    use fnv_extender::nvse_jg10::NvseJg10Game;
+    let requests = script.as_deref().and_then(|s| s.rt.as_ref()).map_or(0, |rt| rt.game.ui_refreshes().0);
+    if redraw_prompt(&shown, &want, *prompt_requests, requests) {
         let Ok(e) = texts.single() else { return };
         commands.entity(e).despawn_related::<Children>().with_children(|p| {
             if let Some(prompt) = &want {
@@ -1126,6 +1134,7 @@ fn draw(
         }
         *shown = want;
     }
+    *prompt_requests = requests;
     if let Some(s) = sweep.as_deref_mut() {
         s.drawn = shown.clone();
     }
@@ -1306,6 +1315,16 @@ mod tests {
         assert_eq!(prompt("", "Rock", None).with_mod_second(Some(&claim(None)), None).second, None, "no action to stand beside");
         let own = Prompt { second: Some(("R)".into(), "Light fire".into())), ..prompt("Craft", "Campfire", None) };
         assert_eq!(own.clone().with_mod_second(Some(&ModSecondAction { mod_id: "m".into(), target: 0x501, word: "Other".into(), activate_word: None }), None), own);
+    }
+
+    #[test]
+    fn crosshair_refresh_invalidates_equal_prompt_once() {
+        let current = Some(prompt("Use", "Valve", None));
+        assert!(!redraw_prompt(&current, &current, 0, 0));
+        assert!(redraw_prompt(&current, &current, 0, 2));
+        assert!(!redraw_prompt(&current, &current, 2, 2));
+        assert!(redraw_prompt(&current, &None, 2, 2));
+        assert!(!redraw_prompt(&None, &None, 2, 3));
     }
 
     fn prompt(action: &str, name: &str, figures: Option<[&str; 2]>) -> Prompt {

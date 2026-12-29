@@ -39,7 +39,8 @@ DisableMuzzleFlashLights "does not persist through saves" and HighlightBodyPartA
 | RefreshIdle `[stop]` | The actor picks its own idles again after PlayIdle; 1 stops the one playing at once [documented]. NVForever's PlayIdle holds no override past its idle, so the stop (StopIdle's) is all that is left to do [hypothesis]. |
 | ShowBarberMenuEx `flag list` | The barber menu (1036). 0 blacklists hairs and beards, 1 blacklists beards and whitelists hairs, 2 the reverse, 3 whitelists both [documented]. `Game::barber_allows` answers for the menu. A flag outside 0–3 or no list opens it unfiltered [hypothesis]. The filter is cleared when menu 1036 closes and by a plain ShowBarberMenu, so a later barber menu is unfiltered (#2018) [design]. |
 | TriggerScreenSplatterEx `count duration size opacity alpha colour flare fade` | TriggerScreenSplatter's splats; the textures and the fade are kept for the engine [documented]. Returns 1 both when splats are queued and when `count == 0` (without queuing splats) [observed: `w4c_b3_10_jg10_safe_edges` (`spl0=1`)]. |
-| UpdateCrosshairPrompt, UpdateRepairMenu | Counted (`Game::ui_refreshes`) [documented: what they do]. The engine is to work the prompt or the repair list out again on each new count; it does not read the counts yet (§3, settled in #2018: no engine code reads `ui_refreshes`). |
+| UpdateCrosshairPrompt | [design] The reticle consumes the prompt count on redraw. See [probe and limits](update-crosshair-prompt.md). |
+| UpdateRepairMenu | Counted only. The repair menu does not consume the count. |
 
 The functions that change something and document no return value return 0.
 
