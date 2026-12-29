@@ -5352,6 +5352,17 @@ fn tell_scripts(v: &VatsMode, script: Option<&mut ScriptState>, player: &Player,
     if rt.game.vats.mode != mode || rt.game.vats.shot != shot {
         rt.game.set_vats(mode, shot);
     }
+    // JIP exposes world references in cycle order. Projectile handles are
+    // engine-local, and the classic scan can outlive the selection phase.
+    let targets = &rt.game.other.jip14.vats_targets;
+    if v.style == VatsStyle::Classic && v.phase == Phase::Marking {
+        let refs = v.classic.targets.iter().filter_map(|c| c.target.ref_id().map(FormId));
+        if !targets.iter().copied().eq(refs.clone()) {
+            rt.game.set_vats_targets(refs.collect());
+        }
+    } else if !targets.is_empty() {
+        rt.game.set_vats_targets(Vec::new());
+    }
     // The classic style's playback: the player takes a share of a hit (vats-classic.md §7).
     let share = (v.style == VatsStyle::Classic && v.phase == Phase::Firing).then_some(damage_mult);
     if rt.game.vats.player_damage_mult != share {
@@ -9438,6 +9449,21 @@ End)"#,
             vec![ClassicTarget::Actor(LEFT), ClassicTarget::Actor(RIGHT)],
             "snapshotted entry_frustum must keep both targets across re-scan after camera zooms/turns"
         );
+        let targets = |app: &App| app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.other.jip14.vats_targets.clone();
+        let count = |app: &mut App| {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            script.rt.as_mut().unwrap().game.run_query(
+                "Begin Function {}\nSetFunctionValue (ar_Size GetVATSTargets)\nEnd\n",
+                Default::default(),
+            ).unwrap()
+        };
+        assert_eq!(targets(&app), [FormId(LEFT), FormId(RIGHT)]);
+        assert_eq!(count(&mut app), fnv_script::vm::XVal::Num(2.0));
+        app.world_mut().resource_mut::<VatsMode>().keys.toggle = true;
+        app.update();
+        assert_eq!(app.world().resource::<VatsMode>().phase, Phase::Off);
+        assert!(targets(&app).is_empty());
+        assert_eq!(count(&mut app), fnv_script::vm::XVal::Num(-1.0));
     }
 
     #[test]

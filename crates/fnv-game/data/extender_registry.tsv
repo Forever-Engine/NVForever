@@ -1787,7 +1787,7 @@ getvariable	call	implemented	Reads a numeric script variable by name on a refere
 getvatschance	script	partial	Reads DNAM base_vats_to_hit_chance including session edits, but SetWeaponBaseVATSChance does not change VATS hit chances, which use the authored record value.
 getvatsmaxengagedistance	nvse_showoff5	implemented	fVATSMaxEngageDistance GMST (5000 when unset)
 getvatstargetable	nvse_showoff5	partial	Returns 1 for loaded living actors and 0 for unloaded actors or non-destructible non-actors (observed vt=1,0,0 in rg26_06_showoff_reset_fade_vats); VATS engage range and LOS checks remain unimplemented.
-getvatstargets	nvse_jip14	stub	Always returns an empty array in game because the engine never populates vats_targets (only a test setter does). VATS targets are never listed.
+getvatstargets	nvse_jip14	partial	Lists classic selection candidates with world references in cycle order. Other phases and styles have no list. Live positive parity unverified.
 getvector3ddistance	nvse_plugins	implemented	Returns the Euclidean distance between the two given x y z points, treating missing arguments as 0.
 getviewmodelclipdistance	nvse_jg7	implemented	Returns the stored viewmodel clip distance. 0 is the default.
 getvisiblecontainerinventorycount	nvse_itr2	partial	Counts distinct item kinds in the subject inventory with no container type check (actors counted too). Leveled contents rest on rolled-at-fill [hypothesis]
