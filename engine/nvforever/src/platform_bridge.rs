@@ -30,6 +30,11 @@ pub fn connect() {
         run_end_said: |text| crate::run_end::said(text).map(str::to_string),
         run_end_console_handler: crate::run_end::console_handler,
         stall_watch_install: crate::stall_watch::install,
+        previous_log_stalled: |text| {
+            if crate::stall_watch::said_stall(text) {
+                crate::system_marks::stalled_before();
+            }
+        },
         events_log_install: crate::events_log::install,
         events_log_layer: crate::events_log::layer,
         events_log_flush: crate::events_log::flush,

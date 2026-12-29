@@ -340,9 +340,16 @@ pub fn install(data: &Path, previous_running: bool) {
     (crate::seams::host().events_log_install)(&dir, &run_stamp);
     // Said once the log plugin is up (`report_start`).
     let unclean = previous.filter(|_| !previous_running).and_then(|p| {
-        let text = std::fs::read_to_string(&p).ok().filter(|t| ended_abnormally(t))?;
-        let exit = (crate::seams::host().exit_watch_said)(&text);
-        let _ = OUTSIDE.set((crate::seams::host().run_end_said)(&text));
+        let text = std::fs::read_to_string(&p).ok()?;
+        // However it ended: its systems are named should it hang again (#9544).
+        if let Some(h) = crate::seams::try_host() {
+            (h.previous_log_stalled)(&text);
+        }
+        if !ended_abnormally(&text) {
+            return None;
+        }
+        let exit = crate::seams::try_host().and_then(|h| (h.exit_watch_said)(&text));
+        let _ = OUTSIDE.set(crate::seams::try_host().and_then(|h| (h.run_end_said)(&text)));
         let _ = OVERLAY.set(overlay_said(&text).map(str::to_string));
         let _ = DRIVER.set(driver_said(&text).map(str::to_string));
         Some((p, exit))

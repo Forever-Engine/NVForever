@@ -17,6 +17,7 @@ pub struct Host {
     pub run_end_said: fn(&str) -> Option<String>,
     pub run_end_console_handler: fn(),
     pub stall_watch_install: fn(&Path, PathBuf),
+    pub previous_log_stalled: fn(&str),
     pub events_log_install: fn(&Path, &str),
     pub events_log_layer: fn() -> Option<BoxedLayer>,
     pub events_log_flush: fn() -> Option<u64>,

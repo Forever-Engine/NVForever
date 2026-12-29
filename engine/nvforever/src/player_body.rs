@@ -2459,6 +2459,8 @@ struct Motion {
     third_stood_down: bool,
     /// V.A.T.S. shots seen so far this stay: each new one logs the body's aim (`vats_aim`).
     vats_shots: u32,
+    /// Whether the classic V.A.T.S. playback was on last frame.
+    vats_playing: bool,
 }
 
 impl Motion {
@@ -2539,6 +2541,7 @@ impl Default for Motion {
             third_log: 0.0,
             third_stood_down: false,
             vats_shots: 0,
+            vats_playing: false,
         }
     }
 }
@@ -3219,6 +3222,7 @@ impl Plugin for PlayerBodyPlugin {
             .add_systems(Update, (collect_blows, collect_footsteps).in_set(nvf_play::player::BodySet).before(drive_body))
             .init_resource::<crate::script_sequences::PlayerSequences>()
             .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, apply_script_clips, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
+            .add_systems(Update, apply_itr_weapon_emissive.after(crate::actor_materials::pose_player))
             .add_systems(Update, toggle_iron_sights)
             .add_systems(PostUpdate, sync_dialogue_rig_visibility.before(VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, sync_hidden_biped_slots.after(crate::nif_mirror::MirrorSystems).before(VisibilitySystems::VisibilityPropagate))
@@ -3237,6 +3241,149 @@ impl Plugin for PlayerBodyPlugin {
             render_app.add_systems(ExtractSchedule, extract_arms_shade);
         }
     }
+}
+
+/// Saved per-part original emissives for ITR `SetWeaponEmissiveColor` /
+/// `ClearWeaponEmissiveColor` [design].
+#[derive(Default)]
+struct WeaponEmissiveState {
+    /// First-person weapon model entity the active colour is bound to; a weapon swap
+    /// drops the override so the colour does not carry over to the next weapon [design].
+    weapon_model: Option<Entity>,
+    /// Each part entity's original built `mat.base.emissive` (including
+    /// `nif_spawn::unlit_emissive` on unlit shapes), saved before our first write and
+    /// restored verbatim on Clear [design].
+    saved: HashMap<Entity, LinearRgba>,
+    /// Last applied `[r, g, b, mult]` for one-shot transition logging.
+    applied: Option<[f64; 4]>,
+}
+
+fn weapon_emissive_target(alpha_mode: AlphaMode, [r, g, b, mult]: [f64; 4]) -> LinearRgba {
+    let value = |c: f32| {
+        if nvf_assets::nif_material::emissive_in_display(alpha_mode) {
+            nvf_assets::nif_material::display_emissive(c * mult as f32)
+        } else {
+            c * mult as f32
+        }
+    };
+    LinearRgba::rgb(value(r as f32), value(g as f32), value(b as f32))
+}
+
+fn linear_rgba_close(a: LinearRgba, b: LinearRgba) -> bool {
+    (a.red - b.red).abs() <= 1e-5 && (a.green - b.green).abs() <= 1e-5 && (a.blue - b.blue).abs() <= 1e-5
+}
+
+/// Apply or clear ITR `SetWeaponEmissiveColor` / `ClearWeaponEmissiveColor` on the
+/// player's first-person weapon materials after `actor_materials::pose_player` [design].
+fn apply_itr_weapon_emissive(
+    mut script: Option<ResMut<ScriptState>>,
+    pb: Res<PlayerBody>,
+    part_mats: Query<&MeshMaterial3d<NifMaterial>>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+    mut state: Local<WeaponEmissiveState>,
+) {
+    let emissive = script.as_deref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.other.itr.emissive);
+    // Do nothing until a script actually sets a colour (zero allocations, zero writes
+    // for vanilla play so unlit weapon shapes stay untouched) [design].
+    if emissive.is_none() && state.saved.is_empty() && state.weapon_model.is_none() {
+        return;
+    }
+    let Some(rig) = pb.body.as_ref().and_then(|b| b.first.as_ref()) else {
+        if state.weapon_model.is_some() {
+            clear_saved_weapon_emissive(&mut state, &part_mats, &mut materials);
+            if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                rt.game.other.itr.emissive = None;
+            }
+            info!("itr weapon emissive: cleared on weapon swap");
+        }
+        return;
+    };
+    let dropped = apply_itr_weapon_emissive_step(rig.weapon_model, &rig.weapon_parts, &part_mats, &mut materials, emissive, &mut state);
+    if dropped {
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.other.itr.emissive = None;
+        }
+        info!("itr weapon emissive: cleared on weapon swap");
+    }
+}
+
+fn clear_saved_weapon_emissive(
+    state: &mut WeaponEmissiveState,
+    part_mats: &Query<&MeshMaterial3d<NifMaterial>>,
+    materials: &mut Assets<NifMaterial>,
+) -> usize {
+    let mut restored = 0;
+    for (entity, orig) in state.saved.drain() {
+        let Ok(handle) = part_mats.get(entity) else { continue };
+        let Some(mut mat) = materials.get_mut(&handle.0) else { continue };
+        mat.base.emissive = orig;
+        restored += 1;
+    }
+    state.weapon_model = None;
+    state.applied = None;
+    restored
+}
+
+/// Returns `true` when an active emissive override was dropped because the first-person
+/// weapon model changed (weapon swap / holster), so the caller should clear
+/// `itr.emissive` in script state [design].
+fn apply_itr_weapon_emissive_step(
+    weapon_model: Option<Entity>,
+    parts: &[WeaponPart],
+    part_mats: &Query<&MeshMaterial3d<NifMaterial>>,
+    materials: &mut Assets<NifMaterial>,
+    emissive: Option<[f64; 4]>,
+    state: &mut WeaponEmissiveState,
+) -> bool {
+    // Nothing active and nothing saved: leave vanilla weapon materials completely alone.
+    if emissive.is_none() && state.saved.is_empty() && state.weapon_model.is_none() {
+        return false;
+    }
+    // If we were bound to a weapon model and it swapped or disappeared, drop the colour.
+    if state.weapon_model.is_some() && state.weapon_model != weapon_model {
+        clear_saved_weapon_emissive(state, part_mats, materials);
+        return emissive.is_some();
+    }
+    let Some(em) = emissive else {
+        // Explicit ClearWeaponEmissiveColor: restore each part's saved original emissive.
+        let restored = clear_saved_weapon_emissive(state, part_mats, materials);
+        if restored > 0 {
+            info!("itr weapon emissive: cleared ({restored} parts restored)");
+        }
+        return false;
+    };
+    if weapon_model.is_none() || parts.is_empty() {
+        return false;
+    }
+    state.weapon_model = weapon_model;
+    state.saved.retain(|e, _| parts.iter().any(|p| p.entity == *e));
+
+    let mut wrote = 0;
+    for part in parts {
+        let Ok(handle) = part_mats.get(part.entity) else { continue };
+        let Some(mat_ro) = materials.get(&handle.0) else { continue };
+        let target = weapon_emissive_target(mat_ro.base.alpha_mode, em);
+        let needs_save = !state.saved.contains_key(&part.entity);
+        let already_matches = linear_rgba_close(mat_ro.base.emissive, target);
+        if !needs_save && already_matches {
+            continue;
+        }
+        let orig = mat_ro.base.emissive;
+        if needs_save {
+            state.saved.insert(part.entity, orig);
+        }
+        if !already_matches {
+            if let Some(mut mat) = materials.get_mut(&handle.0) {
+                mat.base.emissive = target;
+                wrote += 1;
+            }
+        }
+    }
+    if wrote > 0 && state.applied != Some(em) {
+        state.applied = Some(em);
+        info!("itr weapon emissive: set ({:.2}, {:.2}, {:.2}) x {:.2} on {} parts", em[0], em[1], em[2], em[3], wrote);
+    }
+    false
 }
 
 /// [design: this file] Only ECS transforms/visibility are borrowed for a render frame.
@@ -4801,6 +4948,9 @@ struct Frame {
     /// clips' cross-overs take the difference on top, so the sights come up and go down
     /// at their usual pace while the rest of the body stays slowed.
     aim_dt: f32,
+    /// The classic V.A.T.S. playback starts this frame: its camera cuts to the body, which
+    /// is at its aim already (#9478, `vats_aim::catch_up`).
+    aim_cut: bool,
     stance: Stance,
     dirs: Option<[(Dir, f32); 2]>,
     /// Third-person body motion on, in third person: the third-person rig going to the left
@@ -5605,7 +5755,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     set_script_frequencies(a, &rig.script.frequencies, &rig.clip_info_by_path, &rig.clips);
     a.advance(f.dt, rate);
     // Marking in VATS mode the aim's cross-overs run on the real clock (`Frame::aim_dt`).
-    let aim_extra = (f.aim_dt - f.dt).max(0.0);
+    let aim_extra = vats_aim::catch_up(rig.view, f.aim_cut, f.aim_dt - f.dt);
     if aim_extra > 0.0 {
         a.advance_pose_blends(aim_extra, |l| is_aim(l.tag));
     }
@@ -6995,6 +7145,8 @@ fn drive_body(
     // The player's own aim (the aim clips, the true iron sights, the body squaring to the
     // view, the arms' sway down the sights): on the real clock while VATS mode marks, at
     // its usual pace with the world slowed (#6873, vats-mode.md §4, §11.5).
+    let vats_playing = vats.as_deref().is_some_and(nvf_play::vats_mode::VatsMode::classic_firing);
+    let aim_cut = !std::mem::replace(&mut state.motion.vats_playing, vats_playing) && vats_playing;
     let aim_dt = nvf_play::vats_mode::aim_seconds_in(vats.as_deref(), dt, real.as_ref().map_or(0.0, |r| r.delta_secs()));
     if !paused.as_deref().is_some_and(|p| p.0) {
         if let Some((_, clock)) = body.third.weapon_materials.as_mut() {
@@ -7400,6 +7552,7 @@ fn drive_body(
         equip_at,
         dt,
         aim_dt,
+        aim_cut,
         stance,
         dirs: direction_weights(forward, right),
         mirror_left: motion_on && advanced && third_view,
@@ -7554,6 +7707,9 @@ fn drive_body(
         vats_aim::log(vats_shots, frame.pitch, player.eye(), vats.as_deref().and_then(nvf_play::vats_mode::VatsMode::focus), stance, &body.third.animator.layers);
     }
     m.vats_shots = vats_shots;
+    if third_view && aim_cut {
+        vats_aim::log_start(frame.pitch, stance, &body.third.animator.layers);
+    }
     // The third-person body's melee attack clip carries the player by its root's travel
     // (actors.md §8.13), turned by the heading and scaled with the body.
     if let Some(d) = body.third.carry.filter(|_| dt > 0.0) {
@@ -11633,6 +11789,97 @@ mod tests {
         assert_eq!(prep.kept, 1, "only visible arm shape counts toward kept");
         assert!(u.hidden_indices.contains(&0));
         assert!(!u.hidden_indices.contains(&1));
+    }
+
+    #[test]
+    fn itr_weapon_emissive_leaves_vanilla_unlit_untouched_and_restores_saved_emissive() {
+        let mut app = App::new();
+        let mut materials = Assets::<NifMaterial>::default();
+        // Unlit shape whose built emissive (1.0 from `unlit_emissive`) differs from
+        // plain `StoredLook` colour * mult (0.125).
+        let mut unlit = NifMaterial::default();
+        unlit.base.unlit = true;
+        unlit.base.emissive = LinearRgba::rgb(1.0, 1.0, 1.0);
+        let h_unlit = materials.add(unlit);
+        let model_a = app.world_mut().spawn_empty().id();
+        let e0 = app.world_mut().spawn(MeshMaterial3d(h_unlit.clone())).id();
+        app.insert_resource(materials);
+
+        let parts_a = vec![WeaponPart { entity: e0, tags: Vec::new(), on_bone: false, never: false, shown: Some(true) }];
+        let mut state = WeaponEmissiveState::default();
+
+        // 1. With no script override (`None`), vanilla unlit weapon must NOT be touched.
+        {
+            let mut q = app.world_mut().query::<&MeshMaterial3d<NifMaterial>>();
+            let mut mats = app.world_mut().remove_resource::<Assets<NifMaterial>>().unwrap();
+            let q_ref = q.query(app.world());
+            assert!(!apply_itr_weapon_emissive_step(Some(model_a), &parts_a, &q_ref, &mut mats, None, &mut state));
+            let em = mats.get(&h_unlit).unwrap().base.emissive;
+            assert!(linear_rgba_close(em, LinearRgba::rgb(1.0, 1.0, 1.0)), "vanilla unlit untouched: {em:?}");
+            assert!(state.saved.is_empty());
+            app.world_mut().insert_resource(mats);
+        }
+
+        // 2. Setting a colour saves the real built emissive (1.0) and writes the tint.
+        {
+            let mut q = app.world_mut().query::<&MeshMaterial3d<NifMaterial>>();
+            let mut mats = app.world_mut().remove_resource::<Assets<NifMaterial>>().unwrap();
+            let q_ref = q.query(app.world());
+            assert!(!apply_itr_weapon_emissive_step(Some(model_a), &parts_a, &q_ref, &mut mats, Some([1.0, 0.5, 0.0, 2.0]), &mut state));
+            let em = mats.get(&h_unlit).unwrap().base.emissive;
+            assert!(linear_rgba_close(em, LinearRgba::rgb(2.0, 1.0, 0.0)), "set emissive: {em:?}");
+
+            // 3. Simulate `actor_materials::pose_player` overwriting the part's emissive
+            // during an aim clip or restoring StoredLook when the clip ends: running
+            // `apply_itr_weapon_emissive_step` after `pose_player` puts the tint back
+            // without losing the saved original emissive.
+            mats.get_mut(&h_unlit).unwrap().base.emissive = LinearRgba::rgb(0.125, 0.125, 0.125);
+            assert!(!apply_itr_weapon_emissive_step(Some(model_a), &parts_a, &q_ref, &mut mats, Some([1.0, 0.5, 0.0, 2.0]), &mut state));
+            let em_reapplied = mats.get(&h_unlit).unwrap().base.emissive;
+            assert!(linear_rgba_close(em_reapplied, LinearRgba::rgb(2.0, 1.0, 0.0)), "re-applied after clip overwrite: {em_reapplied:?}");
+
+            // 4. Clearing restores the exact saved built emissive (1.0, not 0.125).
+            assert!(!apply_itr_weapon_emissive_step(Some(model_a), &parts_a, &q_ref, &mut mats, None, &mut state));
+            let restored = mats.get(&h_unlit).unwrap().base.emissive;
+            assert!(linear_rgba_close(restored, LinearRgba::rgb(1.0, 1.0, 1.0)), "restored exact unlit emissive: {restored:?}");
+            assert!(state.saved.is_empty());
+            app.world_mut().insert_resource(mats);
+        }
+    }
+
+    #[test]
+    fn itr_weapon_emissive_drops_colour_on_weapon_swap() {
+        let mut app = App::new();
+        let mut materials = Assets::<NifMaterial>::default();
+        let mut m_a = NifMaterial::default();
+        m_a.base.emissive = LinearRgba::rgb(0.2, 0.3, 0.4);
+        let h_a = materials.add(m_a);
+        let mut m_b = NifMaterial::default();
+        m_b.base.emissive = LinearRgba::rgb(0.5, 0.5, 0.5);
+        let h_b = materials.add(m_b);
+        let model_a = app.world_mut().spawn_empty().id();
+        let model_b = app.world_mut().spawn_empty().id();
+        let e_a = app.world_mut().spawn(MeshMaterial3d(h_a.clone())).id();
+        let e_b = app.world_mut().spawn(MeshMaterial3d(h_b.clone())).id();
+        app.insert_resource(materials);
+
+        let parts_a = vec![WeaponPart { entity: e_a, tags: Vec::new(), on_bone: false, never: false, shown: Some(true) }];
+        let parts_b = vec![WeaponPart { entity: e_b, tags: Vec::new(), on_bone: false, never: false, shown: Some(true) }];
+        let mut state = WeaponEmissiveState::default();
+
+        let mut q = app.world_mut().query::<&MeshMaterial3d<NifMaterial>>();
+        let mut mats = app.world_mut().remove_resource::<Assets<NifMaterial>>().unwrap();
+        let q_ref = q.query(app.world());
+
+        // Apply to weapon A.
+        assert!(!apply_itr_weapon_emissive_step(Some(model_a), &parts_a, &q_ref, &mut mats, Some([0.0, 1.0, 0.0, 2.0]), &mut state));
+        assert!(linear_rgba_close(mats.get(&h_a).unwrap().base.emissive, LinearRgba::rgb(0.0, 2.0, 0.0)));
+
+        // Swap to weapon B: returns `true` (dropped) and leaves weapon B untouched.
+        assert!(apply_itr_weapon_emissive_step(Some(model_b), &parts_b, &q_ref, &mut mats, Some([0.0, 1.0, 0.0, 2.0]), &mut state));
+        assert!(linear_rgba_close(mats.get(&h_b).unwrap().base.emissive, LinearRgba::rgb(0.5, 0.5, 0.5)), "new weapon B stays untinted");
+        assert!(state.weapon_model.is_none() && state.saved.is_empty());
+        app.world_mut().insert_resource(mats);
     }
 }
 
