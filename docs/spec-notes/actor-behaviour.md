@@ -284,7 +284,7 @@ original's `GetDetectionValue`.
 
 `GetDetectionValue` drops the fraction, towards 0: so worked out, all 1,620 readings of a
 target standing still in det_02, det_03, det_04 and det_08 are exact, and rounded only 603 of
-them [observed: #9907; NVForever rounds]. `GetDetectionLevel` read 0 also where `GetDetected`
+them [observed: #9907]; NVForever does the same. `GetDetectionLevel` read 0 also where `GetDetected`
 read 1.
 
 The first reading after a change (sneaking, light, sight) can still be the old value.
