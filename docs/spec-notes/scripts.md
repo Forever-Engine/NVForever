@@ -575,17 +575,23 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
 - Calls: the explicit reference (`Ref.Func`, the `0x001C` prefix or `r` before `X`) is
   resolved first, then every argument (references through the reference list; `SCRV`
   entries read the local variable), then `Host::call`. **A call on an empty reference
-  variable stops the script for this run**, silently in the game [documented: GECK wiki
-  Ref Variable, Eval and Let pages, owner export 2026-10-09; docs/spec-notes/script-language.md §7.3 row
-  1]; here it is traced as `call_failed`, once per (script record, function): a record's
-  script runs every frame, so a repeated failure would trace every frame (#1112); result,
-  stage and console scripts trace every time [design]. A `Set` whose expression stopped the script
-  leaves its variable unchanged [documented: Let, "a failed set stops the script"].
-  Until round 4 the call read 0 and the script went on. In the original with xNVSE 6.4.9,
-  a function script run through CallFunction **went on** after `rE.GetDisabled` on an
-  unset `ref`, alone and as an `if` condition (the arm not taken) [observed: o5_00,
-  2026-10-31; observer-checks.md check 14]; whether a quest or object script run by the
-  game does the same is not captured.
+  variable, on a line of its own, stops a quest script, and a function it calls; an object
+  script goes on.** That holds for the game's own functions and an extender's alike; in a
+  `set`, `if` or `let` line every script goes on [observed: capture
+  p169_empty_reference_calls_10551; observer check
+  10551-extender-call-on-an-empty-reference]. Where the script goes on, the call acts on
+  the reference the last call on a line of its own used, else on the object the script runs
+  on; a function called from an object script has that object, and one that a plugin runs
+  through CallFunction has none and stops, unless such a call came before (o5_00's had a
+  `player.` call) [observed: captures p170, p171, p172, the same check]. A quest script
+  stops whatever came before, its later blocks of the event too. NellisArtilleryScript's
+  call stands in an `if` (#1600). **NVForever does not follow this yet**: a game function called so gives 0 and
+  every script goes on (since 2026-11-05), traced as `call_failed`, once per (script
+  record, function): a record's script runs every frame, so a repeated failure would trace
+  every frame (#1112); result, stage and console scripts trace every time [design]. An
+  extender's function called so stops every script, traced as a script error, inside a
+  `let` too (#9364). Issue #10586 is
+  to bring in the measured rule.
 - **Return ends the script for this run**, not just its block: a later block of the same
   event does not run [documented: GECK wiki Adding an Options Menu, owner export 2026-10-09; script-language.md
   §7.3 row 2, which lists the five shipped units where this can matter].
@@ -1816,7 +1822,8 @@ and Trudy's lines in the VCG02 / VCG03 part are still `say_info` / `say_first` i
 ## Wave 6D-10 Live Clean-Room Time, Time Multiplier & FormList Baselines
 
 - **Calendar globals, `GetCurrentTime` & `GetDayOfWeek`:** verified start calendar (`2281/9/18, h=12.02, dp=5.50, ts=30.0`), `GetCurrentTime` tracks `GameHour` (`12.02 -> 15.50`), and `GetDayOfWeek` advances modulo 7 (`5, +1=6, +7=5`) [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, read-only console probe `w6d10_19_time_globals_current_time_weekday_and_days_passed` (`tools/capture/nvse/catalogs/wave6d10_world_weather_water_map.json`): `PROBE|w6d10_19_time_globals_current_time_weekday_and_days_passed|gl(2281/9/18,h=12.02,dp=5.50,ts=30.0)|ct=12.02->15.50|dow(5,+1=6,+7=5)|gdp(0=5.501,oct13=5.501,oct19=-0.499,y82=289.501,h15=5.646)`; zero DLL, PDB, or third-party source consulted].
-- **`GetGlobalTimeMultiplier` / `SetGlobalTimeMultiplier` & `RefreshCurrentClimate`:** `GetGlobalTimeMultiplier`/`SetGlobalTimeMultiplier` round-trip (`1.00, 0.50, 2.00`), and `RefreshCurrentClimate` returns `0` (`ref=0`) [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730) + JohnnyGuitarNVSE 528, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, read-only console probe `w6d10_20_global_time_mult_session_time_and_moon_phase_edges` (`tools/capture/nvse/catalogs/wave6d10_world_weather_water_map.json`): `PROBE|w6d10_20_global_time_mult_session_time_and_moon_phase_edges|tm(1.00,0.50,2.00)|ref=0|mp(0=2,+3=2,+12=2,inv=2,trq=2)|sess(dt=0.547,gt=1)`; zero DLL, PDB, or third-party source consulted].
+- [documented: GECK Wiki, RefreshCurrentClimate, known issue] In some cases the original command has no effect unless `SetWeather` runs immediately beforehand. [design] NVForever deliberately accepts a refresh without that prerequisite. The refresh generation follows the session through start-menu loads. In co-op only the machine running the script refreshes its sky. [hypothesis] The visible effect of refreshing remains unverified. The probes establish a zero return and unchanged `GetCurrentClimate`.
+- **`GetGlobalTimeMultiplier` / `SetGlobalTimeMultiplier` & `RefreshCurrentClimate`:** `GetGlobalTimeMultiplier`/`SetGlobalTimeMultiplier` round-trip (`1.00, 0.50, 2.00`), and `RefreshCurrentClimate` returns `0` (`ref=0`) [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730) + JohnnyGuitarNVSE 528, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, read-only console probe `w6d10_20_global_time_mult_session_time_and_moon_phase_edges` (`tools/capture/nvse/catalogs/wave6d10_world_weather_water_map.json`): `PROBE|w6d10_20_global_time_mult_session_time_and_moon_phase_edges|tm(1.00,0.50,2.00)|ref=0|mp(0=2,+3=2,+12=2,inv=2,trq=2)|sess(dt=0.547,gt=1)`; zero DLL, PDB, or third-party source consulted]. `RefreshCurrentClimate` increments `Jip12State::climate_refresh_gen` so `nvforever::worldspace::script_sky` rebuilds the active outdoor `SkyState` and sky entities even when `sky.climate.form_id` is unchanged, applying runtime session `CLMT` edits (`SetClimateTraitNumeric`, `SetClimateSunTexture`, `SetClimateSunGlareTexture`, `SetClimateNightSkyModel`, and `ClimateAddWeatherType`/`ClimateRemoveWeatherType`) via `Game::session_climate_data` [documented: RefreshCurrentClimate; hypothesis: all session CLMT edits take effect on refresh/rebuild; follow-up probe `tools/capture/nvse/catalogs/stubs_b_refresh_current_climate.json`].
 - **`IsInList` / `ListGetFormIndex` / `ListAddForm` / `ListRemoveForm`:** `IsInList` matches a placed `Weap10mmPistol` (`00434F`) reference via its base form in `Repair10mmPistol` (`034232`, `in=1`), whereas `ListGetFormIndex` matches only exact stored forms (`idxB=0, idxR=-1`); calling `ListAddForm` with placed actor ref `DocMitchellREF` (`104C0F`) on `NVLegionBannedList` (`177EDE`) leaves `docIn=0`, `idxD=-1`, and `rem=-1` after `ListRemoveForm` (`doc=0`) [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, read-only console probe `w6d10_43_isinlist_base_vs_placed_ref_and_listgetformindex` (`tools/capture/nvse/catalogs/wave6d10_world_weather_water_map.json`): `PROBE|w6d10_43_isinlist_base_vs_placed_ref_and_listgetformindex|rep(in=1,idxB=0,idxR=-1)|ban(in0=0,docIn=0,idxD=-1,rem=-1)|doc=0`; zero DLL, PDB, or third-party source consulted].
 
 ## Masterless plugin visibility of engine-reserved base forms

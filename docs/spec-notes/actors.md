@@ -512,6 +512,13 @@ path. Both rigs use the normalized model paths, and the first-person rig still
 checks for its usual 1st variant. An effective path change rebuilds the rigs even
 when the equipment is unchanged.
 
+[design] For equipped player armour, use the current members of a session
+SetBipedModelList list for slot coverage, rendered parts and first-person addon
+selection. Re-read the list when comparing rig and dialogue Pip-Boy snapshots
+so edits such as ListAddForm take effect without re-equipping. With no override
+use the loaded BIPL. Omitting the list clears it, while an explicit zero leaves
+it unchanged (setter evidence in [jip-records-7.md](jip-records-7.md)).
+
 Owner statement 2026-10-08: an NPC carrying two outfits wears the one with the better
 protection by DT and DR. Rule as implemented [hypothesis for the details]:
 
@@ -2405,7 +2412,10 @@ as their clips.
   velocity replaces it). A lunge carries its actor no nearer its target than where
   their bodies touch (`npc_combat::Fighters::lunge_room`; the melee spacing where the
   walk stops when the bodies are not known): a deathclaw strikes from where its walk
-  stops, so a clamp at the walk's stop left its lunge nothing to carry. The dog's
+  stops, so a clamp at the walk's stop left its lunge nothing to carry. A creature drawn
+  longer than its body is carried no nearer than its length (`npc_combat::lunge_end`)
+  [design, #10552: a mole rat 73 units from the player was carried on to 46, its head
+  inside them; observed in NVForever: smoke `molerat-stands-off-after-a-chase`]. The dog's
   `h2hattackforwardpower` goes 900 units, and carried in full it ran a dog past the
   player and back (smoke `combat-dogs`); biters no longer carry [design]. The room is the fight's distance less
   the travel given the frame before (the distance is a frame old); once a lunge reaches

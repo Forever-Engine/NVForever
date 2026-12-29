@@ -83,11 +83,20 @@ comes from the loaded records (with later plugins overriding), so NVForever read
 same fields fnv-esm already decodes: FULL, DESC, objective NNAM, BPTD part names, LSCR
 ICON, PROJ muzzle-flash model.
 
-**Setters** (not probed; they change the game). LNSetName sets the **base form's** name,
+**Setters** (most not probed; they change the game). LNSetName sets the **base form's** name,
 even when called on a reference [documented: LNSetName]. SetFullNameAlt (alias
 SetActorFullNameAlt) also changes the base form, and the change is **permanent and kept
-in the save**, unlike SetName and LNSetName [documented: SetFullNameAlt]. SetRefName
-names one reference (read back by LNGetName). SetFormDescription, SetObjectiveText,
+in the save**, unlike SetName and LNSetName [documented: SetFullNameAlt]. `SetRefName`
+names only the called reference (session-only [documented: GECK wiki `SetRefName`];
+dropped on save reload within a session [design]), leaving `GetName`, sibling references,
+and the base form unchanged, while both `SetRefName ""` and 0-arg `SetRefName` restore the
+base name [observed: Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE 6.4.9 + JIP LN
+NVSE 57.30, 2026-12-28, isolated clean-room staging, probe `sa_02_set_ref_name_and_clear`
+(`tools/capture/nvse/catalogs/stubs_a_set_ref_name.json`); zero DLL, PDB, or third-party
+source consulted]; NVForever routes per-reference overrides through `World::renamed` so
+crosshair prompts (`nvf-play` `activate::describe`), containers, dialogue, and `LNGetName`
+display the reference's name first while keeping base-name fallback for nameless doors and
+activators [design]. SetFormDescription, SetObjectiveText,
 SetBodyPartName, SetMapMarkerName, SetStringSetting, SetLoadScreenTexture and
 SetProjectileMuzzleFlash replace the field the matching getter reads; `SetMapMarkerName`
 (`Game::map_marker_name_override`) also reaches the Pip-Boy World and Local Maps,

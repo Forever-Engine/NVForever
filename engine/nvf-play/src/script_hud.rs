@@ -343,8 +343,9 @@ fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Op
     let mut subs = Vec::new();
     // The lines to log and to draw: one that several speakers say at once is there once.
     let (mut log, mut drawn_lines) = (Lines::default(), Lines::default());
-    // In a conversation with the player only the dialogue menu's own line is on screen.
-    let talking = g.dialogue.is_some();
+    // In a conversation with the player only the dialogue menu's own line is on screen; so
+    // while listening to another player's (`crate::coop_listen`, whose menu shows the line).
+    let talking = g.dialogue.is_some() || crate::coop_listen::holds_input();
     let mut wheel = None;
     let general = crate::voice::general_subtitles();
     for s in &g.speech {

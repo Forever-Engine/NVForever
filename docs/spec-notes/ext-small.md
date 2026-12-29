@@ -39,7 +39,7 @@ game except AnhNVSE (`GetCameraFOV` below), so nothing else here is `[observed]`
 | GetLockedAlt | a terminal: 0 open (no lock data, a script unlocked it, hacked), 2 locked out (a failed hack, a Requires Key level), else 1; anything else as GetLocked [documented: the table; hypothesis: the password note is not checked] |
 | GetQuestFailedAlt `quest` | GetQuestFailed [documented] |
 | IsKeyPressedAlt `code` | IsKeyPressed counting disabled keys [documented] |
-| GetOutgoingWeather | the weather the sky showed before the one it shows (`WeatherState::outgoing`, set when the engine tells a change) [documented: "Returns the outgoing weather"; hypothesis: kept after the change ends] |
+| GetOutgoingWeather | the weather the sky showed before the one it shows (`WeatherState::outgoing`, set when the engine tells a change) [documented: "Returns the outgoing weather"; hypothesis: kept after the change ends — see the 2026-12-28 `t15_12_getoutgoingweather` observation below, which saw otherwise after forced weather changes] |
 | FakeQuantityMenu | nothing [documented: "for Fallout 3 only"] |
 | GetCommandExtenderVersion, GetRockItAmmoCount | 0 [decision: a Fallout 3 plugin; New Vegas has no Rock-It Launcher] |
 | GetSelectedItemBaseRef | GetSelectedItemRef's base form [documented] |
@@ -72,10 +72,12 @@ weather can make the seeded `NVDefaultWeather` outgoing (`weather.rs` cold start
 and its regression test). `w4g_04_weather_cold_start` [observed] establishes
 the initial cold-start weather. The outgoing value follows NVForever's
 reported-form tracking [design]. A request or another report of the same
-form leaves the previous form alone. [hypothesis] The previous form remains available after the fade settles.
+form leaves the previous form alone. [hypothesis] The previous form remains available after the fade settles (see the 2026-12-28 `t15_12_getoutgoingweather` observation below, which saw otherwise after forced weather changes).
 The named and runtime-compiled calls share this behavior. The original command
 opcode, the settled return, and weather progression during interior visits are
 open in observer check `5483-climate-control-weather`.
+
+- **Top-15 Real-Mod Review Live Observation (`GetOutgoingWeather`, 2026-12-28)** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 5.28 (528)` + `ShowOffNVSE 1.84 (184)` + `SUP NVSE 8.55 (855)` + `ClimateControl 1.0`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (`harness.py emit`), catalog `tools/capture/nvse/catalogs/review_grad_top15_real_mods_20261228.json`; no DLL, PDB, or third-party source consulted, probe `t15_12_getoutgoingweather`: `PROBE|t15_12_getoutgoingweather|op=15855|o0nul=0,o1nul=0,o2nul=0,o3nul=0|o1eq0=0,o2eq1=0,o3eq2=1,pct3=1.00`]: `ClimateControl 1.0` registers `GetOutgoingWeather` at opcode `15855`; on cold start indoors it returned a non-null outgoing weather (`o0nul=0`; exact form identity not printed by this probe), and after immediate `ForceWeather ... 1` transitions it did not retain the prior weather (`o1eq0=0,o2eq1=0`), whereas after `SetWeather rDust 0` (while `pct3=1.00` indoors) `o3eq2=1`. NVForever (`crates/fnv-extender/src/nvse_small.rs`) currently returns null on cold start and retains the prior weather after settling, so `GetOutgoingWeather` stays `review` pending a code fix.
 
 [design, #9207] The engine's menus read two of the Command Extender's switches from
 the table's row above (`MenuModel::quantity_suffix`, `MenuModel::transfer_off`, copied

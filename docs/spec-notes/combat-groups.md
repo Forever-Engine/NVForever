@@ -98,6 +98,19 @@ town's side.
   - HELIOS One, the player standing at (-2987, -648): 0x0009A260 noticed them in 24 of 25
     readings and never detected them. It brought in none of the four robots at their
     stations 490 to 1,240 units from the player.
+- **Against an NPC, too, only a comrade that detects the enemy calls** [observed: #9213, job
+  `p162j`, 2026-12-28; B set on C by script from 1,600 to 2,900 units, A's own value for C -21 to
+  -29]: with C cloaked B never detected it and A joined in 0 of 9, though B fought it each time;
+  uncloaked B detected it in 8 of 9 and A joined in the same 8, 0.1 to 1.6 s later.
+  - **NVForever** (`Game::raise_alarms`, `Game::joins_against_npc`): an actor that fights an NPC
+    it has not itself detected (it noticed it, a script set it on it, or it was hit) keeps its
+    call back and sends it once it detects it. Its comrades that are that NPC's enemies too go
+    into Combat with it at once, as they do about a player (§5); each calls on when it detects it
+    itself. One with an alarm about that enemy already (it heard a shot) is still passed over
+    [design: not measured, observer check 9213-noticed-player-and-walls]. That a hit alone does
+    not call is [hypothesis].
+  - Assistance (combat-ai.md §10.3) is as it was: whoever sees an ally fight takes a grudge
+    against its foes by its Assistance, whether or not the ally detects them [design].
 - **NVForever** (#8021): an alarm reaches **3,000 units outdoors** (also where the sender's
   cell is not known) and **1,500 units in an interior**, from the actor that sends it
   (`Game::alarm_reach`, `ALARM_REACH_EXTERIOR`, `ALARM_REACH_INTERIOR`) [observed: the tables
