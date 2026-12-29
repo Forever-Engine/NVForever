@@ -1206,7 +1206,7 @@ getimodanimatable	nvse_jg2	implemented	Returns the IMAD DNAM animatable flag inc
 getimpactdatamodel	nvse_gaps	implemented	Returns the impact data set model path from MODL including the session setter change or an empty string.
 getimpactdataset	script	partial	Reads a weapon's impact data set (INAM) without checking record type, so other records with INAM can supply a form.
 getimpactdatasetform	nvse_gaps	implemented	Returns the impact set form for the material slot from IPDS DATA including session setter changes where only IPDS and IPCT forms are accepted and an omitted form argument clears the slot.
-getimpactdatatrait	nvse_jip7	review	Traits 0-17 probe-backed for DODT/no-DODT/no-DNAM, but rg26_05_jip_world_impact_vel observed a no-DODT IPCT with a DNAM texture set reading traits 8, 9, 12, 16, 17 from the texture set's decal data (DODT) rather than the no-DODT defaults, whereas NVForever currently falls back to DNAM only for trait 17.
+getimpactdatatrait	nvse_jip7	partial	Missing IPCT decal traits read the winning authored DNAM texture set before defaults. Session texture changes affect trait 5 only. Clone behavior tested synthetically (jip-records-7.md, impact).
 getimpactmaterialtype	nvse_jip7	implemented	NAM4 0-11 of the NPC or CREA base (argument or calling ref), 0 for non-actors. Test-backed
 getinfactionlist	nvse_jip8	implemented	Returns 1 when the calling actor is currently in any faction of the given FLST list, else 0.
 getingestibleconsumesound	nvse_showoff2	implemented	ENIT consume sound of the ALCH argument or calling reference's base, session override included. 0 when none or not an ALCH.
