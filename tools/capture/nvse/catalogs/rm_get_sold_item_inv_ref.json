@@ -48,10 +48,11 @@
           "claim": "Check the inactive sale context around an ordinary inventory change. Only a real accepted trade may supply the event reference.",
           "expected": "Record console results and check for script errors.",
           "script_lines": [
+            "ref rCaps = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
             "ref rBefore = GetSoldItemInvRef",
-            "Player.AddItem Caps001 1",
+            "Player.AddItem rCaps 1",
             "ref rAfter = GetSoldItemInvRef",
-            "Player.RemoveItem Caps001 1",
+            "Player.RemoveItem rCaps 1",
             "ref rEnd = GetSoldItemInvRef",
             "PrintToConsole \"PROBE|rm_get_sold_item_inv_ref|before=%i|added=%i|removed=%i\" rBefore rAfter rEnd"
           ]
