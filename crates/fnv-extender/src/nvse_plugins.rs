@@ -704,24 +704,31 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         }
         // The special idle stops (the engine takes it at its next frame); optional
         // `playerPOV` 1/2 scopes `ForceStopIdle` to one player rig [documented: ForceStopIdle].
-        // StopIdle accepts an optional idle form and queues the same actor-wide stop [design].
+        // When `StopIdle` receives a specific idle form, stop only if that idle is
+        // currently playing or pending, leaving other idles untouched [documented: StopIdle].
         "stopidle" | "forcestopidle" => {
             if let Some(a) = subject {
-                let pov = if name == "forcestopidle" {
-                    match num(args, 0, 0.0) as i64 {
+                if name == "forcestopidle" {
+                    let pov = match num(args, 0, 0.0) as i64 {
                         1 => Some(fnv_game::idles::IdlePov::Third),
                         2 => Some(fnv_game::idles::IdlePov::First),
                         _ => None,
+                    };
+                    match pov {
+                        Some(p) => g.gaps.idle_stop_pov.push((a, p)),
+                        None => {
+                            g.clear_pending_idle_requests(a);
+                            g.gaps.idle_stops.push(a);
+                        }
                     }
-                } else {
-                    None
-                };
-                match pov {
-                    Some(p) => g.gaps.idle_stop_pov.push((a, p)),
-                    None => {
-                        g.clear_pending_idle_requests(a);
+                } else if let Some(target_idle) = form(args, 0) {
+                    let was_waiting = g.clear_pending_idle_request(a, target_idle);
+                    if g.idle_playing(a) == Some(target_idle) || was_waiting {
                         g.gaps.idle_stops.push(a);
                     }
+                } else {
+                    g.clear_pending_idle_requests(a);
+                    g.gaps.idle_stops.push(a);
                 }
             }
             zero
