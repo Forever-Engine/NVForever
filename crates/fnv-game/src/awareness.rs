@@ -954,6 +954,11 @@ pub struct Awarenesses {
     /// combat AI says, the AI that moves actors closes in (`fnv_ai::alert`). Not set: it
     /// holds its ground.
     pub engage: BTreeMap<FormId, (f32, f32)>,
+    /// Creatures fighting with their own attack, and how near each comes at most to a target
+    /// it chases, centre to centre, game units: the engine's combat AI says. 0: only the
+    /// bodies stop it; more for one whose drawn body reaches farther ahead than they do
+    /// (`fnv_ai::alert`). Not set: no such creature.
+    pub keep_off: BTreeMap<FormId, f32>,
     /// Actors aiming down their sights now (the engine's combat AI says): the AI that
     /// moves actors has them walk, not run (`fnv_ai::alert`).
     pub aiming: std::collections::BTreeSet<FormId>,
@@ -1399,6 +1404,24 @@ impl Game<'_> {
         calm && !self.carries_weapon(r)
     }
 
+    /// Whether the actor placed with `base` is a machine's screen: a fixture by its records
+    /// ([`Game::is_fixture`]: Immobile, Unaggressive, Helps Nobody, no weapon among its
+    /// base's items) that also never turns (Turning Speed 0). Its leveled lists are read
+    /// at `at` with pick seed `seed`, so it can be asked while the played world is not
+    /// attached (a hit's impact, `nvf_play::combat`). [design, #10555: the Turning Speed
+    /// tells the screens from the other two fixtures of the masters, Mr. House in his
+    /// chamber and Festus, who keep their own impact material; observed: the masters'
+    /// records, docs/spec-notes/actor-flags.md §11, tests/fixtures_data.rs]
+    pub fn is_screen_base(&self, base: FormId, seed: FormId, at: fnv_sim::zones::LevelAt) -> bool {
+        let immobile = self.runtime_own_flags_source(base, seed, at).is_some_and(|(id, d)| {
+            &d.sig == b"CREA" && self.acbs_flag(id, d, crate::actor_values::acbs::IMMOBILE, |d| d.immobile)
+        });
+        immobile
+            && self.runtime_template_source(base, seed, at, |d| d.template_ai).is_some_and(|(_, d)| d.aggression == Some(0) && d.assistance == Some(0))
+            && self.runtime_template_source(base, seed, at, |d| d.template_stats).is_some_and(|(id, _)| self.turning_speed_of(id) == Some(0.0))
+            && !self.runtime_template_source(base, seed, at, |d| d.template_inventory).is_some_and(|(id, _)| self.lists_weapon(id))
+    }
+
     /// Whether `SetCombatDisabled 1` keeps `r` out of combat: the actor never enters
     /// combat with other actors (though others may still attack it, and UseWeapon /
     /// Use Weapon packages still work); reset on every load [documented: GECK wiki
@@ -1659,7 +1682,7 @@ impl Game<'_> {
         (radius as f32 * mult).max(min)
     }
 
-    fn waiting_to_ambush(&self, actor: FormId) -> bool {
+    pub(crate) fn waiting_to_ambush(&self, actor: FormId) -> bool {
         matches!(self.awareness.state(actor), State::Normal | State::Alert)
             && self.extra.get(&actor).is_some_and(|e| {
                 !e.package_goal_met
@@ -1751,7 +1774,7 @@ impl Game<'_> {
             return;
         }
         let mut det = *det;
-        if cloaked_in_the_open(&det) {
+        if cloaked_in_the_open(&det) || self.fights_on_notice(detector, target, &det) {
             // The pair's own record keeps the band measured: GetDetected stays 0.
             det.band = Band::Detected;
         }
@@ -1812,6 +1835,32 @@ impl Game<'_> {
         if let Some(topic) = c.from.topic_to(c.to).filter(|_| self.present_in_loaded_space(c.actor, None)) {
             self.detection_bark(c.actor, c.about, topic);
         }
+    }
+
+    /// Whether `detector`, which would attack `target`, another NPC or creature, fights it for
+    /// being noticed alone (above fSneakNoticedMin), detected or not, cloaked or not, faced or
+    /// not, as one it detects.
+    ///
+    /// [observed: #9213, jobs p162e, p162i, p162k and p162l, 2026-12-28, 156 trials between
+    /// NPCs in the open: a fight in every trial at a value of -19 and above, within 1.0 s and
+    /// mostly before any shot, in none at -21 and below.] Not measured, and left as it was:
+    /// - a player as the target ([`cloaked_in_the_open`] and detection), and the player's
+    ///   teammates as detectors [design];
+    /// - with something solid between the two it is looked for, not fought: by the formula an
+    ///   actor's own skill reaches through walls [design; observer check
+    ///   9213-noticed-player-and-walls].
+    ///
+    /// One whose package says No Combat Alert fights only on full detection [documented: the
+    /// flag's description, actor-behaviour.md §1.2].
+    fn fights_on_notice(&mut self, detector: FormId, target: FormId, det: &Detection) -> bool {
+        // The band first: most pairs of a round end here.
+        det.band == Band::Noticed && det.clear && !self.a_player(target) && !self.is_teammate(detector) && !self.no_combat_alert(detector)
+    }
+
+    /// Whether `actor` has `other` in its detected band at its latest measurement: not one it
+    /// fights for noticing it.
+    pub(crate) fn detects_itself(&self, actor: FormId, other: FormId) -> bool {
+        self.detection.get(actor, other).is_some_and(|d| d.band == Band::Detected)
     }
 
     /// `actor` finished a search for `about` without finding a navmesh path to any search

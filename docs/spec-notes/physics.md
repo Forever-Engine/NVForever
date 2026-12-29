@@ -724,8 +724,24 @@ display case, and a resting dropped item not woken by `SetPos` (§4.3, `pc_drop_
   added asleep before the next step and puts them back to sleep (`update_queries`). They
   wake when a body moves against them (the player, an actor, another item falling), when
   they are struck (shots, explosions: `push_ref`, `push_dynamic`) or when a body they
-  touch is removed (an item picked up from under them) [observed: fnv-phys tests
-  `clutter_added_asleep_*`]. Dropped items (§4.3) are added awake, as before.
+  touch is removed (an item picked up from under them; not one that is disabled, next)
+  [observed: fnv-phys tests `clutter_added_asleep_*`]. Dropped items (§4.3) are added
+  awake, as before.
+- **A support that is disabled leaves what rests on it in the air** (#9337). In the
+  original three tables of Doc Mitchell's house were disabled by a script with loose
+  things on them, one of them a hat the script had dropped there: the things' heights did
+  not change by 0.001 unit in 600 frames [observed: job p66a_support_disabled_9337,
+  2026-12-26]. So a loose reference's body that is asleep when the reference under it is
+  disabled (by itself or through its enable parent) stays asleep
+  (`PhysWorld::remove_ref_leaving_rest`; it is never woken, for even one step awake
+  dropped it 0.1 unit [observed: smoke `ttw-jury-street-pot-disabled`, 2026-12-29]); it wakes as above, by a hit, a push, a grab or
+  a body moving into it, and then falls. One still awake goes on falling. **Not
+  measured**, and left as it was: a support that is taken, deleted or destroyed by damage
+  (a destruction stage's Disable too, `Game::disabled_by_damage`), and a ragdoll lying on
+  what is disabled, wake what rests on them; so does a disabled support when another
+  one under the same thing is taken at the same moment [design]. A support disabled and then marked for deletion
+  counts as disabled [hypothesis]. TTW's Fort Constantine helmet, over the suit's stand,
+  is the player report behind it; the rule was not checked there in the original.
 - A placed **item** (WEAP, ARMO, AMMO, MISC, ALCH, BOOK, KEYM, NOTE, IMOD, CHIP, CMNY,
   CCRD) whose model is **two or more dynamic bodies** and nothing else (the teddy bear:
   six on five limited hinges) is joined into **one rigid dynamic body**, as a dropped one
@@ -3403,6 +3419,15 @@ sideways where the original walks straight.
   its character stops (dead, restrained or out cold) at (..), walking at N units/s`); the
   body stays where it is drawn and the ragdoll (ragdoll.md) takes over there. Smoke
   `death-stops-character`.
+- **The same for whoever else nobody walks** (#10587) [observed in NVForever: geckos
+  disabled by a script while they ran at the player went on pushing the player, unseen,
+  about 850 units in five seconds]. **Cause** [observed in the code]: the AI stops stepping
+  a disabled or deleted actor too, and its activity also stayed Travelling. An actor that
+  walks out of the loaded area is moved on the navmesh by the low process, so its character
+  went on alone as well. **Now** all of them lose their character in the frame it happens
+  (`Core::drop_characters`; log line `… its character stops (disabled or deleted) at …`),
+  also in mid-fall; one a script moves lost it already, and a co-op guest keeps none for
+  anybody (`Core::follow`). Smoke `disabled-actor-pushes-nobody`.
 - **Item 35** [observed: owner; the nymphs `NVCrGiantMantisNymph` 0x000EF411 in
   `SLNHPStationINT`, Base Scale 0.3, OBND 132 × 102 × 99 unscaled, script
   `CrGiantMantisNymphScript` 0x000EF407: in an interior, `GetDistance player < 50` →

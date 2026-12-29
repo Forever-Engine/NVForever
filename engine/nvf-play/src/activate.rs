@@ -143,7 +143,8 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
     }
     let id = FormId(form_id);
     let base = sim.world.activation_base(sim.base_of(form_id)?)?;
-    let name = sim.name(base.id)?.to_string();
+    let renamed = sim.world.renamed(id).filter(|n| !n.trim().is_empty());
+    let name = renamed.map(str::to_string).or_else(|| sim.name(base.id).map(|n| n.into_owned()))?;
     let state = sim.world.peek(id);
     let placed = sim.refs.get(id);
     // The drinking contest's prop (`fnv_game::drink_table`, an Extra co-op game): the bottle
@@ -184,7 +185,8 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
         // A door without a name, leading nowhere and given no Activation Prompt, is not
         // for the player (above): no prompt.
         BaseData::Door(_)
-            if base.name.as_deref().is_none_or(|n| n.trim().is_empty())
+            if renamed.is_none()
+                && base.name.as_deref().is_none_or(|n| n.trim().is_empty())
                 && placed.is_none_or(|p| p.teleport.is_none() && p.prompt.is_none())
                 && base.prompt.is_none() =>
         {
@@ -201,7 +203,7 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
         // player: offered by its prompt alone, no name line (#2160: Hoover Dam's control
         // panel, VHDMainControlPanel1REF, a talking activator with no FULL and the XATO
         // "Activate", where the override chip goes).
-        BaseData::Activator | BaseData::Furniture if base.name.is_none() => {
+        BaseData::Activator | BaseData::Furniture if renamed.is_none() && base.name.is_none() => {
             placed.and_then(|p| p.prompt.as_ref()).or(base.prompt.as_ref())?;
             return Some((String::new(), Action::Activate));
         }
@@ -724,7 +726,12 @@ impl TargetPicker<'_,'_,'_>{
                         let action = match actor_action(rt.as_deref_mut(), sim, id, talkers) {
                             // Another player talks to it: wait for that one, by name
                             // (`crate::coop_talk`).
-                            Action::HostOnly { host } => Action::HostOnly { host: talk.and_then(|t| t.talkers.get(&id).cloned()).unwrap_or(host) },
+                            // Or, when it is known who, listen to that player's conversation
+                            // (`crate::coop_listen`).
+                            Action::HostOnly { host } => match talk.and_then(|t| t.talker_of(id)) {
+                                Some(player) => Action::Listen { player },
+                                None => Action::HostOnly { host: talk.and_then(|t| t.talkers.get(&id).cloned()).unwrap_or(host) },
+                            },
                             a => a,
                         };
                         (name, action)
@@ -934,11 +941,38 @@ fn guest_cannot_talk(g: Option<&fnv_game::Game>, sim: &SimState, id: u32) -> boo
 /// The player's Talk While Sneaking tweak: Shift held while sneaking talks instead of
 /// picking a pocket [design: docs/design/tweaks.md]. Set each frame by [`shift_talks`].
 static SHIFT_TALKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The player's Quick Use tweak (`bQuickUse` / `bRealtimeQuickUse`): Shift held while
+/// `quick_use` is enabled [design: docs/design/tweaks.md]. Set each frame by [`shift_talks`].
+static QUICK_USE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn shift_talks(keys: Res<ButtonInput<KeyCode>>, tweaks: Option<Res<crate::tweaks::TweakSettings>>, mut sim: ResMut<SimState>) {
+/// Whether Shift is currently held with the Quick Use tweak (`bQuickUse`) enabled.
+pub(crate) fn quick_use_held() -> bool {
+    QUICK_USE_HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The HUD action verb for Quick Use (`Shift+E`) on `item`, or `None` when Quick Use only
+/// takes it (ammunition, misc, keys, notes, or armour with DT > 0) [design: docs/design/tweaks.md].
+pub(crate) fn quick_use_verb(item: &fnv_sim::forms::Item) -> Option<&'static str> {
+    match item.kind {
+        ItemKind::Weapon => Some("Equip"),
+        ItemKind::Aid => Some("Use"),
+        ItemKind::Book if item.teaches.is_some() => Some("Use"),
+        ItemKind::Armor if item.armor_dt.is_none_or(|dt| dt <= 0.0) => Some("Equip"),
+        _ => None,
+    }
+}
+
+fn shift_talks(
+    keys: Res<ButtonInput<KeyCode>>,
+    tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    script: Option<Res<crate::script::ScriptState>>,
+    mut sim: ResMut<SimState>,
+) {
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let on = tweaks.as_ref().is_some_and(|t| t.shift_talks_sneaking) && shift;
     SHIFT_TALKS.store(on, std::sync::atomic::Ordering::Relaxed);
+    let quick = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.quick_use) && shift;
+    QUICK_USE_HELD.store(quick, std::sync::atomic::Ordering::Relaxed);
     // The player's tweak: with Shift the lock is picked though the player has its key [design: docs/design/tweaks.md].
     sim.world.set_player_ignores_keys(tweaks.is_some_and(|t| t.pick_locks_with_key) && shift);
 }
@@ -1428,6 +1462,11 @@ pub(crate) fn activate(
         info!("activate: ignored, a seamless door is moving the player");
         return;
     }
+    // Nor while this player listens to another's conversation: E votes there
+    // (`crate::coop_listen`).
+    if crate::coop_listen::holds_input() {
+        return;
+    }
     // Scripts turned the player's movement off: world objects cannot be activated
     // [documented: GECK wiki DisablePlayerControls, MovementFlag]. The crossing's hold may
     // outlast it by a frame; that is the crossing's, not a script's (#5771).
@@ -1526,6 +1565,11 @@ pub(crate) fn activate(
                 return;
             }
         }
+    }
+    if let Action::Listen { player } = t.action {
+        info!("activate 0x{:08X} {}: listen to the conversation of player {}", t.form_id, t.name, player + 1);
+        crate::coop_listen::ask(player);
+        return;
     }
     if let Action::HostOnly { host } = &t.action {
         info!("activate 0x{:08X} {}: in another player's conversation, or its talk is the host's: wait for {host}", t.form_id, t.name);
@@ -2091,5 +2135,97 @@ mod guest_talk_tests {
         assert_eq!(terminal_action(Some(rt), &mut sim, auto_ref), Action::Access);
         assert_eq!(terminal_action(Some(rt), &mut sim, sibling_ref), Action::UsePassword);
         assert_eq!(terminal_action(Some(rt), &mut sim, refused_ref), Action::UsePassword);
+    }
+
+    #[test]
+    fn describe_prefers_per_reference_rename_and_preserves_nameless_door_rules() {
+        let hedr = [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x2000u32.to_le_bytes()].concat();
+        let cont_base = 0x190u32;
+        let door_base = 0x191u32;
+        let nameless_door_base = 0x192u32;
+        let cell_id = 0x220u32;
+        let cont_a = 0x330u32;
+        let cont_b = 0x331u32;
+        let door_a = 0x332u32;
+        let nameless_door_ref = 0x333u32;
+
+        let mut bytes = record(b"TES4", 0, 1, &[sub(b"HEDR", hedr)]);
+        bytes.extend(grup(
+            *b"CONT",
+            0,
+            &record(b"CONT", cont_base, 0, &[sub(b"EDID", *b"TestCrate\0"), sub(b"FULL", *b"Metal Box\0")]),
+        ));
+        bytes.extend(grup(
+            *b"DOOR",
+            0,
+            &[
+                record(b"DOOR", door_base, 0, &[sub(b"EDID", *b"TestWoodDoor\0"), sub(b"FULL", *b"Wooden Door\0")]),
+                record(b"DOOR", nameless_door_base, 0, &[sub(b"EDID", *b"TestNamelessDoor\0")]),
+            ]
+            .concat(),
+        ));
+        let cell_rec = record(b"CELL", cell_id, 0, &[sub(b"EDID", *b"RenameDescribeCell\0"), sub(b"DATA", [1u8])]);
+        let make_ref = |id: u32, edid: &[u8], base: u32| {
+            record(
+                b"REFR",
+                id,
+                0x0400,
+                &[sub(b"EDID", edid), sub(b"NAME", base.to_le_bytes()), sub(b"DATA", [0u8; 24])],
+            )
+        };
+        let cell_children = grup(
+            cell_id.to_le_bytes(),
+            6,
+            &grup(
+                cell_id.to_le_bytes(),
+                8,
+                &[
+                    make_ref(cont_a, b"CrateRefA\0", cont_base),
+                    make_ref(cont_b, b"CrateRefB\0", cont_base),
+                    make_ref(door_a, b"WoodDoorRefA\0", door_base),
+                    make_ref(nameless_door_ref, b"NamelessDoorRef\0", nameless_door_base),
+                ]
+                .concat(),
+            ),
+        );
+        bytes.extend(grup(*b"CELL", 0, &grup(0u32.to_le_bytes(), 2, &grup(0u32.to_le_bytes(), 3, &[cell_rec, cell_children].concat()))));
+
+        let mut script = ScriptState::over_plugins(&[fnv_esm::Plugin::parse(&bytes, "RenameDescribeTest.esm".into()).unwrap()]);
+        let rt = script.rt.as_mut().unwrap();
+        let mut sim = SimState {
+            forms: rt.game.world.forms,
+            refs: rt.game.world.placed,
+            world: World::new(rt.game.world.forms, rt.game.world.placed, SimConfig::default()),
+        };
+        let index = fnv_world::WorldIndex::default();
+
+        // Before SetRefName: base names appear and the nameless door stays hidden.
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, cont_b), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, door_a), Some(("Wooden Door".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, nameless_door_ref), None);
+
+        // SetRefName on one container and one door reaches describe() through World::renamed
+        // while leaving the sibling container and nameless door rules unchanged.
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game
+                .run_query(
+                    "Begin Function { }\nCrateRefA.SetRefName \"Locked Supply Crate\"\nWoodDoorRefA.SetRefName \"Back Exit\"\nEnd\n",
+                    Default::default(),
+                )
+                .unwrap();
+            rt.game.sync_world_names();
+        });
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Locked Supply Crate".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, cont_b), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, door_a), Some(("Back Exit".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, nameless_door_ref), None);
+
+        // Clearing SetRefName restores the base name in describe().
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game.run_query("Begin Function { }\nCrateRefA.SetRefName \"\"\nEnd\n", Default::default()).unwrap();
+            rt.game.sync_world_names();
+        });
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Metal Box".into(), Action::Open)));
     }
 }

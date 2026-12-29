@@ -955,7 +955,7 @@ pub fn sync_smooth_sun(
     sky: Option<Res<SkyState>>,
     smooth: Option<Res<SmoothSkySun>>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
-    photo: Option<Res<nvf_play::photo_mode::PhotoMode>>,
+    photo: Option<Res<nvf_play_photo::photo_mode::PhotoMode>>,
     mut last: Local<Option<[f32; 4]>>,
 ) {
     if photo.as_deref().is_some_and(|p| p.holds_view()) {
@@ -1213,6 +1213,14 @@ pub struct SkyState {
     /// The climate's weathers with their gates, when the weather follows the climate
     /// (no --weather).
     choices: Vec<Choice>,
+    /// Last `RefreshCurrentClimate` generation applied to this `SkyState` (`None` on any
+    /// freshly constructed authored sky so worldspace travel/return reapplies session
+    /// climate overrides).
+    pub applied_climate_refresh_gen: Option<u64>,
+    /// Last `(climate_id, refresh_gen)` whose rebuild failed on this `SkyState`, so a
+    /// failed rebuild is not retried every frame until a new refresh request or a fresh
+    /// `SkyState` (e.g. worldspace travel).
+    pub failed_climate_refresh: Option<(u32, u64)>,
     /// The worldspace's base image space (WRLD INAM); without one there is no grade.
     pub image_space: Option<Cinematic>,
     /// The FormID of the worldspace's base image space (WRLD INAM or parent's), so live
@@ -1480,6 +1488,12 @@ impl SkyState {
     /// [`SkyState::new`] with climate `clim_id`.
     pub fn with_climate(world: &WorldData, clim_id: u32, pinned: Option<&str>, start: Option<&str>, hour: f32, seed: u64) -> Result<SkyState, String> {
         let clim = climate(world.lo, world.schema, clim_id).ok_or("climate unreadable")?;
+        Self::with_climate_data(world, clim, pinned, start, hour, seed)
+    }
+
+    /// [`SkyState::new`] with an already-resolved [`Climate`] (allowing runtime session
+    /// overrides from `SetClimateTraitNumeric`, `SetClimateSunTexture`, etc.).
+    pub fn with_climate_data(world: &WorldData, clim: Climate, pinned: Option<&str>, start: Option<&str>, hour: f32, seed: u64) -> Result<SkyState, String> {
         let most_likely = || default_weather(&clim, |g| global_value(world.lo, world.schema, g)).ok_or("climate lists no weather");
         let wid = match (pinned, start) {
             (Some(n), _) => find_weather(world, n).ok_or_else(|| format!("no weather {n}"))?,
@@ -1550,6 +1564,8 @@ impl SkyState {
             fade: 1.0,
             look: Look::default(),
             choices,
+            applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space,
             world_image_space_id,
             weather_fog_overrides: HashMap::new(),
@@ -4266,7 +4282,7 @@ pub fn update_clouds(
     cam: Query<&Transform, (With<FlyCam>, Without<CloudLayer>)>,
     mut clouds: Query<(&mut CloudLayer, &MeshMaterial3d<SkyMaterial>, &mut Transform, &mut Visibility), Without<FlyCam>>,
     mut logged: Local<Option<u32>>,
-    photo: Option<Res<nvf_play::photo_mode::PhotoMode>>,
+    photo: Option<Res<nvf_play_photo::photo_mode::PhotoMode>>,
 ) {
     let Ok(cam_t) = cam.single() else { return };
     // Photo mode holding the view (co-op): the clouds follow the camera and stand still.
@@ -4368,7 +4384,7 @@ pub fn update_night_sky(
     mut moon: Query<(&mut Transform, &MeshMaterial3d<SkyMaterial>, &mut MoonDisc), (Without<FlyCam>, Without<Stars>)>,
     mut materials: ResMut<Assets<SkyMaterial>>,
     mut last: Local<Option<(f32, f32)>>,
-    (photo, mut last_cam): (Option<Res<nvf_play::photo_mode::PhotoMode>>, Local<Option<Vec3>>),
+    (photo, mut last_cam): (Option<Res<nvf_play_photo::photo_mode::PhotoMode>>, Local<Option<Vec3>>),
 ) {
     let Ok(cam_t) = cam.single() else { return };
     let cam_pos = cam_t.translation;
@@ -4713,7 +4729,7 @@ pub fn update_sky(
         Option<Res<crate::cloud_shadows::CloudCoverPublished>>,
         Option<Res<crate::tone_presets::TonePresets>>,
         Option<Res<nvf_play::creator::CreatorMenu>>,
-        Option<Res<nvf_play::photo_mode::PhotoMode>>,
+        Option<Res<nvf_play_photo::photo_mode::PhotoMode>>,
     ),
     mut last_fair_sun: Local<([f32; 2], Option<[f32; 6]>)>,
 ) {
@@ -5305,6 +5321,8 @@ mod tests {
             fade: 1.0,
             look: Look::default(),
             choices: vec![choice(SAVED), choice(2)],
+            applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space: None,
             world_image_space_id: None,
             weather_fog_overrides: HashMap::new(),
@@ -5391,6 +5409,8 @@ mod tests {
             fade: 1.0,
             look: Look::default(),
             choices: vec![Choice { weather: weather(LISTED), chance: 100, global: None }, Choice { weather: weather(GATED), chance: 100, global: Some(gate) }],
+            applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space: None,
             world_image_space_id: None,
             weather_fog_overrides: HashMap::new(),
@@ -7837,7 +7857,7 @@ mod tests {
         ));
         app.insert_resource(sky)
             .insert_resource(SmoothSkySun(handle.clone()))
-            .insert_resource(nvf_play::photo_mode::PhotoMode::default())
+            .insert_resource(nvf_play_photo::photo_mode::PhotoMode::default())
             .add_systems(Update, sync_smooth_sun);
 
         app.update();
@@ -7858,7 +7878,7 @@ mod tests {
 
         // Holding the view in photo mode freezes the smooth sun buffer until released.
         {
-            let mut photo = app.world_mut().resource_mut::<nvf_play::photo_mode::PhotoMode>();
+            let mut photo = app.world_mut().resource_mut::<nvf_play_photo::photo_mode::PhotoMode>();
             photo.on = true;
             photo.coop = true;
         }
@@ -7869,7 +7889,7 @@ mod tests {
         assert_eq!(while_held, expected);
 
         // Releasing photo mode catches up to the live clock immediately.
-        app.world_mut().resource_mut::<nvf_play::photo_mode::PhotoMode>().on = false;
+        app.world_mut().resource_mut::<nvf_play_photo::photo_mode::PhotoMode>().on = false;
         let expected_released = smooth_sun_value(app.world().resource::<SkyState>().sun_light_dir());
         assert_ne!(expected_released, expected);
         app.update();
@@ -7890,7 +7910,7 @@ mod tests {
         assert!(dir0.y > MOON_HIDDEN_Y);
         let moon_mat = app.world_mut().resource_mut::<Assets<SkyMaterial>>().add(moon_material());
         app.insert_resource(sky)
-            .insert_resource(nvf_play::photo_mode::PhotoMode::default())
+            .insert_resource(nvf_play_photo::photo_mode::PhotoMode::default())
             .add_systems(Update, update_night_sky);
         app.world_mut().spawn((FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 }, Transform::IDENTITY));
         let moon = app

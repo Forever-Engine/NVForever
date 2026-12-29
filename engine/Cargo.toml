@@ -2,7 +2,7 @@
 # compile Bevy (docs/adr/0001-bevy-viewer.md, docs/design/layer3.md §2.2).
 [workspace]
 resolver = "2"
-members = ["nvf-assets", "nvf-base", "nvf-cli", "nvf-shader-types", "nvf-ui", "nvf-play", "nvf-codemods", "nvf-tool-kit", "nvf-coop-voice", "nvf-rtgi", "nvf-rtgi-live", "nvf-viewer", "nvforever", "nvf-coop", "nvf-shader-tests", "nvf-android"]
+members = ["nvf-assets", "nvf-base", "nvf-cli", "nvf-shader-types", "nvf-ui", "nvf-play", "nvf-play-photo", "nvf-codemods", "nvf-tool-kit", "nvf-coop-voice", "nvf-touch", "nvf-rtgi", "nvf-rtgi-live", "nvf-viewer", "nvforever", "nvf-coop", "nvf-shader-tests", "nvf-android"]
 exclude = ["vendor/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx-shaders-spv", "vendor/opus-rs"]
 
 [workspace.package]
@@ -51,10 +51,12 @@ nvf-cli = { path = "nvf-cli" }
 nvf-ui = { path = "nvf-ui" }
 nvf-shader-types = { path = "nvf-shader-types" }
 nvf-play = { path = "nvf-play" }
+nvf-play-photo = { path = "nvf-play-photo" }
 # Code Mods bridges sitting above nvf-play so nvf-play has zero fnv-codemod/wasmtime dep (#9334).
 nvf-codemods = { path = "nvf-codemods" }
 nvf-tool-kit = { path = "nvf-tool-kit" }
 nvf-coop-voice = { path = "nvf-coop-voice" }
+nvf-touch = { path = "nvf-touch" }
 # The bounce-light solver (#3009): on the CPU, and the same on the GPU.
 nvf-rtgi = { path = "nvf-rtgi" }
 nvf-rtgi-live = { path = "nvf-rtgi-live" }

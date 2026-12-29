@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .expect import Outcome, check_forbid, check_one, check_order, clean, reason_on
 from .front import Front
-from . import esp, player
+from . import dataview, esp, player
 from .plan import Launch, fmt
 from .scenarios import GAME, Scenario
 from .stacks import dump as dump_stacks
@@ -860,26 +860,7 @@ def missing_data_files(s: Scenario, data: str | Path | None) -> list[str]:
     (nothing is launched then)."""
     if not s.data_files or not data:
         return []
-    listed: dict[Path, dict[str, str]] = {}
-
-    def names(folder: Path) -> dict[str, str]:
-        if folder not in listed:
-            try:
-                listed[folder] = {n.lower(): n for n in os.listdir(folder)}
-            except OSError:
-                listed[folder] = {}
-        return listed[folder]
-
-    def held(f: str) -> bool:
-        folder = Path(data)
-        for part in [p for p in f.replace("\\", "/").split("/") if p]:
-            match = names(folder).get(part.lower())
-            if match is None:
-                return False
-            folder = folder / match
-        return True
-
-    return [f for f in s.data_files if not held(f)]
+    return [f for f in s.data_files if dataview.find(data, f) is None]
 
 
 def platform_name() -> str:

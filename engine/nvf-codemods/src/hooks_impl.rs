@@ -31,7 +31,7 @@ use nvf_play::codemod_hooks::{
     CodemodSettingsRowView, CodemodVehicleHooks, CodemodWorldHooks, CombatVatsAudioHooks,
     ConfigKeyView, ConfigSchemaView, ConfigValueView, ConfigWidgetView, DamageKindView,
     DialogueHooks, EffectCategoryView, FoldedDamageOutput, HandleId, InteriorCellView,
-    LaunchHooks, ObjectiveStateView, ObjectiveTargetView, OwnerScopeKey, PreDamageInput,
+    LaunchHooks, MeleeStrikeSpecView, ObjectiveStateView, ObjectiveTargetView, OwnerScopeKey, PreDamageInput,
     PreparedShellCollisionView, RenderFxHooks, SavedCodemods, SeatRoleView, SeatSnapshotView,
     StemDescriptorView, VatsTargetView, VehicleHooks, VehicleSeatSnapshotView,
     WorldHooks,
@@ -59,6 +59,7 @@ const _: () = {
     assert!(consts::CODEMOD_SCULPT_COLLIDER_FORM_END == fnv_codemod::phase3b::CODEMOD_SCULPT_COLLIDER_FORM_END);
     assert!(consts::INTERIOR_SHELL_COLLIDER_FORM_ID == INTERIOR_SHELL_COLLIDER_FORM_ID);
     assert!(consts::MAX_MUSIC_STEMS == fnv_codemod::phase4b::MAX_MUSIC_STEMS);
+    assert!(consts::MAX_MELEE_STRIKES_WAITING == fnv_codemod::phase2b1::MAX_MELEE_STRIKES_WAITING);
 };
 
 // ---------------------------------------------------------------------------
@@ -691,6 +692,51 @@ impl CombatVatsAudioHooks for CombatHooksImpl {
                         damage: i.damage,
                         impact_radius: i.impact_radius,
                     })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn drain_melee_retired(&self) -> Vec<OwnerScopeKey> {
+        self.p2b1
+            .as_ref()
+            .map(|b| {
+                b.drain_melee_retired()
+                    .iter()
+                    .map(owner_scope_to_key)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn drain_melee_strikes(&self) -> Vec<(OwnerScopeKey, MeleeStrikeSpecView)> {
+        self.p2b1
+            .as_ref()
+            .map(|b| {
+                b.drain_melee_strikes()
+                    .into_iter()
+                    .map(|(owner, spec)| {
+                        (
+                            owner_scope_to_key(&owner),
+                            MeleeStrikeSpecView {
+                                damage: spec.damage,
+                                reach: spec.reach,
+                                delay: spec.delay,
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn drain_weapon_swaps(&self) -> Vec<(OwnerScopeKey, u32)> {
+        self.p2b1
+            .as_ref()
+            .map(|b| {
+                b.drain_weapon_swaps()
+                    .into_iter()
+                    .map(|(owner, item)| (owner_scope_to_key(&owner), item))
                     .collect()
             })
             .unwrap_or_default()

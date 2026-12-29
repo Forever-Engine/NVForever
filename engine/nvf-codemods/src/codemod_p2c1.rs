@@ -1406,6 +1406,12 @@ pub fn sync_phase2c1_world(
                 }
             }
 
+            // The vendors set up so far, for `Game::services`.
+            let vendors: BTreeSet<FormId> = st.vendors.values().filter(|v| v.seeded).filter_map(|v| v.world_npc.map(FormId)).collect();
+            if rt.game.codemod_vendors != vendors {
+                rt.game.codemod_vendors = vendors;
+            }
+
             // 3g. Pending open-barter requests: hold until any codemod terminal finishes
             // closing and PlayState is back in Playing or Dialogue.
             if st.active_terminal.is_none()

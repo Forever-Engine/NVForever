@@ -440,7 +440,9 @@ pub(crate) fn sync(
                             // turns to the camera, as render streaming draws them (#2549).
                             let mut boards = nvf_assets::model::BakedBillboards::default();
                             let mut skins_posed = 0;
-                            for s in &model.shapes {
+                            let mut shapes = 0;
+                            for (_, s) in model.shapes_at_rest() {
+                                shapes += 1;
                                 let (mesh, shape) = clutter_pose::shape_mesh(posed.as_ref(), s, &mut models.meshes);
                                 skins_posed += usize::from(mesh != s.mesh);
                                 let (parent, shape) = posed.is_none().then(|| boards.place(&mut commands, root, &model, Affine3A::IDENTITY, s, ())).flatten().unwrap_or((root, shape));
@@ -458,7 +460,7 @@ pub(crate) fn sync(
                             if skins_posed > 0 {
                                 info!("clutter pose: 0x{id:08X} {}: {skins_posed} skinned shape(s) drawn from the posed bones", d.path);
                             }
-                            model.shapes.len()
+                            shapes
                         }
                     };
                     info!("reference 0x{id:08X} drawn (enabled at run time): {}, {shapes} shapes, in {cell:?}", d.path);
@@ -495,6 +497,7 @@ pub mod tests {
         [&sig[..], &(payload.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &fid.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &payload].concat()
     }
 
+    #[cfg(test)]
     fn group(label: [u8; 4], kind: i32, body: &[u8]) -> Vec<u8> {
         [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat()
     }
@@ -745,6 +748,7 @@ pub mod tests {
             missing_diffuse: None,
             block: 0,
             skin: None,
+            hidden_at_rest: false,
         };
         let model = PreparedModel {
             nodes: vec![node("Torso", None, Vec3::new(0.0, 0.0, 69.0)), node("Head", Some(0), Vec3::new(45.0, 0.0, 0.0))],

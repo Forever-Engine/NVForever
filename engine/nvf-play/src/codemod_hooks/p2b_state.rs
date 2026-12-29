@@ -1475,6 +1475,9 @@ pub fn parse_control_name(name: &str) -> Option<Control> {
 pub struct ControlConsumeState {
     pub wheel: [bool; 2],
     entries: Vec<(String, Control)>,
+    /// Controls a mod holds shut until it lets them go or ends (`game-controls.set-blocked`,
+    /// #8669): not cleared each frame.
+    blocked: Vec<(String, Control)>,
 }
 
 impl ControlConsumeState {
@@ -1507,7 +1510,21 @@ impl ControlConsumeState {
 
     #[inline]
     pub fn is_consumed(&self, control: Control) -> bool {
-        self.entries.iter().any(|(_, c)| *c == control)
+        self.entries.iter().any(|(_, c)| *c == control) || self.is_blocked(control)
+    }
+
+    /// Whether a mod holds `control` shut (#8669).
+    #[inline]
+    pub fn is_blocked(&self, control: Control) -> bool {
+        self.blocked.iter().any(|(_, c)| *c == control)
+    }
+
+    /// Hold `control` shut for `owner` (`on`) or let it go (#8669).
+    pub fn set_blocked(&mut self, owner: &str, control: Control, on: bool) {
+        self.blocked.retain(|(o, c)| !(o == owner && *c == control));
+        if on && !owner.is_empty() {
+            self.blocked.push((owner.to_string(), control));
+        }
     }
 
     /// Clear all per-frame suppressions (runs automatically every `PreUpdate`).
@@ -1518,9 +1535,10 @@ impl ControlConsumeState {
 
     /// Retire all suppressions owned by `owner`.
     pub fn retire_owner(&mut self, owner: &str) -> usize {
-        let before = self.entries.len();
+        let before = self.entries.len() + self.blocked.len();
         self.entries.retain(|(o, _)| o != owner);
-        before - self.entries.len()
+        self.blocked.retain(|(o, _)| o != owner);
+        before - self.entries.len() - self.blocked.len()
     }
 }
 

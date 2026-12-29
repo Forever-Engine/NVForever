@@ -27,7 +27,7 @@ use bevy::window::{PrimaryWindow, WindowFocused};
 use fnv_codemod::modifiers::{BlendMode, OwnerScope};
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 use fnv_codemod::phase2b::{
-    AxisKind, CameraLayerPatch, EventKindV02, EventV02, FalloffMode, GroundInfo as HostGroundInfo,
+    AxisKind, CameraLayerPatch, ControlState, EventKindV02, EventV02, FalloffMode, GroundInfo as HostGroundInfo,
     LedgeHit as HostLedgeHit, PadSnapshot, Phase2bAction, Phase2bCommand, Phase2bHost, RayFilter,
     RayHit as HostRayHit, RaySegment, SweepHit as HostSweepHit, SwingMode, MAX_RAYCAST_BATCH,
 };
@@ -225,6 +225,9 @@ pub struct DynamicInputRegistry {
     focus_initialized: bool,
     /// Last per-frame controller snapshot for `pad-input` (#8003).
     pad: PadSnapshot,
+    /// Every game control's state this frame, for `game-controls.state` (#8650), in
+    /// [`nvf_play::bindings::GAME_CONTROLS`] order.
+    controls: Vec<(Control, ControlState)>,
 }
 
 fn valid_action_segment(s: &str) -> bool {
@@ -418,6 +421,30 @@ impl DynamicInputRegistry {
 
     pub fn peek_events(&self) -> &[DynamicInputEvent] {
         &self.events
+    }
+
+    /// Read every game control this frame (`game-controls.state`, #8650): nothing is
+    /// pressed while mod input is not allowed (out of play, unfocused), as with actions.
+    pub fn snapshot_controls(&mut self, allowed: bool, mut pressed: impl FnMut(Control) -> bool) {
+        let active = allowed && self.window_focused();
+        if self.controls.is_empty() {
+            self.controls = nvf_play::bindings::GAME_CONTROLS
+                .iter()
+                .map(|(c, _, _)| (*c, ControlState::default()))
+                .collect();
+        }
+        for (c, state) in &mut self.controls {
+            let now = active && pressed(*c);
+            *state = ControlState {
+                pressed: now,
+                just_pressed: now && !state.pressed,
+                just_released: !now && state.pressed,
+            };
+        }
+    }
+
+    pub fn control_states(&self) -> Vec<(Control, ControlState)> {
+        self.controls.clone()
     }
 
     /// Snapshot all currently registered action states `(pressed, just_pressed, just_released)`.
@@ -618,6 +645,7 @@ fn snapshot_dynamic_input(
         PadSnapshot::default()
     };
     registry.set_pad_snapshot(allowed, pad);
+    registry.snapshot_controls(allowed, |c| control_input.pressed(c));
 }
 
 /// The raw stick values as the pad events left them, carried from frame to frame, so
@@ -677,6 +705,29 @@ pub use nvf_play::codemod_hooks::p2b_state::{
 // ---------------------------------------------------------------------------
 // 6. Plugin Registration & Unified Owner Retirement
 // ---------------------------------------------------------------------------
+
+/// `game-controls.set-blocked` (#8669): the mods' blocks into [`ControlConsumeState`],
+/// by the controls' INI names; a mod's end lets its blocks go.
+fn apply_codemod_control_blocks(
+    bridge: Option<Res<crate::codemod_p2b1::Phase2b1Bridge>>,
+    mut consumed: ResMut<ControlConsumeState>,
+) {
+    let Some(bridge) = bridge else { return };
+    use fnv_codemod::phase2b1::{Phase2b1Action, Phase2b1Command};
+    for action in bridge.drain_control_block_actions() {
+        match action {
+            Phase2b1Action::Command(Phase2b1Command::SetControlBlocked { owner, name, blocked }) => {
+                let Some(control) = Bindings::by_name(&name) else { continue };
+                consumed.set_blocked(&owner_scope_key(&owner), control, blocked);
+                info!("codemod[{}]: game control {name:?} {}", owner.mod_id, if blocked { "blocked" } else { "let go" });
+            }
+            Phase2b1Action::Scope(fnv_codemod::ScopeEvent::OwnerRetired { owner, .. }) => {
+                consumed.retire_owner(&owner_scope_key(&owner));
+            }
+            _ => {}
+        }
+    }
+}
 
 fn publish_consumed(input: &DynamicInputRegistry, consumed: &mut ControlConsumeState) {
     for action in input.actions.values().filter(|a| a.consumed) {
@@ -744,6 +795,7 @@ impl Plugin for CodemodPhase2bPlugin {
             .add_systems(
                 Update,
                 (
+                    apply_codemod_control_blocks,
                     snapshot_dynamic_input,
                     sync_phase2b_inputs_and_events,
                 )
@@ -1507,6 +1559,7 @@ struct Phase2bBridgeQueues {
 #[derive(Default)]
 struct InputSnapshotMirror {
     actions: BTreeMap<String, (bool, bool, bool)>,
+    controls: Vec<(Control, ControlState)>,
     axes: AxisSnapshot,
     pad: PadSnapshot,
 }
@@ -1604,6 +1657,11 @@ impl Phase2bBridge {
         guard.axes = axes;
         guard.pad = pad;
     }
+
+    /// Publish the game controls' states for `game-controls.state` (#8650).
+    pub fn publish_control_states(&self, controls: Vec<(Control, ControlState)>) {
+        self.input.write().unwrap_or_else(PoisonError::into_inner).controls = controls;
+    }
 }
 
 impl Phase2bHost for Phase2bBridge {
@@ -1646,6 +1704,12 @@ impl Phase2bHost for Phase2bBridge {
         affect_actors: bool,
     ) -> u32 {
         with_lent_queries(|q| q.estimate_radial_count(origin, radius, affect_actors)).unwrap_or(0)
+    }
+
+    fn control_state(&self, name: &str) -> Option<ControlState> {
+        let control = Bindings::by_name(name)?;
+        let guard = self.input.read().unwrap_or_else(PoisonError::into_inner);
+        Some(guard.controls.iter().find(|(c, _)| *c == control).map_or_else(ControlState::default, |(_, s)| *s))
     }
 
     fn is_action_pressed(&self, owner: &OwnerScope, name: &str) -> bool {
@@ -1869,6 +1933,7 @@ fn sync_phase2b_inputs_and_events(
     mut footstep_tracking_enabled: Local<bool>,
 ) {
     bridge.publish_input_snapshot(input.snapshot_action_states(), input.axes(), input.pad().clone());
+    bridge.publish_control_states(input.control_states());
     let mut out_events = Vec::new();
     for ev in input.drain_events() {
         out_events.push(EventV02::InputAction {
@@ -2421,6 +2486,38 @@ mod tests {
     use super::*;
     use fnv_world::sky::RegionWeather;
 
+    /// `game-controls.state` (#8650): a game control's edges across frames, nothing
+    /// pressed while mod input is not allowed or the window is unfocused, and the bridge
+    /// answers by INI name (case ignored) and refuses an unknown one.
+    #[test]
+    fn game_control_states_have_edges_and_answer_by_ini_name() {
+        let mut reg = DynamicInputRegistry::new();
+        reg.set_window_focused(true);
+        let state = |reg: &DynamicInputRegistry, c: Control| {
+            reg.control_states().into_iter().find(|(k, _)| *k == c).map(|(_, s)| s).unwrap()
+        };
+        reg.snapshot_controls(true, |c| c == Control::Activate);
+        assert_eq!(state(&reg, Control::Activate), ControlState { pressed: true, just_pressed: true, just_released: false });
+        assert_eq!(state(&reg, Control::Use), ControlState::default());
+        reg.snapshot_controls(true, |c| c == Control::Activate);
+        assert_eq!(state(&reg, Control::Activate), ControlState { pressed: true, just_pressed: false, just_released: false });
+        // Out of play the held key reads as released.
+        reg.snapshot_controls(false, |c| c == Control::Activate);
+        assert_eq!(state(&reg, Control::Activate), ControlState { pressed: false, just_pressed: false, just_released: true });
+        reg.set_window_focused(false);
+        reg.snapshot_controls(true, |_| true);
+        assert!(reg.control_states().iter().all(|(_, s)| !s.pressed));
+        reg.set_window_focused(true);
+        reg.snapshot_controls(true, |c| c == Control::ReadyItem);
+
+        let bridge = Phase2bBridge::default();
+        assert_eq!(bridge.control_state("Activate"), Some(ControlState::default()), "nothing published yet");
+        bridge.publish_control_states(reg.control_states());
+        assert_eq!(bridge.control_state("ready item"), Some(ControlState { pressed: true, just_pressed: true, just_released: false }));
+        assert_eq!(bridge.control_state("Activate"), Some(ControlState::default()));
+        assert_eq!(bridge.control_state("Not A Control"), None);
+    }
+
     #[test]
     fn dynamic_input_registration_edges_focus_loss_and_owner_cleanup() {
         let vanilla = Bindings::game_defaults();
@@ -2736,6 +2833,24 @@ mod tests {
         assert!(ts.is_empty());
         assert_eq!(ts.effective_world_scale(), 1.0);
         assert_eq!(ts.player_compensation(), 1.0);
+    }
+
+    /// `game-controls.set-blocked` (#8669): a block lasts past the frame until let go or
+    /// its mod retires.
+    #[test]
+    fn blocked_controls_hold_across_frames_until_let_go_or_retired() {
+        let mut c = ControlConsumeState::default();
+        c.set_blocked("m", Control::MenuMode, true);
+        c.set_blocked("n", Control::Hotkey1, true);
+        c.clear_frame();
+        assert!(c.is_consumed(Control::MenuMode) && c.is_blocked(Control::MenuMode), "kept across the frame's clear");
+        c.set_blocked("m", Control::MenuMode, false);
+        assert!(!c.is_consumed(Control::MenuMode));
+        c.set_blocked("m", Control::MenuMode, true);
+        c.retire_owner("m");
+        assert!(!c.is_blocked(Control::MenuMode), "gone with its mod");
+        assert!(c.is_blocked(Control::Hotkey1), "another mod's block stays");
+        assert!(c.is_empty(), "nothing consumed for the frame");
     }
 
     #[test]

@@ -52,8 +52,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # A save body field that fails to read is named by its path (save/null_floats.rs, #7649).
 serde_path_to_error = "0.1"
-# Photo Mode's camera path files (photo_path.rs); the version nvforever reads TOML with.
-toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
 # A new hacking game on every visit to a terminal (terminal.rs); the generator
 # fnv-game's rules already use.
 rand_core = "0.9"
@@ -66,7 +64,7 @@ rodio = { version = "0.22", default-features = false, features = ["mp3", "vorbis
 # Save thumbnails (save.rs): PNG encoded and decoded directly, the version Bevy's images
 # already build (no second copy).
 png = "0.18"
-# Photo mode names its pictures by the local date and time (photo_mode.rs); the version
+# The save importer shows local dates (pause/fos_import.rs); the version
 # fnv-game already builds (docs/design/dependencies.md), no second copy.
 jiff = "1"
 
@@ -115,3 +113,5 @@ tracing-subscriber = "0.3"
 proptest = "1"
 # Exercises the production native-result consumer without creating an OS window.
 bevy_winit = { version = "=0.20.1", features = ["cursor-test-support"] }
+# Language-file and Mods-page fixture tests (settings.rs, pause/mods_page_smoke_fixture.rs).
+toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }

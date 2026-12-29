@@ -24,6 +24,8 @@ mod sonic_emitter_scene;
 mod chosen_topic_chain;
 #[path = "dialogue/pilot_voice.rs"]
 mod pilot_voice;
+#[path = "dialogue/response_pause.rs"]
+mod response_pause;
 #[path = "dialogue/unsaid_say_to.rs"]
 mod unsaid_say_to;
 
@@ -1084,13 +1086,15 @@ fn a_line_runs_its_begin_script_says_its_responses_in_order_and_runs_its_end_scr
     // ("Second.", number 1, emotion 5): stored order, not number order (#6461).
     assert_eq!(g.dialogue_emotion(actor()), 3);
     let f0 = g.frame;
-    let first = fnv_game::game::fitted_seconds(5);
+    // The second begins after the first and the pause after it (#9017).
+    let first = fnv_game::game::fitted_seconds(5) + fnv_game::voice::RESPONSE_PAUSE_SECONDS;
     g.frames((first * 60.0) as u64 + 2);
     assert_eq!(g.dialogue_emotion(actor()), 5);
     assert_eq!(out(&g), 1.0);
     listen(&mut g);
-    // The line lasted as long as its two responses (1.1 s + 1/16 s per character each).
-    let want = (fnv_game::game::fitted_seconds(5) + fnv_game::game::fitted_seconds(7)) * 60.0;
+    // The line lasted as long as its two responses (1.1 s + 1/16 s per character each)
+    // and the pause between them (#9017).
+    let want = (fnv_game::game::fitted_seconds(5) + fnv_game::voice::RESPONSE_PAUSE_SECONDS + fnv_game::game::fitted_seconds(7)) * 60.0;
     assert_eq!(g.line_seconds(actor(), FormId(A_FIRST)) * 60.0, want);
     assert!(((g.frame - f0) as f64 - want).abs() <= 2.0, "{} frames for {want}", g.frame - f0);
     assert_eq!(out(&g), 2.0);
@@ -1990,6 +1994,33 @@ fn added_topics_follow_ups_and_the_topic_list() {
     assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::TopicAdded { topic, by: Some(by) } if topic == FormId(T_ADDED) && by == FormId(B_ASK))));
 }
 
+/// Issue #10550: a topic an answer added is offered again in the next conversation, with the
+/// game saved and loaded in between, and the known topics keep their order (newest first).
+#[test]
+fn a_topic_an_answer_added_is_offered_again_after_a_save_and_a_load() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.start_dialogue(actor(), None).unwrap();
+    listen(&mut g);
+    pick(&mut g, T_ASK);
+    listen(&mut g);
+    assert!(g.player.topics.contains(&FormId(T_ADDED)));
+    pick(&mut g, GOODBYE);
+    listen(&mut g);
+    assert!(g.dialogue.is_none(), "the conversation is over");
+    let text = serde_json::to_string(&g.snapshot()).unwrap();
+    let back: GameSnapshot = serde_json::from_str(&text).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap();
+    assert_eq!(h.player.topics, g.player.topics);
+    for game in [&mut g, &mut h] {
+        game.start_dialogue(actor(), None).unwrap();
+        listen(game);
+    }
+    assert!(offered(&h).contains(&T_ADDED), "{:X?}", offered(&h));
+    assert_eq!(offered(&h), offered(&g), "the same choices as without the save");
+}
+
 /// A follow-up whose first responses repeat, word for word, one the line before it said
 /// passes them over (Ranger Ghost's question to the player, INFO 0015E605 → 0015E608): only the
 /// rest is said; with nothing left it is said silently, its end script still runs and the
@@ -2725,8 +2756,8 @@ fn a_goodbye_whose_begin_script_makes_its_speaker_say_a_line_stays_in_the_conver
     assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::LineEnded { info, cut: true, .. } if info == FormId(B_ASK))));
 }
 
-/// A farewell of two responses lasts as long as both together, as the line would have
-/// in the conversation.
+/// A farewell of two responses lasts as long as both together and the pause between
+/// them (#9017), as the line would have in the conversation.
 #[test]
 fn a_two_response_farewell_lasts_as_long_as_both_responses() {
     let mut f = fixture();
@@ -2738,7 +2769,7 @@ fn a_two_response_farewell_lasts_as_long_as_both_responses() {
     listen(&mut g);
     pick(&mut g, T_BYE);
     let s = g.speech.iter().find(|s| s.farewell).unwrap();
-    let whole = fnv_game::game::fitted_seconds(5) + fnv_game::game::fitted_seconds(7);
+    let whole = fnv_game::game::fitted_seconds(5) + fnv_game::voice::RESPONSE_PAUSE_SECONDS + fnv_game::game::fitted_seconds(7);
     assert!((s.remaining - whole).abs() < 1e-9, "{} for {whole}", s.remaining);
     assert_eq!(s.response, 0);
     let f0 = g.frame;
@@ -4598,6 +4629,17 @@ mod say_to_done_event {
         assert_eq!(query(g, r#"SetFunctionValue (GetModLocalData "done.actor")"#), XVal::Ref(speaker));
         assert_eq!(query(g, r#"SetFunctionValue (GetModLocalData "done.topic")"#), XVal::Ref(topic));
         assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::ScriptError { .. })));
+    }
+
+    #[test]
+    fn ccc_say_to_starts_the_selected_line_and_reports_completion() {
+        let f = fixture();
+        let mut g = game(&f);
+        watch(&mut g);
+        query(&mut g, "TalkerREF.CCCSayTo Player TopicAsk");
+        assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { info, .. } if info == FormId(B_ASK))));
+        finish_speech(&mut g);
+        check(&mut g, 1.0, NPC1_REF, T_ASK);
     }
 
     #[test]

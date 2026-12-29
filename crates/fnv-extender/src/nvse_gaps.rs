@@ -13,6 +13,15 @@ use std::collections::BTreeMap;
 pub use fnv_game::ext_state::nvse_gaps::{GapsState, RadioSite};
 pub(crate) use fnv_game::ext_state::nvse_gaps::run_snippet;
 
+// [hypothesis] A present actor in a loaded cell models the difference between
+// gaps10 (unloaded) and sb_03 (loaded). The player always has script readback.
+fn tilt_actor_loaded(g: &Game, r: FormId) -> bool {
+    r == FormId::PLAYER_REF
+        || (g.cell_of(r).is_some_and(|cell| g.loaded_cells.contains(&cell))
+            && g.present(r)
+            && fnv_game::functions::base_of(g, r).is_some_and(|base| fnv_game::ai::is_actor_base(g.world.forms, base)))
+}
+
 /// Number of JIP LN weapon sound slots (`0..=13`: `SNAM` 0/1, `XNAM`, `NAM7`, `TNAM`,
 /// `NAM6`, `UNAM`, `NAM9`, `NAM8`, `WMS1` 0/1, `WMS2`, `YNAM`, `ZNAM`)
 /// [documented: GECK wiki GetWeaponSound / SetWeaponSound].
@@ -316,6 +325,21 @@ fn text(args: &[XVal], k: usize) -> String {
 
 fn yes(b: bool) -> XVal {
     XVal::Num(f64::from(u8::from(b)))
+}
+
+/// An axis argument: X, Y, Z as letters, ASCII codes, or 0-2.
+fn axis(args: &[XVal], k: usize) -> Option<usize> {
+    match args.get(k)? {
+        XVal::Str(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "x" => Some(0),
+            "y" => Some(1),
+            "z" => Some(2),
+            _ => None,
+        },
+        XVal::Num(x) if (0.0..3.0).contains(x) => Some(*x as usize),
+        XVal::Num(x) if [88.0, 89.0, 90.0, 120.0, 121.0, 122.0].contains(x) => Some(((*x as u32 - 88) % 32) as usize),
+        _ => None,
+    }
 }
 
 fn parse_json_form(v: Option<&Json>) -> Option<FormId> {
@@ -1076,9 +1100,22 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
+        // Reference-only display name (`ref.SetRefName [newName]`): overrides the display
+        // name of `subject` without renaming its base form or sibling references; omitted
+        // or empty string clears the override and restores the base name [documented: GECK
+        // wiki SetRefName; observed: gaps4, GetName does not read it; observed: Fallout:
+        // New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-12-28, isolated
+        // clean-room staging, `sa_02_set_ref_name_and_clear`
+        // (`tools/capture/nvse/catalogs/stubs_a_set_ref_name.json`): on placed ref
+        // 0x104C0F and placed sibling refs of base 0x434F, `SetRefName` updates only the
+        // targeted ref's `LNGetName` while `GetName`, sibling `LNGetName`, and base
+        // `LNGetName` remain unchanged, and both `""` and 0-arg `SetRefName` restore the
+        // base name; zero DLL, PDB, or third-party source consulted]. Session-only in
+        // NVForever [design].
         "setrefname" => {
             if let Some(r) = subject {
-                g.gaps.ref_names.insert(r, text(args, 0));
+                let name = args.first().map(|_| text(args, 0));
+                g.set_ref_name(r, name);
             }
             zero
         }
@@ -1350,7 +1387,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // 0008809B in the Mojave, unchanged by RefreshCurrentClimate]. ForceClimate's
         // or SetCurrentClimate's when a script set one (`crate::nvse_jip12`).
         "getcurrentclimate" => XVal::Ref(crate::nvse_jip12::current_climate(g).map_or(0, |c| c.0)),
-        "refreshcurrentclimate" => zero,
+        // Requests an immediate outdoor sky rebuild of the active climate with its
+        // current session edits (traits, sun/glare textures, night-sky model, weather
+        // table); returns 0 [documented: RefreshCurrentClimate; observed: w6d10_20,
+        // ref=0; gaps8, GetCurrentClimate unchanged].
+        "refreshcurrentclimate" => {
+            g.other.jip12.climate_refresh_gen = g.other.jip12.climate_refresh_gen.wrapping_add(1);
+            zero
+        }
         // WRLD DATA flags bit by bit [observed: gaps8, WastelandNV only 7].
         "getworldspaceflag" | "setworldspaceflag" => {
             let Some(w) = form(args, 0) else { return Some(Ok(zero)) };
@@ -1531,8 +1575,10 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // An actor can move [documented: IsMobile; observed: gaps7, Doc 1].
         "ismobile" => yes(subject.is_some_and(|r| fnv_game::ai::is_actor_base(g.world.forms, base(g, r)))),
-        // A null form when none is set [observed: plugins2, 00000000].
-        "getcustommapmarker" => XVal::Ref(0),
+        // JohnnyGuitar: the player's active custom map marker reference, or a null form when none is
+        // set [documented: GetCustomMapMarker; observed: plugins2 00000000 when unset;
+        // w6d3p2_21 non-null ref after SetCustomMapMarker and 0 after ClearCustomMapMarker].
+        "getcustommapmarker" => XVal::Ref(g.custom_map_marker_ref().map_or(0, |r| r.0)),
         // `[base]`: the base's item list, one entry each [observed: gaps7, the Nuka-Cola
         // machine 3, Doc 7; hypothesis: each element the item].
         "getbaseitems" => {
@@ -1660,10 +1706,35 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             g.teleported.insert(r);
             zero
         }
-        // No tilt shows on a person [observed: gaps10, Doc reads 0 before and after
-        // SetActorTiltAngle X 20].
-        "getactortiltangle" => zero,
-        "setactortiltangle" => zero,
+        // Per-actor X/Y tilt angles in degrees; Z always reads 0, non-actor refs ignore
+        // writes and read 0, and SetActorTiltAngle always returns 0 [documented:
+        // GetActorTiltAngle / SetActorTiltAngle; observed: 2026-12-28, FNV 1.4.0.525 +
+        // xNVSE 6.4.9 + JIP LN 57.30, sb_03_actor_tilt_angle:
+        // p0=0,0,0 -> p1=15,-10,0 ret=0/0/0, doc=0->20(r=0), prop=0->0(r=0), persists
+        // across frames].
+        "getactortiltangle" => {
+            let v = subject
+                .filter(|&r| tilt_actor_loaded(g, r))
+                .and_then(|r| axis(args, 0).filter(|&a| a < 2).map(|a| g.gaps.actor_tilt.get(&r).map_or(0.0, |t| t[a])))
+                .unwrap_or(0.0);
+            XVal::Num(v)
+        }
+        "setactortiltangle" => {
+            if let (Some(r), Some(a)) = (
+                subject.filter(|&r| tilt_actor_loaded(g, r)),
+                axis(args, 0).filter(|&a| a < 2),
+            ) {
+                let angle = num(args, 1, 0.0);
+                if angle.is_finite() {
+                    let entry = g.gaps.actor_tilt.entry(r).or_insert([0.0, 0.0]);
+                    entry[a] = angle;
+                    if *entry == [0.0, 0.0] {
+                        g.gaps.actor_tilt.remove(&r);
+                    }
+                }
+            }
+            zero
+        }
         // On an inventory reference: its condition, 1 as a fraction of the base health;
         // returns 1 [observed: gaps11, 50 reads 50; 0.5 1 reads 40 of the pistol's 80].
         "setitemrefcurrenthealth" | "setweaponrefmodflags" => {
@@ -2010,8 +2081,18 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Ref(0),
             }
         }
-        // An unknown patch [observed: gaps2 and gaps4, 0 for both].
-        "getoptionalpatch" | "setoptionalpatch" => zero,
+        // JIP LN optional game patches: case-insensitive lookup of known `[GamePatches]`
+        // keys; unknown keys return 0 and are ignored by SetOptionalPatch; SetOptionalPatch
+        // always returns 0 and coerces non-zero to 1 [documented: GetOptionalPatch /
+        // SetOptionalPatch; observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9 + JIP LN
+        // 57.30, sb_04_optional_patch_get_and_set: bIgnoreDTDRFix=1, bProjImpactDmgFix=1,
+        // bHardcoreNeedsFix=1, bEnableFO3Repair=0, bLocalizedDTDR=0, bNPCWeaponMods=0,
+        // NoSuchPatchXYZ=0->0, SetOptionalPatch returns 0 and coerces 2->1].
+        "getoptionalpatch" => yes(g.get_optional_patch(&text(args, 0))),
+        "setoptionalpatch" => {
+            g.set_optional_patch(&text(args, 0), num(args, 1, 0.0) != 0.0);
+            zero
+        }
         _ => return None,
     };
     Some(Ok(v))

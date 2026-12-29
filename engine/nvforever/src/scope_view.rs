@@ -1295,6 +1295,7 @@ mod tests {
             external_emittance: false,
             block: 0,
             skin: None,
+            hidden_at_rest: false,
             look: nvf_assets::material_anim::Look {
                 colour: [0.0; 3],
                 mult: 1.0,

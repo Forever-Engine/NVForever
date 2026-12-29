@@ -6,7 +6,7 @@ use super::*;
 use fnv_collide::{CollisionObject, Iso, Motion, Shape};
 
 /// A handler for `event` that prints what a ray and MenuMode read.
-pub(crate) fn handler(event: &str) -> String {
+pub fn handler(event: &str) -> String {
     format!(
         r#"SetEventHandler "{event}" (Begin Function {{}}
 float d
@@ -20,12 +20,12 @@ End)"#
 
 /// What [`handler`] prints when the ray meets the fixture's wall (30 units ahead) under
 /// the container menu.
-pub(crate) const REACHED: &str = "ray 30 menu 1";
+pub const REACHED: &str = "ray 30 menu 1";
 
 /// A script state with [`handler`] registered for each event and the container menu
 /// open, and its simulation.
-pub(crate) fn scripts(events: &[&str]) -> (ScriptState, SimState) {
-    let mut script = ScriptState::over_no_plugins();
+pub fn scripts(events: &[&str]) -> (ScriptState, SimState) {
+    let mut script = ScriptState::over_plugins(&[]);
     let game = &mut script.rt.as_mut().unwrap().game;
     for event in events {
         game.run_source(&handler(event), Default::default()).unwrap();
@@ -37,7 +37,7 @@ pub(crate) fn scripts(events: &[&str]) -> (ScriptState, SimState) {
 }
 
 /// A physics world with one static wall across the x axis at x = 31 (its near face at 30).
-pub(crate) fn walled() -> (PhysState, Place) {
+pub fn walled() -> (PhysState, Place) {
     let mut phys = PhysState::default();
     let wall = CollisionObject {
         node: None,
@@ -61,12 +61,13 @@ pub(crate) fn walled() -> (PhysState, Place) {
 
 /// The handler's lines as `run_scripts` lends the world to the frame's scripts (the
 /// console's lines and `Game::tick` run under `with_ray_and_p2b` in `with_world`).
-pub(crate) fn as_run_scripts(script: &mut ScriptState, sim: &mut SimState, phys: &mut PhysState, place: Place, event: &str) -> Vec<String> {
+pub fn as_run_scripts(script: &mut ScriptState, sim: &mut SimState, phys: &mut PhysState, place: Place, event: &str) -> Vec<String> {
     let rt = script.rt.as_mut().unwrap();
     with_world(rt, sim, |rt| with_ray_and_p2b(phys, &place.play, place.worldspace, None, || rt.game.dispatch_event(event, Vec::new(), None)));
     std::mem::take(&mut rt.game.console_out)
 }
 
+#[cfg(test)]
 #[test]
 fn the_shared_entry_lends_the_ray_caster_and_the_spatial_queries_with_the_world() {
     fn test_p2b_scope(
@@ -102,6 +103,7 @@ fn the_shared_entry_lends_the_ray_caster_and_the_spatial_queries_with_the_world(
     });
 }
 
+#[cfg(test)]
 #[test]
 fn the_fixture_tells_a_lent_caster_from_none() {
     let (mut script, mut sim) = scripts(&["ITR:Fixture"]);
@@ -113,6 +115,7 @@ fn the_fixture_tells_a_lent_caster_from_none() {
 }
 
 /// ExitToMainMenu (`exit_to_main_menu_event`) as a system.
+#[cfg(test)]
 #[test]
 fn exit_to_main_menu_handlers_reach_the_world_as_under_run_scripts() {
     let (mut reference, mut ref_sim) = scripts(&["ExitToMainMenu"]);

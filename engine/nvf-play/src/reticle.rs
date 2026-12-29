@@ -250,10 +250,21 @@ impl Prompt {
         if t.crime && matches!(t.action, Action::Take { .. }) {
             action = crate::pipboy::labels::verb("sSteal", "Steal").into();
         }
+        // Quick Use (`bQuickUse` / `bRealtimeQuickUse`): holding Shift on a quick-usable
+        // world item previews Equip / Use in the crosshair prompt [design].
+        if matches!(t.action, Action::Take { .. }) && crate::activate::quick_use_held() {
+            if let Some(base) = sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)) {
+                if let BaseData::Item(item) = &base.data {
+                    if let Some(verb) = crate::activate::quick_use_verb(item) {
+                        action = fnv_util::words::tr(verb).into();
+                    }
+                }
+            }
+        }
         // An Activation Prompt (XATO) of the reference, else of its activator base, in
         // place of the action word; not over a lock or an inaccessible door
         // (docs/spec-notes/cells-refs.md §3) [hypothesis: which states it replaces].
-        if !matches!(t.action, Action::Locked { .. } | Action::UsePassword | Action::Unlock | Action::Name | Action::Hostile | Action::Inaccessible | Action::Revive { .. } | Action::Player) {
+        if !matches!(t.action, Action::Locked { .. } | Action::UsePassword | Action::Unlock | Action::Name | Action::Hostile | Action::Inaccessible | Action::Revive { .. } | Action::Player | Action::Listen { .. }) {
             if let Some(p) = activation_prompt(sim, t.form_id) {
                 action = p;
             }
@@ -868,7 +879,7 @@ fn draw(
         Option<Res<crate::aim_zoom::TrueSights>>,
         Option<Res<crate::aim_zoom::Scope>>,
         Option<Res<crate::player::ViewDriven>>,
-        Option<Res<crate::kill_cam::KillCam>>,
+        Option<Res<crate::camera_hooks::KillCamState>>,
         Option<Res<crate::tweaks::TweakSettings>>,
         Option<Res<crate::vats_mode::VatsMode>>,
     ),
@@ -911,7 +922,7 @@ fn draw(
     // (the opening's wake-up, `crate::player::ViewDriven`): only subtitles then [owner
     // 2026-10-24: "E) Talk Doc Mitchell" showed in the starting bed sequence].
     let held = driven.is_some_and(|d| d.0);
-    // Nor while a kill camera plays (`crate::kill_cam`) [owner's playtest request #1034],
+    // Nor while a kill camera plays (`nvf_play_photo::kill_cam`) [owner's playtest request #1034],
     // nor under the weapon wheel (docs/design/weapon-wheel.md §7).
     let killcam = kill_cam.is_some_and(|k| k.active());
     // Nor while the classic VATS style chooses targets: the pointer and the target screen
@@ -919,7 +930,9 @@ fn draw(
     // no crosshair and no prompt].
     // Nor while it plays its queued attacks (`VatsMode::playing_back`).
     let targeting = vats.is_some_and(|v| v.classic_target().is_some() || v.playing_back());
-    let playing = *state.get() == PlayState::Playing && !creator.is_some_and(|c| c.is_open()) && !held && !killcam && !targeting && !wheel.is_some_and(|w| w.is_open());
+    // Nor while this player listens to another's conversation (`crate::coop_listen`): the
+    // dialogue menu has the screen, as in a conversation of its own.
+    let playing = *state.get() == PlayState::Playing && !crate::coop_listen::holds_input() && !creator.is_some_and(|c| c.is_open()) && !held && !killcam && !targeting && !wheel.is_some_and(|w| w.is_open());
     // What the idle keeps off the screen, once per target.
     let kept = held.then(|| target.0.as_ref().map(|t| t.name.clone())).flatten();
     if kept != logged.3 {
@@ -1306,6 +1319,14 @@ mod tests {
         assert_eq!(prompt("", "Rock", None).with_mod_second(Some(&claim(None)), None).second, None, "no action to stand beside");
         let own = Prompt { second: Some(("R)".into(), "Light fire".into())), ..prompt("Craft", "Campfire", None) };
         assert_eq!(own.clone().with_mod_second(Some(&ModSecondAction { mod_id: "m".into(), target: 0x501, word: "Other".into(), activate_word: None }), None), own);
+    }
+
+    #[test]
+    fn crosshair_prompt_tracks_name_and_action_without_refresh() {
+        let shown = Some(prompt("Use", "Valve", None));
+        assert_eq!(shown, Some(prompt("Use", "Valve", None)));
+        assert_ne!(shown, Some(prompt("Use", "Switch", None)));
+        assert_ne!(shown, Some(prompt("Turn", "Valve", None)));
     }
 
     fn prompt(action: &str, name: &str, figures: Option<[&str; 2]>) -> Prompt {

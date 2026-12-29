@@ -267,7 +267,7 @@ baseline = ["auto-fly", "pbr-authored-field", "placed-smoke-scroll"]
 
 [[crate]]
 dir = "engine/nvf-codemods"
-baseline = ["codemod-hello", "codemod-hello-script", "codemod-motion-lean"]
+baseline = ["codemod-hello"]
 
 [[crate]]
 dir = "engine/nvf-coop-voice"
@@ -284,6 +284,10 @@ baseline = ["auto-fly", "codemod-hello"]
 [[crate]]
 dir = "engine/nvf-base"
 baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "save-load", "pipboy-menu-pause"]
+
+[[crate]]
+dir = "engine/nvf-play-photo"
+baseline = ["photo-mode", "vats-kill-cam"]
 
 [[crate]]
 dir = "engine/nvf-play"
@@ -312,6 +316,12 @@ baseline = ["tiles-hud-hardcore", "tiles-container", "pause-mods-page"]
 [[crate]]
 dir = "engine/nvf-tool-kit"
 baseline = ["tool-panel", "preset-editor"]
+
+# nvforever contributes its baseline as a direct dependent. Keep the
+# Android launch check too, since fallback follows only one dependency edge.
+[[crate]]
+dir = "engine/nvf-touch"
+baseline = ["android-start-options"]
 
 [[crate]]
 dir = "engine/nvf-viewer"

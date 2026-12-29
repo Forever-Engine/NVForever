@@ -1819,7 +1819,9 @@ because there a same-handle republish is the signal of an in-place edit.
 The first frame after the blend turns on always runs it. A pass's own commands can call for one more pass in the next frame, which changes
 nothing. Every frame, pass or not, follows the coverage of the recorded publications
 (`follow_coverage`: one check per publication, a walk over its clones only when its
-coverage changed or it gained a clone). A quiet frame then stores `settled` again and
+coverage changed, it gained a clone or its last walk was cut short by the frame's budget:
+without the last, a coverage that went back before the walk ended left up to all of the
+changed clones with the wrong one, #10554). A quiet frame then stores `settled` again and
 refreshes a ready line a census change deferred (60 frames, `REFRESH_FRAMES`) from the last
 pass's census.
 Before this, the full pass ran every frame: [observed] Tracy, RTX 5070 Ti, 2560x1440,
@@ -3096,7 +3098,9 @@ of it is measured in game yet**:
   1,024-unit cells (larger than 512 units, unbounded or not culled: listed for every light),
   kept up to date from what moved or went; each drawing lamp is tested only against the
   meshes of the cells its sphere (grown by 512) overlaps. The flashlight and the menu
-  scenes' lights keep Bevy's search. Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
+  scenes' lights keep Bevy's search. A lamp whose box holds more cells than have a mesh (its
+  range is the data's, not capped) goes over the filed cells instead, so its search ends
+  (#9544). Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
 - **Fade by distance** (`distance_fade`, `DISTANCE_FADE` 20 %): a light's shadow weakens over
   the last fifth of the reach to none at it, times its time fade, instead of ending there.
   Transients keep full strength. Aid `NVF_LIGHT_SHADOW_DISTANCE_FADE=0`.

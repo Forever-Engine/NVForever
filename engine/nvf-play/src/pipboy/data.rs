@@ -63,7 +63,7 @@
 
 pub mod marker;
 pub mod touch_map;
-pub(crate) mod model;
+pub mod model;
 pub(crate) mod outline;
 pub mod read;
 
@@ -8011,11 +8011,14 @@ mod tests {
         assert!(world.resource::<Messages<FastTravelAsk>>().is_empty());
     }
 
-    #[test]
-    fn script_map_marker_overrides_reach_world_local_discovery_compass_and_hud() {
-        use bevy::ecs::system::SystemState;
-        use model::MapTransform;
+    const STAT: u32 = 0x800;
+    const REPU_A: u32 = 0x810;
+    const REPU_B: u32 = 0x811;
+    const ROOM: u32 = 0x900;
+    const MARKER_A: u32 = 0x910;
+    const MARKER_B: u32 = 0x911;
 
+    fn marker_scripts() -> ScriptState {
         fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
             let mut out = Vec::with_capacity(6 + data.len());
             out.extend_from_slice(sig);
@@ -8048,16 +8051,12 @@ mod tests {
             grp(*sig, 0, body)
         }
 
-        const STAT: u32 = 0x800;
-        const REPU_A: u32 = 0x810;
-        const REPU_B: u32 = 0x811;
-        const ROOM: u32 = 0x900;
-        const MARKER_A: u32 = 0x910;
-        const MARKER_B: u32 = 0x911;
-
         let bytes = [
             rec(b"TES4", 0, &[sub(b"HEDR", &[0, 0, 0x80, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0])]),
-            top(b"STAT", &rec(b"STAT", STAT, &[sub(b"EDID", b"OwnedMarkerStat\0")])),
+            top(b"STAT", &[
+                rec(b"STAT", STAT, &[sub(b"EDID", b"OwnedMarkerStat\0")]),
+                rec(b"STAT", 0x10, &[sub(b"EDID", b"TestMarkerBase\0")]),
+            ].concat()),
             top(
                 b"REPU",
                 &[
@@ -8125,7 +8124,54 @@ mod tests {
         ]
         .concat();
         let plugin = fnv_esm::Plugin::parse(&bytes, "OwnedMarkers.esm".into()).unwrap();
-        let mut script = crate::script::ScriptState::over_plugins(&[plugin]);
+        ScriptState::over_plugins(&[plugin])
+    }
+
+    #[test]
+    fn custom_marker_ui_never_uses_the_stand_in_world() {
+        use bevy::ecs::system::SystemState;
+        use fnv_script::vm::XVal;
+        use marker::{CustomMarker, MarkerAnswer};
+
+        let mut world = World::new();
+        world.insert_resource(marker_scripts());
+        let mut state = SystemState::<Game>::new(&mut world);
+        let mut game = state.get_mut(&mut world).unwrap();
+        let g = &game.script.as_ref().unwrap().rt.as_ref().unwrap().game;
+        let (forms, refs) = (g.world.forms, g.world.placed);
+        let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let real = sim.world.place(FormId(STAT), Some(FormId(ROOM)), [5.0; 3], [0.0; 3], 1).unwrap();
+        assert_eq!(real, FormId::FIRST_DYNAMIC);
+        let mut data = DataState::default();
+        let mut answer = |action, sim: &mut SimState| {
+            answer_marker(&mut data, &mut game, action);
+            let rt = game.script.as_mut().unwrap().rt.as_mut().unwrap();
+            assert!(rt.game.world.peek(real).is_none());
+            crate::script::with_world(rt, sim, |rt| {
+                rt.game.run_query("Begin Function { }\nSetFunctionValue (GetCustomMapMarker)\nEnd\n", Default::default()).unwrap()
+            })
+        };
+        let m = CustomMarker { space: ROOM, pos: [1.0; 3] };
+        let XVal::Ref(id) = answer(MarkerAnswer::Placed(m), &mut sim) else { panic!("expected a marker ref") };
+        let marker = FormId(id);
+        assert_ne!(marker, real);
+        assert!(sim.world.is_transient_reference(marker));
+        assert_eq!(sim.world.peek(marker).unwrap().pos, [1.0; 3]);
+        assert_eq!(answer(MarkerAnswer::Moved(CustomMarker { pos: [2.0; 3], ..m }), &mut sim), XVal::Ref(id));
+        assert_eq!(sim.world.peek(marker).unwrap().pos, [2.0; 3]);
+        assert_eq!(answer(MarkerAnswer::Removed, &mut sim), XVal::Ref(0));
+        assert!(sim.world.peek(marker).unwrap().deleted());
+        let untouched = sim.world.peek(real).unwrap();
+        assert!(!untouched.deleted());
+        assert_eq!(untouched.pos, [5.0; 3]);
+    }
+
+    #[test]
+    fn script_map_marker_overrides_reach_world_local_discovery_compass_and_hud() {
+        use bevy::ecs::system::SystemState;
+        use model::MapTransform;
+
+        let mut script = marker_scripts();
 
         let run = |script: &mut crate::script::ScriptState, body: &str| {
             script.rt.as_mut().unwrap().game.run_query(&format!("Begin Function {{ }}\n{body}\nEnd\n"), Default::default()).unwrap();

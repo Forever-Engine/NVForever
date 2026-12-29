@@ -3587,7 +3587,8 @@ pub fn spawn_model(
     };
     let mut boards = nvf_assets::model::BakedBillboards::default();
     let mut skins_posed = 0;
-    for (index, s) in model.shapes.iter().enumerate() {
+    // Without the parts a weapon's holder shows (#10622).
+    for (index, s) in model.shapes_at_rest() {
         // A skinned shape of a posed reference: baked in its pose, a mesh of its own (#8961).
         let (mesh, shape) = nvf_play::clutter_pose::shape_mesh(posed.as_ref(), s, &mut models.meshes);
         skins_posed += usize::from(mesh != s.mesh);
@@ -4730,6 +4731,7 @@ pub(crate) mod tests {
             missing_diffuse: None,
             block: 0,
             skin: None,
+            hidden_at_rest: false,
         };
         let glow = shape(Some(1), Affine3A::from_translation(glow_at) * own);
         let stick = shape(Some(0), Affine3A::IDENTITY);

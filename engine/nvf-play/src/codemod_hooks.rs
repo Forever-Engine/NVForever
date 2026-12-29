@@ -50,6 +50,7 @@ pub mod consts {
     pub const CODEMOD_SCULPT_COLLIDER_FORM_END: u32 = 0xFE7F_F000;
     pub const INTERIOR_SHELL_COLLIDER_FORM_ID: u32 = 0xFE7F_BFF0;
     pub const MAX_MUSIC_STEMS: usize = 8;
+    pub const MAX_MELEE_STRIKES_WAITING: usize = 16;
 }
 
 /// System set in `PreUpdate` where Code Mods roll over per-frame budgets before input/gameplay.
@@ -505,6 +506,13 @@ pub struct CodemodProjectileImpactView {
     pub impact_radius: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeleeStrikeSpecView {
+    pub damage: f32,
+    pub reach: Option<f32>,
+    pub delay: Option<f32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VatsTargetView {
     ActorRef(u32),
@@ -532,6 +540,9 @@ pub struct StemDescriptorView {
 
 pub trait CombatVatsAudioHooks: Send + Sync {
     fn drain_projectile_impacts(&self) -> Vec<CodemodProjectileImpactView>;
+    fn drain_melee_retired(&self) -> Vec<OwnerScopeKey>;
+    fn drain_melee_strikes(&self) -> Vec<(OwnerScopeKey, MeleeStrikeSpecView)>;
+    fn drain_weapon_swaps(&self) -> Vec<(OwnerScopeKey, u32)>;
     fn apply_world_ref_damage(
         &self,
         ref_id: u32,
@@ -719,6 +730,14 @@ pub fn host_active(script: Option<Res<crate::script::ScriptState>>) -> bool {
         s.rt.as_ref()
             .is_some_and(|rt| rt.codemods.as_ref().is_some_and(|c| c.is_host_active()))
     })
+}
+
+/// [`host_active_or_standalone`], and one run more after the host has ended, for a system that keeps
+/// something of a mod's: the end of the mods' scopes is queued as the host shuts down, and
+/// is taken in that run.
+pub fn host_active_or_ending(script: Option<Res<crate::script::ScriptState>>, mut was: Local<bool>) -> bool {
+    let active = host_active_or_standalone(script);
+    std::mem::replace(&mut *was, active) || active
 }
 
 /// Inline numeric hook helper (`FallDamage`, `HitChance`, etc.). Zero cost when no codemod is active.

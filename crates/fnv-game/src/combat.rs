@@ -931,12 +931,16 @@ impl Game<'_> {
     }
 
     /// [`Game::apply_hit_effect`] with no hit to come: a Script effect's damage kills at once.
+    /// An effect whose conditions fail (CazadorPoison's line for everybody but the player)
+    /// is listed inactive and changed nothing, so it is no part of what the hit did and is
+    /// left out, as [`Game::ingest_on`] leaves it out of a use (#10601).
     pub(crate) fn start_hit_effect(&mut self, target: FormId, item: FormId, caster: Option<FormId>) -> Vec<crate::aid::Applied> {
         if self.coop_blocks_hit(caster, target) || self.is_dead(target) || self.is_immune(target) {
             return Vec::new();
         }
         let mods = crate::aid::Mods { hit: true, ..crate::aid::Mods::default() };
-        let applied = self.apply_magic_item_with(target, item, caster, false, &mods);
+        let mut applied = self.apply_magic_item_with(target, item, caster, false, &mods);
+        applied.retain(|a| !a.inactive);
         // Poisoned (`crate::combat_lines`).
         self.effect_started_lines(target, caster, &applied);
         applied
@@ -1552,7 +1556,7 @@ impl Game<'_> {
             return Vec::new();
         };
         let mods = crate::aid::Mods { hit: true, ..crate::aid::Mods::default() };
-        self.apply_magic_item_with(target, ench, caster, false, &mods).into_iter().filter(|a| !a.extended).map(|a| a.id).collect()
+        self.apply_magic_item_with(target, ench, caster, false, &mods).into_iter().filter(|a| !a.extended && !a.inactive).map(|a| a.id).collect()
     }
 
     /// Lower a limb's condition by a hit (see the module notes): its condition after, and
@@ -1718,6 +1722,14 @@ impl Game<'_> {
         }
         let def = base_of(self, r).and_then(|b| self.destruction(b))?;
         def.stages.iter().filter(|s| i32::from(s.index) <= stage && s.model.is_some()).max_by_key(|s| s.index).and_then(|s| s.model.as_deref())
+    }
+
+    /// Whether object damage took `r` to a stage that disables it: it is gone because it was
+    /// destroyed, not because a script disabled it.
+    pub fn disabled_by_damage(&self, r: FormId) -> bool {
+        let stage = crate::functions::objects_destruction_stage(self, r);
+        stage >= 0
+            && self.ref_destruction(r).is_some_and(|d| d.stages.iter().any(|s| i32::from(s.index) <= stage && s.flags & crate::data::DestructionStage::DISABLE != 0))
     }
 
     /// The references that have taken object damage (destruction stages).

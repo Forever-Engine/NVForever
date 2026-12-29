@@ -630,7 +630,7 @@ pub(crate) fn tick_play_clock(virt: Res<Time<Virtual>>, real: Res<Time<Real>>, l
 
 /// Pause the virtual clock while the picture is held ([`picture_held`]), while the
 /// console's free camera holds the world (`crate::free_cam`, mode 1), while photo mode
-/// does (`crate::photo_mode`, which stands the picture still), or while a seamless door's
+/// does (`nvf_play_photo::photo_mode`, which stands the picture still), or while a seamless door's
 /// black holds the game as a loading screen does (`crate::seamless::Staged::holds_world`),
 /// and let it run again after. Nothing else pauses it.
 #[allow(clippy::too_many_arguments)]
@@ -639,7 +639,7 @@ fn freeze_picture(
     paused: Res<Paused>,
     state: Res<State<PlayState>>,
     free_cam: Option<Res<crate::free_cam::FreeCam>>,
-    photo: Option<Res<crate::photo_mode::PhotoMode>>,
+    photo: Option<Res<crate::camera_hooks::PhotoModeState>>,
     hold: Res<crate::coop_hold::CoopHold>,
     seamless: Option<Res<crate::seamless::Staged>>,
     mut clock: ResMut<Time<Virtual>>,
@@ -1190,7 +1190,7 @@ enum Entry {
     Continue,
     Save,
     Load,
-    /// Back to the world in photo mode (`crate::photo_mode`), the way a controller opens it
+    /// Back to the world in photo mode (`nvf_play_photo::photo_mode`), the way a controller opens it
     /// [design].
     Photo,
     /// Co-op: the Co-op screen, `crate::lobby` (its switch and the lobby) [design].
@@ -4222,7 +4222,7 @@ struct DetailLine;
 
 
 type PauseOpenBlocks<'w> = (
-    Option<Res<'w, crate::photo_mode::PhotoMode>>,
+    Option<Res<'w, crate::camera_hooks::PhotoModeState>>,
     Option<Res<'w, crate::live_tool::LiveTool>>,
     Option<Res<'w, crate::codemod_hooks::CodemodModalHooks>>,
 );
@@ -4271,7 +4271,7 @@ fn open(
             _ => None,
         };
     }
-    // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`crate::photo_mode`),
+    // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`nvf_play_photo::photo_mode`),
     // a live tool (`crate::live_tool`, also in the frame it closed), or an open modal
     // `ui-menus` panel (`crate::codemod_hooks::CodemodModalHooks`), not the game.
     // A form such as the co-op join error keeps Esc through its dismissal frame.
@@ -5096,18 +5096,34 @@ fn collect_search_keys(
     paused: Option<Res<Paused>>,
     page: Option<Res<Page>>,
     view: Option<Res<PauseView>>,
+    (native_cfg, native_state): (Option<Res<mods_native::NativeMcmConfig>>, Option<Res<mods_native::NativeMcmState>>),
     (form, live_tool, creator, chat): TypingOver,
     mut out: ResMut<SearchKeys>,
     mut capture: ResMut<crate::bindings::KeyboardCapture>,
 ) {
     let keys = keys.snapshot();
     let events: Vec<KeyboardInput> = typed.read().filter(|e| switching.as_ref().is_none_or(|s| s.allows(e))).cloned().collect();
-    // The settings page's search or typed value, or the load page's rename prompt (module notes).
-    let open = paused.is_some_and(|p| p.0) && page.zip(view).is_some_and(|(p, v)| match *p {
-        Page::Settings { .. } => v.scope == SettingsScope::Search || v.focus == SettingsFocus::SearchText || v.typed.is_some() || (v.scope == codemod_settings::SCOPE && v.code_mods.editing()),
-        Page::Load { .. } => v.rename.is_some(),
-        _ => false,
-    });
+    let native_typing = native_cfg.is_some_and(|c| c.enabled)
+        && native_state.is_some_and(|s| {
+            matches!(
+                s.focus,
+                mods_native::NativeMcmFocus::Search | mods_native::NativeMcmFocus::TextModal
+            )
+        });
+    // The settings page's search or typed value, the load page's rename prompt, or the opt-in
+    // Native MCM search / text modal (module notes).
+    let open = paused.is_some_and(|p| p.0)
+        && page.as_deref().is_some_and(|p| match *p {
+            Page::Settings { .. } => view.as_deref().is_some_and(|v| {
+                v.scope == SettingsScope::Search
+                    || v.focus == SettingsFocus::SearchText
+                    || v.typed.is_some()
+                    || (v.scope == codemod_settings::SCOPE && v.code_mods.editing())
+            }),
+            Page::Load { .. } => view.as_deref().is_some_and(|v| v.rename.is_some()),
+            Page::Mods => native_typing,
+            _ => false,
+        });
     let modifiers = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
     out.0 = if open { search_keys(&events, modifiers) } else { Vec::new() };
     // A live tool's text field (nvforever's visual preset editor) or the character creator's
@@ -5328,7 +5344,7 @@ fn choose(
         Option<ResMut<ReportEntry>>,
         Option<ResMut<crate::pad::capture::PadCapture>>,
         touch::Input,
-        Option<ResMut<crate::photo_mode::PhotoRequest>>,
+        Option<ResMut<crate::camera_hooks::PhotoRequest>>,
         fos_import::Inputs,
     ),
 ) {
