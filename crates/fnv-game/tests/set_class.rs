@@ -22,6 +22,8 @@ const NPC: u32 = 0x902;
 const MISC: u32 = 0x903;
 const QUST_NAMED: u32 = 0x904;
 const QUST_UNNAMED: u32 = 0x905;
+const FLST_ALIAS: u32 = 0x906;
+const MISC_B: u32 = 0x907;
 
 fn plugin_bytes() -> Vec<u8> {
     let npc_data = [50i32.to_le_bytes().to_vec(), vec![5; 7]].concat();
@@ -31,7 +33,12 @@ fn plugin_bytes() -> Vec<u8> {
     ]
     .concat();
     let classes = [record(b"CLAS", 0, CLASS_A, &[sub(b"EDID", z("ClassA"))]), record(b"CLAS", 0, CLASS_B, &[sub(b"EDID", z("ClassB"))])].concat();
-    let misc = record(b"MISC", 0, MISC, &[sub(b"EDID", z("TestMisc"))]);
+    let misc = [record(b"MISC", 0, MISC, &[sub(b"EDID", z("TestMisc"))]), record(b"MISC", 0, MISC_B, &[sub(b"EDID", z("TestMiscB"))])].concat();
+    let flst = record(b"FLST", 0, FLST_ALIAS, &[
+        sub(b"EDID", z("TestAliasList")),
+        sub(b"LNAM", MISC.to_le_bytes().to_vec()),
+        sub(b"LNAM", MISC_B.to_le_bytes().to_vec()),
+    ]);
     // QUST DATA: flags (u8), priority (u8), pad (2 bytes), quest_delay (f32).
     let qdata = [vec![1u8, 0, 0, 0], 0.0f32.to_le_bytes().to_vec()].concat();
     let qusts = [
@@ -50,7 +57,7 @@ fn plugin_bytes() -> Vec<u8> {
         record(b"QUST", 0, QUST_UNNAMED, &[sub(b"EDID", z("TestUnnamedQuest")), sub(b"DATA", qdata)]),
     ]
     .concat();
-    [tes4(), top(b"CLAS", &classes), top(b"NPC_", &npcs), top(b"MISC", &misc), top(b"QUST", &qusts)].concat()
+    [tes4(), top(b"CLAS", &classes), top(b"NPC_", &npcs), top(b"MISC", &misc), top(b"FLST", &flst), top(b"QUST", &qusts)].concat()
 }
 
 fn with_game(f: impl FnOnce(&mut Game)) {
@@ -177,5 +184,18 @@ fn set_quest_flag_5_clears_and_respects_initial_state() {
         assert_eq!(q(g, "SetFunctionValue (GetQuestFlag TestNamedQuest 8)"), 0.0);
         assert_eq!(q(g, "SetFunctionValue (GetQuestFlag TestUnnamedQuest 0)"), 1.0);
         assert_eq!(q(g, "SetFunctionValue (GetQuestFlag TestUnnamedQuest 5)"), 0.0);
+    });
+}
+
+/// Compiled-script regression exercising the `ListRemoveNth` alias and omitted-argument call
+/// through the real script VM consumer [observed: `fix_qf_02_listremoventhform`].
+#[test]
+fn list_remove_nth_alias_and_omitted_arg_remove_index_zero() {
+    with_game(|g| {
+        assert_eq!(q(g, "ref r\nlet r := ListRemoveNth TestAliasList\nSetFunctionValue (r == TestMisc)"), 1.0);
+        assert_eq!(q(g, "SetFunctionValue (ListGetCount TestAliasList)"), 1.0);
+        assert_eq!(q(g, "ref r\nlet r := ListRemoveNth TestAliasList -1\nSetFunctionValue (r == TestMiscB)"), 1.0);
+        assert_eq!(q(g, "SetFunctionValue (ListGetCount TestAliasList)"), 0.0);
+        assert_eq!(q(g, "ref r\nlet r := ListRemoveNth TestAliasList\nSetFunctionValue (r == 0)"), 1.0);
     });
 }
