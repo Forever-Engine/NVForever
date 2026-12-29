@@ -995,10 +995,41 @@ impl PhysWorld {
         self.mod_grabs.retain(|_, (_, target)| *target != body);
     }
 
-    /// Remove a reference from the world: its bodies and its placed water.
+    /// Remove a reference from the world: its bodies and its placed water. What lay asleep
+    /// on it wakes and falls.
     pub fn remove_ref(&mut self, form_id: u32) -> bool {
         let water = self.water.remove_ref(form_id);
         self.remove_bodies(form_id) || water
+    }
+
+    /// [`Self::remove_ref`] for a reference that was disabled: loose things asleep on it
+    /// stay where they are, in the air, until something moves them [observed: job
+    /// p66a_support_disabled_9337; docs/spec-notes/physics.md §4.3.1].
+    pub fn remove_ref_leaving_rest(&mut self, form_id: u32) -> bool {
+        for (support, resting) in self.asleep_on(form_id) {
+            self.w.narrow_phase.removal_leaves_asleep(support, resting);
+        }
+        self.remove_ref(form_id)
+    }
+
+    /// The loose bodies of other references that are asleep and touch reference `form_id`,
+    /// each with the collider of it that it touches.
+    fn asleep_on(&self, form_id: u32) -> Vec<(ColliderHandle, RigidBodyHandle)> {
+        let mut out = Vec::new();
+        for body in self.refs.get(&form_id).into_iter().flatten().filter_map(|&b| self.w.bodies.get(b)) {
+            for &c in body.colliders() {
+                for pair in self.w.contact_pairs_with(c) {
+                    let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                    let Some(h) = self.w.colliders.get(other).and_then(|o| o.parent()) else { continue };
+                    let Some(b) = self.w.bodies.get(h) else { continue };
+                    let loose = matches!(Owner::decode(b.user_data), Some(Owner::Ref { form_id: f, .. }) if f != form_id);
+                    if loose && b.is_dynamic() && b.is_sleeping() {
+                        out.push((c, h));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Remove a reference's bodies only.

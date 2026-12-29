@@ -3906,7 +3906,11 @@ pub(crate) fn run_scripts(
             if let Some(rt) = st.rt.as_mut() {
                 rt.game.loading = true;
                 if prewarm {
-                    with_world(rt, &mut sim, |rt| {
+                    // LoadGame and PostLoadGame handlers reach the world under the cover as
+                    // they do on the uncovered path: a ray or line-of-sight question here
+                    // was answered as if there were no world.
+                    let place = Place { play: play.0, worldspace: location.world };
+                    with_script_world(rt, &mut sim, WorldReach::new(Some(&mut phys), Some(place)), |rt| {
                         // As on the uncovered path, refresh gameplay time before load hooks.
                         if let Some(mods) = rt.codemods.as_deref_mut() {
                             mods.begin_frame(&rt.game, &rt.game.world, frame.as_deref().map(|frame| frame.0));
@@ -4446,8 +4450,15 @@ pub(crate) fn apply_script_player_heading(
 /// The control groups scripts turned off or on this frame reach the player's controls
 /// (`control::ControlLocks`; the next frame's input obeys them), the log and the trace
 /// (a `controls` line with the groups now disabled).
-fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, mut stats: ResMut<crate::control::LockStats>) {
-    let now = script.locks();
+fn sync_locks(
+    mut script: ResMut<ScriptState>,
+    mut locks: ResMut<ControlLocks>,
+    mut stats: ResMut<crate::control::LockStats>,
+    mods: Option<Res<crate::codemod_p2b::ControlConsumeState>>,
+) {
+    let mut now = script.locks();
+    // A code mod holding Menu Mode shut closes the Pip-Boy's other ways in too (#8669).
+    now.pipboy |= mods.is_some_and(|m| m.is_blocked(crate::bindings::Control::MenuMode));
     if *locks == now {
         return;
     }

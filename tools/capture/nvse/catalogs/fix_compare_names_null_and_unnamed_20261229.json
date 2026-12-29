@@ -41,7 +41,7 @@
           "requires_fixture": null,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-last-core.md",
-          "spec_line": 512,
+          "spec_line": 516,
           "functions_tested": [
             "CompareNames"
           ],
