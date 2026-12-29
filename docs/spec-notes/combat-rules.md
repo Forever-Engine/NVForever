@@ -221,7 +221,7 @@ each the identity by default. Reading PERK records is a later step.
     | Hunting Revolver | 3.55 / 1.85 | `1hpattackleft` (3.55 / 1.86) | 5.45 / 0.07 | `1hpattackleftis` (5.45 / 0.07) |
 
     All three have the flag "Don't Use 1st Person IS Animations" [observed: FalloutNV.esm,
-    WEAP DNAM flags 1 bit 6], so the flag does not decide the fire clip here. NVForever plays
+    WEAP DNAM flags 1 bit 6, `fnvtool esm decode --formid` 0008F21C, 00004353 and 0008F214], so the flag does not decide the fire clip here. NVForever plays
     the down-the-sights fire clip while the scope's picture covers the view
     (`Rig::sights_fire`). A flagged gun without a scope, such as the Laser Rifle, keeps the
     hip one [hypothesis], and so does a gun with a 3D scope, whose arms stay in view [design].
