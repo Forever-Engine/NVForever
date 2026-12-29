@@ -109,7 +109,7 @@ jobs:
             # The AppImage's own files (the appimage job): a push to main counts them as a pull
             # request does. The job downloads its tools, so an outage there must not turn every
             # push to main red (main-red.yml goes by the whole run).
-            if git diff --no-renames --name-only "$base" HEAD | grep -E '^tools/release/(appimage|tests/test_appimage\.py|nvforever\.sh|nvf-viewer\.sh)|^\.github/workflows/(build|release|ci)\.yml$|^crates/nvf-launcher/assets/(logo-256|icon-64)\.png$' > /dev/null; then
+            if git diff --no-renames --name-only "$base" HEAD | grep -E '^tools/release/(appimage|licenses/appimage-runtime/|tests/test_appimage\.py|nvforever\.sh|nvf-viewer\.sh)|^\.github/workflows/(build|release|ci)\.yml$|^crates/nvf-launcher/assets/(logo-256|icon-64)\.png$' > /dev/null; then
               appimage=true
             else
               appimage=false
@@ -591,6 +591,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.appimage == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:

@@ -131,7 +131,7 @@ class Decision(unittest.TestCase):
             self.assertEqual(got, {"wasm": "true", "appimage": "true", "code": "true", "build": "true"}, event)
 
     def test_the_appimage_job_runs_for_its_own_files_on_a_ready_pull_request(self):
-        for changed in ("tools/release/appimage.sh", "tools/release/appimage/AppRun", "tools/release/tests/test_appimage.py",
+        for changed in ("tools/release/appimage.sh", "tools/release/appimage/AppRun", "tools/release/licenses/appimage-runtime/libfuse-LGPL2.txt", "tools/release/tests/test_appimage.py",
                         "tools/release/nvforever.sh", "tools/release/nvf-viewer.sh", "crates/nvf-launcher/assets/logo-256.png",
                         ".github/workflows/build.yml", ".github/workflows/release.yml"):
             got = [self.run_step(changed, "pull_request", draft)["appimage"] for draft in ("false", "true")]

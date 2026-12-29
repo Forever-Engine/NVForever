@@ -74,7 +74,7 @@ fetch() { # url sha256 dest
     if [ ! -f "$3" ] || ! echo "$2  $3" | sha256sum -c --status; then
         local part
         part=$(mktemp "$3.part.XXXXXX")
-        if ! curl -sSfL --retry 3 -o "$part" "$1"; then
+        if ! curl -sSfL --retry 3 --connect-timeout 30 --max-time 300 -o "$part" "$1"; then
             rm -f "$part"
             die "failed to download $1"
         fi
@@ -122,8 +122,9 @@ install -m 644 "$icons/logo-256.png" "$appdir/usr/share/icons/hicolor/256x256/ap
 install -m 644 "$icons/icon-64.png" "$appdir/usr/share/icons/hicolor/64x64/apps/$ID.png"
 install -m 644 "$icons/logo-256.png" "$appdir/$ID.png"
 
-# The runtime's own notices: it is built into the AppImage file (static musl, libfuse3,
-# squashfuse, zstd, zlib, mimalloc).
+# The runtime's own notices and full licence texts: it is built into the AppImage file
+# (static musl, libfuse3 patched, squashfuse, zstd, zlib, mimalloc).
+RUNTIME_LICENSES="$here/licenses/appimage-runtime"
 cat >>"$lib/THIRD-PARTY-LICENSES.txt" <<EOF
 
 ==============================================================================
@@ -131,10 +132,40 @@ The AppImage type-2 runtime (the start of NVForever-x86_64.AppImage)
 ==============================================================================
 Release 20251108 of https://github.com/AppImage/type2-runtime, unchanged, sha256
 $RUNTIME_SHA256. Its source: https://github.com/AppImage/type2-runtime/tree/20251108
-The runtime is MIT-licensed and statically links musl (MIT), libfuse3 (LGPL-2.1),
-squashfuse (BSD-2-Clause), zstd (BSD-3-Clause), zlib (Zlib) and mimalloc (MIT); their
-sources are at the projects' own repositories, at the versions the runtime's build names.
+
+The runtime is MIT-licensed and statically links:
+- libfuse 3.15.0 (LGPL-2.1), patched with patches/libfuse/mount.c.diff
+  (https://github.com/AppImage/type2-runtime/blob/20251108/patches/libfuse/mount.c.diff),
+  source: https://github.com/libfuse/libfuse/releases/tag/fuse-3.15.0
+- squashfuse 0.5.2 (BSD-2-Clause), built by scripts/common/install-dependencies.sh,
+  source: https://github.com/vasi/squashfuse/tree/0.5.2
+- zstd (BSD-3-Clause), zlib (Zlib), mimalloc (MIT), and musl (MIT), statically linked
+  from the runtime build image's libraries (their versions are not pinned in
+  install-dependencies.sh or src/runtime/Makefile); upstream sources:
+  https://github.com/facebook/zstd
+  https://zlib.net/
+  https://github.com/microsoft/mimalloc
+  https://git.musl-libc.org/cgit/musl/
+
+The full licence and copyright texts follow below.
 EOF
+for entry in \
+    "type2-runtime-LICENSE.txt:AppImage type2-runtime (MIT)" \
+    "libfuse-LGPL2.txt:libfuse 3.15.0 (LGPL-2.1, patched by type2-runtime)" \
+    "squashfuse-LICENSE.txt:squashfuse 0.5.2 (BSD-2-Clause)" \
+    "zstd-LICENSE.txt:zstd (BSD-3-Clause)" \
+    "zlib-LICENSE.txt:zlib (Zlib)" \
+    "mimalloc-LICENSE.txt:mimalloc (MIT)" \
+    "musl-COPYRIGHT.txt:musl libc (MIT)"; do
+    file=${entry%%:*}
+    title=${entry#*:}
+    [ -f "$RUNTIME_LICENSES/$file" ] || die "missing runtime licence text: $RUNTIME_LICENSES/$file"
+    {
+        printf '\n------------------------------------------------------------------------------\n%s\n------------------------------------------------------------------------------\n\n' "$title"
+        cat "$RUNTIME_LICENSES/$file"
+        printf '\n'
+    } >>"$lib/THIRD-PARTY-LICENSES.txt"
+done
 
 # Every shipped ELF file takes only the allowed libraries from the system (NEEDED) and looks for
 # none outside its own folder tree (RUNPATH, RPATH; none is set today).

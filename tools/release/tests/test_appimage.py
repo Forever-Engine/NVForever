@@ -261,6 +261,30 @@ class MetadataTest(unittest.TestCase):
             self.assertIn("is not a release tag", r.stderr)
             self.assertEqual(list((Path(t) / "out").iterdir()), [])
 
+    def test_runtime_licence_texts_are_bundled(self):
+        lic_dir = ROOT / "tools" / "release" / "licenses" / "appimage-runtime"
+        expected = [
+            "type2-runtime-LICENSE.txt",
+            "libfuse-LGPL2.txt",
+            "squashfuse-LICENSE.txt",
+            "zstd-LICENSE.txt",
+            "zlib-LICENSE.txt",
+            "mimalloc-LICENSE.txt",
+            "musl-COPYRIGHT.txt",
+        ]
+        for name in expected:
+            path = lic_dir / name
+            self.assertTrue(path.is_file(), name)
+            self.assertGreater(path.stat().st_size, 0, name)
+
+    def test_release_appimage_job_and_curl_have_timeouts(self):
+        release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        appimage_job = release_yml.split("\n  appimage:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        self.assertRegex(appimage_job, r"(?m)^    timeout-minutes: \d+$")
+        script = (ROOT / "tools" / "release" / "appimage.sh").read_text(encoding="utf-8")
+        self.assertIn("--connect-timeout", script)
+        self.assertIn("--max-time", script)
+
 
 @unittest.skipUnless(LINUX and shutil.which("bash"), "appimage.sh is a bash script")
 class ScriptTest(unittest.TestCase):
@@ -334,7 +358,18 @@ class BuildTest(unittest.TestCase):
         self.assertIn("X-AppImage-Version=0.0.1", (root / f"{ID}.desktop").read_text())
         meta = (root / "usr" / "share" / "metainfo" / f"{ID}.appdata.xml").read_text()
         self.assertIn('<release version="0.0.1"', meta)
-        self.assertIn("libfuse3 (LGPL-2.1)", (root / "usr" / "lib" / "nvforever" / "THIRD-PARTY-LICENSES.txt").read_text())
+        notices = (root / "usr" / "lib" / "nvforever" / "THIRD-PARTY-LICENSES.txt").read_text(encoding="utf-8")
+        for needle in [
+            "patches/libfuse/mount.c.diff",
+            "probonopd",
+            "GNU LESSER GENERAL PUBLIC LICENSE",
+            "squashfuse",
+            "Meta Platforms",
+            "Jean-loup Gailly",
+            "Microsoft Corporation",
+            "Rich Felker",
+        ]:
+            self.assertIn(needle, notices)
 
     @unittest.skipUnless(os.environ.get("NVF_APPIMAGE_MOUNT") == "1", "set NVF_APPIMAGE_MOUNT=1 (needs FUSE)")
     def test_mounted_run(self):

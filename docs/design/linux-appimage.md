@@ -55,9 +55,14 @@ metadata for tools that integrate AppImages (R1).
   refused, and so is an empty one (`$ORIGIN:`): glibc then loads a library from the folder the
   program is started from [observed 2026-12-24, a test program with that RUNPATH].
 - No update information is embedded: the launcher is the one updater (R3).
-- The runtime is built into the file, so its notices go into the AppImage's
-  `THIRD-PARTY-LICENSES.txt`: MIT, with static musl, libfuse3 (LGPL-2.1), squashfuse, zstd,
-  zlib and mimalloc, and a link to the pinned source (R12).
+- The runtime is built into the file, so its notice and full licence texts
+  (`tools/release/licenses/appimage-runtime/`: type2-runtime MIT, patched
+  libfuse 3.15.0 LGPL-2.1 with a link to `patches/libfuse/mount.c.diff`,
+  squashfuse 0.5.2 BSD-2-Clause, zstd BSD-3-Clause, zlib Zlib, mimalloc MIT,
+  and musl MIT) are appended to the AppImage's `THIRD-PARTY-LICENSES.txt` with
+  links to the pinned source (R12). `zstd`, `zlib`, `mimalloc`, and `musl` are
+  noted as coming from the runtime build image without pinned versions in
+  `install-dependencies.sh` / `src/runtime/Makefile`.
 
 ## AppRun
 
