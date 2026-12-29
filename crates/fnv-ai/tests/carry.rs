@@ -7246,10 +7246,12 @@ fn an_arrival_skips_only_as_much_walk_as_the_time_since_the_package_began_allows
     let f = fixture();
     let actor = FormId(R_TRAVEL);
     let now = 5.0_f32;
-    // (when it began, the player's trip in game hours, put there): not known, a package just
-    // begun through a load door, one begun an hour ago, the same hour spent on a fast travel
-    // (a trip's hours carry nobody along, fast-travel.md §4), an hour of play before a trip
-    // of an hour, and one changed in the arrival itself after a short trip, then a long one.
+    // A package running before the trip. (when it began, the player's trip in game hours, put
+    // there): not known, just begun through a load door, begun an hour ago, the same hour
+    // spent on a fast travel (a trip's hours carry nobody along, fast-travel.md §4: p193-p195,
+    // p185), and an hour of play before a trip of an hour. One changed in the arrival itself
+    // (`None`, the hour moved on in the trip) is put at its place after a short trip and a
+    // long one, as on main (Boone at his post, #1208; the next test too).
     let hour = 1.0 / 24.0;
     let cases = [
         (Some(None), 0.0, true),
@@ -7257,8 +7259,8 @@ fn an_arrival_skips_only_as_much_walk_as_the_time_since_the_package_began_allows
         (Some(Some(now - hour)), 0.0, true),
         (Some(Some(now - hour)), 1.0, false),
         (Some(Some(now - 2.0 * hour)), 1.0, true),
-        (None, 0.001, false),
-        (None, 2.0, false),
+        (None, 0.001, true),
+        (None, 2.0, true),
     ];
     for (since, away, put) in cases {
         let mut s = sim(&f, &[R_TRAVEL]);
@@ -7279,6 +7281,29 @@ fn an_arrival_skips_only_as_much_walk_as_the_time_since_the_package_began_allows
             assert!(s.events(R_TRAVEL).iter().any(|e| matches!(e, AiEvent::ArrivalWalks { package, length, allowed } if package.0 == P_TRAVEL_B && *length > *allowed)));
             assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling, "walks it");
         }
+    }
+}
+
+/// #9505, #1208: a package that changes in the arrival itself (the hour moved on in the trip)
+/// is not limited by the time: the actor is put at the end of its walk, however short the trip
+/// and however recent its last change (Boone at his post on a fast travel to Novac).
+#[test]
+fn an_arrival_puts_an_actor_whose_package_changed_in_the_arrival_at_its_place() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    for away in [0.0, 0.001, 10.33] {
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.run(0.5);
+        let e = s.game.extra.get_mut(&actor).unwrap();
+        // Its last change was just now, which a running package's walk would not have time
+        // for; the arrival chooses again and gets another package.
+        e.package_since = Some(5.0);
+        e.current_package = Some(FormId(P_SB_WANDER));
+        let arr = s.ai.arrive_after(&mut s.game, &s.nav, actor, &|_| true, away);
+        assert!(arr.is_some(), "away {away}: put at its place");
+        assert_eq!(s.game.current_package(actor), Some(FormId(P_TRAVEL_B)));
+        assert!(dist(s.feet(R_TRAVEL), [5250.0, 5250.0, 50.0]) < 5.0, "away {away}");
+        assert!(!s.events(R_TRAVEL).iter().any(|e| matches!(e, AiEvent::ArrivalWalks { .. })));
     }
 }
 

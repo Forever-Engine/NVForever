@@ -1891,8 +1891,9 @@ struct Trip {
     /// more than a frame's budget, and the line that ends the arrival names it.
     longest: Option<(String, f64)>,
     /// The player's own trip behind a loading screen: the game's clock (hours) as it set off.
-    /// Its arrival skips a walk only as far as the time since the package began allows, the
-    /// trip's hours included (`fnv_ai::Ai::arrive_after`, #9505). `None`: a place staged
+    /// Its arrival skips a walk of a package running before the trip only as far as the play
+    /// time since the package began allows, the trip's hours left out
+    /// (`fnv_ai::Ai::arrive_after`, #9505). `None`: a place staged
     /// ahead or a guest's arrival.
     began: Option<f64>,
 }

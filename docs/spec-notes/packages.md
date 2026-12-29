@@ -277,7 +277,8 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
     or created there gets its first package within 1 s (`NEWCOMER_SCAN`) [design]; one that
     walks in goes on at the loaded pace [design].
   - Out of the loaded area the actor's own process update makes the choice, every 18 s in the
-    cell buffer and every 120 s elsewhere (§9.1, `fnv_ai::process`), and nothing in between;
+    cell buffer, every 36 s in an interior behind a door of the loaded cells and every 120 s
+    elsewhere (§9.1, `fnv_ai::process`), and nothing in between;
     an actor without such updates chooses every 120 s (`UNLOADED_PACKAGE_INTERVAL`) [design:
     what the spread of 20 to 125 s follows is not known]. One on its way into the
     loaded area chooses at the pace of those inside [design, #10408].
@@ -1998,8 +1999,15 @@ their logs: the arrival put two kinds of actor where the original most likely do
   - When the package began (`Game::package_age_hours`):
     - a change of package: the time of the change;
     - an actor enabled in play: its first package began no earlier than the enabling;
-    - a package that changes in the arrival itself began during the trip, so it allows no
-      walk [design: the measurement had no such case];
+    - the limit holds only for a package already running before the trip, which is what
+      p193-p195 and p185 measured;
+    - a package that changes in the arrival itself (the hour moved on in the trip) is not
+      limited, and the actor is put at its place as before. Boone is at his post on a fast
+      travel to Novac in the evening [observed: the owner, #1208; smoke
+      `arrive-fast-travel-boone`]. The original also puts far actors at a new package's place
+      at once after a jump of the clock (p71a, §9). A first version of #10625 allowed such a
+      package no walk [design], and Boone and Manny Vargas walked 3,829 and 964 units in
+      sight [observed: in our game, the coordinator's run of that scene];
     - an actor there all along on its first package: not known, and it is put at the place
       as before (§8).
   - Not timed: a script's jump of the clock (§9, the original puts the far ones at the new

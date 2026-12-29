@@ -54,10 +54,14 @@
 //!   old places after the loading screen and only then walked]. They had skipped 6,000 to
 //!   8,200 units here and stood in Big Town. The short shift the original showed (82 to 261
 //!   units) is not explained and not built. When the package began is known for a change of
-//!   package and for an actor enabled in play. One that changes in the arrival itself began
-//!   during the trip, so it allows no walk [design: the measurement had none such]. For an
-//!   actor there all along on its first package it is not known, and it is put at the place as
-//!   before (Cass at the bar on entering).
+//!   package and for an actor enabled in play. The limit holds only for a package already
+//!   running before the trip, which is what was measured. One that changes in the arrival
+//!   itself (the hour moved on in the trip) is put at its place as before: Boone at his post
+//!   on a fast travel to Novac in the evening [observed: the owner, #1208; smoke
+//!   `arrive-fast-travel-boone`], as the original puts far actors at a new package's place at
+//!   once after a jump of the clock (p71a, docs/spec-notes/packages.md §9). For an actor there
+//!   all along on its first package it is not known when it began, and it is put at the place
+//!   as before (Cass at the bar on entering).
 //!
 //! Not put anywhere: an actor that is dead, unconscious, restrained, rooted, with its
 //! AI off, not in the world, in a combat state (Alert, Combat, Lost) or just put
@@ -157,10 +161,10 @@ impl Ai {
         game.package_chosen(actor);
         let package = package?;
         // How far it could have walked in play since its package began, when that is known:
-        // the trip's hours walk nobody, and one changed just now began during the trip
-        // (module notes).
+        // the trip's hours walk nobody. One changed just now (the hour moved on in the trip)
+        // is put at its place, unlimited (module notes).
         let changed = before.is_some_and(|b| b != package);
-        let hours = away.and_then(|away| if changed { Some(0.0) } else { game.package_age_hours(actor).map(|h| (h - away).max(0.0)) });
+        let hours = away.filter(|_| !changed).and_then(|away| game.package_age_hours(actor).map(|h| (h - away).max(0.0)));
         let walk = self.calm_speeds(actor).walk;
         let mut allowed = hours.map(|h| (h * 3600.0 / game.time_scale()) as f32 * walk);
         if game.package_def(&package).is_none_or(|d| placed_on_an_actor(game, actor, d)) {
