@@ -2720,7 +2720,7 @@ setbodyparttraitform	nvse_jip5	partial	Sets BPND form traits 0-5 for the session
 setbodyparttraitnumeric	nvse_jip5	partial	Sets BPND numeric traits 0-18 for the session, read by GetBodyPartTraitNumeric, storing the value unclamped. Limb damage, VATS and dismemberment keep the authored BPND values.
 setbookflags	nvse_jg1	partial	Writes the BOOK DATA flags byte as a session override read back by GetBookFlags, tested for 257 to 1 and minus 1 to 255, but the take and scroll consumers still read the authored item def and TempCloneForm books are rejected.
 setbookskill	nvse_jg1	partial	Accepts whole codes 32 to 46 or minus 1 and writes a session skill_code override read back by GetBookSkill, as probed, but reading the book still teaches the authored item skill and TempCloneForm books are rejected.
-setcameraangle	nvse_itr1	stub	Stores a camera angle override and clears it when disabled, but no camera code reads it and there is no getter so the view never changes.
+setcameraangle	nvse_itr1	partial	Stores camera Euler override in degrees; nvf-play script_camera applies it to PlayerCamera and CameraView until cleared; live return value (0) and visual Euler-order parity remain [documented]/[hypothesis].
 setcamerarotate	nvse_jg_nif	review	Sets or clears third-person camera axis angles, optional ref tracking and axis -1 capture (tested in jg_nif.rs). Capture, tracking-clear and clear-all semantics remain [hypothesis] inferred from mod scripts.
 setcamerashake	nvse_jg7	implemented	Shakes the view and the HUD for the seconds given (nvf-play shake.rs, #10355); the view's strength by the multiplier is a design choice.
 setcamerashakenohudshudder	nvse_jip2	implemented	Shakes the view alone for the seconds given (nvf-play shake.rs, #10355).
