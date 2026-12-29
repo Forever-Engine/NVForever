@@ -930,7 +930,10 @@ impl Game<'_> {
                 if (!kin || keeps_out) && !crate::provocation::helps(assistance, relation) {
                     continue;
                 }
-                if self.awareness.get(receiver).is_some_and(|a| a.alarms.iter().any(|x| x.owner == about)) {
+                // One that searches about the foe already, unless it only noticed a player
+                // itself: that one joins as one that knows nothing does (`crate::joining`).
+                let joins_a_player = about == foe && self.a_player(foe) && self.only_noticed(receiver, foe) && !self.no_combat_alert(receiver);
+                if !joins_a_player && self.awareness.get(receiver).is_some_and(|a| a.alarms.iter().any(|x| x.owner == about)) {
                     continue;
                 }
                 // A grudge against the foe it was called about, and against the starter it

@@ -328,10 +328,16 @@ killed Gibson's dogs.
   alarmed in it, and until #9882 those without a view searched, so an early kill left
   `[DANGER]` or `[CAUTION]` behind.
 - **Left as they were, not tried in the original**: targets other than a player (their
-  foes' comrades are called at once and search), and one that had noticed the player for
-  itself (Alert) before the first fight began. Indoors the rule is the same, as in
+  foes' comrades are called at once and search). Indoors the rule is the same, as in
   the original [observed: capture job `p53C_indoors_8021_9443`, 2026-12-24, #9892: called
   without having detected the player they joined after about 2 s or more, and stayed out when
   the first was dead by then].
+- **One that had noticed the player itself** (Alert) before the first fight began joins after the
+  same delay as one that knows nothing, searching until then, and stays out if the caller dies
+  first (#10426). In the original all four of a gang went for the player in 10 of 10 walks,
+  though they came on it one by one [observed: #10426, 2026-12-29]; that the call brings an
+  alerted one is [hypothesis]. Until then it was passed over, so it came later than one that had
+  seen nothing. One that heard a shot of the player's, was hurt or was called before is still
+  passed over [design: not measured].
 - **Not as observed yet**: one that joined and never detected the player searches after the fight as any
   Lost fighter does, up to 5 minutes [hypothesis].

@@ -29,6 +29,12 @@
 //!   [design: a bound, so nobody watches a target for good].
 //! - It detects the player standing, hears a shot of its or is hurt by it: over at once.
 //!
+//! One that had only noticed the player itself (Alert, searching) when the comrade called
+//! joins after the same delay, and stays out in the same way if the comrade dies first; it
+//! searches meanwhile [observed: #10426, 10 walks of 2026-12-29, where all four of a gang went
+//! for the player; hypothesis: that the call is what brought them. Until then such a one was
+//! passed over, and so came later than one that had seen nothing].
+//!
 //! Indoors the same holds [observed: capture job `p53C_indoors_8021_9443`, 2026-12-24, #9892;
 //! docs/spec-notes/combat-groups.md §5]. With another NPC as the target there is no wait:
 //! [`Game::joins_against_npc`] (#9213).
@@ -99,6 +105,10 @@ impl Game<'_> {
         let key = (actor, target);
         let in_the_open = det.band == Band::Detected && !det.target_sneaking;
         if in_the_open || !self.a_player(target) || self.awareness.state(actor) != State::Normal || self.knows_of(actor, target) {
+            // It searches for the player it noticed until its comrade's call is due.
+            if det.band != Band::Detected && self.only_noticed(actor, target) && self.awareness.waiting.get(&key).is_some_and(|w| w.called.is_some()) {
+                return false;
+            }
             // The wait is over, a comrade's call included: it is in the fight.
             if let Some(w) = self.awareness.waiting.remove(&key) {
                 self.answer_call(actor, w, det.band == Band::Detected);
@@ -135,7 +145,8 @@ impl Game<'_> {
     /// to a fight with a player, which `receiver` waits with or joins, instead of being
     /// alarmed now (module notes).
     pub(crate) fn call_waits(&mut self, receiver: FormId, sender: FormId, foe: FormId, about: FormId, at: [f32; 3]) -> bool {
-        if !self.a_player(foe) || self.awareness.state(receiver) != State::Normal || self.knows_of(receiver, foe) || self.no_combat_alert(receiver) {
+        let unaware = self.awareness.state(receiver) == State::Normal && !self.knows_of(receiver, foe);
+        if !self.a_player(foe) || !(unaware || self.only_noticed(receiver, foe)) || self.no_combat_alert(receiver) {
             return false;
         }
         let has_view = self.detection.pairs.get(&(receiver, foe)).is_some_and(|(d, _)| d.clear || d.band != Band::Hidden);

@@ -42,7 +42,9 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   documented re-centring). Normal → **Alert**.
 - A hostile **detected** (above 0) goes on the target list. From any state → **Combat**.
   Between NPCs and creatures one that is **noticed** with nothing solid between counts as
-  detected here (`Game::fights_on_notice`, #9213; actor-behaviour.md §2.3) [observed].
+  detected here (`Game::fights_on_notice`, #9213; actor-behaviour.md §2.3) [observed], but one
+  that is neutral, attacked only for its attacker's Very Aggressive nature, means nothing until
+  it is detected (`Game::neutral_only_noticed`, #10426).
 - **Events** (§4) the actor hears and **hurts** from a hostile are alarms too.
   Two attacks go **straight to Combat** [observed: `p60c_hit_from_range_out_9445` and `_in`,
   `p60e_far_hits_and_wide_shots_9445`, `p60b_gunfire_at_range_out_9445` and `_in`,

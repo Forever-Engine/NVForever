@@ -10,8 +10,9 @@ fights a real enemy once its detection value for it is about -20 or higher (a fi
 at -21), detected or not, cloaked or not, facing it or not. A comrade's call brings others only
 once the comrade detects the enemy.
 
-Ours: the same between NPCs, except with something solid between the two and for the player's
-teammates [design]. The **player** as the target is as before: fought when detected, looked for
+Ours: the same between NPCs, except with something solid between the two, for the player's
+teammates [design] and for a neutral that a Very Aggressive actor would attack, which has to be
+detected (#10426). The **player** as the target is as before: fought when detected, looked for
 from -20 to 0; one who is cloaked, in plain view and not sneaking is fought from -20 (#10085).
 
 In the original, A an Aggressive NPC of a faction that is the target's enemy. Before each trial A
@@ -28,6 +29,15 @@ stands idle for 20 s with the target far off, then the target is brought in; fiv
 6. **A creature** as A, an NPC enemy at -21 and -19.
 7. **After a noise.** An NPC enemy at -25 fires where A hears it and A searches; a comrade B then
    detects and fights that enemy. Does A join at once, or go on searching?
+8. **The same with the player** (#10426): A has noticed the player (-19 to -5) and searches; B
+   then detects and fights the player 1,000 and 2,500 units from A. Does A join, and how long
+   after? Once more with B killed 0.5 s after its fight began.
+9. **A neutral.** A Very Aggressive, an animal that is neutral to it standing at values of -19,
+   -5 and 10, nobody else about.
+
+In 1 and 2 the question is a fight or an alert: `IsInCombat` 1 with the player as
+`GetCombatTarget` is read for one that only notices too (#8021). What tells them apart is whether
+A runs at the player and strikes or fires while `GetDetected player` still reads 0.
 
 Sample A's `GetDetectionValue`, `GetDetected`, `IsInCombat`, `GetCombatTarget`, `IsWeaponOut` and
 position. Report for each trial the value in the last sample before the fight began, the time it

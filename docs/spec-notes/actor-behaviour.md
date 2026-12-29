@@ -368,6 +368,23 @@ measure: observer check 9907-detection-terms-left.
     check 9213-noticed-player-and-walls); and for a package with No Combat Alert, which fights
     "only on full detection" [documented: §1.2]. Creatures were not tried either; they follow
     the NPCs [hypothesis].
+- **The player only noticed is looked for, not fought** [observed: #8021, `p116a`, `p116b` and
+  `p116c`, combat-groups.md §1, and #5581, `alert_quick_drop_10`, npc-behaviour-compare.md §17.2]:
+  `IsInCombat` reads 1 with the player as the combat target from the alert threshold on, but
+  nobody is called, and it is over some 10 s after the player drops out of notice, as a fight is
+  not. So those two readings do not tell a fight from an alert. In #10426's walks they began at
+  about the distances where the value passes -20, which fits an alert as well as a fight; whether
+  one that notices the player closes in and strikes before it detects them is observer check
+  9213-noticed-player-and-walls.
+- **A neutral only noticed is left alone** [observed: #10426, 10 walks, 2026-12-29: four Very
+  Aggressive gang members on their patrol never left it for the grazing animals up the ridge; the
+  player was the first target of each, and in 4 walks one or more turned on an animal 12 s or more
+  into the chase, 1,400 to 2,500 units from it]. **NVForever** (`Game::neutral_only_noticed`): an
+  actor that attacks another only because it is Very Aggressive and the two are neutral takes it up
+  once it detects it, not from the alert threshold, and does not search for it either
+  [hypothesis: that detection is the mark; the values for the animals were not read]. A grudge, a
+  script's order or a fight already begun makes it as any enemy. From #9213 until then such a
+  neutral was fought from the alert threshold, which those trials, with real enemies, do not show.
 - **A cloaked hostile** (Invisibility or Chameleon at least 1, so no visual term) that does
   not sneak is fought by an actor that would attack it, detected or not [observed: #9907,
   det_11, 48 of 48 at 300 and 1,000 units, the player and an NPC, 19 of them never read as
