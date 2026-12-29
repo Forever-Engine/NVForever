@@ -1732,7 +1732,9 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
   saves frame time outdoors, shadows of moving things away from you update at a half or a
   quarter of the frame rate; the nearest cascade, where you and the people near you shade
   yourselves, is drawn every frame since #9191, `[design]`); or Quality (four cascades, the
-  farther ones drawn less often). The original casts none from the world.
+  farther ones drawn less often). In both, the cascades that a very large actor in view
+  reaches into are drawn every frame (#10714, `[design]`). The original casts none from the
+  world.
   Quality by default in the game.
 - Shown as a list since the menu overhaul; an older slider number in the INI still loads as
   the nearest choice.
