@@ -368,14 +368,30 @@ measure: observer check 9907-detection-terms-left.
     check 9213-noticed-player-and-walls); and for a package with No Combat Alert, which fights
     "only on full detection" [documented: §1.2]. Creatures were not tried either; they follow
     the NPCs [hypothesis].
-- **The player only noticed is looked for, not fought** [observed: #8021, `p116a`, `p116b` and
-  `p116c`, combat-groups.md §1, and #5581, `alert_quick_drop_10`, npc-behaviour-compare.md §17.2]:
-  `IsInCombat` reads 1 with the player as the combat target from the alert threshold on, but
-  nobody is called, and it is over some 10 s after the player drops out of notice, as a fight is
-  not. So those two readings do not tell a fight from an alert. In #10426's walks they began at
-  about the distances where the value passes -20, which fits an alert as well as a fight; whether
-  one that notices the player closes in and strikes before it detects them is observer check
-  9213-noticed-player-and-walls.
+- **An enemy that only notices the player goes for them** [observed: #10426, comment of
+  2026-12-29 on the recordings `p116a` and `p116b` of 2026-12-27: a Powder Ganger facing the
+  sneaking player from 1,900 units outdoors or 900 indoors, slowed to 5 %, 21 trials of 25 s with
+  the value held between -20 and -1 nearly all the time and GetDetected 0]:
+  - in all 21 the player was its combat target from about the first noticed sample, its weapon was
+    out within 2 s, and it moved towards the player the whole time; none gave up;
+  - its pace, scaled up from the 5 %, is about 90 to 115 units a second, a walk [hypothesis: that
+    speed scales evenly];
+  - it calls nobody (combat-groups.md §1, #8021), and it is over some 10 s after the player drops
+    out of notice (#5581, `alert_quick_drop_10`, npc-behaviour-compare.md §17.2).
+  - In 12 walks past four Vipers [observed: #10426, `p200a`, `p201a`, `p201b`, `p203b`, `p206b`,
+    comment of 2026-12-29] two of them left their patrol for the player at 2,840 to 3,860 units in
+    all 24 cases, in 22 before the comrade nearest the player fought, so no call started them.
+    They walked at about 100 units a second for 2 to 4 s, then ran at about 300. Whether the
+    player was detected by then was not recorded; that detection is what makes them run is a
+    [hypothesis].
+  - **NVForever** (`Game::goes_for_noticed`, `fnv_ai::alert`): in Alert, one that notices a player
+    now has them as its combat target, weapon out, and walks at where they were last measured, for
+    as long as it notices them. Detected, it runs and fights as before; hidden, they are searched
+    for and it lets go as before. It holds its fire and its blows until it detects them
+    [hypothesis: not measured, observer check 9213-noticed-player-and-walls; the rule is one line
+    of `Game::fights_on_notice`]. With no way to them it searches as before. A wall between makes
+    no difference, and one in Lost goes on searching [design: neither was measured].
+  - Until then this note called it an alert and no fight, and NVForever searched midway.
 - **A neutral only noticed is left alone** [observed: #10426, 10 walks, 2026-12-29: four Very
   Aggressive gang members on their patrol never left it for the grazing animals up the ridge; the
   player was the first target of each, and in 4 walks one or more turned on an animal 12 s or more

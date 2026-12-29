@@ -427,8 +427,8 @@ fn a_neutral_only_noticed_is_left_alone() {
     assert_eq!(g.fighting_target_of(FIRST), Some(BYSTANDER));
 }
 
-/// #10426: one that has noticed the player and searches joins a comrade's fight with it after
-/// the same delay as one that knows nothing; the comrade dead by then, it only searches on.
+/// #10426: one that has noticed the player joins a comrade's fight with it after the same
+/// delay as one that knows nothing; the comrade dead by then, it stays in Alert.
 /// Nobody that notices the player fights it without a comrade that detects it.
 #[test]
 fn one_that_noticed_the_player_joins_a_comrades_fight() {
@@ -437,6 +437,8 @@ fn one_that_noticed_the_player_joins_a_comrades_fight() {
         for _ in 0..8 {
             three(g, [Noticed, Noticed, Hidden]);
             assert_eq!((g.awareness.state(FIRST), g.awareness.state(SECOND)), (State::Alert, State::Alert));
+            assert_eq!(g.combat_target_of(SECOND), Some(PLAYER), "its target, though it calls nobody");
+            assert_eq!(g.goes_for_noticed(SECOND).map(|x| x.0), Some(PLAYER));
         }
     };
     // Still noticing the player, or having lost it since.

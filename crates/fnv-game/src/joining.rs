@@ -29,11 +29,12 @@
 //!   [design: a bound, so nobody watches a target for good].
 //! - It detects the player standing, hears a shot of its or is hurt by it: over at once.
 //!
-//! One that had only noticed the player itself (Alert, searching) when the comrade called
-//! joins after the same delay, and stays out in the same way if the comrade dies first; it
-//! searches meanwhile [observed: #10426, 10 walks of 2026-12-29, where all four of a gang went
-//! for the player; hypothesis: that the call is what brought them. Until then such a one was
-//! passed over, and so came later than one that had seen nothing].
+//! One that had only noticed the player itself (Alert) when the comrade called goes for the
+//! player anyway ([`Game::goes_for_noticed`]) and joins the fight, running and striking, after
+//! the same delay; if the comrade dies first it goes on as it was [observed: #10426, 12 walks of
+//! 2026-12-29: two of a gang went for the player in 22 of 24 cases before a comrade fought, so
+//! no call starts that; design: the joining, which was not measured for such a one. Until
+//! #10426 it was passed over, and so came later than one that had seen nothing].
 //!
 //! Indoors the same holds [observed: capture job `p53C_indoors_8021_9443`, 2026-12-24, #9892;
 //! docs/spec-notes/combat-groups.md §5]. With another NPC as the target there is no wait:
@@ -105,7 +106,7 @@ impl Game<'_> {
         let key = (actor, target);
         let in_the_open = det.band == Band::Detected && !det.target_sneaking;
         if in_the_open || !self.a_player(target) || self.awareness.state(actor) != State::Normal || self.knows_of(actor, target) {
-            // It searches for the player it noticed until its comrade's call is due.
+            // It goes for the player it noticed, or searches, until its comrade's call is due.
             if det.band != Band::Detected && self.only_noticed(actor, target) && self.awareness.waiting.get(&key).is_some_and(|w| w.called.is_some()) {
                 return false;
             }

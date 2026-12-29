@@ -12,8 +12,8 @@ once the comrade detects the enemy.
 
 Ours: the same between NPCs, except with something solid between the two, for the player's
 teammates [design] and for a neutral that a Very Aggressive actor would attack, which has to be
-detected (#10426). The **player** as the target is as before: fought when detected, looked for
-from -20 to 0; one who is cloaked, in plain view and not sneaking is fought from -20 (#10085).
+detected (#10426). A **player** from -20 to 0 is walked at, weapon out, nobody called and no shot
+or blow until they are detected (#10426); one who is cloaked, in plain view and not sneaking is fought from -20 (#10085).
 
 In the original, A an Aggressive NPC of a faction that is the target's enemy. Before each trial A
 stands idle for 20 s with the target far off, then the target is brought in; five trials each,
@@ -35,9 +35,9 @@ stands idle for 20 s with the target far off, then the target is brought in; fiv
 9. **A neutral.** A Very Aggressive, an animal that is neutral to it standing at values of -19,
    -5 and 10, nobody else about.
 
-In 1 and 2 the question is a fight or an alert: `IsInCombat` 1 with the player as
-`GetCombatTarget` is read for one that only notices too (#8021). What tells them apart is whether
-A runs at the player and strikes or fires while `GetDetected player` still reads 0.
+In 1 and 2 part is answered [observed: #10426, `p116a`, `p116b`]: one that only notices the
+player has them as its combat target, draws and closes in. **Open** (probe p210): does it strike
+or fire, and does it run, while `GetDetected player` still reads 0; and how long it keeps coming.
 
 Sample A's `GetDetectionValue`, `GetDetected`, `IsInCombat`, `GetCombatTarget`, `IsWeaponOut` and
 position. Report for each trial the value in the last sample before the fight began, the time it

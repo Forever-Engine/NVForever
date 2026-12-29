@@ -960,7 +960,8 @@ Not checked: comrades with no sight of the player, and a group indoors.
 ### 12.5 Searching together [documented: GECK wiki Combat Search; design for the split]
 
 - A hostile only **noticed** (−20 to 0) is searched for midway between the actor and it
-  [documented]; anything else (an event, a lost target, an ally's alarm) where it happened.
+  [documented]; a player noticed now, in Alert, is walked at instead of searched for [observed:
+  #10426; alert.md §5]; anything else (an event, a lost target, an ally's alarm) where it happened.
 - The comrades searching for the same actor's alarm are a **search party**
   (`Game::search_party`): each takes its own sector of the circle round the search's
   centre (index i of n: angles 360°·i/n to 360°·(i+1)/n) [design: the wiki has the group

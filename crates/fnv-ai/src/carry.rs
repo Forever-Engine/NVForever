@@ -494,6 +494,9 @@ pub enum AiEvent {
     /// In Alert or Lost it sets off to search at `to`, `away` units from it, a way of
     /// `length` units, for what `about` did (`crate::alert`).
     Search { about: FormId, to: [f32; 3], away: f32, length: f32 },
+    /// In Alert it goes for `target`, a player it only notices, `away` units from it: to
+    /// `to`, a way of `length` units, at a walk (#10426).
+    GoesForNoticed { target: FormId, to: [f32; 3], away: f32, length: f32 },
     /// It looks about at `at` for `seconds`.
     SearchLook { at: [f32; 3], seconds: f32 },
     /// In Combat it stops and faces `target`, `away` units from it.

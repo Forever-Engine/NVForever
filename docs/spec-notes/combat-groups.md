@@ -94,7 +94,9 @@ town's side.
     themselves, and it only brackets the reach: between 2,280 and 2,990 units outdoors,
     between 1,270 and 1,770 indoors, which fits the tables above.
   - `IsInCombat` reads 1 for the one that only notices, with the player as its combat target,
-    so in the original it does not tell who calls.
+    so in the original it does not tell who calls. Nor is it a mere alert: the same recordings
+    show it with its weapon out and closing in on the player all the while (actor-behaviour.md
+    §2.3, #10426).
   - HELIOS One, the player standing at (-2987, -648): 0x0009A260 noticed them in 24 of 25
     readings and never detected them. It brought in none of the four robots at their
     stations 490 to 1,240 units from the player.
@@ -333,10 +335,10 @@ killed Gibson's dogs.
   without having detected the player they joined after about 2 s or more, and stayed out when
   the first was dead by then].
 - **One that had noticed the player itself** (Alert) before the first fight began joins after the
-  same delay as one that knows nothing, searching until then, and stays out if the caller dies
-  first (#10426). In the original all four of a gang went for the player in 10 of 10 walks,
-  though they came on it one by one [observed: #10426, 2026-12-29]; that the call brings an
-  alerted one is [hypothesis]. Until then it was passed over, so it came later than one that had
+  same delay as one that knows nothing. Until then, and if the caller dies first, it walks at the
+  player for as long as it notices them (actor-behaviour.md §2.3, #10426). In the original two
+  of a gang went for the player in 22 of 24 cases before their comrade fought, so no call starts
+  that [observed: #10426, 2026-12-29]; that a call turns it into a fight is [design]. Until #10426 it was passed over, so it came later than one that had
   seen nothing. One that heard a shot of the player's, was hurt or was called before is still
   passed over [design: not measured].
 - **Not as observed yet**: one that joined and never detected the player searches after the fight as any
