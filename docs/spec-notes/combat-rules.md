@@ -203,7 +203,7 @@ each the identity by default. Reading PERK records is a later step.
     throughout], up / down: Brass Knuckles 0.43 / 0.10 (`h2hattackright_b` 0.42 / 0.10), Combat
     Knife 0.74 / 0.12 (`1hmattackleft_a` 0.74 / 0.08), Baseball Bat and Super Sledge 1.08 up
     (`2hmattackright_a` 1.08 / 0.99) and up to 1.4 down as one blow runs into the next; power
-    attacks: Brass Knuckles 2.31 / 1.08 (`h2hattackpower` 2.29 / 1.10), Baseball Bat and Super
+    attacks: Brass Knuckles 2.31 / 1.08 (`h2hattackpower` 2.31 / 1.10), Baseball Bat and Super
     Sledge 2.97 / 0.02 (`2hmattackpower` 2.97 / 0.02), Combat Knife 0.16 / 1.75 (clip not
     found). For throws, jams and the perks' special moves this is the same rule, not measured
     [hypothesis]. The rule reaches many clips: in `Fallout - Meshes.bsa` 88 of 103 attack
