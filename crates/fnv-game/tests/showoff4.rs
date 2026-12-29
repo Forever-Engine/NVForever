@@ -240,6 +240,9 @@ fn enable_parents_can_be_changed_and_ignored() {
     // SetEnableParent: the child follows its parent again, explicit null 0 and non-ref
     // args leave the existing parent intact, self-parent binds safely without looping,
     // and omitted arg clears the parent [observed: fix_sep_01_setenableparent].
+    // Note: the immediate `on(&g, CHILD)` check below asserts NVForever's current
+    // synchronous enable-parent linkage ([known difference] vs live FNV's same-frame
+    // delay; deferred multi-tick propagation in fnv-sim is tracked separately).
     assert_eq!(n(&mut g, "TestChildRef.SetEnableParent TestParentRef"), 0.0);
     q(&mut g, "TestParentRef.Disable");
     assert!(!on(&g, CHILD), "follows the parent");
