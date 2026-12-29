@@ -5146,7 +5146,7 @@ fn a_creature_steps_back_facing_its_target() {
         if creature {
             s.game.awareness.keep_off.insert(FormId(R_SB_NOTHING), 0.0);
         }
-        fight_on(&mut s, 0.1, &mut OnFoot);
+        fight_on(&mut s, 0.5, &mut OnFoot);
         assert_eq!(s.ai.agents[&FormId(R_SB_NOTHING)].walker.sidestep, creature);
     }
 }
