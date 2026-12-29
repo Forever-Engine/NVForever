@@ -31,16 +31,19 @@ impl Plugin for ScriptInputPlugin {
             .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemods::FrameBegin).before(crate::pipboy::TouchPointerSet))
             // [design, #2200] Scripts see consumed switching presses as absent too.
             // Order `sync_script_pad_block` before every filtered ActionPads consumer in PreUpdate
-            // (menu translation, binding resolver, ask-hold settling, pointer follow, and script_input).
+            // (menu translation, binding resolver, ask-hold settling, pointer follow, and ScriptInputSet)
+            // without membership in ScriptInputSet (which would create a transitive set cycle).
             .add_systems(
                 PreUpdate,
                 sync_script_pad_block
-                    .in_set(ScriptInputSet)
+                    .after(crate::codemods::FrameBegin)
+                    .after(crate::script_cursor::refresh)
+                    .after(crate::script_draw::collect_refreshes)
+                    .before(ScriptInputSet)
                     .before(crate::pad::menu_keys)
                     .before(crate::pad::resolver::resolve)
                     .before(crate::bindings::settle_ask_hold)
-                    .before(crate::pad::pointer::follow)
-                    .before(script_input),
+                    .before(crate::pad::pointer::follow),
             )
             .add_systems(PreUpdate, script_input.in_set(ScriptInputSet).after(crate::pad::device::automatic).after(crate::pad::update_stick_buttons))
             .add_systems(PreUpdate, publish_virtual_controls.run_if(resource_exists::<Bindings>).after(script_input).before(crate::pipboy::TouchPointerSet).after(crate::pad::PlatformInputSystems::Remember).before(bevy::ui::UiSystems::Focus))

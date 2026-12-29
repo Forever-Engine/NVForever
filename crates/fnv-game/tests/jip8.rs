@@ -526,19 +526,22 @@ fn disable_trigger_suppresses_trigger_events_until_enabled() {
     g.set_pad_triggers(0.0, 0.0);
     assert_eq!(counts(&mut g), (2, 1, 0, 0));
 
-    // 5) Right trigger independence + HoldTrigger / ReleaseTrigger suppression.
-    q(&mut g, "DisableTrigger 1\nHoldTrigger 1");
+    // 5) Right trigger independence: physical right trigger is suppressed while disabled,
+    //    leaving left trigger unaffected, while script HoldTrigger/ReleaseTrigger still drives edges.
+    q(&mut g, "DisableTrigger 1");
+    g.set_pad_triggers(0.0, 0.9);
     g.set_pad_triggers(0.0, 0.0);
     assert_eq!(counts(&mut g), (2, 1, 0, 0));
-    q(&mut g, "ReleaseTrigger 1");
-    g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (2, 1, 0, 0));
-    q(&mut g, "EnableTrigger 1\nHoldTrigger 1");
+    q(&mut g, "HoldTrigger 1");
     g.set_pad_triggers(0.0, 0.0);
     assert_eq!(counts(&mut g), (2, 1, 1, 0));
     q(&mut g, "ReleaseTrigger 1");
     g.set_pad_triggers(0.0, 0.0);
     assert_eq!(counts(&mut g), (2, 1, 1, 1));
+    q(&mut g, "EnableTrigger 1");
+    g.set_pad_triggers(0.0, 0.9);
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 1, 2, 2));
 
     // 6) Session reset: fresh Game starts with triggers enabled.
     let mut fresh = game(&f);
