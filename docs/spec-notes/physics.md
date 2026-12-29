@@ -733,7 +733,8 @@ display case, and a resting dropped item not woken by `SetPos` (§4.3, `pc_drop_
   not change by 0.001 unit in 600 frames [observed: job p66a_support_disabled_9337,
   2026-12-26]. So a loose reference's body that is asleep when the reference under it is
   disabled (by itself or through its enable parent) stays asleep
-  (`PhysWorld::remove_ref_leaving_rest`); it wakes as above, by a hit, a push, a grab or
+  (`PhysWorld::remove_ref_leaving_rest`; it is never woken, for even one step awake
+  dropped it 0.1 unit [observed: smoke `ttw-jury-street-pot-disabled`, 2026-12-29]); it wakes as above, by a hit, a push, a grab or
   a body moving into it, and then falls. One still awake goes on falling. **Not
   measured**, and left as it was: a support that is taken, deleted or destroyed by damage
   (a destruction stage's Disable too, `Game::disabled_by_damage`), and a ragdoll lying on

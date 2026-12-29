@@ -2540,6 +2540,51 @@ fn what_lies_on_a_disabled_support_stays_in_the_air_until_pushed() {
 }
 
 #[test]
+fn what_lies_on_a_disabled_loose_support_does_not_move_at_all() {
+    // The support is a loose thing asleep too, as the pot under a bucket: a body of the
+    // same island, which has to be split after losing it. None may take a step meanwhile.
+    // Two things lie on it, and a third beside the support touches it.
+    for settled in [false, true] {
+        for query_first in [false, true] {
+            let mut w = ground();
+            w.add_ref(&at(0x9C, [100.0, 100.0, 250.0]), &[object(boxed([60.0, 60.0, 10.0]), Motion::Static)]);
+            add_asleep(&mut w, 0x9B, [100.0, 100.0, 270.0], [15.0, 15.0, 10.0]);
+            add_asleep(&mut w, 0x99, [94.0, 100.0, 285.0], [5.0, 5.0, 5.0]);
+            add_asleep(&mut w, 0x9A, [106.0, 100.0, 285.0], [5.0, 5.0, 5.0]);
+            add_asleep(&mut w, 0x98, [120.0, 100.0, 265.0], [5.0, 5.0, 5.0]);
+            if settled {
+                // Struck, and come to rest by themselves.
+                w.wake_ref(0x9B);
+            }
+            for _ in 0..600 {
+                w.step();
+            }
+            let ids = [0x98, 0x99, 0x9A];
+            let before = ids.map(|id| w.ref_bodies(id)[0]);
+            assert!(before.iter().all(|b| b.sleeping), "{before:?}");
+            assert!(w.remove_ref_leaving_rest(0x9B));
+            if query_first {
+                let _ = down(&mut w, 0.0, 0.0);
+            }
+            for step in 0..60 {
+                w.step();
+                for (id, b) in ids.iter().zip(&before) {
+                    let now = w.ref_bodies(*id)[0];
+                    assert!(now.sleeping && now.translation == b.translation, "settled {settled}, {id:X} after step {step}: {now:?}, was {b:?}");
+                }
+                assert_eq!(w.island_split(), None);
+            }
+            // Struck, it falls.
+            assert!(w.push_ref(0x99, before[1].translation, [-10.0, 0.0, 0.0], 1000.0).is_some());
+            for _ in 0..120 {
+                w.step();
+            }
+            assert!(height(&w, 0x99) < before[1].translation[2] - 5.0);
+        }
+    }
+}
+
+#[test]
 fn a_body_coming_to_rest_on_a_support_stays_when_that_is_disabled() {
     // Dropped awake and settled by the physics, not placed asleep: the hat of the
     // measurement.
