@@ -216,7 +216,7 @@ fn get_quest_flag_5_latches_across_hide_reset_override_save_and_absent() {
         assert_ne!(unresolved, 0);
         assert!(g.world.forms.get(fnv_sim::FormId(unresolved)).is_none());
         assert_eq!(
-            fnv_extender::nvse::call(g, &mut Default::default(), "getquestflag", None, &[XVal::Ref(unresolved), XVal::Num(5.0)]),
+            fnv_extender::nvse::call(g, &Default::default(), "getquestflag", None, &[XVal::Ref(unresolved), XVal::Num(5.0)]),
             Some(Ok(XVal::Num(0.0))),
             "nonzero unresolved FormID must return 0"
         );
