@@ -182,10 +182,18 @@ fn the_level_up_menu_and_the_pause_menu_take_the_asks() {
     assert_eq!(g.showoff.b5.levelup.page_request, Some(2));
     assert_eq!(n(&mut g, "SetLevelUpMenuCanExitEarly 1"), 1.0);
     assert!(g.showoff.b5.levelup.can_exit_early);
-    // With a menu open, no second menu (see docs/spec-notes/ext-showoff.md).
+    // Calling ShowSkillMenu while LevelUpMenu is already open updates points and returns 1;
+    // ShowSkillMenu 0 0 closes it and returns 0 [observed: fix_so_01_showskillmenu].
+    assert_eq!(n(&mut g, "ShowSkillMenu 3 1"), 1.0);
+    assert!(g.menu_open(menus::LEVEL_UP));
+    assert_eq!(n(&mut g, "GetLevelUpMenuPoints 0"), 3.0);
+    assert_eq!(n(&mut g, "ShowSkillMenu 0 0"), 0.0);
+    assert!(!g.menu_open(menus::LEVEL_UP));
+    // With a different menu open, ShowSkillMenu refuses with 0.
+    g.open_menu(menus::CONTAINER);
     assert_eq!(n(&mut g, "ShowSkillMenu 5"), 0.0);
     g.close_menu();
-    // ShowSkillMenu 0 0: no points and not to be shown anyway.
+    // ShowSkillMenu 0 0 with no menu open: no points and not to be shown anyway.
     assert_eq!(n(&mut g, "ShowSkillMenu 0 0"), 0.0);
     let asks = g.showoff.b5.pause_asks;
     q(&mut g, "ShowPauseMenu 3");

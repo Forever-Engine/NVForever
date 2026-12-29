@@ -246,15 +246,21 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // `[numSkills] [showDespiteNoPoints] [title]`: the skills page as the last page;
         // the level's points by default; with no points and showDespiteNoPoints 0 it does
-        // not open (0) [documented: ShowSkillMenu, alias ShowSkillsMenu].
+        // not open (0, closing an open LevelUpMenu); calling while LevelUpMenu is already
+        // open updates points and returns 1, while another open menu refuses with 0
+        // [documented: ShowSkillMenu, alias ShowSkillsMenu; observed: `fix_so_01_showskillmenu`:
+        // `z0=0(m=0)|open=1(m=1027,p=0)|b3=1(m=1027,p=3)|b0=0(m=0,p=-1)|aft=0`].
         "showskillmenu" | "showskillsmenu" => {
-            if g.menu.is_some() {
+            if g.menu.is_some_and(|m| m != fnv_game::game::menus::LEVEL_UP) {
                 return Some(Ok(zero));
             }
             let level = g.player_level() as i32;
             let n = num(args, 0, -1.0) as i32;
             let points = if n > -1 { n } else { fnv_game::levelup::points_for(g, level) };
             if points <= 0 && num(args, 1, 1.0) == 0.0 {
+                if g.menu == Some(fnv_game::game::menus::LEVEL_UP) {
+                    g.close_menu();
+                }
                 return Some(Ok(zero));
             }
             g.showoff.b5.levelup.open_as = Some(LevelUpOpen { perks_only: false, count: Some(points), title: text(args, 2) });
