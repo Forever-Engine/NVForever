@@ -1169,7 +1169,7 @@ mod tests {
         }
         let picks4: Vec<u8> = (0..32).map(|_| cam.pick_next_allowed(&four, true, &mut next_rand)).collect();
         assert!(picks4.iter().all(|&a| [1, 3, 6, 11].contains(&a)));
-        let fixed_cycle = picks4.chunks_exact(4).all(|c| c == &picks4[..4]);
+        let fixed_cycle = picks4.as_chunks::<4>().0.iter().all(|c| c == &picks4[..4]);
         assert!(!fixed_cycle, "4-element random pool must not repeat a fixed 4-cycle: {picks4:?}");
     }
 
