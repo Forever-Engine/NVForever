@@ -258,7 +258,7 @@ pub struct Tables {
     /// session ends waits for them to come back.
     pub stake_held: bool,
     /// A joined seat has offered caps the owner could still agree to.
-    pub(crate) stake_offered: bool,
+    pub stake_offered: bool,
     /// The view last sent and when (real seconds).
     pub sent: Option<(f32, Option<TableView>)>,
 }
