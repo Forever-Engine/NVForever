@@ -172,3 +172,40 @@ pub(crate) fn respawn(
 fn pelvis_body(c: &Corpse) -> usize {
     c.data.bodies.iter().position(|b| b.object.node.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("pelvis"))).unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outfits::tests::{empty_world_data, game, spawn_fixture};
+    use nvf_play::script::with_world;
+    use nvf_play::sim::SimState;
+
+    /// The place a body came to rest reaches the played world, which the residents' `drive`
+    /// reads the raised actor's place from (`with_world`), not only the world the game holds
+    /// between scripts.
+    #[test]
+    fn a_raised_actor_stands_where_its_body_lay_in_the_played_world() {
+        let (mut app, old, _files) = spawn_fixture(true);
+        let w = app.world_mut();
+        let id = FormId(w.get::<ActorRig>(old).unwrap().reference);
+        let at = [300.0, 40.0, 7.0];
+        let mut sim = w.resource_mut::<SimState>();
+        assert_eq!(sim.world.peek(id).unwrap().pos, [0.0; 3], "it died away from where its body lies");
+        let mut g = game(fnv_sim::World::new(sim.forms, sim.refs, Default::default()));
+        g.extra.entry(id).or_default().dead = true;
+        let mut script = ScriptState::over_plugins(&[]);
+        script.rt.as_mut().unwrap().game = g;
+        // The script's ResurrectActor runs with the played world in the game.
+        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| rt.game.resurrect(id, false));
+        let mut ragdolls = Ragdolls::default();
+        ragdolls.rest.insert(id.0, vec![Some(fnv_collide::Iso { translation: at, ..fnv_collide::Iso::IDENTITY })]);
+        app.insert_resource(empty_world_data()).insert_resource(script).insert_resource(ragdolls).init_resource::<Time>().add_systems(Update, show_resurrections);
+        app.update();
+        let mut script = app.world_mut().remove_resource::<ScriptState>().unwrap();
+        let rt = script.rt.as_mut().unwrap();
+        assert!(!app.world().resource::<Ragdolls>().rest.contains_key(&id.0), "the resurrection was taken up");
+        assert!(rt.game.teleported.contains(&id), "and its walker is told to start again");
+        let read = with_world(rt, &mut app.world_mut().resource_mut::<SimState>(), |rt| rt.game.world.peek(id).map(|s| s.pos));
+        assert_eq!(read, Some(at), "where the engine puts it");
+    }
+}
