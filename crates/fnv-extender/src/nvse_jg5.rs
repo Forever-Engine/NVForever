@@ -326,6 +326,29 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             alt_mut(g, f, *b"MODS").retain(|a| i64::from(a.index) != at);
             XVal::Num(1.0)
         }
+        // `armor model index`: that 3D index's alternate texture on `model` (1-4: MODS,
+        // MO3S, MO2S, MO4S) removed, every one for -1 [documented: ClearArmorAltTexture];
+        // -1 returns 1 on model 1..=4 even when no overrides exist, while model 0/5 or a
+        // specific absent index returns 0 [observed: plugin-odds; observed 2026-11-24:
+        // `w6t2_30_jg5_get_weapons_for_mod_and_armor_alt_tex`
+        // (`tools/capture/nvse/catalogs/wave6_t2_observed_matches.json`):
+        // `clr(1m1=1,10=0,4m1=1,0m1=0,5m1=0,199=0)`; zero DLL, PDB, or third-party source
+        // consulted]. Removing a present specific index returning 1 and TempCloneForm
+        // isolation follow ClearWeaponAltTexture / SetArmorAltTexture [hypothesis].
+        "cleararmoralttexture" => {
+            let f = uncloned_of_sig(g, form(args, 0), b"ARMO");
+            let sub = f.and_then(|f| alt_sub(g, f, index(args, 1)));
+            let (Some(f), Some(sub), Some(at)) = (f, sub, index(args, 2)) else { return Some(Ok(zero)) };
+            if at == -1 {
+                alt_mut(g, f, sub).clear();
+                return Some(Ok(XVal::Num(1.0)));
+            }
+            if alt_textures(g, f, sub).iter().all(|a| i64::from(a.index) != at) {
+                return Some(Ok(zero));
+            }
+            alt_mut(g, f, sub).retain(|a| i64::from(a.index) != at);
+            XVal::Num(1.0)
+        }
         // ---- armour ----
         // `armor flag female [on]`: the FaceGen model flags, 0 head, 1 torso, 2 right
         // hand, 3 left hand, of the male (MODD) or female (MOSD) biped model [documented:
