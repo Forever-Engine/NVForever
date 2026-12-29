@@ -757,7 +757,7 @@ fn spawn_prop(
     }
     let mut all = vec![root, file_root];
     all.extend(&nodes);
-    for shape in &prepared.shapes {
+    for (_, shape) in prepared.shapes_at_rest() {
         let e = commands
             .spawn((Mesh3d(shape.mesh.clone()), MeshMaterial3d(shape.material.clone()), to_t(&shape.own), Visibility::Inherited))
             .id();
