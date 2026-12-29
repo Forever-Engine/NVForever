@@ -182,8 +182,9 @@ collection is still attempted when writing the text fails.
   covered. The dump is binary and is sent as written: the server scrubs the user name
   from its module paths [documented: LootJunkieAzza/NVForever-Data, #2109], but thread
   stacks can still hold other text, so dumps are private like logs (§6). Writing the dump does not depend on opting in (it helps players who send
-  files by hand); sending it does. Symbols (PDBs) for each release are uploaded to the
-  server's private store at release time (§5.4), never shipped.
+  files by hand); sending it does. The symbols (the PDB) of each Windows build are kept as
+  an artifact of its run, never packed with the game; uploading a release's to the
+  server's private store (§5.4) is not built yet.
 
   The run log's crash line names the module the code was in and the offset in it (its
   file name only: the folder can be the player's), as the Linux line does. A module that
@@ -314,6 +315,18 @@ tells them apart is the process's exit code, which only another process can read
     the memory. Fixed names and numbers only: no path and nothing typed. The dump goes only
     with a run that ended uncleanly, so this line is what a report of a stall the game came
     out of has.
+  - The same line names the systems that were running, each with its thread and schedule
+    (`main thread in PostUpdate: nvforever::…`), those found in the most looks first (#9544)
+    [design] (`system_marks.rs`): function paths of the program, nothing of the player's. They
+    are named only when `NVF_SYSTEM_MARKS` asks for it: `loads` while the game starts and
+    under a loading screen, `1` always. Otherwise the line says that they were not marked.
+    It is off because it costs time in play: in the Tops at 20:00 0.36 ms a frame when every
+    frame is marked (12.78 against 12.42 ms), and still 0.32 ms with `loads` (11.34 against
+    11.02 ms) [observed: measured, remote test machine, 2026-12-29].
+  - Under a loading screen the stall is said after a minute, and the player may close the game
+    before that. After 8 s without a frame there the log gets `loading: no frame for 8 s under
+    the loading screen so far` and the looks up to then, once a wait; no dump is asked (#9544)
+    [design].
   - Once a run, it asks the watcher for a minidump by writing `<run log>.hang`, which holds
     the dump's path. The watcher writes the dump from its own process (`crash-<stamp>-<pid>.dmp`,
     a native crash's name), because a dump written inside the frozen process can deadlock on
@@ -740,6 +753,8 @@ Uploads are acknowledged at once and put on a Queue; a consumer:
 
 `tools/release` gains a step: upload the release's PDBs to R2 `symbols/<version>/` and
 register the version (build string → commit) through an authenticated admin endpoint.
+Not built yet. Until then `build.yml` keeps `nvforever.pdb` as an artifact of the run for 90
+days, and a release's has to be saved by hand (docs/releasing.md, "Symbols", #10782).
 
 ## 6. Privacy and the law
 

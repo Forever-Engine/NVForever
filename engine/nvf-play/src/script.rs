@@ -287,6 +287,24 @@ pub fn function_catalogue() -> Result<(serde_json::Value, FunctionTable), String
 
 type Loaded = Result<(&'static GameData, f64), String>;
 
+/// Mirror the setting even under a script override. Compare against this runtime's
+/// mirror so replacing the game initializes it even when the setting did not change.
+/// Dereferencing ResMut mutably on an idle frame would flag all scripts as changed.
+pub(crate) fn optional_patch_setting(
+    script: &mut Option<ResMut<ScriptState>>,
+    key: &'static str,
+    setting: bool,
+) -> bool {
+    let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { return setting };
+    let effective = rt.game.optional_patch_override(key).unwrap_or(setting);
+    if rt.game.gaps.engine_optional_patches.get(key) != Some(&setting) {
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.sync_engine_optional_patch(key, setting);
+        }
+    }
+    effective
+}
+
 /// The Layer 5 runtime of the game being played.
 #[derive(Resource)]
 pub struct ScriptState {
@@ -1051,7 +1069,7 @@ pub fn with_world<R>(rt: &mut Runtime, sim: &mut SimState, f: impl FnOnce(&mut R
 /// Where the player plays: the load order and the worldspace a script's ray (a land
 /// texture's hit reads the worldspace's LAND) is cast in.
 #[derive(Clone, Copy)]
-pub(crate) struct Place {
+pub struct Place {
     pub play: PlayData,
     pub worldspace: u32,
 }
@@ -1059,13 +1077,13 @@ pub(crate) struct Place {
 /// What a script reaches of the engine besides the played world: the physics world for
 /// the ray functions (`fnv_game::ray`) and the code mods' spatial queries
 /// (`crate::codemod_p2b`), in the [`Place`] played.
-pub(crate) struct WorldReach<'a> {
+pub struct WorldReach<'a> {
     pub phys: &'a mut PhysState,
     pub place: Place,
 }
 
 impl<'a> WorldReach<'a> {
-    pub(crate) fn new(phys: Option<&'a mut PhysState>, place: Option<Place>) -> Option<Self> {
+    pub fn new(phys: Option<&'a mut PhysState>, place: Option<Place>) -> Option<Self> {
         Some(WorldReach { phys: phys?, place: place? })
     }
 }
@@ -1073,17 +1091,17 @@ impl<'a> WorldReach<'a> {
 /// The [`Place`] as a system reads it, for a system that already holds the physics state
 /// (`ScriptPlace::reach`).
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct ScriptPlace<'w> {
+pub struct ScriptPlace<'w> {
     play: Option<Res<'w, PlayWorld>>,
     location: Option<Res<'w, Location>>,
 }
 
 impl ScriptPlace<'_> {
-    pub(crate) fn get(&self) -> Option<Place> {
+    pub fn get(&self) -> Option<Place> {
         Some(Place { play: self.play.as_deref()?.0, worldspace: self.location.as_deref()?.world })
     }
 
-    pub(crate) fn reach<'a>(&self, phys: &'a mut PhysState) -> Option<WorldReach<'a>> {
+    pub fn reach<'a>(&self, phys: &'a mut PhysState) -> Option<WorldReach<'a>> {
         WorldReach::new(Some(phys), self.get())
     }
 }
@@ -1110,7 +1128,7 @@ impl ScriptReach<'_> {
 /// such dispatch goes through here, so none can lend one and forget the other. Without a
 /// physics world (headless runs, tests) only the world is lent, and a ray hits nothing,
 /// as before.
-pub(crate) fn with_script_world<R>(rt: &mut Runtime, sim: &mut SimState, reach: Option<WorldReach<'_>>, f: impl FnOnce(&mut Runtime) -> R) -> R {
+pub fn with_script_world<R>(rt: &mut Runtime, sim: &mut SimState, reach: Option<WorldReach<'_>>, f: impl FnOnce(&mut Runtime) -> R) -> R {
     let mut f = Some(f);
     let mut out = None;
     with_script_world_dyn(rt, sim, reach, &mut |rt| {
@@ -2875,7 +2893,7 @@ fn take_pending_game(world: &mut bevy::prelude::World) {
 /// Pausing (loading screens, menus) is the clock's own state and is not touched. The
 /// engine's own slow motion ([`ClockScale`]) multiplies it, and so does VATS mode's
 /// (`crate::vats_mode`, docs/design/vats-mode.md §4; a kill camera's shot in its place,
-/// `crate::kill_cam`), and so does the weapon wheel's (`crate::weapon_wheel`,
+/// `nvf_play_photo::kill_cam`), and so does the weapon wheel's (`crate::weapon_wheel`,
 /// docs/design/weapon-wheel.md §5), and so does the player's Turbo
 /// ([`PlayerTimeScale`] keeps the player at full speed); those also slow sound
 /// (`audio_out::SoundSpeed`, [`crate::audio_out::slowed_sound`] of their product).
@@ -2884,7 +2902,7 @@ fn time_multiplier(
     mut script: ResMut<ScriptState>,
     scale: Option<Res<ClockScale>>,
     (vats, wheel): (Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::weapon_wheel::WeaponWheel>>),
-    kill_cam: Option<Res<crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     sound: Option<ResMut<crate::audio_out::SoundSpeed>>,
     mut clock: ResMut<Time<Virtual>>,
     mut player_scale: ResMut<PlayerTimeScale>,
@@ -2950,7 +2968,7 @@ fn time_multiplier(
 /// Turbo slows the world's clock and the player keeps its own speed by this factor, the
 /// clock's inverse (`fnv_game::magic_archetypes`, docs/spec-notes/magic-archetypes.md §2);
 /// a VATS camera shot's Player time multiplier multiplies in while the shot plays
-/// (`crate::kill_cam`).
+/// (`nvf_play_photo::kill_cam`).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct PlayerTimeScale(pub f32);
 
@@ -3888,7 +3906,11 @@ pub(crate) fn run_scripts(
             if let Some(rt) = st.rt.as_mut() {
                 rt.game.loading = true;
                 if prewarm {
-                    with_world(rt, &mut sim, |rt| {
+                    // LoadGame and PostLoadGame handlers reach the world under the cover as
+                    // they do on the uncovered path: a ray or line-of-sight question here
+                    // was answered as if there were no world.
+                    let place = Place { play: play.0, worldspace: location.world };
+                    with_script_world(rt, &mut sim, WorldReach::new(Some(&mut phys), Some(place)), |rt| {
                         // As on the uncovered path, refresh gameplay time before load hooks.
                         if let Some(mods) = rt.codemods.as_deref_mut() {
                             mods.begin_frame(&rt.game, &rt.game.world, frame.as_deref().map(|frame| frame.0));
@@ -4428,8 +4450,15 @@ pub(crate) fn apply_script_player_heading(
 /// The control groups scripts turned off or on this frame reach the player's controls
 /// (`control::ControlLocks`; the next frame's input obeys them), the log and the trace
 /// (a `controls` line with the groups now disabled).
-fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, mut stats: ResMut<crate::control::LockStats>) {
-    let now = script.locks();
+fn sync_locks(
+    mut script: ResMut<ScriptState>,
+    mut locks: ResMut<ControlLocks>,
+    mut stats: ResMut<crate::control::LockStats>,
+    mods: Option<Res<crate::codemod_p2b::ControlConsumeState>>,
+) {
+    let mut now = script.locks();
+    // A code mod holding Menu Mode shut closes the Pip-Boy's other ways in too (#8669).
+    now.pipboy |= mods.is_some_and(|m| m.is_blocked(crate::bindings::Control::MenuMode));
     if *locks == now {
         return;
     }
@@ -4694,8 +4723,8 @@ pub fn asks_nothing(buttons: usize) -> bool {
 impl ScriptState {
     /// A runtime over an empty load order, for tests of what works the open menu: nothing
     /// has run, no menu is open.
-    #[cfg(any(test, feature = "report-test-support"))]
-    pub(crate) fn over_no_plugins() -> ScriptState {
+    #[cfg(any(test, feature = "test-support", feature = "report-test-support"))]
+    pub fn over_no_plugins() -> ScriptState {
         Self::over_plugins(&[])
     }
 
@@ -4707,7 +4736,7 @@ impl ScriptState {
 
     /// [`ScriptState::over_plugins`], the game's data adjusted by `tweak` before it is
     /// shared (tests that need records no plugin of theirs authors, such as casinos and Caravan cards).
-    pub(crate) fn over_plugins_with(plugins: &[fnv_esm::Plugin], tweak: impl FnOnce(&mut GameData)) -> ScriptState {
+    pub fn over_plugins_with(plugins: &[fnv_esm::Plugin], tweak: impl FnOnce(&mut GameData)) -> ScriptState {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
         let lo = fnv_esm::LoadOrder::new(plugins).unwrap();
         let schema = fnv_esm::Schema::load_dir(root.join("fnv")).unwrap();
@@ -5820,8 +5849,8 @@ mod player_angle_tests {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod world_reach_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod world_reach_tests;
 
 /// #7900: the start menu's frames and the Script Runner files' wait end on the game's
 /// state, not on the clock or a count of frames.

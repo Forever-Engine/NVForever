@@ -3063,11 +3063,12 @@ pub(super) fn sync_native_mcm(
                 }
             }
             info!(
-                "native mcm: opened ({} total mods: {} legacy, {} json, {} codemods)",
+                "native mcm: opened ({} total mods: {} legacy, {} json, {} codemods): {}",
                 state.mods.len(),
                 state.legacy_snapshot.mods.len(),
                 state.json_mods.len(),
                 launch.as_deref().map_or(0, |l| configurable_codemods(l).count()),
+                state.mods.iter().map(ModSource::display_name).collect::<Vec<_>>().join(", "),
             );
         }
 

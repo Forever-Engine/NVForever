@@ -962,7 +962,9 @@ impl Mover for PhysMover<'_> {
             Steer::Walk { dir, remaining, .. } => match if leaping {
                 keep_way(stuck_rule(self.unstuck, id, walker.moving_speed()), feet, along, dir, dt)
             } else {
-                self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, walker.moving_speed()), dir, dt, &f, nav, self.doors, phys)
+                // Held off its target it is not stuck (`Walker::keep_from`).
+                let pace = walker.kept_speed(feet, dir, walker.moving_speed(), dt);
+                self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, pace), dir, dt, &f, nav, self.doors, phys)
             } {
                 Advice::Head(h) => {
                     // The heading turns at the walking rate and the actor walks along it
@@ -977,7 +979,7 @@ impl Mover for PhysMover<'_> {
                         let (along, slow) = arc_step(walker.heading, h);
                         (if round.is_some() { h } else { along }, slow)
                     };
-                    let speed = walker.moving_speed().min(remaining / dt.max(1e-3)) * slow;
+                    let speed = walker.kept_speed(feet, along, walker.moving_speed().min(remaining / dt.max(1e-3)) * slow, dt);
                     let want = [along[0] * speed, along[1] * speed];
                     // Over a ledge link, or jumping what it walks into.
                     let hop = f.hop().is_some();
@@ -1890,6 +1892,12 @@ struct Trip {
     /// Who took longest to look at, and the milliseconds: one actor's path search can take
     /// more than a frame's budget, and the line that ends the arrival names it.
     longest: Option<(String, f64)>,
+    /// The player's own trip behind a loading screen: the game's clock (hours) as it set off.
+    /// Its arrival skips a walk of a package running before the trip only as far as the play
+    /// time since the package began allows, the trip's hours left out
+    /// (`fnv_ai::Ai::arrive_after`, #9505). `None`: a place staged
+    /// ahead or a guest's arrival.
+    began: Option<f64>,
 }
 
 impl Trip {
@@ -1938,7 +1946,7 @@ impl StagedArrival {
             return None;
         }
         self.dest = render.dest;
-        self.trip = render.dest.map(|_| Trip { travelled: true, before: before(), seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None });
+        self.trip = render.dest.map(|_| Trip { travelled: true, before: before(), seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None, began: None });
         render.dest
     }
 
@@ -2095,6 +2103,12 @@ impl Residents {
         for (actor, token, order) in sets {
             let directive = crate::codemod_content::to_ai_directive(token, &order);
             self.core.ai.set_codemod_directive(FormId(actor), directive);
+        }
+    }
+    /// Code Mods 0.3.1 `ai-pursuit` rings (#8668), actors as world references.
+    pub fn apply_codemod_approaches(&mut self, rings: Vec<(u32, f32)>) {
+        for (actor, ring) in rings {
+            self.core.ai.set_codemod_approach(FormId(actor), ring);
         }
     }
     /// A game places actor `id` itself from now on, here: its AI does not walk it until
@@ -3585,7 +3599,10 @@ impl Core {
                         })
                     })
                 });
-            let level = level_for(high, coming, streamer.buffer.holds(space, feet));
+            // An interior behind a door drawn this session is the original's Mid-Low, not
+            // the cell buffer's Mid-High (`cell_buffer`, #9141).
+            let behind = streamer.buffer.behind_door(space, feet);
+            let level = level_for(high, coming, streamer.buffer.holds(space, feet) && !behind, behind);
             let was_high = self.ai.is_high(r.actor);
             if self.ai.set_level(game, r.actor, level) {
                 changes += 1;
@@ -3597,6 +3614,8 @@ impl Core {
                         fnv_ai::ProcessLevel::High => "back in the loaded area",
                         fnv_ai::ProcessLevel::MidHigh if was_high => "out of the loaded area",
                         fnv_ai::ProcessLevel::MidHigh => "back in the cell buffer (low process every 18 s)",
+                        fnv_ai::ProcessLevel::MidLow if was_high => "out of the loaded area, behind a door of the loaded cells (low process every 36 s)",
+                        fnv_ai::ProcessLevel::MidLow => "behind a door of the loaded cells (low process every 36 s)",
                         fnv_ai::ProcessLevel::Low if was_high => "out of the loaded area and the cell buffer (low process every 120 s)",
                         fnv_ai::ProcessLevel::Low => "out of the cell buffer (low process every 120 s)",
                         fnv_ai::ProcessLevel::Coming => "on its way into the loaded area (moved every frame)",
@@ -3634,7 +3653,8 @@ impl Core {
             if r.handover {
                 if let (Some((world, streamer, staged)), Some(agent)) = (view, self.ai.agents.get(&r.actor)) {
                     let (space, feet) = (agent.walker.space, agent.walker.feet);
-                    let level = level_for(simulated(world, streamer, staged, space, feet), false, streamer.buffer.holds(space, feet));
+                    let behind = streamer.buffer.behind_door(space, feet);
+                    let level = level_for(simulated(world, streamer, staged, space, feet), false, streamer.buffer.holds(space, feet) && !behind, behind);
                     self.ai.set_handover_level(game, r.actor, level);
                 }
             }
@@ -3665,7 +3685,7 @@ impl Core {
         let before = recently_loaded(&self.loaded_at, self.clock_hours);
         info!("ai [{}] trip behind a loading screen: {} residents in the loaded area in the last {RECENTLY_LOADED_HOURS} game hour(s) stay where they are", self.clock_text, before.len());
         self.arrivals[2] += before.len();
-        self.trip = Some(Trip { travelled, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None });
+        self.trip = Some(Trip { travelled, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None, began: Some(self.clock_hours) });
     }
 
     /// While a trip is under way: the residents near the player (in the loaded area, the
@@ -3771,7 +3791,7 @@ impl Core {
     fn begin_guest_arrival(&mut self, player: u8, area: fnv_ai::LoadedArea, others: Vec<fnv_ai::LoadedArea>) {
         let before = recently_loaded(&self.loaded_at, self.clock_hours);
         self.guest_arrivals.retain(|a| a.player != player);
-        self.guest_arrivals.push(GuestArrival { player, area, others, trip: Trip { travelled: true, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None } });
+        self.guest_arrivals.push(GuestArrival { player, area, others, trip: Trip { travelled: true, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None, began: None } });
     }
 
     /// A guest's arrival away from the host gets what the host's own does ([`Core::arrive`]):
@@ -3835,6 +3855,9 @@ impl Core {
         how: &str,
     ) -> bool {
         let mut worked = false;
+        // The game hours the player was away, for the trip behind a loading screen.
+        let clock = game.world.calendar().map_or(self.clock_hours, |c| f64::from(c.days_passed) * 24.0);
+        let away = trip.began.map(|b| (clock - b).max(0.0));
         for r in self.list.iter_mut().filter(|r| r.joined && !r.failed) {
             // Each resident once; those seen shortly before, and one a script has just
             // moved (MoveTo), are left as they are.
@@ -3854,7 +3877,11 @@ impl Core {
             }
             worked = true;
             let began = std::time::Instant::now();
-            let arrival = self.ai.arrive_unseen(game, &nav.graph, r.actor, near, lands);
+            let arrival = match away {
+                // `lands` is everywhere there.
+                Some(hours) => self.ai.arrive_after(game, &nav.graph, r.actor, near, hours),
+                None => self.ai.arrive_unseen(game, &nav.graph, r.actor, near, lands),
+            };
             trip.took(&r.label, began.elapsed().as_secs_f64() * 1e3);
             r.present = game.present(r.actor);
             let Some(arr) = arrival else {
@@ -4261,6 +4288,11 @@ impl Core {
     fn fall(&mut self, game: &mut Game, graph: &NavGraph, phys: &mut PhysState, now: f32) {
         let gone = |game: &Game, id: u32| game.extra.get(&FormId(id)).is_some_and(|e| e.dead || e.knocked_out.is_some());
         for (id, (from, since)) in std::mem::take(&mut self.falling) {
+            // Disabled or deleted on its way down: [`Core::drop_characters`] takes its
+            // character away, and it stays where the game has it.
+            if !game.present(FormId(id)) {
+                continue;
+            }
             let Some(b) = phys.npcs.get_mut(&id) else { continue };
             let (feet, landed) = (b.ch.feet, b.ch.grounded || b.ch.swimming);
             let Some(a) = self.ai.agents.get_mut(&FormId(id)) else { continue };
@@ -4540,29 +4572,8 @@ impl Core {
             self.fall(game, &nav.graph, p, now);
         }
         self.tell_stalls(game, phys.as_deref_mut(), &held, dt);
-        // No character is kept for an actor that is not on its way, nor for one that is
-        // dead, restrained or out cold: the AI no longer walks it (`fnv_ai`), so its
-        // character would go on at the velocity of its last step, the body drawn gliding
-        // along with it and its block pushing the player (playtest list 7 item 14).
         if let Some(p) = phys {
-            let held = |id: FormId| game.extra.get(&id).is_some_and(|e| e.dead || e.restrained || e.out_cold());
-            for (&id, b) in p.npcs.iter().filter(|(id, _)| held(FormId(**id)) && !self.falling.contains_key(*id)) {
-                let f = b.ch.feet;
-                info!("ai [{}] {} {id:08X}: its character stops (dead, restrained or out cold) at ({:.0}, {:.0}, {:.0}), walking at {:.0} units/s", self.clock_text, game.data.name(FormId(id)), f[0], f[1], f[2], b.velocity[0].hypot(b.velocity[1]));
-            }
-            // (One falling keeps its character until it lands: `Core::fall` lets go of it.)
-            let idle: Vec<u32> = p
-                .npcs
-                .keys()
-                .copied()
-                .filter(|id| !self.falling.contains_key(id))
-                .filter(|id| held(FormId(*id)) || (!self.carried.contains_key(id) && self.ai.agents.get(&FormId(*id)).is_none_or(|a| a.activity != Activity::Travelling)))
-                .collect();
-            for id in idle {
-                p.remove_npc(id);
-                self.unstuck.remove(&id);
-                self.skip_refusals.forget(id);
-            }
+            self.drop_characters(game, p);
             // Nor does one go on while it staggers, whether or not the AI walked it this
             // frame.
             // (A knockback or an attack clip moving it goes on.)
@@ -4662,6 +4673,41 @@ impl Core {
         }
         self.no_room.retain(|_, until| now < *until);
         self.note(game, blocks, &held, now);
+    }
+
+    /// No character is kept for an actor nobody walks on: it would go on at the velocity of
+    /// its last step, its block pushing whoever stands in the way. That is one
+    /// - not on its way;
+    /// - dead, restrained or out cold: the AI no longer walks it (`fnv_ai`), and its body was
+    ///   drawn gliding along with it (playtest list 7 item 14);
+    /// - disabled or deleted: its update ends before its walk, which its activity still names,
+    ///   and an unseen gecko pushed the player 850 units in five seconds (#10587);
+    /// - on its way out of the loaded area: its low-process updates move it on the navmesh
+    ///   alone (`fnv_ai::process`), so its character here is nobody's (#10587).
+    ///
+    /// One a script moved has lost its character by then ([`Core::take_moved`]).
+    fn drop_characters(&mut self, game: &Game, p: &mut PhysState) {
+        let absent = |id: FormId| !game.present(id);
+        let held = |id: FormId| absent(id) || game.extra.get(&id).is_some_and(|e| e.dead || e.restrained || e.out_cold());
+        for (&id, b) in p.npcs.iter().filter(|(id, _)| held(FormId(**id)) && !self.falling.contains_key(*id)) {
+            let f = b.ch.feet;
+            let why = if absent(FormId(id)) { "disabled or deleted" } else { "dead, restrained or out cold" };
+            info!("ai [{}] {} {id:08X}: its character stops ({why}) at ({:.0}, {:.0}, {:.0}), walking at {:.0} units/s", self.clock_text, game.data.name(FormId(id)), f[0], f[1], f[2], b.velocity[0].hypot(b.velocity[1]));
+        }
+        // (One falling keeps its character until it lands: `Core::fall` lets go of it.)
+        let walks = |id: FormId| self.ai.is_high(id) && self.ai.agents.get(&id).is_some_and(|a| a.activity == Activity::Travelling);
+        let idle: Vec<u32> = p
+            .npcs
+            .keys()
+            .copied()
+            .filter(|id| !self.falling.contains_key(id))
+            .filter(|id| held(FormId(*id)) || (!self.carried.contains_key(id) && !walks(FormId(*id))))
+            .collect();
+        for id in idle {
+            p.remove_npc(id);
+            self.unstuck.remove(&id);
+            self.skip_refusals.forget(id);
+        }
     }
 
     /// The first think sets the package interval and applies the direct-start clock.
@@ -4865,6 +4911,7 @@ impl Core {
                         | AiEvent::Unreachable { .. }
                         | AiEvent::PutThere { .. }
                         | AiEvent::StartedThere { .. }
+                        | AiEvent::ArrivalWalks { .. }
                         | AiEvent::PutBack { .. }
                         | AiEvent::NoDoorInSight { .. }
                         | AiEvent::DoorsClosedToIt { .. }
@@ -4961,14 +5008,17 @@ impl Core {
     /// GetDistance) is measured from where it is drawn [observed: buckallobill, in game,
     /// FNV 1.4.0.525: with only the body moved, a guest heard the host's NPCs from where
     /// its own game last had them].
-    fn follow(&mut self, game: &mut Game, remote: Option<&HashMap<u32, RemotePose>>, mut phys: Option<&mut PhysState>, blocks: Option<&mut ActorBlocks>, now: f32) {
+    fn follow(&mut self, game: &mut Game, remote: Option<&HashMap<u32, RemotePose>>, phys: Option<&mut PhysState>, blocks: Option<&mut ActorBlocks>, now: f32) {
         self.join(game, None);
+        // Also the characters its own world left behind, of actors the AI here no longer has.
+        if let Some(p) = phys {
+            for id in p.npcs.keys().copied().collect::<Vec<_>>() {
+                p.remove_npc(id);
+            }
+        }
         for r in &mut self.list {
             let id = r.actor.0;
             let Some(a) = self.ai.agents.get_mut(&r.actor) else { continue };
-            if let Some(p) = phys.as_deref_mut() {
-                p.remove_npc(id);
-            }
             let Some(pose) = remote.and_then(|m| m.get(&id)) else {
                 a.walker.moving = false;
                 a.walker.turning = false;
@@ -5214,6 +5264,10 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             from.pos[1],
             from.pos[2],
             nav::space_name(world, from.space)
+        ),
+        AiEvent::ArrivalWalks { package, length, allowed } => format!(
+            "walks it on arrival ({}): {length:.0} units, more than the {allowed:.0} it could have walked since its package began",
+            n(package)
         ),
         AiEvent::PutBack { package, from, to } => format!(
             "put back out of sight at ({:.0}, {:.0}, {:.0}) in {}, for {}, no door leading out of {}",
@@ -5778,7 +5832,8 @@ pub fn drive(
     // The game state: this module's, or the game being played (once its data is in).
     // Under the start's screen, the residents not handed to the AI yet, to draw.
     res.core.instant_speaker = None;
-    let start_bodies = match (res.own.as_deref_mut(), script, sim.as_deref_mut()) {
+    let mut script = script;
+    let start_bodies = match (res.own.as_deref_mut(), script.as_deref_mut(), sim.as_deref_mut()) {
         (Some(game), _, _) => {
             if all {
                 let _span = info_span!("ai::take_cells").entered();
@@ -5797,7 +5852,7 @@ pub fn drive(
             // Without `--play` there is no start's screen.
             None
         }
-        (None, Some(mut script), Some(sim)) => {
+        (None, Some(script), Some(sim)) => {
             let script = &mut *script;
             let Some(rt) = script.rt.as_mut() else {
                 if let (Some(why), false) = (&script.off, res.warned) {
@@ -6098,8 +6153,13 @@ pub fn drive(
                 }
             }
         }
+        let tilt = script
+            .as_deref()
+            .and_then(|s| s.rt.as_ref())
+            .and_then(|rt| rt.game.gaps.actor_tilt.get(&r.actor).copied())
+            .map_or([0.0, 0.0], |[x, y]| [x.to_radians() as f32, y.to_radians() as f32]);
         let stage = (&mut r.spawned, &mut r.root);
-        if let Err(e) = nav::show_actor(&mut commands, place_root, visible, actor_world.as_deref(), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe, air: agent.walker.air.is_some() || remote.and_then(|m| m.get(&r.actor.0)).is_some_and(|p| p.in_air), jumped: moved, at_once: r.at_once, lying: lying.contains(&r.actor.0) }, stage, (feet, heading), moving, dt) {
+        if let Err(e) = nav::show_actor(&mut commands, place_root, visible, actor_world.as_deref(), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe, air: agent.walker.air.is_some() || remote.and_then(|m| m.get(&r.actor.0)).is_some_and(|p| p.in_air), jumped: moved, at_once: r.at_once, lying: lying.contains(&r.actor.0), tilt }, stage, (feet, heading), moving, dt) {
             if r.named {
                 warn!("ai: {} could not be drawn ({e})", r.label);
             }
@@ -6151,7 +6211,7 @@ pub fn drive(
                 want.push(b);
             } else if !visible && r.spawned {
                 // Out of view since (a travel under the start's screen): its body goes.
-                let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false };
+                let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false, tilt: [0.0, 0.0] };
                 let _ = nav::show_actor(&mut commands, root, false, Some(aw), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut r.spawned, &mut r.root), (b.feet, b.heading), false, 0.0);
             }
         }
@@ -6171,7 +6231,7 @@ pub fn drive(
                     f
                 })
             });
-            let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false };
+            let who = nav::Who { reference: r.actor.0, base: r.base, creature: r.creature, scale: r.scale, strafe: false, air: false, jumped: false, at_once: r.at_once, lying: false, tilt: [0.0, 0.0] };
             match nav::show_actor(&mut commands, root, true, Some(aw), equipment_world, &mut ahead, &mut spawn_stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut r.spawned, &mut r.root), (feet, b.heading), false, 0.0) {
                 Err(e) => {
                     if r.named {
@@ -6335,7 +6395,7 @@ pub fn report(
     let (high, low) = core.ai.process_counts();
     let far = core.ai.far_count();
     info!(
-        "process summary: {high} residents in the loaded area (high process) and {low} out of it at the end ({far} of them beyond the cell buffer), at most {}, {} and {}; {} left the loaded area, {} came back; {} fell out of the cell buffer; {} low-process updates every {:.0} s and {} every {:.0} s ({} walking steps); {} conversations or searches ended by leaving; {} set off into the loaded area from out of it ({} updates every frame); {} far walks stopped at the edge of the loaded area",
+        "process summary: {high} residents in the loaded area (high process) and {low} out of it at the end ({far} of them beyond the cell buffer), at most {}, {} and {}; {} left the loaded area, {} came back; {} fell out of the cell buffer; {} low-process updates every {:.0} s or {:.0} s and {} every {:.0} s ({} walking steps); {} conversations or searches ended by leaving; {} set off into the loaded area from out of it ({} updates every frame); {} far walks stopped at the edge of the loaded area",
         p.most_high,
         p.most_low,
         p.most_far,
@@ -6344,6 +6404,7 @@ pub fn report(
         p.fell_far,
         p.low_updates - p.far_updates - p.coming_updates,
         fnv_ai::LOW_PROCESS_SECONDS,
+        fnv_ai::MID_LOW_PROCESS_SECONDS,
         p.far_updates,
         fnv_ai::FAR_PROCESS_SECONDS,
         p.low_steps,
@@ -6379,13 +6440,16 @@ fn carries_cell(high: bool, buffered: bool, new_cell: bool, into_interior: bool,
 }
 
 /// The process level for an actor: High in the loaded area, Coming on its way in, Mid-High
-/// in the cell buffer, Low beyond.
-fn level_for(high: bool, coming: bool, buffered: bool) -> fnv_ai::ProcessLevel {
-    match (high, coming, buffered) {
-        (true, _, _) => fnv_ai::ProcessLevel::High,
-        (false, true, _) => fnv_ai::ProcessLevel::Coming,
-        (false, false, true) => fnv_ai::ProcessLevel::MidHigh,
-        (false, false, false) => fnv_ai::ProcessLevel::Low,
+/// in the cell buffer, Mid-Low in an interior behind a door drawn this session (`behind`,
+/// `CellBuffer::behind_door`; the original's level 2 there, observer-jip-audit-2026-10-25.md
+/// §3.1, #9141), Low beyond.
+fn level_for(high: bool, coming: bool, buffered: bool, behind: bool) -> fnv_ai::ProcessLevel {
+    match (high, coming, buffered, behind) {
+        (true, ..) => fnv_ai::ProcessLevel::High,
+        (false, true, ..) => fnv_ai::ProcessLevel::Coming,
+        (false, false, true, _) => fnv_ai::ProcessLevel::MidHigh,
+        (false, false, false, true) => fnv_ai::ProcessLevel::MidLow,
+        (false, false, false, false) => fnv_ai::ProcessLevel::Low,
     }
 }
 
@@ -7236,9 +7300,20 @@ pub(crate) mod tests {
         // The frame it steps out: it was High, the new cell is neither drawn nor buffered.
         assert!(!carries_cell(false, false, true, false, ProcessLevel::High));
         assert!(!carries_cell(false, false, false, false, ProcessLevel::High));
-        assert_eq!(level_for(false, false, false), ProcessLevel::Low);
+        assert_eq!(level_for(false, false, false, false), ProcessLevel::Low);
         // Into a cell the buffer already holds: Mid-High.
-        assert_eq!(level_for(false, false, true), ProcessLevel::MidHigh);
+        assert_eq!(level_for(false, false, true, false), ProcessLevel::MidHigh);
+    }
+
+    /// Interiors behind the loaded cells' doors, not buffered, are the original's Mid-Low
+    /// (level 2 in every sample, audit §3.1), chosen for every 36 s (#9141); the buffer comes
+    /// first (an interior the player has been in), and coming in comes before both.
+    #[test]
+    fn an_interior_behind_a_door_of_the_loaded_cells_is_mid_low() {
+        assert_eq!(level_for(false, false, false, true), ProcessLevel::MidLow);
+        assert_eq!(level_for(false, false, true, true), ProcessLevel::MidHigh);
+        assert_eq!(level_for(false, true, false, true), ProcessLevel::Coming);
+        assert_eq!(level_for(true, false, false, true), ProcessLevel::High);
     }
 
     #[test]
@@ -7250,8 +7325,8 @@ pub(crate) mod tests {
         assert!(!carries_cell(true, false, true, false, ProcessLevel::MidHigh));
         // Low actors walking about beyond the buffer never pull cells in.
         assert!(!carries_cell(false, false, true, false, ProcessLevel::Low));
-        assert_eq!(level_for(true, false, false), ProcessLevel::High);
-        assert_eq!(level_for(false, true, false), ProcessLevel::Coming);
+        assert_eq!(level_for(true, false, false, false), ProcessLevel::High);
+        assert_eq!(level_for(false, true, false, false), ProcessLevel::Coming);
     }
 
     /// Interiors behind the loaded area's doors read Mid-Low in the original (audit §3.1):
@@ -7282,7 +7357,7 @@ pub(crate) mod tests {
 
         /// An actor of the fixture, standing.
         pub(super) fn who(reference: u32) -> crate::nav::Who {
-            crate::nav::Who { reference, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: false, at_once: true, lying: false }
+            crate::nav::Who { reference, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: false, at_once: true, lying: false, tilt: [0.0, 0.0] }
         }
 
         pub(super) fn frame_at(app: &mut App, world_root: Entity, state: (bool, Option<Entity>), door: bool, reference: u32, pose: ([f32; 3], f32), dt: f32) -> (bool, Option<Entity>) {
@@ -7485,7 +7560,7 @@ pub(crate) mod tests {
                         let (mut spawned, mut root) = state;
                         super::clear_other_place_body(&mut commands, other_root, &roots, (&mut spawned, &mut root));
                         let mut stats = crate::actors::ActorStats::default();
-                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false };
+                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false, tilt: [0.0, 0.0] };
                         crate::nav::show_actor(&mut commands, place_root, true, Some(&aw), None, &mut ahead, &mut stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut spawned, &mut root), (feet, 0.0), false, 1.0 / 60.0).unwrap();
                         (spawned, root)
                     },
@@ -7575,7 +7650,7 @@ pub(crate) mod tests {
                         let mut next_fastest = init_fastest.clone();
                         super::record_turn_rate(&mut next_fastest, &mut next_snaps, "Ganger", &mut next_last, spawned, (shared_xy, heading, dt));
                         let mut stats = crate::actors::ActorStats::default();
-                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false };
+                        let who = crate::nav::Who { reference: bodies::BOYD, base: crate::outfits::tests::OTHER.0, creature: false, scale: 1.0, strafe: false, air: false, jumped: true, at_once: true, lying: false, tilt: [0.0, 0.0] };
                         crate::nav::show_actor(&mut commands, place_root, true, Some(&aw), None, &mut ahead, &mut stats, &mut parts, &mut models, &roots, &mut actors, who, (&mut spawned, &mut root), (shared_xy, heading), false, dt).unwrap();
                         (spawned, root, next_last, next_fastest, next_snaps)
                     },
@@ -8187,6 +8262,9 @@ pub(crate) mod tests {
 #[cfg(test)]
 #[path = "residents/brought_tests.rs"]
 mod brought_tests;
+#[cfg(test)]
+#[path = "residents/character_tests.rs"]
+mod character_tests;
 #[cfg(test)]
 #[path = "residents/wait_door_tests.rs"]
 mod wait_door_tests;
