@@ -181,13 +181,21 @@ class ModCaptureTests(unittest.TestCase):
         steps = mod_capture.validate_job_file(job)["steps"]
         command = None
         pages = {}
+        queries = {}
         for step in steps:
             if "script" in step:
                 command = step["script"]
+            if "query" in step:
+                queries[step["label"]] = step["query"]
             if "screenshot" in step:
                 pages[step["screenshot"]] = command
-        self.assertEqual(pages["pipboy_stats"], "TogglePipBoy 1003")
-        self.assertEqual(pages["pipboy_items"], "TogglePipBoy 1002")
+        self.assertNotIn("TogglePipBoy", job.read_text(encoding="utf-8"))
+        self.assertEqual(pages["pipboy_stats"], "TapKey 59")
+        self.assertEqual(pages["pipboy_items"], "TapKey 60")
+        self.assertEqual(pages["pipboy_data"], "TapKey 61")
+        self.assertEqual(queries["pipboy_stats"], "MenuMode 1003")
+        self.assertEqual(queries["pipboy_items"], "MenuMode 1002")
+        self.assertEqual(queries["pipboy_data"], "MenuMode 1023")
 
     def test_loader_success_requires_finished_job_and_pipboy_pictures(self) -> None:
         job = CAPTURE_DIR / "mod-jobs/pipboy_parity.steps.json"
