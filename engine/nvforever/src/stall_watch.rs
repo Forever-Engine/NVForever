@@ -63,7 +63,8 @@
 //! Test aid `NVF_PLAY_TEST_STALL=<seconds>:<length>`: the main thread sleeps `length`
 //! seconds once, `seconds` after the first frame, as a frozen main loop would. With
 //! `:render` after the length the render thread sleeps, in its `Prepare` set, and the main
-//! thread waits for it.
+//! thread waits for it. With `:redraw` the third part changes the second's meaning: that many
+//! redraw requests of the window are lost (`bevy::winit::lost_redraw`, #10813).
 
 use crate::profile::{threads_cpu, threads_secs, ThreadCpu};
 use bevy::app::MainScheduleOrder;
@@ -375,7 +376,7 @@ pub fn plugin(app: &mut App) {
         );
         render.add_systems(Render, (move || RENDER.end(i)).after_ignore_deferred(set));
     }
-    if let Some((after, length, true)) = test_stall() {
+    if let Some((after, length, Stalled::Render)) = test_stall() {
         let mut first: Option<Instant> = None;
         let mut slept = false;
         render.add_systems(
@@ -392,20 +393,29 @@ pub fn plugin(app: &mut App) {
     }
 }
 
-/// The test aid's (seconds, length, whether the render thread sleeps).
-pub(crate) fn test_stall() -> Option<(f32, f32, bool)> {
+/// What the test aid holds up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stalled {
+    Main,
+    Render,
+    Redraw,
+}
+
+/// The test aid's (seconds, length, what is held up).
+pub(crate) fn test_stall() -> Option<(f32, f32, Stalled)> {
     parse_stall(&std::env::var("NVF_PLAY_TEST_STALL").ok()?)
 }
 
-fn parse_stall(text: &str) -> Option<(f32, f32, bool)> {
+fn parse_stall(text: &str) -> Option<(f32, f32, Stalled)> {
     let mut parts = text.split(':').map(str::trim);
     let (after, length) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-    let render = match parts.next() {
-        None => false,
-        Some("render") => true,
+    let what = match parts.next() {
+        None => Stalled::Main,
+        Some("render") => Stalled::Render,
+        Some("redraw") => Stalled::Redraw,
         Some(_) => return None,
     };
-    parts.next().is_none().then_some((after, length, render))
+    parts.next().is_none().then_some((after, length, what))
 }
 
 /// Whether the systems are marked after frame `frames`, `loaded` the last one under a loading
@@ -419,7 +429,7 @@ fn marks_needed(frames: u64, loaded: u64) -> bool {
 pub fn frame(
     screen: Option<Res<nvf_play::loading::Loading>>,
     state: Option<Res<State<nvf_play::PlayState>>>,
-    mut aid: Local<Option<Option<(f32, f32)>>>,
+    mut aid: Local<Option<Option<(f32, f32, Stalled)>>>,
     mut first: Local<Option<Instant>>,
     mut loaded: Local<u64>,
 ) {
@@ -431,11 +441,16 @@ pub fn frame(
     }
     crate::system_marks::keep(marks_needed(frames, *loaded));
     let start = *first.get_or_insert_with(Instant::now);
-    let at = aid.get_or_insert_with(|| test_stall().filter(|(.., render)| !render).map(|(after, length, _)| (after, length)));
-    if let Some((after, length)) = *at {
+    let at = aid.get_or_insert_with(|| test_stall().filter(|(.., what)| *what != Stalled::Render));
+    if let Some((after, length, what)) = *at {
         if start.elapsed().as_secs_f32() >= after {
-            warn!("test aid NVF_PLAY_TEST_STALL: the main thread sleeps {length} s");
             *aid = Some(None);
+            if what == Stalled::Redraw {
+                warn!("test aid NVF_PLAY_TEST_STALL: the window's next {length} redraw requests are lost");
+                bevy::winit::lost_redraw::lose_redraws(length.max(0.0) as u32);
+                return;
+            }
+            warn!("test aid NVF_PLAY_TEST_STALL: the main thread sleeps {length} s");
             std::thread::sleep(Duration::from_secs_f32(length.max(0.0)));
         }
     }
@@ -583,8 +598,9 @@ mod tests {
 
     #[test]
     fn the_test_aid_names_the_thread() {
-        assert_eq!(parse_stall("6:13"), Some((6.0, 13.0, false)));
-        assert_eq!(parse_stall(" 6 : 13 : render"), Some((6.0, 13.0, true)));
+        assert_eq!(parse_stall("6:13"), Some((6.0, 13.0, Stalled::Main)));
+        assert_eq!(parse_stall(" 6 : 13 : render"), Some((6.0, 13.0, Stalled::Render)));
+        assert_eq!(parse_stall("6:3:redraw"), Some((6.0, 3.0, Stalled::Redraw)));
         for bad in ["6", "6:x", "6:13:main", "6:13:render:1"] {
             assert_eq!(parse_stall(bad), None, "{bad}");
         }
