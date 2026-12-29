@@ -196,6 +196,16 @@ class SharedBuild(unittest.TestCase):
         self.assertIn('cp "engine/target/release/tracy-capture${{ matrix.exe }}" "dist/$name/"', package)
         self.assertIn('chmod +x "dist/$name/tracy-capture"', package)
 
+    def test_the_windows_symbols_are_kept_and_never_shipped(self):
+        # Without the PDB of the very build that shipped, a crash address has no name (#10782).
+        engine, package = jobs(self.BUILD)["engine"], jobs(self.BUILD)["package"]
+        self.assertIn("if: runner.os == 'Windows'\n        with:\n          name: symbols-${{ matrix.target }}\n"
+                      "          path: engine/target/release/nvforever.pdb\n          if-no-files-found: error\n"
+                      "          retention-days: 90\n", engine)
+        self.assertNotRegex(package, r"symbols-|\.pdb")
+        for name in CALLERS:
+            self.assertNotRegex(jobs(read(name))["publish"], r"symbols-|\.pdb", name)
+
     def test_the_default_callers_pass_no_profiler_input(self):
         for name in ("release.yml", "nightly.yml"):
             passed = block(jobs(read(name))["build"], "with")
