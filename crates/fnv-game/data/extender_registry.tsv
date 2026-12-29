@@ -22,7 +22,7 @@ addconditionformtwo	nvse_one111	partial	Adds GetVampire==1 to session list. MESG
 adddestructionstage	nvse_jip6	partial	Adds a stage to the session DEST copy, returning its index (-1 past the end or non-finite) and renumbering DSTD indices, creating health-0 data for a form without any. No form-type or existence check on arg 0, so any form id gains destruction data. Session-only, not saved.
 adddialoguetopicentry	nvse_itr2	partial	Stores custom entries for the dialogue menu and fires the build event where scripts add them but the engine menu never shows the entries and never reports a selection.
 addformlisttoformlist	script	partial	Inserts members from another list. Temporary list clones lack inherited members.
-additemalt	nvse_jip	partial	Adds items with percentage condition and optional equipping but ignores noMessage.
+additemalt	nvse_jip	implemented	Adds items with percentage condition, optional equipping, and noMessage HUD notification suppression.
 additemhealthpercentowner	nvse_other	partial	Adds items owned at the given health percent (0-1). The owner-rank argument is not kept. Owner and condition are saved with the inventory stack.
 additemownership	nvse_other	partial	Adds items owned at full health. The owner-rank argument is not kept. Owner is saved with the inventory stack.
 addnavmeshobstacle	nvse_jg10	partial	Calling reference joins the session obstacle set and the call returns 1 (also with no calling reference, probed). The engine nav graph never reads script_nav_obstacles(), so no triangles are cut around it in play.

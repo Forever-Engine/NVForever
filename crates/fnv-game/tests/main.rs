@@ -21,6 +21,7 @@ mod digest;
 mod abilities;
 mod actor_base_flags;
 mod actor_values;
+mod add_item_alt_no_message;
 mod add_spell_base;
 mod aid;
 mod ammo_overrides;
