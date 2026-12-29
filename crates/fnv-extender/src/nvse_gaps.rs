@@ -1083,6 +1083,9 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 g.itr_before_weapon_stack_drop(a, item, n, fnv_sim::inventory::Pick::ANY);
                 if let Ok(made) = g.world.drop_item(a, item, n) {
                     g.emit(fnv_game::trace::EventKind::ItemRemoved { from: a, item, count: n, silent: false });
+                    if a == FormId::PLAYER_REF {
+                        g.prune_unowned_stored_ammo();
+                    }
                     for r in made {
                         fnv_game::functions::objects::note_created(g, r);
                     }

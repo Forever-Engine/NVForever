@@ -219,11 +219,11 @@ fn remove_item_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     for item in items(g, a.form(0)?) {
         let n = g.world.remove_item(from, item, count).map_err(|e| e.to_string())?;
         if n > 0 {
-            if from == FormId::PLAYER_REF && g.world.item_count(from, item).unwrap_or(0) == 0 {
-                g.vheyes.stored_ammo.remove(&item);
-            }
             g.emit(EventKind::ItemRemoved { from, item, count: n, silent });
         }
+    }
+    if from == FormId::PLAYER_REF {
+        g.prune_unowned_stored_ammo();
     }
     mark_item_menu_refresh(g);
     none()
@@ -320,6 +320,9 @@ fn remove_all_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Stri
     };
     for (item, count) in stacks {
         g.emit(EventKind::ItemRemoved { from, item, count, silent });
+    }
+    if from == FormId::PLAYER_REF {
+        g.prune_unowned_stored_ammo();
     }
     for (to, item) in added {
         g.item_event(to, item, event::ON_ADD, Some(Value::Ref(to.0)));
@@ -506,6 +509,9 @@ pub fn remove_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     if g.world.item_count(holder, item).unwrap_or(0) == 0 {
         g.instances.remove(&key);
     }
+    if holder == FormId::PLAYER_REF {
+        g.prune_unowned_stored_ammo();
+    }
     mark_item_menu_refresh(g);
     g.request_return();
     none()
@@ -668,6 +674,9 @@ pub fn remove_all(g: &mut Game, from: FormId, how: &RemoveAll) -> Result<(), Str
             }
             g.emit(EventKind::ItemAdded { to, item, count: n, silent });
         }
+    }
+    if from == FormId::PLAYER_REF {
+        g.prune_unowned_stored_ammo();
     }
     Ok(())
 }

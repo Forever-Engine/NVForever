@@ -154,6 +154,9 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             if n > 0 {
                 let moved = g.world.remove_item(from, item, n).unwrap_or(0);
                 if moved > 0 {
+                    if from == FormId::PLAYER_REF {
+                        g.prune_unowned_stored_ammo();
+                    }
                     let _ = g.world.add_item(to, item, moved);
                 }
             }

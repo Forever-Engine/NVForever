@@ -64,6 +64,17 @@ impl Game<'_> {
         self.vheyes.stored_ammo.get(&weapon).copied()
     }
 
+    /// Prune stored-ammo entries whose weapon base form is no longer carried by the
+    /// player (`count == 0`), preserving entries while at least one copy remains.
+    pub fn prune_unowned_stored_ammo(&mut self) {
+        if self.vheyes.stored_ammo.is_empty() {
+            return;
+        }
+        self.vheyes.stored_ammo.retain(|&weapon, _| {
+            self.world.item_count(FormId::PLAYER_REF, weapon).unwrap_or(0) > 0
+        });
+    }
+
     /// Snapshot the player's loaded ammo type and clip rounds on first equip of `weapon`
     /// while `bRememberWeaponAmmos` is enabled [observed: 2026-12-29,
     /// `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
