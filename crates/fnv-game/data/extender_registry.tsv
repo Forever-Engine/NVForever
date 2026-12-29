@@ -1479,7 +1479,7 @@ getondamagecalcnumb	nvse_one111	partial	Numbers 0-9 in the One:On damage events 
 getondamagecalcref	nvse_one111	partial	Source, target, weapon and projectile in the One:On damage events combat raises, none outside.
 getopenkey	nvse_other	implemented	Returns the calling lockable reference's key (partner door's lock when it has none), or 0 (tested).
 getoptionalpatch	nvse_gaps	stub	Treats every patch as unknown. Returns 0 without reading or changing patch state.
-getoutgoingweather	nvse_small	review	Live probe t15_12_getoutgoingweather (ClimateControl 1.0, op=15855) diverges from nvse_small.rs: cold start returned a non-null outgoing weather (o0nul=0; form identity unprinted) and ForceWeather 1 did not retain the prior weather after settling.
+getoutgoingweather	nvse_small	implemented	Returns the outgoing weather while transitioning (settled == false) and the current shown weather once settled (including cold start and instant ForceWeather 1), or 0 before any weather is shown (live-verified across settled and active 0.31 SetWeather blend by fix_ow_01_getoutgoingweather; interior-visit progression and other unprobed transitions remain unmeasured).
 getowner	nvse_refs	implemented	Returns the direct owner of the reference, including live ownership edits.
 getownerofcell	nvse_gaps	implemented	Returns the cell's owner form (from SetCellOwnership or the cell record), or 0 when the cell has no owner.
 getowningfactionrank	script	implemented	Returns the faction rank the calling reference's owner requires (XRNK), including SetOwningFactionRequiredRank session edits.
