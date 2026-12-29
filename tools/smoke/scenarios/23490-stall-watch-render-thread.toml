@@ -5,7 +5,7 @@ note = "the render thread sleeps 13 s in its Prepare set, 6 s after its first fr
 areas = ["crash"]
 paths = ["engine/nvforever/src/stall_watch.rs", "engine/nvforever/src/system_marks.rs", "engine/vendor/bevy_render/src/nvf_waits.rs", "engine/nvf-play/src/waits.rs"]
 platforms = ["windows"]
-env = { NVF_PLAY_TEST_STALL = "6:13:render" }
+env = { NVF_PLAY_TEST_STALL = "6:13:render", NVF_SYSTEM_MARKS = "1" }
 args = ["--cell", "Goodsprings"]
 run_seconds = 30
 expect = [

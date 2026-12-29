@@ -5,7 +5,7 @@ note = "the main thread sleeps 13 s, 6 s after the first frame (NVF_PLAY_TEST_ST
 areas = ["crash"]
 paths = ["engine/nvforever/src/stall_watch.rs", "engine/nvforever/src/exit_watch.rs", "engine/nvforever/src/system_marks.rs"]
 platforms = ["windows"]
-env = { NVF_PLAY_TEST_STALL = "6:13" }
+env = { NVF_PLAY_TEST_STALL = "6:13", NVF_SYSTEM_MARKS = "1" }
 args = ["--cell", "Goodsprings"]
 run_seconds = 30
 expect = [
