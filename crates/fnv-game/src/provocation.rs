@@ -66,7 +66,9 @@
 //!   obs_silver_rush_intro_01_alone, p55k, p55l, p55o, p55p, p55q, p55r, observer-checks
 //!   question 180; the rule drawn from them: hypothesis]. One whose script gives
 //!   it a package that goes on during combat leaves such a fight about 0.1 s in, before it detects
-//!   anybody: the Silver Rush intro's customer (`Game::combat_blocks`, #2520). The player is helped too (#2794) [hypothesis: whether Assistance
+//!   anybody: the Silver Rush intro's customer (`Game::combat_blocks`, #2520). In co-op a
+//!   guest's stand-in counts as the player here, and is detected or not by itself [design,
+//!   #8571]. The player is helped too (#2794) [hypothesis: whether Assistance
 //!   counts the player as an ally to help is not documented; the maintainer expects it]:
 //!   whoever is in a combat state with the player on its target list is fought by a
 //!   watcher that detects the player and whose Assistance covers its reaction to the
@@ -116,7 +118,7 @@
 //!   player at once, whether or not it saw the attack: it holds a grudge against the
 //!   player and is alarmed at the player's position. The area is the loaded cells: the
 //!   victim's own cell when that is an interior, else the exterior within
-//!   [`crate::combat_group::ALARM_RADIUS`] of the victim. A faction that tracks crime
+//!   [`crate::combat_group::FAR_ALARM_RADIUS`] of the victim. A faction that tracks crime
 //!   also makes the player its enemy from then on (`Game::crime_enemy`), so its members
 //!   elsewhere are hostile too. Before this an ally's first hits were tolerated,
 //!   assistance never fought the helper's own ally, and an Evil victim's kill was no
@@ -569,7 +571,7 @@ impl Game<'_> {
                 let near = if indoors {
                     self.cell_of(m) == cell
                 } else {
-                    self.cell_of(m).is_some_and(|c| crate::functions::fo3::exterior(self, c)) && (at[0] - victim_at[0]).hypot(at[1] - victim_at[1]) <= crate::combat_group::ALARM_RADIUS
+                    self.cell_of(m).is_some_and(|c| crate::functions::fo3::exterior(self, c)) && (at[0] - victim_at[0]).hypot(at[1] - victim_at[1]) <= crate::combat_group::FAR_ALARM_RADIUS
                 };
                 if !near || !factions_of(self, m).contains(&faction) || self.provocations.holds(m, FormId::PLAYER_REF) {
                     continue;
@@ -878,7 +880,7 @@ impl Game<'_> {
     /// unaffected.
     pub(crate) fn cross_faction_creature_assist_relay(&self, sender: FormId, foe: FormId, receiver: FormId) -> bool {
         let key = if self.is_teammate(foe) && !self.provocations.holds(sender, foe) { FormId::PLAYER_REF } else { foe };
-        if self.awareness.forced.contains(&(sender, key)) {
+        if self.awareness.forced.contains(&(sender, key)) || (self.is_coop_actor(key) && self.awareness.forced.contains(&(sender, FormId::PLAYER_REF))) {
             return false;
         }
         let Some(Why::Assist { victim: orig }) = self.provocations.grudges.get(&(sender, key)).map(|g| g.why) else {

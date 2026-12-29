@@ -43,6 +43,7 @@ pub mod bindings;
 pub mod blocking;
 pub mod bullet_snap;
 pub mod campfire;
+pub mod codemod_second_action;
 pub mod chargen;
 pub mod clutter_pose;
 pub mod collision_view;
@@ -88,6 +89,8 @@ pub mod coop_skip;
 pub mod coop_mates;
 pub mod coop_subtitles;
 pub mod coop_social;
+pub mod coop_audio;
+pub mod coop_listen;
 pub mod coop_tables;
 pub mod coop_party;
 pub mod darts_foes;
@@ -134,14 +137,8 @@ pub mod swing_traps;
 pub mod flashlight;
 pub mod free_cam;
 pub mod script_camera;
-pub mod camera_path;
-pub mod photo_folder;
-pub mod photo_lights;
-pub mod photo_path;
-pub mod photo_path_tab;
-pub mod photo_mode;
+pub mod camera_hooks;
 pub mod live_tool;
-pub mod tool_kit;
 pub mod shake;
 pub mod sprint;
 pub mod game_start;
@@ -254,7 +251,7 @@ pub mod settings_menu;
 pub mod settings_view;
 pub mod start_menu;
 pub mod sim;
-pub mod space;
+pub use nvf_base::space;
 pub mod stance;
 pub mod terminal;
 pub mod tiles;
@@ -277,7 +274,6 @@ pub mod ui_sounds;
 pub mod stress;
 pub mod vats_classic;
 pub mod vats_mode;
-pub mod kill_cam;
 pub mod weapon_wheel;
 pub mod window_shot;
 pub mod coop_voice;
@@ -328,25 +324,13 @@ pub struct PlayData {
 pub const HELP: &str =
     "WASD move  Shift walk  Caps Lock always run  Ctrl sneak  Q auto move  Space jump  mouse look  E use  Tab inventory (hold: flashlight)  T wait  Esc pause  [ ] hour  F12 screenshot";
 
+// The state every part of the game reads lives in `nvf-base` (#9334), under its old names here.
+pub use nvf_base::{Location, PlayState, PlaySet, PlayerCamera, Travel};
+
 /// [`PlayData`] as a resource, for systems that read the plugins.
 #[derive(Resource, Clone, Copy, Deref)]
 pub struct PlayWorld(pub PlayData);
 
-/// Whether the player is in the world, in a menu (no movement or looking in menus), in
-/// a conversation or behind a loading screen.
-#[derive(States, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum PlayState {
-    #[default]
-    Playing,
-    Menu,
-    /// Talking to an actor ([`dialogue`]): a pausing menu like `Menu` (the player, the
-    /// world and the game clock stand still, the cursor is free) with the dialogue
-    /// screen's own keys; the actor's lines go on in real time.
-    Dialogue,
-    /// Behind a loading screen ([`loading`]): nothing happens in the world until the
-    /// destination is loaded.
-    Loading,
-}
 
 /// The steps of [`PlaySet::Scripts`], in this order (#7899). Every system of the set that
 /// touches the script runtime (`script::ScriptState`) is in one, so no two of them run in
@@ -394,26 +378,7 @@ impl ScriptStep {
     }
 }
 
-/// Order of the play systems within `Update`.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PlaySet {
-    /// Read input (keys, mouse).
-    Input,
-    /// Stream physics cells, step the world, move the player and the camera.
-    Physics,
-    /// Crosshair ray, prompt, activation.
-    Activation,
-    /// Layer 5 scripts: events, the frame's tick, their effects (`script`).
-    Scripts,
-    /// Menus.
-    Ui,
-    /// Bring render entities in line with the simulation.
-    Sync,
-}
 
-/// Marks the `Camera3d` that is the player's eyes.
-#[derive(Component)]
-pub struct PlayerCamera;
 
 /// Marks a render entity spawned for a reference (its FormID): by nvforever for placed
 /// references, by [`dropped`] for references the simulation created (dropped items), so
@@ -491,49 +456,8 @@ pub enum RenderCell {
     Interior(u32),
 }
 
-/// Where the player is now: the worldspace, and the interior cell when inside one. Set
-/// from [`PlayData`] at the start; physics changes it when it applies a [`Travel`]
-/// (PlaySet::Physics), so later sets of the same frame see the destination.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Location {
-    /// The worldspace (FormID): the one being played, or, inside an interior, the one
-    /// the player last walked in.
-    pub world: u32,
-    pub interior: Option<u32>,
-}
 
-/// Move the player to another place: through a door into an interior (`interior:
-/// Some(cell)`) or out into a worldspace (`interior: None`; `world` names it, and may
-/// differ from the one being played). Render streaming and physics both follow it.
-/// Activation and scripts ask for it with a [`loading::TravelRequest`]; it goes out once
-/// the loading screen is up.
-#[derive(Message, Clone, Copy, Debug, PartialEq)]
-pub struct Travel {
-    /// The destination worldspace (FormID) for travel outdoors; `None` into an interior,
-    /// or outdoors meaning the current worldspace.
-    pub world: Option<u32>,
-    pub interior: Option<u32>,
-    /// Destination feet position, game space.
-    pub feet: [f32; 3],
-    /// Compass heading in degrees on arrival.
-    pub heading_deg: f32,
-    /// The view's pitch in degrees on arrival (negative looks down, as `Player::pitch`);
-    /// `None` keeps the pitch the player had. A script's MoveTo of the player sets it to
-    /// the marker's (`fnv_game` `move_ref`): the add-ons' intro slides and the ending's
-    /// slides are framed for a level view, and the player cannot look there (#2710).
-    pub pitch_deg: Option<f32>,
-}
 
-impl Travel {
-    /// Where the player is after this travel, leaving `from`. Into an interior the
-    /// worldspace stays the one left.
-    pub fn destination(&self, from: Location) -> Location {
-        match self.interior {
-            Some(_) => Location { world: from.world, interior: self.interior },
-            None => Location { world: self.world.unwrap_or(from.world), interior: None },
-        }
-    }
-}
 
 /// Open the container menu on this container reference.
 #[derive(Message, Clone, Copy, Debug)]
@@ -668,14 +592,13 @@ impl Plugin for PlayPlugin {
             .add_plugins((sim::SimPlugin, phys::PhysPlugin, player::PlayerPlugin, activate::ActivatePlugin, menu::MenuPlugin, dropped::DroppedPlugin, moved::MovedPlugin, pause::PausePlugin, wait::WaitPlugin, flashlight::FlashlightPlugin))
             .add_plugins((script::ScriptPlugin, codemod_p2a::CodemodPhase2aPlugin, codemod_audio_live::CodemodAudioLivePlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin))
             .add_plugins((radio::RadioPlugin, voice::VoicePlugin, holotape::HolotapePlugin, loading::LoadingPlugin, dialogue_look::DialogueLookPlugin, hud::HudPlugin, compass::CompassPlugin))
-            .add_plugins(coop_voice::CoopVoicePlugin)
             .add_plugins((world_sounds::WorldSoundsPlugin, effect_sounds::EffectSoundsPlugin, reticle::ReticlePlugin, quick_loot::QuickLootPlugin, xp_meter::XpMeterPlugin, radiation::RadiationPlugin, borders::BordersPlugin))
             .add_plugins((ui_sounds::UiSoundsPlugin, pad::PadPlugin, key_repeat::KeyRepeatPlugin, rumble::RumblePlugin, shake::ShakePlugin, script_input::ScriptInputPlugin, aim_assist::AimAssistPlugin))
             .add_plugins(script_switches::ScriptSwitchesPlugin)
             .add_plugins(script_texture_filter::ScriptTextureFilterPlugin)
             .add_plugins((chargen::ChargenPlugin, creator::CreatorPlugin, fade::FadePlugin))
             .add_plugins((levelup::LevelUpPlugin, sneak_gauges::SneakGaugesPlugin, sound_cover::SoundCoverPlugin))
-            .add_plugins((campfire::CampfirePlugin, seamless::SeamlessPlugin, door_handoff::ChildWorldHandoffPlugin))
+            .add_plugins((campfire::CampfirePlugin, codemod_second_action::SecondActionPlugin, seamless::SeamlessPlugin, door_handoff::ChildWorldHandoffPlugin))
             .add_plugins(perk_marks::PerkMarksPlugin)
             .add_plugins(softlock::SoftlockPlugin)
             .add_plugins(sup_screen::SupScreenPlugin)
@@ -686,6 +609,8 @@ impl Plugin for PlayPlugin {
             .add_plugins((coop_hold::CoopHoldPlugin, coop_downed::CoopDownedPlugin, coop_mates::CoopMatesPlugin, coop_subtitles::CoopSubtitlesPlugin, coop_skip::CoopSkipPlugin))
             // Co-op text chat: the line, the host's checks, the bubbles' text (#8124).
             .add_plugins(coop_chat::CoopChatPlugin)
+            // Listen to Conversation (#5218).
+            .add_plugins(coop_listen::CoopListenPlugin)
             .add_plugins(tutorial_menu::TutorialMenuPlugin)
             .add_plugins(book_menu::BookMenuPlugin)
             .add_plugins(credits::CreditsPlugin)
@@ -704,7 +629,6 @@ impl Plugin for PlayPlugin {
             .add_plugins(free_cam::FreeCamPlugin)
             .add_plugins(script_camera::ScriptCameraPlugin)
             .add_plugins(dialogue_orbit::DialogueOrbitPlugin)
-            .add_plugins(photo_mode::PhotoModePlugin)
             // Which live in-game tool (nvforever's visual preset editor) has the screen.
             .init_resource::<live_tool::LiveTool>()
             .add_systems(PreUpdate, live_tool::settle)
@@ -719,7 +643,7 @@ impl Plugin for PlayPlugin {
             .add_plugins((drink_contest::DrinkContestPlugin, drink_coop::DrinkCoopPlugin, drink_world::DrinkWorldPlugin))
             // Co-op's social layer: the interaction wheel, one conversation per NPC, name
             // tags and pings, emotes (nothing runs outside a session but the emote wheel).
-            .add_plugins((coop_social::CoopSocialPlugin, coop_companions::CoopCompanionsPlugin, coop_talk::CoopTalkPlugin, extra_games::ExtraGamesPlugin, coop_party::CoopPartyPlugin, lobby_settings::LobbySettingsPlugin, world_marks::WorldMarksPlugin, emotes::EmotesPlugin, safe_zone::SafeZonePlugin))
+            .add_plugins((coop_social::CoopSocialPlugin, coop_audio::CoopAudioPlugin, coop_companions::CoopCompanionsPlugin, coop_talk::CoopTalkPlugin, extra_games::ExtraGamesPlugin, coop_party::CoopPartyPlugin, lobby_settings::LobbySettingsPlugin, world_marks::WorldMarksPlugin, emotes::EmotesPlugin, safe_zone::SafeZonePlugin))
             // Co-op matches: darts, pool, Five Finger Fillet (extra games, sessions only).
             .add_plugins((coop_tables::matches::MatchViewsPlugin, minigames::MinigamesPlugin, pool::PoolPlugin, match_lobby::MatchLobbyPlugin, table_spots::TableSpotsPlugin))
 
@@ -740,7 +664,6 @@ impl Plugin for PlayPlugin {
             .add_plugins(repair::RepairPlugin)
             .add_plugins(container_anim::ContainerAnimPlugin)
             .add_plugins(vats_mode::VatsModePlugin)
-            .add_plugins(kill_cam::KillCamPlugin)
             .add_plugins(weapon_wheel::WeaponWheelPlugin)
             .add_plugins(grab::GrabPlugin)
             .add_plugins(difficulty::DifficultyPlugin)
@@ -797,6 +720,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
+        sources(&root.join("../nvf-play-photo/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()

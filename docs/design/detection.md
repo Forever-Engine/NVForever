@@ -197,8 +197,11 @@ The light level decides most of the visual term, and its measure is a hypothesis
   The distance and sound settings are read: fSneakMaxDistance 2500,
   fSneakExteriorDistanceMult 2, fSneakDistanceAttenuationExponent 2, fSneakSoundsMult
   1.6, fSneakSoundLosMult 0.1, iSoundLevelLoud / Normal / Silent 100 / 50 / 10, all as
-  ours [observed: capture o49a, 2026-12-21; observer check
-  9445-detection-settings-in-play].
+  ours [observed: capture o49a_detection_settings_9445, 2026-12-21: each setting read
+  on its own in play, vanilla load order]. Which of them the masters set, by
+  `fnvtool esm decode`: fSneakMaxDistance, fSneakExteriorDistanceMult,
+  fSneakSoundLosMult and iSoundLevelSilent, all in FalloutNV.esm; the other four are
+  built in. So the slow detection of a shooter at range (#9445) came from none of them.
   The fSneakCombatMod direction capture is taken: the sneaking, stationary player
   read higher to its own fighter and lower to one fighting someone else [observed:
   captures run15b_t1 and run15b_t2, 2026-11-15; actor-behaviour.md §2.1a; answered
@@ -333,7 +336,9 @@ Silent (100 / 50 / 10), as a shot's.
   2026-12-26, #9445; the player sneaking, one unaware hostile facing away]: the value of
   the detection rises by **2** × the weapon's level × fSneakSoundsMult × the falloff of
   §2 (ratio 1.98 to 2.07 against one level), so a Loud shot counts as 200 and a Normal one
-  as 100. **Ours counts the level once.** Whether the shot and its report are heard as two
+  as 100. **Ours counts the same**: the shot is an action sound, and fSneakActionMult (2.0)
+  doubles it (§2), so its level is not doubled again (#10122; locked by the test
+  `a_shot_adds_what_it_adds_in_the_original`). Whether the shot and its report are heard as two
   sounds, or the level is doubled, the readings do not tell.
   - Outdoors the reach is 5,000 and indoors 2,500: indoors Normal +60 / +7 / 0 and Loud
     +112 / +12 / 0 at 1,000 / 2,000 / 3,000 units.
@@ -475,7 +480,8 @@ player, player's Sneak 60, one run each of about 7 s, #9149]. Read: `GetDetected
 So in the original the Stealth Boy hides a player who stands still without sneaking, and
 the noise of running gives them away. Ours holds the same standing player at *noticed* near a
 hostile (visual 0, but the detector's skill term alone passes −20) [documented: §2's
-formula]: the original's state stayed hidden. Not checked: a walk (the moving trial was
+formula]: the original's state stayed hidden. (How that hostile stood to the player was not
+recorded; later trials with a real enemy say the opposite, and ours follows those: below.) Not checked: a walk (the moving trial was
 a run), and the captives' [DANGER] of #9149.
 
 **The same, moving, close, fighting and shooting** [observed: capture job
@@ -519,18 +525,29 @@ Matched:
   searches, also where the formula had it hidden. Shots, impacts and explosions keep the
   formula: real shots do detect.
 
+- **What starts and ends a fight with a cloaked target** (owner decision 2026-12-27, #10085:
+  the observations win over the captures above and over #9149's report). The trials: cloaked
+  and not sneaking, a fight began in 48 of 48 (Chameleon 75, at 300 and 1,000 units, the
+  player and an NPC), in 19 without a reading of detected; sneaking too, in 7 of 48. A cloak
+  alone ended no fight within 28 s; with sneaking, 11 of 12 ended after about 19 to 25 s. The
+  repeat of 2026-12-27: 30 of 30 at 500 units, 8 of 24 at 1,500, 0 of 41 fights ended in 25 s
+  (actor-behaviour.md, "A cloaked hostile") [observed].
+  Built (`fnv_game::awareness`, `cloaked_in_the_open`) [design, the simplest rule that fits]:
+  a cloaked target that does not sneak and is *noticed* (above fSneakNoticedMin) in plain view
+  is taken up, and held, as a detected one. The pair keeps its measured band, so GetDetected
+  reads 0. By the formula's defaults a detector of Perception 5 notices a silent, standing
+  target outdoors out to about 1,100 units, one of Perception 10 to about 2,100, so distance
+  decides as it did there [hypothesis: that this is why 1,500 units went either way].
+  Everything else goes by the value as for any target. How long a fight with one who sneaks
+  under a cloak goes on is our timers', not fitted to the 19 to 25 s. Between NPCs the wider
+  rule of #9213 holds: noticed is enough, in view or not (actor-behaviour.md §2.3).
+
 Known differences, nothing changed:
 
 - **A detector that fights someone else**: the few trials that do not match are 2 to 8 off.
   No cause is known, and most trials match.
 - **An NPC target at 5,200 units** reads −50, ours −35. One distance, beyond the reach, no
   cause known; both are hidden, so nothing follows from it.
-- **What starts and ends a fight with a cloaked target**: cloaked and not sneaking, a fight
-  began in 48 of 48 trials (Chameleon 75), in 19 without a reading of detected; sneaking too,
-  in 7 of 48. A cloak alone ended no fight within 28 s; with sneaking, 11 of 12 ended after
-  about 19 to 25 s. The Stealth Boy captures above say the opposite (no fight began, one under
-  way ended in 1 to 2 s), and the rules of #9149, #9881 and #9213 rest on those and on player
-  reports. They stay until the owner decides (#10085).
 
 ## 10. Light and noise gauges (owner request 2026-10-24)
 

@@ -181,7 +181,7 @@ fn flagged(g: &fnv_game::Game, players: &[FormId]) -> Vec<Downed> {
             continue;
         }
         let mut flags = 0;
-        if g.extra.get(&r).is_some_and(|e| e.unconscious) {
+        if g.extra.get(&r).is_some_and(|e| e.set_unconscious()) {
             flags |= flag::UNCONSCIOUS;
         }
         if !g.compass_shows(r) {
@@ -246,7 +246,7 @@ mod tests {
         let json = serde_json::from_str(&std::fs::read_to_string(functions).unwrap()).unwrap();
         let data = fnv_game::GameData::build(empty.lo, empty.schema, table, &json, &refs);
         // The data is leaked: a test game borrows it for its life.
-        fnv_game::Game::new(Box::leak(Box::new(data)), fnv_sim::World::new(Box::leak(Box::new(forms)), Box::leak(Box::new(refs)), Default::default()), Default::default())
+        fnv_extender::new_game(Box::leak(Box::new(data)), fnv_sim::World::new(Box::leak(Box::new(forms)), Box::leak(Box::new(refs)), Default::default()), Default::default())
     }
 
     /// The issue's case: the guest's copies of the host's Spore Carriers read unconscious

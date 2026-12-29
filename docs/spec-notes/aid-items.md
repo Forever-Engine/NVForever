@@ -404,7 +404,8 @@ Food:      fMagicSurvivalSkillBase + fMagicSurvivalSkillMult × Survival / 100  
   Morphine, Rocket, Slasher, Rebound, Steady …), 12 / 2,880 on two, 20 / 3,600 on Ant
   Nectar]. It is the "UMON" usage monitor of the Addiction Formula page [hypothesis:
   GetSpellUsageNum's example returns "the number of times Psycho has been used, multiplied
-  by 30", the magnitude these effects have].
+  by 30", the magnitude these effects have]. See also the [hypothesis] note at the end of this file
+  on Healing Systems.esp and PipBoyUITweaks.
 - GetSpellUsageNum returns the uses while the monitor is active, times its magnitude
   [documented]. Modelled: the monitor is an active effect of the item; a use while it is
   active adds the magnitude to its count and its duration to its time (the rule for the
@@ -867,9 +868,27 @@ or original-mod acceptance claims.
    resync on live edit]. Overrides on loaded base forms carry across `Game::take_session`
    / `Game::put_session` so startup (`gr_`) edits survive save loads within the same
    session [hypothesis: session-scoped base-form edits are not save-baked; transient
-   `TempCloneForm` overrides are excluded]. Engine-side weapon/explosion hit-effect
-   consumers (`hit_effects.rs`) are not modified by this core-only change and can query
-   `Game::object_effect_override` in a follow-up.
+   `TempCloneForm` overrides are excluded]. The engine's combat table keeps the record's
+   object effect of a weapon and an explosion; what applies or shows it asks
+   `Game::object_effect_or` first, so hits, blasts, burning grass, a planted explosive's
+   victim and the Pip-Boy's cards follow the override (#9747).
+10. **Live effect lists** (#9747): what `SetNthEffectTraitNumeric` and `SetNthEffectBase`
+   set is what applies. `Game::applied_effects` (the record's entries at their places,
+   then AddNewEffect's) and `Game::effect_list` (the scripts' list) give the entries with
+   the changed magnitude, area, duration and base effect, and borrow the record's list
+   when nothing changed. Aid items, spells, worn enchantments, hit and area effects, the
+   radiation of water, OnMagicEffectHit, the repair kit test and the item texts read
+   them.
+   - An effect already running keeps the values it started with; the change counts from
+     the next use, hit or equip [design: not measured in the original].
+     How it ends follows them too, also after a load: `ActiveEffect::scripted`, saved with
+     the effect, says that they are not the record's [design].
+   - A trait below 0 applies as 0, while its getter gives back what was set [design].
+   - A changed base effect brings its own actor value, as an AddNewEffect entry's does;
+     the EFIT's belongs to the old one [design].
+   - The changes of loaded plugins' forms outlast a load in the same session, as a
+     `SetObjectEffect` does (item 9) [hypothesis]; those of `TempCloneForm` clones, and
+     those that name a form made at run time, do not.
 
 Not settled: GetActorValueModifier did not compile in the game's probe script (the
 function needs a different form), and the script name `PoisonResist` (the original answers
@@ -926,3 +945,9 @@ actors and actors away from their authored placements. A touched reference
 replaces its previous bucket membership. Current presence and package checks
 still decide eligibility, and actors with active or dispelled effects still get
 the cleanup pass when they leave loaded cells.
+
+[hypothesis: Nuclear Sunset A; Healing Systems.esp and PipBoyUITweaks loose `MouseDefaultMenu` read via the local plugin loader, exact mod versions and script FormIDs not recorded here]
+Healing Systems.esp compares `GetNthEffectBase` with `UMON` and includes `0x0000014F` in
+its reference table (`SCRO`). PipBoyUITweaks also uses `UMON` in its loose
+`MouseDefaultMenu` function. [design] Resolve this name as the usage monitor magic
+effect when no loaded editor ID takes precedence.
