@@ -811,8 +811,9 @@ pub(crate) fn shape_props(file: &NifFile, dec: &Decoded, o: &SceneObject, by_blo
     props.vertex_faded = props.vertex_faded && props.unlit && props.alpha.is_none() && vertex_alpha_below_one(dec, o.block);
     props.shadow_patch = baked_shadow_patch(&props, dec, o.block);
     // A shadow patch takes its vertex alpha whatever the flag ([`baked_shadow_patch`]), and so
-    // does a blended sheet with no other picture ([`blended_vertex_fade`]).
-    props.vertex_alpha |= props.shadow_patch || blended_vertex_fade(&props, dec, o.block);
+    // does a blended sheet with no other picture ([`blended_vertex_fade`]) and an additive light
+    // beam ([`additive_beam_fade`]).
+    props.vertex_alpha |= props.shadow_patch || blended_vertex_fade(&props, dec, o.block) || additive_beam_fade(&props, dec, o.block);
     props
 }
 
@@ -821,6 +822,12 @@ pub(crate) fn shape_props(file: &NifFile, dec: &Decoded, o: &SceneObject, by_blo
 /// 6 SRC_ALPHA, 7 INV_SRC_ALPHA].
 pub(crate) fn blends_over(flags: i64) -> bool {
     flags & 1 != 0 && (flags >> 1) & 15 == 6 && (flags >> 5) & 15 == 7
+}
+
+/// NiAlphaProperty flags that blend SRC_ALPHA / ONE [documented: nif.xml AlphaFlags, as for
+/// [`blends_over`]; 0 is ONE]: what is added is scaled by the shape's alpha.
+pub(crate) fn adds_by_alpha(flags: i64) -> bool {
+    flags & 1 != 0 && (flags >> 1) & 15 == 6 && (flags >> 5) & 15 == 0
 }
 
 /// Whether these vertex colours (as stored) are a shadow's: every one black (each channel
@@ -892,6 +899,29 @@ fn blended_vertex_fade(props: &Props, dec: &Decoded, shape: usize) -> bool {
     {
         return false;
     }
+    stores_alpha_gradient(dec, shape)
+}
+
+/// Whether a shape is an additive light beam: an unlit shape (BSShaderNoLightingProperty) that
+/// blends SRC_ALPHA / ONE ([`adds_by_alpha`]), has a view-angle falloff and whose stored vertex
+/// alphas are a clean gradient ([`clean_gradient`]). Its texture is asked nothing: it shapes the
+/// beam across, the vertex alpha along and in strength.
+///
+/// Such a shape takes its vertex alpha although its shader sets neither "Vertex_Alpha" nor
+/// "Dynamic_Alpha" [hypothesis, from a player's comparison of the original and NVForever with
+/// the same modded mesh; no committed probe]. The case: a mesh replacer that clears the flag on
+/// the Freeside street lamps' beams (`meshes\scol\freesidelightbeam.nif`) and leaves their
+/// alpha of 0 to 0.25: with the alpha taken as 1 they were near-solid cones with a hard edge.
+/// docs/spec-notes/nif.md §6 "Vertex colours".
+fn additive_beam_fade(props: &Props, dec: &Decoded, shape: usize) -> bool {
+    props.unlit
+        && props.falloff.is_some()
+        && props.alpha.is_some_and(|(flags, _)| adds_by_alpha(flags))
+        && stores_alpha_gradient(dec, shape)
+}
+
+/// Whether a shape's stored vertex alphas are a gradient ([`clean_gradient`]).
+fn stores_alpha_gradient(dec: &Decoded, shape: usize) -> bool {
     let data = dec.blocks.get(shape).and_then(|b| b.as_ref().ok()).and_then(|s| s.block_ref("data")).and_then(|r| dec.get(r));
     data.and_then(|d| d.floats("vertex_colors")).is_some_and(|c| clean_gradient(c.as_chunks::<4>().0))
 }
@@ -966,7 +996,8 @@ pub(crate) fn physical_unauthored_roughness(
 /// Clean a shape's vertex colours: non-finite values become 1 and the rest are clamped
 /// to 0..1, and the alpha is 1 unless the shape takes its vertex alpha: the shader property
 /// sets the vertex-alpha flag, or the alpha is the shape's only picture
-/// ([`baked_shadow_patch`], [`blended_vertex_fade`])
+/// ([`baked_shadow_patch`], [`blended_vertex_fade`]) or an additive beam's fade
+/// ([`additive_beam_fade`])
 /// [hypothesis, docs/spec-notes/nif.md §6 "Vertex colours": of 3,032 visible shapes with
 /// some vertex alpha below 1, 2,445 set the flag, while 331 of the 343 shapes with
 /// non-finite or out-of-range values do not (Victor's shack trim: NaN, −3e38 and denormal
@@ -4333,6 +4364,42 @@ mod tests {
         // With the flag nothing changes: the alpha is taken whatever it holds.
         assert!(takes(SHAFT | 1 << 3, "", [0.3; 4], OVER) && takes(SHAFT | 1 << 3, "map.dds", fading, OVER));
         assert!(!clean_gradient(&[]));
+    }
+
+    /// A shape like a street lamp's beam whose Vertex_Alpha a mesh replacer cleared: unlit,
+    /// textured, added by its alpha, with a view-angle falloff and an alpha that fades. It is
+    /// drawn by that alpha with the flag and without it; every neighbour without the flag is
+    /// left as it was. Fixtures written for the test.
+    #[test]
+    fn an_additive_beam_takes_its_vertex_alpha_with_the_flag_set_or_clear() {
+        const FLAG: u32 = 1 << 3;
+        const BEAM: u32 = 0x8000_0040;
+        const ADD: Option<u16> = Some(0x100D);
+        let fading = [0.2, 0.2, 0.0, 0.0];
+        assert!(!uses_vertex_alpha("BSShaderNoLightingProperty", BEAM as i64));
+
+        let (set, with_flag) = faded_model(BEAM | FLAG, "beam.dds", fading, ADD);
+        let (clear, without) = faded_model(BEAM, "beam.dds", fading, ADD);
+        assert!(set.vertex_alpha && clear.vertex_alpha);
+        for m in [&with_flag, &without] {
+            assert_eq!(m.base.alpha_mode, AlphaMode::Add);
+        }
+        assert_eq!(with_flag.base.emissive, without.base.emissive);
+        assert_eq!(with_flag.extension.falloff, without.extension.falloff);
+        assert_eq!(clean_vertex_color([1.0, 1.0, 1.0, 0.2], clear.vertex_alpha)[3], 0.2);
+
+        let takes = |flags, texture, alphas, alpha| faded_model(flags, texture, alphas, alpha).0.vertex_alpha;
+        assert!(takes(BEAM, "", fading, ADD), "the texture is not asked for");
+        assert!(!takes(BEAM & !(1 << 6), "beam.dds", fading, ADD), "no view-angle falloff");
+        assert!(!takes(BEAM, "beam.dds", fading, Some(0x1001)), "ONE / ONE does not add by the alpha");
+        assert!(!takes(BEAM, "beam.dds", fading, Some(0x10ED)), "SRC_ALPHA / INV_SRC_ALPHA");
+        assert!(!takes(BEAM, "beam.dds", fading, Some(0x100C)), "blending off");
+        assert!(!takes(BEAM, "beam.dds", fading, None), "no NiAlphaProperty");
+        assert!(!takes(BEAM, "beam.dds", [0.2; 4], ADD), "one alpha throughout is no gradient");
+        assert!(!takes(BEAM, "beam.dds", [0.2, f32::NAN, 0.0, 0.0], ADD), "no number");
+        assert!(!takes(BEAM, "beam.dds", [0.2, -3e38, 0.0, 1.0], ADD), "out of range");
+        // A lit shape has no such rule, whatever else it has.
+        assert!(adds_by_alpha(0x100D) && !adds_by_alpha(0x100C) && !adds_by_alpha(0x1001) && !adds_by_alpha(0x10ED));
     }
 
     #[test]
