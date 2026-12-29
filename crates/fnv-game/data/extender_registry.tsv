@@ -684,7 +684,7 @@ getactiveeffectsinfo	nvse_jippp	partial	Returns filtered string maps with Form, 
 getactivefactions	nvse_actor	implemented	Returns the actor's current factions (base, template, base-override and runtime memberships) in reverse SNAM order as observed, reflecting AddToFaction and removals.
 getactiveimods	nvse_jip12	implemented	Lists the active image space modifiers in application order with duplicates, with no array when none are active. Tested including same tick and next tick.
 getactivemenumode	nvse_gaps	implemented	Returns the active menu code, including the closing menu during callbacks.
-getactiveobjectives	nvse_jip10	implemented	Returns displayed unfinished objective indices for the active quest or ar_Null when empty (populated quest observed returning 2 entries with first element 10 after displaying 30 then 10 in rg26_04_jip_quest_obj_perks_flag; general ordering [hypothesis]).
+getactiveobjectives	nvse_jip10	implemented	Returns displayed unfinished objective indices for the active quest or ar_Null when empty (populated quest observed returning 2 entries with first element 10 after displaying 30 then 10 in rg26_04_jip_quest_obj_perks_flag; leaving out completed ones and general ordering [hypothesis]).
 getactivequest	nvse_gaps	partial	Reads the script quest selection, which can miss automatic selection changes in the Pip-Boy.
 getactiveranks	nvse_actor	implemented	Returns the actor's current faction ranks aligned with GetActiveFactions, each from the live faction_rank (runtime change, base override, else record rank).
 getactiveuicomponentfullname	ui_functions	implemented	Returns the highlighted tile full path (usable with GetUIFloat) or an empty string when no tile is highlighted.
@@ -2923,7 +2923,7 @@ setimagespacemodtrait	nvse_traits	partial	Stores trait overrides, but live rende
 setimagespacetrait	nvse_traits	implemented	Overrides an image space trait at indices 0 through 32 and signals changes.
 setimodanimatable	nvse_jg2	partial	Writes the DNAM animatable session override read back by the getter. IMAD playback uses the authored animatable flag decoded at load, so a script-set flag does not change animation or duration behavior.
 setimpactdatamodel	nvse_gaps	partial	Stores the IPCT model path for this session so GetImpactDataModel reads it back, but impact effects in game still use the authored model.
-setimpactdataset	nvse_jip7	partial	GetImpactDataSet reads WEAP INAM. Engine impact choice still uses the ESM dataset and wrong-type or null clearing is unprobed
+setimpactdataset	nvse_jip7	partial	GetImpactDataSet reads WEAP INAM; a form of the wrong type changes nothing (observed w6d2_12_impact_data_no_dodt_and_material). Engine impact choice still uses the ESM dataset and explicit null or omitted clearing is unprobed.
 setimpactdatasetform	nvse_gaps	partial	Sets (IPCT only. An omitted form clears, a null form does nothing) the IPCT for an IPDS material slot so the getter reads it back, but impacts in game still use the authored set.
 setimpactdatatraitform	nvse_jip7	partial	GetImpactDataTrait 5-7 read DNAM, SNAM and NAM1 (wrong type clears to 0). Engine decals and sounds still use ESM IPCT
 setimpactdatatraitnumeric	nvse_jip7	partial	GetImpactDataTrait reads the DATA and DODT traits including flags and colour packing. Engine decals still use ESM IPCT
