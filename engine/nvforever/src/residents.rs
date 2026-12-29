@@ -4261,6 +4261,11 @@ impl Core {
     fn fall(&mut self, game: &mut Game, graph: &NavGraph, phys: &mut PhysState, now: f32) {
         let gone = |game: &Game, id: u32| game.extra.get(&FormId(id)).is_some_and(|e| e.dead || e.knocked_out.is_some());
         for (id, (from, since)) in std::mem::take(&mut self.falling) {
+            // Disabled or deleted on its way down: [`Core::drop_characters`] takes its
+            // character away, and it stays where the game has it.
+            if !game.present(FormId(id)) {
+                continue;
+            }
             let Some(b) = phys.npcs.get_mut(&id) else { continue };
             let (feet, landed) = (b.ch.feet, b.ch.grounded || b.ch.swimming);
             let Some(a) = self.ai.agents.get_mut(&FormId(id)) else { continue };
@@ -4540,29 +4545,8 @@ impl Core {
             self.fall(game, &nav.graph, p, now);
         }
         self.tell_stalls(game, phys.as_deref_mut(), &held, dt);
-        // No character is kept for an actor that is not on its way, nor for one that is
-        // dead, restrained or out cold: the AI no longer walks it (`fnv_ai`), so its
-        // character would go on at the velocity of its last step, the body drawn gliding
-        // along with it and its block pushing the player (playtest list 7 item 14).
         if let Some(p) = phys {
-            let held = |id: FormId| game.extra.get(&id).is_some_and(|e| e.dead || e.restrained || e.out_cold());
-            for (&id, b) in p.npcs.iter().filter(|(id, _)| held(FormId(**id)) && !self.falling.contains_key(*id)) {
-                let f = b.ch.feet;
-                info!("ai [{}] {} {id:08X}: its character stops (dead, restrained or out cold) at ({:.0}, {:.0}, {:.0}), walking at {:.0} units/s", self.clock_text, game.data.name(FormId(id)), f[0], f[1], f[2], b.velocity[0].hypot(b.velocity[1]));
-            }
-            // (One falling keeps its character until it lands: `Core::fall` lets go of it.)
-            let idle: Vec<u32> = p
-                .npcs
-                .keys()
-                .copied()
-                .filter(|id| !self.falling.contains_key(id))
-                .filter(|id| held(FormId(*id)) || (!self.carried.contains_key(id) && self.ai.agents.get(&FormId(*id)).is_none_or(|a| a.activity != Activity::Travelling)))
-                .collect();
-            for id in idle {
-                p.remove_npc(id);
-                self.unstuck.remove(&id);
-                self.skip_refusals.forget(id);
-            }
+            self.drop_characters(game, p);
             // Nor does one go on while it staggers, whether or not the AI walked it this
             // frame.
             // (A knockback or an attack clip moving it goes on.)
@@ -4662,6 +4646,41 @@ impl Core {
         }
         self.no_room.retain(|_, until| now < *until);
         self.note(game, blocks, &held, now);
+    }
+
+    /// No character is kept for an actor nobody walks on: it would go on at the velocity of
+    /// its last step, its block pushing whoever stands in the way. That is one
+    /// - not on its way;
+    /// - dead, restrained or out cold: the AI no longer walks it (`fnv_ai`), and its body was
+    ///   drawn gliding along with it (playtest list 7 item 14);
+    /// - disabled or deleted: its update ends before its walk, which its activity still names,
+    ///   and an unseen gecko pushed the player 850 units in five seconds (#10587);
+    /// - on its way out of the loaded area: its low-process updates move it on the navmesh
+    ///   alone (`fnv_ai::process`), so its character here is nobody's (#10587).
+    ///
+    /// One a script moved has lost its character by then ([`Core::take_moved`]).
+    fn drop_characters(&mut self, game: &Game, p: &mut PhysState) {
+        let absent = |id: FormId| !game.present(id);
+        let held = |id: FormId| absent(id) || game.extra.get(&id).is_some_and(|e| e.dead || e.restrained || e.out_cold());
+        for (&id, b) in p.npcs.iter().filter(|(id, _)| held(FormId(**id)) && !self.falling.contains_key(*id)) {
+            let f = b.ch.feet;
+            let why = if absent(FormId(id)) { "disabled or deleted" } else { "dead, restrained or out cold" };
+            info!("ai [{}] {} {id:08X}: its character stops ({why}) at ({:.0}, {:.0}, {:.0}), walking at {:.0} units/s", self.clock_text, game.data.name(FormId(id)), f[0], f[1], f[2], b.velocity[0].hypot(b.velocity[1]));
+        }
+        // (One falling keeps its character until it lands: `Core::fall` lets go of it.)
+        let walks = |id: FormId| self.ai.is_high(id) && self.ai.agents.get(&id).is_some_and(|a| a.activity == Activity::Travelling);
+        let idle: Vec<u32> = p
+            .npcs
+            .keys()
+            .copied()
+            .filter(|id| !self.falling.contains_key(id))
+            .filter(|id| held(FormId(*id)) || (!self.carried.contains_key(id) && !walks(FormId(*id))))
+            .collect();
+        for id in idle {
+            p.remove_npc(id);
+            self.unstuck.remove(&id);
+            self.skip_refusals.forget(id);
+        }
     }
 
     /// The first think sets the package interval and applies the direct-start clock.
@@ -4961,14 +4980,17 @@ impl Core {
     /// GetDistance) is measured from where it is drawn [observed: buckallobill, in game,
     /// FNV 1.4.0.525: with only the body moved, a guest heard the host's NPCs from where
     /// its own game last had them].
-    fn follow(&mut self, game: &mut Game, remote: Option<&HashMap<u32, RemotePose>>, mut phys: Option<&mut PhysState>, blocks: Option<&mut ActorBlocks>, now: f32) {
+    fn follow(&mut self, game: &mut Game, remote: Option<&HashMap<u32, RemotePose>>, phys: Option<&mut PhysState>, blocks: Option<&mut ActorBlocks>, now: f32) {
         self.join(game, None);
+        // Also the characters its own world left behind, of actors the AI here no longer has.
+        if let Some(p) = phys {
+            for id in p.npcs.keys().copied().collect::<Vec<_>>() {
+                p.remove_npc(id);
+            }
+        }
         for r in &mut self.list {
             let id = r.actor.0;
             let Some(a) = self.ai.agents.get_mut(&r.actor) else { continue };
-            if let Some(p) = phys.as_deref_mut() {
-                p.remove_npc(id);
-            }
             let Some(pose) = remote.and_then(|m| m.get(&id)) else {
                 a.walker.moving = false;
                 a.walker.turning = false;
@@ -8187,6 +8209,9 @@ pub(crate) mod tests {
 #[cfg(test)]
 #[path = "residents/brought_tests.rs"]
 mod brought_tests;
+#[cfg(test)]
+#[path = "residents/character_tests.rs"]
+mod character_tests;
 #[cfg(test)]
 #[path = "residents/wait_door_tests.rs"]
 mod wait_door_tests;
