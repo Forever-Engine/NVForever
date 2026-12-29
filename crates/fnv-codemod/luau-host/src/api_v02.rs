@@ -1188,14 +1188,7 @@ fn install_physics(lua: &Lua) -> Result<()> {
 
 fn consume_control(lua: &Lua, name: &str) -> Result<MultiValue> {
     match input_camera::consume_control(name) {
-        Ok(()) => {
-            if name.trim().eq_ignore_ascii_case("gunfire")
-                || name.trim().eq_ignore_ascii_case("crosshair")
-            {
-                crate::CONTROL_REQUEST.set(true);
-            }
-            multi_ok_unit()
-        }
+        Ok(()) => multi_ok_unit(),
         Err(error) => multi_err(lua, error),
     }
 }

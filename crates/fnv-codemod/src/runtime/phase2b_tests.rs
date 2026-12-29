@@ -339,6 +339,52 @@ fn phase2b_finished_handle_reclamation_frees_quota() {
 }
 
 #[test]
+fn a_warned_control_callback_drops_its_holds_and_can_run_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let _ = p2b_package(dir.path(), Guest::Luau, full_permissions());
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"
+local first = true
+function on_init()
+    events.subscribe("tick")
+    script.register_function("P2b_Cancel", {}, "int")
+end
+function on_call()
+    input.consume_control("crosshair")
+    error("cancel from a registered function")
+end
+function on_event()
+    input.consume_control("gunfire")
+    input.consume_control("crosshair")
+    if first then
+        first = false
+        error("cancel holds")
+    end
+end
+"#,
+    )
+    .unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let mut h = host();
+    let input = seed_recording_host();
+    h.set_phase2b_host(input.clone()).unwrap();
+    let world = WorldFixture::combat();
+    let mut game = world.game();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert!(input.commands().is_empty());
+    assert!(h.gameplay_active(ID));
+    assert!(h
+        .call_function(&mut game, "P2b_Cancel", &ctx(), Vec::new())
+        .is_err());
+    assert!(input.commands().is_empty());
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert_eq!(input.commands().len(), 2);
+}
+
+#[test]
 fn take_light_toggle_is_tick_only_permission_gated_and_first_in_load_order() {
     use crate::phase2b::{LightToggle, Phase2bHost};
     #[derive(Default)]
@@ -370,7 +416,7 @@ fn take_light_toggle_is_tick_only_permission_gated_and_first_in_load_order() {
     *input.pending.lock().unwrap() = true;
     for (id, extra) in [
         ("denied", ""),
-        ("trapping", ", \"input.bind\""),
+        ("warning", ", \"input.bind\""),
         ("zfirst", ", \"input.bind\""),
         ("asecond", ", \"input.bind\""),
     ] {
@@ -410,7 +456,7 @@ function on_event(kind)
     storage.set("seen", tostring(fired) .. "/" .. tostring(label) .. "/" .. tostring(hold) .. "/" .. tostring(again))
 end
 "#;
-        let source = if id == "trapping" {
+        let source = if id == "warning" {
             source.replace(
                 "local again = input.take_light_toggle()",
                 "error('abort after taking light')",
@@ -428,6 +474,7 @@ end
     for _ in 0..2 {
         *input.pending.lock().unwrap() = true;
         h.gameplay_stage(&mut game, Some(0.016));
+        assert!(h.gameplay_active("warning"));
         assert_eq!(seen(&h, "denied"), "denied");
         assert_eq!(seen(&h, "zfirst"), "true/LB + A/false/false");
         assert_eq!(seen(&h, "asecond"), "false/LB + A/false/false");

@@ -199,19 +199,14 @@ pub fn install(lua: &Lua) -> Result<()> {
         "take_light_toggle",
         lua.create_function(
             |lua, ()| match nvforever_codemod::v04::light_input::take_light_toggle() {
-                Ok(toggle) => {
-                    if toggle.fired {
-                        crate::CONTROL_REQUEST.set(true);
-                    }
-                    Ok(MultiValue::from_iter([
-                        Value::Boolean(toggle.fired),
-                        match toggle.label {
-                            Some(label) => Value::String(lua.create_string(label)?),
-                            None => Value::Nil,
-                        },
-                        toggle.hold.map_or(Value::Nil, Value::Boolean),
-                    ]))
-                }
+                Ok(toggle) => Ok(MultiValue::from_iter([
+                    Value::Boolean(toggle.fired),
+                    match toggle.label {
+                        Some(label) => Value::String(lua.create_string(label)?),
+                        None => Value::Nil,
+                    },
+                    toggle.hold.map_or(Value::Nil, Value::Boolean),
+                ])),
                 Err(e) => multi_err(lua, e),
             },
         )?,

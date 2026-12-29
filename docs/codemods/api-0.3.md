@@ -350,3 +350,4 @@ before calling `camera.set_pov("third")`. Restore with
 `if old then camera.set_pov(old) end` when the scene ends. Only `"first"` and
 `"third"` are valid. The getter reports the last view the engine showed.
 A refused request returns false and an unavailable read gives nil.
+The existing `script.call("IsPC1stPerson")` still needs only `game.write`.

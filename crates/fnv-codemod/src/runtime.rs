@@ -675,7 +675,22 @@ impl Host {
         let linker_v02 = v02_linker(engine)?;
         let linker_v03 = v03_linker(engine)?;
         let script_engine = script_host_engine()?;
-        let script_linker_v04 = v04_linker(script_engine)?;
+        let mut script_linker_v04 = v04_linker(script_engine)?;
+        // Private to the bundled interpreter. A warned callback still returns normally.
+        script_linker_v04.root().func_wrap(
+            "callback-failed",
+            |store: wasmtime::StoreContextMut<'_, Data>, ()| {
+                let scope = &store.data().scope;
+                scope.state().callback_failed(&scope.owner);
+                Ok(())
+            },
+        )?;
+        script_linker_v04.root().func_wrap(
+            "camera-allowed",
+            |store: wasmtime::StoreContextMut<'_, Data>, ()| {
+                Ok((store.data().permissions.contains("script.functions"),))
+            },
+        )?;
         let linker_v031 = v031_linker(engine)?;
         let linker_v04 = v04_linker(engine)?;
         let cache = cache_trust.and_then(|trust| match Cache::open(trust) {
@@ -3361,8 +3376,11 @@ impl Host {
             tier.store.data_mut().in_shutdown = false;
             let light_tick = std::mem::take(&mut tier.store.data_mut().light_tick);
             let result = result?;
-            tier.store.data().scope.commit();
-            if light_tick == LightTick::Taken {
+            if !tier.store.data().scope.commit_gameplay() {
+                if let Some(g) = game.as_deref_mut() {
+                    g.gaps.view_request = previous_view;
+                }
+            } else if light_tick == LightTick::Taken {
                 let data = tier.store.data();
                 if let Some(input) = data.phase2b_host() {
                     input.commit_light_toggle(&data.scope.owner);

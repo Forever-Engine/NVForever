@@ -768,6 +768,45 @@ fn an_npcs_semi_automatic_gun_follows_its_attack_clip() {
 }
 
 #[test]
+fn holding_fire_during_reload_clears_the_queue_and_preserves_the_trigger_latch() {
+    let tuning = CombatTuning::default();
+    let weapon = gun(1);
+    let timing = Timing::of(&weapon, &ClipTiming::default(), &tuning);
+    let mut cycle = Cycle::new(&weapon, timing, false, 1);
+    let pull = Input {
+        trigger: true,
+        carried: 1,
+        dt: 0.01,
+        ..Default::default()
+    };
+    cycle.phase = Phase::ReloadRound {
+        left: 0.5,
+        stop: false,
+        taken: 0,
+    };
+    cycle.step_held(&tuning, pull);
+    cycle.step(&tuning, pull);
+    assert!(matches!(
+        cycle.phase,
+        Phase::ReloadRound { stop: false, .. }
+    ));
+
+    for queued in [false, true] {
+        cycle.phase = Phase::ReloadClose {
+            left: 0.04,
+            taken: 1,
+        };
+        cycle.step(&tuning, Input::default());
+        if queued {
+            cycle.step(&tuning, pull);
+        }
+        let events = cycle.step_held(&tuning, Input { dt: 1.0, ..pull });
+        assert_eq!(events, [Event::Reloaded { taken: 1 }]);
+        assert_eq!(cycle.magazine, 1);
+    }
+}
+
+#[test]
 fn holding_fire_cancels_a_pending_shot_and_allows_a_fresh_pull() {
     let tuning = CombatTuning::default();
     let weapon = WeaponStats {
@@ -787,7 +826,7 @@ fn holding_fire_cancels_a_pending_shot_and_allows_a_fresh_pull() {
         run(&mut cycle, &tuning, 25, dt, |_| true, 0),
         [Event::SpinUp]
     );
-    cycle.hold_back();
+    cycle.step_held(&tuning, Input::default());
     assert_eq!(shots(&run(&mut cycle, &tuning, 60, dt, |_| false, 0)), 0);
     assert_eq!(cycle.magazine, 8);
     assert_eq!(shots(&run(&mut cycle, &tuning, 40, dt, |_| true, 0)), 0);

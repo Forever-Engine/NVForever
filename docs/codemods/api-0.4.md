@@ -451,5 +451,5 @@ switch your own light. A label may be absent. Prefix it with “Hold” when
 `hold` is true. A permission error returns nil and an error instead.
 Only the first successful tick taking a fired toggle claims it. Otherwise the
 engine handles the switch. A Menu Mode tap still opens the inventory.
-An uncaught event error after taking the toggle, holding a shot or crosshair,
-or requesting a view stops that guest and discards the pending request.
+An uncaught event error logs a warning and discards that callback's light
+claim, control holds and view request. Later events still run.

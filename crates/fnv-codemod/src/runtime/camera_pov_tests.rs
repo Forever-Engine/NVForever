@@ -66,6 +66,62 @@ end
 }
 
 #[test]
+fn a_warned_event_preserves_the_previous_view_request() {
+    let dir = tempdir().unwrap();
+    let pkg = package(
+        dir.path(),
+        "pov-retry",
+        "0.3",
+        r#""game.write", "script.functions", "events""#,
+        r#"
+local first = true
+function on_init() events.subscribe("tick") end
+function on_event()
+    assert(camera.set_pov("third"))
+    if first then
+        first = false
+        error("cancel view")
+    end
+end
+"#,
+    );
+    let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    host.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    game.gaps.view_request = Some(true);
+    host.gameplay_stage(&mut game, Some(0.016));
+    assert_eq!(game.gaps.view_request, Some(true));
+    host.gameplay_stage(&mut game, Some(0.016));
+    assert_eq!(game.gaps.view_request, Some(false));
+}
+
+#[test]
+fn the_existing_view_getter_only_needs_game_write() {
+    let dir = tempdir().unwrap();
+    let pkg = package(
+        dir.path(),
+        "pov-legacy",
+        "0.3",
+        r#""game.write""#,
+        r#"
+function on_init()
+    assert(script.call("IsPC1stPerson") == 1)
+    assert(camera.get_pov() == nil)
+    assert(camera.set_pov("third") == false)
+end
+"#,
+    );
+    let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    host.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    assert_eq!(game.gaps.view_request, None);
+}
+
+#[test]
 fn set_pov_without_game_write_is_a_quiet_no_op() {
     let dir = tempdir().unwrap();
     let pkg = package(

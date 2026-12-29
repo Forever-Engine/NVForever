@@ -5421,16 +5421,10 @@ pub(crate) fn fire(
     // The player's tweak: no reload until the magazine is empty [design: docs/design/tweaks.md].
     let empty_only = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.reload_only_when_empty);
     let reload = (reload && !(empty_only && cycle.magazine > 0)) || vats_reload;
-    // A code mod holds the shot (`gunfire`): the cycle sees the trigger let go and what was
-    // winding up stays in; the trigger itself stands, so it fires on once the mod lets go.
-    // Not VATS mode's shots, nor a reload under way (a pull that came back would stop it).
+    // Keep VATS shots independent. A hold suppresses pulls even during reload.
     let held_back = consumed.is_some_and(|m| m.holds_gunfire())
         && c.vats_throw.is_none()
-        && vats_shot.is_none()
-        && !cycle.reloading();
-    if held_back {
-        cycle.hold_back();
-    }
+        && vats_shot.is_none();
     let trigger = control.trigger && !held_back;
     if c.self_ammo && trigger {
         if !c.grenade_held {
@@ -5479,10 +5473,23 @@ pub(crate) fn fire(
         vats_dismember = None;
     }
     let own_dt = held_left.map_or(own_dt, |left| (left - 1e-4).max(0.0));
-    let trigger = trigger && !broken_in_hand(&sim, id);
-    let input = Input { trigger, reload: reload && !god, dt: own_dt, carried };
-    let mut before_rt = vats.as_deref().filter(|v| v.real_time_active()).map(|_| cycle.clone());
-    let events = cycle.step(&c.tuning, input);
+    let physical_trigger = control.trigger && !broken_in_hand(&sim, id);
+    let trigger = physical_trigger && !held_back;
+    let input = Input {
+        trigger: physical_trigger,
+        reload: reload && !god,
+        dt: own_dt,
+        carried,
+    };
+    let mut before_rt = vats
+        .as_deref()
+        .filter(|v| v.real_time_active())
+        .map(|_| cycle.clone());
+    let events = if held_back {
+        cycle.step_held(&c.tuning, input)
+    } else {
+        cycle.step(&c.tuning, input)
+    };
     // VATS mode's throw that wound up leaves now, at its point; one that no longer winds
     // up (the weapon went) is forgotten. Either way the mode goes on.
     let fired_now = events.iter().any(|e| matches!(e, Event::Fired { .. }));

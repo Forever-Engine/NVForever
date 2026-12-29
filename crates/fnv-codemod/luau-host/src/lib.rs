@@ -26,6 +26,8 @@ mod bindings {
 
         world sandbox {
             include nvforever:api/rust-sdk-v04@0.4.0;
+            import callback-failed: func();
+            import camera-allowed: func() -> bool;
             export prepare-scripts: func(files: list<tuple<string, list<u8>>>) -> result<_, string>;
             export eval-repl: func(source: string) -> result<string, string>;
         }
@@ -151,7 +153,6 @@ impl Drop for ScriptHost {
 
 thread_local! {
     static HOST: RefCell<Option<ScriptHost>> = const { RefCell::new(None) };
-    static CONTROL_REQUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The manifest's API version as a comparable `(major, minor, patch)` tuple, so a
@@ -250,19 +251,13 @@ impl ScriptHost {
 }
 
 fn with_host<R>(f: impl FnOnce(&mut ScriptHost) -> Result<R, String>) -> Result<R, String> {
-    CONTROL_REQUEST.set(false);
     HOST.with_borrow_mut(|host| f(host.as_mut().ok_or("scripts were not prepared")?))
 }
 
 fn log_error(result: Result<(), String>) {
     if let Err(error) = result {
+        bindings::callback_failed();
         nvforever_codemod::log::write(nvforever_codemod::log::Level::Warn, &error);
-        // A void event export cannot return an error. Let the host roll back this call
-        // instead of committing a request from a failed callback.
-        assert!(
-            !CONTROL_REQUEST.get(),
-            "failed callback with a pending request"
-        );
     }
 }
 

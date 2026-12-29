@@ -2283,10 +2283,9 @@ pub fn install(lua: &Lua) -> Result<()> {
     )?;
 
     // camera.set_pov("first" | "third") and camera.get_pov(): the player's view, through the
-    // engine's scripted-view request (the one ToggleFirstPerson files). They need what
-    // script.call needs (`script.functions` for the interface, `game.write` for the call);
-    // when the call is refused or the game is not attached, set_pov returns false and
-    // get_pov returns nil, never an error. Only a view other than "first"/"third" raises.
+    // engine's scripted-view request. Only the helpers require script.functions in
+    // addition to the game.write check on script.call. If the helper is refused,
+    // set_pov returns false and get_pov returns nil.
     let camera: Table = lua.globals().get("camera")?;
     camera.set(
         "set_pov",
@@ -2300,22 +2299,24 @@ pub fn install(lua: &Lua) -> Result<()> {
                     )))
                 }
             };
-            let accepted = nvforever_codemod::script::call(
+            if !crate::bindings::camera_allowed() {
+                return Ok(false);
+            }
+            Ok(nvforever_codemod::script::call(
                 "ToggleFirstPerson",
                 None,
                 &[nvforever_codemod::Value::Int(first)],
             )
-            .is_ok();
-            if accepted {
-                crate::CONTROL_REQUEST.set(true);
-            }
-            Ok(accepted)
+            .is_ok())
         })?,
     )?;
     camera.set(
         "get_pov",
         lua.create_function(|_, ()| {
             use nvforever_codemod::Value as Host;
+            if !crate::bindings::camera_allowed() {
+                return Ok(None);
+            }
             let first = match nvforever_codemod::script::call("IsPC1stPerson", None, &[]) {
                 Ok(Host::Int(n)) => n != 0,
                 Ok(Host::Number(n)) => n != 0.0,
