@@ -2810,6 +2810,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         if let Some(step) = args.adaptive_quality_step {
             app.insert_resource(quality_governor::Governor::carried(step));
         }
+        // And with what the memory budget had lowered (#9333).
+        if let Some(carried) = args.gpu_memory_carry.clone() {
+            app.insert_resource(carried);
+        }
         dlss_download::add(&mut app);
         quality_probe::register(&mut app);
         if !reuse_pilot {
@@ -2875,7 +2879,15 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Measurements: docs/design/frame-rate-audit.md, section 9.
     // Android unified-RAM mesh slab cap (#7981): keep MeshAllocator slabs <= 64 MiB so
     // exterior loads never trigger 86.5 MiB / 129.8 MiB dedicated slab reallocations and
-    // synchronous GPU copy stalls under mobile memory pressure. Desktop defaults stay untouched.
+    // synchronous GPU copy stalls under mobile memory pressure. On desktop the cap follows the
+    // GPU budget (memory_budget.rs, "Mesh slabs", #7877).
+    if !cfg!(target_os = "android") {
+        if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            let slabs = memory_budget::mesh_slabs_at_start();
+            info!("mesh allocator: slabs of at most {} MiB", slabs.slab_allocator_settings.max_slab_size >> 20);
+            render_app.insert_resource(slabs);
+        }
+    }
     if cfg!(target_os = "android") {
         if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render_app.insert_resource(android_mesh_allocator_settings());
@@ -3256,7 +3268,7 @@ fn restart_args(args: &[String]) -> Vec<String> {
         "--load", "--load-refused", "--cell", "--pos", "--heading", "--pitch", "--hour", "--weather",
         #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
         "--preview-weather",
-        "--world", "--eye-height", "--size", "--window-at", "--handoff", "--handoff-window", "--adaptive-quality-step", "--host", "--join",
+        "--world", "--eye-height", "--size", "--window-at", "--handoff", "--handoff-window", "--adaptive-quality-step", "--gpu-memory-carry", "--host", "--join",
     ];
     let follower = args.iter().any(|arg| arg == "--pilot-follow");
     let mut out = Vec::new();
@@ -4025,7 +4037,7 @@ End)"#, Default::default()).unwrap();
 
     #[test]
     fn a_restart_for_a_load_drops_what_the_save_decides() {
-        let a: Vec<String> = ["--data", "D", "--cell", "Goodsprings", "--play", "--menu", "--pos=-1,2,3", "--new-game", "--hour", "9", "--preview-weather=Rain", "--no-music", "--load", "old", "--load-refused=old: why", "--size", "1600x900", "--window-at=-8,0", "--window-maximized", "--handoff", "f", "--handoff-window=borderless,-1920,0,1920x1080", "--adaptive-quality-step=2", "--adaptive-quality-step", "1"].map(String::from).to_vec();
+        let a: Vec<String> = ["--data", "D", "--cell", "Goodsprings", "--play", "--menu", "--pos=-1,2,3", "--new-game", "--hour", "9", "--preview-weather=Rain", "--no-music", "--load", "old", "--load-refused=old: why", "--size", "1600x900", "--window-at=-8,0", "--window-maximized", "--handoff", "f", "--handoff-window=borderless,-1920,0,1920x1080", "--gpu-memory-carry=3100,shadows", "--adaptive-quality-step=2", "--adaptive-quality-step", "1"].map(String::from).to_vec();
         assert_eq!(restart_args(&a), ["--data", "D", "--play", "--no-music"]);
     }
 
@@ -4041,6 +4053,15 @@ End)"#, Default::default()).unwrap();
         assert_eq!(parse(&["--play"]).adaptive_quality_step, None);
         assert!(Args::try_parse_from(["nvforever", "--play", "--adaptive-quality-step=3"]).is_err(), "two steps at most");
         assert!(Args::try_parse_from(["nvforever", "--adaptive-quality-step=1"]).is_err(), "a played run only");
+    }
+
+    /// What the memory budget lowered goes to a load's new run the same way (#9333).
+    #[test]
+    fn a_loads_new_run_reads_what_the_memory_budget_lowered() {
+        let c = parse(&["--play", "--load", "autosave", "--gpu-memory-carry=3100,shadows"]).gpu_memory_carry.unwrap();
+        assert_eq!((c.most_growth_mb, c.shed), (Some(3100), vec![crate::memory_budget::Shed::Shadows]));
+        assert_eq!(parse(&["--play"]).gpu_memory_carry, None);
+        assert!(Args::try_parse_from(["nvforever", "--play", "--gpu-memory-carry=3100,other"]).is_err());
     }
 
     #[test]

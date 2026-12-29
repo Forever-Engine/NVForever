@@ -30,6 +30,7 @@ pub(crate) struct Args {
     pub(crate) actor_weapons: weapons::WeaponMode,
     pub(crate) window_at: Option<IVec2>,
     pub(crate) handoff_window: Option<handoff::OldWindow>,
+    pub(crate) gpu_memory_carry: Option<memory_budget::Carried>,
 }
 
 trait EngineValue {
@@ -99,6 +100,7 @@ impl From<nvf_cli::Args> for Args {
             actor_weapons: raw.actor_weapons.engine(),
             window_at: raw.window_at.map(IVec2::from_array),
             handoff_window: raw.handoff_window.as_deref().map(|s| handoff::OldWindow::parse(s).expect("validated handoff window")),
+            gpu_memory_carry: raw.gpu_memory_carry.as_deref().and_then(memory_budget::Carried::parse),
             raw,
         }
     }
@@ -139,6 +141,12 @@ mod tests {
         assert_eq!(args.shadow_thin, shadow_thin::DEFAULT_RATIO);
         assert_eq!(args.viewmodel_fov, player_body::FIRST_PERSON_FOV);
         assert_eq!(args.npc_speed, nav::WALK_SPEED);
+    }
+
+    /// The parser checks `--gpu-memory-carry` by its own list of steps (#9333).
+    #[test]
+    fn the_carried_steps_are_the_ones_the_parser_takes() {
+        assert_eq!(memory_budget::Shed::ALL.map(memory_budget::Shed::word), nvf_cli::GPU_CARRY_STEPS);
     }
 
     #[test]

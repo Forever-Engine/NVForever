@@ -754,6 +754,10 @@ pub struct Args {
     /// this run's governor to start at (quality_governor.rs, handoff.rs; #8572).
     #[arg(long, requires = "play", hide = true, value_parser = clap::value_parser!(u8).range(0..=2))]
     pub adaptive_quality_step: Option<u8>,
+    /// With --play: what the run before a load lowered to give GPU memory back, and the most
+    /// a travel's load added there, MB (memory_budget.rs, handoff.rs; #9333).
+    #[arg(long, requires = "play", hide = true, value_parser = |s: &str| parse_gpu_carry(s).ok_or("expected <MB>[,<step>...]"))]
+    pub gpu_memory_carry: Option<String>,
     /// With --play: close message boxes that ask nothing (an OK button only, such as the
     /// add-on packs' start-up boxes) as soon as a script shows them; boxes with a choice
     /// stay open. For testing; the box's text is still logged.
@@ -1190,6 +1194,16 @@ fn parse_at(s: &str) -> Option<[i32; 2]> {
     Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
 }
 
+/// The steps `--gpu-memory-carry` may name: the words of the host's `memory_budget::Shed`
+/// (its test `the_carried_steps_are_the_ones_the_parser_takes` compares the two).
+pub const GPU_CARRY_STEPS: [&str; 5] = ["shadows", "lamps-quality", "lamps-performance", "msaa-8x", "msaa-4x"];
+
+fn parse_gpu_carry(s: &str) -> Option<String> {
+    let mut parts = s.split(',');
+    parts.next()?.parse::<u64>().ok()?;
+    parts.all(|step| GPU_CARRY_STEPS.contains(&step)).then(|| s.to_owned())
+}
+
 fn parse_window(s: &str) -> Option<String> {
     let mut parts = s.splitn(4, ',');
     let mode = parts.next()?.trim();
@@ -1216,6 +1230,18 @@ mod tests {
         assert_eq!(args.smooth_terrain, Some(Smoothing::Near));
         assert_eq!(args.frame_generation, Some(FrameGenKind::Fsr));
         assert!(Args::try_parse_from(["nvforever", "--physics-hz", "161"]).is_err());
+    }
+
+    #[test]
+    fn a_carried_gpu_budget_is_a_size_and_known_steps() {
+        for value in ["0", "3100", "3100,shadows", "0,lamps-quality,msaa-4x"] {
+            let args = Args::try_parse_from(["nvforever", "--play", "--gpu-memory-carry", value]).unwrap();
+            assert_eq!(args.gpu_memory_carry.as_deref(), Some(value));
+        }
+        for value in ["", "shadows", "-1", "3100,", "3100,other"] {
+            assert!(Args::try_parse_from(["nvforever", "--play", &format!("--gpu-memory-carry={value}")]).is_err(), "{value}");
+        }
+        assert!(Args::try_parse_from(["nvforever", "--gpu-memory-carry=3100"]).is_err(), "a played run only");
     }
 
     #[test]
